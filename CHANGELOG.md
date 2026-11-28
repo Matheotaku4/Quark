@@ -3,6 +3,23 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [2.2.6] - 2026-11-28
+
+### Corrigé
+
+- L'onglet **Boutiques & outils** s'ouvre de nouveau : les comptes et les outils
+  sont rendus au lieu de laisser la page inchangée.
+- **Mes jeux → Comptes** ouvre la page des comptes de boutiques au lieu
+  d'échouer sur un rendu incomplet.
+- La page des comptes propose les bonnes actions : identifiants Steam, clé
+  itch.io, connexion Epic/GOG, déconnexion et installation des outils.
+- Une réponse partielle de `providers_data` n'empêche plus l'onglet de
+  s'afficher.
+
+### Interface
+
+- Interface 2.1.1 conservée : aucune maquette ni navigation modifiée.
+
 ## [2.2.5] - 2026-11-28
 
 ### Ajouté

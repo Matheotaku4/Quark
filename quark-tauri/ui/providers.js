@@ -89,6 +89,8 @@ async function providersLoad(force) {
   if (app.view === "mygames") {
     if ($("#pv-results")) repaintMyGamesResults();
     else renderSheetKeepScroll();
+  } else if (app.view === "settings" && app.stab === "providers") {
+    renderSheetKeepScroll();
   }
   return app.pv.data;
 }
@@ -407,20 +409,47 @@ function pvMore() {
   pvQueueCovers();
 }
 
+function accountBadge(account) {
+  const label = account.label || PV_LABEL[account.id] || account.id;
+  const detail = pd(account.detail || "");
+  const actions = [];
+  if (account.connected && account.canDisconnect) {
+    actions.push(`<button class="btn sec sm" data-pv="disconnect" data-provider="${esc(account.id)}">${esc(t("pv.disconnect"))}</button>`);
+  } else if (!account.connected && account.canConnect) {
+    const action = account.id === "steam" ? "steam-creds" : account.id === "itch" ? "itch-key" : "connect";
+    const text = account.id === "steam" ? t("pv.steamCreds") : account.id === "itch" ? t("pv.itchKey") : t("pv.connect");
+    actions.push(`<button class="btn sec sm" data-pv="${action}" data-provider="${esc(account.id)}">${esc(text)}</button>`);
+  }
+  if (account.connected && account.id === "steam") {
+    actions.push(`<button class="btn sec sm" data-pv="steam-creds">${esc(t("pv.steamCreds"))}</button>`);
+  }
+  if (account.connected && account.id === "itch") {
+    actions.push(`<button class="btn sec sm" data-pv="itch-key">${esc(t("pv.itchKey"))}</button>`);
+  }
+  return `<div class="account${account.connected ? " on" : ""}"><i class="pdot"></i><div><b>${esc(label)}</b><small>${esc(detail)}</small></div><span class="pva">${actions.join("")}</span></div>`;
+}
+
+function toolRow(tool) {
+  const detail = tool.installed ? t("pv.toolReady") : t("pv.toolMissing");
+  const meta = tool.version ? ` · ${tool.version}` : "";
+  return `<div class="tool"><div><b>${esc(tool.label)}</b><small>${esc(detail + meta)}</small></div>${tool.installed ? `<span class="ok">✓</span>` : `<button class="btn sec sm" data-pv="tool" data-tool="${esc(tool.id)}">${ic("down")}${esc(t("pv.installTool"))}</button>`}</div>`;
+}
+
 function providersSettings() {
   const data = app.pv.data;
   if (!data) return `<div class="card"><h3>${esc(t("pv.accounts"))}</h3><p class="dim">${esc(t("pv.loading"))}</p></div>`;
-  return `<div class="card"><h3>${esc(t("pv.accounts"))}</h3><p class="hint">${esc(t("pv.accountsHint"))}</p><div class="accounts col">${data.accounts.map(accountBadge).join("")}</div>
-      <div class="foot l"><button class="btn sec sm" data-pv="steam-creds">${esc(t("pv.steamCreds"))}</button><button class="btn sec sm" data-pv="itch-key">${esc(t("pv.itchKey"))}</button></div></div>
+  const accounts = Array.isArray(data.accounts) ? data.accounts : [];
+  const tools = Array.isArray(data.tools) ? data.tools : [];
+  return `<div class="card"><h3>${esc(t("pv.accounts"))}</h3><p class="hint">${esc(t("pv.accountsHint"))}</p><div class="accounts col">${accounts.map(accountBadge).join("")}</div></div>
     <div class="card"><h3>${esc(t("pv.sync"))}</h3><p class="hint">${esc(t("pv.syncHint"))}</p><div class="chips">${["steam", "epic", "gog", "itch"].map((p) => `<button class="chipbtn" data-pv="sync" data-provider="${p}">${ic("refresh")}${esc(PV_LABEL[p])}</button>`).join("")}</div>
       <div class="foot l"><button class="btn sec sm" data-pv="steam-import">${ic("plus")}${esc(t("pv.importSteam"))}</button></div></div>
-    <div class="card"><h3>${esc(t("pv.tools"))}</h3><p class="hint">${esc(t("pv.toolsHint"))}</p><div class="tools">${data.tools.map(toolRow).join("")}</div></div>`;
+    <div class="card"><h3>${esc(t("pv.tools"))}</h3><p class="hint">${esc(t("pv.toolsHint"))}</p><div class="tools">${tools.map(toolRow).join("")}</div></div>`;
 }
 
 async function providerAction(action, data) {
   const p = data.provider || data.pvprov || "";
   if (action === "reload") return providersLoad(true);
-  if (action === "accounts") { app.stab = "providers"; app.view = "settings"; renderAll(); return; }
+  if (action === "accounts") { app.stab = "providers"; app.view = "settings"; renderAll(); providersLoad().catch(() => {}); return; }
   if (action === "sync-all") return run(async () => { for (const k of ["steam", "epic", "gog", "itch"]) { const a = app.pv.data?.accounts.find((x) => x.id === k); if (a?.connected || k === "steam") await invoke("provider_sync", { provider: k }).catch(() => null); } await providersLoad(true); toast(t("pv.synced")); });
   if (action === "sync") return run(async () => { app.pv.loading = true; renderSheet(); await invoke("provider_sync", { provider: p }); await providersLoad(true); toast(t("pv.synced")); });
   if (action === "connect") return providerLogin(p);

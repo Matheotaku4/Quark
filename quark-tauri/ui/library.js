@@ -393,7 +393,7 @@ function renderSheet() {
   stopMedia();
   stopMyGames();
   const el = $("#sheet"), v = app.view;
-  if (v === "settings") { el.innerHTML = renderSettings(); bindSettings(); return; }
+  if (v === "settings") { el.innerHTML = renderSettings(); bindSettings(); if (app.stab === "providers") providersLoad().catch(() => {}); return; }
   if (v === "home") { el.innerHTML = renderHome(); return; }
   if (v === "store") { el.innerHTML = renderStore(); bindStore(); storeEnter(); return; }
   if (v === "mygames") { el.innerHTML = renderMyGames(); bindMyGames(); providersLoad(); return; }
