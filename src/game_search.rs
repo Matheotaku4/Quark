@@ -332,7 +332,7 @@ fn search_key(text: &str) -> String {
         .split(|character: char| !character.is_alphanumeric())
         // Les mots d'une seule lettre restent : « a » ou « s » font partie
         // d'acronymes comme « S.T.A.L.K.E.R. » ; les chiffres restent aussi.
-        .filter(|token| !token.is_empty() && !(token.len() > 1 && STOP_WORDS.contains(token)))
+        .filter(|token| !token.is_empty() && (token.len() <= 1 || !STOP_WORDS.contains(token)))
         .collect()
 }
 
