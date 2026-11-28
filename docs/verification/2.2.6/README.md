@@ -36,5 +36,7 @@ partielle.
 
 ## Interface
 
-Aucune maquette, navigation ou style de bibliothèque modifié. L'ajout CSS se
-limite à l'alignement des boutons dans une ligne de compte.
+Les pastilles « Hérité » sont retirées des réglages d'un jeu ; le bouton
+**Défaut** reste disponible. Aucune maquette, navigation ou style de
+bibliothèque modifié. L'ajout CSS se limite à l'alignement des boutons dans une
+ligne de compte.

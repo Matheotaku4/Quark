@@ -11,8 +11,6 @@ Object.assign(I18N.fr, {
   "x.view": "Affichage", "x.add": "Ajouter un jeu", "x.soon": "Bientôt", "x.soonBody": "Cet écran arrive dans le prochain lot du portage.", "x.sessions": "Sessions", "x.allStatuses": "Tous les statuts",
   "x.allGenres": "Tous les genres", "x.allTags": "Tous les tags", "x.favOnly": "Favoris uniquement", "x.reset": "Réinitialiser", "x.continue": "Continuer", "x.favorites": "Favoris", "x.backlog": "À jouer",
   "x.save": "Enregistrer", "x.general": "Général", "x.proton": "Proton", "x.env": "Variables", "x.data": "Données", "x.dll": "DLL overrides", "x.settingsTab": "Réglages",
-  "x.inherited": "Hérité", "x.useDefault": "Défaut", "x.envInherited": "Ce jeu suit la liste globale des variables.", "x.envCustom": "Ce jeu utilise sa propre liste de variables.",
-  "x.inheritHint": "Les champs marqués d'un point suivent les valeurs par défaut. « Défaut » rétablit ce lien.",
   "x.noEnv": "Aucune variable.", "x.addVar": "Ajouter une variable", "x.addDll": "Ajouter une DLL", "x.noDll": "Aucun override.", "x.native": "native", "x.builtin": "builtin",
   "x.updateInstall": "Installer et redémarrer", "x.updateInstalling": "Téléchargement et vérification…",
 });
@@ -25,8 +23,6 @@ Object.assign(I18N.en, {
   "x.view": "Layout", "x.add": "Add a game", "x.soon": "Coming soon", "x.soonBody": "This screen arrives in the next batch of the port.", "x.sessions": "Sessions", "x.allStatuses": "All statuses",
   "x.allGenres": "All genres", "x.allTags": "All tags", "x.favOnly": "Favorites only", "x.reset": "Reset", "x.continue": "Continue", "x.favorites": "Favorites", "x.backlog": "Backlog",
   "x.save": "Save", "x.general": "General", "x.proton": "Proton", "x.env": "Variables", "x.data": "Data", "x.dll": "DLL overrides", "x.settingsTab": "Settings",
-  "x.inherited": "Inherited", "x.useDefault": "Default", "x.envInherited": "This game follows the global variable list.", "x.envCustom": "This game uses its own variable list.",
-  "x.inheritHint": "Fields marked with a dot follow the game defaults. “Default” restores the link.",
   "x.noEnv": "No variables.", "x.addVar": "Add a variable", "x.addDll": "Add a DLL", "x.noDll": "No overrides.", "x.native": "native", "x.builtin": "builtin",
   "x.updateInstall": "Install and restart", "x.updateInstalling": "Downloading and verifying…",
 });

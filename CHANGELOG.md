@@ -18,6 +18,8 @@ Le projet suit [SemVer](https://semver.org/lang/fr/).
 
 ### Interface
 
+- Retrait des pastilles « Hérité » dans les réglages d'un jeu. Le bouton
+  **Défaut** reste disponible pour revenir aux valeurs globales.
 - Interface 2.1.1 conservée : aucune maquette ni navigation modifiée.
 
 ## [2.2.5] - 2026-11-28

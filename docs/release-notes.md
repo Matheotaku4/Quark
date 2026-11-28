@@ -16,6 +16,9 @@ itch.io, connexion ou déconnexion Epic/GOG, et installation des outils manquant
 Une réponse incomplète de la part du service de boutiques n'empêche plus le
 rendu : les sections comptes et outils restent visibles.
 
+Les pastilles « Hérité » ont été retirées des réglages d'un jeu. Le bouton
+**Défaut** reste là pour rétablir une valeur globale.
+
 ## Vérifications
 
 - Nouveau test UI qui rend la page avec des comptes et des outils réels, puis
