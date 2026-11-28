@@ -3,6 +3,24 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [2.2.7] - 2026-11-28
+
+### Corrigé
+
+- La mise à jour automatique vérifie le binaire téléchargé avec `--version` au
+  lieu de `--help`. Depuis 2.2.6, le contrôle lisait la ligne
+  `Usage: quark [--demo | --demo-empty | --deck]` et refusait toutes les
+  releases avec « la version du binaire ne correspond pas ».
+- Le test du vérificateur distingue maintenant les deux arguments : la
+  régression ne peut plus passer.
+- Une installation 2.2.6 doit être remplacée une fois manuellement par 2.2.7 ;
+  les mises à jour suivantes fonctionnent depuis l'application.
+
+### Documentation
+
+- README, wiki et site sont publiés sur `main` avec les captures et les textes
+  de la 2.2.6.
+
 ## [2.2.6] - 2026-11-28
 
 ### Corrigé

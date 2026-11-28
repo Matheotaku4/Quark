@@ -170,10 +170,10 @@ fn is_complete_gog_install(dir: &Path, product_id: &str) -> bool {
     if !matches_product_id(&json, product_id) {
         return false;
     }
-    if !json
+    if json
         .get("playTasks")
         .and_then(serde_json::Value::as_array)
-        .is_some_and(|tasks| !tasks.is_empty())
+        .is_none_or(|tasks| tasks.is_empty())
     {
         return false;
     }

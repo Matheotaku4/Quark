@@ -2,8 +2,8 @@
 //! téléchargement vérifié et remplacement du binaire courant.
 //!
 //! L'archive est téléchargée dans `~/.local/share/quark/updates/`, son membre
-//! `quark/quark` est vérifié (SHA-256, ELF x86_64 et version `--help`), puis le
-//! binaire est remplacé atomiquement. Une sauvegarde de l'ancien binaire reste
+//! `quark/quark` est vérifié (SHA-256, ELF x86_64 et version `--version`), puis
+//! le binaire est remplacé atomiquement. Une sauvegarde de l'ancien binaire reste
 //! à côté jusqu'au prochain démarrage réussi.
 
 use reqwest::blocking::Client;
@@ -401,13 +401,13 @@ fn write_executable(path: &Path, bytes: &[u8]) -> Result<(), String> {
 /// cela évite d'installer une archive d'une autre release ou un faux asset.
 fn verify_binary_version(path: &Path, expected: &str) -> Result<(), String> {
     let output = std::process::Command::new(path)
-        .arg("--help")
+        .arg("--version")
         .env("QUARK_NO_AUTO_UPDATE", "1")
         .output()
         .map_err(|err| format!("le nouveau binaire ne démarre pas : {err}"))?;
     let first = String::from_utf8_lossy(&output.stdout)
         .lines()
-        .next()
+        .find(|line| !line.trim().is_empty())
         .unwrap_or_default()
         .trim()
         .to_string();
@@ -673,10 +673,15 @@ mod tests {
             std::process::id(),
             crate::config::now_ts()
         ));
-        std::fs::write(&path, "#!/bin/sh\nprintf 'Quark 1.1.4\\n'\n").unwrap();
+        std::fs::write(
+            &path,
+            "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then printf 'Quark 1.1.4\\n'; else printf 'Usage: quark [--demo]\\n'; fi\n",
+        )
+        .unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert!(verify_binary_version(&path, "1.1.4").is_ok());
-        assert!(verify_binary_version(&path, "1.1.3").is_err());
+        let error = verify_binary_version(&path, "1.1.3").unwrap_err();
+        assert!(error.contains("Quark 1.1.4"), "{error}");
         let _ = std::fs::remove_file(path);
     }
 
