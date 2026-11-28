@@ -44,8 +44,7 @@ French, Spanish, German, Portuguese and Russian are available in the app.
 - **Game defaults are inherited.** The **Valeurs par défaut des jeux** page
   defines global launch defaults. A game that follows them updates when you
   change a default; a game that diverges keeps its own value. The game settings
-  dialog marks each row **Hérité** or offers a **Défaut** action to return to
-  inheritance.
+  dialog offers a **Défaut** action to return to inheritance.
 - **The 2.1.1 interface stays.** Library list on the left, game page on the
   right; only the settings pages changed.
 - **itch.io works end to end.** Saving an API key now verifies the account,

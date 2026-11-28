@@ -247,10 +247,9 @@ async function gameSettingsModal() {
   const envList = () => (w.env ||= []);
   const qd = w.quarkDefaults || {};
   const inh = new Set(w.quarkInherited || []);
-  const badge = (key) => inh.has(key) ? `<i class="idot" title="${esc(t("x.inherited"))}"></i>` : "";
   const useDefault = (key) => inh.has(key) ? "" : `<button type="button" class="ireset" data-default="${esc(key)}">${esc(t("x.useDefault"))}</button>`;
-  const labi = (key, label, body) => `<label class="fl"><span>${esc(label)}${badge(key)}${useDefault(key)}</span>${body}</label>`;
-  const ck = (key, label) => `<label class="ck"><input type="checkbox" ${bind(key)} ${getPath(w, key) ? "checked" : ""}>${label}${inh.has(key) ? `<i class="idot" title="${esc(t("x.inherited"))}"></i>` : ""}</label>`;
+  const labi = (key, label, body) => `<label class="fl"><span>${esc(label)}${useDefault(key)}</span>${body}</label>`;
+  const ck = (key, label) => `<label class="ck"><input type="checkbox" ${bind(key)} ${getPath(w, key) ? "checked" : ""}>${label}</label>`;
   const applyDefault = (key) => {
     if (key === "env") w.env = (qd.env || []).map((item) => ({ ...item }));
     else setPath(w, key, getPath(qd, key));
@@ -302,7 +301,7 @@ async function gameSettingsModal() {
   const draw = () => {
     const secs = [["general", "x.general"], ["proton", "x.proton"], ["env", "x.env"], ["data", "x.data"]];
     modal(`<h2>${esc(w.name)}</h2><div class="tabs sm"><button data-t="settings" class="${st.tab === "settings" ? "on" : ""}">${esc(t("x.settingsTab"))}</button><button data-t="dll" class="${st.tab === "dll" ? "on" : ""}">${esc(t("x.dll"))}</button></div>
-      ${st.tab === "settings" ? `<p class="hint">${esc(t("x.inheritHint"))}</p><div class="pills">${secs.map(([k, l]) => `<button data-s="${k}" class="${st.sec === k ? "on" : ""}">${esc(t(l))}</button>`).join("")}</div><div class="gsbody">${sections[st.sec]()}</div>` : `<div class="gsbody">${dllView()}</div>`}${foot(t("x.save"))}`, true);
+      ${st.tab === "settings" ? `<div class="pills">${secs.map(([k, l]) => `<button data-s="${k}" class="${st.sec === k ? "on" : ""}">${esc(t(l))}</button>`).join("")}</div><div class="gsbody">${sections[st.sec]()}</div>` : `<div class="gsbody">${dllView()}</div>`}${foot(t("x.save"))}`, true);
     const root = $("#modal"); wireBrowse(); bindModel(root, w, (key) => inh.delete(key)); syncLaunchDeps(root, "launch.");
     $$("[data-t]", root).forEach((b) => (b.onclick = () => { st.tab = b.dataset.t; draw(); $("#modal .modal").scrollTop = 0; })); $$("[data-s]", root).forEach((b) => (b.onclick = () => { st.sec = b.dataset.s; draw(); $("#modal .modal").scrollTop = 0; }));
     $$("[data-default]", root).forEach((b) => (b.onclick = () => applyDefault(b.dataset.default)));
