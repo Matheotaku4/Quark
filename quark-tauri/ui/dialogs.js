@@ -245,15 +245,27 @@ async function gameSettingsModal() {
   const w = raw, st = { tab: "settings", sec: "general", dllFolder: w.dll_source || dirOf(w.exe), dlls: null, dllBusy: false, dllError: "" };
   const mode = () => (w.proton?.mode === "runtime" ? w.proton.runtime : w.proton?.mode || "default");
   const envList = () => (w.env ||= []);
+  const qd = w.quarkDefaults || {};
+  const inh = new Set(w.quarkInherited || []);
+  const badge = (key) => inh.has(key) ? `<i class="idot" title="${esc(t("x.inherited"))}"></i>` : "";
+  const useDefault = (key) => inh.has(key) ? "" : `<button type="button" class="ireset" data-default="${esc(key)}">${esc(t("x.useDefault"))}</button>`;
+  const labi = (key, label, body) => `<label class="fl"><span>${esc(label)}${badge(key)}${useDefault(key)}</span>${body}</label>`;
+  const ck = (key, label) => `<label class="ck"><input type="checkbox" ${bind(key)} ${getPath(w, key) ? "checked" : ""}>${label}${inh.has(key) ? `<i class="idot" title="${esc(t("x.inherited"))}"></i>` : ""}</label>`;
+  const applyDefault = (key) => {
+    if (key === "env") w.env = (qd.env || []).map((item) => ({ ...item }));
+    else setPath(w, key, getPath(qd, key));
+    inh.add(key);
+    draw();
+  };
   const sections = {
-    general: () => `${lab(t("add.name"), `<input type="text" ${bind("name")} value="${esc(w.name)}">`)}${lab(t("add.exe"), `<div class="row2"><input type="text" ${bind("exe")} id="f-exe" value="${esc(w.exe)}"><button class="btn sec sm" id="browse">${esc(t("add.browse"))}</button></div>`)}${lab(t("add.args"), `<input type="text" ${bind("args")} value="${esc(w.args)}">`)}`,
-    proton: () => `${lab("Proton", sel("pm", [["default", "Auto"], ["native", t("launch.native")], ...(app.runtimes || []).map((r) => [r.key, r.name])], mode()))}
-      ${lab(t("launch.prefix"), `<input type="text" ${bind("prefix", "data-nullable")} value="${esc(w.prefix ?? "")}" placeholder="${esc(t("launch.automatic"))}">`)}
-      ${lab(t("launch.anticheat"), `<select ${bind("anticheat")}>${ANTICHEAT.map(([v, l]) => `<option value="${v}" ${w.anticheat === v ? "selected" : ""}>${l}</option>`).join("")}</select>`)}
-      <div class="sw2">${["umu", "proton_log", "launch.gamemode", "launch.mangohud", "launch.prime", "launch.gamescope", "launch.gamescope_fsr"].map((k) => `<label class="ck"><input type="checkbox" ${bind(k)} ${getPath(w, k) ? "checked" : ""}>${({ umu: "umu", proton_log: "PROTON_LOG", "launch.gamemode": "GameMode", "launch.mangohud": "MangoHud", "launch.prime": "PRIME", "launch.gamescope": "gamescope", "launch.gamescope_fsr": "FSR" })[k]}</label>`).join("")}</div>
-      <div class="row2">${lab("gamescope L", `<input type="text" ${bind("launch.gamescope_width", "data-num")} value="${w.launch?.gamescope_width ?? 0}">`)}${lab("H", `<input type="text" ${bind("launch.gamescope_height", "data-num")} value="${w.launch?.gamescope_height ?? 0}">`)}${lab("FPS", `<input type="text" ${bind("launch.gamescope_fps", "data-num")} value="${w.launch?.gamescope_fps ?? 0}">`)}</div>
-      ${lab(t("launch.wrapper"), `<input type="text" ${bind("launch.wrapper")} value="${esc(w.launch?.wrapper ?? "")}" placeholder="wrapper %command%">`)}${lab("umu GAMEID", `<input type="text" ${bind("umu_game_id")} value="${esc(w.umu_game_id ?? "")}">`)}`,
-    env: () => `<div class="envs">${envList().filter((e) => e.name !== "WINEDLLOVERRIDES").map((e) => `<div class="row2"><input type="text" data-ev="name" data-i="${envList().indexOf(e)}" value="${esc(e.name)}" placeholder="NAME"><input type="text" data-ev="value" data-i="${envList().indexOf(e)}" value="${esc(e.value)}" placeholder="value"><button class="ib sm" data-evdel="${envList().indexOf(e)}">${ic("x")}</button></div>`).join("") || `<div class="dim">${esc(t("x.noEnv"))}</div>`}</div><button class="btn sec sm" id="env-add">${ic("plus")}${esc(t("x.addVar"))}</button>`,
+    general: () => `${lab(t("add.name"), `<input type="text" ${bind("name")} value="${esc(w.name)}">`)}${lab(t("add.exe"), `<div class="row2"><input type="text" ${bind("exe")} id="f-exe" value="${esc(w.exe)}"><button class="btn sec sm" id="browse">${esc(t("add.browse"))}</button></div>`)}${labi("args", t("add.args"), `<input type="text" ${bind("args")} value="${esc(w.args)}">`)}`,
+    proton: () => `${labi("proton", "Proton", sel("pm", [["default", "Auto"], ["native", t("launch.native")], ...(app.runtimes || []).map((r) => [r.key, r.name])], mode()))}
+      ${labi("prefix", t("launch.prefix"), `<input type="text" ${bind("prefix", "data-nullable")} value="${esc(w.prefix ?? "")}" placeholder="${esc(t("launch.automatic"))}">`)}
+      ${labi("anticheat", t("launch.anticheat"), `<select ${bind("anticheat")}>${ANTICHEAT.map(([v, l]) => `<option value="${v}" ${w.anticheat === v ? "selected" : ""}>${l}</option>`).join("")}</select>`)}
+      <div class="sw2">${["umu", "proton_log", "launch.gamemode", "launch.mangohud", "launch.prime", "launch.gamescope", "launch.gamescope_fsr"].map((k) => ck(k, ({ umu: "umu", proton_log: "PROTON_LOG", "launch.gamemode": "GameMode", "launch.mangohud": "MangoHud", "launch.prime": "PRIME", "launch.gamescope": "gamescope", "launch.gamescope_fsr": "FSR" })[k])).join("")}</div>
+      <div class="row2">${labi("launch.gamescope_width", "gamescope L", `<input type="text" ${bind("launch.gamescope_width", "data-num")} value="${w.launch?.gamescope_width ?? 0}">`)}${labi("launch.gamescope_height", "H", `<input type="text" ${bind("launch.gamescope_height", "data-num")} value="${w.launch?.gamescope_height ?? 0}">`)}${labi("launch.gamescope_fps", "FPS", `<input type="text" ${bind("launch.gamescope_fps", "data-num")} value="${w.launch?.gamescope_fps ?? 0}">`)}</div>
+      ${labi("launch.wrapper", t("launch.wrapper"), `<input type="text" ${bind("launch.wrapper")} value="${esc(w.launch?.wrapper ?? "")}" placeholder="wrapper %command%">`)}${lab("umu GAMEID", `<input type="text" ${bind("umu_game_id")} value="${esc(w.umu_game_id ?? "")}">`)}`,
+    env: () => `<div class="hint">${esc(inh.has("env") ? t("x.envInherited") : t("x.envCustom"))}${useDefault("env")}</div><div class="envs">${envList().filter((e) => e.name !== "WINEDLLOVERRIDES").map((e) => `<div class="row2"><input type="text" data-ev="name" data-i="${envList().indexOf(e)}" value="${esc(e.name)}" placeholder="NAME"><input type="text" data-ev="value" data-i="${envList().indexOf(e)}" value="${esc(e.value)}" placeholder="value"><button class="ib sm" data-evdel="${envList().indexOf(e)}">${ic("x")}</button></div>`).join("") || `<div class="dim">${esc(t("x.noEnv"))}</div>`}</div><button class="btn sec sm" id="env-add">${ic("plus")}${esc(t("x.addVar"))}</button>`,
     data: () => `${lab("Steam AppID", `<input type="text" ${bind("steam_app_id", "data-num data-nullable")} value="${w.steam_app_id ?? ""}">`)}${lab("SteamGridDB ID", `<input type="text" ${bind("sgdb_id", "data-num data-nullable")} value="${w.sgdb_id ?? ""}">`)}
       <div class="foot l"><button class="btn sec sm" id="open-px" ${game(id).prefix ? "" : "disabled"}>${ic("folder")}${esc(t("detail.openFolder"))} · ${esc(t("launch.prefix"))}</button></div>`,
   };
@@ -290,12 +302,13 @@ async function gameSettingsModal() {
   const draw = () => {
     const secs = [["general", "x.general"], ["proton", "x.proton"], ["env", "x.env"], ["data", "x.data"]];
     modal(`<h2>${esc(w.name)}</h2><div class="tabs sm"><button data-t="settings" class="${st.tab === "settings" ? "on" : ""}">${esc(t("x.settingsTab"))}</button><button data-t="dll" class="${st.tab === "dll" ? "on" : ""}">${esc(t("x.dll"))}</button></div>
-      ${st.tab === "settings" ? `<div class="pills">${secs.map(([k, l]) => `<button data-s="${k}" class="${st.sec === k ? "on" : ""}">${esc(t(l))}</button>`).join("")}</div><div class="gsbody">${sections[st.sec]()}</div>` : `<div class="gsbody">${dllView()}</div>`}${foot(t("x.save"))}`, true);
-    const root = $("#modal"); wireBrowse(); bindModel(root, w); syncLaunchDeps(root, "launch.");
+      ${st.tab === "settings" ? `<p class="hint">${esc(t("x.inheritHint"))}</p><div class="pills">${secs.map(([k, l]) => `<button data-s="${k}" class="${st.sec === k ? "on" : ""}">${esc(t(l))}</button>`).join("")}</div><div class="gsbody">${sections[st.sec]()}</div>` : `<div class="gsbody">${dllView()}</div>`}${foot(t("x.save"))}`, true);
+    const root = $("#modal"); wireBrowse(); bindModel(root, w, (key) => inh.delete(key)); syncLaunchDeps(root, "launch.");
     $$("[data-t]", root).forEach((b) => (b.onclick = () => { st.tab = b.dataset.t; draw(); $("#modal .modal").scrollTop = 0; })); $$("[data-s]", root).forEach((b) => (b.onclick = () => { st.sec = b.dataset.s; draw(); $("#modal .modal").scrollTop = 0; }));
-    const pm = $("#pm"); pm && (pm.onchange = () => { w.proton = pm.value === "default" || pm.value === "native" ? { mode: pm.value } : { mode: "runtime", runtime: pm.value }; });
-    $$("[data-ev]", root).forEach((el) => (el.oninput = () => (envList()[+el.dataset.i][el.dataset.ev] = el.value))); $$("[data-evdel]", root).forEach((b) => (b.onclick = () => { envList().splice(+b.dataset.evdel, 1); draw(); }));
-    const ea = $("#env-add"); ea && (ea.onclick = () => { envList().push({ name: "", value: "" }); draw(); });
+    $$("[data-default]", root).forEach((b) => (b.onclick = () => applyDefault(b.dataset.default)));
+    const pm = $("#pm"); pm && (pm.onchange = () => { inh.delete("proton"); w.proton = pm.value === "default" || pm.value === "native" ? { mode: pm.value } : { mode: "runtime", runtime: pm.value }; });
+    $$("[data-ev]", root).forEach((el) => (el.oninput = () => { inh.delete("env"); envList()[+el.dataset.i][el.dataset.ev] = el.value; })); $$("[data-evdel]", root).forEach((b) => (b.onclick = () => { inh.delete("env"); envList().splice(+b.dataset.evdel, 1); draw(); }));
+    const ea = $("#env-add"); ea && (ea.onclick = () => { inh.delete("env"); envList().push({ name: "", value: "" }); draw(); });
     const l = parseDll(w.env?.find((e) => e.name === "WINEDLLOVERRIDES")?.value);
     $$("[data-dn]", root).forEach((c) => (c.onchange = () => { l[+c.dataset.dn].native = c.checked; setDll(l); })); $$("[data-db]", root).forEach((c) => (c.onchange = () => { l[+c.dataset.db].builtin = c.checked; setDll(l); }));
     $$("[data-ddel]", root).forEach((b) => (b.onclick = () => { l.splice(+b.dataset.ddel, 1); setDll(l); draw(); }));

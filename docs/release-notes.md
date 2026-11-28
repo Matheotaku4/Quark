@@ -1,66 +1,41 @@
-# Quark 2.2.4 — images restaurées et extensions opt-in
+# Quark 2.2.5 — réglages hérités et livraison fiable
 
-### Interface
+<!-- release-gallery:start -->
+<!-- release-gallery:end -->
 
-- **Interface 2.1.1 définitive.** Liste des jeux à gauche, fiche du jeu à
-  droite, barre supérieure et réglages de la 2.1.1. Aucune refonte visuelle
-  n'est prévue : cette interface est la seule prise en charge.
-- **Corrections ciblées.** Les images de la boutique, les vignettes de médias,
-  les aperçus d'illustrations et les couvertures de la recherche multi-sites
-  s'affichent de nouveau.
+## Réglages hérités
 
-### Correctifs
+Les valeurs de la page **Valeurs par défaut des jeux** sont désormais de vrais
+défauts globaux. Un jeu qui suit une valeur la reprend automatiquement quand
+elle change ; un jeu qui la personnalise garde la sienne. Le dialogue de réglages
+d'un jeu indique **Hérité** sur chaque ligne concernée et propose **Défaut** pour
+revenir à l'héritage. Une liste de variables personnalisée remplace la liste
+globale pour ce jeu ; tant qu'elle est héritée, le jeu suit la liste globale.
 
-- **CSP compatible avec les images distantes.** `img-src`, `media-src` et
-  `connect-src` autorisent les visuels et bandes-annonces Steam et SteamGridDB ;
-  les protocoles locaux `quarkimg:` et `asset:` restent limités au nécessaire.
-- **Recherche multi-sites fiable.** Les réponses asynchrones ne dessinent plus
-  dans un dialogue fermé et les sites sont identifiés par extension, sans
-  collision entre deux manifestes.
-- **Pas d'attente réseau au démarrage.** Aucun manifeste n'est chargé tant que
-  l'utilisateur n'en ajoute pas.
+La migration est automatique et idempotente : une valeur égale au défaut global
+devient héritée, une valeur différente reste personnalisée. Aucun jeu existant ne
+change de ligne de commande au premier lancement.
 
-### Recherche par extensions
+## itch.io
 
-- **Aucune extension préinstallée.** La recherche de sites est vide au premier
-  lancement. L'utilisateur ajoute lui-même un ou plusieurs manifestes HTTPS.
-- **Sites libres.** Une extension peut déclarer n'importe quel site public, même
-  inconnu du launcher, avec un driver JSON ou HTML.
-- **Onglet Extensions.** Réglages → Extensions liste les manifestes actifs, leur
-  version, leur date et leurs erreurs. On peut y ajouter une URL HTTPS,
-  actualiser ou retirer une extension.
-- **Extensions personnalisées.** Un manifeste décrit une API JSON ou une page
-  HTML avec des sélecteurs CSS, sans exécuter de code.
+Enregistrer une clé API vérifie maintenant le compte, stocke la clé et
+synchronise la bibliothèque possédée dans la même action. Les clés refusées et
+les erreurs HTTP sont affichées. Une réponse vide ne supprime plus le cache
+existant.
 
-### Sécurité
+## Livraison
 
-- HTTPS et hôte public obligatoires pour les manifestes et les requêtes.
-- En-têtes limités à une liste blanche ; cookies et `Authorization` refusés.
-- Manifeste de 256 Kio maximum, 64 sites maximum, un site invalide rejette le
-  manifeste.
-- La CSP reste stricte : aucun script inline, aucun `unsafe-eval`.
+- Le workflow de release ne se déclenche plus sur un push de `main` : il exige
+  un tag `v*` et un job de format, Clippy et tests réussi avant la compilation.
+- Les versions de `Cargo.toml`, `quark-tauri/Cargo.toml` et
+  `tauri.conf.json` sont vérifiées par `tools/check-version.sh` et mises à jour
+  ensemble par `tools/bump-version.sh`.
+- `quark --doctor` affiche le type de session, les runtimes Proton détectés et
+  la présence des outils utiles au support.
+- Le README et le wiki ne documentent plus que les options réellement présentes
+  dans le binaire.
 
-### Compatibilité
+## Interface
 
-- `config.json` conserve son format ; les nouvelles clés ont une valeur par
-  défaut.
-- L'ancienne extension par défaut est retirée une seule fois lors de la
-  migration. Elle peut être rajoutée manuellement ensuite.
-- 2.2.4 regroupe les correctifs préparés pour 2.2.3, qui n'a pas été publiée
-  séparément.
-
-### Documentation
-
-- `docs/extensions/README.md` décrit le manifeste, les drivers génériques et le
-  dépannage.
-- `README.md` et le wiki décrivent l'ajout manuel des extensions et l'interface
-  2.1.1.
-
-### Vérifications
-
-- `cargo fmt --all --check` : OK.
-- `cargo clippy --all-targets --locked -- -D warnings` : OK.
-- `cargo test --locked` : 349 tests cœur, 14 tests Tauri.
-- Tests UI : 3 tests d'échappement.
-- Vérification visuelle : recherche vide sans extension, ajout manuel d'un
-  manifeste, sites dynamiques et filtre par site.
+L'interface visuelle reste celle de la 2.1.1 : liste des jeux à gauche, fiche à
+droite. Seules les pages de réglages changent, avec les indicateurs d'héritage.

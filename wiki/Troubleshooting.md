@@ -20,8 +20,7 @@ For a launch outside the interface:
 ```bash
 quark list
 quark launch "Hollow Knight"
-quark --search "Hollow Knight"
-quark --news 367520
+quark --doctor
 ```
 
 ## A game does not start

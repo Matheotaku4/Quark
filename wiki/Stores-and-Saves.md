@@ -53,7 +53,7 @@ GOG achievements are read from `gameplay.gog.com` with this session.
 game that is not installed opens an installation dialog; an installed game
 opens its actions.
 
-- The proposed installation folder comes from **Settings → New games → Default
+- The proposed installation folder comes from **Settings → Game defaults → Default
   installation folder**. It can be changed for one installation.
 - Up to three Epic/GOG downloads can run at once. Each shows progress, speed,
   time remaining and a **Cancel** button.

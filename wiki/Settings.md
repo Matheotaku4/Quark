@@ -34,11 +34,12 @@ Details and screenshots: [Themes and appearance](Themes-and-Appearance).
 
 The default screenshot shortcut is `F12`. See [Achievements](Achievements).
 
-## New games
+## Game defaults
 
-This page does **not** contain global settings. These values are copied into a
-game when it is added. Each game then keeps its own; changing a default does not
-affect existing games, and changing one game does not affect the others.
+These are the global defaults. A game inherits them until you customize the
+matching field in its own settings dialog. Changing a default updates every game
+that still inherits it; changing one game never affects the others. The dialog
+marks inherited rows **Hérité** and offers **Défaut** to return to inheritance.
 
 - **Proton prefix**: folder used as-is. Empty = automatic prefix under
   `~/.local/share/quark/prefixes/<game>`.
@@ -48,7 +49,8 @@ affect existing games, and changing one game does not affect the others.
 - **Anti-cheat**: BattlEye and EasyAntiCheat, two independent options.
 - **Launch options**: GameMode, MangoHud, gamescope, PRIME, wrapper, PROTON_LOG,
   umu.
-- **Environment variables**: format `NAME=value`, copied into each new game.
+- **Environment variables**: format `NAME=value`. An inherited game uses this
+  list; a customized game replaces it with its own list.
 
 Detected runtimes and their count are shown on this page, with **Detect again**.
 See [Proton, Wine and options](Proton-Wine-and-Launch-Options) for what each

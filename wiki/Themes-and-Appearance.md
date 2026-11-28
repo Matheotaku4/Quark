@@ -12,7 +12,7 @@ active page is outlined with the accent colour, and each section is separated
 by a title and a rule. The **×** button in the top right closes settings.
 Content scrolls independently of the navigation.
 
-The pages are: **Appearance**, **In game**, **New games**, **Artwork**,
+The pages are: **Appearance**, **In game**, **Game defaults**, **Artwork**,
 **Saves**, **Stores & tools**, **Statistics**, **Disk** and **About**. The
 [Settings](Settings) page describes each one.
 

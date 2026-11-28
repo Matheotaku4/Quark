@@ -31,7 +31,7 @@ function tabsDef() {
       card(L("Sauvegardes cloud", "Cloud saves"), swk("cloud_saves", L("Synchronisation Epic/GOG", "Epic/GOG sync"), L("Après l'installation et à la sortie du jeu.", "After install and on exit."))),
     ],
     defaults: () => [
-      card(L("Valeurs copiées dans chaque nouveau jeu", "Copied into each new game"), `<p class="hint">${esc(L("Ces valeurs ne sont pas globales : chaque jeu garde les siennes une fois ajouté.", "These are not global: each game keeps its own once added."))}</p>`,
+      card(L("Valeurs par défaut des jeux", "Game defaults"), `<p class="hint">${esc(L("Les jeux qui suivent ces valeurs les reprennent quand tu les changes. Un jeu peut les personnaliser depuis sa fiche.", "Games that follow these values use them when you change them. A game can customize them from its settings."))}</p>`,
         textk("default_prefix", L("Préfixe Proton", "Proton prefix"), L("Vide = préfixe automatique par jeu.", "Empty = automatic prefix per game."), "~/.local/share/quark/prefixes/<jeu>"),
         textk("default_install_dir", L("Dossier d'installation des boutiques", "Store install folder"), L("Vide = ~/Games.", "Empty = ~/Games."), "~/Games"), textk("default_args", L("Arguments", "Arguments"), "", "", false),
         selk("default_proton", L("Runtime Proton", "Proton runtime"), runtimes, "", "data-nullable"),
@@ -58,7 +58,7 @@ function tabsDef() {
       `<div class="foot l"><button class="btn sec sm" id="ab-upd">${esc(t("x.updates"))}</button><button class="btn sec sm" data-open="${esc(app.data.configPath)}">${esc(t("settings.openFolder"))}</button><button class="btn sec sm" id="ab-reload">${esc(t("settings.reload"))}</button><button class="btn sec sm" id="ab-guide">${esc(L("Revoir le guide", "Review the guide"))}</button><button class="btn sec sm" data-open="https://github.com/Matheotaku4/Quark">GitHub</button></div>`)],
   };
 }
-const STABS = [["appearance", "Apparence", "Appearance"], ["ingame", "En jeu", "In game"], ["defaults", "Nouveaux jeux", "New games"], ["artworks", "Illustrations", "Artwork"], ["saves", "Sauvegardes", "Saves"], ["providers", "Boutiques & outils", "Stores & tools"], ["extensions", "Extensions", "Extensions"], ["stats", "Statistiques", "Statistics"], ["disk", "Disque", "Disk"], ["about", "À propos", "About"]];
+const STABS = [["appearance", "Apparence", "Appearance"], ["ingame", "En jeu", "In game"], ["defaults", "Valeurs par défaut", "Game defaults"], ["artworks", "Illustrations", "Artwork"], ["saves", "Sauvegardes", "Saves"], ["providers", "Boutiques & outils", "Stores & tools"], ["extensions", "Extensions", "Extensions"], ["stats", "Statistiques", "Statistics"], ["disk", "Disque", "Disk"], ["about", "À propos", "About"]];
 
 function extensionDate(ts) {
   if (!ts) return "";

@@ -1,0 +1,48 @@
+name: Signaler un bug
+description: Un comportement inattendu dans Quark
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: Merci d'inclure la sortie de `quark --doctor`, sans clé API ni chemin privé.
+  - type: input
+    id: version
+    attributes:
+      label: Version de Quark
+      placeholder: "2.2.5"
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Distribution et version
+      placeholder: "Ubuntu 24.04, GNOME 46, Wayland"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Étapes de reproduction
+      placeholder: |
+        1. Ouvrir …
+        2. Cliquer sur …
+        3. Observer …
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Résultat attendu
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Sortie de `quark --doctor`
+      render: text
+  - type: textarea
+    id: logs
+    attributes:
+      label: Journaux ou capture
+      description: Le journal de session se trouve dans ~/.local/share/quark/logs/<jeu>/session.log.
+      render: text

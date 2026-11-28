@@ -1144,6 +1144,8 @@ pub struct Settings {
     /// Migration du préfixe par défaut : il a été recopié une fois dans les
     /// jeux qui n'avaient encore ni préfixe propre ni préfixe d'installation.
     pub prefix_defaults_migrated: bool,
+    /// Version du schéma de configuration. Sert aux migrations idempotentes.
+    pub schema_version: u32,
     /// Vérifie et installe automatiquement les mises à jour au démarrage.
     /// Désactivable dans « À propos » ; les binaires de développement et les
     /// installations en lecture seule sont ignorés.
@@ -1234,6 +1236,7 @@ impl Default for Settings {
             default_env: Vec::new(),
             defaults_migrated: false,
             prefix_defaults_migrated: false,
+            schema_version: 0,
             auto_update: false,
             tray_icon: true,
             screenshot_key: "F12".to_string(),
@@ -1467,6 +1470,10 @@ pub struct Game {
     pub installations: Vec<Installation>,
     /// Édition utilisée par « Jouer ». Vide = la première installation.
     pub active_installation: Option<String>,
+    /// Clés de réglages qui suivent encore les valeurs globales de
+    /// « Valeurs par défaut des jeux ». Une clé absente est personnalisée.
+    #[serde(default)]
+    pub inherited: Vec<String>,
 }
 
 impl Default for Game {
@@ -1502,8 +1509,29 @@ impl Default for Game {
             sessions: Vec::new(),
             installations: Vec::new(),
             active_installation: None,
+            inherited: Vec::new(),
         }
     }
+}
+
+fn envs_equal(left: &[EnvVar], right: &[EnvVar]) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut used = vec![false; right.len()];
+    left.iter().all(|variable| {
+        let found = right
+            .iter()
+            .enumerate()
+            .find(|(index, other)| !used[*index] && *other == variable);
+        match found {
+            Some((index, _)) => {
+                used[index] = true;
+                true
+            }
+            None => false,
+        }
+    })
 }
 
 /// Préfixe automatique d'une installation supplémentaire.
@@ -1550,6 +1578,144 @@ impl Game {
 
     pub fn exe_path(&self) -> PathBuf {
         PathBuf::from(expand_tilde(&self.exe))
+    }
+
+    pub fn inherits(&self, key: &str) -> bool {
+        self.inherited.iter().any(|current| current == key)
+    }
+
+    fn set_inherited(&mut self, key: &str, inherited: bool) {
+        let present = self.inherits(key);
+        match (inherited, present) {
+            (true, false) => self.inherited.push(key.to_string()),
+            (false, true) => self.inherited.retain(|current| current != key),
+            _ => {}
+        }
+    }
+
+    /// Valeurs réellement utilisées au lancement. Les champs marqués comme
+    /// hérités sont remplacés par les valeurs globales sans modifier le JSON
+    /// du jeu, ce qui permet de changer un défaut pour tous les jeux qui le
+    /// suivent.
+    pub fn effective(&self, settings: &Settings) -> Game {
+        let mut game = self.clone();
+        if self.inherits("args") {
+            game.args = settings.default_args.clone();
+        }
+        if self.inherits("proton") {
+            game.proton = settings
+                .default_proton
+                .clone()
+                .map(ProtonMode::Runtime)
+                .unwrap_or(ProtonMode::Default);
+        }
+        if self.inherits("prefix") {
+            game.prefix = settings.default_prefix.clone();
+        }
+        if self.inherits("anticheat") {
+            game.anticheat = settings.default_anticheat;
+        }
+        if self.inherits("umu") {
+            game.umu = settings.default_umu;
+        }
+        if self.inherits("proton_log") {
+            game.proton_log = settings.default_proton_log;
+        }
+        for (key, apply) in [
+            ("launch.gamemode", 0usize),
+            ("launch.mangohud", 1),
+            ("launch.gamescope", 2),
+            ("launch.gamescope_width", 3),
+            ("launch.gamescope_height", 4),
+            ("launch.gamescope_fsr", 5),
+            ("launch.gamescope_fps", 6),
+            ("launch.prime", 7),
+            ("launch.wrapper", 8),
+        ] {
+            if !self.inherits(key) {
+                continue;
+            }
+            match apply {
+                0 => game.launch.gamemode = settings.default_launch.gamemode,
+                1 => game.launch.mangohud = settings.default_launch.mangohud,
+                2 => game.launch.gamescope = settings.default_launch.gamescope,
+                3 => game.launch.gamescope_width = settings.default_launch.gamescope_width,
+                4 => game.launch.gamescope_height = settings.default_launch.gamescope_height,
+                5 => game.launch.gamescope_fsr = settings.default_launch.gamescope_fsr,
+                6 => game.launch.gamescope_fps = settings.default_launch.gamescope_fps,
+                7 => game.launch.prime = settings.default_launch.prime,
+                _ => game.launch.wrapper = settings.default_launch.wrapper.clone(),
+            }
+        }
+        if self.inherits("env") {
+            game.env = settings.default_env.clone();
+        }
+        game
+    }
+
+    fn inheritance_state(&self, settings: &Settings) -> Vec<(&'static str, bool)> {
+        let proton_default = settings
+            .default_proton
+            .clone()
+            .map(ProtonMode::Runtime)
+            .unwrap_or(ProtonMode::Default);
+        let launch = &settings.default_launch;
+        vec![
+            ("args", self.args.trim() == settings.default_args.trim()),
+            ("proton", self.proton == proton_default),
+            ("prefix", self.prefix == settings.default_prefix),
+            ("anticheat", self.anticheat == settings.default_anticheat),
+            ("umu", self.umu == settings.default_umu),
+            ("proton_log", self.proton_log == settings.default_proton_log),
+            ("launch.gamemode", self.launch.gamemode == launch.gamemode),
+            ("launch.mangohud", self.launch.mangohud == launch.mangohud),
+            (
+                "launch.gamescope",
+                self.launch.gamescope == launch.gamescope,
+            ),
+            (
+                "launch.gamescope_width",
+                self.launch.gamescope_width == launch.gamescope_width,
+            ),
+            (
+                "launch.gamescope_height",
+                self.launch.gamescope_height == launch.gamescope_height,
+            ),
+            (
+                "launch.gamescope_fsr",
+                self.launch.gamescope_fsr == launch.gamescope_fsr,
+            ),
+            (
+                "launch.gamescope_fps",
+                self.launch.gamescope_fps == launch.gamescope_fps,
+            ),
+            ("launch.prime", self.launch.prime == launch.prime),
+            ("launch.wrapper", self.launch.wrapper == launch.wrapper),
+            ("env", envs_equal(&self.env, &settings.default_env)),
+        ]
+    }
+
+    /// Recalcule toutes les clés héritées. Réservé à la migration d'une
+    /// ancienne configuration : après un changement de défaut global, la valeur
+    /// stockée d'un jeu hérité est périmée et ne doit pas être comparée.
+    pub fn refresh_inherited(&mut self, settings: &Settings) {
+        for (key, equal) in self.inheritance_state(settings) {
+            self.set_inherited(key, equal);
+        }
+    }
+
+    /// Recalcule seulement les clés modifiées par l'utilisateur. Les autres
+    /// clés héritées restent héritées même si leur copie stockée date d'un
+    /// ancien défaut global ; une clé non héritée qui devient égale au défaut
+    /// est rattachée à l'héritage.
+    pub fn refresh_inherited_touched(&mut self, settings: &Settings, touched: &[String]) {
+        for (key, equal) in self.inheritance_state(settings) {
+            if touched.iter().any(|current| current.as_str() == key) {
+                self.set_inherited(key, equal);
+            } else if !self.inherits(key) && equal {
+                self.set_inherited(key, true);
+            }
+        }
     }
 
     /// Installation actuellement sélectionnée pour le lancement.
@@ -2070,17 +2236,49 @@ impl Library {
                 game.install_root = Some(root.clone());
             }
         }
-        if self.settings.defaults_migrated {
-            return;
-        }
-        if !self.settings.default_env.is_empty() {
-            for game in &mut self.games {
-                if game.env.is_empty() {
-                    game.env = self.settings.default_env.clone();
+        if !self.settings.defaults_migrated {
+            if !self.settings.default_env.is_empty() {
+                for game in &mut self.games {
+                    if game.env.is_empty() {
+                        game.env = self.settings.default_env.clone();
+                    }
                 }
             }
+            self.settings.defaults_migrated = true;
         }
-        self.settings.defaults_migrated = true;
+        self.migrate_inheritance();
+    }
+
+    /// Passe les réglages de jeu au modèle d'héritage global → jeu.
+    ///
+    /// Une sauvegarde est écrite avant la première migration. Les valeurs qui
+    /// étaient égales au défaut global deviennent « héritées » ; les autres
+    /// restent personnalisées. Un jeu sans clé héritée garde exactement son
+    /// lancement précédent.
+    fn migrate_inheritance(&mut self) {
+        const CURRENT_SCHEMA: u32 = 2;
+        if self.settings.schema_version >= CURRENT_SCHEMA {
+            return;
+        }
+        let path = config_path();
+        if path.is_file() {
+            let backup = config_dir().join(format!(
+                "config.json.bak-{}-{}",
+                env!("CARGO_PKG_VERSION"),
+                now_ts()
+            ));
+            if let Err(error) = std::fs::copy(&path, &backup) {
+                eprintln!(
+                    "[quark] sauvegarde de configuration impossible ({}) : {error}",
+                    backup.display()
+                );
+            }
+        }
+        let settings = self.settings.clone();
+        for game in &mut self.games {
+            game.refresh_inherited(&settings);
+        }
+        self.settings.schema_version = CURRENT_SCHEMA;
     }
 
     /// Relie les fiches de boutique aux installations de la bibliothèque
@@ -3422,5 +3620,144 @@ mod tests {
         lib.settings.extension_sources.push(LEGACY.to_string());
         lib.migrate_defaults();
         assert_eq!(lib.settings.extension_sources.len(), 2);
+    }
+
+    #[test]
+    fn un_jeu_herite_suit_le_defaut_global() {
+        let mut settings = Settings {
+            default_args: "--plein-ecran".to_string(),
+            default_umu: true,
+            ..Settings::default()
+        };
+        settings.default_launch.gamemode = true;
+        let mut game = Game::new("Hérité", "/tmp/herite");
+        game.args = settings.default_args.clone();
+        game.umu = settings.default_umu;
+        game.launch = settings.default_launch.clone();
+        game.refresh_inherited(&settings);
+        assert!(game.inherits("args"));
+        assert!(game.inherits("umu"));
+        assert!(game.inherits("launch.gamemode"));
+
+        settings.default_args = "--sans-bordure".to_string();
+        settings.default_umu = false;
+        settings.default_launch.gamemode = false;
+        let effective = game.effective(&settings);
+        assert_eq!(effective.args, "--sans-bordure");
+        assert!(!effective.umu);
+        assert!(!effective.launch.gamemode);
+    }
+
+    #[test]
+    fn un_jeu_personnalise_ne_suit_pas_le_defaut_global() {
+        let mut settings = Settings {
+            default_args: "--defaut".to_string(),
+            ..Settings::default()
+        };
+        let game = Game {
+            args: "--mon-argument".to_string(),
+            inherited: Vec::new(),
+            ..Game::new("Perso", "/tmp/perso")
+        };
+        settings.default_args = "--autre".to_string();
+        assert_eq!(game.effective(&settings).args, "--mon-argument");
+    }
+
+    #[test]
+    fn les_valeurs_egales_au_defaut_deviennent_heritees() {
+        let settings = Settings {
+            default_proton_log: true,
+            default_anticheat: AnticheatMode::BattlEye,
+            ..Settings::default()
+        };
+        let mut game = Game::new("Ancien", "/tmp/ancien");
+        game.proton_log = true;
+        game.anticheat = AnticheatMode::BattlEye;
+        game.umu = true;
+        game.refresh_inherited(&settings);
+        assert!(game.inherits("proton_log"));
+        assert!(game.inherits("anticheat"));
+        assert!(!game.inherits("umu"));
+    }
+
+    #[test]
+    fn un_jeu_herite_reprend_la_liste_globale_des_variables() {
+        let mut settings = Settings {
+            default_env: vec![EnvVar::new("GLOBAL", "1")],
+            ..Settings::default()
+        };
+        let mut game = Game::new("Env", "/tmp/env");
+        game.env = settings.default_env.clone();
+        game.refresh_inherited(&settings);
+        assert!(game.inherits("env"));
+        settings.default_env = vec![EnvVar::new("GLOBAL", "2")];
+        assert_eq!(game.effective(&settings).env, settings.default_env);
+
+        game.env = vec![EnvVar::new("PERSO", "1")];
+        game.refresh_inherited_touched(&settings, &["env".to_string()]);
+        assert!(!game.inherits("env"));
+        assert_eq!(game.effective(&settings).env.len(), 1);
+    }
+
+    #[test]
+    fn une_valeur_heritee_perimee_reste_heritee_hors_modification() {
+        let mut settings = Settings {
+            default_args: "--avant".to_string(),
+            ..Settings::default()
+        };
+        let mut game = Game::new("Hérité", "/tmp/herite");
+        game.args = settings.default_args.clone();
+        game.refresh_inherited(&settings);
+        settings.default_args = "--apres".to_string();
+        game.refresh_inherited_touched(&settings, &[]);
+        assert!(game.inherits("args"));
+        assert_eq!(game.effective(&settings).args, "--apres");
+    }
+
+    #[test]
+    fn modifier_une_valeur_heritee_la_personnalise() {
+        let settings = Settings {
+            default_args: "--defaut".to_string(),
+            ..Settings::default()
+        };
+        let mut game = Game::new("Hérité", "/tmp/herite");
+        game.args = settings.default_args.clone();
+        game.refresh_inherited(&settings);
+        game.args = "--perso".to_string();
+        game.refresh_inherited_touched(&settings, &["args".to_string()]);
+        assert!(!game.inherits("args"));
+        assert_eq!(game.effective(&settings).args, "--perso");
+        game.args = settings.default_args.clone();
+        game.refresh_inherited_touched(&settings, &["args".to_string()]);
+        assert!(game.inherits("args"));
+    }
+
+    #[test]
+    fn une_liste_avec_doublon_n_est_pas_egale_a_une_liste_differente() {
+        let mut settings = Settings {
+            default_env: vec![EnvVar::new("A", "1"), EnvVar::new("A", "1")],
+            ..Settings::default()
+        };
+        let mut game = Game::new("Doublon", "/tmp/doublon");
+        game.env = vec![EnvVar::new("A", "1"), EnvVar::new("B", "2")];
+        game.refresh_inherited(&settings);
+        assert!(!game.inherits("env"));
+        settings.default_env = vec![EnvVar::new("A", "1"), EnvVar::new("A", "1")];
+        game.env = settings.default_env.clone();
+        game.refresh_inherited(&settings);
+        assert!(game.inherits("env"));
+    }
+
+    #[test]
+    fn ajuster_un_champ_non_modifie_le_rattache_au_defaut() {
+        let settings = Settings {
+            default_args: "--defaut".to_string(),
+            ..Settings::default()
+        };
+        let mut game = Game::new("Rattache", "/tmp/rattache");
+        game.args = settings.default_args.clone();
+        assert!(!game.inherits("args"));
+        game.refresh_inherited_touched(&settings, &[]);
+        assert!(game.inherits("args"));
     }
 }

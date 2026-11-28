@@ -94,6 +94,8 @@ h1{font:700 46px/1.05 Archivo;letter-spacing:-.03em;text-shadow:0 4px 24px #000a
 h3{font:700 10.5px Archivo;letter-spacing:.14em;text-transform:uppercase;color:var(--text-faint);margin-bottom:12px;display:flex;justify-content:space-between;align-items:center}h3.blue{color:var(--accent)}h3 span{letter-spacing:0;text-transform:none;font-weight:500}
 .kv{display:flex;justify-content:space-between;gap:14px;padding:5px 0;font-size:13px}.kv span{color:var(--text-dim)}.kv b{font-weight:500;text-align:right}.kv b.path{word-break:break-all;font-size:12px;max-width:62%;user-select:text}
 .hr{height:1px;background:var(--border);margin:14px 0}.dim{color:var(--text-faint)}
+.ireset{border:0;background:none;color:var(--accent);font:inherit;font-size:11px;padding:0;margin-left:6px;cursor:pointer}
+.idot{display:inline-block;width:5px;height:5px;border-radius:50%;background:var(--accent);opacity:.7;margin-left:6px;vertical-align:middle}
 .lnk{color:var(--accent);margin-top:8px;font-size:13px;text-decoration:underline;text-underline-offset:3px}
 .newshead{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}.newshead h3{margin:0}
 details.news{padding:14px 4px;border-bottom:1px solid var(--border)}details.news summary{list-style:none;cursor:pointer}details.news summary::-webkit-details-marker{display:none}
