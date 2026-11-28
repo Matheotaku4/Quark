@@ -470,7 +470,21 @@ function itchKeyModal() {
   modal(`<h2>itch.io</h2><p class="desc">${esc(t("pv.itchHint"))}</p>
     <label class="fl"><span>${esc(t("pv.itchKey"))}</span><input type="text" id="itch-key" autocomplete="off" spellcheck="false"></label>
     ${foot(t("x.save"))}`);
-  $("#ok").onclick = () => run(async () => { await invoke("provider_save_credentials", { provider: "itch", key: $("#itch-key").value.trim(), account: null }); closeModal(); await providersLoad(true); toast(t("toast.saved")); });
+  $("#ok").onclick = () => run(async () => {
+    const key = $("#itch-key").value.trim();
+    if (!key) return toast(t("pv.codeRequired"), true);
+    const button = $("#ok");
+    button.disabled = true; button.textContent = t("log.loading");
+    try {
+      await invoke("provider_test_credentials", { provider: "itch", key });
+      await invoke("provider_save_credentials", { provider: "itch", key, account: null });
+      await invoke("provider_sync", { provider: "itch" });
+      closeModal(); await providersLoad(true); renderAll(); toast(t("pv.synced"));
+    } catch (e) {
+      button.disabled = false; button.textContent = t("x.save");
+      toast(String(e), true);
+    }
+  });
 }
 
 function installProviderModal(provider, productId) {

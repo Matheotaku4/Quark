@@ -11,7 +11,7 @@ fast, modern interface.
 
 <p align="center"><sub>Home: continue playing, browse the library, launch in one click.</sub></p>
 
-**Version 2.2.4** · **Linux x86_64** · **MIT licence**
+**Version 2.2.5** · **Linux x86_64** · **MIT licence**
 
 **Website:** [matheotaku4.github.io/Quark](https://matheotaku4.github.io/Quark/) ·
 **Documentation:** [GitHub Wiki](https://github.com/Matheotaku4/Quark/wiki) ·
@@ -35,30 +35,34 @@ French, Spanish, German, Portuguese and Russian are available in the app.
 | **First launch:** language, theme and startup page | **Home:** continue playing, browse the library |
 | ![Welcome guide](docs/images/onboarding-en.png) | ![Quark home page](docs/images/home-en.png) |
 
-## What's new in 2.2.4
+## What's new in 2.2.5
 
-- **The 2.1.1 interface stays.** Flat library layout, game list on the left and
-  game page on the right; no stylesheet or markup redesign.
-- **Store, media and artwork images render again.** The strict CSP now allows
-  Steam and SteamGridDB artwork through `img-src`, `media-src` and
-  `connect-src`, including trailer playback and custom artwork previews.
-- **Search extensions are opt-in.** No site is preinstalled: site search stays
-  empty until you add an HTTPS manifest in **Settings → Extensions**. A manifest
-  can describe any public site with a generic JSON or HTML driver, including
-  sites Quark does not know.
-- **Extensions stay data only.** Add, refresh or remove manifests in
-  **Settings → Extensions**. Quark never runs extension code.
-- **No silent downloads.** Quark reads search pages only and opens results in
-  your browser.
+- **Game defaults are now inherited.** The **Valeurs par défaut des jeux** page
+  defines global launch defaults. A game that follows them updates when you
+  change a default; a game that diverges keeps its own value. The game settings
+  dialog marks each row **Hérité** or offers a **Défaut** action to return to
+  inheritance.
+- **The 2.1.1 interface stays.** Library list on the left, game page on the
+  right; only the settings pages changed.
+- **itch.io works end to end.** Saving an API key now verifies the account,
+  stores the key and synchronizes the owned library in one action. Rejected
+  keys and HTTP errors are reported instead of failing silently.
+- **Safer releases.** The release workflow runs only on `v*` tags, after a
+  separate format, Clippy and test job. A plain push to `main` never publishes.
+- **Aligned versions.** `Cargo.toml`, `quark-tauri/Cargo.toml` and
+  `tauri.conf.json` are checked in CI, with `tools/bump-version.sh` to update
+  them together.
+- **`quark --doctor`** reports the session type, Proton runtimes and the tools
+  Quark can use.
 
-This is the **2.2.4** documentation. Older release notes are kept on the GitHub
+This is the **2.2.5** documentation. Older release notes are kept on the GitHub
 releases page; `docs/release-notes.md` only describes the release currently
 being published.
 
 ## Table of contents
 
 1. [Preview](#preview)
-2. [What's new in 2.2.4](#whats-new-in-224)
+2. [What's new in 2.2.5](#whats-new-in-225)
 3. [What Quark does](#what-quark-does)
 4. [Installation](#installation)
 5. [First launch](#first-launch)
@@ -118,8 +122,8 @@ Download `quark-<version>-linux-x86_64.tar.gz` and its `.sha256` file from the
 then verify and unpack it:
 
 ```bash
-sha256sum -c quark-2.2.4-linux-x86_64.tar.gz.sha256
-tar -xzf quark-2.2.4-linux-x86_64.tar.gz
+sha256sum -c quark-2.2.5-linux-x86_64.tar.gz.sha256
+tar -xzf quark-2.2.5-linux-x86_64.tar.gz
 ./quark/quark
 ```
 
@@ -180,7 +184,7 @@ update never shows it unexpectedly.
    private file and never sent to a Quark server.
 3. Add a game with the **+** button, import the installed Steam library, or open
    **Stores** to browse what you own.
-4. Pick a Proton runtime in **Settings → New games** if the automatic choice is
+4. Pick a Proton runtime in **Settings → Game defaults** if the automatic choice is
    not what you want. Every game can override it.
 
 ## Interface
@@ -414,7 +418,7 @@ content scrolls independently and `Esc` or the top-right **×** closes the page.
   carousel, notification icon.
 - **In game:** screenshot shortcut, achievement display and cloud-save
   toggle.
-- **New games:** defaults copied into each newly added game.
+- **Game defaults:** global launch, compatibility and environment values.
 - **Artwork:** image sources, SteamGridDB key and cache.
 - **Saves:** local snapshots and Ludusavi.
 - **Stores & tools:** sync, accounts, managed tools and the EOS overlay.
@@ -426,10 +430,12 @@ content scrolls independently and `Esc` or the top-right **×** closes the page.
 **Appearance** contains the startup page, interface language, 13-theme grid,
 interface size controls, default view, default game tab, home carousel and
 notification icon. **In game** contains the screenshot
-shortcut, achievement display and cloud-save toggle. **New games** contains the values copied into
-each newly added game (prefix, install folder, arguments, runtime, anti-cheat,
-launch options, environment variables). These are defaults, not global
-settings: changing one never modifies an existing game.
+shortcut, achievement display and cloud-save toggle. **Valeurs par défaut des
+jeux** contains the global launch defaults (prefix, install folder, arguments,
+runtime, anti-cheat, launch options, environment variables). A game inherits
+these values until you customize the matching field in its settings dialog;
+changing a default then updates every game that still inherits it. The dialog
+marks inherited rows and offers **Défaut** to return to the global value.
 
 **Stores & tools** contains synchronization, accounts, managed tool
 installation and the actions that require a store session. **Statistics**
@@ -453,26 +459,22 @@ quark                     Open the launcher
 quark --doctor            Check the local environment
 quark launch <game>       Launch a game without opening the UI
 quark list                List the library for scripts
-quark --search <query>    Search Steam / SteamGridDB without opening the UI
-quark --fetch <name>      Search a title and download its artwork
-quark --news <appid|name> Read the Steam news feed
-quark --scan <folder>     Scan a folder for games
-quark --update            Check and download the latest release archive
-quark --ui <file.png>     Render the interface off-screen (no display needed)
-quark --tray              Run the notification-icon process
+quark --demo              Open a temporary demo library
+quark --demo-empty        Open the demo with an empty library
+quark --deck              Open the demo in Deck layout
+quark --version           Print the version
+quark --help              Print this help
 ```
 
 `quark launch` matches an exact title first, then a case-insensitive substring,
 and exits with code 1 when the title is ambiguous or unknown. `quark list` prints
-the status and playtime of every game.
+the status and playtime of every game. `--demo` uses a temporary configuration
+and never reads or writes the real library.
 
-`--ui` accepts `--demo`, `--view`, `--group`, `--tab`, `--theme`, `--lang`,
-`--select`, `--dialog`, `--size`, `--frames`, `--hover`, `--click` and `--key`;
-`--demo` uses a temporary configuration and never reads or writes the real
-library. `--group` accepts `status`, `store`, `genre`, `year` or
-`none`; `--lang` accepts `fr`, `en`, `de`, `es` or `pt`.
-`--dialog` includes `onboarding`, `onboarding-settings` and `whats-new` for the
-new screens.
+`--doctor` reports the session type (X11, Wayland or console), the detected
+Proton runtimes and whether `python3`, Steam, Legendary, gogdl, Ludusavi,
+GameMode, MangoHud, umu-launcher, gamescope and Wine are available. Paste its
+output into a bug report.
 
 ## Files, data and privacy
 
@@ -515,8 +517,11 @@ quark-tauri/
   icons/              window and application icons
   tauri.conf.json     window, security and bundle configuration
 assets/i18n/         French source plus English, Spanish, German, Portuguese and Russian
+CHANGELOG.md        version history
+SECURITY.md         supported versions and vulnerability reporting
 docs/
   release-notes.md    notes for the current release only
+  verification/       before/after screenshots for UI-sensitive releases
 site/                 static landing page published by GitHub Pages
 wiki/                 GitHub Wiki source: guides, Proton variables, help
 .github/workflows/

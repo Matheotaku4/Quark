@@ -256,6 +256,8 @@ Object.assign(I18N.es, {
   "x.view": "Vista", "x.add": "Añadir un juego", "x.soon": "Próximamente", "x.soonBody": "Esta pantalla llega en el próximo lote del port.", "x.sessions": "Sesiones", "x.allStatuses": "Todos los estados",
   "x.allGenres": "Todos los géneros", "x.allTags": "Todas las etiquetas", "x.favOnly": "Solo favoritos", "x.reset": "Restablecer", "x.continue": "Continuar", "x.favorites": "Favoritos", "x.backlog": "Pendientes",
   "x.save": "Guardar", "x.general": "General", "x.proton": "Proton", "x.env": "Variables", "x.data": "Datos", "x.dll": "DLL overrides", "x.settingsTab": "Ajustes",
+  "x.inherited": "Heredado", "x.useDefault": "Predeterminado", "x.envInherited": "Este juego sigue la lista global de variables.", "x.envCustom": "Este juego usa su propia lista de variables.",
+  "x.inheritHint": "Los campos marcados con un punto siguen los valores predeterminados. «Predeterminado» restaura el vínculo.",
   "x.noEnv": "Ninguna variable.", "x.addVar": "Añadir una variable", "x.addDll": "Añadir una DLL", "x.noDll": "Sin overrides.", "x.native": "native", "x.builtin": "builtin",
   "x.updateInstall": "Instalar y reiniciar", "x.updateInstalling": "Descargando y verificando…",
 });
@@ -268,6 +270,8 @@ Object.assign(I18N.de, {
   "x.view": "Ansicht", "x.add": "Spiel hinzufügen", "x.soon": "Demnächst", "x.soonBody": "Dieser Bildschirm kommt im nächsten Portierungsschritt.", "x.sessions": "Sitzungen", "x.allStatuses": "Alle Status",
   "x.allGenres": "Alle Genres", "x.allTags": "Alle Tags", "x.favOnly": "Nur Favoriten", "x.reset": "Zurücksetzen", "x.continue": "Weiter", "x.favorites": "Favoriten", "x.backlog": "Warteliste",
   "x.save": "Speichern", "x.general": "Allgemein", "x.proton": "Proton", "x.env": "Variablen", "x.data": "Daten", "x.dll": "DLL overrides", "x.settingsTab": "Einstellungen",
+  "x.inherited": "Geerbt", "x.useDefault": "Standard", "x.envInherited": "Dieses Spiel folgt der globalen Variablenliste.", "x.envCustom": "Dieses Spiel verwendet eine eigene Variablenliste.",
+  "x.inheritHint": "Felder mit einem Punkt folgen den Spielstandards. „Standard“ stellt die Verbindung wieder her.",
   "x.noEnv": "Keine Variablen.", "x.addVar": "Variable hinzufügen", "x.addDll": "DLL hinzufügen", "x.noDll": "Keine Overrides.", "x.native": "native", "x.builtin": "builtin",
   "x.updateInstall": "Installieren und neu starten", "x.updateInstalling": "Herunterladen und prüfen…",
 });
@@ -280,6 +284,8 @@ Object.assign(I18N.pt, {
   "x.view": "Visualização", "x.add": "Adicionar um jogo", "x.soon": "Em breve", "x.soonBody": "Esta tela chega no próximo lote do port.", "x.sessions": "Sessões", "x.allStatuses": "Todos os estados",
   "x.allGenres": "Todos os gêneros", "x.allTags": "Todas as tags", "x.favOnly": "Somente favoritos", "x.reset": "Redefinir", "x.continue": "Continuar", "x.favorites": "Favoritos", "x.backlog": "Pendentes",
   "x.save": "Salvar", "x.general": "Geral", "x.proton": "Proton", "x.env": "Variáveis", "x.data": "Dados", "x.dll": "DLL overrides", "x.settingsTab": "Configurações",
+  "x.inherited": "Herdado", "x.useDefault": "Padrão", "x.envInherited": "Este jogo segue a lista global de variáveis.", "x.envCustom": "Este jogo usa sua própria lista de variáveis.",
+  "x.inheritHint": "Os campos marcados com um ponto seguem os padrões. «Padrão» restaura o vínculo.",
   "x.noEnv": "Nenhuma variável.", "x.addVar": "Adicionar uma variável", "x.addDll": "Adicionar uma DLL", "x.noDll": "Nenhum override.", "x.native": "native", "x.builtin": "builtin",
   "x.updateInstall": "Instalar e reiniciar", "x.updateInstalling": "Baixando e verificando…",
 });

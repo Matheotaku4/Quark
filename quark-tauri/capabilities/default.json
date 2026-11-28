@@ -50,6 +50,7 @@
     "allow-provider-install",
     "allow-provider-login",
     "allow-provider-save-credentials",
+    "allow-provider-test-credentials",
     "allow-provider-sync",
     "allow-provider-tool-install",
     "allow-provider-uninstall",

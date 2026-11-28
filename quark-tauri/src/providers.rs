@@ -5,7 +5,7 @@
 //! adoption d'un jeu de boutique dans la bibliothèque Quark.
 
 use super::{game_dto, lock, persist, AppState, GameDto};
-use quark::config::{self, AssetKind, Game, Settings};
+use quark::config::{self, AssetKind, Game, ProtonMode, Settings};
 use quark::providers::{
     self, credentials, epic_account, epic_library, gog, itch, legendary,
     model::{InstallState, Provider, ProviderGame, ProviderGameKey},
@@ -513,6 +513,14 @@ fn sync_provider(
                 .as_deref()
                 .ok_or_else(|| "Ajoute une clé API itch.io dans Boutiques & outils.".to_string())?;
             let owned = itch::library(key, now)?;
+            if owned.is_empty() {
+                // Ne pas effacer une bibliothèque déjà synchronisée sur une
+                // réponse vide inattendue : on informe et on garde le cache.
+                return Ok((
+                    existing.to_vec(),
+                    Some("itch.io ne renvoie aucun jeu possédé pour cette clé.".to_string()),
+                ));
+            }
             Ok((itch::merge_itch(existing, &owned), None))
         }
     }
@@ -601,6 +609,24 @@ pub fn provider_disconnect(
         }
     }
     Ok(providers_dto(&state, None))
+}
+
+#[tauri::command]
+pub async fn provider_test_credentials(
+    provider: String,
+    key: Option<String>,
+) -> Result<String, String> {
+    let provider: Provider = serde_json::from_value(serde_json::Value::String(provider.clone()))
+        .map_err(|_| format!("Boutique inconnue : {provider}"))?;
+    let key = key.unwrap_or_default().trim().to_string();
+    tauri::async_runtime::spawn_blocking(move || match provider {
+        Provider::Itch => itch::check(&key).map(|name| format!("Compte itch.io : {name}")),
+        Provider::Steam | Provider::Epic | Provider::Gog => {
+            Err("Cette vérification concerne itch.io.".to_string())
+        }
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -1150,16 +1176,19 @@ pub fn provider_adopt(
                 .map(|path| path.display().to_string())
                 .unwrap_or_default(),
         );
-        game.args = settings.default_args.trim().to_string();
-        game.prefix = settings
-            .default_prefix
+        game.args = settings.default_args.clone();
+        game.proton = settings
+            .default_proton
             .clone()
-            .filter(|prefix| !prefix.trim().is_empty());
+            .map(ProtonMode::Runtime)
+            .unwrap_or_default();
+        game.prefix = settings.default_prefix.clone();
         game.anticheat = settings.default_anticheat;
         game.launch = settings.default_launch.clone();
         game.proton_log = settings.default_proton_log;
         game.umu = settings.default_umu;
-        game.env = Vec::new();
+        game.env = settings.default_env.clone();
+        game.refresh_inherited(&settings);
         if let Some(cover) = providers::covers::cached(&key) {
             game.artwork.set(AssetKind::Cover, cover);
         }
@@ -1242,16 +1271,19 @@ pub fn steam_import(state: State<'_, AppState>, app_ids: Vec<u32>) -> Result<Vec
                 .unwrap_or_default(),
         );
         game.steam_app_id = Some(candidate.app_id);
-        game.args = settings.default_args.trim().to_string();
-        game.prefix = settings
-            .default_prefix
+        game.args = settings.default_args.clone();
+        game.proton = settings
+            .default_proton
             .clone()
-            .filter(|prefix| !prefix.trim().is_empty());
+            .map(ProtonMode::Runtime)
+            .unwrap_or_default();
+        game.prefix = settings.default_prefix.clone();
         game.anticheat = settings.default_anticheat;
         game.launch = settings.default_launch.clone();
         game.proton_log = settings.default_proton_log;
         game.umu = settings.default_umu;
         game.env = settings.default_env.clone();
+        game.refresh_inherited(&settings);
         added.push(game);
     }
     library.games.extend(added.iter().cloned());

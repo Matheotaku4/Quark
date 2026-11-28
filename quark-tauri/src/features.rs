@@ -52,13 +52,65 @@ pub fn patch_settings_raw(state: State<'_, AppState>, patch: Value) -> Result<Va
     Ok(current)
 }
 
+fn game_defaults(settings: &Settings) -> Value {
+    let proton = match &settings.default_proton {
+        Some(runtime) => serde_json::json!({ "mode": "runtime", "runtime": runtime }),
+        None => serde_json::json!({ "mode": "default" }),
+    };
+    serde_json::json!({
+        "args": settings.default_args,
+        "proton": proton,
+        "prefix": settings.default_prefix,
+        "anticheat": settings.default_anticheat,
+        "launch": settings.default_launch,
+        "umu": settings.default_umu,
+        "proton_log": settings.default_proton_log,
+        "env": settings.default_env,
+    })
+}
+
 #[tauri::command]
 pub fn get_game_raw(state: State<'_, AppState>, id: String) -> Result<Value, String> {
     let library = lock(&state.library);
     let game = library
         .get(&id)
         .ok_or_else(|| "Jeu introuvable".to_string())?;
-    serde_json::to_value(game).map_err(|error| error.to_string())
+    let mut value = serde_json::to_value(game.effective(&library.settings))
+        .map_err(|error| error.to_string())?;
+    if let Some(object) = value.as_object_mut() {
+        object.insert(
+            "quarkInherited".to_string(),
+            serde_json::json!(game.inherited),
+        );
+        object.insert(
+            "quarkDefaults".to_string(),
+            game_defaults(&library.settings),
+        );
+    }
+    Ok(value)
+}
+
+fn touched_inheritance_keys(patch: &Value) -> Vec<String> {
+    let Some(object) = patch.as_object() else {
+        return Vec::new();
+    };
+    let mut keys: Vec<String> = [
+        "args",
+        "proton",
+        "prefix",
+        "anticheat",
+        "umu",
+        "proton_log",
+        "env",
+    ]
+    .iter()
+    .filter(|key| object.contains_key(**key))
+    .map(|key| (*key).to_string())
+    .collect();
+    if let Some(launch) = object.get("launch").and_then(Value::as_object) {
+        keys.extend(launch.keys().map(|key| format!("launch.{key}")));
+    }
+    keys
 }
 
 #[tauri::command]
@@ -68,6 +120,8 @@ pub fn patch_game_raw(
     patch: Value,
 ) -> Result<GameDto, String> {
     let mut library = lock(&state.library);
+    let settings = library.settings.clone();
+    let touched = touched_inheritance_keys(&patch);
     let mut current = {
         let game = library
             .get(&id)
@@ -75,8 +129,9 @@ pub fn patch_game_raw(
         serde_json::to_value(game).map_err(|error| error.to_string())?
     };
     merge(&mut current, patch);
-    let next: Game =
+    let mut next: Game =
         serde_json::from_value(current).map_err(|error| format!("Réglage invalide : {error}"))?;
+    next.refresh_inherited_touched(&settings, &touched);
     *library
         .get_mut(&id)
         .ok_or_else(|| "Jeu introuvable".to_string())? = next;

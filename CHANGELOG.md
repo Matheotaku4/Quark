@@ -1,0 +1,110 @@
+# Changelog
+
+Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
+Le projet suit [SemVer](https://semver.org/lang/fr/).
+
+## [2.2.5] - 2026-11-28
+
+### Ajouté
+
+- Héritage global → jeu pour les arguments, Proton, préfixe, anti-triche, umu,
+  PROTON_LOG, options de lancement et variables d'environnement.
+- Indicateur d'héritage, bouton « Défaut » et réinitialisation dans les réglages
+  d'un jeu.
+- Migration idempotente de `config.json`, avec sauvegarde avant réécriture.
+- `quark --doctor` et scripts `tools/bump-version.sh`,
+  `tools/check-version.sh`.
+
+### Corrigé
+
+- La connexion itch.io vérifie, enregistre et synchronise la clé en une action ;
+  une réponse vide ne supprime plus le cache.
+- La release exige un tag `v*` et un job de tests vert avant compilation.
+- Les versions des trois manifestes sont alignées.
+
+### Interface
+
+- Interface 2.1.1 conservée : liste à gauche, fiche à droite. Seules les pages
+  de réglages évoluent.
+
+## [2.2.4] - 2026-11-28
+
+### Corrigé
+
+- Images de boutique, vignettes de médias et couvertures de recherche affichées
+  de nouveau.
+- CSP compatible avec les visuels distants.
+- Recherche multi-sites stable quand un dialogue est fermé.
+
+## [2.2.2] - 2026-11-28
+
+### Modifié
+
+- Retour définitif à l'interface 2.1.1.
+- Recherche par extensions désactivée par défaut.
+
+## [2.2.1] - 2026-11-27
+
+### Ajouté
+
+- Recherche par extensions configurable par manifeste HTTPS, sans exécution de
+  code distant.
+
+### Sécurité
+
+- Hôtes validés et recherche désactivée tant qu'aucune source n'est configurée.
+
+## [2.2.0] - 2026-11-27
+
+### Ajouté
+
+- Mises à jour signées, CSP stricte et permissions Tauri explicites.
+- Bibliothèque modernisée, sans animation permanente.
+
+### Sécurité
+
+- Échappement HTML systématique des valeurs distantes.
+
+## [2.1.1] - 2026-11-27
+
+### Corrigé
+
+- Recherche AnkerGames rétablie.
+- Lecture des dimensions WebP sans décodage complet et décodage borné.
+
+## [2.1.0] - 2026-11-26
+
+### Ajouté
+
+- Chargement progressif de « Mes jeux », filtres mémorisés et recherche
+  multi-sites avec erreurs par source.
+
+## [2.0.2] - 2026-11-26
+
+### Corrigé
+
+- Volume des bandes-annonces mémorisé et synchronisé avec les contrôles natifs.
+- Icône de notification et instance unique fiabilisées.
+
+## [2.0.1] - 2026-11-26
+
+### Ajouté
+
+- Interface affinée, personnalisation en deux onglets et traduction russe.
+
+## [2.0.0] - 2026-11-26
+
+### Modifié
+
+- Portage complet de l'interface vers Tauri 2 et iced.
+
+[2.2.5]: https://github.com/Matheotaku4/Quark/releases/tag/v2.2.5
+[2.2.4]: https://github.com/Matheotaku4/Quark/releases/tag/v2.2.4
+[2.2.2]: https://github.com/Matheotaku4/Quark/releases/tag/v2.2.2
+[2.2.1]: https://github.com/Matheotaku4/Quark/releases/tag/v2.2.1
+[2.2.0]: https://github.com/Matheotaku4/Quark/releases/tag/v2.2.0
+[2.1.1]: https://github.com/Matheotaku4/Quark/releases/tag/v2.1.1
+[2.1.0]: https://github.com/Matheotaku4/Quark/releases/tag/v2.1.0
+[2.0.2]: https://github.com/Matheotaku4/Quark/releases/tag/v2.0.2
+[2.0.1]: https://github.com/Matheotaku4/Quark/releases/tag/v2.0.1
+[2.0.0]: https://github.com/Matheotaku4/Quark/releases/tag/v2.0.0

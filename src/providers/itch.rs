@@ -40,19 +40,23 @@ fn api_get(
     let response = client()
         .get(format!("{API}{path}"))
         .bearer_auth(key)
+        .header(reqwest::header::ACCEPT, "application/json")
         .query(query)
         .timeout(Duration::from_secs(30))
         .send()
         .map_err(|_| "itch.io injoignable".to_string())?;
     let status = response.status();
     if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
-        return Err(
-            "itch.io a refusé la clé API : vérifie-la dans Paramètres → Boutiques & outils"
-                .to_string(),
-        );
+        let detail = response.text().unwrap_or_default();
+        let detail = api_error(&detail).unwrap_or_else(|| "clé refusée".to_string());
+        return Err(format!(
+            "itch.io a refusé la clé API ({detail}) : vérifie-la dans Paramètres → Boutiques & outils"
+        ));
     }
     if !status.is_success() {
-        return Err(format!("itch.io a répondu {status}"));
+        let detail = response.text().unwrap_or_default();
+        let detail = api_error(&detail).unwrap_or_else(|| status.to_string());
+        return Err(format!("itch.io a répondu {detail}"));
     }
     Ok(response)
 }
@@ -75,6 +79,20 @@ fn api_error(body: &str) -> Option<String> {
         .filter(|message| !message.is_empty())
         .collect();
     (!messages.is_empty()).then(|| messages.join(" · "))
+}
+
+/// Vérifie une clé et renvoie le nom du compte itch.io. Sert au bouton
+/// « Enregistrer » avant de persister une clé refusée.
+pub fn check(api_key: &str) -> Result<String, String> {
+    let response = api_get(api_key, "/profile", &[])?;
+    let root = read_json(response, "profil itch.io")?;
+    let user = root.get("user").unwrap_or(&root);
+    let name = ["display_name", "username"]
+        .iter()
+        .find_map(|key| user.get(*key).and_then(Value::as_str))
+        .map(str::trim)
+        .filter(|name| !name.is_empty());
+    Ok(name.unwrap_or("compte itch.io").to_string())
 }
 
 fn read_json(response: reqwest::blocking::Response, label: &str) -> Result<Value, String> {
@@ -192,8 +210,9 @@ fn owned_keys(api_key: &str, game_id: Option<u64>) -> Result<Vec<DownloadKey>, S
         if keys.is_empty() {
             break;
         }
+        let short_page = keys.len() < PAGE_SIZE as usize;
         all.extend(keys);
-        if game_id.is_some() {
+        if game_id.is_some() || short_page {
             break;
         }
     }
@@ -204,9 +223,6 @@ fn owned_keys(api_key: &str, game_id: Option<u64>) -> Result<Vec<DownloadKey>, S
 
 pub fn library(api_key: &str, fetched_at: i64) -> Result<Vec<ProviderGame>, String> {
     let keys = owned_keys(api_key, None)?;
-    if keys.is_empty() {
-        return Err("bibliothèque itch.io vide : aucune clé de téléchargement".to_string());
-    }
     Ok(keys
         .into_iter()
         .map(|key| ProviderGame {

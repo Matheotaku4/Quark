@@ -45,6 +45,7 @@ fn main() {
             "provider_install",
             "provider_login",
             "provider_save_credentials",
+            "provider_test_credentials",
             "provider_sync",
             "provider_tool_install",
             "provider_uninstall",

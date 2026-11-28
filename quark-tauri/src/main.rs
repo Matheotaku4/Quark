@@ -389,8 +389,65 @@ mod cli_tests {
     }
 }
 
+fn in_path(program: &str) -> bool {
+    std::env::var_os("PATH")
+        .map(|paths| std::env::split_paths(&paths).any(|dir| dir.join(program).is_file()))
+        .unwrap_or(false)
+}
+
+fn cli_doctor() -> i32 {
+    println!("Quark {}", env!("CARGO_PKG_VERSION"));
+    println!(
+        "Système : {} {}",
+        std::env::consts::OS,
+        std::env::consts::ARCH
+    );
+    println!(
+        "Affichage : {}",
+        if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+            "Wayland"
+        } else if std::env::var_os("DISPLAY").is_some() {
+            "X11"
+        } else {
+            "aucun (mode console)"
+        }
+    );
+    for (label, program) in [
+        ("python3", "python3"),
+        ("Steam", "steam"),
+        ("Legendary", "legendary"),
+        ("gogdl", "gogdl"),
+        ("Ludusavi", "ludusavi"),
+        ("GameMode", "gamemoderun"),
+        ("MangoHud", "mangohud"),
+        ("umu-launcher", "umu-run"),
+        ("gamescope", "gamescope"),
+        ("Wine", "wine"),
+    ] {
+        println!(
+            "{label:<14} {}",
+            if in_path(program) {
+                "trouvé"
+            } else {
+                "absent"
+            }
+        );
+    }
+    let runtimes = proton::detect_runtimes();
+    if runtimes.is_empty() {
+        println!("Proton         aucun runtime détecté");
+    } else {
+        println!("Proton         {} runtime(s)", runtimes.len());
+        for runtime in runtimes.iter().take(8) {
+            println!("  · {}", runtime.name);
+        }
+    }
+    0
+}
+
 fn cli_main(args: &[String]) -> Option<i32> {
     match args.first().map(String::as_str) {
+        Some("--doctor") => Some(cli_doctor()),
         Some("launch") => {
             let query = args[1..].join(" ");
             match cli_launch(&query) {
@@ -666,6 +723,8 @@ fn game_dto(
     running: bool,
     running_label: Option<String>,
 ) -> GameDto {
+    let effective = game.effective(settings);
+    let game = &effective;
     let active = game.active_installation();
     let provider = active
         .and_then(|installation| installation.provider)
@@ -942,7 +1001,7 @@ fn launch_game(app: AppHandle, state: State<'_, AppState>, id: String) -> Result
     if lock(&state.sessions).contains_key(&id) {
         return Err("Ce jeu est déjà en cours.".to_string());
     }
-    let (mut game, settings) = {
+    let (game, settings) = {
         let library = lock(&state.library);
         (
             library
@@ -952,6 +1011,7 @@ fn launch_game(app: AppHandle, state: State<'_, AppState>, id: String) -> Result
             library.settings.clone(),
         )
     };
+    let mut game = game.effective(&settings);
     game.normalize_installations();
     if game.exe_missing() {
         return Err(format!(
@@ -1160,6 +1220,7 @@ fn add_game(state: State<'_, AppState>, name: String, exe: String) -> Result<Gam
     game.umu = settings.default_umu;
     game.proton_log = settings.default_proton_log;
     game.env = settings.default_env.clone();
+    game.refresh_inherited(&settings);
     game.normalize_installations();
     let id = game.id.clone();
     library.games.push(game);
@@ -1968,6 +2029,8 @@ fn demo_library(root: &Path, with_games: bool) -> Library {
         .unwrap_or(UiLanguage::French);
     library.settings.theme = ThemeMode::Amoled;
     library.settings.ui_compact = false;
+    library.settings.default_args = "-novid".to_string();
+    let defaults = library.settings.clone();
     if !with_games {
         return library;
     }
@@ -1990,6 +2053,11 @@ fn demo_library(root: &Path, with_games: bool) -> Library {
         game.favorite = spec.favorite;
         game.tags = spec.tags.iter().map(|tag| tag.to_string()).collect();
         game.notes = spec.notes.to_string();
+        game.args = defaults.default_args.clone();
+        game.anticheat = defaults.default_anticheat;
+        game.launch = defaults.default_launch.clone();
+        game.env = defaults.default_env.clone();
+        game.refresh_inherited(&defaults);
         game.playtime_secs = (spec.hours * 3600.0) as u64;
         game.last_played = if spec.hours > 0.0 {
             Some(now - spec.days_ago * 86_400)
@@ -2250,14 +2318,16 @@ fn main() {
     #[cfg(target_os = "linux")]
     configure_wayland_rendering();
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args
-        .iter()
-        .any(|arg| arg == "--help" || arg == "-h" || arg == "--version")
-    {
+    if args.iter().any(|arg| arg == "--version") {
         println!("Quark {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
+    if args.iter().any(|arg| arg == "--help" || arg == "-h") {
         println!("Usage: quark [--demo | --demo-empty | --deck]");
-        println!("       quark launch <jeu>");
         println!("       quark list");
+        println!("       quark launch <jeu>");
+        println!("       quark --doctor");
+        println!("Options : --help, --version, --doctor, --demo, --demo-empty, --deck");
         return;
     }
     if let Some(code) = cli_main(&args) {
@@ -2370,6 +2440,7 @@ fn main() {
             providers::provider_sync,
             providers::provider_login,
             providers::provider_disconnect,
+            providers::provider_test_credentials,
             providers::provider_save_credentials,
             providers::provider_tool_install,
             providers::provider_install,
