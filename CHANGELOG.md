@@ -15,12 +15,19 @@ Le projet suit [SemVer](https://semver.org/lang/fr/).
   itch.io, connexion Epic/GOG, déconnexion et installation des outils.
 - Une réponse partielle de `providers_data` n'empêche plus l'onglet de
   s'afficher.
+- Le libellé « Vérifier les mises à jour » du premier lancement est traduit dans
+  les six langues de l'interface.
 
 ### Interface
 
 - Retrait des pastilles « Hérité » dans les réglages d'un jeu. Le bouton
   **Défaut** reste disponible pour revenir aux valeurs globales.
 - Interface 2.1.1 conservée : aucune maquette ni navigation modifiée.
+
+### Documentation
+
+- Captures du README, du wiki et du site régénérées avec les jaquettes et les
+  bannières Steam réelles de chaque jeu.
 
 ## [2.2.5] - 2026-11-28
 

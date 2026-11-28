@@ -101,9 +101,10 @@ per-game runtime, prefix, arguments, environment and compatibility options.
 
 ## Download sites
 
-![Multi-site search](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/site-search-en.png)
+![Opt-in site search prompt](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/site-search-en.png)
 
-Quark installs no search extension by default. The banner action with the
+Quark installs no search extension by default. The screenshot shows the
+opt-in prompt displayed until a manifest is added. The banner action with the
 external-link icon opens a search across the sites declared by the manifests
 you added in **Settings → Extensions**. Paste an HTTPS manifest URL to install
 it; the same tab refreshes or removes it. A manifest can describe any public

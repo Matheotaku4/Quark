@@ -1688,6 +1688,9 @@ fn serve_asset(state: &AppState, request: tauri::http::Request<Vec<u8>>) -> Resp
             .demo_root
             .as_ref()
             .and_then(|root| std::fs::canonicalize(root).ok())
+            .is_some_and(|root| canonical.starts_with(root))
+        || std::env::var_os("QUARK_DEMO_ART")
+            .and_then(|root| std::fs::canonicalize(root).ok())
             .is_some_and(|root| canonical.starts_with(root));
     if !allowed {
         return Response::builder()
@@ -2019,6 +2022,36 @@ fn write_demo_art(root: &Path, name: &str, hue: u16) -> (PathBuf, PathBuf) {
     (cover_path, hero_path)
 }
 
+fn demo_steam_app(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "Hollow Knight" => "367520",
+        "Celeste" => "504230",
+        "Hades" => "1145360",
+        "Disco Elysium" => "632470",
+        "Outer Wilds" => "753640",
+        "Factorio" => "427520",
+        "Stardew Valley" => "413150",
+        "Elden Ring" => "1245620",
+        "Baldur's Gate 3" => "1086940",
+        "Ori and the Blind Forest" => "261570",
+        "Slay the Spire" => "646570",
+        "Cyberpunk 2077" => "1091500",
+        "A Short Hike" => "1055540",
+        "Signalis" => "1262350",
+        _ => return None,
+    })
+}
+
+/// Captures de documentation : `QUARK_DEMO_ART` pointe vers un dossier de
+/// couvertures Steam nommées `<appid>-cover.jpg` et `<appid>-hero.jpg`.
+fn demo_steam_art(name: &str) -> Option<(PathBuf, PathBuf)> {
+    let dir = PathBuf::from(std::env::var_os("QUARK_DEMO_ART")?);
+    let app = demo_steam_app(name)?;
+    let cover = dir.join(format!("{app}-cover.jpg"));
+    let hero = dir.join(format!("{app}-hero.jpg"));
+    (cover.is_file() && hero.is_file()).then_some((cover, hero))
+}
+
 fn demo_library(root: &Path, with_games: bool) -> Library {
     let mut library = Library::default();
     library.settings.onboarding_done = std::env::var_os("QUARK_DEMO_ONBOARDING").is_none();
@@ -2075,7 +2108,8 @@ fn demo_library(root: &Path, with_games: bool) -> Library {
                 });
             }
         }
-        let (cover, hero) = write_demo_art(root, spec.name, hue_for(spec.name));
+        let (cover, hero) = demo_steam_art(spec.name)
+            .unwrap_or_else(|| write_demo_art(root, spec.name, hue_for(spec.name)));
         game.artwork.cover = Some(cover.clone());
         game.artwork.hero = Some(hero);
         game.normalize_installations();

@@ -19,6 +19,12 @@ rendu : les sections comptes et outils restent visibles.
 Les pastilles « Hérité » ont été retirées des réglages d'un jeu. Le bouton
 **Défaut** reste là pour rétablir une valeur globale.
 
+Le libellé « Vérifier les mises à jour » du premier lancement est maintenant
+traduit dans les six langues de l'interface.
+
+Les captures du README, du wiki et du site utilisent désormais les jaquettes et
+les bannières Steam réelles de chaque jeu.
+
 ## Vérifications
 
 - Nouveau test UI qui rend la page avec des comptes et des outils réels, puis
