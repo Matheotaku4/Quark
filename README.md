@@ -11,7 +11,7 @@ fast, modern interface.
 
 <p align="center"><sub>Home: continue playing, browse the library, launch in one click.</sub></p>
 
-**Version 2.2.5** · **Linux x86_64** · **MIT licence**
+**Version 2.2.6** · **Linux x86_64** · **MIT licence**
 
 **Website:** [matheotaku4.github.io/Quark](https://matheotaku4.github.io/Quark/) ·
 **Documentation:** [GitHub Wiki](https://github.com/Matheotaku4/Quark/wiki) ·
@@ -35,9 +35,13 @@ French, Spanish, German, Portuguese and Russian are available in the app.
 | **First launch:** language, theme and startup page | **Home:** continue playing, browse the library |
 | ![Welcome guide](docs/images/onboarding-en.png) | ![Quark home page](docs/images/home-en.png) |
 
-## What's new in 2.2.5
+## What's new in 2.2.6
 
-- **Game defaults are now inherited.** The **Valeurs par défaut des jeux** page
+- **Stores & tools opens again.** The settings page renders each account and
+  managed tool, with Connect, Disconnect, credentials and Install actions.
+- **My Games → Accounts works.** The Accounts button now opens the provider
+  page instead of failing on a missing renderer.
+- **Game defaults are inherited.** The **Valeurs par défaut des jeux** page
   defines global launch defaults. A game that follows them updates when you
   change a default; a game that diverges keeps its own value. The game settings
   dialog marks each row **Hérité** or offers a **Défaut** action to return to
@@ -55,14 +59,14 @@ French, Spanish, German, Portuguese and Russian are available in the app.
 - **`quark --doctor`** reports the session type, Proton runtimes and the tools
   Quark can use.
 
-This is the **2.2.5** documentation. Older release notes are kept on the GitHub
+This is the **2.2.6** documentation. Older release notes are kept on the GitHub
 releases page; `docs/release-notes.md` only describes the release currently
 being published.
 
 ## Table of contents
 
 1. [Preview](#preview)
-2. [What's new in 2.2.5](#whats-new-in-225)
+2. [What's new in 2.2.6](#whats-new-in-226)
 3. [What Quark does](#what-quark-does)
 4. [Installation](#installation)
 5. [First launch](#first-launch)
@@ -122,8 +126,8 @@ Download `quark-<version>-linux-x86_64.tar.gz` and its `.sha256` file from the
 then verify and unpack it:
 
 ```bash
-sha256sum -c quark-2.2.5-linux-x86_64.tar.gz.sha256
-tar -xzf quark-2.2.5-linux-x86_64.tar.gz
+sha256sum -c quark-2.2.6-linux-x86_64.tar.gz.sha256
+tar -xzf quark-2.2.6-linux-x86_64.tar.gz
 ./quark/quark
 ```
 
