@@ -239,6 +239,7 @@ Object.assign(I18N, {
     "onboarding.theme": "Тема",
     "onboarding.start": "Стартовая страница",
     "onboarding.install": "Сохраните папку с играми",
+    "onboarding.autoUpdate": "Проверять обновления",
     "onboarding.finish": "Начать",
     "onboarding.skip": "Позже",
     "whatsnew.title": "Что нового",

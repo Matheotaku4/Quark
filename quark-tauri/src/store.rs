@@ -2,7 +2,6 @@
 //! Reprend `quark::steam_store` tel quel ; l'interface ne fait que de l'affichage.
 
 use super::{lock, AppState};
-use base64::Engine;
 use quark::providers::credentials;
 use quark::steam_store::{self, StoreItem, StoreSnapshot};
 use quark::{artwork, config};
@@ -89,26 +88,11 @@ fn page_dto(
     }
 }
 
-fn demo_art(name: &str, hue: u16) -> String {
-    let letter = name.chars().next().unwrap_or('Q');
-    let svg = format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="460" height="215"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop stop-color="hsl({hue},45%,34%)"/><stop offset="1" stop-color="hsl({},45%,10%)"/></linearGradient></defs><rect width="460" height="215" fill="url(#g)"/><text x="28" y="158" font-family="sans-serif" font-size="132" fill="rgba(255,255,255,.16)">{letter}</text></svg>"#,
-        (hue + 40) % 360
-    );
-    format!(
-        "data:image/svg+xml;base64,{}",
-        base64::engine::general_purpose::STANDARD.encode(svg)
-    )
+fn demo_art(app_id: u32) -> String {
+    format!("https://cdn.cloudflare.steamstatic.com/steam/apps/{app_id}/header.jpg")
 }
 
-fn demo_item(
-    app_id: u32,
-    name: &str,
-    hue: u16,
-    initial: u64,
-    discount: u8,
-    players: u32,
-) -> StoreItem {
+fn demo_item(app_id: u32, name: &str, initial: u64, discount: u8, players: u32) -> StoreItem {
     StoreItem {
         app_id,
         name: name.to_string(),
@@ -118,7 +102,7 @@ fn demo_item(
             final_price: initial * u64::from(100 - discount) / 100,
             discount_percent: (discount > 0).then_some(discount),
         }),
-        artwork_url: Some(demo_art(name, hue)),
+        artwork_url: Some(demo_art(app_id)),
         store_url: format!("https://store.steampowered.com/app/{app_id}"),
         linux_available: Some(true),
         players_peak: Some(players),
@@ -127,23 +111,21 @@ fn demo_item(
 
 fn demo_snapshot() -> StoreSnapshot {
     let items = [
-        (1145360, "Hades", 285, 2499, 40, 24_000),
-        (367520, "Hollow Knight", 190, 1499, 0, 18_000),
-        (1086940, "Baldur's Gate 3", 25, 5999, 10, 120_000),
-        (1091500, "Cyberpunk 2077", 50, 5999, 50, 45_000),
-        (1245620, "Elden Ring", 42, 5999, 30, 38_000),
-        (413150, "Stardew Valley", 105, 1399, 0, 52_000),
-        (427520, "Factorio", 28, 3200, 0, 14_000),
-        (504230, "Celeste", 210, 1999, 75, 6_000),
-        (632470, "Disco Elysium", 330, 3999, 80, 8_500),
-        (1262350, "SIGNALIS", 350, 1999, 40, 3_200),
-        (753640, "Outer Wilds", 265, 2499, 0, 5_400),
-        (553420, "TUNIC", 85, 2999, 30, 2_800),
+        (1145360, "Hades", 2499, 40, 24_000),
+        (367520, "Hollow Knight", 1499, 0, 18_000),
+        (1086940, "Baldur's Gate 3", 5999, 10, 120_000),
+        (1091500, "Cyberpunk 2077", 5999, 50, 45_000),
+        (1245620, "Elden Ring", 5999, 30, 38_000),
+        (413150, "Stardew Valley", 1399, 0, 52_000),
+        (427520, "Factorio", 3200, 0, 14_000),
+        (504230, "Celeste", 1999, 75, 6_000),
+        (632470, "Disco Elysium", 3999, 80, 8_500),
+        (1262350, "SIGNALIS", 1999, 40, 3_200),
+        (753640, "Outer Wilds", 2499, 0, 5_400),
+        (553420, "TUNIC", 2999, 30, 2_800),
     ]
     .into_iter()
-    .map(|(id, name, hue, price, discount, players)| {
-        demo_item(id, name, hue, price, discount, players)
-    })
+    .map(|(id, name, price, discount, players)| demo_item(id, name, price, discount, players))
     .collect::<Vec<_>>();
     StoreSnapshot {
         fetched_at: config::now_ts(),

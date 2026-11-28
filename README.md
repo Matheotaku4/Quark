@@ -31,7 +31,7 @@ French, Spanish, German, Portuguese and Russian are available in the app.
 | **Store:** deals, recommendations and store search | **My games:** owned and installed games by store |
 | ![Steam store page](docs/images/store-en.png) | ![My games library](docs/images/my-games-en.png) |
 | **Site search:** optional extension, one ordered result list | **Settings:** full-page navigation and live previews |
-| ![Multi-site game search](docs/images/site-search-en.png) | ![Appearance settings](docs/images/settings-en.png) |
+| ![Opt-in site search extensions](docs/images/site-search-en.png) | ![Appearance settings](docs/images/settings-en.png) |
 | **First launch:** language, theme and startup page | **Home:** continue playing, browse the library |
 | ![Welcome guide](docs/images/onboarding-en.png) | ![Quark home page](docs/images/home-en.png) |
 
@@ -41,6 +41,8 @@ French, Spanish, German, Portuguese and Russian are available in the app.
   managed tool, with Connect, Disconnect, credentials and Install actions.
 - **My Games → Accounts works.** The Accounts button now opens the provider
   page instead of failing on a missing renderer.
+- **Screenshots use real Steam artwork.** The README, wiki and site captures
+  now show the official cover and hero art of each game.
 - **Game defaults are inherited.** The **Valeurs par défaut des jeux** page
   defines global launch defaults. A game that follows them updates when you
   change a default; a game that diverges keeps its own value. The game settings
