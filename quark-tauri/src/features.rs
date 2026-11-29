@@ -8,7 +8,7 @@ use quark::{artwork, disk, extensions, howlongtobeat, news, proton, protondb, up
 use serde::Serialize;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
-use tauri::State;
+use tauri::{AppHandle, Emitter, State};
 
 /// Fusionne `patch` dans `target` clé par clé (les sous-objets sont remplacés
 /// en entier : l'interface renvoie toujours l'objet complet).
@@ -800,6 +800,14 @@ pub async fn artwork_candidates(
                 }
             }
         }
+        // Une image morte ne doit pas être proposée : le CDN de Steam change
+        // d'identifiants, et un aperçu cassé laisse croire à un bug de Quark.
+        let urls: Vec<String> = items.iter().map(|item| item.url.clone()).collect();
+        let served = artwork::reachable_urls(&client, &urls);
+        if served.len() < urls.len() {
+            warnings.push("Certaines images proposées ne sont plus servies.".to_string());
+        }
+        items.retain(|item| served.contains(&item.url));
         warnings.sort();
         warnings.dedup();
         Ok(ArtworkCandidatesDto { items, warnings })
@@ -844,4 +852,135 @@ pub async fn artwork_choose(
         .get(&id)
         .ok_or_else(|| "Jeu introuvable.".to_string())?;
     Ok(game_dto(game, &settings, false, None))
+}
+
+// ---------------------------------------------------------------------------
+// Fiche Steam : recherche, liaison et métadonnées
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SteamHitDto {
+    pub app_id: u32,
+    pub name: String,
+    pub image: Option<String>,
+}
+
+/// Recherche par nom sur le magasin Steam : l'utilisateur choisit la fiche qui
+/// correspond au jeu, puis [`game_link_steam`] en tire les métadonnées.
+#[tauri::command]
+pub async fn steam_search(
+    state: State<'_, AppState>,
+    query: String,
+) -> Result<Vec<SteamHitDto>, String> {
+    let settings = lock(&state.library).settings.clone();
+    let query = query.trim().to_string();
+    if query.len() < 2 {
+        return Ok(Vec::new());
+    }
+    blocking(move || {
+        let client = artwork::http();
+        artwork::steam_hits(&client, &query, &settings)
+            .map(|hits| {
+                hits.into_iter()
+                    .map(|hit| SteamHitDto {
+                        app_id: hit.app_id,
+                        name: hit.name,
+                        image: hit.image,
+                    })
+                    .collect()
+            })
+            .map_err(|error| format!("Recherche Steam : {error}"))
+    })
+    .await
+}
+
+/// Lie un jeu à sa fiche Steam : AppID, identifiant SteamGridDB, métadonnées et
+/// illustrations manquantes. Aucune valeur déjà saisie n'est remplacée.
+#[tauri::command]
+pub async fn game_link_steam(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+    app_id: u32,
+) -> Result<GameDto, String> {
+    let (game, settings) = {
+        let library = lock(&state.library);
+        let game = library
+            .get(&id)
+            .ok_or_else(|| "Jeu introuvable.".to_string())?
+            .clone();
+        (game, library.settings.clone())
+    };
+    let (game, warnings) = blocking(move || {
+        let client = artwork::http();
+        let mut game = game;
+        let warnings = artwork::link_steam(&client, &mut game, app_id, &settings);
+        Ok((game, warnings))
+    })
+    .await?;
+    for warning in &warnings {
+        let _ = app.emit(
+            "quark://notice",
+            serde_json::json!({ "message": warning, "error": false }),
+        );
+    }
+    let mut library = lock(&state.library);
+    let settings = library.settings.clone();
+    {
+        let slot = library
+            .get_mut(&id)
+            .ok_or_else(|| "Jeu introuvable.".to_string())?;
+        *slot = game;
+    }
+    persist(&state, &mut library)?;
+    let game = library
+        .get(&id)
+        .ok_or_else(|| "Jeu introuvable.".to_string())?;
+    Ok(game_dto(game, &settings, false, None))
+}
+
+/// Complète les fiches importées depuis Steam, sans bloquer l'import : les
+/// appels réseau se font en arrière-plan et les échecs restent silencieux.
+#[tauri::command]
+pub async fn steam_metadata(
+    state: State<'_, AppState>,
+    ids: Vec<String>,
+) -> Result<usize, String> {
+    let (games, settings) = {
+        let library = lock(&state.library);
+        let games: Vec<Game> = ids
+            .iter()
+            .take(50)
+            .filter_map(|id| library.get(id).cloned())
+            .filter(|game| game.steam_app_id.is_some())
+            .collect();
+        (games, library.settings.clone())
+    };
+    if games.is_empty() {
+        return Ok(0);
+    }
+    let (games, filled) = blocking(move || {
+        let client = artwork::http();
+        let mut games = games;
+        let mut filled = 0;
+        for game in &mut games {
+            if artwork::fill_missing_metadata(&client, game, &settings) {
+                filled += 1;
+            }
+        }
+        Ok((games, filled))
+    })
+    .await?;
+    if filled == 0 {
+        return Ok(0);
+    }
+    let mut library = lock(&state.library);
+    for game in games {
+        if let Some(slot) = library.games.iter_mut().find(|slot| slot.id == game.id) {
+            *slot = game;
+        }
+    }
+    persist(&state, &mut library)?;
+    Ok(filled)
 }

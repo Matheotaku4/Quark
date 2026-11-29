@@ -6,7 +6,6 @@
     "main"
   ],
   "permissions": [
-    "allow-achievements-compare",
     "allow-activate-installation",
     "allow-add-game",
     "allow-add-tag",
@@ -29,6 +28,7 @@
     "allow-game-media",
     "allow-game-playtime",
     "allow-game-remove-artwork",
+    "allow-game-link-steam",
     "allow-get-game",
     "allow-get-game-raw",
     "allow-get-settings-raw",
@@ -77,6 +77,8 @@
     "allow-site-search",
     "allow-steam-candidates",
     "allow-steam-import",
+    "allow-steam-metadata",
+    "allow-steam-search",
     "allow-stop-game",
     "allow-store-load",
     "allow-store-refresh",

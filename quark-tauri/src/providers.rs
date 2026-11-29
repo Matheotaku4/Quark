@@ -1248,7 +1248,11 @@ pub async fn steam_candidates(
 }
 
 #[tauri::command]
-pub fn steam_import(state: State<'_, AppState>, app_ids: Vec<u32>) -> Result<Vec<GameDto>, String> {
+pub fn steam_import(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    app_ids: Vec<u32>,
+) -> Result<Vec<GameDto>, String> {
     let games = tauri::async_runtime::block_on(async { steamlib::installed() })?;
     let mut library = lock(&state.library);
     let settings = library.settings.clone();
@@ -1284,6 +1288,16 @@ pub fn steam_import(state: State<'_, AppState>, app_ids: Vec<u32>) -> Result<Vec
         game.umu = settings.default_umu;
         game.env = settings.default_env.clone();
         game.refresh_inherited(&settings);
+        if candidate.exe.is_none() {
+            let message = format!(
+                "{} : exécutable introuvable, à renseigner dans ses réglages.",
+                game.name
+            );
+            let _ = app.emit(
+                "quark://notice",
+                serde_json::json!({ "message": message, "error": false }),
+            );
+        }
         added.push(game);
     }
     library.games.extend(added.iter().cloned());
