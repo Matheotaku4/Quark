@@ -184,6 +184,60 @@ pub fn remove_install_directory(
         .map_err(|_| "suppression du dossier d'installation impossible".to_string())
 }
 
+/// Supprime le dossier d'un jeu ajouté à la main, après confirmation.
+///
+/// Plus permissif que [`remove_install_directory`] (un jeu local n'a pas de
+/// racine publiée par une boutique), mais jamais au prix d'un dossier système :
+/// racine, dossier personnel, dossier de configuration Quark et préfixes
+/// Proton sont refusés, et `allowed_root` borne la suppression quand une
+/// installation de boutique la fournit.
+pub fn remove_game_directory(
+    path: &std::path::Path,
+    allowed_root: Option<&std::path::Path>,
+) -> Result<(), String> {
+    if !path.is_absolute() {
+        return Err("suppression refusée : chemin non absolu".to_string());
+    }
+    let metadata =
+        std::fs::symlink_metadata(path).map_err(|_| "dossier du jeu introuvable".to_string())?;
+    if metadata.file_type().is_symlink() {
+        return Err("suppression refusée : le dossier est un lien symbolique".to_string());
+    }
+    let canonical = path
+        .canonicalize()
+        .map_err(|_| "dossier du jeu introuvable".to_string())?;
+    if !canonical.is_dir() {
+        return Err("suppression refusée : ce n'est pas un dossier".to_string());
+    }
+    if canonical == std::path::Path::new("/")
+        || crate::config::home_dir()
+            .canonicalize()
+            .is_ok_and(|home| canonical == home)
+    {
+        return Err("suppression refusée : dossier protégé".to_string());
+    }
+    if canonical.components().count() < 3 {
+        return Err("suppression refusée : dossier trop haut dans l'arborescence".to_string());
+    }
+    for protected in [crate::config::config_dir(), crate::config::prefix_root()] {
+        if let Ok(dir) = protected.canonicalize()
+            && dir.starts_with(&canonical)
+        {
+            return Err("suppression refusée : dossier de Quark".to_string());
+        }
+    }
+    if let Some(root) = allowed_root {
+        let root = root
+            .canonicalize()
+            .map_err(|_| "racine d'installation introuvable".to_string())?;
+        if canonical == root || !canonical.starts_with(&root) {
+            return Err("suppression refusée : dossier hors de la racine autorisée".to_string());
+        }
+    }
+    std::fs::remove_dir_all(&canonical)
+        .map_err(|_| "suppression du dossier du jeu impossible".to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -377,5 +431,41 @@ mod tests {
         assert!(game.exists());
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&other);
+    }
+
+    #[test]
+    fn remove_game_directory_refuse_les_chemins_dangereux() {
+        assert!(remove_game_directory(std::path::Path::new("Games/Foo"), None).is_err());
+        assert!(remove_game_directory(std::path::Path::new("/"), None).is_err());
+        assert!(remove_game_directory(&crate::config::home_dir(), None).is_err());
+        assert!(remove_game_directory(std::path::Path::new("/tmp"), None).is_err());
+    }
+
+    #[test]
+    fn remove_game_directory_refuse_un_lien_et_une_racine_etrangere() {
+        use std::os::unix::fs::symlink;
+        let base = std::env::temp_dir().join(format!("quark-rmgame-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let games = base.join("home/Games");
+        std::fs::create_dir_all(games.join("Foo")).unwrap();
+        std::fs::create_dir_all(base.join("home/Autre")).unwrap();
+        symlink(games.join("Foo"), base.join("lien")).unwrap();
+
+        assert!(remove_game_directory(&base.join("lien"), Some(&games)).is_err());
+        assert!(remove_game_directory(&base.join("home/Autre"), Some(&games)).is_err());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn remove_game_directory_supprime_un_dossier_de_jeu_sous_la_racine() {
+        let base = std::env::temp_dir().join(format!("quark-rmgame-ok-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let games = base.join("home/Games");
+        std::fs::create_dir_all(games.join("Foo/sub")).unwrap();
+        std::fs::write(games.join("Foo/sub/game.exe"), b"x").unwrap();
+
+        remove_game_directory(&games.join("Foo"), Some(&games)).unwrap();
+        assert!(!games.join("Foo").exists());
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
