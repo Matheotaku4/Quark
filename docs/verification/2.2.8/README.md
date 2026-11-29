@@ -14,6 +14,10 @@
 7. Les images d'illustration proposées sont filtrées sur celles qui répondent.
 8. Une synchronisation Steam importe les jeux repérés automatiquement, avec
    une barre de progression, puis complète les métadonnées.
+9. **Choisir une image** répond vite et ne propose pas d'aperçu cassé.
+10. Un jeu ajouté reçoit ses illustrations sans action.
+11. Une installation GOG dont un exécutable secondaire manque reste installée
+    et se désinstalle normalement.
 
 ## Contrôles exécutés
 

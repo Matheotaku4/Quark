@@ -866,14 +866,15 @@ pub fn probe_cached(
     };
     if !unknown.is_empty() {
         let mut found: Vec<(String, bool)> = Vec::with_capacity(unknown.len());
-        if unknown.len() <= 8 {
+        const PROBES: usize = 12;
+        if unknown.len() <= PROBES {
             for url in &unknown {
                 found.push(((*url).clone(), probe(url)));
             }
         } else {
             let results = std::sync::Mutex::new(found);
             std::thread::scope(|scope| {
-                for chunk in unknown.chunks(unknown.len().div_ceil(8)) {
+                for chunk in unknown.chunks(unknown.len().div_ceil(PROBES)) {
                     let results = &results;
                     let probe = &probe;
                     scope.spawn(move || {
@@ -912,12 +913,15 @@ pub fn reachable_urls(client: &Client, urls: &[String]) -> std::collections::Has
     probe_cached(cache, urls, |url| url_served(client, url))
 }
 
+/// Sonde une URL d'image. HEAD suffit sur les CDN de Steam et de
+/// SteamGridDB ; le GET d'un seul octet ne sert qu'aux serveurs qui refusent
+/// HEAD. Un délai court garde la fenêtre « Choisir une image » réactive.
 fn url_served(client: &Client, url: &str) -> bool {
-    let delay = Duration::from_secs(6);
-    if let Ok(resp) = client.head(url).timeout(delay).send()
-        && resp.status().as_u16() < 400
-    {
-        return true;
+    let delay = Duration::from_secs(3);
+    match client.head(url).timeout(delay).send() {
+        Ok(resp) if resp.status().as_u16() < 400 => return true,
+        Ok(resp) if !matches!(resp.status().as_u16(), 403 | 405 | 501) => return false,
+        _ => {}
     }
     client
         .get(url)

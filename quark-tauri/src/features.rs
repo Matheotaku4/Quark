@@ -558,7 +558,7 @@ pub struct SiteSearchDto {
     errors: Vec<SiteErrorDto>,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ArtworkCandidateDto {
     source: String,
@@ -775,15 +775,24 @@ pub async fn artwork_candidates(
             .map(|value| value.trim().to_string())
             .filter(|value| !value.is_empty())
             .unwrap_or(name);
+        // Les fiches et les sondes coûtent cher : la liste est gardée quelques
+        // minutes, le temps de rouvrir la fenêtre sans attendre.
+        let cache_key = format!("{query}\u{{1}}{}", !settings.sgdb_api_key.trim().is_empty());
+        if let Some(items) = candidates_cache_get(&cache_key) {
+            return Ok(ArtworkCandidatesDto {
+                items,
+                warnings: Vec::new(),
+            });
+        }
         let client = artwork::http();
         let outcome = artwork::search(&client, &query, &settings);
         let mut items = Vec::new();
         let mut warnings = outcome.warnings.clone();
-        for hit in outcome.hits.iter().take(4) {
+        for hit in outcome.hits.iter().take(2) {
             let plan = artwork::build_plan(&client, hit, &settings);
             warnings.extend(plan.warnings.iter().cloned());
             for kind in quark::config::AssetKind::ALL {
-                for (index, url) in plan.candidates(kind).iter().take(8).enumerate() {
+                for (index, url) in plan.candidates(kind).iter().take(6).enumerate() {
                     if items
                         .iter()
                         .any(|item: &ArtworkCandidateDto| item.url == *url)
@@ -810,6 +819,7 @@ pub async fn artwork_candidates(
         items.retain(|item| served.contains(&item.url));
         warnings.sort();
         warnings.dedup();
+        candidates_cache_put(cache_key, &items);
         Ok(ArtworkCandidatesDto { items, warnings })
     })
     .await
@@ -852,6 +862,39 @@ pub async fn artwork_choose(
         .get(&id)
         .ok_or_else(|| "Jeu introuvable.".to_string())?;
     Ok(game_dto(game, &settings, false, None))
+}
+
+// ---------------------------------------------------------------------------
+// Cache des propositions d'illustrations
+// ---------------------------------------------------------------------------
+
+/// Cache mémoire des listes d'images déjà sondées. Sans lui, chaque ouverture
+/// de « Choisir une image » repayait les requêtes SteamGridDB et les sondes.
+fn candidates_cache() -> &'static std::sync::Mutex<
+    std::collections::HashMap<String, (std::time::Instant, Vec<ArtworkCandidateDto>)>,
+> {
+    static CACHE: std::sync::OnceLock<
+        std::sync::Mutex<
+            std::collections::HashMap<String, (std::time::Instant, Vec<ArtworkCandidateDto>)>,
+        >,
+    > = std::sync::OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
+const CANDIDATES_TTL: std::time::Duration = std::time::Duration::from_secs(300);
+
+fn candidates_cache_get(key: &str) -> Option<Vec<ArtworkCandidateDto>> {
+    let cache = candidates_cache().lock().unwrap_or_else(|e| e.into_inner());
+    cache
+        .get(key)
+        .filter(|(at, _)| at.elapsed() < CANDIDATES_TTL)
+        .map(|(_, items)| items.clone())
+}
+
+fn candidates_cache_put(key: String, items: &[ArtworkCandidateDto]) {
+    let mut cache = candidates_cache().lock().unwrap_or_else(|e| e.into_inner());
+    cache.retain(|_, (at, _)| at.elapsed() < CANDIDATES_TTL);
+    cache.insert(key, (std::time::Instant::now(), items.to_vec()));
 }
 
 // ---------------------------------------------------------------------------

@@ -15,6 +15,17 @@ Le projet suit [SemVer](https://semver.org/lang/fr/).
   barre de progression, puis complète leurs métadonnées.
 - Le retrait d'un jeu propose de supprimer aussi son dossier d'installation
   (décoché par défaut, refusé pour les dossiers système et les liens).
+- Un jeu ajouté récupère automatiquement ses illustrations en arrière-plan.
+
+### Corrigé
+
+- **Choisir une image** est nettement plus rapide : sondes d'images en
+  parallèle, délai de trois secondes, liste gardée cinq minutes.
+- Une installation GOG dont un exécutable secondaire manque n'est plus perdue :
+  le dossier est retrouvé par son manifeste, enregistré, et l'exécutable absent
+  est signalé.
+- **Désinstaller** retrouve le dossier par son manifeste et, s'il a déjà
+  disparu, nettoie seulement l'enregistrement au lieu d'échouer.
 
 ### Modifié
 
