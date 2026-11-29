@@ -254,7 +254,6 @@ input[type=checkbox]{accent-color:var(--accent);width:15px;height:15px}
 .ctxmenu .ic{width:15px;height:15px}
 .ctxhead{padding:7px 10px 9px;font-weight:700;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ctxsep{height:1px;margin:5px 6px;background:var(--border)}
-.ctxlabel{display:block;padding:5px 10px 4px;color:var(--text-faint);font-size:10.5px;letter-spacing:.12em;text-transform:uppercase}
 .ctxdot{width:7px;height:7px;border-radius:50%;flex:none}
 /* ---------- défilement ---------- */
 .list,.sheet{scrollbar-width:thin;scrollbar-color:var(--border) transparent}
