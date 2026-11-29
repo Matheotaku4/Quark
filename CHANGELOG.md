@@ -3,6 +3,35 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [2.2.8] - 2026-11-29
+
+### Ajouté
+
+- À l'ajout d'un jeu, Quark cherche les fiches Steam du même nom ; la fiche
+  choisie remplit l'AppID, les métadonnées et les illustrations manquantes.
+- **Réglages du jeu → Données** propose la même recherche pour relier un jeu
+  existant à sa fiche Steam.
+- Une synchronisation Steam importe automatiquement les jeux repérés, avec une
+  barre de progression, puis complète leurs métadonnées.
+- Le retrait d'un jeu propose de supprimer aussi son dossier d'installation
+  (décoché par défaut, refusé pour les dossiers système et les liens).
+
+### Modifié
+
+- Les valeurs par défaut sont copiées à l'ajout : les modifier ne touche plus
+  les jeux existants.
+- Une installation de boutique absente du disque est marquée désinstallée au
+  démarrage et après synchronisation.
+- La liste des jeux n'affiche plus la pastille de statut ; le statut se change
+  par le clic droit.
+- La fiche d'un jeu perd le menu de statut et le bouton Sites.
+- Les images proposées pour les illustrations sont filtrées sur celles que le
+  serveur sert encore.
+
+### Retiré
+
+- La comparaison des succès entre boutiques et son bouton.
+
 ## [2.2.7] - 2026-11-28
 
 ### Corrigé

@@ -11,7 +11,7 @@ fast, modern interface.
 
 <p align="center"><sub>Home: continue playing, browse the library, launch in one click.</sub></p>
 
-**Version 2.2.7** · **Linux x86_64** · **MIT licence**
+**Version 2.2.8** · **Linux x86_64** · **MIT licence**
 
 **Website:** [matheotaku4.github.io/Quark](https://matheotaku4.github.io/Quark/) ·
 **Documentation:** [GitHub Wiki](https://github.com/Matheotaku4/Quark/wiki) ·
@@ -35,43 +35,38 @@ French, Spanish, German, Portuguese and Russian are available in the app.
 | **First launch:** language, theme and startup page | **Home:** continue playing, browse the library |
 | ![Welcome guide](docs/images/onboarding-en.png) | ![Quark home page](docs/images/home-en.png) |
 
-## What's new in 2.2.7
+## What's new in 2.2.8
 
-- **Stores & tools opens again.** The settings page renders each account and
-  managed tool, with Connect, Disconnect, credentials and Install actions.
-- **My Games → Accounts works.** The Accounts button now opens the provider
-  page instead of failing on a missing renderer.
-- **Automatic update works again.** Quark now checks the downloaded binary with
-  `--version` instead of `--help`, so the release tag and the binary version
-  match. If you run 2.2.6, install 2.2.7 once manually; later updates work from
-  the app.
-- **Screenshots use real Steam artwork.** The README, wiki and site captures
-  now show the official cover and hero art of each game.
-- **Game defaults are inherited.** The **Valeurs par défaut des jeux** page
-  defines global launch defaults. A game that follows them updates when you
-  change a default; a game that diverges keeps its own value. The game settings
-  dialog offers a **Défaut** action to return to inheritance.
-- **The 2.1.1 interface stays.** Library list on the left, game page on the
-  right; only the settings pages changed.
-- **itch.io works end to end.** Saving an API key now verifies the account,
-  stores the key and synchronizes the owned library in one action. Rejected
-  keys and HTTP errors are reported instead of failing silently.
-- **Safer releases.** The release workflow runs only on `v*` tags, after a
-  separate format, Clippy and test job. A plain push to `main` never publishes.
-- **Aligned versions.** `Cargo.toml`, `quark-tauri/Cargo.toml` and
-  `tauri.conf.json` are checked in CI, with `tools/bump-version.sh` to update
-  them together.
-- **`quark --doctor`** reports the session type, Proton runtimes and the tools
-  Quark can use.
+- **Steam page when you add a game.** Quark searches Steam for pages with the
+  same name. Pick the right one and it fills the AppID, developer, release
+  date, genres, description and any missing artwork. The same search lives in
+  **Game settings → Data → Search Steam**.
+- **Steam import runs itself.** A Steam sync now adds the games it finds
+  without a checkbox list: a progress bar follows the import, then metadata
+  fills in behind it.
+- **Remove the folder too.** The removal dialog offers to delete the install
+  folder as well, unchecked by default. System folders, the home folder and
+  symlinks are refused.
+- **Defaults are copied, not shared.** Changing a global default no longer
+  touches existing games. The **Défaut** button in a game's settings remains
+  the explicit way to copy a default back.
+- **The library follows the disk.** A store installation missing from disk is
+  marked uninstalled at startup and after a sync.
+- **Less noise.** The library list drops the status dot (the game page keeps
+  it), the game page drops its status menu and Sites button, and the
+  cross-store achievement comparison is gone. Achievements stay sorted from
+  the most common to the rarest.
+- **Artwork picks stay valid.** Candidate images are only offered while the
+  server still serves them.
 
-This is the **2.2.7** documentation. Older release notes are kept on the GitHub
+This is the **2.2.8** documentation. Older release notes are kept on the GitHub
 releases page; `docs/release-notes.md` only describes the release currently
 being published.
 
 ## Table of contents
 
 1. [Preview](#preview)
-2. [What's new in 2.2.7](#whats-new-in-227)
+2. [What's new in 2.2.8](#whats-new-in-228)
 3. [What Quark does](#what-quark-does)
 4. [Installation](#installation)
 5. [First launch](#first-launch)
@@ -131,8 +126,8 @@ Download `quark-<version>-linux-x86_64.tar.gz` and its `.sha256` file from the
 then verify and unpack it:
 
 ```bash
-sha256sum -c quark-2.2.7-linux-x86_64.tar.gz.sha256
-tar -xzf quark-2.2.7-linux-x86_64.tar.gz
+sha256sum -c quark-2.2.8-linux-x86_64.tar.gz.sha256
+tar -xzf quark-2.2.8-linux-x86_64.tar.gz
 ./quark/quark
 ```
 
