@@ -1272,11 +1272,44 @@ fn activate_installation(
 }
 
 #[tauri::command]
-fn remove_game(state: State<'_, AppState>, id: String) -> Result<(), String> {
+fn remove_game(
+    state: State<'_, AppState>,
+    id: String,
+    delete_folder: Option<bool>,
+    folder: Option<String>,
+) -> Result<(), String> {
     if lock(&state.sessions).contains_key(&id) {
         return Err("Arrêtez le jeu avant de le retirer.".to_string());
     }
     let mut library = lock(&state.library);
+    if delete_folder.unwrap_or(false) {
+        let (target, root) = {
+            let game = library
+                .get(&id)
+                .ok_or_else(|| "Jeu introuvable".to_string())?;
+            let target = folder
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty())
+                .or_else(|| {
+                    game.active_installation()
+                        .and_then(|installation| installation.path.clone())
+                })
+                .or_else(|| {
+                    let exe = game.exe.trim();
+                    let cut = exe.rfind(['/', '\\'])?;
+                    Some(exe[..cut].to_string())
+                });
+            let root = library
+                .provider_library
+                .games
+                .iter()
+                .find(|record| record.quark_game_id.as_deref() == Some(id.as_str()))
+                .and_then(|record| record.install_root.clone());
+            (target, root)
+        };
+        let target = target.ok_or_else(|| "Aucun dossier à supprimer.".to_string())?;
+        core_providers::operations::remove_game_directory(Path::new(&target), root.as_deref())?;
+    }
     library.games.retain(|game| game.id != id);
     persist(&state, &mut library)
 }
@@ -2490,8 +2523,10 @@ fn main() {
             features::extensions_refresh,
             features::artwork_candidates,
             features::artwork_choose,
+            features::steam_search,
+            features::game_link_steam,
+            features::steam_metadata,
             extras::game_achievements,
-            extras::achievements_compare,
             extras::game_playtime,
             extras::game_media,
             extras::save_preview,

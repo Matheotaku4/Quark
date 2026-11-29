@@ -1,7 +1,6 @@
 fn main() {
     let attributes =
         tauri_build::Attributes::new().app_manifest(tauri_build::AppManifest::new().commands(&[
-            "achievements_compare",
             "activate_installation",
             "add_game",
             "add_tag",
@@ -24,6 +23,7 @@ fn main() {
             "game_media",
             "game_playtime",
             "game_remove_artwork",
+            "game_link_steam",
             "get_game",
             "get_game_raw",
             "get_settings_raw",
@@ -72,6 +72,8 @@ fn main() {
             "site_search",
             "steam_candidates",
             "steam_import",
+            "steam_metadata",
+            "steam_search",
             "stop_game",
             "store_load",
             "store_refresh",

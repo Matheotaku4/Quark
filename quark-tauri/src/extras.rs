@@ -193,18 +193,6 @@ fn preview_dto(preview: BackupPreview) -> SavePreviewDto {
     }
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AchievementSummaryDto {
-    id: String,
-    name: String,
-    provider: String,
-    total: u32,
-    unlocked: u32,
-    percent: u32,
-    error: Option<String>,
-}
-
 fn achievement_source(
     state: &AppState,
     id: &str,
@@ -272,9 +260,11 @@ pub async fn game_achievements(
         total: result.total,
         unlocked: result.unlocked,
         provider: format!("{provider:?}").to_lowercase(),
-        rows: result
-            .rows
+        // Les succès arrivent triés par rareté : le plus courant d'abord, puis
+        // les débloqués, puis le nom.
+        rows: achievements::sorted_rows(&result.rows)
             .into_iter()
+            .cloned()
             .map(|row| AchievementRowDto {
                 key: row.key,
                 name: row.name,
@@ -291,74 +281,6 @@ pub async fn game_achievements(
             })
             .collect(),
     })
-}
-
-#[tauri::command]
-pub async fn achievements_compare(
-    state: State<'_, AppState>,
-    ids: Vec<String>,
-) -> Result<Vec<AchievementSummaryDto>, String> {
-    let mut summaries = Vec::new();
-    for id in ids.into_iter().take(8) {
-        let name = {
-            let library = lock(&state.library);
-            library
-                .get(&id)
-                .map(|game| game.name.clone())
-                .unwrap_or_else(|| id.clone())
-        };
-        let (provider, product, steam_id, credentials) = match achievement_source(&state, &id) {
-            Ok(source) => source,
-            Err(error) => {
-                summaries.push(AchievementSummaryDto {
-                    id,
-                    name,
-                    provider: String::new(),
-                    total: 0,
-                    unlocked: 0,
-                    percent: 0,
-                    error: Some(error),
-                });
-                continue;
-            }
-        };
-        let provider_name = format!("{provider:?}").to_lowercase();
-        let result = tauri::async_runtime::spawn_blocking(move || {
-            fetch_achievement_info(provider, product, steam_id, credentials)
-        })
-        .await
-        .map_err(|error| error.to_string())?;
-        let summary = match result {
-            Ok(info) => {
-                let percent = info
-                    .unlocked
-                    .saturating_mul(100)
-                    .checked_div(info.total)
-                    .unwrap_or(0)
-                    .min(100);
-                AchievementSummaryDto {
-                    id,
-                    name,
-                    provider: provider_name,
-                    total: info.total,
-                    unlocked: info.unlocked,
-                    percent,
-                    error: None,
-                }
-            }
-            Err(error) => AchievementSummaryDto {
-                id,
-                name,
-                provider: provider_name,
-                total: 0,
-                unlocked: 0,
-                percent: 0,
-                error: Some(error),
-            },
-        };
-        summaries.push(summary);
-    }
-    Ok(summaries)
 }
 
 #[tauri::command]
