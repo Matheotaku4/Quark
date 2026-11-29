@@ -777,7 +777,7 @@ pub async fn artwork_candidates(
             .unwrap_or(name);
         // Les fiches et les sondes coûtent cher : la liste est gardée quelques
         // minutes, le temps de rouvrir la fenêtre sans attendre.
-        let cache_key = format!("{query}\u{{1}}{}", !settings.sgdb_api_key.trim().is_empty());
+        let cache_key = (query.clone(), !settings.sgdb_api_key.trim().is_empty());
         if let Some(items) = candidates_cache_get(&cache_key) {
             return Ok(ArtworkCandidatesDto {
                 items,
@@ -870,20 +870,18 @@ pub async fn artwork_choose(
 
 /// Cache mémoire des listes d'images déjà sondées. Sans lui, chaque ouverture
 /// de « Choisir une image » repayait les requêtes SteamGridDB et les sondes.
-fn candidates_cache() -> &'static std::sync::Mutex<
-    std::collections::HashMap<String, (std::time::Instant, Vec<ArtworkCandidateDto>)>,
-> {
-    static CACHE: std::sync::OnceLock<
-        std::sync::Mutex<
-            std::collections::HashMap<String, (std::time::Instant, Vec<ArtworkCandidateDto>)>,
-        >,
-    > = std::sync::OnceLock::new();
+type CandidatesCache = std::sync::Mutex<
+    std::collections::HashMap<(String, bool), (std::time::Instant, Vec<ArtworkCandidateDto>)>,
+>;
+
+fn candidates_cache() -> &'static CandidatesCache {
+    static CACHE: std::sync::OnceLock<CandidatesCache> = std::sync::OnceLock::new();
     CACHE.get_or_init(Default::default)
 }
 
 const CANDIDATES_TTL: std::time::Duration = std::time::Duration::from_secs(300);
 
-fn candidates_cache_get(key: &str) -> Option<Vec<ArtworkCandidateDto>> {
+fn candidates_cache_get(key: &(String, bool)) -> Option<Vec<ArtworkCandidateDto>> {
     let cache = candidates_cache().lock().unwrap_or_else(|e| e.into_inner());
     cache
         .get(key)
@@ -891,7 +889,7 @@ fn candidates_cache_get(key: &str) -> Option<Vec<ArtworkCandidateDto>> {
         .map(|(_, items)| items.clone())
 }
 
-fn candidates_cache_put(key: String, items: &[ArtworkCandidateDto]) {
+fn candidates_cache_put(key: (String, bool), items: &[ArtworkCandidateDto]) {
     let mut cache = candidates_cache().lock().unwrap_or_else(|e| e.into_inner());
     cache.retain(|_, (at, _)| at.elapsed() < CANDIDATES_TTL);
     cache.insert(key, (std::time::Instant::now(), items.to_vec()));
@@ -986,10 +984,7 @@ pub async fn game_link_steam(
 /// Complète les fiches importées depuis Steam, sans bloquer l'import : les
 /// appels réseau se font en arrière-plan et les échecs restent silencieux.
 #[tauri::command]
-pub async fn steam_metadata(
-    state: State<'_, AppState>,
-    ids: Vec<String>,
-) -> Result<usize, String> {
+pub async fn steam_metadata(state: State<'_, AppState>, ids: Vec<String>) -> Result<usize, String> {
     let (games, settings) = {
         let library = lock(&state.library);
         let games: Vec<Game> = ids

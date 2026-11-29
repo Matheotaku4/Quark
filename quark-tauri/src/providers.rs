@@ -921,10 +921,8 @@ pub async fn provider_install(
                     &key_for_job.product_id,
                 )?;
                 if let Some(reason) = incomplete {
-                    *note_for_job.lock().unwrap_or_else(|e| e.into_inner()) = Some(format!(
-                        "{} : {reason}",
-                        record_for_job.title
-                    ));
+                    *note_for_job.lock().unwrap_or_else(|e| e.into_inner()) =
+                        Some(format!("{} : {reason}", record_for_job.title));
                 }
                 let executable = gog::find_executable(&install_path, &record_for_job.title);
                 Ok(ProviderGame {
@@ -1094,25 +1092,21 @@ pub fn provider_uninstall(
                 .map(std::path::Path::to_path_buf)
         })
         .ok_or_else(|| "Racine d'installation inconnue.".to_string())?;
-    let recorded = record
-        .install_path
-        .clone()
-        .filter(|path| path.is_dir());
+    let recorded = record.install_path.clone().filter(|path| path.is_dir());
     let path = recorded.or_else(|| {
         (record.key.provider == Provider::Gog)
             .then(|| gog::find_install_folder(&root, "", &record.key.product_id))
             .flatten()
     });
     if let Some(path) = path {
-        let shared = path == root
-            && {
-                let library = lock(&state.library);
-                library.provider_library.games.iter().any(|game| {
-                    game.key != key
-                        && game.install_state == InstallState::Installed
-                        && game.install_root.as_deref() == Some(root.as_path())
-                })
-            };
+        let shared = path == root && {
+            let library = lock(&state.library);
+            library.provider_library.games.iter().any(|game| {
+                game.key != key
+                    && game.install_state == InstallState::Installed
+                    && game.install_root.as_deref() == Some(root.as_path())
+            })
+        };
         if shared {
             return Err(
                 "Ce dossier contient d'autres jeux : supprime seulement le dossier du jeu."
