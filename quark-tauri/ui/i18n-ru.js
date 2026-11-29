@@ -33,6 +33,7 @@ Object.assign(I18N, {
     "steam.search": "Искать в Steam",
     "steam.none": "Страница не найдена.",
     "steam.linked": "Страница Steam привязана",
+    "remove.folder": "Также удалить папку установки ({path})",
     "detail.play": "Играть",
     "detail.stop": "Остановить",
     "detail.stopping": "Остановка…",
