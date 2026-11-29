@@ -418,3 +418,6 @@ video.cinema-video{position:fixed;inset:0;width:100vw;height:100vh;z-index:9999;
 .extmeta{margin-top:4px;color:var(--text-faint);font-size:12px}.extmeta b{color:var(--danger)}
 .extempty{padding:18px 10px;text-align:center;color:var(--text-faint);font-size:13px}
 @media (max-width:760px){.exthead{align-items:flex-start;flex-direction:column}.extactions{width:100%}.extactions .btn{flex:1}}
+.ctxsub{display:grid;padding:2px 6px 6px 18px}
+.ctxsub[hidden]{display:none}
+.ctxsub button.on{color:var(--accent)}

@@ -10,14 +10,13 @@ const acts = {
   }),
   fav: () => run(async () => { const g = game(app.sel); setGame(await invoke("set_favorite", { id: g.id, favorite: !g.favorite })); renderList(); renderSheet(); }),
   gsettings: () => gameSettingsModal(), customize: () => customizeModal(), log: () => logModal(), remove: () => removeModal(), add: () => addModal(),
-  sites: () => webSearchModal(game(app.sel)?.name || ""),
   settings: () => setView(app.view === "settings" ? "library" : "settings"), close: () => closeModal(), palette: () => palette(), updates: () => updatesModal(), deck: () => QuarkDeck.toggle(), transfers: () => transfersModal(),
   back: () => { app.open = false; renderSheet(); },
   "toggle-view": () => run(async () => { await cfgSet({ view: app.cfg.view === "grid" ? "list" : "grid" }); app.open = false; app.view = "library"; renderAll(); }),
   "news-refresh": () => { const g = game(app.sel); g && loadNews(g, true); },
   "reset-filters": () => { app.f = { status: "", genre: "", tag: "", fav: false }; renderSide(); renderList(); renderSheet(); },
   "open-folder": () => run(() => invoke("open_folder", { id: app.sel })),
-  views: () => viewsModal(), "batch-remove": () => batchRemoveModal(), "batch-status": () => batchStatusModal(), "batch-fav": () => batchFavorite(), "compare-ach": () => achievementsCompareModal(),
+  views: () => viewsModal(), "batch-remove": () => batchRemoveModal(), "batch-status": () => batchStatusModal(), "batch-fav": () => batchFavorite(),
   "batch-clear": () => { app.marked.clear(); renderList(); },
 };
 
@@ -34,8 +33,9 @@ function showContextMenu(event, g) {
     ${item("gsettings", "gear", t("x.settingsGame"))}${item("customize", "edit", t("x.customize"))}
     ${item("log", "log", t("x.logBtn"))}${item("open-folder", "folder", t("detail.openFolder"))}
     <div class="ctxsep"></div>${item("fav", "star", t(g.favorite ? "detail.unfavorite" : "detail.favorite"))}
-    <div class="ctxsep"></div><small class="ctxlabel">${esc(t("status.label"))}</small>
-    ${ST_ORDER.map((s) => `<button data-ctx="status:${s}" class="${g.status === s ? "on" : ""}"><i class="ctxdot" style="background:${s === "none" ? "var(--text-faint)" : g.statusColor}"></i><span>${esc(t("status." + s))}</span></button>`).join("")}
+    <div class="ctxsep"></div>
+    <button data-ctx="status-menu" class="has-sub"><i class="ctxdot" style="background:${g.status === "none" ? "var(--text-faint)" : g.statusColor}"></i><span>${esc(t("status.menu"))}</span><em>${esc(t("status." + g.status))}</em></button>
+    <div class="ctxsub" hidden>${ST_ORDER.map((s) => `<button data-ctx="status:${s}" class="${g.status === s ? "on" : ""}"><span>${esc(t("status." + s))}</span></button>`).join("")}</div>
     <div class="ctxsep"></div>${item("remove", "trash", t("x.remove"))}`;
   m.hidden = false;
   const r = m.getBoundingClientRect();
@@ -69,6 +69,11 @@ document.addEventListener("click", (e) => {
   const ctx = e.target.closest("[data-ctx]");
   if (ctx) {
     const action = ctx.dataset.ctx, id = ctxGame;
+    if (action === "status-menu") {
+      const sub = $("#ctxmenu .ctxsub");
+      if (sub) sub.hidden = !sub.hidden;
+      return;
+    }
     closeContextMenu();
     const g = game(id);
     if (!g) return;
@@ -104,7 +109,6 @@ document.addEventListener("click", (e) => {
   }
   const gr = e.target.closest("[data-group]"); if (gr) { const k = gr.dataset.group; app.collapsed.has(k) ? app.collapsed.delete(k) : app.collapsed.add(k); renderList(); }
   const tb = e.target.closest("[data-tab]"); if (tb) { app.tab = tb.dataset.tab; $$(".tabs [data-tab]").forEach((b) => b.classList.toggle("on", b === tb)); const g = game(app.sel); g && renderTab(g); }
-  const s = e.target.closest("[data-status]"); if (s) { const d = s.closest("details"); d && (d.open = false); run(async () => { setGame(await invoke("set_status", { id: app.sel, status: s.dataset.status })); renderList(); renderSheet(); }); }
   const st = e.target.closest("[data-stab]"); if (st) { app.stab = st.dataset.stab; app.sq = ""; renderSheet(); $("#sheet").scrollTop = 0; }
   const th = e.target.closest("[data-theme]"); if (th) run(async () => { await cfgSet({ theme: th.dataset.theme }); renderSheet(); });
   const o = e.target.closest("[data-open]"); if (o && o.dataset.open) run(() => invoke("open_url", { target: o.dataset.open }));
