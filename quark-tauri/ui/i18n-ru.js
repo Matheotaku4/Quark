@@ -34,6 +34,7 @@ Object.assign(I18N, {
     "steam.none": "Страница не найдена.",
     "steam.linked": "Страница Steam привязана",
     "remove.folder": "Также удалить папку установки ({path})",
+    "pv.importProgress": "Импортировано {done} / {n} игр",
     "detail.play": "Играть",
     "detail.stop": "Остановить",
     "detail.stopping": "Остановка…",

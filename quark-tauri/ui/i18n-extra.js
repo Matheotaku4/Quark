@@ -551,3 +551,9 @@ Object.assign(I18N.en, { "remove.folder": "Also delete the install folder ({path
 Object.assign(I18N.es, { "remove.folder": "Borrar también la carpeta de instalación ({path})" });
 Object.assign(I18N.de, { "remove.folder": "Installationsordner ebenfalls löschen ({path})" });
 Object.assign(I18N.pt, { "remove.folder": "Apagar também a pasta de instalação ({path})" });
+
+Object.assign(I18N.fr, { "pv.importProgress": "{done} / {n} jeux importés" });
+Object.assign(I18N.en, { "pv.importProgress": "{done} / {n} games imported" });
+Object.assign(I18N.es, { "pv.importProgress": "{done} / {n} juegos importados" });
+Object.assign(I18N.de, { "pv.importProgress": "{done} / {n} Spiele importiert" });
+Object.assign(I18N.pt, { "pv.importProgress": "{done} / {n} jogos importados" });
