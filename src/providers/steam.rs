@@ -173,6 +173,18 @@ pub fn merge_sync(
         }
         let appid = &incoming.key.product_id;
         let mut record = incoming.clone();
+        // Un dossier disparu vaut désinstallation : sans ce test, un jeu
+        // retiré par Steam resterait « installé » quand la synchronisation
+        // réutilise l'enregistrement précédent (aucune clé Web API).
+        if record.install_state == InstallState::Installed
+            && record
+                .install_path
+                .as_ref()
+                .is_some_and(|path| !path.is_dir())
+        {
+            record.install_state = InstallState::NotInstalled;
+            record.install_path = None;
+        }
         if let Some(old) = existing
             .iter()
             .find(|old| old.key.provider == Provider::Steam && old.key.product_id == *appid)
@@ -610,6 +622,15 @@ mod tests {
 
     #[test]
     fn echec_api_preserve_la_bibliotheque_connue_et_les_autres_fournisseurs() {
+        // Le dossier doit exister : un chemin absent vaut désinstallation
+        // depuis la 2.2.8, et ce test vérifie la conservation de la fiche.
+        let dir = std::env::temp_dir().join(format!(
+            "quark-steam-api-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
         let steam = ProviderGame {
             key: ProviderGameKey {
                 provider: Provider::Steam,
@@ -617,7 +638,7 @@ mod tests {
             },
             title: "Portal 2".into(),
             owned: true,
-            install_path: Some(PathBuf::from("/steam/Portal 2")),
+            install_path: Some(dir.clone()),
             install_root: None,
             custom_save_paths: Vec::new(),
             cover_url: None,
@@ -652,6 +673,7 @@ mod tests {
                 .any(|game| game.key == steam.key && game.install_path == steam.install_path)
         );
         assert!(merged.iter().any(|game| game.key == epic.key));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -778,5 +800,28 @@ mod tests {
         assert!(valid_steam_id("76561197960265728"));
         assert_eq!(install_uri(620).unwrap(), "steam://install/620");
         assert!(install_uri(0).is_err());
+    }
+
+    #[test]
+    fn un_jeu_installe_dont_le_dossier_a_disparu_passe_desinstalle() {
+        let old = ProviderGame {
+            key: ProviderGameKey {
+                provider: Provider::Steam,
+                product_id: "10".into(),
+            },
+            title: "Disparu".into(),
+            owned: true,
+            install_path: Some(PathBuf::from("/nonexistent/quark-steam-10")),
+            install_root: Some(PathBuf::from("/nonexistent")),
+            custom_save_paths: vec![],
+            install_state: InstallState::Installed,
+            cover_url: None,
+            install_exe: None,
+            quark_game_id: None,
+            capabilities: Default::default(),
+            last_synced: None,
+        };
+        let merged = merge_sync(&[old], &[], None, &[]);
+        assert_eq!(merged[0].install_state, InstallState::NotInstalled);
     }
 }

@@ -2036,6 +2036,16 @@ pub fn human_ago(ts: i64) -> String {
 // Bibliothèque
 // ---------------------------------------------------------------------------
 
+/// Un enregistrement de boutique n'est « installé » que si son dossier est
+/// encore là : une désinstallation faite hors de Quark ne doit pas laisser une
+/// pastille « installé » sur une fiche vide.
+fn provider_record_installed(record: &crate::providers::ProviderGame) -> bool {
+    record
+        .install_path
+        .as_ref()
+        .is_none_or(|path| path.is_dir())
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Library {
@@ -2322,7 +2332,8 @@ impl Library {
             let Some(game) = self.get_mut(&game_id) else {
                 continue;
             };
-            let installed = record.install_state == crate::providers::InstallState::Installed;
+            let installed = record.install_state == crate::providers::InstallState::Installed
+                && provider_record_installed(&record);
             let installation = Installation {
                 id: format!(
                     "{}:{}",
@@ -3759,5 +3770,40 @@ mod tests {
         assert!(!game.inherits("args"));
         game.refresh_inherited_touched(&settings, &[]);
         assert!(game.inherits("args"));
+    }
+
+    #[test]
+    fn une_installation_de_boutique_absente_du_disque_est_desinstallee() {
+        use crate::providers::model::{InstallState, Provider, ProviderGame, ProviderGameKey};
+        let mut lib = Library::default();
+        let mut game = Game::new("Test", String::new());
+        let id = game.id.clone();
+        lib.games.push(game);
+        lib.provider_library.games.push(ProviderGame {
+            key: ProviderGameKey {
+                provider: Provider::Gog,
+                product_id: "1".into(),
+            },
+            title: "Test".into(),
+            owned: true,
+            install_path: Some(std::path::PathBuf::from("/nonexistent/quark-test-gog")),
+            install_root: Some(std::path::PathBuf::from("/nonexistent")),
+            custom_save_paths: vec![],
+            install_state: InstallState::Installed,
+            cover_url: None,
+            install_exe: None,
+            quark_game_id: Some(id.clone()),
+            capabilities: Default::default(),
+            last_synced: None,
+        });
+        lib.migrate_installations();
+        let installation = lib
+            .get(&id)
+            .unwrap()
+            .installations
+            .iter()
+            .find(|installation| installation.provider.is_some())
+            .expect("installation de boutique");
+        assert!(!installation.installed);
     }
 }
