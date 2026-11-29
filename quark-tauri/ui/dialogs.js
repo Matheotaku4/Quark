@@ -180,9 +180,18 @@ function webSearchModal(query = "") {
 }
 
 function removeModal() {
-  const g = game(app.sel); modal(`<h2>${esc(t("remove.title"))}</h2><p class="desc">${esc(g.name)}<br>${esc(t("remove.body"))}</p>${foot(t("remove.confirm"), "red")}`);
+  const g = game(app.sel);
+  const installation = (g.installations || []).find((i) => i.active) || (g.installations || [])[0];
+  const folder = installation?.path || dirOf(g.exe || "");
+  // Le dossier n'est proposé que s'il est connu : sans chemin, seul le jeu
+  // quitte la bibliothèque.
+  modal(`<h2>${esc(t("remove.title"))}</h2><p class="desc">${esc(g.name)}<br>${esc(t("remove.body"))}</p>
+    ${folder ? `<label class="ck"><input type="checkbox" id="remove-folder">${esc(t("remove.folder", { path: folder }))}</label>` : ""}
+    ${foot(t("remove.confirm"), "red")}`);
   $("#ok").onclick = () => run(async () => {
-    await invoke("remove_game", { id: g.id }); app.data.games = app.data.games.filter((x) => x.id !== g.id); closeModal();
+    const deleteFolder = !!$("#remove-folder")?.checked;
+    await invoke("remove_game", { id: g.id, deleteFolder, folder: deleteFolder ? folder : null });
+    app.data.games = app.data.games.filter((x) => x.id !== g.id); closeModal();
     app.sel = filtered()[0]?.id ?? null; renderAll(); toast(t("toast.removed"));
   });
 }
