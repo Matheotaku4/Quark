@@ -3776,7 +3776,7 @@ mod tests {
     fn une_installation_de_boutique_absente_du_disque_est_desinstallee() {
         use crate::providers::model::{InstallState, Provider, ProviderGame, ProviderGameKey};
         let mut lib = Library::default();
-        let mut game = Game::new("Test", String::new());
+        let game = Game::new("Test", String::new());
         let id = game.id.clone();
         lib.games.push(game);
         lib.provider_library.games.push(ProviderGame {
