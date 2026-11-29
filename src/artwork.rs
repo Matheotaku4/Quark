@@ -843,6 +843,90 @@ pub fn link_steam(client: &Client, game: &mut Game, app_id: u32, s: &Settings) -
     warnings
 }
 
+/// Sonde les URL inconnues une seule fois, en dédupliquant, et retient les
+/// résultats. `probe` est injecté pour que la logique se teste sans réseau.
+pub fn probe_cached(
+    cache: &std::sync::Mutex<std::collections::HashMap<String, bool>>,
+    urls: &[String],
+    probe: impl Fn(&str) -> bool + Sync,
+) -> std::collections::HashSet<String> {
+    let mut unique: Vec<&String> = Vec::new();
+    for url in urls {
+        if !unique.contains(&url) {
+            unique.push(url);
+        }
+    }
+    let unknown: Vec<&String> = {
+        let known = cache.lock().unwrap_or_else(|e| e.into_inner());
+        unique
+            .iter()
+            .filter(|url| !known.contains_key(**url))
+            .copied()
+            .collect()
+    };
+    if !unknown.is_empty() {
+        let mut found: Vec<(String, bool)> = Vec::with_capacity(unknown.len());
+        if unknown.len() <= 8 {
+            for url in &unknown {
+                found.push(((*url).clone(), probe(url)));
+            }
+        } else {
+            let results = std::sync::Mutex::new(found);
+            std::thread::scope(|scope| {
+                for chunk in unknown.chunks(unknown.len().div_ceil(8)) {
+                    let results = &results;
+                    let probe = &probe;
+                    scope.spawn(move || {
+                        let mut local = Vec::with_capacity(chunk.len());
+                        for url in chunk {
+                            local.push(((*url).clone(), probe(url)));
+                        }
+                        results
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .extend(local);
+                    });
+                }
+            });
+            found = results.into_inner().unwrap_or_else(|e| e.into_inner());
+        }
+        let mut known = cache.lock().unwrap_or_else(|e| e.into_inner());
+        for (url, ok) in found {
+            known.insert(url, ok);
+        }
+    }
+    let known = cache.lock().unwrap_or_else(|e| e.into_inner());
+    unique
+        .into_iter()
+        .filter(|url| known.get(*url).copied().unwrap_or(false))
+        .cloned()
+        .collect()
+}
+
+/// URL d'images encore servies. Le cache évite de re-sonder à chaque ouverture
+/// de la fenêtre « Personnaliser ».
+pub fn reachable_urls(client: &Client, urls: &[String]) -> std::collections::HashSet<String> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, bool>>> =
+        std::sync::OnceLock::new();
+    let cache = CACHE.get_or_init(Default::default);
+    probe_cached(cache, urls, |url| url_served(client, url))
+}
+
+fn url_served(client: &Client, url: &str) -> bool {
+    let delay = Duration::from_secs(6);
+    if let Ok(resp) = client.head(url).timeout(delay).send()
+        && resp.status().as_u16() < 400
+    {
+        return true;
+    }
+    client
+        .get(url)
+        .timeout(delay)
+        .header(reqwest::header::RANGE, "bytes=0-0")
+        .send()
+        .is_ok_and(|resp| resp.status().as_u16() < 400)
+}
+
 fn steam_cdn(appid: u32, file: &str) -> Vec<String> {
     vec![
         format!("https://cdn.cloudflare.steamstatic.com/steam/apps/{appid}/{file}"),
@@ -1208,5 +1292,28 @@ mod icon_tests {
         assert!(!kinds.contains(&AssetKind::Cover));
         assert!(kinds.contains(&AssetKind::Hero));
         let _ = std::fs::remove_file(&cover);
+    }
+
+    #[test]
+    fn probe_cached_ne_sonde_quune_fois_et_deduplique() {
+        use std::collections::HashMap;
+        use std::sync::Mutex;
+        let cache = Mutex::new(HashMap::new());
+        let calls = Mutex::new(0);
+        let probe = |url: &str| {
+            *calls.lock().unwrap() += 1;
+            url.ends_with(".jpg")
+        };
+        let urls = vec![
+            "https://a/x.jpg".to_string(),
+            "https://a/x.jpg".to_string(),
+            "https://a/y.png".to_string(),
+        ];
+        let ok = probe_cached(&cache, &urls, probe);
+        assert_eq!(ok.len(), 1);
+        assert!(ok.contains("https://a/x.jpg"));
+        assert_eq!(*calls.lock().unwrap(), 2);
+        let again = probe_cached(&cache, &urls, |_| panic!("cache non utilisé"));
+        assert_eq!(again.len(), 1);
     }
 }
