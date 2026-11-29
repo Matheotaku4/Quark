@@ -550,7 +550,11 @@ pub async fn artwork_fetch(
             .and_then(|app_id| artwork::metadata(&client, app_id, &settings_for_job).ok());
         game.steam_app_id = hit.steam_app_id;
         game.sgdb_id = hit.sgdb_id;
-        game.artwork = art;
+        // Un échec réseau ne doit pas effacer des illustrations déjà en place :
+        // cette récupération tourne aussi automatiquement après un ajout.
+        if !art.is_empty() {
+            game.artwork = art;
+        }
         if let Some(metadata) = metadata {
             if game.developer.trim().is_empty() {
                 game.developer = metadata.developer;

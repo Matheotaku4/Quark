@@ -13,6 +13,8 @@
 - **Import Steam automatique.** Une synchronisation Steam ajoute désormais les
   jeux repérés sans passer par une liste à cocher : une barre de progression
   suit l'import, puis les métadonnées se complètent en arrière-plan.
+- **Illustrations automatiques.** Un jeu ajouté récupère sa jaquette, son
+  bandeau, son logo et son icône en arrière-plan, sans ouvrir de fenêtre.
 - **Retrait avec le dossier.** La fenêtre de retrait propose de supprimer aussi
   le dossier d'installation, décoché par défaut. Les dossiers système, le
   dossier personnel et les liens symboliques sont refusés.
@@ -32,6 +34,20 @@
   restent triés du plus courant au plus rare.
 - Les images d'illustration ne sont proposées que si le serveur les sert
   encore : plus d'aperçu cassé dans le choix des visuels.
+- **Choisir une image** répond en une seconde environ : les sondes d'images
+  partent en parallèle, s'arrêtent au bout de trois secondes et la liste est
+  gardée cinq minutes.
+
+## Corrections
+
+- Une installation GOG terminée n'est plus déclarée incomplète quand un
+  exécutable secondaire du manifeste manque (DLC ignorés, variante de langue,
+  lanceur). Quark garde le dossier, l'enregistre et signale dans une notice
+  l'exécutable absent.
+- **Désinstaller** ne bloque plus sur « dossier d'installation introuvable » :
+  le dossier est retrouvé par son manifeste, et s'il a déjà disparu, seul
+  l'enregistrement est nettoyé. Un jeu installé directement dans la racine
+  choisie peut être supprimé, sauf si d'autres jeux partagent cette racine.
 
 ## Vérifications
 

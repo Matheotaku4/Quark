@@ -620,6 +620,82 @@ pub fn resolve_install_path(
     (candidates.len() == 1).then(|| candidates[0].clone())
 }
 
+/// Dossier qui porte le manifeste du produit, sans exiger que toutes les
+/// tâches du manifeste soient présentes. Sert après un `gogdl download` réussi
+/// et au désinstaller : le dossier du jeu reste identifiable même si une tâche
+/// secondaire (DLC ignoré, variante de langue, lanceur) manque.
+pub fn find_install_folder(
+    destination: &Path,
+    folder_hint: &str,
+    product_id: &str,
+) -> Option<PathBuf> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if !folder_hint.trim().is_empty() {
+        candidates.push(destination.join(folder_hint));
+    }
+    candidates.push(destination.to_path_buf());
+    if let Ok(entries) = std::fs::read_dir(destination) {
+        let mut children: Vec<PathBuf> = entries
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.is_dir())
+            .collect();
+        children.sort();
+        candidates.extend(children);
+    }
+    candidates
+        .into_iter()
+        .find(|path| find_info_file(path, product_id).is_some())
+}
+
+/// Résolution après un `gogdl download` sorti en 0. Le contrôle strict peut
+/// refuser un jeu complet dont une tâche `game` secondaire n'a pas été
+/// téléchargée : on retient alors le dossier qui porte le manifeste et on
+/// explique ce qui manque, au lieu de perdre l'installation.
+pub fn resolve_install_path_after_install(
+    destination: &Path,
+    folder_hint: &str,
+    product_id: &str,
+) -> Result<(PathBuf, Option<String>), String> {
+    if let Some(path) = resolve_install_path(destination, folder_hint, product_id) {
+        return Ok((path, None));
+    }
+    let path = find_install_folder(destination, folder_hint, product_id)
+        .ok_or_else(|| "gogdl a terminé sans dossier d'installation complet.".to_string())?;
+    let reason = incomplete_reason(&path, product_id);
+    Ok((path, Some(reason)))
+}
+
+/// Ce qui empêche [`is_complete_gog_install`] d'accepter ce dossier, en clair.
+fn incomplete_reason(dir: &Path, product_id: &str) -> String {
+    if contains_partial_download(dir, 0) {
+        return "une reprise de téléchargement gogdl est encore présente : le jeu est peut-être incomplet."
+            .to_string();
+    }
+    let missing: Vec<String> = find_info_file(dir, product_id)
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .map(|json| {
+            let (required, _) = required_play_task_paths(&json);
+            required
+                .into_iter()
+                .filter(|relative| {
+                    resolve_relative(dir, relative).is_none_or(|path| !path.is_file())
+                })
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    if missing.is_empty() {
+        "le dossier ne correspond pas au manifeste GOG attendu.".to_string()
+    } else {
+        format!(
+            "exécutable(s) déclaré(s) mais absent(s) : {}",
+            missing.join(", ")
+        )
+    }
+}
+
 fn folder_key(name: &str) -> String {
     name.chars()
         .filter(|character| character.is_alphanumeric())
@@ -1000,6 +1076,57 @@ mod tests {
             root.join("Call of Juarez")
         );
         assert!(resolve_install_path(&root, "Call of Juarez", "404").is_none());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn temp_root(name: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!(
+            "quark-gog-{name}-{}-{}",
+            std::process::id(),
+            crate::config::now_ts()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    #[test]
+    fn un_jeu_installe_garde_son_dossier_meme_si_une_tache_secondaire_manque() {
+        // gogdl sort en 0 mais `--skip-dlcs` ou une variante de langue laisse
+        // un exécutable secondaire absent : l'installation ne doit pas être
+        // perdue pour autant.
+        let root = temp_root("partiel");
+        let game = root.join("Jeu");
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::write(
+            game.join("goggame-123.info"),
+            r#"{"gameId":"123","playTasks":[
+                {"type":"FileTask","isPrimary":true,"category":"game","path":"jeu.exe"},
+                {"type":"FileTask","category":"game","path":"jeu_dx8.exe"}
+            ]}"#,
+        )
+        .unwrap();
+        std::fs::write(game.join("jeu.exe"), b"exe").unwrap();
+
+        assert!(!is_complete_install(&game, "123"));
+        let (path, reason) = resolve_install_path_after_install(&root, "Jeu", "123").unwrap();
+        assert_eq!(path, game);
+        let reason = reason.expect("la raison du contrôle partiel est expliquée");
+        assert!(reason.contains("jeu_dx8.exe"), "{reason}");
+        assert_eq!(
+            find_install_folder(&root, "", "123").unwrap(),
+            game,
+            "le dossier reste identifiable par son manifeste"
+        );
+    }
+
+    #[test]
+    fn un_dossier_sans_manifeste_n_est_jamais_retenu() {
+        let root = temp_root("sans-manifeste");
+        std::fs::create_dir_all(root.join("Jeu")).unwrap();
+        std::fs::write(root.join("Jeu/jeu.exe"), b"exe").unwrap();
+        assert!(resolve_install_path_after_install(&root, "Jeu", "123").is_err());
+        assert!(find_install_folder(&root, "", "123").is_none());
         let _ = std::fs::remove_dir_all(&root);
     }
 

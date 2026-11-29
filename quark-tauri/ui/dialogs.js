@@ -47,6 +47,10 @@ function addModal(initialName = "") {
       : await invoke("add_game", { name: title, exe });
     if ($("#f-args").value.trim()) g = await invoke("update_game", { id: g.id, args: $("#f-args").value });
     setGame(g); closeModal(); app.f = { status: "", genre: "", tag: "", fav: false }; app.query = ""; $("#q").value = ""; app.view = "library"; renderAll(); select(g.id); toast(t("toast.added"));
+    // Illustrations en arrière-plan : la fiche se remplit sans retarder l'ajout.
+    invoke("artwork_fetch", { id: g.id, query: null })
+      .then((full) => { setGame(full); renderAll(); })
+      .catch(() => {});
   });
 }
 
@@ -240,8 +244,13 @@ function customizeModal() {
       finally { auto.disabled = false; }
     }));
     const find = $("#art-find"); find && (find.onclick = () => run(async () => {
-      const grid = $("#art-grid"); grid.innerHTML = `<div class="dim">${esc(t("art.loading"))}</div>`;
-      const result = await invoke("artwork_candidates", { id, query: $("#art-q").value.trim() || null });
+      const grid = $("#art-grid");
+      find.disabled = true;
+      grid.innerHTML = `<div class="dim">${esc(t("art.loading"))}</div>`;
+      let result;
+      try {
+        result = await invoke("artwork_candidates", { id, query: $("#art-q").value.trim() || null });
+      } finally { find.disabled = false; }
       grid.innerHTML = result.items.length ? result.items.map((item, index) => `<button class="artcand" data-cand="${index}" title="${esc(item.source)} · ${esc(item.title)}"><img src="${esc(item.preview || item.url)}" loading="lazy" alt=""><span>${esc(t("art." + item.kind))}</span></button>`).join("") : `<div class="dim">${esc(t("art.none"))}</div>`;
       $$("[data-cand]", grid).forEach((button) => (button.onclick = () => run(async () => {
         const item = result.items[+button.dataset.cand];
