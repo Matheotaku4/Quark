@@ -23,6 +23,17 @@ const wireBrowse = () => { const b = $("#browse"); b && (b.onclick = () => run(a
 
 function addModal(initialName = "") {
   modal(`<h2>${esc(t("add.title"))}</h2>${fieldsFor({ name: initialName })}<div class="row2"><button class="btn sec sm" id="scan-open">${ic("search")}${esc(t("scan.title"))}</button><button class="btn sec sm" id="web-open">${ic("ext")}${esc(t("web.title"))}</button></div>${foot(t("add.submit"))}`); wireBrowse();
+  const name = $("#f-name");
+  // Le nom saisi lance la recherche Steam : la fiche choisie remplit les
+  // métadonnées du jeu, une fois celui-ci créé.
+  name.addEventListener("change", () => run(async () => {
+    const query = name.value.trim();
+    if (query.length < 2) return;
+    const exe = $("#f-exe").value.trim(); if (!exe) return;
+    const g = await invoke("add_game", { name: query, exe });
+    setGame(g);
+    steamModal(g.id, query);
+  }));
   const scan = $("#scan-open"); scan && (scan.onclick = scanModal);
   const web = $("#web-open"); web && (web.onclick = () => webSearchModal());
   $("#ok").onclick = () => run(async () => {
@@ -228,6 +239,23 @@ function customizeModal() {
   draw();
 }
 
+// ---------- Recherche Steam ----------
+/** Lignes de la liste de résultats ; `linked` marque la fiche déjà liée. */
+function steamPickList(hits, linked) {
+  if (!hits.length) return `<div class="dim">${esc(t("steam.none"))}</div>`;
+  return hits.map((hit) => `<button class="steampick${hit.appId === linked ? " on" : ""}" data-steam-pick="${hit.appId}"><i>${hit.image ? `<img src="${esc(hit.image)}" alt="" loading="lazy">` : ic("grid")}</i><span><b>${esc(hit.name)}</b><small>${hit.appId}</small></span></button>`).join("");
+}
+/** Recherche les fiches Steam du nom saisi, puis rend la liste. */
+async function steamFill(id, query, box) {
+  box.innerHTML = `<div class="dim">${esc(t("log.loading"))}</div>`;
+  const hits = await invoke("steam_search", { query }).catch((e) => { box.innerHTML = `<div class="sline err">${esc(String(e))}</div>`; return []; });
+  box.innerHTML = steamPickList(hits, game(id)?.steamAppId ?? null);
+  $$("[data-steam-pick]", box).forEach((b) => (b.onclick = () => run(async () => {
+    setGame(await invoke("game_link_steam", { id, appId: +b.dataset.steamPick }));
+    closeModal(); renderAll(); toast(t("steam.linked"));
+  })));
+}
+
 // ---------- Paramètres du jeu ----------
 const ANTICHEAT = [["none", "—"], ["battle_eye", "BattlEye"], ["easy_anti_cheat", "EasyAntiCheat"], ["both", "BattlEye + EAC"]];
 function parseDll(value) { // « winmm=n,b;steam_api64=b » -> [{name,native,builtin}]
@@ -265,7 +293,7 @@ async function gameSettingsModal() {
       <div class="row2">${labi("launch.gamescope_width", "gamescope L", `<input type="text" ${bind("launch.gamescope_width", "data-num")} value="${w.launch?.gamescope_width ?? 0}">`)}${labi("launch.gamescope_height", "H", `<input type="text" ${bind("launch.gamescope_height", "data-num")} value="${w.launch?.gamescope_height ?? 0}">`)}${labi("launch.gamescope_fps", "FPS", `<input type="text" ${bind("launch.gamescope_fps", "data-num")} value="${w.launch?.gamescope_fps ?? 0}">`)}</div>
       ${labi("launch.wrapper", t("launch.wrapper"), `<input type="text" ${bind("launch.wrapper")} value="${esc(w.launch?.wrapper ?? "")}" placeholder="wrapper %command%">`)}${lab("umu GAMEID", `<input type="text" ${bind("umu_game_id")} value="${esc(w.umu_game_id ?? "")}">`)}`,
     env: () => `<div class="hint">${esc(inh.has("env") ? t("x.envInherited") : t("x.envCustom"))}${useDefault("env")}</div><div class="envs">${envList().filter((e) => e.name !== "WINEDLLOVERRIDES").map((e) => `<div class="row2"><input type="text" data-ev="name" data-i="${envList().indexOf(e)}" value="${esc(e.name)}" placeholder="NAME"><input type="text" data-ev="value" data-i="${envList().indexOf(e)}" value="${esc(e.value)}" placeholder="value"><button class="ib sm" data-evdel="${envList().indexOf(e)}">${ic("x")}</button></div>`).join("") || `<div class="dim">${esc(t("x.noEnv"))}</div>`}</div><button class="btn sec sm" id="env-add">${ic("plus")}${esc(t("x.addVar"))}</button>`,
-    data: () => `${lab("Steam AppID", `<input type="text" ${bind("steam_app_id", "data-num data-nullable")} value="${w.steam_app_id ?? ""}">`)}${lab("SteamGridDB ID", `<input type="text" ${bind("sgdb_id", "data-num data-nullable")} value="${w.sgdb_id ?? ""}">`)}
+    data: () => `${lab("Steam AppID", `<div class="row2"><input type="text" ${bind("steam_app_id", "data-num data-nullable")} value="${w.steam_app_id ?? ""}"><button class="btn sec sm" id="steam-go">${ic("search")}${esc(t("steam.search"))}</button></div>`)}${lab("SteamGridDB ID", `<input type="text" ${bind("sgdb_id", "data-num data-nullable")} value="${w.sgdb_id ?? ""}">`)}
       <div class="foot l"><button class="btn sec sm" id="open-px" ${game(id).prefix ? "" : "disabled"}>${ic("folder")}${esc(t("detail.openFolder"))} · ${esc(t("launch.prefix"))}</button></div>`,
   };
   const dllView = () => {
@@ -322,6 +350,7 @@ async function gameSettingsModal() {
     const dr = $("#dll-rescan"); dr && (dr.onclick = () => refreshDlls());
     const da = $("#dll-add"); da && (da.onclick = () => { const n = $("#dll-new").value.split(",").map((x) => x.trim()).filter(Boolean); n.forEach((x) => l.push({ name: x, native: true, builtin: true })); setDll(l); draw(); });
     if (st.tab === "dll" && st.dlls === null && !st.dllBusy) refreshDlls();
+    const sg = $("#steam-go"); sg && (sg.onclick = () => steamModal(id, w.name));
     const op = $("#open-px"); op && (op.onclick = () => run(() => invoke("open_url", { target: game(id).prefix })));
     $("#ok").onclick = () => run(async () => {
       envList(); w.env = w.env.filter((e) => e.name.trim());
@@ -330,6 +359,15 @@ async function gameSettingsModal() {
     });
   };
   draw();
+}
+
+function steamModal(id, query) {
+  const initial = (query || "").trim() || game(id)?.name || "";
+  modal(`<h2>${esc(t("steam.title"))}</h2><div class="dim">${esc(t("steam.hint"))}</div><div class="row2"><input type="text" id="steam-q" value="${esc(initial)}" placeholder="${esc(t("steam.placeholder"))}"><button class="btn sec sm" id="steam-run">${ic("search")}${esc(t("steam.search"))}</button></div><div class="steamlist" id="steam-list"></div><div class="foot"><button class="btn sec" data-act="close">${esc(t("x.close"))}</button></div>`, true);
+  const box = $("#steam-list"), search = () => run(() => steamFill(id, $("#steam-q").value.trim(), box));
+  $("#steam-run").onclick = search;
+  $("#steam-q").onkeydown = (e) => { if (e.key === "Enter") search(); };
+  if (initial.length >= 2) search(); else box.innerHTML = `<div class="dim">${esc(t("steam.none"))}</div>`;
 }
 
 async function updatesModal() {
