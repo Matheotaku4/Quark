@@ -539,3 +539,9 @@ Object.assign(I18N.pt, {
   "ext.removed": "Extensão removida.",
   "ext.removeConfirm": "Remover esta extensão e ocultar os seus sites?",
 });
+
+Object.assign(I18N.fr, { "steam.title": "Associer une fiche Steam", "steam.hint": "Choisissez la fiche qui correspond au jeu : elle remplit l'AppID, les métadonnées et les illustrations manquantes.", "steam.placeholder": "Nom du jeu sur Steam", "steam.search": "Chercher sur Steam", "steam.none": "Aucune fiche trouvée.", "steam.linked": "Fiche Steam associée" });
+Object.assign(I18N.en, { "steam.title": "Link a Steam page", "steam.hint": "Pick the page that matches the game: it fills the AppID, the metadata and any missing artwork.", "steam.placeholder": "Game name on Steam", "steam.search": "Search Steam", "steam.none": "No page found.", "steam.linked": "Steam page linked" });
+Object.assign(I18N.es, { "steam.title": "Vincular una ficha de Steam", "steam.hint": "Elige la ficha que corresponde al juego: rellena el AppID, los metadatos y las ilustraciones que falten.", "steam.placeholder": "Nombre del juego en Steam", "steam.search": "Buscar en Steam", "steam.none": "No se encontró ninguna ficha.", "steam.linked": "Ficha de Steam vinculada" });
+Object.assign(I18N.de, { "steam.title": "Steam-Seite verknüpfen", "steam.hint": "Wähle die passende Seite: sie füllt AppID, Metadaten und fehlende Bilder.", "steam.placeholder": "Spielname auf Steam", "steam.search": "Auf Steam suchen", "steam.none": "Keine Seite gefunden.", "steam.linked": "Steam-Seite verknüpft" });
+Object.assign(I18N.pt, { "steam.title": "Associar uma ficha da Steam", "steam.hint": "Escolha a ficha que corresponde ao jogo: preenche o AppID, os metadados e as ilustrações em falta.", "steam.placeholder": "Nome do jogo na Steam", "steam.search": "Procurar na Steam", "steam.none": "Nenhuma ficha encontrada.", "steam.linked": "Ficha da Steam associada" });
