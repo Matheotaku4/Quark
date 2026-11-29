@@ -328,7 +328,7 @@ struct SgdbEnvelope<T> {
     data: Option<T>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 struct SgdbGame {
     id: u64,
     #[serde(default)]
@@ -718,6 +718,131 @@ pub fn best_hit(outcome: &SearchOutcome, title: &str) -> Option<SearchHit> {
     steam.or(any).cloned()
 }
 
+/// Résultat de recherche Steam proposé à l'utilisateur : il choisit la fiche
+/// qui correspond au jeu ajouté, puis Quark en tire AppID, métadonnées et
+/// illustrations.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SteamHit {
+    pub app_id: u32,
+    pub name: String,
+    pub image: Option<String>,
+}
+
+/// Recherche Steam par nom, bornée aux dix premiers résultats.
+pub fn steam_hits(client: &Client, query: &str, s: &Settings) -> Result<Vec<SteamHit>, String> {
+    let hits = steam_search(client, query.trim(), s)?;
+    Ok(hits
+        .into_iter()
+        .filter_map(|hit| {
+            Some(SteamHit {
+                app_id: hit.steam_app_id?,
+                name: hit.title,
+                image: hit.thumb,
+            })
+        })
+        .take(10)
+        .collect())
+}
+
+/// Identifiant SteamGridDB d'une fiche Steam (`/games/steam/<appid>`).
+pub fn parse_sgdb_game_id(json: &str) -> Option<u64> {
+    let body: SgdbEnvelope<SgdbGame> = serde_json::from_str(json).ok()?;
+    if !body.success {
+        return None;
+    }
+    body.data.and_then(|game| (game.id != 0).then_some(game.id))
+}
+
+pub fn sgdb_id_for_steam(client: &Client, app_id: u32, s: &Settings) -> Option<u64> {
+    let key = s.sgdb_api_key.trim();
+    if key.is_empty() {
+        return None;
+    }
+    let resp = client
+        .get(format!(
+            "https://www.steamgriddb.com/api/v2/games/steam/{app_id}"
+        ))
+        .bearer_auth(key)
+        .send()
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    parse_sgdb_game_id(&resp.text().ok()?)
+}
+
+/// Recopie les métadonnées Steam sans jamais écraser une saisie personnelle.
+pub fn apply_metadata(game: &mut Game, meta: GameMetadata) {
+    if game.developer.trim().is_empty() {
+        game.developer = meta.developer;
+    }
+    if game.genres.is_empty() {
+        game.genres = meta.genres;
+    }
+    if game.released.trim().is_empty() {
+        game.released = meta.released;
+    }
+    if game.description.trim().is_empty() {
+        game.description = meta.description;
+    }
+}
+
+/// Complète développeur, genres, date et description depuis la fiche Steam.
+pub fn fill_missing_metadata(client: &Client, game: &mut Game, s: &Settings) -> bool {
+    let Some(app_id) = game.steam_app_id else {
+        return false;
+    };
+    match metadata(client, app_id, s) {
+        Ok(meta) => {
+            apply_metadata(game, meta);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+/// Types d'illustration encore absents (ou dont le fichier a disparu).
+pub fn missing_kinds(game: &Game) -> Vec<AssetKind> {
+    AssetKind::ALL
+        .into_iter()
+        .filter(|kind| game.artwork.get(*kind).is_none_or(|path| !path.is_file()))
+        .collect()
+}
+
+/// Lie un jeu à sa fiche Steam : AppID, identifiant SteamGridDB, métadonnées
+/// manquantes et illustrations manquantes. Ne touche jamais à ce qui existe.
+pub fn link_steam(client: &Client, game: &mut Game, app_id: u32, s: &Settings) -> Vec<String> {
+    game.steam_app_id = Some(app_id);
+    if game.sgdb_id.is_none() {
+        game.sgdb_id = sgdb_id_for_steam(client, app_id, s);
+    }
+    fill_missing_metadata(client, game, s);
+
+    let missing = missing_kinds(game);
+    if missing.is_empty() {
+        return Vec::new();
+    }
+    let hit = SearchHit {
+        source: Source::Steam,
+        title: game.name.clone(),
+        steam_app_id: Some(app_id),
+        sgdb_id: game.sgdb_id,
+        thumb: None,
+        detail: String::new(),
+    };
+    let plan = build_plan(client, &hit, s);
+    let dir = artwork_root().join(&game.id);
+    let mut warnings = Vec::new();
+    for kind in missing {
+        let (art, mut notes) = apply_plan(client, &dir, &plan.only(kind));
+        if let Some(path) = art.get(kind) {
+            game.artwork.set(kind, path.clone());
+        }
+        warnings.append(&mut notes);
+    }
+    warnings
+}
+
 fn steam_cdn(appid: u32, file: &str) -> Vec<String> {
     vec![
         format!("https://cdn.cloudflare.steamstatic.com/steam/apps/{appid}/{file}"),
@@ -1046,5 +1171,42 @@ mod icon_tests {
         assert!(fits(AssetKind::Cover, Some((600, 900))));
         assert!(!fits(AssetKind::Cover, Some((900, 600))));
         assert!(fits(AssetKind::Hero, Some((1920, 620))));
+    }
+
+    #[test]
+    fn apply_metadata_ne_complete_que_les_champs_vides() {
+        let mut game = Game::new("Test", String::new());
+        game.developer = "Saisi à la main".into();
+        let meta = GameMetadata {
+            developer: "Steam".into(),
+            genres: vec!["Action".into()],
+            released: "2020".into(),
+            description: "Desc".into(),
+        };
+        apply_metadata(&mut game, meta);
+        assert_eq!(game.developer, "Saisi à la main");
+        assert_eq!(game.genres, vec!["Action".to_string()]);
+        assert_eq!(game.released, "2020");
+        assert_eq!(game.description, "Desc");
+    }
+
+    #[test]
+    fn parse_sgdb_game_id_lit_la_reponse_de_lapi() {
+        let json = r#"{"success":true,"data":{"id":1234,"name":"Test"}}"#;
+        assert_eq!(parse_sgdb_game_id(json), Some(1234));
+        assert_eq!(parse_sgdb_game_id(r#"{"success":false}"#), None);
+        assert_eq!(parse_sgdb_game_id("pas du json"), None);
+    }
+
+    #[test]
+    fn missing_kinds_ne_remplace_pas_une_illustration_choisie() {
+        let mut game = Game::new("Test", String::new());
+        let cover = std::env::temp_dir().join(format!("quark-cover-{}.png", std::process::id()));
+        std::fs::write(&cover, b"png").unwrap();
+        game.artwork.set(AssetKind::Cover, cover.clone());
+        let kinds = missing_kinds(&game);
+        assert!(!kinds.contains(&AssetKind::Cover));
+        assert!(kinds.contains(&AssetKind::Hero));
+        let _ = std::fs::remove_file(&cover);
     }
 }
