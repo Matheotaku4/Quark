@@ -211,6 +211,12 @@ impl Artwork {
         }
     }
 
+    /// Aucune illustration disponible : la récupération a échoué ou n'a rien
+    /// trouvé, il ne faut alors rien remplacer.
+    pub fn is_empty(&self) -> bool {
+        self.cover.is_none() && self.hero.is_none() && self.logo.is_none() && self.icon.is_none()
+    }
+
     /// Retire l'artwork de ce type : le rendu de secours reprend sa place.
     pub fn clear(&mut self, kind: AssetKind) {
         match kind {

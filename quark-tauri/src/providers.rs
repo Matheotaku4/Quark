@@ -862,6 +862,8 @@ pub async fn provider_install(
     };
 
     let key_for_job = key.clone();
+    let note = std::sync::Arc::new(std::sync::Mutex::new(None::<String>));
+    let note_for_job = note.clone();
     let record_for_job = record.clone();
     let destination_for_job = destination.clone();
     let cancel_for_job = cancel.clone();
@@ -913,14 +915,17 @@ pub async fn provider_install(
                     Some(cancel_for_job),
                     progress_for_job,
                 )?;
-                let install_path = gog::resolve_install_path(
+                let (install_path, incomplete) = gog::resolve_install_path_after_install(
                     &destination_for_job,
                     &folder,
                     &key_for_job.product_id,
-                )
-                .ok_or_else(|| {
-                    "gogdl a terminé sans dossier d'installation complet.".to_string()
-                })?;
+                )?;
+                if let Some(reason) = incomplete {
+                    *note_for_job.lock().unwrap_or_else(|e| e.into_inner()) = Some(format!(
+                        "{} : {reason}",
+                        record_for_job.title
+                    ));
+                }
                 let executable = gog::find_executable(&install_path, &record_for_job.title);
                 Ok(ProviderGame {
                     key: key_for_job.clone(),
@@ -1002,6 +1007,12 @@ pub async fn provider_install(
                 &record.title,
                 &final_progress,
             );
+            if let Some(reason) = note.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                let _ = app.emit(
+                    "quark://notice",
+                    serde_json::json!({ "message": reason, "error": false }),
+                );
+            }
             if settings.notify_install_done {
                 super::notify_desktop(
                     &app,
@@ -1069,15 +1080,51 @@ pub fn provider_uninstall(
             .cloned()
             .ok_or_else(|| "Jeu de boutique introuvable.".to_string())?
     };
-    let path = record
-        .install_path
-        .as_ref()
-        .ok_or_else(|| "Dossier d'installation inconnu.".to_string())?;
+    // Le dossier enregistré peut avoir bougé ou disparu : on le retrouve par
+    // son manifeste avant de renoncer, et un dossier déjà absent ne bloque
+    // plus la désinstallation, il ne reste que l'enregistrement à nettoyer.
     let root = record
         .install_root
-        .as_ref()
+        .clone()
+        .or_else(|| {
+            record
+                .install_path
+                .as_deref()
+                .and_then(std::path::Path::parent)
+                .map(std::path::Path::to_path_buf)
+        })
         .ok_or_else(|| "Racine d'installation inconnue.".to_string())?;
-    providers::operations::remove_install_directory(path, root)?;
+    let recorded = record
+        .install_path
+        .clone()
+        .filter(|path| path.is_dir());
+    let path = recorded.or_else(|| {
+        (record.key.provider == Provider::Gog)
+            .then(|| gog::find_install_folder(&root, "", &record.key.product_id))
+            .flatten()
+    });
+    if let Some(path) = path {
+        let shared = path == root
+            && {
+                let library = lock(&state.library);
+                library.provider_library.games.iter().any(|game| {
+                    game.key != key
+                        && game.install_state == InstallState::Installed
+                        && game.install_root.as_deref() == Some(root.as_path())
+                })
+            };
+        if shared {
+            return Err(
+                "Ce dossier contient d'autres jeux : supprime seulement le dossier du jeu."
+                    .to_string(),
+            );
+        }
+        if path == root {
+            providers::operations::remove_game_directory(&path, None)?;
+        } else {
+            providers::operations::remove_install_directory(&path, &root)?;
+        }
+    }
     let mut updated = record;
     updated.install_state = InstallState::NotInstalled;
     updated.install_path = None;
