@@ -22,23 +22,29 @@ const fieldsFor = (g = {}) => `${lab(t("add.name"), inp("f-name", g.name))}
 const wireBrowse = () => { const b = $("#browse"); b && (b.onclick = () => run(async () => { const p = await invoke("pick_executable"); if (p) $("#f-exe").value = p; })); };
 
 function addModal(initialName = "") {
+  // Jeu déjà créé par la recherche Steam : « Ajouter » le complète au lieu
+  // d'en créer un second.
+  let created = null;
   modal(`<h2>${esc(t("add.title"))}</h2>${fieldsFor({ name: initialName })}<div class="row2"><button class="btn sec sm" id="scan-open">${ic("search")}${esc(t("scan.title"))}</button><button class="btn sec sm" id="web-open">${ic("ext")}${esc(t("web.title"))}</button></div>${foot(t("add.submit"))}`); wireBrowse();
   const name = $("#f-name");
   // Le nom saisi lance la recherche Steam : la fiche choisie remplit les
   // métadonnées du jeu, une fois celui-ci créé.
   name.addEventListener("change", () => run(async () => {
     const query = name.value.trim();
-    if (query.length < 2) return;
+    if (query.length < 2 || created) return;
     const exe = $("#f-exe").value.trim(); if (!exe) return;
-    const g = await invoke("add_game", { name: query, exe });
-    setGame(g);
-    steamModal(g.id, query);
+    created = await invoke("add_game", { name: query, exe });
+    setGame(created);
+    steamModal(created.id, query);
   }));
   const scan = $("#scan-open"); scan && (scan.onclick = scanModal);
   const web = $("#web-open"); web && (web.onclick = () => webSearchModal());
   $("#ok").onclick = () => run(async () => {
     const exe = $("#f-exe").value.trim(); if (!exe) return toast(t("add.exeRequired"), true);
-    let g = await invoke("add_game", { name: $("#f-name").value.trim(), exe });
+    const title = $("#f-name").value.trim();
+    let g = created
+      ? await invoke("update_game", { id: created.id, name: title || created.name, exe })
+      : await invoke("add_game", { name: title, exe });
     if ($("#f-args").value.trim()) g = await invoke("update_game", { id: g.id, args: $("#f-args").value });
     setGame(g); closeModal(); app.f = { status: "", genre: "", tag: "", fav: false }; app.query = ""; $("#q").value = ""; app.view = "library"; renderAll(); select(g.id); toast(t("toast.added"));
   });
