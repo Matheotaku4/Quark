@@ -450,14 +450,14 @@ async function providerAction(action, data) {
   const p = data.provider || data.pvprov || "";
   if (action === "reload") return providersLoad(true);
   if (action === "accounts") { app.stab = "providers"; app.view = "settings"; renderAll(); providersLoad().catch(() => {}); return; }
-  if (action === "sync-all") return run(async () => { for (const k of ["steam", "epic", "gog", "itch"]) { const a = app.pv.data?.accounts.find((x) => x.id === k); if (a?.connected || k === "steam") await invoke("provider_sync", { provider: k }).catch(() => null); } await providersLoad(true); toast(t("pv.synced")); });
-  if (action === "sync") return run(async () => { app.pv.loading = true; renderSheet(); await invoke("provider_sync", { provider: p }); await providersLoad(true); toast(t("pv.synced")); });
+  if (action === "sync-all") return run(async () => { for (const k of ["steam", "epic", "gog", "itch"]) { const a = app.pv.data?.accounts.find((x) => x.id === k); if (a?.connected || k === "steam") await invoke("provider_sync", { provider: k }).catch(() => null); if (k === "steam") await steamAutoImport(); } await providersLoad(true); toast(t("pv.synced")); });
+  if (action === "sync") return run(async () => { app.pv.loading = true; renderSheet(); await invoke("provider_sync", { provider: p }); await providersLoad(true); toast(t("pv.synced")); if (p === "steam") await steamAutoImport(); });
   if (action === "connect") return providerLogin(p);
   if (action === "disconnect") return confirmProviderDisconnect(p);
   if (action === "tool") return run(async () => { toast(t("pv.toolInstalling")); await invoke("provider_tool_install", { tool: data.tool }); await providersLoad(true); toast(t("pv.toolDone")); });
   if (action === "steam-creds") return steamCredentialsModal();
   if (action === "itch-key") return itchKeyModal();
-  if (action === "steam-import") return steamImportModal();
+  if (action === "steam-import") return steamAutoImport();
   if (action === "open") { const g = game(data.game); if (g) { app.view = "library"; app.open = true; renderAll(); select(g.id); } return; }
   if (action === "adopt") return run(async () => { const g = await invoke("provider_adopt", { provider: data.provider, productId: data.product }); setGame(g); app.view = "library"; app.open = true; renderAll(); select(g.id); toast(t("pv.adopted", { name: g.name })); });
   if (action === "install") return installProviderModal(p, data.product);
@@ -540,21 +540,41 @@ function confirmUninstall(provider, productId) {
   $("#ok").onclick = () => run(async () => { closeModal(); toast(t("pv.uninstalling")); await invoke("provider_uninstall", { provider, productId }); await providersLoad(true); renderAll(); toast(t("pv.uninstalled")); });
 }
 
-async function steamImportModal() {
-  modal(`<h2>${esc(t("pv.importSteam"))}</h2><p class="desc">${esc(t("pv.importSteamHint"))}</p><div id="st-list" class="sline">${esc(t("log.loading"))}</div>${foot(t("pv.import"))}`, true);
-  try {
-    const list = await invoke("steam_candidates");
-    const box = $("#st-list");
-    if (!list.length) { box.textContent = t("pv.noSteam"); return; }
-    box.innerHTML = `<div class="steamlist">${list.map((g) => `<label class="ck"><input type="checkbox" data-st="${g.appId}" ${g.owned ? "" : "checked"} ${g.owned ? "disabled" : ""}><span><b>${esc(g.name)}</b><small>${esc(g.exe || g.dir)}</small></span>${g.owned ? `<em>${esc(t("pv.already"))}</em>` : ""}</label>`).join("")}</div>`;
-    $("#ok").onclick = () => run(async () => {
-      const ids = $$("[data-st]:checked").map((el) => +el.dataset.st);
-      if (!ids.length) return toast(t("pv.noneSelected"), true);
-      const added = await invoke("steam_import", { appIds: ids });
-      for (const g of added) setGame(g);
-      closeModal(); app.view = "library"; renderAll(); if (added[0]) select(added[0].id); toast(t("pv.imported", { n: added.length }));
+/** Importe sans question les jeux Steam repérés, avec une progression visible. */
+async function steamAutoImport() {
+  const list = await invoke("steam_candidates").catch((e) => { toast(String(e), true); return []; });
+  const todo = list.filter((g) => !g.owned);
+  if (!todo.length) { toast(t("pv.noSteam")); return; }
+  const key = "steam:import";
+  const show = (done, state = "installing", extra = {}) => {
+    app.transfers.set(key, {
+      key, provider: "steam", productId: key, title: t("pv.importSteam"),
+      stage: t("pv.importProgress", { done, n: todo.length }),
+      percent: Math.round((done / todo.length) * 100), state, at: Date.now(), ...extra,
     });
-  } catch (e) { $("#st-list").textContent = String(e); }
+    renderTop();
+  };
+  show(0);
+  const added = [];
+  try {
+    for (const [index, candidate] of todo.entries()) {
+      try {
+        const games = await invoke("steam_import", { appIds: [candidate.appId] });
+        for (const g of games) { setGame(g); added.push(g); }
+      } catch (e) { toast(`${candidate.name} : ${e}`, true); }
+      show(index + 1);
+    }
+    show(todo.length, "installed");
+    if (added.length) {
+      // Les métadonnées arrivent après l'import : la bibliothèque reste utilisable.
+      await invoke("steam_metadata", { ids: added.map((g) => g.id) }).catch(() => 0);
+      app.data = await invoke("bootstrap_data");
+    }
+    renderAll();
+    toast(t("pv.imported", { n: added.length }));
+  } finally {
+    setTimeout(() => { app.transfers.delete(key); renderTop(); }, 4000);
+  }
 }
 
 // ---------- transferts ----------
