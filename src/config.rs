@@ -1593,64 +1593,11 @@ impl Game {
         }
     }
 
-    /// Valeurs réellement utilisées au lancement. Les champs marqués comme
-    /// hérités sont remplacés par les valeurs globales sans modifier le JSON
-    /// du jeu, ce qui permet de changer un défaut pour tous les jeux qui le
-    /// suivent.
-    pub fn effective(&self, settings: &Settings) -> Game {
-        let mut game = self.clone();
-        if self.inherits("args") {
-            game.args = settings.default_args.clone();
-        }
-        if self.inherits("proton") {
-            game.proton = settings
-                .default_proton
-                .clone()
-                .map(ProtonMode::Runtime)
-                .unwrap_or(ProtonMode::Default);
-        }
-        if self.inherits("prefix") {
-            game.prefix = settings.default_prefix.clone();
-        }
-        if self.inherits("anticheat") {
-            game.anticheat = settings.default_anticheat;
-        }
-        if self.inherits("umu") {
-            game.umu = settings.default_umu;
-        }
-        if self.inherits("proton_log") {
-            game.proton_log = settings.default_proton_log;
-        }
-        for (key, apply) in [
-            ("launch.gamemode", 0usize),
-            ("launch.mangohud", 1),
-            ("launch.gamescope", 2),
-            ("launch.gamescope_width", 3),
-            ("launch.gamescope_height", 4),
-            ("launch.gamescope_fsr", 5),
-            ("launch.gamescope_fps", 6),
-            ("launch.prime", 7),
-            ("launch.wrapper", 8),
-        ] {
-            if !self.inherits(key) {
-                continue;
-            }
-            match apply {
-                0 => game.launch.gamemode = settings.default_launch.gamemode,
-                1 => game.launch.mangohud = settings.default_launch.mangohud,
-                2 => game.launch.gamescope = settings.default_launch.gamescope,
-                3 => game.launch.gamescope_width = settings.default_launch.gamescope_width,
-                4 => game.launch.gamescope_height = settings.default_launch.gamescope_height,
-                5 => game.launch.gamescope_fsr = settings.default_launch.gamescope_fsr,
-                6 => game.launch.gamescope_fps = settings.default_launch.gamescope_fps,
-                7 => game.launch.prime = settings.default_launch.prime,
-                _ => game.launch.wrapper = settings.default_launch.wrapper.clone(),
-            }
-        }
-        if self.inherits("env") {
-            game.env = settings.default_env.clone();
-        }
-        game
+    /// Valeurs réellement utilisées. Les défauts globaux sont copiés à l'ajout
+    /// du jeu : les modifier ensuite ne touche plus les jeux existants, et
+    /// cette copie reste donc la seule source de vérité.
+    pub fn effective(&self, _settings: &Settings) -> Game {
+        self.clone()
     }
 
     fn inheritance_state(&self, settings: &Settings) -> Vec<(&'static str, bool)> {
@@ -3634,7 +3581,20 @@ mod tests {
     }
 
     #[test]
-    fn un_jeu_herite_suit_le_defaut_global() {
+    fn changer_un_defaut_ne_modifie_pas_un_jeu_existant() {
+        let mut settings = Settings {
+            default_args: "-novid".to_string(),
+            ..Settings::default()
+        };
+        let mut game = Game::new("Test", "/bin/true");
+        game.args = settings.default_args.clone();
+        game.refresh_inherited(&settings);
+        settings.default_args = "-dx11".to_string();
+        assert_eq!(game.effective(&settings).args, "-novid");
+    }
+
+    #[test]
+    fn un_jeu_garde_les_defauts_copies_a_l_ajout() {
         let mut settings = Settings {
             default_args: "--plein-ecran".to_string(),
             default_umu: true,
@@ -3654,9 +3614,13 @@ mod tests {
         settings.default_umu = false;
         settings.default_launch.gamemode = false;
         let effective = game.effective(&settings);
-        assert_eq!(effective.args, "--sans-bordure");
-        assert!(!effective.umu);
-        assert!(!effective.launch.gamemode);
+        assert_eq!(effective.args, "--plein-ecran");
+        assert!(effective.umu);
+        assert!(effective.launch.gamemode);
+        // Le badge « défaut » suit l'égalité avec le défaut courant, sans
+        // réappliquer quoi que ce soit au lancement.
+        game.refresh_inherited(&settings);
+        assert!(!game.inherits("args"));
     }
 
     #[test]
@@ -3692,7 +3656,7 @@ mod tests {
     }
 
     #[test]
-    fn un_jeu_herite_reprend_la_liste_globale_des_variables() {
+    fn un_jeu_garde_sa_copie_des_variables_globales() {
         let mut settings = Settings {
             default_env: vec![EnvVar::new("GLOBAL", "1")],
             ..Settings::default()
@@ -3702,7 +3666,10 @@ mod tests {
         game.refresh_inherited(&settings);
         assert!(game.inherits("env"));
         settings.default_env = vec![EnvVar::new("GLOBAL", "2")];
-        assert_eq!(game.effective(&settings).env, settings.default_env);
+        assert_eq!(
+            game.effective(&settings).env,
+            vec![EnvVar::new("GLOBAL", "1")]
+        );
 
         game.env = vec![EnvVar::new("PERSO", "1")];
         game.refresh_inherited_touched(&settings, &["env".to_string()]);
@@ -3722,7 +3689,8 @@ mod tests {
         settings.default_args = "--apres".to_string();
         game.refresh_inherited_touched(&settings, &[]);
         assert!(game.inherits("args"));
-        assert_eq!(game.effective(&settings).args, "--apres");
+        // La copie stockée reste celle de l'ajout : le défaut a changé après.
+        assert_eq!(game.effective(&settings).args, "--avant");
     }
 
     #[test]
