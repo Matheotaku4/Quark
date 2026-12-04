@@ -22,31 +22,18 @@ const fieldsFor = (g = {}) => `${lab(t("add.name"), inp("f-name", g.name))}
 const wireBrowse = () => { const b = $("#browse"); b && (b.onclick = () => run(async () => { const p = await invoke("pick_executable"); if (p) $("#f-exe").value = p; })); };
 
 function addModal(initialName = "") {
-  // Jeu déjà créé par la recherche Steam : « Ajouter » le complète au lieu
-  // d'en créer un second.
-  let created = null;
   modal(`<h2>${esc(t("add.title"))}</h2>${fieldsFor({ name: initialName })}<div class="row2"><button class="btn sec sm" id="scan-open">${ic("search")}${esc(t("scan.title"))}</button><button class="btn sec sm" id="web-open">${ic("ext")}${esc(t("web.title"))}</button></div>${foot(t("add.submit"))}`); wireBrowse();
-  const name = $("#f-name");
-  // Le nom saisi lance la recherche Steam : la fiche choisie remplit les
-  // métadonnées du jeu, une fois celui-ci créé.
-  name.addEventListener("change", () => run(async () => {
-    const query = name.value.trim();
-    if (query.length < 2 || created) return;
-    const exe = $("#f-exe").value.trim(); if (!exe) return;
-    created = await invoke("add_game", { name: query, exe });
-    setGame(created);
-    steamModal(created.id, query);
-  }));
   const scan = $("#scan-open"); scan && (scan.onclick = scanModal);
   const web = $("#web-open"); web && (web.onclick = () => webSearchModal());
   $("#ok").onclick = () => run(async () => {
     const exe = $("#f-exe").value.trim(); if (!exe) return toast(t("add.exeRequired"), true);
     const title = $("#f-name").value.trim();
-    let g = created
-      ? await invoke("update_game", { id: created.id, name: title || created.name, exe })
-      : await invoke("add_game", { name: title, exe });
+    let g = await invoke("add_game", { name: title, exe });
     if ($("#f-args").value.trim()) g = await invoke("update_game", { id: g.id, args: $("#f-args").value });
     setGame(g); closeModal(); app.f = { status: "", genre: "", tag: "", fav: false }; app.query = ""; $("#q").value = ""; app.view = "library"; renderAll(); select(g.id); toast(t("toast.added"));
+    // La recherche Steam part après validation : quitter le champ Nom ne
+    // crée plus un jeu orphelin.
+    if (title.length >= 2) steamModal(g.id, title);
     // Illustrations en arrière-plan : la fiche se remplit sans retarder l'ajout.
     invoke("artwork_fetch", { id: g.id, query: null })
       .then((full) => { setGame(full); renderAll(); })
@@ -61,21 +48,26 @@ function scanModal() {
     <div class="dim" id="scan-state">${esc(t("scan.hint"))}</div><div class="scanlist" id="scan-list"></div>
     <div class="foot"><button class="btn sec" data-act="close">${esc(t("x.close"))}</button><button class="btn" id="ok">${esc(t("scan.add"))}</button></div>`, true);
   const input = $("#scan-folder"), list = $("#scan-list"), state = $("#scan-state");
+  let current = [];
+  const LIMIT = 50;
   const load = (folder) => run(async () => {
     state.textContent = t("scan.scanning");
-    const hits = await invoke("scan_folder", { folder, maxDepth: 3, limit: 50 });
-    state.textContent = hits.length ? t("scan.found", { n: hits.length }) : t("scan.none");
-    list.innerHTML = hits.map((hit, index) => `<label class="scanrow"><input type="checkbox" data-scan="${index}" checked><span><b>${esc(hit.title)}</b><small>${esc(hit.exe)}</small></span></label>`).join("");
+    const result = await invoke("scan_folder", { folder, maxDepth: 3, limit: LIMIT });
+    const hits = result.items || [];
+    current = hits;
+    state.textContent = hits.length
+      ? t("scan.found", { n: hits.length }) + (result.truncated ? ` ${t("scan.capped", { n: result.limit || LIMIT })}` : "")
+      : t("scan.none");
+    list.innerHTML = hits.map((hit, index) => `<label class="scanrow${hit.alreadyAdded ? " already" : ""}"><input type="checkbox" data-scan="${index}" ${hit.alreadyAdded ? "disabled" : "checked"}><span><b>${esc(hit.title)}</b><small>${esc(hit.exe)}</small>${hit.alreadyAdded ? `<em>${esc(t("scan.already"))}</em>` : ""}</span></label>`).join("");
   });
   $("#scan-pick").onclick = () => run(async () => { const folder = await invoke("pick_folder"); if (!folder) return; input.value = folder; await load(folder); });
   $("#ok").onclick = () => run(async () => {
     const folder = input.value.trim(); if (!folder) return toast(t("scan.pickFirst"), true);
     let hits = list.querySelectorAll("[data-scan]:checked"); if (!hits.length) return load(folder);
     const ids = [...hits].map((el) => +el.dataset.scan);
-    const result = await invoke("scan_folder", { folder, maxDepth: 3, limit: 50 });
     let added = 0, lastId = null;
     for (const index of ids) {
-      const hit = result[index]; if (!hit) continue;
+      const hit = current[index]; if (!hit) continue;
       try { const game = await invoke("add_game", { name: hit.title, exe: hit.exe }); lastId = game.id; added++; } catch {}
     }
     app.data = await invoke("bootstrap_data"); closeModal(); renderAll(); if (lastId) select(lastId); toast(t("scan.added", { n: added }));

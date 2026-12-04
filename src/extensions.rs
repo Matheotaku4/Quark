@@ -303,7 +303,17 @@ pub fn fetch_manifest(url: &str) -> Result<ExtensionManifest, String> {
     let client = reqwest::blocking::Client::builder()
         .user_agent(format!("Quark/{}", env!("CARGO_PKG_VERSION")))
         .timeout(std::time::Duration::from_secs(15))
-        .redirect(reqwest::redirect::Policy::limited(5))
+        // Chaque saut est validé avant d'être suivi : une redirection vers le
+        // réseau local ne doit jamais être contactée.
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            if attempt.previous().len() >= 5 {
+                return attempt.error("trop de redirections");
+            }
+            if crate::net::validate_public_https(attempt.url().as_str(), false).is_err() {
+                return attempt.error("redirection vers un hôte interdit");
+            }
+            attempt.follow()
+        }))
         .build()
         .map_err(|error| error.to_string())?;
     let response = client

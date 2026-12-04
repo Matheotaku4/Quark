@@ -46,6 +46,8 @@ struct Running {
     started_ts: i64,
     label: String,
     name: String,
+    /// Dernier point de contrôle écrit sur le disque (toutes les minutes).
+    checkpoint: std::time::Instant,
 }
 
 pub(crate) struct InstallJob {
@@ -341,14 +343,22 @@ fn cli_launch(query: &str) -> Result<(), String> {
 
 fn cli_list() -> Result<(), String> {
     let library = Library::load();
-    let mut names: Vec<&str> = library
-        .games
-        .iter()
-        .map(|game| game.name.as_str())
-        .collect();
-    names.sort_by_key(|name| name.to_lowercase());
-    for name in names {
-        println!("{name}");
+    let mut games: Vec<&Game> = library.games.iter().collect();
+    games.sort_by_key(|game| game.name.to_lowercase());
+    for game in games {
+        let status = match game.status {
+            GameStatus::None => "none",
+            GameStatus::Backlog => "backlog",
+            GameStatus::Playing => "playing",
+            GameStatus::Finished => "finished",
+            GameStatus::Dropped => "dropped",
+        };
+        println!(
+            "{}\t{}\t{:.1} h",
+            game.name,
+            status,
+            game.playtime_secs as f64 / 3600.0
+        );
     }
     Ok(())
 }
@@ -395,6 +405,29 @@ fn in_path(program: &str) -> bool {
         .unwrap_or(false)
 }
 
+fn tool_found(program: &str) -> bool {
+    if in_path(program)
+        || quark::config::home_dir()
+            .join(".local/bin")
+            .join(program)
+            .is_file()
+    {
+        return true;
+    }
+    match program {
+        "legendary" => quark::providers::tools::ManagedToolId::Legendary
+            .installed_path()
+            .is_file(),
+        "gogdl" => quark::providers::tools::ManagedToolId::Gogdl
+            .installed_path()
+            .is_file(),
+        "ludusavi" => quark::providers::tools::ManagedToolId::Ludusavi
+            .installed_path()
+            .is_file(),
+        _ => false,
+    }
+}
+
 fn cli_doctor() -> i32 {
     println!("Quark {}", env!("CARGO_PKG_VERSION"));
     println!(
@@ -426,7 +459,7 @@ fn cli_doctor() -> i32 {
     ] {
         println!(
             "{label:<14} {}",
-            if in_path(program) {
+            if tool_found(program) {
                 "trouvé"
             } else {
                 "absent"
@@ -994,7 +1027,11 @@ fn get_game(state: State<'_, AppState>, id: String) -> Result<GameDto, String> {
 }
 
 #[tauri::command]
-fn launch_game(app: AppHandle, state: State<'_, AppState>, id: String) -> Result<GameDto, String> {
+async fn launch_game(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<GameDto, String> {
     if state.demo {
         return Err("Le lancement est désactivé en mode démonstration.".to_string());
     }
@@ -1039,6 +1076,9 @@ fn launch_game(app: AppHandle, state: State<'_, AppState>, id: String) -> Result
     }
     let diagnostics =
         core_providers::connection_diagnostics(None, Some(&game.wine_prefix_path(&settings)));
+    // Instantané Ludusavi avant le lancement : une partie ne démarre jamais
+    // sans point de retour quand le jeu est lié à une installation de boutique.
+    extras::backup_before_launch(&app, &state, &id).await;
     let session = session::start(&game, &resolved, &diagnostics)?;
     let label = resolved.label();
     lock(&state.sessions).insert(
@@ -1048,6 +1088,7 @@ fn launch_game(app: AppHandle, state: State<'_, AppState>, id: String) -> Result
             started_ts: config::now_ts(),
             label: label.clone(),
             name: game.name.clone(),
+            checkpoint: std::time::Instant::now(),
         },
     );
     let _ = app.emit(
@@ -1190,6 +1231,20 @@ fn update_game(
     Ok(game_dto(library.get(&id).unwrap(), &settings, false, None))
 }
 
+fn duplicate_game<'a>(library: &'a Library, exe: &Path) -> Option<&'a Game> {
+    let canonical = exe.canonicalize().ok()?;
+    let same = |path: &str| {
+        Path::new(path)
+            .canonicalize()
+            .ok()
+            .is_some_and(|candidate| candidate == canonical)
+    };
+    library
+        .games
+        .iter()
+        .find(|game| same(&game.exe) || game.installations.iter().any(|item| same(&item.exe)))
+}
+
 #[tauri::command]
 fn add_game(state: State<'_, AppState>, name: String, exe: String) -> Result<GameDto, String> {
     let exe = exe.trim().to_string();
@@ -1206,6 +1261,12 @@ fn add_game(state: State<'_, AppState>, name: String, exe: String) -> Result<Gam
         name.trim().to_string()
     };
     let mut library = lock(&state.library);
+    if let Some(existing) = duplicate_game(&library, Path::new(&exe)) {
+        return Err(format!(
+            "« {} » est déjà dans la bibliothèque.",
+            existing.name
+        ));
+    }
     let settings = library.settings.clone();
     let mut game = Game::new(name, exe);
     game.args = settings.default_args.clone();
@@ -1653,6 +1714,13 @@ fn show_main_window(app: &AppHandle) -> Result<(), String> {
     window.show().map_err(|error| error.to_string())?;
     let _ = window.set_focus();
     Ok(())
+}
+
+#[tauri::command]
+fn quit_app(app: AppHandle) {
+    let state = app.state::<AppState>();
+    state.quitting.store(true, Ordering::Relaxed);
+    app.exit(0);
 }
 
 #[tauri::command]
@@ -2209,6 +2277,7 @@ fn spawn_monitor(app: AppHandle) {
         std::thread::sleep(Duration::from_millis(1000));
         let state = app.state::<AppState>();
         let mut ended = Vec::new();
+        let mut checkpoints = Vec::new();
         {
             let mut sessions = lock(&state.sessions);
             let mut remove = Vec::new();
@@ -2217,14 +2286,18 @@ fn spawn_monitor(app: AppHandle) {
                     session::force_kill(&run.session);
                     run.session.escalated();
                 }
-                match run.session.child.try_wait() {
-                    Ok(Some(_)) => remove.push(id.clone()),
-                    Ok(None) => {
-                        if run.session.should_abandon() {
-                            remove.push(id.clone());
-                        }
-                    }
-                    Err(_) => remove.push(id.clone()),
+                // Le chef peut être mort alors que ses enfants tournent
+                // encore (lanceur-relais, Wine) : seul le groupe décide.
+                let exited = !matches!(run.session.child.try_wait(), Ok(None));
+                if (exited && !run.session.group_alive()) || run.session.should_abandon() {
+                    remove.push(id.clone());
+                } else if run.checkpoint.elapsed() >= Duration::from_secs(60) {
+                    run.checkpoint = std::time::Instant::now();
+                    checkpoints.push((
+                        id.clone(),
+                        run.started_ts,
+                        run.session.started.elapsed().as_secs().max(1),
+                    ));
                 }
             }
             for id in remove {
@@ -2235,6 +2308,17 @@ fn spawn_monitor(app: AppHandle) {
                         run.session.started.elapsed().as_secs().max(1),
                     ));
                 }
+            }
+        }
+        if !checkpoints.is_empty() {
+            let mut library = lock(&state.library);
+            for (id, started, secs) in checkpoints {
+                if let Some(game) = library.get_mut(&id) {
+                    game.record_session(started, secs);
+                }
+            }
+            if !state.demo {
+                let _ = library.save();
             }
         }
         for (id, started, secs) in ended {
@@ -2256,8 +2340,11 @@ fn spawn_monitor(app: AppHandle) {
             drop(library);
             let _ = app.emit(
                 "quark://session-ended",
-                serde_json::json!({ "id": id, "secs": secs, "game": dto }),
+                serde_json::json!({ "id": id.clone(), "secs": secs, "game": dto }),
             );
+            // Sauvegarde de fin de session et synchronisation cloud, en
+            // arrière-plan pour ne pas retarder la notification.
+            extras::after_session(&app, &state, &id);
             if settings.notify_session_done {
                 let duration = if secs >= 3600 {
                     format!("{} h {:02}", secs / 3600, (secs % 3600) / 60)
@@ -2400,12 +2487,14 @@ fn main() {
     if let Some(code) = cli_main(&args) {
         std::process::exit(code);
     }
-    if !claim_single_instance() {
-        return;
-    }
     let demo = args
         .iter()
         .any(|arg| arg == "--demo" || arg == "--demo-empty");
+    // Une démonstration doit démarrer même quand Quark tourne déjà : elle
+    // n'utilise ni la même configuration ni la même instance.
+    if !demo && !claim_single_instance() {
+        return;
+    }
     let empty = args.iter().any(|arg| arg == "--demo-empty");
     let demo_root = demo.then(|| std::env::temp_dir().join("quark-tauri-demo"));
     let library = match &demo_root {
@@ -2480,6 +2569,7 @@ fn main() {
             win_minimize,
             win_toggle_maximize,
             win_close,
+            quit_app,
             win_start_drag,
             win_start_resize,
             refresh_shortcuts,
@@ -2536,6 +2626,7 @@ fn main() {
             extras::save_restore,
             extras::save_add_folder,
             extras::save_remove_folder,
+            extras::save_folders,
             extras::cloud_sync,
             extras::artwork_fetch,
             extras::game_remove_artwork,

@@ -776,7 +776,10 @@ fn resolve_with_extra(
         runtime.steam_root.display().to_string(),
     ));
 
-    let mut args = vec![OsString::from("run"), exe.into_os_string()];
+    // `waitforexitandrun` garde le script Proton attaché au jeu : le chef de
+    // session ne se termine pas avant le vrai processus, même derrière un
+    // lanceur-relais.
+    let mut args = vec![OsString::from("waitforexitandrun"), exe.into_os_string()];
     args.extend(extra.into_iter().map(OsString::from));
     let spec = finalize(
         runtime.path.clone(),

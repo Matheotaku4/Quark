@@ -144,7 +144,7 @@ const QuarkDeck = (() => {
         const action = button.dataset.deckMenu;
         closeModal();
         if (action === "exit") return disable();
-        if (action === "quit") return invoke("win_close");
+        if (action === "quit") return invoke("quit_app");
         if (action === "settings") app.stab = "appearance";
         app.view = action === "home" || action === "library" ? action : "settings";
         app.open = false;

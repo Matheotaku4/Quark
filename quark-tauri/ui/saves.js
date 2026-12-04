@@ -6,10 +6,20 @@ function saveFilesTable(preview) {
     ${preview.errors.length ? `<div class="sline err">${preview.errors.map(esc).join("<br>")}</div>` : ""}`;
 }
 
+const BYTE_UNITS = {
+  fr: ["o", "Ko", "Mo", "Go"],
+  en: ["B", "KB", "MB", "GB"],
+  es: ["B", "KB", "MB", "GB"],
+  de: ["B", "KB", "MB", "GB"],
+  pt: ["B", "KB", "MB", "GB"],
+  ru: ["Б", "КБ", "МБ", "ГБ"],
+};
+
 function fmtBytes(bytes) {
-  if (bytes < 1024) return bytes + " o";
-  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + " Ko";
-  return (bytes / 1024 / 1024).toFixed(1) + " Mo";
+  const units = BYTE_UNITS[app.lang] || BYTE_UNITS.en;
+  let value = Math.max(0, Number(bytes) || 0), unit = 0;
+  while (value >= 1024 && unit < units.length - 1) { value /= 1024; unit += 1; }
+  return `${unit === 0 ? Math.round(value) : value.toFixed(1)} ${units[unit]}`;
 }
 
 function renderSavesPanel(g) {
@@ -17,17 +27,41 @@ function renderSavesPanel(g) {
     <p class="hint">${esc(t("saves.hint"))}</p>
     <div class="foot l"><button class="btn sec sm" id="sv-preview">${esc(t("saves.preview"))}</button><button class="btn sm" id="sv-backup">${esc(t("saves.backup"))}</button><button class="btn sec sm" id="sv-list">${esc(t("saves.backups"))}</button><button class="btn sec sm" id="sv-cloud">${ic("refresh")}${esc(t("saves.cloud"))}</button></div>
     <div class="row2"><input type="text" id="sv-folder" placeholder="${esc(t("saves.folder"))}"><button class="btn sec sm" id="sv-add">${ic("plus")}${esc(t("saves.addFolder"))}</button></div>
+    <div id="sv-folders"></div>
     <div id="sv-out"></div></div>`;
 }
 
 function bindSavesPanel(g) {
   const out = $("#sv-out");
+  const folders = $("#sv-folders");
+  const refreshFolders = async () => {
+    try {
+      const list = await invoke("save_folders", { id: g.id });
+      folders.innerHTML = list.map((path) => `<div class="viewrow"><code>${esc(path)}</code><button class="btn sec sm" data-rm="${esc(path)}" title="${esc(t("saves.removeFolder"))}">✕</button></div>`).join("");
+      $$("[data-rm]", folders).forEach((button) => (button.onclick = () => run(async () => {
+        await invoke("save_remove_folder", { id: g.id, path: button.dataset.rm });
+        await refreshFolders();
+        toast(t("toast.saved"));
+      })));
+    } catch {
+      folders.innerHTML = "";
+    }
+  };
+  refreshFolders();
   $("#sv-preview").onclick = () => run(async () => { out.innerHTML = `<div class="dim">${esc(t("log.loading"))}</div>`; const p = await invoke("save_preview", { id: g.id }); out.innerHTML = `<div class="kv"><span>${esc(t("saves.changed"))}</span><b>${p.changedGames ?? "—"} · ${p.processedBytes != null ? fmtBytes(p.processedBytes) : "—"}</b></div>${saveFilesTable(p)}`; });
   $("#sv-backup").onclick = () => run(async () => { $("#sv-backup").disabled = true; try { await invoke("save_backup", { id: g.id, phase: "before" }); toast(t("saves.backupDone")); } finally { $("#sv-backup").disabled = false; } });
   $("#sv-list").onclick = () => run(async () => { const list = await invoke("save_backups", { id: g.id }); modal(`<h2>${esc(t("saves.backups"))}</h2>${list.length ? `<div class="viewlist">${list.map((b) => `<div class="viewrow"><div><b>${esc(b.when)}</b><small>${b.locked ? "🔒" : ""}</small></div><button class="btn sec sm" data-restore="${esc(b.id)}">${esc(t("saves.restore"))}</button></div>`).join("")}</div>` : `<p class="dim">${esc(t("saves.none"))}</p>`}<div class="foot"><button class="btn sec" data-act="close">${esc(t("x.close"))}</button></div>`, true);
     $$("[data-restore]").forEach((b) => (b.onclick = () => restoreBackup(g, b.dataset.restore))); });
   $("#sv-cloud").onclick = () => run(async () => { const r = await invoke("cloud_sync", { id: g.id }); toast(r.message || t("saves.cloudDone")); });
-  $("#sv-add").onclick = () => run(async () => { const path = await invoke("pick_folder"); if (!path) return; await invoke("save_add_folder", { id: g.id, path }); toast(t("toast.saved")); });
+  $("#sv-add").onclick = () => run(async () => {
+    const typed = $("#sv-folder").value.trim();
+    const path = typed || await invoke("pick_folder");
+    if (!path) return;
+    await invoke("save_add_folder", { id: g.id, path });
+    $("#sv-folder").value = "";
+    await refreshFolders();
+    toast(t("toast.saved"));
+  });
 }
 
 async function restoreBackup(g, backupId) {

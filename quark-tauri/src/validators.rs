@@ -12,7 +12,9 @@ pub fn validate_open_url(url: &str) -> Result<(), String> {
 }
 
 pub fn validate_executable(path: &Path) -> Result<(), String> {
-    let meta = std::fs::symlink_metadata(path).map_err(|_| "Fichier introuvable".to_string())?;
+    // `metadata` suit les liens : un exécutable rangé derrière un lien
+    // symbolique reste un exécutable valide.
+    let meta = std::fs::metadata(path).map_err(|_| "Fichier introuvable".to_string())?;
     if !meta.file_type().is_file() {
         return Err("L'exécutable doit être un fichier".to_string());
     }
@@ -47,17 +49,23 @@ pub fn validate_scan_folder(path: &Path) -> Result<(), String> {
             return Err("Dossier sensible refusé".to_string());
         }
     }
-    let allowed = [
-        home.clone(),
-        PathBuf::from("/media"),
-        PathBuf::from("/mnt"),
-        PathBuf::from("/run/media"),
+    // Un dossier choisi explicitement est accepté partout hors des racines
+    // système et des dossiers sensibles : les bibliothèques vivent aussi sur
+    // `/data`, `/srv`, `/games`, `/opt` ou derrière un lien depuis `$HOME`.
+    const SYSTEM: [&str; 8] = [
+        "/proc",
+        "/sys",
+        "/dev",
+        "/boot",
+        "/etc",
+        "/usr",
+        "/var/lib",
+        "/run/user",
     ];
-    if allowed.iter().any(|root| path.starts_with(root)) {
-        Ok(())
-    } else {
-        Err("Dossier hors des emplacements autorisés".to_string())
+    if SYSTEM.iter().any(|root| path.starts_with(Path::new(root))) {
+        return Err("Dossier système refusé".to_string());
     }
+    Ok(())
 }
 
 pub fn validate_known_path(path: &Path, roots: &[PathBuf]) -> Result<(), String> {

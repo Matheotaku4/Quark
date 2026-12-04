@@ -530,6 +530,15 @@ mod tests {
 pub struct ScanHitDto {
     exe: String,
     title: String,
+    already_added: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanResultDto {
+    items: Vec<ScanHitDto>,
+    limit: u32,
+    truncated: bool,
 }
 
 #[derive(Serialize)]
@@ -577,22 +586,50 @@ pub struct ArtworkCandidatesDto {
 
 #[tauri::command]
 pub async fn scan_folder(
+    state: State<'_, AppState>,
     folder: String,
     max_depth: u32,
     limit: u32,
-) -> Result<Vec<ScanHitDto>, String> {
+) -> Result<ScanResultDto, String> {
+    let existing: Vec<PathBuf> = {
+        let library = lock(&state.library);
+        library
+            .games
+            .iter()
+            .flat_map(|game| {
+                std::iter::once(game.exe.clone())
+                    .chain(game.installations.iter().map(|item| item.exe.clone()))
+            })
+            .filter_map(|path| Path::new(&path).canonicalize().ok())
+            .collect()
+    };
     blocking(move || {
         let root = Path::new(&folder);
         crate::validators::validate_scan_folder(root)?;
         let depth = max_depth.clamp(1, 8) as usize;
-        let limit = limit.clamp(1, 100) as usize;
-        Ok(quark::scan::scan(root, depth, limit)
+        let requested = limit.clamp(1, 100) as usize;
+        let mut found = quark::scan::scan(root, depth, requested + 1);
+        let truncated = found.len() > requested;
+        found.truncate(requested);
+        let items = found
             .into_iter()
-            .map(|item| ScanHitDto {
-                exe: item.exe.display().to_string(),
-                title: item.title,
+            .map(|item| {
+                let canonical = item.exe.canonicalize().ok();
+                let already_added = canonical
+                    .as_ref()
+                    .is_some_and(|exe| existing.iter().any(|known| known == exe));
+                ScanHitDto {
+                    exe: item.exe.display().to_string(),
+                    title: item.title,
+                    already_added,
+                }
             })
-            .collect())
+            .collect();
+        Ok(ScanResultDto {
+            items,
+            limit: requested as u32,
+            truncated,
+        })
     })
     .await
 }

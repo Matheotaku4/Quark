@@ -37,7 +37,7 @@ const pd = (detail) => {
   if (app.lang === "fr") return detail;
   const key = PROVIDER_DETAILS[detail];
   if (key) return t(key);
-  if (detail.startsWith("Connexion directe")) return t("pv.epicDirect") + detail.slice(18);
+  if (detail.startsWith("Connexion directe")) return t("pv.epicDirect") + detail.replace(/^Connexion directe/, "");
   return detail;
 };
 const pvStateLabel = (s) => t("pv.state." + s);
@@ -483,21 +483,21 @@ function providerLogin(provider) {
 
 function confirmProviderDisconnect(provider) {
   modal(`<h2>${esc(t("pv.disconnect") + " · " + PV_LABEL[provider])}</h2><p class="desc">${esc(t("pv.disconnectBody"))}</p>${foot(t("pv.disconnect"), "red")}`);
-  $("#ok").onclick = () => run(async () => { await invoke("provider_disconnect", { provider }); closeModal(); await providersLoad(true); renderAll(); toast(t("pv.disconnected")); });
+  $("#ok").onclick = () => run(async () => { await invoke("provider_disconnect", { provider }); clearCaches(); closeModal(); await providersLoad(true); renderAll(); toast(t("pv.disconnected")); });
 }
 
 function steamCredentialsModal() {
   const data = app.pv.data || {};
   modal(`<h2>Steam</h2><p class="desc">${esc(t("pv.steamHint"))}</p>
-    <label class="fl"><span>Steam Web API key</span><input type="text" id="st-key" autocomplete="off" spellcheck="false" placeholder="XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX"></label>
+    <label class="fl"><span>Steam Web API key</span><input type="password" id="st-key" autocomplete="off" spellcheck="false" placeholder="XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX"></label>
     <label class="fl"><span>SteamID64</span><input type="text" id="st-id" value="${esc(data.steamId || "")}" autocomplete="off" spellcheck="false" placeholder="7656119…"></label>
     ${foot(t("x.save"))}`);
-  $("#ok").onclick = () => run(async () => { await invoke("provider_save_credentials", { provider: "steam", key: $("#st-key").value.trim() || null, account: $("#st-id").value.trim() || null }); closeModal(); await providersLoad(true); toast(t("toast.saved")); });
+  $("#ok").onclick = () => run(async () => { await invoke("provider_save_credentials", { provider: "steam", key: $("#st-key").value.trim() || null, account: $("#st-id").value.trim() || null }); clearCaches(); closeModal(); await providersLoad(true); renderSheet(); toast(t("toast.saved")); });
 }
 
 function itchKeyModal() {
   modal(`<h2>itch.io</h2><p class="desc">${esc(t("pv.itchHint"))}</p>
-    <label class="fl"><span>${esc(t("pv.itchKey"))}</span><input type="text" id="itch-key" autocomplete="off" spellcheck="false"></label>
+    <label class="fl"><span>${esc(t("pv.itchKey"))}</span><input type="password" id="itch-key" autocomplete="off" spellcheck="false"></label>
     ${foot(t("x.save"))}`);
   $("#ok").onclick = () => run(async () => {
     const key = $("#itch-key").value.trim();
@@ -507,6 +507,7 @@ function itchKeyModal() {
     try {
       await invoke("provider_test_credentials", { provider: "itch", key });
       await invoke("provider_save_credentials", { provider: "itch", key, account: null });
+      clearCaches();
       await invoke("provider_sync", { provider: "itch" });
       closeModal(); await providersLoad(true); renderAll(); toast(t("pv.synced"));
     } catch (e) {
