@@ -2,12 +2,28 @@
 // Actions, événements globaux, palette de commandes et démarrage.
 
 const acts = {
-  play: () => run(async () => {
+  play: () => {
     const g = game(app.sel); if (!g) return;
-    if (app.running.has(g.id)) { const r = await invoke("stop_game", { id: g.id }); app.running.set(g.id, { ...app.running.get(g.id), ...r, at: Date.now(), stopping: true }); }
-    else { setGame(await invoke("launch_game", { id: g.id })); app.running.set(g.id, { id: g.id, elapsed: 0, at: Date.now(), label: "" }); toast(t("toast.launched", { name: g.name })); }
-    renderList(); renderSheet();
-  }),
+    if (app.running.has(g.id)) return acts.stop();
+    return run(async () => {
+      setGame(await invoke("launch_game", { id: g.id }));
+      app.running.set(g.id, { id: g.id, elapsed: 0, at: Date.now(), label: "" });
+      toast(t("toast.launched", { name: g.name }));
+      renderList(); renderSheet();
+    });
+  },
+  // La manette et le mode Deck passent aussi par ici : un appui involontaire
+  // ne doit pas tuer une partie sans confirmation.
+  stop: () => {
+    const g = game(app.sel); if (!g || !app.running.has(g.id)) return;
+    modal(`<h2>${esc(t("detail.stop"))}</h2><p class="desc">${esc(t("detail.stopBody", { name: g.name }))}</p>${foot(t("detail.stop"), "red")}`);
+    $("#ok").onclick = () => run(async () => {
+      closeModal();
+      const r = await invoke("stop_game", { id: g.id });
+      app.running.set(g.id, { ...app.running.get(g.id), ...r, at: Date.now(), stopping: true });
+      renderList(); renderSheet();
+    });
+  },
   fav: () => run(async () => { const g = game(app.sel); setGame(await invoke("set_favorite", { id: g.id, favorite: !g.favorite })); renderList(); renderSheet(); }),
   gsettings: () => gameSettingsModal(), customize: () => customizeModal(), log: () => logModal(), remove: () => removeModal(), add: () => addModal(),
   settings: () => setView(app.view === "settings" ? "library" : "settings"), close: () => closeModal(), palette: () => palette(), updates: () => updatesModal(), deck: () => QuarkDeck.toggle(), transfers: () => transfersModal(),
@@ -141,11 +157,16 @@ document.addEventListener("keydown", (e) => {
     else if (e.key === "Enter") palGo(app.pal.i, e.shiftKey); else if (e.key === "Escape") closeModal();
     return;
   }
-  const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName), lib = app.view === "library" && !$("#modal").firstChild;
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); palette(); }
+  const ae = document.activeElement;
+  // Un bouton focalisé capte Entrée : sans cela, valider un bouton lançait
+  // aussi le jeu sélectionné.
+  const typing = /INPUT|TEXTAREA|SELECT/.test(ae.tagName) || !!ae.closest?.("button,a,[role=button]"), lib = app.view === "library" && !$("#modal").firstChild;
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "q") { e.preventDefault(); run(() => invoke("quit_app")); }
+  else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") { e.preventDefault(); palette(); }
+  else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); palette(); }
   else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a" && lib) { e.preventDefault(); app.marked = new Set(filtered().map((g) => g.id)); renderList(); }
   else if (e.key === "Escape") { if (!$("#ctxmenu")?.hidden) closeContextMenu(); else if ($("#modal").firstChild) closeModal(); else if (app.query) { app.query = $("#q").value = ""; $("#q").blur(); renderList(); } else if (app.view === "settings") setView("library"); }
-  else if (e.key === "/" && !typing && lib) { e.preventDefault(); $("#q").focus(); }
+  else if (e.key === "/" && !typing && lib) { e.preventDefault(); palette(); }
   else if (!typing && lib && !document.body.classList.contains("grid") && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
     e.preventDefault(); const l = filtered(), i = l.findIndex((g) => g.id === app.sel), n = l[Math.max(0, Math.min(l.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)))]; n && select(n.id);
   } else if (!typing && lib && e.key === "Enter") { e.preventDefault(); acts.play(); }
@@ -176,8 +197,12 @@ async function boot() {
   renderAll();
   providersLoad().catch(() => {});
   await QuarkDeck.init();
-  if (!app.cfg.onboarding_done) onboardingModal();
-  else if (app.cfg.last_seen_version !== app.data.version) whatsNewModal();
+  // Une bibliothèque illisible n'est pas une première installation : le
+  // bandeau explique l'erreur au lieu de rejouer l'onboarding.
+  if (!app.data.loadError) {
+    if (!app.cfg.onboarding_done) onboardingModal();
+    else if (app.cfg.last_seen_version !== app.data.version) whatsNewModal();
+  }
   invoke("list_runtimes").then((r) => (app.runtimes = r)).catch(() => (app.runtimes = []));
   if (app.cfg.auto_update) invoke("check_update").then((u) => { app.upd = u; renderTop(); }).catch(() => {});
   await listen("quark://session-started", (e) => { app.running.set(e.payload.id, { id: e.payload.id, elapsed: 0, at: Date.now(), label: e.payload.label }); app.view === "library" && renderList(); app.sel === e.payload.id && renderSheet(); });

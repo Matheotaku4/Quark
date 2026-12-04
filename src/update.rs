@@ -198,16 +198,18 @@ pub fn download(
     let checksum = release
         .checksum_for(asset)
         .ok_or_else(|| "la release ne publie pas de somme SHA-256".to_string())?;
-    let expected = fetch_checksum(client, checksum)?;
     let signature = release
         .signature_for(asset)
         .ok_or_else(|| "la release ne publie pas de signature minisign".to_string())?;
+    // Contrôler les hôtes avant toute requête : la somme ne doit jamais être
+    // téléchargée depuis une adresse non approuvée.
     if !allowed_download_host(&asset.browser_download_url)
         || !allowed_download_host(&checksum.browser_download_url)
         || !allowed_download_host(&signature.browser_download_url)
     {
         return Err("téléchargement de mise à jour hors GitHub refusé".to_string());
     }
+    let expected = fetch_checksum(client, checksum)?;
     // Nom de fichier de l'archive seule, jamais le chemin fourni par le serveur.
     let name = asset
         .name

@@ -227,13 +227,15 @@ async function loadLogTab(g) {
 async function loadMedia(g) {
   const box = $("#tabc"); if (!box) return;
   const cache = (app.cache.media ||= {});
-  if (!cache[g.id]) {
+  let m = cache[g.id];
+  if (!m) {
     box.innerHTML = `<div class="none">${esc(t("log.loading"))}</div>`;
-    cache[g.id] = await invoke("game_media", { id: g.id }).catch((e) => ({ err: String(e) }));
+    m = await invoke("game_media", { id: g.id }).catch((e) => ({ err: String(e) }));
+    // Un échec réseau ne doit pas rester collé jusqu'au redémarrage.
+    if (m.err) { if (app.sel === g.id && app.tab === "media" && $("#tabc")) box.innerHTML = `<div class="none">${esc(bt(m.err))}</div>`; return; }
+    cache[g.id] = m;
   }
   if (app.sel !== g.id || app.tab !== "media" || !$("#tabc")) return;
-  const m = cache[g.id];
-  if (m.err) { box.innerHTML = `<div class="none">${esc(bt(m.err))}</div>`; return; }
   const trailer = m.trailers[0];
   box.innerHTML = `${trailer ? `<div class="trailerwrap"><button class="trailerplay" data-trailer="${esc(trailer.video)}" data-poster="${esc(trailer.thumbnail)}"><img src="${esc(trailer.thumbnail)}" alt=""><span class="tplay">${ic("play")}</span></button><div class="trailerbar"><b>${esc(trailer.title || t("x.trailer"))}</b><div class="trailerbar-actions"><label class="trailervol" title="${esc(t("Volume"))}">${ic("volume")}<input type="range" min="0" max="1" step="0.01" value="${mediaSlider()}" aria-label="${esc(t("Volume"))}"></label><button class="btn sec sm" data-open="${esc(trailer.page)}">${ic("ext")}Steam</button></div></div><p class="trailerfail" hidden>${esc(t("x.trailerUnavailable"))}</p></div>` : `<div class="none">${esc(t("x.noMedia"))}</div>`}
     ${m.screenshots.length ? `<div class="shots">${m.screenshots.map((p) => `<button data-open="${esc(p.full)}"><img loading="lazy" decoding="async" src="${esc(p.thumbnail)}" alt=""></button>`).join("")}</div>` : ""}`;
@@ -331,13 +333,14 @@ async function playTrailer(btn) {
 async function loadAchievements(g) {
   const box = $("#tabc"); if (!box) return;
   const cache = (app.cache.ach ||= {});
-  if (!cache[g.id]) {
+  let a = cache[g.id];
+  if (!a) {
     box.innerHTML = `<div class="none">${esc(t("log.loading"))}</div>`;
-    cache[g.id] = await invoke("game_achievements", { id: g.id }).catch((e) => ({ err: String(e) }));
+    a = await invoke("game_achievements", { id: g.id }).catch((e) => ({ err: String(e) }));
+    if (a.err) { if (app.sel === g.id && app.tab === "ach" && $("#tabc")) box.innerHTML = `<div class="none">${esc(bt(a.err))}</div>`; return; }
+    cache[g.id] = a;
   }
   if (app.sel !== g.id || app.tab !== "ach" || !$("#tabc")) return;
-  const a = cache[g.id];
-  if (a.err) { box.innerHTML = `<div class="none">${esc(bt(a.err))}</div>`; return; }
   const pct = a.total ? Math.round((a.unlocked / a.total) * 100) : 0;
   box.innerHTML = `<div class="achhead"><h3>${esc(t("x.ach"))}<span>${a.unlocked} / ${a.total}</span></h3><div class="pbar"><i style="width:${pct}%"></i></div><small>${pct} % · ${esc(a.provider)}</small></div>
     <div class="achlist">${a.rows.map((r) => `<div class="ach ${r.unlocked ? "on" : ""}"><div class="achico">${r.iconUrl ? `<img src="${esc(r.iconUrl)}" alt="">` : ic(r.unlocked ? "star" : "x")}</div><div><b>${esc(r.name)}</b><small>${esc(r.description)}</small></div><div class="achmeta">${r.rarity != null ? `<em>${r.rarity.toFixed(1)} %</em>` : ""}<span>${r.unlocked ? "✓" : Math.round((r.progress || 0) * 100) + " %"}</span></div></div>`).join("")}</div>`;
@@ -345,7 +348,13 @@ async function loadAchievements(g) {
 async function loadNews(g, force) {
   const box = $("#tabc"), c = (app.cache.news ||= {});
   if (!g.steamAppId) { box.innerHTML = `<div class="none">${esc(t("x.noAppId"))}</div>`; return; }
-  if (!c[g.id] || force) { box.innerHTML = `<div class="none">${esc(t("log.loading"))}</div>`; c[g.id] = await invoke("fetch_news", { appId: g.steamAppId, count: 8 }).catch((e) => ({ err: String(e) })); }
+  if (!c[g.id] || force) {
+    box.innerHTML = `<div class="none">${esc(t("log.loading"))}</div>`;
+    const r = await invoke("fetch_news", { appId: g.steamAppId, count: 8 }).catch((e) => ({ err: String(e) }));
+    if (!r.err) c[g.id] = r;
+    if (app.sel !== g.id || app.tab !== "news" || !$("#tabc")) return;
+    if (r.err) { $("#tabc").innerHTML = `<div class="none">${esc(bt(r.err))}</div>`; return; }
+  }
   if (app.sel !== g.id || app.tab !== "news" || !$("#tabc")) return;
   const d = c[g.id];
   $("#tabc").innerHTML = `<div class="newshead"><h3>${esc(t("x.news"))}</h3><button class="btn sec sm" data-act="news-refresh">${ic("refresh")}${esc(t("x.refresh"))}</button></div>` +
@@ -354,8 +363,8 @@ async function loadNews(g, force) {
 }
 async function loadExtras(g) {
   const c = (app.cache.hltb ||= {}), p = (app.cache.pdb ||= {});
-  if (!(g.id in c)) c[g.id] = await invoke("fetch_hltb", { title: g.name }).catch(() => null);
-  if (g.steamAppId && !(g.id in p)) p[g.id] = await invoke("fetch_protondb", { appId: g.steamAppId }).catch(() => null);
+  if (!(g.id in c)) { const r = await invoke("fetch_hltb", { title: g.name }).catch(() => null); if (r) c[g.id] = r; }
+  if (g.steamAppId && !(g.id in p)) { const r = await invoke("fetch_protondb", { appId: g.steamAppId }).catch(() => null); if (r) p[g.id] = r; }
   if (app.sel !== g.id) return;
   const h = c[g.id], box = $("#hltb"), d = p[g.id], b = $("#pdb");
   if (box) box.innerHTML = `<h3 class="blue">HowLongToBeat</h3>${h ? `<div class="kv"><span>${esc(t("x.main"))}</span><b>${hrs(h.main)}</b></div><div class="kv"><span>${esc(t("x.extra"))}</span><b>${hrs(h.mainExtra)}</b></div><div class="kv"><span>${esc(t("x.compl"))}</span><b>${hrs(h.completionist)}</b></div><button class="lnk" data-open="${esc(h.url)}">${esc(t("x.hltbLink"))} →</button>` : `<div class="dim">—</div>`}`;
@@ -375,9 +384,24 @@ function renderHome() {
     ${n > 1 ? `<div class="dots">${list.map((_, i) => `<button data-hi="${i}" class="${i === app.hi ? "on" : ""}"></button>`).join("")}</div>` : ""}</div>
     ${rail(t("x.continue"), by((x) => x.lastPlayed).sort(SORTS.recent))}${rail(t("x.favorites"), by((x) => x.favorite))}${rail(t("x.backlog"), by((x) => x.status === "backlog"))}</div>`;
 }
-const renderSoon = (name) => `<div class="empty"><h2>${esc(name)}</h2><p>${esc(t("x.soonBody"))}</p></div>`;
-
 // ---------- orchestration ----------
+function renderLoadError() {
+  const message = app.data?.loadError;
+  let banner = $("#loaderr");
+  if (!message) { banner?.remove(); return; }
+  if (!banner) {
+    banner = document.createElement("div");
+    banner.id = "loaderr";
+    banner.className = "loaderr";
+    document.body.append(banner);
+  }
+  banner.innerHTML = `<div><b>${esc(t("load.title"))}</b><span>${esc(message)}</span><code>${esc(app.data.configPath || "")}</code></div><button class="btn sec sm" id="loaderr-copy">${esc(t("pv.copyPath"))}</button>`;
+  $("#loaderr-copy").onclick = () => {
+    navigator.clipboard?.writeText(app.data.configPath || "").catch(() => {});
+    toast(t("pv.copied"));
+  };
+}
+
 function renderSheet() {
   stopMedia();
   stopMyGames();
@@ -388,10 +412,16 @@ function renderSheet() {
   if (v === "mygames") { el.innerHTML = renderMyGames(); bindMyGames(); providersLoad(); return; }
   if (document.body.classList.contains("grid") && !app.open) { el.innerHTML = renderGrid(); return; }
   const g = game(app.sel);
-  if (!g) { el.innerHTML = `<div class="empty"><h2>${esc(t("empty.title"))}</h2><p>${esc(t("empty.subtitle"))}</p><button class="btn" data-act="add">${esc(t("empty.add"))}</button></div>`; return; }
+  if (!g) {
+    const empty = !app.data.games.length;
+    el.innerHTML = empty
+      ? `<div class="empty"><h2>${esc(t("library.title"))}</h2><p>${esc(t("list.emptyLibrary"))}</p><button class="btn" data-act="add">${esc(t("empty.add"))}</button></div>`
+      : `<div class="empty"><h2>${esc(t("empty.title"))}</h2><p>${esc(t("empty.subtitle"))}</p><button class="btn" data-act="add">${esc(t("empty.add"))}</button></div>`;
+    return;
+  }
   el.innerHTML = renderGame(g); renderOverview(g); renderTab(g); loadExtras(g);
 }
-function renderAll() { renderTop(); renderSide(); renderList(); renderSheet(); QuarkDeck.refocus(); }
+function renderAll() { renderTop(); renderSide(); renderList(); renderSheet(); renderLoadError(); QuarkDeck.refocus(); }
 function updateSelection() {
   $$("#list .row").forEach((row) => row.classList.toggle("sel", row.dataset.id === app.sel));
   const act = $(".row.sel", $("#list")); act && act.scrollIntoView({ block: "nearest" });

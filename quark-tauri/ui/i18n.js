@@ -32,6 +32,7 @@ const I18N = {
     "status.menu": "Statut",
     "detail.play": "Jouer",
     "detail.stop": "Arrêter",
+    "detail.stopBody": "Arrêter « {name} » ? La progression non sauvegardée sera perdue.",
     "detail.stopping": "Arrêt…",
     "detail.runningFor": "En cours depuis {t}",
     "detail.favorite": "Favori",
@@ -173,9 +174,9 @@ const I18N = {
     "status.dropped": "Dropped",
     "status.label": "Status",
     "status.menu": "Status",
-    "status.menu": "Status",
     "detail.play": "Play",
     "detail.stop": "Stop",
+    "detail.stopBody": "Stop “{name}”? Unsaved progress will be lost.",
     "detail.stopping": "Stopping…",
     "detail.runningFor": "Running for {t}",
     "detail.favorite": "Favorite",
@@ -317,9 +318,9 @@ const I18N = {
     "status.dropped": "Abandonado",
     "status.label": "Estado",
     "status.menu": "Estado",
-    "status.menu": "Estado",
     "detail.play": "Jugar",
     "detail.stop": "Detener",
+    "detail.stopBody": "¿Detener «{name}»? Se perderá el progreso no guardado.",
     "detail.stopping": "Deteniendo…",
     "detail.runningFor": "Jugando desde {t}",
     "detail.favorite": "Favorito",
@@ -460,8 +461,10 @@ const I18N = {
     "status.finished": "Abgeschlossen",
     "status.dropped": "Abgebrochen",
     "status.label": "Status",
+    "status.menu": "Status",
     "detail.play": "Spielen",
     "detail.stop": "Beenden",
+    "detail.stopBody": "„{name}“ beenden? Nicht gespeicherter Fortschritt geht verloren.",
     "detail.stopping": "Wird beendet…",
     "detail.runningFor": "Läuft seit {t}",
     "detail.favorite": "Favorit",
@@ -602,8 +605,10 @@ const I18N = {
     "status.finished": "Terminado",
     "status.dropped": "Abandonado",
     "status.label": "Estado",
+    "status.menu": "Estado",
     "detail.play": "Jogar",
     "detail.stop": "Parar",
+    "detail.stopBody": "Parar «{name}»? O progresso não guardado será perdido.",
     "detail.stopping": "Parando…",
     "detail.runningFor": "Jogando há {t}",
     "detail.favorite": "Favorito",
@@ -719,6 +724,9 @@ const I18N = {
     "source.local": "Local",
     "source.multiple": "Vários",
   },
+  // Le catalogue russe est rempli par i18n-ru.js ; la racine existe dès ici
+  // pour que les compléments de i18n-extra.js puissent s'y ajouter.
+  ru: {},
 };
 
 // 2.0.1 : recherche de bibliothèque et personnalisation par onglets.
@@ -727,3 +735,9 @@ Object.assign(I18N.en, { "search.library": "Search…", "customize.metadata": "M
 Object.assign(I18N.es, { "search.library": "Buscar…", "customize.metadata": "Metadatos", "customize.images": "Imágenes", "customize.imagesHint": "Elige una imagen de SteamGridDB para cada espacio.", "x.fullscreen": "Pantalla completa" });
 Object.assign(I18N.de, { "search.library": "Suchen…", "customize.metadata": "Metadaten", "customize.images": "Bilder", "customize.imagesHint": "Wähle für jeden Platz ein SteamGridDB-Bild.", "x.fullscreen": "Vollbild" });
 Object.assign(I18N.pt, { "search.library": "Pesquisar…", "customize.metadata": "Metadados", "customize.images": "Imagens", "customize.imagesHint": "Escolha uma imagem do SteamGridDB para cada espaço.", "x.fullscreen": "Ecrã inteiro" });
+Object.assign(I18N.fr, { "load.title": "Bibliothèque illisible — aucune modification ne sera enregistrée." });
+Object.assign(I18N.en, { "load.title": "Library unreadable — no change will be saved." });
+Object.assign(I18N.es, { "load.title": "Biblioteca ilegible: no se guardará ningún cambio." });
+Object.assign(I18N.de, { "load.title": "Bibliothek nicht lesbar – keine Änderung wird gespeichert." });
+Object.assign(I18N.pt, { "load.title": "Biblioteca ilegível — nenhuma alteração será guardada." });
+Object.assign(I18N.ru, { "load.title": "Библиотека не читается — изменения не будут сохранены." });

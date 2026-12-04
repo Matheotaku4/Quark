@@ -14,7 +14,7 @@ use quark::saves::{BackupInfo, BackupPhase, BackupPreview, SaveIdentity, SaveMan
 use quark::{artwork, media};
 use serde::Serialize;
 use std::path::PathBuf;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Emitter, Manager as _, State};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -122,7 +122,10 @@ fn provider_record(library: &config::Library, game_id: &str) -> Option<ProviderG
         .cloned()
 }
 
-fn save_identity(library: &config::Library, game_id: &str) -> Result<SaveIdentity, String> {
+pub(crate) fn save_identity(
+    library: &config::Library,
+    game_id: &str,
+) -> Result<SaveIdentity, String> {
     let game = library
         .get(game_id)
         .ok_or_else(|| "Jeu introuvable.".to_string())?;
@@ -170,6 +173,145 @@ fn save_manager(settings: &config::Settings) -> SaveManager {
         manager.root = PathBuf::from(config::expand_tilde(root));
     }
     manager
+}
+
+fn ludusavi_available() -> bool {
+    quark::providers::tools::ManagedToolId::Ludusavi
+        .installed_path()
+        .is_file()
+}
+
+fn cloud_job(state: &AppState, id: &str) -> Option<(ProviderGame, Option<PathBuf>, Option<i64>)> {
+    let library = lock(&state.library);
+    let record = provider_record(&library, id)?;
+    let save_path = cloud_saves::save_path_for(library.get(id), &record);
+    let timestamp = library
+        .installation_for_provider(id, &record.key)
+        .and_then(|installation| installation.save_sync_ts);
+    Some((record, save_path, timestamp))
+}
+
+fn spawn_cloud_sync(
+    app: AppHandle,
+    id: String,
+    record: ProviderGame,
+    save_path: Option<PathBuf>,
+    timestamp: Option<i64>,
+) {
+    std::thread::spawn(move || {
+        let Ok(result) = cloud_saves::sync(&record, save_path.as_deref(), timestamp) else {
+            return;
+        };
+        let state = app.state::<AppState>();
+        let mut library = lock(&state.library);
+        if let Some(installation) = library.installation_for_provider_mut(&id, &record.key) {
+            installation.last_synced = Some(config::now_ts());
+            if let Some(timestamp) = result.timestamp {
+                installation.save_sync_ts = Some(timestamp);
+            }
+        }
+        if !state.demo {
+            let _ = library.save();
+        }
+    });
+}
+
+/// Instantané Ludusavi demandé avant le lancement. Silencieux pour les jeux
+/// sans installation de boutique ou quand Ludusavi n'est pas installé.
+pub(crate) async fn backup_before_launch(app: &AppHandle, state: &AppState, id: &str) {
+    if !ludusavi_available() {
+        return;
+    }
+    let (identity, settings) = {
+        let library = lock(&state.library);
+        let Ok(identity) = save_identity(&library, id) else {
+            return;
+        };
+        (identity, library.settings.clone())
+    };
+    let notify = settings.notify_save_done;
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        save_manager(&settings).backup(&identity, BackupPhase::BeforeLaunch, true)
+    })
+    .await;
+    match result {
+        Ok(Ok(record)) => {
+            if notify {
+                super::notify_desktop(app, &quark::i18n::tr("Sauvegarde terminée"), &record.title);
+            }
+        }
+        Ok(Err(error)) => {
+            let _ = app.emit(
+                "quark://notice",
+                serde_json::json!({
+                    "message": format!("Sauvegarde avant lancement impossible : {error}"),
+                    "error": true
+                }),
+            );
+        }
+        Err(_) => {}
+    }
+}
+
+/// Après une session : synchronisation cloud puis instantané Ludusavi, dans
+/// des threads séparés pour ne pas retarder la notification de fin.
+pub(crate) fn after_session(app: &AppHandle, state: &AppState, id: &str) {
+    let (identity, settings) = {
+        let library = lock(&state.library);
+        (save_identity(&library, id).ok(), library.settings.clone())
+    };
+    let Some(identity) = identity else {
+        return;
+    };
+    if settings.cloud_saves {
+        if let Some((record, save_path, timestamp)) = cloud_job(state, id) {
+            spawn_cloud_sync(app.clone(), id.to_string(), record, save_path, timestamp);
+        }
+    }
+    if !ludusavi_available() {
+        return;
+    }
+    let settings_for_job = settings.clone();
+    let identity_for_job = identity.clone();
+    let app = app.clone();
+    let notify = settings.notify_save_done;
+    std::thread::spawn(move || {
+        match save_manager(&settings_for_job).backup(
+            &identity_for_job,
+            BackupPhase::AfterExit,
+            true,
+        ) {
+            Ok(record) => {
+                if notify {
+                    super::notify_desktop(
+                        &app,
+                        &quark::i18n::tr("Sauvegarde terminée"),
+                        &record.title,
+                    );
+                }
+            }
+            Err(error) => {
+                let _ = app.emit(
+                    "quark://notice",
+                    serde_json::json!({
+                        "message": format!("Sauvegarde de fin de session impossible : {error}"),
+                        "error": true
+                    }),
+                );
+            }
+        }
+    });
+}
+
+/// Synchronisation cloud demandée juste après une installation de boutique.
+pub(crate) fn sync_cloud_after_install(app: &AppHandle, id: &str) {
+    let state = app.state::<AppState>();
+    if !lock(&state.library).settings.cloud_saves {
+        return;
+    }
+    if let Some((record, save_path, timestamp)) = cloud_job(&state, id) {
+        spawn_cloud_sync(app.clone(), id.to_string(), record, save_path, timestamp);
+    }
 }
 
 fn preview_dto(preview: BackupPreview) -> SavePreviewDto {
@@ -441,6 +583,22 @@ pub async fn save_restore(
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub fn save_folders(state: State<'_, AppState>, id: String) -> Result<Vec<String>, String> {
+    let library = lock(&state.library);
+    let record = library
+        .provider_library
+        .games
+        .iter()
+        .find(|record| record.quark_game_id.as_deref() == Some(&id))
+        .ok_or_else(|| "Ce jeu n'a pas d'installation de boutique.".to_string())?;
+    Ok(record
+        .custom_save_paths
+        .iter()
+        .map(|path| path.display().to_string())
+        .collect())
 }
 
 #[tauri::command]

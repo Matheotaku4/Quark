@@ -992,6 +992,7 @@ pub async fn provider_install(
 
     match result {
         Ok(installed) => {
+            let quark_game_id = installed.quark_game_id.clone();
             update_provider_record(&state, &key, installed)?;
             let mut final_progress = lock(&progress).clone();
             final_progress.percent = Some(100.0);
@@ -1017,6 +1018,11 @@ pub async fn provider_install(
                     &quark::i18n::tr("Installation terminée"),
                     &record.title,
                 );
+            }
+            if settings.cloud_saves {
+                if let Some(id) = quark_game_id {
+                    super::extras::sync_cloud_after_install(&app, &id);
+                }
             }
             Ok(providers_dto(&state, None))
         }

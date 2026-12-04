@@ -36,6 +36,7 @@ const html = QuarkHTML.html;
 const raw = QuarkHTML.raw;
 const cssColor = QuarkHTML.cssColor;
 const norm = (s) => String(s).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+const clearCaches = () => { app.cache = {}; };
 const locale = () => LOCALES[app.lang] || "fr-FR";
 function t(key, vars) {
   let s = (I18N[app.lang] || {})[key] ?? I18N.fr[key] ?? key;

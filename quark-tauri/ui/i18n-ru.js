@@ -1,7 +1,6 @@
 "use strict";
 // Traduction russe de l'interface (2.0.1).
-Object.assign(I18N, {
-  ru: {
+I18N.ru = Object.assign(I18N.ru || {}, {
     "nav.library": "Библиотека",
     "nav.settings": "Настройки",
     "search.global": "Искать игры…",
@@ -37,6 +36,7 @@ Object.assign(I18N, {
     "pv.importProgress": "Импортировано {done} / {n} игр",
     "detail.play": "Играть",
     "detail.stop": "Остановить",
+    "detail.stopBody": "Остановить «{name}»? Несохранённый прогресс будет потерян.",
     "detail.stopping": "Остановка…",
     "detail.runningFor": "В игре {t}",
     "detail.favorite": "В избранное",
@@ -408,9 +408,8 @@ Object.assign(I18N, {
     "x.updateInstall": "Установить и перезапустить",
     "x.updateInstalling": "Загрузка и проверка…",
     "Volume": "Громкость",
-    "x.trayUnavailable": "Область уведомлений недоступна в этой среде."
-}
-    ,"pv.count": "Все игры · {n}",
+    "x.trayUnavailable": "Область уведомлений недоступна в этой среде.",
+    "pv.count": "Все игры · {n}",
     "pv.sort.title": "Название",
     "pv.sort.installed": "Сначала установленные",
     "pv.sort.synced": "Недавно синхронизированные",

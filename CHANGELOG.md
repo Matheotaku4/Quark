@@ -3,6 +3,44 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [2.2.9] - 2026-12-04
+
+### Corrigé
+
+- **Manette en jeu.** Les événements sont ignorés quand Quark n'a pas le focus
+  ou qu'une partie tourne. Le bouton « play » ouvre la confirmation d'arrêt au
+  lieu de tuer le jeu, et la croix directionnelle répète après un appui tenu.
+- **Sauvegardes automatiques.** Les instantanés Ludusavi avant lancement et
+  après la session, ainsi que la synchronisation cloud à la sortie du jeu et
+  après une installation, sont de nouveau branchés.
+- **Bibliothèque illisible.** Un bandeau explique l'erreur, affiche le chemin
+  de la configuration et empêche tout écrasement silencieux.
+- **Scan de dossier.** Les jeux déjà présents sont signalés et décochés, le
+  plafond de 50 résultats est annoncé, et l'ajout n'effectue plus un second
+  scan qui pouvait décaler les index.
+- **Ajout d'un jeu.** Quitter le champ Nom ne crée plus de jeu orphelin ; la
+  recherche Steam part à la validation.
+- **Erreurs réseau.** Un échec de médias, succès, actualités ou extras n'est
+  plus mis en cache jusqu'au redémarrage ; changer une clé API ou un compte de
+  boutique vide les caches.
+- **Russe.** La racine du catalogue existe avant les compléments, ce qui
+  restaure les clés `pv.*`, `web.*`, `scan.*` et le bandeau de bibliothèque.
+- **Unités de taille.** Les sauvegardes utilisent o/Ko/Mo/Go en français et
+  B/KB/MB/GB dans les autres langues.
+- **Session de jeu.** Suivi du groupe de processus, `waitforexitandrun` pour
+  Proton, point de contrôle par minute, `SIGPIPE` ignoré par le jeu et arrêt
+  progressif avant `SIGKILL`.
+- **Clavier.** `Ctrl+Q` quitte, `Ctrl+F` ouvre la recherche, et Entrée sur un
+  bouton focalisé ne lance plus le jeu sélectionné.
+- **Quitter.** Le menu Deck ferme réellement Quark, même avec la zone de
+  notification active.
+
+### Modifié
+
+- La langue de l'interface suit la locale du bureau au premier lancement.
+- Les clés API Steam et itch.io sont masquées dans les formulaires.
+- Les dossiers de sauvegarde personnalisés sont listés et peuvent être retirés.
+
 ## [2.2.8] - 2026-11-29
 
 ### Ajouté

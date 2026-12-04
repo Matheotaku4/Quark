@@ -66,6 +66,12 @@ pub fn capture(path: &Path) -> Result<(), String> {
         std::fs::create_dir_all(parent)
             .map_err(|_| "dossier de captures inaccessible".to_string())?;
     }
+    // Sous Wayland, XWayland peut répondre à la capture X11 avec une image
+    // noire : les outils du compositeur passent en premier, X11 reste le
+    // dernier recours quand ils manquent.
+    if std::env::var_os("WAYLAND_DISPLAY").is_some() && capture_external(path).is_ok() {
+        return Ok(());
+    }
     if std::env::var_os("DISPLAY").is_some() && capture_x11(path).is_ok() {
         return Ok(());
     }

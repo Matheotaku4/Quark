@@ -557,3 +557,17 @@ Object.assign(I18N.en, { "pv.importProgress": "{done} / {n} games imported" });
 Object.assign(I18N.es, { "pv.importProgress": "{done} / {n} juegos importados" });
 Object.assign(I18N.de, { "pv.importProgress": "{done} / {n} Spiele importiert" });
 Object.assign(I18N.pt, { "pv.importProgress": "{done} / {n} jogos importados" });
+Object.assign(I18N.fr, { "scan.capped": "Seuls les {n} premiers résultats sont affichés.", "scan.already": "Déjà dans la bibliothèque" });
+Object.assign(I18N.en, { "scan.capped": "Only the first {n} results are shown.", "scan.already": "Already in the library" });
+Object.assign(I18N.es, { "scan.capped": "Solo se muestran los primeros {n} resultados.", "scan.already": "Ya está en la biblioteca" });
+Object.assign(I18N.de, { "scan.capped": "Nur die ersten {n} Ergebnisse werden angezeigt.", "scan.already": "Bereits in der Bibliothek" });
+Object.assign(I18N.pt, { "scan.capped": "Apenas os primeiros {n} resultados são apresentados.", "scan.already": "Já está na biblioteca" });
+Object.assign(I18N.ru, { "scan.capped": "Показаны только первые {n} результатов.", "scan.already": "Уже в библиотеке" });
+
+// 2.2.9 : dossiers de sauvegarde personnalisés.
+Object.assign(I18N.fr, { "saves.removeFolder": "Retirer ce dossier" });
+Object.assign(I18N.en, { "saves.removeFolder": "Remove this folder" });
+Object.assign(I18N.es, { "saves.removeFolder": "Quitar esta carpeta" });
+Object.assign(I18N.de, { "saves.removeFolder": "Diesen Ordner entfernen" });
+Object.assign(I18N.pt, { "saves.removeFolder": "Remover esta pasta" });
+Object.assign(I18N.ru, { "saves.removeFolder": "Удалить эту папку" });

@@ -47,8 +47,6 @@ pub struct Session {
     pub stopping: Option<Instant>,
     /// `SIGKILL` déjà envoyé au groupe.
     pub kill_sent: bool,
-    /// Sauvegarde locale détectée à partir d'une installation fournisseur liée.
-    pub save_identity: Option<crate::saves::SaveIdentity>,
 }
 
 impl Session {
@@ -173,6 +171,14 @@ pub fn start(game: &Game, resolved: &Resolved, diagnostics: &[String]) -> Result
     {
         use std::os::unix::process::CommandExt;
         cmd.process_group(0);
+        // Quitter Quark ferme les tuyaux de journal. Sans cette disposition,
+        // un jeu qui écrit encore dans son stdout mourrait sur SIGPIPE.
+        unsafe {
+            cmd.pre_exec(|| {
+                libc::signal(libc::SIGPIPE, libc::SIG_IGN);
+                Ok(())
+            });
+        }
     }
 
     let mut child = cmd.spawn().map_err(|err| match err.kind() {
@@ -206,7 +212,6 @@ pub fn start(game: &Game, resolved: &Resolved, diagnostics: &[String]) -> Result
         wineserver: wineserver_for(resolved),
         stopping: None,
         kill_sent: false,
-        save_identity: None,
     })
 }
 
@@ -507,7 +512,6 @@ mod tests {
             wineserver: None,
             stopping: None,
             kill_sent: false,
-            save_identity: None,
         };
         stop(&mut session);
         let deadline = session.stopping.expect("premier arrêt");

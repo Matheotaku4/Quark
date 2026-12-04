@@ -11,7 +11,7 @@ fast, modern interface.
 
 <p align="center"><sub>Home: continue playing, browse the library, launch in one click.</sub></p>
 
-**Version 2.2.8** · **Linux x86_64** · **MIT licence**
+**Version 2.2.9** · **Linux x86_64** · **MIT licence**
 
 **Website:** [matheotaku4.github.io/Quark](https://matheotaku4.github.io/Quark/) ·
 **Documentation:** [GitHub Wiki](https://github.com/Matheotaku4/Quark/wiki) ·
@@ -35,38 +35,39 @@ French, Spanish, German, Portuguese and Russian are available in the app.
 | **First launch:** language, theme and startup page | **Home:** continue playing, browse the library |
 | ![Welcome guide](docs/images/onboarding-en.png) | ![Quark home page](docs/images/home-en.png) |
 
-## What's new in 2.2.8
+## What's new in 2.2.9
 
-- **Steam page when you add a game.** Quark searches Steam for pages with the
-  same name. Pick the right one and it fills the AppID, developer, release
-  date, genres, description and any missing artwork. The same search lives in
-  **Game settings → Data → Search Steam**.
-- **Steam import runs itself.** A Steam sync now adds the games it finds
-  without a checkbox list: a progress bar follows the import, then metadata
-  fills in behind it.
-- **Remove the folder too.** The removal dialog offers to delete the install
-  folder as well, unchecked by default. System folders, the home folder and
-  symlinks are refused.
-- **Defaults are copied, not shared.** Changing a global default no longer
-  touches existing games. The **Défaut** button in a game's settings remains
-  the explicit way to copy a default back.
-- **The library follows the disk.** A store installation missing from disk is
-  marked uninstalled at startup and after a sync.
-- **Less noise.** The library list drops the status dot (the game page keeps
-  it), the game page drops its status menu and Sites button, and the
-  cross-store achievement comparison is gone. Achievements stay sorted from
-  the most common to the rarest.
-- **Artwork picks stay valid.** Candidate images are only offered while the
-  server still serves them.
+- **The gamepad leaves the game alone.** Quark ignores controller events when
+  it is not focused or while a game is running. Pressing the play button asks
+  before stopping a game, and holding a direction repeats the move.
+- **Saves are automatic again.** Ludusavi snapshots run before launch and after
+  the session, and cloud saves sync when a game exits or an installation
+  finishes.
+- **A broken library says so.** An unreadable configuration now shows a banner
+  with the file path and refuses to overwrite it.
+- **Folder scan is honest.** Games already in the library are marked and left
+  unchecked, the 50-result cap is shown, and adding no longer rescans the
+  folder and shifts the indexes.
+- **No more orphan games.** Leaving the name field no longer creates a game;
+  the Steam search starts when the form is submitted.
+- **Network errors expire.** A failed media, achievement, news or extras load
+  is retried, and changing an API key or store account clears the caches.
+- **Russian is back.** The catalogue root now exists before its additions, so
+  the `pv.*`, `web.*` and `scan.*` keys resolve.
+- **Safer sessions.** Process groups are tracked, Proton uses
+  `waitforexitandrun`, playtime is checkpointed every minute, and the game
+  ignores `SIGPIPE` when Quark closes its log pipes.
+- **Keyboard and quit.** `Ctrl+Q` quits, `Ctrl+F` opens search, Enter on a
+  focused button no longer launches a game, and the Deck menu really quits.
 
-This is the **2.2.8** documentation. Older release notes are kept on the GitHub
+This is the **2.2.9** documentation. Older release notes are kept on the GitHub
 releases page; `docs/release-notes.md` only describes the release currently
 being published.
 
 ## Table of contents
 
 1. [Preview](#preview)
-2. [What's new in 2.2.8](#whats-new-in-228)
+2. [What's new in 2.2.9](#whats-new-in-229)
 3. [What Quark does](#what-quark-does)
 4. [Installation](#installation)
 5. [First launch](#first-launch)
@@ -126,8 +127,8 @@ Download `quark-<version>-linux-x86_64.tar.gz` and its `.sha256` file from the
 then verify and unpack it:
 
 ```bash
-sha256sum -c quark-2.2.8-linux-x86_64.tar.gz.sha256
-tar -xzf quark-2.2.8-linux-x86_64.tar.gz
+sha256sum -c quark-2.2.9-linux-x86_64.tar.gz.sha256
+tar -xzf quark-2.2.9-linux-x86_64.tar.gz
 ./quark/quark
 ```
 

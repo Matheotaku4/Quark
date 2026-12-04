@@ -524,6 +524,41 @@ pub enum UiLanguage {
     Russian,
 }
 
+/// Langue choisie au premier lancement d'après la locale du bureau.
+///
+/// Une configuration existante garde toujours sa langue : cette détection ne
+/// s'applique qu'à la création d'une bibliothèque.
+pub fn detect_ui_language() -> UiLanguage {
+    for key in ["LC_ALL", "LC_MESSAGES", "LANG"] {
+        if let Ok(value) = std::env::var(key)
+            && let Some(language) = ui_language_from_locale(&value)
+        {
+            return language;
+        }
+    }
+    UiLanguage::French
+}
+
+fn ui_language_from_locale(value: &str) -> Option<UiLanguage> {
+    let language = value
+        .split(['.', '@'])
+        .next()
+        .unwrap_or_default()
+        .split(['_', '-'])
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    match language.as_str() {
+        "fr" => Some(UiLanguage::French),
+        "en" => Some(UiLanguage::English),
+        "es" => Some(UiLanguage::Spanish),
+        "de" => Some(UiLanguage::German),
+        "pt" => Some(UiLanguage::Portuguese),
+        "ru" => Some(UiLanguage::Russian),
+        _ => None,
+    }
+}
+
 impl UiLanguage {
     pub const ALL: [UiLanguage; 6] = [
         UiLanguage::French,
@@ -2056,6 +2091,7 @@ impl Library {
             Ok(text) => text,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 let mut library = Self::default();
+                library.settings.ui_language = detect_ui_language();
                 library.seed_saved_views();
                 return library;
             }

@@ -6,6 +6,7 @@
 use gilrs::{Axis, Button, EventType, Gilrs};
 use serde::Serialize;
 use std::time::{Duration, Instant};
+use tauri::Manager as _;
 
 const DEADZONE: f32 = 0.45;
 const REPEAT_DELAY: Duration = Duration::from_millis(350);
@@ -112,6 +113,16 @@ pub fn deck_status() -> DeckStatus {
 
 fn emit(app: &tauri::AppHandle, action: PadAction, pressed: bool) {
     use tauri::Emitter;
+    // La manette appartient au jeu dès qu'une autre fenêtre a le focus. Sans
+    // ce filtre, un appui en partie peut arrêter le jeu depuis Quark.
+    let focused = app
+        .get_webview_window("main")
+        .is_some_and(|window| window.is_focused().unwrap_or(false));
+    let state = app.state::<crate::AppState>();
+    let gaming = !crate::lock(&state.sessions).is_empty();
+    if !focused || gaming {
+        return;
+    }
     let _ = app.emit("quark://gamepad", PadEvent { action, pressed });
 }
 
@@ -120,6 +131,55 @@ fn is_direction(action: PadAction) -> bool {
         action,
         PadAction::Up | PadAction::Down | PadAction::Left | PadAction::Right
     )
+}
+
+/// Répétition d'une direction tenue. Les boutons et le stick ont chacun leur
+/// état : le stick au repos ne doit plus effacer l'appui sur la croix.
+#[derive(Debug)]
+struct Repeat {
+    action: Option<PadAction>,
+    started: Instant,
+    last: Instant,
+}
+
+impl Repeat {
+    fn new() -> Self {
+        let now = Instant::now();
+        Self {
+            action: None,
+            started: now,
+            last: now,
+        }
+    }
+
+    /// Retourne vrai quand l'action change : l'appelant émet alors l'événement.
+    fn press(&mut self, action: PadAction, now: Instant) -> bool {
+        if self.action == Some(action) {
+            return false;
+        }
+        self.action = Some(action);
+        self.started = now;
+        self.last = now;
+        true
+    }
+
+    fn release(&mut self, action: PadAction) {
+        if self.action == Some(action) {
+            self.action = None;
+        }
+    }
+
+    fn tick(&mut self, now: Instant) -> Option<PadAction> {
+        let action = self.action?;
+        if now.duration_since(self.started) >= REPEAT_DELAY
+            && now.duration_since(self.last) >= REPEAT_INTERVAL
+        {
+            self.last = now;
+            Some(action)
+        } else {
+            None
+        }
+    }
 }
 
 pub fn spawn(app: tauri::AppHandle) {
@@ -135,25 +195,25 @@ fn run(app: tauri::AppHandle) {
         Err(_) => return,
     };
     let mut axis = (0.0_f32, 0.0_f32);
-    let mut held: Option<(PadAction, Instant, Instant)> = None;
+    let mut buttons = Repeat::new();
+    let mut stick = Repeat::new();
 
     loop {
         while let Some(event) = gilrs.next_event() {
             match event.event {
                 EventType::ButtonPressed(button, _) => {
                     if let Some(action) = map_button(button) {
-                        if is_direction(action) {
-                            let now = Instant::now();
-                            held = Some((action, now, now));
+                        let now = Instant::now();
+                        // Seules les directions se répètent ; les autres
+                        // boutons restent des appuis uniques.
+                        if !is_direction(action) || buttons.press(action, now) {
+                            emit(&app, action, true);
                         }
-                        emit(&app, action, true);
                     }
                 }
                 EventType::ButtonReleased(button, _) => {
                     if let Some(action) = map_button(button) {
-                        if held.map(|(current, _, _)| current) == Some(action) {
-                            held = None;
-                        }
+                        buttons.release(action);
                         emit(&app, action, false);
                     }
                 }
@@ -168,20 +228,20 @@ fn run(app: tauri::AppHandle) {
 
         let now = Instant::now();
         let next = axis_action(axis.0, axis.1);
-        if next != held.map(|(action, _, _)| action) {
+        if next != stick.action {
             if let Some(action) = next {
-                held = Some((action, now, now));
-                emit(&app, action, true);
-            } else if held.is_some() {
-                held = None;
+                if stick.press(action, now) {
+                    emit(&app, action, true);
+                }
+            } else if let Some(action) = stick.action {
+                stick.release(action);
             }
-        } else if let Some((action, started, last)) = held {
-            if now.duration_since(started) >= REPEAT_DELAY
-                && now.duration_since(last) >= REPEAT_INTERVAL
-            {
-                held = Some((action, started, now));
-                emit(&app, action, true);
-            }
+        }
+        if let Some(action) = stick.tick(now) {
+            emit(&app, action, true);
+        }
+        if let Some(action) = buttons.tick(now) {
+            emit(&app, action, true);
         }
 
         std::thread::sleep(POLL_INTERVAL);
@@ -210,5 +270,42 @@ mod tests {
         assert_eq!(map_button(Button::East), Some(PadAction::Back));
         assert_eq!(map_button(Button::West), Some(PadAction::Play));
         assert_eq!(map_button(Button::North), Some(PadAction::Favorite));
+    }
+
+    #[test]
+    fn une_direction_tenue_se_repete_meme_quand_le_stick_revient_au_repos() {
+        let mut buttons = Repeat::new();
+        let start = Instant::now();
+        assert!(buttons.press(PadAction::Down, start));
+        assert_eq!(buttons.tick(start + REPEAT_DELAY), Some(PadAction::Down));
+        assert_eq!(
+            buttons.tick(start + REPEAT_DELAY + REPEAT_INTERVAL),
+            Some(PadAction::Down)
+        );
+        // Le stick au repos n'a aucun état à effacer : la croix continue.
+        let mut stick = Repeat::new();
+        assert_eq!(stick.tick(start + REPEAT_DELAY), None);
+        assert_eq!(
+            buttons.tick(start + REPEAT_DELAY + REPEAT_INTERVAL * 2),
+            Some(PadAction::Down)
+        );
+    }
+
+    #[test]
+    fn un_relachement_arrete_la_repetition() {
+        let mut buttons = Repeat::new();
+        let start = Instant::now();
+        buttons.press(PadAction::Up, start);
+        buttons.release(PadAction::Up);
+        assert_eq!(buttons.tick(start + REPEAT_DELAY), None);
+    }
+
+    #[test]
+    fn le_stick_ne_se_repete_qu_apres_le_delai() {
+        let mut stick = Repeat::new();
+        let start = Instant::now();
+        assert!(stick.press(PadAction::Right, start));
+        assert_eq!(stick.tick(start + Duration::from_millis(100)), None);
+        assert_eq!(stick.tick(start + REPEAT_DELAY), Some(PadAction::Right));
     }
 }
