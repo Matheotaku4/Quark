@@ -3,6 +3,31 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [2.3.2] - 2026-12-05
+
+### Modifié
+
+- **Ajout d'un jeu.** La modale ne garde que le nom, l'exécutable et les
+  arguments. Les métadonnées Steam restent appliquées en arrière-plan après le
+  choix d'une fiche. Le champ arguments affiche un exemple grisé
+  (`Ex. : -windowed -novid`).
+
+### Corrigé
+
+- **Filtre anti-SSRF.** Les adresses IPv6 mappées IPv4 (`::ffff:127.0.0.1`,
+  `::ffff:169.254.169.254`…) suivent désormais les règles IPv4 et sont
+  refusées.
+- **Poids des runtimes Proton.** `numeric_weight` sature au lieu de déborder
+  sur un nom de version inhabituel.
+- **Extraction itch.io.** Les archives ZIP et TAR sont plafonnées à 32 Gio
+  décompressés et 100 000 entrées.
+- **Succès GOG.** Le total suit les lignes réellement renvoyées, sans
+  troncature de `total_count`.
+- **Traduction des compteurs.** `N jeux` est traduit même au milieu d'une
+  phrase, par exemple `Bibliothèque : 12 jeux`.
+- **Artworks tronqués.** Les en-têtes JPEG et WebP incomplets sont couverts par
+  des tests de non-régression.
+
 ## [2.3.1] - 2026-12-04
 
 ### Ajouté

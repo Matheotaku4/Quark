@@ -847,11 +847,7 @@ pub fn parse_achievements(body: &str) -> Result<AchievementInfo, String> {
         });
     }
     let mut info = AchievementInfo {
-        total: root
-            .get("total_count")
-            .and_then(Value::as_u64)
-            .map(|value| value as u32)
-            .unwrap_or(rows.len() as u32),
+        total: rows.len() as u32,
         unlocked: 0,
         rows,
     };
@@ -1411,6 +1407,19 @@ mod tests {
         );
         assert!(parse_achievements("pas du json").is_err());
         assert!(parse_achievements("{}").is_err());
+    }
+
+    #[test]
+    fn le_total_des_succes_gog_suit_les_lignes_retournees() {
+        let body = r#"{
+          "total_count": 4294967297,
+          "items": [
+            {"achievement_id": "A", "name": "A", "visible": true, "date_unlocked": null}
+          ]
+        }"#;
+        let info = parse_achievements(body).unwrap();
+        assert_eq!(info.total, 1);
+        assert_eq!(info.unlocked, 0);
     }
 
     #[test]

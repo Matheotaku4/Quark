@@ -1,56 +1,40 @@
-# Quark 2.3.1 — IGDB et identifiants automatiques
+# Quark 2.3.2 — ajout simplifié et durcissement
 
 <!-- release-gallery:start -->
 <!-- release-gallery:end -->
 
 ## Nouveautés
 
-- **IGDB.** Un Client ID et un secret Twitch/IGDB facultatifs débloquent les
-  couvertures, bannières, captures, bandes-annonces, genres, développeurs et
-  dates de sortie des jeux non Steam. Les identifiants restent locaux.
-- **RAWG et IGDB automatiques.** Quark détermine lui-même les identifiants à
-  partir du titre, sans tenir compte des suffixes d'édition comme `GOTY` ou
-  `Remastered`. Les boutons de recherche manuelle restent disponibles dans les
-  réglages du jeu.
-- **Illustrations enrichies.** SteamGridDB et le CDN Steam gardent la priorité,
-  puis IGDB fournit couverture, bannière et captures, et RAWG sert de dernier
-  recours pour la couverture.
-- **Anciennes archives supprimées.** Les archives et signatures de mise à jour
-  sont nettoyées au démarrage et après une installation réussie. L'ancien
-  binaire reste présent jusqu'au prochain lancement réussi.
+- **Ajout d'un jeu plus direct.** La modale ne demande plus que le nom,
+  l'exécutable et les arguments. Un exemple grisé aide à saisir les options
+  (`Ex. : -windowed -novid`). Choisir une fiche Steam continue d'enregistrer
+  les métadonnées, sans afficher de champs supplémentaires.
+- **Recherche Steam conservée.** La liste apparaît pendant la saisie et
+  `Suivant` ouvre toujours l'étape des illustrations.
 
 ## Corrections
 
-- La commande IGDB est maintenant autorisée par les permissions Tauri.
-- L'ajout d'un jeu affiche la recherche Steam pendant la saisie, préremplit le
-  titre et les données, puis propose les illustrations avant `Ajouter`.
-- Les jeux récents du tray apparaissent à plat entre `Ouvrir Quark` et
-  `Fermer Quark`.
-- Le menu contextuel n'est plus recouvert par la barre de défilement.
-
-## Limites connues
-
-- IGDB et RAWG nécessitent des identifiants personnels. Sans eux, les jeux non
-  Steam gardent leurs visuels locaux.
-- La correspondance automatique peut être trop prudente sur les titres très
-  courts ou très différents du titre officiel ; le champ ID et le bouton de
-  recherche manuelle permettent de corriger.
-- Le nettoyage des archives ne touche qu'aux fichiers produits par le
-  téléchargement de mise à jour, jamais aux autres fichiers du dossier.
+- Les adresses IPv6 mappées IPv4 (`::ffff:127.0.0.1`,
+  `::ffff:169.254.169.254`) sont refusées par le filtre anti-SSRF.
+- Le poids des runtimes Proton sature au lieu de déborder sur un nom de
+  version inhabituel.
+- Les archives itch.io sont plafonnées à 32 Gio décompressés et 100 000
+  entrées.
+- Le total des succès GOG suit les lignes réellement renvoyées.
+- Les compteurs `N jeux` sont traduits même au milieu d'une phrase.
+- Les en-têtes JPEG et WebP tronqués sont couverts par des tests.
 
 ## Vérifications
 
 - `cargo fmt --all -- --check` passe.
 - `cargo clippy --workspace --all-targets --locked -- -D warnings` passe.
-- `cargo test --workspace --locked` : 405 tests verts, 3 ignorés.
+- `cargo test --workspace --locked` : 411 tests verts, 3 ignorés.
 - `cargo fmt --manifest-path quark-tauri/Cargo.toml --check` passe.
 - `cargo clippy --manifest-path quark-tauri/Cargo.toml --all-targets --locked -- -D warnings` passe.
 - `cargo test --manifest-path quark-tauri/Cargo.toml --locked` : 17 tests verts.
 - `node --check` passe sur les fichiers JavaScript.
 - `node --test ui-tests/*.test.mjs` : 12 tests verts.
-- `tools/check-version.sh` confirme la version 2.3.1 partout.
+- `tools/check-version.sh` confirme la version 2.3.2 partout.
 
 Les contrôles manuels restants sont décrits dans
-[`docs/verification/2.3.1/README.md`](verification/2.3.1/README.md) : IGDB avec
-de vrais identifiants, RAWG avec une vraie clé, correction d'une correspondance
-automatique et nettoyage après une mise à jour réelle.
+[`docs/verification/2.3.2/README.md`](verification/2.3.2/README.md).

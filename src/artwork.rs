@@ -1281,6 +1281,19 @@ mod icon_tests {
     }
 
     #[test]
+    fn un_jpeg_tronque_ne_panique_pas() {
+        assert_eq!(image_size(&[0xFF, 0xD8, 0xFF, 0xE0]), None);
+        assert_eq!(image_size(&[0xFF, 0xD8, 0xFF, 0xE0, 0x00]), None);
+    }
+
+    #[test]
+    fn un_webp_tronque_ne_panique_pas() {
+        assert_eq!(webp_size(b"RIFF"), None);
+        assert_eq!(webp_size(b"RIFF\0\0\0\0WEBP"), None);
+        assert_eq!(webp_size(&[0u8; 29]), None);
+    }
+
+    #[test]
     fn un_webp_vp8x_livre_sa_taille_sans_decodage() {
         let mut bytes = vec![0u8; 30];
         bytes[0..4].copy_from_slice(b"RIFF");

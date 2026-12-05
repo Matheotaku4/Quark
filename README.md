@@ -10,7 +10,7 @@ Windows games through Proton or umu-launcher.
 
 <p align="center"><sub>Home: continue playing, browse the library, launch in one click.</sub></p>
 
-**Version 2.3.1** · **Linux x86_64** · **MIT licence**
+**Version 2.3.2** · **Linux x86_64** · **MIT licence**
 
 **Website:** [matheotaku4.github.io/Quark](https://matheotaku4.github.io/Quark/) ·
 **Documentation:** [GitHub Wiki](https://github.com/Matheotaku4/Quark/wiki) ·
@@ -33,22 +33,18 @@ Russian. Screenshots use English.
 | **First launch:** language, theme and startup page | **Home:** continue playing and browse the library |
 | ![Welcome guide](docs/images/onboarding-en.png) | ![Quark home page](docs/images/home-en.png) |
 
-## What's new in 2.3.1
+## What's new in 2.3.2
 
-- **IGDB metadata and media.** A Twitch client ID and secret add covers,
-  banners, screenshots, trailers, genres, developers and release dates for
-  non-Steam games.
-- **Automatic RAWG and IGDB IDs.** Quark matches titles itself, ignores edition
-  suffixes such as GOTY or Remastered, and stores the chosen identifiers. The
-  search buttons remain available for manual overrides.
-- **Old update archives are deleted.** `.tar.gz`, `.sha256` and `.minisig` files
-  are removed at startup and after a successful update. The previous executable
-  stays available for rollback.
-- **Guided add flow.** The Steam search runs while you type the game name, a
-  result prefills the title and metadata, then Next opens the artwork step
-  before Add.
-- **Tray and context menu fixes.** Recent games sit flat between Open and Close;
-  the list scrollbar no longer covers the right-click menu.
+- **Simpler add form.** The add dialog now asks only for the game name,
+  executable and arguments, with a grey argument example. Steam metadata is
+  still applied when you pick a result.
+- **Network and archive hardening.** IPv6-mapped IPv4 targets are rejected,
+  itch.io archives are capped while extracting, and Proton version weights
+  saturate instead of overflowing.
+- **Achievement and translation fixes.** GOG totals match the visible rows, and
+  counters such as `12 jeux` are translated wherever they appear.
+- **Truncated artwork headers.** JPEG and WebP parsing is covered by regression
+  tests for incomplete files.
 
 ## Features
 
@@ -148,13 +144,13 @@ open pages in your browser.
 
 ### Release archive
 
-Download `quark-2.3.1-linux-x86_64.tar.gz` and its `.sha256` file from the
+Download `quark-2.3.2-linux-x86_64.tar.gz` and its `.sha256` file from the
 [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
 verify and unpack it:
 
 ```bash
-sha256sum -c quark-2.3.1-linux-x86_64.tar.gz.sha256
-tar -xzf quark-2.3.1-linux-x86_64.tar.gz
+sha256sum -c quark-2.3.2-linux-x86_64.tar.gz.sha256
+tar -xzf quark-2.3.2-linux-x86_64.tar.gz
 ./quark/quark
 ```
 

@@ -122,6 +122,7 @@ I18N.ru = Object.assign(I18N.ru || {}, {
     "add.exePlaceholder": "Исполняемый путь",
     "add.browse": "Просматривать…",
     "add.args": "Аргументы (необязательно)",
+    "add.argsPlaceholder": "Напр.: -windowed -novid",
     "add.submit": "Добавить в библиотеку",
     "add.cancel": "Отмена",
     "add.exeRequired": "Выберите исполняемый файл.",

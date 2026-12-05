@@ -236,13 +236,18 @@ fn numeric_weight(name: &str) -> u64 {
     let mut current: Option<u64> = None;
     for ch in name.chars() {
         if let Some(d) = ch.to_digit(10) {
-            current = Some(current.unwrap_or(0) * 10 + d as u64);
+            current = Some(
+                current
+                    .unwrap_or(0)
+                    .saturating_mul(10)
+                    .saturating_add(d as u64),
+            );
         } else if let Some(n) = current.take() {
-            weight = weight * 1000 + n.min(999);
+            weight = weight.saturating_mul(1000).saturating_add(n.min(999));
         }
     }
     if let Some(n) = current {
-        weight = weight * 1000 + n.min(999);
+        weight = weight.saturating_mul(1000).saturating_add(n.min(999));
     }
     weight
 }
@@ -822,6 +827,13 @@ mod tests {
         let mut game = Game::new("Test", "/tmp/jeu.exe");
         game.env = env;
         game
+    }
+
+    #[test]
+    fn un_numero_de_version_absurde_sature_au_lieu_de_deborder() {
+        assert_eq!(numeric_weight(&"9".repeat(100)), 999);
+        assert_eq!(numeric_weight("Proton 999999999999999999999"), 999);
+        assert_eq!(numeric_weight(&"999 ".repeat(100)), u64::MAX);
     }
 
     #[test]
