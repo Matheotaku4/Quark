@@ -32,7 +32,7 @@ const acts = {
   "news-refresh": () => { const g = game(app.sel); g && loadNews(g, true); },
   "reset-filters": () => { app.f = { status: "", genre: "", tag: "", fav: false }; renderSide(); renderList(); renderSheet(); },
   "open-folder": () => run(() => invoke("open_folder", { id: app.sel })),
-  views: () => viewsModal(), "batch-remove": () => batchRemoveModal(), "batch-status": () => batchStatusModal(), "batch-fav": () => batchFavorite(),
+  views: () => viewsModal(), "batch-remove": () => batchRemoveModal(), "batch-status": () => batchStatusModal(), "batch-fav": () => batchFavorite(), "batch-profile": () => profilePickerModal([...app.marked]),
   "batch-clear": () => { app.marked.clear(); renderList(); },
 };
 

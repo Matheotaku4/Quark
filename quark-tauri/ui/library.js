@@ -217,9 +217,15 @@ function renderLaunchTab(g) {
     <div class="kv"><span>${esc(t("launch.anticheat"))}</span><b>${esc(g.anticheat || "—")}</b></div>
     <div class="kv"><span>${esc(t("launch.env"))}</span><b>${esc(g.env.length ? g.env.map((e) => e.name).join(", ") : "—")}</b></div>
     <div class="foot l"><button class="btn sec sm" data-act="gsettings">${ic("gear")}${esc(t("x.settingsGame"))}</button><button class="btn sec sm" data-act="open-folder">${ic("folder")}${esc(t("detail.openFolder"))}</button></div></div>
-    <div class="sec0"><h3>${esc(t("installer.title"))}</h3><p class="hint">${esc(t("installer.hint"))}</p><div class="foot l"><button class="btn sec sm" id="installer-pick">${ic("play")}${esc(t("installer.run"))}</button></div></div>
+    <div class="sec0"><h3>${esc(t("installer.title"))}</h3><p class="hint">${esc(t("installer.hint"))}</p><div class="foot l"><button class="btn sec sm" id="installer-pick">${ic("play")}${esc(t("installer.run"))}</button><button class="btn sec sm" id="game-profile-apply">${ic("gear")}${esc(t("profile.apply"))}</button></div></div>
     ${renderSavesPanel(g)}`;
   bindSavesPanel(g);
+  const applyProfile = $("#game-profile-apply");
+  if (applyProfile) applyProfile.onclick = () => profilePickerModal([g.id], async () => {
+    app.data = await invoke("bootstrap_data");
+    setRunning(app.data.running);
+    renderAll();
+  });
   const pick = $("#installer-pick");
   if (pick) pick.onclick = () => run(async () => {
     const path = await invoke("pick_executable");

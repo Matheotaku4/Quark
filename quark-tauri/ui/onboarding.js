@@ -83,9 +83,23 @@ function batchFavorite() {
     app.marked.clear(); renderAll(); toast(t("toast.saved"));
   });
 }
+function profilePickerModal(ids, onDone) {
+  const profiles = app.cfg.launch_profiles || [];
+  if (!profiles.length) return toast(t("profile.none"), true);
+  modal(`<h2>${esc(t("profile.apply"))}</h2><div class="pills">${profiles.map((p) => `<button data-profile-pick="${esc(p.id)}">${esc(p.name)}</button>`).join("")}</div>${foot(t("x.close"))}`);
+  $("#ok").onclick = closeModal;
+  $$("[data-profile-pick]").forEach((button) => (button.onclick = () => run(async () => {
+    const applied = await invoke("profile_apply", { ids, profileId: button.dataset.profilePick });
+    closeModal();
+    if (onDone) await onDone(applied);
+    else { app.marked.clear(); renderAll(); }
+    toast(t("profile.applied", { n: applied }));
+  })));
+}
+
 function renderBatch() {
   const bar = $("#batchbar"); if (!bar) return;
   bar.hidden = !app.marked.size;
   if (!app.marked.size) { bar.innerHTML = ""; return; }
-  bar.innerHTML = `<span>${esc(t("batch.selected", { n: app.marked.size }))}</span><button class="btn sec sm" data-act="batch-fav">${ic("star")}${esc(t("batch.favorite"))}</button><button class="btn sec sm" data-act="batch-status">${ic("tag")}${esc(t("batch.status"))}</button><button class="btn sec sm" data-act="batch-clear">${esc(t("batch.clear"))}</button><button class="btn red sm" data-act="batch-remove">${esc(t("batch.remove"))}</button>`;
+  bar.innerHTML = `<span>${esc(t("batch.selected", { n: app.marked.size }))}</span><button class="btn sec sm" data-act="batch-fav">${ic("star")}${esc(t("batch.favorite"))}</button><button class="btn sec sm" data-act="batch-status">${ic("tag")}${esc(t("batch.status"))}</button><button class="btn sec sm" data-act="batch-profile">${ic("gear")}${esc(t("profile.apply"))}</button><button class="btn sec sm" data-act="batch-clear">${esc(t("batch.clear"))}</button><button class="btn red sm" data-act="batch-remove">${esc(t("batch.remove"))}</button>`;
 }
