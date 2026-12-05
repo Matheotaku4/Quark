@@ -1134,15 +1134,9 @@ pub struct Settings {
     pub media_volume: f32,
     /// Largeur de la colonne de gauche, en pixels logiques.
     pub sidebar_width: f32,
-    /// Hauteur d'une ligne de jeu dans la colonne de gauche.
-    pub sidebar_row_height: f32,
     /// Largeur visée d'une jaquette dans la vue grille. Elle détermine le
     /// nombre de colonnes ; les jaquettes se partagent ensuite la largeur.
     pub grid_tile_width: f32,
-    /// Facteur de hauteur de la bannière de la fiche (0,7 à 1,1).
-    pub banner_scale: f32,
-    /// Largeur du panneau d'aperçu à droite des actualités.
-    pub overview_width: f32,
     /// Emplacement des actions de la fiche d'un jeu.
     pub game_actions: GameActionPlacement,
     /// Clé API SteamGridDB (https://www.steamgriddb.com/profile/preferences/api).
@@ -1266,10 +1260,7 @@ impl Default for Settings {
             ui_compact: true,
             media_volume: 0.8,
             sidebar_width: 252.0,
-            sidebar_row_height: 44.0,
             grid_tile_width: 144.0,
-            banner_scale: 0.9,
-            overview_width: 268.0,
             game_actions: GameActionPlacement::TopRight,
             sgdb_api_key: String::new(),
             rawg_api_key: String::new(),

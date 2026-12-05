@@ -178,7 +178,7 @@ I18N.ru = Object.assign(I18N.ru || {}, {
     "x.close": "Закрыть",
     "pv.mygames": "Мои игры",
     "pv.title": "Библиотека магазина",
-    "pv.subtitle": "Steam, Epic Games, GOG и itch.io в одном месте.",
+    "pv.subtitle": "Epic Games, GOG и itch.io в одном месте.",
     "pv.loading": "Загрузка магазинов…",
     "pv.emptyHint": "Подключите магазин в настройках, чтобы найти свои игры.",
     "pv.empty": "Ни одна игра из магазина не синхронизирована.",

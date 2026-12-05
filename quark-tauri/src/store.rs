@@ -2,7 +2,6 @@
 //! Reprend `quark::steam_store` tel quel ; l'interface ne fait que de l'affichage.
 
 use super::{lock, AppState};
-use quark::providers::credentials;
 use quark::steam_store::{self, StoreItem, StoreSnapshot};
 use quark::{artwork, config};
 use serde::Serialize;
@@ -66,11 +65,9 @@ fn item_dto(item: StoreItem) -> ItemDto {
 fn page_dto(
     snapshot: StoreSnapshot,
     games: &[config::Game],
-    steam_library: Option<&[steam_store::OwnedSteamGame]>,
     notice: Option<String>,
 ) -> StorePageDto {
-    let (recommendations, source) =
-        steam_store::recommendations_for(Some(&snapshot), games, steam_library);
+    let (recommendations, source) = steam_store::recommendations_for(Some(&snapshot), games);
     StorePageDto {
         fetched_at: snapshot.fetched_at,
         stale: snapshot.is_stale(config::now_ts()),
@@ -151,12 +148,12 @@ fn demo_snapshot() -> StoreSnapshot {
 pub fn store_load(state: State<'_, AppState>) -> Option<StorePageDto> {
     let games = lock(&state.library).games.clone();
     if state.demo {
-        return Some(page_dto(demo_snapshot(), &games, None, None));
+        return Some(page_dto(demo_snapshot(), &games, None));
     }
     let snapshot = steam_store::load_cache(&steam_store::cache_path())
         .ok()
         .flatten()?;
-    Some(page_dto(snapshot, &games, None, None))
+    Some(page_dto(snapshot, &games, None))
 }
 
 /// Recharge les catégories, les jeux les plus joués et, si une clé Web API est
@@ -165,7 +162,7 @@ pub fn store_load(state: State<'_, AppState>) -> Option<StorePageDto> {
 pub async fn store_refresh(state: State<'_, AppState>) -> Result<StorePageDto, String> {
     if state.demo {
         let games = lock(&state.library).games.clone();
-        return Ok(page_dto(demo_snapshot(), &games, None, None));
+        return Ok(page_dto(demo_snapshot(), &games, None));
     }
     let (games, language, country) = {
         let library = lock(&state.library);
@@ -176,22 +173,9 @@ pub async fn store_refresh(state: State<'_, AppState>) -> Result<StorePageDto, S
         )
     };
     tauri::async_runtime::spawn_blocking(move || {
-        let creds = credentials::load(&config::credentials_path()).unwrap_or_default();
-        let fetch = steam_store::fetch_all(
-            &artwork::http(),
-            &language,
-            &country,
-            creds.steam_web_api_key.as_deref(),
-            creds.steam_id.as_deref(),
-        )?;
+        let fetch = steam_store::fetch_all(&artwork::http(), &language, &country)?;
         let _ = steam_store::save_cache_atomic(&steam_store::cache_path(), &fetch.snapshot);
-        let notice = fetch.popular_error.or(fetch.steam_library_error);
-        Ok(page_dto(
-            fetch.snapshot,
-            &games,
-            fetch.steam_library.as_deref(),
-            notice,
-        ))
+        Ok(page_dto(fetch.snapshot, &games, fetch.popular_error))
     })
     .await
     .map_err(|error| error.to_string())?

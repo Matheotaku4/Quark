@@ -106,7 +106,7 @@ details.news small{color:var(--text-faint)}details.news b{display:block;font:700
 .empty{height:100%;display:grid;place-content:center;justify-items:center;gap:12px;text-align:center;color:var(--text-dim)}.empty h2{font:700 26px Archivo;color:var(--text)}
 /* ---------- accueil ---------- */
 .home .gh.big{height:460px}.dots{position:absolute;right:44px;bottom:30px;display:flex;gap:7px}.dots button{width:8px;height:8px;border-radius:50%;background:var(--border)}.dots button.on{background:var(--g);width:22px;border-radius:4px}
-.rail{padding:6px 44px 18px}.cards{display:flex;gap:16px;overflow:auto;padding-bottom:10px}
+.rail{padding:6px 44px 18px}.rail>h3{display:flex;align-items:center;gap:8px}.rail>h3 .tb{margin-left:auto}.cards{display:flex;gap:16px;overflow:auto;padding-bottom:10px}
 /* ---------- boutons & modales ---------- */
 .btn{display:inline-flex;align-items:center;gap:8px;padding:9px 18px;border-radius:11px;background:var(--text);color:var(--bg);font-weight:700}
 .btn.sec{background:transparent;color:var(--text-dim);box-shadow:inset 0 0 0 1px var(--border)}.btn.sec:hover{color:var(--text);background:var(--surface)}.btn.red{background:var(--danger);color:#fff}.btn.sm{padding:6px 12px;font-size:13px}.btn:disabled{opacity:.4;cursor:default}

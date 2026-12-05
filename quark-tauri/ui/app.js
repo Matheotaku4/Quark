@@ -28,6 +28,7 @@ const acts = {
   gsettings: () => gameSettingsModal(), customize: () => customizeModal(), log: () => logModal(), remove: () => removeModal(), add: () => addModal(),
   settings: () => setView(app.view === "settings" ? "library" : "settings"), close: () => closeModal(), palette: () => palette(), updates: () => updatesModal(), deck: () => QuarkDeck.toggle(), transfers: () => transfersModal(),
   back: () => { app.open = false; renderSheet(); },
+  "shuffle-home": () => { app.homeRandom = null; renderSheet(); },
   "toggle-view": () => run(async () => { await cfgSet({ view: app.cfg.view === "grid" ? "list" : "grid" }); app.open = false; app.view = "library"; renderAll(); }),
   "news-refresh": () => { const g = game(app.sel); g && loadNews(g, true); },
   "reset-filters": () => { app.f = { status: "", genre: "", tag: "", fav: false }; renderSide(); renderList(); renderSheet(); },
@@ -118,6 +119,17 @@ document.addEventListener("click", (e) => {
   else if (a) { const d = a.closest("details"); d && (d.open = false); acts[a.dataset.act]?.(); }
   // Le body porte aussi data-view : sans ce test, chaque clic relance un rendu complet.
   const v = e.target.closest("[data-view]"); if (v && v.dataset.view !== app.view) setView(v.dataset.view);
+  const ph = e.target.closest("[data-pv-home]");
+  if (ph) {
+    const rec = (app.pv?.data?.games || []).find((g) => g.provider === ph.dataset.provider && g.productId === ph.dataset.product);
+    if (rec?.quarkGameId && game(rec.quarkGameId)) {
+      app.view = "library"; app.open = true; renderAll(); select(rec.quarkGameId);
+    } else {
+      app.pv.q = rec?.title || ""; app.pv.providers.clear(); app.pv.state = "all"; app.pv.shown = PV_PAGE;
+      app.view = "mygames"; renderAll(); $("#sheet").scrollTop = 0;
+    }
+    return;
+  }
   const inst = e.target.closest("[data-installation]");
   if (inst) { e.preventDefault(); return run(async () => { const g = await invoke("activate_installation", { id: app.sel, installationId: inst.dataset.installation }); setGame(g); renderAll(); toast(t("toast.saved")); }); }
   const r = e.target.closest(".row, .tile"); if (r) {

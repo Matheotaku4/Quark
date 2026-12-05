@@ -500,7 +500,6 @@ fn cli_doctor() -> i32 {
     );
     for (label, program) in [
         ("python3", "python3"),
-        ("Steam", "steam"),
         ("Legendary", "legendary"),
         ("gogdl", "gogdl"),
         ("Ludusavi", "ludusavi"),
@@ -2550,15 +2549,29 @@ fn finalize_installers(app: &AppHandle) {
 fn finalize_sessions(app: &AppHandle) {
     let state = app.state::<AppState>();
     let mut ended = Vec::new();
-    {
-        let mut sessions = lock(&state.sessions);
-        for (id, run) in sessions.drain() {
-            ended.push((
-                id,
-                run.started_ts,
-                run.session.started.elapsed().as_secs().max(1),
-            ));
+    let running: Vec<_> = lock(&state.sessions).drain().collect();
+    for (id, mut run) in running {
+        // Quitter Quark ne doit pas laisser le jeu orphelin : on ferme le
+        // préfixe et le groupe, puis on laisse un court délai au jeu pour
+        // sortir avant le SIGKILL.
+        session::stop(&mut run.session);
+        let deadline = Instant::now() + Duration::from_millis(600);
+        while Instant::now() < deadline {
+            let _ = run.session.child.try_wait();
+            if !run.session.group_alive() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
         }
+        if run.session.group_alive() {
+            session::force_kill(&run.session);
+        }
+        let _ = run.session.child.wait();
+        ended.push((
+            id,
+            run.started_ts,
+            run.session.started.elapsed().as_secs().max(1),
+        ));
     }
     if ended.is_empty() {
         return;
@@ -2800,8 +2813,6 @@ fn main() {
             providers::provider_cancel,
             providers::provider_uninstall,
             providers::provider_adopt,
-            providers::steam_candidates,
-            providers::steam_import,
             features::scan_folder,
             features::site_search,
             features::extensions_add,
@@ -2812,7 +2823,6 @@ fn main() {
             features::steam_search,
             features::steam_preview,
             features::game_link_steam,
-            features::steam_metadata,
             extras::game_achievements,
             extras::game_playtime,
             extras::game_media,

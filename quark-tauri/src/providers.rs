@@ -9,9 +9,8 @@ use quark::config::{self, AssetKind, Game, ProtonMode, Settings};
 use quark::providers::{
     self, credentials, epic_account, epic_library, gog, itch, legendary,
     model::{InstallState, Provider, ProviderGame, ProviderGameKey},
-    steam, tools,
+    tools,
 };
-use quark::steamlib;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -66,7 +65,6 @@ pub struct ProvidersDto {
     games: Vec<ProviderGameDto>,
     accounts: Vec<AccountDto>,
     tools: Vec<ToolDto>,
-    steam_id: Option<String>,
     error: Option<String>,
 }
 
@@ -84,16 +82,6 @@ pub struct ProviderCoverDto {
     pub product_id: String,
     pub cover_url: Option<String>,
     pub error: Option<String>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SteamCandidateDto {
-    app_id: u32,
-    name: String,
-    dir: String,
-    exe: Option<String>,
-    owned: bool,
 }
 
 fn provider_key(provider: &str, product_id: &str) -> Result<ProviderGameKey, String> {
@@ -159,18 +147,12 @@ fn provider_game_dto(record: &ProviderGame, ctx: &ProviderContext) -> ProviderGa
         .and_then(|path| super::asset_url(Some(path)))
         .or_else(|| record.cover_url.clone());
     let achievements = match record.key.provider {
-        Provider::Steam
-            if ctx.credentials.steam_web_api_key.is_some()
-                && ctx.credentials.steam_id.is_some() =>
-        {
-            "supported".to_string()
-        }
-        Provider::Steam => "setup:clé Steam Web API et SteamID64 requis".to_string(),
+        Provider::Steam => "unsupported:intégration Steam retirée".to_string(),
         Provider::Epic | Provider::Gog => capability_label(&record.capabilities.achievements),
         Provider::Itch => "unsupported:itch.io ne publie pas de succès".to_string(),
     };
     let can_install = match record.key.provider {
-        Provider::Steam => true,
+        Provider::Steam => false,
         Provider::Epic => ctx.legendary_ready,
         Provider::Gog => ctx.gogdl_ready,
         Provider::Itch => ctx.credentials.itch_api_key.is_some(),
@@ -203,8 +185,7 @@ fn provider_game_dto(record: &ProviderGame, ctx: &ProviderContext) -> ProviderGa
         achievements,
         cloud_saves: capability_label(&record.capabilities.cloud_saves),
         can_install,
-        can_launch: record.install_state == InstallState::Installed
-            || record.key.provider == Provider::Steam,
+        can_launch: record.install_state == InstallState::Installed,
     }
 }
 
@@ -214,28 +195,7 @@ fn accounts(ctx: &ProviderContext) -> Vec<AccountDto> {
     let epic_direct = epic_account::connected_account();
     let epic_legendary = legendary_ready && legendary::LegendaryAdapter::is_logged_in();
     let gog_connected = gog::GogAdapter::is_logged_in();
-    let steam_connected = credentials
-        .steam_web_api_key
-        .as_deref()
-        .is_some_and(|key| !key.trim().is_empty())
-        && credentials.steam_id.is_some();
     vec![
-        AccountDto {
-            id: "steam".to_string(),
-            label: "Steam".to_string(),
-            connected: steam_connected,
-            detail: if steam_connected {
-                format!(
-                    "SteamID64 · {}",
-                    credentials.steam_id.as_deref().unwrap_or("—")
-                )
-            } else {
-                "Clé Web API et SteamID64 facultatifs, pour la bibliothèque possédée et les succès."
-                    .to_string()
-            },
-            can_connect: true,
-            can_disconnect: steam_connected,
-        },
         AccountDto {
             id: "epic".to_string(),
             label: "Epic Games".to_string(),
@@ -306,6 +266,7 @@ fn providers_dto_from(games: Vec<ProviderGame>, error: Option<String>) -> Provid
     let ctx = provider_context();
     let mut games = games
         .iter()
+        .filter(|game| game.key.provider != Provider::Steam)
         .map(|game| provider_game_dto(game, &ctx))
         .collect::<Vec<_>>();
     games.sort_by_key(|game| game.title.to_lowercase());
@@ -313,7 +274,6 @@ fn providers_dto_from(games: Vec<ProviderGame>, error: Option<String>) -> Provid
         games,
         accounts: accounts(&ctx),
         tools: tools_dto(),
-        steam_id: ctx.credentials.steam_id.clone(),
         error,
     }
 }
@@ -453,38 +413,12 @@ pub async fn provider_ensure_covers(
 fn sync_provider(
     provider: Provider,
     existing: &[ProviderGame],
-    quark_games: &[Game],
     credentials: &credentials::Credentials,
 ) -> Result<(Vec<ProviderGame>, Option<String>), String> {
     let now = config::now_ts();
     match provider {
         Provider::Steam => {
-            let local = steamlib::installed();
-            let (local_records, local_error) = match &local {
-                Ok(games) => (steam::installed_games(games, quark_games), None),
-                Err(error) => (Vec::new(), Some(error.clone())),
-            };
-            let owned = match (
-                credentials.steam_web_api_key.as_deref(),
-                credentials.steam_id.as_deref(),
-            ) {
-                (Some(key), Some(id)) if !key.trim().is_empty() && steam::valid_steam_id(id) => {
-                    Some(steam::owned(&quark::artwork::http(), id, key))
-                }
-                _ => None,
-            };
-            let (owned_records, owned_error) = match owned {
-                Some(Ok(records)) => (Some(records), None),
-                Some(Err(error)) => (None, Some(format!("API Steam : {error}"))),
-                None => (None, None),
-            };
-            let merged = steam::merge_sync(
-                existing,
-                &local_records,
-                owned_records.as_deref(),
-                quark_games,
-            );
-            Ok((merged, local_error.or(owned_error)))
+            Err("L'intégration Steam a été retirée. Les jeux Steam déjà ajoutés restent dans la bibliothèque locale.".to_string())
         }
         Provider::Epic => {
             let adapter = legendary::LegendaryAdapter::new();
@@ -533,16 +467,15 @@ pub async fn provider_sync(
 ) -> Result<ProvidersDto, String> {
     let provider: Provider = serde_json::from_value(serde_json::Value::String(provider.clone()))
         .map_err(|_| format!("Boutique inconnue : {provider}"))?;
-    let (existing, games, credentials) = {
+    let (existing, credentials) = {
         let library = lock(&state.library);
         (
             library.provider_library.games.clone(),
-            library.games.clone(),
             credentials::load(&config::credentials_path()).unwrap_or_default(),
         )
     };
     let result = tauri::async_runtime::spawn_blocking(move || {
-        sync_provider(provider, &existing, &games, &credentials)
+        sync_provider(provider, &existing, &credentials)
     })
     .await
     .map_err(|error| error.to_string())?;
@@ -589,11 +522,11 @@ pub fn provider_disconnect(
 ) -> Result<ProvidersDto, String> {
     let provider: Provider = serde_json::from_value(serde_json::Value::String(provider.clone()))
         .map_err(|_| format!("Boutique inconnue : {provider}"))?;
+    if provider == Provider::Steam {
+        return Err("L'intégration Steam a été retirée.".to_string());
+    }
     credentials::update(&config::credentials_path(), |credentials| match provider {
-        Provider::Steam => {
-            credentials.steam_web_api_key = None;
-            credentials.steam_id = None;
-        }
+        Provider::Steam => {}
         Provider::Epic => credentials.epic = None,
         Provider::Gog => credentials.gog = None,
         Provider::Itch => credentials.itch_api_key = None,
@@ -634,32 +567,18 @@ pub fn provider_save_credentials(
     state: State<'_, AppState>,
     provider: String,
     key: Option<String>,
-    account: Option<String>,
 ) -> Result<ProvidersDto, String> {
     let provider: Provider = serde_json::from_value(serde_json::Value::String(provider.clone()))
         .map_err(|_| format!("Boutique inconnue : {provider}"))?;
     let key = key.unwrap_or_default().trim().to_string();
-    let account = account.unwrap_or_default().trim().to_string();
     if provider == Provider::Steam {
-        if !account.is_empty() && !steam::valid_steam_id(&account) {
-            return Err("SteamID64 invalide : 17 chiffres commençant par 7656119.".to_string());
-        }
-        if key.len() > 512 {
-            return Err("Clé Steam Web API invalide.".to_string());
-        }
+        return Err("L'intégration Steam a été retirée.".to_string());
     }
     if provider == Provider::Itch && (key.is_empty() || key.len() > 512) {
         return Err("Clé API itch.io invalide.".to_string());
     }
     credentials::update(&config::credentials_path(), |credentials| match provider {
-        Provider::Steam => {
-            if !key.is_empty() {
-                credentials.steam_web_api_key = Some(key);
-            }
-            if !account.is_empty() {
-                credentials.steam_id = Some(account);
-            }
-        }
+        Provider::Steam => {}
         Provider::Itch => credentials.itch_api_key = Some(key),
         Provider::Epic | Provider::Gog => {}
     })?;
@@ -782,14 +701,10 @@ pub async fn provider_install(
         .unwrap_or_else(|| install_destination(&settings));
 
     if key.provider == Provider::Steam {
-        let app_id = product_id
-            .parse::<u32>()
-            .map_err(|_| "AppID Steam invalide.".to_string())?;
-        steam::request_install(app_id)?;
-        return Ok(providers_dto(
-            &state,
-            Some("Steam a été ouvert pour installer le jeu.".to_string()),
-        ));
+        return Err(
+            "L'intégration Steam a été retirée. Ajoute le jeu manuellement ou via son exécutable."
+                .to_string(),
+        );
     }
 
     let job_key = install_job_key(&provider, &product_id);
@@ -1265,103 +1180,6 @@ pub fn provider_adopt(
         run.is_some(),
         run.map(|run| run.label.clone()),
     ))
-}
-
-#[tauri::command]
-pub async fn steam_candidates(
-    state: State<'_, AppState>,
-) -> Result<Vec<SteamCandidateDto>, String> {
-    let owned: Vec<u32> = lock(&state.library)
-        .games
-        .iter()
-        .filter_map(|game| game.steam_app_id)
-        .collect();
-    tauri::async_runtime::spawn_blocking(move || {
-        steamlib::installed().map(|games| {
-            games
-                .into_iter()
-                .map(|game| SteamCandidateDto {
-                    app_id: game.app_id,
-                    name: game.name,
-                    dir: game.dir.display().to_string(),
-                    exe: game.exe.map(|path| path.display().to_string()),
-                    owned: owned.contains(&game.app_id),
-                })
-                .collect()
-        })
-    })
-    .await
-    .map_err(|error| error.to_string())?
-}
-
-#[tauri::command]
-pub fn steam_import(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    app_ids: Vec<u32>,
-) -> Result<Vec<GameDto>, String> {
-    let games = tauri::async_runtime::block_on(async { steamlib::installed() })?;
-    let mut library = lock(&state.library);
-    let settings = library.settings.clone();
-    let existing: Vec<u32> = library
-        .games
-        .iter()
-        .filter_map(|game| game.steam_app_id)
-        .collect();
-    let mut added = Vec::new();
-    for candidate in games {
-        if !app_ids.contains(&candidate.app_id) || existing.contains(&candidate.app_id) {
-            continue;
-        }
-        let mut game = Game::new(
-            candidate.name,
-            candidate
-                .exe
-                .as_ref()
-                .map(|path| path.display().to_string())
-                .unwrap_or_default(),
-        );
-        game.steam_app_id = Some(candidate.app_id);
-        game.args = settings.default_args.clone();
-        game.proton = settings
-            .default_proton
-            .clone()
-            .map(ProtonMode::Runtime)
-            .unwrap_or_default();
-        game.prefix = settings.default_prefix.clone();
-        game.anticheat = settings.default_anticheat;
-        game.launch = settings.default_launch.clone();
-        game.proton_log = settings.default_proton_log;
-        game.umu = settings.default_umu;
-        game.env = settings.default_env.clone();
-        game.refresh_inherited(&settings);
-        if candidate.exe.is_none() {
-            let message = format!(
-                "{} : exécutable introuvable, à renseigner dans ses réglages.",
-                game.name
-            );
-            let _ = app.emit(
-                "quark://notice",
-                serde_json::json!({ "message": message, "error": false }),
-            );
-        }
-        added.push(game);
-    }
-    library.games.extend(added.iter().cloned());
-    persist(&state, &mut library)?;
-    let sessions = lock(&state.sessions);
-    Ok(added
-        .iter()
-        .map(|game| {
-            let run = sessions.get(&game.id);
-            game_dto(
-                game,
-                &settings,
-                run.is_some(),
-                run.map(|run| run.label.clone()),
-            )
-        })
-        .collect())
 }
 
 #[cfg(test)]

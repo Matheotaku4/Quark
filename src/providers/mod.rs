@@ -1,6 +1,6 @@
 //! Types communs à la bibliothèque unifiée des boutiques.
 //!
-//! Les adaptateurs concrets (Steam, Epic, GOG) restent dans des modules
+//! Les adaptateurs concrets (Epic, GOG, itch.io) restent dans des modules
 //! séparés ; ces types ne contiennent aucune donnée d'authentification.
 
 pub mod achievements;
@@ -17,7 +17,6 @@ pub mod model;
 pub mod operations;
 pub mod playtime;
 pub mod runner;
-pub mod steam;
 pub mod tools;
 
 pub use achievements::{AchievementInfo, AchievementRow, SessionUnlock};

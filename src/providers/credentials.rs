@@ -28,8 +28,6 @@ pub struct ProviderTokens {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct Credentials {
-    pub steam_web_api_key: Option<String>,
-    pub steam_id: Option<String>,
     pub epic: Option<ProviderTokens>,
     pub gog: Option<ProviderTokens>,
     /// Clé API personnelle itch.io, jamais affichée ni journalisée.
@@ -178,8 +176,6 @@ mod tests {
     fn credentials_sont_ecrits_en_json_prive_et_recharges() {
         let path = temp_path("roundtrip");
         let credentials = Credentials {
-            steam_web_api_key: Some("steam-secret".to_string()),
-            steam_id: Some("76561198000000000".to_string()),
             epic: Some(ProviderTokens {
                 access_token: "epic-access".to_string(),
                 refresh_token: "epic-refresh".to_string(),
@@ -208,7 +204,6 @@ mod tests {
     fn une_mise_a_jour_ne_perd_pas_les_autres_champs_du_fichier() {
         let path = temp_path("update");
         let initial = Credentials {
-            steam_web_api_key: Some("steam-secret".to_string()),
             epic: Some(ProviderTokens {
                 access_token: "epic-access".to_string(),
                 refresh_token: "epic-refresh".to_string(),
@@ -224,7 +219,6 @@ mod tests {
             credentials.itch_api_key = Some("itch-secret".to_string());
         })
         .unwrap();
-        assert_eq!(updated.steam_web_api_key.as_deref(), Some("steam-secret"));
         assert_eq!(updated.epic, initial.epic);
         assert_eq!(updated.itch_api_key.as_deref(), Some("itch-secret"));
         assert_eq!(load(&path).unwrap(), updated);

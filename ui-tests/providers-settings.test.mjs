@@ -24,14 +24,6 @@ test("les comptes et les outils de Boutiques & outils se rendent", () => {
   context.app.pv.data = {
     accounts: [
       {
-        id: "steam",
-        label: "Steam",
-        connected: false,
-        detail: "Clé Web API et SteamID64 facultatifs, pour la bibliothèque possédée et les succès.",
-        canConnect: true,
-        canDisconnect: false,
-      },
-      {
         id: "epic",
         label: "Epic Games",
         connected: true,
@@ -47,8 +39,8 @@ test("les comptes et les outils de Boutiques & outils se rendent", () => {
   };
 
   const markup = context.providersSettings();
-  assert.match(markup, /Steam/);
-  assert.match(markup, /data-pv="steam-creds"/);
+  assert.doesNotMatch(markup, /Steam/);
+  assert.doesNotMatch(markup, /steam-creds/);
   assert.match(markup, /data-pv="disconnect" data-provider="epic"/);
   assert.match(markup, /data-pv="tool" data-tool="legendary"/);
   assert.match(markup, /gogdl/);

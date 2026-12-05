@@ -9,7 +9,7 @@ const EXTRA_I18N = {
     "x.trailer": "Bande-annonce", "x.trailerUnavailable": "Lecteur intégré indisponible : la bande-annonce peut être ouverte sur Steam.", "art.auto": "Rechercher automatiquement", "x.save": "Enregistrer", "x.cancel": "Annuler", "x.close": "Fermer",
     "notes.placeholder": "Vos notes sur ce jeu…", "launch.prefix": "Préfixe", "launch.options": "Options",
     "launch.env": "Variables d'environnement", "launch.anticheat": "Anti-triche",
-    "pv.mygames": "Mes jeux", "pv.title": "Bibliothèque des boutiques", "pv.subtitle": "Steam, Epic Games, GOG et itch.io réunis au même endroit.",
+    "pv.mygames": "Mes jeux", "pv.title": "Bibliothèque des boutiques", "pv.subtitle": "Epic Games, GOG et itch.io réunis au même endroit.",
     "pv.loading": "Chargement des boutiques…", "pv.emptyHint": "Connecte une boutique dans les réglages pour retrouver tes jeux.",
     "pv.empty": "Aucun jeu de boutique synchronisé.", "pv.noMatch": "Aucun jeu ne correspond aux filtres.",
     "pv.all": "Toutes", "pv.search": "Rechercher un jeu de boutique…", "pv.filter.all": "Tous", "pv.filter.installed": "Installés", "pv.filter.missing": "Non installés",
@@ -57,7 +57,7 @@ const EXTRA_I18N = {
     "x.trailer": "Trailer", "x.trailerUnavailable": "Built-in player unavailable: the trailer can be opened on Steam.", "art.auto": "Search automatically", "x.save": "Save", "x.cancel": "Cancel", "x.close": "Close",
     "notes.placeholder": "Your notes about this game…", "launch.prefix": "Prefix", "launch.options": "Options",
     "launch.env": "Environment variables", "launch.anticheat": "Anti-cheat",
-    "pv.mygames": "My games", "pv.title": "Store library", "pv.subtitle": "Steam, Epic Games, GOG and itch.io in one place.",
+    "pv.mygames": "My games", "pv.title": "Store library", "pv.subtitle": "Epic Games, GOG and itch.io in one place.",
     "pv.loading": "Loading stores…", "pv.emptyHint": "Connect a store in Settings to find your games.",
     "pv.empty": "No store game synced yet.", "pv.noMatch": "No game matches these filters.",
     "pv.all": "All", "pv.search": "Search store games…", "pv.filter.all": "All", "pv.filter.installed": "Installed", "pv.filter.missing": "Not installed",
@@ -105,7 +105,7 @@ const EXTRA_I18N = {
     "x.trailer": "Tráiler", "x.trailerUnavailable": "Reproductor integrado no disponible: el tráiler se puede abrir en Steam.", "art.auto": "Buscar automáticamente", "x.save": "Guardar", "x.cancel": "Cancelar", "x.close": "Cerrar",
     "notes.placeholder": "Tus notas sobre este juego…", "launch.prefix": "Prefijo", "launch.options": "Opciones",
     "launch.env": "Variables de entorno", "launch.anticheat": "Antitrampas",
-    "pv.mygames": "Mis juegos", "pv.title": "Biblioteca de tiendas", "pv.subtitle": "Steam, Epic Games, GOG e itch.io en un solo lugar.",
+    "pv.mygames": "Mis juegos", "pv.title": "Biblioteca de tiendas", "pv.subtitle": "Epic Games, GOG e itch.io en un solo lugar.",
     "pv.loading": "Cargando tiendas…", "pv.emptyHint": "Conecta una tienda en Ajustes para encontrar tus juegos.",
     "pv.empty": "Ningún juego de tienda sincronizado.", "pv.noMatch": "Ningún juego coincide con los filtros.",
     "pv.all": "Todas", "pv.search": "Buscar un juego de tienda…", "pv.filter.all": "Todos", "pv.filter.installed": "Instalados", "pv.filter.missing": "No instalados",
@@ -153,7 +153,7 @@ const EXTRA_I18N = {
     "x.trailer": "Trailer", "x.trailerUnavailable": "Integrierter Player nicht verfügbar: der Trailer kann auf Steam geöffnet werden.", "art.auto": "Automatisch suchen", "x.save": "Speichern", "x.cancel": "Abbrechen", "x.close": "Schließen",
     "notes.placeholder": "Deine Notizen zu diesem Spiel…", "launch.prefix": "Präfix", "launch.options": "Optionen",
     "launch.env": "Umgebungsvariablen", "launch.anticheat": "Anti-Cheat",
-    "pv.mygames": "Meine Spiele", "pv.title": "Store-Bibliothek", "pv.subtitle": "Steam, Epic Games, GOG und itch.io an einem Ort.",
+    "pv.mygames": "Meine Spiele", "pv.title": "Store-Bibliothek", "pv.subtitle": "Epic Games, GOG und itch.io an einem Ort.",
     "pv.loading": "Stores werden geladen…", "pv.emptyHint": "Verbinde einen Store in den Einstellungen, um deine Spiele zu sehen.",
     "pv.empty": "Noch kein Store-Spiel synchronisiert.", "pv.noMatch": "Kein Spiel entspricht den Filtern.",
     "pv.all": "Alle", "pv.search": "Store-Spiel suchen…", "pv.filter.all": "Alle", "pv.filter.installed": "Installiert", "pv.filter.missing": "Nicht installiert",
@@ -201,7 +201,7 @@ const EXTRA_I18N = {
     "x.trailer": "Trailer", "x.trailerUnavailable": "Reprodutor integrado indisponível: o trailer pode ser aberto na Steam.", "art.auto": "Pesquisar automaticamente", "x.save": "Salvar", "x.cancel": "Cancelar", "x.close": "Fechar",
     "notes.placeholder": "Suas notas sobre este jogo…", "launch.prefix": "Prefixo", "launch.options": "Opções",
     "launch.env": "Variáveis de ambiente", "launch.anticheat": "Antitrapaça",
-    "pv.mygames": "Meus jogos", "pv.title": "Biblioteca das lojas", "pv.subtitle": "Steam, Epic Games, GOG e itch.io no mesmo lugar.",
+    "pv.mygames": "Meus jogos", "pv.title": "Biblioteca das lojas", "pv.subtitle": "Epic Games, GOG e itch.io no mesmo lugar.",
     "pv.loading": "Carregando lojas…", "pv.emptyHint": "Conecte uma loja nos ajustes para encontrar seus jogos.",
     "pv.empty": "Nenhum jogo de loja sincronizado.", "pv.noMatch": "Nenhum jogo corresponde aos filtros.",
     "pv.all": "Todas", "pv.search": "Pesquisar um jogo de loja…", "pv.filter.all": "Todos", "pv.filter.installed": "Instalados", "pv.filter.missing": "Não instalados",
@@ -626,3 +626,11 @@ Object.assign(I18N.es, { "tray.recent": "Juegos recientes", "tray.noRecent": "No
 Object.assign(I18N.de, { "tray.recent": "Zuletzt gespielt", "tray.noRecent": "Keine zuletzt gespielten Spiele." });
 Object.assign(I18N.pt, { "tray.recent": "Jogos recentes", "tray.noRecent": "Nenhum jogo recente." });
 Object.assign(I18N.ru, { "tray.recent": "Недавние игры", "tray.noRecent": "Недавних игр нет." });
+
+// Accueil : sélection aléatoire de Mes jeux.
+Object.assign(I18N.fr, { "x.discover": "À découvrir dans Mes jeux", "x.shuffle": "Mélanger" });
+Object.assign(I18N.en, { "x.discover": "Discover in My games", "x.shuffle": "Shuffle" });
+Object.assign(I18N.es, { "x.discover": "Descubrir en Mis juegos", "x.shuffle": "Mezclar" });
+Object.assign(I18N.de, { "x.discover": "In Meine Spiele entdecken", "x.shuffle": "Mischen" });
+Object.assign(I18N.pt, { "x.discover": "Descobrir em Meus jogos", "x.shuffle": "Baralhar" });
+Object.assign(I18N.ru, { "x.discover": "Открыть в Моих играх", "x.shuffle": "Перемешать" });

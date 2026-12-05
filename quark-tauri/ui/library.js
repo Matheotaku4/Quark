@@ -425,17 +425,45 @@ async function loadExtras(g) {
 }
 
 // ---------- accueil ----------
+function homeRandomGames() {
+  const pool = (app.pv?.data?.games || []).filter((g) => g.provider !== "steam");
+  if (!pool.length) return [];
+  if (!app.homeRandom) {
+    const shuffled = pool.slice();
+    for (let i = shuffled.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+    }
+    app.homeRandom = shuffled.slice(0, 8);
+  }
+  return app.homeRandom;
+}
+
+function homeProviderTile(g) {
+  const label = PV_LABEL[g.provider] || g.provider;
+  const color = PV_COLOR[g.provider] || "var(--accent)";
+  const cover = g.coverUrl
+    ? `<div class="cover" style="background-image:url('${esc(g.coverUrl)}')"></div>`
+    : `<div class="cover"><b>${esc((g.title || "?").slice(0, 1).toUpperCase())}</b></div>`;
+  return `<button class="tile sm" data-pv-home data-provider="${esc(g.provider)}" data-product="${esc(g.productId)}" style="--h:210;--g:${color}">${cover}<span class="meta"><b>${esc(g.title)}</b><small>${esc(label)}</small></span></button>`;
+}
+
 function renderHome() {
   const games = app.data.games.slice().sort(SORTS[app.cfg.home_sort] || SORTS.recent), list = games.filter((g) => g.heroUrl || g.coverUrl).slice(0, 6), n = list.length;
   app.hi = n ? (app.hi || 0) % n : 0; const g = list[app.hi] || games[0];
-  if (!g) return `<div class="empty"><h2>${esc(t("empty.title"))}</h2><p>${esc(t("empty.subtitle"))}</p><button class="btn" data-act="add">${esc(t("empty.add"))}</button></div>`;
+  const discover = homeRandomGames();
+  if (!g) {
+    if (!discover.length) return `<div class="empty"><h2>${esc(t("empty.title"))}</h2><p>${esc(t("empty.subtitle"))}</p><button class="btn" data-act="add">${esc(t("empty.add"))}</button></div>`;
+    return `<div class="home"><section class="rail"><h3>${esc(t("x.discover"))}<button class="tb" data-act="shuffle-home" title="${esc(t("x.shuffle"))}" aria-label="${esc(t("x.shuffle"))}">${ic("refresh")}</button></h3><div class="cards">${discover.map(homeProviderTile).join("")}</div></section></div>`;
+  }
   const rail = (title, items) => (items.length ? `<section class="rail"><h3>${esc(title)}</h3><div class="cards">${items.slice(0, 12).map((x) => `<button class="tile sm" data-id="${x.id}" data-go="library" style="${accent(x)}"><div class="cover" style="${x.coverUrl ? `background-image:url('${esc(x.coverUrl)}')` : ""}">${x.coverUrl ? "" : `<b>${esc(x.monogram)}</b>`}</div><span class="meta"><b>${esc(x.name)}</b><small>${hm(x.playtimeSecs)}</small></span></button>`).join("")}</div></section>` : "");
   const by = (f) => games.filter(f);
   return `<div class="home"><div class="gh big" style="${accent(g)}"><div class="gh-art" style="${g.heroUrl || g.coverUrl ? `background-image:url('${esc(g.heroUrl || g.coverUrl)}')` : ""}"></div>${g.heroUrl || g.coverUrl ? "" : `<span class="gh-mono">${esc(g.monogram)}</span>`}<div class="gh-fade"></div>
     <div class="gh-main">${g.logoUrl ? `<img class="logo" src="${esc(g.logoUrl)}" alt="">` : `<h1>${esc(g.name)}</h1>`}<div class="sub"><span>${esc(rel(g.lastPlayed))}</span><span>${hm(g.playtimeSecs)}</span></div>
       <div class="act"><button class="play" data-id="${g.id}" data-go="library" data-launch="1">${ic("play")}${esc(t("detail.play"))}</button><button class="btn sec" data-id="${g.id}" data-go="library">${esc(t("x.overview"))}</button></div></div>
     ${n > 1 ? `<div class="dots">${list.map((_, i) => `<button data-hi="${i}" class="${i === app.hi ? "on" : ""}"></button>`).join("")}</div>` : ""}</div>
-    ${rail(t("x.continue"), by((x) => x.lastPlayed).sort(SORTS.recent))}${rail(t("x.favorites"), by((x) => x.favorite))}${rail(t("x.backlog"), by((x) => x.status === "backlog"))}</div>`;
+    ${rail(t("x.continue"), by((x) => x.lastPlayed).sort(SORTS.recent))}${rail(t("x.favorites"), by((x) => x.favorite))}${rail(t("x.backlog"), by((x) => x.status === "backlog"))}
+    ${discover.length ? `<section class="rail"><h3>${esc(t("x.discover"))}<button class="tb" data-act="shuffle-home" title="${esc(t("x.shuffle"))}" aria-label="${esc(t("x.shuffle"))}">${ic("refresh")}</button></h3><div class="cards">${discover.map(homeProviderTile).join("")}</div></section>` : ""}</div>`;
 }
 // ---------- orchestration ----------
 function renderLoadError() {
@@ -460,7 +488,7 @@ function renderSheet() {
   stopMyGames();
   const el = $("#sheet"), v = app.view;
   if (v === "settings") { el.innerHTML = renderSettings(); bindSettings(); if (app.stab === "providers") providersLoad().catch(() => {}); return; }
-  if (v === "home") { el.innerHTML = renderHome(); return; }
+  if (v === "home") { el.innerHTML = renderHome(); providersLoad().catch(() => {}); return; }
   if (v === "store") { el.innerHTML = renderStore(); bindStore(); storeEnter(); return; }
   if (v === "mygames") { el.innerHTML = renderMyGames(); bindMyGames(); providersLoad(); return; }
   if (document.body.classList.contains("grid") && !app.open) { el.innerHTML = renderGrid(); return; }
