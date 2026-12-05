@@ -2,7 +2,7 @@ use reqwest::blocking::Client;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
-use crate::media::{GameMedia, Photo, Trailer, MAX_SCREENSHOTS};
+use crate::media::{GameMedia, MAX_SCREENSHOTS, Photo, Trailer};
 
 const API: &str = "https://api.rawg.io/api";
 
@@ -176,8 +176,8 @@ struct Screenshot {
 fn parse_media(movies: &str, screenshots: &str) -> Result<GameMedia, String> {
     let movies: Vec<Movie> =
         serde_json::from_str(movies).map_err(|_| "bandes-annonces RAWG illisibles".to_string())?;
-    let screenshots: Vec<Screenshot> = serde_json::from_str(screenshots)
-        .map_err(|_| "captures RAWG illisibles".to_string())?;
+    let screenshots: Vec<Screenshot> =
+        serde_json::from_str(screenshots).map_err(|_| "captures RAWG illisibles".to_string())?;
     let trailers = movies
         .into_iter()
         .filter_map(|movie| {
@@ -222,7 +222,10 @@ mod tests {
         assert_eq!(hits[0].id, 1);
         assert_eq!(hits[0].name, "Hades");
         assert_eq!(hits[0].released, "2020-09-17");
-        assert_eq!(hits[0].background.as_deref(), Some("https://media.rawg.io/hades.jpg"));
+        assert_eq!(
+            hits[0].background.as_deref(),
+            Some("https://media.rawg.io/hades.jpg")
+        );
     }
 
     #[test]
@@ -240,13 +243,22 @@ mod tests {
         let movies = r#"[{"name":"Trailer","preview":"https://media.rawg.io/preview.gif","data":{"max":"https://media.rawg.io/trailer.mp4","480":"https://media.rawg.io/trailer-480.mp4"}},{"name":"Second","preview":"https://media.rawg.io/second.gif","data":{"480":"https://media.rawg.io/second-480.mp4"}}]"#;
         let media = parse_media(movies, "[]").unwrap();
         assert_eq!(media.trailers[0].video, "https://media.rawg.io/trailer.mp4");
-        assert_eq!(media.trailers[1].video, "https://media.rawg.io/second-480.mp4");
+        assert_eq!(
+            media.trailers[1].video,
+            "https://media.rawg.io/second-480.mp4"
+        );
         assert_eq!(media.trailers[0].page, "https://rawg.io/");
     }
 
     #[test]
     fn les_captures_sont_plafonnees() {
-        let shots = format!("[{}]", (0..20).map(|i| format!(r#"{{"image":"https://media.rawg.io/{i}.jpg"}}"#)).collect::<Vec<_>>().join(","));
+        let shots = format!(
+            "[{}]",
+            (0..20)
+                .map(|i| format!(r#"{{"image":"https://media.rawg.io/{i}.jpg"}}"#))
+                .collect::<Vec<_>>()
+                .join(",")
+        );
         let media = parse_media("[]", &shots).unwrap();
         assert_eq!(media.screenshots.len(), crate::media::MAX_SCREENSHOTS);
     }

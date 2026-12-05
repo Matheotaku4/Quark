@@ -26,7 +26,11 @@ test("les compléments russes survivent au remplacement du catalogue", () => {
 
 test("les clés ajoutées existent dans chaque langue", () => {
   for (const lang of ["fr", "en", "es", "de", "pt", "ru"]) {
-    for (const key of ["scan.capped", "scan.already", "saves.removeFolder"]) {
+    for (const key of [
+      "scan.capped", "scan.already", "saves.removeFolder",
+      "saves.detect", "rawg.search", "installer.run",
+      "profile.apply", "maint.title", "tray.recent",
+    ]) {
       assert.ok(i18n[lang][key], `${lang} : ${key} manquante`);
     }
   }

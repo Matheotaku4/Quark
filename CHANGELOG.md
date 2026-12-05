@@ -3,6 +3,36 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [2.3.0] - 2026-12-04
+
+### Ajouté
+
+- **Détection des sauvegardes GOG.** Les préfixes GOG sont lus pour trouver les
+  dossiers de sauvegarde, avec mémorisation du choix et chemin manuel en repli.
+  La détection exige un préfixe déjà initialisé.
+- **Médias et métadonnées RAWG.** Les jeux non Steam peuvent récupérer visuels,
+  genres, descriptions et dates de sortie. La clé API reste facultative et
+  locale, et l'attribution RAWG est affichée.
+- **Installateurs `.exe` et `.msi`.** Ils s'exécutent dans le préfixe du jeu,
+  avec journal, annulation et choix de l'exécutable créé. Un `.msi` requiert
+  `msiexec.exe` dans le préfixe.
+- **Profils de lancement réutilisables.** Arguments, variables d'environnement,
+  Proton et options sont enregistrés une fois puis appliqués à un ou plusieurs
+  jeux, sans modifier le préfixe ni l'exécutable.
+- **Entretien des préfixes et caches.** Les réglages listent les préfixes
+  orphelins, les jeux à vérifier et les caches de shaders, avec suppression
+  limitée aux dossiers gérés par Quark.
+- **Jeux récents dans le tray.** Le menu de clic droit propose jusqu'à cinq jeux
+  récents ; le clic gauche continue seulement d'afficher ou masquer Quark.
+
+### Limites connues
+
+- La détection GOG ne fonctionne pas sur un préfixe absent ou non initialisé ;
+  le chemin manuel reste disponible.
+- RAWG nécessite une clé API personnelle ; sans clé, les jeux non Steam gardent
+  leurs visuels locaux.
+- Les installateurs `.msi` supposent `msiexec.exe` présent dans le préfixe.
+
 ## [2.2.9] - 2026-12-04
 
 ### Corrigé

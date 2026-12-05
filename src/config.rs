@@ -1486,7 +1486,10 @@ impl Library {
             .filter(|game| !game.exe_missing())
             .filter(|game| {
                 game.installations.is_empty()
-                    || game.installations.iter().any(|installation| installation.installed)
+                    || game
+                        .installations
+                        .iter()
+                        .any(|installation| installation.installed)
             })
             .collect();
         recent.sort_by(|a, b| {

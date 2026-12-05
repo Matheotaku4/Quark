@@ -103,19 +103,24 @@ pub fn resolve_preset_paths(wine_prefix: &Path, raw: &str) -> Vec<PathBuf> {
         }
     };
 
-    let has_token = raw.contains("%USERPROFILE%")
-        || raw.contains("%PUBLIC%")
-        || raw.contains("%PROGRAMDATA%");
+    let has_token =
+        raw.contains("%USERPROFILE%") || raw.contains("%PUBLIC%") || raw.contains("%PROGRAMDATA%");
     if raw.contains("%USERPROFILE%") {
         for user in &users {
-            push(PathBuf::from(raw.replace("%USERPROFILE%", &user.to_string_lossy())));
+            push(PathBuf::from(
+                raw.replace("%USERPROFILE%", &user.to_string_lossy()),
+            ));
         }
     }
     if raw.contains("%PUBLIC%") {
-        push(PathBuf::from(raw.replace("%PUBLIC%", &public.to_string_lossy())));
+        push(PathBuf::from(
+            raw.replace("%PUBLIC%", &public.to_string_lossy()),
+        ));
     }
     if raw.contains("%PROGRAMDATA%") {
-        push(PathBuf::from(raw.replace("%PROGRAMDATA%", &programdata.to_string_lossy())));
+        push(PathBuf::from(
+            raw.replace("%PROGRAMDATA%", &programdata.to_string_lossy()),
+        ));
     }
     if !has_token {
         for user in &users {
@@ -148,7 +153,13 @@ fn normalize_title(title: &str) -> String {
         .collect::<String>()
         .to_lowercase()
         .chars()
-        .map(|c| if c.is_alphanumeric() || c.is_whitespace() { c } else { ' ' })
+        .map(|c| {
+            if c.is_alphanumeric() || c.is_whitespace() {
+                c
+            } else {
+                ' '
+            }
+        })
         .collect::<String>()
         .split_whitespace()
         .collect::<Vec<_>>()
@@ -174,14 +185,21 @@ pub fn candidates(
     let mut add = |path: PathBuf, source: CandidateSource, score: u32| {
         let key = path.canonicalize().unwrap_or_else(|_| path.clone());
         if seen.insert(key) {
-            found.push(SaveCandidate { path, source, score });
+            found.push(SaveCandidate {
+                path,
+                source,
+                score,
+            });
         }
     };
 
     if let Some(current) = current.filter(|path| path.is_dir()) {
         add(current.to_path_buf(), CandidateSource::Memory, 1000);
     }
-    for preset in presets.iter().filter(|preset| title_matches(game_name, &preset.titles)) {
+    for preset in presets
+        .iter()
+        .filter(|preset| title_matches(game_name, &preset.titles))
+    {
         for raw in &preset.paths {
             for path in resolve_preset_paths(wine_prefix, raw) {
                 add(path, CandidateSource::Preset, 500);
@@ -191,7 +209,7 @@ pub fn candidates(
     for path in crate::providers::cloud_saves::save_candidates(game_name, wine_prefix) {
         add(path, CandidateSource::Heuristic, 100);
     }
-    found.sort_by(|a, b| b.score.cmp(&a.score));
+    found.sort_by_key(|a| std::cmp::Reverse(a.score));
     found.truncate(5);
     found
 }
@@ -204,8 +222,12 @@ mod tests {
     fn prefix(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("quark-gog-{}-{tag}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join("drive_c/users/steamuser/Saved Games/Cyberpunk 2077")).unwrap();
-        std::fs::create_dir_all(dir.join("drive_c/users/steamuser/Documents/The Witcher 3/gamesaves")).unwrap();
+        std::fs::create_dir_all(dir.join("drive_c/users/steamuser/Saved Games/Cyberpunk 2077"))
+            .unwrap();
+        std::fs::create_dir_all(
+            dir.join("drive_c/users/steamuser/Documents/The Witcher 3/gamesaves"),
+        )
+        .unwrap();
         dir
     }
 
@@ -213,7 +235,10 @@ mod tests {
     fn les_jetons_de_preset_resolvent_le_profil_utilisateur() {
         let root = prefix("jetons");
         let paths = resolve_preset_paths(&root, "%USERPROFILE%/Saved Games/Cyberpunk 2077");
-        assert_eq!(paths, vec![root.join("drive_c/users/steamuser/Saved Games/Cyberpunk 2077")]);
+        assert_eq!(
+            paths,
+            vec![root.join("drive_c/users/steamuser/Saved Games/Cyberpunk 2077")]
+        );
     }
 
     #[test]
@@ -237,7 +262,10 @@ mod tests {
             paths: vec!["%USERPROFILE%/Saved Games/Cyberpunk 2077".to_string()],
         };
         let found = candidates("Cyberpunk 2077", &root, None, &[preset]);
-        let matching = found.iter().filter(|c| c.path.ends_with("Saved Games/Cyberpunk 2077")).count();
+        let matching = found
+            .iter()
+            .filter(|c| c.path.ends_with("Saved Games/Cyberpunk 2077"))
+            .count();
         assert_eq!(matching, 1);
     }
 
