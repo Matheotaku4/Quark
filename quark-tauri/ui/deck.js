@@ -207,6 +207,7 @@ const QuarkDeck = (() => {
 
   function handle(action, pressed) {
     if (!pressed) return;
+    if (app.running.size) return;
     if (!state.active) {
       if (state.mode === "auto" && !app.running.size) enable();
       return;

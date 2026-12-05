@@ -6,9 +6,8 @@
 use super::{game_dto, lock, persist, AppState, GameDto};
 use quark::config::{self, AssetKind};
 use quark::providers::{
-    self, achievements, cloud_saves, credentials, gog, gog_library, legendary,
+    self, achievements, cloud_saves, gog, gog_library, legendary,
     model::{Provider, ProviderGame},
-    steam,
 };
 use quark::saves::{BackupInfo, BackupPhase, BackupPreview, SaveIdentity, SaveManager};
 use quark::{artwork, igdb, media, rawg};
@@ -340,43 +339,27 @@ fn preview_dto(preview: BackupPreview) -> SavePreviewDto {
     }
 }
 
-fn achievement_source(
-    state: &AppState,
-    id: &str,
-) -> Result<(Provider, String, Option<u32>, credentials::Credentials), String> {
+fn achievement_source(state: &AppState, id: &str) -> Result<(Provider, String), String> {
     let library = lock(&state.library);
-    let game = library
-        .get(id)
-        .ok_or_else(|| "Jeu introuvable.".to_string())?;
+    if library.get(id).is_none() {
+        return Err("Jeu introuvable.".to_string());
+    }
     let record = provider_record(&library, id).ok_or_else(|| {
         "Les succès sont disponibles pour les jeux de boutique installés.".to_string()
     })?;
-    let credentials = credentials::load(&config::credentials_path()).unwrap_or_default();
-    Ok((
-        record.key.provider,
-        record.key.product_id.clone(),
-        game.steam_app_id,
-        credentials,
-    ))
+    Ok((record.key.provider, record.key.product_id.clone()))
 }
 
 fn fetch_achievement_info(
     provider: Provider,
     product: String,
-    steam_id: Option<u32>,
-    credentials: credentials::Credentials,
 ) -> Result<achievements::AchievementInfo, String> {
     let mut info = match provider {
         Provider::Steam => {
-            let app_id = steam_id.ok_or_else(|| "Ce jeu n'a pas d'AppID Steam.".to_string())?;
-            let key = credentials.steam_web_api_key.as_deref().ok_or_else(|| {
-                "Ajoute une clé Steam Web API dans Boutiques & outils.".to_string()
-            })?;
-            let steam_id = credentials
-                .steam_id
-                .as_deref()
-                .ok_or_else(|| "Ajoute ton SteamID64 dans Boutiques & outils.".to_string())?;
-            steam::fetch_achievements(&app_id.to_string(), key, steam_id)?
+            return Err(
+                "L'intégration Steam a été retirée : les succès Steam ne sont plus disponibles."
+                    .to_string(),
+            );
         }
         Provider::Epic => legendary::epic_achievements(&product)?,
         Provider::Gog => {
@@ -397,12 +380,11 @@ pub async fn game_achievements(
     state: State<'_, AppState>,
     id: String,
 ) -> Result<AchievementsDto, String> {
-    let (provider, product, steam_id, credentials) = achievement_source(&state, &id)?;
-    let result = tauri::async_runtime::spawn_blocking(move || {
-        fetch_achievement_info(provider, product, steam_id, credentials)
-    })
-    .await
-    .map_err(|error| error.to_string())??;
+    let (provider, product) = achievement_source(&state, &id)?;
+    let result =
+        tauri::async_runtime::spawn_blocking(move || fetch_achievement_info(provider, product))
+            .await
+            .map_err(|error| error.to_string())??;
     Ok(AchievementsDto {
         total: result.total,
         unlocked: result.unlocked,

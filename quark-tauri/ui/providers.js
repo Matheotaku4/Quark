@@ -1,5 +1,5 @@
 "use strict";
-// Mes jeux : bibliothèques Steam / Epic / GOG / itch.io, comptes et outils.
+// Mes jeux : bibliothèques Epic / GOG / itch.io, comptes et outils.
 
 Object.assign(app, {
   pv: {
@@ -20,10 +20,9 @@ Object.assign(app, {
   },
 });
 
-const PV_LABEL = { steam: "Steam", epic: "Epic Games", gog: "GOG", itch: "itch.io" };
-const PV_COLOR = { steam: "#66c0f4", epic: "#d8d8d8", gog: "#b56cff", itch: "#fa5c5c" };
+const PV_LABEL = { epic: "Epic Games", gog: "GOG", itch: "itch.io" };
+const PV_COLOR = { epic: "#d8d8d8", gog: "#b56cff", itch: "#fa5c5c" };
 const PROVIDER_DETAILS = {
-  "Clé Web API et SteamID64 facultatifs, pour la bibliothèque possédée et les succès.": "pv.steamHint",
   "Legendary n'est pas installé": "pv.legendaryMissing",
   "Legendary installé · compte non connecté": "pv.legendaryInstalled",
   "Session Legendary": "pv.legendarySession",
@@ -80,6 +79,7 @@ async function providersLoad(force) {
     app.pv.data = await invoke("providers_data");
     app.pv.error = null;
     app.pv.shown = PV_PAGE;
+    app.homeRandom = null;
     pvLoadPrefs();
   } catch (e) {
     app.pv.error = String(e);
@@ -90,6 +90,8 @@ async function providersLoad(force) {
     if ($("#pv-results")) repaintMyGamesResults();
     else renderSheetKeepScroll();
   } else if (app.view === "settings" && app.stab === "providers") {
+    renderSheetKeepScroll();
+  } else if (app.view === "home") {
     renderSheetKeepScroll();
   }
   return app.pv.data;
@@ -136,11 +138,7 @@ function pvActions(g) {
     actions.push(linked
       ? pvButton(t("pv.open"), "open", "pri", `data-game="${esc(linked)}"`)
       : pvButton(t("pv.adopt"), "adopt", "pri", `data-provider="${g.provider}" data-product="${esc(g.productId)}"`));
-    if (g.provider !== "steam") {
-      actions.push(pvButton(t("pv.uninstall"), "uninstall", "sec", `data-provider="${g.provider}" data-product="${esc(g.productId)}"`));
-    }
-  } else if (g.provider === "steam") {
-    actions.push(pvButton(t("pv.installSteam"), "install", "pri", `data-provider="${g.provider}" data-product="${esc(g.productId)}"`));
+    actions.push(pvButton(t("pv.uninstall"), "uninstall", "sec", `data-provider="${g.provider}" data-product="${esc(g.productId)}"`));
   } else {
     actions.push(pvButton(t("pv.install"), "install", "pri", `data-provider="${g.provider}" data-product="${esc(g.productId)}"`));
   }
@@ -215,10 +213,10 @@ function renderMyGames() {
   if (!data && app.pv.loading) return `<div class="pv-skeleton">${Array.from({ length: 8 }, () => `<div class="pcard sk"></div>`).join("")}</div>`;
   if (!data) return `<div class="empty"><h2>${esc(t("pv.title"))}</h2><p>${esc(app.pv.error || t("pv.emptyHint"))}</p><button class="btn" data-pv="reload">${esc(t("pv.reload"))}</button></div>`;
   pvLoadPrefs();
-  const chips = [["", t("pv.all")], ["steam", "Steam"], ["epic", "Epic Games"], ["gog", "GOG"], ["itch", "itch.io"]];
+  const chips = [["", t("pv.all")], ["epic", "Epic Games"], ["gog", "GOG"], ["itch", "itch.io"]];
   return `<div class="mygames">
     <div class="pvhero"><div><span class="pill">${esc(t("pv.mygames"))}</span><h2>${esc(t("pv.title"))}</h2><p>${esc(t("pv.subtitle"))}</p></div>
-      <div class="pvactions"><button class="btn sec" data-pv="accounts">${ic("gear")}${esc(t("pv.accounts"))}</button><button class="btn sec" data-pv="sync-all">${ic("refresh")}${esc(t("pv.syncAll"))}</button><button class="btn" data-pv="steam-import">${ic("plus")}${esc(t("pv.importSteam"))}</button></div></div>
+      <div class="pvactions"><button class="btn sec" data-pv="accounts">${ic("gear")}${esc(t("pv.accounts"))}</button><button class="btn sec" data-pv="sync-all">${ic("refresh")}${esc(t("pv.syncAll"))}</button></div></div>
     ${data.error ? `<div class="sline err">${esc(data.error)}</div>` : ""}
     <div class="pvtoolbar">
       <input type="search" id="pv-q" value="${esc(app.pv.q)}" placeholder="${esc(t("pv.search"))}" autocomplete="off">
@@ -416,12 +414,9 @@ function accountBadge(account) {
   if (account.connected && account.canDisconnect) {
     actions.push(`<button class="btn sec sm" data-pv="disconnect" data-provider="${esc(account.id)}">${esc(t("pv.disconnect"))}</button>`);
   } else if (!account.connected && account.canConnect) {
-    const action = account.id === "steam" ? "steam-creds" : account.id === "itch" ? "itch-key" : "connect";
-    const text = account.id === "steam" ? t("pv.steamCreds") : account.id === "itch" ? t("pv.itchKey") : t("pv.connect");
+    const action = account.id === "itch" ? "itch-key" : "connect";
+    const text = account.id === "itch" ? t("pv.itchKey") : t("pv.connect");
     actions.push(`<button class="btn sec sm" data-pv="${action}" data-provider="${esc(account.id)}">${esc(text)}</button>`);
-  }
-  if (account.connected && account.id === "steam") {
-    actions.push(`<button class="btn sec sm" data-pv="steam-creds">${esc(t("pv.steamCreds"))}</button>`);
   }
   if (account.connected && account.id === "itch") {
     actions.push(`<button class="btn sec sm" data-pv="itch-key">${esc(t("pv.itchKey"))}</button>`);
@@ -441,8 +436,7 @@ function providersSettings() {
   const accounts = Array.isArray(data.accounts) ? data.accounts : [];
   const tools = Array.isArray(data.tools) ? data.tools : [];
   return `<div class="card"><h3>${esc(t("pv.accounts"))}</h3><p class="hint">${esc(t("pv.accountsHint"))}</p><div class="accounts col">${accounts.map(accountBadge).join("")}</div></div>
-    <div class="card"><h3>${esc(t("pv.sync"))}</h3><p class="hint">${esc(t("pv.syncHint"))}</p><div class="chips">${["steam", "epic", "gog", "itch"].map((p) => `<button class="chipbtn" data-pv="sync" data-provider="${p}">${ic("refresh")}${esc(PV_LABEL[p])}</button>`).join("")}</div>
-      <div class="foot l"><button class="btn sec sm" data-pv="steam-import">${ic("plus")}${esc(t("pv.importSteam"))}</button></div></div>
+    <div class="card"><h3>${esc(t("pv.sync"))}</h3><p class="hint">${esc(t("pv.syncHint"))}</p><div class="chips">${["epic", "gog", "itch"].map((p) => `<button class="chipbtn" data-pv="sync" data-provider="${p}">${ic("refresh")}${esc(PV_LABEL[p])}</button>`).join("")}</div></div>
     <div class="card"><h3>${esc(t("pv.tools"))}</h3><p class="hint">${esc(t("pv.toolsHint"))}</p><div class="tools">${tools.map(toolRow).join("")}</div></div>`;
 }
 
@@ -450,14 +444,12 @@ async function providerAction(action, data) {
   const p = data.provider || data.pvprov || "";
   if (action === "reload") return providersLoad(true);
   if (action === "accounts") { app.stab = "providers"; app.view = "settings"; renderAll(); providersLoad().catch(() => {}); return; }
-  if (action === "sync-all") return run(async () => { for (const k of ["steam", "epic", "gog", "itch"]) { const a = app.pv.data?.accounts.find((x) => x.id === k); if (a?.connected || k === "steam") await invoke("provider_sync", { provider: k }).catch(() => null); if (k === "steam") await steamAutoImport(); } await providersLoad(true); toast(t("pv.synced")); });
-  if (action === "sync") return run(async () => { app.pv.loading = true; renderSheet(); await invoke("provider_sync", { provider: p }); await providersLoad(true); toast(t("pv.synced")); if (p === "steam") await steamAutoImport(); });
+  if (action === "sync-all") return run(async () => { for (const k of ["epic", "gog", "itch"]) { const a = app.pv.data?.accounts.find((x) => x.id === k); if (a?.connected) await invoke("provider_sync", { provider: k }).catch(() => null); } await providersLoad(true); toast(t("pv.synced")); });
+  if (action === "sync") return run(async () => { app.pv.loading = true; renderSheet(); await invoke("provider_sync", { provider: p }); await providersLoad(true); toast(t("pv.synced")); });
   if (action === "connect") return providerLogin(p);
   if (action === "disconnect") return confirmProviderDisconnect(p);
   if (action === "tool") return run(async () => { toast(t("pv.toolInstalling")); await invoke("provider_tool_install", { tool: data.tool }); await providersLoad(true); toast(t("pv.toolDone")); });
-  if (action === "steam-creds") return steamCredentialsModal();
   if (action === "itch-key") return itchKeyModal();
-  if (action === "steam-import") return steamAutoImport();
   if (action === "open") { const g = game(data.game); if (g) { app.view = "library"; app.open = true; renderAll(); select(g.id); } return; }
   if (action === "adopt") return run(async () => { const g = await invoke("provider_adopt", { provider: data.provider, productId: data.product }); setGame(g); app.view = "library"; app.open = true; renderAll(); select(g.id); toast(t("pv.adopted", { name: g.name })); });
   if (action === "install") return installProviderModal(p, data.product);
@@ -486,15 +478,6 @@ function confirmProviderDisconnect(provider) {
   $("#ok").onclick = () => run(async () => { await invoke("provider_disconnect", { provider }); clearCaches(); closeModal(); await providersLoad(true); renderAll(); toast(t("pv.disconnected")); });
 }
 
-function steamCredentialsModal() {
-  const data = app.pv.data || {};
-  modal(`<h2>Steam</h2><p class="desc">${esc(t("pv.steamHint"))}</p>
-    <label class="fl"><span>Steam Web API key</span><input type="password" id="st-key" autocomplete="off" spellcheck="false" placeholder="XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX"></label>
-    <label class="fl"><span>SteamID64</span><input type="text" id="st-id" value="${esc(data.steamId || "")}" autocomplete="off" spellcheck="false" placeholder="7656119…"></label>
-    ${foot(t("x.save"))}`);
-  $("#ok").onclick = () => run(async () => { await invoke("provider_save_credentials", { provider: "steam", key: $("#st-key").value.trim() || null, account: $("#st-id").value.trim() || null }); clearCaches(); closeModal(); await providersLoad(true); renderSheet(); toast(t("toast.saved")); });
-}
-
 function itchKeyModal() {
   modal(`<h2>itch.io</h2><p class="desc">${esc(t("pv.itchHint"))}</p>
     <label class="fl"><span>${esc(t("pv.itchKey"))}</span><input type="password" id="itch-key" autocomplete="off" spellcheck="false"></label>
@@ -506,7 +489,7 @@ function itchKeyModal() {
     button.disabled = true; button.textContent = t("log.loading");
     try {
       await invoke("provider_test_credentials", { provider: "itch", key });
-      await invoke("provider_save_credentials", { provider: "itch", key, account: null });
+      await invoke("provider_save_credentials", { provider: "itch", key });
       clearCaches();
       await invoke("provider_sync", { provider: "itch" });
       closeModal(); await providersLoad(true); renderAll(); toast(t("pv.synced"));
@@ -520,12 +503,11 @@ function itchKeyModal() {
 function installProviderModal(provider, productId) {
   const rec = app.pv.data?.games.find((g) => g.provider === provider && g.productId === productId);
   if (!rec) return;
-  const steam = provider === "steam";
   modal(`<h2>${esc(t("pv.install") + " · " + rec.title)}</h2>
-    ${steam ? `<p class="desc">${esc(t("pv.steamInstallHint"))}</p>` : `<label class="fl"><span>${esc(t("pv.destination"))}</span><input type="text" id="pv-dest" value="${esc(app.cfg.default_install_dir || "~/Games")}" placeholder="~/Games"></label>`}
-    ${foot(steam ? t("pv.openSteam") : t("pv.install"))}`);
+    <label class="fl"><span>${esc(t("pv.destination"))}</span><input type="text" id="pv-dest" value="${esc(app.cfg.default_install_dir || "~/Games")}" placeholder="~/Games"></label>
+    ${foot(t("pv.install"))}`);
   $("#ok").onclick = () => {
-    const destination = steam ? null : ($("#pv-dest")?.value || null);
+    const destination = $("#pv-dest")?.value || null;
     closeModal(); toast(t("pv.installStarted"));
     invoke("provider_install", { provider, productId, destination })
       .then(() => providersLoad(true))
@@ -539,43 +521,6 @@ function confirmUninstall(provider, productId) {
   if (!rec) return;
   modal(`<h2>${esc(t("pv.uninstall"))}</h2><p class="desc">${esc(t("pv.uninstallBody", { name: rec.title }))}<br><code>${esc(rec.installPath || "")}</code></p>${foot(t("pv.uninstall"), "red")}`);
   $("#ok").onclick = () => run(async () => { closeModal(); toast(t("pv.uninstalling")); await invoke("provider_uninstall", { provider, productId }); await providersLoad(true); renderAll(); toast(t("pv.uninstalled")); });
-}
-
-/** Importe sans question les jeux Steam repérés, avec une progression visible. */
-async function steamAutoImport() {
-  const list = await invoke("steam_candidates").catch((e) => { toast(String(e), true); return []; });
-  const todo = list.filter((g) => !g.owned);
-  if (!todo.length) { toast(t("pv.noSteam")); return; }
-  const key = "steam:import";
-  const show = (done, state = "installing", extra = {}) => {
-    app.transfers.set(key, {
-      key, provider: "steam", productId: key, title: t("pv.importSteam"),
-      stage: t("pv.importProgress", { done, n: todo.length }),
-      percent: Math.round((done / todo.length) * 100), state, at: Date.now(), ...extra,
-    });
-    renderTop();
-  };
-  show(0);
-  const added = [];
-  try {
-    for (const [index, candidate] of todo.entries()) {
-      try {
-        const games = await invoke("steam_import", { appIds: [candidate.appId] });
-        for (const g of games) { setGame(g); added.push(g); }
-      } catch (e) { toast(`${candidate.name} : ${e}`, true); }
-      show(index + 1);
-    }
-    show(todo.length, "installed");
-    if (added.length) {
-      // Les métadonnées arrivent après l'import : la bibliothèque reste utilisable.
-      await invoke("steam_metadata", { ids: added.map((g) => g.id) }).catch(() => 0);
-      app.data = await invoke("bootstrap_data");
-    }
-    renderAll();
-    toast(t("pv.imported", { n: added.length }));
-  } finally {
-    setTimeout(() => { app.transfers.delete(key); renderTop(); }, 4000);
-  }
 }
 
 // ---------- transferts ----------

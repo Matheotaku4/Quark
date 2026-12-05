@@ -1,8 +1,9 @@
 # Quark
 
-**A lightweight game launcher for Linux.** Quark gathers local games and the
-Steam, Epic Games, GOG and itch.io titles you own in one library, then launches
-Windows games through Proton or umu-launcher.
+**A lightweight game launcher for Linux.** Quark gathers local games and your
+Epic Games, GOG and itch.io libraries in one place, then launches Windows games
+through Proton or umu-launcher. Steam store discovery and Steam metadata search
+remain available without linking a Steam account.
 
 <p align="center">
   <img src="docs/images/home-en.png" alt="Quark home page with a recently played game and the library rail" width="100%">
@@ -10,7 +11,7 @@ Windows games through Proton or umu-launcher.
 
 <p align="center"><sub>Home: continue playing, browse the library, launch in one click.</sub></p>
 
-**Version 2.3.2** · **Linux x86_64** · **MIT licence**
+**Version 2.3.3** · **Linux x86_64** · **MIT licence**
 
 **Website:** [matheotaku4.github.io/Quark](https://matheotaku4.github.io/Quark/) ·
 **Documentation:** [GitHub Wiki](https://github.com/Matheotaku4/Quark/wiki) ·
@@ -33,21 +34,22 @@ Russian. Screenshots use English.
 | **First launch:** language, theme and startup page | **Home:** continue playing and browse the library |
 | ![Welcome guide](docs/images/onboarding-en.png) | ![Quark home page](docs/images/home-en.png) |
 
-## What's new in 2.3.2
+## What's new in 2.3.3
 
-- **AppImage and built-in updates.** Quark now ships a single
-  `quark-2.3.2-linux-x86_64.AppImage`. When it runs from an AppImage, the
-  built-in updater replaces that file atomically and relaunches it.
-- **Simpler add form.** The add dialog now asks only for the game name,
-  executable and arguments, with a grey argument example. Steam metadata is
-  still applied when you pick a result.
-- **Network and archive hardening.** IPv6-mapped IPv4 targets are rejected,
-  itch.io archives are capped while extracting, and Proton version weights
-  saturate instead of overflowing.
-- **Achievement and translation fixes.** GOG totals match the visible rows, and
-  counters such as `12 jeux` are translated wherever they appear.
-- **Truncated artwork headers.** JPEG and WebP parsing is covered by regression
-  tests for incomplete files.
+- **Discover games on Home.** A new “Discover in My games” rail picks up to
+  eight random Epic, GOG or itch.io titles from My games, with a shuffle
+  button. It also appears when the local library is empty.
+- **Steam account integration removed.** Quark no longer reads Steam libraries,
+  imports installed Steam games or fetches Steam achievements through a Web API
+  key and SteamID64. Steam store discovery and metadata search stay available;
+  games already added locally are untouched.
+- **Cleaner quit and gamepad handling.** Quitting Quark now closes the game
+  process group instead of leaving it orphaned. Gamepad events are ignored while
+  a game is running and Deck actions never stop a game by accident.
+- **Safer settings.** API keys and client secrets are masked in the settings
+  form, and the obsolete Steam credential fields and commands are gone.
+- **Tests and cleanup.** The UI tests cover the new Home rail, and the IPC
+  command list, capabilities and documentation now match the code.
 
 ## Features
 
@@ -55,7 +57,7 @@ Russian. Screenshots use English.
 
 - One shared entry per game, with several installations, covers, metadata,
   notes, tags, status, favorite flag, playtime, sessions and statistics.
-- Local games, Steam, Epic Games, GOG and itch.io in the same library.
+- Local games, Epic Games, GOG and itch.io in the same library, plus a Steam store discovery page and Steam metadata search.
 - Grid or list view, adjustable panels, compact mode, home carousel, status
   columns, tags, filters, saved views and grouping by status, store, genre or
   year.
@@ -69,8 +71,9 @@ Russian. Screenshots use English.
 
 ### Stores, accounts and downloads
 
-- **Steam:** reads local libraries and manifests. An optional Web API key and
-  SteamID64 unlock achievements and improve recommendations.
+- **Steam:** the store page reads the public catalogue for deals,
+  recommendations and search. Steam metadata search fills a game sheet; no
+  Steam account, library import or achievement API is used.
 - **Epic Games:** direct OAuth sign-in and owned-library reading; Legendary
   handles installation and launch.
 - **GOG:** gogdl handles sign-in, library, installation and saves.
@@ -106,12 +109,12 @@ Russian. Screenshots use English.
 
 ### Achievements and cloud saves
 
-- Steam, Epic and GOG achievements with icons, rarity and session unlocks.
+- Epic and GOG achievements with icons, rarity and session unlocks.
 - Epic overlay (EOS) can be installed in a game prefix.
 - Local achievement bridge for games that report unlocks over HTTP.
 - Epic and GOG cloud saves after installation and when a game exits, with a
   manual synchronization button and last-result display.
-- Steam Cloud stays inside the Steam client.
+- Steam Cloud and Steam achievements stay inside the Steam client.
 
 ### Proton, umu and saves
 
@@ -148,27 +151,27 @@ open pages in your browser.
 
 ### AppImage
 
-Download `quark-2.3.2-linux-x86_64.AppImage` and its `.sha256` file from the
+Download `quark-2.3.3-linux-x86_64.AppImage` and its `.sha256` file from the
 [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
 verify and run it:
 
 ```bash
-sha256sum -c quark-2.3.2-linux-x86_64.AppImage.sha256
-chmod +x quark-2.3.2-linux-x86_64.AppImage
-./quark-2.3.2-linux-x86_64.AppImage
+sha256sum -c quark-2.3.3-linux-x86_64.AppImage.sha256
+chmod +x quark-2.3.3-linux-x86_64.AppImage
+./quark-2.3.3-linux-x86_64.AppImage
 ```
 
 Quark updates the AppImage in place from its update dialog, then restarts.
 
 ### Release archive
 
-Download `quark-2.3.2-linux-x86_64.tar.gz` and its `.sha256` file from the
+Download `quark-2.3.3-linux-x86_64.tar.gz` and its `.sha256` file from the
 [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
 verify and unpack it:
 
 ```bash
-sha256sum -c quark-2.3.2-linux-x86_64.tar.gz.sha256
-tar -xzf quark-2.3.2-linux-x86_64.tar.gz
+sha256sum -c quark-2.3.3-linux-x86_64.tar.gz.sha256
+tar -xzf quark-2.3.3-linux-x86_64.tar.gz
 ./quark/quark
 ```
 
@@ -211,26 +214,27 @@ language, startup page, theme and store games folder.
 1. Open **Settings → Stores & tools** and install Legendary and/or gogdl.
 2. Connect Epic or GOG with the browser code. Epic credentials stay in a
    private local file and are never sent to a Quark server.
-3. Add a game with **+**, import the installed Steam library, or browse
-   **Stores** and **My games**.
+3. Add a game with **+**, or browse **Stores** and **My games**.
 4. Pick a Proton runtime in **Settings → Game defaults** if the automatic
    choice is not what you want. Each game can override it.
 
 ## Using Quark
 
-- **Home** shows a full-width carousel of recent games and the library covers.
-  The startup page can be Home, Library, Store or My games.
+- **Home** shows a full-width carousel of recent games, the library covers and
+  a random “Discover in My games” rail. The startup page can be Home, Library,
+  Store or My games.
 - **Library** offers grid or list, filters, saved views, grouping, batch
   selection and right-click actions. Missing executables are highlighted.
 - **Game page** shows the hero, badges, Play button and tabs. Customize replaces
   or removes artwork. History shows sessions and the last twelve weeks.
 - **Stores** is a Steam discovery page. **My games** lists owned or installed
-  Steam, Epic and GOG titles and opens the install sheet.
+  Epic, GOG and itch.io titles and opens the install sheet.
 - **One game, several installations:** the first launch migrates the old
   single-executable format. Selecting an edition changes the executable and
   prefix used by Play without touching the other edition.
-- **Accounts:** Steam is local; Epic uses direct OAuth plus Legendary; GOG uses
-  gogdl; itch.io uses a personal API key. Passwords never pass through Quark.
+- **Accounts:** Epic uses direct OAuth plus Legendary; GOG uses gogdl; itch.io
+  uses a personal API key. Steam accounts are not connected. Passwords never
+  pass through Quark.
 - **Settings** contains appearance, in-game options, defaults, artwork sources,
   saves, stores and tools, statistics, disk usage and updates. Defaults are
   inherited until a game overrides them.
@@ -240,7 +244,7 @@ language, startup page, theme and store games folder.
 | Path | Contents |
 | --- | --- |
 | `~/.config/quark/config.json` | Settings, library, installations and play history |
-| `~/.config/quark/credentials.json` | Optional Steam Web API key, SteamID64 and itch.io key |
+| `~/.config/quark/credentials.json` | Optional itch.io API key and provider sessions |
 | `~/.config/quark/legendary/user.json` | Epic session written by Legendary |
 | `~/.local/share/quark/gogdl-auth.json` | GOG tokens written by gogdl |
 | `~/.local/share/quark/artwork/` | Cached artwork and achievement icons |
@@ -273,8 +277,9 @@ archive, its SHA-256 and its minisign signature from `docs/release-notes.md`.
 
 ## Known limitations
 
-- Steam achievements need a personal Steam Web API key and SteamID64. Private
-  profiles, games without stats and rate limits are reported in the panel.
+- Steam library import, Steam account linking and Steam achievements were
+  removed. Steam store discovery and metadata search still work without an
+  account.
 - GOG cloud saves need an explicit save folder; gogdl cannot infer it. Epic can
   compute its path with Legendary.
 - Inline trailers need GStreamer and its HLS/H.264 plugins. Without them the

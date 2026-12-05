@@ -314,78 +314,6 @@ pub fn most_played(
     Ok(items)
 }
 
-/// Jeu possédé, tel que renvoyé par `IPlayerService/GetOwnedGames`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct OwnedSteamGame {
-    pub app_id: u32,
-    pub name: String,
-    pub playtime_minutes: u64,
-}
-
-pub fn parse_owned_games(json: &str) -> Result<Vec<OwnedSteamGame>, String> {
-    if json.len() > 8 * 1024 * 1024 {
-        return Err("réponse de bibliothèque Steam trop volumineuse".to_string());
-    }
-    let root: serde_json::Value =
-        serde_json::from_str(json).map_err(|_| "réponse Steam Web API invalide".to_string())?;
-    let response = root
-        .get("response")
-        .ok_or_else(|| "réponse Steam Web API sans contenu".to_string())?;
-    let Some(games) = response.get("games").and_then(serde_json::Value::as_array) else {
-        return Err(
-            "profil Steam privé ou clé Web API refusée : aucune liste de jeux renvoyée".to_string(),
-        );
-    };
-    Ok(games
-        .iter()
-        .filter_map(|game| {
-            let app_id = game
-                .get("appid")
-                .and_then(serde_json::Value::as_u64)
-                .and_then(|id| u32::try_from(id).ok())?;
-            let name = game.get("name").and_then(serde_json::Value::as_str)?;
-            if app_id == 0 || name.trim().is_empty() {
-                return None;
-            }
-            Some(OwnedSteamGame {
-                app_id,
-                name: name.to_string(),
-                playtime_minutes: game
-                    .get("playtime_forever")
-                    .and_then(serde_json::Value::as_u64)
-                    .unwrap_or(0),
-            })
-        })
-        .collect())
-}
-
-pub fn owned_games(
-    client: &Client,
-    key: &str,
-    steam_id: &str,
-) -> Result<Vec<OwnedSteamGame>, String> {
-    let response = client
-        .get(format!("{WEB_API_ORIGIN}/IPlayerService/GetOwnedGames/v1/"))
-        .query(&[
-            ("key", key),
-            ("steamid", steam_id),
-            ("include_appinfo", "1"),
-            ("include_played_free_games", "1"),
-            ("format", "json"),
-        ])
-        .send()
-        .map_err(|_| "connexion à la bibliothèque Steam impossible".to_string())?;
-    if !response.status().is_success() {
-        return Err(format!(
-            "Steam Web API a répondu {}",
-            response.status().as_u16()
-        ));
-    }
-    let bytes = read_limited(response, 8 * 1024 * 1024)?;
-    let json = std::str::from_utf8(&bytes).map_err(|_| "réponse Steam non UTF-8".to_string())?;
-    parse_owned_games(json)
-}
-
 /// Signaux de bibliothèque utilisés pour classer les recommandations.
 #[derive(Debug, Clone, Default)]
 pub struct LibrarySignal {
@@ -400,14 +328,6 @@ impl LibrarySignal {
             games
                 .iter()
                 .map(|game| (game.steam_app_id, game.name.clone(), 0)),
-        )
-    }
-
-    pub fn from_steam_games(games: &[OwnedSteamGame]) -> Self {
-        Self::from_entries(
-            games
-                .iter()
-                .map(|game| (Some(game.app_id), game.name.clone(), game.playtime_minutes)),
         )
     }
 
@@ -480,16 +400,10 @@ pub fn recommend(items: &[StoreItem], library: &LibrarySignal) -> Vec<StoreItem>
         .collect()
 }
 
-/// Source des recommandations, telle qu'affichée sous la section.
-pub const SOURCE_STEAM: &str = "votre bibliothèque Steam (Web API)";
-pub const SOURCE_QUARK: &str = "la bibliothèque Quark";
-
-/// Recalcule les recommandations depuis un catalogue et la meilleure
-/// bibliothèque disponible, en indiquant laquelle a servi.
+/// Recalcule les recommandations depuis un catalogue et la bibliothèque Quark.
 pub fn recommendations_for(
     snapshot: Option<&StoreSnapshot>,
     quark_games: &[crate::config::Game],
-    steam_library: Option<&[OwnedSteamGame]>,
 ) -> (Vec<StoreItem>, Option<String>) {
     let Some(snapshot) = snapshot else {
         return (Vec::new(), None);
@@ -501,16 +415,10 @@ pub fn recommendations_for(
         .collect();
     pool.sort_by_key(|item| item.app_id);
     pool.dedup_by_key(|item| item.app_id);
-    match steam_library.filter(|games| !games.is_empty()) {
-        Some(games) => (
-            recommend(&pool, &LibrarySignal::from_steam_games(games)),
-            Some(SOURCE_STEAM.to_string()),
-        ),
-        None => (
-            recommend(&pool, &LibrarySignal::from_quark_games(quark_games)),
-            Some(SOURCE_QUARK.to_string()),
-        ),
-    }
+    (
+        recommend(&pool, &LibrarySignal::from_quark_games(quark_games)),
+        Some("la bibliothèque Quark".to_string()),
+    )
 }
 
 fn normalized_tokens(title: &str) -> Vec<String> {
@@ -652,23 +560,14 @@ pub fn search(
 #[derive(Debug, Clone)]
 pub struct StoreFetch {
     pub snapshot: StoreSnapshot,
-    pub steam_library: Option<Vec<OwnedSteamGame>>,
-    pub steam_library_error: Option<String>,
     pub popular_error: Option<String>,
 }
 
-/// Charge les catégories Steam, les jeux les plus joués et, si une clé Web API
-/// est configurée, la bibliothèque Steam du compte.
+/// Charge les catégories Steam et les jeux les plus joués.
 ///
-/// Les jeux les plus joués et la bibliothèque sont facultatifs : leur échec est
-/// rapporté sans priver la page des catégories déjà lues.
-pub fn fetch_all(
-    client: &Client,
-    language: &str,
-    country: &str,
-    steam_web_api_key: Option<&str>,
-    steam_id: Option<&str>,
-) -> Result<StoreFetch, String> {
+/// Les jeux les plus joués sont facultatifs : leur échec est rapporté sans
+/// priver la page des catégories déjà lues.
+pub fn fetch_all(client: &Client, language: &str, country: &str) -> Result<StoreFetch, String> {
     let mut snapshot = featured(client, language, country)?;
     let (popular, popular_error) = match most_played(client, language, country) {
         Ok(items) => (items, None),
@@ -684,19 +583,8 @@ pub fn fetch_all(
             },
         );
     }
-    let (steam_library, steam_library_error) = match (steam_web_api_key, steam_id) {
-        (Some(key), Some(steam_id)) if !key.is_empty() && !steam_id.is_empty() => {
-            match owned_games(client, key, steam_id) {
-                Ok(games) => (Some(games), None),
-                Err(error) => (None, Some(error)),
-            }
-        }
-        _ => (None, None),
-    };
     Ok(StoreFetch {
         snapshot,
-        steam_library,
-        steam_library_error,
         popular_error,
     })
 }
@@ -803,23 +691,6 @@ mod tests {
     }
 
     #[test]
-    fn bibliotheque_steam_privee_est_signalee_plutot_que_vide() {
-        assert!(parse_owned_games(r#"{"response":{"game_count":0}}"#).is_err());
-        let json = r#"{"response":{"game_count":2,"games":[
-            {"appid":620,"name":"Portal 2","playtime_forever":600},
-            {"appid":0,"name":"","playtime_forever":0}
-        ]}}"#;
-        assert_eq!(
-            parse_owned_games(json).unwrap(),
-            vec![OwnedSteamGame {
-                app_id: 620,
-                name: "Portal 2".to_string(),
-                playtime_minutes: 600
-            }]
-        );
-    }
-
-    #[test]
     fn cache_stale_est_restitue_sans_ecriture_et_roundtrip() {
         let path = std::env::temp_dir().join(format!(
             "quark-store-cache-{}-{}.json",
@@ -871,34 +742,6 @@ mod tests {
         );
         assert!(!first.iter().any(|item| item.app_id == 10));
         assert_eq!(first.first().unwrap().app_id, 11);
-    }
-
-    #[test]
-    fn la_bibliotheque_steam_pondere_les_jeux_les_plus_joues() {
-        let items = vec![item(10, "Stardew Valley"), item(11, "Satisfactory Factory")];
-        let library = LibrarySignal::from_steam_games(&[
-            OwnedSteamGame {
-                app_id: 413150,
-                name: "Stardew Valley".into(),
-                playtime_minutes: 0,
-            },
-            OwnedSteamGame {
-                app_id: 526870,
-                name: "Satisfactory".into(),
-                playtime_minutes: 6 * 600,
-            },
-        ]);
-        assert_eq!(library.owned_count(), 2);
-        // Le jeu possédé est exclu même sans AppID Quark, et l'autre est
-        // recommandé parce que son titre recoupe la bibliothèque Steam.
-        let recommendations = recommend(&items, &library);
-        assert_eq!(
-            recommendations
-                .iter()
-                .map(|item| item.app_id)
-                .collect::<Vec<_>>(),
-            vec![11]
-        );
     }
 
     #[test]
