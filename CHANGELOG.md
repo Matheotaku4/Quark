@@ -23,6 +23,15 @@ Le projet suit [SemVer](https://semver.org/lang/fr/).
 - **Anciennes archives de mise à jour.** Les fichiers `.tar.gz`, `.sha256` et
   `.minisig` du dossier `updates` sont supprimés au démarrage et après une
   mise à jour réussie. L'ancien binaire reste conservé pour le retour arrière.
+- **Commande IGDB autorisée.** `game_resolve_igdb` figure désormais dans les
+  permissions Tauri générées et dans `capabilities/default.json`.
+- **Ajout d'un jeu guidé.** La recherche Steam se lance pendant la saisie du
+  nom, une fiche préremplit le titre et les métadonnées, puis `Suivant` ouvre
+  l'étape des illustrations et `Ajouter` termine.
+- **Jeux récents dans le tray.** Ils sont affichés à plat entre `Ouvrir Quark`
+  et `Fermer Quark`, sans sous-menu.
+- **Menu contextuel.** La barre de défilement de la liste ne passe plus
+  au-dessus du menu lors d'un clic droit.
 
 ## [2.3.0] - 2026-12-04
 

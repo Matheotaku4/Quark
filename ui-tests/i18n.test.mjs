@@ -31,6 +31,7 @@ test("les clés ajoutées existent dans chaque langue", () => {
       "saves.detect", "rawg.search", "installer.run",
       "profile.apply", "maint.title", "tray.recent",
       "igdb.search", "igdb.clientId", "igdb.clientSecret",
+      "add.next", "add.add", "add.steamHint", "add.imagesTitle", "add.imagesHint",
     ]) {
       assert.ok(i18n[lang][key], `${lang} : ${key} manquante`);
     }

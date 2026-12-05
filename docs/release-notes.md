@@ -19,6 +19,15 @@
   sont nettoyées au démarrage et après une installation réussie. L'ancien
   binaire reste présent jusqu'au prochain lancement réussi.
 
+## Corrections
+
+- La commande IGDB est maintenant autorisée par les permissions Tauri.
+- L'ajout d'un jeu affiche la recherche Steam pendant la saisie, préremplit le
+  titre et les données, puis propose les illustrations avant `Ajouter`.
+- Les jeux récents du tray apparaissent à plat entre `Ouvrir Quark` et
+  `Fermer Quark`.
+- Le menu contextuel n'est plus recouvert par la barre de défilement.
+
 ## Limites connues
 
 - IGDB et RAWG nécessitent des identifiants personnels. Sans eux, les jeux non
