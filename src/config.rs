@@ -1147,6 +1147,8 @@ pub struct Settings {
     pub game_actions: GameActionPlacement,
     /// Clé API SteamGridDB (https://www.steamgriddb.com/profile/preferences/api).
     pub sgdb_api_key: String,
+    /// Clé API RAWG facultative pour les médias et métadonnées des jeux non Steam.
+    pub rawg_api_key: String,
     /// Langue demandée à l'API Steam (storesearch).
     pub language: String,
     /// Pays demandé à l'API Steam (storesearch).
@@ -1232,6 +1234,8 @@ pub struct Settings {
     pub library_sort: LibrarySort,
     /// Vues nommées, enregistrées avec la bibliothèque.
     pub saved_views: Vec<SavedView>,
+    /// Profils de lancement réutilisables, copiés dans les jeux choisis.
+    pub launch_profiles: Vec<LaunchProfile>,
     /// Les vues de départ ont déjà été proposées une fois. Le drapeau évite
     /// de les recréer après que l'utilisateur les a supprimées.
     pub saved_views_seeded: bool,
@@ -1264,6 +1268,7 @@ impl Default for Settings {
             overview_width: 268.0,
             game_actions: GameActionPlacement::TopRight,
             sgdb_api_key: String::new(),
+            rawg_api_key: String::new(),
             language: "french".to_string(),
             country: "FR".to_string(),
             default_proton: None,
@@ -1296,6 +1301,7 @@ impl Default for Settings {
             group_by: GroupBy::Status,
             library_sort: LibrarySort::Name,
             saved_views: Vec::new(),
+            launch_profiles: Vec::new(),
             saved_views_seeded: false,
             extension_sources: Vec::new(),
             extension_defaults_cleared: false,
@@ -1383,6 +1389,37 @@ impl LaunchOptions {
     }
 }
 
+/// Modèle nommé de réglages de lancement, copié dans les jeux choisis.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LaunchProfile {
+    pub id: String,
+    pub name: String,
+    pub args: String,
+    pub env: Vec<EnvVar>,
+    pub proton: Option<String>,
+    pub umu: bool,
+    pub proton_log: bool,
+    pub anticheat: AnticheatMode,
+    pub launch: LaunchOptions,
+}
+
+impl Default for LaunchProfile {
+    fn default() -> Self {
+        Self {
+            id: new_id(),
+            name: String::new(),
+            args: String::new(),
+            env: Vec::new(),
+            proton: None,
+            umu: false,
+            proton_log: false,
+            anticheat: AnticheatMode::None,
+            launch: LaunchOptions::default(),
+        }
+    }
+}
+
 /// Une édition installée d'un jeu. Une fiche Quark peut réunir plusieurs
 /// installations (Steam, Epic, GOG, locale) sans dupliquer les métadonnées, les
 /// artworks, les notes ou le temps de jeu.
@@ -1464,6 +1501,8 @@ pub struct Game {
     pub args: String,
     /// AppID Steam si le jeu a été rapproché de la fiche Steam.
     pub steam_app_id: Option<u32>,
+    /// Identifiant RAWG si le jeu a été rapproché de la fiche RAWG.
+    pub rawg_id: Option<u64>,
     /// Identifiant SteamGridDB si le jeu vient de la recherche SteamGridDB.
     pub sgdb_id: Option<u64>,
     pub artwork: Artwork,
@@ -1525,6 +1564,7 @@ impl Default for Game {
             exe: String::new(),
             args: String::new(),
             steam_app_id: None,
+            rawg_id: None,
             sgdb_id: None,
             artwork: Artwork::default(),
             playtime_secs: 0,
@@ -3815,5 +3855,30 @@ mod tests {
             .find(|installation| installation.provider.is_some())
             .expect("installation de boutique");
         assert!(!installation.installed);
+    }
+
+    #[test]
+    fn les_champs_de_2_3_0_ont_des_defauts() {
+        let lib: Library = serde_json::from_str(r#"{"games":[]}"#).unwrap();
+        assert!(lib.settings.rawg_api_key.is_empty());
+        assert!(lib.settings.launch_profiles.is_empty());
+    }
+
+    #[test]
+    fn un_profil_de_lancement_se_serialise_et_se_relit() {
+        let profile = LaunchProfile {
+            name: "FSR 1080p".to_string(),
+            ..Default::default()
+        };
+        let json = serde_json::to_string(&profile).unwrap();
+        let back: LaunchProfile = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.name, "FSR 1080p");
+        assert!(!back.umu);
+    }
+
+    #[test]
+    fn un_jeu_sans_rawg_id_se_charge() {
+        let game: Game = serde_json::from_str(r#"{"name":"x","exe":"/tmp/x"}"#).unwrap();
+        assert_eq!(game.rawg_id, None);
     }
 }
