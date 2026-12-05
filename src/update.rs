@@ -317,6 +317,7 @@ pub fn stage(
     target: &Path,
 ) -> Result<StagedUpdate, String> {
     can_replace(target)?;
+    cleanup_archives(dir);
     let archive = download(client, release, asset, dir)?;
     let tar_bytes = decompress_archive(&archive)?;
     let bytes = crate::archive::extract_member(&tar_bytes, "quark/quark")?;
@@ -451,6 +452,8 @@ pub fn apply(staged: &StagedUpdate) -> Result<InstalledUpdate, String> {
         let _ = std::fs::rename(&backup, &staged.target);
         return Err(format!("remplacement du binaire impossible : {err}"));
     }
+    let _ = std::fs::remove_file(&staged.archive);
+    let _ = std::fs::remove_file(format!("{}.minisig", staged.archive.display()));
     Ok(InstalledUpdate {
         target: staged.target.clone(),
         backup,
@@ -470,6 +473,25 @@ pub fn rollback(installed: &InstalledUpdate) -> Result<(), String> {
     let _ = std::fs::remove_file(&installed.target);
     std::fs::rename(&installed.backup, &installed.target)
         .map_err(|err| format!("restauration de l'ancien binaire impossible : {err}"))
+}
+
+/// Supprime les archives et signatures d'anciennes mises à jour. Seuls les
+/// fichiers produits par le téléchargement sont concernés : le reste du dossier
+/// est laissé intact.
+pub fn cleanup_archives(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if !entry.file_type().is_ok_and(|kind| kind.is_file()) {
+            continue;
+        }
+        if name.ends_with(".tar.gz") || name.ends_with(".sha256") || name.ends_with(".minisig") {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 /// Nettoie les sauvegardes et fichiers de préparation laissés par une mise à
@@ -757,5 +779,28 @@ mod tests {
         assert!(allowed_download_host(
             "https://objects.githubusercontent.com/abc"
         ));
+    }
+    #[test]
+    fn les_anciennes_archives_de_mise_a_jour_sont_supprimees() {
+        let dir = std::env::temp_dir().join(format!(
+            "quark-update-clean-{}-{}",
+            std::process::id(),
+            crate::config::now_ts()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let archive = dir.join("quark-2.3.0-linux-x86_64.tar.gz");
+        let checksum = dir.join("quark-2.3.0-linux-x86_64.tar.gz.sha256");
+        let signature = dir.join("quark-2.3.0-linux-x86_64.tar.gz.minisig");
+        let keep = dir.join("notes.txt");
+        for path in [&archive, &checksum, &signature, &keep] {
+            std::fs::write(path, b"x").unwrap();
+        }
+        cleanup_archives(&dir);
+        assert!(!archive.exists());
+        assert!(!checksum.exists());
+        assert!(!signature.exists());
+        assert!(keep.exists());
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

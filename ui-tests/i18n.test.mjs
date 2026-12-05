@@ -30,6 +30,7 @@ test("les clés ajoutées existent dans chaque langue", () => {
       "scan.capped", "scan.already", "saves.removeFolder",
       "saves.detect", "rawg.search", "installer.run",
       "profile.apply", "maint.title", "tray.recent",
+      "igdb.search", "igdb.clientId", "igdb.clientSecret",
     ]) {
       assert.ok(i18n[lang][key], `${lang} : ${key} manquante`);
     }

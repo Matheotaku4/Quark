@@ -11,7 +11,7 @@ use quark::providers::{
     steam,
 };
 use quark::saves::{BackupInfo, BackupPhase, BackupPreview, SaveIdentity, SaveManager};
-use quark::{artwork, media, rawg};
+use quark::{artwork, igdb, media, rawg};
 use serde::Serialize;
 use std::path::PathBuf;
 use tauri::{AppHandle, Emitter, Manager as _, State};
@@ -63,6 +63,7 @@ pub struct MediaDto {
     attribution: Option<String>,
     attribution_url: Option<String>,
     rawg_id: Option<u64>,
+    igdb_id: Option<u64>,
 }
 
 #[derive(Serialize)]
@@ -441,63 +442,106 @@ pub async fn game_playtime(state: State<'_, AppState>, id: String) -> Result<u64
         .map_err(|error| error.to_string())?
 }
 
-type MediaFetch = (
-    media::GameMedia,
-    &'static str,
-    Option<&'static str>,
-    Option<&'static str>,
-    Option<u64>,
-);
+struct MediaFetch {
+    media: media::GameMedia,
+    source: &'static str,
+    attribution: Option<&'static str>,
+    attribution_url: Option<&'static str>,
+    rawg_id: Option<u64>,
+    igdb_id: Option<u64>,
+    steam_app_id: Option<u32>,
+}
 
 #[tauri::command]
 pub async fn game_media(state: State<'_, AppState>, id: String) -> Result<MediaDto, String> {
-    let (steam_app_id, rawg_id, rawg_key, language, country, game_name) = {
+    let (game_name, steam_app_id, rawg_id, igdb_id, settings) = {
         let library = lock(&state.library);
         let game = library
             .get(&id)
             .ok_or_else(|| "Jeu introuvable.".to_string())?;
         (
+            game.name.clone(),
             game.steam_app_id,
             game.rawg_id,
-            library.settings.rawg_api_key.clone(),
-            library.settings.language.clone(),
-            library.settings.country.clone(),
-            game.name.clone(),
+            game.igdb_id,
+            library.settings.clone(),
         )
     };
-    let (result, source, attribution, attribution_url, rawg_id) =
-        tauri::async_runtime::spawn_blocking(move || -> Result<MediaFetch, String> {
-            let client = artwork::http();
-            if let Some(app_id) = steam_app_id {
-                if let Ok(steam) = media::fetch(&client, app_id, &language, &country) {
-                    if !steam.trailers.is_empty() || !steam.screenshots.is_empty() {
-                        return Ok((steam, "Steam", None, None, rawg_id));
+    let result = tauri::async_runtime::spawn_blocking(move || -> Result<MediaFetch, String> {
+        let client = artwork::http();
+        if let Some(app_id) = steam_app_id {
+            if let Ok(steam) = media::fetch(&client, app_id, &settings.language, &settings.country) {
+                if !steam.trailers.is_empty() || !steam.screenshots.is_empty() {
+                    return Ok(MediaFetch {
+                        media: steam,
+                        source: "Steam",
+                        attribution: None,
+                        attribution_url: None,
+                        rawg_id,
+                        igdb_id,
+                        steam_app_id,
+                    });
+                }
+            }
+        }
+        if igdb::configured(&settings) {
+            let id = match igdb_id {
+                Some(id) => Some(id),
+                None => igdb::resolve(&client, &settings, &game_name).ok().map(|hit| hit.id),
+            };
+            if let Some(id) = id {
+                if let Ok(found) = igdb::media(&client, &settings, id) {
+                    if !found.trailers.is_empty() || !found.screenshots.is_empty() {
+                        return Ok(MediaFetch {
+                            media: found,
+                            source: "IGDB",
+                            attribution: Some("Données et médias fournis par IGDB"),
+                            attribution_url: Some("https://www.igdb.com/"),
+                            rawg_id,
+                            igdb_id: Some(id),
+                            steam_app_id,
+                        });
                     }
                 }
             }
-            let key = rawg::require_key(&rawg_key).map_err(|_| {
-                "Ajoute une clé RAWG dans les paramètres pour les jeux non Steam.".to_string()
-            })?;
-            let id = match rawg_id {
-                Some(id) => id,
-                None => rawg::search(&client, key, &game_name)?
-                    .first()
-                    .map(|hit| hit.id)
-                    .ok_or_else(|| "Aucune fiche RAWG trouvée.".to_string())?,
-            };
-            let media = rawg::media(&client, key, id)?;
-            Ok((
-                media,
-                "RAWG",
-                Some("Données et médias fournis par RAWG"),
-                Some("https://rawg.io/"),
-                Some(id),
-            ))
+        }
+        let key = rawg::require_key(&settings.rawg_api_key).map_err(|_| {
+            "Ajoute une clé RAWG ou des identifiants IGDB dans les paramètres pour les jeux non Steam."
+                .to_string()
+        })?;
+        let id = match rawg_id {
+            Some(id) => id,
+            None => rawg::resolve_id(&client, key, &game_name)?,
+        };
+        let found = rawg::media(&client, key, id)?;
+        Ok(MediaFetch {
+            media: found,
+            source: "RAWG",
+            attribution: Some("Données et médias fournis par RAWG"),
+            attribution_url: Some("https://rawg.io/"),
+            rawg_id: Some(id),
+            igdb_id,
+            steam_app_id,
         })
-        .await
-        .map_err(|error| error.to_string())??;
+    })
+    .await
+    .map_err(|error| error.to_string())??;
+
+    {
+        let mut library = lock(&state.library);
+        if let Some(game) = library.get_mut(&id) {
+            game.rawg_id = result.rawg_id;
+            game.igdb_id = result.igdb_id;
+            if game.steam_app_id.is_none() {
+                game.steam_app_id = result.steam_app_id;
+            }
+        }
+        persist(&state, &mut library)?;
+    }
+
     Ok(MediaDto {
         trailers: result
+            .media
             .trailers
             .into_iter()
             .map(|trailer| TrailerDto {
@@ -508,6 +552,7 @@ pub async fn game_media(state: State<'_, AppState>, id: String) -> Result<MediaD
             })
             .collect(),
         screenshots: result
+            .media
             .screenshots
             .into_iter()
             .map(|photo| PhotoDto {
@@ -515,11 +560,54 @@ pub async fn game_media(state: State<'_, AppState>, id: String) -> Result<MediaD
                 full: photo.full,
             })
             .collect(),
-        source: source.to_string(),
-        attribution: attribution.map(str::to_string),
-        attribution_url: attribution_url.map(str::to_string),
-        rawg_id,
+        source: result.source.to_string(),
+        attribution: result.attribution.map(str::to_string),
+        attribution_url: result.attribution_url.map(str::to_string),
+        rawg_id: result.rawg_id,
+        igdb_id: result.igdb_id,
     })
+}
+
+fn fill_steam_metadata(game: &mut quark::config::Game, metadata: &artwork::GameMetadata) {
+    if game.developer.trim().is_empty() {
+        game.developer = metadata.developer.clone();
+    }
+    if game.genres.is_empty() {
+        game.genres = metadata.genres.clone();
+    }
+    if game.released.trim().is_empty() {
+        game.released = metadata.released.clone();
+    }
+    if game.description.trim().is_empty() {
+        game.description = metadata.description.clone();
+    }
+}
+
+fn fill_igdb_metadata(game: &mut quark::config::Game, details: &igdb::IgdbGame) {
+    if game.developer.trim().is_empty() {
+        game.developer = details.developers.first().cloned().unwrap_or_default();
+    }
+    if game.genres.is_empty() {
+        game.genres = details.genres.clone();
+    }
+    if game.released.trim().is_empty() {
+        game.released = details.released.clone();
+    }
+    if game.description.trim().is_empty() {
+        game.description = details.description.clone();
+    }
+}
+
+fn igdb_cover(id: &str, cover: Option<&str>) -> Option<std::path::PathBuf> {
+    let url = cover.filter(|url| !url.trim().is_empty())?;
+    let client = artwork::http();
+    match artwork::download_asset(&client, id, AssetKind::Cover, url) {
+        Ok(path) => Some(path),
+        Err(error) => {
+            eprintln!("couverture IGDB ignorée : {error}");
+            None
+        }
+    }
 }
 
 fn fill_rawg_metadata(game: &mut quark::config::Game, rawg: &rawg::RawgGame) {
@@ -625,39 +713,119 @@ pub async fn game_link_rawg(
 }
 
 #[tauri::command]
-pub async fn game_metadata_fetch(
-    state: State<'_, AppState>,
-    id: String,
-) -> Result<GameDto, String> {
-    let (key, rawg_id) = {
+pub async fn game_resolve_igdb(state: State<'_, AppState>, id: String) -> Result<GameDto, String> {
+    let (name, settings) = {
         let library = lock(&state.library);
         let game = library
             .get(&id)
             .ok_or_else(|| "Jeu introuvable.".to_string())?;
-        (
-            library.settings.rawg_api_key.clone(),
-            game.rawg_id
-                .ok_or_else(|| "Associe d'abord une fiche RAWG.".to_string())?,
-        )
+        (game.name.clone(), library.settings.clone())
     };
-    let fetched =
-        tauri::async_runtime::spawn_blocking(move || rawg::game(&artwork::http(), &key, rawg_id))
-            .await
-            .map_err(|error| error.to_string())??;
-    let needs_cover = lock(&state.library)
-        .get(&id)
-        .is_some_and(|game| game.artwork.cover.is_none());
-    let cover = needs_cover
-        .then(|| rawg_cover(&id, fetched.background.as_deref()))
-        .flatten();
+    if !igdb::configured(&settings) {
+        return Err("Ajoute un Client ID et un secret IGDB dans les paramètres.".to_string());
+    }
+    let found = tauri::async_runtime::spawn_blocking(move || {
+        igdb::resolve(&artwork::http(), &settings, &name)
+    })
+    .await
+    .map_err(|error| error.to_string())??;
     let mut library = lock(&state.library);
     let settings = library.settings.clone();
+    if let Some(game) = library.get_mut(&id) {
+        game.igdb_id = Some(found.id);
+        if game.steam_app_id.is_none() {
+            game.steam_app_id = found.steam_app_id;
+        }
+    }
+    persist(&state, &mut library)?;
     let game = library
-        .get_mut(&id)
+        .get(&id)
         .ok_or_else(|| "Jeu introuvable.".to_string())?;
-    fill_rawg_metadata(game, &fetched);
-    if let Some(cover) = cover {
-        game.artwork.set(AssetKind::Cover, cover);
+    let sessions = lock(&state.sessions);
+    let run = sessions.get(&id);
+    Ok(game_dto(
+        game,
+        &settings,
+        run.is_some(),
+        run.map(|run| run.label.clone()),
+    ))
+}
+
+#[tauri::command]
+pub async fn game_metadata_fetch(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<GameDto, String> {
+    let (mut game, settings) = {
+        let library = lock(&state.library);
+        (
+            library
+                .get(&id)
+                .cloned()
+                .ok_or_else(|| "Jeu introuvable.".to_string())?,
+            library.settings.clone(),
+        )
+    };
+    let game_id = id.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let client = artwork::http();
+        let mut found = false;
+        if igdb::configured(&settings) {
+            let igdb_id = match game.igdb_id {
+                Some(id) => Some(id),
+                None => igdb::resolve(&client, &settings, &game.name)
+                    .ok()
+                    .map(|hit| hit.id),
+            };
+            if let Some(igdb_id) = igdb_id {
+                if let Ok(details) = igdb::game(&client, &settings, igdb_id) {
+                    game.igdb_id = Some(details.id);
+                    if game.steam_app_id.is_none() {
+                        game.steam_app_id = details.steam_app_id;
+                    }
+                    fill_igdb_metadata(&mut game, &details);
+                    if game.artwork.cover.is_none() {
+                        if let Some(cover) = igdb_cover(&game_id, details.cover.as_deref()) {
+                            game.artwork.set(AssetKind::Cover, cover);
+                        }
+                    }
+                    found = true;
+                }
+            }
+        }
+        let key = settings.rawg_api_key.trim();
+        if !key.is_empty() {
+            let rawg_id = match game.rawg_id {
+                Some(id) => Some(id),
+                None => rawg::resolve_id(&client, key, &game.name).ok(),
+            };
+            if let Some(rawg_id) = rawg_id {
+                if let Ok(details) = rawg::game(&client, key, rawg_id) {
+                    game.rawg_id = Some(details.id);
+                    fill_rawg_metadata(&mut game, &details);
+                    if game.artwork.cover.is_none() {
+                        if let Some(cover) = rawg_cover(&game_id, details.background.as_deref()) {
+                            game.artwork.set(AssetKind::Cover, cover);
+                        }
+                    }
+                    found = true;
+                }
+            }
+        }
+        if !found {
+            return Err(
+                "Ajoute une clé RAWG ou des identifiants IGDB dans les paramètres.".to_string(),
+            );
+        }
+        Ok::<_, String>(game)
+    })
+    .await
+    .map_err(|error| error.to_string())??;
+
+    let mut library = lock(&state.library);
+    let settings = library.settings.clone();
+    if let Some(current) = library.get_mut(&id) {
+        *current = result;
     }
     persist(&state, &mut library)?;
     let game = library
@@ -998,31 +1166,45 @@ pub async fn artwork_fetch(
     let result = tauri::async_runtime::spawn_blocking(move || {
         let client = artwork::http();
         let outcome = artwork::search(&client, &query, &settings_for_job);
-        let hit = artwork::best_hit(&outcome, &query)
-            .ok_or_else(|| "Aucune illustration trouvée.".to_string())?;
+        let mut hit = artwork::best_hit(&outcome, &query)
+            .unwrap_or_else(|| artwork::SearchHit::from_game(&game));
+        if hit.igdb_id.is_none() && igdb::configured(&settings_for_job) {
+            if let Ok(found) = igdb::resolve(&client, &settings_for_job, &query) {
+                hit.igdb_id = Some(found.id);
+                if hit.steam_app_id.is_none() {
+                    hit.steam_app_id = found.steam_app_id;
+                }
+            }
+        }
+        if hit.rawg_id.is_none() && !settings_for_job.rawg_api_key.trim().is_empty() {
+            if let Ok(found) = rawg::resolve_id(&client, &settings_for_job.rawg_api_key, &query) {
+                hit.rawg_id = Some(found);
+            }
+        }
         let (art, warnings) = artwork::fetch(&client, &game.id, &hit, &settings_for_job);
-        let metadata = hit
-            .steam_app_id
-            .and_then(|app_id| artwork::metadata(&client, app_id, &settings_for_job).ok());
-        game.steam_app_id = hit.steam_app_id;
-        game.sgdb_id = hit.sgdb_id;
+        game.steam_app_id = hit.steam_app_id.or(game.steam_app_id);
+        game.sgdb_id = hit.sgdb_id.or(game.sgdb_id);
+        game.rawg_id = hit.rawg_id.or(game.rawg_id);
+        game.igdb_id = hit.igdb_id.or(game.igdb_id);
         // Un échec réseau ne doit pas effacer des illustrations déjà en place :
         // cette récupération tourne aussi automatiquement après un ajout.
         if !art.is_empty() {
             game.artwork = art;
         }
-        if let Some(metadata) = metadata {
-            if game.developer.trim().is_empty() {
-                game.developer = metadata.developer;
+        if let Some(app_id) = hit.steam_app_id {
+            if let Ok(metadata) = artwork::metadata(&client, app_id, &settings_for_job) {
+                fill_steam_metadata(&mut game, &metadata);
             }
-            if game.genres.is_empty() {
-                game.genres = metadata.genres;
+        } else if let Some(igdb_id) = hit.igdb_id.filter(|_| igdb::configured(&settings_for_job)) {
+            if let Ok(details) = igdb::game(&client, &settings_for_job, igdb_id) {
+                fill_igdb_metadata(&mut game, &details);
             }
-            if game.released.trim().is_empty() {
-                game.released = metadata.released;
-            }
-            if game.description.trim().is_empty() {
-                game.description = metadata.description;
+        } else if let Some(rawg_id) = hit
+            .rawg_id
+            .filter(|_| !settings_for_job.rawg_api_key.trim().is_empty())
+        {
+            if let Ok(details) = rawg::game(&client, &settings_for_job.rawg_api_key, rawg_id) {
+                fill_rawg_metadata(&mut game, &details);
             }
         }
         Ok::<_, String>((game, warnings))

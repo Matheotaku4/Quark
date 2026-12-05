@@ -11,7 +11,7 @@ fast, modern interface.
 
 <p align="center"><sub>Home: continue playing, browse the library, launch in one click.</sub></p>
 
-**Version 2.3.0** · **Linux x86_64** · **MIT licence**
+**Version 2.3.1** · **Linux x86_64** · **MIT licence**
 
 **Website:** [matheotaku4.github.io/Quark](https://matheotaku4.github.io/Quark/) ·
 **Documentation:** [GitHub Wiki](https://github.com/Matheotaku4/Quark/wiki) ·
@@ -35,34 +35,27 @@ French, Spanish, German, Portuguese and Russian are available in the app.
 | **First launch:** language, theme and startup page | **Home:** continue playing, browse the library |
 | ![Welcome guide](docs/images/onboarding-en.png) | ![Quark home page](docs/images/home-en.png) |
 
-## What's new in 2.3.0
+## What's new in 2.3.1
 
-- **GOG saves are found.** Quark reads GOG prefixes to detect save folders,
-  remembers the choice, and still accepts a manual path when detection cannot
-  work. Detection needs an initialized prefix; the manual path is the fallback.
-- **RAWG media and metadata.** Non-Steam games can pull artwork, genres,
-  descriptions and release dates from RAWG. The API key is optional and stays
-  local; results show the RAWG attribution.
-- **`.exe` and `.msi` installers.** Installers run inside the game prefix, with
-  a journal, cancellation and an executable picker when setup creates one.
-  `.msi` needs `msiexec.exe` in the prefix.
-- **Reusable launch profiles.** Save arguments, environment variables, Proton
-  choice and launch options once, then apply them to one or several games
-  without touching the prefix or the executable.
-- **Prefix and cache maintenance.** Settings lists orphan prefixes, missing
-  games and shader caches, with a per-game check and safe deletion confined to
-  folders Quark manages.
-- **Recent games in the tray.** Right-clicking the tray icon now offers up to
-  five recent games; left-click still only shows or hides Quark.
+- **IGDB metadata and media.** Add a Twitch client ID and secret in Settings to
+  pull covers, banners, screenshots, trailers, genres, developers and release
+  dates from IGDB for non-Steam games.
+- **Automatic RAWG and IGDB IDs.** Quark now matches the game title itself,
+  ignores edition suffixes such as GOTY or Remastered, and stores the chosen
+  RAWG and IGDB identifiers. The RAWG and IGDB search buttons in game settings
+  remain available for manual overrides.
+- **Old update archives are deleted.** Downloaded `.tar.gz`, `.sha256` and
+  `.minisig` files are removed at startup and after a successful update, while
+  the previous executable is still kept for rollback.
 
-This is the **2.3.0** documentation. Older release notes are kept on the GitHub
+This is the **2.3.1** documentation. Older release notes are kept on the GitHub
 releases page; `docs/release-notes.md` only describes the release currently
 being published.
 
 ## Table of contents
 
 1. [Preview](#preview)
-2. [What's new in 2.3.0](#whats-new-in-230)
+2. [What's new in 2.3.1](#whats-new-in-231)
 3. [What Quark does](#what-quark-does)
 4. [Installation](#installation)
 5. [First launch](#first-launch)
@@ -122,8 +115,8 @@ Download `quark-<version>-linux-x86_64.tar.gz` and its `.sha256` file from the
 then verify and unpack it:
 
 ```bash
-sha256sum -c quark-2.3.0-linux-x86_64.tar.gz.sha256
-tar -xzf quark-2.3.0-linux-x86_64.tar.gz
+sha256sum -c quark-2.3.1-linux-x86_64.tar.gz.sha256
+tar -xzf quark-2.3.1-linux-x86_64.tar.gz
 ./quark/quark
 ```
 
@@ -419,7 +412,8 @@ content scrolls independently and `Esc` or the top-right **×** closes the page.
 - **In game:** screenshot shortcut, achievement display and cloud-save
   toggle.
 - **Game defaults:** global launch, compatibility and environment values.
-- **Artwork:** image sources, SteamGridDB key and cache.
+- **Artwork:** image sources, SteamGridDB and RAWG keys, IGDB client ID and
+  secret, and the artwork cache.
 - **Saves:** local snapshots and Ludusavi.
 - **Stores & tools:** sync, accounts, managed tools and the EOS overlay.
 - **Statistics** and **Disk:** play history and storage measurements.
@@ -447,7 +441,8 @@ logs, updates and game folders in a background thread.
 Quark checks the latest GitHub release when **Install updates at startup** is
 enabled (the default), verifies the SHA-256 and the new binary, replaces the
 executable in place and relaunches itself. It keeps the previous executable
-next to the new one until the next successful start. The automatic path is
+next to the new one until the next successful start, and removes the downloaded
+update archives at startup and after a successful install. The automatic path is
 skipped for development builds and read-only installs; a game running in Quark
 blocks the install. Use **Check for updates** to do it manually. The manual
 archive remains available for read-only installs and for a recovery.

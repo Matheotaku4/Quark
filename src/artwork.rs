@@ -4,6 +4,7 @@
 //! puis affichés depuis le disque : aucune requête réseau à l'affichage.
 
 use crate::config::{Artwork, AssetKind, Game, Settings, artwork_root};
+use crate::{igdb, rawg};
 use reqwest::blocking::Client;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
@@ -165,6 +166,7 @@ fn fits(kind: AssetKind, size: Option<(u32, u32)>) -> bool {
 pub enum Source {
     Steam,
     SteamGridDb,
+    Igdb,
 }
 
 impl Source {
@@ -172,6 +174,7 @@ impl Source {
         match self {
             Source::Steam => "Steam",
             Source::SteamGridDb => "SteamGridDB",
+            Source::Igdb => "IGDB",
         }
     }
 }
@@ -182,6 +185,8 @@ pub struct SearchHit {
     pub title: String,
     pub steam_app_id: Option<u32>,
     pub sgdb_id: Option<u64>,
+    pub rawg_id: Option<u64>,
+    pub igdb_id: Option<u64>,
     /// Miniature de la liste de résultats (URL distante).
     pub thumb: Option<String>,
     /// Ligne secondaire affichée dans les résultats.
@@ -201,6 +206,8 @@ impl SearchHit {
             title: game.name.clone(),
             steam_app_id: game.steam_app_id,
             sgdb_id: game.sgdb_id,
+            rawg_id: game.rawg_id,
+            igdb_id: game.igdb_id,
             thumb: None,
             detail: String::new(),
         }
@@ -239,6 +246,22 @@ pub fn search(client: &Client, query: &str, s: &Settings) -> SearchOutcome {
             "Astuce : ajoute une clé API SteamGridDB dans les paramètres pour des artworks plus complets."
                 .to_string(),
         );
+    }
+
+    if igdb::configured(s) {
+        match igdb::search(client, s, &crate::scan::search_title(query)) {
+            Ok(hits) => out.hits.extend(hits.into_iter().map(|hit| SearchHit {
+                source: Source::Igdb,
+                title: hit.name,
+                steam_app_id: hit.steam_app_id,
+                sgdb_id: None,
+                rawg_id: None,
+                igdb_id: Some(hit.id),
+                thumb: hit.cover,
+                detail: format!("IGDB #{} · {}", hit.id, hit.released),
+            })),
+            Err(err) => out.warnings.push(format!("IGDB : {err}")),
+        }
     }
 
     if out.hits.is_empty() && out.warnings.is_empty() {
@@ -309,6 +332,8 @@ fn steam_search(client: &Client, query: &str, s: &Settings) -> Result<Vec<Search
                 title: i.name,
                 steam_app_id: Some(i.id),
                 sgdb_id: None,
+                rawg_id: None,
+                igdb_id: None,
                 thumb: if i.tiny_image.is_empty() {
                     None
                 } else {
@@ -372,6 +397,8 @@ fn sgdb_search(client: &Client, query: &str, s: &Settings) -> Result<Vec<SearchH
             title: g.name,
             steam_app_id: None,
             sgdb_id: Some(g.id),
+            rawg_id: None,
+            igdb_id: None,
             thumb: None,
             detail: if g.verified {
                 format!("SteamGridDB #{} · vérifié", g.id)
@@ -597,6 +624,32 @@ pub fn build_plan(client: &Client, hit: &SearchHit, s: &Settings) -> AssetPlan {
         }
     }
 
+    if let Some(id) = hit.igdb_id.filter(|_| igdb::configured(s)) {
+        match igdb::assets(client, s, id) {
+            Ok(assets) => {
+                if let Some(cover) = assets.cover {
+                    plan.add(AssetKind::Cover, cover);
+                }
+                for hero in assets.heroes.into_iter().take(3) {
+                    plan.add(AssetKind::Hero, hero);
+                }
+                for shot in assets.screenshots.into_iter().take(3) {
+                    plan.add(AssetKind::Hero, shot);
+                }
+            }
+            Err(err) => plan.warnings.push(format!("IGDB : {err}")),
+        }
+    }
+
+    if plan.candidates(AssetKind::Cover).is_empty()
+        && !s.rawg_api_key.trim().is_empty()
+        && let Some(id) = hit.rawg_id
+        && let Ok(game) = rawg::game(client, &s.rawg_api_key, id)
+        && let Some(background) = game.background
+    {
+        plan.add(AssetKind::Cover, background);
+    }
+
     // Dernier recours pour la couverture : la miniature de la recherche.
     if plan.candidates(AssetKind::Cover).is_empty()
         && let Some(thumb) = &hit.thumb
@@ -703,7 +756,7 @@ fn steam_details(client: &Client, appid: u32, s: &Settings) -> Option<SteamDetai
 /// Meilleur résultat pour un titre donné : correspondance exacte d'abord,
 /// puis première fiche Steam, puis n'importe quel résultat.
 pub fn best_hit(outcome: &SearchOutcome, title: &str) -> Option<SearchHit> {
-    let needle = crate::scan::normalize(title);
+    let needle = crate::scan::normalize(&crate::scan::search_title(title));
     let mut steam: Option<&SearchHit> = None;
     let mut any: Option<&SearchHit> = None;
     for hit in &outcome.hits {
@@ -827,6 +880,8 @@ pub fn link_steam(client: &Client, game: &mut Game, app_id: u32, s: &Settings) -
         title: game.name.clone(),
         steam_app_id: Some(app_id),
         sgdb_id: game.sgdb_id,
+        rawg_id: game.rawg_id,
+        igdb_id: game.igdb_id,
         thumb: None,
         detail: String::new(),
     };

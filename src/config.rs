@@ -1149,6 +1149,10 @@ pub struct Settings {
     pub sgdb_api_key: String,
     /// Clé API RAWG facultative pour les médias et métadonnées des jeux non Steam.
     pub rawg_api_key: String,
+    /// Client ID Twitch/IGDB facultatif.
+    pub igdb_client_id: String,
+    /// Secret Twitch/IGDB facultatif. Jamais journalisé.
+    pub igdb_client_secret: String,
     /// Langue demandée à l'API Steam (storesearch).
     pub language: String,
     /// Pays demandé à l'API Steam (storesearch).
@@ -1269,6 +1273,8 @@ impl Default for Settings {
             game_actions: GameActionPlacement::TopRight,
             sgdb_api_key: String::new(),
             rawg_api_key: String::new(),
+            igdb_client_id: String::new(),
+            igdb_client_secret: String::new(),
             language: "french".to_string(),
             country: "FR".to_string(),
             default_proton: None,
@@ -1585,6 +1591,8 @@ pub struct Game {
     pub steam_app_id: Option<u32>,
     /// Identifiant RAWG si le jeu a été rapproché de la fiche RAWG.
     pub rawg_id: Option<u64>,
+    /// Identifiant IGDB si le jeu a été rapproché de la fiche IGDB.
+    pub igdb_id: Option<u64>,
     /// Identifiant SteamGridDB si le jeu vient de la recherche SteamGridDB.
     pub sgdb_id: Option<u64>,
     pub artwork: Artwork,
@@ -1647,6 +1655,7 @@ impl Default for Game {
             args: String::new(),
             steam_app_id: None,
             rawg_id: None,
+            igdb_id: None,
             sgdb_id: None,
             artwork: Artwork::default(),
             playtime_secs: 0,
