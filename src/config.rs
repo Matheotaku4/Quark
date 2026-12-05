@@ -1323,6 +1323,38 @@ impl Settings {
             .map(PathBuf::from)
             .unwrap_or_else(|| home_dir().join("Games"))
     }
+
+    pub fn profile(&self, id: &str) -> Option<&LaunchProfile> {
+        self.launch_profiles.iter().find(|profile| profile.id == id)
+    }
+
+    pub fn upsert_profile(&mut self, mut profile: LaunchProfile) -> Result<(), String> {
+        profile.name = profile.name.trim().to_string();
+        if profile.name.is_empty() {
+            return Err("Le nom du profil est vide.".to_string());
+        }
+        if self.launch_profiles.iter().any(|existing| {
+            existing.id != profile.id && existing.name.eq_ignore_ascii_case(&profile.name)
+        }) {
+            return Err(format!("Un profil nommé « {} » existe déjà.", profile.name));
+        }
+        if let Some(existing) = self
+            .launch_profiles
+            .iter_mut()
+            .find(|existing| existing.id == profile.id)
+        {
+            *existing = profile;
+        } else {
+            self.launch_profiles.push(profile);
+        }
+        Ok(())
+    }
+
+    pub fn remove_profile(&mut self, id: &str) -> bool {
+        let before = self.launch_profiles.len();
+        self.launch_profiles.retain(|profile| profile.id != id);
+        self.launch_profiles.len() != before
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1417,6 +1449,28 @@ impl Default for LaunchProfile {
             anticheat: AnticheatMode::None,
             launch: LaunchOptions::default(),
         }
+    }
+}
+
+impl LaunchProfile {
+    pub fn apply(&self, game: &mut Game) {
+        game.args = self.args.clone();
+        game.env = self.env.clone();
+        game.proton = self
+            .proton
+            .as_ref()
+            .map(|key| ProtonMode::Runtime(key.clone()))
+            .unwrap_or_default();
+        game.umu = self.umu;
+        game.proton_log = self.proton_log;
+        game.anticheat = self.anticheat;
+        game.launch = self.launch.clone();
+        game.inherited.retain(|key| {
+            !matches!(
+                key.as_str(),
+                "args" | "env" | "proton" | "umu" | "proton_log" | "anticheat"
+            ) && !key.starts_with("launch.")
+        });
     }
 }
 
@@ -3880,5 +3934,66 @@ mod tests {
     fn un_jeu_sans_rawg_id_se_charge() {
         let game: Game = serde_json::from_str(r#"{"name":"x","exe":"/tmp/x"}"#).unwrap();
         assert_eq!(game.rawg_id, None);
+    }
+
+    #[test]
+    fn appliquer_un_profil_ne_touche_pas_au_prefixe_ni_a_l_exe() {
+        let mut game = Game::new("Jeu", "/tmp/jeu.exe");
+        game.prefix = Some("/tmp/prefixe".to_string());
+        let profile = LaunchProfile {
+            args: "-novid".to_string(),
+            umu: true,
+            launch: LaunchOptions {
+                gamemode: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        profile.apply(&mut game);
+        assert_eq!(game.args, "-novid");
+        assert!(game.umu);
+        assert!(game.launch.gamemode);
+        assert_eq!(game.exe, "/tmp/jeu.exe");
+        assert_eq!(game.prefix.as_deref(), Some("/tmp/prefixe"));
+    }
+
+    #[test]
+    fn appliquer_un_profil_retire_les_cles_heritees_concernees() {
+        let mut game = Game::new("Jeu", "/tmp/jeu.exe");
+        game.inherited = vec![
+            "args".to_string(),
+            "launch.gamemode".to_string(),
+            "prefix".to_string(),
+        ];
+        let profile = LaunchProfile {
+            args: "-dx11".to_string(),
+            launch: LaunchOptions {
+                gamemode: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        profile.apply(&mut game);
+        assert!(!game.inherited.contains(&"args".to_string()));
+        assert!(!game.inherited.contains(&"launch.gamemode".to_string()));
+        assert!(game.inherited.contains(&"prefix".to_string()));
+    }
+
+    #[test]
+    fn un_profil_duplique_est_refuse() {
+        let mut settings = Settings::default();
+        settings
+            .upsert_profile(LaunchProfile {
+                name: "Strict".to_string(),
+                ..Default::default()
+            })
+            .unwrap();
+        let error = settings
+            .upsert_profile(LaunchProfile {
+                name: "strict".to_string(),
+                ..Default::default()
+            })
+            .unwrap_err();
+        assert!(error.contains("existe déjà"));
     }
 }

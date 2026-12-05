@@ -39,6 +39,7 @@ function tabsDef() {
       card(t("launch.options"), swk("default_launch.gamemode", "GameMode"), swk("default_launch.mangohud", "MangoHud"), swk("default_launch.prime", "PRIME"), swk("default_launch.gamescope", "gamescope"), swk("default_launch.gamescope_fsr", "gamescope FSR"),
         textk("default_launch.gamescope_width", "gamescope · L", "", "0", false), textk("default_launch.gamescope_height", "gamescope · H", "", "0", false), textk("default_launch.wrapper", t("launch.wrapper"), "", "", false), swk("default_proton_log", "PROTON_LOG"), swk("default_umu", "umu")),
       card(t("launch.env"), `<div class="envs" id="denv">${(c.default_env || []).map((e, i) => `<div class="row2"><input type="text" data-de="name" data-i="${i}" value="${esc(e.name)}" placeholder="NAME"><input type="text" data-de="value" data-i="${i}" value="${esc(e.value)}" placeholder="value"><button class="ib sm" data-dedel="${i}">${ic("x")}</button></div>`).join("") || `<div class="dim">${esc(t("x.noEnv"))}</div>`}</div><button class="btn sec sm" id="denv-add">${ic("plus")}${esc(t("x.addVar"))}</button>`),
+      card(t("profile.title"), `<p class="hint">${esc(L("Enregistre un ensemble d'options et applique-le à plusieurs jeux sans toucher à leur préfixe ni à leur exécutable.", "Save a set of options and apply it to several games without touching their prefix or executable."))}</p><div class="extlist">${(c.launch_profiles || []).map((p) => `<div class="profrow"><div><b>${esc(p.name)}</b><small>${esc(p.args || "—")}</small></div><div class="extactions"><button class="btn sec sm" data-profile-edit="${esc(p.id)}">${ic("edit")}${esc(t("profile.edit"))}</button><button class="btn sec sm" data-profile-del="${esc(p.id)}">${ic("trash")}${esc(t("profile.delete"))}</button></div></div>`).join("") || `<div class="extempty">${esc(t("profile.empty"))}</div>`}</div><button class="btn sec sm" data-profile-new>${ic("plus")}${esc(t("profile.new"))}</button>`),
       card(L("Runtimes détectés", "Detected runtimes"), `<div class="chips">${(app.runtimes || []).map((r) => `<span>${esc(r.name)}</span>`).join("") || `<span class="dim">—</span>`}</div><button class="btn sec sm" id="rt-redo">${ic("refresh")}${esc(L("Détecter à nouveau", "Detect again"))}</button>`),
     ],
     artworks: () => [card(L("Sources d'illustrations", "Artwork sources"), textk("sgdb_api_key", L("Clé SteamGridDB (facultative)", "SteamGridDB key (optional)"), L("Stockée dans la configuration locale.", "Stored in the local configuration."), "", false),
@@ -120,6 +121,47 @@ function renderStats() {
     <div class="card"><h3>${esc(L("Jeux les plus joués", "Most played"))}</h3>${top.map((g) => `<div class="topg"><span>${esc(g.name)}</span><i style="width:${(g.playtimeSecs / tm) * 60}%"></i><b>${hm(g.playtimeSecs)}</b></div>`).join("")}</div>`;
 }
 
+function profileModal(existing) {
+  const p = existing || { id: "", name: "", args: "", env: [], proton: null, umu: false, proton_log: false, anticheat: "none", launch: {} };
+  const l = p.launch || {}, runtimes = [["", L("Automatique", "Automatic")], ...(app.runtimes || []).map((r) => [r.key, r.name])];
+  const envText = (p.env || []).map((e) => `${e.name}=${e.value}`).join("\n");
+  modal(`<h2>${esc(t(existing ? "profile.edit" : "profile.new"))}</h2>
+    <label class="fl"><span>${esc(t("profile.name"))}</span><input id="pf-name" type="text" value="${esc(p.name)}" maxlength="60"></label>
+    <label class="fl"><span>${esc(t("add.args"))}</span><input id="pf-args" type="text" value="${esc(p.args)}" spellcheck="false"></label>
+    <label class="fl"><span>Runtime</span><select id="pf-proton">${runtimes.map(([v, n]) => `<option value="${esc(v)}" ${(p.proton || "") === v ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></label>
+    <label class="fl"><span>${esc(t("launch.anticheat"))}</span><select id="pf-anticheat">${ANTICHEAT.map(([v, n]) => `<option value="${v}" ${(p.anticheat || "none") === v ? "selected" : ""}>${n}</option>`).join("")}</select></label>
+    <div class="ckrow"><label class="ck"><input type="checkbox" id="pf-umu" ${p.umu ? "checked" : ""}>umu</label><label class="ck"><input type="checkbox" id="pf-log" ${p.proton_log ? "checked" : ""}>PROTON_LOG</label></div>
+    <div class="ckrow"><label class="ck"><input type="checkbox" id="pf-gamemode" ${l.gamemode ? "checked" : ""}>GameMode</label><label class="ck"><input type="checkbox" id="pf-mangohud" ${l.mangohud ? "checked" : ""}>MangoHud</label><label class="ck"><input type="checkbox" id="pf-gamescope" ${l.gamescope ? "checked" : ""}>gamescope</label><label class="ck"><input type="checkbox" id="pf-fsr" ${l.gamescope_fsr ? "checked" : ""}>FSR</label><label class="ck"><input type="checkbox" id="pf-prime" ${l.prime ? "checked" : ""}>PRIME</label></div>
+    <div class="row2"><input id="pf-gw" type="number" min="320" max="7680" value="${l.gamescope_width || 1920}" placeholder="gamescope · L"><input id="pf-gh" type="number" min="200" max="4320" value="${l.gamescope_height || 1080}" placeholder="gamescope · H"><input id="pf-gfps" type="number" min="0" max="480" value="${l.gamescope_fps || 0}" placeholder="FPS"></div>
+    <label class="fl"><span>${esc(t("launch.wrapper"))}</span><input id="pf-wrapper" type="text" value="${esc(l.wrapper || "")}" spellcheck="false" placeholder="%command%"></label>
+    <label class="fl"><span>${esc(t("launch.env"))} · NAME=VALUE</span><textarea id="pf-env" rows="4" spellcheck="false">${esc(envText)}</textarea></label>
+    ${foot(L("Enregistrer", "Save"))}`, true);
+  $("#ok").onclick = () => run(async () => {
+    const name = $("#pf-name").value.trim();
+    if (!name) return toast(L("Donne un nom au profil.", "Give the profile a name."), true);
+    const env = $("#pf-env").value.split("\n").map((line) => line.trim()).filter(Boolean).map((line) => {
+      const at = line.indexOf("=");
+      return at > 0 ? { name: line.slice(0, at).trim(), value: line.slice(at + 1) } : null;
+    }).filter(Boolean);
+    const profile = {
+      id: p.id || "", name, args: $("#pf-args").value, env,
+      proton: $("#pf-proton").value || null, umu: $("#pf-umu").checked, proton_log: $("#pf-log").checked,
+      anticheat: $("#pf-anticheat").value,
+      launch: {
+        gamemode: $("#pf-gamemode").checked, mangohud: $("#pf-mangohud").checked, gamescope: $("#pf-gamescope").checked,
+        gamescope_width: +$("#pf-gw").value || 1920, gamescope_height: +$("#pf-gh").value || 1080,
+        gamescope_fsr: $("#pf-fsr").checked, gamescope_fps: +$("#pf-gfps").value || 0,
+        prime: $("#pf-prime").checked, wrapper: $("#pf-wrapper").value,
+      },
+    };
+    app.cfg = await invoke("profile_save", { profile });
+    applySettings();
+    closeModal();
+    renderSheetKeepScroll();
+    toast(t("profile.saved"));
+  });
+}
+
 function renderSettings() {
   const defs = tabsDef(), q = norm(app.sq.trim());
   let body;
@@ -149,6 +191,14 @@ function bindSettings() {
   $$("[data-de]", root).forEach((el) => (el.oninput = () => { app.cfg.default_env[+el.dataset.i][el.dataset.de] = el.value; })); $$("[data-de]", root).forEach((el) => (el.onchange = commitEnv));
   $$("[data-dedel]", root).forEach((b) => (b.onclick = async () => { app.cfg.default_env.splice(+b.dataset.dedel, 1); await commitEnv(); renderSheetKeepScroll(); }));
   const ea = $("#denv-add"); ea && (ea.onclick = () => { (app.cfg.default_env ||= []).push({ name: "", value: "" }); renderSheetKeepScroll(); });
+  $$("[data-profile-new]", root).forEach((b) => (b.onclick = () => profileModal(null)));
+  $$("[data-profile-edit]", root).forEach((b) => (b.onclick = () => profileModal((app.cfg.launch_profiles || []).find((p) => p.id === b.dataset.profileEdit))));
+  $$("[data-profile-del]", root).forEach((b) => (b.onclick = () => run(async () => {
+    if (!confirm(t("profile.confirm"))) return;
+    app.cfg = await invoke("profile_delete", { id: b.dataset.profileDel });
+    renderSheetKeepScroll();
+    toast(t("profile.deleted"));
+  })));
   const sdirs = $("#sv-search-dirs");
   sdirs && (sdirs.onchange = () => run(async () => {
     const dirs = sdirs.value.split("\n").map((line) => line.trim()).filter(Boolean);
