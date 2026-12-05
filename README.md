@@ -44,6 +44,11 @@ Russian. Screenshots use English.
 - **Old update archives are deleted.** `.tar.gz`, `.sha256` and `.minisig` files
   are removed at startup and after a successful update. The previous executable
   stays available for rollback.
+- **Guided add flow.** The Steam search runs while you type the game name, a
+  result prefills the title and metadata, then Next opens the artwork step
+  before Add.
+- **Tray and context menu fixes.** Recent games sit flat between Open and Close;
+  the list scrollbar no longer covers the right-click menu.
 
 ## Features
 

@@ -1167,6 +1167,36 @@ pub async fn steam_search(
     .await
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SteamPreviewDto {
+    pub app_id: u32,
+    pub developer: String,
+    pub genres: Vec<String>,
+    pub released: String,
+    pub description: String,
+}
+
+/// Métadonnées d'une fiche Steam choisie avant la création du jeu.
+#[tauri::command]
+pub async fn steam_preview(
+    state: State<'_, AppState>,
+    app_id: u32,
+) -> Result<SteamPreviewDto, String> {
+    let settings = lock(&state.library).settings.clone();
+    blocking(move || {
+        let metadata = artwork::metadata(&artwork::http(), app_id, &settings)?;
+        Ok(SteamPreviewDto {
+            app_id,
+            developer: metadata.developer,
+            genres: metadata.genres,
+            released: metadata.released,
+            description: metadata.description,
+        })
+    })
+    .await
+}
+
 /// Lie un jeu à sa fiche Steam : AppID, identifiant SteamGridDB, métadonnées et
 /// illustrations manquantes. Aucune valeur déjà saisie n'est remplacée.
 #[tauri::command]

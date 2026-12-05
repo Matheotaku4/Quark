@@ -17,27 +17,74 @@ function bindModel(root, model, onChange) {
   });
 }
 const bind = (k, extra = "") => `data-k="${k}" ${extra}`;
-const fieldsFor = (g = {}) => `${lab(t("add.name"), inp("f-name", g.name))}
-  ${lab(t("add.exe"), `<div class="row2">${inp("f-exe", g.exe, t("add.exePlaceholder"))}<button class="btn sec sm" id="browse">${esc(t("add.browse"))}</button></div>`)}${lab(t("add.args"), inp("f-args", g.args))}`;
 const wireBrowse = () => { const b = $("#browse"); b && (b.onclick = () => run(async () => { const p = await invoke("pick_executable"); if (p) $("#f-exe").value = p; })); };
 
+let addSearchTimer;
 function addModal(initialName = "") {
-  modal(`<h2>${esc(t("add.title"))}</h2>${fieldsFor({ name: initialName })}<div class="row2"><button class="btn sec sm" id="scan-open">${ic("search")}${esc(t("scan.title"))}</button><button class="btn sec sm" id="web-open">${ic("ext")}${esc(t("web.title"))}</button></div>${foot(t("add.submit"))}`); wireBrowse();
+  let selected = null;
+  let hits = [];
+  modal(`<h2>${esc(t("add.title"))}</h2>
+    ${lab(t("add.name"), inp("f-name", initialName, t("add.name")))}
+    <div class="hint">${esc(t("add.steamHint"))}</div>
+    <div class="steamlist" id="add-steam-list"></div>
+    <div class="row2">${lab(t("overview.developer"), inp("f-dev"))}${lab(t("overview.released"), inp("f-rel"))}</div>
+    ${lab(t("overview.genres"), inp("f-gen"))}
+    ${lab(t("add.exe"), `<div class="row2">${inp("f-exe", "", t("add.exePlaceholder"))}<button class="btn sec sm" id="browse">${esc(t("add.browse"))}</button></div>`)}
+    ${lab(t("add.args"), inp("f-args"))}
+    ${lab(t("overview.about"), `<textarea id="f-desc"></textarea>`)}
+    <div class="row2"><button class="btn sec sm" id="scan-open">${ic("search")}${esc(t("scan.title"))}</button><button class="btn sec sm" id="web-open">${ic("ext")}${esc(t("web.title"))}</button></div>
+    ${foot(t("add.next"))}`);
+  wireBrowse();
   const scan = $("#scan-open"); scan && (scan.onclick = scanModal);
   const web = $("#web-open"); web && (web.onclick = () => webSearchModal());
+  const name = $("#f-name"), list = $("#add-steam-list");
+  let sequence = 0;
+  const wirePick = () => $$("[data-steam-pick]", list).forEach((button) => (button.onclick = () => {
+    const hit = hits.find((item) => item.appId === +button.dataset.steamPick);
+    if (hit) pick(hit);
+  }));
+  const pick = (hit) => run(async () => {
+    selected = hit;
+    name.value = hit.name;
+    list.innerHTML = steamPickList(hits, hit.appId);
+    wirePick();
+    const preview = await invoke("steam_preview", { appId: hit.appId }).catch(() => null);
+    if (!preview || selected !== hit) return;
+    $("#f-dev").value = preview.developer || "";
+    $("#f-rel").value = preview.released || "";
+    $("#f-gen").value = (preview.genres || []).join(", ");
+    $("#f-desc").value = preview.description || "";
+  });
+  const search = async () => {
+    const query = name.value.trim();
+    if (query.length < 2) { hits = []; selected = null; list.innerHTML = ""; return; }
+    const current = ++sequence;
+    list.innerHTML = `<div class="dim">${esc(t("log.loading"))}</div>`;
+    const found = await invoke("steam_search", { query }).catch(() => []);
+    if (current !== sequence) return;
+    hits = found;
+    list.innerHTML = hits.length ? steamPickList(hits, selected?.appId ?? null) : `<div class="dim">${esc(t("steam.none"))}</div>`;
+    wirePick();
+  };
+  name.oninput = () => { selected = null; clearTimeout(addSearchTimer); addSearchTimer = setTimeout(search, 300); };
+  if (initialName.trim().length >= 2) search();
   $("#ok").onclick = () => run(async () => {
     const exe = $("#f-exe").value.trim(); if (!exe) return toast(t("add.exeRequired"), true);
-    const title = $("#f-name").value.trim();
+    const title = name.value.trim();
     let g = await invoke("add_game", { name: title, exe });
     if ($("#f-args").value.trim()) g = await invoke("update_game", { id: g.id, args: $("#f-args").value });
-    setGame(g); closeModal(); app.f = { status: "", genre: "", tag: "", fav: false }; app.query = ""; $("#q").value = ""; app.view = "library"; renderAll(); select(g.id); toast(t("toast.added"));
-    // La recherche Steam part après validation : quitter le champ Nom ne
-    // crée plus un jeu orphelin.
-    if (title.length >= 2) steamModal(g.id, title);
-    // Illustrations en arrière-plan : la fiche se remplit sans retarder l'ajout.
-    invoke("artwork_fetch", { id: g.id, query: null })
-      .then((full) => { setGame(full); renderAll(); })
-      .catch(() => {});
+    if (selected) {
+      const genres = $("#f-gen").value.split(",").map((genre) => genre.trim()).filter(Boolean);
+      g = await invoke("patch_game_raw", { id: g.id, patch: {
+        steam_app_id: selected.appId,
+        developer: $("#f-dev").value,
+        released: $("#f-rel").value,
+        genres,
+        description: $("#f-desc").value,
+      }});
+    }
+    setGame(g); app.sel = g.id; app.open = true;
+    customizeModal(true);
   });
 }
 
@@ -204,13 +251,16 @@ function logModal() {
 }
 
 // ---------- Personnaliser : illustrations, notes, tags ----------
-function customizeModal() {
+function customizeModal(draft = false) {
   const id = app.sel;
-  let tab = "meta";
+  let tab = draft ? "images" : "meta";
+  let draftFetched = false;
+  let alive = true;
   const art = (g, k, l, url) => `<div class="art"><div class="thumb${url ? " has" : ""}" id="th-${k}" style="${url ? `background-image:url('${esc(url)}')` : ""}">${url ? "" : `<span class="artph">${ic("image")}</span>`}</div><button class="btn sec sm" data-art="${k}">${esc(l)}</button></div>`;
   const draw = () => {
+    if (!alive) return;
     const g = game(id); if (!g) return;
-    const tabs = `<div class="tabs sm"><button data-cust="meta" class="${tab === "meta" ? "on" : ""}">${esc(t("customize.metadata"))}</button><button data-cust="images" class="${tab === "images" ? "on" : ""}">${esc(t("customize.images"))}</button></div>`;
+    const tabs = draft ? "" : `<div class="tabs sm"><button data-cust="meta" class="${tab === "meta" ? "on" : ""}">${esc(t("customize.metadata"))}</button><button data-cust="images" class="${tab === "images" ? "on" : ""}">${esc(t("customize.images"))}</button></div>`;
     const body = tab === "images"
       ? `<div class="arts">${art(g, "cover", t("detail.changeCover"), g.coverUrl)}${art(g, "hero", t("detail.changeHero"), g.heroUrl)}${art(g, "logo", t("x.logo"), g.logoUrl)}${art(g, "icon", t("x.icon"), g.iconUrl)}</div>
         ${lab(t("art.search"), `<div class="row2"><input type="text" id="art-q" value="${esc(g.name)}"><button class="btn sec sm" id="art-auto">${ic("search")}${esc(t("art.auto"))}</button><button class="btn sec sm" id="art-find">${esc(t("art.choose"))}</button></div>`)}
@@ -218,8 +268,21 @@ function customizeModal() {
       : `${lab(t("add.name"), inp("c-name", g.name))}<div class="row2">${lab(t("overview.developer"), inp("c-dev", g.developer))}${lab(t("overview.released"), inp("c-rel", g.released))}</div>
         ${lab(t("overview.genres"), inp("c-gen", g.genres.join(", ")))}${lab(t("overview.tags"), inp("c-tags", g.tags.join(", ")))}
         ${lab(t("overview.about"), `<textarea id="c-desc">${esc(g.description)}</textarea>`)}${lab(t("tab.notes"), `<textarea id="c-notes" placeholder="${esc(t("notes.placeholder"))}">${esc(g.notes)}</textarea>`)}`;
-    modal(`<h2>${esc(t("x.customize"))}</h2>${tabs}${body}${foot(tab === "images" ? t("x.close") : t("x.save"))}`, true);
+    modal(`<h2>${esc(draft ? t("add.imagesTitle") : t("x.customize"))}</h2>${draft ? `<p class="hint">${esc(t("add.imagesHint"))}</p>` : ""}${tabs}${body}${foot(draft ? t("add.add") : (tab === "images" ? t("x.close") : t("x.save")))}`, true);
     const root = $("#modal");
+    if (draft) {
+      const discard = async () => {
+        alive = false;
+        await invoke("remove_game", { id, deleteFolder: false, folder: null }).catch(() => {});
+        closeModal(); app.sel = null;
+        app.data = await invoke("bootstrap_data").catch(() => app.data);
+        renderAll();
+      };
+      const cancel = root.querySelector('[data-act="close"]');
+      cancel && (cancel.onclick = (event) => { event.stopPropagation(); run(discard); });
+      const scrim = root.querySelector(".scrim");
+      scrim && (scrim.onclick = (event) => { if (event.target === scrim) { event.stopPropagation(); run(discard); } });
+    }
     $$("[data-cust]", root).forEach((b) => (b.onclick = () => { tab = b.dataset.cust; draw(); }));
     const list = (s) => s.split(",").map((x) => x.trim()).filter(Boolean);
     if (tab === "meta") {
@@ -229,7 +292,11 @@ function customizeModal() {
       });
       return;
     }
-    $("#ok").onclick = closeModal;
+    $("#ok").onclick = draft ? () => { alive = false; closeModal(); renderAll(); select(id); toast(t("toast.added")); } : closeModal;
+    if (draft && !draftFetched) {
+      draftFetched = true;
+      run(async () => { setGame(await invoke("artwork_fetch", { id, query: null })); draw(); renderAll(); });
+    }
     const auto = $("#art-auto"); auto && (auto.onclick = () => run(async () => {
       auto.disabled = true;
       try { setGame(await invoke("artwork_fetch", { id, query: $("#art-q").value.trim() || null })); draw(); renderAll(); toast(t("toast.saved")); }

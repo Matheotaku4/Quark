@@ -37,7 +37,7 @@ const acts = {
 };
 
 let ctxGame = null;
-function closeContextMenu() { const m = $("#ctxmenu"); ctxGame = null; if (m) { m.hidden = true; m.innerHTML = ""; } }
+function closeContextMenu() { const m = $("#ctxmenu"); ctxGame = null; document.body.classList.remove("ctx-open"); if (m) { m.hidden = true; m.innerHTML = ""; } }
 function showContextMenu(event, g) {
   event.preventDefault();
   ctxGame = g.id;
@@ -54,6 +54,7 @@ function showContextMenu(event, g) {
     <div class="ctxsub" hidden>${ST_ORDER.map((s) => `<button data-ctx="status:${s}" class="${g.status === s ? "on" : ""}"><span>${esc(t("status." + s))}</span></button>`).join("")}</div>
     <div class="ctxsep"></div>${item("remove", "trash", t("x.remove"))}`;
   m.hidden = false;
+  document.body.classList.add("ctx-open");
   const r = m.getBoundingClientRect();
   m.style.left = `${Math.min(event.clientX, innerWidth - r.width - 8)}px`;
   m.style.top = `${Math.min(event.clientY, innerHeight - r.height - 8)}px`;

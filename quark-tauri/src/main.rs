@@ -94,17 +94,6 @@ fn tray_labels(language: UiLanguage) -> (&'static str, &'static str) {
     }
 }
 
-fn tray_recent_label(language: UiLanguage) -> &'static str {
-    match language {
-        UiLanguage::French => "Jeux récents",
-        UiLanguage::English => "Recent games",
-        UiLanguage::Spanish => "Juegos recientes",
-        UiLanguage::German => "Zuletzt gespielt",
-        UiLanguage::Portuguese => "Jogos recentes",
-        UiLanguage::Russian => "Недавние игры",
-    }
-}
-
 struct QuarkTray {
     app: AppHandle,
     visible: Arc<AtomicBool>,
@@ -146,7 +135,7 @@ impl ksni::Tray for QuarkTray {
     }
 
     fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
-        use ksni::menu::{StandardItem, SubMenu};
+        use ksni::menu::StandardItem;
         let (language, recent) = {
             let state = self.app.state::<AppState>();
             let library = lock(&state.library);
@@ -173,32 +162,25 @@ impl ksni::Tray for QuarkTray {
             .into(),
             ksni::MenuItem::Separator,
         ];
-        if !recent.is_empty() {
-            let submenu = recent
-                .into_iter()
-                .map(|(id, name)| {
-                    StandardItem {
-                        label: name,
-                        activate: Box::new(move |this: &mut Self| {
-                            let app = this.app.clone();
-                            let id = id.clone();
-                            run_on_main(&this.app, move || launch_from_tray(app, id));
-                        }),
-                        ..Default::default()
-                    }
-                    .into()
-                })
-                .collect();
+        let has_recent = !recent.is_empty();
+        for (id, name) in recent {
             items.push(
-                SubMenu {
-                    label: tray_recent_label(language).to_string(),
-                    submenu,
+                StandardItem {
+                    label: name,
+                    icon_name: "media-playback-start".to_string(),
+                    activate: Box::new(move |this: &mut Self| {
+                        let app = this.app.clone();
+                        let id = id.clone();
+                        run_on_main(&this.app, move || launch_from_tray(app, id));
+                    }),
                     ..Default::default()
                 }
                 .into(),
             );
         }
-        items.push(ksni::MenuItem::Separator);
+        if has_recent {
+            items.push(ksni::MenuItem::Separator);
+        }
         items.push(
             StandardItem {
                 label: quit.to_string(),
@@ -2828,6 +2810,7 @@ fn main() {
             features::artwork_candidates,
             features::artwork_choose,
             features::steam_search,
+            features::steam_preview,
             features::game_link_steam,
             features::steam_metadata,
             extras::game_achievements,

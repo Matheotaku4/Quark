@@ -248,7 +248,7 @@ input[type=checkbox]{accent-color:var(--accent);width:15px;height:15px}
 .ck input[type=checkbox]:checked,.dllrow input[type=checkbox]:checked{background:var(--accent);border-color:var(--accent)}
 .ck input[type=checkbox]:checked::after,.dllrow input[type=checkbox]:checked::after{content:"";position:absolute;left:5px;top:2px;width:4px;height:9px;border:solid var(--on-accent);border-width:0 2px 2px 0;transform:rotate(45deg)}
 /* ---------- menu contextuel ---------- */
-.ctxmenu{position:fixed;z-index:90;width:232px;padding:6px;background:var(--surface);border:1px solid var(--border);border-radius:12px;box-shadow:0 18px 50px #000c}
+.ctxmenu{position:fixed;z-index:1000;width:232px;padding:6px;background:var(--surface);border:1px solid var(--border);border-radius:12px;box-shadow:0 18px 50px #000c}
 .ctxmenu button{display:flex;align-items:center;gap:10px;width:100%;padding:8px 10px;border-radius:8px;text-align:left;color:var(--text-dim);font-size:13px}
 .ctxmenu button:hover,.ctxmenu button.on{background:var(--surface-hover);color:var(--text)}
 .ctxmenu .ic{width:15px;height:15px}
@@ -257,6 +257,8 @@ input[type=checkbox]{accent-color:var(--accent);width:15px;height:15px}
 .ctxdot{width:7px;height:7px;border-radius:50%;flex:none}
 /* ---------- défilement ---------- */
 .list,.sheet{scrollbar-width:thin;scrollbar-color:var(--border) transparent}
+body.ctx-open .list,body.ctx-open .sheet{scrollbar-width:none}
+body.ctx-open .list::-webkit-scrollbar,body.ctx-open .sheet::-webkit-scrollbar{display:none}
 
 /* ---------- mode Deck / manette ---------- */
 body.deck #top{height:68px;padding-left:24px;gap:32px}
