@@ -1,54 +1,52 @@
-# Quark 2.2.9 — manette, sauvegardes et fin de session
+# Quark 2.3.0 — profils, installateurs et entretien
 
 <!-- release-gallery:start -->
 <!-- release-gallery:end -->
 
-## Corrections
+## Nouveautés
 
-- **La manette ne touche plus à la partie.** Quark ignore les événements quand
-  la fenêtre n'a pas le focus ou qu'un jeu tourne. Le bouton « play » ouvre une
-  confirmation d'arrêt au lieu de tuer le jeu, et une direction tenue répète le
-  déplacement.
-- **Les sauvegardes automatiques reviennent.** Les instantanés Ludusavi avant
-  lancement et après la session, ainsi que la synchronisation cloud à la sortie
-  du jeu et après une installation, sont branchés.
-- **Une bibliothèque illisible le dit.** Un bandeau affiche l'erreur et le
-  chemin de la configuration, et aucun enregistrement n'écrase le fichier.
-- **Le scan de dossier est honnête.** Les jeux déjà présents sont marqués et
-  décochés, le plafond de 50 résultats est annoncé, et l'ajout utilise la liste
-  affichée au lieu de relancer un scan qui décalait les index.
-- **Plus de jeu orphelin.** Quitter le champ Nom ne crée plus de fiche ; la
-  recherche Steam part à la validation du formulaire.
-- **Les erreurs réseau expirent.** Un échec de médias, succès, actualités ou
-  extras est retenté, et changer une clé API ou un compte de boutique vide les
-  caches.
-- **Le russe revient.** La racine du catalogue existe avant ses compléments, ce
-  qui restaure `pv.*`, `web.*`, `scan.*` et le bandeau de bibliothèque.
-- **Fin de session plus sûre.** Le groupe de processus est suivi, Proton utilise
-  `waitforexitandrun`, le temps de jeu est enregistré chaque minute, le jeu
-  ignore `SIGPIPE` à la fermeture des journaux, et l'arrêt passe par `SIGTERM`
-  puis `SIGKILL`.
-- **Clavier et sortie.** `Ctrl+Q` quitte, `Ctrl+F` ouvre la recherche, Entrée
-  sur un bouton focalisé ne lance plus le jeu, et le menu Deck ferme vraiment
-  Quark.
+- **Sauvegardes GOG détectées.** Quark lit les préfixes GOG pour proposer les
+  dossiers de sauvegarde, mémorise le choix et accepte un chemin manuel. La
+  détection demande un préfixe déjà initialisé.
+- **Médias et métadonnées RAWG.** Les jeux non Steam peuvent récupérer visuels,
+  genres, descriptions et dates de sortie. La clé API est facultative, reste
+  locale, et les résultats affichent l'attribution RAWG.
+- **Installateurs `.exe` et `.msi`.** Ils s'exécutent dans le préfixe du jeu,
+  avec journal, annulation et choix de l'exécutable créé. Un `.msi` nécessite
+  `msiexec.exe` dans le préfixe.
+- **Profils de lancement réutilisables.** Arguments, variables d'environnement,
+  Proton et options sont enregistrés une fois puis appliqués à un ou plusieurs
+  jeux. Le préfixe et l'exécutable ne sont jamais modifiés.
+- **Entretien des préfixes et caches.** Les réglages listent les préfixes
+  orphelins, les jeux à vérifier et les caches de shaders. La suppression est
+  confinée aux dossiers gérés par Quark, et un contrôle par jeu détaille
+  l'exécutable, l'installation, le préfixe et le cache.
+- **Jeux récents dans le tray.** Le menu de clic droit propose jusqu'à cinq jeux
+  récents. Le clic gauche continue seulement d'afficher ou masquer Quark.
 
-## Changements
+## Limites connues
 
-- La langue de l'interface suit la locale du bureau au premier lancement.
-- Les clés API Steam et itch.io sont masquées dans les formulaires.
-- Les tailles de sauvegarde utilisent o/Ko/Mo/Go en français et B/KB/MB/GB
-  dans les autres langues.
-- Les dossiers de sauvegarde personnalisés sont listés et peuvent être retirés.
+- La détection GOG ne fonctionne pas sur un préfixe absent ou non initialisé ;
+  le chemin manuel reste disponible.
+- RAWG nécessite une clé API personnelle. Sans clé, les jeux non Steam gardent
+  leurs visuels locaux.
+- Les installateurs `.msi` supposent `msiexec.exe` présent dans le préfixe.
+- Les jeux récents du tray ne sont proposés que si leur exécutable existe et
+  qu'au moins une édition est installée.
 
 ## Vérifications
 
-- `cargo test --locked` : 369 tests verts, 3 ignorés.
+- `cargo fmt --all -- --check` passe.
+- `cargo clippy --workspace --all-targets --locked -- -D warnings` passe.
+- `cargo test --workspace --locked` : 395 tests verts, 3 ignorés.
+- `cargo fmt --manifest-path quark-tauri/Cargo.toml --check` passe.
+- `cargo clippy --manifest-path quark-tauri/Cargo.toml --all-targets --locked -- -D warnings` passe.
 - `cargo test --manifest-path quark-tauri/Cargo.toml --locked` : 17 tests verts.
-- `cargo clippy --all-targets --locked -- -D warnings` passe sur les deux crates.
+- `node --check` passe sur les fichiers JavaScript.
 - `node --test ui-tests/*.test.mjs` : 12 tests verts.
-- `node --check` passe sur les fichiers JavaScript modifiés.
-- Les catalogues i18n se chargent avec les six racines et les clés russes.
-- `tools/check-version.sh` confirme la version 2.2.9 partout.
+- `tools/check-version.sh` confirme la version 2.3.0 partout.
 
-L'interface n'a pas été lancée : l'environnement n'a ni serveur X ni mpv. Le
-parcours manuel reste à faire sur une machine de bureau.
+Les contrôles manuels restants sont décrits dans
+[`docs/verification/2.3.0/README.md`](verification/2.3.0/README.md) : clic
+gauche et droit du tray, installateur graphique, RAWG avec une vraie clé et GOG
+avec un vrai préfixe.

@@ -4,7 +4,9 @@
 
 use super::{game_dto, lock, persist, AppState, GameDto};
 use quark::config::{Game, LaunchProfile, Settings};
-use quark::{artwork, disk, extensions, howlongtobeat, maintenance, news, proton, protondb, update};
+use quark::{
+    artwork, disk, extensions, howlongtobeat, maintenance, news, proton, protondb, update,
+};
 use serde::Serialize;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -551,7 +553,10 @@ pub async fn maintenance_report(state: State<'_, AppState>) -> Result<Maintenanc
 }
 
 #[tauri::command]
-pub async fn maintenance_clear_cache(state: State<'_, AppState>, id: String) -> Result<u64, String> {
+pub async fn maintenance_clear_cache(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<u64, String> {
     let (game, settings) = {
         let library = lock(&state.library);
         let game = library

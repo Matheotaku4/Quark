@@ -441,6 +441,14 @@ pub async fn game_playtime(state: State<'_, AppState>, id: String) -> Result<u64
         .map_err(|error| error.to_string())?
 }
 
+type MediaFetch = (
+    media::GameMedia,
+    &'static str,
+    Option<&'static str>,
+    Option<&'static str>,
+    Option<u64>,
+);
+
 #[tauri::command]
 pub async fn game_media(state: State<'_, AppState>, id: String) -> Result<MediaDto, String> {
     let (steam_app_id, rawg_id, rawg_key, language, country, game_name) = {
@@ -458,7 +466,7 @@ pub async fn game_media(state: State<'_, AppState>, id: String) -> Result<MediaD
         )
     };
     let (result, source, attribution, attribution_url, rawg_id) =
-        tauri::async_runtime::spawn_blocking(move || -> Result<(media::GameMedia, &'static str, Option<&'static str>, Option<&'static str>, Option<u64>), String> {
+        tauri::async_runtime::spawn_blocking(move || -> Result<MediaFetch, String> {
             let client = artwork::http();
             if let Some(app_id) = steam_app_id {
                 if let Ok(steam) = media::fetch(&client, app_id, &language, &country) {
@@ -467,8 +475,9 @@ pub async fn game_media(state: State<'_, AppState>, id: String) -> Result<MediaD
                     }
                 }
             }
-            let key = rawg::require_key(&rawg_key)
-                .map_err(|_| "Ajoute une clé RAWG dans les paramètres pour les jeux non Steam.".to_string())?;
+            let key = rawg::require_key(&rawg_key).map_err(|_| {
+                "Ajoute une clé RAWG dans les paramètres pour les jeux non Steam.".to_string()
+            })?;
             let id = match rawg_id {
                 Some(id) => id,
                 None => rawg::search(&client, key, &game_name)?
@@ -559,11 +568,10 @@ pub async fn rawg_search(
     if query.is_empty() {
         return Ok(Vec::new());
     }
-    let hits = tauri::async_runtime::spawn_blocking(move || {
-        rawg::search(&artwork::http(), &key, &query)
-    })
-    .await
-    .map_err(|error| error.to_string())??;
+    let hits =
+        tauri::async_runtime::spawn_blocking(move || rawg::search(&artwork::http(), &key, &query))
+            .await
+            .map_err(|error| error.to_string())??;
     Ok(hits
         .into_iter()
         .map(|hit| RawgHitDto {
@@ -582,11 +590,10 @@ pub async fn game_link_rawg(
     rawg_id: u64,
 ) -> Result<GameDto, String> {
     let key = lock(&state.library).settings.rawg_api_key.clone();
-    let fetched = tauri::async_runtime::spawn_blocking(move || {
-        rawg::game(&artwork::http(), &key, rawg_id)
-    })
-    .await
-    .map_err(|error| error.to_string())??;
+    let fetched =
+        tauri::async_runtime::spawn_blocking(move || rawg::game(&artwork::http(), &key, rawg_id))
+            .await
+            .map_err(|error| error.to_string())??;
     let needs_cover = lock(&state.library)
         .get(&id)
         .is_some_and(|game| game.artwork.cover.is_none());
@@ -633,11 +640,10 @@ pub async fn game_metadata_fetch(
                 .ok_or_else(|| "Associe d'abord une fiche RAWG.".to_string())?,
         )
     };
-    let fetched = tauri::async_runtime::spawn_blocking(move || {
-        rawg::game(&artwork::http(), &key, rawg_id)
-    })
-    .await
-    .map_err(|error| error.to_string())??;
+    let fetched =
+        tauri::async_runtime::spawn_blocking(move || rawg::game(&artwork::http(), &key, rawg_id))
+            .await
+            .map_err(|error| error.to_string())??;
     let needs_cover = lock(&state.library)
         .get(&id)
         .is_some_and(|game| game.artwork.cover.is_none());
@@ -791,34 +797,34 @@ pub fn save_detect(
     let game = library
         .get(&id)
         .ok_or_else(|| "Jeu introuvable.".to_string())?;
-    let record = provider_record(&library, &id)
-        .ok_or_else(|| "Les sauvegardes détectées demandent une installation de boutique vérifiée.".to_string())?;
+    let record = provider_record(&library, &id).ok_or_else(|| {
+        "Les sauvegardes détectées demandent une installation de boutique vérifiée.".to_string()
+    })?;
     let prefix = game.wine_prefix_path(&library.settings);
     if !prefix.join("drive_c").is_dir() {
         return Err("Lance le jeu une fois pour créer son préfixe, puis réessaie.".to_string());
     }
     let current = cloud_saves::save_path_for(Some(game), &record);
-    let presets = quark::gog_saves::load_presets(&config::config_dir().join("gog-save-presets.json"));
-    Ok(quark::gog_saves::candidates(&game.name, &prefix, current.as_deref(), &presets)
-        .into_iter()
-        .map(|candidate| SaveCandidateDto {
-            label: candidate
-                .path
-                .file_name()
-                .map(|name| name.to_string_lossy().to_string())
-                .unwrap_or_else(|| candidate.path.display().to_string()),
-            path: candidate.path.display().to_string(),
-            source: candidate.source.key().to_string(),
-        })
-        .collect())
+    let presets =
+        quark::gog_saves::load_presets(&config::config_dir().join("gog-save-presets.json"));
+    Ok(
+        quark::gog_saves::candidates(&game.name, &prefix, current.as_deref(), &presets)
+            .into_iter()
+            .map(|candidate| SaveCandidateDto {
+                label: candidate
+                    .path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().to_string())
+                    .unwrap_or_else(|| candidate.path.display().to_string()),
+                path: candidate.path.display().to_string(),
+                source: candidate.source.key().to_string(),
+            })
+            .collect(),
+    )
 }
 
 #[tauri::command]
-pub fn save_set_path(
-    state: State<'_, AppState>,
-    id: String,
-    path: String,
-) -> Result<(), String> {
+pub fn save_set_path(state: State<'_, AppState>, id: String, path: String) -> Result<(), String> {
     let path = PathBuf::from(config::expand_tilde(&path));
     if !path.is_absolute() {
         return Err("Le dossier de sauvegarde doit être absolu.".to_string());

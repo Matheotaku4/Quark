@@ -66,7 +66,10 @@ pub fn orphan_prefixes_in(root: &Path, lib: &Library) -> Vec<PrefixInfo> {
     let Ok(entries) = std::fs::read_dir(root) else {
         return Vec::new();
     };
-    let referenced: Vec<PathBuf> = referenced_prefixes(lib).iter().map(|p| canonical(p)).collect();
+    let referenced: Vec<PathBuf> = referenced_prefixes(lib)
+        .iter()
+        .map(|p| canonical(p))
+        .collect();
     entries
         .flatten()
         .filter_map(|entry| {
@@ -99,15 +102,15 @@ pub fn missing_games(lib: &Library) -> Vec<MissingGame> {
             reasons.push("Exécutable introuvable".to_string());
         }
         if let Some(installation) = game.active_installation() {
-            if let Some(path) = installation
+            let missing_dir = installation
                 .path
                 .as_deref()
                 .map(str::trim)
                 .filter(|path| !path.is_empty())
-            {
-                if !Path::new(&config::expand_tilde(path)).is_dir() {
-                    reasons.push("Dossier d'installation introuvable".to_string());
-                }
+                .map(|path| !Path::new(&config::expand_tilde(path)).is_dir())
+                .unwrap_or(false);
+            if missing_dir {
+                reasons.push("Dossier d'installation introuvable".to_string());
             }
             if !installation.installed {
                 reasons.push("Édition marquée absente".to_string());
@@ -300,7 +303,8 @@ mod tests {
         let root = std::env::temp_dir().join(format!("quark-maint-out-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
-        let outside = std::env::temp_dir().join(format!("quark-maint-outside-{}", std::process::id()));
+        let outside =
+            std::env::temp_dir().join(format!("quark-maint-outside-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&outside);
         std::fs::create_dir_all(&outside).unwrap();
         let lib = Library::default();

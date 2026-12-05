@@ -76,7 +76,10 @@ fn initialize_prefix(
         boot.proton = ProtonMode::Runtime(runtime.key.clone());
         let resolved = proton::resolve_with(&boot, settings, runtimes, Tools::detect())?;
         run_proton(&resolved)?;
-        if prefix.join("drive_c/windows/system32/msiexec.exe").is_file() {
+        if prefix
+            .join("drive_c/windows/system32/msiexec.exe")
+            .is_file()
+        {
             return Ok(());
         }
     }
@@ -132,23 +135,38 @@ mod tests {
 
     #[test]
     fn un_exe_est_reconnu() {
-        assert_eq!(kind(Path::new("/tmp/setup.exe")).unwrap(), InstallerKind::Exe);
+        assert_eq!(
+            kind(Path::new("/tmp/setup.exe")).unwrap(),
+            InstallerKind::Exe
+        );
     }
 
     #[test]
     fn un_msi_est_reconnu() {
-        assert_eq!(kind(Path::new("/tmp/setup.MSI")).unwrap(), InstallerKind::Msi);
+        assert_eq!(
+            kind(Path::new("/tmp/setup.MSI")).unwrap(),
+            InstallerKind::Msi
+        );
     }
 
     #[test]
     fn un_chemin_linux_devient_un_chemin_z() {
-        assert_eq!(windows_path(Path::new("/home/moi/Setup.msi")), r"Z:\home\moi\Setup.msi");
+        assert_eq!(
+            windows_path(Path::new("/home/moi/Setup.msi")),
+            r"Z:\home\moi\Setup.msi"
+        );
     }
 
     #[test]
     fn un_msi_sans_msiexec_est_refuse() {
         let game = Game::new("Test", "/tmp/setup.msi");
-        let error = resolve(&game, &Settings::default(), &[], Path::new("/tmp/setup.msi")).unwrap_err();
+        let error = resolve(
+            &game,
+            &Settings::default(),
+            &[],
+            Path::new("/tmp/setup.msi"),
+        )
+        .unwrap_err();
         assert!(error.contains("msiexec"));
     }
 }

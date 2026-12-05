@@ -20,10 +20,10 @@ use quark::config::{
     self, AssetKind, Game, GameStatus, Library, PlaySession, ProtonMode, Settings, ThemeMode,
     UiLanguage,
 };
+use quark::installer;
 use quark::proton;
 use quark::providers as core_providers;
 use quark::session::{self, Session};
-use quark::installer;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -2495,10 +2495,12 @@ async fn installer_run(
         let runtimes = proton::detect_runtimes();
         let resolved = installer::resolve(&game, &settings, &runtimes, &path)?;
         session::run_logged_with(&id_for_job, &resolved, |pid| {
-            app_for_pid.state::<AppState>().installers.lock().unwrap_or_else(|poison| poison.into_inner()).insert(
-                id_for_pid,
-                InstallerProcess { pid, started },
-            );
+            app_for_pid
+                .state::<AppState>()
+                .installers
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .insert(id_for_pid, InstallerProcess { pid, started });
         })
     })
     .await
