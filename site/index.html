@@ -235,7 +235,7 @@ h1:"Vos jeux. <span>Un seul lanceur.</span>",lead:"Quark réunit jeux locaux, St
 dl:"Télécharger",how:"Installation",fine:"Gratuit et open source · licence MIT · Linux x86_64",
 f1:"boutiques, une bibliothèque",f2:"thèmes sombres",f3:"langues d’interface",f4:"télémétrie",
 e1:"L’essentiel",t1:"Tout autour du jeu. Rien devant.",
-nw:"Nouveau",bn:"2.3.2 : ajout simplifié, sécurité réseau et archives →",fin:"Prêt à lancer ?",finp:"Une archive, une bibliothèque, zéro télémétrie. Quark s’efface dès que le jeu démarre.",
+nw:"Nouveau",bn:"2.3.2 : AppImage, mise à jour interne et durcissement →",fin:"Prêt à lancer ?",finp:"Une AppImage, une bibliothèque, zéro télémétrie. Quark s’efface dès que le jeu démarre.",
 c1t:"Une seule bibliothèque",c1:"Dossiers locaux et jeux de boutiques partagent jaquettes, notes, tags, statut et temps de jeu. Un jeu en plusieurs éditions reste une seule entrée, avec ses installations, ses vues enregistrées et ses statistiques.",
 c2t:"Steam, Epic, GOG, itch.io",c2:"Lecture de Steam, connexion directe à Epic, GOG via gogdl, itch.io avec votre clé API. Vos comptes restent sur votre machine.",
 c3t:"Proton sans terminal",c3:"Runtime, préfixe, GameMode, MangoHud, gamescope, PRIME et wrapper par jeu, en cases à cocher.",
@@ -248,7 +248,7 @@ e2:"Un aperçu",t2:"Conçu pour qu’on y vive.",n2:"Captures réelles de l’in
 tab:{home:"Accueil",library:"Bibliothèque",game:"Fiche de jeu",store:"Boutique","my-games":"Mes jeux","site-search":"Recherche multi-sites",settings:"Réglages",onboarding:"Premier lancement"},
 e3:"Clavier d’abord",t3:"Rapide par défaut.",n3:"Tout est à un raccourci : cherchez un jeu ou un réglage, prenez une capture ou fermez un panneau sans quitter le jeu.",
 k1:"Recherche globale",k2:"Capture d’écran",k3:"Fermer un panneau",k4:"Rechercher",
-e4:"Démarrer",t4:"Une archive. Pas d’installeur.",n4:"Téléchargez, vérifiez, décompressez, lancez.",copy:"Copier",copied:"Copié ✓",
+e4:"Démarrer",t4:"Une AppImage. Pas d’installeur.",n4:"Téléchargez, vérifiez, rendez exécutable, lancez.",copy:"Copier",copied:"Copié ✓",
 t5:"Les petites lignes",
 q1:"Quark vend-il des jeux ?",a1:"Non. Il ouvre les pages des boutiques dans votre navigateur et n’achète jamais rien.",
 q2:"Y a-t-il de la télémétrie ?",a2:"Aucune. Sessions de boutiques et bibliothèque restent sur votre machine.",
@@ -259,7 +259,7 @@ h1:"Your games. <span>One quiet launcher.</span>",lead:"Quark gathers local game
 dl:"Download",how:"Install",fine:"Free and open source · MIT licence · Linux x86_64",
 f1:"stores, one library",f2:"dark themes",f3:"interface languages",f4:"telemetry",
 e1:"The essentials",t1:"Everything around the game. Nothing in front of it.",
-nw:"New",bn:"2.3.2: simpler add flow, network and archive hardening →",fin:"Ready to play?",finp:"One archive, one library, zero telemetry. Quark gets out of the way as soon as the game starts.",
+nw:"New",bn:"2.3.2: AppImage, built-in updates and hardening →",fin:"Ready to play?",finp:"One AppImage, one library, zero telemetry. Quark gets out of the way as soon as the game starts.",
 c1t:"One library",c1:"Local folders and store games share covers, notes, tags, status and playtime. A game with several editions stays one entry, with its installations, saved views and statistics.",
 c2t:"Steam, Epic, GOG, itch.io",c2:"Reads Steam, signs in to Epic directly, uses gogdl for GOG and your API key for itch.io. Accounts stay on your machine.",
 c3t:"Proton without a terminal",c3:"Per-game runtime, prefix, GameMode, MangoHud, gamescope, PRIME and wrapper command, in plain checkboxes.",
@@ -272,7 +272,7 @@ e2:"A closer look",t2:"Built to be lived in.",n2:"Real screenshots of the curren
 tab:{home:"Home",library:"Library",game:"Game page",store:"Store","my-games":"My games","site-search":"Site search",settings:"Settings",onboarding:"First launch"},
 e3:"Keyboard first",t3:"Fast by default.",n3:"Everything is a shortcut away: find a game or a setting, take a screenshot or close a panel without leaving the game.",
 k1:"Global search",k2:"Screenshot",k3:"Close a panel",k4:"Search",
-e4:"Get started",t4:"One archive. No installer.",n4:"Download, verify, unpack, run.",copy:"Copy",copied:"Copied ✓",
+e4:"Get started",t4:"One AppImage. No installer.",n4:"Download, verify, make executable, run.",copy:"Copy",copied:"Copied ✓",
 t5:"Small print, plainly",
 q1:"Does Quark sell games?",a1:"No. It opens store pages in your browser and never buys anything.",
 q2:"Does it send telemetry?",a2:"None. Store sessions and library data stay on your machine.",
@@ -283,10 +283,10 @@ const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 let lang=(()=>{try{const s=localStorage.getItem("q-lang");if(s)return s}catch(e){}return "en"})();
 let tab="library",ver="2.3.2",dlUrl="";
 const img=t=>`assets/${t}-${lang}.png`;
-function cmd(){const v=ver||"<version>";return `<span class="c"># ${lang==="fr"?"après téléchargement de l’archive":"after downloading the archive"}</span>
-sha256sum -c quark-${v}-linux-x86_64.tar.gz.sha256
-tar -xzf quark-${v}-linux-x86_64.tar.gz
-./quark/quark`}
+function cmd(){const v=ver||"<version>";return `<span class="c"># ${lang==="fr"?"après téléchargement de l’AppImage":"after downloading the AppImage"}</span>
+sha256sum -c quark-${v}-linux-x86_64.AppImage.sha256
+chmod +x quark-${v}-linux-x86_64.AppImage
+./quark-${v}-linux-x86_64.AppImage`}
 function render(){
   const d=D[lang];document.documentElement.lang=lang;
   $$("[data-i]").forEach(e=>e.innerHTML=d[e.dataset.i]);
@@ -303,7 +303,7 @@ document.addEventListener("click",e=>{
 $("#copy").addEventListener("click",async()=>{try{await navigator.clipboard.writeText($("#cmd").innerText.replace(/^#.*\n/,""));
   const b=$("#copy");b.textContent=D[lang].copied;setTimeout(()=>b.textContent=D[lang].copy,1600)}catch(e){}});
 fetch("https://api.github.com/repos/Matheotaku4/Quark/releases/latest").then(r=>r.ok?r.json():Promise.reject()).then(j=>{
-  ver=(j.tag_name||"").replace(/^v/,"");const a=(j.assets||[]).find(x=>/linux-x86_64\.tar\.gz$/.test(x.name));
+  ver=(j.tag_name||"").replace(/^v/,"");const a=(j.assets||[]).find(x=>/linux-x86_64\.AppImage$/.test(x.name))||(j.assets||[]).find(x=>/linux-x86_64\.tar\.gz$/.test(x.name));
   if(a)$$("#dl,#dl2").forEach(x=>x.href=a.browser_download_url);$("#ver").textContent=ver?"v"+ver:"";$("#cmd").innerHTML=cmd()}).catch(()=>{});
 const io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){e.target.classList.add("in");io.unobserve(e.target)}}),{threshold:.12});
 $$(".rv,.chips").forEach(e=>io.observe(e));

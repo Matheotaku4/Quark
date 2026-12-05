@@ -5,6 +5,13 @@ Le projet suit [SemVer](https://semver.org/lang/fr/).
 
 ## [2.3.2] - 2026-12-05
 
+### Ajouté
+
+- **AppImage et mise à jour interne.** Une AppImage x86_64 est publiée avec
+  chaque release. Lancée depuis ce fichier, Quark télécharge la nouvelle
+  AppImage, vérifie sa somme SHA-256 et sa signature minisign, remplace le
+  fichier atomiquement puis redémarre. L'archive `tar.gz` reste disponible.
+
 ### Modifié
 
 - **Ajout d'un jeu.** La modale ne garde que le nom, l'exécutable et les
