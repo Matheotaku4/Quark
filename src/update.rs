@@ -37,6 +37,26 @@ pub struct Asset {
 }
 
 const MAX_DECOMPRESSED: u64 = 256 * 1024 * 1024;
+const MAX_APPIMAGE: u64 = 256 * 1024 * 1024;
+
+/// Chemin de l'AppImage qui exécute ce processus, si `APPIMAGE` pointe vers un
+/// fichier réel. Une variable vide ou obsolète est ignorée.
+fn appimage_from_env(value: Option<std::ffi::OsString>) -> Option<PathBuf> {
+    let path = PathBuf::from(value?);
+    path.is_file().then_some(path)
+}
+
+pub fn running_appimage() -> Option<PathBuf> {
+    appimage_from_env(std::env::var_os("APPIMAGE"))
+}
+
+/// Fichier à remplacer : l'AppImage elle-même, ou le binaire de l'archive.
+pub fn update_target() -> Result<PathBuf, String> {
+    if let Some(path) = running_appimage() {
+        return Ok(path);
+    }
+    std::env::current_exe().map_err(|error| format!("Binaire courant introuvable : {error}"))
+}
 
 /// Mise à jour téléchargée et vérifiée, prête à remplacer le binaire courant.
 #[derive(Debug)]
@@ -58,6 +78,25 @@ impl Release {
     /// Archive `tar.gz` de la release, s'il y en a une.
     pub fn archive(&self) -> Option<&Asset> {
         self.assets.iter().find(|a| a.name.ends_with(".tar.gz"))
+    }
+
+    /// AppImage x86_64 de la release, s'il y en a une.
+    pub fn appimage(&self) -> Option<&Asset> {
+        self.assets.iter().find(|a| a.name.ends_with(".AppImage"))
+    }
+
+    /// Paquet adapté au mode d'exécution : AppImage si Quark tourne depuis une
+    /// AppImage, archive sinon.
+    pub fn package(&self, appimage: bool) -> Option<&Asset> {
+        if appimage {
+            self.appimage()
+        } else {
+            self.archive()
+        }
+    }
+
+    pub fn package_for_current(&self) -> Option<&Asset> {
+        self.package(running_appimage().is_some())
     }
 
     /// Somme SHA-256 publiée à côté de l'archive par le workflow de release.
@@ -306,9 +345,9 @@ pub fn can_replace(target: &Path) -> Result<(), String> {
         .map_err(|err| format!("le dossier du binaire n'est pas inscriptible : {err}"))
 }
 
-/// Télécharge l'archive, en extrait `quark/quark`, vérifie son architecture et
-/// sa version, puis l'écrit à côté du binaire courant sans le remplacer encore.
-/// Le nom `quark/quark` est celui produit par le workflow de release.
+/// Télécharge le paquet, en extrait `quark/quark` ou lit l'AppImage, vérifie son
+/// architecture et sa version, puis l'écrit à côté de la cible sans la remplacer
+/// encore. Le nom `quark/quark` est celui produit par le workflow de release.
 pub fn stage(
     client: &Client,
     release: &Release,
@@ -319,8 +358,20 @@ pub fn stage(
     can_replace(target)?;
     cleanup_archives(dir);
     let archive = download(client, release, asset, dir)?;
-    let tar_bytes = decompress_archive(&archive)?;
-    let bytes = crate::archive::extract_member(&tar_bytes, "quark/quark")?;
+    let bytes = if asset.name.ends_with(".AppImage") {
+        let size = std::fs::metadata(&archive)
+            .map_err(|err| format!("AppImage de mise à jour illisible : {err}"))?
+            .len();
+        if size > MAX_APPIMAGE {
+            let _ = std::fs::remove_file(&archive);
+            return Err("AppImage de mise à jour trop volumineuse".to_string());
+        }
+        std::fs::read(&archive)
+            .map_err(|err| format!("AppImage de mise à jour illisible : {err}"))?
+    } else {
+        let tar_bytes = decompress_archive(&archive)?;
+        crate::archive::extract_member(&tar_bytes, "quark/quark")?
+    };
     verify_elf_x86_64(&bytes)?;
 
     let parent = target
@@ -406,6 +457,7 @@ fn verify_binary_version(path: &Path, expected: &str) -> Result<(), String> {
     let output = std::process::Command::new(path)
         .arg("--version")
         .env("QUARK_NO_AUTO_UPDATE", "1")
+        .env("APPIMAGE_EXTRACT_AND_RUN", "1")
         .output()
         .map_err(|err| format!("le nouveau binaire ne démarre pas : {err}"))?;
     let first = String::from_utf8_lossy(&output.stdout)
@@ -488,7 +540,11 @@ pub fn cleanup_archives(dir: &Path) {
         if !entry.file_type().is_ok_and(|kind| kind.is_file()) {
             continue;
         }
-        if name.ends_with(".tar.gz") || name.ends_with(".sha256") || name.ends_with(".minisig") {
+        if name.ends_with(".tar.gz")
+            || name.ends_with(".AppImage")
+            || name.ends_with(".sha256")
+            || name.ends_with(".minisig")
+        {
             let _ = std::fs::remove_file(entry.path());
         }
     }
@@ -498,7 +554,7 @@ pub fn cleanup_archives(dir: &Path) {
 /// jour interrompue. Ne touche à rien si le binaire courant a disparu : la
 /// sauvegarde est alors le seul moyen de restaurer Quark.
 pub fn cleanup_stale() {
-    let Ok(target) = std::env::current_exe() else {
+    let Ok(target) = update_target() else {
         return;
     };
     if !target.is_file() {
@@ -541,6 +597,9 @@ pub fn automatic_update_allowed() -> bool {
     }
     if cfg!(debug_assertions) {
         return false;
+    }
+    if running_appimage().is_some() {
+        return true;
     }
     let Ok(exe) = std::env::current_exe() else {
         return false;
@@ -710,6 +769,58 @@ mod tests {
     }
 
     #[test]
+    fn choisit_le_paquet_selon_le_mode_d_execution() {
+        let release = Release {
+            tag_name: "v0.4.0".to_string(),
+            name: String::new(),
+            html_url: String::new(),
+            assets: vec![
+                Asset {
+                    name: "quark-0.4.0-linux-x86_64.tar.gz".to_string(),
+                    browser_download_url: "https://exemple/archive".to_string(),
+                    size: 8_000_000,
+                },
+                Asset {
+                    name: "quark-0.4.0-linux-x86_64.AppImage".to_string(),
+                    browser_download_url: "https://exemple/appimage".to_string(),
+                    size: 70_000_000,
+                },
+            ],
+        };
+        assert_eq!(
+            release.package(false).map(|asset| asset.name.as_str()),
+            Some("quark-0.4.0-linux-x86_64.tar.gz")
+        );
+        assert_eq!(
+            release.package(true).map(|asset| asset.name.as_str()),
+            Some("quark-0.4.0-linux-x86_64.AppImage")
+        );
+    }
+
+    #[test]
+    fn reconnait_l_appimage_qui_execute_le_processus() {
+        let dir = std::env::temp_dir().join(format!(
+            "quark-appimage-path-{}-{}",
+            std::process::id(),
+            crate::config::now_ts()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let appimage = dir.join("Quark-2.3.2-x86_64.AppImage");
+        std::fs::write(&appimage, b"appimage").unwrap();
+        assert_eq!(
+            appimage_from_env(Some(appimage.clone().into_os_string())),
+            Some(appimage)
+        );
+        assert_eq!(
+            appimage_from_env(Some(dir.join("absent.AppImage").into_os_string())),
+            None
+        );
+        assert_eq!(appimage_from_env(None), None);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn trouve_larchive_de_la_release() {
         let release = Release {
             tag_name: "v0.4.0".to_string(),
@@ -792,14 +903,25 @@ mod tests {
         let archive = dir.join("quark-2.3.0-linux-x86_64.tar.gz");
         let checksum = dir.join("quark-2.3.0-linux-x86_64.tar.gz.sha256");
         let signature = dir.join("quark-2.3.0-linux-x86_64.tar.gz.minisig");
+        let appimage = dir.join("quark-2.3.0-linux-x86_64.AppImage");
+        let appimage_signature = dir.join("quark-2.3.0-linux-x86_64.AppImage.minisig");
         let keep = dir.join("notes.txt");
-        for path in [&archive, &checksum, &signature, &keep] {
+        for path in [
+            &archive,
+            &checksum,
+            &signature,
+            &appimage,
+            &appimage_signature,
+            &keep,
+        ] {
             std::fs::write(path, b"x").unwrap();
         }
         cleanup_archives(&dir);
         assert!(!archive.exists());
         assert!(!checksum.exists());
         assert!(!signature.exists());
+        assert!(!appimage.exists());
+        assert!(!appimage_signature.exists());
         assert!(keep.exists());
         let _ = std::fs::remove_dir_all(dir);
     }

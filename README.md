@@ -35,6 +35,9 @@ Russian. Screenshots use English.
 
 ## What's new in 2.3.2
 
+- **AppImage and built-in updates.** Quark now ships a single
+  `quark-2.3.2-linux-x86_64.AppImage`. When it runs from an AppImage, the
+  built-in updater replaces that file atomically and relaunches it.
 - **Simpler add form.** The add dialog now asks only for the game name,
   executable and arguments, with a grey argument example. Steam metadata is
   still applied when you pick a result.
@@ -131,8 +134,9 @@ Russian. Screenshots use English.
 - Statistics include total playtime, current week, streak, twelve-week bars,
   26-week heat map and most played games.
 - Disk analysis measures prefixes, artwork, logs, updates and game folders.
-- Automatic updates verify the SHA-256 and the new binary, replace it in place,
-  keep a rollback copy and relaunch Quark. Old update archives are cleaned up.
+- Automatic updates verify the SHA-256 and the new binary, replace the binary
+  or the running AppImage in place, keep a rollback copy and relaunch Quark.
+  Old update archives and AppImages are cleaned up.
 - Command line: `--doctor`, `launch`, `list`, `--demo`, `--demo-empty`,
   `--deck`, `--version` and `--help`.
 
@@ -141,6 +145,20 @@ extracts games from third-party download sites. Store and site search results
 open pages in your browser.
 
 ## Installation
+
+### AppImage
+
+Download `quark-2.3.2-linux-x86_64.AppImage` and its `.sha256` file from the
+[latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
+verify and run it:
+
+```bash
+sha256sum -c quark-2.3.2-linux-x86_64.AppImage.sha256
+chmod +x quark-2.3.2-linux-x86_64.AppImage
+./quark-2.3.2-linux-x86_64.AppImage
+```
+
+Quark updates the AppImage in place from its update dialog, then restarts.
 
 ### Release archive
 

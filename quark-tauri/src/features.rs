@@ -629,7 +629,8 @@ pub async fn check_update() -> Result<UpdateDto, String> {
 }
 
 /// Télécharge la dernière release, vérifie son SHA-256 et son ELF, remplace le
-/// binaire courant puis relance Quark. `exec` ne revient pas en cas de succès.
+/// binaire ou l'AppImage courante puis relance Quark. `exec` ne revient pas en
+/// cas de succès.
 #[tauri::command]
 pub async fn install_update() -> Result<(), String> {
     blocking(|| {
@@ -641,11 +642,14 @@ pub async fn install_update() -> Result<(), String> {
         if !update::is_newer(&release.tag_name, update::current_version()) {
             return Err("Quark est déjà à jour.".to_string());
         }
-        let asset = release
-            .archive()
-            .ok_or_else(|| "La release ne publie pas d'archive Linux.".to_string())?;
-        let target = std::env::current_exe()
-            .map_err(|error| format!("Binaire courant introuvable : {error}"))?;
+        let asset = release.package_for_current().ok_or_else(|| {
+            if update::running_appimage().is_some() {
+                "La release ne publie pas d'AppImage Linux.".to_string()
+            } else {
+                "La release ne publie pas d'archive Linux.".to_string()
+            }
+        })?;
+        let target = update::update_target()?;
         let directory = quark::config::data_dir().join("updates");
         let staged = update::stage(&client, &release, asset, &directory, &target)?;
         let installed = update::apply(&staged)?;
