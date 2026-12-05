@@ -54,7 +54,7 @@ function tabsDef() {
     providers: () => [providersSettings()],
     extensions: () => [extensionsSettings()],
     stats: () => [renderStats()],
-    disk: () => [card(L("Espace disque", "Disk usage"), `<div id="disk"><button class="btn sm" id="disk-go">${esc(L("Analyser", "Analyze"))}</button></div>`)],
+    disk: () => [card(L("Espace disque", "Disk usage"), `<div id="disk"><button class="btn sm" id="disk-go">${esc(L("Analyser", "Analyze"))}</button></div>`), `<div id="maint"></div>`],
     about: () => [card(t("settings.about"), `<div class="kv"><span>${esc(t("settings.version"))}</span><b>${esc(app.data.version)}</b></div>${app.data.memoryMb ? `<div class="kv"><span>${esc(t("settings.memory"))}</span><b>${app.data.memoryMb} MB</b></div>` : ""}<div class="kv"><span>${esc(t("settings.configPath"))}</span><b class="path">${esc(app.data.configPath)}</b></div><div class="kv"><span>${esc(t("settings.dataDir"))}</span><b class="path">${esc(app.data.dataDir)}</b></div>${app.data.demo ? `<div class="kv"><span>${esc(t("settings.demo"))}</span><b>✓</b></div>` : ""}`,
       swk("auto_update", L("Vérifier les mises à jour au démarrage", "Check for updates at startup")),
       `<div class="foot l"><button class="btn sec sm" id="ab-upd">${esc(t("x.updates"))}</button><button class="btn sec sm" data-open="${esc(app.data.configPath)}">${esc(t("settings.openFolder"))}</button><button class="btn sec sm" id="ab-reload">${esc(t("settings.reload"))}</button><button class="btn sec sm" id="ab-guide">${esc(L("Revoir le guide", "Review the guide"))}</button><button class="btn sec sm" data-open="https://github.com/Matheotaku4/Quark">GitHub</button></div>`)],
@@ -162,6 +162,21 @@ function profileModal(existing) {
   });
 }
 
+function maintCheckModal(checks) {
+  modal(`<h2>${esc(t("maint.verify"))}</h2><div class="maintchecks">${checks.map((check) => `<div class="maintcheck ${esc(check.status)}"><b>${esc(t(check.key))}</b><span>${esc(check.detail || "—")}</span></div>`).join("")}</div>${foot(t("x.close"))}`);
+  $("#ok").onclick = closeModal;
+}
+
+function renderMaintenance(m) {
+  const prefix = (p) => `<div class="maintrow"><div><b class="path">${esc(p.path)}</b><small>${esc(p.human)}</small></div><button class="btn red sm" data-maint-prefix="${esc(p.path)}">${ic("trash")}${esc(t("maint.deletePrefix"))}</button></div>`;
+  const cache = (c) => `<div class="maintrow"><div><b>${esc(c.name)}</b><small>${esc(c.human)} · ${esc(c.path)}</small></div><button class="btn red sm" data-maint-cache="${esc(c.id)}">${ic("trash")}${esc(t("maint.clearCache"))}</button></div>`;
+  const missing = (g) => `<div class="maintrow"><div><b>${esc(g.name)}</b><small>${esc(g.reason)}</small></div><button class="btn sec sm" data-maint-verify="${esc(g.id)}">${ic("search")}${esc(t("maint.verify"))}</button></div>`;
+  return `<div class="card"><h3>${esc(t("maint.title"))}</h3><div class="kv"><span>${esc(L("Espace récupérable", "Reclaimable space"))}</span><b>${esc(m.human)}</b></div>
+    <h4>${esc(t("maint.orphans"))}</h4>${m.prefixes.map(prefix).join("") || `<div class="dim">${esc(t("maint.noOrphans"))}</div>`}
+    <h4>${esc(t("maint.missing"))}</h4>${m.missing.map(missing).join("") || `<div class="dim">${esc(t("maint.noMissing"))}</div>`}
+    <h4>${esc(t("maint.caches"))}</h4>${m.caches.map(cache).join("") || `<div class="dim">${esc(t("maint.noCaches"))}</div>`}</div>`;
+}
+
 function renderSettings() {
   const defs = tabsDef(), q = norm(app.sq.trim());
   let body;
@@ -206,7 +221,30 @@ function bindSettings() {
     toast(t("toast.saved"));
   }));
   const rr = $("#rt-redo"); rr && (rr.onclick = () => run(async () => { app.runtimes = await invoke("list_runtimes"); renderSheetKeepScroll(); }));
-  const dg = $("#disk-go"); dg && (dg.onclick = () => run(async () => { dg.disabled = true; dg.textContent = t("log.loading"); const d = await invoke("disk_report"), m = Math.max(1, ...d.rows.map((r) => r.bytes));
+  const bindMaint = () => {
+    const box = $("#maint"); if (!box) return;
+    $$("[data-maint-prefix]", box).forEach((b) => (b.onclick = () => run(async () => {
+      if (!confirm(t("maint.confirmPrefix"))) return;
+      await invoke("maintenance_remove_prefix", { path: b.dataset.maintPrefix });
+      await loadMaint();
+      toast(t("maint.removed"));
+    })));
+    $$("[data-maint-cache]", box).forEach((b) => (b.onclick = () => run(async () => {
+      if (!confirm(t("maint.confirmCache"))) return;
+      await invoke("maintenance_clear_cache", { id: b.dataset.maintCache });
+      await loadMaint();
+      toast(t("maint.cleared"));
+    })));
+    $$("[data-maint-verify]", box).forEach((b) => (b.onclick = () => run(async () => {
+      maintCheckModal(await invoke("game_verify", { id: b.dataset.maintVerify }));
+    })));
+  };
+  const loadMaint = async () => {
+    const box = $("#maint"); if (!box) return;
+    box.innerHTML = renderMaintenance(await invoke("maintenance_report"));
+    bindMaint();
+  };
+  const dg = $("#disk-go"); dg && (dg.onclick = () => run(async () => { dg.disabled = true; dg.textContent = t("log.loading"); const [d] = await Promise.all([invoke("disk_report"), loadMaint()]), m = Math.max(1, ...d.rows.map((r) => r.bytes));
     $("#disk").innerHTML = `<div class="kv"><span>Total</span><b>${esc(d.human)}</b></div>` + d.rows.map((r) => `<div class="drow"><div><b>${esc(r.label)}</b><small>${esc(r.detail || r.path)}</small></div><i style="width:${(r.bytes / m) * 140}px"></i><span>${esc(r.human)}</span><button class="ib sm" data-open="${esc(r.path)}">${ic("folder")}</button></div>`).join(""); }));
   const refreshExtensionData = async () => {
     const data = await invoke("bootstrap_data");

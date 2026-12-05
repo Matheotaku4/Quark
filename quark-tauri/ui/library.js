@@ -216,10 +216,21 @@ function renderLaunchTab(g) {
     <div class="kv"><span>${esc(t("add.args"))}</span><b>${esc(g.args || "—")}</b></div><div class="kv"><span>${esc(t("launch.options"))}</span><b>${esc(opts.join(" · ") || "—")}</b></div>
     <div class="kv"><span>${esc(t("launch.anticheat"))}</span><b>${esc(g.anticheat || "—")}</b></div>
     <div class="kv"><span>${esc(t("launch.env"))}</span><b>${esc(g.env.length ? g.env.map((e) => e.name).join(", ") : "—")}</b></div>
-    <div class="foot l"><button class="btn sec sm" data-act="gsettings">${ic("gear")}${esc(t("x.settingsGame"))}</button><button class="btn sec sm" data-act="open-folder">${ic("folder")}${esc(t("detail.openFolder"))}</button></div></div>
+    <div class="foot l"><button class="btn sec sm" data-act="gsettings">${ic("gear")}${esc(t("x.settingsGame"))}</button><button class="btn sec sm" data-act="open-folder">${ic("folder")}${esc(t("detail.openFolder"))}</button><button class="btn sec sm" id="game-verify">${ic("search")}${esc(t("maint.verify"))}</button><button class="btn sec sm" id="game-clear-cache">${ic("trash")}${esc(t("maint.clearCache"))}</button></div><div id="verify-out"></div></div>
     <div class="sec0"><h3>${esc(t("installer.title"))}</h3><p class="hint">${esc(t("installer.hint"))}</p><div class="foot l"><button class="btn sec sm" id="installer-pick">${ic("play")}${esc(t("installer.run"))}</button><button class="btn sec sm" id="game-profile-apply">${ic("gear")}${esc(t("profile.apply"))}</button></div></div>
     ${renderSavesPanel(g)}`;
   bindSavesPanel(g);
+  const verify = $("#game-verify");
+  if (verify) verify.onclick = () => run(async () => {
+    const checks = await invoke("game_verify", { id: g.id });
+    $("#verify-out").innerHTML = `<div class="maintchecks">${checks.map((check) => `<div class="maintcheck ${esc(check.status)}"><b>${esc(t(check.key))}</b><span>${esc(check.detail || "—")}</span></div>`).join("")}</div>`;
+  });
+  const clearCache = $("#game-clear-cache");
+  if (clearCache) clearCache.onclick = () => run(async () => {
+    if (!confirm(t("maint.confirmCache"))) return;
+    await invoke("maintenance_clear_cache", { id: g.id });
+    toast(t("maint.cleared"));
+  });
   const applyProfile = $("#game-profile-apply");
   if (applyProfile) applyProfile.onclick = () => profilePickerModal([g.id], async () => {
     app.data = await invoke("bootstrap_data");
