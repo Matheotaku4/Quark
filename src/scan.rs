@@ -269,6 +269,39 @@ pub fn clean_title(raw: &str) -> String {
         .to_string()
 }
 
+/// Titre utilisé pour interroger les bases de métadonnées : les suffixes
+/// d'édition (« GOTY », « Remastered »…) font échouer les recherches exactes.
+pub fn search_title(raw: &str) -> String {
+    let mut title = clean_title(raw);
+    loop {
+        let lower = title.to_lowercase();
+        let suffix = [
+            "game of the year edition",
+            "game of the year",
+            "definitive edition",
+            "complete edition",
+            "deluxe edition",
+            "ultimate edition",
+            "enhanced edition",
+            "director's cut",
+            "remastered",
+            "remaster",
+            "goty",
+        ]
+        .into_iter()
+        .find(|suffix| lower.ends_with(suffix));
+        let Some(suffix) = suffix else { break };
+        title.truncate(title.len() - suffix.len());
+        title = title
+            .trim_end_matches(|c: char| c == '-' || c == ':' || c.is_whitespace())
+            .to_string();
+        if title.is_empty() {
+            break;
+        }
+    }
+    title
+}
+
 /// « v1 », « v1.4.0.0 », « 1.2.3 » : une version, pas un mot du titre.
 fn is_version_token(lower: &str) -> bool {
     let rest = lower.strip_prefix('v').unwrap_or(lower);

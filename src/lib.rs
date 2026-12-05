@@ -13,6 +13,7 @@ pub mod game_search;
 pub mod gog_saves;
 pub mod howlongtobeat;
 pub mod i18n;
+pub mod igdb;
 pub mod installer;
 pub mod maintenance;
 pub mod media;

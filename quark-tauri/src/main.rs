@@ -24,6 +24,7 @@ use quark::installer;
 use quark::proton;
 use quark::providers as core_providers;
 use quark::session::{self, Session};
+use quark::update;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -609,6 +610,7 @@ struct GameDto {
     added_at: i64,
     steam_app_id: Option<u32>,
     rawg_id: Option<u64>,
+    igdb_id: Option<u64>,
     provider: String,
     source_label: String,
     is_native: bool,
@@ -888,6 +890,7 @@ fn game_dto(
         added_at: game.added_at,
         steam_app_id: game.steam_app_id,
         rawg_id: game.rawg_id,
+        igdb_id: game.igdb_id,
         provider,
         source_label,
         is_native: game.is_native(),
@@ -2832,6 +2835,7 @@ fn main() {
             extras::game_media,
             extras::game_link_rawg,
             extras::game_metadata_fetch,
+            extras::game_resolve_igdb,
             extras::rawg_search,
             extras::save_preview,
             extras::save_backups,
@@ -2849,6 +2853,8 @@ fn main() {
             extras::game_remove_artwork,
         ])
         .setup(|app| {
+            update::cleanup_stale();
+            update::cleanup_archives(&config::data_dir().join("updates"));
             let _ = INSTANCE_APP.set(app.handle().clone());
             let icon = tauri::image::Image::new_owned(
                 include_bytes!("../icons/icon.rgba").to_vec(),

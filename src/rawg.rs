@@ -85,6 +85,40 @@ pub fn media(client: &Client, key: &str, id: u64) -> Result<GameMedia, String> {
     parse_media(&movies, &screenshots)
 }
 
+/// Meilleure correspondance de titre, avec un seuil pour éviter les faux positifs.
+pub fn best_hit<'a>(name: &str, hits: &'a [RawgHit]) -> Option<&'a RawgHit> {
+    let needle = crate::scan::normalize(&crate::scan::search_title(name));
+    if needle.is_empty() {
+        return None;
+    }
+    hits.iter()
+        .filter_map(|hit| {
+            let candidate = crate::scan::normalize(&hit.name);
+            let score = if candidate == needle {
+                100
+            } else if (candidate.starts_with(&needle) || needle.starts_with(&candidate))
+                && candidate.len().abs_diff(needle.len()) <= 4
+            {
+                80
+            } else if candidate.contains(&needle) || needle.contains(&candidate) {
+                60
+            } else {
+                0
+            };
+            (score > 0).then_some((score, hit))
+        })
+        .max_by_key(|(score, _)| *score)
+        .map(|(_, hit)| hit)
+}
+
+/// Détermine automatiquement l'identifiant RAWG à partir du titre du jeu.
+pub fn resolve_id(client: &Client, key: &str, name: &str) -> Result<u64, String> {
+    let hits = search(client, key, &crate::scan::search_title(name))?;
+    best_hit(name, &hits)
+        .map(|hit| hit.id)
+        .ok_or_else(|| "Aucune fiche RAWG trouvée.".to_string())
+}
+
 #[derive(Deserialize)]
 struct SearchEnvelope {
     #[serde(default)]
@@ -267,5 +301,38 @@ mod tests {
     fn une_cle_absente_est_refusee() {
         assert!(require_key("  ").is_err());
         assert!(require_key("abc").is_ok());
+    }
+    #[test]
+    fn la_meilleure_correspondance_ignore_les_suffixes_d_edition() {
+        let hits = vec![
+            RawgHit {
+                id: 1,
+                name: "Hades".into(),
+                released: String::new(),
+                background: None,
+            },
+            RawgHit {
+                id: 2,
+                name: "Hades II".into(),
+                released: String::new(),
+                background: None,
+            },
+        ];
+        assert_eq!(
+            best_hit("Hades GOTY Edition", &hits).map(|hit| hit.id),
+            Some(1)
+        );
+        assert_eq!(best_hit("Hades II", &hits).map(|hit| hit.id), Some(2));
+    }
+
+    #[test]
+    fn un_titre_inconnu_ne_produit_pas_de_faux_positif_rawg() {
+        let hits = vec![RawgHit {
+            id: 1,
+            name: "Celeste".into(),
+            released: String::new(),
+            background: None,
+        }];
+        assert!(best_hit("Un jeu totalement différent", &hits).is_none());
     }
 }

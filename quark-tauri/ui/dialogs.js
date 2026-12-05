@@ -331,6 +331,7 @@ async function gameSettingsModal() {
     env: () => `<div class="hint">${esc(inh.has("env") ? t("x.envInherited") : t("x.envCustom"))}${useDefault("env")}</div><div class="envs">${envList().filter((e) => e.name !== "WINEDLLOVERRIDES").map((e) => `<div class="row2"><input type="text" data-ev="name" data-i="${envList().indexOf(e)}" value="${esc(e.name)}" placeholder="NAME"><input type="text" data-ev="value" data-i="${envList().indexOf(e)}" value="${esc(e.value)}" placeholder="value"><button class="ib sm" data-evdel="${envList().indexOf(e)}">${ic("x")}</button></div>`).join("") || `<div class="dim">${esc(t("x.noEnv"))}</div>`}</div><button class="btn sec sm" id="env-add">${ic("plus")}${esc(t("x.addVar"))}</button>`,
     data: () => `${lab("Steam AppID", `<div class="row2"><input type="text" ${bind("steam_app_id", "data-num data-nullable")} value="${w.steam_app_id ?? ""}"><button class="btn sec sm" id="steam-go">${ic("search")}${esc(t("steam.search"))}</button></div>`)}${lab("SteamGridDB ID", `<input type="text" ${bind("sgdb_id", "data-num data-nullable")} value="${w.sgdb_id ?? ""}">`)}
       ${lab("RAWG ID", `<div class="row2"><input type="text" ${bind("rawg_id", "data-num data-nullable")} value="${w.rawg_id ?? ""}"><button class="btn sec sm" id="rawg-go">${ic("search")}${esc(t("rawg.search"))}</button></div>`)}
+      ${lab("IGDB ID", `<div class="row2"><input type="text" id="igdb-id" ${bind("igdb_id", "data-num data-nullable")} value="${w.igdb_id ?? ""}"><button class="btn sec sm" id="igdb-go">${ic("search")}${esc(t("igdb.search"))}</button></div>`)}
       <div class="foot l"><button class="btn sec sm" id="open-px" ${game(id).prefix ? "" : "disabled"}>${ic("folder")}${esc(t("detail.openFolder"))} · ${esc(t("launch.prefix"))}</button></div>`,
   };
   const dllView = () => {
@@ -389,10 +390,16 @@ async function gameSettingsModal() {
     if (st.tab === "dll" && st.dlls === null && !st.dllBusy) refreshDlls();
     const sg = $("#steam-go"); sg && (sg.onclick = () => steamModal(id, w.name));
     const rg = $("#rawg-go"); rg && (rg.onclick = () => rawgModal(id, w.name));
+    const ig = $("#igdb-go"); ig && (ig.onclick = () => run(async () => {
+      const found = await invoke("game_resolve_igdb", { id });
+      w.igdb_id = found.igdbId;
+      const input = $("#igdb-id"); if (input) input.value = found.igdbId ?? "";
+      toast(t("igdb.linked"));
+    }));
     const op = $("#open-px"); op && (op.onclick = () => run(() => invoke("open_url", { target: game(id).prefix })));
     $("#ok").onclick = () => run(async () => {
       envList(); w.env = w.env.filter((e) => e.name.trim());
-      await gameSet(id, { name: w.name, exe: w.exe, args: w.args, proton: w.proton, prefix: w.prefix, umu: w.umu, umu_game_id: w.umu_game_id, proton_log: w.proton_log, anticheat: w.anticheat, launch: w.launch, env: w.env, steam_app_id: w.steam_app_id, sgdb_id: w.sgdb_id, rawg_id: w.rawg_id, dll_source: w.dll_source });
+      await gameSet(id, { name: w.name, exe: w.exe, args: w.args, proton: w.proton, prefix: w.prefix, umu: w.umu, umu_game_id: w.umu_game_id, proton_log: w.proton_log, anticheat: w.anticheat, launch: w.launch, env: w.env, steam_app_id: w.steam_app_id, sgdb_id: w.sgdb_id, rawg_id: w.rawg_id, igdb_id: w.igdb_id, dll_source: w.dll_source });
       closeModal(); renderAll(); toast(t("toast.saved"));
     });
   };

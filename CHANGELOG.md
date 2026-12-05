@@ -3,6 +3,27 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [2.3.1] - 2026-12-04
+
+### Ajouté
+
+- **IGDB.** Les jeux non Steam peuvent récupérer couverture, bannière,
+  captures, bandes-annonces, genres, développeurs et date de sortie avec un
+  Client ID et un secret Twitch/IGDB facultatifs, stockés localement.
+- **Identifiants RAWG et IGDB automatiques.** Le titre est normalisé, les
+  suffixes d'édition (`GOTY`, `Remastered`, `Deluxe`…) sont ignorés, et la
+  meilleure correspondance est enregistrée. Les recherches manuelles restent
+  disponibles dans les réglages du jeu.
+- **Priorité des médias.** Steam reste prioritaire pour les jeux liés, puis
+  IGDB, puis RAWG ; les illustrations combinent SteamGridDB, le CDN Steam,
+  IGDB et la couverture RAWG en dernier recours.
+
+### Corrigé
+
+- **Anciennes archives de mise à jour.** Les fichiers `.tar.gz`, `.sha256` et
+  `.minisig` du dossier `updates` sont supprimés au démarrage et après une
+  mise à jour réussie. L'ancien binaire reste conservé pour le retour arrière.
+
 ## [2.3.0] - 2026-12-04
 
 ### Ajouté
