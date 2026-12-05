@@ -42,6 +42,7 @@ function tabsDef() {
       card(L("Runtimes détectés", "Detected runtimes"), `<div class="chips">${(app.runtimes || []).map((r) => `<span>${esc(r.name)}</span>`).join("") || `<span class="dim">—</span>`}</div><button class="btn sec sm" id="rt-redo">${ic("refresh")}${esc(L("Détecter à nouveau", "Detect again"))}</button>`),
     ],
     artworks: () => [card(L("Sources d'illustrations", "Artwork sources"), textk("sgdb_api_key", L("Clé SteamGridDB (facultative)", "SteamGridDB key (optional)"), L("Stockée dans la configuration locale.", "Stored in the local configuration."), "", false),
+      textk("rawg_api_key", t("rawg.key"), t("rawg.keyHint"), "", false), `<a class="btn sec sm" data-open="https://rawg.io/apidocs">RAWG API</a>`,
       selk("language", L("Langue des métadonnées", "Metadata language"), STEAM_LANGS), textk("country", L("Pays de la boutique", "Store country"), "", "FR", false)), card(L("Cache", "Cache"), `<button class="btn sec sm" data-open="${esc(app.data.dataDir)}">${ic("folder")}${esc(t("settings.openFolder"))}</button>`)],
     saves: () => [
       card(L("Ludusavi", "Ludusavi"),
@@ -134,7 +135,7 @@ function bindSettings() {
   const root = $("#sheet");
   bindModel(root, app.cfg, (k) => {
     const top = k.split(".")[0], patch = { [top]: app.cfg[top] };
-    run(() => cfgSet(patch)).then(() => { if (k === "sgdb_api_key") clearCaches(); if (k === "tray_icon" || k === "ui_language") invoke("tray_visibility", { visible: !!app.cfg.tray_icon }).catch(() => toast(t("x.trayUnavailable"), true)); if (k === "deck_mode") { QuarkDeck.mode(app.cfg.deck_mode); renderTop(); } else if (k === "ui_language" || k === "ui_compact" || k === "game_actions") { renderAllKeepScroll(); } else if (k === "view") renderTop(); });
+    run(() => cfgSet(patch)).then(() => { if (k === "sgdb_api_key" || k === "rawg_api_key") clearCaches(); if (k === "tray_icon" || k === "ui_language") invoke("tray_visibility", { visible: !!app.cfg.tray_icon }).catch(() => toast(t("x.trayUnavailable"), true)); if (k === "deck_mode") { QuarkDeck.mode(app.cfg.deck_mode); renderTop(); } else if (k === "ui_language" || k === "ui_compact" || k === "game_actions") { renderAllKeepScroll(); } else if (k === "view") renderTop(); });
   });
   $$('[data-k="screenshot_key"]', root).forEach((el) =>
     el.addEventListener("change", () => run(async () => {

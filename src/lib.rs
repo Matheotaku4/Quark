@@ -20,6 +20,7 @@ pub mod process;
 pub mod proton;
 pub mod protondb;
 pub mod providers;
+pub mod rawg;
 pub mod saves;
 pub mod scan;
 pub mod session;

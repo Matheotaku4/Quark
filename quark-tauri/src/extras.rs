@@ -11,7 +11,7 @@ use quark::providers::{
     steam,
 };
 use quark::saves::{BackupInfo, BackupPhase, BackupPreview, SaveIdentity, SaveManager};
-use quark::{artwork, media};
+use quark::{artwork, media, rawg};
 use serde::Serialize;
 use std::path::PathBuf;
 use tauri::{AppHandle, Emitter, Manager as _, State};
@@ -59,6 +59,10 @@ pub struct PhotoDto {
 pub struct MediaDto {
     trailers: Vec<TrailerDto>,
     screenshots: Vec<PhotoDto>,
+    source: String,
+    attribution: Option<String>,
+    attribution_url: Option<String>,
+    rawg_id: Option<u64>,
 }
 
 #[derive(Serialize)]
@@ -439,23 +443,50 @@ pub async fn game_playtime(state: State<'_, AppState>, id: String) -> Result<u64
 
 #[tauri::command]
 pub async fn game_media(state: State<'_, AppState>, id: String) -> Result<MediaDto, String> {
-    let (app_id, language, country) = {
+    let (steam_app_id, rawg_id, rawg_key, language, country, game_name) = {
         let library = lock(&state.library);
         let game = library
             .get(&id)
             .ok_or_else(|| "Jeu introuvable.".to_string())?;
         (
-            game.steam_app_id
-                .ok_or_else(|| "Ce jeu n'a pas d'AppID Steam.".to_string())?,
+            game.steam_app_id,
+            game.rawg_id,
+            library.settings.rawg_api_key.clone(),
             library.settings.language.clone(),
             library.settings.country.clone(),
+            game.name.clone(),
         )
     };
-    let result = tauri::async_runtime::spawn_blocking(move || {
-        media::fetch(&artwork::http(), app_id, &language, &country)
-    })
-    .await
-    .map_err(|error| error.to_string())??;
+    let (result, source, attribution, attribution_url, rawg_id) =
+        tauri::async_runtime::spawn_blocking(move || -> Result<(media::GameMedia, &'static str, Option<&'static str>, Option<&'static str>, Option<u64>), String> {
+            let client = artwork::http();
+            if let Some(app_id) = steam_app_id {
+                if let Ok(steam) = media::fetch(&client, app_id, &language, &country) {
+                    if !steam.trailers.is_empty() || !steam.screenshots.is_empty() {
+                        return Ok((steam, "Steam", None, None, rawg_id));
+                    }
+                }
+            }
+            let key = rawg::require_key(&rawg_key)
+                .map_err(|_| "Ajoute une clé RAWG dans les paramètres pour les jeux non Steam.".to_string())?;
+            let id = match rawg_id {
+                Some(id) => id,
+                None => rawg::search(&client, key, &game_name)?
+                    .first()
+                    .map(|hit| hit.id)
+                    .ok_or_else(|| "Aucune fiche RAWG trouvée.".to_string())?,
+            };
+            let media = rawg::media(&client, key, id)?;
+            Ok((
+                media,
+                "RAWG",
+                Some("Données et médias fournis par RAWG"),
+                Some("https://rawg.io/"),
+                Some(id),
+            ))
+        })
+        .await
+        .map_err(|error| error.to_string())??;
     Ok(MediaDto {
         trailers: result
             .trailers
@@ -475,7 +506,165 @@ pub async fn game_media(state: State<'_, AppState>, id: String) -> Result<MediaD
                 full: photo.full,
             })
             .collect(),
+        source: source.to_string(),
+        attribution: attribution.map(str::to_string),
+        attribution_url: attribution_url.map(str::to_string),
+        rawg_id,
     })
+}
+
+fn fill_rawg_metadata(game: &mut quark::config::Game, rawg: &rawg::RawgGame) {
+    if game.developer.trim().is_empty() {
+        game.developer = rawg.developers.first().cloned().unwrap_or_default();
+    }
+    if game.genres.is_empty() {
+        game.genres = rawg.genres.clone();
+    }
+    if game.released.trim().is_empty() {
+        game.released = rawg.released.clone();
+    }
+    if game.description.trim().is_empty() {
+        game.description = rawg.description.clone();
+    }
+}
+
+fn rawg_cover(id: &str, background: Option<&str>) -> Option<std::path::PathBuf> {
+    let url = background.filter(|url| !url.trim().is_empty())?;
+    let client = artwork::http();
+    match artwork::download_asset(&client, id, AssetKind::Cover, url) {
+        Ok(path) => Some(path),
+        Err(error) => {
+            eprintln!("couverture RAWG ignorée : {error}");
+            None
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RawgHitDto {
+    id: u64,
+    name: String,
+    released: String,
+    background: Option<String>,
+}
+
+#[tauri::command]
+pub async fn rawg_search(
+    state: State<'_, AppState>,
+    query: String,
+) -> Result<Vec<RawgHitDto>, String> {
+    let key = lock(&state.library).settings.rawg_api_key.clone();
+    let query = query.trim().to_string();
+    if query.is_empty() {
+        return Ok(Vec::new());
+    }
+    let hits = tauri::async_runtime::spawn_blocking(move || {
+        rawg::search(&artwork::http(), &key, &query)
+    })
+    .await
+    .map_err(|error| error.to_string())??;
+    Ok(hits
+        .into_iter()
+        .map(|hit| RawgHitDto {
+            id: hit.id,
+            name: hit.name,
+            released: hit.released,
+            background: hit.background,
+        })
+        .collect())
+}
+
+#[tauri::command]
+pub async fn game_link_rawg(
+    state: State<'_, AppState>,
+    id: String,
+    rawg_id: u64,
+) -> Result<GameDto, String> {
+    let key = lock(&state.library).settings.rawg_api_key.clone();
+    let fetched = tauri::async_runtime::spawn_blocking(move || {
+        rawg::game(&artwork::http(), &key, rawg_id)
+    })
+    .await
+    .map_err(|error| error.to_string())??;
+    let needs_cover = lock(&state.library)
+        .get(&id)
+        .is_some_and(|game| game.artwork.cover.is_none());
+    let cover = needs_cover
+        .then(|| rawg_cover(&id, fetched.background.as_deref()))
+        .flatten();
+    let mut library = lock(&state.library);
+    let settings = library.settings.clone();
+    let game = library
+        .get_mut(&id)
+        .ok_or_else(|| "Jeu introuvable.".to_string())?;
+    game.rawg_id = Some(fetched.id);
+    fill_rawg_metadata(game, &fetched);
+    if let Some(cover) = cover {
+        game.artwork.set(AssetKind::Cover, cover);
+    }
+    persist(&state, &mut library)?;
+    let game = library
+        .get(&id)
+        .ok_or_else(|| "Jeu introuvable.".to_string())?;
+    let sessions = lock(&state.sessions);
+    let run = sessions.get(&id);
+    Ok(game_dto(
+        game,
+        &settings,
+        run.is_some(),
+        run.map(|run| run.label.clone()),
+    ))
+}
+
+#[tauri::command]
+pub async fn game_metadata_fetch(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<GameDto, String> {
+    let (key, rawg_id) = {
+        let library = lock(&state.library);
+        let game = library
+            .get(&id)
+            .ok_or_else(|| "Jeu introuvable.".to_string())?;
+        (
+            library.settings.rawg_api_key.clone(),
+            game.rawg_id
+                .ok_or_else(|| "Associe d'abord une fiche RAWG.".to_string())?,
+        )
+    };
+    let fetched = tauri::async_runtime::spawn_blocking(move || {
+        rawg::game(&artwork::http(), &key, rawg_id)
+    })
+    .await
+    .map_err(|error| error.to_string())??;
+    let needs_cover = lock(&state.library)
+        .get(&id)
+        .is_some_and(|game| game.artwork.cover.is_none());
+    let cover = needs_cover
+        .then(|| rawg_cover(&id, fetched.background.as_deref()))
+        .flatten();
+    let mut library = lock(&state.library);
+    let settings = library.settings.clone();
+    let game = library
+        .get_mut(&id)
+        .ok_or_else(|| "Jeu introuvable.".to_string())?;
+    fill_rawg_metadata(game, &fetched);
+    if let Some(cover) = cover {
+        game.artwork.set(AssetKind::Cover, cover);
+    }
+    persist(&state, &mut library)?;
+    let game = library
+        .get(&id)
+        .ok_or_else(|| "Jeu introuvable.".to_string())?;
+    let sessions = lock(&state.sessions);
+    let run = sessions.get(&id);
+    Ok(game_dto(
+        game,
+        &settings,
+        run.is_some(),
+        run.map(|run| run.label.clone()),
+    ))
 }
 
 #[tauri::command]

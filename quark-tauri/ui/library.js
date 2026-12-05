@@ -189,10 +189,19 @@ function renderTab(g) {
 function renderOverviewTab(g) {
   const tags = g.tags.length ? `<div class="taglist">${g.tags.map((tag) => `<span>${esc(tag)}</span>`).join("")}</div>` : "";
   const about = g.description ? `<p class="abouttext">${esc(g.description)}</p>` : `<p class="dim">${esc(t("x.noDescription"))}</p>`;
-  $("#tabc").innerHTML = `<div class="sec0"><h3>${esc(t("overview.about"))}</h3>${about}${tags}</div>
+  const rawg = !g.steamAppId && app.cfg.rawg_api_key
+    ? `<div class="foot l"><button class="btn sec sm" id="rawg-complete">${ic("refresh")}${esc(t("rawg.complete"))}</button></div>`
+    : "";
+  $("#tabc").innerHTML = `<div class="sec0"><h3>${esc(t("overview.about"))}</h3>${about}${tags}${rawg}</div>
     <div class="sec0"><h3>${esc(t("overview.details"))}</h3><div class="kv"><span>${esc(t("overview.developer"))}</span><b>${esc(g.developer || "—")}</b></div>
     <div class="kv"><span>${esc(t("overview.genres"))}</span><b>${esc(g.genres.join(" · ") || "—")}</b></div><div class="kv"><span>${esc(t("overview.released"))}</span><b>${esc(g.released || "—")}</b></div>
     <div class="kv"><span>${esc(t("overview.added"))}</span><b>${esc(date(g.addedAt))}</b></div><div class="kv"><span>${esc(t("overview.source"))}</span><b>${esc(srcLabel(g))}</b></div></div>`;
+  const complete = $("#rawg-complete");
+  if (complete) complete.onclick = () => run(async () => {
+    setGame(await invoke("game_metadata_fetch", { id: g.id }));
+    renderAll();
+    toast(t("rawg.completed"));
+  });
 }
 
 function renderNotesTab(g) {
@@ -237,8 +246,10 @@ async function loadMedia(g) {
   }
   if (app.sel !== g.id || app.tab !== "media" || !$("#tabc")) return;
   const trailer = m.trailers[0];
-  box.innerHTML = `${trailer ? `<div class="trailerwrap"><button class="trailerplay" data-trailer="${esc(trailer.video)}" data-poster="${esc(trailer.thumbnail)}"><img src="${esc(trailer.thumbnail)}" alt=""><span class="tplay">${ic("play")}</span></button><div class="trailerbar"><b>${esc(trailer.title || t("x.trailer"))}</b><div class="trailerbar-actions"><label class="trailervol" title="${esc(t("Volume"))}">${ic("volume")}<input type="range" min="0" max="1" step="0.01" value="${mediaSlider()}" aria-label="${esc(t("Volume"))}"></label><button class="btn sec sm" data-open="${esc(trailer.page)}">${ic("ext")}Steam</button></div></div><p class="trailerfail" hidden>${esc(t("x.trailerUnavailable"))}</p></div>` : `<div class="none">${esc(t("x.noMedia"))}</div>`}
-    ${m.screenshots.length ? `<div class="shots">${m.screenshots.map((p) => `<button data-open="${esc(p.full)}"><img loading="lazy" decoding="async" src="${esc(p.thumbnail)}" alt=""></button>`).join("")}</div>` : ""}`;
+  const page = m.source === "RAWG" ? t("rawg.openPage") : "Steam";
+  box.innerHTML = `${trailer ? `<div class="trailerwrap"><button class="trailerplay" data-trailer="${esc(trailer.video)}" data-poster="${esc(trailer.thumbnail)}"><img src="${esc(trailer.thumbnail)}" alt=""><span class="tplay">${ic("play")}</span></button><div class="trailerbar"><b>${esc(trailer.title || t("x.trailer"))}</b><div class="trailerbar-actions"><label class="trailervol" title="${esc(t("Volume"))}">${ic("volume")}<input type="range" min="0" max="1" step="0.01" value="${mediaSlider()}" aria-label="${esc(t("Volume"))}"></label><button class="btn sec sm" data-open="${esc(trailer.page)}">${ic("ext")}${esc(page)}</button></div></div><p class="trailerfail" hidden>${esc(t("x.trailerUnavailable"))}</p></div>` : `<div class="none">${esc(t("x.noMedia"))}</div>`}
+    ${m.screenshots.length ? `<div class="shots">${m.screenshots.map((p) => `<button data-open="${esc(p.full)}"><img loading="lazy" decoding="async" src="${esc(p.thumbnail)}" alt=""></button>`).join("")}</div>` : ""}
+    ${m.attribution ? `<div class="hint">${esc(t("rawg.attribution"))} · <button class="btn sec sm" data-open="${esc(m.attributionUrl)}">${esc(m.attribution)}</button></div>` : ""}`;
 }
 
 const MEDIA_VOLUME_DEFAULT = 0.8;
