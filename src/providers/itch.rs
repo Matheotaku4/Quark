@@ -434,10 +434,25 @@ fn download(
     Ok(temp)
 }
 
+const MAX_EXTRACTED_BYTES: u64 = 32 * 1024 * 1024 * 1024;
+const MAX_ARCHIVE_ENTRIES: usize = 100_000;
+
+fn add_extracted_size(total: &mut u64, size: u64) -> Result<(), String> {
+    *total = total.saturating_add(size);
+    if *total > MAX_EXTRACTED_BYTES {
+        return Err("archive itch.io trop volumineuse une fois décompressée".to_string());
+    }
+    Ok(())
+}
+
 fn extract_zip(archive: &Path, destination: &Path) -> Result<(), String> {
     let file = File::open(archive).map_err(|_| "archive itch.io introuvable".to_string())?;
     let mut zip =
         zip::ZipArchive::new(file).map_err(|_| "archive ZIP itch.io illisible".to_string())?;
+    if zip.len() > MAX_ARCHIVE_ENTRIES {
+        return Err("archive itch.io contient trop de fichiers".to_string());
+    }
+    let mut extracted = 0u64;
     for index in 0..zip.len() {
         let mut entry = zip
             .by_index(index)
@@ -457,6 +472,7 @@ fn extract_zip(archive: &Path, destination: &Path) -> Result<(), String> {
         {
             return Err("lien symbolique refusé dans l'archive itch.io".to_string());
         }
+        add_extracted_size(&mut extracted, entry.size())?;
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent)
                 .map_err(|_| "dossier de l'archive itch.io non créable".to_string())?;
@@ -480,7 +496,13 @@ fn extract_tar(archive: &Path, destination: &Path, gzip: bool) -> Result<(), Str
     let entries = tar
         .entries()
         .map_err(|_| "archive TAR itch.io illisible".to_string())?;
+    let mut count = 0usize;
+    let mut extracted = 0u64;
     for entry in entries {
+        count += 1;
+        if count > MAX_ARCHIVE_ENTRIES {
+            return Err("archive itch.io contient trop de fichiers".to_string());
+        }
         let mut entry = entry.map_err(|_| "archive TAR itch.io illisible".to_string())?;
         let path = entry
             .path()
@@ -506,6 +528,13 @@ fn extract_tar(archive: &Path, destination: &Path, gzip: bool) -> Result<(), Str
                 .map_err(|_| "dossier de l'archive itch.io non créable".to_string())?;
             continue;
         }
+        add_extracted_size(
+            &mut extracted,
+            entry
+                .header()
+                .size()
+                .map_err(|_| "taille de l'archive itch.io illisible".to_string())?,
+        )?;
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent)
                 .map_err(|_| "dossier de l'archive itch.io non créable".to_string())?;
@@ -829,6 +858,15 @@ mod tests {
         let refreshed = vec![provider_game("42", InstallState::NotInstalled, None)];
         let merged = merge_itch(&existing, &refreshed);
         assert_eq!(merged[0].install_state, InstallState::Installing);
+    }
+
+    #[test]
+    fn une_taille_decompressee_excessive_est_refusee() {
+        let mut total = MAX_EXTRACTED_BYTES;
+        assert!(add_extracted_size(&mut total, 1).is_err());
+        let mut total = 0;
+        assert!(add_extracted_size(&mut total, 1024).is_ok());
+        assert_eq!(total, 1024);
     }
 
     #[test]

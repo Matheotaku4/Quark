@@ -222,18 +222,32 @@ fn dynamic_english(text: &str) -> String {
             out = out.replace(from, to);
         }
     }
-    // Formes dynamiques très fréquentes : « 7 jeux », « 7 jeu(x) »,
-    // « 1 jeu ». On ne remplace jamais « jeu » à l'intérieur d'un titre.
-    let words: Vec<&str> = out.split(' ').collect();
-    if let Some(first) = words.first().and_then(|word| word.parse::<u64>().ok()) {
-        if out.ends_with(" jeux") || out.ends_with(" jeu(x)") {
-            out.truncate(out.len() - if out.ends_with(" jeux") { 5 } else { 7 });
-            out.push_str(if first == 1 { " game" } else { " games" });
-        } else if out.ends_with(" jeu") {
-            out.truncate(out.len() - 4);
-            out.push_str(if first == 1 { " game" } else { " games" });
-        }
+    // Formes dynamiques « 7 jeux », « 7 jeu(x) », « 1 jeu », où qu'elles
+    // soient dans la chaîne. Le mot précédent doit être un nombre.
+    let mut words: Vec<String> = out.split(' ').map(str::to_string).collect();
+    for index in 1..words.len() {
+        let count = words[index - 1]
+            .trim_matches(|character: char| !character.is_ascii_digit())
+            .parse::<u64>();
+        let Ok(count) = count else { continue };
+        let token = &words[index];
+        let end = token
+            .trim_end_matches(|character: char| character.is_ascii_punctuation())
+            .len();
+        let (suffix, punctuation) = token.split_at(end);
+        let replacement = match suffix {
+            "jeux" | "jeu(x)" | "jeu" => {
+                if count == 1 {
+                    "game"
+                } else {
+                    "games"
+                }
+            }
+            _ => continue,
+        };
+        words[index] = format!("{replacement}{punctuation}");
     }
+    out = words.join(" ");
     if out.starts_with("1 ")
         && (out.contains(" hours") || out.contains(" minutes") || out.contains(" seconds"))
     {
@@ -473,6 +487,7 @@ mod tests {
         assert_eq!(tr("Hollow Knight"), "Hollow Knight");
         assert_eq!(tr("7 jeux"), "7 games");
         assert_eq!(tr("1 jeu"), "1 game");
+        assert_eq!(tr("Bibliothèque : 12 jeux"), "Bibliothèque : 12 games");
         set_language(UiLanguage::French);
     }
 }

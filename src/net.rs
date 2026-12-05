@@ -6,7 +6,7 @@
 //! lecture, puis refusent tout dépassement.
 
 use std::io::Read;
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr};
 
 pub const MAX_JSON: u64 = 4 * 1024 * 1024;
 pub const MAX_HTML: u64 = 8 * 1024 * 1024;
@@ -106,19 +106,44 @@ fn is_public_host(host: &str) -> bool {
         return true;
     };
     match address {
-        IpAddr::V4(address) => {
-            !(address.is_private()
-                || address.is_loopback()
-                || address.is_link_local()
-                || address.is_unspecified()
-                || address.is_broadcast()
-                || (address.octets()[0] == 100 && (64..=127).contains(&address.octets()[1])))
-        }
+        IpAddr::V4(address) => is_public_v4(address),
         IpAddr::V6(address) => {
+            if let Some(mapped) = address.to_ipv4_mapped() {
+                return is_public_v4(mapped);
+            }
             !(address.is_loopback()
                 || address.is_unspecified()
                 || address.is_unique_local()
                 || address.is_unicast_link_local())
         }
+    }
+}
+
+fn is_public_v4(address: Ipv4Addr) -> bool {
+    !(address.is_private()
+        || address.is_loopback()
+        || address.is_link_local()
+        || address.is_unspecified()
+        || address.is_broadcast()
+        || (address.octets()[0] == 100 && (64..=127).contains(&address.octets()[1])))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn les_adresses_ipv6_mappees_suivent_les_regles_ipv4() {
+        for host in [
+            "::ffff:127.0.0.1",
+            "[::ffff:169.254.169.254]",
+            "::ffff:10.0.0.1",
+            "::ffff:192.168.1.1",
+            "::ffff:100.64.0.1",
+        ] {
+            assert!(!is_public_host(host), "{host} devrait être refusé");
+        }
+        assert!(is_public_host("8.8.8.8"));
+        assert!(is_public_host("2606:4700:4700::1111"));
     }
 }

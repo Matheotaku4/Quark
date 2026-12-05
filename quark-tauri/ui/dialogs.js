@@ -22,16 +22,14 @@ const wireBrowse = () => { const b = $("#browse"); b && (b.onclick = () => run(a
 let addSearchTimer;
 function addModal(initialName = "") {
   let selected = null;
+  let preview = null;
   let hits = [];
   modal(`<h2>${esc(t("add.title"))}</h2>
     ${lab(t("add.name"), inp("f-name", initialName, t("add.name")))}
     <div class="hint">${esc(t("add.steamHint"))}</div>
     <div class="steamlist" id="add-steam-list"></div>
-    <div class="row2">${lab(t("overview.developer"), inp("f-dev"))}${lab(t("overview.released"), inp("f-rel"))}</div>
-    ${lab(t("overview.genres"), inp("f-gen"))}
     ${lab(t("add.exe"), `<div class="row2">${inp("f-exe", "", t("add.exePlaceholder"))}<button class="btn sec sm" id="browse">${esc(t("add.browse"))}</button></div>`)}
-    ${lab(t("add.args"), inp("f-args"))}
-    ${lab(t("overview.about"), `<textarea id="f-desc"></textarea>`)}
+    ${lab(t("add.args"), inp("f-args", "", t("add.argsPlaceholder")))}
     <div class="row2"><button class="btn sec sm" id="scan-open">${ic("search")}${esc(t("scan.title"))}</button><button class="btn sec sm" id="web-open">${ic("ext")}${esc(t("web.title"))}</button></div>
     ${foot(t("add.next"))}`);
   wireBrowse();
@@ -45,15 +43,13 @@ function addModal(initialName = "") {
   }));
   const pick = (hit) => run(async () => {
     selected = hit;
+    preview = null;
     name.value = hit.name;
     list.innerHTML = steamPickList(hits, hit.appId);
     wirePick();
-    const preview = await invoke("steam_preview", { appId: hit.appId }).catch(() => null);
-    if (!preview || selected !== hit) return;
-    $("#f-dev").value = preview.developer || "";
-    $("#f-rel").value = preview.released || "";
-    $("#f-gen").value = (preview.genres || []).join(", ");
-    $("#f-desc").value = preview.description || "";
+    const data = await invoke("steam_preview", { appId: hit.appId }).catch(() => null);
+    if (!data || selected !== hit) return;
+    preview = data;
   });
   const search = async () => {
     const query = name.value.trim();
@@ -66,7 +62,7 @@ function addModal(initialName = "") {
     list.innerHTML = hits.length ? steamPickList(hits, selected?.appId ?? null) : `<div class="dim">${esc(t("steam.none"))}</div>`;
     wirePick();
   };
-  name.oninput = () => { selected = null; clearTimeout(addSearchTimer); addSearchTimer = setTimeout(search, 300); };
+  name.oninput = () => { selected = null; preview = null; clearTimeout(addSearchTimer); addSearchTimer = setTimeout(search, 300); };
   if (initialName.trim().length >= 2) search();
   $("#ok").onclick = () => run(async () => {
     const exe = $("#f-exe").value.trim(); if (!exe) return toast(t("add.exeRequired"), true);
@@ -74,13 +70,12 @@ function addModal(initialName = "") {
     let g = await invoke("add_game", { name: title, exe });
     if ($("#f-args").value.trim()) g = await invoke("update_game", { id: g.id, args: $("#f-args").value });
     if (selected) {
-      const genres = $("#f-gen").value.split(",").map((genre) => genre.trim()).filter(Boolean);
       g = await invoke("patch_game_raw", { id: g.id, patch: {
         steam_app_id: selected.appId,
-        developer: $("#f-dev").value,
-        released: $("#f-rel").value,
-        genres,
-        description: $("#f-desc").value,
+        developer: preview?.developer || "",
+        released: preview?.released || "",
+        genres: preview?.genres || [],
+        description: preview?.description || "",
       }});
     }
     setGame(g); app.sel = g.id; app.open = true;
