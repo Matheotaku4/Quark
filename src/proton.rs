@@ -720,6 +720,17 @@ fn resolve_with_extra(
     // `Command::env` garde la dernière valeur.
     env.extend(anticheat_env);
 
+    let cache = crate::maintenance::shader_cache_path(game, settings);
+    for name in [
+        "DXVK_SHADER_CACHE_PATH",
+        "DXVK_STATE_CACHE_PATH",
+        "VKD3D_SHADER_CACHE_PATH",
+    ] {
+        if !env.iter().any(|(key, _)| key.eq_ignore_ascii_case(name)) {
+            env.push((name.to_string(), cache.display().to_string()));
+        }
+    }
+
     if game.umu {
         if !tools.umu_run {
             return Err(
@@ -1074,6 +1085,48 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.contains("umu"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn le_cache_shaders_est_configure_sans_ecraser_l_utilisateur() {
+        let dir = dossier("cache-shaders");
+        let root = dir.join("steam");
+        std::fs::create_dir_all(&root).unwrap();
+        let mut game = jeu_binaire(&dir);
+        game.proton = ProtonMode::Runtime("GE-Proton9-20".to_string());
+        game.env = vec![EnvVar::new("DXVK_SHADER_CACHE_PATH", "/tmp/perso")];
+        let runtime = ProtonRuntime {
+            key: "GE-Proton9-20".to_string(),
+            name: "GE-Proton9-20".to_string(),
+            version: None,
+            path: root.join("GE-Proton9-20/proton"),
+            steam_root: root.clone(),
+            kind: RuntimeKind::Proton,
+            has_proton_script: true,
+        };
+        let resolu = resolve_with(
+            &game,
+            &Settings::default(),
+            std::slice::from_ref(&runtime),
+            outils(false, false, false),
+        )
+        .unwrap();
+        assert_eq!(
+            valeur(&resolu.spec.env, "DXVK_SHADER_CACHE_PATH").as_deref(),
+            Some("/tmp/perso")
+        );
+        let expected = crate::maintenance::shader_cache_path(&game, &Settings::default())
+            .display()
+            .to_string();
+        assert_eq!(
+            valeur(&resolu.spec.env, "DXVK_STATE_CACHE_PATH"),
+            Some(expected.clone())
+        );
+        assert_eq!(
+            valeur(&resolu.spec.env, "VKD3D_SHADER_CACHE_PATH"),
+            Some(expected)
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

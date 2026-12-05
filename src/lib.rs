@@ -14,6 +14,7 @@ pub mod gog_saves;
 pub mod howlongtobeat;
 pub mod i18n;
 pub mod installer;
+pub mod maintenance;
 pub mod media;
 pub mod net;
 pub mod news;

@@ -4,7 +4,7 @@
 
 use super::{game_dto, lock, persist, AppState, GameDto};
 use quark::config::{Game, LaunchProfile, Settings};
-use quark::{artwork, disk, extensions, howlongtobeat, news, proton, protondb, update};
+use quark::{artwork, disk, extensions, howlongtobeat, maintenance, news, proton, protondb, update};
 use serde::Serialize;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -451,6 +451,150 @@ pub async fn disk_report(state: State<'_, AppState>) -> Result<DiskDto, String> 
                 })
                 .collect(),
         })
+    })
+    .await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PrefixDto {
+    path: String,
+    bytes: u64,
+    human: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MissingGameDto {
+    id: String,
+    name: String,
+    reason: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CacheDto {
+    id: String,
+    name: String,
+    path: String,
+    bytes: u64,
+    human: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckDto {
+    key: &'static str,
+    status: &'static str,
+    detail: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MaintenanceDto {
+    prefixes: Vec<PrefixDto>,
+    missing: Vec<MissingGameDto>,
+    caches: Vec<CacheDto>,
+    total: u64,
+    human: String,
+}
+
+#[tauri::command]
+pub async fn maintenance_report(state: State<'_, AppState>) -> Result<MaintenanceDto, String> {
+    let library = lock(&state.library).clone();
+    blocking(move || {
+        let prefixes: Vec<PrefixDto> = maintenance::orphan_prefixes(&library)
+            .into_iter()
+            .map(|prefix| PrefixDto {
+                path: prefix.path.display().to_string(),
+                bytes: prefix.bytes,
+                human: disk::format_bytes(prefix.bytes),
+            })
+            .collect();
+        let missing: Vec<MissingGameDto> = maintenance::missing_games(&library)
+            .into_iter()
+            .map(|game| MissingGameDto {
+                id: game.id,
+                name: game.name,
+                reason: game.reason,
+            })
+            .collect();
+        let caches: Vec<CacheDto> = library
+            .games
+            .iter()
+            .filter_map(|game| {
+                let path = maintenance::shader_cache_path(game, &library.settings);
+                if !path.is_dir() {
+                    return None;
+                }
+                let bytes = disk::dir_size(&path);
+                Some(CacheDto {
+                    id: game.id.clone(),
+                    name: game.name.clone(),
+                    path: path.display().to_string(),
+                    bytes,
+                    human: disk::format_bytes(bytes),
+                })
+            })
+            .collect();
+        let total = prefixes.iter().map(|prefix| prefix.bytes).sum::<u64>()
+            + caches.iter().map(|cache| cache.bytes).sum::<u64>();
+        Ok(MaintenanceDto {
+            prefixes,
+            missing,
+            caches,
+            total,
+            human: disk::format_bytes(total),
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn maintenance_clear_cache(state: State<'_, AppState>, id: String) -> Result<u64, String> {
+    let (game, settings) = {
+        let library = lock(&state.library);
+        let game = library
+            .get(&id)
+            .ok_or_else(|| "Jeu introuvable".to_string())?
+            .clone();
+        (game, library.settings.clone())
+    };
+    blocking(move || maintenance::clear_cache(&game, &settings)).await
+}
+
+#[tauri::command]
+pub async fn maintenance_remove_prefix(
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<u64, String> {
+    let library = lock(&state.library).clone();
+    blocking(move || maintenance::remove_prefix(&library, Path::new(&path))).await
+}
+
+#[tauri::command]
+pub async fn game_verify(state: State<'_, AppState>, id: String) -> Result<Vec<CheckDto>, String> {
+    let (game, settings) = {
+        let library = lock(&state.library);
+        let game = library
+            .get(&id)
+            .ok_or_else(|| "Jeu introuvable".to_string())?
+            .clone();
+        (game, library.settings.clone())
+    };
+    blocking(move || {
+        Ok(maintenance::verify_game(&game, &settings)
+            .into_iter()
+            .map(|check| CheckDto {
+                key: check.key,
+                status: match check.status {
+                    maintenance::CheckStatus::Ok => "ok",
+                    maintenance::CheckStatus::Warning => "warning",
+                    maintenance::CheckStatus::Fail => "fail",
+                },
+                detail: check.detail,
+            })
+            .collect())
     })
     .await
 }

@@ -1,0 +1,312 @@
+use crate::config::{self, Game, Library, Settings};
+use crate::disk;
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone)]
+pub struct PrefixInfo {
+    pub path: PathBuf,
+    pub bytes: u64,
+}
+
+#[derive(Debug, Clone)]
+pub struct MissingGame {
+    pub id: String,
+    pub name: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckStatus {
+    Ok,
+    Warning,
+    Fail,
+}
+
+#[derive(Debug, Clone)]
+pub struct Check {
+    pub key: &'static str,
+    pub status: CheckStatus,
+    pub detail: String,
+}
+
+fn canonical(path: &Path) -> PathBuf {
+    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
+}
+
+fn referenced_prefixes(lib: &Library) -> Vec<PathBuf> {
+    let settings = Settings::default();
+    let mut referenced = Vec::new();
+    for game in &lib.games {
+        referenced.push(game.prefix_path(&settings));
+        for installation in &game.installations {
+            if let Some(prefix) = installation
+                .prefix
+                .as_deref()
+                .map(str::trim)
+                .filter(|prefix| !prefix.is_empty())
+            {
+                referenced.push(PathBuf::from(config::expand_tilde(prefix)));
+            }
+        }
+    }
+    referenced
+}
+
+pub fn shader_cache_path(game: &Game, _settings: &Settings) -> PathBuf {
+    if let (Some(app_id), Some(root)) = (game.steam_app_id, crate::proton::steam_root()) {
+        return root
+            .join("steamapps")
+            .join("shadercache")
+            .join(app_id.to_string());
+    }
+    config::prefix_root().join(&game.id).join("shadercache")
+}
+
+pub fn orphan_prefixes_in(root: &Path, lib: &Library) -> Vec<PrefixInfo> {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return Vec::new();
+    };
+    let referenced: Vec<PathBuf> = referenced_prefixes(lib).iter().map(|p| canonical(p)).collect();
+    entries
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            let metadata = entry.metadata().ok()?;
+            if metadata.file_type().is_symlink() || !metadata.is_dir() {
+                return None;
+            }
+            if referenced.contains(&canonical(&path)) {
+                return None;
+            }
+            Some(PrefixInfo {
+                bytes: disk::dir_size(&path),
+                path,
+            })
+        })
+        .collect()
+}
+
+pub fn orphan_prefixes(lib: &Library) -> Vec<PrefixInfo> {
+    orphan_prefixes_in(&config::prefix_root(), lib)
+}
+
+pub fn missing_games(lib: &Library) -> Vec<MissingGame> {
+    let settings = Settings::default();
+    let mut missing = Vec::new();
+    for game in &lib.games {
+        let mut reasons = Vec::new();
+        if game.exe_missing() {
+            reasons.push("Exécutable introuvable".to_string());
+        }
+        if let Some(installation) = game.active_installation() {
+            if let Some(path) = installation
+                .path
+                .as_deref()
+                .map(str::trim)
+                .filter(|path| !path.is_empty())
+            {
+                if !Path::new(&config::expand_tilde(path)).is_dir() {
+                    reasons.push("Dossier d'installation introuvable".to_string());
+                }
+            }
+            if !installation.installed {
+                reasons.push("Édition marquée absente".to_string());
+            }
+        }
+        if crate::proton::looks_windows(&game.exe_path())
+            && !game.wine_prefix_path(&settings).join("drive_c").is_dir()
+        {
+            reasons.push("Préfixe Wine incomplet".to_string());
+        }
+        if !reasons.is_empty() {
+            missing.push(MissingGame {
+                id: game.id.clone(),
+                name: game.name.clone(),
+                reason: reasons.join(" · "),
+            });
+        }
+    }
+    missing
+}
+
+pub fn verify_game(game: &Game, settings: &Settings) -> Vec<Check> {
+    let exe = game.exe_path();
+    let windows = crate::proton::looks_windows(&exe);
+    let prefix = game.wine_prefix_path(settings);
+    let cache = shader_cache_path(game, settings);
+    let mut checks = Vec::new();
+
+    let exe_ok = !game.exe_missing();
+    checks.push(Check {
+        key: "maint.checkExe",
+        status: if exe_ok {
+            CheckStatus::Ok
+        } else {
+            CheckStatus::Fail
+        },
+        detail: game.exe.clone(),
+    });
+
+    let installation = game.active_installation();
+    let install_ok = installation
+        .and_then(|installation| installation.path.as_deref())
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .map(|path| Path::new(&config::expand_tilde(path)).is_dir())
+        .unwrap_or_else(|| installation.is_some());
+    checks.push(Check {
+        key: "maint.checkInstall",
+        status: if install_ok {
+            CheckStatus::Ok
+        } else {
+            CheckStatus::Fail
+        },
+        detail: installation
+            .map(|installation| installation.label.clone())
+            .unwrap_or_default(),
+    });
+
+    checks.push(Check {
+        key: "maint.checkPath",
+        status: if exe_ok && (exe.exists() || !exe.is_absolute()) {
+            CheckStatus::Ok
+        } else {
+            CheckStatus::Warning
+        },
+        detail: exe.display().to_string(),
+    });
+
+    let prefix_ok = !windows || prefix.join("drive_c").is_dir();
+    checks.push(Check {
+        key: "maint.checkPrefix",
+        status: if prefix_ok {
+            CheckStatus::Ok
+        } else {
+            CheckStatus::Warning
+        },
+        detail: if windows {
+            prefix.display().to_string()
+        } else {
+            "Jeu natif".to_string()
+        },
+    });
+
+    let cache_exists = cache.is_dir();
+    checks.push(Check {
+        key: "maint.checkCache",
+        status: if cache_exists {
+            CheckStatus::Ok
+        } else {
+            CheckStatus::Warning
+        },
+        detail: if cache_exists {
+            format!(
+                "{} · {}",
+                cache.display(),
+                disk::format_bytes(disk::dir_size(&cache))
+            )
+        } else {
+            cache.display().to_string()
+        },
+    });
+
+    checks
+}
+
+pub fn clear_cache(game: &Game, settings: &Settings) -> Result<u64, String> {
+    let path = shader_cache_path(game, settings);
+    let steam_cache = crate::proton::steam_root()
+        .map(|root| path.starts_with(root.join("steamapps").join("shadercache")))
+        .unwrap_or(false);
+    if !steam_cache && !path.starts_with(config::prefix_root()) {
+        return Err("Cache hors des dossiers gérés par Quark.".to_string());
+    }
+    if std::fs::symlink_metadata(&path)
+        .map(|metadata| metadata.file_type().is_symlink())
+        .unwrap_or(false)
+    {
+        return Err("Ce cache est un lien symbolique, il n'est pas supprimé.".to_string());
+    }
+    if !path.exists() {
+        return Ok(0);
+    }
+    let bytes = disk::dir_size(&path);
+    std::fs::remove_dir_all(&path).map_err(|error| error.to_string())?;
+    Ok(bytes)
+}
+
+pub fn remove_prefix_in(root: &Path, lib: &Library, path: &Path) -> Result<u64, String> {
+    let root = root
+        .canonicalize()
+        .map_err(|_| "Racine des préfixes introuvable.".to_string())?;
+    let target = path
+        .canonicalize()
+        .map_err(|_| "Préfixe introuvable.".to_string())?;
+    if target.parent() != Some(root.as_path()) {
+        return Err("Ce dossier n'est pas un préfixe géré par Quark.".to_string());
+    }
+    if std::fs::symlink_metadata(path)
+        .map(|metadata| metadata.file_type().is_symlink())
+        .unwrap_or(false)
+    {
+        return Err("Ce préfixe est un lien symbolique, il n'est pas supprimé.".to_string());
+    }
+    if referenced_prefixes(lib)
+        .iter()
+        .any(|prefix| canonical(prefix) == target)
+    {
+        return Err("Ce préfixe est encore utilisé par un jeu.".to_string());
+    }
+    let bytes = disk::dir_size(&target);
+    std::fs::remove_dir_all(&target).map_err(|error| error.to_string())?;
+    Ok(bytes)
+}
+
+pub fn remove_prefix(lib: &Library, path: &Path) -> Result<u64, String> {
+    remove_prefix_in(&config::prefix_root(), lib, path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn le_cache_d_un_jeu_non_steam_est_gere_par_quark() {
+        let game = Game::new("Jeu", "/tmp/jeu.exe");
+        let path = shader_cache_path(&game, &Settings::default());
+        assert!(path.starts_with(crate::config::prefix_root()));
+        assert!(path.ends_with("shadercache"));
+    }
+
+    #[test]
+    fn un_prefixe_reference_n_est_pas_orphelin() {
+        let root = std::env::temp_dir().join(format!("quark-maint-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let mut lib = Library::default();
+        let mut game = Game::new("Jeu", "/tmp/jeu.exe");
+        game.id = "abc".to_string();
+        let referenced = root.join("abc");
+        game.prefix = Some(referenced.display().to_string());
+        lib.games.push(game);
+        std::fs::create_dir_all(&referenced).unwrap();
+        let orphans = orphan_prefixes_in(&root, &lib);
+        assert!(!orphans.iter().any(|p| p.path == referenced));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn un_chemin_hors_racine_est_refuse() {
+        let root = std::env::temp_dir().join(format!("quark-maint-out-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let outside = std::env::temp_dir().join(format!("quark-maint-outside-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&outside);
+        std::fs::create_dir_all(&outside).unwrap();
+        let lib = Library::default();
+        let error = remove_prefix_in(&root, &lib, &outside).unwrap_err();
+        assert!(error.contains("préfixe"));
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&outside);
+    }
+}
