@@ -3345,6 +3345,7 @@ dependencies = [
  "gilrs",
  "image",
  "ksni",
+ "libc",
  "quark",
  "rfd",
  "serde",

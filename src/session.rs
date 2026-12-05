@@ -89,13 +89,8 @@ impl Session {
     }
 }
 
-/// Démarre le jeu, journal ouvert et redirigé.
-///
-/// `diagnostics` contient les lignes de connexion boutique (GOG, Epic) : elles
-/// sont écrites dans l'en-tête pour qu'un lancement raté puisse être expliqué
-/// sans sortir de Quark. Aucun jeton ne doit y figurer.
-pub fn start(game: &Game, resolved: &Resolved, diagnostics: &[String]) -> Result<Session, String> {
-    let log = config::session_log(&game.id);
+fn open_log(game_id: &str, name: &str) -> Result<(PathBuf, File), String> {
+    let log = config::log_dir(game_id).join(name);
     if let Some(dir) = log.parent() {
         std::fs::create_dir_all(dir)
             .map_err(|err| format!("dossier de journaux {} : {err}", dir.display()))?;
@@ -107,15 +102,24 @@ pub fn start(game: &Game, resolved: &Resolved, diagnostics: &[String]) -> Result
         use std::os::unix::fs::OpenOptionsExt as _;
         options.mode(0o600);
     }
-    let mut file = options
+    let file = options
         .open(&log)
         .map_err(|err| format!("journal {} : {err}", log.display()))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
-        // Corrige aussi un journal créé par une version précédente.
         let _ = file.set_permissions(std::fs::Permissions::from_mode(0o600));
     }
+    Ok((log, file))
+}
+
+/// Démarre le jeu, journal ouvert et redirigé.
+///
+/// `diagnostics` contient les lignes de connexion boutique (GOG, Epic) : elles
+/// sont écrites dans l'en-tête pour qu'un lancement raté puisse être expliqué
+/// sans sortir de Quark. Aucun jeton ne doit y figurer.
+pub fn start(game: &Game, resolved: &Resolved, diagnostics: &[String]) -> Result<Session, String> {
+    let (log, mut file) = open_log(&game.id, "session.log")?;
 
     // En-tête : sans lui, un journal ne dit pas quel Proton ni quelles
     // variables ont été utilisées. La ligne de commande complète est omise :
@@ -213,6 +217,88 @@ pub fn start(game: &Game, resolved: &Resolved, diagnostics: &[String]) -> Result
         stopping: None,
         kill_sent: false,
     })
+}
+
+/// Exécute un installateur en écrivant sa sortie dans `installer.log`, sans
+/// créer de session ni toucher au temps de jeu.
+pub fn run_logged(game_id: &str, resolved: &Resolved) -> Result<std::process::ExitStatus, String> {
+    run_logged_with(game_id, resolved, |_| {})
+}
+
+/// Comme [`run_logged`], en signalant le PID du groupe juste après le
+/// démarrage : l'interface peut ainsi annuler un installateur en cours.
+pub fn run_logged_with(
+    game_id: &str,
+    resolved: &Resolved,
+    on_spawn: impl FnOnce(i32),
+) -> Result<std::process::ExitStatus, String> {
+    let (_log, mut file) = open_log(game_id, "installer.log")?;
+    let _ = writeln!(
+        file,
+        "[quark] installateur du {}",
+        timestamp(config::now_ts())
+    );
+    let _ = writeln!(file, "[quark] {}", resolved.label());
+    let _ = writeln!(
+        file,
+        "[quark] programme {} ({} argument(s))",
+        resolved.spec.program.display(),
+        resolved.spec.args.len()
+    );
+    if let Some(prefix) = &resolved.prefix {
+        let _ = writeln!(file, "[quark] préfixe {}", prefix.display());
+    }
+    for (name, _value) in &resolved.spec.env {
+        let _ = writeln!(file, "[quark] env {name}");
+    }
+    for warning in &resolved.warnings {
+        let _ = writeln!(file, "[quark] ! {warning}");
+    }
+    let _ = writeln!(
+        file,
+        "--------------------------------------------------------------"
+    );
+    let _ = file.flush();
+
+    let mut cmd = Command::new(&resolved.spec.program);
+    cmd.args(&resolved.spec.args);
+    for (name, value) in &resolved.spec.env {
+        cmd.env(name, value);
+    }
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+        unsafe {
+            cmd.pre_exec(|| {
+                libc::signal(libc::SIGPIPE, libc::SIG_IGN);
+                Ok(())
+            });
+        }
+    }
+    let mut child = cmd
+        .spawn()
+        .map_err(|error| format!("installateur : {error}"))?;
+    on_spawn(child.id() as i32);
+    let sink = Arc::new(Mutex::new(LogSink {
+        file,
+        remaining: MAX_LOG_BYTES,
+    }));
+    let stdout = child.stdout.take().map(|out| copy_log(out, sink.clone()));
+    let stderr = child.stderr.take().map(|err| copy_log(err, sink));
+    let status = child
+        .wait()
+        .map_err(|error| format!("installateur : {error}"))?;
+    if let Some(handle) = stdout {
+        let _ = handle.join();
+    }
+    if let Some(handle) = stderr {
+        let _ = handle.join();
+    }
+    Ok(status)
 }
 
 struct LogSink {
@@ -524,6 +610,33 @@ mod tests {
         assert!(!session.should_escalate());
         force_kill(&session);
         let _ = session.child.wait();
+    }
+
+    #[test]
+    fn un_installateur_ecrit_son_journal() {
+        use crate::config::AnticheatMode;
+        use crate::proton::{LaunchKind, LaunchSpec};
+        let id = format!("test-installer-{}", config::new_id());
+        let resolved = Resolved {
+            kind: LaunchKind::Native,
+            spec: LaunchSpec {
+                program: PathBuf::from("/bin/sleep"),
+                args: vec![std::ffi::OsString::from("0")],
+                env: Vec::new(),
+            },
+            runtime: None,
+            prefix: None,
+            anticheat: AnticheatMode::None,
+            extras: Vec::new(),
+            warnings: Vec::new(),
+        };
+        let status = run_logged(&id, &resolved).unwrap();
+        assert!(status.success());
+        let log = config::log_dir(&id).join("installer.log");
+        let text = std::fs::read_to_string(&log).unwrap();
+        assert!(text.contains("installateur"));
+        assert!(text.contains("/bin/sleep"));
+        let _ = std::fs::remove_dir_all(config::log_dir(&id));
     }
 
     #[test]

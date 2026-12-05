@@ -23,6 +23,7 @@ use quark::config::{
 use quark::proton;
 use quark::providers as core_providers;
 use quark::session::{self, Session};
+use quark::installer;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -31,7 +32,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::http::{header, Response, StatusCode};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
@@ -54,10 +55,16 @@ pub(crate) struct InstallJob {
     pub cancel: Arc<AtomicBool>,
 }
 
+struct InstallerProcess {
+    pid: i32,
+    started: Instant,
+}
+
 struct AppState {
     library: Mutex<Library>,
     sessions: Mutex<HashMap<String, Running>>,
     installs: Mutex<HashMap<String, InstallJob>>,
+    installers: Mutex<HashMap<String, InstallerProcess>>,
     demo: bool,
     deck_demo: bool,
     demo_root: Option<PathBuf>,
@@ -2363,6 +2370,124 @@ fn spawn_monitor(app: AppHandle) {
     });
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct InstallerResultDto {
+    log: String,
+    exit_code: i32,
+    duration_secs: u64,
+}
+
+#[tauri::command]
+async fn installer_run(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+    path: String,
+) -> Result<InstallerResultDto, String> {
+    let path = PathBuf::from(path);
+    if !path.is_absolute() {
+        return Err("Choisis un chemin absolu pour l'installateur.".to_string());
+    }
+    let metadata = path
+        .symlink_metadata()
+        .map_err(|_| "Installateur introuvable.".to_string())?;
+    if metadata.file_type().is_symlink() {
+        return Err("Un lien symbolique ne peut pas servir d'installateur.".to_string());
+    }
+    if !metadata.is_file() {
+        return Err("L'installateur n'est pas un fichier.".to_string());
+    }
+    installer::kind(&path)?;
+    if lock(&state.sessions).contains_key(&id) {
+        return Err("Ferme le jeu avant de lancer son installateur.".to_string());
+    }
+    if lock(&state.installers).contains_key(&id) {
+        return Err("Un installateur tourne déjà pour ce jeu.".to_string());
+    }
+    let (game, settings) = {
+        let library = lock(&state.library);
+        (
+            library
+                .get(&id)
+                .cloned()
+                .ok_or_else(|| "Jeu introuvable.".to_string())?,
+            library.settings.clone(),
+        )
+    };
+    let started = Instant::now();
+    let app_for_pid = app.clone();
+    let id_for_pid = id.clone();
+    let id_for_job = id.clone();
+    let status = tauri::async_runtime::spawn_blocking(move || {
+        let runtimes = proton::detect_runtimes();
+        let resolved = installer::resolve(&game, &settings, &runtimes, &path)?;
+        session::run_logged_with(&id_for_job, &resolved, |pid| {
+            app_for_pid.state::<AppState>().installers.lock().unwrap_or_else(|poison| poison.into_inner()).insert(
+                id_for_pid,
+                InstallerProcess { pid, started },
+            );
+        })
+    })
+    .await
+    .map_err(|error| error.to_string());
+    let started = lock(&state.installers)
+        .remove(&id)
+        .map(|process| process.started)
+        .unwrap_or(started);
+    let status = status??;
+    Ok(InstallerResultDto {
+        log: config::log_dir(&id)
+            .join("installer.log")
+            .display()
+            .to_string(),
+        exit_code: status.code().unwrap_or(-1),
+        duration_secs: started.elapsed().as_secs(),
+    })
+}
+
+#[tauri::command]
+async fn installer_cancel(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let Some(pid) = lock(&state.installers).get(&id).map(|process| process.pid) else {
+        return Ok(());
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(unix)]
+        unsafe {
+            libc::kill(-pid, libc::SIGTERM);
+            for _ in 0..40 {
+                std::thread::sleep(Duration::from_millis(100));
+                if libc::kill(-pid, 0) != 0 {
+                    return;
+                }
+            }
+            libc::kill(-pid, libc::SIGKILL);
+        }
+        #[cfg(not(unix))]
+        let _ = pid;
+    })
+    .await
+    .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+fn finalize_installers(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let pids: Vec<i32> = lock(&state.installers)
+        .values()
+        .map(|process| process.pid)
+        .collect();
+    #[cfg(unix)]
+    for pid in pids {
+        unsafe {
+            libc::kill(-pid, libc::SIGTERM);
+            libc::kill(-pid, libc::SIGKILL);
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = pids;
+}
+
 fn finalize_sessions(app: &AppHandle) {
     let state = app.state::<AppState>();
     let mut ended = Vec::new();
@@ -2509,6 +2634,7 @@ fn main() {
         library: Mutex::new(library),
         sessions: Mutex::new(HashMap::new()),
         installs: Mutex::new(HashMap::new()),
+        installers: Mutex::new(HashMap::new()),
         demo,
         deck_demo: args.iter().any(|arg| arg == "--deck"),
         demo_root,
@@ -2572,6 +2698,8 @@ fn main() {
             win_toggle_maximize,
             win_close,
             quit_app,
+            installer_run,
+            installer_cancel,
             win_start_drag,
             win_start_resize,
             refresh_shortcuts,
@@ -2678,6 +2806,7 @@ fn main() {
             if keep_alive {
                 api.prevent_exit();
             } else {
+                finalize_installers(app);
                 finalize_sessions(app);
             }
         }

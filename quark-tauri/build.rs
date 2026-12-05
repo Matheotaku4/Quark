@@ -54,6 +54,8 @@ fn main() {
             "provider_uninstall",
             "providers_data",
             "quit_app",
+            "installer_run",
+            "installer_cancel",
             "read_log",
             "refresh_shortcuts",
             "reload_library",
