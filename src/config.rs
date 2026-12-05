@@ -1474,6 +1474,31 @@ impl LaunchProfile {
     }
 }
 
+impl Library {
+    /// Jeux récemment lancés, pour le sous-menu du tray : les entrées sans
+    /// exécutable ou dont toutes les éditions sont absentes ne sont pas
+    /// proposées.
+    pub fn recent_games(&self, limit: usize) -> Vec<&Game> {
+        let mut recent: Vec<&Game> = self
+            .games
+            .iter()
+            .filter(|game| game.last_played.is_some())
+            .filter(|game| !game.exe_missing())
+            .filter(|game| {
+                game.installations.is_empty()
+                    || game.installations.iter().any(|installation| installation.installed)
+            })
+            .collect();
+        recent.sort_by(|a, b| {
+            b.last_played
+                .cmp(&a.last_played)
+                .then_with(|| a.name.cmp(&b.name))
+        });
+        recent.truncate(limit);
+        recent
+    }
+}
+
 /// Une édition installée d'un jeu. Une fiche Quark peut réunir plusieurs
 /// installations (Steam, Epic, GOG, locale) sans dupliquer les métadonnées, les
 /// artworks, les notes ou le temps de jeu.
@@ -3995,5 +4020,19 @@ mod tests {
             })
             .unwrap_err();
         assert!(error.contains("existe déjà"));
+    }
+
+    #[test]
+    fn les_jeux_recents_sont_tries_et_limites() {
+        let mut lib = Library::default();
+        for (index, played) in [10, 30, 20].iter().enumerate() {
+            let mut game = Game::new(format!("Jeu {index}"), "/bin/true");
+            game.last_played = Some(*played);
+            lib.games.push(game);
+        }
+        let recent = lib.recent_games(2);
+        assert_eq!(recent.len(), 2);
+        assert_eq!(recent[0].last_played, Some(30));
+        assert_eq!(recent[1].last_played, Some(20));
     }
 }

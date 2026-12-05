@@ -93,6 +93,17 @@ fn tray_labels(language: UiLanguage) -> (&'static str, &'static str) {
     }
 }
 
+fn tray_recent_label(language: UiLanguage) -> &'static str {
+    match language {
+        UiLanguage::French => "Jeux récents",
+        UiLanguage::English => "Recent games",
+        UiLanguage::Spanish => "Juegos recientes",
+        UiLanguage::German => "Zuletzt gespielt",
+        UiLanguage::Portuguese => "Jogos recentes",
+        UiLanguage::Russian => "Недавние игры",
+    }
+}
+
 struct QuarkTray {
     app: AppHandle,
     visible: Arc<AtomicBool>,
@@ -134,13 +145,19 @@ impl ksni::Tray for QuarkTray {
     }
 
     fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
-        use ksni::menu::StandardItem;
-        let (open, quit) = tray_labels(
-            lock(&self.app.state::<AppState>().library)
-                .settings
-                .ui_language,
-        );
-        vec![
+        use ksni::menu::{StandardItem, SubMenu};
+        let (language, recent) = {
+            let state = self.app.state::<AppState>();
+            let library = lock(&state.library);
+            let recent = library
+                .recent_games(5)
+                .into_iter()
+                .map(|game| (game.id.clone(), game.name.clone()))
+                .collect::<Vec<_>>();
+            (library.settings.ui_language, recent)
+        };
+        let (open, quit) = tray_labels(language);
+        let mut items: Vec<ksni::MenuItem<Self>> = vec![
             StandardItem {
                 label: open.to_string(),
                 icon_name: "window-new".to_string(),
@@ -154,6 +171,34 @@ impl ksni::Tray for QuarkTray {
             }
             .into(),
             ksni::MenuItem::Separator,
+        ];
+        if !recent.is_empty() {
+            let submenu = recent
+                .into_iter()
+                .map(|(id, name)| {
+                    StandardItem {
+                        label: name,
+                        activate: Box::new(move |this: &mut Self| {
+                            let app = this.app.clone();
+                            let id = id.clone();
+                            run_on_main(&this.app, move || launch_from_tray(app, id));
+                        }),
+                        ..Default::default()
+                    }
+                    .into()
+                })
+                .collect();
+            items.push(
+                SubMenu {
+                    label: tray_recent_label(language).to_string(),
+                    submenu,
+                    ..Default::default()
+                }
+                .into(),
+            );
+        }
+        items.push(ksni::MenuItem::Separator);
+        items.push(
             StandardItem {
                 label: quit.to_string(),
                 icon_name: "application-exit".to_string(),
@@ -169,7 +214,8 @@ impl ksni::Tray for QuarkTray {
                 ..Default::default()
             }
             .into(),
-        ]
+        );
+        items
     }
 }
 
@@ -201,6 +247,23 @@ fn send_notification(title: &str, body: &str) {
     let _ = std::process::Command::new("notify-send")
         .args(["--app-name=Quark", "--urgency=normal", title, body])
         .spawn();
+}
+
+fn refresh_tray(state: &AppState) {
+    let tray = lock(&state.tray).clone();
+    if let Some(tray) = tray {
+        tray.update(|_| {});
+    }
+}
+
+fn launch_from_tray(app: AppHandle, id: String) {
+    let _ = show_main_window(&app);
+    tauri::async_runtime::spawn(async move {
+        let state = app.state::<AppState>();
+        if let Err(error) = start_game(&app, &state, &id).await {
+            send_notification("Quark", &error);
+        }
+    });
 }
 
 fn notify_desktop(app: &AppHandle, title: &str, body: &str) {
@@ -1018,15 +1081,14 @@ fn running_games(state: State<'_, AppState>) -> Vec<RunningDto> {
     running_dtos(&state)
 }
 
-#[tauri::command]
-fn get_game(state: State<'_, AppState>, id: String) -> Result<GameDto, String> {
+fn game_view(state: &AppState, id: &str) -> Result<GameDto, String> {
     let library = lock(&state.library);
     let settings = library.settings.clone();
     let game = library
-        .get(&id)
+        .get(id)
         .ok_or_else(|| "Jeu introuvable".to_string())?;
     let sessions = lock(&state.sessions);
-    let run = sessions.get(&id);
+    let run = sessions.get(id);
     Ok(game_dto(
         game,
         &settings,
@@ -1036,22 +1098,22 @@ fn get_game(state: State<'_, AppState>, id: String) -> Result<GameDto, String> {
 }
 
 #[tauri::command]
-async fn launch_game(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    id: String,
-) -> Result<GameDto, String> {
+fn get_game(state: State<'_, AppState>, id: String) -> Result<GameDto, String> {
+    game_view(&state, &id)
+}
+
+async fn start_game(app: &AppHandle, state: &AppState, id: &str) -> Result<GameDto, String> {
     if state.demo {
         return Err("Le lancement est désactivé en mode démonstration.".to_string());
     }
-    if lock(&state.sessions).contains_key(&id) {
+    if lock(&state.sessions).contains_key(id) {
         return Err("Ce jeu est déjà en cours.".to_string());
     }
     let (game, settings) = {
         let library = lock(&state.library);
         (
             library
-                .get(&id)
+                .get(id)
                 .cloned()
                 .ok_or_else(|| "Jeu introuvable".to_string())?,
             library.settings.clone(),
@@ -1087,11 +1149,11 @@ async fn launch_game(
         core_providers::connection_diagnostics(None, Some(&game.wine_prefix_path(&settings)));
     // Instantané Ludusavi avant le lancement : une partie ne démarre jamais
     // sans point de retour quand le jeu est lié à une installation de boutique.
-    extras::backup_before_launch(&app, &state, &id).await;
+    extras::backup_before_launch(app, state, id).await;
     let session = session::start(&game, &resolved, &diagnostics)?;
     let label = resolved.label();
     lock(&state.sessions).insert(
-        id.clone(),
+        id.to_string(),
         Running {
             session,
             started_ts: config::now_ts(),
@@ -1104,7 +1166,16 @@ async fn launch_game(
         "quark://session-started",
         serde_json::json!({ "id": id, "label": label }),
     );
-    get_game(state, id)
+    game_view(state, id)
+}
+
+#[tauri::command]
+async fn launch_game(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<GameDto, String> {
+    start_game(&app, &state, &id).await
 }
 
 #[tauri::command]
@@ -2347,6 +2418,7 @@ fn spawn_monitor(app: AppHandle) {
                 .map(|game| game.name.clone())
                 .unwrap_or_default();
             drop(library);
+            refresh_tray(&state);
             let _ = app.emit(
                 "quark://session-ended",
                 serde_json::json!({ "id": id.clone(), "secs": secs, "game": dto }),
