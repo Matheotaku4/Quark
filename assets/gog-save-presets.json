@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "games": [
+    {
+      "titles": ["cyberpunk 2077"],
+      "paths": ["%USERPROFILE%/Saved Games/CD Projekt Red/Cyberpunk 2077"]
+    },
+    {
+      "titles": ["the witcher 3", "the witcher 3 wild hunt"],
+      "paths": ["%USERPROFILE%/Documents/The Witcher 3/gamesaves"]
+    }
+  ]
+}

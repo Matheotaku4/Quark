@@ -25,7 +25,7 @@ function fmtBytes(bytes) {
 function renderSavesPanel(g) {
   return `<div class="sec0" id="saves"><h3>${esc(t("saves.title"))}</h3>
     <p class="hint">${esc(t("saves.hint"))}</p>
-    <div class="foot l"><button class="btn sec sm" id="sv-preview">${esc(t("saves.preview"))}</button><button class="btn sm" id="sv-backup">${esc(t("saves.backup"))}</button><button class="btn sec sm" id="sv-list">${esc(t("saves.backups"))}</button><button class="btn sec sm" id="sv-cloud">${ic("refresh")}${esc(t("saves.cloud"))}</button></div>
+    <div class="foot l"><button class="btn sec sm" id="sv-detect">${ic("search")}${esc(t("saves.detect"))}</button><button class="btn sec sm" id="sv-preview">${esc(t("saves.preview"))}</button><button class="btn sm" id="sv-backup">${esc(t("saves.backup"))}</button><button class="btn sec sm" id="sv-list">${esc(t("saves.backups"))}</button><button class="btn sec sm" id="sv-cloud">${ic("refresh")}${esc(t("saves.cloud"))}</button></div>
     <div class="row2"><input type="text" id="sv-folder" placeholder="${esc(t("saves.folder"))}"><button class="btn sec sm" id="sv-add">${ic("plus")}${esc(t("saves.addFolder"))}</button></div>
     <div id="sv-folders"></div>
     <div id="sv-out"></div></div>`;
@@ -37,7 +37,16 @@ function bindSavesPanel(g) {
   const refreshFolders = async () => {
     try {
       const list = await invoke("save_folders", { id: g.id });
-      folders.innerHTML = list.map((path) => `<div class="viewrow"><code>${esc(path)}</code><button class="btn sec sm" data-rm="${esc(path)}" title="${esc(t("saves.removeFolder"))}">✕</button></div>`).join("");
+      const current = list[0]
+        ? `<div class="viewrow"><div><small>${esc(t("saves.currentPath"))}</small><code>${esc(list[0])}</code></div><button class="btn sec sm" data-clear title="${esc(t("saves.clearPath"))}">✕</button></div>`
+        : "";
+      folders.innerHTML = current + list.map((path) => `<div class="viewrow"><code>${esc(path)}</code><button class="btn sec sm" data-rm="${esc(path)}" title="${esc(t("saves.removeFolder"))}">✕</button></div>`).join("");
+      const clear = $("[data-clear]", folders);
+      if (clear) clear.onclick = () => run(async () => {
+        await invoke("save_clear_path", { id: g.id });
+        await refreshFolders();
+        toast(t("toast.saved"));
+      });
       $$("[data-rm]", folders).forEach((button) => (button.onclick = () => run(async () => {
         await invoke("save_remove_folder", { id: g.id, path: button.dataset.rm });
         await refreshFolders();
@@ -48,6 +57,26 @@ function bindSavesPanel(g) {
     }
   };
   refreshFolders();
+  $("#sv-detect").onclick = () => run(async () => {
+    const list = await invoke("save_detect", { id: g.id });
+    if (!list.length) { toast(t("saves.detectNone"), true); return; }
+    const sources = { memory: "saves.detectMemory", preset: "saves.detectPreset", heuristic: "saves.detectHeuristic" };
+    modal(`<h2>${esc(t("saves.detectTitle"))}</h2><p class="hint">${esc(t("saves.detectHint"))}</p><div class="viewlist">${list.map((c) => `<div class="viewrow"><div><b>${esc(t(sources[c.source] || c.source))}</b><small>${esc(c.label)}</small><code>${esc(c.path)}</code></div><button class="btn sec sm" data-use="${esc(c.path)}">${esc(t("saves.detectUse"))}</button></div>`).join("")}</div><div class="foot"><button class="btn sec" data-other>${esc(t("saves.detectOther"))}</button><button class="btn sec" data-act="close">${esc(t("x.close"))}</button></div>`, true);
+    $$("[data-use]").forEach((button) => (button.onclick = () => run(async () => {
+      await invoke("save_set_path", { id: g.id, path: button.dataset.use });
+      closeModal();
+      await refreshFolders();
+      toast(t("toast.saved"));
+    })));
+    $("[data-other]").onclick = () => run(async () => {
+      const path = await invoke("pick_folder");
+      if (!path) return;
+      await invoke("save_set_path", { id: g.id, path });
+      closeModal();
+      await refreshFolders();
+      toast(t("toast.saved"));
+    });
+  });
   $("#sv-preview").onclick = () => run(async () => { out.innerHTML = `<div class="dim">${esc(t("log.loading"))}</div>`; const p = await invoke("save_preview", { id: g.id }); out.innerHTML = `<div class="kv"><span>${esc(t("saves.changed"))}</span><b>${p.changedGames ?? "—"} · ${p.processedBytes != null ? fmtBytes(p.processedBytes) : "—"}</b></div>${saveFilesTable(p)}`; });
   $("#sv-backup").onclick = () => run(async () => { $("#sv-backup").disabled = true; try { await invoke("save_backup", { id: g.id, phase: "before" }); toast(t("saves.backupDone")); } finally { $("#sv-backup").disabled = false; } });
   $("#sv-list").onclick = () => run(async () => { const list = await invoke("save_backups", { id: g.id }); modal(`<h2>${esc(t("saves.backups"))}</h2>${list.length ? `<div class="viewlist">${list.map((b) => `<div class="viewrow"><div><b>${esc(b.when)}</b><small>${b.locked ? "🔒" : ""}</small></div><button class="btn sec sm" data-restore="${esc(b.id)}">${esc(t("saves.restore"))}</button></div>`).join("")}</div>` : `<p class="dim">${esc(t("saves.none"))}</p>`}<div class="foot"><button class="btn sec" data-act="close">${esc(t("x.close"))}</button></div>`, true);

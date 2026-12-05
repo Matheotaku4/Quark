@@ -585,6 +585,109 @@ pub async fn save_restore(
     .map_err(|error| error.to_string())?
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveCandidateDto {
+    path: String,
+    source: String,
+    label: String,
+}
+
+#[tauri::command]
+pub fn save_detect(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<Vec<SaveCandidateDto>, String> {
+    let library = lock(&state.library);
+    let game = library
+        .get(&id)
+        .ok_or_else(|| "Jeu introuvable.".to_string())?;
+    let record = provider_record(&library, &id)
+        .ok_or_else(|| "Les sauvegardes détectées demandent une installation de boutique vérifiée.".to_string())?;
+    let prefix = game.wine_prefix_path(&library.settings);
+    if !prefix.join("drive_c").is_dir() {
+        return Err("Lance le jeu une fois pour créer son préfixe, puis réessaie.".to_string());
+    }
+    let current = cloud_saves::save_path_for(Some(game), &record);
+    let presets = quark::gog_saves::load_presets(&config::config_dir().join("gog-save-presets.json"));
+    Ok(quark::gog_saves::candidates(&game.name, &prefix, current.as_deref(), &presets)
+        .into_iter()
+        .map(|candidate| SaveCandidateDto {
+            label: candidate
+                .path
+                .file_name()
+                .map(|name| name.to_string_lossy().to_string())
+                .unwrap_or_else(|| candidate.path.display().to_string()),
+            path: candidate.path.display().to_string(),
+            source: candidate.source.key().to_string(),
+        })
+        .collect())
+}
+
+#[tauri::command]
+pub fn save_set_path(
+    state: State<'_, AppState>,
+    id: String,
+    path: String,
+) -> Result<(), String> {
+    let path = PathBuf::from(config::expand_tilde(&path));
+    if !path.is_absolute() {
+        return Err("Le dossier de sauvegarde doit être absolu.".to_string());
+    }
+    crate::validators::validate_scan_folder(&path)?;
+    let path = path
+        .canonicalize()
+        .map_err(|_| "Dossier introuvable".to_string())?;
+    let mut library = lock(&state.library);
+    let key = library
+        .provider_library
+        .games
+        .iter()
+        .find(|record| record.quark_game_id.as_deref() == Some(&id))
+        .map(|record| record.key.clone())
+        .ok_or_else(|| "Ce jeu n'a pas d'installation de boutique.".to_string())?;
+    if let Some(installation) = library.installation_for_provider_mut(&id, &key) {
+        installation.save_path = Some(path.display().to_string());
+    }
+    let record = library
+        .provider_library
+        .games
+        .iter_mut()
+        .find(|record| record.quark_game_id.as_deref() == Some(&id))
+        .ok_or_else(|| "Ce jeu n'a pas d'installation de boutique.".to_string())?;
+    if !record.custom_save_paths.contains(&path) {
+        record.custom_save_paths.push(path);
+    }
+    persist(&state, &mut library)
+}
+
+#[tauri::command]
+pub fn save_clear_path(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let mut library = lock(&state.library);
+    let key = library
+        .provider_library
+        .games
+        .iter()
+        .find(|record| record.quark_game_id.as_deref() == Some(&id))
+        .map(|record| record.key.clone())
+        .ok_or_else(|| "Ce jeu n'a pas d'installation de boutique.".to_string())?;
+    let saved = library
+        .installation_for_provider_mut(&id, &key)
+        .and_then(|installation| installation.save_path.take())
+        .map(PathBuf::from);
+    if let Some(saved) = saved {
+        if let Some(record) = library
+            .provider_library
+            .games
+            .iter_mut()
+            .find(|record| record.quark_game_id.as_deref() == Some(&id))
+        {
+            record.custom_save_paths.retain(|path| path != &saved);
+        }
+    }
+    persist(&state, &mut library)
+}
+
 #[tauri::command]
 pub fn save_folders(state: State<'_, AppState>, id: String) -> Result<Vec<String>, String> {
     let library = lock(&state.library);
