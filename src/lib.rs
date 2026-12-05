@@ -10,6 +10,7 @@ pub mod config;
 pub mod disk;
 pub mod extensions;
 pub mod game_search;
+pub mod gog_saves;
 pub mod howlongtobeat;
 pub mod i18n;
 pub mod media;
