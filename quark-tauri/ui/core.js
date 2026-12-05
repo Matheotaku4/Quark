@@ -95,7 +95,14 @@ const date = (ts) => new Date(ts * 1000).toLocaleDateString(locale(), { day: "nu
 const elapsed = (id) => { const r = app.running.get(id); return r ? r.elapsed + (Date.now() - r.at) / 1000 : 0; };
 const game = (id) => app.data.games.find((g) => g.id === id);
 const accent = (g) => `--h:${g.hue};--g:hsl(${g.hue} 78% 66%)`;
-const bytes = (n) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : n < 1073741824 ? `${(n / 1048576).toFixed(1)} MB` : `${(n / 1073741824).toFixed(1)} GB`);
+const bytes = (n) => {
+  const value = Number(n) || 0;
+  if (value < 1024) return `${value} B`;
+  const units = ["KB", "MB", "GB", "TB"];
+  let size = value / 1024, unit = 0;
+  while (size >= 1024 && unit < units.length - 1) { size /= 1024; unit++; }
+  return `${size.toFixed(unit ? 1 : 0)} ${units[unit]}`;
+};
 
 function setGame(g) { const i = app.data.games.findIndex((x) => x.id === g.id); i >= 0 ? (app.data.games[i] = g) : app.data.games.push(g); }
 function setRunning(list) { app.running = new Map(list.map((r) => [r.id, { ...r, at: Date.now() }])); }
