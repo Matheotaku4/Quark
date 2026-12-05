@@ -217,8 +217,33 @@ function renderLaunchTab(g) {
     <div class="kv"><span>${esc(t("launch.anticheat"))}</span><b>${esc(g.anticheat || "—")}</b></div>
     <div class="kv"><span>${esc(t("launch.env"))}</span><b>${esc(g.env.length ? g.env.map((e) => e.name).join(", ") : "—")}</b></div>
     <div class="foot l"><button class="btn sec sm" data-act="gsettings">${ic("gear")}${esc(t("x.settingsGame"))}</button><button class="btn sec sm" data-act="open-folder">${ic("folder")}${esc(t("detail.openFolder"))}</button></div></div>
+    <div class="sec0"><h3>${esc(t("installer.title"))}</h3><p class="hint">${esc(t("installer.hint"))}</p><div class="foot l"><button class="btn sec sm" id="installer-pick">${ic("play")}${esc(t("installer.run"))}</button></div></div>
     ${renderSavesPanel(g)}`;
   bindSavesPanel(g);
+  const pick = $("#installer-pick");
+  if (pick) pick.onclick = () => run(async () => {
+    const path = await invoke("pick_executable");
+    if (!path) return;
+    const type = path.toLowerCase().endsWith(".msi") ? "MSI" : "EXE";
+    modal(`<h2>${esc(t("installer.confirm"))}</h2><div class="kv"><span>${esc(t("installer.file"))}</span><b class="path">${esc(path)}</b></div><div class="kv"><span>${esc(t("launch.prefix"))}</span><b class="path">${esc(g.prefix)}</b></div><div class="kv"><span>Runtime</span><b>${esc(g.proton)}</b></div><div class="kv"><span>Type</span><b>${esc(type)}</b></div>${foot(t("installer.run"))}`, true);
+    $("#ok").onclick = () => run(async () => {
+      modal(`<h2>${esc(t("installer.title"))}</h2><p>${esc(t("installer.running"))}</p><div class="foot"><button class="btn sec" id="installer-cancel">${esc(t("installer.cancel"))}</button></div>`, true);
+      $("#installer-cancel").onclick = () => run(() => invoke("installer_cancel", { id: g.id }));
+      const result = await invoke("installer_run", { id: g.id, path });
+      const ok = result.exitCode === 0;
+      modal(`<h2>${esc(t(ok ? "installer.done" : "installer.failed"))}</h2><div class="kv"><span>Code</span><b>${result.exitCode}</b></div><div class="kv"><span>${esc(L("Durée", "Duration"))}</span><b>${result.durationSecs}s</b></div><div class="foot l"><button class="btn sec sm" id="installer-log">${ic("log")}${esc(t("installer.openLog"))}</button><button class="btn sm" id="installer-exe">${ic("folder")}${esc(t("installer.chooseExe"))}</button><button class="btn sec" data-act="close">${esc(t("x.close"))}</button></div>`, true);
+      $("#installer-log").onclick = () => run(() => invoke("open_url", { target: result.log }));
+      $("#installer-exe").onclick = () => run(async () => {
+        const exe = await invoke("pick_executable");
+        if (!exe) return;
+        setGame(await invoke("patch_game_raw", { id: g.id, patch: { exe } }));
+        app.data = await invoke("bootstrap_data");
+        closeModal();
+        renderAll();
+        toast(t("installer.exeUpdated"));
+      });
+    });
+  });
 }
 
 async function loadLogTab(g) {
