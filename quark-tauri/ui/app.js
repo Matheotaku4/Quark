@@ -138,6 +138,7 @@ document.addEventListener("click", (e) => {
   }
   const gr = e.target.closest("[data-group]"); if (gr) { const k = gr.dataset.group; app.collapsed.has(k) ? app.collapsed.delete(k) : app.collapsed.add(k); renderList(); }
   const tb = e.target.closest("[data-tab]"); if (tb) { app.tab = tb.dataset.tab; $$(".tabs [data-tab]").forEach((b) => b.classList.toggle("on", b === tb)); const g = game(app.sel); g && renderTab(g); }
+  const mr = e.target.closest("[data-mods-refresh]"); if (mr) { const g = game(app.sel); if (g) { mr.disabled = true; loadMods(g, true); } }
   const st = e.target.closest("[data-stab]"); if (st) { app.stab = st.dataset.stab; app.sq = ""; renderSheet(); $("#sheet").scrollTop = 0; }
   const th = e.target.closest("[data-theme]"); if (th) run(async () => { await cfgSet({ theme: th.dataset.theme }); renderSheet(); });
   const o = e.target.closest("[data-open]"); if (o && o.dataset.open) run(() => invoke("open_url", { target: o.dataset.open }));
@@ -206,7 +207,7 @@ async function boot() {
   app.view = ({ home: "home", library: "library", store: "store", my_games: "mygames" })[app.cfg.start_page] || "library";
   let saved = null; try { saved = localStorage.getItem("quark.sel"); } catch {}
   app.sel = game(saved) ? saved : filtered()[0]?.id ?? null; app.open = app.cfg.view !== "grid";
-  app.tab = app.cfg.detail_tab || "overview";
+  app.tab = defaultDetailTab(game(app.sel));
   renderAll();
   providersLoad().catch(() => {});
   await QuarkDeck.init();

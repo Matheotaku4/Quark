@@ -200,3 +200,10 @@ pub async fn store_search(
     .await
     .map_err(|error| error.to_string())?
 }
+
+#[tauri::command]
+pub async fn recomp_catalog(refresh: bool) -> Result<quark::recomp::Snapshot, String> {
+    tauri::async_runtime::spawn_blocking(move || quark::recomp::catalog(refresh))
+        .await
+        .map_err(|error| error.to_string())?
+}

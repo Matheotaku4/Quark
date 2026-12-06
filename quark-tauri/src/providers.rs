@@ -1150,6 +1150,7 @@ pub fn provider_adopt(
         game.proton_log = settings.default_proton_log;
         game.umu = settings.default_umu;
         game.env = settings.default_env.clone();
+        game.tabs = settings.default_tabs.clone();
         game.refresh_inherited(&settings);
         if let Some(cover) = providers::covers::cached(&key) {
             game.artwork.set(AssetKind::Cover, cover);

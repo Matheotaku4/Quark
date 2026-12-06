@@ -94,7 +94,8 @@ const iconBtn = (act, icn, color, title, on) => `<button class="ib${on ? " on" :
 function renderGame(g) {
   const live = app.running.has(g.id), r = app.running.get(g.id), art = g.heroUrl || g.coverUrl;
   const sub = [g.developer, g.released, g.genres.slice(0, 3).join(", "), srcLabel(g), g.isNative ? "Linux" : ""].filter(Boolean);
-  const tabs = [["overview", "x.overview"], ["media", "x.media"], ["ach", "x.ach"], ["news", "x.news"], ["hist", "x.hist"], ["notes", "tab.notes"], ["launch", "tab.launch"], ["log", "tab.log"]];
+  const tabs = gameTabs(g);
+  if (!tabs.some(([id]) => id === app.tab)) app.tab = tabs[0]?.[0] || "overview";
   const placement = app.cfg.game_actions === "beside_play";
   const actions = `<div class="acts">${iconBtn("fav", "star", "#ffc94d", t(g.favorite ? "detail.unfavorite" : "detail.favorite"), g.favorite)}${iconBtn("gsettings", "gear", "var(--accent)", t("x.settingsGame"))}${iconBtn("customize", "edit", "#ffc94d", t("x.customize"))}${iconBtn("log", "log", "#4cd07d", t("x.logBtn"))}${iconBtn("remove", "trash", "var(--danger)", t("x.remove"))}</div>`;
   return `<div class="gp" style="${accent(g)}">
@@ -180,6 +181,7 @@ function renderTab(g) {
   if (app.tab === "notes") return renderNotesTab(g);
   if (app.tab === "launch") return renderLaunchTab(g);
   if (app.tab === "log") return loadLogTab(g);
+  if (app.tab === "mods") return loadMods(g);
   if (app.tab === "overview") return renderOverviewTab(g);
   const w = weeks(g), max = Math.max(1, ...w), list = g.sessions.slice().reverse().slice(0, 40);
   box.innerHTML = `<div class="sec0"><h3>${esc(t("x.weeks"))}<span>${esc(hm(w[11]))}</span></h3><div class="bars">${w.map((v, i) => `<i class="${i === 11 ? "now " : ""}${v ? "v" : ""}" style="height:${Math.max(6, (v / max) * 100)}%" title="${hm(v)}"></i>`).join("")}</div></div>
@@ -507,5 +509,5 @@ function updateSelection() {
   $$("#list .row").forEach((row) => row.classList.toggle("sel", row.dataset.id === app.sel));
   const act = $(".row.sel", $("#list")); act && act.scrollIntoView({ block: "nearest" });
 }
-function select(id) { app.sel = id; app.open = true; app.tab = app.cfg.detail_tab || "overview"; try { localStorage.setItem("quark.sel", id); } catch {} updateSelection(); renderSheet(); $("#sheet").scrollTop = 0; QuarkDeck.refocus(); }
+function select(id) { app.sel = id; app.open = true; app.tab = defaultDetailTab(game(id)); try { localStorage.setItem("quark.sel", id); } catch {} updateSelection(); renderSheet(); $("#sheet").scrollTop = 0; QuarkDeck.refocus(); }
 function setView(v) { app.view = v; renderAll(); $("#sheet").scrollTop = 0; if (v === "mygames") providersLoad(); }

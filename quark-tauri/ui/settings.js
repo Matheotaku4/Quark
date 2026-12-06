@@ -21,7 +21,7 @@ function tabsDef() {
         rangek("sidebar_width", L("Largeur de la liste", "List width"), 240, 420, 10), rangek("grid_tile_width", L("Largeur des vignettes", "Tile width"), 120, 260, 10),
         selk("game_actions", L("Boutons d'action du jeu", "Game action buttons"), [["top_right", L("En haut à droite", "Top right")], ["beside_play", L("À côté de Jouer", "Beside Play")]])),
       card(L("Mode Deck", "Deck mode"), selk("deck_mode", L("Manette et plein écran", "Gamepad and fullscreen"), [["auto", L("Automatique", "Automatic")], ["on", L("Toujours", "Always")], ["off", L("Désactivé", "Disabled")]], L("Auto : Steam Deck, gamescope ou première manette connectée.", "Auto: Steam Deck, gamescope or the first connected gamepad."))),
-      card(L("Fiche de jeu", "Game page"), selk("detail_tab", L("Onglet par défaut", "Default tab"), [["overview", t("x.overview")], ["media", t("x.media")], ["ach", t("x.ach")], ["news", t("x.news")], ["hist", t("x.hist")], ["notes", t("tab.notes")], ["launch", t("tab.launch")], ["log", t("tab.log")]], L("Onglet ouvert quand tu sélectionnes un jeu.", "Tab opened when you select a game."))),
+      card(L("Fiche de jeu", "Game page"), selk("detail_tab", L("Onglet par défaut", "Default tab"), DETAIL_TABS.map(([id, label]) => [id, t(label)]), L("Onglet ouvert quand tu sélectionnes un jeu.", "Tab opened when you select a game."))),
       card(t("x.home"), selk("home_sort", L("Tri du carrousel", "Carousel sort"), [["recent", t("sort.recent")], ["added", t("sort.added")], ["playtime", t("sort.playtime")], ["favorites", t("detail.favorite")]]), swk("carousel_auto", L("Défilement automatique", "Auto advance")), rangek("carousel_secs", L("Intervalle (s)", "Interval (s)"), 3, 30, 1)),
       card(L("Zone de notification", "Notification area"), swk("tray_icon", L("Garder Quark dans la zone de notification", "Keep Quark in the tray"), L("Quark reste accessible dans la zone de notification.", "Keep Quark available from the notification area."))),
     ],
@@ -37,6 +37,7 @@ function tabsDef() {
         textk("default_install_dir", L("Dossier d'installation des boutiques", "Store install folder"), L("Vide = ~/Games.", "Empty = ~/Games."), "~/Games"), textk("default_args", L("Arguments", "Arguments"), "", "", false),
         selk("default_proton", L("Runtime Proton", "Proton runtime"), runtimes, "", "data-nullable"),
         selk("default_anticheat", t("launch.anticheat"), ANTICHEAT)),
+      card(L("Onglets des fiches de jeu", "Game page tabs"), `<p class="hint">${esc(L("Onglets proposés par défaut dans la fiche d'un nouveau jeu. Chaque jeu peut ensuite choisir les siens.", "Tabs shown by default in a new game's page. Each game can then choose its own."))}</p><div class="sw2" data-s="${esc(L("onglets tabs mods", "tabs mods"))}">${DETAIL_TABS.map(([id, label]) => `<label class="ck"><input type="checkbox" data-default-tab="${id}" ${(c.default_tabs || DETAIL_TABS.map(([key]) => key)).includes(id) ? "checked" : ""}><span>${esc(t(label))}</span></label>`).join("")}</div>`),
       card(t("launch.options"), swk("default_launch.gamemode", "GameMode"), swk("default_launch.mangohud", "MangoHud"), swk("default_launch.prime", "PRIME"), swk("default_launch.gamescope", "gamescope"), swk("default_launch.gamescope_fsr", "gamescope FSR"),
         textk("default_launch.gamescope_width", "gamescope · L", "", "0", false), textk("default_launch.gamescope_height", "gamescope · H", "", "0", false), textk("default_launch.wrapper", t("launch.wrapper"), "", "", false), swk("default_proton_log", "PROTON_LOG"), swk("default_umu", "umu")),
       card(t("launch.env"), `<div class="envs" id="denv">${(c.default_env || []).map((e, i) => `<div class="row2"><input type="text" data-de="name" data-i="${i}" value="${esc(e.name)}" placeholder="NAME"><input type="text" data-de="value" data-i="${i}" value="${esc(e.value)}" placeholder="value"><button class="ib sm" data-dedel="${i}">${ic("x")}</button></div>`).join("") || `<div class="dim">${esc(t("x.noEnv"))}</div>`}</div><button class="btn sec sm" id="denv-add">${ic("plus")}${esc(t("x.addVar"))}</button>`),
@@ -195,7 +196,7 @@ function bindSettings() {
   const root = $("#sheet");
   bindModel(root, app.cfg, (k) => {
     const top = k.split(".")[0], patch = { [top]: app.cfg[top] };
-    run(() => cfgSet(patch)).then(() => { if (k === "sgdb_api_key" || k === "rawg_api_key" || k === "igdb_client_id" || k === "igdb_client_secret") clearCaches(); if (k === "tray_icon" || k === "ui_language") invoke("tray_visibility", { visible: !!app.cfg.tray_icon }).catch(() => toast(t("x.trayUnavailable"), true)); if (k === "deck_mode") { QuarkDeck.mode(app.cfg.deck_mode); renderTop(); } else if (k === "ui_language" || k === "ui_compact" || k === "game_actions") { renderAllKeepScroll(); } else if (k === "view") renderTop(); });
+    run(() => cfgSet(patch)).then(() => { if (k === "sgdb_api_key" || k === "rawg_api_key" || k === "igdb_client_id" || k === "igdb_client_secret" || k === "nexus_api_key") clearCaches(); if (k === "nexus_api_key") app.mods = { id: null, loading: false, report: null, error: null }; if (k === "tray_icon" || k === "ui_language") invoke("tray_visibility", { visible: !!app.cfg.tray_icon }).catch(() => toast(t("x.trayUnavailable"), true)); if (k === "deck_mode") { QuarkDeck.mode(app.cfg.deck_mode); renderTop(); } else if (k === "ui_language" || k === "ui_compact" || k === "game_actions") { renderAllKeepScroll(); } else if (k === "view") renderTop(); });
   });
   $$('[data-k="screenshot_key"]', root).forEach((el) =>
     el.addEventListener("change", () => run(async () => {
@@ -204,6 +205,12 @@ function bindSettings() {
     })),
   );
   syncLaunchDeps(root, "default_launch.");
+  $$("[data-default-tab]", root).forEach((box) => (box.onchange = () => {
+    const ids = $$("[data-default-tab]", root).filter((item) => item.checked).map((item) => item.dataset.defaultTab);
+    if (!ids.length) { box.checked = true; return toast(L("Garde au moins un onglet.", "Keep at least one tab."), true); }
+    app.cfg.default_tabs = ids;
+    run(() => cfgSet({ default_tabs: ids }));
+  }));
   const sqEl = $("#sq"); sqEl.oninput = () => { app.sq = sqEl.value; const pos = sqEl.selectionStart, top = $("#sheet").scrollTop; $("#sheet").innerHTML = renderSettings(); bindSettings(); $("#sheet").scrollTop = top; const n = $("#sq"); n.focus(); n.setSelectionRange(pos, pos); };
   const commitEnv = () => run(() => cfgSet({ default_env: app.cfg.default_env }));
   $$("[data-de]", root).forEach((el) => (el.oninput = () => { app.cfg.default_env[+el.dataset.i][el.dataset.de] = el.value; })); $$("[data-de]", root).forEach((el) => (el.onchange = commitEnv));
