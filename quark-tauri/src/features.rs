@@ -107,9 +107,71 @@ pub async fn game_mods(
             .clone();
         (game, library.settings.nexus_api_key.clone())
     };
-    tauri::async_runtime::spawn_blocking(move || quark::mods::for_game(&game, &nexus_key, refresh))
+    let game_for_fetch = game.clone();
+    let mut report = tauri::async_runtime::spawn_blocking(move || {
+        quark::mods::for_game(&game_for_fetch, &nexus_key, refresh)
+    })
+    .await
+    .map_err(|error| error.to_string())??;
+    if let Ok(root) = quark::mods::mods_root(&game) {
+        quark::mods::mark_installed(&mut report, &root);
+    }
+    Ok(report)
+}
+
+/// Installe un mod Thunderstore dans le dossier du jeu, avec ses dépendances.
+#[tauri::command]
+pub async fn mod_install(
+    state: State<'_, AppState>,
+    id: String,
+    item: quark::mods::ModItem,
+) -> Result<quark::mods::InstallReport, String> {
+    let game = {
+        let library = lock(&state.library);
+        library
+            .get(&id)
+            .ok_or_else(|| "Jeu introuvable".to_string())?
+            .clone()
+    };
+    tauri::async_runtime::spawn_blocking(move || quark::mods::install_thunderstore(&game, &item))
         .await
         .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn mod_uninstall(
+    state: State<'_, AppState>,
+    id: String,
+    mod_id: String,
+) -> Result<usize, String> {
+    let game = {
+        let library = lock(&state.library);
+        library
+            .get(&id)
+            .ok_or_else(|| "Jeu introuvable".to_string())?
+            .clone()
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        quark::mods::uninstall_thunderstore(&game, &mod_id)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub fn mod_list_installed(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<Vec<quark::mods::InstalledMod>, String> {
+    let game = {
+        let library = lock(&state.library);
+        library
+            .get(&id)
+            .ok_or_else(|| "Jeu introuvable".to_string())?
+            .clone()
+    };
+    let root = quark::mods::mods_root(&game)?;
+    Ok(quark::mods::installed_mods(&root))
 }
 
 fn touched_inheritance_keys(patch: &Value) -> Vec<String> {

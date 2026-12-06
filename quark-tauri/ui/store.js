@@ -4,7 +4,7 @@ const stTitle = (title) => { if (app.lang === "fr") return title; const key = ST
 // Boutique Steam : catalogue en cache, actualisation, recherche, « à la une », réductions, recommandations.
 
 app.store = { tab: "steam", page: null, loading: false, error: null, q: "", results: null, searching: false, sErr: null, started: false };
-app.recomp = { page: null, loading: false, error: null, q: "", linux: true, started: false };
+app.recomp = { page: null, loading: false, error: null, q: "", linux: true, started: false, installing: null };
 
 const discountOf = (i) => i.price?.discountPercent || 0;
 function money(p) {
@@ -51,9 +51,12 @@ function recompCard(item) {
   const cover = recompImage(item.cover || item.hero);
   const meta = [item.game, item.origin, item.version && `v${item.version}`].filter(Boolean).join(" · ");
   const linux = (item.systems || []).some((s) => String(s).toLowerCase() === "linux");
-  return `<button class="scard" data-open="${esc(item.url)}" title="${esc(item.name)}"><div class="simg" style="${cover ? `background-image:url('${esc(cover)}')` : ""}">
+  const installable = linux && Boolean(item.assets?.linux);
+  const busy = app.recomp.installing === item.id;
+  return `<div class="scard" title="${esc(item.name)}"><div class="simg" data-open="${esc(item.url)}" style="cursor:pointer;${cover ? `background-image:url('${esc(cover)}')` : ""}">
     ${linux ? `<span class="lx">Linux</span>` : ""}</div>
-    <div class="sinfo"><b>${esc(item.name)}</b><small>${esc(meta)}</small><div class="price">${item.downloads ? `<small>${esc(thousands(item.downloads))} ${esc(L("téléchargements", "downloads"))}</small>` : ""}</div></div></button>`;
+    <div class="sinfo"><b>${esc(item.name)}</b><small>${esc(meta)}</small><div class="price">${item.downloads ? `<small>${esc(thousands(item.downloads))} ${esc(L("téléchargements", "downloads"))}</small>` : ""}</div>
+    ${installable ? `<button class="btn sm" data-install="${esc(item.id)}" ${busy || app.recomp.installing ? "disabled" : ""} style="margin-top:6px">${ic("down")}${esc(busy ? L("Installation…", "Installing…") : L("Installer", "Install"))}</button>` : `<button class="btn sec sm" data-open="${esc(item.url)}" style="margin-top:6px">${ic("ext")}${esc(L("Voir le projet", "View project"))}</button>`}</div></div>`;
 }
 function recompApps() {
   const r = app.recomp, q = norm(r.q.trim());
@@ -65,6 +68,7 @@ function renderRecomp() {
       <label class="ck"><input type="checkbox" id="recomp-linux" ${r.linux ? "checked" : ""}><span>Linux</span></label>
       <button class="btn" id="recomp-refresh" ${r.loading ? "disabled" : ""}>${ic("refresh")}${esc(L("Actualiser", "Refresh"))}</button></div>
     ${r.loading ? `<div class="sline">${esc(L("Chargement du catalogue RecompLauncher…", "Loading the RecompLauncher catalog…"))}</div>` : ""}
+    ${r.installing ? `<div class="sline">${esc(L("Téléchargement et installation du portage…", "Downloading and installing the port…"))}</div>` : ""}
     ${r.error ? `<div class="sline err">${esc(r.error)}</div>` : ""}${r.page?.error ? `<div class="sline err">${esc(r.page.error)}</div>` : ""}
     ${r.page ? `<div class="schips"><span>${esc(L(`${apps.length} portage(s) sur ${total}`, `${apps.length} port(s) of ${total}`))}</span>${r.page.updated ? `<span>${esc(L("catalogue du", "catalog"))} ${esc(r.page.updated)}</span>` : ""}${r.page.stale ? `<span>${esc(L("cache local", "local cache"))}</span>` : ""}</div>` : ""}
     ${apps.length ? `<div class="sgrid">${apps.map(recompCard).join("")}</div>` : !r.loading ? `<div class="sline">${esc(r.error ? L("Le catalogue RecompLauncher est indisponible et aucun cache n'est encore enregistré.", "The RecompLauncher catalog is unavailable and nothing is cached yet.") : L("Aucun portage ne correspond à cette recherche.", "No port matches this search."))}</div>` : ""}`;
@@ -128,6 +132,22 @@ function bindRecomp() {
   }
   const linux = $("#recomp-linux"); linux && (linux.onchange = () => { r.linux = linux.checked; repaintStore(); });
   const refresh = $("#recomp-refresh"); refresh && (refresh.onclick = recompRefresh);
+  $$("[data-install]").forEach((button) => (button.onclick = () => recompInstall(button.dataset.install)));
+}
+async function recompInstall(id) {
+  const r = app.recomp;
+  if (!id || r.installing) return;
+  r.installing = id; repaintStore();
+  try {
+    const game = await invoke("recomp_install", { id });
+    app.data = await invoke("bootstrap_data");
+    r.installing = null; repaintStore(); renderAll();
+    toast(L("Portage installé et ajouté à la bibliothèque.", "Port installed and added to your library."));
+    if (game?.id) select(game.id);
+  } catch (error) {
+    r.installing = null; repaintStore();
+    toast(String(error));
+  }
 }
 async function storeSearch() {
   const s = app.store; if (s.q.trim().length < 2 || s.searching) return;

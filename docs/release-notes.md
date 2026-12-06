@@ -1,45 +1,43 @@
-# Quark 2.3.5 — ACL Tauri, clé Nexus et sauvegardes Ludusavi au démarrage
+# Quark 2.4.0 — installation des portages Recomp et des mods Thunderstore
 
 <!-- release-gallery:start -->
 <!-- release-gallery:end -->
 
 ## Nouveautés
 
-- **Onglet Mods et catalogue Recomp réparés.** `game_mods` et
-  `recomp_catalog` sont déclarés dans `build.rs` et autorisés par la
-  capability Tauri. Les erreurs « Command not allowed by ACL » disparaissent.
-- **Clé API Nexus dans les Réglages.** La clé facultative est maintenant
-  visible dans Réglages → Illustrations, à côté de SteamGridDB, RAWG et IGDB,
-  avec un lien direct vers la page API de Nexus Mods. Elle reste stockée
-  uniquement dans la configuration locale.
-- **Sauvegardes Ludusavi au démarrage.** Quark analyse tous les jeux de la
-  bibliothèque, sauvegarde ceux dont Ludusavi trouve des fichiers et affiche
-  une progression en temps réel avec le nombre de fichiers et de jeux
-  sauvegardés. Le dossier de sauvegarde se choisit dans l'assistant de premier
-  lancement et dans Réglages → Sauvegardes.
-- **Sauvegardes des jeux locaux.** Les jeux ajoutés à la main utilisent le même
-  pipeline que les jeux de boutique, avec leur préfixe Wine et leurs dossiers
-  personnalisés.
-- **Test de non-régression ACL.** La suite UI vérifie que chaque commande
-  appelée par l'interface est déclarée dans `build.rs` et autorisée par
-  `capabilities/default.json`.
+- **Installer un portage RecompLauncher.** Le catalogue expose maintenant les
+  assets Linux, leur nom et leur somme SHA-256. Le bouton « Installer »
+  télécharge la dernière release GitHub, vérifie l'archive, l'extrait dans
+  `~/Games/Quark Recomp`, détecte l'exécutable et ajoute le jeu à la
+  bibliothèque. Les métadonnées (auteur, description, genre, tags) suivent.
+- **Installer un mod Thunderstore.** Les cartes affichent les dépendances et un
+  bouton « Installer ». Quark télécharge l'archive, l'extrait dans le dossier du
+  jeu, place les DLL seules dans `BepInEx/plugins/<mod>`, écrit un manifeste
+  local et permet une désinstallation propre. Les dépendances directes sont
+  installées automatiquement.
+- **Cache RecompLauncher enrichi.** Les fiches gardent l'auteur, les
+  fonctionnalités, le genre, les assets et le point d'entrée. Un cache créé par
+  une version précédente est rafraîchi automatiquement.
 
 ## Corrections et robustesse
 
-- Les champs de clés API ne sont plus envoyés comme `null` quand ils sont
-  vidés, ce qui évitait un réglage invalide.
-- Le compteur de fichiers sauvegardés vient de la sortie Ludusavi, pas d'une
-  estimation de l'interface.
-- Une sauvegarde globale déjà en cours n'est pas relancée en double.
-- Les jeux inconnus du manifeste Ludusavi sont ignorés sans faire échouer les
-  autres.
+- **Ludusavi reste sans fenêtre en fin de partie.** Le titre du jeu est toujours
+  passé après `--`. Un titre qui ressemble à une option, comme `--gui`, ne peut
+  plus être interprété par Ludusavi et ouvrir son interface. Le manifeste est
+  rafraîchi avec `--try-manifest-update`, sans bloquer hors-ligne.
+- **Extraction sûre.** Les archives zip, tar et tar.gz refusent les chemins
+  absolus, les remontées `..`, les liens symboliques et les parents symlinkés.
+- **Téléchargements bornés.** Les releases Recomp sont limitées à 2 Gio et les
+  mods à 512 Mio ; les hôtes doivent être publics et en HTTPS.
+- **Nouvelles commandes Tauri.** `recomp_install`, `mod_install`,
+  `mod_uninstall` et `mod_list_installed` sont déclarées et autorisées par la
+  capability.
 
 ## Vérifications
 
-- `cargo fmt --all -- --check` passe.
-- `cargo clippy --all-targets --locked -- -D warnings` passe.
-- `cargo test --workspace --locked` : 407 tests verts, 3 ignorés.
-- `cargo clippy --manifest-path quark-tauri/Cargo.toml --all-targets --locked -- -D warnings` passe.
-- `cargo test --manifest-path quark-tauri/Cargo.toml --locked` : 17 tests verts.
-- `node --test ui-tests/*.test.mjs` : 20 tests verts.
-- `tools/check-version.sh` confirme la version 2.3.5 partout.
+- `cargo test --workspace --locked` : 419 tests verts, 5 ignorés.
+- `cargo test --manifest-path quark-tauri/Cargo.toml --locked` : 16 tests verts.
+- `node --test ui-tests/*.test.mjs` : 22 tests verts.
+- `tools/check-version.sh` confirme la version 2.4.0 partout.
+- Installation réelle vérifiée avec `BepInEx-BepInExPack` (Thunderstore) et la
+  dernière release Linux de Dusklight (GitHub).
