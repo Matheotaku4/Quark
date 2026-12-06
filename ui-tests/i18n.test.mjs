@@ -38,6 +38,16 @@ test("les clés ajoutées existent dans chaque langue", () => {
   }
 });
 
+test("les onglets Mods et Onglets sont traduits partout", () => {
+  const core = readFileSync(join(ui, "core.js"), "utf8");
+  assert.match(core, /"x\.mods": "Mods"/);
+  assert.match(core, /"x\.tabs": "(Onglets|Tabs)"/);
+  for (const lang of ["es", "de", "pt", "ru"]) {
+    assert.ok(i18n[lang]["x.mods"], `${lang} : x.mods manquante`);
+    assert.ok(i18n[lang]["x.tabs"], `${lang} : x.tabs manquante`);
+  }
+});
+
 test("chaque langue couvre le catalogue français", () => {
   const missing = (lang) => Object.keys(i18n.fr).filter((key) => !(key in i18n[lang]));
   for (const lang of ["en", "es", "de", "pt", "ru"]) {

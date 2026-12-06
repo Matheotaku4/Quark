@@ -614,10 +614,16 @@ pub enum DetailTab {
     Launch,
     #[serde(rename = "log")]
     Log,
+    #[serde(rename = "mods")]
+    Mods,
+}
+
+pub fn all_detail_tabs() -> Vec<DetailTab> {
+    DetailTab::ALL.to_vec()
 }
 
 impl DetailTab {
-    pub const ALL: [DetailTab; 8] = [
+    pub const ALL: [DetailTab; 9] = [
         DetailTab::Overview,
         DetailTab::Media,
         DetailTab::Achievements,
@@ -626,6 +632,7 @@ impl DetailTab {
         DetailTab::Notes,
         DetailTab::Launch,
         DetailTab::Log,
+        DetailTab::Mods,
     ];
 
     pub fn id(self) -> &'static str {
@@ -638,6 +645,7 @@ impl DetailTab {
             DetailTab::Notes => "notes",
             DetailTab::Launch => "launch",
             DetailTab::Log => "log",
+            DetailTab::Mods => "mods",
         }
     }
 }
@@ -1118,6 +1126,9 @@ pub struct Settings {
     pub deck_mode: DeckMode,
     /// Onglet affiché à l'ouverture d'une fiche de jeu.
     pub detail_tab: DetailTab,
+    /// Onglets proposés par défaut dans la fiche d'un nouveau jeu.
+    #[serde(default = "all_detail_tabs")]
+    pub default_tabs: Vec<DetailTab>,
     /// Le parcours de bienvenue a été terminé. Les configurations existantes
     /// sont marquées comme déjà accueillies lors de la migration.
     pub onboarding_done: bool,
@@ -1147,6 +1158,8 @@ pub struct Settings {
     pub igdb_client_id: String,
     /// Secret Twitch/IGDB facultatif. Jamais journalisé.
     pub igdb_client_secret: String,
+    /// Clé API personnelle Nexus Mods (facultative, pour l'onglet Mods).
+    pub nexus_api_key: String,
     /// Langue demandée à l'API Steam (storesearch).
     pub language: String,
     /// Pays demandé à l'API Steam (storesearch).
@@ -1254,6 +1267,7 @@ impl Default for Settings {
             ui_language: UiLanguage::French,
             deck_mode: DeckMode::Auto,
             detail_tab: DetailTab::Overview,
+            default_tabs: all_detail_tabs(),
             onboarding_done: false,
             last_seen_version: String::new(),
             my_games_list: true,
@@ -1266,6 +1280,7 @@ impl Default for Settings {
             rawg_api_key: String::new(),
             igdb_client_id: String::new(),
             igdb_client_secret: String::new(),
+            nexus_api_key: String::new(),
             language: "french".to_string(),
             country: "FR".to_string(),
             default_proton: None,
@@ -1570,6 +1585,17 @@ impl Installation {
     }
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct ModSources {
+    /// Communauté Thunderstore (identifiant d'URL, ex. `lethal-company`).
+    pub thunderstore: String,
+    /// Identifiant numérique de jeu GameBanana.
+    pub gamebanana: String,
+    /// Domaine Nexus Mods (ex. `skyrimspecialedition`).
+    pub nexus: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Game {
@@ -1631,6 +1657,11 @@ pub struct Game {
     pub installations: Vec<Installation>,
     /// Édition utilisée par « Jouer ». Vide = la première installation.
     pub active_installation: Option<String>,
+    /// Onglets proposés dans la fiche de ce jeu. Vide = tous les onglets.
+    #[serde(default = "all_detail_tabs")]
+    pub tabs: Vec<DetailTab>,
+    /// Sources de mods propres à ce jeu (vide = détection automatique).
+    pub mod_sources: ModSources,
     /// Clés de réglages qui suivent encore les valeurs globales de
     /// « Valeurs par défaut des jeux ». Une clé absente est personnalisée.
     #[serde(default)]
@@ -1672,6 +1703,8 @@ impl Default for Game {
             sessions: Vec::new(),
             installations: Vec::new(),
             active_installation: None,
+            tabs: all_detail_tabs(),
+            mod_sources: ModSources::default(),
             inherited: Vec::new(),
         }
     }
@@ -1802,6 +1835,7 @@ impl Game {
             ("launch.prime", self.launch.prime == launch.prime),
             ("launch.wrapper", self.launch.wrapper == launch.wrapper),
             ("env", envs_equal(&self.env, &settings.default_env)),
+            ("tabs", self.tabs == settings.default_tabs),
         ]
     }
 
@@ -4037,5 +4071,29 @@ mod tests {
         assert_eq!(recent.len(), 2);
         assert_eq!(recent[0].last_played, Some(30));
         assert_eq!(recent[1].last_played, Some(20));
+    }
+
+    #[test]
+    fn un_ancien_jeu_recoit_tous_les_onglets() {
+        let raw = r#"{"id":"ancien","name":"Ancien jeu"}"#;
+        let game: Game = serde_json::from_str(raw).expect("jeu sans onglets lisible");
+        assert_eq!(game.tabs, all_detail_tabs());
+        assert!(game.tabs.contains(&DetailTab::Mods));
+    }
+
+    #[test]
+    fn les_onglets_suivent_les_valeurs_par_defaut() {
+        let settings = Settings {
+            default_tabs: vec![DetailTab::Overview, DetailTab::Mods],
+            ..Settings::default()
+        };
+        let mut game = Game::new("Jeu", "/bin/true");
+        game.tabs = settings.default_tabs.clone();
+        game.refresh_inherited(&settings);
+        assert!(game.inherits("tabs"));
+
+        game.tabs.push(DetailTab::Log);
+        game.refresh_inherited_touched(&settings, &["tabs".to_string()]);
+        assert!(!game.inherits("tabs"));
     }
 }

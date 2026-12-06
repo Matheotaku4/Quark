@@ -5,7 +5,7 @@ const { listen } = window.__TAURI__.event;
 Object.assign(I18N.fr, {
   "x.home": "Accueil", "x.store": "Boutique", "x.mygames": "Mes jeux", "x.inGame": "En jeu", "x.palette": "Aller à un jeu ou une action…",
   "x.none": "Aucun résultat", "x.filters": "Filtres", "x.groupBy": "Grouper", "x.back": "Bibliothèque", "x.news": "Actualités", "x.ach": "Succès", "x.hist": "Historique",
-  "x.overview": "Aperçu", "x.refresh": "Actualiser", "x.noNews": "Aucune actualité pour ce jeu.", "x.noAppId": "Ce jeu n'a pas d'identifiant Steam : les actualités et les notes ne sont pas disponibles.",
+  "x.mods": "Mods", "x.tabs": "Onglets", "x.overview": "Aperçu", "x.refresh": "Actualiser", "x.noNews": "Aucune actualité pour ce jeu.", "x.noAppId": "Ce jeu n'a pas d'identifiant Steam : les actualités et les notes ne sont pas disponibles.",
   "x.settingsGame": "Paramètres du jeu", "x.customize": "Personnaliser", "x.logBtn": "Journal de la session", "x.remove": "Retirer de la bibliothèque", "x.weeks": "12 dernières semaines",
   "x.main": "Histoire principale", "x.extra": "Histoire + extras", "x.compl": "Complétionniste", "x.hltbLink": "Voir sur HowLongToBeat", "x.search": "Rechercher", "x.updates": "Mises à jour",
   "x.view": "Affichage", "x.add": "Ajouter un jeu", "x.soon": "Bientôt", "x.soonBody": "Cet écran arrive dans le prochain lot du portage.", "x.sessions": "Sessions", "x.allStatuses": "Tous les statuts",
@@ -17,7 +17,7 @@ Object.assign(I18N.fr, {
 Object.assign(I18N.en, {
   "x.home": "Home", "x.store": "Store", "x.mygames": "My games", "x.inGame": "Playing", "x.palette": "Jump to a game or action…",
   "x.none": "No results", "x.filters": "Filters", "x.groupBy": "Group by", "x.back": "Library", "x.news": "News", "x.ach": "Achievements", "x.hist": "History",
-  "x.overview": "Overview", "x.refresh": "Refresh", "x.noNews": "No news for this game.", "x.noAppId": "This game has no Steam id: news and ratings are unavailable.",
+  "x.mods": "Mods", "x.tabs": "Tabs", "x.overview": "Overview", "x.refresh": "Refresh", "x.noNews": "No news for this game.", "x.noAppId": "This game has no Steam id: news and ratings are unavailable.",
   "x.settingsGame": "Game settings", "x.customize": "Customize", "x.logBtn": "Session log", "x.remove": "Remove from library", "x.weeks": "Last 12 weeks",
   "x.main": "Main story", "x.extra": "Main + extras", "x.compl": "Completionist", "x.hltbLink": "View on HowLongToBeat", "x.search": "Search", "x.updates": "Updates",
   "x.view": "Layout", "x.add": "Add a game", "x.soon": "Coming soon", "x.soonBody": "This screen arrives in the next batch of the port.", "x.sessions": "Sessions", "x.allStatuses": "All statuses",
@@ -94,6 +94,25 @@ function rel(ts) {
 const date = (ts) => new Date(ts * 1000).toLocaleDateString(locale(), { day: "numeric", month: "short", year: "numeric" });
 const elapsed = (id) => { const r = app.running.get(id); return r ? r.elapsed + (Date.now() - r.at) / 1000 : 0; };
 const game = (id) => app.data.games.find((g) => g.id === id);
+const DETAIL_TABS = [
+  ["overview", "x.overview"],
+  ["media", "x.media"],
+  ["ach", "x.ach"],
+  ["news", "x.news"],
+  ["hist", "x.hist"],
+  ["notes", "tab.notes"],
+  ["launch", "tab.launch"],
+  ["log", "tab.log"],
+  ["mods", "x.mods"],
+];
+function gameTabs(g) {
+  const allowed = Array.isArray(g?.tabs) && g.tabs.length ? new Set(g.tabs) : null;
+  return DETAIL_TABS.filter(([id]) => !allowed || allowed.has(id));
+}
+function defaultDetailTab(g) {
+  const tabs = gameTabs(g);
+  return tabs.some(([id]) => id === app.cfg.detail_tab) ? app.cfg.detail_tab : tabs[0]?.[0] || "overview";
+}
 const accent = (g) => `--h:${g.hue};--g:hsl(${g.hue} 78% 66%)`;
 const bytes = (n) => {
   const value = Number(n) || 0;

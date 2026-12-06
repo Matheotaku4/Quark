@@ -432,12 +432,14 @@ function toolRow(tool) {
 
 function providersSettings() {
   const data = app.pv.data;
+  const tr = (fr, en) => (app.lang === "fr" ? fr : en);
   if (!data) return `<div class="card"><h3>${esc(t("pv.accounts"))}</h3><p class="dim">${esc(t("pv.loading"))}</p></div>`;
   const accounts = Array.isArray(data.accounts) ? data.accounts : [];
   const tools = Array.isArray(data.tools) ? data.tools : [];
   return `<div class="card"><h3>${esc(t("pv.accounts"))}</h3><p class="hint">${esc(t("pv.accountsHint"))}</p><div class="accounts col">${accounts.map(accountBadge).join("")}</div></div>
     <div class="card"><h3>${esc(t("pv.sync"))}</h3><p class="hint">${esc(t("pv.syncHint"))}</p><div class="chips">${["epic", "gog", "itch"].map((p) => `<button class="chipbtn" data-pv="sync" data-provider="${p}">${ic("refresh")}${esc(PV_LABEL[p])}</button>`).join("")}</div></div>
-    <div class="card"><h3>${esc(t("pv.tools"))}</h3><p class="hint">${esc(t("pv.toolsHint"))}</p><div class="tools">${tools.map(toolRow).join("")}</div></div>`;
+    <div class="card"><h3>${esc(t("pv.tools"))}</h3><p class="hint">${esc(t("pv.toolsHint"))}</p><div class="tools">${tools.map(toolRow).join("")}</div></div>
+    <div class="card"><h3>Mods</h3><p class="hint">${esc(tr("Thunderstore et GameBanana fonctionnent sans compte. Nexus Mods demande une clé API personnelle, stockée dans la configuration locale.", "Thunderstore and GameBanana work without an account. Nexus Mods needs a personal API key, stored in the local configuration."))}</p><div class="fl2"><span>${esc(tr("Clé API Nexus Mods (facultative)", "Nexus Mods API key (optional)"))}<small>${esc(tr("Nécessaire uniquement pour l'onglet Mods via Nexus.", "Only needed for the Mods tab through Nexus."))}</small></span><input type="password" autocomplete="off" spellcheck="false" data-k="nexus_api_key" value="${esc(app.cfg.nexus_api_key ?? "")}"></div><a class="btn sec sm" data-open="https://www.nexusmods.com/users/myaccount?tab=api">Nexus API</a></div>`;
 }
 
 async function providerAction(action, data) {

@@ -395,6 +395,11 @@ async function gameSettingsModal() {
       ${lab("RAWG ID", `<div class="row2"><input type="text" ${bind("rawg_id", "data-num data-nullable")} value="${w.rawg_id ?? ""}"><button class="btn sec sm" id="rawg-go">${ic("search")}${esc(t("rawg.search"))}</button></div>`)}
       ${lab("IGDB ID", `<div class="row2"><input type="text" id="igdb-id" ${bind("igdb_id", "data-num data-nullable")} value="${w.igdb_id ?? ""}"><button class="btn sec sm" id="igdb-go">${ic("search")}${esc(t("igdb.search"))}</button></div>`)}
       <div class="foot l"><button class="btn sec sm" id="open-px" ${game(id).prefix ? "" : "disabled"}>${ic("folder")}${esc(t("detail.openFolder"))} · ${esc(t("launch.prefix"))}</button></div>`,
+    tabs: () => `<div class="hint">${esc(L("Choisis les onglets visibles dans la fiche de ce jeu.", "Choose which tabs are visible on this game's page."))}${useDefault("tabs")}</div><div class="sw2">${DETAIL_TABS.map(([key, label]) => `<label class="ck"><input type="checkbox" data-gtab="${key}" ${(Array.isArray(w.tabs) && w.tabs.length ? w.tabs : DETAIL_TABS.map(([id]) => id)).includes(key) ? "checked" : ""}><span>${esc(t(label))}</span></label>`).join("")}</div>`,
+    mods: () => `<div class="hint">${esc(L("Laisse vide pour détecter automatiquement le jeu. Ces sources sont facultatives et propres à ce jeu.", "Leave empty to detect the game automatically. These sources are optional and specific to this game."))}</div>
+      ${lab("Thunderstore", `<input type="text" ${bind("mod_sources.thunderstore")} value="${esc(w.mod_sources?.thunderstore ?? "")}" placeholder="lethal-company">`)}
+      ${lab("GameBanana", `<input type="text" ${bind("mod_sources.gamebanana")} value="${esc(w.mod_sources?.gamebanana ?? "")}" placeholder="ID numérique">`)}
+      ${lab("Nexus Mods", `<input type="text" ${bind("mod_sources.nexus")} value="${esc(w.mod_sources?.nexus ?? "")}" placeholder="skyrimspecialedition">`)}`,
   };
   const dllView = () => {
     const l = parseDll(w.env?.find((e) => e.name === "WINEDLLOVERRIDES")?.value);
@@ -427,12 +432,18 @@ async function gameSettingsModal() {
     if (st.tab === "dll") draw();
   }
   const draw = () => {
-    const secs = [["general", "x.general"], ["proton", "x.proton"], ["env", "x.env"], ["data", "x.data"]];
+    const secs = [["general", "x.general"], ["proton", "x.proton"], ["env", "x.env"], ["data", "x.data"], ["tabs", "x.tabs"], ["mods", "x.mods"]];
     modal(`<h2>${esc(w.name)}</h2><div class="tabs sm"><button data-t="settings" class="${st.tab === "settings" ? "on" : ""}">${esc(t("x.settingsTab"))}</button><button data-t="dll" class="${st.tab === "dll" ? "on" : ""}">${esc(t("x.dll"))}</button></div>
       ${st.tab === "settings" ? `<div class="pills">${secs.map(([k, l]) => `<button data-s="${k}" class="${st.sec === k ? "on" : ""}">${esc(t(l))}</button>`).join("")}</div><div class="gsbody">${sections[st.sec]()}</div>` : `<div class="gsbody">${dllView()}</div>`}${foot(t("x.save"))}`, true);
     const root = $("#modal"); wireBrowse(); bindModel(root, w, (key) => inh.delete(key)); syncLaunchDeps(root, "launch.");
     $$("[data-t]", root).forEach((b) => (b.onclick = () => { st.tab = b.dataset.t; draw(); $("#modal .modal").scrollTop = 0; })); $$("[data-s]", root).forEach((b) => (b.onclick = () => { st.sec = b.dataset.s; draw(); $("#modal .modal").scrollTop = 0; }));
     $$("[data-default]", root).forEach((b) => (b.onclick = () => applyDefault(b.dataset.default)));
+    $$("[data-gtab]", root).forEach((box) => (box.onchange = () => {
+      const ids = $$("[data-gtab]", root).filter((item) => item.checked).map((item) => item.dataset.gtab);
+      if (!ids.length) { box.checked = true; return toast(L("Garde au moins un onglet.", "Keep at least one tab."), true); }
+      w.tabs = ids;
+      inh.delete("tabs");
+    }));
     const pm = $("#pm"); pm && (pm.onchange = () => { inh.delete("proton"); w.proton = pm.value === "default" || pm.value === "native" ? { mode: pm.value } : { mode: "runtime", runtime: pm.value }; });
     $$("[data-ev]", root).forEach((el) => (el.oninput = () => { inh.delete("env"); envList()[+el.dataset.i][el.dataset.ev] = el.value; })); $$("[data-evdel]", root).forEach((b) => (b.onclick = () => { inh.delete("env"); envList().splice(+b.dataset.evdel, 1); draw(); }));
     const ea = $("#env-add"); ea && (ea.onclick = () => { inh.delete("env"); envList().push({ name: "", value: "" }); draw(); });
@@ -461,7 +472,7 @@ async function gameSettingsModal() {
     const op = $("#open-px"); op && (op.onclick = () => run(() => invoke("open_url", { target: game(id).prefix })));
     $("#ok").onclick = () => run(async () => {
       envList(); w.env = w.env.filter((e) => e.name.trim());
-      await gameSet(id, { name: w.name, exe: w.exe, args: w.args, proton: w.proton, prefix: w.prefix, umu: w.umu, umu_game_id: w.umu_game_id, proton_log: w.proton_log, anticheat: w.anticheat, launch: w.launch, env: w.env, steam_app_id: w.steam_app_id, sgdb_id: w.sgdb_id, rawg_id: w.rawg_id, igdb_id: w.igdb_id, dll_source: w.dll_source });
+      await gameSet(id, { name: w.name, exe: w.exe, args: w.args, proton: w.proton, prefix: w.prefix, umu: w.umu, umu_game_id: w.umu_game_id, proton_log: w.proton_log, anticheat: w.anticheat, launch: w.launch, env: w.env, steam_app_id: w.steam_app_id, sgdb_id: w.sgdb_id, rawg_id: w.rawg_id, igdb_id: w.igdb_id, dll_source: w.dll_source, tabs: w.tabs, mod_sources: w.mod_sources });
       closeModal(); renderAll(); toast(t("toast.saved"));
     });
   };

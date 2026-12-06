@@ -3,7 +3,8 @@ const STORE_TITLES = { "Offres spéciales": "st.specials", "Meilleures ventes": 
 const stTitle = (title) => { if (app.lang === "fr") return title; const key = STORE_TITLES[title]; return key ? t(key) : title; };
 // Boutique Steam : catalogue en cache, actualisation, recherche, « à la une », réductions, recommandations.
 
-app.store = { page: null, loading: false, error: null, q: "", results: null, searching: false, sErr: null, started: false };
+app.store = { tab: "steam", page: null, loading: false, error: null, q: "", results: null, searching: false, sErr: null, started: false };
+app.recomp = { page: null, loading: false, error: null, q: "", linux: true, started: false };
 
 const discountOf = (i) => i.price?.discountPercent || 0;
 function money(p) {
@@ -42,10 +43,39 @@ function sectionCaption(s) {
   return parts.join(" · ");
 }
 
+function recompImage(url) {
+  if (!url) return "";
+  return /^https?:\/\//.test(url) ? url : `https://recomplauncher.com/${url.replace(/^\/+/, "")}`;
+}
+function recompCard(item) {
+  const cover = recompImage(item.cover || item.hero);
+  const meta = [item.game, item.origin, item.version && `v${item.version}`].filter(Boolean).join(" · ");
+  const linux = (item.systems || []).some((s) => String(s).toLowerCase() === "linux");
+  return `<button class="scard" data-open="${esc(item.url)}" title="${esc(item.name)}"><div class="simg" style="${cover ? `background-image:url('${esc(cover)}')` : ""}">
+    ${linux ? `<span class="lx">Linux</span>` : ""}</div>
+    <div class="sinfo"><b>${esc(item.name)}</b><small>${esc(meta)}</small><div class="price">${item.downloads ? `<small>${esc(thousands(item.downloads))} ${esc(L("téléchargements", "downloads"))}</small>` : ""}</div></div></button>`;
+}
+function recompApps() {
+  const r = app.recomp, q = norm(r.q.trim());
+  return (r.page?.apps || []).filter((a) => (!r.linux || (a.systems || []).some((s) => String(s).toLowerCase() === "linux")) && (!q || norm([a.name, a.game, a.origin, a.blurb].join(" ")).includes(q)));
+}
+function renderRecomp() {
+  const r = app.recomp, apps = recompApps(), total = r.page?.apps?.length || 0;
+  return `<div class="sbar"><input type="text" id="recomp-q" placeholder="${esc(L("Rechercher un portage Recomp…", "Search a Recomp port…"))}" value="${esc(r.q)}">
+      <label class="ck"><input type="checkbox" id="recomp-linux" ${r.linux ? "checked" : ""}><span>Linux</span></label>
+      <button class="btn" id="recomp-refresh" ${r.loading ? "disabled" : ""}>${ic("refresh")}${esc(L("Actualiser", "Refresh"))}</button></div>
+    ${r.loading ? `<div class="sline">${esc(L("Chargement du catalogue RecompLauncher…", "Loading the RecompLauncher catalog…"))}</div>` : ""}
+    ${r.error ? `<div class="sline err">${esc(r.error)}</div>` : ""}${r.page?.error ? `<div class="sline err">${esc(r.page.error)}</div>` : ""}
+    ${r.page ? `<div class="schips"><span>${esc(L(`${apps.length} portage(s) sur ${total}`, `${apps.length} port(s) of ${total}`))}</span>${r.page.updated ? `<span>${esc(L("catalogue du", "catalog"))} ${esc(r.page.updated)}</span>` : ""}${r.page.stale ? `<span>${esc(L("cache local", "local cache"))}</span>` : ""}</div>` : ""}
+    ${apps.length ? `<div class="sgrid">${apps.map(recompCard).join("")}</div>` : !r.loading ? `<div class="sline">${esc(r.error ? L("Le catalogue RecompLauncher est indisponible et aucun cache n'est encore enregistré.", "The RecompLauncher catalog is unavailable and nothing is cached yet.") : L("Aucun portage ne correspond à cette recherche.", "No port matches this search."))}</div>` : ""}`;
+}
+
 function renderStore() {
   const s = app.store, p = s.page, hero = p && heroOf(), deals = p ? dealsOf(8) : [], reco = p?.recommendations || [];
   const chips = p ? [deals.length && ["st-deals", L("Top réductions", "Top deals")], reco.length && ["st-reco", L("Recommandé pour vous", "Recommended for you")], ...p.sections.map((x, n) => [`st-s${n}`, stTitle(x.title)])].filter(Boolean) : [];
-  return `<div class="store">
+  const tabs = `<div class="tabs storetabs"><button data-store-tab="steam" class="${s.tab === "steam" ? "on" : ""}">${esc(L("Boutique Steam", "Steam store"))}</button><button data-store-tab="recomp" class="${s.tab === "recomp" ? "on" : ""}">Recomp</button></div>`;
+  if (s.tab === "recomp") return `<div class="store">${tabs}${renderRecomp()}</div>`;
+  return `<div class="store">${tabs}
     <div class="sbar"><input type="text" id="store-q" placeholder="${esc(L("Rechercher un jeu sur Steam…", "Search Steam…"))}" value="${esc(s.q)}">
       <button class="btn sec" id="store-search" ${s.q.trim().length < 2 || s.searching ? "disabled" : ""}>${esc(L("Rechercher", "Search"))}</button>
       <button class="btn" id="store-refresh" ${s.loading ? "disabled" : ""}>${ic("refresh")}${esc(L("Actualiser", "Refresh"))}</button></div>
@@ -68,17 +98,36 @@ function renderStore() {
 
 function repaintStore() {
   if (app.view !== "store") return;
-  const sheet = $("#sheet"), top = sheet.scrollTop, had = document.activeElement?.id === "store-q", pos = had ? document.activeElement.selectionStart : 0;
+  const sheet = $("#sheet"), top = sheet.scrollTop;
+  const active = document.activeElement;
+  const hadStore = active?.id === "store-q", hadRecomp = active?.id === "recomp-q", pos = (hadStore || hadRecomp) ? active.selectionStart : 0;
   sheet.innerHTML = renderStore(); bindStore(); sheet.scrollTop = top;
-  if (had) { const q = $("#store-q"); q.focus(); q.setSelectionRange(pos, pos); }
+  if (hadStore) { const q = $("#store-q"); q.focus(); q.setSelectionRange(pos, pos); }
+  if (hadRecomp) { const q = $("#recomp-q"); q.focus(); q.setSelectionRange(pos, pos); }
 }
 function bindStore() {
+  const s = app.store;
+  $$("[data-store-tab]").forEach((button) => (button.onclick = () => {
+    s.tab = button.dataset.storeTab;
+    repaintStore();
+    if (s.tab === "recomp") recompEnter(); else storeEnter();
+  }));
+  if (s.tab === "recomp") return bindRecomp();
   const q = $("#store-q"); if (!q) return;
   q.oninput = () => { app.store.q = q.value; const b = $("#store-search"); b && (b.disabled = q.value.trim().length < 2 || app.store.searching); };
   q.onkeydown = (e) => { if (e.key === "Enter") { e.stopPropagation(); storeSearch(); } };
   $("#store-search").onclick = storeSearch; $("#store-refresh").onclick = storeRefresh;
   $$("[data-jump]").forEach((b) => (b.onclick = () => document.getElementById(b.dataset.jump)?.scrollIntoView({ block: "start" })));
   $$("[data-sites]").forEach((card) => (card.onclick = () => webSearchModal(card.dataset.sites)));
+}
+function bindRecomp() {
+  const r = app.recomp, q = $("#recomp-q");
+  if (q) {
+    q.oninput = () => { r.q = q.value; repaintStore(); };
+    q.onkeydown = (e) => { if (e.key === "Enter") e.preventDefault(); };
+  }
+  const linux = $("#recomp-linux"); linux && (linux.onchange = () => { r.linux = linux.checked; repaintStore(); });
+  const refresh = $("#recomp-refresh"); refresh && (refresh.onclick = recompRefresh);
 }
 async function storeSearch() {
   const s = app.store; if (s.q.trim().length < 2 || s.searching) return;
@@ -94,6 +143,21 @@ async function storeRefresh() {
 }
 /** Appelé à chaque arrivée sur l'onglet : affiche le cache tout de suite, puis actualise s'il est périmé. */
 function storeEnter() {
-  const s = app.store; if (s.started) return; s.started = true;
+  const s = app.store;
+  if (s.tab === "recomp") return recompEnter();
+  if (s.started) return; s.started = true;
   invoke("store_load").then((p) => { if (p) { s.page = p; repaintStore(); } if (!p || p.stale) storeRefresh(); }).catch(() => storeRefresh());
+}
+async function recompRefresh() {
+  const r = app.recomp; if (r.loading) return;
+  r.loading = true; r.error = null; repaintStore();
+  try { r.page = await invoke("recomp_catalog", { refresh: true }); } catch (e) { r.error = String(e); }
+  r.loading = false; repaintStore();
+}
+function recompEnter() {
+  const r = app.recomp; if (r.started) return; r.started = true;
+  invoke("recomp_catalog", { refresh: false }).then((page) => {
+    r.page = page; repaintStore();
+    if (page.stale) recompRefresh();
+  }).catch((error) => { r.error = String(error); repaintStore(); });
 }

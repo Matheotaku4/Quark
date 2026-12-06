@@ -11,7 +11,7 @@ remain available without linking a Steam account.
 
 <p align="center"><sub>Home: continue playing, browse the library, launch in one click.</sub></p>
 
-**Version 2.3.3** · **Linux x86_64** · **MIT licence**
+**Version 2.3.4** · **Linux x86_64** · **MIT licence**
 
 **Website:** [matheotaku4.github.io/Quark](https://matheotaku4.github.io/Quark/) ·
 **Documentation:** [GitHub Wiki](https://github.com/Matheotaku4/Quark/wiki) ·
@@ -34,22 +34,18 @@ Russian. Screenshots use English.
 | **First launch:** language, theme and startup page | **Home:** continue playing and browse the library |
 | ![Welcome guide](docs/images/onboarding-en.png) | ![Quark home page](docs/images/home-en.png) |
 
-## What's new in 2.3.3
+## What's new in 2.3.4
 
-- **Discover games on Home.** A new “Discover in My games” rail picks up to
-  eight random Epic, GOG or itch.io titles from My games, with a shuffle
-  button. It also appears when the local library is empty.
-- **Steam account integration removed.** Quark no longer reads Steam libraries,
-  imports installed Steam games or fetches Steam achievements through a Web API
-  key and SteamID64. Steam store discovery and metadata search stay available;
-  games already added locally are untouched.
-- **Cleaner quit and gamepad handling.** Quitting Quark now closes the game
-  process group instead of leaving it orphaned. Gamepad events are ignored while
-  a game is running and Deck actions never stop a game by accident.
-- **Safer settings.** API keys and client secrets are masked in the settings
-  form, and the obsolete Steam credential fields and commands are gone.
-- **Tests and cleanup.** The UI tests cover the new Home rail, and the IPC
-  command list, capabilities and documentation now match the code.
+- **RecompLauncher catalog.** The Store now has a Recomp tab listing native
+  ports of console games from recomplauncher.com, with a Linux filter, search,
+  download counts and a local cache.
+- **Mods tab.** Each game page can list mods from Thunderstore, GameBanana and
+  Nexus Mods. Thunderstore and GameBanana need no account; Nexus Mods uses an
+  optional personal API key.
+- **Configurable game tabs.** Choose which tabs appear on a game page and set
+  the default tab for new games. Existing configurations keep all tabs.
+- **Safer and faster.** Mod and catalog requests run off the UI thread, remote
+  pages open in the browser, and failed sources do not hide the others.
 
 ## Features
 
@@ -151,27 +147,27 @@ open pages in your browser.
 
 ### AppImage
 
-Download `quark-2.3.3-linux-x86_64.AppImage` and its `.sha256` file from the
+Download `quark-2.3.4-linux-x86_64.AppImage` and its `.sha256` file from the
 [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
 verify and run it:
 
 ```bash
-sha256sum -c quark-2.3.3-linux-x86_64.AppImage.sha256
-chmod +x quark-2.3.3-linux-x86_64.AppImage
-./quark-2.3.3-linux-x86_64.AppImage
+sha256sum -c quark-2.3.4-linux-x86_64.AppImage.sha256
+chmod +x quark-2.3.4-linux-x86_64.AppImage
+./quark-2.3.4-linux-x86_64.AppImage
 ```
 
 Quark updates the AppImage in place from its update dialog, then restarts.
 
 ### Release archive
 
-Download `quark-2.3.3-linux-x86_64.tar.gz` and its `.sha256` file from the
+Download `quark-2.3.4-linux-x86_64.tar.gz` and its `.sha256` file from the
 [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
 verify and unpack it:
 
 ```bash
-sha256sum -c quark-2.3.3-linux-x86_64.tar.gz.sha256
-tar -xzf quark-2.3.3-linux-x86_64.tar.gz
+sha256sum -c quark-2.3.4-linux-x86_64.tar.gz.sha256
+tar -xzf quark-2.3.4-linux-x86_64.tar.gz
 ./quark/quark
 ```
 

@@ -613,6 +613,7 @@ struct GameDto {
     sessions: Vec<SessionDto>,
     running: bool,
     running_label: Option<String>,
+    tabs: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -910,6 +911,7 @@ fn game_dto(
         sessions,
         running,
         running_label,
+        tabs: game.tabs.iter().map(|tab| tab.id().to_string()).collect(),
     }
 }
 
@@ -1345,6 +1347,7 @@ fn add_game(state: State<'_, AppState>, name: String, exe: String) -> Result<Gam
     game.umu = settings.default_umu;
     game.proton_log = settings.default_proton_log;
     game.env = settings.default_env.clone();
+    game.tabs = settings.default_tabs.clone();
     game.refresh_inherited(&settings);
     game.normalize_installations();
     let id = game.id.clone();
@@ -2255,6 +2258,7 @@ fn demo_library(root: &Path, with_games: bool) -> Library {
         game.anticheat = defaults.default_anticheat;
         game.launch = defaults.default_launch.clone();
         game.env = defaults.default_env.clone();
+        game.tabs = defaults.default_tabs.clone();
         game.refresh_inherited(&defaults);
         game.playtime_secs = (spec.hours * 3600.0) as u64;
         game.last_played = if spec.hours > 0.0 {
@@ -2782,6 +2786,7 @@ fn main() {
             features::patch_settings_raw,
             features::get_game_raw,
             features::patch_game_raw,
+            features::game_mods,
             features::profile_save,
             features::profile_delete,
             features::profile_apply,
@@ -2801,6 +2806,7 @@ fn main() {
             store::store_load,
             store::store_refresh,
             store::store_search,
+            store::recomp_catalog,
             providers::providers_data,
             providers::provider_ensure_covers,
             providers::provider_sync,

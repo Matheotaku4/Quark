@@ -255,7 +255,7 @@ Object.assign(I18N.pt, { "Volume": "Volume", "x.trayUnavailable": "Área de noti
 Object.assign(I18N.es, {
   "x.home": "Inicio", "x.store": "Tienda", "x.mygames": "Mis juegos", "x.inGame": "Jugando", "x.palette": "Ir a un juego o acción…",
   "x.none": "Sin resultados", "x.filters": "Filtros", "x.groupBy": "Agrupar", "x.back": "Biblioteca", "x.news": "Noticias", "x.ach": "Logros", "x.hist": "Historial",
-  "x.overview": "Resumen", "x.refresh": "Actualizar", "x.noNews": "No hay noticias para este juego.", "x.noAppId": "Este juego no tiene id de Steam: las noticias y notas no están disponibles.",
+  "x.mods": "Mods", "x.tabs": "Pestañas", "x.overview": "Resumen", "x.refresh": "Actualizar", "x.noNews": "No hay noticias para este juego.", "x.noAppId": "Este juego no tiene id de Steam: las noticias y notas no están disponibles.",
   "x.settingsGame": "Ajustes del juego", "x.customize": "Personalizar", "x.logBtn": "Registro de sesión", "x.remove": "Quitar de la biblioteca", "x.weeks": "Últimas 12 semanas",
   "x.main": "Historia principal", "x.extra": "Historia + extras", "x.compl": "Completista", "x.hltbLink": "Ver en HowLongToBeat", "x.search": "Buscar", "x.updates": "Actualizaciones",
   "x.view": "Vista", "x.add": "Añadir un juego", "x.soon": "Próximamente", "x.soonBody": "Esta pantalla llega en el próximo lote del port.", "x.sessions": "Sesiones", "x.allStatuses": "Todos los estados",
@@ -267,7 +267,7 @@ Object.assign(I18N.es, {
 Object.assign(I18N.de, {
   "x.home": "Start", "x.store": "Shop", "x.mygames": "Meine Spiele", "x.inGame": "Läuft", "x.palette": "Zu einem Spiel oder einer Aktion springen…",
   "x.none": "Keine Treffer", "x.filters": "Filter", "x.groupBy": "Gruppieren", "x.back": "Bibliothek", "x.news": "Neuigkeiten", "x.ach": "Erfolge", "x.hist": "Verlauf",
-  "x.overview": "Übersicht", "x.refresh": "Aktualisieren", "x.noNews": "Keine Neuigkeiten für dieses Spiel.", "x.noAppId": "Dieses Spiel hat keine Steam-ID: Neuigkeiten und Bewertungen sind nicht verfügbar.",
+  "x.mods": "Mods", "x.tabs": "Tabs", "x.overview": "Übersicht", "x.refresh": "Aktualisieren", "x.noNews": "Keine Neuigkeiten für dieses Spiel.", "x.noAppId": "Dieses Spiel hat keine Steam-ID: Neuigkeiten und Bewertungen sind nicht verfügbar.",
   "x.settingsGame": "Spieleinstellungen", "x.customize": "Anpassen", "x.logBtn": "Sitzungsprotokoll", "x.remove": "Aus der Bibliothek entfernen", "x.weeks": "Letzte 12 Wochen",
   "x.main": "Hauptstory", "x.extra": "Story + Extras", "x.compl": "Komplettist", "x.hltbLink": "Auf HowLongToBeat ansehen", "x.search": "Suchen", "x.updates": "Updates",
   "x.view": "Ansicht", "x.add": "Spiel hinzufügen", "x.soon": "Demnächst", "x.soonBody": "Dieser Bildschirm kommt im nächsten Portierungsschritt.", "x.sessions": "Sitzungen", "x.allStatuses": "Alle Status",
@@ -279,7 +279,7 @@ Object.assign(I18N.de, {
 Object.assign(I18N.pt, {
   "x.home": "Início", "x.store": "Loja", "x.mygames": "Meus jogos", "x.inGame": "Jogando", "x.palette": "Ir para um jogo ou ação…",
   "x.none": "Nenhum resultado", "x.filters": "Filtros", "x.groupBy": "Agrupar", "x.back": "Biblioteca", "x.news": "Notícias", "x.ach": "Conquistas", "x.hist": "Histórico",
-  "x.overview": "Visão geral", "x.refresh": "Atualizar", "x.noNews": "Nenhuma notícia para este jogo.", "x.noAppId": "Este jogo não tem id da Steam: notícias e notas não estão disponíveis.",
+  "x.mods": "Mods", "x.tabs": "Abas", "x.overview": "Visão geral", "x.refresh": "Atualizar", "x.noNews": "Nenhuma notícia para este jogo.", "x.noAppId": "Este jogo não tem id da Steam: notícias e notas não estão disponíveis.",
   "x.settingsGame": "Configurações do jogo", "x.customize": "Personalizar", "x.logBtn": "Registro da sessão", "x.remove": "Remover da biblioteca", "x.weeks": "Últimas 12 semanas",
   "x.main": "História principal", "x.extra": "História + extras", "x.compl": "Completista", "x.hltbLink": "Ver no HowLongToBeat", "x.search": "Pesquisar", "x.updates": "Atualizações",
   "x.view": "Visualização", "x.add": "Adicionar um jogo", "x.soon": "Em breve", "x.soonBody": "Esta tela chega no próximo lote do port.", "x.sessions": "Sessões", "x.allStatuses": "Todos os estados",

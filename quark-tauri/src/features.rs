@@ -68,6 +68,7 @@ fn game_defaults(settings: &Settings) -> Value {
         "umu": settings.default_umu,
         "proton_log": settings.default_proton_log,
         "env": settings.default_env,
+        "tabs": settings.default_tabs,
     })
 }
 
@@ -92,6 +93,25 @@ pub fn get_game_raw(state: State<'_, AppState>, id: String) -> Result<Value, Str
     Ok(value)
 }
 
+#[tauri::command]
+pub async fn game_mods(
+    state: State<'_, AppState>,
+    id: String,
+    refresh: bool,
+) -> Result<quark::mods::Report, String> {
+    let (game, nexus_key) = {
+        let library = lock(&state.library);
+        let game = library
+            .get(&id)
+            .ok_or_else(|| "Jeu introuvable".to_string())?
+            .clone();
+        (game, library.settings.nexus_api_key.clone())
+    };
+    tauri::async_runtime::spawn_blocking(move || quark::mods::for_game(&game, &nexus_key, refresh))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
 fn touched_inheritance_keys(patch: &Value) -> Vec<String> {
     let Some(object) = patch.as_object() else {
         return Vec::new();
@@ -104,6 +124,7 @@ fn touched_inheritance_keys(patch: &Value) -> Vec<String> {
         "umu",
         "proton_log",
         "env",
+        "tabs",
     ]
     .iter()
     .filter(|key| object.contains_key(**key))
