@@ -1,43 +1,45 @@
-# Quark 2.3.4 — Catalogue RecompLauncher, onglet Mods et onglets configurables
+# Quark 2.3.5 — ACL Tauri, clé Nexus et sauvegardes Ludusavi au démarrage
 
 <!-- release-gallery:start -->
 <!-- release-gallery:end -->
 
 ## Nouveautés
 
-- **Catalogue RecompLauncher dans la Boutique.** Un onglet Recomp liste les
-  portages natifs de jeux console publiés sur recomplauncher.com : recherche,
-  filtre Linux, nombre de téléchargements et cache local. Le catalogue complet
-  n'est téléchargé qu'à la première ouverture ou après expiration du cache.
-- **Onglet Mods sur la fiche d'un jeu.** Les mods sont regroupés depuis
-  Thunderstore, GameBanana et Nexus Mods. Thunderstore et GameBanana
-  fonctionnent sans compte ; Nexus Mods utilise une clé API personnelle
-  facultative, stockée uniquement dans la configuration locale. Une source en
-  panne n'empêche pas les autres de s'afficher.
-- **Onglets configurables.** Chaque jeu choisit les onglets visibles dans sa
-  fiche, et les réglages généraux définissent les onglets proposés aux nouveaux
-  jeux ainsi que l'onglet ouvert par défaut. Les configurations existantes
-  conservent tous les onglets.
-- **Sources de mods par jeu.** Thunderstore, GameBanana et Nexus peuvent être
-  renseignés dans les réglages du jeu. Laissés vides, ils sont détectés à partir
-  du nom du jeu pour les titres les plus courants.
+- **Onglet Mods et catalogue Recomp réparés.** `game_mods` et
+  `recomp_catalog` sont déclarés dans `build.rs` et autorisés par la
+  capability Tauri. Les erreurs « Command not allowed by ACL » disparaissent.
+- **Clé API Nexus dans les Réglages.** La clé facultative est maintenant
+  visible dans Réglages → Illustrations, à côté de SteamGridDB, RAWG et IGDB,
+  avec un lien direct vers la page API de Nexus Mods. Elle reste stockée
+  uniquement dans la configuration locale.
+- **Sauvegardes Ludusavi au démarrage.** Quark analyse tous les jeux de la
+  bibliothèque, sauvegarde ceux dont Ludusavi trouve des fichiers et affiche
+  une progression en temps réel avec le nombre de fichiers et de jeux
+  sauvegardés. Le dossier de sauvegarde se choisit dans l'assistant de premier
+  lancement et dans Réglages → Sauvegardes.
+- **Sauvegardes des jeux locaux.** Les jeux ajoutés à la main utilisent le même
+  pipeline que les jeux de boutique, avec leur préfixe Wine et leurs dossiers
+  personnalisés.
+- **Test de non-régression ACL.** La suite UI vérifie que chaque commande
+  appelée par l'interface est déclarée dans `build.rs` et autorisée par
+  `capabilities/default.json`.
 
 ## Corrections et robustesse
 
-- Les requêtes de mods et de catalogue tournent hors du fil de l'interface.
-- Les liens de mods et de portages s'ouvrent dans le navigateur, jamais dans
-  Quark.
-- Les réponses distantes sont validées avant affichage et les erreurs d'une
-  source restent visibles sans masquer les résultats des autres.
+- Les champs de clés API ne sont plus envoyés comme `null` quand ils sont
+  vidés, ce qui évitait un réglage invalide.
+- Le compteur de fichiers sauvegardés vient de la sortie Ludusavi, pas d'une
+  estimation de l'interface.
+- Une sauvegarde globale déjà en cours n'est pas relancée en double.
+- Les jeux inconnus du manifeste Ludusavi sont ignorés sans faire échouer les
+  autres.
 
 ## Vérifications
 
 - `cargo fmt --all -- --check` passe.
 - `cargo clippy --all-targets --locked -- -D warnings` passe.
-- `cargo test --locked` : 405 tests verts, 3 ignorés.
-- `cargo fmt --manifest-path quark-tauri/Cargo.toml --check` passe.
+- `cargo test --workspace --locked` : 407 tests verts, 3 ignorés.
 - `cargo clippy --manifest-path quark-tauri/Cargo.toml --all-targets --locked -- -D warnings` passe.
 - `cargo test --manifest-path quark-tauri/Cargo.toml --locked` : 17 tests verts.
-- `node --check` passe sur les fichiers JavaScript.
-- `node --test ui-tests/*.test.mjs` : 18 tests verts.
-- `tools/check-version.sh` confirme la version 2.3.4 partout.
+- `node --test ui-tests/*.test.mjs` : 20 tests verts.
+- `tools/check-version.sh` confirme la version 2.3.5 partout.

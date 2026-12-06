@@ -32,6 +32,9 @@ test("les clés ajoutées existent dans chaque langue", () => {
       "profile.apply", "maint.title", "tray.recent",
       "igdb.search", "igdb.clientId", "igdb.clientSecret",
       "add.next", "add.add", "add.argsPlaceholder", "add.steamHint", "add.imagesTitle", "add.imagesHint",
+      "saves.scanAll", "saves.backupOnStart", "saves.scanTitle", "saves.scanDone",
+      "saves.savedFiles", "saves.savedGames", "saves.scanSummary", "saves.scanEmpty",
+      "onboarding.saves", "onboarding.saveAuto",
     ]) {
       assert.ok(i18n[lang][key], `${lang} : ${key} manquante`);
     }

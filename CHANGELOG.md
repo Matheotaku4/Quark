@@ -3,6 +3,26 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [2.3.5] - 2026-12-06
+
+### Ajouté
+
+- **Ludusavi au démarrage.** Analyse de tous les jeux et sauvegarde des fichiers
+  trouvés, avec progression en temps réel, compteur de fichiers et de jeux.
+- **Dossier de sauvegarde dans l'assistant.** Le dossier Ludusavi se choisit au
+  premier lancement et reste modifiable dans Réglages → Sauvegardes.
+- **Clé API Nexus dans les Réglages.** Champ facultatif visible avec les autres
+  sources de métadonnées.
+- **Sauvegardes des jeux locaux.** Les jeux ajoutés à la main passent par le
+  même pipeline Ludusavi que les jeux de boutique.
+
+### Corrigé
+
+- **ACL Tauri.** `game_mods` et `recomp_catalog` sont déclarés et autorisés.
+- **Clés API vidées.** Les champs secrets ne sont plus sérialisés en `null`.
+- **Test ACL.** La suite UI compare les appels `invoke` aux commandes et aux
+  capabilities.
+
 ## [2.3.2] - 2026-12-05
 
 ### Ajouté

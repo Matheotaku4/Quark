@@ -448,3 +448,10 @@ video.cinema-video{position:fixed;inset:0;width:100vw;height:100vh;z-index:9999;
 .modtag{font-size:10px;color:var(--mc);border:1px solid color-mix(in srgb,var(--mc) 45%,var(--border));border-radius:999px;padding:2px 7px;white-space:nowrap}
 .moderr{display:grid;gap:3px;margin:0 0 10px;padding:8px 10px;border-radius:var(--radius-sm);background:color-mix(in srgb,var(--danger) 10%,var(--surface));color:var(--danger);font-size:12px}
 .storetabs{margin-bottom:18px}
+/* ---------- progression des sauvegardes ---------- */
+.saveprog{position:fixed;left:50%;top:12px;transform:translateX(-50%);z-index:82;width:min(620px,92vw);padding:10px 14px;border:1px solid var(--border);border-radius:12px;background:var(--surface-hover);box-shadow:0 12px 32px #0008;display:grid;gap:7px}
+.saveprog.ok{border-color:color-mix(in srgb,var(--accent) 60%,var(--border))}.saveprog.err{border-color:var(--danger)}
+.sptop{display:flex;justify-content:space-between;gap:10px;font-size:12px}.sptop b{font-weight:600}.sptop span{color:var(--text-dim);font-variant-numeric:tabular-nums}
+.spbar{height:6px;border-radius:999px;background:var(--surface-2);overflow:hidden}.spbar i{display:block;height:100%;border-radius:inherit;background:var(--accent);transition:width .25s ease}
+.spmeta{display:flex;justify-content:space-between;gap:10px;color:var(--text-dim);font-size:11px;min-width:0}.spmeta span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sperr{color:var(--danger);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

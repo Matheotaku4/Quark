@@ -9,12 +9,20 @@ function onboardingModal() {
     <div class="row2">${lab(t("onboarding.language"), sel("ob-lang", langOpts, app.cfg.ui_language))}${lab(t("onboarding.theme"), sel("ob-theme", themeOpts, app.cfg.theme))}</div>
     ${lab(t("onboarding.start"), sel("ob-start", pages, app.cfg.start_page))}
     ${lab(t("onboarding.install"), inp("ob-install", app.cfg.default_install_dir || "~/Games", "~/Games"))}
+    ${lab(t("onboarding.saves"), `<div class="row2">${inp("ob-saves", app.cfg.save_backup_dir || "", "~/.local/share/quark/save-backups")}<button class="btn sec sm" id="ob-saves-pick">${ic("folder")}${esc(t("saves.pickFolder"))}</button></div>`)}
     <label class="check"><input type="checkbox" id="ob-auto" ${app.cfg.auto_update ? "checked" : ""}> ${esc(t("onboarding.autoUpdate"))}</label>
+    <label class="check"><input type="checkbox" id="ob-saves-auto" ${app.cfg.save_backup_on_start ? "checked" : ""}> ${esc(t("onboarding.saveAuto"))}</label>
     <div class="foot"><button class="btn sec" data-act="close">${esc(t("onboarding.skip"))}</button><button class="btn" id="ok">${esc(t("onboarding.finish"))}</button></div>`, true);
+  $("#ob-saves-pick").onclick = () => run(async () => {
+    const path = await invoke("pick_folder");
+    if (path) $("#ob-saves").value = path;
+  });
   $("#ok").onclick = () => run(async () => {
     await cfgSet({
       ui_language: $("#ob-lang").value, theme: $("#ob-theme").value, start_page: $("#ob-start").value,
       default_install_dir: $("#ob-install").value.trim() || null,
+      save_backup_dir: $("#ob-saves").value.trim() || null,
+      save_backup_on_start: $("#ob-saves-auto").checked,
       auto_update: $("#ob-auto").checked,
       onboarding_done: true, last_seen_version: app.data.version,
     });

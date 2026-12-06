@@ -6,7 +6,7 @@ const swk = (k, label, hint) => `<div class="sw" data-s="${esc(label + " " + (hi
 const selk = (k, label, opts, hint, extra = "") => `<div class="sw" data-s="${esc(label + " " + (hint || ""))}"><span>${esc(label)}${hint ? `<small>${esc(hint)}</small>` : ""}</span><select data-k="${k}" ${extra}>${opts.map(([v, l]) => `<option value="${esc(v)}" ${String(getPath(app.cfg, k) ?? "") === String(v) ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></div>`;
 const rangek = (k, label, min, max, step, hint) => `<div class="sw" data-s="${esc(label + " " + (hint || ""))}"><span>${esc(label)}${hint ? `<small>${esc(hint)}</small>` : ""}</span><span class="rg"><input type="range" data-k="${k}" min="${min}" max="${max}" step="${step}" value="${getPath(app.cfg, k) ?? min}"><output>${getPath(app.cfg, k) ?? min}</output></span></div>`;
 const textk = (k, label, hint, ph = "", nullable = true, wide = true) => `<div class="fl2" data-s="${esc(label + " " + (hint || ""))}"><span>${esc(label)}${hint ? `<small>${esc(hint)}</small>` : ""}</span><input type="text" data-k="${k}" ${/gamescope_(width|height|fps)/.test(k) ? "data-num" : ""} ${nullable ? "data-nullable" : ""} value="${esc(getPath(app.cfg, k) ?? "")}" placeholder="${esc(ph)}"></div>`;
-const secretk = (k, label, hint) => `<div class="fl2" data-s="${esc(label + " " + (hint || ""))}"><span>${esc(label)}${hint ? `<small>${esc(hint)}</small>` : ""}</span><input type="password" autocomplete="off" spellcheck="false" data-k="${k}" data-nullable value="${esc(getPath(app.cfg, k) ?? "")}"></div>`;
+const secretk = (k, label, hint) => `<div class="fl2" data-s="${esc(label + " " + (hint || ""))}"><span>${esc(label)}${hint ? `<small>${esc(hint)}</small>` : ""}</span><input type="password" autocomplete="off" spellcheck="false" data-k="${k}" value="${esc(getPath(app.cfg, k) ?? "")}"></div>`;
 const card = (title, ...rows) => `<div class="card"><h3>${esc(title)}</h3>${rows.join("")}</div>`;
 const STEAM_LANGS = [["english", "English"], ["french", "Français"], ["german", "Deutsch"], ["spanish", "Español"], ["portuguese", "Português"], ["italian", "Italiano"], ["russian", "Русский"], ["japanese", "日本語"], ["korean", "한국어"], ["schinese", "简体中文"], ["polish", "Polski"], ["turkish", "Türkçe"]];
 
@@ -48,12 +48,16 @@ function tabsDef() {
       secretk("rawg_api_key", t("rawg.key"), t("rawg.keyHint")), `<a class="btn sec sm" data-open="https://rawg.io/apidocs">RAWG API</a>`,
       textk("igdb_client_id", t("igdb.clientId"), t("igdb.clientIdHint"), "", false),
       secretk("igdb_client_secret", t("igdb.clientSecret"), t("igdb.clientSecretHint")), `<a class="btn sec sm" data-open="https://api-docs.igdb.com/#account-creation">IGDB API</a>`,
+      secretk("nexus_api_key", L("Clé API Nexus Mods (facultative)", "Nexus Mods API key (optional)"), L("Nécessaire pour l'onglet Mods via Nexus. Stockée dans la configuration locale.", "Needed for the Mods tab through Nexus. Stored in the local configuration.")), `<a class="btn sec sm" data-open="https://www.nexusmods.com/users/myaccount?tab=api">Nexus API</a>`,
       selk("language", L("Langue des métadonnées", "Metadata language"), STEAM_LANGS), textk("country", L("Pays de la boutique", "Store country"), "", "FR", false)), card(L("Cache", "Cache"), `<button class="btn sec sm" data-open="${esc(app.data.dataDir)}">${ic("folder")}${esc(t("settings.openFolder"))}</button>`)],
     saves: () => [
       card(L("Ludusavi", "Ludusavi"),
         `<p class="hint">${esc(L("Choisis où Quark range les sauvegardes et les dossiers supplémentaires que Ludusavi doit analyser pour chaque jeu.", "Choose where Quark stores backups and the extra folders Ludusavi should scan for every game."))}</p>`,
         textk("save_backup_dir", L("Dossier des sauvegardes", "Backup folder"), L("Vide = ~/.local/share/quark/save-backups", "Empty = ~/.local/share/quark/save-backups"), "~/.local/share/quark/save-backups"),
-        `<div class="fl2" data-s="${esc(L("Dossiers de recherche Ludusavi", "Ludusavi search folders"))}"><span>${esc(L("Dossiers de recherche Ludusavi", "Ludusavi search folders"))}<small>${esc(L("Un chemin absolu par ligne. Ils s'ajoutent aux dossiers propres à chaque jeu.", "One absolute path per line. Added to each game's own folders."))}</small></span><textarea id="sv-search-dirs" rows="4" spellcheck="false" placeholder="~/.config/MyGame/Saves">${esc((app.cfg.save_search_dirs || []).join("\n"))}</textarea></div>`),
+        `<div class="fl2" data-s="${esc(L("Dossiers de recherche Ludusavi", "Ludusavi search folders"))}"><span>${esc(L("Dossiers de recherche Ludusavi", "Ludusavi search folders"))}<small>${esc(L("Un chemin absolu par ligne. Ils s'ajoutent aux dossiers propres à chaque jeu.", "One absolute path per line. Added to each game's own folders."))}</small></span><textarea id="sv-search-dirs" rows="4" spellcheck="false" placeholder="~/.config/MyGame/Saves">${esc((app.cfg.save_search_dirs || []).join("\n"))}</textarea></div>`,
+        `<div class="foot l"><button class="btn sec sm" id="sv-pick-backup">${ic("folder")}${esc(t("saves.pickFolder"))}</button><button class="btn sm" id="sv-backup-all">${ic("refresh")}${esc(t("saves.scanAll"))}</button></div>`,
+        swk("save_backup_on_start", t("saves.backupOnStart"), t("saves.backupOnStartHint")),
+        `<div id="sv-progress"></div>`),
     ],
     providers: () => [providersSettings()],
     extensions: () => [extensionsSettings()],
@@ -224,6 +228,14 @@ function bindSettings() {
     renderSheetKeepScroll();
     toast(t("profile.deleted"));
   })));
+  const pickBackup = $("#sv-pick-backup"); pickBackup && (pickBackup.onclick = () => run(async () => {
+    const path = await invoke("pick_folder");
+    if (!path) return;
+    await cfgSet({ save_backup_dir: path });
+    renderSheetKeepScroll();
+    toast(t("toast.saved"));
+  }));
+  const backupAll = $("#sv-backup-all"); backupAll && (backupAll.onclick = () => run(() => saveBackupAll()));
   const sdirs = $("#sv-search-dirs");
   sdirs && (sdirs.onchange = () => run(async () => {
     const dirs = sdirs.value.split("\n").map((line) => line.trim()).filter(Boolean);

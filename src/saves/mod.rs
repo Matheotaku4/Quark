@@ -16,11 +16,13 @@ const MAX_FULL_BACKUPS: u8 = 10;
 pub enum BackupPhase {
     BeforeLaunch,
     AfterExit,
+    Manual,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SaveIdentity {
-    pub provider_key: ProviderGameKey,
+    /// `None` pour un jeu local ajouté à la main.
+    pub provider_key: Option<ProviderGameKey>,
     pub install_path: Option<PathBuf>,
     /// Préfixe Wine/Proton du jeu. Sans lui, Ludusavi lit les chemins
     /// `<winDocuments>`/`<winLocalAppData>` dans le mauvais préfixe et ne
@@ -64,6 +66,7 @@ pub struct BackupInfo {
 pub struct BackupRecord {
     pub title: String,
     pub phase: BackupPhase,
+    pub files: usize,
     pub changed_games: usize,
     pub processed_bytes: u64,
 }
@@ -91,8 +94,12 @@ impl SaveManager {
             &ring::digest::SHA256,
             format!(
                 "{:?}:{}:{}",
-                identity.provider_key.provider,
-                identity.provider_key.product_id,
+                identity.provider_key.as_ref().map(|key| key.provider),
+                identity
+                    .provider_key
+                    .as_ref()
+                    .map(|key| key.product_id.as_str())
+                    .unwrap_or_default(),
                 identity
                     .install_path
                     .as_deref()
@@ -387,6 +394,7 @@ impl SaveManager {
         Ok(BackupRecord {
             title: identity.ludusavi_title.clone(),
             phase,
+            files: preview.files.len(),
             changed_games,
             processed_bytes,
         })
@@ -903,10 +911,10 @@ mod tests {
 
     fn identity(provider: Provider, id: &str, title: &str) -> SaveIdentity {
         SaveIdentity {
-            provider_key: ProviderGameKey {
+            provider_key: Some(ProviderGameKey {
                 provider,
                 product_id: id.into(),
-            },
+            }),
             install_path: None,
             wine_prefix: None,
             ludusavi_title: title.into(),
@@ -1092,6 +1100,54 @@ mod tests {
             steam.components().count(),
             manager.manager.root.components().count() + 1
         );
+    }
+
+    #[test]
+    fn un_jeu_local_sans_identifiant_de_boutique_a_un_dossier_stable() {
+        let manager = TestManager::new();
+        let mut local = identity(Provider::Steam, "local-celeste", "Celeste");
+        local.provider_key = None;
+        local.install_path = Some(PathBuf::from("/games/celeste"));
+        let first = manager.manager.bucket_for(&local);
+        assert_eq!(first, manager.manager.bucket_for(&local));
+        let mut provider = local.clone();
+        provider.provider_key = Some(ProviderGameKey {
+            provider: Provider::Steam,
+            product_id: "local-celeste".into(),
+        });
+        assert_ne!(first, manager.manager.bucket_for(&provider));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn le_nombre_de_fichiers_sauvegardes_vient_de_la_sortie_ludusavi() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = std::env::temp_dir().join(format!("quark-save-count-{}", std::process::id()));
+        std::fs::create_dir_all(&temp).unwrap();
+        let script = temp.join("ludusavi");
+        std::fs::write(
+            &script,
+            "#!/bin/sh\nprintf '%s' '{\"games\":{\"Celeste\":{\"files\":{\"a\":{},\"b\":{}}}},\"overall\":{\"changedGames\":{\"new\":2,\"same\":0,\"different\":0},\"processedBytes\":12,\"processedGames\":1,\"totalBytes\":12,\"totalGames\":1},\"errors\":null}'\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let manager = SaveManager {
+            executable: script,
+            root: temp.join("backups"),
+            config: temp.join("config"),
+            timeout: Duration::from_secs(2),
+        };
+        let record = manager
+            .backup(
+                &identity(Provider::Steam, "local", "Celeste"),
+                BackupPhase::Manual,
+                true,
+            )
+            .unwrap();
+        assert_eq!(record.files, 2);
+        assert_eq!(record.changed_games, 2);
+        assert_eq!(record.processed_bytes, 12);
+        let _ = std::fs::remove_dir_all(temp);
     }
 
     #[cfg(unix)]

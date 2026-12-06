@@ -11,7 +11,7 @@ remain available without linking a Steam account.
 
 <p align="center"><sub>Home: continue playing, browse the library, launch in one click.</sub></p>
 
-**Version 2.3.4** · **Linux x86_64** · **MIT licence**
+**Version 2.3.5** · **Linux x86_64** · **MIT licence**
 
 **Website:** [matheotaku4.github.io/Quark](https://matheotaku4.github.io/Quark/) ·
 **Documentation:** [GitHub Wiki](https://github.com/Matheotaku4/Quark/wiki) ·
@@ -34,18 +34,22 @@ Russian. Screenshots use English.
 | **First launch:** language, theme and startup page | **Home:** continue playing and browse the library |
 | ![Welcome guide](docs/images/onboarding-en.png) | ![Quark home page](docs/images/home-en.png) |
 
-## What's new in 2.3.4
+## What's new in 2.3.5
 
-- **RecompLauncher catalog.** The Store now has a Recomp tab listing native
-  ports of console games from recomplauncher.com, with a Linux filter, search,
-  download counts and a local cache.
-- **Mods tab.** Each game page can list mods from Thunderstore, GameBanana and
-  Nexus Mods. Thunderstore and GameBanana need no account; Nexus Mods uses an
-  optional personal API key.
-- **Configurable game tabs.** Choose which tabs appear on a game page and set
-  the default tab for new games. Existing configurations keep all tabs.
-- **Safer and faster.** Mod and catalog requests run off the UI thread, remote
-  pages open in the browser, and failed sources do not hide the others.
+- **Tauri permissions fixed.** The Mods tab and the RecompLauncher catalog now
+  have their ACL entries, so `game_mods` and `recomp_catalog` no longer fail
+  with “Command not allowed by ACL”.
+- **Nexus API key in Settings.** Artwork settings now expose the optional Nexus
+  Mods key next to the other metadata sources, with a direct link to the Nexus
+  API page.
+- **Ludusavi at startup.** Quark can scan every game at startup, back up the
+  saves Ludusavi finds, and show live progress plus the number of backed-up
+  files and games. The backup folder is chosen during onboarding and can be
+  changed in Settings.
+- **Local game saves.** Local games now use the same save pipeline as store
+  games, including their Wine prefix and custom folders.
+- **ACL regression test.** The UI test suite now checks that every invoked
+  command is declared in `build.rs` and allowed by the Tauri capability.
 
 ## Features
 
@@ -147,27 +151,27 @@ open pages in your browser.
 
 ### AppImage
 
-Download `quark-2.3.4-linux-x86_64.AppImage` and its `.sha256` file from the
+Download `quark-2.3.5-linux-x86_64.AppImage` and its `.sha256` file from the
 [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
 verify and run it:
 
 ```bash
-sha256sum -c quark-2.3.4-linux-x86_64.AppImage.sha256
-chmod +x quark-2.3.4-linux-x86_64.AppImage
-./quark-2.3.4-linux-x86_64.AppImage
+sha256sum -c quark-2.3.5-linux-x86_64.AppImage.sha256
+chmod +x quark-2.3.5-linux-x86_64.AppImage
+./quark-2.3.5-linux-x86_64.AppImage
 ```
 
 Quark updates the AppImage in place from its update dialog, then restarts.
 
 ### Release archive
 
-Download `quark-2.3.4-linux-x86_64.tar.gz` and its `.sha256` file from the
+Download `quark-2.3.5-linux-x86_64.tar.gz` and its `.sha256` file from the
 [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
 verify and unpack it:
 
 ```bash
-sha256sum -c quark-2.3.4-linux-x86_64.tar.gz.sha256
-tar -xzf quark-2.3.4-linux-x86_64.tar.gz
+sha256sum -c quark-2.3.5-linux-x86_64.tar.gz.sha256
+tar -xzf quark-2.3.5-linux-x86_64.tar.gz
 ./quark/quark
 ```
 
