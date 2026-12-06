@@ -1219,6 +1219,8 @@ pub struct Settings {
     /// Dossiers supplémentaires analysés par Ludusavi pour chaque jeu.
     /// Chaque chemin est ajouté aux dossiers personnalisés du jeu.
     pub save_search_dirs: Vec<String>,
+    /// Analyse les sauvegardes de tous les jeux au démarrage de Quark.
+    pub save_backup_on_start: bool,
     /// Notifie la fin d'une session de jeu.
     pub notify_session_done: bool,
     /// Synchronise les sauvegardes cloud Epic/GOG après installation et à la
@@ -1302,6 +1304,7 @@ impl Default for Settings {
             notify_save_done: true,
             save_backup_dir: None,
             save_search_dirs: Vec::new(),
+            save_backup_on_start: true,
             notify_session_done: true,
             cloud_saves: true,
             carousel_auto: true,

@@ -1,5 +1,37 @@
-"use strict";
-// Sauvegardes locales Ludusavi et synchronisation cloud Epic/GOG.
+let saveProgTimer;
+
+function saveBackupProgress(p) {
+  const el = $("#saveprog"); if (!el) return;
+  clearTimeout(saveProgTimer);
+  const files = Number(p.savedFiles) || 0, games = Number(p.savedGames) || 0;
+  if (p.phase === "done") {
+    const errors = Array.isArray(p.errors) ? p.errors : [];
+    el.hidden = false;
+    el.className = `saveprog ${errors.length ? "err" : "ok"}`;
+    el.innerHTML = `<div class="sptop"><b>${esc(t("saves.scanDone"))}</b><span>${files} ${esc(t("saves.savedFiles"))} · ${games} ${esc(t("saves.savedGames"))}</span></div>
+      <div class="spmeta"><span>${esc(errors.length ? errors[errors.length - 1] : t("saves.scanSummary", { files, games }))}</span><span>${p.total || 0}/${p.total || 0}</span></div>`;
+    saveProgTimer = setTimeout(() => { el.hidden = true; }, errors.length ? 12000 : 6000);
+    return;
+  }
+  const total = Number(p.total) || 0, current = Number(p.current) || 0;
+  const pct = total ? Math.min(100, Math.round((current / total) * 100)) : 0;
+  el.hidden = false;
+  el.className = "saveprog";
+  el.innerHTML = `<div class="sptop"><b>${esc(t("saves.scanTitle"))}</b><span>${current}/${total}</span></div>
+    <div class="spbar"><i style="width:${pct}%"></i></div>
+    <div class="spmeta"><span>${esc(p.game || t("saves.scanPreparing"))}</span><span>${files} ${esc(t("saves.savedFiles"))} · ${games} ${esc(t("saves.savedGames"))}</span></div>`;
+}
+
+async function saveBackupAll(auto = false) {
+  if (app.savesRunning) return;
+  app.savesRunning = true;
+  try {
+    const report = await invoke("save_backup_all");
+    if (!auto && report?.skippedReason) toast(report.skippedReason, true);
+    else if (!auto && !report?.total) toast(t("saves.scanEmpty"), true);
+  } catch (error) { if (!auto) toast(String(error), true); }
+  finally { app.savesRunning = false; }
+}
 
 function saveFilesTable(preview) {
   return `<div class="savelist">${preview.files.map((f) => `<div class="saverow ${f.failed ? "bad" : ""}"><span class="path" title="${esc(f.path)}">${esc(f.path)}</span><em>${esc(f.change || "")}</em><small>${f.bytes != null ? fmtBytes(f.bytes) : ""}</small></div>`).join("") || `<div class="dim">${esc(t("saves.none"))}</div>`}</div>

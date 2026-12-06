@@ -12,7 +12,7 @@ use quark::providers::{
 use quark::saves::{BackupInfo, BackupPhase, BackupPreview, SaveIdentity, SaveManager};
 use quark::{artwork, igdb, media, rawg};
 use serde::Serialize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Emitter, Manager as _, State};
 
 #[derive(Serialize)]
@@ -99,8 +99,22 @@ pub struct SaveBackupDto {
 pub struct SaveBackupResultDto {
     title: String,
     phase: String,
+    files: usize,
     changed_games: usize,
     processed_bytes: u64,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveAllReportDto {
+    total: usize,
+    scanned: usize,
+    saved_games: usize,
+    saved_files: usize,
+    processed_bytes: u64,
+    skipped: usize,
+    errors: Vec<String>,
+    skipped_reason: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -133,17 +147,31 @@ pub(crate) fn save_identity(
     let game = library
         .get(game_id)
         .ok_or_else(|| "Jeu introuvable.".to_string())?;
-    let record = provider_record(library, game_id).ok_or_else(|| {
-        "Les sauvegardes locales demandent une installation de boutique vérifiée.".to_string()
-    })?;
-    let install_path = record
-        .install_path
-        .clone()
-        .filter(|path| path.is_dir())
-        .ok_or_else(|| "Chemin d'installation introuvable.".to_string())?;
+    let record = provider_record(library, game_id);
+    let (provider_key, install_path, title, mut custom_paths) = match record {
+        Some(record) => {
+            let install_path = record
+                .install_path
+                .clone()
+                .filter(|path| path.is_dir())
+                .ok_or_else(|| "Chemin d'installation introuvable.".to_string())?;
+            (
+                Some(record.key.clone()),
+                Some(install_path),
+                record.title.clone(),
+                record.custom_save_paths.clone(),
+            )
+        }
+        None => {
+            let install_path = Path::new(&game.exe)
+                .parent()
+                .filter(|path| path.is_dir())
+                .map(Path::to_path_buf);
+            (None, install_path, game.name.clone(), Vec::new())
+        }
+    };
     let wine_prefix = Some(game.wine_prefix_path(&library.settings))
         .filter(|prefix| prefix.join("drive_c").is_dir());
-    let mut custom_paths = record.custom_save_paths.clone();
     for raw in &library.settings.save_search_dirs {
         let raw = raw.trim();
         if raw.is_empty() {
@@ -158,10 +186,10 @@ pub(crate) fn save_identity(
         }
     }
     Ok(SaveIdentity {
-        provider_key: record.key.clone(),
-        install_path: Some(install_path),
+        provider_key,
+        install_path,
         wine_prefix,
-        ludusavi_title: record.title.clone(),
+        ludusavi_title: title,
         custom_paths,
     })
 }
@@ -889,9 +917,129 @@ pub async fn save_backup(
     Ok(SaveBackupResultDto {
         title: result.title,
         phase: format!("{:?}", result.phase).to_lowercase(),
+        files: result.files,
         changed_games: result.changed_games,
         processed_bytes: result.processed_bytes,
     })
+}
+
+fn unknown_save_title(error: &str) -> bool {
+    error.contains("jeu absent du manifeste Ludusavi") || error.contains("jeu inconnu")
+}
+
+/// Analyse tous les jeux de la bibliothèque et sauvegarde ceux dont Ludusavi
+/// trouve des fichiers. La progression est envoyée à l'interface par événement.
+#[tauri::command]
+pub async fn save_backup_all(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<SaveAllReportDto, String> {
+    if !ludusavi_available() {
+        return Ok(SaveAllReportDto {
+            total: 0,
+            scanned: 0,
+            saved_games: 0,
+            saved_files: 0,
+            processed_bytes: 0,
+            skipped: 0,
+            errors: Vec::new(),
+            skipped_reason: Some("Ludusavi n'est pas installé.".to_string()),
+        });
+    }
+    if state
+        .save_backup_running
+        .compare_exchange(
+            false,
+            true,
+            std::sync::atomic::Ordering::SeqCst,
+            std::sync::atomic::Ordering::SeqCst,
+        )
+        .is_err()
+    {
+        return Err("Une sauvegarde Ludusavi est déjà en cours.".to_string());
+    }
+    let (identities, settings) = {
+        let library = lock(&state.library);
+        let identities = library
+            .games
+            .iter()
+            .filter_map(|game| save_identity(&library, &game.id).ok())
+            .filter(|identity| !identity.ludusavi_title.trim().is_empty())
+            .collect::<Vec<_>>();
+        (identities, library.settings.clone())
+    };
+    let total = identities.len();
+    let _ = app.emit(
+        "quark://save-backup-progress",
+        serde_json::json!({
+            "running": true, "phase": "start", "current": 0, "total": total,
+            "game": "", "scanned": 0, "savedGames": 0, "savedFiles": 0,
+            "processedBytes": 0, "errors": []
+        }),
+    );
+    let app_for_job = app.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let manager = save_manager(&settings);
+        let mut report = SaveAllReportDto {
+            total,
+            scanned: 0,
+            saved_games: 0,
+            saved_files: 0,
+            processed_bytes: 0,
+            skipped: 0,
+            errors: Vec::new(),
+            skipped_reason: None,
+        };
+        for (index, identity) in identities.into_iter().enumerate() {
+            let title = identity.ludusavi_title.clone();
+            let _ = app_for_job.emit(
+                "quark://save-backup-progress",
+                serde_json::json!({
+                    "running": true, "phase": "backup", "current": index + 1, "total": total,
+                    "game": title, "scanned": report.scanned,
+                    "savedGames": report.saved_games, "savedFiles": report.saved_files,
+                    "processedBytes": report.processed_bytes, "errors": report.errors
+                }),
+            );
+            match manager.backup(&identity, BackupPhase::Manual, true) {
+                Ok(record) => {
+                    report.scanned += 1;
+                    if record.files > 0 {
+                        report.saved_games += 1;
+                        report.saved_files += record.files;
+                        report.processed_bytes += record.processed_bytes;
+                    }
+                }
+                Err(error) if unknown_save_title(&error) => report.skipped += 1,
+                Err(error) => report.errors.push(format!("{title}: {error}")),
+            }
+            let _ = app_for_job.emit(
+                "quark://save-backup-progress",
+                serde_json::json!({
+                    "running": true, "phase": "progress", "current": index + 1, "total": total,
+                    "game": title, "scanned": report.scanned,
+                    "savedGames": report.saved_games, "savedFiles": report.saved_files,
+                    "processedBytes": report.processed_bytes, "errors": report.errors
+                }),
+            );
+        }
+        let _ = app_for_job.emit(
+            "quark://save-backup-progress",
+            serde_json::json!({
+                "running": false, "phase": "done", "current": total, "total": total,
+                "game": "", "scanned": report.scanned,
+                "savedGames": report.saved_games, "savedFiles": report.saved_files,
+                "processedBytes": report.processed_bytes, "errors": report.errors
+            }),
+        );
+        report
+    })
+    .await
+    .map_err(|error| error.to_string())?;
+    state
+        .save_backup_running
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    Ok(result)
 }
 
 #[tauri::command]
