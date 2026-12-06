@@ -65,3 +65,19 @@ test("un rapport vide affiche un message au lieu d'une grille", () => {
   assert.match(markup, /Aucun mod trouvé/);
   assert.doesNotMatch(markup, /modgrid/);
 });
+
+test("un mod Thunderstore téléchargeable affiche le bouton Installer", () => {
+  const context = load();
+  const item = { ...report.items[0], downloadUrl: "https://thunderstore.io/package/download/A/B/1.0/", dependencies: ["A-Dep-1.0.0"] };
+  const markup = context.modsBody({ id: "game" }, { ...report, items: [item] });
+  assert.match(markup, /data-mods-install="0"/);
+  assert.match(markup, /Requiert A-Dep-1.0.0/);
+});
+
+test("un mod déjà installé propose la désinstallation", () => {
+  const context = load();
+  const item = { ...report.items[0], installed: true };
+  const markup = context.modsBody({ id: "game" }, { ...report, items: [item] });
+  assert.match(markup, /data-mods-uninstall="Better UI"/);
+  assert.doesNotMatch(markup, /data-mods-install/);
+});

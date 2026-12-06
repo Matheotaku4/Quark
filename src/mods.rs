@@ -27,7 +27,7 @@ pub struct SourceStatus {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase")]
 pub struct ModItem {
     pub source: String,
     pub source_label: String,
@@ -41,6 +41,13 @@ pub struct ModItem {
     pub updated: String,
     pub category: String,
     pub score: i64,
+    /// Archive directe quand la source la publie (Thunderstore).
+    pub download_url: Option<String>,
+    /// Paquets requis, au format `Namespace-Name-Version`.
+    pub dependencies: Vec<String>,
+    /// Présent dans le dossier de mods du jeu.
+    pub installed: bool,
+    pub install_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -260,6 +267,10 @@ struct ThunderstoreVersion {
     icon: String,
     #[serde(default)]
     downloads: u64,
+    #[serde(default)]
+    download_url: String,
+    #[serde(default)]
+    dependencies: Vec<String>,
 }
 
 pub fn parse_thunderstore_chunk(text: &str) -> Result<Vec<ModItem>, String> {
@@ -283,6 +294,11 @@ pub fn parse_thunderstore_chunk(text: &str) -> Result<Vec<ModItem>, String> {
                 updated: package.date_updated,
                 category: package.categories.join(", "),
                 score: package.rating_score,
+                download_url: (!version.download_url.trim().is_empty())
+                    .then(|| version.download_url.clone()),
+                dependencies: version.dependencies.clone(),
+                installed: false,
+                install_path: None,
             })
         })
         .collect())
@@ -451,6 +467,10 @@ pub fn parse_gamebanana_mods(text: &str) -> Result<Vec<ModItem>, String> {
                 updated: date_from_unix(record.date_modified),
                 category: record.root_category.name,
                 score: 0,
+                download_url: None,
+                dependencies: Vec::new(),
+                installed: false,
+                install_path: None,
             }
         })
         .collect())
@@ -568,6 +588,10 @@ pub fn parse_nexus_mods(text: &str, domain: &str) -> Result<Vec<ModItem>, String
             },
             category: item.mod_category,
             score: item.endorsement_count,
+            download_url: None,
+            dependencies: Vec::new(),
+            installed: false,
+            install_path: None,
         })
         .collect())
 }
@@ -818,6 +842,417 @@ pub fn for_game(game: &Game, nexus_key: &str, refresh: bool) -> Result<Report, S
     Ok(report)
 }
 
+/// Un mod réellement déposé dans le dossier du jeu.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct InstalledMod {
+    pub id: String,
+    pub name: String,
+    pub author: String,
+    pub version: String,
+    pub source: String,
+    pub page_url: String,
+    pub installed_at: i64,
+    pub files: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct InstallReport {
+    pub installed: Vec<InstalledMod>,
+    pub errors: Vec<String>,
+}
+
+const MAX_MOD_DOWNLOAD: u64 = 512 * 1024 * 1024;
+
+/// Dossier où les mods du jeu sont déposés : l'édition active, sinon le
+/// dossier de l'exécutable.
+pub fn mods_root(game: &Game) -> Result<PathBuf, String> {
+    let root = game
+        .active_installation()
+        .and_then(|installation| installation.path.as_deref())
+        .filter(|path| !path.trim().is_empty())
+        .map(|path| PathBuf::from(crate::config::expand_tilde(path)))
+        .or_else(|| game.exe_path().parent().map(Path::to_path_buf))
+        .ok_or_else(|| "Dossier du jeu introuvable.".to_string())?;
+    if !root.is_dir() {
+        return Err(format!("Dossier du jeu introuvable : {}", root.display()));
+    }
+    Ok(root)
+}
+
+fn safe_mod_id(name: &str) -> String {
+    let value: String = name
+        .chars()
+        .flat_map(char::to_lowercase)
+        .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '-' })
+        .collect::<String>()
+        .split('-')
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("-");
+    if value.is_empty() {
+        "mod".to_string()
+    } else {
+        value
+    }
+}
+
+fn manifest_dir(root: &Path) -> PathBuf {
+    root.join(".quark-mods")
+}
+
+fn manifest_path(root: &Path, id: &str) -> PathBuf {
+    manifest_dir(root).join(format!("{id}.json"))
+}
+
+/// Liste les mods installés par Quark dans le dossier du jeu.
+pub fn installed_mods(root: &Path) -> Vec<InstalledMod> {
+    let Ok(entries) = std::fs::read_dir(manifest_dir(root)) else {
+        return Vec::new();
+    };
+    let mut mods: Vec<InstalledMod> = entries
+        .flatten()
+        .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "json"))
+        .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
+        .filter_map(|text| serde_json::from_str::<InstalledMod>(&text).ok())
+        .collect();
+    mods.sort_by_key(|a| a.name.to_lowercase());
+    mods
+}
+
+/// Marque les cartes déjà installées et joint leur chemin.
+pub fn mark_installed(report: &mut Report, root: &Path) {
+    let installed = installed_mods(root);
+    for item in &mut report.items {
+        if item.source != "thunderstore" {
+            continue;
+        }
+        let id = safe_mod_id(&item.name);
+        if let Some(found) = installed.iter().find(|entry| entry.id == id) {
+            item.installed = true;
+            item.install_path = Some(manifest_path(root, &id).display().to_string());
+            if item.version.is_empty() {
+                item.version = found.version.clone();
+            }
+        }
+    }
+}
+
+fn download_to(client: &Client, url: &str, path: &Path) -> Result<(), String> {
+    crate::net::validate_public_https(url, false)?;
+    let response = client
+        .get(url)
+        .send()
+        .map_err(|error| format!("téléchargement du mod impossible : {error}"))?;
+    if !response.status().is_success() {
+        return Err(format!(
+            "Thunderstore a répondu {}",
+            response.status().as_u16()
+        ));
+    }
+    if response
+        .content_length()
+        .is_some_and(|length| length > MAX_MOD_DOWNLOAD)
+    {
+        return Err("archive de mod trop volumineuse".to_string());
+    }
+    let mut file =
+        std::fs::File::create(path).map_err(|_| "archive de mod non créée".to_string())?;
+    let copied = std::io::copy(&mut response.take(MAX_MOD_DOWNLOAD + 1), &mut file)
+        .map_err(|_| "téléchargement du mod interrompu".to_string())?;
+    if copied > MAX_MOD_DOWNLOAD {
+        return Err("archive de mod trop volumineuse".to_string());
+    }
+    Ok(())
+}
+
+fn copy_tree(root: &Path, src: &Path, rel: &Path, files: &mut Vec<String>) -> Result<(), String> {
+    let entries = std::fs::read_dir(src).map_err(|_| "archive de mod illisible".to_string())?;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let child = rel.join(&name);
+        let Some(child) = crate::unpack::safe_relative(&child) else {
+            continue;
+        };
+        let path = entry.path();
+        let meta = std::fs::symlink_metadata(&path).map_err(|_| "mod illisible".to_string())?;
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        if meta.is_dir() {
+            crate::unpack::ensure_no_symlink_ancestors(root, &child)?;
+            std::fs::create_dir_all(root.join(&child))
+                .map_err(|_| "dossier de mod non créé".to_string())?;
+            copy_tree(root, &path, &child, files)?;
+        } else if meta.is_file() {
+            crate::unpack::ensure_no_symlink_ancestors(root, &child)?;
+            let target = root.join(&child);
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|_| "dossier de mod non créé".to_string())?;
+            }
+            std::fs::copy(&path, &target).map_err(|_| "fichier de mod non copié".to_string())?;
+            files.push(child.to_string_lossy().replace('\\', "/"));
+        }
+    }
+    Ok(())
+}
+
+fn top_level_dirs(path: &Path) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(path) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+        .map(|entry| entry.file_name().to_string_lossy().to_ascii_lowercase())
+        .collect()
+}
+
+/// Déplace le contenu extrait vers le dossier du jeu. Les archives qui
+/// contiennent déjà `BepInEx` ou `plugins` sont copiées telles quelles ; des
+/// DLL seules vont dans `BepInEx/plugins/<mod>`.
+fn merge_into_game(root: &Path, extracted: &Path, id: &str) -> Result<Vec<String>, String> {
+    let known_layout = |dir: &str| {
+        matches!(
+            dir,
+            "bepinex" | "plugins" | "data" | "content" | "mods" | "paks"
+        )
+    };
+    let mut dirs = top_level_dirs(extracted);
+    let mut has_layout = dirs.iter().any(|dir| known_layout(dir));
+    let mut content = extracted.to_path_buf();
+    // Beaucoup de paquets Thunderstore enveloppent leurs fichiers dans un
+    // dossier au nom du mod, à côté d'un README et d'une icône. Si ce dossier
+    // contient la disposition attendue (BepInEx, plugins…), on le prend comme
+    // racine au lieu de créer un sous-dossier inutile.
+    if !has_layout
+        && dirs.len() == 1
+        && let Some(wrapper) = single_top_dir(extracted)
+    {
+        let inner = top_level_dirs(&wrapper);
+        if inner.iter().any(|dir| known_layout(dir)) || inner.is_empty() {
+            dirs = inner;
+            has_layout = dirs.iter().any(|dir| known_layout(dir));
+            content = wrapper;
+        }
+    }
+    let only_files = dirs.is_empty();
+    let target_rel = if has_layout || !only_files {
+        PathBuf::new()
+    } else {
+        PathBuf::from("BepInEx").join("plugins").join(id)
+    };
+    let mut files = Vec::new();
+    copy_tree(root, &content, &target_rel, &mut files)?;
+    Ok(files)
+}
+
+fn single_top_dir(path: &Path) -> Option<PathBuf> {
+    let mut found = None;
+    for entry in std::fs::read_dir(path).ok()?.flatten() {
+        let file_type = entry.file_type().ok()?;
+        if !file_type.is_dir() {
+            continue;
+        }
+        if found.is_some() {
+            return None;
+        }
+        found = Some(entry.path());
+    }
+    found
+}
+
+fn write_manifest(root: &Path, installed: &InstalledMod) -> Result<(), String> {
+    let dir = manifest_dir(root);
+    std::fs::create_dir_all(&dir)
+        .map_err(|_| "dossier de manifeste de mod non créé".to_string())?;
+    let path = manifest_path(root, &installed.id);
+    let temp = dir.join(format!(".{}.tmp", installed.id));
+    let bytes = serde_json::to_vec_pretty(installed)
+        .map_err(|_| "manifeste de mod invalide".to_string())?;
+    std::fs::write(&temp, bytes).map_err(|_| "manifeste de mod non écrit".to_string())?;
+    std::fs::rename(&temp, &path).map_err(|_| "manifeste de mod non écrit".to_string())?;
+    Ok(())
+}
+
+fn install_one(game: &Game, item: &ModItem) -> Result<InstalledMod, String> {
+    let url = item
+        .download_url
+        .as_deref()
+        .filter(|url| !url.trim().is_empty())
+        .ok_or_else(|| "Cette source ne fournit pas de téléchargement direct.".to_string())?;
+    let root = mods_root(game)?;
+    let id = safe_mod_id(&item.name);
+    let staging = data_dir()
+        .join("mods-staging")
+        .join(format!("{}-{id}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&staging);
+    std::fs::create_dir_all(&staging)
+        .map_err(|_| "dossier temporaire de mod inaccessible".to_string())?;
+    let archive = staging.join("mod.zip");
+    let extracted = staging.join("extracted");
+    let result = (|| -> Result<InstalledMod, String> {
+        download_to(&crate::artwork::http(), url, &archive)?;
+        crate::unpack::unpack(&archive, &extracted)?;
+        let files = merge_into_game(&root, &extracted, &id)?;
+        let installed = InstalledMod {
+            id: id.clone(),
+            name: item.name.clone(),
+            author: item.author.clone(),
+            version: item.version.clone(),
+            source: item.source.clone(),
+            page_url: item.url.clone(),
+            installed_at: now_ts(),
+            files,
+        };
+        write_manifest(&root, &installed)?;
+        Ok(installed)
+    })();
+    let _ = std::fs::remove_dir_all(&staging);
+    result
+}
+
+/// Installe un mod Thunderstore et ses dépendances directes, sans doublon.
+pub fn install_thunderstore(game: &Game, item: &ModItem) -> Result<InstallReport, String> {
+    if item.source != "thunderstore" {
+        return Err("Seuls les mods Thunderstore ont un téléchargement direct.".to_string());
+    }
+    let root = mods_root(game)?;
+    let mut report = InstallReport::default();
+    let mut queue = vec![item.clone()];
+    let mut seen = HashSet::new();
+    while let Some(current) = queue.pop() {
+        let id = safe_mod_id(&current.name);
+        if !seen.insert(id.clone()) {
+            continue;
+        }
+        if installed_mods(&root).iter().any(|entry| entry.id == id) {
+            continue;
+        }
+        match install_one(game, &current) {
+            Ok(installed) => {
+                for dependency in &current.dependencies {
+                    match fetch_thunderstore_package(dependency) {
+                        Ok(package) => queue.push(package),
+                        Err(error) => report.errors.push(format!("{dependency}: {error}")),
+                    }
+                }
+                report.installed.push(installed);
+            }
+            Err(error) => report.errors.push(format!("{}: {error}", current.name)),
+        }
+    }
+    Ok(report)
+}
+
+/// Retire les fichiers listés dans le manifeste du mod.
+pub fn uninstall_thunderstore(game: &Game, id: &str) -> Result<usize, String> {
+    let root = mods_root(game)?;
+    let id = safe_mod_id(id);
+    let path = manifest_path(&root, &id);
+    let text = std::fs::read_to_string(&path)
+        .map_err(|_| "Ce mod n'est pas installé par Quark.".to_string())?;
+    let installed: InstalledMod =
+        serde_json::from_str(&text).map_err(|_| "Manifeste de mod illisible.".to_string())?;
+    let mut removed = 0;
+    for file in &installed.files {
+        let Some(rel) = crate::unpack::safe_relative(Path::new(file)) else {
+            continue;
+        };
+        if rel.as_os_str().is_empty() {
+            continue;
+        }
+        crate::unpack::ensure_no_symlink_ancestors(&root, &rel)?;
+        let target = root.join(&rel);
+        if std::fs::remove_file(&target).is_ok() {
+            removed += 1;
+            let mut parent = target.parent();
+            while let Some(dir) = parent {
+                if dir == root || std::fs::remove_dir(dir).is_err() {
+                    break;
+                }
+                parent = dir.parent();
+            }
+        }
+    }
+    let _ = std::fs::remove_file(&path);
+    Ok(removed)
+}
+
+/// Récupère la dernière version d'un paquet Thunderstore par son nom complet.
+pub fn fetch_thunderstore_package(full_name: &str) -> Result<ModItem, String> {
+    let (package, _version) = full_name
+        .rsplit_once('-')
+        .ok_or_else(|| "Nom de paquet Thunderstore invalide.".to_string())?;
+    let (namespace, name) = package
+        .split_once('-')
+        .ok_or_else(|| "Nom de paquet Thunderstore invalide.".to_string())?;
+    if namespace.is_empty() || name.is_empty() {
+        return Err("Nom de paquet Thunderstore invalide.".to_string());
+    }
+    let response = crate::artwork::http()
+        .get(format!(
+            "https://thunderstore.io/api/experimental/package/{namespace}/{name}/"
+        ))
+        .send()
+        .map_err(|error| format!("Thunderstore injoignable : {error}"))?;
+    if !response.status().is_success() {
+        return Err(format!(
+            "Thunderstore a répondu {}",
+            response.status().as_u16()
+        ));
+    }
+    let text = crate::net::text(response, crate::net::MAX_JSON, "paquet Thunderstore")?;
+    parse_thunderstore_package(&text)
+}
+
+#[derive(Deserialize)]
+struct ThunderstorePackageDetail {
+    #[serde(default)]
+    full_name: String,
+    #[serde(default)]
+    owner: String,
+    #[serde(default)]
+    package_url: String,
+    #[serde(default)]
+    rating_score: i64,
+    #[serde(default)]
+    date_updated: String,
+    #[serde(default)]
+    categories: Vec<String>,
+    #[serde(default)]
+    latest: Option<ThunderstoreVersion>,
+}
+
+pub fn parse_thunderstore_package(text: &str) -> Result<ModItem, String> {
+    let package: ThunderstorePackageDetail = serde_json::from_str(text)
+        .map_err(|error| format!("paquet Thunderstore invalide : {error}"))?;
+    let version = package
+        .latest
+        .ok_or_else(|| "Thunderstore ne publie aucune version.".to_string())?;
+    Ok(ModItem {
+        source: "thunderstore".to_string(),
+        source_label: "Thunderstore".to_string(),
+        name: package.full_name,
+        author: package.owner,
+        summary: version.description,
+        image: (!version.icon.trim().is_empty()).then(|| version.icon.clone()),
+        url: package.package_url,
+        version: version.version_number,
+        downloads: version.downloads,
+        updated: package.date_updated,
+        category: package.categories.join(", "),
+        score: package.rating_score,
+        download_url: (!version.download_url.trim().is_empty())
+            .then(|| version.download_url.clone()),
+        dependencies: version.dependencies,
+        installed: false,
+        install_path: None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -864,6 +1299,78 @@ mod tests {
         assert_eq!(items[0].author, "Auteur");
         assert_eq!(items[0].image.as_deref(), Some("https://img/a.jpg"));
         assert_eq!(items[0].updated, "2026-01-01");
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let path = std::env::temp_dir().join(format!("quark-mods-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    #[test]
+    fn un_mod_thunderstore_est_copie_puis_desinstalle() {
+        let root = scratch("root");
+        let staging = scratch("staging");
+        std::fs::create_dir_all(staging.join("BepInEx/plugins")).unwrap();
+        std::fs::write(staging.join("BepInEx/plugins/a.dll"), b"MZ").unwrap();
+        let files = merge_into_game(&root, &staging, "test-mod").unwrap();
+        assert_eq!(files, vec!["BepInEx/plugins/a.dll"]);
+        assert_eq!(
+            std::fs::read(root.join("BepInEx/plugins/a.dll")).unwrap(),
+            b"MZ"
+        );
+        let installed = InstalledMod {
+            id: "test-mod".into(),
+            name: "Test-Mod".into(),
+            files,
+            ..InstalledMod::default()
+        };
+        write_manifest(&root, &installed).unwrap();
+        assert_eq!(installed_mods(&root).len(), 1);
+        let exe = root.join("game");
+        std::fs::write(&exe, b"").unwrap();
+        let game = Game::new("Test", exe.display().to_string());
+        assert_eq!(uninstall_thunderstore(&game, "Test-Mod").unwrap(), 1);
+        assert!(!root.join("BepInEx/plugins/a.dll").exists());
+        assert!(installed_mods(&root).is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&staging);
+    }
+
+    #[test]
+    fn des_fichiers_seuls_vont_dans_bepinex_plugins() {
+        let root = scratch("root2");
+        let staging = scratch("staging2");
+        std::fs::write(staging.join("Mod.dll"), b"MZ").unwrap();
+        let files = merge_into_game(&root, &staging, "mon-mod").unwrap();
+        assert_eq!(files, vec!["BepInEx/plugins/mon-mod/Mod.dll"]);
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&staging);
+    }
+
+    #[test]
+    fn le_detail_d_un_paquet_thunderstore_devient_une_carte() {
+        let text = r#"{"full_name":"Owner-Mod","owner":"Owner","package_url":"https://thunderstore.io/c/x/p/Owner/Mod/","rating_score":7,"date_updated":"2026-01-02","categories":["QoL"],"latest":{"version_number":"1.2.3","description":"Super","icon":"https://x/i.png","downloads":9,"download_url":"https://thunderstore.io/package/download/Owner/Mod/1.2.3/","dependencies":["A-B-1.0.0"]}}"#;
+        let item = parse_thunderstore_package(text).unwrap();
+        assert_eq!(item.name, "Owner-Mod");
+        assert_eq!(item.version, "1.2.3");
+        assert_eq!(item.dependencies, vec!["A-B-1.0.0"]);
+        assert!(item.download_url.unwrap().contains("/package/download/"));
+    }
+
+    #[test]
+    #[ignore = "télécharge un vrai paquet Thunderstore"]
+    fn installation_reelle_d_un_paquet_thunderstore() {
+        let root = scratch("real-install");
+        let exe = root.join("game");
+        std::fs::write(&exe, b"").unwrap();
+        let game = Game::new("Test", exe.display().to_string());
+        let item = fetch_thunderstore_package("BepInEx-BepInExPack-5.4.2305").unwrap();
+        let report = install_thunderstore(&game, &item).unwrap();
+        assert!(!report.installed.is_empty(), "{:?}", report.errors);
+        assert!(root.join("BepInEx").is_dir());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

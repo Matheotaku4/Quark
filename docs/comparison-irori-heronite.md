@@ -4,7 +4,7 @@ Comparaison établie le 6 décembre 2026 à partir des dépôts publics
 [`irori-app/irori`](https://github.com/irori-app/irori) et
 [`RafaelGoulartB/Heronite`](https://github.com/RafaelGoulartB/Heronite), de
 leurs README et de leurs documents `docs/FEATURES.md` / `docs/ARCHITECTURE.md`.
-Quark est comparé à sa version 2.3.5.
+Quark est comparé à sa version 2.4.0.
 
 ## Ce que Quark fait déjà bien
 
@@ -23,7 +23,7 @@ Quark est comparé à sa version 2.3.5.
 
 ## Tableau comparatif
 
-| Domaine | Quark 2.3.5 | Irori | Heronite |
+| Domaine | Quark 2.4.0 | Irori | Heronite |
 | --- | --- | --- | --- |
 | Interface | Tauri 2 / WebView | GPUI natif | GPUI natif |
 | Plateformes | Linux x86_64 | Linux, macOS, Windows | Linux, Windows |
@@ -31,7 +31,7 @@ Quark est comparé à sa version 2.3.5.
 | Import Heroic/Lutris/Bottles/Faugus/Playnite | Non | Oui | Oui |
 | Jeux locaux et scan de dossier | Oui | Oui | Oui |
 | Wine/Proton | Détection de runtimes, préfixe par jeu, umu, options de lancement | Gestionnaire complet, builds GE/Proton-CachyOS/Wine-GE, linking Steam, rollback | Gestionnaire complet, builds, préfixes, Winetricks |
-| Mods | Catalogue et liens (Thunderstore, GameBanana, Nexus) | Installation, profils, FOMOD, conflits, `.ini` éditables, proxy Steam | Installation, overlay FUSE, profils, FOMOD, plugins Bethesda |
+| Mods | Catalogue, installation Thunderstore, désinstallation ; liens GameBanana et Nexus | Installation, profils, FOMOD, conflits, `.ini` éditables, proxy Steam | Installation, overlay FUSE, profils, FOMOD, plugins Bethesda |
 | Sauvegardes | Ludusavi par jeu et analyse globale au démarrage | Ludusavi par jeu, après session, minuteur, restauration | Ludusavi après session, intervalle, restauration, cloud |
 | Sauvegardes cloud | Epic/GOG | Epic/GOG | Epic/GOG + synchronisation multi-PC |
 | Émulateurs/ROMs | Non | Oui, 31 consoles, RetroArch cores | Oui, ROM scan, cores, save states |

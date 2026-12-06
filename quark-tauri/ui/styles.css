@@ -455,3 +455,5 @@ video.cinema-video{position:fixed;inset:0;width:100vw;height:100vh;z-index:9999;
 .spbar{height:6px;border-radius:999px;background:var(--surface-2);overflow:hidden}.spbar i{display:block;height:100%;border-radius:inherit;background:var(--accent);transition:width .25s ease}
 .spmeta{display:flex;justify-content:space-between;gap:10px;color:var(--text-dim);font-size:11px;min-width:0}.spmeta span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sperr{color:var(--danger);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.modcard > button{grid-column:2/-1;justify-self:start}
+.moddeps{opacity:.75;font-size:11px;line-height:1.35}

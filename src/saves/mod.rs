@@ -215,6 +215,7 @@ impl SaveManager {
             [
                 "--config".to_string(),
                 self.config.display().to_string(),
+                "--try-manifest-update".into(),
                 "backup".into(),
                 "--preview".into(),
                 "--api".into(),
@@ -228,7 +229,7 @@ impl SaveManager {
             ]
             .into_iter()
             .chain(wine_prefix_args(identity))
-            .chain(std::iter::once(identity.ludusavi_title.clone()))
+            .chain(["--".to_string(), identity.ludusavi_title.clone()])
             .collect::<Vec<_>>(),
         ))
     }
@@ -245,6 +246,7 @@ impl SaveManager {
             [
                 "--config".to_string(),
                 self.config.display().to_string(),
+                "--try-manifest-update".into(),
                 "restore".into(),
                 "--preview".into(),
                 "--api".into(),
@@ -253,6 +255,7 @@ impl SaveManager {
                 bucket.display().to_string(),
                 "--backup".into(),
                 backup_id.to_string(),
+                "--".into(),
                 identity.ludusavi_title.clone(),
             ],
         ))
@@ -270,6 +273,7 @@ impl SaveManager {
             [
                 "--config".to_string(),
                 self.config.display().to_string(),
+                "--try-manifest-update".into(),
                 "restore".into(),
                 "--api".into(),
                 "--no-cloud-sync".into(),
@@ -278,6 +282,7 @@ impl SaveManager {
                 bucket.display().to_string(),
                 "--backup".into(),
                 backup_id.to_string(),
+                "--".into(),
                 identity.ludusavi_title.clone(),
             ],
         ))
@@ -297,6 +302,7 @@ impl SaveManager {
             [
                 "--config".to_string(),
                 self.config.display().to_string(),
+                "--try-manifest-update".into(),
                 "backup".into(),
                 "--api".into(),
                 "--no-cloud-sync".into(),
@@ -310,7 +316,7 @@ impl SaveManager {
             ]
             .into_iter()
             .chain(wine_prefix_args(identity))
-            .chain(std::iter::once(identity.ludusavi_title.clone()))
+            .chain(["--".to_string(), identity.ludusavi_title.clone()])
             .collect::<Vec<_>>(),
         ))
     }
@@ -352,9 +358,11 @@ impl SaveManager {
             [
                 "--config".to_string(),
                 self.config.display().to_string(),
+                "--try-manifest-update".into(),
                 "find".into(),
                 "--api".into(),
                 "--normalized".into(),
+                "--".into(),
                 title.to_string(),
             ],
         )
@@ -407,10 +415,12 @@ impl SaveManager {
             [
                 "--config".to_string(),
                 self.config.display().to_string(),
+                "--try-manifest-update".into(),
                 "backups".into(),
                 "--api".into(),
                 "--path".into(),
                 bucket.display().to_string(),
+                "--".into(),
                 identity.ludusavi_title.clone(),
             ],
         ))
@@ -1183,6 +1193,7 @@ mod tests {
             .map(|arg| arg.into_string().unwrap())
             .collect();
         assert_eq!(args.last().unwrap(), "Game; $(touch x)");
+        assert_eq!(args[args.len() - 2], "--");
         assert!(args.windows(2).any(|pair| pair == ["--full-limit", "10"]));
         assert!(
             args.windows(2)
@@ -1202,6 +1213,21 @@ mod tests {
         assert!(manager.manager.backup_command(&game, false).is_err());
         let command = manager.manager.backup_command(&game, true).unwrap();
         assert!(command.args.iter().any(|argument| argument == "--force"));
+    }
+
+    #[test]
+    fn un_titre_qui_ressemble_a_un_drapeau_reste_un_titre() {
+        let manager = TestManager::new();
+        let game = identity(Provider::Steam, "620", "--gui");
+        let command = manager.manager.backup_command(&game, true).unwrap();
+        let args: Vec<String> = command
+            .args
+            .into_iter()
+            .map(|arg| arg.into_string().unwrap())
+            .collect();
+        assert_eq!(args[args.len() - 2], "--");
+        assert_eq!(args.last().unwrap(), "--gui");
+        assert!(args.contains(&"--api".to_string()));
     }
 
     #[test]

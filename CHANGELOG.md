@@ -3,6 +3,30 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [2.4.0] - 2026-12-06
+
+### Ajouté
+
+- **Installation des portages RecompLauncher.** Le catalogue expose désormais
+  les assets Linux et les sommes SHA-256. Un bouton « Installer » télécharge la
+  dernière release GitHub, vérifie l'archive, l'extrait dans
+  `~/Games/Quark Recomp`, détecte l'exécutable et ajoute le jeu à la
+  bibliothèque.
+- **Installation des mods Thunderstore.** Les cartes affichent leurs
+  dépendances et un bouton « Installer ». L'archive est téléchargée, extraite
+  dans le dossier du jeu (`BepInEx/plugins` pour les DLL seules), suivie par un
+  manifeste local et une désinstallation propre.
+- **Cache RecompLauncher enrichi.** Les fiches gardent l'auteur, les
+  fonctionnalités, le genre, les assets et le point d'entrée du jeu. Un ancien
+  cache sans ces champs est automatiquement rafraîchi.
+
+### Corrigé
+
+- **Sauvegarde Ludusavi en fin de partie.** Les commandes passent toujours le
+  titre après `--` : un titre qui ressemble à une option (`--gui`) ne peut plus
+  être interprété par Ludusavi et ouvrir son interface. Le manifeste est
+  rafraîchi avec `--try-manifest-update` sans bloquer hors-ligne.
+
 ## [2.3.5] - 2026-12-06
 
 ### Ajouté

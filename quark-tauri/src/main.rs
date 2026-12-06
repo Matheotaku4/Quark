@@ -1357,6 +1357,97 @@ fn add_game(state: State<'_, AppState>, name: String, exe: String) -> Result<Gam
     Ok(game_dto(library.get(&id).unwrap(), &settings, false, None))
 }
 
+/// Installe un portage RecompLauncher depuis sa dernière release GitHub,
+/// puis l'ajoute à la bibliothèque comme jeu local.
+#[tauri::command]
+async fn recomp_install(
+    app_handle: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<GameDto, String> {
+    let catalog = quark::recomp::catalog(false)?;
+    let app = catalog
+        .apps
+        .into_iter()
+        .find(|app| app.id == id)
+        .ok_or_else(|| "Portage RecompLauncher introuvable dans le catalogue.".to_string())?;
+    let title = if app.name.trim().is_empty() {
+        app.id.clone()
+    } else {
+        app.name.clone()
+    };
+    let _ = app_handle.emit(
+        "quark://recomp-install",
+        serde_json::json!({ "id": app.id, "name": title, "phase": "download" }),
+    );
+    let dest_root = config::home_dir().join("Games").join("Quark Recomp");
+    let app_for_job = app.clone();
+    let installed = tauri::async_runtime::spawn_blocking(move || {
+        quark::recomp::install(&app_for_job, &dest_root)
+    })
+    .await
+    .map_err(|error| error.to_string())?;
+    let installed = match installed {
+        Ok(installed) => installed,
+        Err(error) => {
+            let _ = app_handle.emit(
+                "quark://recomp-install",
+                serde_json::json!({ "id": app.id, "name": title, "phase": "error", "error": error }),
+            );
+            return Err(error);
+        }
+    };
+    let settings = lock(&state.library).settings.clone();
+    let mut library = lock(&state.library);
+    if let Some(existing) = duplicate_game(&library, &installed.executable) {
+        return Err(format!(
+            "« {} » est déjà dans la bibliothèque.",
+            existing.name
+        ));
+    }
+    let mut game = Game::new(title.clone(), installed.executable.display().to_string());
+    game.developer = app.author.clone();
+    game.description = app.blurb.clone();
+    game.released = app.released.clone();
+    game.genres = if app.genre.trim().is_empty() {
+        Vec::new()
+    } else {
+        vec![app.genre.clone()]
+    };
+    game.tags = app.tags.clone();
+    game.args = settings.default_args.clone();
+    game.proton = settings
+        .default_proton
+        .clone()
+        .map(ProtonMode::Runtime)
+        .unwrap_or_default();
+    game.prefix = settings.default_prefix.clone();
+    game.anticheat = settings.default_anticheat;
+    game.launch = settings.default_launch.clone();
+    game.umu = settings.default_umu;
+    game.proton_log = settings.default_proton_log;
+    game.env = settings.default_env.clone();
+    game.tabs = settings.default_tabs.clone();
+    game.refresh_inherited(&settings);
+    game.normalize_installations();
+    let game_id = game.id.clone();
+    library.games.push(game);
+    persist(&state, &mut library)?;
+    let _ = app_handle.emit(
+        "quark://recomp-install",
+        serde_json::json!({
+            "id": app.id, "name": title, "phase": "done",
+            "gameId": game_id, "installDir": installed.install_dir
+        }),
+    );
+    Ok(game_dto(
+        library.get(&game_id).expect("jeu RecompLauncher ajouté"),
+        &settings,
+        false,
+        None,
+    ))
+}
+
 #[tauri::command]
 fn remove_games(state: State<'_, AppState>, ids: Vec<String>) -> Result<usize, String> {
     let running = lock(&state.sessions);
@@ -2761,6 +2852,7 @@ fn main() {
             remove_tag,
             update_game,
             add_game,
+            recomp_install,
             remove_game,
             remove_games,
             activate_installation,
@@ -2789,6 +2881,9 @@ fn main() {
             features::get_game_raw,
             features::patch_game_raw,
             features::game_mods,
+            features::mod_install,
+            features::mod_uninstall,
+            features::mod_list_installed,
             features::profile_save,
             features::profile_delete,
             features::profile_apply,
