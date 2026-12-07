@@ -271,6 +271,7 @@ I18N.ru = Object.assign(I18N.ru || {}, {
     "batch.selected": "Выбрано: {n}",
     "batch.remove": "Удалить выделение",
     "batch.removeBody": "Удалить {n} игр из библиотеки? Файлы не удаляются.",
+    "remove.batchNote": "Папки игр не удаляются.",
     "batch.clear": "Очистить выбор",
     "settings.providers": "Магазины и инструменты",
     "settings.savedViews": "Сохраненные просмотры",
