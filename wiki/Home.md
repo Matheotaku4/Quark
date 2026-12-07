@@ -5,7 +5,7 @@ It brings local games and your Steam, Epic Games, GOG and itch.io libraries
 together, launches Windows games through Proton or umu-launcher, and keeps
 achievements and verified local saves alongside the library.
 
-This documentation describes **Quark 2.2.5**. Its source is versioned in the
+This documentation describes the current Quark release. Its source is versioned in the
 repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
 
 ![Quark home](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/home-en.png)
@@ -22,7 +22,7 @@ repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
 | **First launch** | **Home** |
 | ![Welcome guide](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/onboarding-en.png) | ![Quark home](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/home-en.png) |
 
-## What's new in 2.2.5
+## What's new
 
 - **Game defaults are inherited.** **Settings → Valeurs par défaut des jeux**
   now holds real global defaults. Games that follow a default update when it
@@ -34,7 +34,7 @@ repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
   format, Clippy and test job.
 - **`quark --doctor`** reports the session type, Proton runtimes and available
   tools.
-- **The 2.1.1 interface stays.** Library list on the left, game page on the
+- **The established interface stays.** Library list on the left, game page on the
   right; only the settings pages changed.
 
 ## Where to start

@@ -12,4 +12,11 @@ if [[ -z "$core" || "$core" != "$tauri" || "$core" != "$conf" || "$core" != "$lo
   echo "Versions divergentes : Cargo=$core tauri=$tauri conf=$conf lock=$lock lock-tauri-core=$lock_tauri_core lock-tauri=$lock_tauri" >&2
   exit 1
 fi
+for file in README.md site/index.html; do
+  stale="$(grep -oE 'quark-[0-9]+\.[0-9]+\.[0-9]+-linux' "$file" | sed 's/^quark-//; s/-linux$//' | grep -vx "$core" || true)"
+  if [[ -n "$stale" ]]; then
+    echo "Version périmée dans $file : $(echo "$stale" | tr '\n' ' ')" >&2
+    exit 1
+  fi
+done
 echo "Version alignée : $core"
