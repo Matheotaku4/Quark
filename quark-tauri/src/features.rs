@@ -218,22 +218,6 @@ pub async fn mod_uninstall(
     .map_err(|error| error.to_string())?
 }
 
-#[tauri::command]
-pub fn mod_list_installed(
-    state: State<'_, AppState>,
-    id: String,
-) -> Result<Vec<quark::mods::InstalledMod>, String> {
-    let game = {
-        let library = lock(&state.library);
-        library
-            .get(&id)
-            .ok_or_else(|| "Jeu introuvable".to_string())?
-            .clone()
-    };
-    let root = quark::mods::mods_root(&game)?;
-    Ok(quark::mods::installed_mods(&root))
-}
-
 fn touched_inheritance_keys(patch: &Value) -> Vec<String> {
     let Some(object) = patch.as_object() else {
         return Vec::new();
