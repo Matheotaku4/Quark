@@ -1852,9 +1852,22 @@ impl Game {
         ]
     }
 
-    /// Recalcule toutes les clés héritées. Réservé à la migration d'une
-    /// ancienne configuration : après un changement de défaut global, la valeur
-    /// stockée d'un jeu hérité est périmée et ne doit pas être comparée.
+    /// Clés dont la valeur du jeu est encore égale au défaut global courant.
+    ///
+    /// L'interface s'en sert pour son badge « défaut » : contrairement au
+    /// champ stocké `inherited`, cette liste reste juste après un changement
+    /// de défaut global.
+    pub fn matches_defaults(&self, settings: &Settings) -> Vec<String> {
+        self.inheritance_state(settings)
+            .into_iter()
+            .filter(|(_, equal)| *equal)
+            .map(|(key, _)| key.to_string())
+            .collect()
+    }
+
+    /// Recalcule le drapeau stocké `inherited` à partir des valeurs actuelles.
+    /// Appelée à la migration et à l'ajout d'un jeu ; l'interface compare
+    /// désormais les valeurs avec [`Game::matches_defaults`].
     pub fn refresh_inherited(&mut self, settings: &Settings) {
         for (key, equal) in self.inheritance_state(settings) {
             self.set_inherited(key, equal);
@@ -3915,6 +3928,28 @@ mod tests {
         // réappliquer quoi que ce soit au lancement.
         game.refresh_inherited(&settings);
         assert!(!game.inherits("args"));
+    }
+
+    #[test]
+    fn matches_defaults_suit_les_valeurs_actuelles() {
+        let mut settings = Settings {
+            default_args: "--defaut".to_string(),
+            ..Settings::default()
+        };
+        let mut game = Game::new("Test", "/tmp/test");
+        game.args = settings.default_args.clone();
+        assert!(
+            game.matches_defaults(&settings)
+                .contains(&"args".to_string())
+        );
+
+        settings.default_args = "--autre".to_string();
+        assert_eq!(game.effective(&settings).args, "--defaut");
+        assert!(
+            !game
+                .matches_defaults(&settings)
+                .contains(&"args".to_string())
+        );
     }
 
     #[test]
