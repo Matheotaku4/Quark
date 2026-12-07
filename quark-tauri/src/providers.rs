@@ -290,6 +290,7 @@ pub async fn providers_data(state: State<'_, AppState>) -> Result<ProvidersDto, 
         .await
         .map_err(|error| error.to_string())
 }
+
 fn normalize_cover_keys(keys: Vec<ProviderKeyDto>) -> Result<Vec<ProviderGameKey>, String> {
     let mut seen = HashSet::new();
     let mut normalized = Vec::new();

@@ -191,7 +191,7 @@ function renderTab(g) {
 function renderOverviewTab(g) {
   const tags = g.tags.length ? `<div class="taglist">${g.tags.map((tag) => `<span>${esc(tag)}</span>`).join("")}</div>` : "";
   const about = g.description ? `<p class="abouttext">${esc(g.description)}</p>` : `<p class="dim">${esc(t("x.noDescription"))}</p>`;
-  const metadata = !g.steamAppId && (app.cfg.rawg_api_key || (app.cfg.igdb_client_id && app.cfg.igdb_client_secret))
+  const metadata = !g.steamAppId && (app.cfg.rawg_api_key_set || (app.cfg.igdb_client_id && app.cfg.igdb_client_secret_set))
     ? `<div class="foot l"><button class="btn sec sm" id="rawg-complete">${ic("refresh")}${esc(t("rawg.complete"))}</button></div>`
     : "";
   $("#tabc").innerHTML = `<div class="sec0"><h3>${esc(t("overview.about"))}</h3>${about}${tags}${metadata}</div>

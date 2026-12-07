@@ -1151,15 +1151,23 @@ pub struct Settings {
     /// Emplacement des actions de la fiche d'un jeu.
     pub game_actions: GameActionPlacement,
     /// Clé API SteamGridDB (https://www.steamgriddb.com/profile/preferences/api).
+    #[serde(skip_serializing)]
     pub sgdb_api_key: String,
     /// Clé API RAWG facultative pour les médias et métadonnées des jeux non Steam.
+    #[serde(skip_serializing)]
     pub rawg_api_key: String,
     /// Client ID Twitch/IGDB facultatif.
     pub igdb_client_id: String,
     /// Secret Twitch/IGDB facultatif. Jamais journalisé.
+    #[serde(skip_serializing)]
     pub igdb_client_secret: String,
     /// Clé API personnelle Nexus Mods (facultative, pour l'onglet Mods).
+    #[serde(skip_serializing)]
     pub nexus_api_key: String,
+    /// Clé Web API Steam et SteamID64, utilisées ensemble ou pas du tout.
+    #[serde(skip_serializing)]
+    pub steam_api_key: String,
+    pub steam_id64: String,
     /// Langue demandée à l'API Steam (storesearch).
     pub language: String,
     /// Pays demandé à l'API Steam (storesearch).
@@ -1283,6 +1291,8 @@ impl Default for Settings {
             igdb_client_id: String::new(),
             igdb_client_secret: String::new(),
             nexus_api_key: String::new(),
+            steam_api_key: String::new(),
+            steam_id64: String::new(),
             language: "french".to_string(),
             country: "FR".to_string(),
             default_proton: None,
@@ -2251,6 +2261,7 @@ impl Library {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 let mut library = Self::default();
                 library.settings.ui_language = detect_ui_language();
+                library.migrate_secrets();
                 library.seed_saved_views();
                 return library;
             }
@@ -2269,11 +2280,18 @@ impl Library {
         match serde_json::from_str::<Library>(&text) {
             Ok(mut lib) => {
                 lib.migrate_defaults();
+                lib.migrate_secrets();
                 lib
             }
             Err(error) => {
                 let backup = unique_corrupt_path("config.json");
                 let _ = std::fs::copy(&path, &backup);
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ =
+                        std::fs::set_permissions(&backup, std::fs::Permissions::from_mode(0o600));
+                }
                 let message = format!(
                     "Bibliothèque illisible ({}) : {error}. Copie conservée dans {}. Aucune sauvegarde ne sera faite pour ne pas écraser le fichier.",
                     path.display(),
@@ -2288,6 +2306,77 @@ impl Library {
         }
     }
 
+    /// Déplace les anciens secrets de `config.json` vers `credentials.json`
+    /// (0600) puis recharge les secrets depuis ce fichier. Le fichier de
+    /// configuration ne les contient plus : ils sont ignorés à la sérialisation.
+    fn migrate_secrets(&mut self) {
+        let path = credentials_path();
+        let mut credentials = crate::providers::credentials::load(&path).unwrap_or_default();
+        let mut changed = false;
+        for (setting, stored) in [
+            (
+                &mut self.settings.sgdb_api_key,
+                &mut credentials.sgdb_api_key,
+            ),
+            (
+                &mut self.settings.rawg_api_key,
+                &mut credentials.rawg_api_key,
+            ),
+            (
+                &mut self.settings.igdb_client_secret,
+                &mut credentials.igdb_client_secret,
+            ),
+            (
+                &mut self.settings.nexus_api_key,
+                &mut credentials.nexus_api_key,
+            ),
+            (
+                &mut self.settings.steam_api_key,
+                &mut credentials.steam_api_key,
+            ),
+        ] {
+            let value = setting.trim().to_string();
+            if !value.is_empty() {
+                *stored = Some(value);
+                setting.clear();
+                changed = true;
+            }
+        }
+        if changed && crate::providers::credentials::save_atomic(&path, &credentials).is_err() {
+            eprintln!("[quark] impossible d'enregistrer les secrets dans credentials.json");
+        }
+        self.settings.sgdb_api_key = credentials.sgdb_api_key.unwrap_or_default();
+        self.settings.rawg_api_key = credentials.rawg_api_key.unwrap_or_default();
+        self.settings.igdb_client_secret = credentials.igdb_client_secret.unwrap_or_default();
+        self.settings.nexus_api_key = credentials.nexus_api_key.unwrap_or_default();
+        self.settings.steam_api_key = credentials.steam_api_key.unwrap_or_default();
+    }
+
+    fn sync_secrets(&self) {
+        let path = credentials_path();
+        let mut credentials = crate::providers::credentials::load(&path).unwrap_or_default();
+        let mut changed = false;
+        for (value, stored) in [
+            (&self.settings.sgdb_api_key, &mut credentials.sgdb_api_key),
+            (&self.settings.rawg_api_key, &mut credentials.rawg_api_key),
+            (
+                &self.settings.igdb_client_secret,
+                &mut credentials.igdb_client_secret,
+            ),
+            (&self.settings.nexus_api_key, &mut credentials.nexus_api_key),
+            (&self.settings.steam_api_key, &mut credentials.steam_api_key),
+        ] {
+            let value = value.trim();
+            if !value.is_empty() && stored.as_deref() != Some(value) {
+                *stored = Some(value.to_string());
+                changed = true;
+            }
+        }
+        if changed {
+            let _ = crate::providers::credentials::save_atomic(&path, &credentials);
+        }
+    }
+
     /// Écrit la configuration de façon durable : fichier temporaire, `fsync`,
     /// puis renommage atomique. Un chargement en erreur rend la sauvegarde
     /// impossible tant que l'utilisateur n'a pas réparé le fichier.
@@ -2296,6 +2385,7 @@ impl Library {
             return Err(error.clone());
         }
         self.migrate_installations();
+        self.sync_secrets();
         self.prune_saved_views();
         std::fs::create_dir_all(config_dir()).map_err(|e| e.to_string())?;
         let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
@@ -2307,11 +2397,14 @@ impl Library {
         ));
         let result = (|| -> Result<(), String> {
             use std::io::Write as _;
-            let mut file = std::fs::OpenOptions::new()
-                .create_new(true)
-                .write(true)
-                .open(&tmp)
-                .map_err(|e| e.to_string())?;
+            let mut options = std::fs::OpenOptions::new();
+            options.create_new(true).write(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
+            let mut file = options.open(&tmp).map_err(|e| e.to_string())?;
             file.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
             file.sync_all().map_err(|e| e.to_string())?;
             std::fs::rename(&tmp, config_path()).map_err(|e| e.to_string())?;

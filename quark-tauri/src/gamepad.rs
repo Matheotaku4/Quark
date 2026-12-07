@@ -11,7 +11,19 @@ use tauri::Manager as _;
 const DEADZONE: f32 = 0.45;
 const REPEAT_DELAY: Duration = Duration::from_millis(350);
 const REPEAT_INTERVAL: Duration = Duration::from_millis(110);
-const POLL_INTERVAL: Duration = Duration::from_millis(8);
+const ACTIVE_POLL: Duration = Duration::from_millis(8);
+const IDLE_POLL: Duration = Duration::from_millis(50);
+const HIDDEN_POLL: Duration = Duration::from_millis(250);
+
+fn poll_timeout(focused: bool, busy: bool) -> Duration {
+    if !focused {
+        HIDDEN_POLL
+    } else if busy {
+        ACTIVE_POLL
+    } else {
+        IDLE_POLL
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -199,31 +211,14 @@ fn run(app: tauri::AppHandle) {
     let mut stick = Repeat::new();
 
     loop {
-        while let Some(event) = gilrs.next_event() {
-            match event.event {
-                EventType::ButtonPressed(button, _) => {
-                    if let Some(action) = map_button(button) {
-                        let now = Instant::now();
-                        // Seules les directions se répètent ; les autres
-                        // boutons restent des appuis uniques.
-                        if !is_direction(action) || buttons.press(action, now) {
-                            emit(&app, action, true);
-                        }
-                    }
-                }
-                EventType::ButtonReleased(button, _) => {
-                    if let Some(action) = map_button(button) {
-                        buttons.release(action);
-                        emit(&app, action, false);
-                    }
-                }
-                EventType::AxisChanged(axis_kind, value, _) => match axis_kind {
-                    Axis::LeftStickX => axis.0 = value,
-                    Axis::LeftStickY => axis.1 = value,
-                    _ => {}
-                },
-                _ => {}
-            }
+        let focused = app
+            .get_webview_window("main")
+            .is_some_and(|window| window.is_focused().unwrap_or(false));
+        let busy = buttons.action.is_some() || stick.action.is_some();
+        let mut pending = gilrs.next_event_blocking(Some(poll_timeout(focused, busy)));
+        while let Some(event) = pending {
+            handle_event(&app, event, &mut axis, &mut buttons);
+            pending = gilrs.next_event();
         }
 
         let now = Instant::now();
@@ -243,14 +238,52 @@ fn run(app: tauri::AppHandle) {
         if let Some(action) = buttons.tick(now) {
             emit(&app, action, true);
         }
+    }
+}
 
-        std::thread::sleep(POLL_INTERVAL);
+fn handle_event(
+    app: &tauri::AppHandle,
+    event: gilrs::Event,
+    axis: &mut (f32, f32),
+    buttons: &mut Repeat,
+) {
+    match event.event {
+        EventType::ButtonPressed(button, _) => {
+            if let Some(action) = map_button(button) {
+                let now = Instant::now();
+                // Seules les directions se répètent ; les autres boutons
+                // restent des appuis uniques.
+                if !is_direction(action) || buttons.press(action, now) {
+                    emit(app, action, true);
+                }
+            }
+        }
+        EventType::ButtonReleased(button, _) => {
+            if let Some(action) = map_button(button) {
+                buttons.release(action);
+                emit(app, action, false);
+            }
+        }
+        EventType::AxisChanged(axis_kind, value, _) => match axis_kind {
+            Axis::LeftStickX => axis.0 = value,
+            Axis::LeftStickY => axis.1 = value,
+            _ => {}
+        },
+        _ => {}
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn le_sondage_ralentit_quand_la_fenetre_est_masquee() {
+        assert_eq!(poll_timeout(false, false), HIDDEN_POLL);
+        assert_eq!(poll_timeout(false, true), HIDDEN_POLL);
+        assert_eq!(poll_timeout(true, false), IDLE_POLL);
+        assert_eq!(poll_timeout(true, true), ACTIVE_POLL);
+    }
 
     #[test]
     fn deadzone_ignores_small_stick_noise() {

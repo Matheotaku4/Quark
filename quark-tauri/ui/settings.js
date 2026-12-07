@@ -1,12 +1,16 @@
 "use strict";
 // Page Paramètres : 10 onglets, recherche, enregistrement automatique (aucun bouton « Appliquer »).
 
-const L = (fr, en) => (app.lang === "fr" ? fr : en);
+const L = (fr, en) => {
+  if (app.lang === "fr") return fr;
+  const index = L10N_LANGS.indexOf(app.lang);
+  return index >= 0 ? (L10N[en]?.[index] ?? en) : en;
+};
 const swk = (k, label, hint) => `<div class="sw" data-s="${esc(label + " " + (hint || ""))}"><span>${esc(label)}${hint ? `<small>${esc(hint)}</small>` : ""}</span><input type="checkbox" data-k="${k}" ${getPath(app.cfg, k) ? "checked" : ""}></div>`;
 const selk = (k, label, opts, hint, extra = "") => `<div class="sw" data-s="${esc(label + " " + (hint || ""))}"><span>${esc(label)}${hint ? `<small>${esc(hint)}</small>` : ""}</span><select data-k="${k}" ${extra}>${opts.map(([v, l]) => `<option value="${esc(v)}" ${String(getPath(app.cfg, k) ?? "") === String(v) ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></div>`;
 const rangek = (k, label, min, max, step, hint) => `<div class="sw" data-s="${esc(label + " " + (hint || ""))}"><span>${esc(label)}${hint ? `<small>${esc(hint)}</small>` : ""}</span><span class="rg"><input type="range" data-k="${k}" min="${min}" max="${max}" step="${step}" value="${getPath(app.cfg, k) ?? min}"><output>${getPath(app.cfg, k) ?? min}</output></span></div>`;
 const textk = (k, label, hint, ph = "", nullable = true, wide = true) => `<div class="fl2" data-s="${esc(label + " " + (hint || ""))}"><span>${esc(label)}${hint ? `<small>${esc(hint)}</small>` : ""}</span><input type="text" data-k="${k}" ${/gamescope_(width|height|fps)/.test(k) ? "data-num" : ""} ${nullable ? "data-nullable" : ""} value="${esc(getPath(app.cfg, k) ?? "")}" placeholder="${esc(ph)}"></div>`;
-const secretk = (k, label, hint) => `<div class="fl2" data-s="${esc(label + " " + (hint || ""))}"><span>${esc(label)}${hint ? `<small>${esc(hint)}</small>` : ""}</span><input type="password" autocomplete="off" spellcheck="false" data-k="${k}" value="${esc(getPath(app.cfg, k) ?? "")}"></div>`;
+const secretk = (k, label, hint) => `<div class="fl2" data-s="${esc(label + " " + (hint || ""))}"><span>${esc(label)}${hint ? `<small>${esc(hint)}</small>` : ""}</span><input type="password" autocomplete="off" spellcheck="false" data-k="${k}" value="" placeholder="${getPath(app.cfg, k + "_set") ? esc(t("secret.configured")) : ""}"></div>`;
 const card = (title, ...rows) => `<div class="card"><h3>${esc(title)}</h3>${rows.join("")}</div>`;
 const STEAM_LANGS = [["english", "English"], ["french", "Français"], ["german", "Deutsch"], ["spanish", "Español"], ["portuguese", "Português"], ["italian", "Italiano"], ["russian", "Русский"], ["japanese", "日本語"], ["korean", "한국어"], ["schinese", "简体中文"], ["polish", "Polski"], ["turkish", "Türkçe"]];
 

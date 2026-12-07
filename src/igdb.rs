@@ -79,10 +79,20 @@ fn now() -> i64 {
 
 fn status_error(code: u16) -> String {
     match code {
+        400 => "IGDB a refusé la requête (champ ou identifiant invalide)".to_string(),
         401 | 403 => "identifiants IGDB refusés".to_string(),
         429 => "trop de requêtes IGDB".to_string(),
         other => format!("IGDB a répondu {other}"),
     }
+}
+
+fn error_with_body(message: String, body: &str) -> String {
+    let body = body.trim();
+    if body.is_empty() {
+        return message;
+    }
+    let excerpt: String = body.chars().take(300).collect();
+    format!("{message} : {excerpt}")
 }
 
 fn cached_token(client_id: &str, client_secret: &str) -> Option<String> {
@@ -133,7 +143,9 @@ fn access_token(client: &Client, client_id: &str, client_secret: &str) -> Result
         .send()
         .map_err(|_| "connexion à Twitch impossible".to_string())?;
     if !response.status().is_success() {
-        return Err(status_error(response.status().as_u16()));
+        let status = response.status().as_u16();
+        let body = response.text().unwrap_or_default();
+        return Err(error_with_body(status_error(status), &body));
     }
     let body: TokenBody = response
         .json()
@@ -167,7 +179,9 @@ fn post(client: &Client, settings: &Settings, path: &str, body: String) -> Resul
             continue;
         }
         if !status.is_success() {
-            return Err(status_error(status.as_u16()));
+            let code = status.as_u16();
+            let body = response.text().unwrap_or_default();
+            return Err(error_with_body(status_error(code), &body));
         }
         return crate::net::text(response, crate::net::MAX_JSON, "IGDB");
     }
@@ -177,13 +191,13 @@ fn post(client: &Client, settings: &Settings, path: &str, body: String) -> Resul
 fn search_body(query: &str) -> String {
     let query = query.replace(['\\', '"'], " ");
     format!(
-        "search \"{query}\"; fields id,name,slug,summary,first_release_date,cover.url,genres.name,developers.name,external_games.uid,external_games.category; limit 10;"
+        "search \"{query}\"; fields id,name,slug,summary,first_release_date,cover.url,genres.name,involved_companies.company.name,involved_companies.developer,external_games.uid,external_games.category; limit 10;"
     )
 }
 
 fn game_body(id: u64) -> String {
     format!(
-        "where id = {id}; fields name,slug,summary,first_release_date,cover.url,artworks.url,screenshots.url,genres.name,developers.name,external_games.uid,external_games.category,videos.video_id,videos.name; limit 1;"
+        "where id = {id}; fields name,slug,summary,first_release_date,cover.url,artworks.url,screenshots.url,genres.name,involved_companies.company.name,involved_companies.developer,external_games.uid,external_games.category,videos.video_id,videos.name; limit 1;"
     )
 }
 
@@ -203,6 +217,14 @@ struct Image {
 struct Named {
     #[serde(default)]
     name: String,
+}
+
+#[derive(Deserialize)]
+struct InvolvedCompany {
+    #[serde(default)]
+    company: Option<Named>,
+    #[serde(default)]
+    developer: bool,
 }
 
 #[derive(Deserialize)]
@@ -241,7 +263,7 @@ struct GameBody {
     #[serde(default)]
     genres: Vec<Named>,
     #[serde(default)]
-    developers: Vec<Named>,
+    involved_companies: Vec<InvolvedCompany>,
     #[serde(default)]
     external_games: Vec<ExternalGame>,
     #[serde(default)]
@@ -341,9 +363,12 @@ fn to_game(body: &GameBody) -> IgdbGame {
         cover,
         genres: body.genres.iter().map(|item| item.name.clone()).collect(),
         developers: body
-            .developers
+            .involved_companies
             .iter()
-            .map(|item| item.name.clone())
+            .filter(|item| item.developer)
+            .filter_map(|item| item.company.as_ref())
+            .map(|company| company.name.clone())
+            .filter(|name| !name.trim().is_empty())
             .collect(),
         steam_app_id: steam_app_id(&body.external_games),
         heroes,
@@ -408,14 +433,19 @@ pub fn best_hit<'a>(name: &str, hits: &'a [IgdbHit]) -> Option<&'a IgdbHit> {
                 && candidate.len().abs_diff(needle.len()) <= 4
             {
                 80
-            } else if candidate.contains(&needle) || needle.contains(&candidate) {
+            } else if needle.len() >= 4
+                && (candidate.contains(&needle) || needle.contains(&candidate))
+            {
                 60
             } else {
                 0
             };
             (score > 0).then_some((score, hit))
         })
-        .max_by_key(|(score, _)| *score)
+        .fold(None, |best: Option<(u8, &IgdbHit)>, current| match best {
+            Some((score, _)) if score >= current.0 => best,
+            _ => Some(current),
+        })
         .map(|(_, hit)| hit)
 }
 
@@ -479,6 +509,34 @@ mod tests {
     fn un_titre_inconnu_ne_produit_pas_de_faux_positif() {
         let hits = vec![hit(1, "Celeste")];
         assert!(best_hit("Un jeu totalement différent", &hits).is_none());
+    }
+
+    #[test]
+    fn une_egalite_garde_la_premiere_fiche_de_l_api() {
+        let hits = vec![hit(1, "Hades"), hit(2, "Hades")];
+        assert_eq!(best_hit("Hades", &hits).map(|hit| hit.id), Some(1));
+    }
+
+    #[test]
+    fn un_titre_court_ne_correspond_pas_par_containment() {
+        let hits = vec![hit(1, "Rez Infinite")];
+        assert!(best_hit("Rez", &hits).is_none());
+    }
+
+    #[test]
+    fn la_requete_igdb_utilise_involved_companies() {
+        let body = search_body("Hades");
+        assert!(body.contains("involved_companies.company.name"));
+        assert!(body.contains("involved_companies.developer"));
+        assert!(!body.contains("developers.name"));
+        assert!(game_body(1).contains("involved_companies.company.name"));
+    }
+
+    #[test]
+    fn le_developeur_vient_des_societes_marquees_developer() {
+        let body = r#"[{"id":1,"name":"Hades","involved_companies":[{"developer":true,"company":{"name":"Supergiant Games"}},{"developer":false,"company":{"name":"Editeur"}}]}]"#;
+        let game = parse_game(body).unwrap();
+        assert_eq!(game.developers, vec!["Supergiant Games".to_string()]);
     }
 
     #[test]

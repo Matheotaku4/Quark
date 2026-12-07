@@ -32,6 +32,17 @@ pub struct Credentials {
     pub gog: Option<ProviderTokens>,
     /// Clé API personnelle itch.io, jamais affichée ni journalisée.
     pub itch_api_key: Option<String>,
+    /// Clés des fournisseurs de métadonnées et d'illustrations.
+    #[serde(default)]
+    pub sgdb_api_key: Option<String>,
+    #[serde(default)]
+    pub rawg_api_key: Option<String>,
+    #[serde(default)]
+    pub igdb_client_secret: Option<String>,
+    #[serde(default)]
+    pub nexus_api_key: Option<String>,
+    #[serde(default)]
+    pub steam_api_key: Option<String>,
 }
 
 /// Lit les identifiants. Un fichier absent signifie que les boutiques sont
@@ -185,6 +196,7 @@ mod tests {
             }),
             gog: None,
             itch_api_key: None,
+            ..Default::default()
         };
 
         save_atomic(&path, &credentials).unwrap();

@@ -37,21 +37,81 @@ async fn blocking<T: Send + 'static>(
 // Réglages et jeux, en JSON
 // ---------------------------------------------------------------------------
 
+const SECRET_KEYS: [&str; 5] = [
+    "sgdb_api_key",
+    "rawg_api_key",
+    "igdb_client_secret",
+    "nexus_api_key",
+    "steam_api_key",
+];
+
+fn settings_value(settings: &Settings) -> Result<Value, String> {
+    let mut value = serde_json::to_value(settings).map_err(|error| error.to_string())?;
+    if let Some(object) = value.as_object_mut() {
+        for (key, configured) in [
+            ("sgdb_api_key", !settings.sgdb_api_key.trim().is_empty()),
+            ("rawg_api_key", !settings.rawg_api_key.trim().is_empty()),
+            (
+                "igdb_client_secret",
+                !settings.igdb_client_secret.trim().is_empty(),
+            ),
+            ("nexus_api_key", !settings.nexus_api_key.trim().is_empty()),
+            ("steam_api_key", !settings.steam_api_key.trim().is_empty()),
+        ] {
+            object.insert(key.to_string(), Value::String(String::new()));
+            object.insert(format!("{key}_set"), Value::Bool(configured));
+        }
+    }
+    Ok(value)
+}
+
 #[tauri::command]
 pub fn get_settings_raw(state: State<'_, AppState>) -> Result<Value, String> {
-    serde_json::to_value(&lock(&state.library).settings).map_err(|error| error.to_string())
+    settings_value(&lock(&state.library).settings)
 }
 
 #[tauri::command]
 pub fn patch_settings_raw(state: State<'_, AppState>, patch: Value) -> Result<Value, String> {
     let mut library = lock(&state.library);
-    let mut current = serde_json::to_value(&library.settings).map_err(|error| error.to_string())?;
-    merge(&mut current, patch);
-    let next: Settings = serde_json::from_value(current.clone())
-        .map_err(|error| format!("Réglage invalide : {error}"))?;
+    let previous = library.settings.clone();
+    let mut patch = patch;
+    if let Some(object) = patch.as_object_mut() {
+        for key in SECRET_KEYS {
+            object.remove(&format!("{key}_set"));
+            if object.get(key).is_some_and(Value::is_string)
+                && object
+                    .get(key)
+                    .and_then(Value::as_str)
+                    .is_some_and(|value| value.trim().is_empty())
+            {
+                object.remove(key);
+            }
+        }
+    }
+    let mut current = settings_value(&library.settings)?;
+    merge(&mut current, patch.clone());
+    let mut next: Settings =
+        serde_json::from_value(current).map_err(|error| format!("Réglage invalide : {error}"))?;
+    for key in SECRET_KEYS {
+        if !patch.get(key).is_some_and(|value| !value.is_null()) {
+            match key {
+                "sgdb_api_key" => next.sgdb_api_key = previous.sgdb_api_key.clone(),
+                "rawg_api_key" => next.rawg_api_key = previous.rawg_api_key.clone(),
+                "igdb_client_secret" => {
+                    next.igdb_client_secret = previous.igdb_client_secret.clone()
+                }
+                "nexus_api_key" => next.nexus_api_key = previous.nexus_api_key.clone(),
+                "steam_api_key" => next.steam_api_key = previous.steam_api_key.clone(),
+                _ => {}
+            }
+        }
+    }
+    if patch.get("steam_api_key").is_some() || patch.get("steam_id64").is_some() {
+        quark::steam_store::verify_credentials(&next.steam_api_key, &next.steam_id64)?;
+    }
     library.settings = next;
     persist(&state, &mut library)?;
-    Ok(current)
+    settings_value(&library.settings)
 }
 
 fn game_defaults(settings: &Settings) -> Value {

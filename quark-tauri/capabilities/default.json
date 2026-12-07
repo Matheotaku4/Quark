@@ -73,6 +73,7 @@
     "allow-provider-uninstall",
     "allow-providers-data",
     "allow-quit-app",
+    "allow-quit-request",
     "allow-installer-run",
     "allow-installer-cancel",
     "allow-read-log",

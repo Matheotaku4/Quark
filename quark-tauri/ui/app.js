@@ -37,6 +37,16 @@ const acts = {
   "batch-clear": () => { app.marked.clear(); renderList(); },
 };
 
+function quitConfirm(payload) {
+  const sessions = payload?.sessions || 0, installers = payload?.installers || 0;
+  if (!sessions && !installers) return;
+  modal(`<h2>${esc(t("quit.title"))}</h2><p class="desc">${esc(t("quit.body", { sessions, installers }))}</p>${foot(t("quit.confirm"), "red")}`);
+  $("#ok").onclick = () => run(async () => {
+    closeModal();
+    await invoke("quit_app");
+  });
+}
+
 let ctxGame = null;
 function closeContextMenu() { const m = $("#ctxmenu"); ctxGame = null; document.body.classList.remove("ctx-open"); if (m) { m.hidden = true; m.innerHTML = ""; } }
 function showContextMenu(event, g) {
@@ -177,7 +187,7 @@ document.addEventListener("keydown", (e) => {
   // Un bouton focalisé capte Entrée : sans cela, valider un bouton lançait
   // aussi le jeu sélectionné.
   const typing = /INPUT|TEXTAREA|SELECT/.test(ae.tagName) || !!ae.closest?.("button,a,[role=button]"), lib = app.view === "library" && !$("#modal").firstChild;
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "q") { e.preventDefault(); run(() => invoke("quit_app")); }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "q") { e.preventDefault(); run(() => invoke("quit_request")); }
   else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") { e.preventDefault(); palette(); }
   else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); palette(); }
   else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a" && lib) { e.preventDefault(); app.marked = new Set(filtered().map((g) => g.id)); renderList(); }
@@ -227,6 +237,7 @@ async function boot() {
     const { id, secs, game: g } = e.payload; app.running.delete(id); g && setGame(g);
     const n = game(id); n && toast(t("toast.stopped", { name: n.name }) + ` · ${hm(secs)}`); app.view === "library" && renderList(); app.sel === id && app.view === "library" && renderSheet();
   });
+  await listen("quark://quit-requested", (e) => quitConfirm(e.payload));
   await listen("quark://gamepad", (e) => QuarkDeck.handle(e.payload.action, e.payload.pressed));
   await listen("quark://provider-install-progress", (e) => providerProgress(e.payload));
   await listen("quark://notice", (e) => toast(e.payload.message, !!e.payload.error));

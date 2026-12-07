@@ -3,6 +3,44 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [2.4.1] - 2026-12-07
+
+### Ajouté
+
+- **Interface réellement multilingue.** Les libellés historiques des Réglages
+  et de la Boutique existent désormais en espagnol, allemand, portugais et
+  russe, en plus du français et de l'anglais. Les compteurs dynamiques
+  (mods installés, portages, recommandations) passent par le catalogue i18n.
+- **Erreurs backend traduites.** Les messages courants du cœur (jeu ou dossier
+  introuvable, réglage invalide, échec de sauvegarde, installation, boutique,
+  Thunderstore, Steam) sont traduits dans les six langues, avec un repli sur le
+  message d'origine.
+- **Confirmation avant de quitter.** `Ctrl+Q`, le menu Deck et la zone de
+  notification demandent confirmation lorsqu'une partie ou une installation
+  tourne, au lieu de tout arrêter sans prévenir.
+- **Caches de shaders Mesa et OpenGL.** Les lancements Proton pointent aussi
+  `MESA_SHADER_CACHE_DIR` et `__GL_SHADER_DISK_CACHE_PATH` vers le cache géré
+  par Quark.
+- **Identifiants Steam vérifiés.** La clé Web API et le SteamID64 sont validés
+  ensemble avant enregistrement, et les secrets restent dans
+  `credentials.json` (0600).
+- **Recherche de boutique plus précise.** Le filtre de « Mes jeux » cherche
+  dans le fournisseur et l'identifiant produit, plus dans le chemin
+  d'installation.
+
+### Corrigé
+
+- **Réglages refusés.** Un réglage invalide ne laisse plus la valeur fautive à
+  l'écran : la configuration est rechargée et l'erreur est signalée.
+- **Transferts de boutique.** Les boutons Synchroniser et Installer l'outil
+  affichent de nouveau leur progression, puis rafraîchissent les comptes.
+- **Installations périmées.** Un état « installation en cours » sans tâche
+  vivante est présenté comme échec au lieu de bloquer la fiche.
+- **Chemins de scan.** Un préfixe Wine jamais créé n'est plus signalé comme
+  incomplet.
+- **Métadonnées.** La recherche IGDB/RAWG privilégie une égalité de titre et
+  lit les sociétés `involved_companies` pour le développeur.
+
 ## [2.4.0] - 2026-12-06
 
 ### Ajouté
