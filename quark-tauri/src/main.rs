@@ -792,7 +792,15 @@ fn asset_url(path: Option<&PathBuf>) -> Option<String> {
         return None;
     }
     let encoded = URL_SAFE_NO_PAD.encode(path.to_string_lossy().as_bytes());
-    Some(format!("quarkimg://localhost/{encoded}"))
+    // Le WebView réutilise une URL identique : la date de modification force
+    // le rechargement après un changement d'illustration.
+    let version = std::fs::metadata(path)
+        .and_then(|meta| meta.modified())
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0);
+    Some(format!("quarkimg://localhost/{encoded}?v={version}"))
 }
 
 fn proton_label(mode: &ProtonMode) -> String {
@@ -1827,6 +1835,19 @@ fn tray_visibility(app: AppHandle, visible: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// Rend au système la mémoire libre de l'allocateur après la destruction de la
+/// WebView. Sans cela, le processus garde en RSS des pages déjà libérées.
+#[cfg(target_os = "linux")]
+fn release_free_memory() {
+    // SAFETY: `malloc_trim` ne fait que rendre les pages libres à l'OS.
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn release_free_memory() {}
+
 /// Clic sur l'icône : affiche la fenêtre si elle est absente ou réduite, et la
 /// referme comme la croix si elle est déjà au premier plan. La fenêtre est
 /// détruite (pas seulement masquée) pour libérer la WebView ; l'icône reste.
@@ -1840,6 +1861,7 @@ fn toggle_main_window(app: &AppHandle) {
     let tray_on = lock(&app.state::<AppState>().library).settings.tray_icon;
     if visible && !minimized && tray_on {
         let _ = window.destroy();
+        release_free_memory();
     } else {
         let _ = show_main_window(app);
     }
@@ -1908,6 +1930,7 @@ fn win_close(window: tauri::Window) {
         // Détruire la WebView libère la mémoire du moteur ; la fenêtre est
         // reconstruite depuis tauri.conf.json au clic sur l'icône.
         let _ = window.destroy();
+        release_free_memory();
     } else {
         let _ = window.close();
     }
@@ -2954,6 +2977,8 @@ fn main() {
             extras::game_media,
             extras::game_link_rawg,
             extras::game_metadata_fetch,
+            extras::resolve_game_ids,
+            extras::resolve_missing_ids,
             extras::game_resolve_igdb,
             extras::rawg_search,
             extras::save_preview,

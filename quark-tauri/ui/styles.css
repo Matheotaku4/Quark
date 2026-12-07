@@ -457,3 +457,32 @@ video.cinema-video{position:fixed;inset:0;width:100vw;height:100vh;z-index:9999;
 .sperr{color:var(--danger);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .modcard > button{grid-column:2/-1;justify-self:start}
 .moddeps{opacity:.75;font-size:11px;line-height:1.35}
+/* ---------- redimensionnement de la liste ---------- */
+.side{position:relative}
+.side-resize{position:absolute;top:0;right:-3px;bottom:0;width:6px;cursor:ew-resize;z-index:6}
+.side-resize:hover,body.resizing .side-resize{background:color-mix(in srgb,var(--accent) 55%,transparent)}
+body.resizing{cursor:ew-resize;user-select:none}
+/* ---------- largeur des vignettes ---------- */
+.gridbar{display:flex;align-items:center;justify-content:flex-end;gap:10px;margin:0 0 18px;color:var(--text-dim);font-size:12px}
+.gridbar input[type=range]{width:190px;accent-color:var(--accent)}
+.gridbar output{min-width:46px;font-variant-numeric:tabular-nums;color:var(--text)}
+/* ---------- visionneuse d'images ---------- */
+.lightbox{display:grid;place-items:center;min-height:40vh;background:#000;border-radius:12px;overflow:hidden}
+.lightbox img{max-width:100%;max-height:70vh;object-fit:contain;display:block}
+/* ---------- mise à jour ---------- */
+.updgrid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:14px 0}
+.updgrid div{display:grid;gap:3px;padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:var(--surface-2)}
+.updgrid span{font-size:11px;color:var(--text-faint);text-transform:uppercase;letter-spacing:.08em}
+.updgrid b{font:600 16px Archivo;color:var(--text)}
+.updnotes{max-height:34vh;overflow:auto;margin:8px 0 4px;padding:12px 14px;border-radius:10px;background:var(--surface-2);border:1px solid var(--border);white-space:pre-wrap;font:12px/1.55 ui-monospace,monospace;color:var(--text-dim)}
+/* ---------- HowLongToBeat ---------- */
+.hltb-bar{position:relative;height:12px;border-radius:999px;background:var(--surface-2);overflow:hidden;margin:12px 0 5px}
+.hltb-seg{position:absolute;top:0;bottom:0}
+.hltb-seg.main{left:0;background:#2e9bff}
+.hltb-seg.extra{background:#ffc94d}
+.hltb-seg.compl{background:#4cd07d}
+.hltb-dot{position:absolute;top:50%;width:14px;height:14px;border-radius:50%;background:#fff;border:2px solid var(--bg);transform:translate(-50%,-50%);box-shadow:0 0 0 2px #fff9;z-index:2}
+.hltb-scale{display:flex;justify-content:space-between;font-size:10px;color:var(--text-faint);font-variant-numeric:tabular-nums}
+.hltb-legend{display:flex;flex-wrap:wrap;gap:6px 12px;margin-top:9px;font-size:11px;color:var(--text-dim)}
+.hltb-legend span{display:flex;align-items:center;gap:5px}
+.hltb-legend i{width:8px;height:8px;border-radius:50%;background:var(--c)}

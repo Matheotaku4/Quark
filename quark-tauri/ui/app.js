@@ -27,15 +27,66 @@ const acts = {
   fav: () => run(async () => { const g = game(app.sel); setGame(await invoke("set_favorite", { id: g.id, favorite: !g.favorite })); renderList(); renderSheet(); }),
   gsettings: () => gameSettingsModal(), customize: () => customizeModal(), log: () => logModal(), remove: () => removeModal(), add: () => addModal(),
   settings: () => setView(app.view === "settings" ? "library" : "settings"), close: () => closeModal(), palette: () => palette(), updates: () => updatesModal(), deck: () => QuarkDeck.toggle(), transfers: () => transfersModal(),
-  back: () => { app.open = false; renderSheet(); },
+  back: () => goBack(),
   "shuffle-home": () => { app.homeRandom = null; renderSheet(); },
-  "toggle-view": () => run(async () => { await cfgSet({ view: app.cfg.view === "grid" ? "list" : "grid" }); app.open = false; app.view = "library"; renderAll(); }),
+  "toggle-view": () => run(async () => { rememberNav(); await cfgSet({ view: app.cfg.view === "grid" ? "list" : "grid" }); app.open = false; app.view = "library"; renderAll(); }),
   "news-refresh": () => { const g = game(app.sel); g && loadNews(g, true); },
   "reset-filters": () => { app.f = { status: "", genre: "", tag: "", fav: false }; renderSide(); renderList(); renderSheet(); },
   "open-folder": () => run(() => invoke("open_folder", { id: app.sel })),
   views: () => viewsModal(), "batch-remove": () => batchRemoveModal(), "batch-status": () => batchStatusModal(), "batch-fav": () => batchFavorite(), "batch-profile": () => profilePickerModal([...app.marked]),
   "batch-clear": () => { app.marked.clear(); renderList(); },
 };
+
+// ---------- historique de navigation (boutons souris) ----------
+function navSnapshot() { return { view: app.view, sel: app.sel, open: app.open, tab: app.tab }; }
+function sameNav(a, b) { return !!a && !!b && a.view === b.view && a.sel === b.sel && a.open === b.open && a.tab === b.tab; }
+function rememberNav() {
+  if (app.navLock) return;
+  const current = navSnapshot(), last = app.nav.back[app.nav.back.length - 1];
+  if (sameNav(current, last)) return;
+  app.nav.back.push(current);
+  if (app.nav.back.length > 80) app.nav.back.shift();
+  app.nav.fwd.length = 0;
+}
+function applyNav(state) {
+  app.navLock = true;
+  app.view = state.view;
+  app.sel = state.sel;
+  app.open = state.open;
+  app.tab = state.tab || defaultDetailTab(game(state.sel));
+  try { state.sel && localStorage.setItem("quark.sel", state.sel); } catch {}
+  renderAll();
+  app.navLock = false;
+}
+function goBack() {
+  if ($("#modal").firstChild) return closeModal();
+  if (app.cinema) return exitCinema();
+  const previous = app.nav.back.pop();
+  if (!previous) {
+    if (app.open && document.body.classList.contains("grid")) { app.open = false; renderSheet(); }
+    return;
+  }
+  app.nav.fwd.push(navSnapshot());
+  applyNav(previous);
+}
+function goForward() {
+  const next = app.nav.fwd.pop();
+  if (!next) return;
+  app.nav.back.push(navSnapshot());
+  applyNav(next);
+}
+
+let navButtonAt = 0;
+function mouseNavigation(event) {
+  if (event.button !== 3 && event.button !== 4) return;
+  event.preventDefault();
+  const now = Date.now();
+  if (now - navButtonAt < 180) return;
+  navButtonAt = now;
+  event.button === 3 ? goBack() : goForward();
+}
+document.addEventListener("mouseup", mouseNavigation);
+document.addEventListener("auxclick", mouseNavigation);
 
 function quitConfirm(payload) {
   const sessions = payload?.sessions || 0, installers = payload?.installers || 0;
@@ -94,6 +145,8 @@ function palGo(n, play) { const x = app.pal.items[n]; if (!x) return; closeModal
 document.addEventListener("click", (e) => {
   const trailer = e.target.closest("[data-trailer]");
   if (trailer) { playTrailer(trailer); return; }
+  const shot = e.target.closest("[data-shot]");
+  if (shot) { e.preventDefault(); openImage(shot.dataset.shot); return; }
   const ctx = e.target.closest("[data-ctx]");
   if (ctx) {
     const action = ctx.dataset.ctx, id = ctxGame;
@@ -144,7 +197,13 @@ document.addEventListener("click", (e) => {
   if (inst) { e.preventDefault(); return run(async () => { const g = await invoke("activate_installation", { id: app.sel, installationId: inst.dataset.installation }); setGame(g); renderAll(); toast(t("toast.saved")); }); }
   const r = e.target.closest(".row, .tile"); if (r) {
     if (e.ctrlKey || e.metaKey) { app.marked.has(r.dataset.id) ? app.marked.delete(r.dataset.id) : app.marked.add(r.dataset.id); renderList(); if (document.body.classList.contains("grid")) renderSheet(); return; }
-    if (r.dataset.go) { app.view = "library"; app.open = true; renderAll(); select(r.dataset.id); if (r.dataset.launch) setTimeout(acts.play, 0); } else select(r.dataset.id);
+    if (r.dataset.go) {
+      rememberNav();
+      app.navLock = true;
+      app.view = "library"; app.open = true; renderAll(); select(r.dataset.id);
+      app.navLock = false;
+      if (r.dataset.launch) setTimeout(acts.play, 0);
+    } else select(r.dataset.id);
   }
   const gr = e.target.closest("[data-group]"); if (gr) { const k = gr.dataset.group; app.collapsed.has(k) ? app.collapsed.delete(k) : app.collapsed.add(k); renderList(); }
   const tb = e.target.closest("[data-tab]"); if (tb) { app.tab = tb.dataset.tab; $$(".tabs [data-tab]").forEach((b) => b.classList.toggle("on", b === tb)); const g = game(app.sel); g && renderTab(g); }
@@ -199,8 +258,59 @@ document.addEventListener("keydown", (e) => {
 });
 
 function tick() {
+  if (document.hidden) return;
   $$("[data-live]").forEach((el) => (el.textContent = clock(elapsed(el.dataset.live))));
   if (app.view === "home" && app.cfg.carousel_auto && !$("#modal").firstChild) { app.hTick = (app.hTick || 0) + 1; if (app.hTick >= (app.cfg.carousel_secs || 8)) { app.hTick = 0; app.hi = (app.hi || 0) + 1; renderSheet(); } }
+}
+
+function wireSideResize() {
+  const handle = $("#side-resize"); if (!handle) return;
+  let startX = 0, startWidth = 0, dragging = false;
+  handle.addEventListener("mousedown", (event) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    dragging = true;
+    startX = event.clientX;
+    startWidth = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--sidew")) || 300;
+    document.body.classList.add("resizing");
+  });
+  window.addEventListener("mousemove", (event) => {
+    if (!dragging) return;
+    const width = Math.max(240, Math.min(480, Math.round(startWidth + event.clientX - startX)));
+    document.documentElement.style.setProperty("--sidew", `${width}px`);
+    app.cfg.sidebar_width = width;
+  });
+  window.addEventListener("mouseup", () => {
+    if (!dragging) return;
+    dragging = false;
+    document.body.classList.remove("resizing");
+    cfgSet({ sidebar_width: Math.round(app.cfg.sidebar_width || 300) }).catch(() => {});
+  });
+}
+
+function wireVisibility() {
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      clearCaches();
+      stopMedia();
+      if (app.hls) { app.hls.destroy(); app.hls = null; }
+      return;
+    }
+    if (!document.querySelector("#modal .scrim")) { renderList(); if (app.view === "library") renderSheet(); }
+  });
+}
+
+async function resolveMissingIds() {
+  if (app.idsBusy || app.data?.demo) return;
+  app.idsBusy = true;
+  try {
+    const games = await invoke("resolve_missing_ids");
+    if (Array.isArray(games) && games.length) {
+      games.forEach(setGame);
+      renderList();
+      if (app.view === "library") renderSheet();
+    }
+  } catch {} finally { app.idsBusy = false; }
 }
 function wireWindow() {
   const d = $("#top");
@@ -212,6 +322,8 @@ function wireWindow() {
 
 async function boot() {
   wireWindow();
+  wireSideResize();
+  wireVisibility();
   app.data = await invoke("bootstrap_data");
   Object.assign(app.cfg, await invoke("get_settings_raw"));
   setRunning(app.data.running);
@@ -250,7 +362,8 @@ async function boot() {
     } catch {}
   });
   setInterval(tick, 1000);
-  setInterval(() => run(async () => { setRunning(await invoke("running_games")); if (app.view === "library") renderList(); }), 15000);
+  setInterval(() => { if (document.hidden) return; run(async () => { setRunning(await invoke("running_games")); if (app.view === "library") renderList(); }); }, 15000);
+  setTimeout(resolveMissingIds, 2500);
   if (app.cfg.save_backup_on_start && app.cfg.onboarding_done && !app.data.loadError && !app.data.demo) {
     setTimeout(() => saveBackupAll(true), 1800);
   }

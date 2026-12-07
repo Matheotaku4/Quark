@@ -79,6 +79,7 @@ function addModal(initialName = "") {
       }});
     }
     setGame(g); app.sel = g.id; app.open = true;
+    invoke("resolve_game_ids", { id: g.id }).then(setGame).catch(() => {});
     customizeModal(true);
   });
 }
@@ -113,6 +114,7 @@ function scanModal() {
       try { const game = await invoke("add_game", { name: hit.title, exe: hit.exe }); lastId = game.id; added++; } catch {}
     }
     app.data = await invoke("bootstrap_data"); closeModal(); renderAll(); if (lastId) select(lastId); toast(t("scan.added", { n: added }));
+    resolveMissingIds();
   });
 }
 let webSearchSeq = 0;
@@ -251,7 +253,18 @@ function customizeModal(draft = false) {
   let tab = draft ? "images" : "meta";
   let draftFetched = false;
   let alive = true;
+  let candidates = null;
   const art = (g, k, l, url) => `<div class="art"><div class="thumb${url ? " has" : ""}" id="th-${k}" style="${url ? `background-image:url('${esc(url)}')` : ""}">${url ? "" : `<span class="artph">${ic("image")}</span>`}</div><button class="btn sec sm" data-art="${k}">${esc(l)}</button></div>`;
+  const paintCandidates = () => {
+    const grid = $("#art-grid");
+    if (!grid || !candidates) return;
+    grid.innerHTML = candidates.length ? candidates.map((item, index) => `<button class="artcand" data-cand="${index}" title="${esc(item.source)} · ${esc(item.title)}"><img src="${esc(item.preview || item.url)}" loading="lazy" alt=""><span>${esc(t("art." + item.kind))}</span></button>`).join("") : `<div class="dim">${esc(t("art.none"))}</div>`;
+    $$("[data-cand]", grid).forEach((button) => (button.onclick = () => run(async () => {
+      const item = candidates[+button.dataset.cand];
+      setGame(await invoke("artwork_choose", { id, kind: item.kind, url: item.url }));
+      draw(); renderAll(); toast(t("toast.saved"));
+    })));
+  };
   const draw = () => {
     if (!alive) return;
     const g = game(id); if (!g) return;
@@ -301,17 +314,13 @@ function customizeModal(draft = false) {
       const grid = $("#art-grid");
       find.disabled = true;
       grid.innerHTML = `<div class="dim">${esc(t("art.loading"))}</div>`;
-      let result;
       try {
-        result = await invoke("artwork_candidates", { id, query: $("#art-q").value.trim() || null });
+        const result = await invoke("artwork_candidates", { id, query: $("#art-q").value.trim() || null });
+        candidates = result.items || [];
+        paintCandidates();
       } finally { find.disabled = false; }
-      grid.innerHTML = result.items.length ? result.items.map((item, index) => `<button class="artcand" data-cand="${index}" title="${esc(item.source)} · ${esc(item.title)}"><img src="${esc(item.preview || item.url)}" loading="lazy" alt=""><span>${esc(t("art." + item.kind))}</span></button>`).join("") : `<div class="dim">${esc(t("art.none"))}</div>`;
-      $$("[data-cand]", grid).forEach((button) => (button.onclick = () => run(async () => {
-        const item = result.items[+button.dataset.cand];
-        setGame(await invoke("artwork_choose", { id, kind: item.kind, url: item.url }));
-        draw(); renderAll(); toast(t("toast.saved"));
-      })));
     }));
+    paintCandidates();
     $$("[data-art]", root).forEach((b) => (b.onclick = () => run(async () => { setGame(await invoke("pick_artwork", { id, kind: b.dataset.art })); draw(); renderAll(); })));
   };
   draw();
@@ -489,12 +498,17 @@ function steamModal(id, query) {
 }
 
 async function updatesModal() {
-  modal(`<h2>${esc(t("x.updates"))}</h2><p class="desc" id="upd">${esc(t("log.loading"))}</p>${foot(t("settings.close"))}`); $("#ok").onclick = closeModal;
+  modal(`<h2>${esc(t("x.updates"))}</h2><div id="upd"><p class="desc">${esc(t("log.loading"))}</p></div><div class="foot"><button class="btn sec" data-act="close">${esc(t("settings.close"))}</button></div>`);
   const u = await run(() => invoke("check_update")); if (!u) return; app.upd = u; renderTop();
   const el = $("#upd"); if (!el) return;
-  if (!u.newer) { el.innerHTML = `Quark ${esc(u.current)} ✓`; return; }
-  el.innerHTML = `${esc(u.name || u.tag)} <b>(${esc(u.tag)})</b><div class="foot l"><button class="btn sm" id="upd-install">${ic("down")}${esc(t("x.updateInstall"))}</button><button class="btn sec sm" data-open="${esc(u.url)}">${ic("ext")}${esc(t("x.updates"))}</button></div>`;
-  $("#upd-install").onclick = () => run(async () => {
+  const notes = (u.body || "").trim();
+  const summary = notes ? `<h3>${esc(t("update.changelog"))}</h3><pre class="updnotes">${esc(notes.slice(0, 6000))}</pre>` : "";
+  const actions = u.newer
+    ? `<div class="foot l"><button class="btn sm" id="upd-install">${ic("down")}${esc(t("x.updateInstall"))}</button><button class="btn sec sm" data-open="${esc(u.url)}">${ic("ext")}${esc(t("x.updates"))}</button></div>`
+    : `<p class="dim">${esc(t("update.upToDate"))}</p><div class="foot l"><button class="btn sec sm" data-open="${esc(u.url)}">${ic("ext")}${esc(t("x.updates"))}</button></div>`;
+  el.innerHTML = `<div class="updgrid"><div><span>${esc(t("update.current"))}</span><b>${esc(u.current)}</b></div><div><span>${esc(t("update.latest"))}</span><b>${esc(u.tag || u.name || "—")}</b></div></div>${summary}${actions}`;
+  const install = $("#upd-install");
+  if (install) install.onclick = () => run(async () => {
     const b = $("#upd-install"); if (!b) return;
     b.disabled = true; b.textContent = t("x.updateInstalling");
     await invoke("install_update");

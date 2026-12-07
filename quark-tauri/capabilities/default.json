@@ -29,6 +29,8 @@
     "allow-game-link-rawg",
     "allow-game-resolve-igdb",
     "allow-game-metadata-fetch",
+    "allow-resolve-game-ids",
+    "allow-resolve-missing-ids",
     "allow-game-mods",
     "allow-mod-install",
     "allow-mod-uninstall",

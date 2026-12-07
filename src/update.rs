@@ -22,6 +22,11 @@ pub struct Release {
     pub name: String,
     #[serde(default)]
     pub html_url: String,
+    /// Notes de version Markdown publiées par GitHub.
+    #[serde(default)]
+    pub body: String,
+    #[serde(default)]
+    pub published_at: String,
     #[serde(default)]
     pub assets: Vec<Asset>,
 }
@@ -690,6 +695,8 @@ mod tests {
             tag_name: "v1.0.9".to_string(),
             name: "Quark v1.0.9".to_string(),
             html_url: String::new(),
+            body: String::new(),
+            published_at: String::new(),
             assets: vec![
                 archive.clone(),
                 Asset {
@@ -774,6 +781,8 @@ mod tests {
             tag_name: "v0.4.0".to_string(),
             name: String::new(),
             html_url: String::new(),
+            body: String::new(),
+            published_at: String::new(),
             assets: vec![
                 Asset {
                     name: "quark-0.4.0-linux-x86_64.tar.gz".to_string(),
@@ -826,6 +835,8 @@ mod tests {
             tag_name: "v0.4.0".to_string(),
             name: "Quark v0.4.0".to_string(),
             html_url: String::new(),
+            body: String::new(),
+            published_at: String::new(),
             assets: vec![
                 Asset {
                     name: "quark-0.4.0-linux-x86_64.tar.gz.sha256".to_string(),

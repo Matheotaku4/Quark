@@ -98,7 +98,7 @@ I18N.ru = Object.assign(I18N.ru || {}, {
     "log.loading": "Загрузка…",
     "log.refresh": "Обновить",
     "settings.title": "Настройки",
-    "settings.appearance": "Появление",
+    "settings.appearance": "Общие",
     "settings.theme": "Тема",
     "settings.language": "Язык",
     "settings.compact": "Компактный интерфейс",

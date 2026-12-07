@@ -57,7 +57,6 @@ const L10N = {
   "Layout": ["Diseño", "Layout", "Disposição", "Макет"],
   "Leave empty to detect the game automatically. These sources are optional and specific to this game.": ["Déjalo vacío para detectar el juego automáticamente. Estas fuentes son opcionales y propias de este juego.", "Leer lassen, um das Spiel automatisch zu erkennen. Diese Quellen sind optional und gelten nur für dieses Spiel.", "Deixa vazio para detetar o jogo automaticamente. Estas fontes são opcionais e próprias deste jogo.", "Оставьте пустым для автоопределения игры. Эти источники необязательны и относятся только к этой игре."],
   "List": ["Lista", "Liste", "Lista", "Список"],
-  "List width": ["Ancho de la lista", "Listenbreite", "Largura da lista", "Ширина списка"],
   "Loading the RecompLauncher catalog…": ["Cargando el catálogo de RecompLauncher…", "RecompLauncher-Katalog wird geladen…", "A carregar o catálogo do RecompLauncher…", "Загрузка каталога RecompLauncher…"],
   "Loading the Steam catalog…": ["Cargando el catálogo de Steam…", "Steam-Katalog wird geladen…", "A carregar o catálogo da Steam…", "Загрузка каталога Steam…"],
   "Local cache · data may be out of date": ["Caché local · los datos pueden estar desactualizados", "Lokaler Cache · Daten können veraltet sein", "Cache local · os dados podem estar desatualizados", "Локальный кэш · данные могут быть устаревшими"],

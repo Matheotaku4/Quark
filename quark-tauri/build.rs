@@ -23,6 +23,8 @@ fn main() {
             "game_media",
             "game_link_rawg",
             "game_metadata_fetch",
+            "resolve_game_ids",
+            "resolve_missing_ids",
             "game_mods",
             "mod_install",
             "mod_uninstall",

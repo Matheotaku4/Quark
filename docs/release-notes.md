@@ -1,49 +1,52 @@
-# Quark 2.4.1 — interface multilingue et erreurs traduites
+# Quark 2.4.2 — peaufinage avant 2.5
 
 <!-- release-gallery:start -->
 <!-- release-gallery:end -->
 
 ## Nouveautés
 
-- **Les Réglages et la Boutique parlent enfin les six langues.** Les libellés
-  qui n'existaient qu'en français et en anglais sont traduits en espagnol,
-  allemand, portugais et russe. Les compteurs dynamiques (mods installés,
-  portages, recommandations) passent eux aussi par le catalogue i18n.
-- **Les erreurs du backend sont traduites.** Jeu ou dossier introuvable,
-  réglage invalide, échec de sauvegarde ou d'installation, messages de boutique
-  et de Thunderstore : les cas courants s'affichent dans la langue de
-  l'interface, avec repli sur le message d'origine.
-- **Quitter demande confirmation.** `Ctrl+Q`, le menu Deck et la zone de
-  notification préviennent lorsqu'une partie ou une installation tourne, au
-  lieu de tout arrêter sans accord.
-- **Caches de shaders Mesa et OpenGL.** Les lancements Proton pointent aussi
-  `MESA_SHADER_CACHE_DIR` et `__GL_SHADER_DISK_CACHE_PATH` vers le cache géré
-  par Quark.
-- **Identifiants Steam vérifiés.** La clé Web API et le SteamID64 sont validés
-  ensemble avant enregistrement, et les secrets restent dans
-  `credentials.json` (0600).
-- **Recherche de boutique plus précise.** Le filtre de « Mes jeux » cherche
-  dans le fournisseur et l'identifiant produit, plus dans le chemin
-  d'installation.
+- **Identifiants complétés automatiquement.** À l'ajout d'un jeu, puis au
+  démarrage pour les jeux incomplets, Quark résout les identifiants
+  SteamGridDB, RAWG et IGDB encore absents. Chaque source reste indépendante :
+  une clé manquante n'empêche pas les autres.
+- **Barre HowLongToBeat proportionnelle.** La fiche affiche une barre de 0 à la
+  durée completionniste, segmentée en principal, extras et complétion, avec un
+  repère pour le temps de jeu réel.
+- **Visionneuse d'images intégrée.** Un clic sur une capture l'ouvre dans une
+  lightbox interne au lieu du navigateur.
+- **Navigation à la souris.** Les boutons précédent et suivant de la souris
+  parcourent l'historique des jeux et des vues.
+- **Mise à jour détaillée.** La fenêtre de mise à jour montre la version
+  actuelle, la dernière version publiée et le résumé des changements GitHub.
 
-## Corrections et robustesse
+## Interface
 
-- **Réglages refusés.** Un réglage invalide ne laisse plus la valeur fautive à
-  l'écran : la configuration est rechargée et l'erreur est signalée.
-- **Transferts de boutique.** Les boutons Synchroniser et Installer l'outil
-  affichent de nouveau leur progression, puis rafraîchissent les comptes.
-- **Installations périmées.** Un état « installation en cours » sans tâche
-  vivante est présenté comme échec au lieu de bloquer la fiche.
-- **Préfixe Wine jamais créé.** Il n'est plus signalé comme incomplet.
-- **Métadonnées.** La recherche IGDB/RAWG privilégie une égalité de titre et
-  lit les sociétés `involved_companies` pour le développeur.
+- **En-tête de jeu allégé.** Les tags ne sont plus empilés sous le logo ; ils
+  restent disponibles dans l'onglet Aperçu.
+- **Liste redimensionnable.** La largeur de la liste se règle en faisant
+  glisser sa bordure, sans passer par les Réglages.
+- **Largeur des vignettes.** Le curseur est déplacé en haut de la grille, avec
+  un aperçu immédiat.
+- **Recherche d'illustrations.** Choisir une image ne referme plus la liste des
+  résultats.
+- **Cache d'illustrations.** L'URL locale porte la date de modification du
+  fichier : une nouvelle image s'affiche sans redémarrer.
+- **Onglet Général.** L'ancien onglet Apparence est renommé et regroupe les
+  réglages généraux.
+
+## Mémoire et arrière-plan
+
+- **Fermeture vers la notification.** La WebView est détruite et la mémoire
+  libre est rendue au système par `malloc_trim`.
+- **Caches vidés en arrière-plan.** Les caches de la fiche et le lecteur HLS
+  sont libérés quand la fenêtre n'est plus visible.
 
 ## Vérifications
 
-- `cargo test --locked` : 431 tests verts, 5 ignorés.
+- `cargo test --locked` : 432 tests verts, 5 ignorés.
 - `cargo clippy --all-targets --locked -- -D warnings` : aucune sortie.
 - `cargo fmt --all --check` : aucune sortie.
-- `node --test ui-tests/*.test.mjs` : 26 tests verts.
-- `tools/check-version.sh` confirme la version 2.4.1 partout.
+- `node --test ui-tests/*.test.mjs` : 29 tests verts.
+- `tools/check-version.sh` confirme la version 2.4.2 partout.
 - Le crate `quark-tauri` est compilé et testé par le CI de release (GTK/WebKit
   ne sont pas installés dans l'environnement de rédaction).
