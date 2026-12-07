@@ -3,6 +3,39 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [2.4.2] - 2026-12-08
+
+### Ajouté
+
+- **Identifiants complétés automatiquement.** À l'ajout d'un jeu, puis au
+  démarrage pour les jeux incomplets, Quark résout les identifiants
+  SteamGridDB, RAWG et IGDB encore absents. Chaque source reste indépendante :
+  une clé manquante n'empêche pas les autres.
+- **Barre HowLongToBeat proportionnelle.** La fiche affiche une barre de 0 à la
+  durée completionniste, segmentée en principal, extras et complétion, avec un
+  repère pour le temps de jeu réel.
+- **Visionneuse d'images intégrée.** Un clic sur une capture l'ouvre dans une
+  lightbox interne au lieu du navigateur.
+- **Navigation à la souris.** Les boutons précédent et suivant de la souris
+  parcourent l'historique des jeux et des vues.
+- **Mise à jour détaillée.** La fenêtre de mise à jour montre la version
+  actuelle, la dernière version publiée et le résumé des changements GitHub.
+
+### Modifié
+
+- **En-tête de jeu allégé.** Les tags ne sont plus empilés sous le logo ; ils
+  restent disponibles dans l'onglet Aperçu.
+- **Liste redimensionnable.** La largeur de la liste se règle en faisant
+  glisser sa bordure, sans passer par les Réglages.
+- **Largeur des vignettes.** Le curseur est déplacé en haut de la grille, avec
+  un aperçu immédiat.
+- **Recherche d'illustrations.** Choisir une image ne referme plus la liste des
+  résultats.
+- **Cache d'illustrations.** L'URL locale porte la date de modification du
+  fichier : une nouvelle image s'affiche sans redémarrer.
+- **Mode notification.** La fermeture vers la zone de notification rend la
+  mémoire libre de l'allocateur au système et vide les caches de l'interface.
+
 ## [2.4.1] - 2026-12-07
 
 ### Ajouté

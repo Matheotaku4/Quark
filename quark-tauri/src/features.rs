@@ -748,11 +748,14 @@ pub async fn game_verify(state: State<'_, AppState>, id: String) -> Result<Vec<C
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct UpdateDto {
     current: String,
     tag: String,
     name: String,
     url: String,
+    body: String,
+    published_at: String,
     newer: bool,
 }
 
@@ -766,6 +769,8 @@ pub async fn check_update() -> Result<UpdateDto, String> {
             tag: release.tag_name,
             name: release.name,
             url: release.html_url,
+            body: release.body,
+            published_at: release.published_at,
         })
     })
     .await

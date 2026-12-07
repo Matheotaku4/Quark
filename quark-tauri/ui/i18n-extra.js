@@ -663,3 +663,29 @@ Object.assign(I18N.es, { "secret.configured": "Configurada" });
 Object.assign(I18N.de, { "secret.configured": "Konfiguriert" });
 Object.assign(I18N.pt, { "secret.configured": "Configurada" });
 Object.assign(I18N.ru, { "secret.configured": "Настроено" });
+
+// 2.4.2 : mise à jour, barre HowLongToBeat et grille.
+Object.assign(I18N.fr, {
+  "hltb.you": "Ton temps de jeu", "hltb.current": "Ton temps de jeu : {hours}",
+  "update.current": "Version actuelle", "update.latest": "Dernière version", "update.changelog": "Résumé des changements", "update.upToDate": "Quark est à jour.",
+});
+Object.assign(I18N.en, {
+  "hltb.you": "Your playtime", "hltb.current": "Your playtime: {hours}",
+  "update.current": "Current version", "update.latest": "Latest version", "update.changelog": "Change summary", "update.upToDate": "Quark is up to date.",
+});
+Object.assign(I18N.es, {
+  "hltb.you": "Tu tiempo de juego", "hltb.current": "Tu tiempo de juego: {hours}",
+  "update.current": "Versión actual", "update.latest": "Última versión", "update.changelog": "Resumen de cambios", "update.upToDate": "Quark está actualizado.",
+});
+Object.assign(I18N.de, {
+  "hltb.you": "Deine Spielzeit", "hltb.current": "Deine Spielzeit: {hours}",
+  "update.current": "Aktuelle Version", "update.latest": "Neueste Version", "update.changelog": "Änderungsübersicht", "update.upToDate": "Quark ist aktuell.",
+});
+Object.assign(I18N.pt, {
+  "hltb.you": "O teu tempo de jogo", "hltb.current": "O teu tempo de jogo: {hours}",
+  "update.current": "Versão atual", "update.latest": "Versão mais recente", "update.changelog": "Resumo das alterações", "update.upToDate": "O Quark está atualizado.",
+});
+Object.assign(I18N.ru, {
+  "hltb.you": "Ваше время игры", "hltb.current": "Ваше время игры: {hours}",
+  "update.current": "Текущая версия", "update.latest": "Последняя версия", "update.changelog": "Сводка изменений", "update.upToDate": "Quark обновлён.",
+});

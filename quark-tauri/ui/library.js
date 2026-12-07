@@ -83,17 +83,33 @@ function renderSide() {
 
 // ---------- grille ----------
 function renderGrid() {
-  const list = filtered();
-  return `<div class="gridwrap"><div class="grid" style="--tile:${Math.round(app.cfg.grid_tile_width || 170)}px">${list.map((g) => `<button class="tile${app.running.has(g.id) ? " live" : ""}${app.marked.has(g.id) ? " marked" : ""}" data-id="${g.id}" style="${accent(g)}">
+  const list = filtered(), tile = Math.round(app.cfg.grid_tile_width || 170);
+  return `<div class="gridwrap"><div class="gridbar"><span>${esc(L("Largeur des vignettes", "Tile width"))}</span><input id="grid-width" type="range" min="120" max="320" step="10" value="${tile}"><output id="grid-width-val">${tile}px</output></div><div class="grid" style="--tile:${tile}px">${list.map((g) => `<button class="tile${app.running.has(g.id) ? " live" : ""}${app.marked.has(g.id) ? " marked" : ""}" data-id="${g.id}" style="${accent(g)}">
     <div class="cover" style="${g.coverUrl ? `background-image:url('${esc(g.coverUrl)}')` : ""}">${g.coverUrl ? "" : `<b>${esc(g.monogram)}</b>`}${g.favorite ? `<span class="fav">${ic("star", "on")}</span>` : ""}${app.marked.has(g.id) ? `<span class="check">✓</span>` : ""}</div>
     <span class="meta"><b>${esc(g.name)}</b><small>${hm(g.playtimeSecs)}</small></span></button>`).join("")}</div>${list.length ? "" : `<div class="none">${esc(t("list.empty"))}</div>`}</div>`;
+}
+
+let gridWidthTimer;
+function bindGridWidth() {
+  const input = $("#grid-width"); if (!input) return;
+  const apply = (value) => {
+    app.cfg.grid_tile_width = value;
+    const grid = $("#sheet .grid"); grid && grid.style.setProperty("--tile", `${value}px`);
+    const out = $("#grid-width-val"); out && (out.textContent = `${value}px`);
+  };
+  input.oninput = () => {
+    const value = +input.value;
+    apply(value);
+    clearTimeout(gridWidthTimer);
+    gridWidthTimer = setTimeout(() => cfgSet({ grid_tile_width: value }).catch(() => {}), 250);
+  };
+  input.onchange = () => { clearTimeout(gridWidthTimer); cfgSet({ grid_tile_width: +input.value }).catch(() => {}); };
 }
 
 // ---------- fiche de jeu ----------
 const iconBtn = (act, icn, color, title, on) => `<button class="ib${on ? " on" : ""}" data-act="${act}" style="--c:${color}" title="${esc(title)}">${ic(icn, on ? "on" : "")}</button>`;
 function renderGame(g) {
   const live = app.running.has(g.id), r = app.running.get(g.id), art = g.heroUrl || g.coverUrl;
-  const sub = [g.developer, g.released, g.genres.slice(0, 3).join(", "), srcLabel(g), g.isNative ? "Linux" : ""].filter(Boolean);
   const tabs = gameTabs(g);
   if (!tabs.some(([id]) => id === app.tab)) app.tab = tabs[0]?.[0] || "overview";
   const placement = app.cfg.game_actions === "beside_play";
@@ -104,7 +120,6 @@ function renderGame(g) {
       <div class="gh-top">${document.body.classList.contains("grid") ? `<button class="btn sec sm back" data-act="back">${ic("back")}${esc(t("x.back"))}</button>` : ""}<span id="pdb"></span><span class="sp"></span>${placement ? "" : actions}</div>
       <div class="gh-main">
         ${g.logoUrl ? `<img class="logo" src="${esc(g.logoUrl)}" alt="${esc(g.name)}">` : `<h1>${esc(g.name)}</h1>`}
-        <div class="sub">${sub.map((s) => `<span>${esc(s)}</span>`).join("")}</div>
         <div class="act">
           <button class="play${live ? " run" : ""}" data-act="play">${ic(live ? "stop" : "play")}${esc(t(live ? (r.stopping ? "detail.stopping" : "detail.stop") : "detail.play"))}</button>
           ${live ? `<span class="clock" data-live="${g.id}">${clock(elapsed(g.id))}</span>` : ""}${placement ? actions : ""}
@@ -292,8 +307,13 @@ async function loadMedia(g) {
   const trailer = m.trailers[0];
   const page = m.source === "RAWG" ? t("rawg.openPage") : "Steam";
   box.innerHTML = `${trailer ? `<div class="trailerwrap"><button class="trailerplay" data-trailer="${esc(trailer.video)}" data-poster="${esc(trailer.thumbnail)}"><img src="${esc(trailer.thumbnail)}" alt=""><span class="tplay">${ic("play")}</span></button><div class="trailerbar"><b>${esc(trailer.title || t("x.trailer"))}</b><div class="trailerbar-actions"><label class="trailervol" title="${esc(t("Volume"))}">${ic("volume")}<input type="range" min="0" max="1" step="0.01" value="${mediaSlider()}" aria-label="${esc(t("Volume"))}"></label><button class="btn sec sm" data-open="${esc(trailer.page)}">${ic("ext")}${esc(page)}</button></div></div><p class="trailerfail" hidden>${esc(t("x.trailerUnavailable"))}</p></div>` : `<div class="none">${esc(t("x.noMedia"))}</div>`}
-    ${m.screenshots.length ? `<div class="shots">${m.screenshots.map((p) => `<button data-open="${esc(p.full)}"><img loading="lazy" decoding="async" src="${esc(p.thumbnail)}" alt=""></button>`).join("")}</div>` : ""}
+    ${m.screenshots.length ? `<div class="shots">${m.screenshots.map((p, i) => `<button data-shot="${esc(p.full)}" data-shot-index="${i}"><img loading="lazy" decoding="async" src="${esc(p.thumbnail)}" alt=""></button>`).join("")}</div>` : ""}
     ${m.attribution ? `<div class="hint">${esc(t("rawg.attribution"))} · <button class="btn sec sm" data-open="${esc(m.attributionUrl)}">${esc(m.attribution)}</button></div>` : ""}`;
+}
+
+function openImage(url) {
+  if (!url) return;
+  modal(`<div class="lightbox"><img src="${esc(url)}" alt=""></div><div class="foot"><button class="btn sec" data-act="close">${esc(t("x.close"))}</button></div>`, true);
 }
 
 const MEDIA_VOLUME_DEFAULT = 0.8;
@@ -416,13 +436,38 @@ async function loadNews(g, force) {
     (d.err ? `<div class="none">${esc(bt(d.err))}</div>` : d.length ? d.map((n, i) => `<details class="news"><summary><small>${esc(n.feed)}${n.author ? " · " + esc(n.author) : ""} · ${esc(rel(n.date))}</small><b>${esc(n.title)}</b><p>${esc(n.excerpt)}</p></summary>
       <div class="nbody">${esc(n.body)}</div><button class="btn sec sm" data-open="${esc(n.url)}">${ic("ext")}${esc(n.url ? "Steam" : "")}</button></details>`).join("") : `<div class="none">${esc(t("x.noNews"))}</div>`);
 }
+function hltbBar(h, playtimeSecs) {
+  const main = Number(h.main) || 0, extra = Number(h.mainExtra) || main, total = Number(h.completionist) || extra || main;
+  if (!total) return `<div class="dim">—</div>`;
+  const pct = (value) => Math.max(0, Math.min(100, (value / total) * 100));
+  const mainPct = pct(main), extraPct = pct(extra);
+  const current = (playtimeSecs || 0) / 3600;
+  const currentPct = pct(current);
+  return `<div class="hltb-bar" title="${esc(t("hltb.current", { hours: hrs(current) }))}">
+      <span class="hltb-seg main" style="width:${mainPct}%"></span>
+      <span class="hltb-seg extra" style="left:${mainPct}%;width:${Math.max(0, extraPct - mainPct)}%"></span>
+      <span class="hltb-seg compl" style="left:${extraPct}%;width:${Math.max(0, 100 - extraPct)}%"></span>
+      <i class="hltb-dot" style="left:${currentPct}%"></i>
+    </div>
+    <div class="hltb-scale"><span>0 h</span><span>${hrs(total)}</span></div>
+    <div class="hltb-legend">
+      <span style="--c:#2e9bff"><i></i>${esc(t("x.main"))} · ${hrs(main)}</span>
+      <span style="--c:#ffc94d"><i></i>${esc(t("x.extra"))} · ${hrs(extra)}</span>
+      <span style="--c:#4cd07d"><i></i>${esc(t("x.compl"))} · ${hrs(total)}</span>
+      <span style="--c:#fff"><i></i>${esc(t("hltb.you"))} · ${hrs(current)}</span>
+    </div>`;
+}
+
 async function loadExtras(g) {
   const c = (app.cache.hltb ||= {}), p = (app.cache.pdb ||= {});
   if (!(g.id in c)) { const r = await invoke("fetch_hltb", { title: g.name }).catch(() => null); if (r) c[g.id] = r; }
   if (g.steamAppId && !(g.id in p)) { const r = await invoke("fetch_protondb", { appId: g.steamAppId }).catch(() => null); if (r) p[g.id] = r; }
   if (app.sel !== g.id) return;
   const h = c[g.id], box = $("#hltb"), d = p[g.id], b = $("#pdb");
-  if (box) box.innerHTML = `<h3 class="blue">HowLongToBeat</h3>${h ? `<div class="kv"><span>${esc(t("x.main"))}</span><b>${hrs(h.main)}</b></div><div class="kv"><span>${esc(t("x.extra"))}</span><b>${hrs(h.mainExtra)}</b></div><div class="kv"><span>${esc(t("x.compl"))}</span><b>${hrs(h.completionist)}</b></div><button class="lnk" data-open="${esc(h.url)}">${esc(t("x.hltbLink"))} →</button>` : `<div class="dim">—</div>`}`;
+  if (box) {
+    const played = g.playtimeSecs + (app.running.has(g.id) ? elapsed(g.id) : 0);
+    box.innerHTML = `<h3 class="blue">HowLongToBeat</h3>${h ? `${hltbBar(h, played)}<button class="lnk" data-open="${esc(h.url)}">${esc(t("x.hltbLink"))} →</button>` : `<div class="dim">—</div>`}`;
+  }
   if (b && d) b.innerHTML = `<span class="badge" style="--bc:${cssColor(d.color)}" title="${esc(d.label)}">${esc(d.tier)} · ProtonDB</span>`;
 }
 
@@ -493,7 +538,7 @@ function renderSheet() {
   if (v === "home") { el.innerHTML = renderHome(); providersLoad().catch(() => {}); return; }
   if (v === "store") { el.innerHTML = renderStore(); bindStore(); storeEnter(); return; }
   if (v === "mygames") { el.innerHTML = renderMyGames(); bindMyGames(); providersLoad(); return; }
-  if (document.body.classList.contains("grid") && !app.open) { el.innerHTML = renderGrid(); return; }
+  if (document.body.classList.contains("grid") && !app.open) { el.innerHTML = renderGrid(); bindGridWidth(); return; }
   const g = game(app.sel);
   if (!g) {
     const empty = !app.data.games.length;
@@ -509,5 +554,13 @@ function updateSelection() {
   $$("#list .row").forEach((row) => row.classList.toggle("sel", row.dataset.id === app.sel));
   const act = $(".row.sel", $("#list")); act && act.scrollIntoView({ block: "nearest" });
 }
-function select(id) { app.sel = id; app.open = true; app.tab = defaultDetailTab(game(id)); try { localStorage.setItem("quark.sel", id); } catch {} updateSelection(); renderSheet(); $("#sheet").scrollTop = 0; QuarkDeck.refocus(); }
-function setView(v) { app.view = v; renderAll(); $("#sheet").scrollTop = 0; if (v === "mygames") providersLoad(); }
+function select(id) {
+  if (!app.navLock) rememberNav();
+  app.sel = id; app.open = true; app.tab = defaultDetailTab(game(id));
+  try { localStorage.setItem("quark.sel", id); } catch {}
+  updateSelection(); renderSheet(); $("#sheet").scrollTop = 0; QuarkDeck.refocus();
+}
+function setView(v) {
+  if (v !== app.view && !app.navLock) rememberNav();
+  app.view = v; renderAll(); $("#sheet").scrollTop = 0; if (v === "mygames") providersLoad();
+}

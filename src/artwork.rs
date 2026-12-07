@@ -10,6 +10,9 @@ use serde::Deserialize;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+/// Client HTTP partagé par les résolutions d'identifiants de l'interface.
+pub type HttpClient = Client;
+
 pub fn user_agent() -> String {
     format!(
         "{}/{} (Linux)",
@@ -824,6 +827,24 @@ pub fn sgdb_id_for_steam(client: &Client, app_id: u32, s: &Settings) -> Option<u
     parse_sgdb_game_id(&resp.text().ok()?)
 }
 
+/// Identifiant SteamGridDB d'un jeu qui n'a pas de fiche Steam, à partir de
+/// son titre. Le titre exact est préféré au premier résultat de l'API.
+pub fn sgdb_resolve(client: &Client, query: &str, s: &Settings) -> Option<u64> {
+    if s.sgdb_api_key.trim().is_empty() || query.trim().is_empty() {
+        return None;
+    }
+    let hits = sgdb_search(client, query.trim(), s).ok()?;
+    best_sgdb_id(&hits, query)
+}
+
+fn best_sgdb_id(hits: &[SearchHit], query: &str) -> Option<u64> {
+    let needle = crate::scan::normalize(&crate::scan::search_title(query));
+    let exact = hits
+        .iter()
+        .find(|hit| !needle.is_empty() && crate::scan::normalize(&hit.title) == needle);
+    exact.or_else(|| hits.first()).and_then(|hit| hit.sgdb_id)
+}
+
 /// Recopie les métadonnées Steam sans jamais écraser une saisie personnelle.
 pub fn apply_metadata(game: &mut Game, meta: GameMetadata) {
     if game.developer.trim().is_empty() {
@@ -1352,6 +1373,23 @@ mod icon_tests {
         assert_eq!(parse_sgdb_game_id(json), Some(1234));
         assert_eq!(parse_sgdb_game_id(r#"{"success":false}"#), None);
         assert_eq!(parse_sgdb_game_id("pas du json"), None);
+    }
+
+    #[test]
+    fn best_sgdb_id_prefere_le_titre_exact() {
+        let hit = |title: &str, id: u64| SearchHit {
+            source: Source::SteamGridDb,
+            title: title.into(),
+            steam_app_id: None,
+            sgdb_id: Some(id),
+            rawg_id: None,
+            igdb_id: None,
+            thumb: None,
+            detail: String::new(),
+        };
+        let hits = vec![hit("Hades II", 2), hit("Hades", 1)];
+        assert_eq!(best_sgdb_id(&hits, "Hades"), Some(1));
+        assert_eq!(best_sgdb_id(&hits, "Titre absent"), Some(2));
     }
 
     #[test]
