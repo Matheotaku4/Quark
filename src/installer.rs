@@ -44,19 +44,55 @@ fn wineboot_for(runtime: &ProtonRuntime) -> Option<PathBuf> {
     None
 }
 
-fn run_proton(resolved: &Resolved) -> Result<(), String> {
+fn installer_log(game: &Game) -> PathBuf {
+    crate::config::log_dir(&game.id).join("installer.log")
+}
+
+fn append_log(path: &Path, label: &str, bytes: &[u8]) {
+    use std::io::Write as _;
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = writeln!(file, "--- {label} ---");
+        let _ = file.write_all(bytes);
+        let _ = writeln!(file);
+    }
+}
+
+fn run_logged(mut command: std::process::Command, log: &Path, label: &str) -> Result<(), String> {
+    command.stdin(std::process::Stdio::null());
+    let output = command
+        .output()
+        .map_err(|error| format!("{label} : {error}"))?;
+    append_log(log, &format!("{label} stdout"), &output.stdout);
+    append_log(log, &format!("{label} stderr"), &output.stderr);
+    if output.status.success() {
+        Ok(())
+    } else {
+        let code = output
+            .status
+            .code()
+            .map(|code| code.to_string())
+            .unwrap_or_else(|| "signal".to_string());
+        Err(format!(
+            "{label} a échoué (code {code}), voir {}",
+            log.display()
+        ))
+    }
+}
+
+fn run_proton(resolved: &Resolved, log: &Path) -> Result<(), String> {
     let mut command = std::process::Command::new(&resolved.spec.program);
     command.args(&resolved.spec.args);
     for (name, value) in &resolved.spec.env {
         command.env(name, value);
     }
-    command
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .map_err(|error| format!("wineboot : {error}"))?;
-    Ok(())
+    run_logged(command, log, "wineboot")
 }
 
 fn initialize_prefix(
@@ -65,6 +101,26 @@ fn initialize_prefix(
     runtimes: &[ProtonRuntime],
     prefix: &Path,
 ) -> Result<(), String> {
+    let log = installer_log(game);
+    let tools = Tools::detect();
+    if game.umu && tools.umu_run {
+        let mut command = std::process::Command::new("umu-run");
+        command.arg("wineboot");
+        command.env("WINEPREFIX", prefix);
+        let game_id = if game.umu_game_id.trim().is_empty() {
+            "0"
+        } else {
+            game.umu_game_id.trim()
+        };
+        command.env("GAMEID", game_id);
+        run_logged(command, &log, "umu-run wineboot")?;
+        if prefix
+            .join("drive_c/windows/system32/msiexec.exe")
+            .is_file()
+        {
+            return Ok(());
+        }
+    }
     for runtime in runtimes {
         let Some(wineboot) = wineboot_for(runtime) else {
             continue;
@@ -74,8 +130,8 @@ fn initialize_prefix(
         boot.args.clear();
         boot.launch = LaunchOptions::default();
         boot.proton = ProtonMode::Runtime(runtime.key.clone());
-        let resolved = proton::resolve_with(&boot, settings, runtimes, Tools::detect())?;
-        run_proton(&resolved)?;
+        let resolved = proton::resolve_with(&boot, settings, runtimes, tools)?;
+        run_proton(&resolved, &log)?;
         if prefix
             .join("drive_c/windows/system32/msiexec.exe")
             .is_file()
@@ -83,7 +139,11 @@ fn initialize_prefix(
             return Ok(());
         }
     }
-    Err("Ce runtime Proton ne fournit pas msiexec.exe. Utilise un installateur .exe ou un préfixe déjà initialisé.".to_string())
+    Err(format!(
+        "Impossible d'initialiser le préfixe : aucun runtime Proton lançable ne fournit msiexec.exe. \
+         Utilise un installateur .exe, active umu, ou choisis un préfixe déjà initialisé. Journal : {}",
+        log.display()
+    ))
 }
 
 pub fn resolve(

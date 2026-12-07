@@ -84,7 +84,6 @@ pub fn first_json_value(text: &str) -> Option<serde_json::Value> {
             serde_json::Deserializer::from_str(candidate).into_iter::<serde_json::Value>();
         match stream.next() {
             Some(Ok(value)) => return Some(value),
-            Some(Err(error)) if error.is_eof() => return None,
             _ => rest = &candidate[1..],
         }
     }
@@ -108,7 +107,6 @@ pub fn json_object_with_key(text: &str, key: &str) -> Option<serde_json::Value> 
                 let consumed = stream.byte_offset();
                 rest = &candidate[consumed..];
             }
-            Some(Err(error)) if error.is_eof() => return None,
             _ => rest = &candidate[1..],
         }
     }
@@ -209,7 +207,10 @@ pub fn session_written(before: Option<&[u8]>, after: Option<&[u8]>) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{connection_diagnostics, install_size_from_json, session_written};
+    use super::{
+        connection_diagnostics, first_json_value, install_size_from_json, json_object_with_key,
+        session_written,
+    };
 
     #[test]
     fn la_taille_d_installation_est_lue_dans_les_formes_connues() {
@@ -276,5 +277,27 @@ mod tests {
         assert!(!session_written(Some(b"a"), None));
         assert!(session_written(None, Some(b"a")));
         assert!(session_written(Some(b"a"), Some(b"b")));
+    }
+
+    #[test]
+    fn json_apres_accolade_isolee_dans_un_log() {
+        let log = "[INFO] Downloading {url\n{\"game\": {\"id\": 42}}";
+        let value = first_json_value(log).expect("le JSON valide doit être trouvé");
+        assert_eq!(value["game"]["id"], 42);
+
+        let log2 = "[INFO] {oops\n{\"achievements\": []}";
+        let value2 =
+            json_object_with_key(log2, "achievements").expect("l'objet attendu doit être trouvé");
+        assert!(value2["achievements"].is_array());
+    }
+
+    #[test]
+    fn un_json_tronque_ne_bloque_pas_le_scan() {
+        assert_eq!(first_json_value("{\"a\": "), None);
+        assert_eq!(json_object_with_key("{\"a\": ", "a"), None);
+        assert_eq!(
+            first_json_value("{\"a\": \n{\"b\": 1}").and_then(|value| value.get("b").cloned()),
+            Some(serde_json::json!(1))
+        );
     }
 }

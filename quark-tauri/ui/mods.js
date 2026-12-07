@@ -71,7 +71,7 @@ async function installMod(index) {
   try {
     const report = await invoke("mod_install", { id: g.id, item: mod });
     const count = report?.installed?.length || 0;
-    toast(count ? L(`${count} mod(s) installé(s).`, `${count} mod(s) installed.`) : L("Aucun mod installé.", "No mod installed."));
+    toast(count ? t("mods.installedCount", { count }) : L("Aucun mod installé.", "No mod installed."));
     if (report?.errors?.length) toast(report.errors.join(" · "));
     await loadMods(g, true);
   } catch (error) {

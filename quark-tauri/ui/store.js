@@ -70,7 +70,7 @@ function renderRecomp() {
     ${r.loading ? `<div class="sline">${esc(L("Chargement du catalogue RecompLauncher…", "Loading the RecompLauncher catalog…"))}</div>` : ""}
     ${r.installing ? `<div class="sline">${esc(L("Téléchargement et installation du portage…", "Downloading and installing the port…"))}</div>` : ""}
     ${r.error ? `<div class="sline err">${esc(r.error)}</div>` : ""}${r.page?.error ? `<div class="sline err">${esc(r.page.error)}</div>` : ""}
-    ${r.page ? `<div class="schips"><span>${esc(L(`${apps.length} portage(s) sur ${total}`, `${apps.length} port(s) of ${total}`))}</span>${r.page.updated ? `<span>${esc(L("catalogue du", "catalog"))} ${esc(r.page.updated)}</span>` : ""}${r.page.stale ? `<span>${esc(L("cache local", "local cache"))}</span>` : ""}</div>` : ""}
+    ${r.page ? `<div class="schips"><span>${esc(t("st.ports", { n: apps.length, total }))}</span>${r.page.updated ? `<span>${esc(L("catalogue du", "catalog"))} ${esc(r.page.updated)}</span>` : ""}${r.page.stale ? `<span>${esc(L("cache local", "local cache"))}</span>` : ""}</div>` : ""}
     ${apps.length ? `<div class="sgrid">${apps.map(recompCard).join("")}</div>` : !r.loading ? `<div class="sline">${esc(r.error ? L("Le catalogue RecompLauncher est indisponible et aucun cache n'est encore enregistré.", "The RecompLauncher catalog is unavailable and nothing is cached yet.") : L("Aucun portage ne correspond à cette recherche.", "No port matches this search."))}</div>` : ""}`;
 }
 
@@ -94,7 +94,7 @@ function renderStore() {
           <button class="btn" data-open="${esc(hero.storeUrl)}">${esc(L("Voir sur Steam", "View on Steam"))}</button></div></div>
         <aside class="ov"><h3>${esc(L("Les plus joués", "Most played"))}</h3>${leadersOf(5).map((i, n) => `<button class="lead" data-open="${esc(i.storeUrl)}"><span>${String(n + 1).padStart(2, "0")}</span><b>${esc(i.name)}</b>${i.playersPeak ? `<em>${esc(thousands(i.playersPeak))}</em>` : ""}</button>`).join("")}</aside></div>` : ""}
       ${deals.length ? `${sectionHead("st-deals", L("TOP RÉDUCTIONS", "TOP DEALS"), L("Les plus fortes remises du catalogue, mises à jour avec lui", "The biggest discounts in the catalog"))}<div class="rail2">${deals.map((i, n) => storeCard(i, n + 1)).join("")}</div>` : ""}
-      ${reco.length ? `${sectionHead("st-reco", L("RECOMMANDÉ POUR VOUS", "RECOMMENDED FOR YOU"), L(`D'après ${p.recommendationSource} · aucune donnée de navigation n'est envoyée à Steam`, `Based on ${p.recommendationSource} · no browsing data is sent to Steam`))}${grid(reco)}` : ""}
+      ${reco.length ? `${sectionHead("st-reco", L("RECOMMANDÉ POUR VOUS", "RECOMMENDED FOR YOU"), t("st.recoHint", { source: p.recommendationSource }))}${grid(reco)}` : ""}
       ${p.sections.map((x, n) => `${sectionHead(`st-s${n}`, stTitle(x.title), sectionCaption(x))}${grid(x.items)}`).join("")}`
     : !s.loading ? `<div class="sline">${esc(s.error ? L("Le catalogue Steam est indisponible et aucun cache n'est encore enregistré.", "The Steam catalog is unavailable and nothing is cached yet.") : L("Le catalogue Steam apparaîtra ici.", "The Steam catalog will appear here."))}</div>` : ""}
   </div>`;

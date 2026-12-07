@@ -131,7 +131,21 @@ const BACKEND_I18N = {
   "Jeu introuvable.": "x.noGame",
   "Aucune installation de boutique vérifiée.": "x.noStoreInstall",
 };
-const bt = (msg) => { const key = BACKEND_I18N[String(msg)]; return key ? t(key) : String(msg); };
+function backendText(raw, values, tail = "") {
+  const index = BACKEND_LANGS.indexOf(app.lang);
+  return index >= 0 ? values[index] + tail : raw;
+}
+const bt = (msg) => {
+  const raw = String(msg);
+  const key = BACKEND_I18N[raw];
+  if (key) return t(key);
+  const exact = BACKEND_L10N[raw];
+  if (exact) return backendText(raw, exact);
+  for (const [prefix, values] of BACKEND_PREFIX) {
+    if (raw.startsWith(prefix)) return backendText(raw, values, raw.slice(prefix.length));
+  }
+  return raw;
+};
 async function run(fn) { try { return await fn(); } catch (e) { toast(bt(e), true); } }
 function toast(msg, err) {
   const el = Object.assign(document.createElement("div"), { className: "toast" + (err ? " err" : ""), textContent: msg });

@@ -68,6 +68,7 @@ fn main() {
             "provider_uninstall",
             "providers_data",
             "quit_app",
+            "quit_request",
             "installer_run",
             "installer_cancel",
             "read_log",

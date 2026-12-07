@@ -116,8 +116,10 @@ pub fn missing_games(lib: &Library) -> Vec<MissingGame> {
                 reasons.push("Édition marquée absente".to_string());
             }
         }
+        let prefix = game.wine_prefix_path(&settings);
         if crate::proton::looks_windows(&game.exe_path())
-            && !game.wine_prefix_path(&settings).join("drive_c").is_dir()
+            && prefix.is_dir()
+            && !prefix.join("drive_c").is_dir()
         {
             reasons.push("Préfixe Wine incomplet".to_string());
         }
@@ -296,6 +298,40 @@ mod tests {
         let orphans = orphan_prefixes_in(&root, &lib);
         assert!(!orphans.iter().any(|p| p.path == referenced));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn un_prefixe_jamais_cree_n_est_pas_signale() {
+        let dir = std::env::temp_dir().join(format!(
+            "quark-maint-prefix-{}-{}",
+            std::process::id(),
+            crate::config::now_ts()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("jeu.exe");
+        std::fs::write(&exe, b"exe").unwrap();
+        let mut game = Game::new("Jeu", exe.display().to_string());
+        game.id = "prefix-test".to_string();
+        game.prefix = Some(dir.join("prefixe-absent").display().to_string());
+        let mut lib = Library::default();
+        lib.games.push(game.clone());
+        assert!(
+            !missing_games(&lib)
+                .iter()
+                .any(|item| item.reason.contains("Préfixe Wine incomplet"))
+        );
+
+        let prefix = dir.join("prefixe-vide");
+        std::fs::create_dir_all(prefix.join("pfx")).unwrap();
+        game.prefix = Some(prefix.display().to_string());
+        lib.games = vec![game];
+        assert!(
+            missing_games(&lib)
+                .iter()
+                .any(|item| item.reason.contains("Préfixe Wine incomplet"))
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

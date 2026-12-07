@@ -11,7 +11,7 @@ remain available without linking a Steam account.
 
 <p align="center"><sub>Home: continue playing, browse the library, launch in one click.</sub></p>
 
-**Version 2.4.0** · **Linux x86_64** · **MIT licence**
+**Version 2.4.1** · **Linux x86_64** · **MIT licence**
 
 **Website:** [matheotaku4.github.io/Quark](https://matheotaku4.github.io/Quark/) ·
 **Documentation:** [GitHub Wiki](https://github.com/Matheotaku4/Quark/wiki) ·
@@ -34,22 +34,25 @@ Russian. Screenshots use English.
 | **First launch:** language, theme and startup page | **Home:** continue playing and browse the library |
 | ![Welcome guide](docs/images/onboarding-en.png) | ![Quark home page](docs/images/home-en.png) |
 
-## What's new in 2.4.0
+## What's new in 2.4.1
 
-- **Install RecompLauncher ports.** The catalog now exposes Linux assets and
-  SHA-256 digests. An Install button downloads the latest GitHub release,
-  verifies it, unpacks it into `~/Games/Quark Recomp`, finds the executable and
-  adds the game to your library.
-- **Install Thunderstore mods.** Mod cards show dependencies and an Install
-  button. Quark downloads and unpacks the archive into the game folder
-  (`BepInEx/plugins` for loose DLLs), records a local manifest and can
-  uninstall it cleanly.
-- **Headless Ludusavi at session end.** Game titles are always passed after
-  `--`, so a title such as `--gui` can no longer be read as a Ludusavi option
-  and open its window. The manifest refresh uses `--try-manifest-update`.
-- **Richer RecompLauncher cache.** Cards keep author, features, genre, assets
-  and the game entry point. Old caches without those fields refresh
-  automatically.
+- **Settings and Store speak six languages.** Labels that only existed in
+  French and English are now translated into Spanish, German, Portuguese and
+  Russian. Dynamic counters (installed mods, ports, recommendations) use the
+  same i18n catalog.
+- **Backend errors are translated.** Missing game or folder, invalid setting,
+  backup or install failure, store and Thunderstore messages: common cases
+  follow the interface language, with a fallback to the original message.
+- **Quitting asks for confirmation.** `Ctrl+Q`, the Deck menu and the tray
+  warn when a game or an installer is running instead of stopping everything
+  silently.
+- **Mesa and OpenGL shader caches.** Proton launches also point
+  `MESA_SHADER_CACHE_DIR` and `__GL_SHADER_DISK_CACHE_PATH` to the cache
+  managed by Quark.
+- **Verified Steam credentials.** The Web API key and SteamID64 are checked
+  together before saving, and secrets stay in `credentials.json` (0600).
+- **More precise store search.** The "My games" filter looks at provider and
+  product ID, not only the install path.
 
 ## Features
 
@@ -151,27 +154,27 @@ open pages in your browser.
 
 ### AppImage
 
-Download `quark-2.4.0-linux-x86_64.AppImage` and its `.sha256` file from the
+Download `quark-2.4.1-linux-x86_64.AppImage` and its `.sha256` file from the
 [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
 verify and run it:
 
 ```bash
-sha256sum -c quark-2.4.0-linux-x86_64.AppImage.sha256
-chmod +x quark-2.4.0-linux-x86_64.AppImage
-./quark-2.4.0-linux-x86_64.AppImage
+sha256sum -c quark-2.4.1-linux-x86_64.AppImage.sha256
+chmod +x quark-2.4.1-linux-x86_64.AppImage
+./quark-2.4.1-linux-x86_64.AppImage
 ```
 
 Quark updates the AppImage in place from its update dialog, then restarts.
 
 ### Release archive
 
-Download `quark-2.4.0-linux-x86_64.tar.gz` and its `.sha256` file from the
+Download `quark-2.4.1-linux-x86_64.tar.gz` and its `.sha256` file from the
 [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
 verify and unpack it:
 
 ```bash
-sha256sum -c quark-2.4.0-linux-x86_64.tar.gz.sha256
-tar -xzf quark-2.4.0-linux-x86_64.tar.gz
+sha256sum -c quark-2.4.1-linux-x86_64.tar.gz.sha256
+tar -xzf quark-2.4.1-linux-x86_64.tar.gz
 ./quark/quark
 ```
 

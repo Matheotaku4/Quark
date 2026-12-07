@@ -730,6 +730,8 @@ fn resolve_with_extra(
         "DXVK_SHADER_CACHE_PATH",
         "DXVK_STATE_CACHE_PATH",
         "VKD3D_SHADER_CACHE_PATH",
+        "MESA_SHADER_CACHE_DIR",
+        "__GL_SHADER_DISK_CACHE_PATH",
     ] {
         if !env.iter().any(|(key, _)| key.eq_ignore_ascii_case(name)) {
             env.push((name.to_string(), cache.display().to_string()));
@@ -1030,6 +1032,34 @@ mod tests {
         );
         assert!(resolu.extras.contains(&"PRIME".to_string()));
         assert!(resolu.extras.contains(&"MangoHud".to_string()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn les_caches_de_shaders_pointent_vers_le_dossier_gere() {
+        let dir = dossier("cache-shaders");
+        let root = dir.join("steam");
+        faux_runtime(&root, "Proton 9.0");
+        let runtimes = detect_in(&root);
+        let mut game = jeu_binaire(&dir);
+        game.proton = ProtonMode::Runtime(runtimes[0].key.clone());
+        let settings = Settings::default();
+        let resolu = resolve_with(&game, &settings, &runtimes, Tools::default()).unwrap();
+        let cache = crate::maintenance::shader_cache_path(&game, &settings)
+            .display()
+            .to_string();
+        for name in [
+            "DXVK_SHADER_CACHE_PATH",
+            "DXVK_STATE_CACHE_PATH",
+            "VKD3D_SHADER_CACHE_PATH",
+            "MESA_SHADER_CACHE_DIR",
+            "__GL_SHADER_DISK_CACHE_PATH",
+        ] {
+            assert_eq!(
+                valeur(&resolu.spec.env, name).as_deref(),
+                Some(cache.as_str())
+            );
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -189,10 +189,7 @@ impl ksni::Tray for QuarkTray {
                 activate: Box::new(|this: &mut Self| {
                     let app = this.app.clone();
                     run_on_main(&this.app, move || {
-                        app.state::<AppState>()
-                            .quitting
-                            .store(true, Ordering::Relaxed);
-                        app.exit(0);
+                        let _ = quit_request(app);
                     });
                 }),
                 ..Default::default()
@@ -1882,6 +1879,28 @@ fn quit_app(app: AppHandle) {
     app.exit(0);
 }
 
+/// Quitte directement s'il n'y a rien en cours ; sinon demande confirmation à
+/// l'interface. Utilisé par Ctrl+Q, le mode Deck et le menu du tray, qui ne
+/// doivent jamais tuer une partie ou une installation sans accord.
+#[tauri::command]
+fn quit_request(app: AppHandle) -> Result<bool, String> {
+    let state = app.state::<AppState>();
+    let sessions = lock(&state.sessions).len();
+    let installers = lock(&state.installers).len();
+    if sessions == 0 && installers == 0 {
+        state.quitting.store(true, Ordering::Relaxed);
+        app.exit(0);
+        return Ok(false);
+    }
+    let _ = show_main_window(&app);
+    app.emit(
+        "quark://quit-requested",
+        serde_json::json!({ "sessions": sessions, "installers": installers }),
+    )
+    .map_err(|error| error.to_string())?;
+    Ok(true)
+}
+
 #[tauri::command]
 fn win_close(window: tauri::Window) {
     let state = window.app_handle().state::<AppState>();
@@ -2607,22 +2626,28 @@ async fn installer_cancel(state: State<'_, AppState>, id: String) -> Result<(), 
     };
     tauri::async_runtime::spawn_blocking(move || {
         #[cfg(unix)]
-        unsafe {
-            libc::kill(-pid, libc::SIGTERM);
-            for _ in 0..40 {
-                std::thread::sleep(Duration::from_millis(100));
-                if libc::kill(-pid, 0) != 0 {
-                    return;
-                }
-            }
-            libc::kill(-pid, libc::SIGKILL);
-        }
+        terminate_group(pid, Duration::from_secs(5));
         #[cfg(not(unix))]
         let _ = pid;
     })
     .await
     .map_err(|error| error.to_string())?;
     Ok(())
+}
+
+#[cfg(unix)]
+fn terminate_group(pid: i32, grace: Duration) {
+    unsafe {
+        libc::kill(-pid, libc::SIGTERM);
+        let deadline = Instant::now() + grace;
+        while Instant::now() < deadline {
+            if libc::kill(-pid, 0) != 0 {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        libc::kill(-pid, libc::SIGKILL);
+    }
 }
 
 fn finalize_installers(app: &AppHandle) {
@@ -2633,10 +2658,7 @@ fn finalize_installers(app: &AppHandle) {
         .collect();
     #[cfg(unix)]
     for pid in pids {
-        unsafe {
-            libc::kill(-pid, libc::SIGTERM);
-            libc::kill(-pid, libc::SIGKILL);
-        }
+        terminate_group(pid, Duration::from_secs(5));
     }
     #[cfg(not(unix))]
     let _ = pids;
@@ -2651,7 +2673,7 @@ fn finalize_sessions(app: &AppHandle) {
         // préfixe et le groupe, puis on laisse un court délai au jeu pour
         // sortir avant le SIGKILL.
         session::stop(&mut run.session);
-        let deadline = Instant::now() + Duration::from_millis(600);
+        let deadline = Instant::now() + Duration::from_secs(5);
         while Instant::now() < deadline {
             let _ = run.session.child.try_wait();
             if !run.session.group_alive() {
@@ -2868,6 +2890,7 @@ fn main() {
             win_toggle_maximize,
             win_close,
             quit_app,
+            quit_request,
             installer_run,
             installer_cancel,
             win_start_drag,

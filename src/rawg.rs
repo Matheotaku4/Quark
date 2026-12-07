@@ -45,7 +45,15 @@ fn status_error(code: u16) -> String {
 
 fn response_text(response: reqwest::blocking::Response) -> Result<String, String> {
     if !response.status().is_success() {
-        return Err(status_error(response.status().as_u16()));
+        let status = response.status().as_u16();
+        let body = response.text().unwrap_or_default();
+        let excerpt: String = body.trim().chars().take(300).collect();
+        let message = status_error(status);
+        return Err(if excerpt.is_empty() {
+            message
+        } else {
+            format!("{message} : {excerpt}")
+        });
     }
     crate::net::text(response, crate::net::MAX_JSON, "RAWG")
 }
@@ -100,14 +108,19 @@ pub fn best_hit<'a>(name: &str, hits: &'a [RawgHit]) -> Option<&'a RawgHit> {
                 && candidate.len().abs_diff(needle.len()) <= 4
             {
                 80
-            } else if candidate.contains(&needle) || needle.contains(&candidate) {
+            } else if needle.len() >= 4
+                && (candidate.contains(&needle) || needle.contains(&candidate))
+            {
                 60
             } else {
                 0
             };
             (score > 0).then_some((score, hit))
         })
-        .max_by_key(|(score, _)| *score)
+        .fold(None, |best: Option<(u8, &RawgHit)>, current| match best {
+            Some((score, _)) if score >= current.0 => best,
+            _ => Some(current),
+        })
         .map(|(_, hit)| hit)
 }
 
@@ -334,5 +347,35 @@ mod tests {
             background: None,
         }];
         assert!(best_hit("Un jeu totalement différent", &hits).is_none());
+    }
+
+    #[test]
+    fn une_egalite_garde_la_premiere_fiche_rawg() {
+        let hits = vec![
+            RawgHit {
+                id: 1,
+                name: "Hades".into(),
+                released: String::new(),
+                background: None,
+            },
+            RawgHit {
+                id: 2,
+                name: "Hades".into(),
+                released: String::new(),
+                background: None,
+            },
+        ];
+        assert_eq!(best_hit("Hades", &hits).map(|hit| hit.id), Some(1));
+    }
+
+    #[test]
+    fn un_titre_court_ne_correspond_pas_par_containment_rawg() {
+        let hits = vec![RawgHit {
+            id: 1,
+            name: "Rez Infinite".into(),
+            released: String::new(),
+            background: None,
+        }];
+        assert!(best_hit("Rez", &hits).is_none());
     }
 }
