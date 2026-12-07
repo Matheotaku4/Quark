@@ -11,7 +11,7 @@ remain available without linking a Steam account.
 
 <p align="center"><sub>Home: continue playing, browse the library, launch in one click.</sub></p>
 
-**Version 2.4.2** · **Linux x86_64** · **MIT licence**
+**Version 2.4.3** · **Linux x86_64** · **MIT licence**
 
 **Website:** [matheotaku4.github.io/Quark](https://matheotaku4.github.io/Quark/) ·
 **Documentation:** [GitHub Wiki](https://github.com/Matheotaku4/Quark/wiki) ·
@@ -34,24 +34,23 @@ Russian. Screenshots use English.
 | **First launch:** language, theme and startup page | **Home:** continue playing and browse the library |
 | ![Welcome guide](docs/images/onboarding-en.png) | ![Quark home page](docs/images/home-en.png) |
 
-## What's new in 2.4.2
+## What's new in 2.4.3
 
-- **Automatic provider IDs.** Adding a game, then starting Quark, resolves any
-  missing SteamGridDB, RAWG and IGDB identifiers. Each source stays independent,
-  so one missing key does not block the others.
-- **Proportional HowLongToBeat bar.** The game page shows a 0-to-completionist
-  bar split into main story, extras and completion, with a marker for actual
-  playtime.
-- **Built-in image viewer.** Clicking a screenshot opens an in-app lightbox
-  instead of the browser.
-- **Mouse navigation.** The mouse back and forward buttons walk through game
-  and view history.
-- **Detailed update dialog.** It now shows the current version, the latest
-  release and the GitHub changelog summary.
-- **Lighter game header.** Tags are no longer stacked under the logo; they stay
-  available in the Overview tab.
-- **Resizable list and grid controls.** Drag the list border to resize it, and
-  set tile width from the control at the top of the grid.
+- **Safer game folder deletion.** Quark refuses shared, system and personal
+  folders, and folders that still contain another game. The confirmation dialog
+  also lets you choose a different folder.
+- **Accurate default badges.** A game now shows as using the global defaults
+  only when its current values still match them.
+- **Clearer batch removal.** The batch dialog states that game folders are not
+  deleted.
+- **No more raw translation keys.** The default and environment-variable labels
+  are translated in all six languages.
+- **Reinstalling keeps the library link.** A reinstalled Epic or itch.io game
+  stays linked to its Quark entry, cover and custom save folders.
+- **Smaller command surface.** Seven unused Tauri commands and their
+  permissions were removed.
+- **Documentation without stale versions.** The wiki and release scripts now
+  follow the current version instead of hard-coded numbers.
 
 ## Features
 
@@ -153,27 +152,27 @@ open pages in your browser.
 
 ### AppImage
 
-Download `quark-2.4.2-linux-x86_64.AppImage` and its `.sha256` file from the
+Download `quark-2.4.3-linux-x86_64.AppImage` and its `.sha256` file from the
 [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
 verify and run it:
 
 ```bash
-sha256sum -c quark-2.4.2-linux-x86_64.AppImage.sha256
-chmod +x quark-2.4.2-linux-x86_64.AppImage
-./quark-2.4.2-linux-x86_64.AppImage
+sha256sum -c quark-2.4.3-linux-x86_64.AppImage.sha256
+chmod +x quark-2.4.3-linux-x86_64.AppImage
+./quark-2.4.3-linux-x86_64.AppImage
 ```
 
 Quark updates the AppImage in place from its update dialog, then restarts.
 
 ### Release archive
 
-Download `quark-2.4.2-linux-x86_64.tar.gz` and its `.sha256` file from the
+Download `quark-2.4.3-linux-x86_64.tar.gz` and its `.sha256` file from the
 [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
 verify and unpack it:
 
 ```bash
-sha256sum -c quark-2.4.2-linux-x86_64.tar.gz.sha256
-tar -xzf quark-2.4.2-linux-x86_64.tar.gz
+sha256sum -c quark-2.4.3-linux-x86_64.tar.gz.sha256
+tar -xzf quark-2.4.3-linux-x86_64.tar.gz
 ./quark/quark
 ```
 
