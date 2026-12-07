@@ -66,7 +66,7 @@ function viewsModal() {
 function batchRemoveModal() {
   const n = app.marked.size;
   if (!n) return;
-  modal(`<h2>${esc(t("batch.remove"))}</h2><p class="desc">${esc(t("batch.removeBody", { n }))}</p>${foot(t("batch.remove"), "red")}`);
+  modal(`<h2>${esc(t("batch.remove"))}</h2><p class="desc">${esc(t("batch.removeBody", { n }))}</p><p class="hint">${esc(t("remove.batchNote"))}</p>${foot(t("batch.remove"), "red")}`);
   $("#ok").onclick = () => run(async () => {
     const removed = await invoke("remove_games", { ids: [...app.marked] });
     for (const id of app.marked) app.data.games = app.data.games.filter((g) => g.id !== id);
