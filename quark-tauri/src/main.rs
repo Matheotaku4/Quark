@@ -1506,13 +1506,14 @@ fn remove_game(
     if lock(&state.sessions).contains_key(&id) {
         return Err("Arrêtez le jeu avant de le retirer.".to_string());
     }
-    let mut library = lock(&state.library);
-    if delete_folder.unwrap_or(false) {
-        let (target, root) = {
+    let (target, root, settings, other_games) = {
+        let library = lock(&state.library);
+        let settings = library.settings.clone();
+        let target = if delete_folder.unwrap_or(false) {
             let game = library
                 .get(&id)
                 .ok_or_else(|| "Jeu introuvable".to_string())?;
-            let target = folder
+            folder
                 .map(|value| value.trim().to_string())
                 .filter(|value| !value.is_empty())
                 .or_else(|| {
@@ -1523,18 +1524,43 @@ fn remove_game(
                     let exe = game.exe.trim();
                     let cut = exe.rfind(['/', '\\'])?;
                     Some(exe[..cut].to_string())
-                });
-            let root = library
-                .provider_library
-                .games
-                .iter()
-                .find(|record| record.quark_game_id.as_deref() == Some(id.as_str()))
-                .and_then(|record| record.install_root.clone());
-            (target, root)
+                })
+        } else {
+            None
         };
-        let target = target.ok_or_else(|| "Aucun dossier à supprimer.".to_string())?;
-        core_providers::operations::remove_game_directory(Path::new(&target), root.as_deref())?;
+        let root = library
+            .provider_library
+            .games
+            .iter()
+            .find(|record| record.quark_game_id.as_deref() == Some(id.as_str()))
+            .and_then(|record| record.install_root.clone());
+        let mut other_games = Vec::new();
+        for other in library.games.iter().filter(|game| game.id != id) {
+            let exe = other.exe_path();
+            if exe.is_absolute() {
+                other_games.push(exe);
+            }
+            other_games.extend(
+                other
+                    .installations
+                    .iter()
+                    .filter_map(|installation| installation.path.as_deref())
+                    .map(PathBuf::from)
+                    .filter(|path| path.is_absolute()),
+            );
+        }
+        (target, root, settings, other_games)
+    };
+    if let Some(target) = target {
+        let protected = core_providers::operations::protected_game_directories(&settings);
+        core_providers::operations::remove_game_directory_with(
+            Path::new(&target),
+            root.as_deref(),
+            &protected,
+            &other_games,
+        )?;
     }
+    let mut library = lock(&state.library);
     library.games.retain(|game| game.id != id);
     persist(&state, &mut library)
 }

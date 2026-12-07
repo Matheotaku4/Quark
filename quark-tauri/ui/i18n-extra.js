@@ -549,11 +549,11 @@ Object.assign(I18N.es, { "steam.title": "Vincular una ficha de Steam", "steam.hi
 Object.assign(I18N.de, { "steam.title": "Steam-Seite verknüpfen", "steam.hint": "Wähle die passende Seite: sie füllt AppID, Metadaten und fehlende Bilder.", "steam.placeholder": "Spielname auf Steam", "steam.search": "Auf Steam suchen", "steam.none": "Keine Seite gefunden.", "steam.linked": "Steam-Seite verknüpft" });
 Object.assign(I18N.pt, { "steam.title": "Associar uma ficha da Steam", "steam.hint": "Escolha a ficha que corresponde ao jogo: preenche o AppID, os metadados e as ilustrações em falta.", "steam.placeholder": "Nome do jogo na Steam", "steam.search": "Procurar na Steam", "steam.none": "Nenhuma ficha encontrada.", "steam.linked": "Ficha da Steam associada" });
 
-Object.assign(I18N.fr, { "remove.folder": "Supprimer aussi le dossier d'installation ({path})" });
-Object.assign(I18N.en, { "remove.folder": "Also delete the install folder ({path})" });
-Object.assign(I18N.es, { "remove.folder": "Borrar también la carpeta de instalación ({path})" });
-Object.assign(I18N.de, { "remove.folder": "Installationsordner ebenfalls löschen ({path})" });
-Object.assign(I18N.pt, { "remove.folder": "Apagar também a pasta de instalação ({path})" });
+Object.assign(I18N.fr, { "remove.folder": "Supprimer aussi le dossier d'installation ({path})", "remove.chooseFolder": "Choisir un autre dossier" });
+Object.assign(I18N.en, { "remove.folder": "Also delete the install folder ({path})", "remove.chooseFolder": "Choose another folder" });
+Object.assign(I18N.es, { "remove.folder": "Borrar también la carpeta de instalación ({path})", "remove.chooseFolder": "Elegir otra carpeta" });
+Object.assign(I18N.de, { "remove.folder": "Installationsordner ebenfalls löschen ({path})", "remove.chooseFolder": "Anderen Ordner wählen" });
+Object.assign(I18N.pt, { "remove.folder": "Apagar também a pasta de instalação ({path})", "remove.chooseFolder": "Escolher outra pasta" });
 
 Object.assign(I18N.fr, { "pv.importProgress": "{done} / {n} jeux importés" });
 Object.assign(I18N.en, { "pv.importProgress": "{done} / {n} games imported" });

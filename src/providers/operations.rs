@@ -1,7 +1,7 @@
 //! Provider title matching and installation lifecycle state.
 
 use super::model::{InstallState, ManualGameGroup, ProviderGame, ProviderGameKey};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum OperationState {
@@ -184,16 +184,43 @@ pub fn remove_install_directory(
         .map_err(|_| "suppression du dossier d'installation impossible".to_string())
 }
 
-/// Supprime le dossier d'un jeu ajouté à la main, après confirmation.
-///
-/// Plus permissif que [`remove_install_directory`] (un jeu local n'a pas de
-/// racine publiée par une boutique), mais jamais au prix d'un dossier système :
-/// racine, dossier personnel, dossier de configuration Quark et préfixes
-/// Proton sont refusés, et `allowed_root` borne la suppression quand une
-/// installation de boutique la fournit.
-pub fn remove_game_directory(
-    path: &std::path::Path,
-    allowed_root: Option<&std::path::Path>,
+/// Dossiers qu'une suppression de jeu ne doit jamais emporter : dossier
+/// personnel et ses sous-dossiers usuels, racine d'installation, bibliothèques
+/// Steam et dossiers système.
+pub fn protected_game_directories(settings: &crate::config::Settings) -> Vec<PathBuf> {
+    let home = crate::config::home_dir();
+    let mut protected = vec![
+        home.clone(),
+        home.join("Desktop"),
+        home.join("Documents"),
+        home.join("Downloads"),
+        home.join("Music"),
+        home.join("Pictures"),
+        home.join("Videos"),
+        settings.install_root(),
+    ];
+    for root in crate::proton::steam_root_candidates() {
+        protected.push(root.join("steamapps"));
+        protected.push(root.join("steamapps/common"));
+    }
+    protected.extend(
+        [
+            "/usr", "/opt", "/mnt", "/media", "/home", "/var", "/etc", "/bin", "/lib", "/lib64",
+            "/srv", "/tmp",
+        ]
+        .into_iter()
+        .map(PathBuf::from),
+    );
+    protected
+}
+
+/// Variante testable de [`remove_game_directory`] : les chemins protégés et les
+/// autres jeux sont fournis par l'appelant.
+pub fn remove_game_directory_with(
+    path: &Path,
+    allowed_root: Option<&Path>,
+    protected: &[PathBuf],
+    other_games: &[PathBuf],
 ) -> Result<(), String> {
     if !path.is_absolute() {
         return Err("suppression refusée : chemin non absolu".to_string());
@@ -209,12 +236,12 @@ pub fn remove_game_directory(
     if !canonical.is_dir() {
         return Err("suppression refusée : ce n'est pas un dossier".to_string());
     }
-    if canonical == std::path::Path::new("/")
-        || crate::config::home_dir()
-            .canonicalize()
-            .is_ok_and(|home| canonical == home)
-    {
-        return Err("suppression refusée : dossier protégé".to_string());
+    for protected in protected {
+        if let Ok(dir) = protected.canonicalize()
+            && (canonical == dir || dir.starts_with(&canonical))
+        {
+            return Err("suppression refusée : dossier partagé ou système".to_string());
+        }
     }
     if canonical.components().count() < 3 {
         return Err("suppression refusée : dossier trop haut dans l'arborescence".to_string());
@@ -224,6 +251,13 @@ pub fn remove_game_directory(
             && dir.starts_with(&canonical)
         {
             return Err("suppression refusée : dossier de Quark".to_string());
+        }
+    }
+    for other in other_games {
+        if let Ok(other) = other.canonicalize()
+            && other.starts_with(&canonical)
+        {
+            return Err("suppression refusée : le dossier contient d'autres jeux".to_string());
         }
     }
     if let Some(root) = allowed_root {
@@ -236,6 +270,16 @@ pub fn remove_game_directory(
     }
     std::fs::remove_dir_all(&canonical)
         .map_err(|_| "suppression du dossier du jeu impossible".to_string())
+}
+
+pub fn remove_game_directory(path: &Path, allowed_root: Option<&Path>) -> Result<(), String> {
+    let settings = crate::config::Settings::default();
+    remove_game_directory_with(
+        path,
+        allowed_root,
+        &protected_game_directories(&settings),
+        &[],
+    )
 }
 
 #[cfg(test)]
@@ -466,6 +510,74 @@ mod tests {
 
         remove_game_directory(&games.join("Foo"), Some(&games)).unwrap();
         assert!(!games.join("Foo").exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn remove_game_directory_with_protege_les_dossiers_partages_et_les_autres_jeux() {
+        let base = std::env::temp_dir().join(format!("quark-rmgame-guard-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let home = base.join("home");
+        let downloads = home.join("Downloads");
+        let games = home.join("Games");
+        let target = games.join("Foo");
+        let shared = games.join("Partage");
+        let other_exe = shared.join("Autre/jeu.exe");
+        let other_dir = shared.join("Autre");
+        std::fs::create_dir_all(&target).unwrap();
+        std::fs::create_dir_all(other_exe.parent().unwrap()).unwrap();
+        std::fs::write(&other_exe, b"x").unwrap();
+        std::fs::create_dir_all(downloads.join("Sous")).unwrap();
+
+        let protected = vec![
+            home.clone(),
+            downloads.clone(),
+            games.clone(),
+            PathBuf::from("/usr"),
+            PathBuf::from("/opt"),
+            PathBuf::from("/mnt"),
+            PathBuf::from("/media"),
+            PathBuf::from("/home"),
+            PathBuf::from("/var"),
+            PathBuf::from("/etc"),
+            PathBuf::from("/bin"),
+            PathBuf::from("/lib"),
+            PathBuf::from("/lib64"),
+            PathBuf::from("/srv"),
+            PathBuf::from("/tmp"),
+        ];
+
+        for path in [&home, &downloads, &games] {
+            assert_eq!(
+                remove_game_directory_with(path, None, &protected, &[]).unwrap_err(),
+                "suppression refusée : dossier partagé ou système"
+            );
+        }
+        for path in [
+            "/usr", "/opt", "/mnt", "/media", "/home", "/var", "/etc", "/bin", "/lib", "/lib64",
+            "/srv", "/tmp",
+        ] {
+            assert!(
+                remove_game_directory_with(Path::new(path), None, &protected, &[]).is_err(),
+                "{path} doit être refusé"
+            );
+        }
+
+        remove_game_directory_with(&target, Some(&games), &protected, &[]).unwrap();
+        assert!(!target.exists());
+        remove_game_directory_with(&downloads.join("Sous"), Some(&downloads), &protected, &[])
+            .unwrap();
+        assert!(!downloads.join("Sous").exists());
+        assert!(downloads.exists());
+
+        for other in [&other_exe, &other_dir] {
+            assert_eq!(
+                remove_game_directory_with(&shared, None, &protected, std::slice::from_ref(other))
+                    .unwrap_err(),
+                "suppression refusée : le dossier contient d'autres jeux"
+            );
+        }
+        assert!(shared.exists());
         let _ = std::fs::remove_dir_all(&base);
     }
 }

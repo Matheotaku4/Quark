@@ -228,12 +228,20 @@ function webSearchModal(query = "") {
 function removeModal() {
   const g = game(app.sel);
   const installation = (g.installations || []).find((i) => i.active) || (g.installations || [])[0];
-  const folder = installation?.path || dirOf(g.exe || "");
+  let folder = installation?.path || dirOf(g.exe || "");
   // Le dossier n'est proposé que s'il est connu : sans chemin, seul le jeu
   // quitte la bibliothèque.
   modal(`<h2>${esc(t("remove.title"))}</h2><p class="desc">${esc(g.name)}<br>${esc(t("remove.body"))}</p>
-    ${folder ? `<label class="ck"><input type="checkbox" id="remove-folder">${esc(t("remove.folder", { path: folder }))}</label>` : ""}
+    ${folder ? `<label class="ck" id="remove-folder-label"><input type="checkbox" id="remove-folder">${esc(t("remove.folder", { path: folder }))}</label><button type="button" class="btn sec sm" id="remove-pick">${esc(t("remove.chooseFolder"))}</button>` : ""}
     ${foot(t("remove.confirm"), "red")}`);
+  const pick = $("#remove-pick");
+  if (pick) pick.onclick = () => run(async () => {
+    const chosen = await invoke("pick_folder");
+    if (!chosen) return;
+    folder = chosen;
+    const label = $("#remove-folder-label");
+    if (label) label.innerHTML = `<input type="checkbox" id="remove-folder" checked>${esc(t("remove.folder", { path: folder }))}`;
+  });
   $("#ok").onclick = () => run(async () => {
     const deleteFolder = !!$("#remove-folder")?.checked;
     await invoke("remove_game", { id: g.id, deleteFolder, folder: deleteFolder ? folder : null });

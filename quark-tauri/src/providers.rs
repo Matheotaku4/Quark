@@ -990,15 +990,37 @@ pub fn provider_uninstall(
     product_id: String,
 ) -> Result<ProvidersDto, String> {
     let key = provider_key(&provider, &product_id)?;
-    let record = {
+    let (record, settings, other_games) = {
         let library = lock(&state.library);
-        library
+        let record = library
             .provider_library
             .games
             .iter()
             .find(|game| game.key == key)
             .cloned()
-            .ok_or_else(|| "Jeu de boutique introuvable.".to_string())?
+            .ok_or_else(|| "Jeu de boutique introuvable.".to_string())?;
+        let mut other_games = Vec::new();
+        for game in &library.games {
+            let exe = game.exe_path();
+            if exe.is_absolute() {
+                other_games.push(exe);
+            }
+            other_games.extend(
+                game.installations
+                    .iter()
+                    .filter_map(|installation| installation.path.as_deref())
+                    .map(std::path::PathBuf::from)
+                    .filter(|path| path.is_absolute()),
+            );
+        }
+        for game in &library.provider_library.games {
+            if game.key != key
+                && let Some(path) = game.install_path.as_deref().filter(|path| path.is_absolute())
+            {
+                other_games.push(std::path::PathBuf::from(path));
+            }
+        }
+        (record, library.settings.clone(), other_games)
     };
     // Le dossier enregistré peut avoir bougé ou disparu : on le retrouve par
     // son manifeste avant de renoncer, et un dossier déjà absent ne bloque
@@ -1036,7 +1058,13 @@ pub fn provider_uninstall(
             );
         }
         if path == root {
-            providers::operations::remove_game_directory(&path, None)?;
+            let protected = providers::operations::protected_game_directories(&settings);
+            providers::operations::remove_game_directory_with(
+                &path,
+                None,
+                &protected,
+                &other_games,
+            )?;
         } else {
             providers::operations::remove_install_directory(&path, &root)?;
         }
