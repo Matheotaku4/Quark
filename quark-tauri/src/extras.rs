@@ -440,18 +440,6 @@ pub async fn game_achievements(
     })
 }
 
-#[tauri::command]
-pub async fn game_playtime(state: State<'_, AppState>, id: String) -> Result<u64, String> {
-    let record = {
-        let library = lock(&state.library);
-        provider_record(&library, &id)
-            .ok_or_else(|| "Aucune installation de boutique vérifiée.".to_string())?
-    };
-    tauri::async_runtime::spawn_blocking(move || providers::playtime::fetch(&record.key))
-        .await
-        .map_err(|error| error.to_string())?
-}
-
 struct MediaFetch {
     media: media::GameMedia,
     source: &'static str,
@@ -1527,36 +1515,6 @@ pub async fn artwork_fetch(
     let run = sessions.get(&id);
     Ok(game_dto(
         &game,
-        &settings,
-        run.is_some(),
-        run.map(|run| run.label.clone()),
-    ))
-}
-
-#[tauri::command]
-pub fn game_remove_artwork(
-    state: State<'_, AppState>,
-    id: String,
-    kind: String,
-) -> Result<GameDto, String> {
-    let kind: AssetKind = serde_json::from_value(serde_json::Value::String(kind))
-        .map_err(|_| "Type d'illustration inconnu.".to_string())?;
-    let mut library = lock(&state.library);
-    let settings = library.settings.clone();
-    if let Some(game) = library.get_mut(&id) {
-        if let Some(path) = game.artwork.get(kind) {
-            let _ = std::fs::remove_file(path);
-        }
-        game.artwork.clear(kind);
-    }
-    persist(&state, &mut library)?;
-    let game = library
-        .get(&id)
-        .ok_or_else(|| "Jeu introuvable.".to_string())?;
-    let sessions = lock(&state.sessions);
-    let run = sessions.get(&id);
-    Ok(game_dto(
-        game,
         &settings,
         run.is_some(),
         run.map(|run| run.label.clone()),

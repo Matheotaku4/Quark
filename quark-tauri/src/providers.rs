@@ -1014,8 +1014,13 @@ pub fn provider_uninstall(
             );
         }
         for game in &library.provider_library.games {
-            if game.key != key
-                && let Some(path) = game.install_path.as_deref().filter(|path| path.is_absolute())
+            if game.key == key {
+                continue;
+            }
+            if let Some(path) = game
+                .install_path
+                .as_deref()
+                .filter(|path| path.is_absolute())
             {
                 other_games.push(std::path::PathBuf::from(path));
             }

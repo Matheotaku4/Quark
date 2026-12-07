@@ -25,7 +25,7 @@ use quark::proton;
 use quark::providers as core_providers;
 use quark::session::{self, Session};
 use quark::update;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
@@ -1051,10 +1051,6 @@ fn parse_language(value: &str) -> Option<UiLanguage> {
     }
 }
 
-fn parse_theme(value: &str) -> Option<ThemeMode> {
-    serde_json::from_value(serde_json::Value::String(value.to_string())).ok()
-}
-
 fn parse_status(value: &str) -> Option<GameStatus> {
     serde_json::from_value(serde_json::Value::String(value.to_string())).ok()
 }
@@ -1228,44 +1224,6 @@ fn set_notes(state: State<'_, AppState>, id: String, notes: String) -> Result<()
         game.notes = notes;
     }
     persist(&state, &mut library)
-}
-
-#[tauri::command]
-fn add_tag(state: State<'_, AppState>, id: String, tag: String) -> Result<GameDto, String> {
-    let tag = tag.trim().to_string();
-    if tag.is_empty() {
-        return Err("Tag vide".to_string());
-    }
-    let mut library = lock(&state.library);
-    let settings = library.settings.clone();
-    {
-        let game = library
-            .get_mut(&id)
-            .ok_or_else(|| "Jeu introuvable".to_string())?;
-        if !game
-            .tags
-            .iter()
-            .any(|existing| existing.eq_ignore_ascii_case(&tag))
-        {
-            game.tags.push(tag);
-        }
-    }
-    persist(&state, &mut library)?;
-    Ok(game_dto(library.get(&id).unwrap(), &settings, false, None))
-}
-
-#[tauri::command]
-fn remove_tag(state: State<'_, AppState>, id: String, tag: String) -> Result<GameDto, String> {
-    let mut library = lock(&state.library);
-    let settings = library.settings.clone();
-    {
-        let game = library
-            .get_mut(&id)
-            .ok_or_else(|| "Jeu introuvable".to_string())?;
-        game.tags.retain(|existing| existing != &tag);
-    }
-    persist(&state, &mut library)?;
-    Ok(game_dto(library.get(&id).unwrap(), &settings, false, None))
 }
 
 #[tauri::command]
@@ -1587,11 +1545,6 @@ fn open_folder(state: State<'_, AppState>, id: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn open_config_folder() -> Result<(), String> {
-    session::open_folder(&config::config_dir())
-}
-
-#[tauri::command]
 fn read_log(state: State<'_, AppState>, id: String) -> Result<String, String> {
     let library = lock(&state.library);
     let game = library
@@ -1604,47 +1557,6 @@ fn read_log(state: State<'_, AppState>, id: String) -> Result<String, String> {
     }
     text.push_str(&lines.join("\n"));
     Ok(text)
-}
-
-#[derive(Deserialize, Default)]
-#[serde(rename_all = "camelCase", default)]
-struct SettingsPatch {
-    theme: Option<String>,
-    ui_language: Option<String>,
-    compact: Option<bool>,
-    start_page: Option<String>,
-    view: Option<String>,
-}
-
-#[tauri::command]
-fn save_settings(state: State<'_, AppState>, patch: SettingsPatch) -> Result<SettingsDto, String> {
-    let mut library = lock(&state.library);
-    {
-        let settings = &mut library.settings;
-        if let Some(theme) = patch.theme {
-            settings.theme = parse_theme(&theme).ok_or_else(|| "Thème inconnu".to_string())?;
-        }
-        if let Some(language) = patch.ui_language {
-            let language =
-                parse_language(&language).ok_or_else(|| "Langue inconnue".to_string())?;
-            settings.ui_language = language;
-            quark::i18n::set_language(language);
-        }
-        if let Some(compact) = patch.compact {
-            settings.ui_compact = compact;
-        }
-        if let Some(start_page) = patch.start_page {
-            settings.start_page = serde_json::from_value(serde_json::Value::String(start_page))
-                .map_err(|_| "Page de démarrage inconnue".to_string())?;
-        }
-        if let Some(view) = patch.view {
-            settings.view = serde_json::from_value(serde_json::Value::String(view))
-                .map_err(|_| "Vue inconnue".to_string())?;
-        }
-    }
-    let dto = settings_dto(&library.settings);
-    persist(&state, &mut library)?;
-    Ok(dto)
 }
 
 #[tauri::command]
@@ -2919,8 +2831,6 @@ fn main() {
             set_favorite,
             set_status,
             set_notes,
-            add_tag,
-            remove_tag,
             update_game,
             add_game,
             recomp_install,
@@ -2928,9 +2838,7 @@ fn main() {
             remove_games,
             activate_installation,
             open_folder,
-            open_config_folder,
             read_log,
-            save_settings,
             reload_library,
             pick_executable,
             pick_folder,
@@ -2955,7 +2863,6 @@ fn main() {
             features::game_mods,
             features::mod_install,
             features::mod_uninstall,
-            features::mod_list_installed,
             features::profile_save,
             features::profile_delete,
             features::profile_apply,
@@ -2999,7 +2906,6 @@ fn main() {
             features::steam_preview,
             features::game_link_steam,
             extras::game_achievements,
-            extras::game_playtime,
             extras::game_media,
             extras::game_link_rawg,
             extras::game_metadata_fetch,
@@ -3021,7 +2927,6 @@ fn main() {
             extras::save_folders,
             extras::cloud_sync,
             extras::artwork_fetch,
-            extras::game_remove_artwork,
         ])
         .setup(|app| {
             update::cleanup_stale();
