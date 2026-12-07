@@ -56,6 +56,26 @@ test("les clés x.* utilisées dans les variables sont traduites", () => {
   }
 });
 
+function usedLegacyKeys() {
+  const keys = new Set();
+  const files = readdirSync(ui).filter(
+    (file) => file.endsWith(".js") && file !== "hls.min.js" && !file.startsWith("i18n"),
+  );
+  const call = /\bL\(\s*(["'`])((?:\\.|(?!\1).)*)\1\s*,\s*(["'`])((?:\\.|(?!\3).)*)\3/g;
+  for (const file of files) {
+    const source = readFileSync(join(ui, file), "utf8");
+    for (const match of source.matchAll(call)) keys.add(match[4]);
+  }
+  return [...keys].sort();
+}
+
+test("chaque libellé L(fr,en) utilisé a quatre traductions", () => {
+  for (const key of usedLegacyKeys()) {
+    assert.ok(Array.isArray(l10n[key]), `L10N « ${key} » absente`);
+    assert.equal(l10n[key].length, 4, `L10N « ${key} » : ${l10n[key].length} traductions`);
+  }
+});
+
 test("L10N contient exactement quatre traductions non vides par entrée", () => {
   for (const [key, values] of Object.entries(l10n)) {
     assert.equal(values.length, 4, `L10N « ${key} » : ${values.length} traductions`);
