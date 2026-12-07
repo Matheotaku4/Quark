@@ -33,6 +33,7 @@ I18N.ru = Object.assign(I18N.ru || {}, {
     "steam.none": "Страница не найдена.",
     "steam.linked": "Страница Steam привязана",
     "remove.folder": "Также удалить папку установки ({path})",
+    "remove.chooseFolder": "Выбрать другую папку",
     "pv.importProgress": "Импортировано {done} / {n} игр",
     "detail.play": "Играть",
     "detail.stop": "Остановить",
