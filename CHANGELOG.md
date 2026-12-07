@@ -40,6 +40,8 @@ Le projet suit [SemVer](https://semver.org/lang/fr/).
   incomplet.
 - **Métadonnées.** La recherche IGDB/RAWG privilégie une égalité de titre et
   lit les sociétés `involved_companies` pour le développeur.
+- **Dépendances.** `serde_json` passe en 1.0.157, qui corrige les avis
+  RUSTSEC-2026-0649 et RUSTSEC-2026-0650.
 
 ## [2.4.0] - 2026-12-06
 
