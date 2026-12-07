@@ -639,6 +639,26 @@ fn update_provider_record(
     persist(state, &mut library)
 }
 
+/// Une réinstallation repart d'une fiche fraîche : sans cette reprise, le lien
+/// vers la fiche Quark et les dossiers de sauvegarde personnalisés seraient
+/// perdus pour Epic et itch.io.
+fn preserve_provider_link(mut installed: ProviderGame, previous: &ProviderGame) -> ProviderGame {
+    if installed.quark_game_id.is_none() {
+        installed.quark_game_id = previous.quark_game_id.clone();
+    }
+    if installed.cover_url.is_none() {
+        installed.cover_url = previous.cover_url.clone();
+    }
+    let mut save_paths = previous.custom_save_paths.clone();
+    for path in &installed.custom_save_paths {
+        if !save_paths.contains(path) {
+            save_paths.push(path.clone());
+        }
+    }
+    installed.custom_save_paths = save_paths;
+    installed
+}
+
 fn install_job_key(provider: &str, product_id: &str) -> String {
     format!("{provider}:{product_id}")
 }
@@ -908,6 +928,7 @@ pub async fn provider_install(
 
     match result {
         Ok(installed) => {
+            let installed = preserve_provider_link(installed, &record);
             let quark_game_id = installed.quark_game_id.clone();
             update_provider_record(&state, &key, installed)?;
             let mut final_progress = lock(&progress).clone();
@@ -1261,6 +1282,30 @@ mod tests {
             },
         ];
         assert_eq!(normalize_cover_keys(duplicate).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn une_reinstallation_garde_le_lien_et_les_sauvegardes() {
+        let previous = ProviderGame {
+            quark_game_id: Some("quark-1".to_string()),
+            cover_url: Some("https://example.com/cover.jpg".to_string()),
+            custom_save_paths: vec![PathBuf::from("/saves/old")],
+            ..ProviderGame::default()
+        };
+        let installed = ProviderGame {
+            custom_save_paths: vec![PathBuf::from("/saves/new")],
+            ..ProviderGame::default()
+        };
+        let merged = preserve_provider_link(installed, &previous);
+        assert_eq!(merged.quark_game_id.as_deref(), Some("quark-1"));
+        assert_eq!(
+            merged.cover_url.as_deref(),
+            Some("https://example.com/cover.jpg")
+        );
+        assert_eq!(
+            merged.custom_save_paths,
+            vec![PathBuf::from("/saves/old"), PathBuf::from("/saves/new")]
+        );
     }
 
     #[test]
