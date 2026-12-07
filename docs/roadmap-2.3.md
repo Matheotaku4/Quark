@@ -1,3 +1,5 @@
+> Document historique : la feuille de route de la 2.3, conservée pour mémoire.
+
 # Quark 2.3 — pistes de travail
 
 Document de travail, pas un engagement de version. Les éléments sont classés

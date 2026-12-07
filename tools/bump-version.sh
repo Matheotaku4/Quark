@@ -7,10 +7,16 @@ version="${1:?usage: tools/bump-version.sh <version>}"
   exit 2
 }
 cd "$(dirname "$0")/.."
+old="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+[[ -n "$old" ]] || {
+  echo "version actuelle introuvable dans Cargo.toml" >&2
+  exit 1
+}
 perl -0pi -e 's/^version = ".*"$/version = "'"$version"'"/m' Cargo.toml
 perl -0pi -e 's/^version = ".*"$/version = "'"$version"'"/m' quark-tauri/Cargo.toml
 perl -0pi -e 's/"version": "[^"]+"/"version": "'"$version"'"/' quark-tauri/tauri.conf.json
 perl -0pi -e 's/(\[\[package\]\]\nname = "quark"\nversion = ")[^"]+"/${1}'"$version"'"/' Cargo.lock
 perl -0pi -e 's/(\[\[package\]\]\nname = "quark"\nversion = ")[^"]+"/${1}'"$version"'"/' quark-tauri/Cargo.lock
 perl -0pi -e 's/(\[\[package\]\]\nname = "quark-tauri"\nversion = ")[^"]+"/${1}'"$version"'"/' quark-tauri/Cargo.lock
+OLD="$old" NEW="$version" perl -0pi -e 's/\Q$ENV{OLD}\E/$ENV{NEW}/g' README.md site/index.html
 echo "Quark $version"

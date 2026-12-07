@@ -30,7 +30,7 @@ CI runs the same commands on pushes and pull requests to `main` and
 
 ## UI work
 
-The interface is frozen to the 2.1.1 layout: a library list on the left and a
+The interface is frozen to its established layout: a library list on the left and a
 game page on the right. Changes are limited to settings pages unless the
 maintainer approves otherwise. UI strings live in French in the source and are
 translated with `crate::i18n::tr` for Rust or `t("…")` for the browser bundle.
@@ -40,8 +40,8 @@ Portuguese and Russian.
 ## Release
 
 ```bash
-./tools/bump-version.sh 2.2.6
+./tools/bump-version.sh <version>
 ```
 
 Update `docs/release-notes.md`, commit, wait for CI, then create and push the
-`v2.2.6` tag. The release workflow builds only from that tag.
+`v<version>` tag. The release workflow builds only from that tag.
