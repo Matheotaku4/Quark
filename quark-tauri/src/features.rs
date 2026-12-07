@@ -143,7 +143,7 @@ pub fn get_game_raw(state: State<'_, AppState>, id: String) -> Result<Value, Str
     if let Some(object) = value.as_object_mut() {
         object.insert(
             "quarkInherited".to_string(),
-            serde_json::json!(game.inherited),
+            serde_json::json!(game.matches_defaults(&library.settings)),
         );
         object.insert(
             "quarkDefaults".to_string(),
