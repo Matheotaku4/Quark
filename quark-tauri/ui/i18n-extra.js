@@ -146,6 +146,7 @@ const EXTRA_I18N = {
     "saves.backupDone": "Copia creada.", "saves.restoreDone": "Copia restaurada.", "saves.confirmRestore": "¿Restaurar esta copia? Los archivos actuales se reemplazarán.",
     "ach.none": "Ningún logro disponible.", "ach.locked": "Bloqueado", "ach.unlocked": "Desbloqueado",
     "installs.title": "Instalaciones", "installs.active": "Activa", "installs.activate": "Usar esta instalación",
+    "x.useDefault": "Usar el valor por defecto", "x.envInherited": "Igual que las variables por defecto.", "x.envCustom": "Variables personalizadas para este juego.",
   },
   de: {
     "x.dllFolder": "Analysierter Ordner", "x.dllChange": "Ordner wechseln", "x.dllScan": "Analysieren", "x.dllNone": "Keine DLL in diesem Ordner gefunden.", "x.dllActive": "Aktive Overrides", "pv.more": "Mehr laden",
@@ -194,6 +195,7 @@ const EXTRA_I18N = {
     "saves.backupDone": "Sicherung erstellt.", "saves.restoreDone": "Sicherung wiederhergestellt.", "saves.confirmRestore": "Diese Sicherung wiederherstellen? Aktuelle Dateien werden ersetzt.",
     "ach.none": "Kein Erfolg verfügbar.", "ach.locked": "Gesperrt", "ach.unlocked": "Freigeschaltet",
     "installs.title": "Installationen", "installs.active": "Aktiv", "installs.activate": "Diese Installation verwenden",
+    "x.useDefault": "Standard verwenden", "x.envInherited": "Entspricht den Standardvariablen.", "x.envCustom": "Eigene Variablen für dieses Spiel.",
   },
   pt: {
     "x.dllFolder": "Pasta analisada", "x.dllChange": "Mudar de pasta", "x.dllScan": "Analisar", "x.dllNone": "Nenhuma DLL encontrada nesta pasta.", "x.dllActive": "Overrides ativos", "pv.more": "Carregar mais",
@@ -242,6 +244,7 @@ const EXTRA_I18N = {
     "saves.backupDone": "Backup criado.", "saves.restoreDone": "Backup restaurado.", "saves.confirmRestore": "Restaurar este backup? Os arquivos atuais serão substituídos.",
     "ach.none": "Nenhuma conquista disponível.", "ach.locked": "Bloqueada", "ach.unlocked": "Desbloqueada",
     "installs.title": "Instalações", "installs.active": "Ativa", "installs.activate": "Usar esta instalação",
+    "x.useDefault": "Usar o padrão", "x.envInherited": "Igual às variáveis padrão.", "x.envCustom": "Variáveis personalizadas para este jogo.",
   },
 };
 
