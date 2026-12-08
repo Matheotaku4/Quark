@@ -211,6 +211,29 @@ pub async fn mod_install(
 }
 
 #[tauri::command]
+pub async fn mod_download(
+    state: State<'_, AppState>,
+    id: String,
+    item: quark::mods::ModItem,
+) -> Result<String, String> {
+    let game = {
+        let library = lock(&state.library);
+        library
+            .get(&id)
+            .ok_or_else(|| "Jeu introuvable".to_string())?
+            .clone()
+    };
+    tauri::async_runtime::spawn_blocking(move || match item.source.as_str() {
+        "gamebanana" => {
+            quark::mods::download_gamebanana(&game, &item).map(|path| path.display().to_string())
+        }
+        _ => Err("Téléchargement indisponible pour cette source.".to_string()),
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
 pub async fn mod_uninstall(
     state: State<'_, AppState>,
     id: String,

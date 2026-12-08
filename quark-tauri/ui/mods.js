@@ -13,13 +13,14 @@ function modCard(mod, index) {
   const image = mod.image ? `<span class="modimg" data-open="${esc(mod.url)}" style="cursor:pointer;background-image:url('${esc(mod.image)}')"></span>` : `<span class="modimg mono" data-open="${esc(mod.url)}" style="cursor:pointer">${esc((mod.name || "?").slice(0, 2).toUpperCase())}</span>`;
   const meta = [mod.author, mod.version && `v${mod.version}`, mod.downloads ? `${modNum(mod.downloads)} ${L("téléch.", "downloads")}` : "", mod.updated ? mod.updated.slice(0, 10) : ""].filter(Boolean);
   const canInstall = mod.source === "thunderstore" && Boolean(mod.downloadUrl) && !mod.installed;
+  const canDownload = mod.source === "gamebanana" && !mod.installed;
   const busy = app.mods.installing === mod.name;
   return `<div class="modcard" style="--mc:${MOD_COLORS[mod.source] || "var(--accent)"}">
     ${image}
     <span class="modbody"><b data-open="${esc(mod.url)}" style="cursor:pointer">${esc(mod.name)}</b><small>${esc(meta.join(" · "))}</small><span>${esc(mod.summary || mod.category || "")}</span>
     ${mod.dependencies?.length ? `<small class="moddeps">${esc(L("Requiert", "Requires"))} ${esc(mod.dependencies.join(", "))}</small>` : ""}</span>
     <span class="modtag">${esc(mod.sourceLabel)}</span>
-    ${canInstall ? `<button class="btn sm" data-mods-install="${index}" ${app.mods.installing ? "disabled" : ""}>${ic("down")}${esc(busy ? L("Installation…", "Installing…") : L("Installer", "Install"))}</button>` : mod.installed ? `<button class="btn sec sm" data-mods-uninstall="${esc(mod.name)}">${esc(L("Désinstaller", "Uninstall"))}</button>` : `<button class="btn sec sm" data-open="${esc(mod.url)}">${ic("ext")}${esc(L("Voir", "View"))}</button>`}
+    ${canInstall ? `<button class="btn sm" data-mods-install="${index}" ${app.mods.installing ? "disabled" : ""}>${ic("down")}${esc(busy ? L("Installation…", "Installing…") : L("Installer", "Install"))}</button>` : canDownload ? `<button class="btn sm" data-mods-download="${index}" ${app.mods.installing ? "disabled" : ""}>${ic("down")}${esc(busy ? L("Téléchargement…", "Downloading…") : L("Télécharger", "Download"))}</button>` : mod.installed ? `<button class="btn sec sm" data-mods-uninstall="${esc(mod.name)}">${esc(L("Désinstaller", "Uninstall"))}</button>` : `<button class="btn sec sm" data-open="${esc(mod.url)}">${ic("ext")}${esc(L("Voir", "View"))}</button>`}
   </div>`;
 }
 
@@ -74,6 +75,22 @@ async function installMod(index) {
     toast(count ? t("mods.installedCount", { count }) : L("Aucun mod installé.", "No mod installed."));
     if (report?.errors?.length) toast(report.errors.join(" · "));
     await loadMods(g, true);
+  } catch (error) {
+    toast(String(error));
+  } finally {
+    app.mods.installing = null;
+    if (app.sel === g.id && app.tab === "mods" && app.mods.report && $("#tabc")) $("#tabc").innerHTML = modsBody(g, app.mods.report);
+  }
+}
+
+async function downloadMod(index) {
+  const g = game(app.sel), mod = app.mods.report?.items?.[Number(index)];
+  if (!g || !mod || app.mods.installing) return;
+  app.mods.installing = mod.name;
+  if (app.sel === g.id && app.tab === "mods" && $("#tabc")) $("#tabc").innerHTML = modsBody(g, app.mods.report);
+  try {
+    const path = await invoke("mod_download", { id: g.id, item: mod });
+    toast(L(`Téléchargé dans ${path}`, `Downloaded to ${path}`));
   } catch (error) {
     toast(String(error));
   } finally {

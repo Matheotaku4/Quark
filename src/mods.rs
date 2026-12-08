@@ -425,6 +425,41 @@ struct GameBananaGame {
     name: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct GameBananaFile {
+    pub name: String,
+    pub url: String,
+    pub size: u64,
+}
+
+#[derive(Deserialize)]
+struct RawGameBananaFile {
+    #[serde(default, rename = "_sFile")]
+    name: String,
+    #[serde(default, rename = "_nFilesize")]
+    size: u64,
+    #[serde(default, rename = "_sDownloadUrl")]
+    url: String,
+    #[serde(default, rename = "_bIsArchived")]
+    archived: bool,
+}
+
+pub fn parse_gamebanana_files(text: &str) -> Result<Vec<GameBananaFile>, String> {
+    let files: Vec<RawGameBananaFile> = serde_json::from_str(text)
+        .map_err(|error| format!("fichiers GameBanana illisibles : {error}"))?;
+    Ok(files
+        .into_iter()
+        .filter(|file| {
+            !file.archived && !file.name.trim().is_empty() && !file.url.trim().is_empty()
+        })
+        .map(|file| GameBananaFile {
+            name: file.name,
+            url: file.url,
+            size: file.size,
+        })
+        .collect())
+}
+
 #[derive(Deserialize)]
 struct GameBananaSubfeed {
     #[serde(default, rename = "_aRecords")]
@@ -1004,6 +1039,54 @@ pub fn mark_installed(report: &mut Report, root: &Path) {
     }
 }
 
+pub fn mod_download_dir(game: &Game) -> Result<PathBuf, String> {
+    let dir = mods_root(game)?.join("mods").join("Quark");
+    std::fs::create_dir_all(&dir).map_err(|_| "dossier de mods non créé".to_string())?;
+    Ok(dir)
+}
+
+pub fn download_gamebanana(game: &Game, item: &ModItem) -> Result<PathBuf, String> {
+    let id = item
+        .url
+        .trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .filter(|part| part.chars().all(|ch| ch.is_ascii_digit()))
+        .ok_or_else(|| "identifiant GameBanana introuvable".to_string())?;
+    let client = Client::builder()
+        .user_agent(crate::artwork::user_agent())
+        .timeout(Duration::from_secs(25))
+        .build()
+        .map_err(|error| error.to_string())?;
+    let response = client
+        .get(format!("https://gamebanana.com/apiv11/Mod/{id}/Files"))
+        .send()
+        .map_err(|error| format!("GameBanana injoignable : {error}"))?;
+    if !response.status().is_success() {
+        return Err(format!(
+            "GameBanana a répondu {}",
+            response.status().as_u16()
+        ));
+    }
+    let text = response
+        .text()
+        .map_err(|error| format!("fichiers GameBanana illisibles : {error}"))?;
+    let file = parse_gamebanana_files(&text)?
+        .into_iter()
+        .next()
+        .ok_or_else(|| "Aucun fichier téléchargeable sur GameBanana.".to_string())?;
+    let filename = Path::new(&file.name)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| !name.is_empty())
+        .unwrap_or("mod");
+    let dir = mod_download_dir(game)?.join(safe_mod_id(&item.name));
+    std::fs::create_dir_all(&dir).map_err(|_| "dossier de mods non créé".to_string())?;
+    let path = dir.join(filename);
+    download_to(&client, &file.url, &path)?;
+    Ok(path)
+}
+
 fn download_to(client: &Client, url: &str, path: &Path) -> Result<(), String> {
     crate::net::validate_public_https(url, false)?;
     let response = client
@@ -1346,6 +1429,26 @@ mod tests {
         let mut sources = ModSources::default();
         sources.gamebanana = "8720".to_string();
         assert_eq!(pick_gamebanana_id(&sources, "Hades"), "8720");
+    }
+
+    #[test]
+    fn gamebanana_lit_les_fichiers_et_ignore_les_archives() {
+        let text = r#"[{"_sFile":"mod.zip","_nFilesize":12,"_sDownloadUrl":"https://gamebanana.com/dl/1","_bIsArchived":false},{"_sFile":"old.zip","_nFilesize":2,"_sDownloadUrl":"https://gamebanana.com/dl/2","_bIsArchived":true}]"#;
+        let files = parse_gamebanana_files(text).unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].name, "mod.zip");
+    }
+
+    #[test]
+    fn le_dossier_de_mods_reste_dans_le_dossier_du_jeu() {
+        let root = std::env::temp_dir().join(format!("quark-mod-test-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let game = Game {
+            exe: root.join("game.exe").display().to_string(),
+            ..Game::default()
+        };
+        assert!(mod_download_dir(&game).unwrap().ends_with("mods/Quark"));
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
