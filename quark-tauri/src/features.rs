@@ -2,8 +2,8 @@
 //! (toutes les options du cœur, sans DTO à maintenir), réseau (actualités,
 //! HowLongToBeat, ProtonDB), disque et mises à jour.
 
-use super::{game_dto, lock, persist, AppState, GameDto};
-use quark::config::{Game, LaunchProfile, Settings};
+use super::{AppState, GameDto, game_dto, lock, persist};
+use quark::config::{Game, Settings};
 use quark::{
     artwork, disk, extensions, howlongtobeat, maintenance, news, proton, protondb, update,
 };
@@ -277,51 +277,6 @@ pub fn patch_game_raw(
         run.is_some(),
         run.map(|run| run.label.clone()),
     ))
-}
-
-#[tauri::command]
-pub fn profile_save(
-    state: State<'_, AppState>,
-    mut profile: LaunchProfile,
-) -> Result<Settings, String> {
-    if profile.id.trim().is_empty() {
-        profile.id = quark::config::new_id();
-    }
-    let mut library = lock(&state.library);
-    library.settings.upsert_profile(profile)?;
-    persist(&state, &mut library)?;
-    Ok(library.settings.clone())
-}
-
-#[tauri::command]
-pub fn profile_delete(state: State<'_, AppState>, id: String) -> Result<Settings, String> {
-    let mut library = lock(&state.library);
-    library.settings.remove_profile(&id);
-    persist(&state, &mut library)?;
-    Ok(library.settings.clone())
-}
-
-#[tauri::command]
-pub fn profile_apply(
-    state: State<'_, AppState>,
-    ids: Vec<String>,
-    profile_id: String,
-) -> Result<usize, String> {
-    let mut library = lock(&state.library);
-    let profile = library
-        .settings
-        .profile(&profile_id)
-        .cloned()
-        .ok_or_else(|| "Profil introuvable.".to_string())?;
-    let mut applied = 0;
-    for id in ids {
-        if let Some(game) = library.get_mut(&id) {
-            profile.apply(game);
-            applied += 1;
-        }
-    }
-    persist(&state, &mut library)?;
-    Ok(applied)
 }
 
 #[derive(Serialize)]
