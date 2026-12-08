@@ -30,17 +30,9 @@ function addModal(initialName = "") {
     <div class="steamlist" id="add-steam-list"></div>
     ${lab(t("add.exe"), `<div class="row2">${inp("f-exe", "", t("add.exePlaceholder"))}<button class="btn sec sm" id="browse">${esc(t("add.browse"))}</button></div>`)}
     ${lab(t("add.args"), inp("f-args", "", t("add.argsPlaceholder")))}
-    <div class="sw"><span>${esc(t("installer.addOption"))}<small>${esc(t("installer.addHint"))}</small></span><input type="checkbox" id="f-installer"></div>
-    <div id="installer-box" hidden>${lab(t("installer.file"), `<div class="row2">${inp("f-installer-path", "", t("installer.filePlaceholder"))}<button class="btn sec sm" id="installer-browse">${esc(t("add.browse"))}</button></div>`)}</div>
-    <div class="row2"><button class="btn sec sm" id="scan-open">${ic("search")}${esc(t("scan.title"))}</button><button class="btn sec sm" id="web-open">${ic("ext")}${esc(t("web.title"))}</button></div>
+    <div class="row2"><button class="btn sec sm" id="run-installer">${ic("down")}${esc(t("installer.run"))}</button><button class="btn sec sm" id="scan-open">${ic("search")}${esc(t("scan.title"))}</button><button class="btn sec sm" id="web-open">${ic("ext")}${esc(t("web.title"))}</button></div>
     ${foot(t("add.next"))}`);
   wireBrowse();
-  const installerBox = $("#installer-box"), installerToggle = $("#f-installer"), installerPath = $("#f-installer-path");
-  installerToggle.onchange = () => { installerBox.hidden = !installerToggle.checked; };
-  $("#installer-browse").onclick = () => run(async () => {
-    const path = await invoke("pick_executable");
-    if (path) { installerPath.value = path; installerToggle.checked = true; installerBox.hidden = false; }
-  });
   const scan = $("#scan-open"); scan && (scan.onclick = scanModal);
   const web = $("#web-open"); web && (web.onclick = () => webSearchModal());
   const name = $("#f-name"), list = $("#add-steam-list");
@@ -72,25 +64,7 @@ function addModal(initialName = "") {
   };
   name.oninput = () => { selected = null; preview = null; clearTimeout(addSearchTimer); addSearchTimer = setTimeout(search, 300); };
   if (initialName.trim().length >= 2) search();
-  $("#ok").onclick = () => run(async () => {
-    const useInstaller = installerToggle.checked;
-    const exe = $("#f-exe").value.trim();
-    const title = name.value.trim();
-    if (useInstaller && !installerPath.value.trim()) return toast(t("installer.fileRequired"), true);
-    if (!useInstaller && !exe) return toast(t("add.exeRequired"), true);
-    let g;
-    if (useInstaller) {
-      g = await invoke("add_game_for_installer", { name: title, installer: installerPath.value.trim() });
-      const installed = await installerFlow(g, installerPath.value.trim());
-      if (!installed) {
-        await invoke("remove_game", { id: g.id, deleteFolder: false, folder: null }).catch(() => {});
-        addModal(title);
-        return;
-      }
-      g = installed;
-    } else {
-      g = await invoke("add_game", { name: title, exe });
-    }
+  const finishAdd = async (g) => {
     if ($("#f-args").value.trim()) g = await invoke("update_game", { id: g.id, args: $("#f-args").value });
     if (selected) {
       g = await invoke("patch_game_raw", { id: g.id, patch: {
@@ -104,6 +78,26 @@ function addModal(initialName = "") {
     setGame(g); app.sel = g.id; app.open = true;
     invoke("resolve_game_ids", { id: g.id }).then(setGame).catch(() => {});
     customizeModal(true);
+  };
+  $("#run-installer").onclick = () => run(async () => {
+    const installer = await invoke("pick_executable");
+    if (!installer) return;
+    const title = name.value.trim();
+    const g = await invoke("add_game_for_installer", { name: title, installer });
+    const installed = await installerFlow(g, installer);
+    if (!installed) {
+      await invoke("remove_game", { id: g.id, deleteFolder: false, folder: null }).catch(() => {});
+      addModal(title);
+      return;
+    }
+    await finishAdd(installed);
+  });
+  $("#ok").onclick = () => run(async () => {
+    const exe = $("#f-exe").value.trim();
+    const title = name.value.trim();
+    if (!exe) return toast(t("add.exeRequired"), true);
+    const g = await invoke("add_game", { name: title, exe });
+    await finishAdd(g);
   });
 }
 
