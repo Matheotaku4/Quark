@@ -11,7 +11,8 @@
 //! pour que la comparaison suivante reste correcte.
 
 use super::model::{Provider, ProviderGame};
-use super::runner;
+use super::runner::{self, ProviderCommand};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -24,14 +25,16 @@ pub struct SyncReport {
 }
 
 /// Synchronise une installation. `save_path` est obligatoire pour GOG ; Epic
-/// peut laisser Legendary calculer son chemin.
+/// peut laisser Legendary calculer son chemin. `wine_prefix` est le préfixe
+/// réellement utilisé par le jeu, transmis à Legendary dans `WINEPREFIX`.
 pub fn sync(
     record: &ProviderGame,
     save_path: Option<&Path>,
     timestamp: Option<i64>,
+    wine_prefix: Option<&Path>,
 ) -> Result<SyncReport, String> {
     match record.key.provider {
-        Provider::Epic => sync_epic(record, save_path),
+        Provider::Epic => sync_epic(record, save_path, wine_prefix),
         Provider::Gog => sync_gog(record, save_path, timestamp),
         Provider::Steam => {
             Err("Steam ne publie pas ses sauvegardes cloud sans le client Steam".to_string())
@@ -40,28 +43,76 @@ pub fn sync(
     }
 }
 
-fn sync_epic(record: &ProviderGame, save_path: Option<&Path>) -> Result<SyncReport, String> {
-    let adapter = super::legendary::LegendaryAdapter::new();
-    if !adapter.executable.is_file() {
-        return Err("Legendary n'est pas installé".to_string());
+/// Dossier à mettre dans `WINEPREFIX` : celui qui contient `user.reg`, ou le
+/// sous-dossier `pfx` quand le chemin reçu est une racine Proton.
+pub fn wine_prefix_env_path(prefix: &Path) -> PathBuf {
+    if prefix.join("user.reg").is_file() {
+        return prefix.to_path_buf();
     }
+    let nested = prefix.join("pfx");
+    if nested.is_dir() {
+        return nested;
+    }
+    prefix.to_path_buf()
+}
+
+pub fn epic_sync_args(product_id: &str, save_path: Option<&Path>) -> Vec<String> {
     let mut args = vec![
         "-y".to_string(),
         "sync-saves".to_string(),
-        record.key.product_id.clone(),
+        product_id.to_string(),
         "--accept-path".to_string(),
     ];
     if let Some(path) = save_path {
         args.push("--save-path".to_string());
         args.push(path.display().to_string());
     }
-    let output = runner::run(adapter.command(args), CLOUD_TIMEOUT, None)?;
+    args
+}
+
+pub fn epic_sync_env(wine_prefix: Option<&Path>) -> Vec<(OsString, OsString)> {
+    wine_prefix
+        .map(|prefix| {
+            vec![(
+                OsString::from("WINEPREFIX"),
+                wine_prefix_env_path(prefix).into_os_string(),
+            )]
+        })
+        .unwrap_or_default()
+}
+
+pub fn epic_sync_command(
+    adapter: &super::legendary::LegendaryAdapter,
+    record: &ProviderGame,
+    save_path: Option<&Path>,
+    wine_prefix: Option<&Path>,
+) -> ProviderCommand {
+    let mut command = adapter.command(epic_sync_args(&record.key.product_id, save_path));
+    command.env = epic_sync_env(wine_prefix);
+    command
+}
+
+fn sync_epic(
+    record: &ProviderGame,
+    save_path: Option<&Path>,
+    wine_prefix: Option<&Path>,
+) -> Result<SyncReport, String> {
+    let adapter = super::legendary::LegendaryAdapter::new();
+    if !adapter.executable.is_file() {
+        return Err("Legendary n'est pas installé".to_string());
+    }
+    let output = runner::run(
+        epic_sync_command(&adapter, record, save_path, wine_prefix),
+        CLOUD_TIMEOUT,
+        None,
+    )?;
     if output.exit_code != Some(0) {
         return Err(format!(
             "Legendary n'a pas pu synchroniser les sauvegardes ({})",
             runner::failure_hint(&output)
         ));
     }
+    classify_sync_output(Provider::Epic, &output.stdout, &output.stderr)?;
     Ok(SyncReport {
         message: summarize(&output.stdout, &output.stderr),
         timestamp: Some(crate::config::now_ts()),
@@ -99,6 +150,7 @@ fn sync_gog(
             runner::failure_hint(&output)
         ));
     }
+    classify_sync_output(Provider::Gog, &output.stdout, &output.stderr)?;
     let new_timestamp = parse_gog_timestamp(&output.stdout).or({
         // gogdl peut ne rien imprimer quand rien n'a changé : on garde alors
         // l'ancien horodatage plutôt que de le remettre à zéro.
@@ -108,6 +160,22 @@ fn sync_gog(
         message: summarize(&output.stdout, &output.stderr),
         timestamp: new_timestamp,
     })
+}
+
+/// Classe la sortie d'une synchronisation que le code de sortie ne signale
+/// pas : Legendary saute un jeu sans chemin résolu. Renvoie le message à
+/// montrer à l'utilisateur.
+pub fn classify_sync_output(provider: Provider, stdout: &str, stderr: &str) -> Result<(), String> {
+    let text = format!("{stdout}\n{stderr}").to_lowercase();
+    if provider == Provider::Epic
+        && (text.contains("unprocessed variables")
+            || text.contains("has not been set")
+            || text.contains("skipping"))
+    {
+        Err("chemin de sauvegarde Epic non résolu : choisis un dossier".to_string())
+    } else {
+        Ok(())
+    }
 }
 
 /// gogdl termine par le nouvel horodatage (secondes décimales) sur stdout.
@@ -307,5 +375,67 @@ mod tests {
             summarize("[INFO] No files in directory", ""),
             "aucune sauvegarde cloud ou locale"
         );
+    }
+
+    fn epic_record() -> ProviderGame {
+        ProviderGame {
+            key: super::super::model::ProviderGameKey {
+                provider: Provider::Epic,
+                product_id: "app_123".to_string(),
+            },
+            ..ProviderGame::default()
+        }
+    }
+
+    #[test]
+    fn la_synchro_epic_recoit_le_wineprefix_du_prefixe_proton() {
+        let root = std::env::temp_dir().join(format!("quark-sync-prefix-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("pfx")).unwrap();
+        std::fs::write(root.join("pfx/user.reg"), b"").unwrap();
+        let adapter = super::super::legendary::LegendaryAdapter::new();
+        let command = epic_sync_command(&adapter, &epic_record(), None, Some(&root));
+        let env: Vec<(String, String)> = command
+            .env
+            .iter()
+            .map(|(key, value)| {
+                (
+                    key.to_string_lossy().into_owned(),
+                    value.to_string_lossy().into_owned(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            env,
+            vec![(
+                "WINEPREFIX".to_string(),
+                root.join("pfx").display().to_string()
+            )]
+        );
+        assert!(command.args.iter().any(|arg| arg == "sync-saves"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn un_prefixe_deja_initialise_reste_le_wineprefix() {
+        let root = std::env::temp_dir().join(format!("quark-sync-wine-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("user.reg"), b"").unwrap();
+        assert_eq!(wine_prefix_env_path(&root), root);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn la_classification_de_sortie_repere_un_chemin_epic_non_resolu() {
+        assert!(classify_sync_output(Provider::Epic, "Uploading local save\n", "").is_ok());
+        assert_eq!(
+            classify_sync_output(
+                Provider::Epic,
+                "",
+                "Skipping app: save path has not been set"
+            )
+            .unwrap_err(),
+            "chemin de sauvegarde Epic non résolu : choisis un dossier"
+        );
+        assert!(classify_sync_output(Provider::Epic, "Unprocessed variables remain", "").is_err());
     }
 }
