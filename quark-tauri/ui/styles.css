@@ -248,10 +248,11 @@ input[type=checkbox]{accent-color:var(--accent);width:15px;height:15px}
 .ck input[type=checkbox]:checked,.dllrow input[type=checkbox]:checked{background:var(--accent);border-color:var(--accent)}
 .ck input[type=checkbox]:checked::after,.dllrow input[type=checkbox]:checked::after{content:"";position:absolute;left:5px;top:2px;width:4px;height:9px;border:solid var(--on-accent);border-width:0 2px 2px 0;transform:rotate(45deg)}
 /* ---------- menu contextuel ---------- */
-.ctxmenu{position:fixed;z-index:1000;width:232px;padding:6px;background:var(--surface);border:1px solid var(--border);border-radius:12px;box-shadow:0 18px 50px #000c}
+.ctxmenu{position:fixed;z-index:1000;width:232px;padding:6px;background:var(--surface);border:1px solid var(--border);border-radius:12px;box-shadow:0 18px 50px #000c;overflow:visible}
 .ctxmenu button{display:flex;align-items:center;gap:10px;width:100%;padding:8px 10px;border-radius:8px;text-align:left;color:var(--text-dim);font-size:13px}
 .ctxmenu button:hover,.ctxmenu button.on{background:var(--surface-hover);color:var(--text)}
-.ctxmenu .ic{width:15px;height:15px}
+.ctxmenu .ic{width:15px;height:15px;color:var(--c,currentColor)}
+.ctxgroup{position:relative}
 .ctxhead{padding:7px 10px 9px;font-weight:700;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ctxsep{height:1px;margin:5px 6px;background:var(--border)}
 .ctxdot{width:7px;height:7px;border-radius:50%;flex:none}
@@ -419,8 +420,9 @@ video.cinema-video{position:fixed;inset:0;width:100vw;height:100vh;z-index:9999;
 .extmeta{margin-top:4px;color:var(--text-faint);font-size:12px}.extmeta b{color:var(--danger)}
 .extempty{padding:18px 10px;text-align:center;color:var(--text-faint);font-size:13px}
 @media (max-width:760px){.exthead{align-items:flex-start;flex-direction:column}.extactions{width:100%}.extactions .btn{flex:1}}
-.ctxsub{display:grid;padding:2px 6px 6px 18px}
-.ctxsub[hidden]{display:none}
+.ctxsub{position:absolute;left:100%;top:0;display:none;min-width:190px;padding:6px;background:var(--surface);border:1px solid var(--border);border-radius:10px;box-shadow:0 18px 50px #000c}
+.ctxsub.open{display:grid}
+.ctxsub.left{left:auto;right:100%}
 .ctxsub button.on{color:var(--accent)}
 .steamlist{display:grid;gap:4px;max-height:46vh;overflow:auto;margin:8px 0}
 .steampick{display:flex;align-items:center;gap:10px;padding:6px;border:1px solid transparent;border-radius:10px;background:transparent;text-align:left;cursor:pointer}

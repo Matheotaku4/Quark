@@ -130,17 +130,17 @@ function showContextMenu(event, g) {
   event.preventDefault();
   ctxGame = g.id;
   app.sel = g.id; app.open = true; updateSelection();
-  const item = (action, icn, label) => `<button data-ctx="${action}">${ic(icn)}<span>${esc(label)}</span></button>`;
+  const item = (action, icn, label, color) => `<button data-ctx="${action}" style="--c:${color || "currentColor"}">${ic(icn)}<span>${esc(label)}</span></button>`;
   const m = $("#ctxmenu");
   m.innerHTML = `<div class="ctxhead">${esc(g.name)}</div>
-    ${item("play", app.running.has(g.id) ? "stop" : "play", t(app.running.has(g.id) ? "detail.stop" : "detail.play"))}
-    ${item("gsettings", "gear", t("x.settingsGame"))}${item("customize", "edit", t("x.customize"))}
-    ${item("log", "log", t("x.logBtn"))}${item("open-folder", "folder", t("detail.openFolder"))}
-    <div class="ctxsep"></div>${item("fav", "star", t(g.favorite ? "detail.unfavorite" : "detail.favorite"))}
+    ${item("play", app.running.has(g.id) ? "stop" : "play", t(app.running.has(g.id) ? "detail.stop" : "detail.play"), "var(--accent)")}
+    ${item("gsettings", "gear", t("x.settingsGame"), "var(--accent)")}${item("customize", "edit", t("x.customize"), "#ffc94d")}
+    ${item("log", "log", t("x.logBtn"), "#4cd07d")}${item("open-folder", "folder", t("detail.openFolder"))}
+    <div class="ctxsep"></div>${item("fav", "star", t(g.favorite ? "detail.unfavorite" : "detail.favorite"), "#ffc94d")}
     <div class="ctxsep"></div>
-    <button data-ctx="status-menu" class="has-sub"><i class="ctxdot" style="background:${g.status === "none" ? "var(--text-faint)" : g.statusColor}"></i><span>${esc(t("status.menu"))}</span><em>${esc(t("status." + g.status))}</em></button>
-    <div class="ctxsub" hidden>${ST_ORDER.map((s) => `<button data-ctx="status:${s}" class="${g.status === s ? "on" : ""}"><span>${esc(t("status." + s))}</span></button>`).join("")}</div>
-    <div class="ctxsep"></div>${item("remove", "trash", t("x.remove"))}`;
+    <div class="ctxgroup"><button data-ctx="status-menu" class="has-sub" aria-haspopup="menu" aria-expanded="false"><i class="ctxdot" style="background:${g.status === "none" ? "var(--text-faint)" : g.statusColor}"></i><span>${esc(t("status.menu"))}</span><em>${esc(t("status." + g.status))}</em></button>
+    <div class="ctxsub" role="menu">${ST_ORDER.map((s) => `<button data-ctx="status:${s}" class="${g.status === s ? "on" : ""}"><span>${esc(t("status." + s))}</span></button>`).join("")}</div></div>
+    <div class="ctxsep"></div>${item("remove", "trash", t("x.remove"), "var(--danger)")}`;
   m.hidden = false;
   document.body.classList.add("ctx-open");
   const r = m.getBoundingClientRect();
@@ -177,8 +177,15 @@ document.addEventListener("click", (e) => {
   if (ctx) {
     const action = ctx.dataset.ctx, id = ctxGame;
     if (action === "status-menu") {
-      const sub = $("#ctxmenu .ctxsub");
-      if (sub) sub.hidden = !sub.hidden;
+      const sub = $("#ctxmenu .ctxsub"), button = $("#ctxmenu .has-sub");
+      if (!sub) return;
+      const open = !sub.classList.contains("open");
+      sub.classList.toggle("open", open);
+      button?.setAttribute("aria-expanded", String(open));
+      if (open) {
+        const group = $("#ctxmenu .ctxgroup")?.getBoundingClientRect();
+        if (group) sub.classList.toggle("left", QuarkContextMenu.submenuSide(group.left, group.width, sub.offsetWidth || 190, innerWidth) === "left");
+      }
       return;
     }
     closeContextMenu();
@@ -281,7 +288,7 @@ document.addEventListener("keydown", (e) => {
   else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") { e.preventDefault(); palette(); }
   else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); palette(); }
   else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a" && lib) { e.preventDefault(); app.marked = new Set(filtered().map((g) => g.id)); renderList(); }
-  else if (e.key === "Escape") { if (!$("#ctxmenu")?.hidden) closeContextMenu(); else if ($("#modal").firstChild) closeModal(); else if (app.query) { app.query = $("#q").value = ""; $("#q").blur(); renderList(); } else if (app.view === "settings") setView("library"); }
+  else if (e.key === "Escape") { if (!$("#ctxmenu")?.hidden) { const sub = $("#ctxmenu .ctxsub.open"); if (sub) { sub.classList.remove("open"); $("#ctxmenu .has-sub")?.setAttribute("aria-expanded", "false"); } else closeContextMenu(); } else if ($("#modal").firstChild) closeModal(); else if (app.query) { app.query = $("#q").value = ""; $("#q").blur(); renderList(); } else if (app.view === "settings") setView("library"); }
   else if (e.key === "/" && !typing && lib) { e.preventDefault(); palette(); }
   else if (!typing && lib && !document.body.classList.contains("grid") && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
     e.preventDefault(); const l = filtered(), i = l.findIndex((g) => g.id === app.sel), n = l[Math.max(0, Math.min(l.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)))]; n && select(n.id);
