@@ -10,6 +10,7 @@
 //! survivent à la fermeture de la fenêtre.
 
 use crate::config::{self, Game};
+use crate::ludusavi::WrapSpec;
 use crate::proton::Resolved;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -47,6 +48,14 @@ pub struct Session {
     pub stopping: Option<Instant>,
     /// `SIGKILL` déjà envoyé au groupe.
     pub kill_sent: bool,
+    /// PID du jeu réel, distinct du wrapper Ludusavi quand il y en a un.
+    pub game_pid: Option<i32>,
+    /// Le lancement passe par `ludusavi wrap`.
+    pub wrapped: bool,
+    /// Titre Ludusavi utilisé pour la sauvegarde.
+    pub save_title: Option<String>,
+    /// Statut de sortie du wrapper, renseigné par le moniteur de session.
+    pub wrapper_status: Option<std::process::ExitStatus>,
 }
 
 impl Session {
@@ -119,6 +128,15 @@ fn open_log(game_id: &str, name: &str) -> Result<(PathBuf, File), String> {
 /// sont écrites dans l'en-tête pour qu'un lancement raté puisse être expliqué
 /// sans sortir de Quark. Aucun jeton ne doit y figurer.
 pub fn start(game: &Game, resolved: &Resolved, diagnostics: &[String]) -> Result<Session, String> {
+    start_with_wrap(game, resolved, diagnostics, None)
+}
+
+pub fn start_with_wrap(
+    game: &Game,
+    resolved: &Resolved,
+    diagnostics: &[String],
+    wrap: Option<WrapSpec>,
+) -> Result<Session, String> {
     let (log, mut file) = open_log(&game.id, "session.log")?;
 
     // En-tête : sans lui, un journal ne dit pas quel Proton ni quelles
@@ -152,8 +170,24 @@ pub fn start(game: &Game, resolved: &Resolved, diagnostics: &[String]) -> Result
     );
     let _ = file.flush();
 
-    let mut cmd = Command::new(&resolved.spec.program);
-    cmd.args(&resolved.spec.args);
+    let wrapped = wrap.is_some();
+    let save_title = wrap.as_ref().map(|spec| spec.title.clone());
+    let mut cmd = match wrap.as_ref() {
+        Some(spec) => {
+            let args: Vec<String> = resolved
+                .spec
+                .args
+                .iter()
+                .map(|arg| arg.to_string_lossy().into_owned())
+                .collect();
+            crate::ludusavi::wrap_command(spec, &resolved.spec.program, &args)
+        }
+        None => {
+            let mut cmd = Command::new(&resolved.spec.program);
+            cmd.args(&resolved.spec.args);
+            cmd
+        }
+    };
     for (name, value) in &resolved.spec.env {
         cmd.env(name, value);
     }
@@ -193,6 +227,10 @@ pub fn start(game: &Game, resolved: &Resolved, diagnostics: &[String]) -> Result
         _ => err.to_string(),
     })?;
     let pid = child.id() as i32;
+    let game_pid = wrap
+        .as_ref()
+        .and_then(|spec| wait_for_pid(&spec.pid_file, Duration::from_secs(2)))
+        .or(Some(pid));
     // La sortie est recopiée par deux threads avec un plafond global : un jeu
     // bavard ne peut plus remplir le disque pendant une longue session.
     let sink = Arc::new(Mutex::new(LogSink {
@@ -216,7 +254,35 @@ pub fn start(game: &Game, resolved: &Resolved, diagnostics: &[String]) -> Result
         wineserver: wineserver_for(resolved),
         stopping: None,
         kill_sent: false,
+        game_pid,
+        wrapped,
+        save_title,
+        wrapper_status: None,
     })
+}
+
+fn wait_for_pid(path: &Path, timeout: Duration) -> Option<i32> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if let Ok(text) = std::fs::read_to_string(path) {
+            if let Ok(pid) = text.trim().parse::<i32>() {
+                if pid > 0 {
+                    return Some(pid);
+                }
+            }
+        }
+        if Instant::now() >= deadline {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+pub(crate) fn stop_target(game_pid: Option<i32>, wrapper_pid: i32) -> i32 {
+    game_pid
+        .filter(|pid| *pid > 0)
+        .map(|pid| -pid)
+        .unwrap_or(-wrapper_pid)
 }
 
 /// Exécute un installateur en écrivant sa sortie dans `installer.log`, sans
@@ -410,7 +476,7 @@ pub fn stop(session: &mut Session) {
     #[cfg(unix)]
     if session.group_alive() {
         unsafe {
-            libc::kill(-session.pid, libc::SIGTERM);
+            libc::kill(stop_target(session.game_pid, session.pid), libc::SIGTERM);
         }
     }
 }
@@ -420,7 +486,7 @@ pub fn force_kill(session: &Session) {
     #[cfg(unix)]
     if session.group_alive() {
         unsafe {
-            libc::kill(-session.pid, libc::SIGKILL);
+            libc::kill(stop_target(session.game_pid, session.pid), libc::SIGKILL);
         }
     }
     #[cfg(not(unix))]
@@ -505,6 +571,35 @@ pub(crate) fn civil_from_days(days: i64) -> (i64, u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn la_commande_wrap_garde_le_nom_en_un_seul_argument() {
+        let spec = crate::ludusavi::WrapSpec {
+            executable: "/usr/bin/ludusavi".into(),
+            config_dir: "/tmp/ludusavi".into(),
+            title: "Hades".into(),
+            save_root: "/tmp/saves".into(),
+            pid_file: "/tmp/game.pid".into(),
+        };
+        let cmd = crate::ludusavi::wrap_command(
+            &spec,
+            Path::new("/tmp/Hades.exe"),
+            &["--windowed".into()],
+        );
+        let args: Vec<_> = cmd
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert!(args.windows(2).any(|w| w == ["--name", "Hades"]));
+        assert!(args.contains(&"--force-restore".to_string()));
+        assert!(args.contains(&"--force-backup".to_string()));
+        assert!(args.contains(&"setsid".to_string()));
+    }
+
+    #[test]
+    fn l_arret_d_un_jeu_enveloppe_vise_le_groupe_du_jeu() {
+        assert_eq!(stop_target(Some(424242), 999), -424242);
+    }
 
     #[test]
     fn l_horodatage_est_lisible() {
@@ -598,6 +693,10 @@ mod tests {
             wineserver: None,
             stopping: None,
             kill_sent: false,
+            game_pid: Some(pid),
+            wrapped: false,
+            save_title: None,
+            wrapper_status: None,
         };
         stop(&mut session);
         let deadline = session.stopping.expect("premier arrêt");
