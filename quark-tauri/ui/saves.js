@@ -70,9 +70,9 @@ function bindSavesPanel(g) {
     try {
       const list = await invoke("save_folders", { id: g.id });
       const current = list[0]
-        ? `<div class="viewrow"><div><small>${esc(t("saves.currentPath"))}</small><code>${esc(list[0])}</code></div><button class="btn sec sm" data-clear title="${esc(t("saves.clearPath"))}">✕</button></div>`
+        ? `<div class="viewrow"><div><small>${esc(t("saves.currentPath"))}</small><code>${esc(list[0])}</code></div><button class="btn sec sm" data-clear title="${esc(t("saves.clearPath"))}">${ic("x")}</button></div>`
         : "";
-      folders.innerHTML = current + list.map((path) => `<div class="viewrow"><code>${esc(path)}</code><button class="btn sec sm" data-rm="${esc(path)}" title="${esc(t("saves.removeFolder"))}">✕</button></div>`).join("");
+      folders.innerHTML = current + list.map((path) => `<div class="viewrow"><code>${esc(path)}</code><button class="btn sec sm" data-rm="${esc(path)}" title="${esc(t("saves.removeFolder"))}">${ic("x")}</button></div>`).join("");
       const clear = $("[data-clear]", folders);
       if (clear) clear.onclick = () => run(async () => {
         await invoke("save_clear_path", { id: g.id });
@@ -111,7 +111,7 @@ function bindSavesPanel(g) {
   });
   $("#sv-preview").onclick = () => run(async () => { out.innerHTML = `<div class="dim">${esc(t("log.loading"))}</div>`; const p = await invoke("save_preview", { id: g.id }); out.innerHTML = `<div class="kv"><span>${esc(t("saves.changed"))}</span><b>${p.changedGames ?? "—"} · ${p.processedBytes != null ? fmtBytes(p.processedBytes) : "—"}</b></div>${saveFilesTable(p)}`; });
   $("#sv-backup").onclick = () => run(async () => { $("#sv-backup").disabled = true; try { await invoke("save_backup", { id: g.id, phase: "before" }); toast(t("saves.backupDone")); } finally { $("#sv-backup").disabled = false; } });
-  $("#sv-list").onclick = () => run(async () => { const list = await invoke("save_backups", { id: g.id }); modal(`<h2>${esc(t("saves.backups"))}</h2>${list.length ? `<div class="viewlist">${list.map((b) => `<div class="viewrow"><div><b>${esc(b.when)}</b><small>${b.locked ? "🔒" : ""}</small></div><button class="btn sec sm" data-restore="${esc(b.id)}">${esc(t("saves.restore"))}</button></div>`).join("")}</div>` : `<p class="dim">${esc(t("saves.none"))}</p>`}<div class="foot"><button class="btn sec" data-act="close">${esc(t("x.close"))}</button></div>`, true);
+  $("#sv-list").onclick = () => run(async () => { const list = await invoke("save_backups", { id: g.id }); modal(`<h2>${esc(t("saves.backups"))}</h2>${list.length ? `<div class="viewlist">${list.map((b) => `<div class="viewrow"><div><b>${esc(b.when)}</b><small>${b.locked ? ic("lock") : ""}</small></div><button class="btn sec sm" data-restore="${esc(b.id)}">${esc(t("saves.restore"))}</button></div>`).join("")}</div>` : `<p class="dim">${esc(t("saves.none"))}</p>`}<div class="foot"><button class="btn sec" data-act="close">${esc(t("x.close"))}</button></div>`, true);
     $$("[data-restore]").forEach((b) => (b.onclick = () => restoreBackup(g, b.dataset.restore))); });
   $("#sv-cloud").onclick = () => run(async () => { const r = await invoke("cloud_sync", { id: g.id }); toast(r.message || t("saves.cloudDone")); });
   $("#sv-add").onclick = () => run(async () => {
