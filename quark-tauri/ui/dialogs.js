@@ -256,9 +256,9 @@ function logModal() {
 }
 
 // ---------- Personnaliser : illustrations, notes, tags ----------
-function customizeModal(draft = false) {
+function customizeModal(draft = false, startTab = null) {
   const id = app.sel;
-  let tab = draft ? "images" : "meta";
+  let tab = startTab || (draft ? "images" : "meta");
   let draftFetched = false;
   let alive = true;
   let candidates = null;

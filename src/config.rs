@@ -1658,6 +1658,9 @@ pub struct Game {
     pub favorite: bool,
     /// Tags personnels (« coop », « détente »…) qui servent de catégories.
     pub tags: Vec<String>,
+    /// Échelle du logo dans la fiche, en pourcentage (50 à 200).
+    #[serde(default = "default_logo_scale")]
+    pub logo_scale: u8,
     /// Fiche Steam : développeur, genres, date de sortie, description courte.
     pub developer: String,
     pub genres: Vec<String>,
@@ -1679,6 +1682,14 @@ pub struct Game {
     /// « Valeurs par défaut des jeux ». Une clé absente est personnalisée.
     #[serde(default)]
     pub inherited: Vec<String>,
+}
+
+pub fn default_logo_scale() -> u8 {
+    100
+}
+
+pub fn clamp_logo_scale(value: u8) -> u8 {
+    value.clamp(50, 200)
 }
 
 impl Default for Game {
@@ -1713,6 +1724,7 @@ impl Default for Game {
             genres: Vec::new(),
             released: String::new(),
             description: String::new(),
+            logo_scale: default_logo_scale(),
             sessions: Vec::new(),
             installations: Vec::new(),
             active_installation: None,
@@ -4226,5 +4238,17 @@ mod tests {
         game.tabs.push(DetailTab::Log);
         game.refresh_inherited_touched(&settings, &["tabs".to_string()]);
         assert!(!game.inherits("tabs"));
+    }
+    #[test]
+    fn l_echelle_du_logo_est_bornee() {
+        assert_eq!(clamp_logo_scale(10), 50);
+        assert_eq!(clamp_logo_scale(100), 100);
+        assert_eq!(clamp_logo_scale(250), 200);
+    }
+
+    #[test]
+    fn un_jeu_sans_echelle_de_logo_charge_100() {
+        let game: Game = serde_json::from_str(r#"{"name":"Test","exe":"/bin/true"}"#).unwrap();
+        assert_eq!(game.logo_scale, 100);
     }
 }

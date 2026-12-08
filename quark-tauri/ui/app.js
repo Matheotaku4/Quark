@@ -100,6 +100,32 @@ function quitConfirm(payload) {
 
 let ctxGame = null;
 function closeContextMenu() { const m = $("#ctxmenu"); ctxGame = null; document.body.classList.remove("ctx-open"); if (m) { m.hidden = true; m.innerHTML = ""; } }
+function showLogoMenu(event, g) {
+  event.preventDefault();
+  ctxGame = g.id;
+  const m = $("#ctxmenu");
+  m.innerHTML = `<div class="ctxhead">${esc(g.name)}</div><button data-ctx="logo-scale">${ic("scaling")}<span>${esc(t("x.logoResize"))}</span></button>`;
+  m.hidden = false;
+  document.body.classList.add("ctx-open");
+  const r = m.getBoundingClientRect();
+  m.style.left = `${Math.min(event.clientX, innerWidth - r.width - 8)}px`;
+  m.style.top = `${Math.min(event.clientY, innerHeight - r.height - 8)}px`;
+}
+
+function logoScaleModal(g) {
+  const value = g.logoScale || 100;
+  modal(`<h2>${esc(t("x.logoResize"))}</h2><div class="dim">${esc(t("x.logoResizeHint"))}</div><div class="logosize"><img class="logo" id="logo-preview" src="${esc(g.logoUrl)}" alt="${esc(g.name)}" style="--logo-scale:${value / 100}"></div><input type="range" id="logo-scale" min="50" max="200" step="5" value="${value}"><div id="logo-scale-val" class="dim">${value} %</div><div class="foot"><button class="btn sec" data-act="close">${esc(t("add.cancel"))}</button><button class="btn" id="ok">${esc(t("x.save"))}</button></div>`);
+  const range = $("#logo-scale"), preview = $("#logo-preview"), label = $("#logo-scale-val");
+  range.oninput = () => {
+    preview.style.setProperty("--logo-scale", range.value / 100);
+    label.textContent = `${range.value} %`;
+  };
+  $("#ok").onclick = () => run(async () => {
+    setGame(await gameSet(g.id, { logo_scale: +range.value }));
+    closeModal(); renderAll(); toast(t("toast.saved"));
+  });
+}
+
 function showContextMenu(event, g) {
   event.preventDefault();
   ctxGame = g.id;
@@ -160,6 +186,7 @@ document.addEventListener("click", (e) => {
     if (!g) return;
     if (action.startsWith("status:")) return run(async () => { setGame(await invoke("set_status", { id: g.id, status: action.slice(7) })); renderList(); renderSheet(); });
     if (action === "open-folder") return run(() => invoke("open_folder", { id: g.id }));
+    if (action === "logo-scale") return logoScaleModal(g);
     app.sel = g.id;
     acts[action]?.();
     return;
@@ -219,6 +246,10 @@ document.addEventListener("click", (e) => {
   $$("details.menu[open]").forEach((d) => d.contains(e.target) || (d.open = false));
 });
 document.addEventListener("contextmenu", (e) => {
+  const logo = e.target.closest("#sheet .logo");
+  if (logo) { const g = game(app.sel); if (g) showLogoMenu(e, g); return; }
+  const title = e.target.closest("#sheet .gh-main h1");
+  if (title) { e.preventDefault(); customizeModal(false, "images"); return; }
   const row = e.target.closest("#list .row, #sheet .tile");
   if (!row || !row.dataset.id) return;
   const g = game(row.dataset.id); if (g) showContextMenu(e, g);
