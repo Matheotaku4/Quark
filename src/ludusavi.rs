@@ -86,26 +86,21 @@ pub fn write_config(
     let entry = games[index]
         .as_mapping_mut()
         .ok_or_else(|| "configuration Ludusavi : entrée invalide".to_string())?;
+    // Le schéma Ludusavi attend des listes pour winePrefix et installDir.
+    // Écrire une chaîne, ou le champ inexistant « executables », fait échouer
+    // le chargement de la configuration : Ludusavi sort alors avec le code 2.
     entry.insert(
         serde_yaml_ng::Value::from("winePrefix"),
-        serde_yaml_ng::Value::from(game.wine_prefix_path(settings).display().to_string()),
-    );
-    let install_dir = game
-        .active_installation()
-        .and_then(|installation| installation.path.clone())
-        .map(PathBuf::from)
-        .or_else(|| game.exe_path().parent().map(Path::to_path_buf))
-        .unwrap_or_default();
-    entry.insert(
-        serde_yaml_ng::Value::from("installDir"),
-        serde_yaml_ng::Value::from(install_dir.display().to_string()),
-    );
-    entry.insert(
-        serde_yaml_ng::Value::from("executables"),
         serde_yaml_ng::Value::Sequence(vec![serde_yaml_ng::Value::from(
-            game.exe_path().display().to_string(),
+            game.wine_prefix_path(settings).display().to_string(),
         )]),
     );
+    entry.insert(
+        serde_yaml_ng::Value::from("integration"),
+        serde_yaml_ng::Value::from("extend"),
+    );
+    entry.remove(serde_yaml_ng::Value::from("installDir"));
+    entry.remove(serde_yaml_ng::Value::from("executables"));
     let yaml = serde_yaml_ng::to_string(&config)
         .map_err(|_| "configuration Ludusavi impossible à sérialiser".to_string())?;
     std::fs::write(&path, yaml).map_err(|_| "configuration Ludusavi non écrite".to_string())
@@ -200,8 +195,12 @@ mod tests {
         write_config(&root.join("ludusavi"), &save_root, &game, &settings).unwrap();
         let text = std::fs::read_to_string(root.join("ludusavi/config.yaml")).unwrap();
         assert!(text.contains("path:"));
-        assert!(text.contains("winePrefix:"));
         assert!(text.contains("Hades"));
+        let value: serde_yaml_ng::Value = serde_yaml_ng::from_str(&text).unwrap();
+        let entry = &value["customGames"][0];
+        assert!(entry["winePrefix"].is_sequence());
+        assert_eq!(entry["integration"].as_str(), Some("extend"));
+        assert!(entry.get("executables").is_none());
         let _ = std::fs::remove_dir_all(root);
     }
 

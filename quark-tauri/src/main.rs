@@ -1399,6 +1399,58 @@ fn duplicate_game<'a>(library: &'a Library, exe: &Path) -> Option<&'a Game> {
 }
 
 #[tauri::command]
+fn add_game_for_installer(
+    state: State<'_, AppState>,
+    name: String,
+    installer: String,
+) -> Result<GameDto, String> {
+    let path = PathBuf::from(installer.trim());
+    if !path.is_absolute() {
+        return Err("Choisis un chemin absolu pour l'installateur.".to_string());
+    }
+    let metadata = path
+        .symlink_metadata()
+        .map_err(|_| "Installateur introuvable.".to_string())?;
+    if metadata.file_type().is_symlink() {
+        return Err("Un lien symbolique ne peut pas servir d'installateur.".to_string());
+    }
+    if !metadata.is_file() {
+        return Err("L'installateur n'est pas un fichier.".to_string());
+    }
+    installer::kind(&path)?;
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("Choisissez un nom pour le jeu.".to_string());
+    }
+    let mut library = lock(&state.library);
+    let settings = library.settings.clone();
+    let mut game = Game::new(name, "");
+    game.args = settings.default_args.clone();
+    game.proton = settings
+        .default_proton
+        .clone()
+        .map(ProtonMode::Runtime)
+        .unwrap_or_default();
+    game.prefix = settings.default_prefix.clone();
+    game.anticheat = settings.default_anticheat;
+    game.launch = settings.default_launch.clone();
+    game.umu = settings.default_umu;
+    game.proton_log = settings.default_proton_log;
+    game.env = settings.default_env.clone();
+    game.tabs = settings.default_tabs.clone();
+    game.refresh_inherited(&settings);
+    let id = game.id.clone();
+    library.games.push(game);
+    persist(&state, &mut library)?;
+    Ok(game_dto(
+        library.get(&id).unwrap(),
+        &settings,
+        false,
+        None,
+    ))
+}
+
+#[tauri::command]
 fn add_game(state: State<'_, AppState>, name: String, exe: String) -> Result<GameDto, String> {
     let exe = exe.trim().to_string();
     if exe.is_empty() {
@@ -2988,6 +3040,7 @@ fn main() {
             set_notes,
             update_game,
             add_game,
+            add_game_for_installer,
             recomp_install,
             remove_game,
             remove_games,
@@ -3047,6 +3100,7 @@ fn main() {
             providers::epic_overlay_status,
             providers::epic_overlay_install,
             providers::provider_install,
+            providers::provider_install_info,
             providers::provider_cancel,
             providers::provider_uninstall,
             providers::provider_adopt,

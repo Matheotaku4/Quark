@@ -299,6 +299,7 @@ pub fn patch_game_raw(
     let mut next: Game =
         serde_json::from_value(current).map_err(|error| format!("Réglage invalide : {error}"))?;
     next.refresh_inherited_touched(&settings, &touched);
+    next.normalize_installations();
     *library
         .get_mut(&id)
         .ok_or_else(|| "Jeu introuvable".to_string())? = next;

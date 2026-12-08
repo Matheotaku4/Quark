@@ -3,6 +3,7 @@ fn main() {
         tauri_build::Attributes::new().app_manifest(tauri_build::AppManifest::new().commands(&[
             "activate_installation",
             "add_game",
+            "add_game_for_installer",
             "artwork_candidates",
             "artwork_choose",
             "artwork_fetch",
@@ -58,6 +59,7 @@ fn main() {
             "provider_disconnect",
             "provider_ensure_covers",
             "provider_install",
+            "provider_install_info",
             "provider_login",
             "provider_save_credentials",
             "provider_test_credentials",

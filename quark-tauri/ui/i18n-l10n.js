@@ -68,7 +68,6 @@ const L10N = {
   "Nexus Mods API key (optional)": ["Clave API de Nexus Mods (opcional)", "Nexus Mods API-Schlüssel (optional)", "Chave API do Nexus Mods (opcional)", "Ключ API Nexus Mods (необязательно)"],
   "No game matches this search.": ["Ningún juego coincide con esta búsqueda.", "Kein Spiel entspricht dieser Suche.", "Nenhum jogo corresponde a esta pesquisa.", "Ни одна игра не соответствует поиску."],
   "No mod installed.": ["Ningún mod instalado.", "Kein Mod installiert.", "Nenhum mod instalado.", "Моды не установлены."],
-  "No mods found for this game. Check the sources in the game settings.": ["No se encontraron mods para este juego. Revisa las fuentes en los ajustes del juego.", "Keine Mods für dieses Spiel gefunden. Prüfe die Quellen in den Spieleinstellungen.", "Nenhum mod encontrado para este jogo. Verifica as fontes nas definições do jogo.", "Моды для этой игры не найдены. Проверьте источники в настройках игры."],
   "No port matches this search.": ["Ningún port coincide con esta búsqueda.", "Kein Port entspricht dieser Suche.", "Nenhum port corresponde a esta pesquisa.", "Ни один порт не соответствует поиску."],
   "Notification area": ["Área de notificación", "Benachrichtigungsbereich", "Área de notificação", "Область уведомлений"],
   "Only while playing.": ["Solo durante una partida.", "Nur während des Spiels.", "Apenas durante o jogo.", "Только во время игры."],

@@ -741,23 +741,49 @@ fn nexus_items(client: &Client, game: &Game, key: &str) -> Result<Vec<ModItem>, 
     } else {
         game.mod_sources.nexus.trim().to_string()
     };
-    let response = client
-        .get(format!(
-            "https://api.nexusmods.com/v1/games/{domain}/mods/latest_added.json"
-        ))
-        .header("apikey", key)
-        .send()
-        .map_err(|error| format!("Nexus Mods injoignable : {error}"))?;
-    if !response.status().is_success() {
-        return Err(format!(
-            "Nexus Mods a répondu {} pour {domain}",
-            response.status().as_u16()
-        ));
+    // L'API v1 ne pagine pas : chaque flux ne renvoie que 10 mods. Croiser
+    // les nouveautés, les tendances et les mises à jour donne un catalogue
+    // assez large pour que la recherche par source soit utile.
+    let mut items = Vec::new();
+    let mut errors = Vec::new();
+    for endpoint in ["latest_added", "trending", "latest_updated"] {
+        let response = client
+            .get(format!(
+                "https://api.nexusmods.com/v1/games/{domain}/mods/{endpoint}.json"
+            ))
+            .header("apikey", key)
+            .send()
+            .map_err(|error| format!("Nexus Mods injoignable : {error}"))?;
+        if !response.status().is_success() {
+            errors.push(format!(
+                "Nexus Mods a répondu {} pour {domain}",
+                response.status().as_u16()
+            ));
+            continue;
+        }
+        let text = response
+            .text()
+            .map_err(|error| format!("Nexus Mods illisible : {error}"))?;
+        match parse_nexus_mods(&text, &domain) {
+            Ok(mut chunk) => items.append(&mut chunk),
+            Err(error) => errors.push(error),
+        }
     }
-    let text = response
-        .text()
-        .map_err(|error| format!("Nexus Mods illisible : {error}"))?;
-    let mut items = parse_nexus_mods(&text, &domain)?;
+    if items.is_empty() {
+        return Err(if errors.is_empty() {
+            "Nexus Mods n'a renvoyé aucun mod.".to_string()
+        } else {
+            errors.join(" · ")
+        });
+    }
+    let mut seen = std::collections::HashSet::new();
+    items.retain(|item| seen.insert(item.url.clone()));
+    items.sort_by(|a, b| {
+        b.score
+            .cmp(&a.score)
+            .then_with(|| b.downloads.cmp(&a.downloads))
+            .then_with(|| a.name.cmp(&b.name))
+    });
     items.truncate(MAX_ITEMS_PER_SOURCE);
     Ok(items)
 }
@@ -1213,7 +1239,7 @@ fn download_to(client: &Client, url: &str, path: &Path) -> Result<(), String> {
         .map_err(|error| format!("téléchargement du mod impossible : {error}"))?;
     if !response.status().is_success() {
         return Err(format!(
-            "Thunderstore a répondu {}",
+            "le serveur du mod a répondu {}",
             response.status().as_u16()
         ));
     }

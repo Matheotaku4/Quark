@@ -119,7 +119,7 @@ function renderGame(g) {
       <div class="gh-art" style="${art ? `background-image:url('${esc(art)}')` : ""}"></div>${art ? "" : `<span class="gh-mono">${esc(g.monogram)}</span>`}<div class="gh-fade"></div>
       <div class="gh-top">${document.body.classList.contains("grid") ? `<button class="btn sec sm back" data-act="back">${ic("back")}${esc(t("x.back"))}</button>` : ""}<span id="pdb"></span><span class="sp"></span>${placement ? "" : actions}</div>
       <div class="gh-main">
-        ${g.logoUrl ? `<img class="logo" src="${esc(g.logoUrl)}" alt="${esc(g.name)}">` : `<h1>${esc(g.name)}</h1>`}
+        ${g.logoUrl ? `<span class="logo-wrap" id="logo-wrap">${["nw", "n", "ne", "e", "se", "s", "sw", "w"].map((dir) => `<span class="logo-handle" data-dir="${dir}" title="${esc(t("x.logoResizeHint"))}"></span>`).join("")}<img class="logo" src="${esc(g.logoUrl)}" alt="${esc(g.name)}" draggable="false"></span>` : `<h1>${esc(g.name)}</h1>`}
         <div class="act">
           <button class="play${live ? " run" : ""}" data-act="play">${ic(live ? "stop" : "play")}${esc(t(live ? (r.stopping ? "detail.stopping" : "detail.stop") : "detail.play"))}</button>
           ${live ? `<span class="clock" data-live="${g.id}">${clock(elapsed(g.id))}</span>` : ""}${placement ? actions : ""}
@@ -131,6 +131,64 @@ function renderGame(g) {
     <div class="gb"><div class="gcol"><div class="tabs">${tabs.map(([k, l]) => `<button data-tab="${k}" class="${app.tab === k ? "on" : ""}">${esc(t(l))}</button>`).join("")}</div><div id="tabc"></div></div>
       <aside class="ov" id="ov"></aside></div></div>`;
 }
+function bindLogoResize(g) {
+  const wrap = $("#logo-wrap");
+  if (!wrap) return;
+  const img = wrap.querySelector(".logo");
+  let drag = null;
+  const clamp = (value) => Math.max(50, Math.min(200, Math.round(value)));
+  const apply = (value) => {
+    wrap.style.setProperty("--logo-scale", value / 100);
+    wrap.dataset.scale = String(value);
+  };
+  const finish = () => {
+    if (!drag) return;
+    const moved = drag.moved;
+    drag = null;
+    wrap.classList.remove("editing");
+    document.body.classList.remove("logo-resizing");
+    if (!moved) return;
+    const value = Number(wrap.dataset.scale) || g.logoScale || 100;
+    gameSet(g.id, { logo_scale: value })
+      .then((updated) => { g.logoScale = updated.logoScale; toast(t("toast.saved")); })
+      .catch((error) => toast(String(error), true));
+  };
+  const move = (event) => {
+    if (!drag) return;
+    const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
+    if (Math.abs(dx) + Math.abs(dy) > 2) drag.moved = true;
+    let sx = 1, sy = 1;
+    if (drag.dir.includes("e")) sx = (drag.w + dx) / drag.w;
+    if (drag.dir.includes("w")) sx = (drag.w - dx) / drag.w;
+    if (drag.dir.includes("s")) sy = (drag.h + dy) / drag.h;
+    if (drag.dir.includes("n")) sy = (drag.h - dy) / drag.h;
+    const ratio = drag.dir.length === 2 ? (sx + sy) / 2 : (drag.dir === "e" || drag.dir === "w" ? sx : sy);
+    apply(clamp(drag.scale * ratio));
+  };
+  wrap.querySelectorAll(".logo-handle").forEach((handle) => {
+    handle.addEventListener("pointerdown", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const rect = img.getBoundingClientRect();
+      drag = { dir: handle.dataset.dir, x: event.clientX, y: event.clientY, w: rect.width, h: rect.height, scale: (g.logoScale || 100) / 100, moved: false };
+      wrap.classList.add("editing");
+      document.body.classList.add("logo-resizing");
+      handle.setPointerCapture?.(event.pointerId);
+    });
+  });
+  wrap.addEventListener("pointermove", move);
+  wrap.addEventListener("pointerup", finish);
+  wrap.addEventListener("pointercancel", finish);
+}
+
+function startLogoResize() {
+  const wrap = $("#logo-wrap");
+  if (!wrap) return;
+  wrap.classList.add("editing");
+  wrap.scrollIntoView({ block: "center", behavior: "smooth" });
+  toast(t("x.logoResizeHint"));
+}
+
 function weeks(g) {
   const w = new Array(12).fill(0), now = Date.now() / 1000;
   for (const s of g.sessions) { const i = 11 - Math.floor((now - s.start) / 604800); if (i >= 0 && i < 12) w[i] += s.secs; }
@@ -197,7 +255,7 @@ function renderTab(g) {
   if (app.tab === "notes") return renderNotesTab(g);
   if (app.tab === "launch") return renderLaunchTab(g);
   if (app.tab === "log") return loadLogTab(g);
-  if (app.tab === "mods") return renderMods(g);
+  if (app.tab === "mods") { box.innerHTML = renderMods(g); if (app.mods.report) bindMods(g, app.mods.report); return; }
   if (app.tab === "overview") return renderOverviewTab(g);
   const w = weeks(g), max = Math.max(1, ...w), list = g.sessions.slice().reverse().slice(0, 40);
   box.innerHTML = `<div class="sec0"><h3>${esc(t("x.weeks"))}<span>${esc(hm(w[11]))}</span></h3><div class="bars">${w.map((v, i) => `<i class="${i === 11 ? "now " : ""}${v ? "v" : ""}" style="height:${Math.max(6, (v / max) * 100)}%" title="${hm(v)}"></i>`).join("")}</div></div>
@@ -232,6 +290,34 @@ function renderNotesTab(g) {
   $("#notes-save").onclick = () => run(async () => { await invoke("set_notes", { id: g.id, notes: $("#game-notes").value }); g.notes = $("#game-notes").value; toast(t("toast.saved")); });
 }
 
+function installerFlow(g, path) {
+  return new Promise((resolve) => {
+    const type = path.toLowerCase().endsWith(".msi") ? "MSI" : "EXE";
+    modal(`<h2>${esc(t("installer.confirm"))}</h2><div class="kv"><span>${esc(t("installer.file"))}</span><b class="path">${esc(path)}</b></div><div class="kv"><span>${esc(t("launch.prefix"))}</span><b class="path">${esc(g.prefix)}</b></div><div class="kv"><span>Runtime</span><b>${esc(g.proton)}</b></div><div class="kv"><span>Type</span><b>${esc(type)}</b></div><div class="foot"><button class="btn sec" id="installer-abort">${esc(t("add.cancel"))}</button><button class="btn" id="ok">${esc(t("installer.run"))}</button></div>`, true);
+    $("#installer-abort").onclick = () => { closeModal(); resolve(null); };
+    $("#ok").onclick = () => {
+      modal(`<h2>${esc(t("installer.title"))}</h2><p>${esc(t("installer.running"))}</p><div class="foot"><button class="btn sec" id="installer-cancel">${esc(t("installer.cancel"))}</button></div>`, true);
+      $("#installer-cancel").onclick = () => invoke("installer_cancel", { id: g.id }).catch((error) => toast(String(error), true));
+      invoke("installer_run", { id: g.id, path }).then((result) => {
+        const ok = result.exitCode === 0;
+        modal(`<h2>${esc(t(ok ? "installer.done" : "installer.failed"))}</h2><div class="kv"><span>Code</span><b>${result.exitCode}</b></div><div class="kv"><span>${esc(L("Durée", "Duration"))}</span><b>${result.durationSecs}s</b></div><div class="foot l"><button class="btn sec sm" id="installer-log">${ic("log")}${esc(t("installer.openLog"))}</button><button class="btn sm" id="installer-exe">${ic("folder")}${esc(t("installer.chooseExe"))}</button><button class="btn sec" id="installer-close">${esc(t("x.close"))}</button></div>`, true);
+        $("#installer-log").onclick = () => invoke("open_url", { target: result.log }).catch((error) => toast(String(error), true));
+        $("#installer-close").onclick = () => { closeModal(); resolve(null); };
+        $("#installer-exe").onclick = () => run(async () => {
+          const exe = await invoke("pick_executable");
+          if (!exe) return;
+          const updated = await invoke("patch_game_raw", { id: g.id, patch: { exe } });
+          closeModal();
+          resolve(updated);
+        });
+      }).catch((error) => {
+        modal(`<h2>${esc(t("installer.failed"))}</h2><p class="desc">${esc(String(error))}</p><div class="foot"><button class="btn sec" id="installer-close">${esc(t("x.close"))}</button></div>`, true);
+        $("#installer-close").onclick = () => { closeModal(); resolve(null); };
+      });
+    };
+  });
+}
+
 function renderLaunchTab(g) {
   const opts = [g.launch.gamemode && "GameMode", g.launch.mangohud && "MangoHud", g.launch.gamescope && `gamescope ${g.launch.gamescope_width}×${g.launch.gamescope_height}`, g.launch.prime && "PRIME", g.launch.gamescope_fsr && "FSR", g.umu && "umu"].filter(Boolean);
   $("#tabc").innerHTML = `<div class="sec0"><h3>${esc(t("tab.launch"))}</h3><div class="kv"><span>Runtime</span><b>${esc(g.proton)}</b></div><div class="kv"><span>${esc(t("launch.prefix"))}</span><b class="path">${esc(g.prefix)}</b></div>
@@ -239,7 +325,6 @@ function renderLaunchTab(g) {
     <div class="kv"><span>${esc(t("launch.anticheat"))}</span><b>${esc(g.anticheat || "—")}</b></div>
     <div class="kv"><span>${esc(t("launch.env"))}</span><b>${esc(g.env.length ? g.env.map((e) => e.name).join(", ") : "—")}</b></div>
     <div class="foot l"><button class="btn sec sm" data-act="gsettings">${ic("gear")}${esc(t("x.settingsGame"))}</button><button class="btn sec sm" data-act="open-folder">${ic("folder")}${esc(t("detail.openFolder"))}</button><button class="btn sec sm" id="game-verify">${ic("search")}${esc(t("maint.verify"))}</button><button class="btn sec sm" id="game-clear-cache">${ic("trash")}${esc(t("maint.clearCache"))}</button></div><div id="verify-out"></div></div>
-    <div class="sec0"><h3>${esc(t("installer.title"))}</h3><p class="hint">${esc(t("installer.hint"))}</p><div class="foot l"><button class="btn sec sm" id="installer-pick">${ic("play")}${esc(t("installer.run"))}</button></div></div>
     ${renderSavesPanel(g)}`;
   bindSavesPanel(g);
   const verify = $("#game-verify");
@@ -252,30 +337,6 @@ function renderLaunchTab(g) {
     if (!confirm(t("maint.confirmCache"))) return;
     await invoke("maintenance_clear_cache", { id: g.id });
     toast(t("maint.cleared"));
-  });
-  const pick = $("#installer-pick");
-  if (pick) pick.onclick = () => run(async () => {
-    const path = await invoke("pick_executable");
-    if (!path) return;
-    const type = path.toLowerCase().endsWith(".msi") ? "MSI" : "EXE";
-    modal(`<h2>${esc(t("installer.confirm"))}</h2><div class="kv"><span>${esc(t("installer.file"))}</span><b class="path">${esc(path)}</b></div><div class="kv"><span>${esc(t("launch.prefix"))}</span><b class="path">${esc(g.prefix)}</b></div><div class="kv"><span>Runtime</span><b>${esc(g.proton)}</b></div><div class="kv"><span>Type</span><b>${esc(type)}</b></div>${foot(t("installer.run"))}`, true);
-    $("#ok").onclick = () => run(async () => {
-      modal(`<h2>${esc(t("installer.title"))}</h2><p>${esc(t("installer.running"))}</p><div class="foot"><button class="btn sec" id="installer-cancel">${esc(t("installer.cancel"))}</button></div>`, true);
-      $("#installer-cancel").onclick = () => run(() => invoke("installer_cancel", { id: g.id }));
-      const result = await invoke("installer_run", { id: g.id, path });
-      const ok = result.exitCode === 0;
-      modal(`<h2>${esc(t(ok ? "installer.done" : "installer.failed"))}</h2><div class="kv"><span>Code</span><b>${result.exitCode}</b></div><div class="kv"><span>${esc(L("Durée", "Duration"))}</span><b>${result.durationSecs}s</b></div><div class="foot l"><button class="btn sec sm" id="installer-log">${ic("log")}${esc(t("installer.openLog"))}</button><button class="btn sm" id="installer-exe">${ic("folder")}${esc(t("installer.chooseExe"))}</button><button class="btn sec" data-act="close">${esc(t("x.close"))}</button></div>`, true);
-      $("#installer-log").onclick = () => run(() => invoke("open_url", { target: result.log }));
-      $("#installer-exe").onclick = () => run(async () => {
-        const exe = await invoke("pick_executable");
-        if (!exe) return;
-        setGame(await invoke("patch_game_raw", { id: g.id, patch: { exe } }));
-        app.data = await invoke("bootstrap_data");
-        closeModal();
-        renderAll();
-        toast(t("installer.exeUpdated"));
-      });
-    });
   });
 }
 
@@ -313,6 +374,7 @@ async function loadMedia(g) {
 function openImage(url) {
   if (!url) return;
   modal(`<div class="lightbox"><img src="${esc(url)}" alt=""></div><div class="foot"><button class="btn sec" data-act="close">${esc(t("x.close"))}</button></div>`, true);
+  $("#modal .modal")?.classList.add("viewer");
 }
 
 const MEDIA_VOLUME_DEFAULT = 0.8;
@@ -546,7 +608,7 @@ function renderSheet() {
       : `<div class="empty"><h2>${esc(t("empty.title"))}</h2><p>${esc(t("empty.subtitle"))}</p><button class="btn" data-act="add">${esc(t("empty.add"))}</button></div>`;
     return;
   }
-  el.innerHTML = renderGame(g); renderOverview(g); renderTab(g); loadExtras(g);
+  el.innerHTML = renderGame(g); bindLogoResize(g); renderOverview(g); renderTab(g); loadExtras(g);
 }
 function renderAll() { renderTop(); renderSide(); renderList(); renderSheet(); renderLoadError(); QuarkDeck.refocus(); }
 function updateSelection() {

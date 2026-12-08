@@ -8,6 +8,7 @@
   "permissions": [
     "allow-activate-installation",
     "allow-add-game",
+    "allow-add-game-for-installer",
     "allow-artwork-candidates",
     "allow-artwork-choose",
     "allow-artwork-fetch",
@@ -62,6 +63,7 @@
     "allow-provider-disconnect",
     "allow-provider-ensure-covers",
     "allow-provider-install",
+    "allow-provider-install-info",
     "allow-provider-login",
     "allow-provider-save-credentials",
     "allow-provider-test-credentials",

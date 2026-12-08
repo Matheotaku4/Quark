@@ -50,7 +50,7 @@ function tabsDef() {
       secretk("rawg_api_key", t("rawg.key"), t("rawg.keyHint")), `<a class="btn sec sm" data-open="https://rawg.io/apidocs">RAWG API</a>`,
       textk("igdb_client_id", t("igdb.clientId"), t("igdb.clientIdHint"), "", false),
       secretk("igdb_client_secret", t("igdb.clientSecret"), t("igdb.clientSecretHint")), `<a class="btn sec sm" data-open="https://api-docs.igdb.com/#account-creation">IGDB API</a>`,
-      secretk("nexus_api_key", L("Clé API Nexus Mods (facultative)", "Nexus Mods API key (optional)"), L("Nécessaire pour l'onglet Mods via Nexus. Stockée dans la configuration locale.", "Needed for the Mods tab through Nexus. Stored in the local configuration.")), `<a class="btn sec sm" data-open="https://www.nexusmods.com/users/myaccount?tab=api">Nexus API</a>`,
+      secretk("nexus_api_key", L("Clé API Nexus Mods (facultative)", "Nexus Mods API key (optional)"), L("Nécessaire pour l'onglet Mods via Nexus. Stockée dans la configuration locale.", "Needed for the Mods tab through Nexus. Stored in the local configuration.")), `<button class="btn sec sm" data-nexus-key>Nexus API</button>`,
       selk("language", L("Langue des métadonnées", "Metadata language"), STEAM_LANGS), textk("country", L("Pays de la boutique", "Store country"), "", "FR", false)), card(L("Cache", "Cache"), `<button class="btn sec sm" data-open="${esc(app.data.dataDir)}">${ic("folder")}${esc(t("settings.openFolder"))}</button>`)],
     saves: () => [
       card(L("Ludusavi", "Ludusavi"),
@@ -155,6 +155,26 @@ function renderSettings() {
   return `<div class="settings"><nav class="snav"><input type="search" id="sq" placeholder="${esc(L("Rechercher un réglage…", "Search settings…"))}" value="${esc(app.sq)}">
     ${STABS.map(([id, fr, en]) => `<button data-stab="${id}" class="${!q && app.stab === id ? "on" : ""}">${esc(L(fr, en))}</button>`).join("")}</nav><div class="sbody"><h2>${esc(q ? t("x.search") : L(...STABS.find((x) => x[0] === app.stab).slice(1)))}</h2>${body}</div></div>`;
 }
+function nexusKeyModal() {
+  modal(`<h2>Nexus Mods</h2><p class="desc">${esc(t("mods.nexusHint"))}</p>
+    <label class="fl"><span>${esc(t("mods.nexusKey"))}</span><input type="password" id="nexus-key-input" autocomplete="off" spellcheck="false" placeholder="${app.cfg.nexus_api_key_set ? esc(t("secret.configured")) : ""}"></label>
+    <div class="foot l"><button class="btn sec sm" data-open="https://www.nexusmods.com/users/myaccount?tab=api">${ic("ext")}${esc(t("mods.nexusOpen"))}</button></div>
+    ${foot(t("x.save"))}`, true);
+  $("#ok").onclick = () => run(async () => {
+    const key = $("#nexus-key-input").value.trim();
+    if (!key) return toast(t("mods.nexusRequired"), true);
+    await cfgSet({ nexus_api_key: key });
+    clearCaches();
+    app.mods = { id: null, loading: false, report: null, error: null, installing: null };
+    closeModal();
+    const selected = game(app.sel);
+    await providersLoad(true).catch(() => {});
+    if (app.view === "settings") renderSheetKeepScroll();
+    else if (selected && app.tab === "mods") loadMods(selected, true);
+    toast(t("mods.nexusSaved"));
+  });
+}
+
 function bindSettings() {
   const root = $("#sheet");
   bindModel(root, app.cfg, (k) => {

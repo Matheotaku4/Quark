@@ -778,6 +778,55 @@ fn emit_install_progress(
     );
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderInstallInfoDto {
+    title: String,
+    destination: String,
+    size: Option<u64>,
+}
+
+#[tauri::command]
+pub async fn provider_install_info(
+    state: State<'_, AppState>,
+    provider: String,
+    product_id: String,
+    destination: Option<String>,
+) -> Result<ProviderInstallInfoDto, String> {
+    let key = provider_key(&provider, &product_id)?;
+    let (record, settings) = {
+        let library = lock(&state.library);
+        let record = library
+            .provider_library
+            .games
+            .iter()
+            .find(|game| game.key == key)
+            .cloned()
+            .ok_or_else(|| "Jeu de boutique introuvable.".to_string())?;
+        (record, library.settings.clone())
+    };
+    let destination = destination
+        .as_deref()
+        .map(config::expand_tilde)
+        .filter(|path| !path.trim().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| install_destination(&settings));
+    let provider_kind = key.provider;
+    let product = key.product_id.clone();
+    let size = tauri::async_runtime::spawn_blocking(move || match provider_kind {
+        Provider::Epic => legendary::epic_install_size(&product),
+        Provider::Gog => gog::gog_install_size(&product),
+        _ => Ok(None),
+    })
+    .await
+    .map_err(|error| error.to_string())??;
+    Ok(ProviderInstallInfoDto {
+        title: record.title,
+        destination: destination.display().to_string(),
+        size,
+    })
+}
+
 #[tauri::command]
 pub async fn provider_install(
     app: AppHandle,
@@ -1017,8 +1066,17 @@ pub async fn provider_install(
     match result {
         Ok(installed) => {
             let installed = preserve_provider_link(installed, &record);
-            let quark_game_id = installed.quark_game_id.clone();
             update_provider_record(&state, &key, installed)?;
+            // Une installation réussie doit apparaître directement dans la
+            // bibliothèque Quark : l'adoption manuelle reste possible en cas
+            // d'échec, mais elle ne doit plus être une étape obligatoire.
+            let _ = adopt_provider_game(&state, &key);
+            let quark_game_id = lock(&state.library)
+                .provider_library
+                .games
+                .iter()
+                .find(|game| game.key == key)
+                .and_then(|game| game.quark_game_id.clone());
             let mut final_progress = lock(&progress).clone();
             final_progress.percent = Some(100.0);
             final_progress.stage = "Installation terminée".to_string();
@@ -1229,13 +1287,7 @@ fn link_existing_game(
     })
 }
 
-#[tauri::command]
-pub fn provider_adopt(
-    state: State<'_, AppState>,
-    provider: String,
-    product_id: String,
-) -> Result<GameDto, String> {
-    let key = provider_key(&provider, &product_id)?;
+fn adopt_provider_game(state: &AppState, key: &ProviderGameKey) -> Result<GameDto, String> {
     let (record, settings) = {
         let library = lock(&state.library);
         (
@@ -1243,7 +1295,7 @@ pub fn provider_adopt(
                 .provider_library
                 .games
                 .iter()
-                .find(|game| game.key == key)
+                .find(|game| &game.key == key)
                 .cloned()
                 .ok_or_else(|| "Jeu de boutique introuvable.".to_string())?,
             library.settings.clone(),
@@ -1266,7 +1318,7 @@ pub fn provider_adopt(
                 .get(AssetKind::Cover)
                 .is_none_or(|path| !path.exists())
             {
-                if let Some(cover) = providers::covers::cached(&key) {
+                if let Some(cover) = providers::covers::cached(key) {
                     game.artwork.set(AssetKind::Cover, cover);
                 }
             }
@@ -1292,10 +1344,15 @@ pub fn provider_adopt(
         game.launch = settings.default_launch.clone();
         game.proton_log = settings.default_proton_log;
         game.umu = settings.default_umu;
-        game.env = settings.default_env.clone();
+        game.env = settings
+            .default_env
+            .iter()
+            .filter(|var| var.name != config::DLL_OVERRIDES_VAR)
+            .cloned()
+            .collect();
         game.tabs = settings.default_tabs.clone();
         game.refresh_inherited(&settings);
-        if let Some(cover) = providers::covers::cached(&key) {
+        if let Some(cover) = providers::covers::cached(key) {
             game.artwork.set(AssetKind::Cover, cover);
         }
         let id = game.id.clone();
@@ -1306,13 +1363,13 @@ pub fn provider_adopt(
         .provider_library
         .games
         .iter_mut()
-        .find(|game| game.key == key)
+        .find(|game| &game.key == key)
     {
         record.quark_game_id = Some(id.clone());
     }
     library.migrate_installations();
-    library.activate_provider_installation(&id, &key);
-    persist(&state, &mut library)?;
+    library.activate_provider_installation(&id, key);
+    persist(state, &mut library)?;
     let game = library
         .get(&id)
         .ok_or_else(|| "Jeu introuvable.".to_string())?;
@@ -1324,6 +1381,16 @@ pub fn provider_adopt(
         run.is_some(),
         run.map(|run| run.label.clone()),
     ))
+}
+
+#[tauri::command]
+pub fn provider_adopt(
+    state: State<'_, AppState>,
+    provider: String,
+    product_id: String,
+) -> Result<GameDto, String> {
+    let key = provider_key(&provider, &product_id)?;
+    adopt_provider_game(&state, &key)
 }
 
 #[cfg(test)]

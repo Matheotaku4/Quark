@@ -11,11 +11,14 @@ function load() {
     MOD_COLORS: { thunderstore: "#1", gamebanana: "#2", nexus: "#3" },
     esc: (value) => String(value ?? ""),
     L: (fr) => fr,
-    t: (key) => key,
+    t: (key) => ({ "mods.empty": "Aucun mod trouvé pour ce jeu.", "mods.noMatch": "Aucun mod ne correspond à cette recherche." }[key] || key),
+    norm: (value) => String(value ?? "").toLowerCase(),
     ic: () => "<svg></svg>",
     locale: () => "fr",
     bt: (error) => String(error),
     document: { addEventListener() {} },
+    clearTimeout, setTimeout,
+    $$: () => [],
     invoke: async () => { throw new Error("invoke non configuré"); },
   };
   vm.runInNewContext(source, context);
@@ -84,7 +87,7 @@ test("un mod déjà installé propose la désinstallation", () => {
 
 test("renderTab demande le rendu des mods et non un chargement silencieux", () => {
   const source = readFileSync(new URL("../quark-tauri/ui/library.js", import.meta.url), "utf8");
-  assert.match(source, /app\.tab === "mods"\) return renderMods\(g\)/);
+  assert.match(source, /app\.tab === "mods"\).*renderMods\(g\)/s);
 });
 
 test("un mod GameBanana propose Télécharger", () => {
