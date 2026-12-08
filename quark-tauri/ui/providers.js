@@ -538,29 +538,53 @@ async function installProviderModal(provider, productId) {
     <div id="pv-install-info" class="dim">${esc(t("log.loading"))}</div>
     <label class="fl"><span>${esc(t("pv.destination"))}</span><input type="text" id="pv-dest" value="${esc(app.cfg.default_install_dir || "~/Games")}" placeholder="~/Games"></label>
     ${foot(t("pv.install"))}`);
+  const ok = $("#ok");
+  if (ok) { ok.disabled = true; ok.textContent = t("pv.estimating"); }
   $("#ok").onclick = () => {
     const destination = $("#pv-dest")?.value || null;
     closeModal(); toast(t("pv.installStarted"));
     invoke("provider_install", { provider, productId, destination })
-      .then(() => providersLoad(true))
-      .then(() => { if (app.view === "mygames") renderSheetKeepScroll(); })
+      .then(async (data) => {
+        app.pv.data = data || app.pv.data;
+        app.data = await invoke("bootstrap_data").catch(() => app.data);
+        const record = (data?.games || []).find((item) => item.provider === provider && item.productId === productId);
+        if (record?.quarkGameId && game(record.quarkGameId)) {
+          app.view = "library"; app.open = true; renderAll(); select(record.quarkGameId);
+        } else {
+          await providersLoad(true);
+          if (app.view === "mygames") renderSheetKeepScroll();
+        }
+      })
       .catch((e) => toast(String(e), true));
   };
   const info = await invoke("provider_install_info", { provider, productId, destination: null }).catch(() => null);
   const box = $("#pv-install-info");
   if (!box) return;
-  if (!info) { box.textContent = t("pv.installInfoUnavailable"); return; }
+  if (!info) { box.textContent = t("pv.installInfoUnavailable"); if (ok) ok.textContent = t("pv.sizeUnavailable"); return; }
   box.className = "";
   box.innerHTML = `<div class="kv"><span>${esc(t("pv.installName"))}</span><b>${esc(info.title)}</b></div>
     <div class="kv"><span>${esc(t("pv.installFolder"))}</span><b class="path">${esc(info.destination)}</b></div>
     <div class="kv"><span>${esc(t("pv.installSize"))}</span><b>${info.size ? bytes(info.size) : esc(t("pv.installSizeUnknown"))}</b></div>`;
+  if (ok) {
+    ok.disabled = !info.size;
+    ok.textContent = info.size ? t("pv.install") : t("pv.sizeUnavailable");
+  }
 }
 
-function confirmUninstall(provider, productId) {
+async function confirmUninstall(provider, productId) {
+  if (!app.pv.data) await providersLoad();
   const rec = app.pv.data?.games.find((g) => g.provider === provider && g.productId === productId);
   if (!rec) return;
-  modal(`<h2>${esc(t("pv.uninstall"))}</h2><p class="desc">${esc(t("pv.uninstallBody", { name: rec.title }))}<br><code>${esc(rec.installPath || "")}</code></p>${foot(t("pv.uninstall"), "red")}`);
-  $("#ok").onclick = () => run(async () => { closeModal(); toast(t("pv.uninstalling")); await invoke("provider_uninstall", { provider, productId }); await providersLoad(true); renderAll(); toast(t("pv.uninstalled")); });
+  const label = t("pv.uninstall");
+  modal(`<h2>${esc(label)}</h2><p class="desc">${esc(t("pv.uninstallBody", { name: rec.title }))}<br><code>${esc(rec.installPath || "")}</code></p>${foot(label, "red")}`);
+  $("#ok").onclick = () => run(async () => {
+    closeModal();
+    toast(t("pv.uninstalling"));
+    await invoke("provider_uninstall", { provider, productId });
+    await providersLoad(true);
+    renderAll();
+    toast(t("pv.uninstalled"));
+  });
 }
 
 // ---------- transferts ----------
