@@ -15,6 +15,7 @@ pub mod howlongtobeat;
 pub mod i18n;
 pub mod igdb;
 pub mod installer;
+pub mod ludusavi;
 pub mod maintenance;
 pub mod media;
 pub mod mods;
