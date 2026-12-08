@@ -11,7 +11,7 @@ remain available without linking a Steam account.
 
 <p align="center"><sub>Home: continue playing, browse the library, launch in one click.</sub></p>
 
-**Version 2.4.3** · **Linux x86_64** · **MIT licence**
+**Version 2.4.4** · **Linux x86_64** · **MIT licence**
 
 **Website:** [matheotaku4.github.io/Quark](https://matheotaku4.github.io/Quark/) ·
 **Documentation:** [GitHub Wiki](https://github.com/Matheotaku4/Quark/wiki) ·
@@ -34,23 +34,28 @@ Russian. Screenshots use English.
 | **First launch:** language, theme and startup page | **Home:** continue playing and browse the library |
 | ![Welcome guide](docs/images/onboarding-en.png) | ![Quark home page](docs/images/home-en.png) |
 
-## What's new in 2.4.3
+## What's new in 2.4.4
 
-- **Safer game folder deletion.** Quark refuses shared, system and personal
-  folders, and folders that still contain another game. The confirmation dialog
-  also lets you choose a different folder.
-- **Accurate default badges.** A game now shows as using the global defaults
-  only when its current values still match them.
-- **Clearer batch removal.** The batch dialog states that game folders are not
-  deleted.
-- **No more raw translation keys.** The default and environment-variable labels
-  are translated in all six languages.
-- **Reinstalling keeps the library link.** A reinstalled Epic or itch.io game
-  stays linked to its Quark entry, cover and custom save folders.
-- **Smaller command surface.** Seven unused Tauri commands and their
-  permissions were removed.
-- **Documentation without stale versions.** The wiki and release scripts now
-  follow the current version instead of hard-coded numbers.
+- **Mods, downloaded where they belong.** Quark detects GameBanana and Nexus mod
+  identifiers, downloads GameBanana archives into the game's mods folder and
+  uses the Nexus API when the user has supplied a key.
+- **One central save folder.** Choose a save root once; Quark writes the
+  Ludusavi configuration, runs every launch through `ludusavi wrap`, backs up
+  before and after the session, and falls back to a direct backup if the
+  wrapper fails.
+- **Cleaner quit.** Quitting Quark gives the Ludusavi wrapper up to ten seconds
+  to finish its backup before the game group is force-killed.
+- **Themes from extensions.** A search extension can now ship colour palettes.
+  They appear beside the built-in themes with an **Extension** badge, and the
+  selected theme is stored by its stable `ext:` identifier.
+- **Release notes like GitHub.** The update dialog renders the HTML notes
+  published by GitHub, sanitized and styled with headings, code, tables and
+  images.
+- **Smaller refinements.** A linked RAWG id is reused without a new search,
+  game logos are resizable, the status submenu opens on the right, icons use the
+  official Lucide set, and button contrast and transparent PNGs were fixed.
+- **Launch settings live on the game.** Arguments, environment variables and
+  Proton choices are edited directly on each game.
 
 ## Features
 
@@ -65,8 +70,8 @@ Russian. Screenshots use English.
 - Global search (`Ctrl+K` or `Ctrl+F`) across pages, actions, games, stores and
   settings. Keyboard navigation, `Enter` to launch, `Esc` to close, `Ctrl+Q`
   to quit.
-- Thirteen dark themes, six interface languages, embedded Archivo font and
-  Lucide icons.
+- Thirteen dark themes plus themes supplied by extensions, six interface
+  languages, embedded Archivo font and Lucide icons.
 - HowLongToBeat times, ProtonDB rating and native-Linux badge on the game page.
 - Opt-in site search extensions: results open in the browser, never in Quark.
 
@@ -88,9 +93,6 @@ Russian. Screenshots use English.
 - **`.exe` and `.msi` installers** run inside the game prefix, with a journal,
   cancellation and an executable picker. `.msi` needs `msiexec.exe` in the
   prefix.
-- **Reusable launch profiles** store arguments, environment variables, Proton
-  choice and launch options, then apply them to one or several games without
-  touching their prefix or executable.
 - **Maintenance** lists orphan prefixes, games to check and shader caches, with
   per-game checks and deletion confined to folders Quark manages.
 - **Recent games in the tray:** right-click offers up to five recent games;
@@ -107,6 +109,9 @@ Russian. Screenshots use English.
   separate cover, hero, logo and icon.
 - SteamGridDB, RAWG and IGDB keys are optional and stored locally. RAWG and IGDB
   identifiers are resolved from the title, with manual override.
+- A **Mods** tab detects GameBanana and Nexus identifiers. GameBanana archives
+  are downloaded into the game's mods folder; Nexus downloads require the user's
+  API key.
 
 ### Achievements and cloud saves
 
@@ -124,8 +129,11 @@ Russian. Screenshots use English.
 - GameMode, MangoHud, gamescope (resolution, FSR, frame limit), PRIME offload,
   free wrapper command, `PROTON_LOG`, environment variables, umu-launcher,
   BattlEye and EasyAntiCheat runtimes.
-- Ludusavi snapshots before launch and after a session, with preview, full
-  backup, inventory and validated restore.
+- A central Ludusavi save folder chosen in **Settings → Saves**. Quark writes
+  the per-game Ludusavi configuration and launches through `ludusavi wrap`, so
+  saves are backed up before and after each session.
+- A fallback backup if the wrapper exits with an error, and a ten-second grace
+  period when Quark closes so the wrapper can finish.
 - Custom save folders per installation, plus GOG save-folder detection from an
   initialized prefix with a manual fallback. Symlinks, `$HOME` as a root and
   paths outside the game roots are refused.
@@ -148,31 +156,54 @@ Quark is not a store. It never buys anything, and it never downloads or
 extracts games from third-party download sites. Store and site search results
 open pages in your browser.
 
+## What Quark will never do
+
+- **No Proton or Wine manager.** Quark uses the runtimes already installed by
+  Steam or the user; it does not replace, patch or redistribute them.
+- **No DRM removal, cracking or piracy help.** It does not bypass store
+  protections, activation or licence checks.
+- **No direct game downloads.** Games come from the stores you already own or
+  from files you add yourself.
+- **No bypassing store protections.** Store clients, tokens and entitlements are
+  used as published, never circumvented.
+
+## Ce que Quark ne fera jamais
+
+- **Aucun gestionnaire Proton/Wine.** Quark utilise les runtimes installés par
+  Steam ou par l'utilisateur ; il ne les remplace, ne les patche et ne les
+  redistribue pas.
+- **Aucun contournement de DRM, crack ou aide au piratage.** Les protections,
+  activations et licences des boutiques ne sont jamais contournées.
+- **Aucun téléchargement direct de jeu.** Les jeux viennent des boutiques que
+  vous possédez déjà ou des fichiers que vous ajoutez vous-même.
+- **Aucun contournement des protections de boutique.** Les clients, jetons et
+  droits sont utilisés tels que publiés, jamais détournés.
+
 ## Installation
 
 ### AppImage
 
-Download `quark-2.4.3-linux-x86_64.AppImage` and its `.sha256` file from the
+Download `quark-2.4.4-linux-x86_64.AppImage` and its `.sha256` file from the
 [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
 verify and run it:
 
 ```bash
-sha256sum -c quark-2.4.3-linux-x86_64.AppImage.sha256
-chmod +x quark-2.4.3-linux-x86_64.AppImage
-./quark-2.4.3-linux-x86_64.AppImage
+sha256sum -c quark-2.4.4-linux-x86_64.AppImage.sha256
+chmod +x quark-2.4.4-linux-x86_64.AppImage
+./quark-2.4.4-linux-x86_64.AppImage
 ```
 
 Quark updates the AppImage in place from its update dialog, then restarts.
 
 ### Release archive
 
-Download `quark-2.4.3-linux-x86_64.tar.gz` and its `.sha256` file from the
+Download `quark-2.4.4-linux-x86_64.tar.gz` and its `.sha256` file from the
 [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
 verify and unpack it:
 
 ```bash
-sha256sum -c quark-2.4.3-linux-x86_64.tar.gz.sha256
-tar -xzf quark-2.4.3-linux-x86_64.tar.gz
+sha256sum -c quark-2.4.4-linux-x86_64.tar.gz.sha256
+tar -xzf quark-2.4.4-linux-x86_64.tar.gz
 ./quark/quark
 ```
 
@@ -251,7 +282,8 @@ language, startup page, theme and store games folder.
 | `~/.local/share/quark/artwork/` | Cached artwork and achievement icons |
 | `~/.local/share/quark/prefixes/` | Automatic Proton prefixes |
 | `~/.local/share/quark/logs/<game>/` | Session logs, mode `0600` |
-| `~/.local/share/quark/save-backups/` | Ludusavi snapshots |
+| `~/.config/quark/ludusavi/` | Generated Ludusavi configuration |
+| Save root chosen in settings | Central Ludusavi backups |
 | `~/.local/share/quark/updates/` | Temporary update archives |
 
 Library writes are atomic and retried. A corrupt `config.json` is copied aside
