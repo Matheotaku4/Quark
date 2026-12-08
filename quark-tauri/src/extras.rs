@@ -482,6 +482,23 @@ pub async fn game_media(state: State<'_, AppState>, id: String) -> Result<MediaD
                 }
             }
         }
+        if let Some(id) = rawg_id {
+            if let Ok(key) = rawg::require_key(&settings.rawg_api_key) {
+                if let Ok(found) = rawg::media(&client, key, id) {
+                    if !found.trailers.is_empty() || !found.screenshots.is_empty() {
+                        return Ok(MediaFetch {
+                            media: found,
+                            source: "RAWG",
+                            attribution: Some("Données et médias fournis par RAWG"),
+                            attribution_url: Some("https://rawg.io/"),
+                            rawg_id: Some(id),
+                            igdb_id,
+                            steam_app_id,
+                        });
+                    }
+                }
+            }
+        }
         if igdb::configured(&settings) {
             let id = match igdb_id {
                 Some(id) => Some(id),
