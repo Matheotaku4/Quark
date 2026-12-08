@@ -68,6 +68,21 @@ pub struct ProvidersDto {
     error: Option<String>,
 }
 
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct EpicOverlayDto {
+    installed: bool,
+    path: Option<String>,
+}
+
+fn epic_overlay_dto() -> EpicOverlayDto {
+    let path = legendary::LegendaryAdapter::eos_overlay_installed_path();
+    EpicOverlayDto {
+        installed: path.is_some(),
+        path: path.map(|path| path.display().to_string()),
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderKeyDto {
@@ -608,6 +623,79 @@ pub async fn provider_tool_install(
     .map_err(|error| error.to_string())?;
     result?;
     Ok(providers_dto(&state, None))
+}
+
+#[tauri::command]
+pub fn epic_overlay_status() -> EpicOverlayDto {
+    epic_overlay_dto()
+}
+
+#[tauri::command]
+pub async fn epic_overlay_install(app: AppHandle) -> Result<EpicOverlayDto, String> {
+    const JOB_KEY: &str = "epic:eos-overlay";
+    const TITLE: &str = "Overlay Epic (EOS)";
+    let progress = Arc::new(Mutex::new(providers::runner::InstallProgress::default()));
+    let done = Arc::new(AtomicBool::new(false));
+    let poller = {
+        let app = app.clone();
+        let progress = progress.clone();
+        let done = done.clone();
+        std::thread::spawn(move || {
+            while !done.load(std::sync::atomic::Ordering::Relaxed) {
+                let current = lock(&progress).clone();
+                emit_install_progress(
+                    &app,
+                    JOB_KEY,
+                    "epic",
+                    "eos-overlay",
+                    "installing",
+                    TITLE,
+                    &current,
+                );
+                std::thread::sleep(std::time::Duration::from_millis(400));
+            }
+        })
+    };
+    let progress_for_job = progress.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        legendary::LegendaryAdapter::new()
+            .install_eos_overlay_streaming(progress_for_job, None)
+            .map(|_| epic_overlay_dto())
+    })
+    .await
+    .map_err(|error| error.to_string())
+    .and_then(|result| result);
+    done.store(true, std::sync::atomic::Ordering::Relaxed);
+    let _ = poller.join();
+    match result {
+        Ok(dto) => {
+            let mut final_progress = lock(&progress).clone();
+            final_progress.percent = Some(100.0);
+            final_progress.stage = "Installation terminée".to_string();
+            emit_install_progress(
+                &app,
+                JOB_KEY,
+                "epic",
+                "eos-overlay",
+                "installed",
+                TITLE,
+                &final_progress,
+            );
+            Ok(dto)
+        }
+        Err(error) => {
+            emit_install_progress(
+                &app,
+                JOB_KEY,
+                "epic",
+                "eos-overlay",
+                "failed",
+                TITLE,
+                &lock(&progress),
+            );
+            Err(error)
+        }
+    }
 }
 
 fn install_destination(settings: &Settings) -> PathBuf {

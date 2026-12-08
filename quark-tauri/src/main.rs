@@ -372,6 +372,10 @@ fn cli_launch(query: &str) -> Result<(), String> {
     }
     let diagnostics =
         core_providers::connection_diagnostics(None, Some(&game.wine_prefix_path(&settings)));
+    let mut diagnostics = diagnostics;
+    if let Some(line) = enable_epic_overlay_for_launch(&game, &settings) {
+        diagnostics.push(line);
+    }
     let session = session::start(&game, &resolved, &diagnostics)?;
     let pid = session.pid;
     let started = session.started_ts;
@@ -1164,6 +1168,33 @@ fn prepare_ludusavi(
     })
 }
 
+/// Active l'overlay EOS dans le préfixe du jeu Epic avant le lancement.
+/// L'échec est renvoyé comme ligne de journal : il ne doit jamais empêcher
+/// de jouer.
+fn enable_epic_overlay_for_launch(game: &Game, settings: &Settings) -> Option<String> {
+    let installation = game.active_installation()?;
+    if installation.provider != Some(core_providers::Provider::Epic) {
+        return None;
+    }
+    let prefix = game.wine_prefix_path(settings);
+    if !prefix.join("user.reg").is_file() {
+        return None;
+    }
+    let installed = core_providers::legendary::LegendaryAdapter::eos_overlay_installed_path()
+        .is_some()
+        || core_providers::legendary::LegendaryAdapter::eos_overlay_installed_for_prefix(&prefix)
+            .is_some();
+    if !installed {
+        return None;
+    }
+    Some(
+        match core_providers::legendary::LegendaryAdapter::new().enable_eos_overlay(&prefix) {
+            Ok(()) => "Epic · overlay EOS activé".to_string(),
+            Err(error) => format!("Epic · overlay EOS non activé : {error}"),
+        },
+    )
+}
+
 async fn start_game(app: &AppHandle, state: &AppState, id: &str) -> Result<GameDto, String> {
     if state.demo {
         return Err("Le lancement est désactivé en mode démonstration.".to_string());
@@ -1209,6 +1240,18 @@ async fn start_game(app: &AppHandle, state: &AppState, id: &str) -> Result<GameD
     }
     let diagnostics =
         core_providers::connection_diagnostics(None, Some(&game.wine_prefix_path(&settings)));
+    let mut diagnostics = diagnostics;
+    let overlay_game = game.clone();
+    let overlay_settings = settings.clone();
+    let overlay_line = tauri::async_runtime::spawn_blocking(move || {
+        enable_epic_overlay_for_launch(&overlay_game, &overlay_settings)
+    })
+    .await
+    .ok()
+    .flatten();
+    if let Some(line) = overlay_line {
+        diagnostics.push(line);
+    }
     let wrap = prepare_ludusavi(app, &game, &settings);
     let session = session::start_with_wrap(&game, &resolved, &diagnostics, wrap)?;
     let label = resolved.label();
@@ -2993,6 +3036,8 @@ fn main() {
             providers::provider_test_credentials,
             providers::provider_save_credentials,
             providers::provider_tool_install,
+            providers::epic_overlay_status,
+            providers::epic_overlay_install,
             providers::provider_install,
             providers::provider_cancel,
             providers::provider_uninstall,

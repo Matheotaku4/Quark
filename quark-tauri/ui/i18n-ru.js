@@ -247,6 +247,8 @@ I18N.ru = Object.assign(I18N.ru || {}, {
     "pv.installTool": "Установить",
     "pv.toolInstalling": "Загрузка инструмента…",
     "pv.toolDone": "Инструмент установлен.",
+    "pv.overlayLabel": "Оверлей Epic (EOS)",
+    "pv.overlayReady": "Установлен · включается при запуске",
     "pv.reload": "Обновить",
     "pv.connected": "Подключено",
     "onboarding.title": "Добро пожаловать в Кварк",
