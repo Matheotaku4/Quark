@@ -47,7 +47,7 @@ function renderMods(g) {
 
 async function loadMods(g, refresh = false) {
   if (!g) return;
-  if (!refresh && app.mods.id === g.id && (app.mods.loading || app.mods.report)) return;
+  if (!refresh && app.mods.id === g.id && app.mods.loading) return;
   if (refresh && app.mods.loading) return;
   app.mods = { id: g.id, loading: true, report: app.mods.id === g.id ? app.mods.report : null, error: null, installing: app.mods.installing };
   const box = () => $("#tabc");

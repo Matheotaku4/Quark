@@ -81,3 +81,8 @@ test("un mod déjà installé propose la désinstallation", () => {
   assert.match(markup, /data-mods-uninstall="Better UI"/);
   assert.doesNotMatch(markup, /data-mods-install/);
 });
+
+test("renderTab demande le rendu des mods et non un chargement silencieux", () => {
+  const source = readFileSync(new URL("../quark-tauri/ui/library.js", import.meta.url), "utf8");
+  assert.match(source, /app\.tab === "mods"\) return renderMods\(g\)/);
+});
