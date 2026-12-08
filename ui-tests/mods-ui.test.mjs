@@ -48,6 +48,8 @@ test("le rapport de mods rend les sources, les erreurs et les cartes", () => {
   assert.match(markup, /Better UI/);
   assert.match(markup, /data-open="https:\/\/example.test\/mod"/);
   assert.match(markup, /Nexus Mods : API key missing/);
+  assert.doesNotMatch(markup, /data-mod-source="all"/);
+  assert.match(markup, /class="tb modopen"/);
 });
 
 test("renderMods lance le chargement une seule fois", async () => {
@@ -93,6 +95,7 @@ test("renderTab demande le rendu des mods et non un chargement silencieux", () =
 test("un mod GameBanana propose Télécharger", () => {
   const context = load();
   const item = { ...report.items[0], source: "gamebanana", sourceLabel: "GameBanana", url: "https://gamebanana.com/mods/1" };
-  const markup = context.modsBody({ id: "game" }, { ...report, items: [item] });
+  const sources = [report.sources[1], report.sources[0], report.sources[2]];
+  const markup = context.modsBody({ id: "game" }, { ...report, sources, items: [item] });
   assert.match(markup, /data-mods-download="0"/);
 });
