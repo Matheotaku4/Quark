@@ -206,19 +206,23 @@ function renderTab(g) {
 function renderOverviewTab(g) {
   const tags = g.tags.length ? `<div class="taglist">${g.tags.map((tag) => `<span>${esc(tag)}</span>`).join("")}</div>` : "";
   const about = g.description ? `<p class="abouttext">${esc(g.description)}</p>` : `<p class="dim">${esc(t("x.noDescription"))}</p>`;
-  const metadata = !g.steamAppId && (app.cfg.rawg_api_key_set || (app.cfg.igdb_client_id && app.cfg.igdb_client_secret_set))
-    ? `<div class="foot l"><button class="btn sec sm" id="rawg-complete">${ic("refresh")}${esc(t("rawg.complete"))}</button></div>`
-    : "";
+  const metadataState = QuarkMetadata.state(g, app.cfg);
+  const metadata = metadataState === "hidden"
+    ? ""
+    : `<div class="foot l"><button class="btn sec sm" id="rawg-complete">${ic("refresh")}${esc(t(metadataState === "refresh" ? "rawg.refresh" : "rawg.complete"))}</button></div>`;
   $("#tabc").innerHTML = `<div class="sec0"><h3>${esc(t("overview.about"))}</h3>${about}${tags}${metadata}</div>
     <div class="sec0"><h3>${esc(t("overview.details"))}</h3><div class="kv"><span>${esc(t("overview.developer"))}</span><b>${esc(g.developer || "—")}</b></div>
     <div class="kv"><span>${esc(t("overview.genres"))}</span><b>${esc(g.genres.join(" · ") || "—")}</b></div><div class="kv"><span>${esc(t("overview.released"))}</span><b>${esc(g.released || "—")}</b></div>
     <div class="kv"><span>${esc(t("overview.added"))}</span><b>${esc(date(g.addedAt))}</b></div><div class="kv"><span>${esc(t("overview.source"))}</span><b>${esc(srcLabel(g))}</b></div></div>`;
   const complete = $("#rawg-complete");
-  if (complete) complete.onclick = () => run(async () => {
-    setGame(await invoke("game_metadata_fetch", { id: g.id }));
-    renderAll();
-    toast(t("rawg.completed"));
-  });
+  if (complete) complete.onclick = () => {
+    if (metadataState === "link") return rawgModal(g.id, g.name);
+    run(async () => {
+      setGame(await invoke("game_metadata_fetch", { id: g.id }));
+      renderAll();
+      toast(t("rawg.completed"));
+    });
+  };
 }
 
 function renderNotesTab(g) {
