@@ -3,7 +3,7 @@
 //! Le cœur expose déjà toutes les opérations ; cette couche les rend appelables
 //! depuis la fiche d'un jeu et depuis les réglages.
 
-use super::{AppState, GameDto, game_dto, lock, persist};
+use super::{game_dto, lock, persist, AppState, GameDto};
 use quark::config::{self, AssetKind};
 use quark::providers::{
     self, achievements, cloud_saves, gog, gog_library, legendary,

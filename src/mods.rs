@@ -1544,8 +1544,10 @@ mod tests {
 
     #[test]
     fn gamebanana_garde_un_identifiant_deja_present() {
-        let mut sources = ModSources::default();
-        sources.gamebanana = "8720".to_string();
+        let sources = ModSources {
+            gamebanana: "8720".to_string(),
+            ..Default::default()
+        };
         assert_eq!(pick_gamebanana_id(&sources, "Hades"), "8720");
     }
 

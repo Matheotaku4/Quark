@@ -2,7 +2,7 @@
 //! (toutes les options du cœur, sans DTO à maintenir), réseau (actualités,
 //! HowLongToBeat, ProtonDB), disque et mises à jour.
 
-use super::{AppState, GameDto, game_dto, lock, persist};
+use super::{game_dto, lock, persist, AppState, GameDto};
 use quark::config::{Game, Settings};
 use quark::{
     artwork, disk, extensions, howlongtobeat, maintenance, news, proton, protondb, update,
