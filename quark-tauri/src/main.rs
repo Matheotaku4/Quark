@@ -2170,7 +2170,7 @@ const DEMO: &[DemoSpec] = &[
         status: GameStatus::Playing,
         favorite: true,
         hours: 64.8,
-        days_ago: 1,
+        days_ago: 0,
         tags: &["coop", "histoire", "long terme"],
         notes: "Acte II. Garder Astarion dans l'équipe pour la quête du palais.",
     },
@@ -2374,6 +2374,7 @@ fn demo_library(root: &Path, with_games: bool) -> Library {
         .unwrap_or(UiLanguage::French);
     library.settings.theme = quark::config::default_theme();
     library.settings.ui_compact = false;
+    library.settings.carousel_auto = false;
     library.settings.default_args = "-novid".to_string();
     let defaults = library.settings.clone();
     if !with_games {
