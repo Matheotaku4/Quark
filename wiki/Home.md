@@ -22,20 +22,18 @@ repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
 | **First launch** | **Home** |
 | ![Welcome guide](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/onboarding-en.png) | ![Quark home](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/home-en.png) |
 
-## What's new
+## What's new in 2.4.4
 
-- **Game defaults are inherited.** **Settings → Valeurs par défaut des jeux**
-  now holds real global defaults. Games that follow a default update when it
-  changes; games that customize a field keep their value. The game settings
-  dialog marks inherited rows and offers **Défaut** to return to inheritance.
-- **itch.io works end to end.** Saving an API key verifies the account, stores
-  it and synchronizes the owned library in one action, with readable errors.
-- **Safer releases.** The release workflow requires a `v*` tag and a passing
-  format, Clippy and test job.
-- **`quark --doctor`** reports the session type, Proton runtimes and available
-  tools.
-- **The established interface stays.** Library list on the left, game page on the
-  right; only the settings pages changed.
+- **Mods.** GameBanana archives download into the game's mods folder; Nexus
+  downloads use the API key when one is configured.
+- **Central saves.** Choose one save folder and Quark runs every launch through
+  `ludusavi wrap`, with a fallback backup and a clean shutdown.
+- **Extension themes.** Search extensions can ship colour palettes, shown with
+  an **Extension** badge.
+- **GitHub-style release notes.** The update dialog renders sanitized HTML
+  headings, code, tables and images.
+- **Launch settings on the game.** Arguments, environment variables and Proton
+  choices are edited directly on each game.
 
 ## Where to start
 
@@ -64,9 +62,10 @@ repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
   anti-cheat runtimes and umu-launcher.
 - **Achievements.** Epic and GOG achievements share the same view on the game
   page, with icons, rarity and session unlocks.
-- **Saves.** Epic/GOG cloud synchronization and Ludusavi snapshots verified
-  before and after a session.
-- **A configurable interface.** Thirteen dark themes, six interface languages
+- **Saves.** Epic/GOG cloud synchronization and Ludusavi backups around every
+  launch, in one central folder.
+- **A configurable interface.** Thirteen dark themes plus extension themes,
+  six interface languages
   (French, English, Spanish, German, Portuguese and Russian), list or grid, a
   customizable home page and a `Ctrl+K` command palette.
 - **A launcher, not a store.** Quark never buys anything and never downloads a

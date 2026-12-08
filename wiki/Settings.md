@@ -13,7 +13,7 @@ contains it. Every change is saved automatically; there is no **Apply** button.
 ## Appearance
 
 - **Interface language**: French, English, Spanish, German, Portuguese or Russian, applied immediately.
-- **Theme**: thirteen palettes, applied immediately.
+- **Theme**: thirteen built-in palettes plus extension themes, applied immediately.
 - **Startup**: startup page (Home, Library, Store, My games).
 - **Library**: list or grid layout, compact interface density and the default game tab.
 - **Home**: carousel sort, automatic advance and interval.
@@ -68,11 +68,13 @@ local file.
 
 ## Saves
 
-- **Ludusavi backup folder**: where Quark stores local snapshots.
-- **Ludusavi search folders**: one absolute path per line, added to each
-  game's own save folders.
-- **Snapshots**: created before a launch and after a session, with preview,
-  inventory and restore on the game page.
+- **Ludusavi save folder** (`save_root`): the central folder for backups. Empty
+  disables Ludusavi saves and shows a banner in the library.
+- **Ludusavi status**: detected or missing, with a direct install action.
+- **Automatic backups**: Quark writes the per-game Ludusavi configuration and
+  launches through `ludusavi wrap`, before and after the session.
+- **Fallback**: if the wrapper fails, Quark runs a direct backup and reports a
+  notice when that also fails.
 - **Cloud saves**: Epic/GOG synchronization is enabled on the **In game** page.
 
 See [Stores and saves](Stores-and-Saves).

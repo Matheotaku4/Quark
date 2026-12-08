@@ -129,8 +129,8 @@ executable, prefix, cloud save folder and install state.
 - When an older `~/.local/share/quark/prefixes/<game>` prefix already exists, it
   is reused so saves do not become invisible.
 - A real second installation gets a `<game>-<store>` prefix.
-- Ludusavi snapshots are separated by installation: two editions of the same
-  game never share a snapshot.
+- Each game has its own Ludusavi entry in the central save folder; two editions
+  of the same game do not share a backup.
 
 ## Multi-selection and removal
 

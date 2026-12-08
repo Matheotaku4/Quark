@@ -30,7 +30,7 @@ Steam pages in English, or the opposite.
 Game names, tags and personal genres are not translated: they are your data.
 Application labels, tooltips, buttons, statuses and error messages are.
 
-## The thirteen themes
+## The built-in themes
 
 The **Appearance → Theme** grid shows a preview of each palette. One click
 applies the theme to the whole interface immediately and saves it.
@@ -54,6 +54,22 @@ applies the theme to the whole interface immediately and saves it.
 Each palette defines the background, panels, surfaces, text, borders and an
 accent colour with hover and pressed variants. The theme does not change a
 game's own accent colour: it is still computed from its artwork.
+
+## Themes supplied by extensions
+
+A search extension can also contain a `themes` array. Each entry has an `id`, a
+`name`, an optional `author` and a `vars` object with the same fourteen colours
+as the built-in palettes. Colours must use `#RGB` or `#RRGGBB`; any other value
+rejects the whole manifest.
+
+Extension themes appear in the same **Appearance → Theme** grid with an
+**Extension** badge. Their identifier is stable:
+`ext:<extension-id>:<theme-id>`. It is stored as a string in
+`settings.theme`, so a theme keeps working after a restart and old built-in
+names such as `catppuccin_mocha` are still read correctly.
+
+If the selected extension is removed, Quark falls back to the first available
+theme instead of leaving the interface unstyled.
 
 ![Appearance in English](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/settings-en.png)
 

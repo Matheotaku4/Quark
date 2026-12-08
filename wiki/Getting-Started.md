@@ -83,8 +83,8 @@ use the **Launch** tab.
 1. Open **Settings → Game defaults** and choose the default Proton runtime and the
    installation folder proposed for Epic/GOG.
 2. Open **Settings → In game** to check the screenshot shortcut.
-3. Install Ludusavi from **Settings → Stores & tools** if you want local save
-   snapshots.
+3. Install Ludusavi from **Settings → Stores & tools** and choose a central
+   save folder in **Settings → Saves** if you want automatic backups.
 4. Add at least one game and launch it. The first Proton prefix can take several
    tens of seconds to be created; this is normal.
 5. If the game starts but shows a black screen, read
@@ -100,14 +100,15 @@ beginning:
 - **Game defaults**: global values that games inherit until they customize the
   same field. Changing a default updates every game that still inherits it.
 - **Stores & tools**: accounts, synchronization, Legendary, gogdl and Ludusavi.
-- **Saves**: local snapshots, Ludusavi and cloud-save behaviour.
+- **Saves**: the central Ludusavi folder, backup status and cloud saves.
 - **In game**: screenshots, achievements and cloud saves.
 
 ## What next?
 
 - [Library and views](Library-and-Views) to organize games.
 - [Stores and saves](Stores-and-Saves) for Epic, GOG and cloud saves.
-- [Themes and appearance](Themes-and-Appearance) for the thirteen themes.
+- [Themes and appearance](Themes-and-Appearance) for the built-in and extension
+  themes.
 
 ---
 

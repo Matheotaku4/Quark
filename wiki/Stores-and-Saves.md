@@ -116,28 +116,36 @@ and reused for the next comparison.
 Quark never invents a save: if neither side exists, the panel says so. A
 provider error stays visible; it is not turned into a success.
 
-> Cloud synchronization is independent of Ludusavi snapshots. Both can be
+> Cloud synchronization is independent of Ludusavi backups. Both can be
 > active, but they do not store data in the same place.
 
-## Local snapshots with Ludusavi
+## Central saves with Ludusavi
 
-Ludusavi creates verified copies of saves before and after a session. The save
-panel is shared by the library and **My games**.
+Quark now manages one central save folder instead of a separate snapshot
+history. The folder is chosen in **Settings → Saves** or during the first-run
+prompt; it is stored as `save_root` in `config.json`.
 
 1. Install Ludusavi from **Stores & tools**.
-2. Check or choose the game's save folder.
-3. **Ludusavi preview** shows what will be copied.
-4. **Back up now** creates a snapshot.
-5. **Inventory** lists available snapshots; **Restore** verifies and restores
-   the selected version.
+2. Choose the central save folder. An empty field disables Ludusavi saves and
+   the library shows a banner saying so.
+3. Launch a game normally. Quark writes `config.yaml` for that game, including
+   its Wine prefix, installation folder and executables, then starts it through
+   `ludusavi wrap`.
+4. Ludusavi backs up before the game and restores/backs up after it. The same
+   command also covers a later manual backup or restore from the game page.
+
+If the wrapper exits with an error, Quark runs a fallback backup in the
+background and reports a notice when that backup also fails. When Quark quits
+during a game, it stops the game group and gives the wrapper up to ten seconds
+to finish before force-killing it.
 
 Restoration is checked against the game's installation roots: symbolic links,
-`$HOME` as a root and paths outside allowed roots are refused. Each store
-installation has its own Ludusavi compartment, so two editions of the same game
-do not mix.
+`$HOME` as a root and paths outside allowed roots are refused. Each game has its
+own Ludusavi entry, so two editions do not mix.
 
 Quark never replaces an unreadable Ludusavi configuration: it reports the error
-and keeps the file.
+and keeps the file. If Ludusavi is not installed, saves stay disabled and the
+panel explains what to install.
 
 ## Account and data files
 
@@ -146,7 +154,8 @@ and keeps the file.
 | `~/.config/quark/credentials.json` | Optional Steam Web API key and SteamID64 |
 | `~/.config/quark/legendary/user.json` | Epic session written by Legendary |
 | `~/.local/share/quark/gogdl-auth.json` | GOG token written by gogdl |
-| `~/.local/share/quark/save-backups/` | Ludusavi snapshots |
+| `~/.config/quark/ludusavi/` | Generated Ludusavi configuration |
+| Save root chosen in settings | Central Ludusavi backups |
 | `~/.local/share/quark/artwork/` | Cached artwork and achievement icons |
 | `~/.local/share/quark/logs/<game>/` | Session logs, mode `0600` |
 
@@ -162,8 +171,12 @@ no complete command lines and no achievement token.
 - **Epic login expired**: connect the account again; the authorization code is
   short-lived.
 - **GOG does not synchronize**: a save folder is required.
+- **No central folder**: choose one in **Settings → Saves**; an empty value
+  disables Ludusavi saves.
+- **Ludusavi missing**: install it from **Stores & tools**, then reopen the
+  saves panel.
 - **Restored save is not visible**: check that the game uses the active
-  installation's prefix, then run the Ludusavi preview again.
+  installation's prefix, then run the Ludusavi backup again.
 
 See [Troubleshooting](Troubleshooting) for launch and prefix errors.
 

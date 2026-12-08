@@ -1,36 +1,51 @@
-# Quark 2.4.3 — corrections d'audit
+# Quark 2.4.4 — mods, sauvegardes centralisées et thèmes d'extension
 
 <!-- release-gallery:start -->
 <!-- release-gallery:end -->
 
-## Corrections
+## Mods
 
-- **Suppression du dossier d'un jeu sécurisée.** Quark refuse les dossiers
-  personnels, système et partagés, ainsi que les dossiers qui contiennent encore
-  un autre jeu. La modale de suppression permet de choisir un autre dossier, et
-  le verrou de la bibliothèque est libéré avant la suppression.
-- **Badge « défaut » fiable.** L'interface compare les valeurs réelles du jeu
-  aux défauts globaux ; une valeur héritée devenue différente n'est plus
-  présentée comme identique.
-- **Suppression par lot explicite.** La modale rappelle que les dossiers des
-  jeux ne sont pas supprimés.
-- **Clés de traduction brutes.** Les libellés des valeurs par défaut et des
-  variables d'environnement sont traduits dans les six langues.
-- **Lien conservé après réinstallation.** Un jeu Epic ou itch.io réinstallé
-  garde son identifiant de fiche Quark, sa couverture et ses dossiers de
-  sauvegarde personnalisés.
-- **Commandes Tauri inutilisées retirées.** Sept commandes jamais appelées et
-  leurs permissions ont été supprimées.
-- **Documentation sans versions figées.** Le wiki, le README et le site
-  suivent la version courante ; les scripts de version détectent les anciens
-  noms d'archive.
+- **Détection automatique.** L'onglet Mods reconnaît les identifiants
+  GameBanana et Nexus d'un jeu et les conserve dans la fiche.
+- **Téléchargement GameBanana.** L'archive est téléchargée puis extraite dans
+  le dossier de mods du jeu, jamais à la racine de l'installation.
+- **Nexus conditionnel.** Le téléchargement Nexus utilise l'API et la clé de
+  l'utilisateur lorsqu'elle est configurée ; sinon, Quark ouvre la page du mod.
+
+## Sauvegardes
+
+- **Un dossier central.** `save_root` remplace l'ancien historique de
+  sauvegardes. Vide, il désactive Ludusavi et affiche un bandeau dans la
+  bibliothèque.
+- **Configuration par jeu.** Quark écrit `config.yaml` avec le préfixe Wine, le
+  dossier d'installation et les exécutables du jeu.
+- **Lancement enveloppé.** Chaque partie passe par `ludusavi wrap`, qui sauvegarde
+  avant et après la session.
+- **Secours.** Si le wrapper échoue, une sauvegarde directe est lancée en
+  arrière-plan ; une notification signale un second échec.
+- **Fermeture propre.** Quitter Quark laisse jusqu'à dix secondes au wrapper
+  pour terminer avant de tuer le groupe du jeu.
+
+## Thèmes et interface
+
+- **Thèmes d'extension.** Un manifeste peut fournir jusqu'à 32 palettes avec les
+  quatorze couleurs habituelles. Elles apparaissent avec un badge **Extension**.
+- **Identifiant stable.** Le thème choisi est stocké sous la forme
+  `ext:<extension>:<thème>` ; les anciens noms comme `catppuccin_mocha` restent
+  lisibles.
+- **Repli.** Si le thème sélectionné disparaît, l'interface revient au premier
+  thème disponible.
+- **Notes de version GitHub.** La fenêtre de mise à jour affiche le HTML publié
+  par GitHub, assaini, avec titres, code, tableaux et images.
+- **Finitions.** Icônes Lucide officielles, contraste des boutons, PNG
+  transparents, logo redimensionnable, sous-menu de statut à droite et
+  identifiant RAWG réutilisé sans nouvelle recherche.
+- **Réglages de lancement sur le jeu.** Les arguments, variables
+  d'environnement et choix Proton sont modifiés directement dans la fiche.
 
 ## Vérifications
 
-- `cargo fmt --all --check` et `cargo fmt --manifest-path quark-tauri/Cargo.toml --check` : aucune sortie.
-- `cargo clippy --all-targets --locked -- -D warnings` : aucune sortie.
-- `cargo clippy --manifest-path quark-tauri/Cargo.toml --all-targets --locked -- -D warnings` : aucune sortie.
-- `cargo test --locked` : 434 tests verts, 5 ignorés.
-- `cargo test --manifest-path quark-tauri/Cargo.toml --locked` : 19 tests verts.
-- `node --test ui-tests/*.test.mjs` : 34 tests verts.
-- `tools/check-version.sh` confirme la version 2.4.3 partout.
+- `cargo test --locked` : 424 tests verts, 5 ignorés.
+- `cargo check --manifest-path quark-tauri/Cargo.toml --locked` : aucune erreur.
+- `node --test ui-tests/*.test.mjs` : 51 tests verts.
+- `tools/check-version.sh` confirme la version 2.4.4 partout.

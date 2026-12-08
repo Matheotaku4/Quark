@@ -152,13 +152,18 @@ layout is responsive but some blocks need a minimum width.
 - **Conflict**: back up the local folder before letting the cloud overwrite
   anything. Quark never invents a missing save.
 
-## Ludusavi snapshots
+## Ludusavi saves
 
-- **No game detected**: check the Ludusavi configuration and the save folder.
+- **No central folder**: choose one in **Settings → Saves**. An empty value
+  disables Ludusavi backups on purpose.
+- **Ludusavi missing**: install it from **Stores & tools**; Quark cannot wrap a
+  launch without the binary.
+- **Wrapper failed**: Quark tries a direct backup at the end of the session and
+  shows a notice if that fails too. Check the game's log.
 - **Restore refused**: symbolic links, `$HOME` as a root and paths outside
   allowed roots are deliberately refused.
-- **Wrong snapshot restored**: each store installation has its own compartment;
-  check the active installation.
+- **Wrong save restored**: each game has its own Ludusavi entry; check the
+  active installation.
 - **Unreadable configuration**: Quark keeps it and reports the error; do not
   overwrite it with an empty configuration.
 
