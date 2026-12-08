@@ -114,7 +114,7 @@ function renderGame(g) {
   if (!tabs.some(([id]) => id === app.tab)) app.tab = tabs[0]?.[0] || "overview";
   const placement = app.cfg.game_actions === "beside_play";
   const actions = `<div class="acts">${iconBtn("fav", "star", "#ffc94d", t(g.favorite ? "detail.unfavorite" : "detail.favorite"), g.favorite)}${iconBtn("gsettings", "gear", "var(--accent)", t("x.settingsGame"))}${iconBtn("customize", "edit", "#ffc94d", t("x.customize"))}${iconBtn("log", "log", "#4cd07d", t("x.logBtn"))}${iconBtn("remove", "trash", "var(--danger)", t("x.remove"))}</div>`;
-  return `<div class="gp" style="${accent(g)}">
+  return `<div class="gp" style="${accent(g)};--logo-scale:${(g.logoScale || 100) / 100}">
     <div class="gh">
       <div class="gh-art" style="${art ? `background-image:url('${esc(art)}')` : ""}"></div>${art ? "" : `<span class="gh-mono">${esc(g.monogram)}</span>`}<div class="gh-fade"></div>
       <div class="gh-top">${document.body.classList.contains("grid") ? `<button class="btn sec sm back" data-act="back">${ic("back")}${esc(t("x.back"))}</button>` : ""}<span id="pdb"></span><span class="sp"></span>${placement ? "" : actions}</div>

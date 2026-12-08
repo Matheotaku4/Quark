@@ -692,3 +692,10 @@ Object.assign(I18N.ru, {
   "hltb.you": "Ваше время игры", "hltb.current": "Ваше время игры: {hours}",
   "update.current": "Текущая версия", "update.latest": "Последняя версия", "update.changelog": "Сводка изменений", "update.upToDate": "Quark обновлён.",
 });
+
+Object.assign(I18N.fr, { "x.logoResize": "Redimensionner le logo", "x.logoResizeHint": "Ajuste la taille du logo dans la fiche du jeu." });
+Object.assign(I18N.en, { "x.logoResize": "Resize logo", "x.logoResizeHint": "Adjust the logo size in the game page." });
+Object.assign(I18N.es, { "x.logoResize": "Redimensionar el logotipo", "x.logoResizeHint": "Ajusta el tamaño del logotipo en la ficha del juego." });
+Object.assign(I18N.de, { "x.logoResize": "Logo skalieren", "x.logoResizeHint": "Passe die Logogröße auf der Spielseite an." });
+Object.assign(I18N.pt, { "x.logoResize": "Redimensionar logotipo", "x.logoResizeHint": "Ajusta o tamanho do logotipo na ficha do jogo." });
+Object.assign(I18N.ru, { "x.logoResize": "Изменить размер логотипа", "x.logoResizeHint": "Настройте размер логотипа на странице игры." });

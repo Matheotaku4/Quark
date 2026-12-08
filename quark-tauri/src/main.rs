@@ -14,8 +14,8 @@ mod store;
 mod themes;
 mod validators;
 
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use quark::config::{
     self, AssetKind, Game, GameStatus, Library, PlaySession, ProtonMode, Settings, ThemeMode,
     UiLanguage,
@@ -34,7 +34,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
-use tauri::http::{header, Response, StatusCode};
+use tauri::http::{Response, StatusCode, header};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 use themes::THEMES;
@@ -583,6 +583,7 @@ struct GameDto {
     genres: Vec<String>,
     released: String,
     description: String,
+    logo_scale: u8,
     notes: String,
     playtime_secs: u64,
     last_played: Option<i64>,
@@ -872,6 +873,7 @@ fn game_dto(
         genres: game.genres.clone(),
         released: game.released.clone(),
         description: game.description.clone(),
+        logo_scale: quark::config::clamp_logo_scale(game.logo_scale),
         notes: game.notes.clone(),
         playtime_secs: game.playtime_secs,
         last_played: game.last_played,
@@ -2413,90 +2415,92 @@ fn spawn_extension_refresh(app: AppHandle, sources: Vec<String>) {
 }
 
 fn spawn_monitor(app: AppHandle) {
-    std::thread::spawn(move || loop {
-        std::thread::sleep(Duration::from_millis(1000));
-        let state = app.state::<AppState>();
-        let mut ended = Vec::new();
-        let mut checkpoints = Vec::new();
-        {
-            let mut sessions = lock(&state.sessions);
-            let mut remove = Vec::new();
-            for (id, run) in sessions.iter_mut() {
-                if run.session.should_escalate() {
-                    session::force_kill(&run.session);
-                    run.session.escalated();
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(Duration::from_millis(1000));
+            let state = app.state::<AppState>();
+            let mut ended = Vec::new();
+            let mut checkpoints = Vec::new();
+            {
+                let mut sessions = lock(&state.sessions);
+                let mut remove = Vec::new();
+                for (id, run) in sessions.iter_mut() {
+                    if run.session.should_escalate() {
+                        session::force_kill(&run.session);
+                        run.session.escalated();
+                    }
+                    // Le chef peut être mort alors que ses enfants tournent
+                    // encore (lanceur-relais, Wine) : seul le groupe décide.
+                    let exited = !matches!(run.session.child.try_wait(), Ok(None));
+                    if (exited && !run.session.group_alive()) || run.session.should_abandon() {
+                        remove.push(id.clone());
+                    } else if run.checkpoint.elapsed() >= Duration::from_secs(60) {
+                        run.checkpoint = std::time::Instant::now();
+                        checkpoints.push((
+                            id.clone(),
+                            run.started_ts,
+                            run.session.started.elapsed().as_secs().max(1),
+                        ));
+                    }
                 }
-                // Le chef peut être mort alors que ses enfants tournent
-                // encore (lanceur-relais, Wine) : seul le groupe décide.
-                let exited = !matches!(run.session.child.try_wait(), Ok(None));
-                if (exited && !run.session.group_alive()) || run.session.should_abandon() {
-                    remove.push(id.clone());
-                } else if run.checkpoint.elapsed() >= Duration::from_secs(60) {
-                    run.checkpoint = std::time::Instant::now();
-                    checkpoints.push((
-                        id.clone(),
-                        run.started_ts,
-                        run.session.started.elapsed().as_secs().max(1),
-                    ));
+                for id in remove {
+                    if let Some(run) = sessions.remove(&id) {
+                        ended.push((
+                            id,
+                            run.started_ts,
+                            run.session.started.elapsed().as_secs().max(1),
+                        ));
+                    }
                 }
             }
-            for id in remove {
-                if let Some(run) = sessions.remove(&id) {
-                    ended.push((
-                        id,
-                        run.started_ts,
-                        run.session.started.elapsed().as_secs().max(1),
-                    ));
+            if !checkpoints.is_empty() {
+                let mut library = lock(&state.library);
+                for (id, started, secs) in checkpoints {
+                    if let Some(game) = library.get_mut(&id) {
+                        game.record_session(started, secs);
+                    }
+                }
+                if !state.demo {
+                    let _ = library.save();
                 }
             }
-        }
-        if !checkpoints.is_empty() {
-            let mut library = lock(&state.library);
-            for (id, started, secs) in checkpoints {
+            for (id, started, secs) in ended {
+                let mut library = lock(&state.library);
                 if let Some(game) = library.get_mut(&id) {
                     game.record_session(started, secs);
                 }
-            }
-            if !state.demo {
-                let _ = library.save();
-            }
-        }
-        for (id, started, secs) in ended {
-            let mut library = lock(&state.library);
-            if let Some(game) = library.get_mut(&id) {
-                game.record_session(started, secs);
-            }
-            if !state.demo {
-                let _ = library.save();
-            }
-            let settings = library.settings.clone();
-            let dto = library
-                .get(&id)
-                .map(|game| game_dto(game, &settings, false, None));
-            let name = dto
-                .as_ref()
-                .map(|game| game.name.clone())
-                .unwrap_or_default();
-            drop(library);
-            refresh_tray(&state);
-            let _ = app.emit(
-                "quark://session-ended",
-                serde_json::json!({ "id": id.clone(), "secs": secs, "game": dto }),
-            );
-            // Sauvegarde de fin de session et synchronisation cloud, en
-            // arrière-plan pour ne pas retarder la notification.
-            extras::after_session(&app, &state, &id);
-            if settings.notify_session_done {
-                let duration = if secs >= 3600 {
-                    format!("{} h {:02}", secs / 3600, (secs % 3600) / 60)
-                } else {
-                    format!("{} min", secs / 60)
-                };
-                notify_desktop(
-                    &app,
-                    &quark::i18n::tr("Partie terminée"),
-                    &format!("{name} · {duration}"),
+                if !state.demo {
+                    let _ = library.save();
+                }
+                let settings = library.settings.clone();
+                let dto = library
+                    .get(&id)
+                    .map(|game| game_dto(game, &settings, false, None));
+                let name = dto
+                    .as_ref()
+                    .map(|game| game.name.clone())
+                    .unwrap_or_default();
+                drop(library);
+                refresh_tray(&state);
+                let _ = app.emit(
+                    "quark://session-ended",
+                    serde_json::json!({ "id": id.clone(), "secs": secs, "game": dto }),
                 );
+                // Sauvegarde de fin de session et synchronisation cloud, en
+                // arrière-plan pour ne pas retarder la notification.
+                extras::after_session(&app, &state, &id);
+                if settings.notify_session_done {
+                    let duration = if secs >= 3600 {
+                        format!("{} h {:02}", secs / 3600, (secs % 3600) / 60)
+                    } else {
+                        format!("{} min", secs / 60)
+                    };
+                    notify_desktop(
+                        &app,
+                        &quark::i18n::tr("Partie terminée"),
+                        &format!("{name} · {duration}"),
+                    );
+                }
             }
         }
     });
