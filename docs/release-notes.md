@@ -1,51 +1,53 @@
-# Quark 2.4.4 — mods, sauvegardes centralisées et thèmes d'extension
+# Quark 2.4.5 — overlay Epic et synchronisation cloud fiabilisée
 
 <!-- release-gallery:start -->
 <!-- release-gallery:end -->
 
-## Mods
+## Overlay Epic (EOS)
 
-- **Détection automatique.** L'onglet Mods reconnaît les identifiants
-  GameBanana et Nexus d'un jeu et les conserve dans la fiche.
-- **Téléchargement GameBanana.** L'archive est téléchargée puis extraite dans
-  le dossier de mods du jeu, jamais à la racine de l'installation.
-- **Nexus conditionnel.** Le téléchargement Nexus utilise l'API et la clé de
-  l'utilisateur lorsqu'elle est configurée ; sinon, Quark ouvre la page du mod.
+- **Accessible dans les réglages.** Une ligne « Overlay Epic (EOS) » dans
+  Paramètres → Boutiques & outils affiche l'état et lance l'installation avec la
+  même progression qu'une installation de jeu.
+- **Activé au lancement.** Avant de démarrer un jeu Epic, Quark active l'overlay
+  dans le préfixe Wine quand il est installé. Un échec est écrit dans le journal
+  de session et ne bloque jamais la partie.
+- **Maj+F3 en jeu.** L'overlay installé peut être ouvert avec son raccourci
+  habituel, sans quitter Quark.
 
-## Sauvegardes
+## Synchronisation Epic
 
-- **Un dossier central.** `save_root` remplace l'ancien historique de
-  sauvegardes. Vide, il désactive Ludusavi et affiche un bandeau dans la
-  bibliothèque.
-- **Configuration par jeu.** Quark écrit `config.yaml` avec le préfixe Wine, le
-  dossier d'installation et les exécutables du jeu.
-- **Lancement enveloppé.** Chaque partie passe par `ludusavi wrap`, qui sauvegarde
-  avant et après la session.
-- **Secours.** Si le wrapper échoue, une sauvegarde directe est lancée en
-  arrière-plan ; une notification signale un second échec.
-- **Fermeture propre.** Quitter Quark laisse jusqu'à dix secondes au wrapper
-  pour terminer avant de tuer le groupe du jeu.
+- **Préfixe transmis à Legendary.** La synchronisation reçoit désormais le
+  `WINEPREFIX` réel du jeu, y compris le sous-dossier `pfx` d'un préfixe Proton.
+  Legendary ne retombe plus sur `~/.wine` et ne saute plus le jeu en silence.
+- **Chemin non résolu signalé.** Une sortie contenant « unprocessed variables »,
+  « has not been set » ou « skipping » produit une erreur claire : « chemin de
+  sauvegarde Epic non résolu : choisis un dossier ».
 
-## Thèmes et interface
+## Synchronisation avant lancement
 
-- **Thèmes d'extension.** Un manifeste peut fournir jusqu'à 32 palettes avec les
-  quatorze couleurs habituelles. Elles apparaissent avec un badge **Extension**.
-- **Identifiant stable.** Le thème choisi est stocké sous la forme
-  `ext:<extension>:<thème>` ; les anciens noms comme `catppuccin_mocha` restent
-  lisibles.
-- **Repli.** Si le thème sélectionné disparaît, l'interface revient au premier
-  thème disponible.
-- **Notes de version GitHub.** La fenêtre de mise à jour affiche le HTML publié
-  par GitHub, assaini, avec titres, code, tableaux et images.
-- **Finitions.** Icônes Lucide officielles, contraste des boutons, PNG
-  transparents, logo redimensionnable, sous-menu de statut à droite et
-  identifiant RAWG réutilisé sans nouvelle recherche.
-- **Réglages de lancement sur le jeu.** Les arguments, variables
-  d'environnement et choix Proton sont modifiés directement dans la fiche.
+- **Le cloud reprend le dessus.** Avant de lancer un jeu Epic ou GOG, Quark
+  télécharge les sauvegardes cloud sans jamais remonter la copie locale
+  (`--skip-upload`).
+- **Délai court.** Cette synchro descendante est limitée à 45 secondes. En cas
+  d'échec ou de dépassement, le jeu démarre quand même et une notice d'erreur
+  apparaît.
+- **Synchro complète conservée.** La synchronisation dans les deux sens reste
+  exécutée après la session et après une installation.
+
+## Erreurs et conflits
+
+- **Plus d'échec silencieux.** Une synchronisation de fond qui échoue affiche
+  une notice d'erreur au lieu de disparaître sans trace.
+- **Conflit GOG explicite.** La sortie « in conflict » de gogdl devient une
+  erreur « conflit de sauvegarde GOG : lance une synchro forcée depuis la fiche
+  du jeu », et l'horodatage de synchronisation n'est pas mis à jour.
 
 ## Vérifications
 
-- `cargo test --locked` : 424 tests verts, 5 ignorés.
-- `cargo check --manifest-path quark-tauri/Cargo.toml --locked` : aucune erreur.
+- `cargo test --locked` : 428 tests verts, 5 ignorés.
+- `cargo test --manifest-path quark-tauri/Cargo.toml --locked` : 19 tests verts
+  et 1 test de sécurité.
 - `node --test ui-tests/*.test.mjs` : 51 tests verts.
-- `tools/check-version.sh` confirme la version 2.4.4 partout.
+- `cargo fmt --check` et `cargo clippy --all-targets --locked -- -D warnings`
+  passent sur les deux crates.
+- `tools/check-version.sh` confirme la version 2.4.5 partout.
