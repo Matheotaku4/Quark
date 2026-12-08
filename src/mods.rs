@@ -3,7 +3,7 @@
 //! Chaque source est indépendante : une panne ou une clé absente n'empêche pas
 //! les autres de s'afficher. Les résultats sont mis en cache quelques heures.
 
-use crate::config::{Game, data_dir, now_ts};
+use crate::config::{Game, ModSources, data_dir, now_ts};
 use flate2::read::GzDecoder;
 use reqwest::blocking::Client;
 use serde::{Deserialize, Serialize};
@@ -213,6 +213,71 @@ fn known_sources(name: &str) -> Option<(&'static str, &'static str)> {
 
 fn known_thunderstore(name: &str) -> Option<String> {
     known_sources(name).map(|(thunderstore, _)| thunderstore.to_string())
+}
+
+pub fn thunderstore_slug(name: &str) -> String {
+    let mut slug = String::new();
+    let mut separator = false;
+    for ch in name.chars().flat_map(char::to_lowercase) {
+        if ch.is_alphanumeric() {
+            if separator && !slug.is_empty() {
+                slug.push('-');
+            }
+            slug.push(ch);
+            separator = false;
+        } else {
+            separator = true;
+        }
+    }
+    slug
+}
+
+pub fn pick_gamebanana_id(sources: &ModSources, _name: &str) -> String {
+    sources.gamebanana.trim().to_string()
+}
+
+/// Complète les identifiants de mods manquants sans bloquer l'onglet.
+pub fn resolve_sources_for(game: &Game, nexus_key: &str) -> ModSources {
+    let Ok(client) = Client::builder()
+        .user_agent(crate::artwork::user_agent())
+        .timeout(Duration::from_secs(25))
+        .build()
+    else {
+        return game.mod_sources.clone();
+    };
+    resolve_sources(&client, game, nexus_key)
+}
+
+pub fn resolve_sources(client: &Client, game: &Game, nexus_key: &str) -> ModSources {
+    let mut sources = game.mod_sources.clone();
+    if sources.thunderstore.trim().is_empty() {
+        sources.thunderstore =
+            known_thunderstore(&game.name).unwrap_or_else(|| thunderstore_slug(&game.name));
+    }
+    if sources.gamebanana.trim().is_empty()
+        && let Ok(response) = client
+            .get("https://gamebanana.com/apiv11/Util/Game/NameMatch")
+            .query(&[("_sName", game.name.as_str())])
+            .send()
+        && response.status().is_success()
+        && let Ok(text) = response.text()
+        && let Some(id) = parse_gamebanana_match(&text, &game.name)
+    {
+        sources.gamebanana = id;
+    }
+    if sources.nexus.trim().is_empty()
+        && !nexus_key.trim().is_empty()
+        && let Ok(response) = client
+            .get("https://api.nexusmods.com/v1/games.json")
+            .header("apikey", nexus_key)
+            .send()
+        && response.status().is_success()
+        && let Ok(text) = response.text()
+        && let Some(domain) = parse_nexus_games(&text, &game.name)
+    {
+        sources.nexus = domain;
+    }
+    sources
 }
 
 fn gunzip(bytes: &[u8]) -> Result<String, String> {
@@ -1268,6 +1333,19 @@ mod tests {
             Some("riskofrain2")
         );
         assert_eq!(known_thunderstore("Jeu inconnu"), None);
+    }
+
+    #[test]
+    fn le_slug_thunderstore_est_normalise() {
+        assert_eq!(thunderstore_slug("Lethal Company"), "lethal-company");
+        assert_eq!(thunderstore_slug("Risk of Rain 2"), "risk-of-rain-2");
+    }
+
+    #[test]
+    fn gamebanana_garde_un_identifiant_deja_present() {
+        let mut sources = ModSources::default();
+        sources.gamebanana = "8720".to_string();
+        assert_eq!(pick_gamebanana_id(&sources, "Hades"), "8720");
     }
 
     #[test]

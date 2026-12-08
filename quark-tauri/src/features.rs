@@ -168,11 +168,23 @@ pub async fn game_mods(
         (game, library.settings.nexus_api_key.clone())
     };
     let game_for_fetch = game.clone();
-    let mut report = tauri::async_runtime::spawn_blocking(move || {
-        quark::mods::for_game(&game_for_fetch, &nexus_key, refresh)
+    let nexus_key_for_fetch = nexus_key.clone();
+    let (mut report, sources) = tauri::async_runtime::spawn_blocking(move || {
+        let mut game_for_fetch = game_for_fetch;
+        let sources = quark::mods::resolve_sources_for(&game_for_fetch, &nexus_key_for_fetch);
+        game_for_fetch.mod_sources = sources.clone();
+        let report = quark::mods::for_game(&game_for_fetch, &nexus_key_for_fetch, refresh)?;
+        Ok::<_, String>((report, sources))
     })
     .await
     .map_err(|error| error.to_string())??;
+    if sources != game.mod_sources {
+        let mut library = lock(&state.library);
+        if let Some(current) = library.get_mut(&id) {
+            current.mod_sources = sources;
+        }
+        persist(&state, &mut library)?;
+    }
     if let Ok(root) = quark::mods::mods_root(&game) {
         quark::mods::mark_installed(&mut report, &root);
     }
