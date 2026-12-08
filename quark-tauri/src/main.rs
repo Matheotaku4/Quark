@@ -2866,6 +2866,7 @@ fn main() {
             features::patch_game_raw,
             features::game_mods,
             features::mod_install,
+            features::mod_download,
             features::mod_uninstall,
             features::maintenance_report,
             features::maintenance_clear_cache,

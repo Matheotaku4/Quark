@@ -86,3 +86,10 @@ test("renderTab demande le rendu des mods et non un chargement silencieux", () =
   const source = readFileSync(new URL("../quark-tauri/ui/library.js", import.meta.url), "utf8");
   assert.match(source, /app\.tab === "mods"\) return renderMods\(g\)/);
 });
+
+test("un mod GameBanana propose Télécharger", () => {
+  const context = load();
+  const item = { ...report.items[0], source: "gamebanana", sourceLabel: "GameBanana", url: "https://gamebanana.com/mods/1" };
+  const markup = context.modsBody({ id: "game" }, { ...report, items: [item] });
+  assert.match(markup, /data-mods-download="0"/);
+});
