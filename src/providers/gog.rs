@@ -132,6 +132,9 @@ pub fn existing_install_path(
                 .filter(|path| path.is_dir()),
         );
     }
+    if let Some(path) = find_manifest_dir(destination, product_id, 3) {
+        candidates.push(path);
+    }
     let mut seen = std::collections::HashSet::new();
     candidates.into_iter().find(|candidate| {
         candidate.is_dir()
@@ -201,14 +204,60 @@ fn is_complete_gog_install(dir: &Path, product_id: &str) -> bool {
 
 fn find_info_file(dir: &Path, product_id: &str) -> Option<PathBuf> {
     let marker = format!("goggame-{product_id}.info");
-    std::fs::read_dir(dir).ok().and_then(|entries| {
-        entries.flatten().find_map(|entry| {
-            entry
-                .file_name()
-                .to_string_lossy()
-                .eq_ignore_ascii_case(&marker)
-                .then(|| entry.path())
-        })
+    let entries: Vec<_> = std::fs::read_dir(dir).ok()?.flatten().collect();
+    if let Some(path) = entries.iter().find_map(|entry| {
+        entry
+            .file_name()
+            .to_string_lossy()
+            .eq_ignore_ascii_case(&marker)
+            .then(|| entry.path())
+    }) {
+        return Some(path);
+    }
+    // Certains packs nomment le manifeste avec le `rootGameId` plutôt qu'avec
+    // l'identifiant du produit acheté. Le contenu reste la preuve fiable.
+    entries.into_iter().find_map(|entry| {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if !name.to_ascii_lowercase().starts_with("goggame-")
+            || !name.to_ascii_lowercase().ends_with(".info")
+        {
+            return None;
+        }
+        let path = entry.path();
+        let json = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())?;
+        matches_product_id(&json, product_id).then_some(path)
+    })
+}
+
+/// Cherche le dossier qui porte le manifeste du produit, y compris dans les
+/// sous-dossiers créés par certains packs (`Pack/Jeu`). Le parcours est borné
+/// et ignore les dossiers d'installateurs redistribuables.
+fn find_manifest_dir(dir: &Path, product_id: &str, depth: usize) -> Option<PathBuf> {
+    if find_info_file(dir, product_id).is_some() {
+        return Some(dir.to_path_buf());
+    }
+    if depth == 0 {
+        return None;
+    }
+    let mut children: Vec<PathBuf> = std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+        .map(|entry| entry.path())
+        .collect();
+    children.sort();
+    children.into_iter().find_map(|child| {
+        let name = child
+            .file_name()
+            .map(|name| name.to_string_lossy().to_ascii_lowercase())
+            .unwrap_or_default();
+        if is_installer_folder(&name) {
+            return None;
+        }
+        find_manifest_dir(&child, product_id, depth - 1)
     })
 }
 
@@ -578,7 +627,13 @@ pub fn folder_from_info(text: &str) -> Result<String, String> {
     root.get("folder_name")
         .and_then(serde_json::Value::as_str)
         .map(str::trim)
-        .filter(|name| !name.is_empty() && !name.contains('/') && !name.contains('\0'))
+        .filter(|name| {
+            !name.is_empty()
+                && !name.contains('\0')
+                && Path::new(name)
+                    .components()
+                    .all(|part| matches!(part, std::path::Component::Normal(_)))
+        })
         .map(str::to_string)
         .ok_or_else(|| "gogdl ne publie pas de dossier pour ce jeu".to_string())
 }
@@ -639,14 +694,8 @@ pub fn find_install_folder(
         candidates.push(destination.join(folder_hint));
     }
     candidates.push(destination.to_path_buf());
-    if let Ok(entries) = std::fs::read_dir(destination) {
-        let mut children: Vec<PathBuf> = entries
-            .flatten()
-            .map(|entry| entry.path())
-            .filter(|path| path.is_dir())
-            .collect();
-        children.sort();
-        candidates.extend(children);
+    if let Some(path) = find_manifest_dir(destination, product_id, 3) {
+        candidates.push(path);
     }
     candidates
         .into_iter()
@@ -1147,6 +1196,11 @@ mod tests {
             folder_from_info(output).unwrap(),
             "Call of Juarez Gunslinger"
         );
+        assert_eq!(
+            folder_from_info(r#"{"folder_name":"Pack/Jeu"}"#).unwrap(),
+            "Pack/Jeu"
+        );
+        assert!(folder_from_info(r#"{"folder_name":"../Jeu"}"#).is_err());
         assert!(folder_from_info("[INFO] aucune réponse").is_err());
     }
 
@@ -1195,6 +1249,49 @@ mod tests {
         )
         .unwrap();
         assert!(!is_complete_install(&game, "123"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn un_manifeste_nomme_avec_le_root_game_id_reste_reconnu() {
+        let root = std::env::temp_dir().join(format!(
+            "quark-gog-root-id-{}-{}",
+            std::process::id(),
+            crate::config::now_ts()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let game = root.join("Pack");
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::write(game.join("Game.exe"), b"exe").unwrap();
+        std::fs::write(
+            game.join("goggame-999.info"),
+            r#"{"gameId":"999","rootGameId":"123","playTasks":[{"type":"FileTask","path":"Game.exe","isPrimary":true}]}"#,
+        )
+        .unwrap();
+        assert!(is_complete_install(&game, "123"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn un_manifeste_dans_un_sous_dossier_reste_retrouve() {
+        let root = std::env::temp_dir().join(format!(
+            "quark-gog-nested-{}-{}",
+            std::process::id(),
+            crate::config::now_ts()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let game = root.join("Pack").join("Jeu");
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::write(game.join("Game.exe"), b"exe").unwrap();
+        std::fs::write(
+            game.join("goggame-123.info"),
+            r#"{"gameId":"123","playTasks":[{"type":"FileTask","path":"Game.exe","isPrimary":true}]}"#,
+        )
+        .unwrap();
+        assert_eq!(find_install_folder(&root, "", "123").unwrap(), game);
+        let (path, reason) = resolve_install_path_after_install(&root, "Pack/Jeu", "123").unwrap();
+        assert_eq!(path, game);
+        assert!(reason.is_none());
         let _ = std::fs::remove_dir_all(&root);
     }
 
