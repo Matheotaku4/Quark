@@ -95,7 +95,7 @@ fn run_proton(resolved: &Resolved, log: &Path) -> Result<(), String> {
     run_logged(command, log, "wineboot")
 }
 
-fn initialize_prefix(
+pub fn initialize_prefix(
     game: &Game,
     settings: &Settings,
     runtimes: &[ProtonRuntime],

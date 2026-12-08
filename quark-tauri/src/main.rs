@@ -1179,15 +1179,25 @@ fn enable_epic_overlay_for_launch(game: &Game, settings: &Settings) -> Option<St
         return None;
     }
     let prefix = game.wine_prefix_path(settings);
-    if !prefix.join("user.reg").is_file() {
-        return None;
-    }
     let installed = core_providers::legendary::LegendaryAdapter::eos_overlay_installed_path()
         .is_some()
         || core_providers::legendary::LegendaryAdapter::eos_overlay_installed_for_prefix(&prefix)
             .is_some();
     if !installed {
         return None;
+    }
+    if !prefix.join("user.reg").is_file() {
+        let _ = std::fs::create_dir_all(&prefix);
+        if let Err(error) =
+            installer::initialize_prefix(game, settings, &proton::detect_runtimes(), &prefix)
+        {
+            return Some(format!(
+                "Epic · overlay EOS non activé : préfixe Wine non initialisé ({error})"
+            ));
+        }
+    }
+    if !prefix.join("user.reg").is_file() {
+        return Some("Epic · overlay EOS non activé : préfixe Wine non initialisé".to_string());
     }
     Some(
         match core_providers::legendary::LegendaryAdapter::new().enable_eos_overlay(&prefix) {

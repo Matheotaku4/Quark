@@ -966,14 +966,23 @@ pub async fn provider_install(
                 if !adapter.executable.is_file() {
                     return Err("Legendary n'est pas installé.".to_string());
                 }
+                let cancel_for_overlay = cancel_for_job.clone();
                 adapter.run_install_streaming(
                     legendary::LegendaryAdapter::install_args(
                         &key_for_job.product_id,
                         &destination_for_job,
                     ),
                     Some(cancel_for_job),
-                    progress_for_job,
+                    progress_for_job.clone(),
                 )?;
+                if legendary::LegendaryAdapter::eos_overlay_installed_path().is_none() {
+                    if let Err(error) = adapter
+                        .install_eos_overlay_streaming(progress_for_job, Some(cancel_for_overlay))
+                    {
+                        *note_for_job.lock().unwrap_or_else(|e| e.into_inner()) =
+                            Some(format!("Overlay Epic (EOS) : {error}"));
+                    }
+                }
                 let installed = adapter.sync_installed(config::now_ts(), None)?;
                 installed
                     .into_iter()
