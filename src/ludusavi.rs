@@ -106,6 +106,18 @@ pub fn write_config(
     std::fs::write(&path, yaml).map_err(|_| "configuration Ludusavi non écrite".to_string())
 }
 
+/// `backup` prend le titre en argument positionnel. `--name` n'existe que
+/// pour `wrap` : l'envoyer à `backup` fait échouer l'analyse des arguments
+/// avec le code 2, avant même le moindre accès aux sauvegardes.
+pub fn backup_args(name: &str) -> Vec<String> {
+    vec![
+        "backup".into(),
+        "--force".into(),
+        "--no-cloud-sync".into(),
+        name.into(),
+    ]
+}
+
 pub fn backup_game(game: &Game, settings: &Settings) -> Result<(), String> {
     let save_root = settings
         .save_root
@@ -121,11 +133,7 @@ pub fn backup_game(game: &Game, settings: &Settings) -> Result<(), String> {
     let status = Command::new(executable)
         .arg("--config")
         .arg(&config_dir)
-        .arg("backup")
-        .arg("--force")
-        .arg("--no-cloud-sync")
-        .arg("--name")
-        .arg(&game.name)
+        .args(backup_args(&game.name))
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -171,6 +179,14 @@ mod tests {
         let _ = std::fs::remove_dir_all(&path);
         std::fs::create_dir_all(&path).unwrap();
         path
+    }
+
+    #[test]
+    fn la_commande_backup_n_utilise_pas_l_option_name_reservee_a_wrap() {
+        let args = backup_args("Hades");
+        assert_eq!(args[0], "backup");
+        assert!(!args.iter().any(|arg| arg == "--name"));
+        assert_eq!(args.last().map(String::as_str), Some("Hades"));
     }
 
     #[test]
