@@ -264,12 +264,11 @@ pub fn start_with_wrap(
 fn wait_for_pid(path: &Path, timeout: Duration) -> Option<i32> {
     let deadline = Instant::now() + timeout;
     loop {
-        if let Ok(text) = std::fs::read_to_string(path) {
-            if let Ok(pid) = text.trim().parse::<i32>() {
-                if pid > 0 {
-                    return Some(pid);
-                }
-            }
+        if let Ok(text) = std::fs::read_to_string(path)
+            && let Ok(pid) = text.trim().parse::<i32>()
+            && pid > 0
+        {
+            return Some(pid);
         }
         if Instant::now() >= deadline {
             return None;

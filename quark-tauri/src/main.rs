@@ -14,8 +14,8 @@ mod store;
 mod themes;
 mod validators;
 
-use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine as _;
 use quark::config::{
     self, AssetKind, Game, GameStatus, Library, PlaySession, ProtonMode, Settings, UiLanguage,
 };
@@ -34,7 +34,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
-use tauri::http::{Response, StatusCode, header};
+use tauri::http::{header, Response, StatusCode};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 use themes::THEMES;
