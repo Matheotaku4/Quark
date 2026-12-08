@@ -67,6 +67,8 @@
     "allow-provider-test-credentials",
     "allow-provider-sync",
     "allow-provider-tool-install",
+    "allow-epic-overlay-status",
+    "allow-epic-overlay-install",
     "allow-provider-uninstall",
     "allow-providers-data",
     "allow-quit-app",

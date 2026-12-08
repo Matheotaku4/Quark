@@ -63,6 +63,8 @@ fn main() {
             "provider_test_credentials",
             "provider_sync",
             "provider_tool_install",
+            "epic_overlay_status",
+            "epic_overlay_install",
             "provider_uninstall",
             "providers_data",
             "quit_app",

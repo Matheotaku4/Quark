@@ -4,6 +4,7 @@
 Object.assign(app, {
   pv: {
     data: null,
+    overlay: null,
     loading: false,
     error: null,
     q: "",
@@ -77,6 +78,7 @@ async function providersLoad(force) {
   if (app.view === "mygames") repaintMyGamesResults();
   try {
     app.pv.data = await invoke("providers_data");
+    app.pv.overlay = await invoke("epic_overlay_status").catch(() => null);
     app.pv.error = null;
     app.pv.shown = PV_PAGE;
     app.homeRandom = null;
@@ -430,6 +432,12 @@ function toolRow(tool) {
   return `<div class="tool"><div><b>${esc(tool.label)}</b><small>${esc(detail + meta)}</small></div>${tool.installed ? `<span class="ok">✓</span>` : `<button class="btn sec sm" data-pv="tool" data-tool="${esc(tool.id)}">${ic("down")}${esc(t("pv.installTool"))}</button>`}</div>`;
 }
 
+function overlayRow() {
+  const installed = !!app.pv.overlay?.installed;
+  const detail = installed ? t("pv.overlayReady") : t("pv.toolMissing");
+  return `<div class="tool"><div><b>${esc(t("pv.overlayLabel"))}</b><small>${esc(detail)}</small></div>${installed ? `<span class="ok">✓</span>` : `<button class="btn sec sm" data-pv="overlay">${ic("down")}${esc(t("pv.installTool"))}</button>`}</div>`;
+}
+
 function providersSettings() {
   const data = app.pv.data;
   const tr = (fr, en) => (app.lang === "fr" ? fr : en);
@@ -438,7 +446,7 @@ function providersSettings() {
   const tools = Array.isArray(data.tools) ? data.tools : [];
   return `<div class="card"><h3>${esc(t("pv.accounts"))}</h3><p class="hint">${esc(t("pv.accountsHint"))}</p><div class="accounts col">${accounts.map(accountBadge).join("")}</div></div>
     <div class="card"><h3>${esc(t("pv.sync"))}</h3><p class="hint">${esc(t("pv.syncHint"))}</p><div class="chips">${["epic", "gog", "itch"].map((p) => `<button class="chipbtn" data-pv="sync" data-provider="${p}">${ic("refresh")}${esc(PV_LABEL[p])}</button>`).join("")}</div></div>
-    <div class="card"><h3>${esc(t("pv.tools"))}</h3><p class="hint">${esc(t("pv.toolsHint"))}</p><div class="tools">${tools.map(toolRow).join("")}</div></div>
+    <div class="card"><h3>${esc(t("pv.tools"))}</h3><p class="hint">${esc(t("pv.toolsHint"))}</p><div class="tools">${tools.map(toolRow).join("")}${overlayRow()}</div></div>
     <div class="card"><h3>${esc(t("pv.steamCreds"))}</h3><p class="hint">${esc(t("pv.steamHint"))}</p>
       <div class="fl2"><span>${esc(t("pv.steamKey"))}<small>${esc(t("pv.steamKeyHint"))}</small></span><input type="password" autocomplete="off" spellcheck="false" data-k="steam_api_key" value="" placeholder="${app.cfg.steam_api_key_set ? esc(t("secret.configured")) : ""}"></div>
       <div class="fl2"><span>SteamID64</span><input type="text" inputmode="numeric" autocomplete="off" spellcheck="false" data-k="steam_id64" value="${esc(app.cfg.steam_id64 ?? "")}" placeholder="7656119…"></div>
@@ -455,6 +463,7 @@ async function providerAction(action, data) {
   if (action === "connect") return providerLogin(p);
   if (action === "disconnect") return confirmProviderDisconnect(p);
   if (action === "tool") return run(async () => { toast(t("pv.toolInstalling")); await invoke("provider_tool_install", { tool: data.tool }); await providersLoad(true); toast(t("pv.toolDone")); });
+  if (action === "overlay") return run(async () => { toast(t("pv.toolInstalling")); app.pv.overlay = await invoke("epic_overlay_install"); await providersLoad(true); toast(t("pv.toolDone")); });
   if (action === "itch-key") return itchKeyModal();
   if (action === "open") { const g = game(data.game); if (g) { app.view = "library"; app.open = true; renderAll(); select(g.id); } return; }
   if (action === "adopt") return run(async () => { const g = await invoke("provider_adopt", { provider: data.provider, productId: data.product }); setGame(g); app.view = "library"; app.open = true; renderAll(); select(g.id); toast(t("pv.adopted", { name: g.name })); });
