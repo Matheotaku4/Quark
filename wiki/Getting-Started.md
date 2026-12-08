@@ -49,11 +49,11 @@ scan moves and installs nothing: it creates entries pointing at the executables
 it found. Always check the proposed executable before adding, because a folder
 can contain a launcher, an installer or a server build.
 
-### Import Steam
+### Steam store
 
-**My games** reads already installed Steam libraries and lets you import an
-entry. Steam remains the source of the files; Quark does not copy the game.
-Steam games with a manifest but no installed files appear as not installed.
+Steam store discovery and metadata search are available without a Steam
+account. Quark does not import Steam libraries, connect a Steam account or read
+Steam achievements. Manage installed Steam games in the Steam client.
 
 ### Add from Epic or GOG
 

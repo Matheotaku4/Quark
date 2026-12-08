@@ -28,7 +28,8 @@ Details and screenshots: [Themes and appearance](Themes-and-Appearance).
 - **Desktop notifications**: end of an installation, a Ludusavi backup or a
   game session. Each can be disabled independently; nothing is sent while the
   Quark window is focused.
-- **Cloud saves**: Epic/GOG synchronization after installation and on exit.
+- **Cloud saves**: Epic/GOG synchronization after installation, before launch
+  (download only, 45 seconds) and on exit.
 - **Epic overlay (EOS)**: download and enable the EOS overlay in the game prefix
   when available.
 
@@ -81,8 +82,8 @@ See [Stores and saves](Stores-and-Saves).
 
 ## Stores & tools
 
-- **Synchronization**: import or refresh the Steam, Epic and GOG libraries.
-- **Accounts**: connect and disconnect Epic/GOG, optional Steam key.
+- **Synchronization**: refresh the Epic and GOG libraries.
+- **Accounts**: connect and disconnect Epic/GOG.
 - **Connections**: session state and synchronization actions.
 - **Tools managed by Quark**: Legendary, gogdl, Ludusavi; install, update and
   SHA-256 verification.

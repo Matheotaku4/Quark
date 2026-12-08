@@ -3,6 +3,88 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [2.4.7] - 2026-12-08
+
+### Corrigé
+
+- **Overlay Epic au bon moment.** L'overlay EOS s'installe après un jeu Epic
+  avec la progression de l'installation, puis s'active au lancement. Un préfixe
+  sans `user.reg` est initialisé d'abord ; un échec reste dans le journal de
+  session.
+- **Synchronisation cloud fiable.** Legendary reçoit le `WINEPREFIX` du jeu.
+  Avant un lancement Epic ou GOG, Quark télécharge le cloud sans remonter la
+  copie locale, avec un délai de 45 secondes. Les échecs et les conflits GOG
+  sont affichés et ne mettent pas à jour l'horodatage.
+- **Boutiques.** La taille annoncée est vérifiée avant une installation Epic ou
+  GOG, les manifestes GOG imbriqués ou nommés avec le `rootGameId` sont
+  reconnus, et un jeu installé se désinstalle depuis le menu contextuel.
+- **Mods et logo.** La pagination ne montre plus une source « Tout » vide, Nexus
+  ouvre la page du mod pour un téléchargement manuel, et la taille du logo se
+  règle avec un curseur et un aperçu.
+- **Sauvegardes et ajout.** La commande `backup` de Ludusavi reçoit le titre en
+  argument positionnel, et l'installateur Windows déduit un nom vide du fichier.
+
+## [2.4.6] - 2026-12-08
+
+### Ajouté
+
+- **Installation guidée par installateur.** Un `.exe` ou `.msi` s'installe dans
+  le préfixe du jeu, avec le runtime affiché et l'exécutable choisi ensuite.
+- **Mods paginés.** Filtre par source, recherche locale et pagination par vingt.
+  Une clé API Nexus se configure depuis les Réglages ou l'onglet Mods.
+- **Résumé des installations de boutique.** Le jeu, le dossier et la taille sont
+  affichés avant le téléchargement ; la progression reste sur la carte.
+
+### Corrigé
+
+- **Configuration Ludusavi.** `winePrefix` est écrit comme une liste et les
+  champs inconnus sont retirés, ce qui évite le code de sortie 2.
+- **Métadonnées RAWG.** Une actualisation remplace les anciennes valeurs et les
+  erreurs réelles sont remontées.
+- **Ajout automatique.** Les jeux de boutique ajoutés ne reprennent plus
+  `WINEDLLOVERRIDES` des réglages par défaut.
+
+## [2.4.5] - 2026-12-08
+
+### Corrigé
+
+- **Overlay Epic accessible.** Une ligne dans Paramètres → Boutiques & outils
+  affiche son état et l'installe avec la progression d'un jeu. Il s'active au
+  lancement dans le préfixe du jeu.
+- **Synchronisation Epic.** Legendary reçoit le `WINEPREFIX` réel et un chemin
+  non résolu produit une erreur claire au lieu d'un succès vide.
+- **Synchro avant lancement.** Une synchronisation descendante de 45 secondes
+  précède un jeu Epic ou GOG ; un échec ne bloque pas la partie.
+- **Erreurs et conflits.** Les échecs de synchro de fond sont affichés et un
+  conflit gogdl devient une erreur sans nouvel horodatage.
+
+## [2.4.4] - 2026-12-08
+
+### Ajouté
+
+- **Mods GameBanana et Nexus.** Détection des identifiants, téléchargement dans
+  le dossier de mods et clé Nexus facultative.
+- **Dossier de sauvegarde central.** `save_root` remplace l'historique ;
+  `ludusavi wrap` sauvegarde avant et après la session, avec un secours direct.
+- **Thèmes d'extension.** Les manifestes peuvent fournir des palettes, affichées
+  avec un badge **Extension**.
+- **Notes de version GitHub.** La fenêtre de mise à jour rend le HTML publié,
+  assaini, avec titres, code, tableaux et images.
+
+## [2.4.3] - 2026-12-07
+
+### Corrigé
+
+- **Suppression de dossier sécurisée.** Les dossiers personnels, système,
+  partagés ou contenant un autre jeu sont refusés.
+- **Badge « défaut » fiable.** Une valeur héritée devenue différente n'est plus
+  présentée comme identique.
+- **Traductions et commandes.** Les libellés de variables et de valeurs par
+  défaut existent dans les six langues, et sept commandes Tauri inutilisées sont
+  retirées.
+- **Réinstallation.** Un jeu Epic ou itch.io réinstallé garde son identifiant,
+  sa couverture et ses dossiers de sauvegarde.
+
 ## [2.4.2] - 2026-12-08
 
 ### Ajouté
