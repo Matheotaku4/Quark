@@ -509,8 +509,12 @@ async function updatesModal() {
   modal(`<h2>${esc(t("x.updates"))}</h2><div id="upd"><p class="desc">${esc(t("log.loading"))}</p></div><div class="foot"><button class="btn sec" data-act="close">${esc(t("settings.close"))}</button></div>`);
   const u = await run(() => invoke("check_update")); if (!u) return; app.upd = u; renderTop();
   const el = $("#upd"); if (!el) return;
+  const html = (u.bodyHtml || "").trim();
   const notes = (u.body || "").trim();
-  const summary = notes ? `<h3>${esc(t("update.changelog"))}</h3><pre class="updnotes">${esc(notes.slice(0, 6000))}</pre>` : "";
+  const changelog = html
+    ? `<div class="md">${html}</div>`
+    : notes ? `<pre class="updnotes">${esc(notes.slice(0, 6000))}</pre>` : "";
+  const summary = changelog ? `<h3>${esc(t("update.changelog"))}</h3>${changelog}` : "";
   const actions = u.newer
     ? `<div class="foot l"><button class="btn sm" id="upd-install">${ic("down")}${esc(t("x.updateInstall"))}</button><button class="btn sec sm" data-open="${esc(u.url)}">${ic("ext")}${esc(t("x.updates"))}</button></div>`
     : `<p class="dim">${esc(t("update.upToDate"))}</p><div class="foot l"><button class="btn sec sm" data-open="${esc(u.url)}">${ic("ext")}${esc(t("x.updates"))}</button></div>`;

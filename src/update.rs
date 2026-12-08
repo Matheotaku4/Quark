@@ -25,6 +25,9 @@ pub struct Release {
     /// Notes de version Markdown publiées par GitHub.
     #[serde(default)]
     pub body: String,
+    /// Même notes rendues en HTML par GitHub (`Accept: ...html+json`).
+    #[serde(default)]
+    pub body_html: String,
     #[serde(default)]
     pub published_at: String,
     #[serde(default)]
@@ -149,7 +152,7 @@ pub fn latest(client: &Client) -> Result<Release, String> {
     let url = format!("https://api.github.com/repos/{REPO}/releases/latest");
     let response = client
         .get(&url)
-        .header(reqwest::header::ACCEPT, "application/vnd.github+json")
+        .header(reqwest::header::ACCEPT, "application/vnd.github.html+json")
         .send()
         .map_err(|err| format!("réseau : {err}"))?;
     let status = response.status();
@@ -162,6 +165,46 @@ pub fn latest(client: &Client) -> Result<Release, String> {
     }
     crate::net::json(response, crate::net::MAX_JSON, "réponse GitHub")
         .map_err(|err| format!("réponse illisible : {err}"))
+}
+
+/// Assainit le HTML des notes GitHub avant de l'injecter dans l'interface.
+pub fn sanitize_release_html(html: &str) -> String {
+    use std::collections::HashSet;
+    ammonia::Builder::default()
+        .tags(HashSet::from([
+            "h1",
+            "h2",
+            "h3",
+            "h4",
+            "h5",
+            "h6",
+            "p",
+            "ul",
+            "ol",
+            "li",
+            "strong",
+            "em",
+            "del",
+            "code",
+            "pre",
+            "blockquote",
+            "a",
+            "img",
+            "hr",
+            "br",
+            "table",
+            "thead",
+            "tbody",
+            "tr",
+            "th",
+            "td",
+            "details",
+            "summary",
+            "input",
+        ]))
+        .url_schemes(HashSet::from(["http", "https", "mailto"]))
+        .clean(html)
+        .to_string()
 }
 
 /// `true` si `candidate` est plus récente que `current` (« v0.4.0 » ou « 0.4.0 »).
@@ -662,6 +705,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn le_html_de_release_est_assaini() {
+        let html = r#"<h1>Titre</h1><script>alert(1)</script><a href="javascript:alert(1)" onclick="x()">lien</a>"#;
+        let clean = sanitize_release_html(html);
+        assert!(clean.contains("<h1>Titre</h1>"));
+        assert!(!clean.contains("<script>"));
+        assert!(!clean.contains("onclick"));
+        assert!(!clean.contains("javascript:"));
+    }
+
+    #[test]
+    fn le_html_de_release_est_deserialise() {
+        let release: Release =
+            serde_json::from_str(r#"{"tag_name":"v1","body_html":"<p>x</p>"}"#).unwrap();
+        assert_eq!(release.body_html, "<p>x</p>");
+    }
+
+    #[test]
     fn compare_les_versions() {
         assert!(is_newer("v0.4.0", "0.3.0"));
         assert!(is_newer("0.3.1", "0.3.0"));
@@ -696,6 +756,7 @@ mod tests {
             name: "Quark v1.0.9".to_string(),
             html_url: String::new(),
             body: String::new(),
+            body_html: String::new(),
             published_at: String::new(),
             assets: vec![
                 archive.clone(),
@@ -782,6 +843,7 @@ mod tests {
             name: String::new(),
             html_url: String::new(),
             body: String::new(),
+            body_html: String::new(),
             published_at: String::new(),
             assets: vec![
                 Asset {
@@ -836,6 +898,7 @@ mod tests {
             name: "Quark v0.4.0".to_string(),
             html_url: String::new(),
             body: String::new(),
+            body_html: String::new(),
             published_at: String::new(),
             assets: vec![
                 Asset {
