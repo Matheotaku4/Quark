@@ -11,7 +11,7 @@ remain available without linking a Steam account.
 
 <p align="center"><sub>Home: continue playing, browse the library, launch in one click.</sub></p>
 
-**Version 2.4.5** · **Linux x86_64** · **MIT licence**
+**Version 2.4.6** · **Linux x86_64** · **MIT licence**
 
 **Website:** [matheotaku4.github.io/Quark](https://matheotaku4.github.io/Quark/) ·
 **Documentation:** [GitHub Wiki](https://github.com/Matheotaku4/Quark/wiki) ·
@@ -34,28 +34,24 @@ Russian. Screenshots use English.
 | **First launch:** language, theme and startup page | **Home:** continue playing and browse the library |
 | ![Welcome guide](docs/images/onboarding-en.png) | ![Quark home page](docs/images/home-en.png) |
 
-## What's new in 2.4.5
+## What's new in 2.4.6
 
-- **Mods, downloaded where they belong.** Quark detects GameBanana and Nexus mod
-  identifiers, downloads GameBanana archives into the game's mods folder and
-  uses the Nexus API when the user has supplied a key.
-- **One central save folder.** Choose a save root once; Quark writes the
-  Ludusavi configuration, runs every launch through `ludusavi wrap`, backs up
-  before and after the session, and falls back to a direct backup if the
-  wrapper fails.
-- **Cleaner quit.** Quitting Quark gives the Ludusavi wrapper up to ten seconds
-  to finish its backup before the game group is force-killed.
-- **Themes from extensions.** A search extension can now ship colour palettes.
-  They appear beside the built-in themes with an **Extension** badge, and the
-  selected theme is stored by its stable `ext:` identifier.
-- **Release notes like GitHub.** The update dialog renders the HTML notes
-  published by GitHub, sanitized and styled with headings, code, tables and
-  images.
-- **Smaller refinements.** A linked RAWG id is reused without a new search,
-  game logos are resizable, the status submenu opens on the right, icons use the
-  official Lucide set, and button contrast and transparent PNGs were fixed.
-- **Launch settings live on the game.** Arguments, environment variables and
-  Proton choices are edited directly on each game.
+- **Guided Windows installers.** Add a game from its `.exe` or `.msi`
+  installer: Quark shows the target prefix and runtime, runs the installer,
+  writes a log and lets you pick the game executable afterwards.
+- **Paged and searchable mods.** The Mods tab filters by source, searches within
+  the current source and paginates results. Nexus Mods can be configured from a
+  dedicated key dialog, and the catalogue combines latest, trending and updated
+  mods.
+- **Clearer store installs.** Before downloading, Quark shows the game, target
+  folder and size. Progress is displayed directly on the game card, and a
+  finished install is added to the library automatically.
+- **More reliable saves.** The Ludusavi configuration now follows its schema
+  (`winePrefix` as a list, no unknown `executables` field), which fixes the
+  exit status 2 at launch. RAWG refreshes can overwrite stale metadata.
+- **Interface refinements.** Game logos resize with drag handles, square icons
+  fill their tile without letterboxing, and the image viewer uses the available
+  screen space.
 
 ## Features
 
@@ -183,27 +179,27 @@ open pages in your browser.
 
 ### AppImage
 
-Download `quark-2.4.5-linux-x86_64.AppImage` and its `.sha256` file from the
+Download `quark-2.4.6-linux-x86_64.AppImage` and its `.sha256` file from the
 [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
 verify and run it:
 
 ```bash
-sha256sum -c quark-2.4.5-linux-x86_64.AppImage.sha256
-chmod +x quark-2.4.5-linux-x86_64.AppImage
-./quark-2.4.5-linux-x86_64.AppImage
+sha256sum -c quark-2.4.6-linux-x86_64.AppImage.sha256
+chmod +x quark-2.4.6-linux-x86_64.AppImage
+./quark-2.4.6-linux-x86_64.AppImage
 ```
 
 Quark updates the AppImage in place from its update dialog, then restarts.
 
 ### Release archive
 
-Download `quark-2.4.5-linux-x86_64.tar.gz` and its `.sha256` file from the
+Download `quark-2.4.6-linux-x86_64.tar.gz` and its `.sha256` file from the
 [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
 verify and unpack it:
 
 ```bash
-sha256sum -c quark-2.4.5-linux-x86_64.tar.gz.sha256
-tar -xzf quark-2.4.5-linux-x86_64.tar.gz
+sha256sum -c quark-2.4.6-linux-x86_64.tar.gz.sha256
+tar -xzf quark-2.4.6-linux-x86_64.tar.gz
 ./quark/quark
 ```
 

@@ -1442,12 +1442,7 @@ fn add_game_for_installer(
     let id = game.id.clone();
     library.games.push(game);
     persist(&state, &mut library)?;
-    Ok(game_dto(
-        library.get(&id).unwrap(),
-        &settings,
-        false,
-        None,
-    ))
+    Ok(game_dto(library.get(&id).unwrap(), &settings, false, None))
 }
 
 #[tauri::command]
