@@ -117,6 +117,7 @@ function showContextMenu(event, g) {
   ctxGame = g.id;
   app.sel = g.id; app.open = true; updateSelection();
   const item = (action, icn, label, color) => `<button data-ctx="${action}" style="--c:${color || "currentColor"}">${ic(icn)}<span>${esc(label)}</span></button>`;
+  const providerUninstall = (g.provider === "epic" || g.provider === "gog") && g.providerProductId;
   const m = $("#ctxmenu");
   m.innerHTML = `<div class="ctxhead">${esc(g.name)}</div>
     ${item("play", app.running.has(g.id) ? "stop" : "play", t(app.running.has(g.id) ? "detail.stop" : "detail.play"), "var(--accent)")}
@@ -126,7 +127,7 @@ function showContextMenu(event, g) {
     <div class="ctxsep"></div>
     <div class="ctxgroup"><button data-ctx="status-menu" class="has-sub" aria-haspopup="menu" aria-expanded="false"><i class="ctxdot" style="background:${g.status === "none" ? "var(--text-faint)" : g.statusColor}"></i><span>${esc(t("status.menu"))}</span><em>${esc(t("status." + g.status))}</em></button>
     <div class="ctxsub" role="menu">${ST_ORDER.map((s) => `<button data-ctx="status:${s}" class="${g.status === s ? "on" : ""}"><span>${esc(t("status." + s))}</span></button>`).join("")}</div></div>
-    <div class="ctxsep"></div>${item("remove", "trash", t("x.remove"), "var(--danger)")}`;
+    <div class="ctxsep"></div>${providerUninstall ? item("provider-uninstall", "trash", t("pv.uninstall"), "var(--danger)") : item("remove", "trash", t("x.remove"), "var(--danger)")}`;
   m.hidden = false;
   document.body.classList.add("ctx-open");
   const r = m.getBoundingClientRect();
@@ -179,6 +180,7 @@ document.addEventListener("click", (e) => {
     if (!g) return;
     if (action.startsWith("status:")) return run(async () => { setGame(await invoke("set_status", { id: g.id, status: action.slice(7) })); renderList(); renderSheet(); });
     if (action === "open-folder") return run(() => invoke("open_folder", { id: g.id }));
+    if (action === "provider-uninstall") return confirmUninstall(g.provider, g.providerProductId);
     if (action === "logo-scale") return startLogoResize();
     app.sel = g.id;
     acts[action]?.();

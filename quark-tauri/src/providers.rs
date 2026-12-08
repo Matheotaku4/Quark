@@ -864,6 +864,22 @@ pub async fn provider_install(
                 .to_string(),
         );
     }
+    if matches!(key.provider, Provider::Epic | Provider::Gog) {
+        let provider_kind = key.provider;
+        let product = key.product_id.clone();
+        let size = tauri::async_runtime::spawn_blocking(move || match provider_kind {
+            Provider::Epic => legendary::epic_install_size(&product),
+            Provider::Gog => gog::gog_install_size(&product),
+            _ => Ok(None),
+        })
+        .await
+        .map_err(|error| error.to_string())??;
+        if size.is_none() {
+            return Err(
+                "La taille du jeu n'a pas pu être estimée : réessaie dans un instant.".to_string(),
+            );
+        }
+    }
 
     let job_key = install_job_key(&provider, &product_id);
     let progress = Arc::new(Mutex::new(providers::runner::InstallProgress::default()));
