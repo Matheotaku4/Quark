@@ -47,7 +47,7 @@ function row(g) {
   return `<button class="row${g.id === app.sel ? " sel" : ""}${live ? " live" : ""}${app.marked.has(g.id) ? " marked" : ""}" data-id="${g.id}" style="${accent(g)}">
     <i class="ico">${art ? `<img src="${esc(art)}" alt="" loading="lazy">` : esc(g.monogram)}</i>
     <span class="meta"><b>${esc(g.name)}</b><small>${sub}</small></span>
-    ${app.marked.has(g.id) ? `<i class="check">✓</i>` : ""}</button>`;
+    ${app.marked.has(g.id) ? `<i class="check">${ic("check")}</i>` : ""}</button>`;
 }
 function renderList() {
   const list = filtered(), by = app.cfg.group_by;
@@ -85,7 +85,7 @@ function renderSide() {
 function renderGrid() {
   const list = filtered(), tile = Math.round(app.cfg.grid_tile_width || 170);
   return `<div class="gridwrap"><div class="gridbar"><span>${esc(L("Largeur des vignettes", "Tile width"))}</span><input id="grid-width" type="range" min="120" max="320" step="10" value="${tile}"><output id="grid-width-val">${tile}px</output></div><div class="grid" style="--tile:${tile}px">${list.map((g) => `<button class="tile${app.running.has(g.id) ? " live" : ""}${app.marked.has(g.id) ? " marked" : ""}" data-id="${g.id}" style="${accent(g)}">
-    <div class="cover" style="${g.coverUrl ? `background-image:url('${esc(g.coverUrl)}')` : ""}">${g.coverUrl ? "" : `<b>${esc(g.monogram)}</b>`}${g.favorite ? `<span class="fav">${ic("star", "on")}</span>` : ""}${app.marked.has(g.id) ? `<span class="check">✓</span>` : ""}</div>
+    <div class="cover" style="${g.coverUrl ? `background-image:url('${esc(g.coverUrl)}')` : ""}">${g.coverUrl ? "" : `<b>${esc(g.monogram)}</b>`}${g.favorite ? `<span class="fav">${ic("star", "on")}</span>` : ""}${app.marked.has(g.id) ? `<span class="check">${ic("check")}</span>` : ""}</div>
     <span class="meta"><b>${esc(g.name)}</b><small>${hm(g.playtimeSecs)}</small></span></button>`).join("")}</div>${list.length ? "" : `<div class="none">${esc(t("list.empty"))}</div>`}</div>`;
 }
 
@@ -418,7 +418,7 @@ async function loadAchievements(g) {
   if (app.sel !== g.id || app.tab !== "ach" || !$("#tabc")) return;
   const pct = a.total ? Math.round((a.unlocked / a.total) * 100) : 0;
   box.innerHTML = `<div class="achhead"><h3>${esc(t("x.ach"))}<span>${a.unlocked} / ${a.total}</span></h3><div class="pbar"><i style="width:${pct}%"></i></div><small>${pct} % · ${esc(a.provider)}</small></div>
-    <div class="achlist">${a.rows.map((r) => `<div class="ach ${r.unlocked ? "on" : ""}"><div class="achico">${r.iconUrl ? `<img src="${esc(r.iconUrl)}" alt="">` : ic(r.unlocked ? "star" : "x")}</div><div><b>${esc(r.name)}</b><small>${esc(r.description)}</small></div><div class="achmeta">${r.rarity != null ? `<em>${r.rarity.toFixed(1)} %</em>` : ""}<span>${r.unlocked ? "✓" : Math.round((r.progress || 0) * 100) + " %"}</span></div></div>`).join("")}</div>`;
+    <div class="achlist">${a.rows.map((r) => `<div class="ach ${r.unlocked ? "on" : ""}"><div class="achico">${r.iconUrl ? `<img src="${esc(r.iconUrl)}" alt="">` : ic(r.unlocked ? "star" : "x")}</div><div><b>${esc(r.name)}</b><small>${esc(r.description)}</small></div><div class="achmeta">${r.rarity != null ? `<em>${r.rarity.toFixed(1)} %</em>` : ""}<span>${r.unlocked ? ic("check") : Math.round((r.progress || 0) * 100) + " %"}</span></div></div>`).join("")}</div>`;
 }
 async function loadNews(g, force) {
   const box = $("#tabc"), c = (app.cache.news ||= {});
