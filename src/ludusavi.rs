@@ -111,6 +111,37 @@ pub fn write_config(
     std::fs::write(&path, yaml).map_err(|_| "configuration Ludusavi non écrite".to_string())
 }
 
+pub fn backup_game(game: &Game, settings: &Settings) -> Result<(), String> {
+    let save_root = settings
+        .save_root
+        .as_deref()
+        .map(str::trim)
+        .filter(|root| !root.is_empty())
+        .map(|root| PathBuf::from(crate::config::expand_tilde(root)))
+        .ok_or_else(|| "dossier de sauvegarde absent".to_string())?;
+    let executable =
+        installed().ok_or_else(|| "Ludusavi introuvable : sauvegarde impossible".to_string())?;
+    let config_dir = config_dir();
+    write_config(&config_dir, &save_root, game, settings)?;
+    let status = Command::new(executable)
+        .arg("--config")
+        .arg(&config_dir)
+        .arg("backup")
+        .arg("--force")
+        .arg("--no-cloud-sync")
+        .arg("--name")
+        .arg(&game.name)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map_err(|error| format!("Ludusavi : {error}"))?;
+    status
+        .success()
+        .then_some(())
+        .ok_or_else(|| format!("Ludusavi a échoué ({status})"))
+}
+
 pub fn wrap_command(spec: &WrapSpec, program: &Path, args: &[String]) -> Command {
     let mut command = Command::new(&spec.executable);
     command
@@ -145,6 +176,12 @@ mod tests {
         let _ = std::fs::remove_dir_all(&path);
         std::fs::create_dir_all(&path).unwrap();
         path
+    }
+
+    #[test]
+    fn sans_dossier_central_aucun_backup_n_est_lance() {
+        let settings = Settings::default();
+        assert!(backup_game(&Game::default(), &settings).is_err());
     }
 
     #[test]
