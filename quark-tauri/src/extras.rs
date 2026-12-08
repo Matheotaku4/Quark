@@ -87,14 +87,29 @@ fn provider_record(library: &config::Library, game_id: &str) -> Option<ProviderG
         .cloned()
 }
 
-fn cloud_job(state: &AppState, id: &str) -> Option<(ProviderGame, Option<PathBuf>, Option<i64>)> {
+struct CloudJob {
+    record: ProviderGame,
+    save_path: Option<PathBuf>,
+    timestamp: Option<i64>,
+    wine_prefix: Option<PathBuf>,
+}
+
+fn cloud_job(state: &AppState, id: &str) -> Option<CloudJob> {
     let library = lock(&state.library);
     let record = provider_record(&library, id)?;
     let save_path = cloud_saves::save_path_for(library.get(id), &record);
     let timestamp = library
         .installation_for_provider(id, &record.key)
         .and_then(|installation| installation.save_sync_ts);
-    Some((record, save_path, timestamp))
+    let wine_prefix = library
+        .get(id)
+        .map(|game| game.wine_prefix_path(&library.settings));
+    Some(CloudJob {
+        record,
+        save_path,
+        timestamp,
+        wine_prefix,
+    })
 }
 
 fn spawn_cloud_sync(
@@ -103,9 +118,15 @@ fn spawn_cloud_sync(
     record: ProviderGame,
     save_path: Option<PathBuf>,
     timestamp: Option<i64>,
+    wine_prefix: Option<PathBuf>,
 ) {
     std::thread::spawn(move || {
-        let Ok(result) = cloud_saves::sync(&record, save_path.as_deref(), timestamp) else {
+        let Ok(result) = cloud_saves::sync(
+            &record,
+            save_path.as_deref(),
+            timestamp,
+            wine_prefix.as_deref(),
+        ) else {
             return;
         };
         let state = app.state::<AppState>();
@@ -127,8 +148,15 @@ pub(crate) fn after_session(app: &AppHandle, state: &AppState, id: &str) {
     if !lock(&state.library).settings.cloud_saves {
         return;
     }
-    if let Some((record, save_path, timestamp)) = cloud_job(state, id) {
-        spawn_cloud_sync(app.clone(), id.to_string(), record, save_path, timestamp);
+    if let Some(job) = cloud_job(state, id) {
+        spawn_cloud_sync(
+            app.clone(),
+            id.to_string(),
+            job.record,
+            job.save_path,
+            job.timestamp,
+            job.wine_prefix,
+        );
     }
 }
 
@@ -138,8 +166,15 @@ pub(crate) fn sync_cloud_after_install(app: &AppHandle, id: &str) {
     if !lock(&state.library).settings.cloud_saves {
         return;
     }
-    if let Some((record, save_path, timestamp)) = cloud_job(&state, id) {
-        spawn_cloud_sync(app.clone(), id.to_string(), record, save_path, timestamp);
+    if let Some(job) = cloud_job(&state, id) {
+        spawn_cloud_sync(
+            app.clone(),
+            id.to_string(),
+            job.record,
+            job.save_path,
+            job.timestamp,
+            job.wine_prefix,
+        );
     }
 }
 
@@ -810,7 +845,12 @@ pub async fn game_metadata_fetch(
 
 #[tauri::command]
 pub async fn cloud_sync(state: State<'_, AppState>, id: String) -> Result<CloudSyncDto, String> {
-    let (record, save_path, timestamp) = {
+    let CloudJob {
+        record,
+        save_path,
+        timestamp,
+        wine_prefix,
+    } = {
         let library = lock(&state.library);
         let record = provider_record(&library, &id)
             .ok_or_else(|| "Aucune installation de boutique vérifiée.".to_string())?;
@@ -819,11 +859,22 @@ pub async fn cloud_sync(state: State<'_, AppState>, id: String) -> Result<CloudS
         let timestamp = library
             .installation_for_provider(&id, &record.key)
             .and_then(|installation| installation.save_sync_ts);
-        (record, save_path, timestamp)
+        let wine_prefix = game.map(|game| game.wine_prefix_path(&library.settings));
+        CloudJob {
+            record,
+            save_path,
+            timestamp,
+            wine_prefix,
+        }
     };
     let record_for_job = record.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
-        cloud_saves::sync(&record_for_job, save_path.as_deref(), timestamp)
+        cloud_saves::sync(
+            &record_for_job,
+            save_path.as_deref(),
+            timestamp,
+            wine_prefix.as_deref(),
+        )
     })
     .await
     .map_err(|error| error.to_string())??;
