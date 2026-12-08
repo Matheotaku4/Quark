@@ -1,12 +1,26 @@
 const MOD_COLORS = { thunderstore: "#4fc3f7", gamebanana: "#ffd54f", nexus: "#e57373" };
+const MOD_PAGE_SIZE = 20;
 app.mods = { id: null, loading: false, report: null, error: null, installing: null };
+const modsUi = { source: "all", q: { all: "" }, page: { all: 1 } };
+let modsSearchTimer = null;
 
 const modNum = (value) => new Intl.NumberFormat(locale(), { notation: "compact" }).format(Number(value) || 0);
 
-function modSourceChip(source) {
+function modsReset() {
+  modsUi.source = "all";
+  modsUi.q = { all: "" };
+  modsUi.page = { all: 1 };
+  clearTimeout(modsSearchTimer);
+}
+
+function modsQuery(source) {
+  return modsUi.q[source] ?? "";
+}
+
+function modSourceChip(source, active) {
   const tone = source.status === "ok" ? "on" : source.status === "error" ? "err" : "off";
-  return `<span class="modsrc ${tone}" title="${esc(source.detail)}" style="--mc:${MOD_COLORS[source.id] || "var(--accent)"}">
-    <i></i>${esc(source.label)}${source.count ? ` · ${source.count}` : ""}</span>`;
+  return `<button type="button" class="modsrc ${tone}${active ? " active" : ""}" data-mod-source="${esc(source.id)}" title="${esc(source.detail)}" aria-pressed="${active}" style="--mc:${MOD_COLORS[source.id] || "var(--accent)"}">
+    <i></i>${esc(source.label)}${source.count ? ` · ${source.count}` : ""}</button>`;
 }
 
 function modCard(mod, index) {
@@ -24,18 +38,71 @@ function modCard(mod, index) {
   </div>`;
 }
 
+function modsFiltered(report) {
+  const source = modsUi.source;
+  const query = norm(modsQuery(source));
+  return report.items
+    .map((item, index) => ({ item, index }))
+    .filter(({ item }) => source === "all" || item.source === source)
+    .filter(({ item }) => !query || norm([item.name, item.author, item.summary, item.category, item.sourceLabel].join(" ")).includes(query));
+}
+
 function modsBody(g, report) {
-  const chips = report.sources.map(modSourceChip).join("");
+  const sources = [{ id: "all", label: t("mods.all"), status: "ok", detail: "", count: report.items.length }, ...report.sources];
+  const chips = sources.map((source) => modSourceChip(source, modsUi.source === source.id)).join("");
   const errors = report.errors.length ? `<div class="moderr">${report.errors.map((error) => `<span>${esc(error)}</span>`).join("")}</div>` : "";
-  const empty = `<div class="none">${esc(L("Aucun mod trouvé pour ce jeu. Vérifie les sources dans les réglages du jeu.", "No mods found for this game. Check the sources in the game settings."))}</div>`;
+  const nexusMissing = !app.cfg.nexus_api_key_set && report.sources.some((source) => source.id === "nexus");
+  const filtered = modsFiltered(report);
+  const pages = Math.max(1, Math.ceil(filtered.length / MOD_PAGE_SIZE));
+  const page = Math.min(Math.max(1, modsUi.page[modsUi.source] || 1), pages);
+  modsUi.page[modsUi.source] = page;
+  const visible = filtered.slice((page - 1) * MOD_PAGE_SIZE, page * MOD_PAGE_SIZE);
+  const empty = `<div class="none">${esc(report.items.length ? t("mods.noMatch") : t("mods.empty"))}</div>`;
+  const pager = pages > 1 ? `<div class="modpager"><button class="btn sec sm" data-mod-page="prev" ${page <= 1 ? "disabled" : ""}>${ic("back")}${esc(t("mods.previous"))}</button><span>${esc(t("mods.page", { page, pages }))}</span><button class="btn sec sm" data-mod-page="next" ${page >= pages ? "disabled" : ""}>${esc(t("mods.next"))}${ic("next")}</button></div>` : "";
   return `<div class="modshead"><div class="modsources">${chips}</div><button class="btn sec sm" data-mods-refresh>${ic("refresh")}${esc(L("Actualiser", "Refresh"))}</button></div>
+    <div class="modstools"><input type="search" id="mods-q" value="${esc(modsQuery(modsUi.source))}" placeholder="${esc(t("mods.search"))}" autocomplete="off"><span class="dim">${esc(t("mods.count", { n: filtered.length }))}</span></div>
     ${report.cached ? `<p class="webnote">${esc(report.stale ? L("Cache ancien affiché.", "Showing a stale cache.") : L("Résultats en cache.", "Cached results."))}</p>` : ""}
+    ${nexusMissing ? `<div class="moderr"><span>${esc(t("mods.nexusMissing"))}</span><button class="btn sec sm" data-nexus-key>${esc(t("mods.nexusConfigure"))}</button></div>` : ""}
     ${errors}
-    ${report.items.length ? `<div class="modgrid">${report.items.map(modCard).join("")}</div>` : empty}`;
+    ${visible.length ? `<div class="modgrid">${visible.map(({ item, index }) => modCard(item, index)).join("")}</div>` : empty}
+    ${pager}`;
+}
+
+function paintMods(g, report) {
+  const box = $("#tabc");
+  if (!box || app.sel !== g.id || app.tab !== "mods") return;
+  box.innerHTML = modsBody(g, report);
+  bindMods(g, report);
+}
+
+function bindMods(g, report) {
+  if (!report) return;
+  $$("[data-mod-source]").forEach((button) => (button.onclick = () => {
+    modsUi.source = button.dataset.modSource;
+    modsUi.page[modsUi.source] = 1;
+    paintMods(g, report);
+  }));
+  const query = $("#mods-q");
+  if (query) query.oninput = () => {
+    modsUi.q[modsUi.source] = query.value;
+    modsUi.page[modsUi.source] = 1;
+    clearTimeout(modsSearchTimer);
+    modsSearchTimer = setTimeout(() => {
+      paintMods(g, report);
+      const next = $("#mods-q");
+      if (next) { next.focus(); next.setSelectionRange(next.value.length, next.value.length); }
+    }, 140);
+  };
+  $$("[data-mod-page]").forEach((button) => (button.onclick = () => {
+    const page = modsUi.page[modsUi.source] || 1;
+    modsUi.page[modsUi.source] = button.dataset.modPage === "next" ? page + 1 : Math.max(1, page - 1);
+    paintMods(g, report);
+  }));
 }
 
 function renderMods(g) {
   if (app.mods.id !== g.id) {
+    modsReset();
     loadMods(g);
     return `<div class="none">${esc(t("log.loading"))}</div>`;
   }
@@ -51,16 +118,16 @@ async function loadMods(g, refresh = false) {
   if (!refresh && app.mods.id === g.id && app.mods.loading) return;
   if (refresh && app.mods.loading) return;
   app.mods = { id: g.id, loading: true, report: app.mods.id === g.id ? app.mods.report : null, error: null, installing: app.mods.installing };
-  const box = () => $("#tabc");
   try {
     const report = await invoke("game_mods", { id: g.id, refresh });
     if (app.mods.id !== g.id) return;
     app.mods = { id: g.id, loading: false, report, error: null, installing: app.mods.installing };
-    if (app.sel === g.id && app.tab === "mods" && box()) box().innerHTML = modsBody(g, report);
+    paintMods(g, report);
   } catch (error) {
     if (app.mods.id !== g.id) return;
     app.mods = { id: g.id, loading: false, report: null, error: String(error), installing: app.mods.installing };
-    if (app.sel === g.id && app.tab === "mods" && box()) box().innerHTML = `<div class="none">${esc(bt(error))}</div>`;
+    const box = $("#tabc");
+    if (box && app.sel === g.id && app.tab === "mods") box.innerHTML = `<div class="none">${esc(bt(error))}</div>`;
   }
 }
 
@@ -68,7 +135,7 @@ async function installMod(index) {
   const g = game(app.sel), mod = app.mods.report?.items?.[Number(index)];
   if (!g || !mod || app.mods.installing) return;
   app.mods.installing = mod.name;
-  if (app.sel === g.id && app.tab === "mods" && $("#tabc")) $("#tabc").innerHTML = modsBody(g, app.mods.report);
+  paintMods(g, app.mods.report);
   try {
     const report = await invoke("mod_install", { id: g.id, item: mod });
     const count = report?.installed?.length || 0;
@@ -79,7 +146,7 @@ async function installMod(index) {
     toast(String(error));
   } finally {
     app.mods.installing = null;
-    if (app.sel === g.id && app.tab === "mods" && app.mods.report && $("#tabc")) $("#tabc").innerHTML = modsBody(g, app.mods.report);
+    if (app.mods.report) paintMods(g, app.mods.report);
   }
 }
 
@@ -87,7 +154,7 @@ async function downloadMod(index) {
   const g = game(app.sel), mod = app.mods.report?.items?.[Number(index)];
   if (!g || !mod || app.mods.installing) return;
   app.mods.installing = mod.name;
-  if (app.sel === g.id && app.tab === "mods" && $("#tabc")) $("#tabc").innerHTML = modsBody(g, app.mods.report);
+  paintMods(g, app.mods.report);
   try {
     const path = await invoke("mod_download", { id: g.id, item: mod });
     toast(`${L("Téléchargé dans", "Downloaded to")} ${path}`);
@@ -95,7 +162,7 @@ async function downloadMod(index) {
     toast(String(error));
   } finally {
     app.mods.installing = null;
-    if (app.sel === g.id && app.tab === "mods" && app.mods.report && $("#tabc")) $("#tabc").innerHTML = modsBody(g, app.mods.report);
+    if (app.mods.report) paintMods(g, app.mods.report);
   }
 }
 

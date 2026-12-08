@@ -112,20 +112,6 @@ function showLogoMenu(event, g) {
   m.style.top = `${Math.min(event.clientY, innerHeight - r.height - 8)}px`;
 }
 
-function logoScaleModal(g) {
-  const value = g.logoScale || 100;
-  modal(`<h2>${esc(t("x.logoResize"))}</h2><div class="dim">${esc(t("x.logoResizeHint"))}</div><div class="logosize"><img class="logo" id="logo-preview" src="${esc(g.logoUrl)}" alt="${esc(g.name)}" style="--logo-scale:${value / 100}"></div><input type="range" id="logo-scale" min="50" max="200" step="5" value="${value}"><div id="logo-scale-val" class="dim">${value} %</div><div class="foot"><button class="btn sec" data-act="close">${esc(t("add.cancel"))}</button><button class="btn" id="ok">${esc(t("x.save"))}</button></div>`);
-  const range = $("#logo-scale"), preview = $("#logo-preview"), label = $("#logo-scale-val");
-  range.oninput = () => {
-    preview.style.setProperty("--logo-scale", range.value / 100);
-    label.textContent = `${range.value} %`;
-  };
-  $("#ok").onclick = () => run(async () => {
-    setGame(await gameSet(g.id, { logo_scale: +range.value }));
-    closeModal(); renderAll(); toast(t("toast.saved"));
-  });
-}
-
 function showContextMenu(event, g) {
   event.preventDefault();
   ctxGame = g.id;
@@ -193,7 +179,7 @@ document.addEventListener("click", (e) => {
     if (!g) return;
     if (action.startsWith("status:")) return run(async () => { setGame(await invoke("set_status", { id: g.id, status: action.slice(7) })); renderList(); renderSheet(); });
     if (action === "open-folder") return run(() => invoke("open_folder", { id: g.id }));
-    if (action === "logo-scale") return logoScaleModal(g);
+    if (action === "logo-scale") return startLogoResize();
     app.sel = g.id;
     acts[action]?.();
     return;
@@ -247,6 +233,7 @@ document.addEventListener("click", (e) => {
   const mu = e.target.closest("[data-mods-uninstall]"); if (mu) { uninstallMod(mu.dataset.modsUninstall); return; }
   const st = e.target.closest("[data-stab]"); if (st) { app.stab = st.dataset.stab; app.sq = ""; renderSheet(); $("#sheet").scrollTop = 0; }
   const th = e.target.closest("[data-theme]"); if (th) run(async () => { await cfgSet({ theme: th.dataset.theme }); renderSheet(); });
+  const nx = e.target.closest("[data-nexus-key]"); if (nx) { e.preventDefault(); return nexusKeyModal(); }
   const o = e.target.closest("[data-open]"); if (o && o.dataset.open) run(() => invoke("open_url", { target: o.dataset.open }));
   const hi = e.target.closest("[data-hi]"); if (hi) { app.hi = +hi.dataset.hi; app.hTick = 0; renderSheet(); }
   const w = e.target.closest("[data-win]"); if (w) invoke(w.dataset.win, {});

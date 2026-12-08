@@ -157,25 +157,41 @@ function pvCover(g, cls = "") {
   return `<div class="pcover ${cls}" data-pv-cover data-provider="${esc(g.provider)}" data-product="${esc(g.productId)}" ${cached ? 'data-cover-cached="1"' : ""}>${mono}${img}</div>`;
 }
 
+function pvTransfer(g) {
+  return app.transfers.get(`${g.provider}:${g.productId}`);
+}
+
+function pvTransferLine(p) {
+  const pct = p.percent == null ? null : Math.max(0, Math.min(100, p.percent));
+  const size = p.written != null && p.total ? `${bytes(p.written)} / ${bytes(p.total)}` : "";
+  const meta = [p.stage || "", p.speed, p.eta ? `ETA ${p.eta}` : "", size].filter(Boolean).join(" · ");
+  return `<div class="pvprogress" data-pv-progress data-key="${esc(p.key)}">
+    <div class="t-bar${pct == null ? " indeterminate" : ""}"><i style="width:${pct == null ? 35 : pct}%"></i></div>
+    <div class="t-meta"><span>${esc(meta || t("pv.preparing"))}</span>${pct == null ? "" : `<b>${Math.round(pct)} %</b>`}</div>
+  </div>`;
+}
+
 function providerCard(g) {
-  const installed = pvInstalled(g);
+  const installed = pvInstalled(g), transfer = pvTransfer(g);
   return `<article class="pcard" style="--pc:${PV_COLOR[g.provider] || "var(--accent)"}" data-provider="${esc(g.provider)}" data-product="${esc(g.productId)}">
     ${pvCover(g)}
     <span class="pvsrc">${esc(PV_LABEL[g.provider] || g.provider)}</span>
     <span class="pvstate ${installed ? "on" : ""}">${esc(pvStateLabel(g.installState))}</span>
     <div class="pmeta"><b title="${esc(g.title)}">${esc(g.title)}</b>
       <small>${installed ? esc(t("pv.installedAt", { path: g.installPath || "—" })) : esc(t("pv.owned"))}</small>
+      ${transfer ? pvTransferLine(transfer) : ""}
       <div class="pactions">${pvActions(g)}</div>
     </div>
   </article>`;
 }
 
 function providerRow(g) {
-  const installed = pvInstalled(g);
+  const installed = pvInstalled(g), transfer = pvTransfer(g);
   return `<article class="pvrow" data-provider="${esc(g.provider)}" data-product="${esc(g.productId)}">
     ${pvCover(g, "sm")}
     <div class="pvrow-main"><b title="${esc(g.title)}">${esc(g.title)}</b>
       <small>${esc(PV_LABEL[g.provider] || g.provider)} · ${installed ? esc(g.installPath || t("pv.state.installed")) : esc(t("pv.owned"))}</small>
+      ${transfer ? pvTransferLine(transfer) : ""}
     </div>
     <span class="pvstate ${installed ? "on" : ""}">${esc(pvStateLabel(g.installState))}</span>
     <div class="pactions">${pvActions(g)}</div>
@@ -451,7 +467,7 @@ function providersSettings() {
       <div class="fl2"><span>${esc(t("pv.steamKey"))}<small>${esc(t("pv.steamKeyHint"))}</small></span><input type="password" autocomplete="off" spellcheck="false" data-k="steam_api_key" value="" placeholder="${app.cfg.steam_api_key_set ? esc(t("secret.configured")) : ""}"></div>
       <div class="fl2"><span>SteamID64</span><input type="text" inputmode="numeric" autocomplete="off" spellcheck="false" data-k="steam_id64" value="${esc(app.cfg.steam_id64 ?? "")}" placeholder="7656119…"></div>
       <a class="btn sec sm" data-open="https://steamcommunity.com/dev/apikey">Steam Web API</a></div>
-    <div class="card"><h3>Mods</h3><p class="hint">${esc(tr("Thunderstore et GameBanana fonctionnent sans compte. Nexus Mods demande une clé API personnelle, stockée dans la configuration locale.", "Thunderstore and GameBanana work without an account. Nexus Mods needs a personal API key, stored in the local configuration."))}</p><div class="fl2"><span>${esc(tr("Clé API Nexus Mods (facultative)", "Nexus Mods API key (optional)"))}<small>${esc(tr("Nécessaire uniquement pour l'onglet Mods via Nexus.", "Only needed for the Mods tab through Nexus."))}</small></span><input type="password" autocomplete="off" spellcheck="false" data-k="nexus_api_key" value="" placeholder="${app.cfg.nexus_api_key_set ? esc(t("secret.configured")) : ""}"></div><a class="btn sec sm" data-open="https://www.nexusmods.com/users/myaccount?tab=api">Nexus API</a></div>`;
+    <div class="card"><h3>Mods</h3><p class="hint">${esc(tr("Thunderstore et GameBanana fonctionnent sans compte. Nexus Mods demande une clé API personnelle, stockée dans la configuration locale.", "Thunderstore and GameBanana work without an account. Nexus Mods needs a personal API key, stored in the local configuration."))}</p><div class="fl2"><span>${esc(tr("Clé API Nexus Mods (facultative)", "Nexus Mods API key (optional)"))}<small>${esc(tr("Nécessaire uniquement pour l'onglet Mods via Nexus.", "Only needed for the Mods tab through Nexus."))}</small></span><input type="password" autocomplete="off" spellcheck="false" data-k="nexus_api_key" value="" placeholder="${app.cfg.nexus_api_key_set ? esc(t("secret.configured")) : ""}"></div><button class="btn sec sm" data-nexus-key>Nexus API</button></div>`;
 }
 
 async function providerAction(action, data) {
@@ -515,10 +531,11 @@ function itchKeyModal() {
   });
 }
 
-function installProviderModal(provider, productId) {
+async function installProviderModal(provider, productId) {
   const rec = app.pv.data?.games.find((g) => g.provider === provider && g.productId === productId);
   if (!rec) return;
   modal(`<h2>${esc(t("pv.install") + " · " + rec.title)}</h2>
+    <div id="pv-install-info" class="dim">${esc(t("log.loading"))}</div>
     <label class="fl"><span>${esc(t("pv.destination"))}</span><input type="text" id="pv-dest" value="${esc(app.cfg.default_install_dir || "~/Games")}" placeholder="~/Games"></label>
     ${foot(t("pv.install"))}`);
   $("#ok").onclick = () => {
@@ -529,6 +546,14 @@ function installProviderModal(provider, productId) {
       .then(() => { if (app.view === "mygames") renderSheetKeepScroll(); })
       .catch((e) => toast(String(e), true));
   };
+  const info = await invoke("provider_install_info", { provider, productId, destination: null }).catch(() => null);
+  const box = $("#pv-install-info");
+  if (!box) return;
+  if (!info) { box.textContent = t("pv.installInfoUnavailable"); return; }
+  box.className = "";
+  box.innerHTML = `<div class="kv"><span>${esc(t("pv.installName"))}</span><b>${esc(info.title)}</b></div>
+    <div class="kv"><span>${esc(t("pv.installFolder"))}</span><b class="path">${esc(info.destination)}</b></div>
+    <div class="kv"><span>${esc(t("pv.installSize"))}</span><b>${info.size ? bytes(info.size) : esc(t("pv.installSizeUnknown"))}</b></div>`;
 }
 
 function confirmUninstall(provider, productId) {
@@ -541,8 +566,14 @@ function confirmUninstall(provider, productId) {
 // ---------- transferts ----------
 function providerProgress(p) {
   if (!p?.key) return;
+  const fresh = !app.transfers.has(p.key);
   app.transfers.set(p.key, { ...p, at: Date.now() });
   renderTop();
+  if (app.view === "mygames" && p.state === "installing") {
+    const line = [...document.querySelectorAll("[data-pv-progress]")].find((el) => el.dataset.key === p.key);
+    if (fresh || !line) repaintMyGamesResults();
+    else line.outerHTML = pvTransferLine(p);
+  }
   if (app.view === "mygames" && (p.state === "installed" || p.state === "failed")) {
     providersLoad(true).then(() => { if (app.view === "mygames") renderSheetKeepScroll(); });
   }

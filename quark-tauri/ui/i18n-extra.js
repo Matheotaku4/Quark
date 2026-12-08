@@ -720,3 +720,40 @@ Object.assign(I18N.es, { "theme.extension": "Extensión" });
 Object.assign(I18N.de, { "theme.extension": "Erweiterung" });
 Object.assign(I18N.pt, { "theme.extension": "Extensão" });
 Object.assign(I18N.ru, { "theme.extension": "Расширение" });
+
+Object.assign(I18N.fr, {
+  "x.logoResizeHint": "Fais glisser une poignée du logo pour le redimensionner.",
+  "installer.addOption": "Installer avec Wine", "installer.addHint": "Lance un installateur Windows (.exe ou .msi) avant d'ajouter le jeu.", "installer.filePlaceholder": "Chemin de l'installateur .exe ou .msi", "installer.fileRequired": "Choisis un installateur.",
+  "mods.all": "Tout", "mods.search": "Rechercher dans cette source…", "mods.count": "{n} mod(s)", "mods.page": "Page {page} / {pages}", "mods.previous": "Précédent", "mods.next": "Suivant", "mods.noMatch": "Aucun mod ne correspond à cette recherche.", "mods.empty": "Aucun mod trouvé pour ce jeu. Vérifie les sources dans les réglages du jeu.", "mods.nexusMissing": "Ajoute une clé API Nexus pour afficher les mods Nexus.", "mods.nexusConfigure": "Configurer Nexus", "mods.nexusHint": "Colle ta clé API personnelle Nexus Mods. Elle reste dans la configuration locale de Quark.", "mods.nexusKey": "Clé API Nexus Mods", "mods.nexusOpen": "Obtenir une clé", "mods.nexusSaved": "Clé Nexus enregistrée.", "mods.nexusRequired": "Colle une clé API Nexus.",
+  "pv.installName": "Jeu", "pv.installFolder": "Dossier", "pv.installSize": "Taille", "pv.installSizeUnknown": "Inconnue", "pv.installInfoUnavailable": "Taille indisponible : l'installation peut continuer.",
+});
+Object.assign(I18N.en, {
+  "x.logoResizeHint": "Drag a logo handle to resize it.",
+  "installer.addOption": "Install with Wine", "installer.addHint": "Run a Windows installer (.exe or .msi) before adding the game.", "installer.filePlaceholder": "Path to the .exe or .msi installer", "installer.fileRequired": "Choose an installer.",
+  "mods.all": "All", "mods.search": "Search this source…", "mods.count": "{n} mod(s)", "mods.page": "Page {page} / {pages}", "mods.previous": "Previous", "mods.next": "Next", "mods.noMatch": "No mod matches this search.", "mods.empty": "No mods found for this game. Check the sources in the game settings.", "mods.nexusMissing": "Add a Nexus API key to show Nexus mods.", "mods.nexusConfigure": "Set up Nexus", "mods.nexusHint": "Paste your personal Nexus Mods API key. It stays in Quark's local configuration.", "mods.nexusKey": "Nexus Mods API key", "mods.nexusOpen": "Get a key", "mods.nexusSaved": "Nexus key saved.", "mods.nexusRequired": "Paste a Nexus API key.",
+  "pv.installName": "Game", "pv.installFolder": "Folder", "pv.installSize": "Size", "pv.installSizeUnknown": "Unknown", "pv.installInfoUnavailable": "Size unavailable: installation can still continue.",
+});
+Object.assign(I18N.es, {
+  "x.logoResizeHint": "Arrastra un tirador del logotipo para cambiar su tamaño.",
+  "installer.addOption": "Instalar con Wine", "installer.addHint": "Ejecuta un instalador de Windows (.exe o .msi) antes de añadir el juego.", "installer.filePlaceholder": "Ruta del instalador .exe o .msi", "installer.fileRequired": "Elige un instalador.",
+  "mods.all": "Todo", "mods.search": "Buscar en esta fuente…", "mods.count": "{n} mod(s)", "mods.page": "Página {page} / {pages}", "mods.previous": "Anterior", "mods.next": "Siguiente", "mods.noMatch": "Ningún mod coincide con esta búsqueda.", "mods.empty": "No se encontraron mods para este juego. Revisa las fuentes en los ajustes del juego.", "mods.nexusMissing": "Añade una clave API de Nexus para mostrar los mods de Nexus.", "mods.nexusConfigure": "Configurar Nexus", "mods.nexusHint": "Pega tu clave API personal de Nexus Mods. Se guarda en la configuración local de Quark.", "mods.nexusKey": "Clave API de Nexus Mods", "mods.nexusOpen": "Obtener una clave", "mods.nexusSaved": "Clave de Nexus guardada.", "mods.nexusRequired": "Pega una clave API de Nexus.",
+  "pv.installName": "Juego", "pv.installFolder": "Carpeta", "pv.installSize": "Tamaño", "pv.installSizeUnknown": "Desconocido", "pv.installInfoUnavailable": "Tamaño no disponible: la instalación puede continuar.",
+});
+Object.assign(I18N.de, {
+  "x.logoResizeHint": "Ziehe einen Logo-Griff, um die Größe zu ändern.",
+  "installer.addOption": "Mit Wine installieren", "installer.addHint": "Führe einen Windows-Installer (.exe oder .msi) aus, bevor du das Spiel hinzufügst.", "installer.filePlaceholder": "Pfad zum .exe- oder .msi-Installer", "installer.fileRequired": "Wähle einen Installer.",
+  "mods.all": "Alle", "mods.search": "Diese Quelle durchsuchen…", "mods.count": "{n} Mod(s)", "mods.page": "Seite {page} / {pages}", "mods.previous": "Zurück", "mods.next": "Weiter", "mods.noMatch": "Kein Mod passt zu dieser Suche.", "mods.empty": "Keine Mods für dieses Spiel gefunden. Prüfe die Quellen in den Spieleinstellungen.", "mods.nexusMissing": "Füge einen Nexus-API-Schlüssel hinzu, um Nexus-Mods anzuzeigen.", "mods.nexusConfigure": "Nexus einrichten", "mods.nexusHint": "Füge deinen persönlichen Nexus-Mods-API-Schlüssel ein. Er bleibt in Quarks lokaler Konfiguration.", "mods.nexusKey": "Nexus-Mods-API-Schlüssel", "mods.nexusOpen": "Schlüssel erhalten", "mods.nexusSaved": "Nexus-Schlüssel gespeichert.", "mods.nexusRequired": "Füge einen Nexus-API-Schlüssel ein.",
+  "pv.installName": "Spiel", "pv.installFolder": "Ordner", "pv.installSize": "Größe", "pv.installSizeUnknown": "Unbekannt", "pv.installInfoUnavailable": "Größe nicht verfügbar: Die Installation kann fortgesetzt werden.",
+});
+Object.assign(I18N.pt, {
+  "x.logoResizeHint": "Arrasta uma alça do logotipo para redimensioná-lo.",
+  "installer.addOption": "Instalar com Wine", "installer.addHint": "Executa um instalador do Windows (.exe ou .msi) antes de adicionar o jogo.", "installer.filePlaceholder": "Caminho do instalador .exe ou .msi", "installer.fileRequired": "Escolhe um instalador.",
+  "mods.all": "Tudo", "mods.search": "Pesquisar nesta fonte…", "mods.count": "{n} mod(s)", "mods.page": "Página {page} / {pages}", "mods.previous": "Anterior", "mods.next": "Seguinte", "mods.noMatch": "Nenhum mod corresponde a esta pesquisa.", "mods.empty": "Nenhum mod encontrado para este jogo. Verifica as fontes nas definições do jogo.", "mods.nexusMissing": "Adiciona uma chave API da Nexus para mostrar os mods da Nexus.", "mods.nexusConfigure": "Configurar Nexus", "mods.nexusHint": "Cola a tua chave API pessoal da Nexus Mods. Fica na configuração local do Quark.", "mods.nexusKey": "Chave API da Nexus Mods", "mods.nexusOpen": "Obter uma chave", "mods.nexusSaved": "Chave Nexus guardada.", "mods.nexusRequired": "Cola uma chave API da Nexus.",
+  "pv.installName": "Jogo", "pv.installFolder": "Pasta", "pv.installSize": "Tamanho", "pv.installSizeUnknown": "Desconhecido", "pv.installInfoUnavailable": "Tamanho indisponível: a instalação pode continuar.",
+});
+Object.assign(I18N.ru, {
+  "x.logoResizeHint": "Потяните маркер логотипа, чтобы изменить его размер.",
+  "installer.addOption": "Установить через Wine", "installer.addHint": "Запустите установщик Windows (.exe или .msi) перед добавлением игры.", "installer.filePlaceholder": "Путь к установщику .exe или .msi", "installer.fileRequired": "Выберите установщик.",
+  "mods.all": "Все", "mods.search": "Поиск в этом источнике…", "mods.count": "{n} мод(ов)", "mods.page": "Страница {page} / {pages}", "mods.previous": "Назад", "mods.next": "Вперёд", "mods.noMatch": "Ни один мод не соответствует запросу.", "mods.empty": "Для этой игры моды не найдены. Проверьте источники в настройках игры.", "mods.nexusMissing": "Добавьте ключ API Nexus, чтобы показывать моды Nexus.", "mods.nexusConfigure": "Настроить Nexus", "mods.nexusHint": "Вставьте личный ключ API Nexus Mods. Он хранится в локальной конфигурации Quark.", "mods.nexusKey": "Ключ API Nexus Mods", "mods.nexusOpen": "Получить ключ", "mods.nexusSaved": "Ключ Nexus сохранён.", "mods.nexusRequired": "Вставьте ключ API Nexus.",
+  "pv.installName": "Игра", "pv.installFolder": "Папка", "pv.installSize": "Размер", "pv.installSizeUnknown": "Неизвестно", "pv.installInfoUnavailable": "Размер недоступен: установка может продолжиться.",
+});

@@ -481,17 +481,17 @@ fn igdb_cover(id: &str, cover: Option<&str>) -> Option<std::path::PathBuf> {
     }
 }
 
-fn fill_rawg_metadata(game: &mut quark::config::Game, rawg: &rawg::RawgGame) {
-    if game.developer.trim().is_empty() {
+fn fill_rawg_metadata(game: &mut quark::config::Game, rawg: &rawg::RawgGame, overwrite: bool) {
+    if overwrite || game.developer.trim().is_empty() {
         game.developer = rawg.developers.first().cloned().unwrap_or_default();
     }
-    if game.genres.is_empty() {
+    if overwrite || game.genres.is_empty() {
         game.genres = rawg.genres.clone();
     }
-    if game.released.trim().is_empty() {
+    if overwrite || game.released.trim().is_empty() {
         game.released = rawg.released.clone();
     }
-    if game.description.trim().is_empty() {
+    if overwrite || game.description.trim().is_empty() {
         game.description = rawg.description.clone();
     }
 }
@@ -565,7 +565,7 @@ pub async fn game_link_rawg(
         .get_mut(&id)
         .ok_or_else(|| "Jeu introuvable.".to_string())?;
     game.rawg_id = Some(fetched.id);
-    fill_rawg_metadata(game, &fetched);
+    fill_rawg_metadata(game, &fetched, true);
     if let Some(cover) = cover {
         game.artwork.set(AssetKind::Cover, cover);
     }
@@ -841,28 +841,38 @@ pub async fn game_metadata_fetch(
             }
         }
         let key = settings.rawg_api_key.trim();
+        let mut rawg_error = None;
         if !key.is_empty() {
             let rawg_id = match game.rawg_id {
                 Some(id) => Some(id),
-                None => rawg::resolve_id(&client, key, &game.name).ok(),
+                None => match rawg::resolve_id(&client, key, &game.name) {
+                    Ok(id) => Some(id),
+                    Err(error) => {
+                        rawg_error = Some(error);
+                        None
+                    }
+                },
             };
             if let Some(rawg_id) = rawg_id {
-                if let Ok(details) = rawg::game(&client, key, rawg_id) {
-                    game.rawg_id = Some(details.id);
-                    fill_rawg_metadata(&mut game, &details);
-                    if game.artwork.cover.is_none() {
-                        if let Some(cover) = rawg_cover(&game_id, details.background.as_deref()) {
-                            game.artwork.set(AssetKind::Cover, cover);
+                match rawg::game(&client, key, rawg_id) {
+                    Ok(details) => {
+                        game.rawg_id = Some(details.id);
+                        fill_rawg_metadata(&mut game, &details, true);
+                        if game.artwork.cover.is_none() {
+                            if let Some(cover) = rawg_cover(&game_id, details.background.as_deref()) {
+                                game.artwork.set(AssetKind::Cover, cover);
+                            }
                         }
+                        found = true;
                     }
-                    found = true;
+                    Err(error) => rawg_error = Some(error),
                 }
             }
         }
         if !found {
-            return Err(
-                "Ajoute une clé RAWG ou des identifiants IGDB dans les paramètres.".to_string(),
-            );
+            return Err(rawg_error.unwrap_or_else(|| {
+                "Ajoute une clé RAWG ou des identifiants IGDB dans les paramètres.".to_string()
+            }));
         }
         Ok::<_, String>(game)
     })
@@ -1002,7 +1012,7 @@ pub async fn artwork_fetch(
             .filter(|_| !settings_for_job.rawg_api_key.trim().is_empty())
         {
             if let Ok(details) = rawg::game(&client, &settings_for_job.rawg_api_key, rawg_id) {
-                fill_rawg_metadata(&mut game, &details);
+                fill_rawg_metadata(&mut game, &details, false);
             }
         }
         Ok::<_, String>((game, warnings))
