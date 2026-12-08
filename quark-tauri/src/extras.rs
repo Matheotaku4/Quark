@@ -12,7 +12,7 @@ use quark::providers::{
 use quark::{artwork, igdb, media, rawg};
 use serde::Serialize;
 use std::path::PathBuf;
-use tauri::{AppHandle, Manager as _, State};
+use tauri::{AppHandle, Emitter, Manager as _, State};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -126,6 +126,7 @@ fn spawn_cloud_sync(
             save_path.as_deref(),
             timestamp,
             wine_prefix.as_deref(),
+            cloud_saves::SyncDirection::Both,
         ) else {
             return;
         };
@@ -141,6 +142,43 @@ fn spawn_cloud_sync(
             let _ = library.save();
         }
     });
+}
+
+/// Synchronisation descendante avant le lancement : le cloud doit reprendre
+/// le dessus sur une copie locale périmée. Un échec ou un dépassement du délai
+/// ne bloque jamais la partie, il produit une notice d'erreur.
+pub(crate) async fn prelaunch_sync(app: &AppHandle, state: &AppState, id: &str) -> Option<String> {
+    let job = cloud_job(state, id)?;
+    if !matches!(job.record.key.provider, Provider::Epic | Provider::Gog) {
+        return None;
+    }
+    let record_for_job = job.record.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        cloud_saves::sync_with(
+            &record_for_job,
+            job.save_path.as_deref(),
+            job.timestamp,
+            job.wine_prefix.as_deref(),
+            cloud_saves::SyncDirection::DownloadOnly,
+            cloud_saves::PRELAUNCH_TIMEOUT,
+        )
+    })
+    .await;
+    let error = match result {
+        Ok(Ok(_)) => return None,
+        Ok(Err(error)) => error,
+        Err(error) => error.to_string(),
+    };
+    let message = if error.contains("délai") {
+        "Synchronisation cloud avant lancement : délai de 45 s dépassé".to_string()
+    } else {
+        format!("Synchronisation cloud avant lancement impossible : {error}")
+    };
+    let _ = app.emit(
+        "quark://notice",
+        serde_json::json!({ "message": message, "error": true }),
+    );
+    Some(message)
 }
 
 /// Après une session : synchronisation cloud si elle est activée.
@@ -874,6 +912,7 @@ pub async fn cloud_sync(state: State<'_, AppState>, id: String) -> Result<CloudS
             save_path.as_deref(),
             timestamp,
             wine_prefix.as_deref(),
+            cloud_saves::SyncDirection::Both,
         )
     })
     .await

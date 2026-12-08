@@ -1252,6 +1252,14 @@ async fn start_game(app: &AppHandle, state: &AppState, id: &str) -> Result<GameD
     if let Some(line) = overlay_line {
         diagnostics.push(line);
     }
+    let prelaunch_line = if settings.cloud_saves {
+        extras::prelaunch_sync(app, state, id).await
+    } else {
+        None
+    };
+    if let Some(line) = prelaunch_line {
+        diagnostics.push(line);
+    }
     let wrap = prepare_ludusavi(app, &game, &settings);
     let session = session::start_with_wrap(&game, &resolved, &diagnostics, wrap)?;
     let label = resolved.label();

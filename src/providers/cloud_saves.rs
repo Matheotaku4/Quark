@@ -17,6 +17,25 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const CLOUD_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+/// Une synchro avant lancement ne doit pas retarder le jeu de dix minutes :
+/// passé ce délai, la partie démarre et l'échec est signalé.
+pub const PRELAUNCH_TIMEOUT: Duration = Duration::from_secs(45);
+
+/// Sens d'une synchronisation cloud. `DownloadOnly` ne remonte jamais la copie
+/// locale : c'est ce qu'il faut avant un lancement, pour ne pas écraser le
+/// cloud avec un état périmé.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SyncDirection {
+    #[default]
+    Both,
+    DownloadOnly,
+}
+
+impl SyncDirection {
+    fn skip_upload(self) -> bool {
+        self == Self::DownloadOnly
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SyncReport {
@@ -27,15 +46,36 @@ pub struct SyncReport {
 /// Synchronise une installation. `save_path` est obligatoire pour GOG ; Epic
 /// peut laisser Legendary calculer son chemin. `wine_prefix` est le préfixe
 /// réellement utilisé par le jeu, transmis à Legendary dans `WINEPREFIX`.
+/// `DownloadOnly` sert avant un lancement : la copie locale ne doit pas
+/// écraser le cloud.
 pub fn sync(
     record: &ProviderGame,
     save_path: Option<&Path>,
     timestamp: Option<i64>,
     wine_prefix: Option<&Path>,
+    direction: SyncDirection,
+) -> Result<SyncReport, String> {
+    sync_with(
+        record,
+        save_path,
+        timestamp,
+        wine_prefix,
+        direction,
+        CLOUD_TIMEOUT,
+    )
+}
+
+pub fn sync_with(
+    record: &ProviderGame,
+    save_path: Option<&Path>,
+    timestamp: Option<i64>,
+    wine_prefix: Option<&Path>,
+    direction: SyncDirection,
+    timeout: Duration,
 ) -> Result<SyncReport, String> {
     match record.key.provider {
-        Provider::Epic => sync_epic(record, save_path, wine_prefix),
-        Provider::Gog => sync_gog(record, save_path, timestamp),
+        Provider::Epic => sync_epic(record, save_path, wine_prefix, direction, timeout),
+        Provider::Gog => sync_gog(record, save_path, timestamp, direction, timeout),
         Provider::Steam => {
             Err("Steam ne publie pas ses sauvegardes cloud sans le client Steam".to_string())
         }
@@ -56,7 +96,11 @@ pub fn wine_prefix_env_path(prefix: &Path) -> PathBuf {
     prefix.to_path_buf()
 }
 
-pub fn epic_sync_args(product_id: &str, save_path: Option<&Path>) -> Vec<String> {
+pub fn epic_sync_args(
+    product_id: &str,
+    save_path: Option<&Path>,
+    direction: SyncDirection,
+) -> Vec<String> {
     let mut args = vec![
         "-y".to_string(),
         "sync-saves".to_string(),
@@ -66,6 +110,9 @@ pub fn epic_sync_args(product_id: &str, save_path: Option<&Path>) -> Vec<String>
     if let Some(path) = save_path {
         args.push("--save-path".to_string());
         args.push(path.display().to_string());
+    }
+    if direction.skip_upload() {
+        args.push("--skip-upload".to_string());
     }
     args
 }
@@ -86,8 +133,9 @@ pub fn epic_sync_command(
     record: &ProviderGame,
     save_path: Option<&Path>,
     wine_prefix: Option<&Path>,
+    direction: SyncDirection,
 ) -> ProviderCommand {
-    let mut command = adapter.command(epic_sync_args(&record.key.product_id, save_path));
+    let mut command = adapter.command(epic_sync_args(&record.key.product_id, save_path, direction));
     command.env = epic_sync_env(wine_prefix);
     command
 }
@@ -96,14 +144,16 @@ fn sync_epic(
     record: &ProviderGame,
     save_path: Option<&Path>,
     wine_prefix: Option<&Path>,
+    direction: SyncDirection,
+    timeout: Duration,
 ) -> Result<SyncReport, String> {
     let adapter = super::legendary::LegendaryAdapter::new();
     if !adapter.executable.is_file() {
         return Err("Legendary n'est pas installé".to_string());
     }
     let output = runner::run(
-        epic_sync_command(&adapter, record, save_path, wine_prefix),
-        CLOUD_TIMEOUT,
+        epic_sync_command(&adapter, record, save_path, wine_prefix, direction),
+        timeout,
         None,
     )?;
     if output.exit_code != Some(0) {
@@ -123,6 +173,8 @@ fn sync_gog(
     record: &ProviderGame,
     save_path: Option<&Path>,
     timestamp: Option<i64>,
+    direction: SyncDirection,
+    timeout: Duration,
 ) -> Result<SyncReport, String> {
     let path = save_path
         .ok_or_else(|| "Choisis d'abord un dossier de sauvegarde pour ce jeu GOG".to_string())?;
@@ -142,8 +194,9 @@ fn sync_gog(
         &record.key.product_id,
         timestamp.unwrap_or(0),
         "windows",
+        direction.skip_upload(),
     );
-    let output = runner::run(adapter.command(args), CLOUD_TIMEOUT, None)?;
+    let output = runner::run(adapter.command(args), timeout, None)?;
     if output.exit_code != Some(0) {
         return Err(format!(
             "gogdl n'a pas pu synchroniser les sauvegardes ({})",
@@ -163,8 +216,8 @@ fn sync_gog(
 }
 
 /// Classe la sortie d'une synchronisation que le code de sortie ne signale
-/// pas : Legendary saute un jeu sans chemin résolu. Renvoie le message à
-/// montrer à l'utilisateur.
+/// pas : Legendary saute un jeu sans chemin résolu, gogdl avertit d'un conflit
+/// tout en terminant normalement. Renvoie le message à montrer à l'utilisateur.
 pub fn classify_sync_output(provider: Provider, stdout: &str, stderr: &str) -> Result<(), String> {
     let text = format!("{stdout}\n{stderr}").to_lowercase();
     if provider == Provider::Epic
@@ -393,7 +446,13 @@ mod tests {
         std::fs::create_dir_all(root.join("pfx")).unwrap();
         std::fs::write(root.join("pfx/user.reg"), b"").unwrap();
         let adapter = super::super::legendary::LegendaryAdapter::new();
-        let command = epic_sync_command(&adapter, &epic_record(), None, Some(&root));
+        let command = epic_sync_command(
+            &adapter,
+            &epic_record(),
+            None,
+            Some(&root),
+            SyncDirection::DownloadOnly,
+        );
         let env: Vec<(String, String)> = command
             .env
             .iter()
@@ -411,7 +470,16 @@ mod tests {
                 root.join("pfx").display().to_string()
             )]
         );
+        assert!(command.args.iter().any(|arg| arg == "--skip-upload"));
         assert!(command.args.iter().any(|arg| arg == "sync-saves"));
+        let both = epic_sync_command(
+            &adapter,
+            &epic_record(),
+            None,
+            Some(&root),
+            SyncDirection::Both,
+        );
+        assert!(!both.args.iter().any(|arg| arg == "--skip-upload"));
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -422,6 +490,26 @@ mod tests {
         std::fs::write(root.join("user.reg"), b"").unwrap();
         assert_eq!(wine_prefix_env_path(&root), root);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn la_synchro_gog_descendante_ajoute_skip_upload() {
+        let args = super::super::gog::GogAdapter::save_sync_args(
+            Path::new("/saves"),
+            "123",
+            5,
+            "windows",
+            true,
+        );
+        assert!(args.iter().any(|arg| arg == "--skip-upload"));
+        let both = super::super::gog::GogAdapter::save_sync_args(
+            Path::new("/saves"),
+            "123",
+            5,
+            "windows",
+            false,
+        );
+        assert!(!both.iter().any(|arg| arg == "--skip-upload"));
     }
 
     #[test]
