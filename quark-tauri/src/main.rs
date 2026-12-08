@@ -17,8 +17,7 @@ mod validators;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use quark::config::{
-    self, AssetKind, Game, GameStatus, Library, PlaySession, ProtonMode, Settings, ThemeMode,
-    UiLanguage,
+    self, AssetKind, Game, GameStatus, Library, PlaySession, ProtonMode, Settings, UiLanguage,
 };
 use quark::installer;
 use quark::ludusavi;
@@ -947,7 +946,7 @@ fn game_dto(
 
 fn settings_dto(settings: &Settings) -> SettingsDto {
     SettingsDto {
-        theme: snake(&settings.theme),
+        theme: settings.theme.clone(),
         ui_language: snake(&settings.ui_language),
         compact: settings.ui_compact,
         start_page: snake(&settings.start_page),
@@ -2373,7 +2372,7 @@ fn demo_library(root: &Path, with_games: bool) -> Library {
         .ok()
         .and_then(|value| parse_language(&value))
         .unwrap_or(UiLanguage::French);
-    library.settings.theme = ThemeMode::Amoled;
+    library.settings.theme = quark::config::default_theme();
     library.settings.ui_compact = false;
     library.settings.default_args = "-novid".to_string();
     let defaults = library.settings.clone();

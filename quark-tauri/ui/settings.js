@@ -19,7 +19,7 @@ function tabsDef() {
   return {
     appearance: () => [
       card(L("Langue et thème", "Language and theme"), selk("ui_language", L("Langue de l'interface", "Interface language"), app.data.languages.map((l) => [l.id, l.label])),
-        `<div class="sw col" data-s="theme thème"><span>${esc(t("settings.theme"))}</span><div class="themes">${app.data.themes.map((th) => `<button class="th${th.id === c.theme ? " on" : ""}" data-theme="${th.id}" style="background:${th.vars.bg};color:${th.vars.text}"><i style="background:${th.vars.accent}"></i>${esc(th.label)}</button>`).join("")}</div></div>`),
+        `<div class="sw col" data-s="theme thème"><span>${esc(t("settings.theme"))}</span><div class="themes">${app.data.themes.map((th) => `<button class="th${th.id === c.theme ? " on" : ""}" data-theme="${th.id}" style="background:${th.vars.bg};color:${th.vars.text}"><i style="background:${th.vars.accent}"></i>${esc(th.label)}${th.id.startsWith("ext:") ? `<em class="thx">${esc(t("theme.extension"))}</em>` : ""}</button>`).join("")}</div></div>`),
       card(L("Démarrage", "Startup"), selk("start_page", L("Page d'ouverture", "Startup page"), [["home", t("x.home")], ["library", t("nav.library")], ["store", t("x.store")], ["my_games", t("x.mygames")]])),
       card(t("nav.library"), selk("view", L("Affichage", "Layout"), [["list", L("Liste", "List")], ["grid", L("Grille", "Grid")]]), swk("ui_compact", t("settings.compact"), t("settings.compactHint")),
         selk("game_actions", L("Boutons d'action du jeu", "Game action buttons"), [["top_right", L("En haut à droite", "Top right")], ["beside_play", L("À côté de Jouer", "Beside Play")]])),

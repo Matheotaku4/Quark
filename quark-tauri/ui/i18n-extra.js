@@ -713,3 +713,10 @@ Object.assign(I18N.es, { "ext.themes": "{n} tema(s)" });
 Object.assign(I18N.de, { "ext.themes": "{n} Theme(s)" });
 Object.assign(I18N.pt, { "ext.themes": "{n} tema(s)" });
 Object.assign(I18N.ru, { "ext.themes": "{n} тем" });
+
+Object.assign(I18N.fr, { "theme.extension": "Extension" });
+Object.assign(I18N.en, { "theme.extension": "Extension" });
+Object.assign(I18N.es, { "theme.extension": "Extensión" });
+Object.assign(I18N.de, { "theme.extension": "Erweiterung" });
+Object.assign(I18N.pt, { "theme.extension": "Extensão" });
+Object.assign(I18N.ru, { "theme.extension": "Расширение" });

@@ -429,85 +429,32 @@ impl ViewMode {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum ThemeMode {
-    /// Noir profond (AMOLED) : #000000 partout.
-    #[default]
-    Amoled,
-    /// Noir/gris ardoise, un peu moins agressif sur les écrans non-OLED.
-    Graphite,
-    CatppuccinMocha,
-    CatppuccinMacchiato,
-    CatppuccinFrappe,
-    Dracula,
-    Nord,
-    GruvboxDark,
-    TokyoNight,
-    RosePine,
-    Everforest,
-    OneDark,
-    Kanagawa,
+pub fn default_theme() -> String {
+    "amoled".to_string()
 }
 
-impl ThemeMode {
-    pub const ALL: [ThemeMode; 13] = [
-        ThemeMode::Amoled,
-        ThemeMode::Graphite,
-        ThemeMode::CatppuccinMocha,
-        ThemeMode::CatppuccinMacchiato,
-        ThemeMode::CatppuccinFrappe,
-        ThemeMode::Dracula,
-        ThemeMode::Nord,
-        ThemeMode::GruvboxDark,
-        ThemeMode::TokyoNight,
-        ThemeMode::RosePine,
-        ThemeMode::Everforest,
-        ThemeMode::OneDark,
-        ThemeMode::Kanagawa,
-    ];
-
-    pub fn label(self) -> String {
-        crate::i18n::tr(match self {
-            ThemeMode::Amoled => "AMOLED",
-            ThemeMode::Graphite => "Graphite",
-            ThemeMode::CatppuccinMocha => "Catppuccin Mocha",
-            ThemeMode::CatppuccinMacchiato => "Catppuccin Macchiato",
-            ThemeMode::CatppuccinFrappe => "Catppuccin Frappé",
-            ThemeMode::Dracula => "Dracula",
-            ThemeMode::Nord => "Nord",
-            ThemeMode::GruvboxDark => "Gruvbox Dark",
-            ThemeMode::TokyoNight => "Tokyo Night",
-            ThemeMode::RosePine => "Rosé Pine",
-            ThemeMode::Everforest => "Everforest",
-            ThemeMode::OneDark => "One Dark",
-            ThemeMode::Kanagawa => "Kanagawa",
-        })
-    }
-}
-
-fn deserialize_theme<'de, D>(deserializer: D) -> Result<ThemeMode, D::Error>
+fn deserialize_theme_id<'de, D>(deserializer: D) -> Result<String, D::Error>
 where
     D: Deserializer<'de>,
 {
     let value = String::deserialize(deserializer)?;
-    Ok(match value.trim().to_ascii_lowercase().as_str() {
-        "graphite" => ThemeMode::Graphite,
-        "catppuccin_mocha" | "catppuccin-mocha" => ThemeMode::CatppuccinMocha,
-        "catppuccin_macchiato" | "catppuccin-macchiato" => ThemeMode::CatppuccinMacchiato,
-        "catppuccin_frappe" | "catppuccin-frappe" | "catppuccin_frappé" => {
-            ThemeMode::CatppuccinFrappe
-        }
-        "dracula" => ThemeMode::Dracula,
-        "nord" => ThemeMode::Nord,
-        "gruvbox_dark" | "gruvbox-dark" => ThemeMode::GruvboxDark,
-        "tokyo_night" | "tokyo-night" => ThemeMode::TokyoNight,
-        "rose_pine" | "rose-pine" => ThemeMode::RosePine,
-        "everforest" => ThemeMode::Everforest,
-        "one_dark" | "one-dark" => ThemeMode::OneDark,
-        "kanagawa" => ThemeMode::Kanagawa,
-        _ => ThemeMode::Amoled,
-    })
+    let id = match value.trim().to_ascii_lowercase().as_str() {
+        "graphite" => "graphite",
+        "catppuccin_mocha" | "catppuccin-mocha" => "catppuccin_mocha",
+        "catppuccin_macchiato" | "catppuccin-macchiato" => "catppuccin_macchiato",
+        "catppuccin_frappe" | "catppuccin-frappe" | "catppuccin_frappé" => "catppuccin_frappe",
+        "dracula" => "dracula",
+        "nord" => "nord",
+        "gruvbox_dark" | "gruvbox-dark" => "gruvbox_dark",
+        "tokyo_night" | "tokyo-night" => "tokyo_night",
+        "rose_pine" | "rose-pine" => "rose_pine",
+        "everforest" => "everforest",
+        "one_dark" | "one-dark" => "one_dark",
+        "kanagawa" => "kanagawa",
+        other if other.starts_with("ext:") => value.trim(),
+        _ => "amoled",
+    };
+    Ok(id.to_string())
 }
 
 /// Langue de l'interface. Elle est distincte de `Settings.language`, qui est
@@ -1118,8 +1065,8 @@ pub struct Settings {
     pub view: ViewMode,
     /// Tri des jeux sur la page d'accueil.
     pub home_sort: HomeSort,
-    #[serde(deserialize_with = "deserialize_theme")]
-    pub theme: ThemeMode,
+    #[serde(deserialize_with = "deserialize_theme_id")]
+    pub theme: String,
     /// Langue de l'interface, indépendante de la langue des fiches Steam.
     pub ui_language: UiLanguage,
     /// Mode Deck / manette : auto, toujours ou désactivé.
@@ -1276,7 +1223,7 @@ impl Default for Settings {
         Self {
             view: ViewMode::List,
             home_sort: HomeSort::Recent,
-            theme: ThemeMode::Amoled,
+            theme: default_theme(),
             ui_language: UiLanguage::French,
             deck_mode: DeckMode::Auto,
             detail_tab: DetailTab::Overview,
@@ -4256,6 +4203,19 @@ mod tests {
             serde_json::from_str(r#"{"save_backup_dir":"/tmp/quark-saves"}"#).unwrap();
         settings.migrate_save_root();
         assert_eq!(settings.save_root.as_deref(), Some("/tmp/quark-saves"));
+    }
+
+    #[test]
+    fn les_anciens_noms_de_theme_restent_lisibles() {
+        let settings: Settings = serde_json::from_str(r#"{"theme":"catppuccin_mocha"}"#).unwrap();
+        assert_eq!(settings.theme, "catppuccin_mocha");
+    }
+
+    #[test]
+    fn un_theme_extension_reste_lisible() {
+        let settings: Settings =
+            serde_json::from_str(r#"{"theme":"ext:themes.test:midnight"}"#).unwrap();
+        assert_eq!(settings.theme, "ext:themes.test:midnight");
     }
 
     #[test]

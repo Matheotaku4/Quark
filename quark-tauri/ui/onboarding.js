@@ -3,7 +3,7 @@
 
 function onboardingModal() {
   const langOpts = app.data.languages.map((l) => [l.id, l.label]);
-  const themeOpts = app.data.themes.map((th) => [th.id, th.label]);
+  const themeOpts = app.data.themes.map((th) => [th.id, th.id.startsWith("ext:") ? `${th.label} · ${t("theme.extension")}` : th.label]);
   const pages = [["library", t("nav.library")], ["home", t("x.home")], ["store", t("x.store")], ["my_games", t("x.mygames")]];
   modal(`<h2>${esc(t("onboarding.title"))}</h2><p class="desc">${esc(t("onboarding.subtitle"))}</p>
     <div class="row2">${lab(t("onboarding.language"), sel("ob-lang", langOpts, app.cfg.ui_language))}${lab(t("onboarding.theme"), sel("ob-theme", themeOpts, app.cfg.theme))}</div>
