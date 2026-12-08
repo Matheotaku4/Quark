@@ -5,24 +5,15 @@
 
 ![Store page](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/store-en.png)
 
-## The three sources
+## Stores
 
 ### Steam
 
-Steam is read **locally**, without a Quark password:
-
-- `libraryfolders.vdf` lists the libraries;
-- `appmanifest_*.acf` describes installed games;
-- `steamapps/common` folders provide executables.
-
-A Steam Web API key and SteamID64 are optional. They improve recommendations and
-metadata access but are not needed to launch an installed game. Steam Cloud
-remains entirely managed by the Steam client; Quark neither reads nor writes its
-cloud saves.
-
-Recognized Steam locations: `~/.steam/steam`, `~/.steam/root`,
-`~/.local/share/Steam`, the Flatpak folder
-`~/.var/app/com.valvesoftware.Steam/data/Steam` and the Snap folder.
+Quark uses the public Steam store and metadata APIs without a Steam account.
+The Store page lists deals and recommendations, and metadata search fills
+covers, descriptions and playtime. Steam libraries, accounts, achievements and
+Steam Cloud are not read or modified; manage installed Steam games in the Steam
+client.
 
 ### Epic Games
 
@@ -69,15 +60,14 @@ opens its actions.
   and URLTask entries do not block adoption. A folder with only `setup.exe` or
   `__redist` files is never considered installed.
 
-![My games across Steam, Epic and GOG](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/my-games-en.png)
+![My games across Epic, GOG and itch.io](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/my-games-en.png)
 
-For the Epic overlay, launching a game without it offers to install it before
-the game starts. An overlay already present in the game prefix (Epic Games
-Launcher, EOS artifacts or `OverlayPath`) is detected and enabled without a new
-download. You can also open **Settings → Stores & tools** and install it once;
-Quark then enables it in the game prefix before each launch. The first launch of
-a new prefix enables it on the next launch, because Wine must create `user.reg`
-first.
+For the Epic overlay, install it once from **Settings → Stores & tools**.
+Before each Epic launch, Quark enables it in the game prefix. An overlay already
+present in the prefix (Epic Games Launcher, EOS artifacts or `OverlayPath`) is
+detected without a new download. If the prefix has no `user.reg` yet, Quark
+initialises it first and then enables the overlay. A failure is written to the
+session log and never blocks the launch. `Shift+F3` opens the overlay in game.
 
 ## Epic and GOG cloud saves
 
@@ -94,6 +84,7 @@ legendary -y sync-saves <app> --accept-path
 
 Legendary compares the local folder with the cloud manifest; the most recent
 side wins. A custom folder can be passed with `--save-path` from the game page.
+Before a launch Quark adds `--skip-upload`, so only the cloud copy is downloaded.
 
 ### GOG
 
@@ -105,10 +96,11 @@ gogdl save-sync <folder> <game-id> --ts <timestamp>
 
 gogdl requires an explicit folder: choose it on the game page or in **My games →
 Save folder**. The timestamp returned by gogdl is stored with the installation
-and reused for the next comparison.
+and reused for the next comparison. Before a launch Quark adds `--skip-upload`.
 
 ### When synchronization happens
 
+- before an Epic/GOG launch, as a download-only sync limited to 45 seconds;
 - after a successful Epic/GOG installation;
 - after a game launched by Quark closes;
 - on demand, with **Synchronize cloud saves** on the game page.

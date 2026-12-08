@@ -1,9 +1,10 @@
 # Quark Wiki
 
 Quark is a game launcher for Linux, written in Rust with a Tauri 2 interface.
-It brings local games and your Steam, Epic Games, GOG and itch.io libraries
-together, launches Windows games through Proton or umu-launcher, and keeps
-achievements and verified local saves alongside the library.
+It brings local games and your Epic Games, GOG and itch.io libraries together,
+launches Windows games through Proton or umu-launcher, and keeps achievements
+and verified local saves alongside the library. Steam store discovery and
+metadata search stay available without a Steam account.
 
 This documentation describes the current Quark release. Its source is versioned in the
 repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
@@ -22,18 +23,23 @@ repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
 | **First launch** | **Home** |
 | ![Welcome guide](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/onboarding-en.png) | ![Quark home](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/home-en.png) |
 
-## What's new in 2.4.4
+## What's new in 2.4.7
 
-- **Mods.** GameBanana archives download into the game's mods folder; Nexus
-  downloads use the API key when one is configured.
-- **Central saves.** Choose one save folder and Quark runs every launch through
-  `ludusavi wrap`, with a fallback backup and a clean shutdown.
-- **Extension themes.** Search extensions can ship colour palettes, shown with
-  an **Extension** badge.
-- **GitHub-style release notes.** The update dialog renders sanitized HTML
-  headings, code, tables and images.
-- **Launch settings on the game.** Arguments, environment variables and Proton
-  choices are edited directly on each game.
+- **Epic overlay.** The EOS overlay installs after an Epic game download and is
+  enabled in the game prefix before launch. A missing prefix is initialised
+  first, and a failure never blocks the game.
+- **Cloud saves.** Epic sync receives the game's `WINEPREFIX`. Before an Epic or
+  GOG launch, Quark downloads the cloud copy only, with a 45-second limit, so a
+  stale local save cannot overwrite it.
+- **Stores.** Quark checks the announced size before downloading, recognises
+  GOG manifests in nested folders and under a pack ID, and offers uninstall from
+  the game's context menu.
+- **Mods and logo.** Mod pagination no longer shows an empty "All" source,
+  Nexus downloads open the mod page for a manual download, and the logo size
+  uses a slider with a live preview.
+- **Saves and installers.** Ludusavi backups pass the title as a positional
+  argument, and the guided Windows installer derives an empty name from the
+  selected file.
 
 ## Where to start
 
@@ -54,9 +60,10 @@ repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
 - **One library.** Local and store games share covers, hero images, logos,
   notes, favorites, tags, playtime and statistics. A game can have several
   installations without appearing twice.
-- **Steam, Epic Games and GOG.** Steam is read from local libraries. Legendary
-  manages Epic and gogdl manages GOG. Passwords never pass through Quark; only
-  the tokens written by those tools stay on the machine.
+- **Epic Games, GOG and itch.io.** Legendary manages Epic, gogdl manages GOG
+  and itch.io uses a personal API key. Steam store discovery and metadata
+  search stay available without a Steam account. Passwords never pass through
+  Quark; only the tokens written by those tools stay on the machine.
 - **Proton without command lines.** Per-game runtime, prefix, GameMode,
   MangoHud, gamescope, PRIME, a free wrapper command, environment variables,
   anti-cheat runtimes and umu-launcher.

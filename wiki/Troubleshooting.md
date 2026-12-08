@@ -129,14 +129,12 @@ layout is responsive but some blocks need a minimum width.
   installation folder at it first. If a synchronization returns the game to
   **Not installed**, the declared executable is missing: let gogdl repair the
   installation instead of forcing it installed.
-- **No Epic overlay in game**: the overlay is a separate download. Launching
-  an Epic game now offers **Install and launch** when it is missing. The game
-  starts after the download, and the overlay is enabled in the prefix when it
-  already exists. An overlay installed inside the game prefix (Epic Games
-  Launcher, EOS artifacts or `OverlayPath`) is recognized too. You can also
-  install it from **Settings → Stores & tools → Install the Epic overlay
-  (EOS)**. A new Wine prefix activates it on the following launch. `Shift+F3`
-  opens it in game.
+- **No Epic overlay in game**: the overlay is a separate download. Install it
+  from **Settings → Stores & tools → Install the Epic overlay (EOS)**. Before
+  each Epic launch, Quark enables it in the game prefix; an overlay installed
+  inside the prefix (Epic Games Launcher, EOS artifacts or `OverlayPath`) is
+  recognized too. A missing `user.reg` is created first, so the overlay can be
+  active on the first launch. `Shift+F3` opens it in game.
 - **Epic shows connected without a direct session**: Quark now distinguishes a
   direct Epic session from a Legendary session. A Legendary connection is
   enough to install and launch, but direct account actions require the direct
@@ -144,10 +142,12 @@ layout is responsive but some blocks need a minimum width.
 
 ## Cloud saves
 
+- **Before launch**: Quark downloads the cloud copy only, with a 45-second
+  limit. A failure shows a notice and the game still starts.
 - **Epic**: `legendary sync-saves` compares local and cloud, the most recent
-  wins. A custom folder may be required.
+  wins. A custom folder may be required. Quark passes the game's `WINEPREFIX`.
 - **GOG**: gogdl requires an explicit save folder. Without it, synchronization
-  cannot work.
+  cannot work. A conflict shows an error and keeps the previous timestamp.
 - **Steam**: Steam Cloud remains managed by Steam; Quark does not synchronize it.
 - **Conflict**: back up the local folder before letting the cloud overwrite
   anything. Quark never invents a missing save.

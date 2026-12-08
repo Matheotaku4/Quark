@@ -11,7 +11,7 @@ remain available without linking a Steam account.
 
 <p align="center"><sub>Home: continue playing, browse the library, launch in one click.</sub></p>
 
-**Version 2.4.6** · **Linux x86_64** · **MIT licence**
+**Version 2.4.7** · **Linux x86_64** · **MIT licence**
 
 **Website:** [matheotaku4.github.io/Quark](https://matheotaku4.github.io/Quark/) ·
 **Documentation:** [GitHub Wiki](https://github.com/Matheotaku4/Quark/wiki) ·
@@ -34,24 +34,24 @@ Russian. Screenshots use English.
 | **First launch:** language, theme and startup page | **Home:** continue playing and browse the library |
 | ![Welcome guide](docs/images/onboarding-en.png) | ![Quark home page](docs/images/home-en.png) |
 
-## What's new in 2.4.6
+## What's new in 2.4.7
 
-- **Guided Windows installers.** Add a game from its `.exe` or `.msi`
-  installer: Quark shows the target prefix and runtime, runs the installer,
-  writes a log and lets you pick the game executable afterwards.
-- **Paged and searchable mods.** The Mods tab filters by source, searches within
-  the current source and paginates results. Nexus Mods can be configured from a
-  dedicated key dialog, and the catalogue combines latest, trending and updated
-  mods.
-- **Clearer store installs.** Before downloading, Quark shows the game, target
-  folder and size. Progress is displayed directly on the game card, and a
-  finished install is added to the library automatically.
-- **More reliable saves.** The Ludusavi configuration now follows its schema
-  (`winePrefix` as a list, no unknown `executables` field), which fixes the
-  exit status 2 at launch. RAWG refreshes can overwrite stale metadata.
-- **Interface refinements.** Game logos resize with drag handles, square icons
-  fill their tile without letterboxing, and the image viewer uses the available
-  screen space.
+- **Epic overlay ready when you need it.** The EOS overlay installs after an
+  Epic game download, and Quark enables it in the game prefix before launch. A
+  missing prefix is initialised first; failures stay in the session log.
+- **Cloud saves start on the right foot.** Epic sync receives the game's real
+  `WINEPREFIX`. Before an Epic or GOG launch, Quark downloads the cloud copy
+  only, with a 45-second limit, so a stale local save cannot overwrite it.
+  Failures and GOG conflicts are reported instead of hidden.
+- **Sturdier store installs.** Quark checks the announced size before
+  downloading, recognises GOG manifests in nested folders and under a pack ID,
+  and offers uninstall from the game's context menu.
+- **Mods and logo fixes.** Mod pagination no longer shows an empty "All"
+  source, Nexus downloads open the mod page for a manual download, and the logo
+  size uses a slider with a live preview.
+- **Saves and installers.** Ludusavi backups pass the title as a positional
+  argument, and the guided Windows installer derives an empty name from the
+  selected file.
 
 ## Features
 
@@ -179,27 +179,27 @@ open pages in your browser.
 
 ### AppImage
 
-Download `quark-2.4.6-linux-x86_64.AppImage` and its `.sha256` file from the
+Download `quark-2.4.7-linux-x86_64.AppImage` and its `.sha256` file from the
 [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
 verify and run it:
 
 ```bash
-sha256sum -c quark-2.4.6-linux-x86_64.AppImage.sha256
-chmod +x quark-2.4.6-linux-x86_64.AppImage
-./quark-2.4.6-linux-x86_64.AppImage
+sha256sum -c quark-2.4.7-linux-x86_64.AppImage.sha256
+chmod +x quark-2.4.7-linux-x86_64.AppImage
+./quark-2.4.7-linux-x86_64.AppImage
 ```
 
 Quark updates the AppImage in place from its update dialog, then restarts.
 
 ### Release archive
 
-Download `quark-2.4.6-linux-x86_64.tar.gz` and its `.sha256` file from the
+Download `quark-2.4.7-linux-x86_64.tar.gz` and its `.sha256` file from the
 [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
 verify and unpack it:
 
 ```bash
-sha256sum -c quark-2.4.6-linux-x86_64.tar.gz.sha256
-tar -xzf quark-2.4.6-linux-x86_64.tar.gz
+sha256sum -c quark-2.4.7-linux-x86_64.tar.gz.sha256
+tar -xzf quark-2.4.7-linux-x86_64.tar.gz
 ./quark/quark
 ```
 

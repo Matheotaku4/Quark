@@ -1,64 +1,69 @@
-# Quark 2.4.6 — installateur Windows, mods et boutiques
+# Quark 2.4.7 — overlay Epic, sauvegardes cloud et boutiques fiabilisées
 
 <!-- release-gallery:start -->
 <!-- release-gallery:end -->
 
-## Installation guidée
+## Overlay Epic (EOS)
 
-- **Ajout par installateur.** La fenêtre d'ajout propose d'installer le jeu avec
-  Wine depuis un fichier `.exe` ou `.msi`, sans passer par le terminal.
-- **Préfixe et runtime visibles.** Avant de lancer l'installateur, Quark affiche
-  le préfixe, le runtime et le type de fichier. Le journal d'installation reste
-  accessible ensuite.
-- **Exécutable choisi après coup.** Une fois l'installateur terminé, Quark
-  propose de sélectionner l'exécutable du jeu et l'ajoute à la bibliothèque.
+- **Installé avec le jeu.** Après une installation Epic, Quark installe
+  l'overlay EOS avec la même progression qu'un téléchargement de jeu. Une erreur
+  d'overlay n'annule pas l'installation du jeu et reste visible dans la fiche.
+- **Activé au lancement.** Avant de démarrer un jeu Epic, Quark active l'overlay
+  dans le préfixe Wine. Un préfixe qui n'a pas encore de `user.reg` est
+  initialisé d'abord ; un échec est écrit dans le journal de session et ne
+  bloque jamais la partie.
+- **Réglages.** La ligne « Overlay Epic (EOS) » de Paramètres → Boutiques &
+  outils affiche toujours l'état et lance l'installation.
 
-## Mods
+## Synchronisation cloud
 
-- **Pagination et recherche.** L'onglet Mods filtre par source, recherche dans
-  la source active et pagine les résultats par vingt.
-- **Nexus Mods configurable.** Une fenêtre dédiée enregistre la clé API Nexus
-  depuis les réglages ou depuis l'onglet Mods.
-- **Catalogue élargi.** Les nouveautés, tendances et mises à jour Nexus sont
-  fusionnées et dédoublonnées pour rendre la recherche utile.
+- **Préfixe Epic transmis.** Legendary reçoit le `WINEPREFIX` réel du jeu, y
+  compris le sous-dossier `pfx` d'un préfixe Proton. Il ne retombe plus sur
+  `~/.wine` et ne saute plus le jeu en silence.
+- **Téléchargement avant lancement.** Avant un jeu Epic ou GOG, Quark
+  télécharge la sauvegarde cloud sans remonter la copie locale
+  (`--skip-upload`). La copie locale périmée ne peut plus écraser le cloud.
+- **Délai de 45 secondes.** Cette synchro descendante est bornée. En cas
+  d'échec ou de dépassement, le jeu démarre quand même et une notice d'erreur
+  apparaît.
+- **Erreurs visibles.** Une synchro de fond qui échoue affiche son message au
+  lieu de disparaître. Un chemin Epic non résolu devient une erreur explicite.
+- **Conflit GOG.** La sortie « in conflict » de gogdl devient une erreur
+  « conflit de sauvegarde GOG : lance une synchro forcée depuis la fiche du
+  jeu », et l'horodatage de synchronisation n'est pas mis à jour.
 
 ## Boutiques
 
-- **Résumé avant téléchargement.** Quark affiche le jeu, le dossier de
-  destination et la taille annoncée avant de lancer une installation Epic ou
-  GOG.
-- **Progression sur la fiche.** Le pourcentage, la vitesse et le temps restant
-  apparaissent directement sur la carte du jeu pendant le téléchargement.
-- **Ajout automatique.** Une installation réussie est immédiatement reliée à la
-  bibliothèque Quark, sans étape d'adoption manuelle.
-- **Pas de `WINEDLLOVERRIDES` hérité.** Les jeux ajoutés automatiquement ne
-  reprennent pas cette variable des réglages par défaut.
+- **Taille vérifiée avant téléchargement.** Quark refuse de lancer une
+  installation Epic ou GOG dont la taille annoncée n'a pas pu être estimée.
+- **Manifestes GOG imbriqués.** Un jeu installé dans un sous-dossier de pack ou
+  dont le manifeste porte le `rootGameId` est reconnu comme installé.
+- **Désinstallation au menu contextuel.** Un jeu Epic ou GOG installé propose
+  directement sa désinstallation depuis la bibliothèque.
 
-## Sauvegardes et métadonnées
+## Mods et interface
 
-- **Configuration Ludusavi corrigée.** `winePrefix` est écrit comme une liste,
-  `installDir` et le champ inconnu `executables` sont retirés. Ludusavi ne sort
-  plus avec le code 2 au lancement.
-- **Métadonnées RAWG actualisées.** Une actualisation remplace désormais les
-  anciens développeur, genres, date et description au lieu de les conserver.
-- **Erreurs RAWG remontées.** Un échec de résolution ou de lecture RAWG affiche
-  le message réel au lieu d'un texte générique.
+- **Pagination corrigée.** Le filtre « Tout » vide disparaît : les sources
+  réelles restent seules, avec la recherche et les pages.
+- **Nexus manuel.** Sans compte Premium, le bouton Télécharger ouvre la page du
+  mod pour un téléchargement manuel au lieu d'afficher une erreur.
+- **Logo au curseur.** La taille du logo se règle dans une boîte de dialogue
+  avec un aperçu, sans poignées difficiles à saisir.
 
-## Interface
+## Sauvegardes et ajout
 
-- **Logo redimensionnable.** Des poignées autour du logo permettent de régler
-  sa taille directement dans la fiche du jeu.
-- **Icônes carrées.** Les jaquettes d'icônes remplissent leur carré sans bandes
-  et gardent un fond transparent.
-- **Visionneuse d'images.** Les captures et illustrations utilisent toute la
-  place disponible.
+- **Commande Ludusavi corrigée.** `backup` reçoit le titre en argument
+  positionnel ; `--name` n'est plus envoyé et Ludusavi ne sort plus avec le code
+  2.
+- **Nom déduit.** L'ajout par installateur Windows accepte un nom vide et le
+  déduit du fichier choisi.
 
 ## Vérifications
 
-- `cargo test --locked` : 428 tests verts, 5 ignorés.
+- `cargo test --locked` : 431 tests verts, 5 ignorés.
 - `cargo test --manifest-path quark-tauri/Cargo.toml --locked` : 19 tests verts
   et 1 test de sécurité.
 - `node --test ui-tests/*.test.mjs` : 51 tests verts.
 - `cargo fmt --check` et `cargo clippy --all-targets --locked -- -D warnings`
   passent sur les deux crates.
-- `tools/check-version.sh` confirme la version 2.4.6 partout.
+- `tools/check-version.sh` confirme la version 2.4.7 partout.
