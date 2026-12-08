@@ -121,14 +121,21 @@ fn spawn_cloud_sync(
     wine_prefix: Option<PathBuf>,
 ) {
     std::thread::spawn(move || {
-        let Ok(result) = cloud_saves::sync(
+        let result = match cloud_saves::sync(
             &record,
             save_path.as_deref(),
             timestamp,
             wine_prefix.as_deref(),
             cloud_saves::SyncDirection::Both,
-        ) else {
-            return;
+        ) {
+            Ok(result) => result,
+            Err(error) => {
+                let _ = app.emit(
+                    "quark://notice",
+                    serde_json::json!({ "message": error, "error": true }),
+                );
+                return;
+            }
         };
         let state = app.state::<AppState>();
         let mut library = lock(&state.library);

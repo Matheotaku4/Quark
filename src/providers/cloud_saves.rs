@@ -220,14 +220,28 @@ fn sync_gog(
 /// tout en terminant normalement. Renvoie le message à montrer à l'utilisateur.
 pub fn classify_sync_output(provider: Provider, stdout: &str, stderr: &str) -> Result<(), String> {
     let text = format!("{stdout}\n{stderr}").to_lowercase();
-    if provider == Provider::Epic
-        && (text.contains("unprocessed variables")
-            || text.contains("has not been set")
-            || text.contains("skipping"))
-    {
-        Err("chemin de sauvegarde Epic non résolu : choisis un dossier".to_string())
-    } else {
-        Ok(())
+    match provider {
+        Provider::Epic => {
+            if text.contains("unprocessed variables")
+                || text.contains("has not been set")
+                || text.contains("skipping")
+            {
+                Err("chemin de sauvegarde Epic non résolu : choisis un dossier".to_string())
+            } else {
+                Ok(())
+            }
+        }
+        Provider::Gog => {
+            if text.contains("in conflict") {
+                Err(
+                    "conflit de sauvegarde GOG : lance une synchro forcée depuis la fiche du jeu"
+                        .to_string(),
+                )
+            } else {
+                Ok(())
+            }
+        }
+        _ => Ok(()),
     }
 }
 
@@ -513,7 +527,7 @@ mod tests {
     }
 
     #[test]
-    fn la_classification_de_sortie_repere_un_chemin_epic_non_resolu() {
+    fn la_classification_de_sortie_distingue_succes_chemin_epic_et_conflit_gog() {
         assert!(classify_sync_output(Provider::Epic, "Uploading local save\n", "").is_ok());
         assert_eq!(
             classify_sync_output(
@@ -525,5 +539,11 @@ mod tests {
             "chemin de sauvegarde Epic non résolu : choisis un dossier"
         );
         assert!(classify_sync_output(Provider::Epic, "Unprocessed variables remain", "").is_err());
+        assert!(classify_sync_output(Provider::Gog, "Downloading files\n", "").is_ok());
+        assert_eq!(
+            classify_sync_output(Provider::Gog, "Files in conflict, skipping\n", "").unwrap_err(),
+            "conflit de sauvegarde GOG : lance une synchro forcée depuis la fiche du jeu"
+        );
+        assert!(classify_sync_output(Provider::Gog, "FILES IN CONFLICT", "").is_err());
     }
 }
