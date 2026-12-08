@@ -1178,7 +1178,9 @@ pub fn nexus_download(
         .send()
         .map_err(|error| format!("Nexus Mods injoignable : {error}"))?;
     if files.status().as_u16() == 403 {
-        return Err("Nexus Mods exige Premium ou un mod à téléchargement direct.".to_string());
+        return Err(
+            "Nexus Mods : téléchargement manuel nécessaire ; ouvre la page du mod.".to_string(),
+        );
     }
     if !files.status().is_success() {
         return Err(format!("Nexus Mods a répondu {}", files.status().as_u16()));
@@ -1207,7 +1209,9 @@ pub fn nexus_download(
         .send()
         .map_err(|error| format!("Nexus Mods injoignable : {error}"))?;
     if links.status().as_u16() == 403 {
-        return Err("Nexus Mods exige Premium ou un mod à téléchargement direct.".to_string());
+        return Err(
+            "Nexus Mods : téléchargement manuel nécessaire ; ouvre la page du mod.".to_string(),
+        );
     }
     if !links.status().is_success() {
         return Err(format!("Nexus Mods a répondu {}", links.status().as_u16()));

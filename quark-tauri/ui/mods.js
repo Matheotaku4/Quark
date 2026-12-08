@@ -7,9 +7,9 @@ let modsSearchTimer = null;
 const modNum = (value) => new Intl.NumberFormat(locale(), { notation: "compact" }).format(Number(value) || 0);
 
 function modsReset() {
-  modsUi.source = "all";
-  modsUi.q = { all: "" };
-  modsUi.page = { all: 1 };
+  modsUi.source = null;
+  modsUi.q = {};
+  modsUi.page = {};
   clearTimeout(modsSearchTimer);
 }
 
@@ -29,12 +29,19 @@ function modCard(mod, index) {
   const canInstall = mod.source === "thunderstore" && Boolean(mod.downloadUrl) && !mod.installed;
   const canDownload = !mod.installed && (mod.source === "gamebanana" || (mod.source === "nexus" && Boolean(app.cfg.nexus_api_key_set)));
   const busy = app.mods.installing === mod.name;
+  const action = canInstall
+    ? `<button class="btn sm" data-mods-install="${index}" ${app.mods.installing ? "disabled" : ""}>${ic("down")}${esc(busy ? L("Installation…", "Installing…") : L("Installer", "Install"))}</button>`
+    : canDownload
+      ? `<button class="btn sm" data-mods-download="${index}" ${app.mods.installing ? "disabled" : ""}>${ic("down")}${esc(busy ? L("Téléchargement…", "Downloading…") : L("Télécharger", "Download"))}</button>`
+      : mod.installed
+        ? `<button class="btn sec sm" data-mods-uninstall="${esc(mod.name)}">${esc(L("Désinstaller", "Uninstall"))}</button>`
+        : `<button class="btn sec sm" data-open="${esc(mod.url)}">${ic("ext")}${esc(L("Voir", "View"))}</button>`;
   return `<div class="modcard" style="--mc:${MOD_COLORS[mod.source] || "var(--accent)"}">
     ${image}
     <span class="modbody"><b data-open="${esc(mod.url)}" style="cursor:pointer">${esc(mod.name)}</b><small>${esc(meta.join(" · "))}</small><span>${esc(mod.summary || mod.category || "")}</span>
     ${mod.dependencies?.length ? `<small class="moddeps">${esc(L("Requiert", "Requires"))} ${esc(mod.dependencies.join(", "))}</small>` : ""}</span>
     <span class="modtag">${esc(mod.sourceLabel)}</span>
-    ${canInstall ? `<button class="btn sm" data-mods-install="${index}" ${app.mods.installing ? "disabled" : ""}>${ic("down")}${esc(busy ? L("Installation…", "Installing…") : L("Installer", "Install"))}</button>` : canDownload ? `<button class="btn sm" data-mods-download="${index}" ${app.mods.installing ? "disabled" : ""}>${ic("down")}${esc(busy ? L("Téléchargement…", "Downloading…") : L("Télécharger", "Download"))}</button>` : mod.installed ? `<button class="btn sec sm" data-mods-uninstall="${esc(mod.name)}">${esc(L("Désinstaller", "Uninstall"))}</button>` : `<button class="btn sec sm" data-open="${esc(mod.url)}">${ic("ext")}${esc(L("Voir", "View"))}</button>`}
+    <div class="modactions">${action}<button class="tb modopen" data-open="${esc(mod.url)}" title="${esc(t("mods.openPage"))}" aria-label="${esc(t("mods.openPage"))}">${ic("ext")}</button></div>
   </div>`;
 }
 
@@ -43,12 +50,13 @@ function modsFiltered(report) {
   const query = norm(modsQuery(source));
   return report.items
     .map((item, index) => ({ item, index }))
-    .filter(({ item }) => source === "all" || item.source === source)
+    .filter(({ item }) => !source || item.source === source)
     .filter(({ item }) => !query || norm([item.name, item.author, item.summary, item.category, item.sourceLabel].join(" ")).includes(query));
 }
 
 function modsBody(g, report) {
-  const sources = [{ id: "all", label: t("mods.all"), status: "ok", detail: "", count: report.items.length }, ...report.sources];
+  const sources = report.sources;
+  if (!sources.some((source) => source.id === modsUi.source)) modsUi.source = sources[0]?.id ?? null;
   const chips = sources.map((source) => modSourceChip(source, modsUi.source === source.id)).join("");
   const errors = report.errors.length ? `<div class="moderr">${report.errors.map((error) => `<span>${esc(error)}</span>`).join("")}</div>` : "";
   const nexusMissing = !app.cfg.nexus_api_key_set && report.sources.some((source) => source.id === "nexus");
@@ -153,6 +161,13 @@ async function installMod(index) {
 async function downloadMod(index) {
   const g = game(app.sel), mod = app.mods.report?.items?.[Number(index)];
   if (!g || !mod || app.mods.installing) return;
+  if (mod.source === "nexus") {
+    // L'API Nexus ne fournit un lien CDN qu'aux comptes Premium. Un compte
+    // gratuit télécharge depuis la page du mod : on l'ouvre sans erreur.
+    await invoke("open_url", { target: mod.url });
+    toast(t("mods.nexusManual"));
+    return;
+  }
   app.mods.installing = mod.name;
   paintMods(g, app.mods.report);
   try {
