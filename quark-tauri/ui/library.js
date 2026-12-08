@@ -19,7 +19,6 @@ function renderTop() {
   $("#top-right").innerHTML = `<button class="tb" data-act="toggle-view" title="${esc(t("x.view"))}">${ic(grid ? "list" : "grid")}</button>
     <button class="tb" data-act="add" title="${esc(t("x.add"))}">${ic("plus")}</button><button class="tb" data-act="palette" title="${esc(t("x.search"))}">${ic("search")}</button>
     <button class="tb" data-act="updates" title="${esc(t("x.updates"))}">${ic("down")}${upd ? '<i class="pip"></i>' : ""}</button>
-    ${app.transfers.size ? `<button class="tb on" data-act="transfers" title="${esc(t("pv.transfers"))}">${ic("down")}<i class="pip"></i></button>` : ""}
     ${QuarkDeck.available() ? `<button class="tb${QuarkDeck.active() ? " on" : ""}" data-act="deck" title="${esc(t("deck.mode"))}">${ic("gamepad")}</button>` : ""}
     <button class="tb ${app.view === "settings" ? "on" : ""}" data-act="settings" title="${esc(t("settings.title"))}">${ic("gear")}</button><span class="vsep"></span>
     <button class="wb" data-win="win_minimize">${ic("min")}</button><button class="wb" data-win="win_toggle_maximize">${ic("max")}</button><button class="wb x" data-win="win_close">${ic("x")}</button>`;
@@ -119,7 +118,7 @@ function renderGame(g) {
       <div class="gh-art" style="${art ? `background-image:url('${esc(art)}')` : ""}"></div>${art ? "" : `<span class="gh-mono">${esc(g.monogram)}</span>`}<div class="gh-fade"></div>
       <div class="gh-top">${document.body.classList.contains("grid") ? `<button class="btn sec sm back" data-act="back">${ic("back")}${esc(t("x.back"))}</button>` : ""}<span id="pdb"></span><span class="sp"></span>${placement ? "" : actions}</div>
       <div class="gh-main">
-        ${g.logoUrl ? `<span class="logo-wrap" id="logo-wrap">${["nw", "n", "ne", "e", "se", "s", "sw", "w"].map((dir) => `<span class="logo-handle" data-dir="${dir}" title="${esc(t("x.logoResizeHint"))}"></span>`).join("")}<img class="logo" src="${esc(g.logoUrl)}" alt="${esc(g.name)}" draggable="false"></span>` : `<h1>${esc(g.name)}</h1>`}
+        ${g.logoUrl ? `<span class="logo-wrap" id="logo-wrap"><img class="logo" src="${esc(g.logoUrl)}" alt="${esc(g.name)}" draggable="false"></span>` : `<h1>${esc(g.name)}</h1>`}
         <div class="act">
           <button class="play${live ? " run" : ""}" data-act="play">${ic(live ? "stop" : "play")}${esc(t(live ? (r.stopping ? "detail.stopping" : "detail.stop") : "detail.play"))}</button>
           ${live ? `<span class="clock" data-live="${g.id}">${clock(elapsed(g.id))}</span>` : ""}${placement ? actions : ""}
@@ -131,62 +130,33 @@ function renderGame(g) {
     <div class="gb"><div class="gcol"><div class="tabs">${tabs.map(([k, l]) => `<button data-tab="${k}" class="${app.tab === k ? "on" : ""}">${esc(t(l))}</button>`).join("")}</div><div id="tabc"></div></div>
       <aside class="ov" id="ov"></aside></div></div>`;
 }
-function bindLogoResize(g) {
-  const wrap = $("#logo-wrap");
-  if (!wrap) return;
-  const img = wrap.querySelector(".logo");
-  let drag = null;
-  const clamp = (value) => Math.max(50, Math.min(200, Math.round(value)));
-  const apply = (value) => {
-    wrap.style.setProperty("--logo-scale", value / 100);
-    wrap.dataset.scale = String(value);
-  };
-  const finish = () => {
-    if (!drag) return;
-    const moved = drag.moved;
-    drag = null;
-    wrap.classList.remove("editing");
-    document.body.classList.remove("logo-resizing");
-    if (!moved) return;
-    const value = Number(wrap.dataset.scale) || g.logoScale || 100;
-    gameSet(g.id, { logo_scale: value })
-      .then((updated) => { g.logoScale = updated.logoScale; toast(t("toast.saved")); })
-      .catch((error) => toast(String(error), true));
-  };
-  const move = (event) => {
-    if (!drag) return;
-    const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
-    if (Math.abs(dx) + Math.abs(dy) > 2) drag.moved = true;
-    let sx = 1, sy = 1;
-    if (drag.dir.includes("e")) sx = (drag.w + dx) / drag.w;
-    if (drag.dir.includes("w")) sx = (drag.w - dx) / drag.w;
-    if (drag.dir.includes("s")) sy = (drag.h + dy) / drag.h;
-    if (drag.dir.includes("n")) sy = (drag.h - dy) / drag.h;
-    const ratio = drag.dir.length === 2 ? (sx + sy) / 2 : (drag.dir === "e" || drag.dir === "w" ? sx : sy);
-    apply(clamp(drag.scale * ratio));
-  };
-  wrap.querySelectorAll(".logo-handle").forEach((handle) => {
-    handle.addEventListener("pointerdown", (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      const rect = img.getBoundingClientRect();
-      drag = { dir: handle.dataset.dir, x: event.clientX, y: event.clientY, w: rect.width, h: rect.height, scale: (g.logoScale || 100) / 100, moved: false };
-      wrap.classList.add("editing");
-      document.body.classList.add("logo-resizing");
-      handle.setPointerCapture?.(event.pointerId);
-    });
-  });
-  wrap.addEventListener("pointermove", move);
-  wrap.addEventListener("pointerup", finish);
-  wrap.addEventListener("pointercancel", finish);
-}
-
 function startLogoResize() {
-  const wrap = $("#logo-wrap");
-  if (!wrap) return;
-  wrap.classList.add("editing");
-  wrap.scrollIntoView({ block: "center", behavior: "smooth" });
-  toast(t("x.logoResizeHint"));
+  const g = game(app.sel);
+  if (!g?.logoUrl) return;
+  const current = Math.max(50, Math.min(200, Number(g.logoScale) || 100));
+  modal(`<h2>${esc(t("x.logoResize"))}</h2>
+    <p class="desc">${esc(t("x.logoResizeHint"))}</p>
+    <div class="logosize"><img class="logo" id="logo-preview" src="${esc(g.logoUrl)}" alt="${esc(g.name)}" style="max-height:calc(130px * ${current / 100});max-width:min(100%, calc(80% * ${current / 100}))"></div>
+    <label class="fl"><span>${esc(t("x.logoResize"))}</span><input id="logo-scale" type="range" min="50" max="200" step="1" value="${current}"></label>
+    <div class="kv"><span>${esc(t("x.logoResize"))}</span><b id="logo-scale-val">${current} %</b></div>
+    ${foot(t("x.save"))}`);
+  const input = $("#logo-scale"), output = $("#logo-scale-val"), preview = $("#logo-preview");
+  if (!input || !output || !preview) return;
+  const apply = (value) => {
+    output.textContent = `${value} %`;
+    preview.style.maxHeight = `calc(130px * ${value / 100})`;
+    preview.style.maxWidth = `min(100%, calc(80% * ${value / 100}))`;
+    $("#logo-wrap")?.style.setProperty("--logo-scale", value / 100);
+  };
+  input.oninput = () => apply(+input.value);
+  $("#ok").onclick = () => run(async () => {
+    const value = +input.value;
+    await gameSet(g.id, { logo_scale: value });
+    g.logoScale = value;
+    closeModal();
+    renderSheet();
+    toast(t("toast.saved"));
+  });
 }
 
 function weeks(g) {
@@ -608,7 +578,7 @@ function renderSheet() {
       : `<div class="empty"><h2>${esc(t("empty.title"))}</h2><p>${esc(t("empty.subtitle"))}</p><button class="btn" data-act="add">${esc(t("empty.add"))}</button></div>`;
     return;
   }
-  el.innerHTML = renderGame(g); bindLogoResize(g); renderOverview(g); renderTab(g); loadExtras(g);
+  el.innerHTML = renderGame(g); renderOverview(g); renderTab(g); loadExtras(g);
 }
 function renderAll() { renderTop(); renderSide(); renderList(); renderSheet(); renderLoadError(); QuarkDeck.refocus(); }
 function updateSelection() {
