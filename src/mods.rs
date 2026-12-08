@@ -625,6 +625,30 @@ struct NexusGame {
 }
 
 #[derive(Deserialize)]
+struct NexusFiles {
+    #[serde(default)]
+    files: Vec<NexusFile>,
+}
+
+#[derive(Deserialize)]
+struct NexusFile {
+    #[serde(default)]
+    file_id: u64,
+    #[serde(default)]
+    file_name: String,
+    #[serde(default)]
+    category_name: String,
+    #[serde(default)]
+    is_primary: bool,
+}
+
+#[derive(Deserialize)]
+struct NexusDownloadLink {
+    #[serde(default, rename = "URI")]
+    uri: String,
+}
+
+#[derive(Deserialize)]
 struct NexusMod {
     #[serde(default)]
     mod_id: u64,
@@ -1087,6 +1111,100 @@ pub fn download_gamebanana(game: &Game, item: &ModItem) -> Result<PathBuf, Strin
     Ok(path)
 }
 
+pub fn nexus_download_for(game: &Game, item: &ModItem, key: &str) -> Result<PathBuf, String> {
+    let client = Client::builder()
+        .user_agent(crate::artwork::user_agent())
+        .timeout(Duration::from_secs(25))
+        .build()
+        .map_err(|error| error.to_string())?;
+    nexus_download(&client, game, item, key)
+}
+
+pub fn nexus_download(
+    client: &Client,
+    game: &Game,
+    item: &ModItem,
+    key: &str,
+) -> Result<PathBuf, String> {
+    if key.trim().is_empty() {
+        return Err("Une clé API Nexus Mods est requise pour télécharger.".to_string());
+    }
+    let mod_id = item
+        .url
+        .trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .filter(|part| part.chars().all(|ch| ch.is_ascii_digit()))
+        .ok_or_else(|| "identifiant Nexus Mods introuvable".to_string())?;
+    let domain = item
+        .url
+        .split("nexusmods.com/")
+        .nth(1)
+        .and_then(|rest| rest.split('/').next())
+        .filter(|part| !part.is_empty())
+        .unwrap_or(&game.mod_sources.nexus)
+        .to_string();
+    let files = client
+        .get(format!(
+            "https://api.nexusmods.com/v1/games/{domain}/mods/{mod_id}/files.json"
+        ))
+        .header("apikey", key)
+        .send()
+        .map_err(|error| format!("Nexus Mods injoignable : {error}"))?;
+    if files.status().as_u16() == 403 {
+        return Err("Nexus Mods exige Premium ou un mod à téléchargement direct.".to_string());
+    }
+    if !files.status().is_success() {
+        return Err(format!("Nexus Mods a répondu {}", files.status().as_u16()));
+    }
+    let files: NexusFiles = files
+        .json()
+        .map_err(|error| format!("fichiers Nexus illisibles : {error}"))?;
+    let file = files
+        .files
+        .iter()
+        .find(|file| file.is_primary)
+        .or_else(|| {
+            files
+                .files
+                .iter()
+                .find(|file| file.category_name.eq_ignore_ascii_case("MAIN"))
+        })
+        .or_else(|| files.files.first())
+        .ok_or_else(|| "Aucun fichier téléchargeable sur Nexus Mods.".to_string())?;
+    let links = client
+        .get(format!(
+            "https://api.nexusmods.com/v1/games/{domain}/mods/{mod_id}/files/{}/download_link.json",
+            file.file_id
+        ))
+        .header("apikey", key)
+        .send()
+        .map_err(|error| format!("Nexus Mods injoignable : {error}"))?;
+    if links.status().as_u16() == 403 {
+        return Err("Nexus Mods exige Premium ou un mod à téléchargement direct.".to_string());
+    }
+    if !links.status().is_success() {
+        return Err(format!("Nexus Mods a répondu {}", links.status().as_u16()));
+    }
+    let links: Vec<NexusDownloadLink> = links
+        .json()
+        .map_err(|error| format!("lien Nexus illisible : {error}"))?;
+    let link = links
+        .into_iter()
+        .find(|link| !link.uri.trim().is_empty())
+        .ok_or_else(|| "Lien de téléchargement Nexus introuvable.".to_string())?;
+    let filename = Path::new(&file.file_name)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| !name.is_empty())
+        .unwrap_or("mod");
+    let dir = mod_download_dir(game)?.join(safe_mod_id(&item.name));
+    std::fs::create_dir_all(&dir).map_err(|_| "dossier de mods non créé".to_string())?;
+    let path = dir.join(filename);
+    download_to(client, &link.uri, &path)?;
+    Ok(path)
+}
+
 fn download_to(client: &Client, url: &str, path: &Path) -> Result<(), String> {
     crate::net::validate_public_https(url, false)?;
     let response = client
@@ -1429,6 +1547,18 @@ mod tests {
         let mut sources = ModSources::default();
         sources.gamebanana = "8720".to_string();
         assert_eq!(pick_gamebanana_id(&sources, "Hades"), "8720");
+    }
+
+    #[test]
+    fn nexus_sans_cle_refuse_le_telechargement_direct() {
+        let game = Game::default();
+        let item = ModItem {
+            source: "nexus".into(),
+            ..ModItem::default()
+        };
+        let error =
+            nexus_download(&reqwest::blocking::Client::new(), &game, &item, "").unwrap_err();
+        assert!(error.contains("clé API"));
     }
 
     #[test]

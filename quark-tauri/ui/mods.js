@@ -13,7 +13,7 @@ function modCard(mod, index) {
   const image = mod.image ? `<span class="modimg" data-open="${esc(mod.url)}" style="cursor:pointer;background-image:url('${esc(mod.image)}')"></span>` : `<span class="modimg mono" data-open="${esc(mod.url)}" style="cursor:pointer">${esc((mod.name || "?").slice(0, 2).toUpperCase())}</span>`;
   const meta = [mod.author, mod.version && `v${mod.version}`, mod.downloads ? `${modNum(mod.downloads)} ${L("téléch.", "downloads")}` : "", mod.updated ? mod.updated.slice(0, 10) : ""].filter(Boolean);
   const canInstall = mod.source === "thunderstore" && Boolean(mod.downloadUrl) && !mod.installed;
-  const canDownload = mod.source === "gamebanana" && !mod.installed;
+  const canDownload = !mod.installed && (mod.source === "gamebanana" || (mod.source === "nexus" && Boolean(app.cfg.nexus_api_key_set)));
   const busy = app.mods.installing === mod.name;
   return `<div class="modcard" style="--mc:${MOD_COLORS[mod.source] || "var(--accent)"}">
     ${image}
