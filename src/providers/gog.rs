@@ -532,8 +532,9 @@ impl GogAdapter {
         game_id: &str,
         timestamp: i64,
         platform: &str,
+        skip_upload: bool,
     ) -> Vec<String> {
-        vec![
+        let mut args = vec![
             "save-sync".into(),
             save_path.display().to_string(),
             game_id.into(),
@@ -541,7 +542,11 @@ impl GogAdapter {
             timestamp.to_string(),
             "--platform".into(),
             platform.into(),
-        ]
+        ];
+        if skip_upload {
+            args.push("--skip-upload".into());
+        }
+        args
     }
 }
 
