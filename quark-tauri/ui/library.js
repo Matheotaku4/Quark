@@ -196,7 +196,7 @@ function renderTab(g) {
   if (app.tab === "notes") return renderNotesTab(g);
   if (app.tab === "launch") return renderLaunchTab(g);
   if (app.tab === "log") return loadLogTab(g);
-  if (app.tab === "mods") return loadMods(g);
+  if (app.tab === "mods") return renderMods(g);
   if (app.tab === "overview") return renderOverviewTab(g);
   const w = weeks(g), max = Math.max(1, ...w), list = g.sessions.slice().reverse().slice(0, 40);
   box.innerHTML = `<div class="sec0"><h3>${esc(t("x.weeks"))}<span>${esc(hm(w[11]))}</span></h3><div class="bars">${w.map((v, i) => `<i class="${i === 11 ? "now " : ""}${v ? "v" : ""}" style="height:${Math.max(6, (v / max) * 100)}%" title="${hm(v)}"></i>`).join("")}</div></div>
