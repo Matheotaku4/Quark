@@ -1418,10 +1418,13 @@ fn add_game_for_installer(
         return Err("L'installateur n'est pas un fichier.".to_string());
     }
     installer::kind(&path)?;
-    let name = name.trim();
-    if name.is_empty() {
-        return Err("Choisissez un nom pour le jeu.".to_string());
-    }
+    let name = if name.trim().is_empty() {
+        path.file_stem()
+            .map(|stem| stem.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "Nouveau jeu".to_string())
+    } else {
+        name.trim().to_string()
+    };
     let mut library = lock(&state.library);
     let settings = library.settings.clone();
     let mut game = Game::new(name, "");
