@@ -74,20 +74,8 @@ select{font-size:12.5px;color:var(--text-dim);background:var(--surface);border-r
 .gh-top{position:absolute;top:16px;left:44px;right:24px;display:flex;align-items:center;gap:10px}.sp{flex:1}
 .gh-main{position:relative;padding:0 44px 26px}
 .logo{display:block;max-height:calc(130px * var(--logo-scale,1));max-width:60%;object-fit:contain;object-position:left bottom;margin-bottom:10px;filter:drop-shadow(0 4px 18px #000a)}
-.logo-wrap{position:relative;display:inline-block;max-width:60%;line-height:0;margin-bottom:10px}
+.logo-wrap{position:relative;display:inline-block;max-width:min(100%, calc(60% * var(--logo-scale,1)));line-height:0;margin-bottom:10px}
 .logo-wrap .logo{max-width:100%;max-height:calc(130px * var(--logo-scale,1));margin:0}
-.logo-wrap.editing{outline:1px dashed color-mix(in srgb,var(--accent) 75%,transparent);outline-offset:5px}
-.logo-handle{position:absolute;width:12px;height:12px;border-radius:50%;background:var(--panel);border:2px solid var(--accent);box-shadow:0 1px 5px #000a;opacity:0;transition:opacity .12s;z-index:4;touch-action:none}
-.logo-wrap:hover .logo-handle,.logo-wrap.editing .logo-handle{opacity:1}
-.logo-handle[data-dir="nw"]{left:0;top:0;transform:translate(-50%,-50%);cursor:nwse-resize}
-.logo-handle[data-dir="n"]{left:50%;top:0;transform:translate(-50%,-50%);cursor:ns-resize}
-.logo-handle[data-dir="ne"]{right:0;top:0;transform:translate(50%,-50%);cursor:nesw-resize}
-.logo-handle[data-dir="e"]{right:0;top:50%;transform:translate(50%,-50%);cursor:ew-resize}
-.logo-handle[data-dir="se"]{right:0;bottom:0;transform:translate(50%,50%);cursor:nwse-resize}
-.logo-handle[data-dir="s"]{left:50%;bottom:0;transform:translate(-50%,50%);cursor:ns-resize}
-.logo-handle[data-dir="sw"]{left:0;bottom:0;transform:translate(-50%,50%);cursor:nesw-resize}
-.logo-handle[data-dir="w"]{left:0;top:50%;transform:translate(-50%,-50%);cursor:ew-resize}
-body.logo-resizing{cursor:nwse-resize;user-select:none}
 h1{font:700 46px/1.05 Archivo;letter-spacing:-.03em;text-shadow:0 4px 24px #000a}
 .sub{margin:8px 0 18px;color:var(--text-dim);display:flex;flex-wrap:wrap;gap:4px 14px}.sub span+span::before{content:"·";margin-right:14px;color:var(--text-faint)}
 .act{display:flex;align-items:center;gap:12px}
@@ -472,6 +460,7 @@ video.cinema-video{position:fixed;inset:0;width:100vw;height:100vh;z-index:9999;
 .modimg{width:46px;height:46px;border-radius:var(--radius-sm);background:center/cover var(--surface);overflow:hidden;display:grid;place-items:center;color:var(--text-dim);font-weight:700}
 .modbody{display:grid;gap:2px;min-width:0}.modbody b{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.modbody small{color:var(--text-faint);font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.modbody span{color:var(--text-dim);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .modtag{font-size:10px;color:var(--mc);border:1px solid color-mix(in srgb,var(--mc) 45%,var(--border));border-radius:999px;padding:2px 7px;white-space:nowrap}
+.modactions{grid-column:2/-1;display:flex;align-items:center;gap:6px;flex-wrap:wrap}.modactions .modopen{width:32px;height:32px;flex:none;border:1px solid var(--border);border-radius:8px;background:var(--surface)}
 .moderr{display:grid;gap:3px;margin:0 0 10px;padding:8px 10px;border-radius:var(--radius-sm);background:color-mix(in srgb,var(--danger) 10%,var(--surface));color:var(--danger);font-size:12px}
 .storetabs{margin-bottom:18px}
 /* ---------- progression des sauvegardes ---------- */
