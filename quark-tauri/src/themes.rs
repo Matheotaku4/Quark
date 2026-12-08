@@ -256,3 +256,50 @@ pub const THEMES: &[ThemeDef] = &[
         header: "#1f1f28",
     },
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn relative_luminance(hex: &str) -> f64 {
+        let value = hex.trim_start_matches('#');
+        let channel = |start: usize| {
+            let raw = u8::from_str_radix(&value[start..start + 2], 16).unwrap_or(0) as f64 / 255.0;
+            if raw <= 0.03928 {
+                raw / 12.92
+            } else {
+                ((raw + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * channel(0) + 0.7152 * channel(2) + 0.0722 * channel(4)
+    }
+
+    fn contrast(a: &str, b: &str) -> f64 {
+        let (light, dark) = {
+            let left = relative_luminance(a);
+            let right = relative_luminance(b);
+            if left >= right {
+                (left, right)
+            } else {
+                (right, left)
+            }
+        };
+        (light + 0.05) / (dark + 0.05)
+    }
+
+    #[test]
+    fn les_themes_integres_ont_un_contraste_lisible() {
+        for theme in THEMES {
+            assert!(
+                contrast(theme.text, theme.bg) >= 4.5,
+                "{} texte/fond",
+                theme.id
+            );
+            assert!(
+                contrast(theme.text_dim, theme.bg) >= 4.5,
+                "{} texte discret/fond",
+                theme.id
+            );
+        }
+    }
+}
