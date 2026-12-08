@@ -859,7 +859,8 @@ pub async fn game_metadata_fetch(
                         game.rawg_id = Some(details.id);
                         fill_rawg_metadata(&mut game, &details, true);
                         if game.artwork.cover.is_none() {
-                            if let Some(cover) = rawg_cover(&game_id, details.background.as_deref()) {
+                            if let Some(cover) = rawg_cover(&game_id, details.background.as_deref())
+                            {
                                 game.artwork.set(AssetKind::Cover, cover);
                             }
                         }

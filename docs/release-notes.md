@@ -1,46 +1,57 @@
-# Quark 2.4.5 — overlay Epic et synchronisation cloud fiabilisée
+# Quark 2.4.6 — installateur Windows, mods et boutiques
 
 <!-- release-gallery:start -->
 <!-- release-gallery:end -->
 
-## Overlay Epic (EOS)
+## Installation guidée
 
-- **Accessible dans les réglages.** Une ligne « Overlay Epic (EOS) » dans
-  Paramètres → Boutiques & outils affiche l'état et lance l'installation avec la
-  même progression qu'une installation de jeu.
-- **Activé au lancement.** Avant de démarrer un jeu Epic, Quark active l'overlay
-  dans le préfixe Wine quand il est installé. Un échec est écrit dans le journal
-  de session et ne bloque jamais la partie.
-- **Maj+F3 en jeu.** L'overlay installé peut être ouvert avec son raccourci
-  habituel, sans quitter Quark.
+- **Ajout par installateur.** La fenêtre d'ajout propose d'installer le jeu avec
+  Wine depuis un fichier `.exe` ou `.msi`, sans passer par le terminal.
+- **Préfixe et runtime visibles.** Avant de lancer l'installateur, Quark affiche
+  le préfixe, le runtime et le type de fichier. Le journal d'installation reste
+  accessible ensuite.
+- **Exécutable choisi après coup.** Une fois l'installateur terminé, Quark
+  propose de sélectionner l'exécutable du jeu et l'ajoute à la bibliothèque.
 
-## Synchronisation Epic
+## Mods
 
-- **Préfixe transmis à Legendary.** La synchronisation reçoit désormais le
-  `WINEPREFIX` réel du jeu, y compris le sous-dossier `pfx` d'un préfixe Proton.
-  Legendary ne retombe plus sur `~/.wine` et ne saute plus le jeu en silence.
-- **Chemin non résolu signalé.** Une sortie contenant « unprocessed variables »,
-  « has not been set » ou « skipping » produit une erreur claire : « chemin de
-  sauvegarde Epic non résolu : choisis un dossier ».
+- **Pagination et recherche.** L'onglet Mods filtre par source, recherche dans
+  la source active et pagine les résultats par vingt.
+- **Nexus Mods configurable.** Une fenêtre dédiée enregistre la clé API Nexus
+  depuis les réglages ou depuis l'onglet Mods.
+- **Catalogue élargi.** Les nouveautés, tendances et mises à jour Nexus sont
+  fusionnées et dédoublonnées pour rendre la recherche utile.
 
-## Synchronisation avant lancement
+## Boutiques
 
-- **Le cloud reprend le dessus.** Avant de lancer un jeu Epic ou GOG, Quark
-  télécharge les sauvegardes cloud sans jamais remonter la copie locale
-  (`--skip-upload`).
-- **Délai court.** Cette synchro descendante est limitée à 45 secondes. En cas
-  d'échec ou de dépassement, le jeu démarre quand même et une notice d'erreur
-  apparaît.
-- **Synchro complète conservée.** La synchronisation dans les deux sens reste
-  exécutée après la session et après une installation.
+- **Résumé avant téléchargement.** Quark affiche le jeu, le dossier de
+  destination et la taille annoncée avant de lancer une installation Epic ou
+  GOG.
+- **Progression sur la fiche.** Le pourcentage, la vitesse et le temps restant
+  apparaissent directement sur la carte du jeu pendant le téléchargement.
+- **Ajout automatique.** Une installation réussie est immédiatement reliée à la
+  bibliothèque Quark, sans étape d'adoption manuelle.
+- **Pas de `WINEDLLOVERRIDES` hérité.** Les jeux ajoutés automatiquement ne
+  reprennent pas cette variable des réglages par défaut.
 
-## Erreurs et conflits
+## Sauvegardes et métadonnées
 
-- **Plus d'échec silencieux.** Une synchronisation de fond qui échoue affiche
-  une notice d'erreur au lieu de disparaître sans trace.
-- **Conflit GOG explicite.** La sortie « in conflict » de gogdl devient une
-  erreur « conflit de sauvegarde GOG : lance une synchro forcée depuis la fiche
-  du jeu », et l'horodatage de synchronisation n'est pas mis à jour.
+- **Configuration Ludusavi corrigée.** `winePrefix` est écrit comme une liste,
+  `installDir` et le champ inconnu `executables` sont retirés. Ludusavi ne sort
+  plus avec le code 2 au lancement.
+- **Métadonnées RAWG actualisées.** Une actualisation remplace désormais les
+  anciens développeur, genres, date et description au lieu de les conserver.
+- **Erreurs RAWG remontées.** Un échec de résolution ou de lecture RAWG affiche
+  le message réel au lieu d'un texte générique.
+
+## Interface
+
+- **Logo redimensionnable.** Des poignées autour du logo permettent de régler
+  sa taille directement dans la fiche du jeu.
+- **Icônes carrées.** Les jaquettes d'icônes remplissent leur carré sans bandes
+  et gardent un fond transparent.
+- **Visionneuse d'images.** Les captures et illustrations utilisent toute la
+  place disponible.
 
 ## Vérifications
 
@@ -50,4 +61,4 @@
 - `node --test ui-tests/*.test.mjs` : 51 tests verts.
 - `cargo fmt --check` et `cargo clippy --all-targets --locked -- -D warnings`
   passent sur les deux crates.
-- `tools/check-version.sh` confirme la version 2.4.5 partout.
+- `tools/check-version.sh` confirme la version 2.4.6 partout.
