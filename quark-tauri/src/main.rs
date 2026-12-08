@@ -70,7 +70,6 @@ struct AppState {
     deck_demo: bool,
     demo_root: Option<PathBuf>,
     quitting: AtomicBool,
-    save_backup_running: AtomicBool,
     tray: Mutex<Option<ksni::blocking::Handle<QuarkTray>>>,
     tray_ready: AtomicBool,
     tray_visible: Arc<AtomicBool>,
@@ -739,6 +738,7 @@ struct Bootstrap {
     load_error: Option<String>,
     extensions: Vec<quark::extensions::ExtensionStatus>,
     search_sites: Vec<SearchSiteDto>,
+    ludusavi_installed: bool,
 }
 
 #[derive(Serialize)]
@@ -1031,6 +1031,7 @@ fn bootstrap(state: &AppState) -> Bootstrap {
         load_error,
         extensions,
         search_sites,
+        ludusavi_installed: tool_found("ludusavi"),
     }
 }
 
@@ -1137,9 +1138,6 @@ async fn start_game(app: &AppHandle, state: &AppState, id: &str) -> Result<GameD
     }
     let diagnostics =
         core_providers::connection_diagnostics(None, Some(&game.wine_prefix_path(&settings)));
-    // Instantané Ludusavi avant le lancement : une partie ne démarre jamais
-    // sans point de retour quand le jeu est lié à une installation de boutique.
-    extras::backup_before_launch(app, state, id).await;
     let session = session::start(&game, &resolved, &diagnostics)?;
     let label = resolved.label();
     lock(&state.sessions).insert(
@@ -2794,7 +2792,6 @@ fn main() {
         deck_demo: args.iter().any(|arg| arg == "--deck"),
         demo_root,
         quitting: AtomicBool::new(false),
-        save_backup_running: AtomicBool::new(false),
         tray: Mutex::new(None),
         tray_ready: AtomicBool::new(false),
         tray_visible,
@@ -2915,18 +2912,6 @@ fn main() {
             extras::resolve_missing_ids,
             extras::game_resolve_igdb,
             extras::rawg_search,
-            extras::save_preview,
-            extras::save_backups,
-            extras::save_backup,
-            extras::save_backup_all,
-            extras::save_restore_preview,
-            extras::save_restore,
-            extras::save_add_folder,
-            extras::save_clear_path,
-            extras::save_detect,
-            extras::save_remove_folder,
-            extras::save_set_path,
-            extras::save_folders,
             extras::cloud_sync,
             extras::artwork_fetch,
         ])

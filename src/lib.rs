@@ -27,7 +27,6 @@ pub mod protondb;
 pub mod providers;
 pub mod rawg;
 pub mod recomp;
-pub mod saves;
 pub mod scan;
 pub mod session;
 pub mod stats;

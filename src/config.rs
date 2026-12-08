@@ -1221,9 +1221,12 @@ pub struct Settings {
     pub notify_install_done: bool,
     /// Notifie la fin d'une sauvegarde Ludusavi.
     pub notify_save_done: bool,
-    /// Dossier racine des sauvegardes Ludusavi. Vide = `data_dir/save-backups`.
-    /// Les sauvegardes restent rangées dans un sous-dossier par jeu.
+    /// Ancien dossier de sauvegarde, conservé pour la migration.
+    /// Déprécié : utiliser `save_root`.
     pub save_backup_dir: Option<String>,
+    /// Dossier racine central des sauvegardes Ludusavi.
+    #[serde(default)]
+    pub save_root: Option<String>,
     /// Dossiers supplémentaires analysés par Ludusavi pour chaque jeu.
     /// Chaque chemin est ajouté aux dossiers personnalisés du jeu.
     pub save_search_dirs: Vec<String>,
@@ -1313,6 +1316,7 @@ impl Default for Settings {
             notify_install_done: true,
             notify_save_done: true,
             save_backup_dir: None,
+            save_root: None,
             save_search_dirs: Vec::new(),
             save_backup_on_start: true,
             notify_session_done: true,
@@ -1335,6 +1339,12 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// Reprend une seule fois l'ancien dossier de sauvegarde.
+    pub fn migrate_save_root(&mut self) {
+        if self.save_root.is_none() {
+            self.save_root = self.save_backup_dir.clone();
+        }
+    }
     /// Dossier parent proposé pour les installations Epic/GOG.
     ///
     /// Un chemin vide n'est jamais inventé : sans réglage, Quark propose
@@ -2449,6 +2459,7 @@ impl Library {
     /// verse une seule fois dans ceux qui n'en ont pas encore : le lancement
     /// des jeux existants ne change pas.
     pub fn migrate_defaults(&mut self) {
+        self.settings.migrate_save_root();
         self.migrate_installations();
         // 2.2.3 a brièvement installé une extension officielle par défaut.
         // On la retire une fois pour que 2.2.4 parte d'une recherche vide.
@@ -4239,6 +4250,14 @@ mod tests {
         game.refresh_inherited_touched(&settings, &["tabs".to_string()]);
         assert!(!game.inherits("tabs"));
     }
+    #[test]
+    fn un_ancien_dossier_de_sauvegarde_devient_le_dossier_central() {
+        let mut settings: Settings =
+            serde_json::from_str(r#"{"save_backup_dir":"/tmp/quark-saves"}"#).unwrap();
+        settings.migrate_save_root();
+        assert_eq!(settings.save_root.as_deref(), Some("/tmp/quark-saves"));
+    }
+
     #[test]
     fn l_echelle_du_logo_est_bornee() {
         assert_eq!(clamp_logo_scale(10), 50);

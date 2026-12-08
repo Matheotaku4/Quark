@@ -54,12 +54,10 @@ function tabsDef() {
       selk("language", L("Langue des métadonnées", "Metadata language"), STEAM_LANGS), textk("country", L("Pays de la boutique", "Store country"), "", "FR", false)), card(L("Cache", "Cache"), `<button class="btn sec sm" data-open="${esc(app.data.dataDir)}">${ic("folder")}${esc(t("settings.openFolder"))}</button>`)],
     saves: () => [
       card(L("Ludusavi", "Ludusavi"),
-        `<p class="hint">${esc(L("Choisis où Quark range les sauvegardes et les dossiers supplémentaires que Ludusavi doit analyser pour chaque jeu.", "Choose where Quark stores backups and the extra folders Ludusavi should scan for every game."))}</p>`,
-        textk("save_backup_dir", L("Dossier des sauvegardes", "Backup folder"), L("Vide = ~/.local/share/quark/save-backups", "Empty = ~/.local/share/quark/save-backups"), "~/.local/share/quark/save-backups"),
-        `<div class="fl2" data-s="${esc(L("Dossiers de recherche Ludusavi", "Ludusavi search folders"))}"><span>${esc(L("Dossiers de recherche Ludusavi", "Ludusavi search folders"))}<small>${esc(L("Un chemin absolu par ligne. Ils s'ajoutent aux dossiers propres à chaque jeu.", "One absolute path per line. Added to each game's own folders."))}</small></span><textarea id="sv-search-dirs" rows="4" spellcheck="false" placeholder="~/.config/MyGame/Saves">${esc((app.cfg.save_search_dirs || []).join("\n"))}</textarea></div>`,
-        `<div class="foot l"><button class="btn sec sm" id="sv-pick-backup">${ic("folder")}${esc(t("saves.pickFolder"))}</button><button class="btn sm" id="sv-backup-all">${ic("refresh")}${esc(t("saves.scanAll"))}</button></div>`,
-        swk("save_backup_on_start", t("saves.backupOnStart"), t("saves.backupOnStartHint")),
-        `<div id="sv-progress"></div>`),
+        `<p class="hint">${esc(t("saves.hint"))}</p>`,
+        textk("save_root", t("saves.root"), t("saves.rootHint"), "~/Sauvegardes"),
+        `<div class="foot l"><button class="btn sec sm" id="sv-pick-root">${ic("folder")}${esc(t("saves.pickFolder"))}</button><button class="btn sec sm" id="sv-clear-root">${esc(t("saves.clear"))}</button></div>`,
+        `<p class="dim">${esc(app.data.ludusaviInstalled ? t("saves.ludusaviDetected") : t("saves.ludusaviMissing"))}</p>`),
     ],
     providers: () => [providersSettings()],
     extensions: () => [extensionsSettings()],
@@ -181,18 +179,16 @@ function bindSettings() {
   $$("[data-de]", root).forEach((el) => (el.oninput = () => { app.cfg.default_env[+el.dataset.i][el.dataset.de] = el.value; })); $$("[data-de]", root).forEach((el) => (el.onchange = commitEnv));
   $$("[data-dedel]", root).forEach((b) => (b.onclick = async () => { app.cfg.default_env.splice(+b.dataset.dedel, 1); await commitEnv(); renderSheetKeepScroll(); }));
   const ea = $("#denv-add"); ea && (ea.onclick = () => { (app.cfg.default_env ||= []).push({ name: "", value: "" }); renderSheetKeepScroll(); });
-  const pickBackup = $("#sv-pick-backup"); pickBackup && (pickBackup.onclick = () => run(async () => {
+  const pickRoot = $("#sv-pick-root"); pickRoot && (pickRoot.onclick = () => run(async () => {
     const path = await invoke("pick_folder");
     if (!path) return;
-    await cfgSet({ save_backup_dir: path });
+    await cfgSet({ save_root: path });
     renderSheetKeepScroll();
     toast(t("toast.saved"));
   }));
-  const backupAll = $("#sv-backup-all"); backupAll && (backupAll.onclick = () => run(() => saveBackupAll()));
-  const sdirs = $("#sv-search-dirs");
-  sdirs && (sdirs.onchange = () => run(async () => {
-    const dirs = sdirs.value.split("\n").map((line) => line.trim()).filter(Boolean);
-    await cfgSet({ save_search_dirs: dirs });
+  const clearRoot = $("#sv-clear-root"); clearRoot && (clearRoot.onclick = () => run(async () => {
+    await cfgSet({ save_root: null });
+    renderSheetKeepScroll();
     toast(t("toast.saved"));
   }));
   const rr = $("#rt-redo"); rr && (rr.onclick = () => run(async () => { app.runtimes = await invoke("list_runtimes"); renderSheetKeepScroll(); }));
