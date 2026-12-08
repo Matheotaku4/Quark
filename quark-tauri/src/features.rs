@@ -216,17 +216,20 @@ pub async fn mod_download(
     id: String,
     item: quark::mods::ModItem,
 ) -> Result<String, String> {
-    let game = {
+    let (game, nexus_key) = {
         let library = lock(&state.library);
-        library
+        let game = library
             .get(&id)
             .ok_or_else(|| "Jeu introuvable".to_string())?
-            .clone()
+            .clone();
+        (game, library.settings.nexus_api_key.clone())
     };
     tauri::async_runtime::spawn_blocking(move || match item.source.as_str() {
         "gamebanana" => {
             quark::mods::download_gamebanana(&game, &item).map(|path| path.display().to_string())
         }
+        "nexus" => quark::mods::nexus_download_for(&game, &item, &nexus_key)
+            .map(|path| path.display().to_string()),
         _ => Err("Téléchargement indisponible pour cette source.".to_string()),
     })
     .await
