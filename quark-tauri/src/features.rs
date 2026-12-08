@@ -732,6 +732,7 @@ pub struct UpdateDto {
     name: String,
     url: String,
     body: String,
+    body_html: String,
     published_at: String,
     newer: bool,
 }
@@ -747,6 +748,7 @@ pub async fn check_update() -> Result<UpdateDto, String> {
             name: release.name,
             url: release.html_url,
             body: release.body,
+            body_html: update::sanitize_release_html(&release.body_html),
             published_at: release.published_at,
         })
     })

@@ -480,6 +480,24 @@ body.resizing{cursor:ew-resize;user-select:none}
 .updgrid span{font-size:11px;color:var(--text-faint);text-transform:uppercase;letter-spacing:.08em}
 .updgrid b{font:600 16px Archivo;color:var(--text)}
 .updnotes{max-height:34vh;overflow:auto;margin:8px 0 4px;padding:12px 14px;border-radius:10px;background:var(--surface-2);border:1px solid var(--border);white-space:pre-wrap;font:12px/1.55 ui-monospace,monospace;color:var(--text-dim)}
+.md{max-height:34vh;overflow:auto;margin:8px 0 4px;padding:4px 14px 10px;border-radius:10px;background:var(--surface-2);border:1px solid var(--border);font-size:13px;line-height:1.6;color:var(--text-dim)}
+.md h1,.md h2,.md h3,.md h4,.md h5,.md h6{color:var(--text);margin:16px 0 8px;line-height:1.3}
+.md h1{font-size:20px;padding-bottom:6px;border-bottom:1px solid var(--border)}
+.md h2{font-size:17px;padding-bottom:4px;border-bottom:1px solid var(--border)}
+.md p{margin:8px 0}
+.md ul,.md ol{margin:8px 0;padding-left:22px}
+.md li{margin:3px 0}
+.md a{color:var(--accent);text-decoration:none}.md a:hover{text-decoration:underline}
+.md code{padding:1px 5px;border-radius:5px;background:var(--surface);font:12px ui-monospace,monospace;color:var(--text)}
+.md pre{overflow:auto;margin:10px 0;padding:10px 12px;border-radius:8px;background:var(--bg);border:1px solid var(--border)}
+.md pre code{padding:0;background:none;border:0}
+.md blockquote{margin:10px 0;padding:2px 12px;border-left:3px solid var(--border);color:var(--text-faint)}
+.md table{border-collapse:collapse;margin:10px 0;width:100%}
+.md th,.md td{padding:5px 8px;border:1px solid var(--border);text-align:left}
+.md th{background:var(--surface);color:var(--text)}
+.md img{max-width:100%;border-radius:6px}
+.md hr{border:0;border-top:1px solid var(--border);margin:14px 0}
+.md input[type=checkbox]{margin-right:6px}
 /* ---------- HowLongToBeat ---------- */
 .hltb-bar{position:relative;height:12px;border-radius:999px;background:var(--surface-2);overflow:hidden;margin:12px 0 5px}
 .hltb-seg{position:absolute;top:0;bottom:0}
