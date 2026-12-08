@@ -2473,7 +2473,10 @@ fn spawn_monitor(app: AppHandle) {
                     }
                     // Le chef peut être mort alors que ses enfants tournent
                     // encore (lanceur-relais, Wine) : seul le groupe décide.
-                    let exited = !matches!(run.session.child.try_wait(), Ok(None));
+                    if let Ok(Some(status)) = run.session.child.try_wait() {
+                        run.session.wrapper_status = Some(status);
+                    }
+                    let exited = run.session.wrapper_status.is_some();
                     if (exited && !run.session.group_alive()) || run.session.should_abandon() {
                         remove.push(id.clone());
                     } else if run.checkpoint.elapsed() >= Duration::from_secs(60) {
@@ -2487,10 +2490,17 @@ fn spawn_monitor(app: AppHandle) {
                 }
                 for id in remove {
                     if let Some(run) = sessions.remove(&id) {
+                        let fallback = run.session.wrapped
+                            && run
+                                .session
+                                .wrapper_status
+                                .as_ref()
+                                .is_some_and(|status| !status.success());
                         ended.push((
                             id,
                             run.started_ts,
                             run.session.started.elapsed().as_secs().max(1),
+                            fallback,
                         ));
                     }
                 }
@@ -2506,7 +2516,7 @@ fn spawn_monitor(app: AppHandle) {
                     let _ = library.save();
                 }
             }
-            for (id, started, secs) in ended {
+            for (id, started, secs, fallback) in ended {
                 let mut library = lock(&state.library);
                 if let Some(game) = library.get_mut(&id) {
                     game.record_session(started, secs);
@@ -2522,7 +2532,23 @@ fn spawn_monitor(app: AppHandle) {
                     .as_ref()
                     .map(|game| game.name.clone())
                     .unwrap_or_default();
+                let fallback_game = fallback.then(|| library.get(&id).cloned()).flatten();
                 drop(library);
+                if let Some(game) = fallback_game {
+                    let settings = settings.clone();
+                    let app = app.clone();
+                    std::thread::spawn(move || {
+                        if let Err(error) = quark::ludusavi::backup_game(&game, &settings) {
+                            let _ = app.emit(
+                                "quark://notice",
+                                serde_json::json!({
+                                    "message": format!("Sauvegarde de secours impossible : {error}"),
+                                    "error": true
+                                }),
+                            );
+                        }
+                    });
+                }
                 refresh_tray(&state);
                 let _ = app.emit(
                     "quark://session-ended",
@@ -2680,7 +2706,8 @@ fn finalize_sessions(app: &AppHandle) {
         // préfixe et le groupe, puis on laisse un court délai au jeu pour
         // sortir avant le SIGKILL.
         session::stop(&mut run.session);
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let grace = if run.session.wrapped { 10 } else { 5 };
+        let deadline = Instant::now() + Duration::from_secs(grace);
         while Instant::now() < deadline {
             let _ = run.session.child.try_wait();
             if !run.session.group_alive() {
@@ -2690,6 +2717,9 @@ fn finalize_sessions(app: &AppHandle) {
         }
         if run.session.group_alive() {
             session::force_kill(&run.session);
+            if run.session.wrapped {
+                session::force_kill_wrapper(&run.session);
+            }
         }
         let _ = run.session.child.wait();
         ended.push((

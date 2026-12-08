@@ -495,6 +495,20 @@ pub fn force_kill(session: &Session) {
     }
 }
 
+/// Tue le groupe du wrapper Ludusavi (fermeture de Quark, secours).
+pub fn force_kill_wrapper(session: &Session) {
+    #[cfg(unix)]
+    if session.group_alive() {
+        unsafe {
+            libc::kill(-session.pid, libc::SIGKILL);
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = &session.pid;
+    }
+}
+
 /// Dernières lignes du journal, et indicateur de troncature.
 pub fn read_log_tail(path: &Path, max_lines: usize) -> Result<(Vec<String>, bool), String> {
     let mut file = File::open(path).map_err(|err| format!("journal illisible : {err}"))?;
