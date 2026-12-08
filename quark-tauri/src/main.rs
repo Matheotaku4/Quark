@@ -21,6 +21,7 @@ use quark::config::{
     UiLanguage,
 };
 use quark::installer;
+use quark::ludusavi;
 use quark::proton;
 use quark::providers as core_providers;
 use quark::session::{self, Session};
@@ -1093,6 +1094,48 @@ fn get_game(state: State<'_, AppState>, id: String) -> Result<GameDto, String> {
     game_view(&state, &id)
 }
 
+fn prepare_ludusavi(
+    app: &AppHandle,
+    game: &Game,
+    settings: &Settings,
+) -> Option<ludusavi::WrapSpec> {
+    let save_root = settings
+        .save_root
+        .as_deref()
+        .map(str::trim)
+        .filter(|root| !root.is_empty())
+        .map(|root| PathBuf::from(config::expand_tilde(root)))?;
+    let Some(executable) = ludusavi::installed() else {
+        let _ = app.emit(
+            "quark://notice",
+            serde_json::json!({
+                "message": "Ludusavi est absent : les sauvegardes ne seront pas gérées.",
+                "error": true
+            }),
+        );
+        return None;
+    };
+    let _ = std::fs::create_dir_all(&save_root);
+    let config_dir = ludusavi::config_dir();
+    if let Err(error) = ludusavi::write_config(&config_dir, &save_root, game, settings) {
+        let _ = app.emit(
+            "quark://notice",
+            serde_json::json!({
+                "message": format!("Configuration Ludusavi impossible : {error}"),
+                "error": true
+            }),
+        );
+        return None;
+    }
+    Some(ludusavi::WrapSpec {
+        executable,
+        config_dir,
+        title: game.name.clone(),
+        save_root,
+        pid_file: config::log_dir(&game.id).join("game.pid"),
+    })
+}
+
 async fn start_game(app: &AppHandle, state: &AppState, id: &str) -> Result<GameDto, String> {
     if state.demo {
         return Err("Le lancement est désactivé en mode démonstration.".to_string());
@@ -1138,7 +1181,8 @@ async fn start_game(app: &AppHandle, state: &AppState, id: &str) -> Result<GameD
     }
     let diagnostics =
         core_providers::connection_diagnostics(None, Some(&game.wine_prefix_path(&settings)));
-    let session = session::start(&game, &resolved, &diagnostics)?;
+    let wrap = prepare_ludusavi(app, &game, &settings);
+    let session = session::start_with_wrap(&game, &resolved, &diagnostics, wrap)?;
     let label = resolved.label();
     lock(&state.sessions).insert(
         id.to_string(),
