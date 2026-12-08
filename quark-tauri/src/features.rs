@@ -1022,6 +1022,7 @@ pub async fn extensions_refresh(
                             name: String::new(),
                             version: String::new(),
                             site_count: 0,
+                            theme_count: 0,
                             fetched_at: 0,
                             stale: true,
                             error: None,

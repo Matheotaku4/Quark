@@ -79,7 +79,7 @@ function extensionsSettings() {
   const list = app.data.extensions || [];
   const cards = list.map((ext) => {
     const name = ext.name || ext.id || t("ext.unknown");
-    const meta = [ext.version, t("ext.sites", { n: ext.siteCount || 0 })].filter(Boolean).join(" · ");
+    const meta = [ext.version, t("ext.sites", { n: ext.siteCount || 0 }), ext.themeCount ? t("ext.themes", { n: ext.themeCount }) : ""].filter(Boolean).join(" · ");
     const updated = ext.fetchedAt ? t("ext.updated", { date: extensionDate(ext.fetchedAt) }) : "";
     return `<div class="extcard">
       <div class="exthead"><div><b>${esc(name)}</b><small>${esc(meta)}</small></div>

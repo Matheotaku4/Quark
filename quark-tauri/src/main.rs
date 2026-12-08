@@ -668,33 +668,54 @@ struct SettingsDto {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ThemeDto {
-    id: &'static str,
-    label: &'static str,
+    id: String,
+    label: String,
     vars: ThemeVars,
 }
 
 #[derive(Serialize)]
 struct ThemeVars {
-    bg: &'static str,
-    panel: &'static str,
-    surface: &'static str,
+    bg: String,
+    panel: String,
+    surface: String,
     #[serde(rename = "surface-hover")]
-    surface_hover: &'static str,
-    border: &'static str,
+    surface_hover: String,
+    border: String,
     #[serde(rename = "row-selected")]
-    row_selected: &'static str,
-    text: &'static str,
+    row_selected: String,
+    text: String,
     #[serde(rename = "text-dim")]
-    text_dim: &'static str,
+    text_dim: String,
     #[serde(rename = "text-faint")]
-    text_faint: &'static str,
-    accent: &'static str,
+    text_faint: String,
+    accent: String,
     #[serde(rename = "accent-hover")]
-    accent_hover: &'static str,
+    accent_hover: String,
     #[serde(rename = "accent-pressed")]
-    accent_pressed: &'static str,
-    danger: &'static str,
-    header: &'static str,
+    accent_pressed: String,
+    danger: String,
+    header: String,
+}
+
+impl From<&quark::extensions::ThemePalette> for ThemeVars {
+    fn from(vars: &quark::extensions::ThemePalette) -> Self {
+        Self {
+            bg: vars.bg.clone(),
+            panel: vars.panel.clone(),
+            surface: vars.surface.clone(),
+            surface_hover: vars.surface_hover.clone(),
+            border: vars.border.clone(),
+            row_selected: vars.row_selected.clone(),
+            text: vars.text.clone(),
+            text_dim: vars.text_dim.clone(),
+            text_faint: vars.text_faint.clone(),
+            accent: vars.accent.clone(),
+            accent_hover: vars.accent_hover.clone(),
+            accent_pressed: vars.accent_pressed.clone(),
+            danger: vars.danger.clone(),
+            header: vars.header.clone(),
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -934,30 +955,38 @@ fn settings_dto(settings: &Settings) -> SettingsDto {
     }
 }
 
-fn theme_dtos() -> Vec<ThemeDto> {
-    THEMES
+fn theme_dtos(cache: &quark::extensions::ExtensionCache, sources: &[String]) -> Vec<ThemeDto> {
+    let mut themes: Vec<ThemeDto> = THEMES
         .iter()
         .map(|theme| ThemeDto {
-            id: theme.id,
-            label: theme.label,
+            id: theme.id.to_string(),
+            label: theme.label.to_string(),
             vars: ThemeVars {
-                bg: theme.bg,
-                panel: theme.panel,
-                surface: theme.surface,
-                surface_hover: theme.surface_hover,
-                border: theme.border,
-                row_selected: theme.row_selected,
-                text: theme.text,
-                text_dim: theme.text_dim,
-                text_faint: theme.text_faint,
-                accent: theme.accent,
-                accent_hover: theme.accent_hover,
-                accent_pressed: theme.accent_pressed,
-                danger: theme.danger,
-                header: theme.header,
+                bg: theme.bg.to_string(),
+                panel: theme.panel.to_string(),
+                surface: theme.surface.to_string(),
+                surface_hover: theme.surface_hover.to_string(),
+                border: theme.border.to_string(),
+                row_selected: theme.row_selected.to_string(),
+                text: theme.text.to_string(),
+                text_dim: theme.text_dim.to_string(),
+                text_faint: theme.text_faint.to_string(),
+                accent: theme.accent.to_string(),
+                accent_hover: theme.accent_hover.to_string(),
+                accent_pressed: theme.accent_pressed.to_string(),
+                danger: theme.danger.to_string(),
+                header: theme.header.to_string(),
             },
         })
-        .collect()
+        .collect();
+    for theme in quark::extensions::active_themes(cache, sources) {
+        themes.push(ThemeDto {
+            id: theme.uid,
+            label: format!("{} · {}", theme.theme.name, theme.extension_name),
+            vars: ThemeVars::from(&theme.theme.vars),
+        });
+    }
+    themes
 }
 
 fn running_dtos(state: &AppState) -> Vec<RunningDto> {
@@ -1004,7 +1033,7 @@ fn bootstrap(state: &AppState) -> Bootstrap {
     Bootstrap {
         games,
         settings: settings_dto(&settings),
-        themes: theme_dtos(),
+        themes: theme_dtos(&extension_cache, &settings.extension_sources),
         statuses: GameStatus::ALL
             .iter()
             .map(|status| {

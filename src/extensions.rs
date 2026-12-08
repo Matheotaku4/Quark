@@ -13,6 +13,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub const SCHEMA_VERSION: u32 = 1;
 pub const MAX_MANIFEST_BYTES: u64 = 256 * 1024;
 pub const MAX_SITES: usize = 64;
+pub const MAX_THEMES: usize = 32;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -25,7 +26,39 @@ pub struct ExtensionManifest {
     pub description: String,
     #[serde(default)]
     pub homepage: Option<String>,
+    #[serde(default)]
     pub sites: Vec<SiteDefinition>,
+    #[serde(default)]
+    pub themes: Vec<ThemeDefinition>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ThemeDefinition {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub author: Option<String>,
+    pub vars: ThemePalette,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ThemePalette {
+    pub bg: String,
+    pub panel: String,
+    pub surface: String,
+    pub surface_hover: String,
+    pub border: String,
+    pub row_selected: String,
+    pub text: String,
+    pub text_dim: String,
+    pub text_faint: String,
+    pub accent: String,
+    pub accent_hover: String,
+    pub accent_pressed: String,
+    pub danger: String,
+    pub header: String,
 }
 
 /// Parse et valide un manifeste. Un seul site invalide rejette le manifeste.
@@ -59,10 +92,18 @@ pub fn validate_manifest(manifest: &ExtensionManifest) -> Result<(), String> {
         crate::net::validate_public_https(homepage, false)
             .map_err(|error| format!("page d'accueil de l'extension : {error}"))?;
     }
-    if manifest.sites.is_empty() || manifest.sites.len() > MAX_SITES {
+    if manifest.sites.len() > MAX_SITES {
         return Err(format!(
-            "le manifeste doit contenir entre 1 et {MAX_SITES} sites"
+            "le manifeste ne peut pas dépasser {MAX_SITES} sites"
         ));
+    }
+    if manifest.themes.len() > MAX_THEMES {
+        return Err(format!(
+            "le manifeste ne peut pas dépasser {MAX_THEMES} thèmes"
+        ));
+    }
+    if manifest.sites.is_empty() && manifest.themes.is_empty() {
+        return Err("le manifeste doit contenir au moins un site ou un thème".to_string());
     }
     let mut ids = HashSet::new();
     for site in &manifest.sites {
@@ -71,7 +112,62 @@ pub fn validate_manifest(manifest: &ExtensionManifest) -> Result<(), String> {
         }
         validate_site(site)?;
     }
+    let mut themes = HashSet::new();
+    for theme in &manifest.themes {
+        if !valid_id(&theme.id) {
+            return Err(format!("identifiant de thème invalide : {}", theme.id));
+        }
+        if !themes.insert(theme.id.as_str()) {
+            return Err(format!("thème en double : {}", theme.id));
+        }
+        if theme.name.trim().is_empty() || theme.name.len() > 80 {
+            return Err(format!("nom de thème invalide : {}", theme.id));
+        }
+        if theme
+            .author
+            .as_ref()
+            .is_some_and(|author| author.len() > 80)
+        {
+            return Err(format!("auteur de thème invalide : {}", theme.id));
+        }
+        for (field, color) in theme.vars.colors() {
+            if !valid_color(color) {
+                return Err(format!(
+                    "couleur de thème invalide pour {} ({field}) : {color}",
+                    theme.id
+                ));
+            }
+        }
+    }
     Ok(())
+}
+
+impl ThemePalette {
+    fn colors(&self) -> [(&'static str, &str); 14] {
+        [
+            ("bg", &self.bg),
+            ("panel", &self.panel),
+            ("surface", &self.surface),
+            ("surfaceHover", &self.surface_hover),
+            ("border", &self.border),
+            ("rowSelected", &self.row_selected),
+            ("text", &self.text),
+            ("textDim", &self.text_dim),
+            ("textFaint", &self.text_faint),
+            ("accent", &self.accent),
+            ("accentHover", &self.accent_hover),
+            ("accentPressed", &self.accent_pressed),
+            ("danger", &self.danger),
+            ("header", &self.header),
+        ]
+    }
+}
+
+fn valid_color(color: &str) -> bool {
+    let Some(hex) = color.strip_prefix('#') else {
+        return false;
+    };
+    matches!(hex.len(), 3 | 6) && hex.chars().all(|c| c.is_ascii_hexdigit())
 }
 
 fn valid_id(id: &str) -> bool {
@@ -123,6 +219,7 @@ pub struct ExtensionStatus {
     pub name: String,
     pub version: String,
     pub site_count: usize,
+    pub theme_count: usize,
     pub fetched_at: i64,
     pub stale: bool,
     pub error: Option<String>,
@@ -134,6 +231,14 @@ pub struct ExtensionSite {
     pub extension_id: String,
     pub extension_name: String,
     pub site: SiteDefinition,
+}
+
+#[derive(Debug, Clone)]
+pub struct ExtensionTheme {
+    pub uid: String,
+    pub extension_id: String,
+    pub extension_name: String,
+    pub theme: ThemeDefinition,
 }
 
 pub fn cache_path() -> PathBuf {
@@ -246,6 +351,7 @@ pub fn statuses(cache: &ExtensionCache, sources: &[String]) -> Vec<ExtensionStat
                     name: String::new(),
                     version: String::new(),
                     site_count: 0,
+                    theme_count: 0,
                     fetched_at: 0,
                     stale: true,
                     error: Some("extension non téléchargée".to_string()),
@@ -276,6 +382,28 @@ pub fn active_sites(cache: &ExtensionCache, sources: &[String]) -> Vec<Extension
     sites
 }
 
+pub fn active_themes(cache: &ExtensionCache, sources: &[String]) -> Vec<ExtensionTheme> {
+    let mut seen = HashSet::new();
+    let mut themes = Vec::new();
+    for source in sources {
+        let Some(entry) = cache.entries.iter().find(|entry| entry.url == *source) else {
+            continue;
+        };
+        if !seen.insert(entry.manifest.id.clone()) {
+            continue;
+        }
+        for theme in &entry.manifest.themes {
+            themes.push(ExtensionTheme {
+                uid: format!("ext:{}:{}", entry.manifest.id, theme.id),
+                extension_id: entry.manifest.id.clone(),
+                extension_name: entry.manifest.name.clone(),
+                theme: theme.clone(),
+            });
+        }
+    }
+    themes
+}
+
 fn status_from_entry(entry: &CachedExtension) -> ExtensionStatus {
     ExtensionStatus {
         url: entry.url.clone(),
@@ -283,6 +411,7 @@ fn status_from_entry(entry: &CachedExtension) -> ExtensionStatus {
         name: entry.manifest.name.clone(),
         version: entry.manifest.version.clone(),
         site_count: entry.manifest.sites.len(),
+        theme_count: entry.manifest.themes.len(),
         fetched_at: entry.fetched_at,
         stale: now_ts() - entry.fetched_at > STALE_AFTER_SECS,
         error: None,
@@ -377,7 +506,21 @@ mod tests {
             description: String::new(),
             homepage: None,
             sites,
+            themes: Vec::new(),
         }
+    }
+
+    #[test]
+    fn une_extension_peut_contenir_uniquement_des_themes() {
+        let json = r##"{"schemaVersion":1,"id":"themes.test","name":"Themes","version":"1","themes":[{"id":"midnight","name":"Midnight","vars":{"bg":"#000000","panel":"#050505","surface":"#0d0d0d","surfaceHover":"#171717","border":"#262626","rowSelected":"#161616","text":"#f5f5f5","textDim":"#a8a8a8","textFaint":"#8a8a8a","accent":"#2e9bff","accentHover":"#5cb4ff","accentPressed":"#1b7fd8","danger":"#ff5c5c","header":"#000000"}}]}"##;
+        let manifest = parse_manifest(json.as_bytes()).unwrap();
+        assert_eq!(manifest.themes.len(), 1);
+    }
+
+    #[test]
+    fn une_couleur_de_theme_invalide_est_rejetee() {
+        let json = r##"{"schemaVersion":1,"id":"themes.bad","name":"Bad","version":"1","themes":[{"id":"bad","name":"Bad","vars":{"bg":"url(x)","panel":"#050505","surface":"#0d0d0d","surfaceHover":"#171717","border":"#262626","rowSelected":"#161616","text":"#f5f5f5","textDim":"#a8a8a8","textFaint":"#8a8a8a","accent":"#2e9bff","accentHover":"#5cb4ff","accentPressed":"#1b7fd8","danger":"#ff5c5c","header":"#000000"}}]}"##;
+        assert!(parse_manifest(json.as_bytes()).is_err());
     }
 
     #[test]
