@@ -393,7 +393,6 @@ async function boot() {
   await listen("quark://provider-install-progress", (e) => providerProgress(e.payload));
   await listen("quark://notice", (e) => toast(e.payload.message, !!e.payload.error));
   await listen("quark://screenshot-saved", (e) => toast(t("toast.screenshot", { path: e.payload.path })));
-  await listen("quark://save-backup-progress", (e) => saveBackupProgress(e.payload));
   await listen("quark://extensions-updated", async () => {
     try {
       app.data = await invoke("bootstrap_data");
@@ -403,8 +402,9 @@ async function boot() {
   setInterval(tick, 1000);
   setInterval(() => { if (document.hidden) return; run(async () => { setRunning(await invoke("running_games")); if (app.view === "library") renderList(); }); }, 15000);
   setTimeout(resolveMissingIds, 2500);
-  if (app.cfg.save_backup_on_start && app.cfg.onboarding_done && !app.data.loadError && !app.data.demo) {
-    setTimeout(() => saveBackupAll(true), 1800);
+  if (app.cfg.onboarding_done && !(app.cfg.save_root || "").trim() && !localStorage.getItem("quark.savesFirstRun")) {
+    localStorage.setItem("quark.savesFirstRun", "1");
+    setTimeout(savesFirstRunModal, 900);
   }
 }
 boot().catch((e) => { document.body.textContent = String(e); });

@@ -127,6 +127,7 @@ function renderGame(g) {
         ${g.exeMissing ? `<span class="warn">⚠ ${esc(t("detail.exeMissing"))}</span>` : ""}
       </div>
     </div>
+    ${!(app.cfg.save_root || "").trim() ? `<div class="savebanner">${ic("folder")}${esc(t("saves.disabled"))}</div>` : ""}
     <div class="gb"><div class="gcol"><div class="tabs">${tabs.map(([k, l]) => `<button data-tab="${k}" class="${app.tab === k ? "on" : ""}">${esc(t(l))}</button>`).join("")}</div><div id="tabc"></div></div>
       <aside class="ov" id="ov"></aside></div></div>`;
 }

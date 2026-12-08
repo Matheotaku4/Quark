@@ -90,7 +90,7 @@ async function downloadMod(index) {
   if (app.sel === g.id && app.tab === "mods" && $("#tabc")) $("#tabc").innerHTML = modsBody(g, app.mods.report);
   try {
     const path = await invoke("mod_download", { id: g.id, item: mod });
-    toast(L(`Téléchargé dans ${path}`, `Downloaded to ${path}`));
+    toast(`${L("Téléchargé dans", "Downloaded to")} ${path}`);
   } catch (error) {
     toast(String(error));
   } finally {
