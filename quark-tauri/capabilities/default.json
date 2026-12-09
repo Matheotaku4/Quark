@@ -48,8 +48,6 @@
     "allow-open-folder",
     "allow-open-url",
     "allow-patch-game-raw",
-    "allow-profile-delete",
-    "allow-profile-apply",
     "allow-maintenance-report",
     "allow-maintenance-clear-cache",
     "allow-maintenance-remove-prefix",

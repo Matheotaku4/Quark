@@ -1205,7 +1205,8 @@ pub struct Settings {
     pub library_sort: LibrarySort,
     /// Vues nommées, enregistrées avec la bibliothèque.
     pub saved_views: Vec<SavedView>,
-    /// Profils de lancement réutilisables, copiés dans les jeux choisis.
+    /// Champ conservé pour relire les `config.json` existants : les commandes
+    /// de profils de lancement ont été retirées de l'interface.
     pub launch_profiles: Vec<LaunchProfile>,
     /// Les vues de départ ont déjà été proposées une fois. Le drapeau évite
     /// de les recréer après que l'utilisateur les a supprimées.
