@@ -3,6 +3,26 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [2.4.8] - 2026-12-08
+
+### Corrigé
+
+- **Premier lancement Epic silencieux.** Sans chemin de sauvegarde et tant que
+  le préfixe n'a pas de `user.reg`, la synchro cloud avant lancement est
+  ignorée : une ligne va dans `session.log`, sans notice d'erreur. La synchro
+  complète reste exécutée après la session.
+- **Documentation des sauvegardes alignée.** Le wiki et le guide de vérification
+  décrivent uniquement `ludusavi wrap` et le dossier central choisi dans les
+  Réglages, plus la restauration manuelle retirée.
+
+### Modifié
+
+- **Commandes Tauri nettoyées.** Les commandes mortes `profile_save`,
+  `profile_delete` et `profile_apply` disparaissent de `build.rs` et des
+  capacités, ainsi que `get_game`. Le champ `launch_profiles` reste lu pour les
+  anciennes configurations. Un test d'interface garde les commandes, `build.rs`
+  et `capabilities/default.json` identiques.
+
 ## [2.4.7] - 2026-12-08
 
 ### Corrigé
