@@ -85,6 +85,8 @@ legendary -y sync-saves <app> --accept-path
 Legendary compares the local folder with the cloud manifest; the most recent
 side wins. A custom folder can be passed with `--save-path` from the game page.
 Before a launch Quark adds `--skip-upload`, so only the cloud copy is downloaded.
+On the first launch of an Epic game, Quark initializes the Wine prefix first so
+it can download the cloud save before the game starts.
 
 ### GOG
 
