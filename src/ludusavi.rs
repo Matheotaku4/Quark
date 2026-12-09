@@ -118,6 +118,18 @@ pub fn backup_args(name: &str) -> Vec<String> {
     ]
 }
 
+/// Arguments complets de `ludusavi backup`. `--try-manifest-update` est une
+/// option globale : elle doit précéder `--config` et la sous-commande.
+pub fn backup_command_args(config_dir: &Path, name: &str) -> Vec<String> {
+    let mut args = vec![
+        "--try-manifest-update".into(),
+        "--config".into(),
+        config_dir.display().to_string(),
+    ];
+    args.extend(backup_args(name));
+    args
+}
+
 pub fn backup_game(game: &Game, settings: &Settings) -> Result<(), String> {
     let save_root = settings
         .save_root
@@ -131,9 +143,7 @@ pub fn backup_game(game: &Game, settings: &Settings) -> Result<(), String> {
     let config_dir = config_dir();
     write_config(&config_dir, &save_root, game, settings)?;
     let status = Command::new(executable)
-        .arg("--config")
-        .arg(&config_dir)
-        .args(backup_args(&game.name))
+        .args(backup_command_args(&config_dir, &game.name))
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -148,6 +158,7 @@ pub fn backup_game(game: &Game, settings: &Settings) -> Result<(), String> {
 pub fn wrap_command(spec: &WrapSpec, program: &Path, args: &[String]) -> Command {
     let mut command = Command::new(&spec.executable);
     command
+        .arg("--try-manifest-update")
         .arg("--config")
         .arg(&spec.config_dir)
         .arg("wrap")
@@ -187,6 +198,46 @@ mod tests {
         assert_eq!(args[0], "backup");
         assert!(!args.iter().any(|arg| arg == "--name"));
         assert_eq!(args.last().map(String::as_str), Some("Hades"));
+    }
+
+    #[test]
+    fn les_commandes_ludusavi_tolerant_la_mise_a_jour_du_manifeste() {
+        let spec = WrapSpec {
+            executable: "/usr/bin/ludusavi".into(),
+            config_dir: "/tmp/ludusavi".into(),
+            title: "Hades".into(),
+            save_root: "/tmp/saves".into(),
+            pid_file: "/tmp/game.pid".into(),
+        };
+        let wrap = wrap_command(&spec, Path::new("/tmp/Hades.exe"), &[]);
+        let wrap_args: Vec<_> = wrap
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert_arg_order(&wrap_args, "wrap");
+
+        let backup = backup_command_args(Path::new("/tmp/ludusavi"), "Hades");
+        assert_arg_order(&backup, "backup");
+    }
+
+    fn assert_arg_order(args: &[String], subcommand: &str) {
+        let manifest = args
+            .iter()
+            .position(|arg| arg == "--try-manifest-update")
+            .expect("--try-manifest-update absent");
+        let config = args
+            .iter()
+            .position(|arg| arg == "--config")
+            .expect("--config absent");
+        let command = args
+            .iter()
+            .position(|arg| arg == subcommand)
+            .unwrap_or_else(|| panic!("{subcommand} absent"));
+        assert!(
+            manifest < config,
+            "--try-manifest-update doit précéder --config"
+        );
+        assert!(config < command, "--config doit précéder {subcommand}");
     }
 
     #[test]
