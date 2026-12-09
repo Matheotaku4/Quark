@@ -129,8 +129,9 @@ from its own manifest.
 
 ## 5. Confirm a backup contains the folder
 
-Through Quark: **Aperçu sauvegarde** → **Continuer vers la confirmation** → **Créer la
-sauvegarde**. Or with the exact command Quark runs, pointed at a stand-in vault:
+Through Quark: set the central save folder in **Settings → Saves**, then launch the
+game. `ludusavi wrap` runs the backup before and after the session. The same command
+can be checked by hand, pointed at a stand-in vault:
 
 ```bash
 BUCKET=$(mktemp -d)
@@ -147,13 +148,12 @@ is named `backup-<timestamp>`, and `backups --api` returns that ID:
 /tmp/…/Quark Verification/backup-20261030T231757Z/drive-0/tmp/quark-verify/custom-save/slot1.sav
 ```
 
-With Quark itself the vault is `~/.local/share/quark/save-backups/<32 hex chars>/`: the folder
-name is a digest of the provider, the product ID and the install path, so each provider
-installation gets its own bucket.
+With Quark itself the vault is the central save folder chosen in **Settings → Saves**.
+Each run creates a `backup-<timestamp>` folder under it.
 
-## 6. Optional: restore preview
+## 6. Optional: restore preview with Ludusavi
 
-This is the read-only step Quark performs, and validates, before any restore write:
+This manual check is not run by Quark; it only verifies what Ludusavi would restore:
 
 ```bash
 "$LUDUSAVI" --config "$CFG" --no-manifest-update restore --preview --api --no-cloud-sync \

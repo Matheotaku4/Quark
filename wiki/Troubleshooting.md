@@ -160,8 +160,6 @@ layout is responsive but some blocks need a minimum width.
   launch without the binary.
 - **Wrapper failed**: Quark tries a direct backup at the end of the session and
   shows a notice if that fails too. Check the game's log.
-- **Restore refused**: symbolic links, `$HOME` as a root and paths outside
-  allowed roots are deliberately refused.
 - **Wrong save restored**: each game has its own Ludusavi entry; check the
   active installation.
 - **Unreadable configuration**: Quark keeps it and reports the error; do not

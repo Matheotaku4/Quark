@@ -120,20 +120,16 @@ prompt; it is stored as `save_root` in `config.json`.
 1. Install Ludusavi from **Stores & tools**.
 2. Choose the central save folder. An empty field disables Ludusavi saves and
    the library shows a banner saying so.
-3. Launch a game normally. Quark writes `config.yaml` for that game, including
-   its Wine prefix, installation folder and executables, then starts it through
-   `ludusavi wrap`.
-4. Ludusavi backs up before the game and restores/backs up after it. The same
-   command also covers a later manual backup or restore from the game page.
+3. Launch a game normally. Quark writes `config.yaml` for that game with its
+   Wine prefix, then starts it through `ludusavi wrap`.
+4. Ludusavi backs up before the game and restores/backs up after it.
 
 If the wrapper exits with an error, Quark runs a fallback backup in the
 background and reports a notice when that backup also fails. When Quark quits
 during a game, it stops the game group and gives the wrapper up to ten seconds
 to finish before force-killing it.
 
-Restoration is checked against the game's installation roots: symbolic links,
-`$HOME` as a root and paths outside allowed roots are refused. Each game has its
-own Ludusavi entry, so two editions do not mix.
+Each game has its own Ludusavi entry, so two editions do not mix.
 
 Quark never replaces an unreadable Ludusavi configuration: it reports the error
 and keeps the file. If Ludusavi is not installed, saves stay disabled and the
