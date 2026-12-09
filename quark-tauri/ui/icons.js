@@ -54,6 +54,7 @@ const IC = {
   'ext': LUCIDE['external-link'],
   'home': LUCIDE['house'],
   'gamepad': LUCIDE['gamepad-2'],
+  'wine': '<path d="M8 22h8" /> <path d="M7 10h10" /> <path d="M12 15v7" /> <path d="M12 15a5 5 0 0 0 5-5c0-2-1-3-1-5a4 4 0 0 0-8 0c0 2-1 3-1 5a5 5 0 0 0 5 5Z" />',
 };
 const FALLBACK = "circle-help";
 const ic = (name, cls = "") => { const icon = IC[name] ? name : FALLBACK; return `<svg class="ic ${cls}" data-icon="${icon}" viewBox="0 0 24 24">${IC[icon]}</svg>`; };

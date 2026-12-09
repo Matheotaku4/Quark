@@ -1,33 +1,44 @@
-# Quark 2.4.9 — première synchro cloud Epic
+# Quark 2.4.10 — gestionnaire Proton et correctif ProtonFixes
 
 <!-- release-gallery:start -->
 <!-- release-gallery:end -->
 
-## Première synchro cloud Epic
+## Gestionnaire Proton
 
-- **Le préfixe est prêt avant le téléchargement.** Au premier lancement d'un
-  jeu Epic sans overlay EOS, Quark initialise le préfixe Wine avant la synchro
-  descendante. La sauvegarde du cloud est téléchargée avant que le jeu puisse
-  en créer une plus récente.
-- **Un échec ne bloque pas la partie.** Si le préfixe ne peut pas être
-  initialisé, la raison est écrite dans `session.log`, sans notice rouge. Le
-  jeu démarre quand même et la synchro complète après session reste inchangée.
-- **Les autres cas sont intacts.** GOG, un jeu Epic avec un dossier de
-  sauvegarde choisi, un préfixe déjà initialisé et une synchro cloud désactivée
-  ne passent pas par cette initialisation.
+- **Quatre builds au même endroit.** Le bouton en forme de verre de vin, à
+  gauche du changement de vue, ouvre le gestionnaire. Il installe, met à jour et
+  supprime Proton, Proton Experimental, CachyOS latest et GE-Proton latest.
+- **Seuls les builds gérés sont proposés.** Les Proton trouvés dans Steam,
+  Flatpak ou `compatibilitytools.d` ne remplissent plus la liste des runtimes.
+  Les runtimes anti-triche restent détectés séparément.
+- **Téléchargements contrôlés.** CachyOS et GE-Proton viennent de leurs releases
+  GitHub x86_64 et sont vérifiés par SHA-256. Proton et Proton Experimental sont
+  importés de Steam, ou téléchargés par SteamCMD si Steam ne les a pas.
+- **Suppression sans perte de préfixe.** Supprimer un build ne touche pas aux
+  préfixes des jeux. Un jeu qui pointait vers ce build retombe sur le choix
+  automatique avec un avertissement.
+
+## ProtonFixes
+
+- **Plus de traceback au lancement.** ProtonFixes lit `SteamAppId` et
+  `SteamGameId` avant de retomber sur les chiffres du chemin du préfixe. Quark
+  transmet maintenant ces deux variables avec une valeur numérique, y compris
+  quand le préfixe est sous `~/.local/share/quark/prefixes/`.
 
 ## Tests
 
-- Les conditions d'initialisation sont couvertes sans réseau : Epic sans
-  sauvegarde ni `user.reg`, préfixe déjà initialisé, préfixe Proton avec
-  `pfx/user.reg`, jeu GOG, sauvegarde personnalisée et synchro désactivée.
+- Les arguments et l'environnement Proton sont couverts : `SteamAppId` et
+  `SteamGameId` numériques, valeur personnalisée non numérique remplacée.
+- Les canaux, la sélection des assets x86_64, les noms Steam et l'extraction
+  `.tar.xz` sont testés sans réseau.
+- L'interface rend les quatre canaux et l'icône du gestionnaire.
 
 ## Vérifications
 
-- `cargo test --locked` : 431 tests verts, 5 ignorés.
+- `cargo test --locked` : 437 tests verts, 5 ignorés.
 - `cargo test --manifest-path quark-tauri/Cargo.toml --locked` : 21 tests verts
   et 1 test de sécurité.
-- `node --test ui-tests/*.test.mjs` : 52 tests verts.
+- `node --test ui-tests/*.test.mjs` : 54 tests verts.
 - `cargo fmt --check` et `cargo clippy --all-targets --locked -- -D warnings`
   passent sur les deux crates.
-- `tools/check-version.sh` confirme la version 2.4.9 partout.
+- `tools/check-version.sh` confirme la version 2.4.10 partout.

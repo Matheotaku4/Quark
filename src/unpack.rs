@@ -20,6 +20,19 @@ pub fn unpack(archive: &Path, dest: &Path) -> Result<(), String> {
     } else if name.ends_with(".tar.gz") || name.ends_with(".tgz") {
         let file = File::open(archive).map_err(|_| "archive illisible".to_string())?;
         untar(flate2::read::GzDecoder::new(BufReader::new(file)), dest)?;
+    } else if name.ends_with(".tar.xz") || name.ends_with(".txz") {
+        let temp = dest.join(".quark-unpack.tar");
+        let result = (|| {
+            let file = File::open(archive).map_err(|_| "archive illisible".to_string())?;
+            let mut output =
+                File::create(&temp).map_err(|_| "archive xz non extraite".to_string())?;
+            lzma_rs::xz_decompress(&mut BufReader::new(file), &mut output)
+                .map_err(|_| "archive xz invalide".to_string())?;
+            let tar = File::open(&temp).map_err(|_| "archive tar illisible".to_string())?;
+            untar(BufReader::new(tar), dest)
+        })();
+        let _ = std::fs::remove_file(&temp);
+        result?;
     } else if name.ends_with(".tar") {
         let file = File::open(archive).map_err(|_| "archive illisible".to_string())?;
         untar(BufReader::new(file), dest)?;
@@ -285,6 +298,30 @@ mod tests {
         let dest = dir.join("out");
         unpack(&archive, &dest).unwrap();
         assert_eq!(std::fs::read(dest.join("plugins/a.dll")).unwrap(), b"A");
+    }
+
+    #[test]
+    fn une_archive_tar_xz_est_extraite() {
+        let dir = scratch("tarxz");
+        let archive = dir.join("proton.tar.xz");
+        let mut tar_bytes = Vec::new();
+        {
+            let mut builder = tar::Builder::new(&mut tar_bytes);
+            let mut header = tar::Header::new_gnu();
+            header.set_size(4);
+            header.set_mode(0o644);
+            header.set_cksum();
+            builder
+                .append_data(&mut header, "Proton/proton", &b"test"[..])
+                .unwrap();
+            builder.finish().unwrap();
+        }
+        let mut file = File::create(&archive).unwrap();
+        lzma_rs::xz_compress(&mut io::Cursor::new(tar_bytes), &mut file).unwrap();
+        let dest = dir.join("out");
+        unpack(&archive, &dest).unwrap();
+        assert_eq!(std::fs::read(dest.join("proton")).unwrap(), b"test");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

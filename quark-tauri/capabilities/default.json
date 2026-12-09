@@ -104,6 +104,9 @@
     "core:event:allow-unlisten",
     "global-shortcut:allow-is-registered",
     "global-shortcut:allow-register",
-    "global-shortcut:allow-unregister"
+    "global-shortcut:allow-unregister",
+    "allow-proton-manager-status",
+    "allow-proton-install",
+    "allow-proton-remove"
   ]
 }

@@ -25,3 +25,7 @@ test("les icônes demandées par la 2.4.4 sont présentes", () => {
 test("une icône inconnue tombe sur circle-help", () => {
   assert.match(ic("inconnue"), /circle-help/);
 });
+
+test("l'icône du gestionnaire Proton est présente", () => {
+  assert.ok(IC.wine);
+});

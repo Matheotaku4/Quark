@@ -783,3 +783,69 @@ Object.assign(I18N.es, { "pv.estimating": "Estimando el tamaño…", "pv.sizeUna
 Object.assign(I18N.de, { "pv.estimating": "Größe wird geschätzt…", "pv.sizeUnavailable": "Größe nicht verfügbar" });
 Object.assign(I18N.pt, { "pv.estimating": "A estimar o tamanho…", "pv.sizeUnavailable": "Tamanho indisponível" });
 Object.assign(I18N.ru, { "pv.estimating": "Оценка размера…", "pv.sizeUnavailable": "Размер недоступен" });
+
+Object.assign(I18N.fr, {
+  "proton.title": "Gestionnaire Proton",
+  "proton.hint": "Installe les builds Proton proposés aux jeux. Seuls les builds installés ici apparaissent dans les réglages.",
+  "proton.installed": "Installé",
+  "proton.notInstalled": "Non installé",
+  "proton.install": "Installer",
+  "proton.update": "Mettre à jour",
+  "proton.remove": "Supprimer",
+  "proton.removeConfirm": "Supprimer ce build Proton ? Les préfixes des jeux sont conservés.",
+  "proton.installing": "Installation du build Proton…",
+  "proton.done": "Build Proton installé.",
+  "proton.removed": "Build Proton supprimé.",
+});
+Object.assign(I18N.en, {
+  "proton.title": "Proton manager",
+  "proton.hint": "Installs the Proton builds offered to games. Only builds installed here appear in settings.",
+  "proton.installed": "Installed",
+  "proton.notInstalled": "Not installed",
+  "proton.install": "Install",
+  "proton.update": "Update",
+  "proton.remove": "Remove",
+  "proton.removeConfirm": "Remove this Proton build? Game prefixes are kept.",
+  "proton.installing": "Installing the Proton build…",
+  "proton.done": "Proton build installed.",
+  "proton.removed": "Proton build removed.",
+});
+Object.assign(I18N.es, {
+  "proton.title": "Gestor Proton",
+  "proton.hint": "Instala las builds Proton ofrecidas a los juegos. Solo las builds instaladas aquí aparecen en los ajustes.",
+  "proton.installed": "Instalado",
+  "proton.notInstalled": "No instalado",
+  "proton.install": "Instalar",
+  "proton.update": "Actualizar",
+  "proton.remove": "Eliminar",
+  "proton.removeConfirm": "¿Eliminar esta build Proton? Los prefijos de los juegos se conservan.",
+  "proton.installing": "Instalando la build Proton…",
+  "proton.done": "Build Proton instalada.",
+  "proton.removed": "Build Proton eliminada.",
+});
+Object.assign(I18N.de, {
+  "proton.title": "Proton-Verwaltung",
+  "proton.hint": "Installiert die Proton-Builds, die den Spielen angeboten werden. Nur hier installierte Builds erscheinen in den Einstellungen.",
+  "proton.installed": "Installiert",
+  "proton.notInstalled": "Nicht installiert",
+  "proton.install": "Installieren",
+  "proton.update": "Aktualisieren",
+  "proton.remove": "Entfernen",
+  "proton.removeConfirm": "Diesen Proton-Build entfernen? Die Spielpräfixe bleiben erhalten.",
+  "proton.installing": "Proton-Build wird installiert…",
+  "proton.done": "Proton-Build installiert.",
+  "proton.removed": "Proton-Build entfernt.",
+});
+Object.assign(I18N.pt, {
+  "proton.title": "Gerenciador Proton",
+  "proton.hint": "Instala as builds Proton oferecidas aos jogos. Apenas as builds instaladas aqui aparecem nos ajustes.",
+  "proton.installed": "Instalado",
+  "proton.notInstalled": "Não instalado",
+  "proton.install": "Instalar",
+  "proton.update": "Atualizar",
+  "proton.remove": "Remover",
+  "proton.removeConfirm": "Remover esta build Proton? Os prefixos dos jogos são mantidos.",
+  "proton.installing": "Instalando a build Proton…",
+  "proton.done": "Build Proton instalada.",
+  "proton.removed": "Build Proton removida.",
+});

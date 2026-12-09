@@ -23,6 +23,14 @@ repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
 | **First launch** | **Home** |
 | ![Welcome guide](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/onboarding-en.png) | ![Quark home](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/home-en.png) |
 
+## What's new in 2.4.10
+
+- **Proton manager.** Install and remove Proton, Proton Experimental, CachyOS
+  latest and GE-Proton latest from the wine-glass button left of the view
+  switcher. Only managed builds are offered for games.
+- **ProtonFixes fixed.** Every Proton launch now receives numeric `SteamAppId`
+  and `SteamGameId`, so GE-Proton no longer crashes on a Quark prefix path.
+
 ## What's new in 2.4.9
 
 - **First Epic cloud sync protected.** On a first launch without the EOS
