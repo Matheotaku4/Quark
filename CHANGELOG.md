@@ -3,6 +3,16 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [2.4.11] - 2026-12-09
+
+### Corrigé
+
+- **Bouton du gestionnaire Proton.** L'action `proton` manquait dans le routeur
+  d'actions de l'interface : le clic sur le verre de vin ne faisait rien. Le
+  bouton ouvre maintenant la modale du gestionnaire.
+- **Test de non-régression.** L'interface vérifie que l'action `proton` est
+  reliée à `protonManagerModal` et que la modale se rend.
+
 ## [2.4.10] - 2026-12-09
 
 ### Ajouté

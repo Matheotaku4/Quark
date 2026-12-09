@@ -23,6 +23,13 @@ repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
 | **First launch** | **Home** |
 | ![Welcome guide](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/onboarding-en.png) | ![Quark home](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/home-en.png) |
 
+## What's new in 2.4.11
+
+- **Proton manager button fixed.** The wine-glass button now opens the Proton
+  manager instead of doing nothing.
+- **Proton manager.** Install and remove Proton, Proton Experimental, CachyOS
+  latest and GE-Proton latest. Only managed builds are offered for games.
+
 ## What's new in 2.4.10
 
 - **Proton manager.** Install and remove Proton, Proton Experimental, CachyOS
