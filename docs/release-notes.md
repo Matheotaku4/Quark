@@ -1,41 +1,33 @@
-# Quark 2.4.8 — premier lancement Epic silencieux et commandes nettoyées
+# Quark 2.4.9 — première synchro cloud Epic
 
 <!-- release-gallery:start -->
 <!-- release-gallery:end -->
 
-## Premier lancement Epic
+## Première synchro cloud Epic
 
-- **Pas de fausse erreur au démarrage.** Pour un jeu Epic sans chemin de
-  sauvegarde, Quark ne lance pas la synchro cloud tant que le préfixe Wine n'a
-  pas de `user.reg`. Une ligne est écrite dans `session.log`, aucune notice
-  rouge n'apparaît.
-- **La partie démarre quand même.** Le lancement n'est jamais bloqué. La
-  synchronisation complète reste exécutée après la session.
+- **Le préfixe est prêt avant le téléchargement.** Au premier lancement d'un
+  jeu Epic sans overlay EOS, Quark initialise le préfixe Wine avant la synchro
+  descendante. La sauvegarde du cloud est téléchargée avant que le jeu puisse
+  en créer une plus récente.
+- **Un échec ne bloque pas la partie.** Si le préfixe ne peut pas être
+  initialisé, la raison est écrite dans `session.log`, sans notice rouge. Le
+  jeu démarre quand même et la synchro complète après session reste inchangée.
+- **Les autres cas sont intacts.** GOG, un jeu Epic avec un dossier de
+  sauvegarde choisi, un préfixe déjà initialisé et une synchro cloud désactivée
+  ne passent pas par cette initialisation.
 
-## Commandes Tauri
+## Tests
 
-- **Restes des profils supprimés.** `profile_save`, `profile_delete` et
-  `profile_apply` ne figurent plus dans `build.rs` ni dans les capacités.
-  `launch_profiles` reste lu pour ne pas casser les anciennes configurations.
-- **Commande inutilisée retirée.** `get_game` disparaît du gestionnaire et des
-  autorisations. Les boutons de fenêtre restent : `win_close` et
-  `win_minimize` sont appelés via `data-win`.
-- **Test de cohérence.** Un test d'interface compare les attributs
-  `#[tauri::command]`, `build.rs` et `capabilities/default.json`.
-
-## Sauvegardes
-
-- **Documentation fidèle au code.** Le wiki et le guide de vérification ne
-  promettent plus une sauvegarde ou une restauration manuelle depuis la fiche :
-  Quark sauvegarde avant et après la session avec `ludusavi wrap`, dans le
-  dossier central choisi dans les Réglages.
+- Les conditions d'initialisation sont couvertes sans réseau : Epic sans
+  sauvegarde ni `user.reg`, préfixe déjà initialisé, préfixe Proton avec
+  `pfx/user.reg`, jeu GOG, sauvegarde personnalisée et synchro désactivée.
 
 ## Vérifications
 
 - `cargo test --locked` : 431 tests verts, 5 ignorés.
-- `cargo test --manifest-path quark-tauri/Cargo.toml --locked` : 20 tests verts
+- `cargo test --manifest-path quark-tauri/Cargo.toml --locked` : 21 tests verts
   et 1 test de sécurité.
 - `node --test ui-tests/*.test.mjs` : 52 tests verts.
 - `cargo fmt --check` et `cargo clippy --all-targets --locked -- -D warnings`
   passent sur les deux crates.
-- `tools/check-version.sh` confirme la version 2.4.8 partout.
+- `tools/check-version.sh` confirme la version 2.4.9 partout.

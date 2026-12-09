@@ -3,6 +3,21 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [2.4.9] - 2026-12-09
+
+### Corrigé
+
+- **Première synchro cloud Epic.** Le préfixe Wine est initialisé avant le
+  premier lancement pour télécharger la sauvegarde du cloud et éviter qu'une
+  sauvegarde locale neuve l'écrase. Si l'initialisation échoue, une ligne est
+  ajoutée à `session.log` et le jeu démarre quand même.
+
+### Tests
+
+- **Conditions d'initialisation du préfixe.** Un test couvre la synchro cloud :
+  Epic sans sauvegarde ni `user.reg`, préfixe déjà initialisé, préfixe Proton
+  avec `pfx/user.reg`, jeu GOG, sauvegarde personnalisée et synchro désactivée.
+
 ## [2.4.8] - 2026-12-08
 
 ### Corrigé

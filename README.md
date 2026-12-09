@@ -11,7 +11,7 @@ remain available without linking a Steam account.
 
 <p align="center"><sub>Home: continue playing, browse the library, launch in one click.</sub></p>
 
-**Version 2.4.8** · **Linux x86_64** · **MIT licence**
+**Version 2.4.9** · **Linux x86_64** · **MIT licence**
 
 **Website:** [matheotaku4.github.io/Quark](https://matheotaku4.github.io/Quark/) ·
 **Documentation:** [GitHub Wiki](https://github.com/Matheotaku4/Quark/wiki) ·
@@ -34,16 +34,14 @@ Russian. Screenshots use English.
 | **First launch:** language, theme and startup page | **Home:** continue playing and browse the library |
 | ![Welcome guide](docs/images/onboarding-en.png) | ![Quark home page](docs/images/home-en.png) |
 
-## What's new in 2.4.8
+## What's new in 2.4.9
 
-- **A quieter first Epic launch.** Prelaunch cloud sync is skipped while the
-  game prefix has no `user.reg`; Quark writes one line to `session.log` instead
-  of showing an error notice. The full sync still runs after the session.
-- **Cleaner Tauri commands.** Dead launch-profile commands and the unused
-  `get_game` command are gone from `build.rs`, the capability list and the
-  handler. A UI test keeps those three lists identical.
-- **Save documentation matches the code.** The wiki and verification guide now
-  describe only `ludusavi wrap` and the central save folder chosen in Settings.
+- **First Epic cloud sync protected.** On a first launch without the EOS
+  overlay, Quark initializes the Wine prefix before the download-only sync. The
+  cloud save arrives before the game can create a newer local one.
+- **Failure never blocks the game.** If the prefix cannot be initialized, the
+  reason goes to `session.log`, no red notice appears, and the game still
+  starts. The full sync after the session is unchanged.
 
 ## Features
 
@@ -171,27 +169,27 @@ open pages in your browser.
 
 ### AppImage
 
-Download `quark-2.4.8-linux-x86_64.AppImage` and its `.sha256` file from the
+Download `quark-2.4.9-linux-x86_64.AppImage` and its `.sha256` file from the
 [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
 verify and run it:
 
 ```bash
-sha256sum -c quark-2.4.8-linux-x86_64.AppImage.sha256
-chmod +x quark-2.4.8-linux-x86_64.AppImage
-./quark-2.4.8-linux-x86_64.AppImage
+sha256sum -c quark-2.4.9-linux-x86_64.AppImage.sha256
+chmod +x quark-2.4.9-linux-x86_64.AppImage
+./quark-2.4.9-linux-x86_64.AppImage
 ```
 
 Quark updates the AppImage in place from its update dialog, then restarts.
 
 ### Release archive
 
-Download `quark-2.4.8-linux-x86_64.tar.gz` and its `.sha256` file from the
+Download `quark-2.4.9-linux-x86_64.tar.gz` and its `.sha256` file from the
 [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
 verify and unpack it:
 
 ```bash
-sha256sum -c quark-2.4.8-linux-x86_64.tar.gz.sha256
-tar -xzf quark-2.4.8-linux-x86_64.tar.gz
+sha256sum -c quark-2.4.9-linux-x86_64.tar.gz.sha256
+tar -xzf quark-2.4.9-linux-x86_64.tar.gz
 ./quark/quark
 ```
 
