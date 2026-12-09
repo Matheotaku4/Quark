@@ -162,7 +162,9 @@ fn skip_epic_prelaunch(
     let Some(prefix) = wine_prefix else {
         return true;
     };
-    !cloud_saves::wine_prefix_env_path(prefix).join("user.reg").is_file()
+    !cloud_saves::wine_prefix_env_path(prefix)
+        .join("user.reg")
+        .is_file()
 }
 
 /// Synchronisation descendante avant le lancement : le cloud doit reprendre
@@ -1096,11 +1098,7 @@ mod tests {
         let proton = root.join("proton");
         std::fs::create_dir_all(proton.join("pfx")).unwrap();
         std::fs::write(proton.join("pfx/user.reg"), "WINE REGISTRY Version 2\n").unwrap();
-        assert!(!skip_epic_prelaunch(
-            Provider::Epic,
-            None,
-            Some(&proton)
-        ));
+        assert!(!skip_epic_prelaunch(Provider::Epic, None, Some(&proton)));
 
         let _ = std::fs::remove_dir_all(root);
     }

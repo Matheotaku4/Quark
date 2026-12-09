@@ -23,23 +23,16 @@ repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
 | **First launch** | **Home** |
 | ![Welcome guide](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/onboarding-en.png) | ![Quark home](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/home-en.png) |
 
-## What's new in 2.4.7
+## What's new in 2.4.8
 
-- **Epic overlay.** The EOS overlay installs after an Epic game download and is
-  enabled in the game prefix before launch. A missing prefix is initialised
-  first, and a failure never blocks the game.
-- **Cloud saves.** Epic sync receives the game's `WINEPREFIX`. Before an Epic or
-  GOG launch, Quark downloads the cloud copy only, with a 45-second limit, so a
-  stale local save cannot overwrite it.
-- **Stores.** Quark checks the announced size before downloading, recognises
-  GOG manifests in nested folders and under a pack ID, and offers uninstall from
-  the game's context menu.
-- **Mods and logo.** Mod pagination no longer shows an empty "All" source,
-  Nexus downloads open the mod page for a manual download, and the logo size
-  uses a slider with a live preview.
-- **Saves and installers.** Ludusavi backups pass the title as a positional
-  argument, and the guided Windows installer derives an empty name from the
-  selected file.
+- **Quieter first Epic launch.** Prelaunch cloud sync is skipped while the game
+  prefix has no `user.reg`; one line goes to `session.log` instead of an error
+  notice. The full sync still runs after the session.
+- **Cleaner Tauri commands.** Dead launch-profile commands and the unused
+  `get_game` command are gone from `build.rs`, the capability list and the
+  handler. A UI test keeps those three lists identical.
+- **Save documentation matches the code.** The wiki and verification guide now
+  describe only `ludusavi wrap` and the central save folder chosen in Settings.
 
 ## Where to start
 
