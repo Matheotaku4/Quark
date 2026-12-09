@@ -1200,7 +1200,7 @@ mod tests {
 
     #[test]
     fn le_cache_shaders_est_configure_sans_ecraser_l_utilisateur() {
-        let dir = dossier("cache-shaders");
+        let dir = dossier("cache-shaders-utilisateur");
         let root = dir.join("steam");
         std::fs::create_dir_all(&root).unwrap();
         let mut game = jeu_binaire(&dir);

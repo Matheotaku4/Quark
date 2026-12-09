@@ -367,8 +367,25 @@ pub fn detect_game_dlls(
 fn scan_dlls(root: &Path) -> Vec<DllCandidateDto> {
     let mut out = Vec::new();
     collect_dlls(root, root, 0, &mut out);
-    out.sort_by_key(|row| row.relative.to_lowercase());
-    out
+    // Un même module peut exister à la racine et dans un sous-dossier : garder
+    // la copie la moins profonde, puis trier pour un résultat stable.
+    out.sort_by_key(|row| {
+        (
+            Path::new(&row.relative).components().count(),
+            row.relative.to_lowercase(),
+        )
+    });
+    let mut unique: Vec<DllCandidateDto> = Vec::new();
+    for row in out {
+        if !unique
+            .iter()
+            .any(|seen| seen.name.eq_ignore_ascii_case(&row.name))
+        {
+            unique.push(row);
+        }
+    }
+    unique.sort_by_key(|row| row.relative.to_lowercase());
+    unique
 }
 
 fn collect_dlls(root: &Path, dir: &Path, depth: usize, out: &mut Vec<DllCandidateDto>) {
@@ -411,7 +428,7 @@ fn collect_dlls(root: &Path, dir: &Path, depth: usize, out: &mut Vec<DllCandidat
         else {
             continue;
         };
-        if stem.is_empty() || out.iter().any(|row| row.name.eq_ignore_ascii_case(&stem)) {
+        if stem.is_empty() {
             continue;
         }
         out.push(DllCandidateDto {
