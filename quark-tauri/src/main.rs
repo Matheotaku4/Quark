@@ -9,6 +9,7 @@ mod extras;
 mod features;
 mod gamepad;
 mod providers;
+mod proton_manager;
 mod screenshot;
 mod store;
 mod themes;
@@ -3148,6 +3149,9 @@ fn main() {
             providers::provider_test_credentials,
             providers::provider_save_credentials,
             providers::provider_tool_install,
+            proton_manager::proton_manager_status,
+            proton_manager::proton_install,
+            proton_manager::proton_remove,
             providers::epic_overlay_status,
             providers::epic_overlay_install,
             providers::provider_install,

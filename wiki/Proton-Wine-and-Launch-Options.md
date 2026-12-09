@@ -19,9 +19,32 @@ variables. Examples are starting points: a game may need a different setting.
 | **DXVK** | Translates Direct3D 9/10/11 to Vulkan. |
 | **VKD3D-Proton** | Translates Direct3D 12 to Vulkan. |
 
-Quark does **not** replace a system Wine. Normal mode uses a detected Proton
-runtime or umu. A wrapper can call `wine` manually, but that is an advanced case:
-Quark then manages neither the prefix, Proton variables nor anti-cheat runtimes.
+Quark does **not** replace a system Wine. Normal mode uses a Proton build
+installed from the Quark manager, or umu. A wrapper can call `wine` manually,
+but that is an advanced case: Quark then manages neither the prefix, Proton
+variables nor anti-cheat runtimes.
+
+## Proton manager
+
+The wine-glass button left of the view switcher opens the Proton manager. It
+offers four builds:
+
+| Build | Source |
+| --- | --- |
+| **Proton** | The stable build installed by Steam, or SteamCMD when Steam does not have it. |
+| **Proton Experimental** | The experimental build installed by Steam, or SteamCMD. |
+| **Proton CachyOS** | The latest x86_64 release from `CachyOS/proton-cachyos`, checked by SHA-256. |
+| **GE-Proton** | The latest x86_64 release from `GloriousEggroll/proton-ge-custom`, checked by SHA-256. |
+
+Only these managed builds appear in the runtime lists. A build is stored under
+`~/.local/share/quark/proton/<channel>/`. **Supprimer** removes that build, not
+the game prefixes. A game that still points to a removed build falls back to the
+automatic choice with a warning.
+
+Valve does not publish standalone binaries for Proton and Proton Experimental.
+Quark imports the copy already installed by Steam, or downloads it with
+SteamCMD. If neither is available, the manager says so instead of silently
+falling back to another runtime.
 
 ## How Quark chooses the launch mode
 

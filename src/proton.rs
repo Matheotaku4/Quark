@@ -182,11 +182,33 @@ pub fn detect_in(root: &Path) -> Vec<ProtonRuntime> {
 
 /// Liste les runtimes de toutes les installations Steam détectées.
 pub fn detect_runtimes() -> Vec<ProtonRuntime> {
-    let mut out: Vec<ProtonRuntime> = Vec::new();
-    let mut seen: Vec<PathBuf> = Vec::new();
+    // Seuls les builds installés par le gestionnaire Proton sont proposés :
+    // Steam, Flatpak et compatibilitytools.d ne remplissent plus la liste.
+    let mut out: Vec<ProtonRuntime> = crate::proton_manager::detect_managed()
+        .into_iter()
+        .map(|runtime| ProtonRuntime {
+            key: runtime.id,
+            name: runtime.name,
+            version: runtime.version,
+            path: runtime.path,
+            steam_root: runtime.steam_root,
+            kind: RuntimeKind::Proton,
+            has_proton_script: true,
+        })
+        .collect();
+    let mut seen: Vec<PathBuf> = out
+        .iter()
+        .map(|runtime| {
+            std::fs::canonicalize(&runtime.path).unwrap_or_else(|_| runtime.path.clone())
+        })
+        .collect();
 
+    // Les runtimes anti-triche restent détectés dans toutes les racines Steam.
     for root in steam_root_candidates() {
         for runtime in detect_in(&root) {
+            if runtime.kind != RuntimeKind::AntiCheat {
+                continue;
+            }
             let canon =
                 std::fs::canonicalize(&runtime.path).unwrap_or_else(|_| runtime.path.clone());
             if seen.contains(&canon) {
@@ -197,8 +219,6 @@ pub fn detect_runtimes() -> Vec<ProtonRuntime> {
         }
     }
 
-    // Les Proton d'abord, puis les runtimes anti-triche, chacun par ordre
-    // alphabétique.
     out.sort_by_key(|r| (r.kind == RuntimeKind::AntiCheat, r.name.to_lowercase()));
     out
 }
@@ -785,6 +805,24 @@ fn resolve_with_extra(
         });
     }
 
+    // ProtonFixes lit ces variables avant de retomber sur les chiffres du
+    // chemin du préfixe. Un préfixe Quark n'en contient pas : sans elles,
+    // ProtonFixes plante au lancement du jeu.
+    let steam_id = game
+        .steam_app_id
+        .filter(|id| *id > 0)
+        .map(|id| id.to_string())
+        .unwrap_or_else(|| "0".to_string());
+    for name in ["SteamAppId", "SteamGameId"] {
+        if let Some((_, value)) = env
+            .iter_mut()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+        {
+            *value = steam_id.clone();
+        } else {
+            env.push((name.to_string(), steam_id.clone()));
+        }
+    }
     env.push((
         "STEAM_COMPAT_DATA_PATH".to_string(),
         prefix.display().to_string(),
@@ -1060,6 +1098,36 @@ mod tests {
                 Some(cache.as_str())
             );
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn les_identifiants_steam_sont_numeriques_pour_protonfixes() {
+        let dir = dossier("steam-ids");
+        let root = dir.join("steam");
+        faux_runtime(&root, "Proton 11.0");
+        let runtimes = detect_in(&root);
+        let mut game = jeu_binaire(&dir);
+        game.proton = ProtonMode::Runtime(runtimes[0].key.clone());
+        let resolu =
+            resolve_with(&game, &Settings::default(), &runtimes, Tools::default()).unwrap();
+        assert_eq!(valeur(&resolu.spec.env, "SteamAppId").as_deref(), Some("0"));
+        assert_eq!(
+            valeur(&resolu.spec.env, "SteamGameId").as_deref(),
+            Some("0")
+        );
+
+        game.steam_app_id = Some(1234);
+        let resolu =
+            resolve_with(&game, &Settings::default(), &runtimes, Tools::default()).unwrap();
+        assert_eq!(
+            valeur(&resolu.spec.env, "SteamAppId").as_deref(),
+            Some("1234")
+        );
+        assert_eq!(
+            valeur(&resolu.spec.env, "SteamGameId").as_deref(),
+            Some("1234")
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

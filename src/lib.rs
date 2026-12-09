@@ -23,6 +23,7 @@ pub mod net;
 pub mod news;
 pub mod process;
 pub mod proton;
+pub mod proton_manager;
 pub mod protondb;
 pub mod providers;
 pub mod rawg;

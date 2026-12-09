@@ -3,6 +3,35 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [2.4.10] - 2026-12-10
+
+### Ajouté
+
+- **Gestionnaire Proton.** Le bouton en forme de verre de vin, à gauche du
+  changement de vue, installe et supprime quatre builds : Proton, Proton
+  Experimental, CachyOS latest et GE-Proton latest. Seuls les builds installés
+  ici sont proposés aux jeux.
+- **Téléchargements vérifiés.** CachyOS et GE-Proton viennent de leurs releases
+  GitHub x86_64 et sont contrôlés par SHA-256. Proton et Proton Experimental
+  sont importés de Steam ou téléchargés par SteamCMD quand Steam ne les a pas.
+- **Progression et suppression.** L'installation émet `quark://proton-progress`
+  et la suppression ne touche pas aux préfixes des jeux.
+
+### Corrigé
+
+- **ProtonFixes au lancement.** Quark transmet désormais un `SteamAppId` et un
+  `SteamGameId` numériques à Proton. ProtonFixes ne plante plus sur un préfixe
+  dont le chemin ne contient pas d'identifiant Steam.
+- **Runtimes limités au gestionnaire.** La détection ne propose plus les Proton
+  trouvés dans Steam, Flatpak ou `compatibilitytools.d` ; les runtimes
+  anti-triche restent détectés.
+
+### Tests
+
+- Arguments et environnement Proton : `SteamAppId`/`SteamGameId` numériques.
+- Canaux Proton, sélection des assets x86_64, noms Steam et extraction `.tar.xz`.
+- Interface : les quatre canaux et l'icône du gestionnaire se rendent.
+
 ## [2.4.9] - 2026-12-09
 
 ### Corrigé

@@ -474,3 +474,17 @@ Object.assign(I18N.ru, {
   "ext.removed": "Расширение удалено.",
   "ext.removeConfirm": "Удалить это расширение и скрыть его сайты?",
 });
+
+Object.assign(I18N.ru, {
+  "proton.title": "Менеджер Proton",
+  "proton.hint": "Устанавливает сборки Proton для игр. В настройках показываются только установленные здесь сборки.",
+  "proton.installed": "Установлен",
+  "proton.notInstalled": "Не установлен",
+  "proton.install": "Установить",
+  "proton.update": "Обновить",
+  "proton.remove": "Удалить",
+  "proton.removeConfirm": "Удалить эту сборку Proton? Префиксы игр сохранятся.",
+  "proton.installing": "Установка сборки Proton…",
+  "proton.done": "Сборка Proton установлена.",
+  "proton.removed": "Сборка Proton удалена.",
+});

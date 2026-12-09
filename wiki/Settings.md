@@ -54,8 +54,10 @@ marks inherited rows **Hérité** and offers **Défaut** to return to inheritanc
   list; a customized game replaces it with its own list.
 
 Detected runtimes and their count are shown on this page, with **Detect again**.
-See [Proton, Wine and options](Proton-Wine-and-Launch-Options) for what each
-option and variable does.
+Only builds installed from the Proton manager are listed. Open it with the
+wine-glass button left of the view switcher, or read
+[Proton, Wine and options](Proton-Wine-and-Launch-Options) for what each option
+and variable does.
 
 ## Artwork
 

@@ -11,7 +11,7 @@ remain available without linking a Steam account.
 
 <p align="center"><sub>Home: continue playing, browse the library, launch in one click.</sub></p>
 
-**Version 2.4.9** · **Linux x86_64** · **MIT licence**
+**Version 2.4.10** · **Linux x86_64** · **MIT licence**
 
 **Website:** [matheotaku4.github.io/Quark](https://matheotaku4.github.io/Quark/) ·
 **Documentation:** [GitHub Wiki](https://github.com/Matheotaku4/Quark/wiki) ·
@@ -34,14 +34,14 @@ Russian. Screenshots use English.
 | **First launch:** language, theme and startup page | **Home:** continue playing and browse the library |
 | ![Welcome guide](docs/images/onboarding-en.png) | ![Quark home page](docs/images/home-en.png) |
 
-## What's new in 2.4.9
+## What's new in 2.4.10
 
-- **First Epic cloud sync protected.** On a first launch without the EOS
-  overlay, Quark initializes the Wine prefix before the download-only sync. The
-  cloud save arrives before the game can create a newer local one.
-- **Failure never blocks the game.** If the prefix cannot be initialized, the
-  reason goes to `session.log`, no red notice appears, and the game still
-  starts. The full sync after the session is unchanged.
+- **Proton manager.** The wine-glass button left of the view switcher installs,
+  updates and removes four builds: Proton, Proton Experimental, CachyOS latest
+  and GE-Proton latest. Only builds installed here are offered for games.
+- **No more ProtonFixes crash.** Quark passes a numeric `SteamAppId` and
+  `SteamGameId` to every Proton launch, so GE-Proton's ProtonFixes no longer
+  fails on a Quark prefix path.
 
 ## Features
 
@@ -110,8 +110,9 @@ Russian. Screenshots use English.
 
 ### Proton, umu and saves
 
-- Proton detection in Steam libraries, `compatibilitytools.d`, Flatpak and
-  Snap, with a global default and per-game override.
+- Proton manager for Proton, Proton Experimental, CachyOS latest and GE-Proton
+  latest. Only builds installed from the wine-glass button are offered, with a
+  global default and per-game override.
 - GameMode, MangoHud, gamescope (resolution, FSR, frame limit), PRIME offload,
   free wrapper command, `PROTON_LOG`, environment variables, umu-launcher,
   BattlEye and EasyAntiCheat runtimes.
@@ -144,8 +145,9 @@ open pages in your browser.
 
 ## What Quark will never do
 
-- **No Proton or Wine manager.** Quark uses the runtimes already installed by
-  Steam or the user; it does not replace, patch or redistribute them.
+- **No system Wine manager.** Quark does not replace or patch the system Wine.
+  Its own Proton builds are downloaded from Steam or the official CachyOS and
+  GE-Proton releases.
 - **No DRM removal, cracking or piracy help.** It does not bypass store
   protections, activation or licence checks.
 - **No direct game downloads.** Games come from the stores you already own or
@@ -155,9 +157,9 @@ open pages in your browser.
 
 ## Ce que Quark ne fera jamais
 
-- **Aucun gestionnaire Proton/Wine.** Quark utilise les runtimes installés par
-  Steam ou par l'utilisateur ; il ne les remplace, ne les patche et ne les
-  redistribue pas.
+- **Aucun gestionnaire Wine système.** Quark ne remplace ni ne patche le Wine
+  système. Ses builds Proton viennent de Steam ou des releases officielles
+  CachyOS et GE-Proton.
 - **Aucun contournement de DRM, crack ou aide au piratage.** Les protections,
   activations et licences des boutiques ne sont jamais contournées.
 - **Aucun téléchargement direct de jeu.** Les jeux viennent des boutiques que
@@ -169,27 +171,27 @@ open pages in your browser.
 
 ### AppImage
 
-Download `quark-2.4.9-linux-x86_64.AppImage` and its `.sha256` file from the
+Download `quark-2.4.10-linux-x86_64.AppImage` and its `.sha256` file from the
 [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
 verify and run it:
 
 ```bash
-sha256sum -c quark-2.4.9-linux-x86_64.AppImage.sha256
-chmod +x quark-2.4.9-linux-x86_64.AppImage
-./quark-2.4.9-linux-x86_64.AppImage
+sha256sum -c quark-2.4.10-linux-x86_64.AppImage.sha256
+chmod +x quark-2.4.10-linux-x86_64.AppImage
+./quark-2.4.10-linux-x86_64.AppImage
 ```
 
 Quark updates the AppImage in place from its update dialog, then restarts.
 
 ### Release archive
 
-Download `quark-2.4.9-linux-x86_64.tar.gz` and its `.sha256` file from the
+Download `quark-2.4.10-linux-x86_64.tar.gz` and its `.sha256` file from the
 [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
 verify and unpack it:
 
 ```bash
-sha256sum -c quark-2.4.9-linux-x86_64.tar.gz.sha256
-tar -xzf quark-2.4.9-linux-x86_64.tar.gz
+sha256sum -c quark-2.4.10-linux-x86_64.tar.gz.sha256
+tar -xzf quark-2.4.10-linux-x86_64.tar.gz
 ./quark/quark
 ```
 

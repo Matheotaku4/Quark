@@ -31,6 +31,7 @@ Object.assign(I18N.en, {
 
 const app = { data: null, cfg: {}, lang: "fr", view: "library", sel: null, query: "", f: { status: "", genre: "", tag: "", fav: false }, running: new Map(), tab: "overview", marked: new Set(),
   cache: {}, transfers: new Map(), open: true, collapsed: new Set(), pal: null, stab: "appearance", sq: "", homeRandom: null,
+  proton: { rows: [], busy: false, stage: "", percent: null, error: null },
   nav: { back: [], fwd: [] }, navLock: false, idsBusy: false };
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
