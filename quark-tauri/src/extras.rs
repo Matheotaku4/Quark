@@ -11,7 +11,7 @@ use quark::providers::{
 };
 use quark::{artwork, igdb, media, rawg};
 use serde::Serialize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Emitter, Manager as _, State};
 
 #[derive(Serialize)]
@@ -151,6 +151,20 @@ fn spawn_cloud_sync(
     });
 }
 
+fn skip_epic_prelaunch(
+    provider: Provider,
+    save_path: Option<&Path>,
+    wine_prefix: Option<&Path>,
+) -> bool {
+    if provider != Provider::Epic || save_path.is_some() {
+        return false;
+    }
+    let Some(prefix) = wine_prefix else {
+        return true;
+    };
+    !cloud_saves::wine_prefix_env_path(prefix).join("user.reg").is_file()
+}
+
 /// Synchronisation descendante avant le lancement : le cloud doit reprendre
 /// le dessus sur une copie locale périmée. Un échec ou un dépassement du délai
 /// ne bloque jamais la partie, il produit une notice d'erreur.
@@ -158,6 +172,16 @@ pub(crate) async fn prelaunch_sync(app: &AppHandle, state: &AppState, id: &str) 
     let job = cloud_job(state, id)?;
     if !matches!(job.record.key.provider, Provider::Epic | Provider::Gog) {
         return None;
+    }
+    if skip_epic_prelaunch(
+        job.record.key.provider,
+        job.save_path.as_deref(),
+        job.wine_prefix.as_deref(),
+    ) {
+        return Some(
+            "Synchronisation cloud avant lancement ignorée : préfixe Wine pas encore initialisé"
+                .to_string(),
+        );
     }
     let record_for_job = job.record.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
@@ -1034,4 +1058,50 @@ pub async fn artwork_fetch(
         run.is_some(),
         run.map(|run| run.label.clone()),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(label: &str) -> PathBuf {
+        let path =
+            std::env::temp_dir().join(format!("quark-extras-{label}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    #[test]
+    fn saute_la_synchro_epic_sans_prefixe_initialise() {
+        let root = temp_dir("epic-prefix");
+        let prefix = root.join("prefix");
+        std::fs::create_dir_all(&prefix).unwrap();
+
+        assert!(skip_epic_prelaunch(Provider::Epic, None, Some(&prefix)));
+        assert!(skip_epic_prelaunch(Provider::Epic, None, None));
+
+        let saves = root.join("saves");
+        std::fs::create_dir_all(&saves).unwrap();
+        assert!(!skip_epic_prelaunch(
+            Provider::Epic,
+            Some(&saves),
+            Some(&prefix)
+        ));
+        assert!(!skip_epic_prelaunch(Provider::Gog, None, Some(&prefix)));
+
+        std::fs::write(prefix.join("user.reg"), "WINE REGISTRY Version 2\n").unwrap();
+        assert!(!skip_epic_prelaunch(Provider::Epic, None, Some(&prefix)));
+
+        let proton = root.join("proton");
+        std::fs::create_dir_all(proton.join("pfx")).unwrap();
+        std::fs::write(proton.join("pfx/user.reg"), "WINE REGISTRY Version 2\n").unwrap();
+        assert!(!skip_epic_prelaunch(
+            Provider::Epic,
+            None,
+            Some(&proton)
+        ));
+
+        let _ = std::fs::remove_dir_all(root);
+    }
 }
