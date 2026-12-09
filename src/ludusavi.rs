@@ -142,17 +142,48 @@ pub fn backup_game(game: &Game, settings: &Settings) -> Result<(), String> {
         installed().ok_or_else(|| "Ludusavi introuvable : sauvegarde impossible".to_string())?;
     let config_dir = config_dir();
     write_config(&config_dir, &save_root, game, settings)?;
-    let status = Command::new(executable)
-        .args(backup_command_args(&config_dir, &game.name))
+    run_backup(&executable, &config_dir, &game.name)
+}
+
+fn run_backup(executable: &Path, config_dir: &Path, name: &str) -> Result<(), String> {
+    let output = Command::new(executable)
+        .args(backup_command_args(config_dir, name))
         .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
+        .output()
         .map_err(|error| format!("Ludusavi : {error}"))?;
-    status
-        .success()
-        .then_some(())
-        .ok_or_else(|| format!("Ludusavi a échoué ({status})"))
+    write_backup_log(&output.stdout, &output.stderr);
+    if output.status.success() {
+        return Ok(());
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let detail = first_nonempty_line(&stderr).or_else(|| first_nonempty_line(&stdout));
+    match detail {
+        Some(line) => Err(format!(
+            "Ludusavi a échoué ({}) : {}",
+            output.status,
+            truncate_chars(line, 200)
+        )),
+        None => Err(format!("Ludusavi a échoué ({})", output.status)),
+    }
+}
+
+fn first_nonempty_line(text: &str) -> Option<&str> {
+    text.lines().map(str::trim).find(|line| !line.is_empty())
+}
+
+fn truncate_chars(text: &str, max: usize) -> String {
+    text.chars().take(max).collect()
+}
+
+fn write_backup_log(stdout: &[u8], stderr: &[u8]) {
+    let dir = crate::config::data_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let mut text = String::from("stdout:\n");
+    text.push_str(&String::from_utf8_lossy(stdout));
+    text.push_str("\nstderr:\n");
+    text.push_str(&String::from_utf8_lossy(stderr));
+    let _ = std::fs::write(dir.join("ludusavi.log"), text);
 }
 
 pub fn wrap_command(spec: &WrapSpec, program: &Path, args: &[String]) -> Command {
@@ -269,6 +300,34 @@ mod tests {
         assert_eq!(entry["integration"].as_str(), Some("extend"));
         assert!(entry.get("executables").is_none());
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_backup_remonte_la_premiere_ligne_derreur() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = test_dir("ludusavi-run-error");
+        let executable = root.join("ludusavi");
+        std::fs::write(&executable, "#!/bin/sh\necho 'Error: boom' >&2\nexit 1\n").unwrap();
+        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let error = run_backup(&executable, &root, "Hades").unwrap_err();
+        assert!(error.contains("boom"), "{error}");
+        assert!(error.contains("exit status: 1"), "{error}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_backup_reussit_avec_un_code_zero() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = test_dir("ludusavi-run-ok");
+        let executable = root.join("ludusavi");
+        std::fs::write(&executable, "#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(run_backup(&executable, &root, "Hades").is_ok());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
