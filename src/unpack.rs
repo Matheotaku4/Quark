@@ -8,47 +8,112 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, BufReader, Read};
 use std::path::{Component, Path, PathBuf};
 
-/// Extrait `archive` dans `dest`. Formats : zip, tar, tar.gz et AppImage.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ArchiveFormat {
+    Zip,
+    TarGz,
+    TarXz,
+    Tar,
+    AppImage,
+}
+
+/// Extrait `archive` dans `dest`. Formats : zip, tar, tar.gz, tar.xz et AppImage.
 pub fn unpack(archive: &Path, dest: &Path) -> Result<(), String> {
+    let format =
+        archive_format(archive).ok_or_else(|| "format d'archive non pris en charge".to_string())?;
+    std::fs::create_dir_all(dest).map_err(|_| "dossier d'extraction inaccessible".to_string())?;
+    match format {
+        ArchiveFormat::Zip => unzip(archive, dest)?,
+        ArchiveFormat::TarGz => untar_gz(archive, dest)?,
+        ArchiveFormat::TarXz => untar_xz(archive, dest)?,
+        ArchiveFormat::Tar => untar_file(archive, dest)?,
+        ArchiveFormat::AppImage => {
+            let target = dest.join(
+                archive
+                    .file_name()
+                    .ok_or_else(|| "nom d'AppImage absent".to_string())?,
+            );
+            std::fs::copy(archive, &target).map_err(|_| "AppImage non copiée".to_string())?;
+            make_executable(&target);
+        }
+    }
+    unwrap_single_top_dir(dest)?;
+    Ok(())
+}
+
+/// Détecte le format par extension, puis par signature pour les fichiers sans
+/// extension (archives téléchargées dans un dossier de staging).
+fn archive_format(archive: &Path) -> Option<ArchiveFormat> {
     let name = archive
         .file_name()
         .map(|name| name.to_string_lossy().to_ascii_lowercase())
         .unwrap_or_default();
-    std::fs::create_dir_all(dest).map_err(|_| "dossier d'extraction inaccessible".to_string())?;
     if name.ends_with(".zip") {
-        unzip(archive, dest)?;
-    } else if name.ends_with(".tar.gz") || name.ends_with(".tgz") {
-        let file = File::open(archive).map_err(|_| "archive illisible".to_string())?;
-        untar(flate2::read::GzDecoder::new(BufReader::new(file)), dest)?;
-    } else if name.ends_with(".tar.xz") || name.ends_with(".txz") {
-        let temp = dest.join(".quark-unpack.tar");
-        let result = (|| {
-            let file = File::open(archive).map_err(|_| "archive illisible".to_string())?;
-            let mut output =
-                File::create(&temp).map_err(|_| "archive xz non extraite".to_string())?;
-            lzma_rs::xz_decompress(&mut BufReader::new(file), &mut output)
-                .map_err(|_| "archive xz invalide".to_string())?;
-            let tar = File::open(&temp).map_err(|_| "archive tar illisible".to_string())?;
-            untar(BufReader::new(tar), dest)
-        })();
-        let _ = std::fs::remove_file(&temp);
-        result?;
-    } else if name.ends_with(".tar") {
-        let file = File::open(archive).map_err(|_| "archive illisible".to_string())?;
-        untar(BufReader::new(file), dest)?;
-    } else if name.ends_with(".appimage") {
-        let target = dest.join(
-            archive
-                .file_name()
-                .ok_or_else(|| "nom d'AppImage absent".to_string())?,
-        );
-        std::fs::copy(archive, &target).map_err(|_| "AppImage non copiée".to_string())?;
-        make_executable(&target);
-    } else {
-        return Err("format d'archive non pris en charge".to_string());
+        return Some(ArchiveFormat::Zip);
     }
-    unwrap_single_top_dir(dest)?;
-    Ok(())
+    if name.ends_with(".tar.gz") || name.ends_with(".tgz") {
+        return Some(ArchiveFormat::TarGz);
+    }
+    if name.ends_with(".tar.xz") || name.ends_with(".txz") {
+        return Some(ArchiveFormat::TarXz);
+    }
+    if name.ends_with(".tar") {
+        return Some(ArchiveFormat::Tar);
+    }
+    if name.ends_with(".appimage") {
+        return Some(ArchiveFormat::AppImage);
+    }
+    let head = read_head(archive, 512)?;
+    if head.starts_with(b"PK\x03\x04") {
+        Some(ArchiveFormat::Zip)
+    } else if head.starts_with(&[0x1f, 0x8b]) {
+        Some(ArchiveFormat::TarGz)
+    } else if head.starts_with(&[0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00]) {
+        Some(ArchiveFormat::TarXz)
+    } else if head.len() >= 262 && &head[257..262] == b"ustar" {
+        Some(ArchiveFormat::Tar)
+    } else {
+        None
+    }
+}
+
+fn read_head(path: &Path, limit: usize) -> Option<Vec<u8>> {
+    let mut file = File::open(path).ok()?;
+    let mut buffer = vec![0; limit];
+    let mut read = 0;
+    while read < limit {
+        match file.read(&mut buffer[read..]) {
+            Ok(0) => break,
+            Ok(count) => read += count,
+            Err(_) => return None,
+        }
+    }
+    buffer.truncate(read);
+    Some(buffer)
+}
+
+fn untar_gz(archive: &Path, dest: &Path) -> Result<(), String> {
+    let file = File::open(archive).map_err(|_| "archive illisible".to_string())?;
+    untar(flate2::read::GzDecoder::new(BufReader::new(file)), dest)
+}
+
+fn untar_xz(archive: &Path, dest: &Path) -> Result<(), String> {
+    let temp = dest.join(".quark-unpack.tar");
+    let result = (|| {
+        let file = File::open(archive).map_err(|_| "archive illisible".to_string())?;
+        let mut output = File::create(&temp).map_err(|_| "archive xz non extraite".to_string())?;
+        lzma_rs::xz_decompress(&mut BufReader::new(file), &mut output)
+            .map_err(|_| "archive xz invalide".to_string())?;
+        let tar = File::open(&temp).map_err(|_| "archive tar illisible".to_string())?;
+        untar(BufReader::new(tar), dest)
+    })();
+    let _ = std::fs::remove_file(&temp);
+    result
+}
+
+fn untar_file(archive: &Path, dest: &Path) -> Result<(), String> {
+    let file = File::open(archive).map_err(|_| "archive illisible".to_string())?;
+    untar(BufReader::new(file), dest)
 }
 
 fn unzip(archive: &Path, dest: &Path) -> Result<(), String> {
@@ -301,9 +366,9 @@ mod tests {
     }
 
     #[test]
-    fn une_archive_tar_xz_est_extraite() {
+    fn une_archive_tar_xz_sans_extension_est_extraite() {
         let dir = scratch("tarxz");
-        let archive = dir.join("proton.tar.xz");
+        let archive = dir.join("archive");
         let mut tar_bytes = Vec::new();
         {
             let mut builder = tar::Builder::new(&mut tar_bytes);
@@ -318,6 +383,34 @@ mod tests {
         }
         let mut file = File::create(&archive).unwrap();
         lzma_rs::xz_compress(&mut io::Cursor::new(tar_bytes), &mut file).unwrap();
+        let dest = dir.join("out");
+        unpack(&archive, &dest).unwrap();
+        assert_eq!(std::fs::read(dest.join("proton")).unwrap(), b"test");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn une_archive_tar_gz_sans_extension_est_extraite() {
+        let dir = scratch("targz");
+        let archive = dir.join("archive");
+        let mut tar_bytes = Vec::new();
+        {
+            let mut builder = tar::Builder::new(&mut tar_bytes);
+            let mut header = tar::Header::new_gnu();
+            header.set_size(4);
+            header.set_mode(0o644);
+            header.set_cksum();
+            builder
+                .append_data(&mut header, "GE-Proton/proton", &b"test"[..])
+                .unwrap();
+            builder.finish().unwrap();
+        }
+        let mut encoder = flate2::write::GzEncoder::new(
+            File::create(&archive).unwrap(),
+            flate2::Compression::fast(),
+        );
+        encoder.write_all(&tar_bytes).unwrap();
+        encoder.finish().unwrap();
         let dest = dir.join("out");
         unpack(&archive, &dest).unwrap();
         assert_eq!(std::fs::read(dest.join("proton")).unwrap(), b"test");

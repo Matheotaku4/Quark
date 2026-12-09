@@ -487,4 +487,6 @@ Object.assign(I18N.ru, {
   "proton.installing": "Установка сборки Proton…",
   "proton.done": "Сборка Proton установлена.",
   "proton.removed": "Сборка Proton удалена.",
+  "proton.autoUpdated": "Proton обновлён: {names}.",
+  "proton.autoUpdateFailed": "Не удалось обновить Proton: {names}.",
 });

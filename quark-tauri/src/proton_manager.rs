@@ -9,6 +9,22 @@ pub struct ProtonManagerDto {
     pub rows: Vec<manager::ChannelStatus>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct AutoUpdateFailure {
+    pub channel: String,
+    pub label: String,
+    pub error: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AutoUpdateResult {
+    pub updated: Vec<manager::UpdateInfo>,
+    pub failed: Vec<AutoUpdateFailure>,
+}
+
+static AUTO_UPDATE_RUNNING: AtomicBool = AtomicBool::new(false);
+static INSTALL_LOCK: Mutex<()> = Mutex::new(());
+
 #[tauri::command]
 pub fn proton_manager_status() -> ProtonManagerDto {
     ProtonManagerDto {
@@ -40,6 +56,9 @@ pub async fn proton_install(
     };
     let progress_for_job = progress.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
+        let _guard = INSTALL_LOCK
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
         manager::install(&channel_id, progress_for_job)
     })
     .await
@@ -57,9 +76,50 @@ pub async fn proton_install(
 }
 
 #[tauri::command]
-pub fn proton_remove(channel_id: String) -> Result<ProtonManagerDto, String> {
-    manager::remove(&channel_id)?;
-    Ok(ProtonManagerDto {
-        rows: manager::status(),
+pub async fn proton_remove(channel_id: String) -> Result<ProtonManagerDto, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = INSTALL_LOCK
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        manager::remove(&channel_id)?;
+        Ok(ProtonManagerDto {
+            rows: manager::status(),
+        })
     })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// Vérifie et installe les mises à jour Proton au démarrage, sans bloquer
+/// l'interface. Le résultat est envoyé à l'UI une fois les installations finies.
+pub fn spawn_auto_update(app: AppHandle) {
+    if AUTO_UPDATE_RUNNING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(4));
+        let mut updated = Vec::new();
+        let mut failed = Vec::new();
+        for update in manager::available_updates() {
+            let _guard = INSTALL_LOCK
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            let progress = Arc::new(Mutex::new(manager::InstallProgress::default()));
+            match manager::install(&update.channel, progress) {
+                Ok(()) => updated.push(update),
+                Err(error) => failed.push(AutoUpdateFailure {
+                    channel: update.channel,
+                    label: update.label,
+                    error,
+                }),
+            }
+        }
+        if !updated.is_empty() || !failed.is_empty() {
+            let _ = app.emit(
+                "quark://proton-auto-update",
+                AutoUpdateResult { updated, failed },
+            );
+        }
+        AUTO_UPDATE_RUNNING.store(false, Ordering::SeqCst);
+    });
 }

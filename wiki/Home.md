@@ -23,6 +23,13 @@ repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
 | **First launch** | **Home** |
 | ![Welcome guide](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/onboarding-en.png) | ![Quark home](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/home-en.png) |
 
+## What's new in 2.4.12
+
+- **Proton archives fixed.** CachyOS `.tar.xz` and GE-Proton `.tar.gz` are
+  detected by signature, even when the download has no extension.
+- **Automatic Proton updates.** At startup Quark installs newer managed builds
+  and shows which ones were updated.
+
 ## What's new in 2.4.11
 
 - **Proton manager button fixed.** The wine-glass button now opens the Proton

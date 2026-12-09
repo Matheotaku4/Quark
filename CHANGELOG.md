@@ -3,6 +3,22 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [2.4.12] - 2026-12-09
+
+### Corrigé
+
+- **Archives Proton CachyOS et GE-Proton.** Le fichier téléchargé était écrit
+  sans extension, donc `unpack` répondait « format d'archive non pris en
+  charge ». Le format est maintenant détecté par signature (`tar.xz`, `tar.gz`,
+  `zip`, `tar`) quand l'extension manque.
+
+### Ajouté
+
+- **Mise à jour automatique des Proton au démarrage.** Quark vérifie les builds
+  installés et installe les nouvelles versions CachyOS/GE-Proton, ainsi qu'un
+  build Steam local plus récent. Une notification indique les builds mis à jour
+  ou les échecs. La vérification réseau est limitée à 15 s par dépôt.
+
 ## [2.4.11] - 2026-12-09
 
 ### Corrigé
