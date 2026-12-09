@@ -34,7 +34,6 @@ fn main() {
             "rawg_search",
             "recomp_catalog",
             "recomp_install",
-            "get_game",
             "get_game_raw",
             "get_settings_raw",
             "install_update",

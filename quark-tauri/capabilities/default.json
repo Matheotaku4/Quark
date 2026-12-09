@@ -39,7 +39,6 @@
     "allow-rawg-search",
     "allow-recomp-catalog",
     "allow-recomp-install",
-    "allow-get-game",
     "allow-get-game-raw",
     "allow-get-settings-raw",
     "allow-install-update",

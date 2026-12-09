@@ -1123,11 +1123,6 @@ fn game_view(state: &AppState, id: &str) -> Result<GameDto, String> {
     ))
 }
 
-#[tauri::command]
-fn get_game(state: State<'_, AppState>, id: String) -> Result<GameDto, String> {
-    game_view(&state, &id)
-}
-
 fn prepare_ludusavi(
     app: &AppHandle,
     game: &Game,
@@ -3042,7 +3037,6 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             bootstrap_data,
             running_games,
-            get_game,
             launch_game,
             stop_game,
             set_favorite,
