@@ -3,6 +3,23 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [2.4.13] - 2026-12-09
+
+### Corrigé
+
+- **Ludusavi au lancement.** `ludusavi wrap` et `ludusavi backup` reçoivent
+  `--try-manifest-update` : quand le manifeste ne peut pas être mis à jour,
+  Quark continue sans mise à jour au lieu d'échouer avant de lancer le jeu.
+- **Message de sauvegarde de secours.** L'échec indique le statut et la première
+  ligne d'erreur de Ludusavi, et la sortie complète est écrite dans
+  `~/.local/share/quark/ludusavi.log`.
+
+### Tests
+
+- **Arguments et erreurs Ludusavi.** Vérifie l'ordre de
+  `--try-manifest-update`, `--config` et de la sous-commande, et lit la sortie
+  d'un faux exécutable en erreur ou en succès.
+
 ## [2.4.12] - 2026-12-09
 
 ### Corrigé

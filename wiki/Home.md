@@ -23,6 +23,13 @@ repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
 | **First launch** | **Home** |
 | ![Welcome guide](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/onboarding-en.png) | ![Quark home](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/home-en.png) |
 
+## What's new in 2.4.13
+
+- **Ludusavi tolerant to network failures.** `wrap` and `backup` use
+  `--try-manifest-update`, so a missing manifest update no longer aborts the
+  launch or the fallback save.
+- **Readable backup errors.** The full Ludusavi output goes to `ludusavi.log`.
+
 ## What's new in 2.4.12
 
 - **Proton archives fixed.** CachyOS `.tar.xz` and GE-Proton `.tar.gz` are
