@@ -1165,6 +1165,34 @@ fn prepare_ludusavi(
     })
 }
 
+enum PrefixInitError {
+    Initialize(String),
+    MissingUserReg,
+}
+
+impl std::fmt::Display for PrefixInitError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Initialize(error) => formatter.write_str(error),
+            Self::MissingUserReg => formatter.write_str("user.reg absent après l'initialisation"),
+        }
+    }
+}
+
+fn ensure_prefix_initialized(game: &Game, settings: &Settings) -> Result<(), PrefixInitError> {
+    let prefix = game.wine_prefix_path(settings);
+    if prefix.join("user.reg").is_file() {
+        return Ok(());
+    }
+    let _ = std::fs::create_dir_all(&prefix);
+    installer::initialize_prefix(game, settings, &proton::detect_runtimes(), &prefix)
+        .map_err(PrefixInitError::Initialize)?;
+    if !prefix.join("user.reg").is_file() {
+        return Err(PrefixInitError::MissingUserReg);
+    }
+    Ok(())
+}
+
 /// Active l'overlay EOS dans le préfixe du jeu Epic avant le lancement.
 /// L'échec est renvoyé comme ligne de journal : il ne doit jamais empêcher
 /// de jouer.
@@ -1181,18 +1209,15 @@ fn enable_epic_overlay_for_launch(game: &Game, settings: &Settings) -> Option<St
     if !installed {
         return None;
     }
-    if !prefix.join("user.reg").is_file() {
-        let _ = std::fs::create_dir_all(&prefix);
-        if let Err(error) =
-            installer::initialize_prefix(game, settings, &proton::detect_runtimes(), &prefix)
-        {
-            return Some(format!(
-                "Epic · overlay EOS non activé : préfixe Wine non initialisé ({error})"
-            ));
-        }
-    }
-    if !prefix.join("user.reg").is_file() {
-        return Some("Epic · overlay EOS non activé : préfixe Wine non initialisé".to_string());
+    if let Err(error) = ensure_prefix_initialized(game, settings) {
+        return Some(match error {
+            PrefixInitError::Initialize(error) => {
+                format!("Epic · overlay EOS non activé : préfixe Wine non initialisé ({error})")
+            }
+            PrefixInitError::MissingUserReg => {
+                "Epic · overlay EOS non activé : préfixe Wine non initialisé".to_string()
+            }
+        });
     }
     Some(
         match core_providers::legendary::LegendaryAdapter::new().enable_eos_overlay(&prefix) {
@@ -1248,6 +1273,28 @@ async fn start_game(app: &AppHandle, state: &AppState, id: &str) -> Result<GameD
     let diagnostics =
         core_providers::connection_diagnostics(None, Some(&game.wine_prefix_path(&settings)));
     let mut diagnostics = diagnostics;
+    let prefix_line = if extras::cloud_sync_needs_prefix(state, id, settings.cloud_saves) {
+        let prefix_game = game.clone();
+        let prefix_settings = settings.clone();
+        match tauri::async_runtime::spawn_blocking(move || {
+            ensure_prefix_initialized(&prefix_game, &prefix_settings)
+        })
+        .await
+        {
+            Ok(Ok(())) => None,
+            Ok(Err(error)) => Some(format!(
+                "Synchronisation cloud avant lancement ignorée : préfixe Wine non initialisé ({error})"
+            )),
+            Err(error) => Some(format!(
+                "Synchronisation cloud avant lancement ignorée : préfixe Wine non initialisé ({error})"
+            )),
+        }
+    } else {
+        None
+    };
+    if let Some(line) = prefix_line {
+        diagnostics.push(line);
+    }
     let overlay_game = game.clone();
     let overlay_settings = settings.clone();
     let overlay_line = tauri::async_runtime::spawn_blocking(move || {

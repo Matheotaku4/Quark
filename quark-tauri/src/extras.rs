@@ -151,6 +151,39 @@ fn spawn_cloud_sync(
     });
 }
 
+fn needs_prefix_for_cloud_sync(
+    provider: Provider,
+    cloud_saves_enabled: bool,
+    save_path: Option<&Path>,
+    wine_prefix: Option<&Path>,
+) -> bool {
+    if provider != Provider::Epic || !cloud_saves_enabled || save_path.is_some() {
+        return false;
+    }
+    let Some(prefix) = wine_prefix else {
+        return false;
+    };
+    !cloud_saves::wine_prefix_env_path(prefix)
+        .join("user.reg")
+        .is_file()
+}
+
+pub(crate) fn cloud_sync_needs_prefix(
+    state: &AppState,
+    id: &str,
+    cloud_saves_enabled: bool,
+) -> bool {
+    let Some(job) = cloud_job(state, id) else {
+        return false;
+    };
+    needs_prefix_for_cloud_sync(
+        job.record.key.provider,
+        cloud_saves_enabled,
+        job.save_path.as_deref(),
+        job.wine_prefix.as_deref(),
+    )
+}
+
 fn skip_epic_prelaunch(
     provider: Provider,
     save_path: Option<&Path>,
