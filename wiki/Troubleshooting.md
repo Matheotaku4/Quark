@@ -165,6 +165,16 @@ layout is responsive but some blocks need a minimum width.
 - **Unreadable configuration**: Quark keeps it and reports the error; do not
   overwrite it with an empty configuration.
 
+### Sauvegarde de secours impossible
+
+Ludusavi doit pouvoir télécharger son manifeste au moins une fois. Quand le
+réseau manque, Quark continue sans mise à jour du manifeste : le jeu se lance et
+la sauvegarde n'échoue plus pour cette raison. Le détail de la sauvegarde de
+secours est écrit dans `~/.local/share/quark/ludusavi.log` ; la sortie de
+`ludusavi wrap` reste dans le `session.log` du jeu. Sans manifeste en cache,
+Ludusavi ne sauvegarde rien pour les jeux connus : reconnecte le réseau et
+relance une sauvegarde.
+
 ## Update blocked
 
 - **Development binary**: automatic updates are ignored.
