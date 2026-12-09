@@ -8,8 +8,8 @@
 mod extras;
 mod features;
 mod gamepad;
-mod providers;
 mod proton_manager;
+mod providers;
 mod screenshot;
 mod store;
 mod themes;
