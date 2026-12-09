@@ -3206,6 +3206,7 @@ fn main() {
             let _ = register_shortcuts(app.handle(), &settings);
             spawn_extension_refresh(app.handle().clone(), settings.extension_sources.clone());
             spawn_monitor(app.handle().clone());
+            proton_manager::spawn_auto_update(app.handle().clone());
             gamepad::spawn(app.handle().clone());
             Ok(())
         })

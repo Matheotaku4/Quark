@@ -796,6 +796,8 @@ Object.assign(I18N.fr, {
   "proton.installing": "Installation du build Proton…",
   "proton.done": "Build Proton installé.",
   "proton.removed": "Build Proton supprimé.",
+  "proton.autoUpdated": "Mise à jour Proton : {names}.",
+  "proton.autoUpdateFailed": "Mise à jour Proton impossible : {names}.",
 });
 Object.assign(I18N.en, {
   "proton.title": "Proton manager",
@@ -809,6 +811,8 @@ Object.assign(I18N.en, {
   "proton.installing": "Installing the Proton build…",
   "proton.done": "Proton build installed.",
   "proton.removed": "Proton build removed.",
+  "proton.autoUpdated": "Proton updated: {names}.",
+  "proton.autoUpdateFailed": "Proton update failed: {names}.",
 });
 Object.assign(I18N.es, {
   "proton.title": "Gestor Proton",
@@ -822,6 +826,8 @@ Object.assign(I18N.es, {
   "proton.installing": "Instalando la build Proton…",
   "proton.done": "Build Proton instalada.",
   "proton.removed": "Build Proton eliminada.",
+  "proton.autoUpdated": "Proton actualizado: {names}.",
+  "proton.autoUpdateFailed": "No se pudo actualizar Proton: {names}.",
 });
 Object.assign(I18N.de, {
   "proton.title": "Proton-Verwaltung",
@@ -835,6 +841,8 @@ Object.assign(I18N.de, {
   "proton.installing": "Proton-Build wird installiert…",
   "proton.done": "Proton-Build installiert.",
   "proton.removed": "Proton-Build entfernt.",
+  "proton.autoUpdated": "Proton aktualisiert: {names}.",
+  "proton.autoUpdateFailed": "Proton-Aktualisierung fehlgeschlagen: {names}.",
 });
 Object.assign(I18N.pt, {
   "proton.title": "Gerenciador Proton",
@@ -848,4 +856,6 @@ Object.assign(I18N.pt, {
   "proton.installing": "Instalando a build Proton…",
   "proton.done": "Build Proton instalada.",
   "proton.removed": "Build Proton removida.",
+  "proton.autoUpdated": "Proton atualizado: {names}.",
+  "proton.autoUpdateFailed": "Falha ao atualizar o Proton: {names}.",
 });

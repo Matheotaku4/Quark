@@ -102,6 +102,14 @@ pub struct InstallProgress {
     pub error: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct UpdateInfo {
+    pub channel: String,
+    pub label: String,
+    pub from: Option<String>,
+    pub to: String,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct Metadata {
     tag: Option<String>,
@@ -162,6 +170,70 @@ pub fn detect_managed() -> Vec<ManagedRuntime> {
             })
         })
         .collect()
+}
+
+/// Liste les builds installés pour lesquels une version plus récente est
+/// disponible. Les canaux Steam ne sont vérifiés que si un build Steam local
+/// plus récent existe : sinon il faudrait lancer SteamCMD à chaque démarrage.
+pub fn available_updates() -> Vec<UpdateInfo> {
+    Channel::ALL
+        .into_iter()
+        .filter_map(|channel| {
+            let dir = channel_dir(channel);
+            if !dir.join("proton").is_file() {
+                return None;
+            }
+            let current = installed_version(&dir);
+            let latest = match channel.github_repo() {
+                Some(repo) => {
+                    fetch_github_with_timeout(repo, Duration::from_secs(15))
+                        .ok()?
+                        .tag_name
+                }
+                None => find_steam_build(channel)?
+                    .file_name()
+                    .map(|name| name.to_string_lossy().to_string())?,
+            };
+            if !is_newer(&latest, current.as_deref()) {
+                return None;
+            }
+            Some(UpdateInfo {
+                channel: channel.id().to_string(),
+                label: channel.label().to_string(),
+                from: current,
+                to: latest,
+            })
+        })
+        .collect()
+}
+
+fn is_newer(latest: &str, current: Option<&str>) -> bool {
+    match current {
+        None => true,
+        Some(current) if current == latest => false,
+        Some(current) => version_key(latest) > version_key(current),
+    }
+}
+
+fn version_key(name: &str) -> Vec<u64> {
+    let mut key = Vec::new();
+    let mut current: Option<u64> = None;
+    for ch in name.chars() {
+        if let Some(digit) = ch.to_digit(10) {
+            current = Some(
+                current
+                    .unwrap_or(0)
+                    .saturating_mul(10)
+                    .saturating_add(digit as u64),
+            );
+        } else if let Some(number) = current.take() {
+            key.push(number);
+        }
+    }
+    if let Some(number) = current {
+        key.push(number);
+    }
+    key
 }
 
 pub fn install(channel_id: &str, progress: Arc<Mutex<InstallProgress>>) -> Result<(), String> {
@@ -434,16 +506,24 @@ struct GithubAsset {
 }
 
 fn github_client() -> Result<reqwest::blocking::Client, String> {
+    github_client_with_timeout(DOWNLOAD_TIMEOUT)
+}
+
+fn github_client_with_timeout(timeout: Duration) -> Result<reqwest::blocking::Client, String> {
     reqwest::blocking::Client::builder()
         .user_agent(crate::artwork::user_agent())
-        .timeout(DOWNLOAD_TIMEOUT)
+        .timeout(timeout)
         .build()
         .map_err(|_| "client HTTP Proton indisponible".to_string())
 }
 
 fn fetch_github(repo: &str) -> Result<GithubRelease, String> {
+    fetch_github_with_timeout(repo, DOWNLOAD_TIMEOUT)
+}
+
+fn fetch_github_with_timeout(repo: &str, timeout: Duration) -> Result<GithubRelease, String> {
     let url = format!("https://api.github.com/repos/{repo}/releases/latest");
-    let response = github_client()?
+    let response = github_client_with_timeout(timeout)?
         .get(url)
         .send()
         .map_err(|_| "release Proton inaccessible".to_string())?;
@@ -711,5 +791,17 @@ mod tests {
     fn le_poids_de_version_ordonne_les_builds_steam() {
         assert!(version_weight("Proton 11.0-3") > version_weight("Proton 11.0"));
         assert!(version_weight("Proton 11.0") > version_weight("Proton 10.0"));
+    }
+
+    #[test]
+    fn seules_les_versions_plus_recentes_sont_proposees() {
+        assert!(is_newer("GE-Proton11-18", Some("GE-Proton11-17")));
+        assert!(!is_newer("GE-Proton11-17", Some("GE-Proton11-17")));
+        assert!(!is_newer("GE-Proton11-16", Some("GE-Proton11-17")));
+        assert!(is_newer("GE-Proton11-17", None));
+        assert!(is_newer(
+            "cachyos-11.0-20261022-slr",
+            Some("cachyos-11.0-20261015-slr")
+        ));
     }
 }

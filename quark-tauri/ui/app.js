@@ -382,6 +382,20 @@ async function boot() {
   await listen("quark://gamepad", (e) => QuarkDeck.handle(e.payload.action, e.payload.pressed));
   await listen("quark://provider-install-progress", (e) => providerProgress(e.payload));
   await listen("quark://proton-progress", (e) => protonProgress(e.payload));
+  await listen("quark://proton-auto-update", (e) => {
+    const payload = e.payload || {};
+    const updated = (payload.updated || []).map((u) => `${u.label} ${u.to}`).join(", ");
+    if (updated) toast(t("proton.autoUpdated", { names: updated }));
+    const failed = (payload.failed || []).map((u) => u.label).join(", ");
+    if (failed) toast(t("proton.autoUpdateFailed", { names: failed }), true);
+    if ((payload.updated || []).length) {
+      invoke("list_runtimes").then((runtimes) => {
+        app.runtimes = runtimes;
+        if (app.view === "settings") renderSheetKeepScroll();
+      }).catch(() => {});
+    }
+    if (document.querySelector("#proton-rows")) renderProtonManager();
+  });
   await listen("quark://notice", (e) => toast(e.payload.message, !!e.payload.error));
   await listen("quark://screenshot-saved", (e) => toast(t("toast.screenshot", { path: e.payload.path })));
   await listen("quark://extensions-updated", async () => {
