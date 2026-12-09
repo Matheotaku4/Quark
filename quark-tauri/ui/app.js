@@ -29,6 +29,7 @@ const acts = {
   settings: () => setView(app.view === "settings" ? "library" : "settings"), close: () => closeModal(), palette: () => palette(), updates: () => updatesModal(), deck: () => QuarkDeck.toggle(), transfers: () => transfersModal(),
   back: () => goBack(),
   "shuffle-home": () => { app.homeRandom = null; renderSheet(); },
+  proton: () => protonManagerModal(),
   "toggle-view": () => run(async () => { rememberNav(); await cfgSet({ view: app.cfg.view === "grid" ? "list" : "grid" }); app.open = false; app.view = "library"; renderAll(); }),
   "news-refresh": () => { const g = game(app.sel); g && loadNews(g, true); },
   "reset-filters": () => { app.f = { status: "", genre: "", tag: "", fav: false }; renderSide(); renderList(); renderSheet(); },

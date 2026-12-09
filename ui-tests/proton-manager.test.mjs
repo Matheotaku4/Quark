@@ -36,3 +36,27 @@ test("le gestionnaire affiche les quatre canaux Proton", () => {
   assert.match(markup, /data-proton-remove="ge"/);
   assert.match(markup, /proton.installed/);
 });
+
+test("le bouton verre de vin est relié à l'action proton", () => {
+  const app = readFileSync(new URL("../quark-tauri/ui/app.js", import.meta.url), "utf8");
+  assert.match(app, /proton:\s*\(\)\s*=>\s*protonManagerModal\(\)/);
+});
+
+test("la modale du gestionnaire s'ouvre", () => {
+  let opened = "";
+  const context = {
+    app: { proton: { rows: [] } },
+    document: { querySelector: () => null, querySelectorAll: () => [] },
+    $: () => null,
+    t: (key) => key,
+    esc: (value) => String(value ?? ""),
+    ic: () => "<svg></svg>",
+    modal: (markup) => { opened = markup; },
+    run: async () => {},
+    invoke: async () => ({ rows: [] }),
+    toast: () => {},
+  };
+  vm.runInNewContext(source, context);
+  context.protonManagerModal();
+  assert.match(opened, /proton-rows/);
+});
