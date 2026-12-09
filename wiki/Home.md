@@ -23,16 +23,14 @@ repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
 | **First launch** | **Home** |
 | ![Welcome guide](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/onboarding-en.png) | ![Quark home](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/home-en.png) |
 
-## What's new in 2.4.8
+## What's new in 2.4.9
 
-- **Quieter first Epic launch.** Prelaunch cloud sync is skipped while the game
-  prefix has no `user.reg`; one line goes to `session.log` instead of an error
-  notice. The full sync still runs after the session.
-- **Cleaner Tauri commands.** Dead launch-profile commands and the unused
-  `get_game` command are gone from `build.rs`, the capability list and the
-  handler. A UI test keeps those three lists identical.
-- **Save documentation matches the code.** The wiki and verification guide now
-  describe only `ludusavi wrap` and the central save folder chosen in Settings.
+- **First Epic cloud sync protected.** On a first launch without the EOS
+  overlay, Quark initializes the Wine prefix before the download-only sync. The
+  cloud save arrives before the game can create a newer local one.
+- **Failure never blocks the game.** If the prefix cannot be initialized, the
+  reason goes to `session.log`, no red notice appears, and the game still
+  starts. The full sync after the session is unchanged.
 
 ## Where to start
 
