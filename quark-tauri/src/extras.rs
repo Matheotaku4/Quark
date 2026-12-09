@@ -1108,6 +1108,58 @@ mod tests {
     }
 
     #[test]
+    fn initialise_le_prefixe_pour_la_premiere_synchro_epic() {
+        let root = temp_dir("epic-cloud-prefix");
+        let prefix = root.join("prefix");
+        std::fs::create_dir_all(&prefix).unwrap();
+
+        assert!(needs_prefix_for_cloud_sync(
+            Provider::Epic,
+            true,
+            None,
+            Some(&prefix)
+        ));
+        assert!(!needs_prefix_for_cloud_sync(
+            Provider::Epic,
+            false,
+            None,
+            Some(&prefix)
+        ));
+        assert!(!needs_prefix_for_cloud_sync(
+            Provider::Epic,
+            true,
+            Some(&prefix),
+            Some(&prefix)
+        ));
+        assert!(!needs_prefix_for_cloud_sync(
+            Provider::Gog,
+            true,
+            None,
+            Some(&prefix)
+        ));
+
+        std::fs::write(prefix.join("user.reg"), "WINE REGISTRY Version 2\n").unwrap();
+        assert!(!needs_prefix_for_cloud_sync(
+            Provider::Epic,
+            true,
+            None,
+            Some(&prefix)
+        ));
+
+        let proton = root.join("proton");
+        std::fs::create_dir_all(proton.join("pfx")).unwrap();
+        std::fs::write(proton.join("pfx/user.reg"), "WINE REGISTRY Version 2\n").unwrap();
+        assert!(!needs_prefix_for_cloud_sync(
+            Provider::Epic,
+            true,
+            None,
+            Some(&proton)
+        ));
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn saute_la_synchro_epic_sans_prefixe_initialise() {
         let root = temp_dir("epic-prefix");
         let prefix = root.join("prefix");
