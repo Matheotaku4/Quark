@@ -23,6 +23,8 @@ pub struct AutoUpdateResult {
 }
 
 static AUTO_UPDATE_RUNNING: AtomicBool = AtomicBool::new(false);
+/// Sérialise les commandes Proton de l'interface. Le cœur prend ensuite son
+/// verrou `MAINTENANCE` ; la détection ne prend que ce dernier.
 static INSTALL_LOCK: Mutex<()> = Mutex::new(());
 
 #[tauri::command]
@@ -73,6 +75,28 @@ pub async fn proton_install(
     Ok(ProtonManagerDto {
         rows: manager::status(),
     })
+}
+
+#[derive(Debug, Serialize)]
+pub struct ProtonRepairDto {
+    pub rows: Vec<manager::ChannelStatus>,
+    pub repaired: usize,
+}
+
+#[tauri::command]
+pub async fn proton_repair(channel_id: String) -> Result<ProtonRepairDto, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = INSTALL_LOCK
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let repaired = manager::repair(&channel_id)?;
+        Ok(ProtonRepairDto {
+            rows: manager::status(),
+            repaired,
+        })
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]

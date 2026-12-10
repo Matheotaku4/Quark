@@ -3157,6 +3157,7 @@ fn main() {
             providers::provider_tool_install,
             proton_manager::proton_manager_status,
             proton_manager::proton_install,
+            proton_manager::proton_repair,
             proton_manager::proton_remove,
             providers::epic_overlay_status,
             providers::epic_overlay_install,

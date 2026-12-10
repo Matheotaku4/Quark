@@ -859,3 +859,64 @@ Object.assign(I18N.pt, {
   "proton.autoUpdated": "Proton atualizado: {names}.",
   "proton.autoUpdateFailed": "Falha ao atualizar o Proton: {names}.",
 });
+
+Object.assign(I18N.fr, {
+  "proton.broken": "Installation incomplète",
+  "proton.repair": "Réparer",
+  "proton.repairing": "Réparation du build Proton…",
+  "proton.repaired": "{n} lien(s) Proton réparé(s).",
+  "proton.repairNone": "Aucun lien à réparer.",
+  "proton.repairIncomplete": "Réparation incomplète : clique sur Mettre à jour pour retélécharger le build.",
+  "proton.needsUpdate": "Mise à jour requise : les liens du préfixe ne sont pas tous restaurés.",
+  "proton.repairPartial": "Liens connus réparés. Clique sur Mettre à jour pour restaurer tous les liens.",
+});
+Object.assign(I18N.en, {
+  "proton.broken": "Incomplete installation",
+  "proton.repair": "Repair",
+  "proton.repairing": "Repairing the Proton build…",
+  "proton.repaired": "{n} Proton link(s) repaired.",
+  "proton.repairNone": "No link to repair.",
+  "proton.repairIncomplete": "Repair incomplete: click Update to download the build again.",
+  "proton.needsUpdate": "Update required: not all prefix links are restored.",
+  "proton.repairPartial": "Known links repaired. Click Update to restore every link.",
+});
+Object.assign(I18N.es, {
+  "proton.broken": "Instalación incompleta",
+  "proton.repair": "Reparar",
+  "proton.repairing": "Reparando la build Proton…",
+  "proton.repaired": "{n} enlace(s) de Proton reparado(s).",
+  "proton.repairNone": "No hay enlaces que reparar.",
+  "proton.repairIncomplete": "Reparación incompleta: pulsa Actualizar para volver a descargar la build.",
+  "proton.needsUpdate": "Actualización necesaria: no se han restaurado todos los enlaces del prefijo.",
+  "proton.repairPartial": "Enlaces conocidos reparados. Pulsa Actualizar para restaurar todos los enlaces.",
+});
+Object.assign(I18N.de, {
+  "proton.broken": "Unvollständige Installation",
+  "proton.repair": "Reparieren",
+  "proton.repairing": "Proton-Build wird repariert…",
+  "proton.repaired": "{n} Proton-Link(s) repariert.",
+  "proton.repairNone": "Kein Link zu reparieren.",
+  "proton.repairIncomplete": "Reparatur unvollständig: Klicke auf Aktualisieren, um den Build erneut herunterzuladen.",
+  "proton.needsUpdate": "Aktualisierung erforderlich: Nicht alle Präfix-Links sind wiederhergestellt.",
+  "proton.repairPartial": "Bekannte Links repariert. Klicke auf Aktualisieren, um alle Links wiederherzustellen.",
+});
+Object.assign(I18N.pt, {
+  "proton.broken": "Instalação incompleta",
+  "proton.repair": "Reparar",
+  "proton.repairing": "A reparar a build Proton…",
+  "proton.repaired": "{n} ligação(ões) do Proton reparada(s).",
+  "proton.repairNone": "Nenhuma ligação para reparar.",
+  "proton.repairIncomplete": "Reparação incompleta: clica em Atualizar para transferir a build novamente.",
+  "proton.needsUpdate": "Atualização necessária: nem todos os links do prefixo foram restaurados.",
+  "proton.repairPartial": "Links conhecidos reparados. Clica em Atualizar para restaurar todos os links.",
+});
+Object.assign(I18N.ru, {
+  "proton.broken": "Неполная установка",
+  "proton.repair": "Исправить",
+  "proton.repairing": "Исправление сборки Proton…",
+  "proton.repaired": "Исправлено ссылок Proton: {n}.",
+  "proton.repairNone": "Нет ссылок для исправления.",
+  "proton.repairIncomplete": "Исправление неполное: нажмите «Обновить», чтобы загрузить сборку заново.",
+  "proton.needsUpdate": "Требуется обновление: восстановлены не все ссылки префикса.",
+  "proton.repairPartial": "Известные ссылки восстановлены. Нажмите «Обновить», чтобы восстановить все ссылки.",
+});

@@ -5,12 +5,22 @@ function protonRows() {
   const rows = app.proton.rows || [];
   return rows
     .map((row) => {
-      const detail = row.installed
-        ? `${t("proton.installed")}${row.version ? ` · ${esc(row.version)}` : ""} · ${esc(row.source)}`
-        : t("proton.notInstalled");
-      const action = row.installed
-        ? `<button class="btn sec sm" data-proton-install="${esc(row.id)}">${ic("refresh")}${esc(t("proton.update"))}</button><button class="btn sec sm" data-proton-remove="${esc(row.id)}">${ic("trash")}${esc(t("proton.remove"))}</button>`
-        : `<button class="btn sm" data-proton-install="${esc(row.id)}">${ic("down")}${esc(t("proton.install"))}</button>`;
+      const broken = row.installed && row.broken;
+      const needsUpdate = row.installed && row.needsUpdate;
+      const detail = broken
+        ? t("proton.broken")
+        : needsUpdate
+          ? t("proton.needsUpdate")
+          : row.installed
+            ? `${t("proton.installed")}${row.version ? ` · ${esc(row.version)}` : ""} · ${esc(row.source)}`
+            : t("proton.notInstalled");
+      const action = broken
+        ? `<button class="btn sm" data-proton-repair="${esc(row.id)}">${ic("refresh")}${esc(t("proton.repair"))}</button><button class="btn sec sm" data-proton-install="${esc(row.id)}">${ic("down")}${esc(t("proton.update"))}</button><button class="btn sec sm" data-proton-remove="${esc(row.id)}">${ic("trash")}${esc(t("proton.remove"))}</button>`
+        : needsUpdate
+          ? `<button class="btn sm" data-proton-install="${esc(row.id)}">${ic("down")}${esc(t("proton.update"))}</button><button class="btn sec sm" data-proton-remove="${esc(row.id)}">${ic("trash")}${esc(t("proton.remove"))}</button>`
+          : row.installed
+            ? `<button class="btn sec sm" data-proton-install="${esc(row.id)}">${ic("refresh")}${esc(t("proton.update"))}</button><button class="btn sec sm" data-proton-remove="${esc(row.id)}">${ic("trash")}${esc(t("proton.remove"))}</button>`
+            : `<button class="btn sm" data-proton-install="${esc(row.id)}">${ic("down")}${esc(t("proton.install"))}</button>`;
       return `<div class="tool"><div><b>${esc(row.label)}</b><small>${detail}</small></div><span class="pva">${action}</span></div>`;
     })
     .join("");
@@ -51,6 +61,8 @@ function bindProtonManager() {
   box.onclick = (event) => {
     const install = event.target.closest("[data-proton-install]");
     if (install) return protonInstall(install.dataset.protonInstall);
+    const repair = event.target.closest("[data-proton-repair]");
+    if (repair) return protonRepair(repair.dataset.protonRepair);
     const remove = event.target.closest("[data-proton-remove]");
     if (remove) return protonRemove(remove.dataset.protonRemove);
   };
@@ -68,6 +80,29 @@ async function protonInstall(id) {
     const data = await invoke("proton_install", { channelId: id });
     app.proton.rows = data.rows || [];
     toast(t("proton.done"));
+  } catch (error) {
+    app.proton.error = String(error);
+    toast(String(error), true);
+  } finally {
+    app.proton.busy = false;
+    renderProtonManager();
+  }
+}
+
+async function protonRepair(id) {
+  if (app.proton.busy) return;
+  app.proton.busy = true;
+  app.proton.stage = t("proton.repairing");
+  app.proton.percent = null;
+  app.proton.error = null;
+  renderProtonManager();
+  try {
+    const data = await invoke("proton_repair", { channelId: id });
+    app.proton.rows = data.rows || [];
+    const row = app.proton.rows.find((item) => item.id === id);
+    if (row?.broken) toast(t("proton.repairIncomplete"), true);
+    else if (row?.needsUpdate) toast(t("proton.repairPartial"), true);
+    else toast(data.repaired ? t("proton.repaired", { n: data.repaired }) : t("proton.repairNone"));
   } catch (error) {
     app.proton.error = String(error);
     toast(String(error), true);

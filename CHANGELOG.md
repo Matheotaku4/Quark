@@ -3,6 +3,42 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [2.4.17] - 2026-12-10
+
+### Corrigé
+
+- **Liens symboliques des archives Proton.** Les archives CachyOS et GE-Proton
+  remplacent les DLL du préfixe par défaut par des liens relatifs vers
+  `files/lib/wine/...`. Quark ne les ignore plus : `d3d8.dll`,
+  `nvcuda.dll` et les autres DLL sont extraites correctement, donc Proton ne
+  s'arrête plus sur `FileNotFoundError` au lancement.
+- **Réparation des builds Proton existants.** Au démarrage, Quark recrée les
+  liens connus du préfixe par défaut : `d3d8.dll`, `nvcuda.dll`, Internet
+  Explorer et ADO/OLE DB. Le gestionnaire Proton signale une installation
+  incomplète et propose « Réparer ». « Mettre à jour » retélécharge le build
+  complet pour restaurer tous les liens du préfixe.
+- **Extraction d'archives plus sûre.** Un fichier ou un dossier de l'archive ne
+  peut plus suivre un lien symbolique déjà présent à sa place.
+
+### Sécurité
+
+- **Extraction bornée.** Les archives ZIP, TAR et TAR.XZ sont limitées à
+  32 Gio décompressés, 100 000 entrées et 8 Gio compressés. Le TAR temporaire
+  d'une archive TAR.XZ est aussi plafonné. Une bombe d'archive ne peut plus
+  être extraite sans limite.
+
+### Tests
+
+- **Archives Proton réelles.** GE-Proton11-17 et CachyOS 11.0 sont extraites
+  avec leurs 1 610 et 1 589 liens ; `d3d8.dll` et `nvcuda.dll` sont lus depuis
+  le préfixe.
+- **Réparation.** Un lien absent, un lien cassé et un dossier de préfixe absent
+  sont réparés sans retélécharger le build.
+- **État des liens.** La version de l'extracteur est enregistrée ; un ancien
+  build reste marqué « Mise à jour requise » après la réparation ciblée.
+- **Extraction.** Les liens internes, les chaînes de liens, les plafonds de
+  taille et le refus des liens sortants sont couverts.
+
 ## [2.4.16] - 2026-12-10
 
 ### Corrigé

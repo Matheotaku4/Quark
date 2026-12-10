@@ -7,14 +7,59 @@
 use crate::config;
 use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+/// Un seul propriétaire modifie un build Proton : installation, suppression ou
+/// réparation. La détection ne répare pas pendant une installation. L'ordre est
+/// toujours le verrou Tauri `INSTALL_LOCK`, puis celui-ci.
+static MAINTENANCE: Mutex<()> = Mutex::new(());
+
 const MAX_ARCHIVE_BYTES: u64 = 600 * 1024 * 1024;
+/// Version du layout de liens produite par l'extracteur actuel. Un build sans
+/// ce marqueur vient d'une version qui ignorait les liens symboliques.
+const LINKS_VERSION: u32 = 1;
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(1800);
 const STEAMCMD_URL: &str = "https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz";
+const PREFIX_ROOT: &str = "files/share/default_pfx/drive_c";
+const WINE_LIB: &str = "files/lib/wine";
+/// Liens connus du préfixe par défaut. La réparation hors ligne reste
+/// volontairement ciblée : ajouter tous les fichiers de `lib/wine` créerait
+/// des liens que Proton n'installe pas (par exemple `regedit.exe` dans
+/// `system32`). « Mettre à jour » retélécharge le build pour une réparation
+/// exacte de tous les liens.
+const REPAIR_LINKS: &[(&str, &str, &str)] = &[
+    ("windows/system32", "x86_64-windows", "d3d8.dll"),
+    ("windows/system32", "x86_64-windows", "nvcuda.dll"),
+    ("windows/syswow64", "i386-windows", "d3d8.dll"),
+    (
+        "Program Files (x86)/Internet Explorer",
+        "i386-windows",
+        "iexplore.exe",
+    ),
+    (
+        "Program Files (x86)/Common Files/System/ADO",
+        "i386-windows",
+        "msado15.dll",
+    ),
+    (
+        "Program Files (x86)/Common Files/System/OLE DB",
+        "i386-windows",
+        "msdaps.dll",
+    ),
+    (
+        "Program Files (x86)/Common Files/System/OLE DB",
+        "i386-windows",
+        "msdasql.dll",
+    ),
+    (
+        "Program Files (x86)/Common Files/System/OLE DB",
+        "i386-windows",
+        "oledb32.dll",
+    ),
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -81,6 +126,11 @@ pub struct ChannelStatus {
     pub source: String,
     pub installed: bool,
     pub version: Option<String>,
+    /// Vrai quand le préfixe par défaut du build est incomplet.
+    pub broken: bool,
+    /// Vrai quand le build a été extrait avant la prise en charge des liens.
+    #[serde(rename = "needsUpdate")]
+    pub needs_update: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -115,6 +165,8 @@ struct Metadata {
     tag: Option<String>,
     installed_at: Option<i64>,
     source: Option<String>,
+    #[serde(default)]
+    links_version: Option<u32>,
 }
 
 fn managed_root() -> PathBuf {
@@ -130,15 +182,160 @@ pub fn status() -> Vec<ChannelStatus> {
         .into_iter()
         .map(|channel| {
             let dir = channel_dir(channel);
+            let installed = dir.join("proton").is_file();
+            let links_version = metadata(&dir).and_then(|meta| meta.links_version);
             ChannelStatus {
                 id: channel.id().to_string(),
                 label: channel.label().to_string(),
                 source: channel.source_label().to_string(),
-                installed: dir.join("proton").is_file(),
+                installed,
                 version: installed_version(&dir),
+                broken: channel.github_repo().is_some() && is_broken(&dir),
+                needs_update: needs_update(
+                    installed,
+                    channel.github_repo().is_some(),
+                    links_version,
+                ),
             }
         })
         .collect()
+}
+
+fn needs_update(installed: bool, github: bool, links_version: Option<u32>) -> bool {
+    github && installed && links_version != Some(LINKS_VERSION)
+}
+
+/// Un build GitHub est incomplet quand un lien connu manque ou ne vise pas la
+/// bonne bibliothèque, alors que la bibliothèque Wine correspondante existe.
+fn is_broken(dir: &Path) -> bool {
+    let pfx = dir.join(PREFIX_ROOT);
+    if !pfx.is_dir() {
+        return false;
+    }
+    REPAIR_LINKS.iter().any(|&(subdir, libdir, name)| {
+        let target = dir.join(WINE_LIB).join(libdir).join(name);
+        target.is_file() && !link_is_valid(&pfx.join(subdir).join(name), &target)
+    })
+}
+
+/// Recrée les liens symboliques manquants de `default_pfx` à partir des
+/// bibliothèques Wine du build. Les versions précédentes de Quark ignoraient
+/// ces liens : les builds déjà installés restent sinon cassés. Les dossiers
+/// du préfixe absents sont recréés avec leurs liens.
+pub fn repair_symlinks(dir: &Path) -> Result<usize, String> {
+    let pfx = dir.join(PREFIX_ROOT);
+    if !pfx.is_dir() {
+        return Ok(0);
+    }
+    let mut repaired = 0;
+    let mut first_error = None;
+    for &(subdir, libdir, name) in REPAIR_LINKS {
+        let target = dir.join(WINE_LIB).join(libdir).join(name);
+        if !target.is_file() {
+            continue;
+        }
+        match ensure_link(&pfx.join(subdir).join(name), &target) {
+            Ok(true) => repaired += 1,
+            Ok(false) => {}
+            Err(error) => {
+                first_error.get_or_insert(error);
+            }
+        }
+    }
+    if repaired == 0
+        && let Some(error) = first_error
+    {
+        return Err(error);
+    }
+    Ok(repaired)
+}
+
+fn link_points_to(link: &Path, target: &Path) -> bool {
+    let Ok(destination) = std::fs::read_link(link) else {
+        return false;
+    };
+    let resolved = if destination.is_absolute() {
+        destination
+    } else {
+        link.parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join(destination)
+    };
+    match (
+        std::fs::canonicalize(&resolved),
+        std::fs::canonicalize(target),
+    ) {
+        (Ok(resolved), Ok(target)) => resolved == target,
+        _ => false,
+    }
+}
+
+/// Un fichier ordinaire est une copie valide ; un lien doit viser la bonne
+/// bibliothèque.
+fn link_is_valid(link: &Path, target: &Path) -> bool {
+    match std::fs::symlink_metadata(link) {
+        Ok(meta) if meta.file_type().is_symlink() => link_points_to(link, target),
+        Ok(_) => true,
+        Err(_) => false,
+    }
+}
+
+fn ensure_link(link: &Path, target: &Path) -> Result<bool, String> {
+    match std::fs::symlink_metadata(link) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            if link_points_to(link, target) {
+                return Ok(false);
+            }
+            let _ = std::fs::remove_file(link);
+        }
+        Ok(_) => return Ok(false),
+        Err(_) => {}
+    }
+    let parent = link
+        .parent()
+        .ok_or_else(|| "lien Proton sans dossier parent".to_string())?;
+    std::fs::create_dir_all(parent)
+        .map_err(|error| format!("dossier Proton non créé : {error}"))?;
+    let relative = relative_link(parent, target);
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&relative, link)
+            .map_err(|error| format!("lien Proton non créé : {error}"))?;
+        Ok(true)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (&relative, link);
+        Ok(false)
+    }
+}
+
+/// Chemin relatif d'une cible depuis le dossier du lien.
+fn relative_link(from_dir: &Path, to: &Path) -> PathBuf {
+    let from: Vec<Component> = from_dir.components().collect();
+    let to: Vec<Component> = to.components().collect();
+    let common = from.iter().zip(&to).take_while(|(a, b)| a == b).count();
+    let mut out = PathBuf::new();
+    for _ in common..from.len() {
+        out.push("..");
+    }
+    for component in &to[common..] {
+        out.push(component.as_os_str());
+    }
+    out
+}
+
+/// Répare un build installé sans le retélécharger.
+pub fn repair(channel_id: &str) -> Result<usize, String> {
+    let channel = Channel::from_id(channel_id).ok_or_else(|| "canal Proton inconnu".to_string())?;
+    let _guard = MAINTENANCE
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
+    let dir = channel_dir(channel);
+    if !dir.join("proton").is_file() {
+        return Err("Ce build Proton n'est pas installé.".to_string());
+    }
+    repair_symlinks(&dir)
 }
 
 fn installed_version(dir: &Path) -> Option<String> {
@@ -159,6 +356,14 @@ pub fn detect_managed() -> Vec<ManagedRuntime> {
             let script = dir.join("proton");
             if !script.is_file() {
                 return None;
+            }
+            // Les builds installés avant le correctif d'extraction ont des
+            // liens manquants. On les répare au démarrage, sans réseau, sauf
+            // si une installation ou une suppression est déjà en cours.
+            if is_broken(&dir)
+                && let Ok(_guard) = MAINTENANCE.try_lock()
+            {
+                let _ = repair_symlinks(&dir);
             }
             Some(ManagedRuntime {
                 id: channel.id().to_string(),
@@ -238,6 +443,9 @@ fn version_key(name: &str) -> Vec<u64> {
 
 pub fn install(channel_id: &str, progress: Arc<Mutex<InstallProgress>>) -> Result<(), String> {
     let channel = Channel::from_id(channel_id).ok_or_else(|| "canal Proton inconnu".to_string())?;
+    let _guard = MAINTENANCE
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
     {
         let mut state = progress.lock().unwrap_or_else(|poison| poison.into_inner());
         *state = InstallProgress {
@@ -270,7 +478,7 @@ pub fn install(channel_id: &str, progress: Arc<Mutex<InstallProgress>>) -> Resul
     }
     set_progress(&progress, "Finalisation", Some(98.0));
     let tag = metadata(&stage).and_then(|meta| meta.tag);
-    write_metadata(&stage, tag, channel.source_label())?;
+    write_metadata(&stage, tag, channel.source_label(), Some(LINKS_VERSION))?;
     commit(channel, &stage)?;
     {
         let mut state = progress.lock().unwrap_or_else(|poison| poison.into_inner());
@@ -318,7 +526,12 @@ fn install_github(
     let _ = std::fs::remove_file(&archive);
     move_contents(&extract, stage)?;
     let _ = std::fs::remove_dir_all(&extract);
-    write_metadata(stage, Some(tag), channel.source_label())?;
+    write_metadata(
+        stage,
+        Some(tag),
+        channel.source_label(),
+        Some(LINKS_VERSION),
+    )?;
     Ok(())
 }
 
@@ -340,6 +553,7 @@ fn install_valve(
                     .unwrap_or_else(|| channel.label().to_string()),
             ),
             "Steam",
+            Some(LINKS_VERSION),
         )?;
         return Ok(());
     }
@@ -366,7 +580,7 @@ fn install_valve(
                     .status();
                 match status {
                     Ok(status) if status.success() && stage.join("proton").is_file() => {
-                        write_metadata(stage, None, "SteamCMD")?;
+                        write_metadata(stage, None, "SteamCMD", Some(LINKS_VERSION))?;
                         return Ok(());
                     }
                     Ok(_) => {
@@ -705,6 +919,9 @@ fn commit(channel: Channel, stage: &Path) -> Result<(), String> {
 
 pub fn remove(channel_id: &str) -> Result<(), String> {
     let channel = Channel::from_id(channel_id).ok_or_else(|| "canal Proton inconnu".to_string())?;
+    let _guard = MAINTENANCE
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
     let dir = channel_dir(channel);
     if dir.exists() {
         std::fs::remove_dir_all(&dir)
@@ -718,11 +935,17 @@ fn metadata(dir: &Path) -> Option<Metadata> {
     serde_json::from_slice(&bytes).ok()
 }
 
-fn write_metadata(dir: &Path, tag: Option<String>, source: &str) -> Result<(), String> {
+fn write_metadata(
+    dir: &Path,
+    tag: Option<String>,
+    source: &str,
+    links_version: Option<u32>,
+) -> Result<(), String> {
     let metadata = Metadata {
         tag,
         installed_at: Some(config::now_ts()),
         source: Some(source.to_string()),
+        links_version,
     };
     let bytes = serde_json::to_vec_pretty(&metadata)
         .map_err(|_| "métadonnées Proton illisibles".to_string())?;
@@ -741,6 +964,167 @@ fn set_progress(progress: &Arc<Mutex<InstallProgress>>, stage: &str, percent: Op
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn les_liens_du_prefixe_proton_sont_repares() {
+        let root = std::env::temp_dir().join(format!(
+            "quark-proton-repair-{}-{}",
+            std::process::id(),
+            config::now_ts()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let lib64 = root.join("files/lib/wine/x86_64-windows");
+        let lib32 = root.join("files/lib/wine/i386-windows");
+        let pfx64 = root.join("files/share/default_pfx/drive_c/windows/system32");
+        let pfx32 = root.join("files/share/default_pfx/drive_c/windows/syswow64");
+        let ado = root
+            .join("files/share/default_pfx/drive_c/Program Files (x86)/Common Files/System/ADO");
+        let ie = root.join("files/share/default_pfx/drive_c/Program Files (x86)/Internet Explorer");
+        for dir in [&lib64, &lib32, &pfx64, &pfx32, &ado] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::write(lib64.join("d3d8.dll"), b"d3d8").unwrap();
+        std::fs::write(lib64.join("nvcuda.dll"), b"nvcuda").unwrap();
+        std::fs::write(lib32.join("d3d8.dll"), b"d3d8-32").unwrap();
+        std::fs::write(lib32.join("iexplore.exe"), b"ie").unwrap();
+        std::fs::write(lib32.join("msado15.dll"), b"ado").unwrap();
+        assert!(is_broken(&root));
+        assert_eq!(repair_symlinks(&root).unwrap(), 5);
+        assert_eq!(std::fs::read(pfx64.join("d3d8.dll")).unwrap(), b"d3d8");
+        assert_eq!(std::fs::read(pfx64.join("nvcuda.dll")).unwrap(), b"nvcuda");
+        assert_eq!(std::fs::read(pfx32.join("d3d8.dll")).unwrap(), b"d3d8-32");
+        assert!(ie.is_dir());
+        assert_eq!(std::fs::read(ie.join("iexplore.exe")).unwrap(), b"ie");
+        assert_eq!(std::fs::read(ado.join("msado15.dll")).unwrap(), b"ado");
+        assert!(!is_broken(&root));
+        assert_eq!(repair_symlinks(&root).unwrap(), 0);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn le_chemin_relatif_d_un_lien_proton_est_calcule() {
+        let from = Path::new("/build/files/share/default_pfx/drive_c/windows/system32");
+        let to = Path::new("/build/files/lib/wine/x86_64-windows/d3d8.dll");
+        assert_eq!(
+            relative_link(from, to),
+            PathBuf::from("../../../../../lib/wine/x86_64-windows/d3d8.dll")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn nvcuda_manquant_est_signale() {
+        let root = std::env::temp_dir().join(format!(
+            "quark-proton-nvcuda-{}-{}",
+            std::process::id(),
+            config::now_ts()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let lib = root.join("files/lib/wine/x86_64-windows");
+        let pfx = root.join("files/share/default_pfx/drive_c/windows/system32");
+        std::fs::create_dir_all(&lib).unwrap();
+        std::fs::create_dir_all(&pfx).unwrap();
+        std::fs::write(lib.join("d3d8.dll"), b"d3d8").unwrap();
+        std::fs::write(lib.join("nvcuda.dll"), b"nvcuda").unwrap();
+        std::os::unix::fs::symlink(
+            "../../../../../lib/wine/x86_64-windows/d3d8.dll",
+            pfx.join("d3d8.dll"),
+        )
+        .unwrap();
+        assert!(is_broken(&root));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn un_lien_casse_est_remplace() {
+        let root = std::env::temp_dir().join(format!(
+            "quark-proton-dangling-{}-{}",
+            std::process::id(),
+            config::now_ts()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let lib = root.join("files/lib/wine/x86_64-windows");
+        let pfx = root.join("files/share/default_pfx/drive_c/windows/system32");
+        std::fs::create_dir_all(&lib).unwrap();
+        std::fs::create_dir_all(&pfx).unwrap();
+        std::fs::write(lib.join("d3d8.dll"), b"d3d8").unwrap();
+        std::os::unix::fs::symlink(
+            "../../../../../lib/wine/x86_64-windows/absent.dll",
+            pfx.join("d3d8.dll"),
+        )
+        .unwrap();
+        assert!(is_broken(&root));
+        assert_eq!(repair_symlinks(&root).unwrap(), 1);
+        assert_eq!(std::fs::read(pfx.join("d3d8.dll")).unwrap(), b"d3d8");
+        assert_eq!(repair_symlinks(&root).unwrap(), 0);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn un_lien_vers_un_mauvais_fichier_est_remplace() {
+        let root = std::env::temp_dir().join(format!(
+            "quark-proton-wrong-target-{}-{}",
+            std::process::id(),
+            config::now_ts()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let lib = root.join("files/lib/wine/x86_64-windows");
+        let pfx = root.join("files/share/default_pfx/drive_c/windows/system32");
+        std::fs::create_dir_all(&lib).unwrap();
+        std::fs::create_dir_all(&pfx).unwrap();
+        std::fs::write(lib.join("d3d8.dll"), b"d3d8").unwrap();
+        std::fs::write(lib.join("wrong.dll"), b"wrong").unwrap();
+        std::os::unix::fs::symlink(
+            "../../../../../lib/wine/x86_64-windows/wrong.dll",
+            pfx.join("d3d8.dll"),
+        )
+        .unwrap();
+        assert!(is_broken(&root));
+        assert_eq!(repair_symlinks(&root).unwrap(), 1);
+        assert_eq!(std::fs::read(pfx.join("d3d8.dll")).unwrap(), b"d3d8");
+        assert_eq!(repair_symlinks(&root).unwrap(), 0);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn un_ancien_build_demande_une_mise_a_jour() {
+        assert!(needs_update(true, true, None));
+        assert!(!needs_update(true, true, Some(LINKS_VERSION)));
+        assert!(!needs_update(false, true, None));
+        assert!(!needs_update(true, false, None));
+    }
+
+    #[test]
+    fn l_etat_des_liens_est_serialise_en_camel_case() {
+        let row = ChannelStatus {
+            id: "ge".to_string(),
+            label: "GE-Proton".to_string(),
+            source: "GitHub".to_string(),
+            installed: true,
+            version: None,
+            broken: false,
+            needs_update: true,
+        };
+        let json = serde_json::to_value(row).unwrap();
+        assert_eq!(json["needsUpdate"], true);
+    }
+
+    #[test]
+    fn les_metadonnees_retiennent_la_version_des_liens() {
+        let meta = Metadata {
+            tag: Some("GE-Proton11-17".to_string()),
+            installed_at: None,
+            source: None,
+            links_version: Some(LINKS_VERSION),
+        };
+        let bytes = serde_json::to_vec(&meta).unwrap();
+        let parsed: Metadata = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(parsed.links_version, Some(LINKS_VERSION));
+        let old: Metadata = serde_json::from_slice(br#"{"tag":"GE-Proton11-17"}"#).unwrap();
+        assert_eq!(old.links_version, None);
+    }
 
     #[test]
     fn les_quatre_canaux_ont_un_identifiant_unique() {
