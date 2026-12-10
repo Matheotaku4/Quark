@@ -175,10 +175,13 @@ complète est écrite dans `~/.local/share/quark/ludusavi.log` ; la sortie de
 
 Quand le message contient `The config file is invalid`, Quark a déjà réparé sa
 configuration au lancement : il régénère `~/.local/share/quark/ludusavi/config.yaml`
-à chaque partie et ne conserve plus les entrées invalides des anciennes
-versions. L'ancienne copie est dans `config.yaml.bak`. Relance le jeu ou la
-sauvegarde : l'erreur ne doit plus revenir. Si elle revient, joins `ludusavi.log`
-et `config.yaml` au rapport de bug.
+à chaque partie. Quark conserve dans sa configuration Ludusavi les jeux déjà
+lancés et retire seulement les entrées invalides. L'ancienne copie est dans
+`config.yaml.bak`. Relance le jeu ou la sauvegarde : l'erreur ne doit plus
+revenir. Si elle revient, joins `ludusavi.log` et `config.yaml` au rapport de bug.
+
+Un deuxième jeu lancé pendant une partie ne casse plus la sauvegarde du
+premier : les deux entrées restent dans la configuration.
 
 Ludusavi doit aussi pouvoir télécharger son manifeste au moins une fois. Quand
 le réseau manque, Quark continue sans mise à jour : le jeu se lance et la

@@ -7,16 +7,25 @@ At each launch, `write_config` **regenerates** `config.yaml`:
 
 - `backup.path` and `restore.path` are strings and point to the central save
   folder chosen in **Settings → Saves**;
-- `customGames` is a list with exactly one entry for the launched game;
-- that entry has `name`, `winePrefix` (a list of strings) and
-  `integration: extend`;
-- no `installDir`, no `executables`, no other top-level key.
+- `customGames` keeps one valid entry for each game already launched, and the
+  launched game's entry is replaced and placed last;
+- a kept entry has exactly `name`, `winePrefix` (a list of strings) and
+  `integration: extend`; any other key makes it invalid and removes it;
+- the list is capped at 200 entries; the oldest entries are dropped first;
+- `backup.path` and `restore.path` are strings and point to the central save
+  folder chosen in **Settings → Saves**;
+- no other top-level key.
 
-Entries from older Quark versions are not kept. Versions before 2.4.6 wrote
-`winePrefix` and `installDir` as plain strings and added `executables`. Version
-2.4.6 fixed the writer, but the entries already on disk stayed invalid, and one
-such entry made Ludusavi reject the whole file with
-`Error: The config file is invalid.`.
+Keeping the other games matters for concurrent sessions. `ludusavi wrap`
+re-reads this file when its game exits. If a second launch rewrote the file
+without the first game, the first backup would end with
+`No info for these games` and exit code 1.
+
+Entries from older Quark versions are kept only when they match the schema
+exactly. Versions before 2.4.6 wrote `winePrefix` and `installDir` as plain
+strings and added `executables`. Version 2.4.6 fixed the writer, but the entries
+already on disk stayed invalid, and one such entry made Ludusavi reject the
+whole file with `Error: The config file is invalid.`.
 
 When the file changes, the previous content is copied once to
 `config.yaml.bak`. A later launch does not overwrite that copy.
@@ -97,6 +106,21 @@ diff -u /tmp/ludusavi-config.seeded.yaml "$CFG/config.yaml.bak" && echo "sauvega
 `config.yaml.bak` must equal the seeded file. Launch a second game, then check
 again: the `.bak` file must not change.
 
+Launch that second game while the first one is still running, or launch two
+games in a row. `customGames` must keep both entries, with the newest last:
+
+```yaml
+customGames:
+- name: <first game title>
+  winePrefix:
+  - /home/<you>/.local/share/quark/prefixes/<first id>/pfx
+  integration: extend
+- name: <second game title>
+  winePrefix:
+  - /home/<you>/.local/share/quark/prefixes/<second id>/pfx
+  integration: extend
+```
+
 ## 3. Confirm Ludusavi reads the file
 
 ```bash
@@ -131,7 +155,8 @@ never `The config file is invalid`. With saves, the snapshot is stored under
 | Check | Expected | If it fails |
 | --- | --- | --- |
 | Seeded file | Ludusavi refuses it with `config file is invalid` | the seeded file is not the 2.4.6 shape; fix the test, not the code |
-| Generated file | exactly three top-level keys, one `customGames` entry, list `winePrefix` | `write_config` regressed |
+| Generated file | exactly three top-level keys, valid `customGames` entries, list `winePrefix`, newest last | `write_config` regressed |
+| Two games | both entries kept, both accepted by Ludusavi | the first game would fail its backup: retaining regressed |
 | `.bak` | equals the seeded file, unchanged by a second launch | backup policy regressed |
 | `config show` | no invalid-config error | Quark wrote a field of the wrong type |
 | Backup | accepted, never invalid-config | the file used is not the generated one |
@@ -142,8 +167,11 @@ never `The config file is invalid`. With saves, the snapshot is stored under
   dropped at the next launch. Use the real `~/.config/ludusavi` for anything
   Ludusavi must keep for other tools.
 - YAML comments and anchors are lost: the file is regenerated.
-- Only the launched game has a `customGames` entry. The entry is replaced at
-  the next launch, not merged with older entries.
+- `customGames` keeps the valid entries of other launched games, up to 200.
+  An entry with any extra key (`files`, `installDir`, `executables`, `alias`…) is
+  treated as invalid and removed, even if Ludusavi would accept it.
+- Duplicate names are collapsed to the first occurrence. The launched game's
+  entry is always rewritten and moved last.
 - The backup file is written once; if it is deleted, the next changed
   configuration creates a new one.
 
