@@ -19,7 +19,9 @@ At each launch, `write_config` **regenerates** `config.yaml`:
 Keeping the other games matters for concurrent sessions. `ludusavi wrap`
 re-reads this file when its game exits. If a second launch rewrote the file
 without the first game, the first backup would end with
-`No info for these games` and exit code 1.
+`No info for these games` and exit code 1. The writes of `config.yaml` are
+serialized by a process-wide lock, so two games started at the same time keep
+both of their entries.
 
 Entries from older Quark versions are kept only when they match the schema
 exactly. Versions before 2.4.6 wrote `winePrefix` and `installDir` as plain
