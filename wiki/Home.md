@@ -23,6 +23,14 @@ repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
 | **First launch** | **Home** |
 | ![Welcome guide](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/onboarding-en.png) | ![Quark home](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/home-en.png) |
 
+## What's new in 2.4.16
+
+- **Concurrent launches keep their saves.** Two games started almost at the
+  same time no longer erase each other from the Ludusavi configuration. The
+  writes of `config.yaml` are serialized by a process-wide lock.
+- **Same file content.** Order, 200-entry cap, validation and `config.yaml.bak`
+  policy are unchanged from 2.4.15.
+
 ## What's new in 2.4.15
 
 - **Concurrent sessions keep their saves.** Starting a second game no longer
