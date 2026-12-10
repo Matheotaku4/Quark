@@ -469,7 +469,7 @@ fn decompress_archive(archive: &Path) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-fn verify_elf_x86_64(bytes: &[u8]) -> Result<(), String> {
+pub(crate) fn verify_elf_x86_64(bytes: &[u8]) -> Result<(), String> {
     // e_ident : ELF, 64 bits, little-endian ; e_machine : x86_64.
     if bytes.len() < 64
         || !bytes.starts_with(b"\x7fELF")

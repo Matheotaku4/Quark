@@ -11,7 +11,7 @@ remain available without linking a Steam account.
 
 <p align="center"><sub>Home: continue playing, browse the library, launch in one click.</sub></p>
 
-**Version 2.4.17** · **Linux x86_64** · **MIT licence**
+**Version 2.5.0** · **Linux x86_64** · **MIT licence**
 
 **Website:** [matheotaku4.github.io/Quark](https://matheotaku4.github.io/Quark/) ·
 **Documentation:** [GitHub Wiki](https://github.com/Matheotaku4/Quark/wiki) ·
@@ -34,20 +34,22 @@ Russian. Screenshots use English and Steam artwork.
 | **First launch:** language, theme and startup page | **Home:** continue playing and browse the library |
 | ![Welcome guide](docs/images/onboarding-en.png) | ![Quark home page](docs/images/home-en.png) |
 
-## What's new in 2.4.17
+## What's new in 2.5.0
 
-- **Proton archives keep their symlinks.** CachyOS and GE-Proton store the
-  prefix DLLs in `files/lib/wine` and link them into `default_pfx`. Quark now
-  extracts these relative symlinks, so Proton no longer stops with
-  `FileNotFoundError` for `d3d8.dll`, `nvcuda.dll` or another DLL.
-- **Existing builds are repaired.** At startup Quark recreates the known
-  missing links (`d3d8.dll`, `nvcuda.dll`, Internet Explorer, ADO/OLE DB). The
-  Proton manager shows **Incomplete installation** and a **Repair** button.
-  The row stays marked **Update required** after the targeted repair;
-  **Update** downloads the full build and restores every prefix link.
-- **Safer extraction.** A file or folder from an archive can no longer follow
-  a symlink already present at its path. ZIP, TAR and TAR.XZ archives are
-  capped at 32 GiB decompressed and 100,000 entries.
+- **Portable profile.** Export and import your settings, saved views,
+  statuses, notes, favorites, tags and playtime from **Settings → Saves**.
+  Games are matched by store id, so a new PC or Steam Deck keeps the same
+  library state. The profile never contains an API key or token.
+- **Offline banner.** A global banner reports a missing network, retries every
+  failed panel in one click and reloads them when the connection returns.
+- **Diagnostics.** **Settings → About** and `quark --doctor --json` show the
+  version, session, GPU driver, tools and provider status. The report has no
+  secret and personal paths are shortened to `~`.
+- **Proton at startup.** A new General setting turns the automatic CachyOS and
+  GE-Proton update on or off.
+- **Safer quit and installs.** Closing Quark with a game or an installer
+  running asks first; installers get five seconds to stop before `SIGKILL`.
+  Store installs are refused before download when free disk space is too low.
 
 ## What's new in 2.4.15
 
@@ -198,27 +200,27 @@ open pages in your browser.
 
 ### AppImage
 
-Download `quark-2.4.17-linux-x86_64.AppImage` and its `.sha256` file from the
+Download `quark-2.5.0-linux-x86_64.AppImage` and its `.sha256` file from the
 [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
 verify and run it:
 
 ```bash
-sha256sum -c quark-2.4.17-linux-x86_64.AppImage.sha256
-chmod +x quark-2.4.17-linux-x86_64.AppImage
-./quark-2.4.17-linux-x86_64.AppImage
+sha256sum -c quark-2.5.0-linux-x86_64.AppImage.sha256
+chmod +x quark-2.5.0-linux-x86_64.AppImage
+./quark-2.5.0-linux-x86_64.AppImage
 ```
 
 Quark updates the AppImage in place from its update dialog, then restarts.
 
 ### Release archive
 
-Download `quark-2.4.17-linux-x86_64.tar.gz` and its `.sha256` file from the
+Download `quark-2.5.0-linux-x86_64.tar.gz` and its `.sha256` file from the
 [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
 verify and unpack it:
 
 ```bash
-sha256sum -c quark-2.4.17-linux-x86_64.tar.gz.sha256
-tar -xzf quark-2.4.17-linux-x86_64.tar.gz
+sha256sum -c quark-2.5.0-linux-x86_64.tar.gz.sha256
+tar -xzf quark-2.5.0-linux-x86_64.tar.gz
 ./quark/quark
 ```
 

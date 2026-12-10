@@ -23,20 +23,22 @@ repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
 | **First launch** | **Home** |
 | ![Welcome guide](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/onboarding-en.png) | ![Quark home](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/home-en.png) |
 
-## What's new in 2.4.17
+## What's new in 2.5.0
 
-- **Proton archives keep their symlinks.** CachyOS and GE-Proton store the
-  prefix DLLs in `files/lib/wine` and link them into `default_pfx`. Quark now
-  extracts these relative symlinks, so Proton no longer stops with
-  `FileNotFoundError` for `d3d8.dll`, `nvcuda.dll` or another DLL.
-- **Existing builds are repaired.** At startup Quark recreates the known
-  missing links (`d3d8.dll`, `nvcuda.dll`, Internet Explorer, ADO/OLE DB). The
-  Proton manager shows **Incomplete installation** and a **Repair** button.
-  The row stays marked **Update required** after the targeted repair;
-  **Update** downloads the full build and restores every prefix link.
-- **Safer extraction.** A file or folder from an archive can no longer follow
-  a symlink already present at its path. ZIP, TAR and TAR.XZ archives are
-  capped at 32 GiB decompressed and 100,000 entries.
+- **Portable profile.** Export and import settings, saved views, statuses,
+  notes, favorites, tags and playtime from **Settings → Saves**. Games are
+  matched by store id, so a new PC or Steam Deck keeps the same state. The
+  profile never contains an API key or token.
+- **Offline banner.** A global banner reports a missing network, retries every
+  failed panel in one click and reloads them when the connection returns.
+- **Diagnostics.** **Settings → About** and `quark --doctor --json` show the
+  version, session, GPU driver, tools and provider status. The report has no
+  secret and personal paths are shortened to `~`.
+- **Proton at startup.** A new General setting turns the automatic CachyOS and
+  GE-Proton update on or off.
+- **Safer quit and installs.** Closing Quark with a game or an installer
+  running asks first; installers get five seconds to stop before `SIGKILL`.
+  Store installs are refused before download when free disk space is too low.
 
 ## What's new in 2.4.15
 

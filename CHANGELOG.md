@@ -3,6 +3,48 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [2.5.0] - 2026-12-10
+
+### Ajouté
+
+- **Mise à jour Proton au démarrage.** Un réglage dans Général active ou coupe
+  le téléchargement automatique des builds CachyOS et GE-Proton.
+- **Profil portable.** « Exporter le profil » et « Importer un profil » dans
+  Sauvegardes : réglages portables, vues, profils de lancement et données des
+  jeux (statut, notes, favoris, étiquettes, temps de jeu, sessions). Fusion ou
+  remplacement, catégories au choix, correspondance par identifiant de
+  boutique. Aucun secret n'est écrit.
+- **Bandeau hors ligne.** Un bandeau global « Hors ligne » explique l'état,
+  propose « Réessayer » et recharge les panneaux au retour du réseau.
+- **Diagnostic.** Panneau dans À propos et `quark --doctor --json` : version,
+  session, GPU et pilote, outils, runtimes Proton et état des fournisseurs.
+  Le rapport se copie ou s'enregistre ; les chemins sont ramenés sous `~` et
+  aucun secret n'est inclus.
+
+### Corrigé
+
+- **Titres Unicode.** La coupe des suffixes d'édition ne passe plus au milieu
+  d'un caractère.
+- **Traductions.** Les restes anglais « Quit Quark », « Resident memory » et
+  « Uninstall » sont corrigés en espagnol, allemand, portugais et russe.
+- **Espace disque.** Une installation de boutique est refusée avant le
+  téléchargement quand l'espace libre est insuffisant.
+- **Fermeture avec une partie ou un installateur.** La croix ouvre le dialogue
+  de confirmation, et un installateur reçoit `SIGTERM` puis `SIGKILL` après
+  cinq secondes de grâce.
+
+### Qualité
+
+- **MSRV 1.89** déclarée et vérifiée par un job CI dédié.
+- **Fuzzing** des parseurs artwork, tar, ELF et chemins zip, avec job nocturne.
+- **Audit `unsafe`** documenté et test d'intégration des flux critiques.
+
+### Tests
+
+- Réglage Proton, coupe Unicode, restes de traduction, secrets absents de
+  `config.json`, espace disque, profil portable, bandeau hors ligne, diagnostic
+  expurgé, grâce des installateurs et flux d'export/import sur disque.
+
 ## [2.4.17] - 2026-12-10
 
 ### Corrigé

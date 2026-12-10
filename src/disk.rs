@@ -205,6 +205,58 @@ pub fn format_bytes(bytes: u64) -> String {
     }
 }
 
+/// Refuse une installation quand la place libre est insuffisante.
+pub fn ensure_space(size: u64, free: u64) -> Result<(), String> {
+    if size <= free {
+        return Ok(());
+    }
+    Err(format!(
+        "Espace insuffisant : {} requis, {} libres. Choisis un autre dossier ou libère de l'espace.",
+        format_bytes(size),
+        format_bytes(free)
+    ))
+}
+
+/// Espace libre du système de fichiers qui contient `path`.
+#[cfg(unix)]
+pub fn free_space(path: &Path) -> std::io::Result<u64> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+
+    let mut probe = path.to_path_buf();
+    while !probe.exists() {
+        probe = probe
+            .parent()
+            .map(Path::to_path_buf)
+            .ok_or_else(|| std::io::Error::other("dossier introuvable"))?;
+    }
+    let c_path = CString::new(probe.as_os_str().as_bytes())
+        .map_err(|_| std::io::Error::other("chemin invalide"))?;
+    // SAFETY: `statvfs` remplit une structure zeroed et ne conserve pas le
+    // pointeur. `c_path` reste valide pendant l'appel.
+    let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+    let result = unsafe { libc::statvfs(c_path.as_ptr(), &mut stat) };
+    if result != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok((stat.f_bavail as u64).saturating_mul(stat.f_frsize as u64))
+}
+
+#[cfg(not(unix))]
+pub fn free_space(_path: &Path) -> std::io::Result<u64> {
+    Ok(u64::MAX)
+}
+
+/// Vérifie l'espace pour une destination. Une taille inconnue ou une mesure
+/// impossible ne bloque pas l'installation.
+pub fn check_install_space(destination: &Path, size: Option<u64>) -> Result<(), String> {
+    let Some(size) = size else { return Ok(()) };
+    let Ok(free) = free_space(destination) else {
+        return Ok(());
+    };
+    ensure_space(size, free).map_err(|error| format!("{error} Dossier : {}", destination.display()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -246,6 +298,43 @@ mod tests {
         std::fs::write(dir.join("a.bin"), vec![0u8; 1000]).unwrap();
         std::fs::write(dir.join("sous/b.bin"), vec![0u8; 24]).unwrap();
         assert_eq!(dir_size(&dir), 1024);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn le_controle_d_espace_refuse_une_installation_trop_grosse() {
+        assert!(ensure_space(10, 20).is_ok());
+        assert!(ensure_space(20, 20).is_ok());
+        let error = ensure_space(21, 20).unwrap_err();
+        assert!(error.contains("insuffisant"), "{error}");
+        assert!(error.contains("21"), "{error}");
+        assert!(error.contains("20"), "{error}");
+    }
+
+    #[test]
+    fn l_espace_libre_est_lu_sur_un_dossier_existant() {
+        let free = free_space(&std::env::temp_dir()).unwrap();
+        assert!(free > 0);
+    }
+
+    #[test]
+    fn l_espace_libre_remonte_au_premier_ancetre() {
+        let missing = std::env::temp_dir()
+            .join(format!("quark-space-missing-{}", std::process::id()))
+            .join("sous");
+        let free = free_space(&missing).unwrap();
+        assert!(free > 0);
+    }
+
+    #[test]
+    fn le_controle_d_espace_nomme_le_dossier() {
+        let dir = std::env::temp_dir().join(format!("quark-space-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let error = check_install_space(&dir, Some(u64::MAX)).unwrap_err();
+        assert!(error.contains("insuffisant"), "{error}");
+        assert!(error.contains(&dir.display().to_string()), "{error}");
+        assert!(check_install_space(&dir, None).is_ok());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

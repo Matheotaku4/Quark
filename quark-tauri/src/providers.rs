@@ -864,7 +864,7 @@ pub async fn provider_install(
                 .to_string(),
         );
     }
-    if matches!(key.provider, Provider::Epic | Provider::Gog) {
+    let size = if matches!(key.provider, Provider::Epic | Provider::Gog) {
         let provider_kind = key.provider;
         let product = key.product_id.clone();
         let size = tauri::async_runtime::spawn_blocking(move || match provider_kind {
@@ -879,7 +879,11 @@ pub async fn provider_install(
                 "La taille du jeu n'a pas pu être estimée : réessaie dans un instant.".to_string(),
             );
         }
-    }
+        size
+    } else {
+        None
+    };
+    quark::disk::check_install_space(&destination, size)?;
 
     let job_key = install_job_key(&provider, &product_id);
     let progress = Arc::new(Mutex::new(providers::runner::InstallProgress::default()));

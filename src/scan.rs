@@ -269,6 +269,18 @@ pub fn clean_title(raw: &str) -> String {
         .to_string()
 }
 
+/// Coupe les `suffix_chars` derniers caractères sans jamais passer au milieu
+/// d'un caractère UTF-8.
+fn remove_suffix_chars(title: &str, suffix_chars: usize) -> String {
+    let keep = title.chars().count().saturating_sub(suffix_chars);
+    let end = title
+        .char_indices()
+        .nth(keep)
+        .map(|(index, _)| index)
+        .unwrap_or(title.len());
+    title[..end].to_string()
+}
+
 /// Titre utilisé pour interroger les bases de métadonnées : les suffixes
 /// d'édition (« GOTY », « Remastered »…) font échouer les recherches exactes.
 pub fn search_title(raw: &str) -> String {
@@ -291,7 +303,7 @@ pub fn search_title(raw: &str) -> String {
         .into_iter()
         .find(|suffix| lower.ends_with(suffix));
         let Some(suffix) = suffix else { break };
-        title.truncate(title.len() - suffix.len());
+        title = remove_suffix_chars(&title, suffix.chars().count());
         title = title
             .trim_end_matches(|c: char| c == '-' || c == ':' || c.is_whitespace())
             .to_string();
@@ -357,5 +369,23 @@ mod tests {
     fn garde_les_nombres_qui_font_partie_du_titre() {
         assert_eq!(clean_title("Portal 2"), "Portal 2");
         assert_eq!(clean_title("Hades II v1.0.1"), "Hades II");
+    }
+
+    #[test]
+    fn un_suffixe_unicode_est_coupe_sur_une_frontiere() {
+        assert_eq!(
+            remove_suffix_chars("Titre ẞ", "ẞ".chars().count()),
+            "Titre "
+        );
+    }
+
+    #[test]
+    fn search_title_garde_les_caracteres_unicode() {
+        assert_eq!(search_title("Jeu İ REMASTER"), "Jeu İ");
+        assert_eq!(search_title("STRASSE ẞ REMASTERED"), "STRASSE ẞ");
+        assert_eq!(
+            search_title("Pokémon ÉDITION COMPLÈTE"),
+            "Pokémon ÉDITION COMPLÈTE"
+        );
     }
 }

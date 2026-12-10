@@ -1,42 +1,56 @@
-# Quark 2.4.17 — Proton symlinks repaired
+# Quark 2.5.0 — reliable core and living library
 
 <!-- release-gallery:start -->
 <!-- release-gallery:end -->
 
-## Why Proton stopped
+## Move your library to a new machine
 
-CachyOS and GE-Proton archives store most DLLs once in `files/lib/wine` and
-replace the copy in `files/share/default_pfx/drive_c/windows/system32` with a
-relative symlink. Older Quark versions skipped every symlink. The prefix then
-had no `d3d8.dll` or `nvcuda.dll`, and Proton stopped with
-`FileNotFoundError` before the game could start.
+**Settings → Saves** now has **Export profile** and **Import profile**. A
+`.quarkprofile` file keeps portable settings, saved views, launch profiles and
+the personal side of every game: status, notes, favorites, tags, playtime and
+sessions. Import shows a preview, lets you choose the categories and offers
+merge or replace. Games are matched by store id first, then by Steam id, then by
+name, so a new PC or Steam Deck finds them without the old paths. Missing paths
+are listed so you can relink them.
 
-## What changed
+No API key, token or machine path is written to the profile. In merge mode your
+local notes and playtime stay, and tags are combined.
 
-Quark now extracts relative symlinks when their final target stays inside the
-extraction folder. Absolute links and links that escape the folder are still
-ignored. A regular file or folder from the archive can no longer follow a
-symlink already present at its path.
+## Know when you are offline
 
-Existing CachyOS and GE-Proton builds are repaired at startup: Quark recreates
-the common missing links (`d3d8.dll`, `nvcuda.dll`, Internet Explorer and
-ADO/OLE DB) from the build's Wine libraries, without a download. The Proton
-manager also marks a build as **Incomplete installation** and offers
-**Repair**. An older build stays marked **Update required** after this
-targeted repair: the offline fix only covers the known links, while **Update**
-downloads the full build again and restores the 1,589 or 1,610 links of the
-default prefix.
+A global **Offline** banner appears on a network failure. It explains that some
+features are unavailable, offers **Retry** to reload every failed panel, and
+clears itself when the connection returns. The local library and game launch
+keep working.
 
-## Bounded extraction
+## Copy a clear diagnostic report
 
-ZIP, TAR and TAR.XZ archives are limited to 32 GiB decompressed, 100,000
-entries and an 8 GiB compressed file. The temporary TAR from a TAR.XZ archive
-is also capped. A malicious archive can no longer extract without a limit.
+**Settings → About** has a **Diagnostics** card. It shows the version, session,
+GPU and driver, detected tools, Proton runtimes and provider status. You can
+copy the report or save it as JSON. `quark --doctor --json` prints the same
+report for scripts. Secrets are never included and personal paths are shortened
+to `~`.
+
+## Smaller fixes
+
+- **Proton at startup** is now a setting in General. It stays on by default.
+- **Closing Quark** with a game or an installer running asks first. Installers
+  get five seconds to stop before `SIGKILL`.
+- **Store installs** are refused before download when free disk space is too
+  low.
+- **Unicode titles** no longer break when an edition suffix is removed.
+- **Translations** for es, de, pt and ru lose the last English leftovers.
+
+## Quality
+
+- MSRV is Rust 1.89 and has its own CI job.
+- Nightly fuzzing covers the artwork, tar, ELF and zip-path parsers.
+- `docs/unsafe-audit.md` lists every `unsafe` block with its invariant.
+- A new integration test exports a profile to disk and imports it back.
 
 ## Checks
 
-- Real GE-Proton11-17 and CachyOS 11.0 archives keep their 1,610 and 1,589
-  symlinks. `d3d8.dll` and `nvcuda.dll` read from the prefix.
-- `cargo test --lib`: 471 tests pass, 5 ignored.
-- `node --test ui-tests/*.test.mjs`: 60 tests pass.
-- `cargo fmt --check`, `node --check` and `tools/check-version.sh` pass.
+- `cargo test --locked`: 495 tests pass, 5 ignored.
+- `node --test ui-tests/*.test.mjs`: 77 tests pass.
+- `cargo fmt --check`, clippy `-D warnings` and `tools/check-version.sh` pass.
+- The Tauri crate is compiled by CI with WebKitGTK.

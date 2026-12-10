@@ -82,4 +82,5 @@ const BACKEND_PREFIX = [
   ["HowLongToBeat a refusé la connexion", ["HowLongToBeat refused the connection", "HowLongToBeat rechazó la conexión", "HowLongToBeat hat die Verbindung abgelehnt", "O HowLongToBeat recusou a ligação", "HowLongToBeat отклонил подключение"]],
   ["Nexus Mods a répondu", ["Nexus Mods returned", "Nexus Mods respondió", "Nexus Mods antwortete", "O Nexus Mods respondeu", "Nexus Mods ответил"]],
   ["Un profil nommé", ["A profile named", "Un perfil llamado", "Ein Profil namens", "Um perfil chamado", "Профиль с именем"]],
+  ["Espace insuffisant", ["Insufficient space", "Espacio insuficiente", "Nicht genügend Speicher", "Espaço insuficiente", "Недостаточно места"]],
 ];

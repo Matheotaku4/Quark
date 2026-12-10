@@ -30,6 +30,7 @@ Object.assign(I18N.en, {
 });
 
 const app = { data: null, cfg: {}, lang: "fr", view: "library", sel: null, query: "", f: { status: "", genre: "", tag: "", fav: false }, running: new Map(), tab: "overview", marked: new Set(),
+  offline: navigator.onLine === false,
   cache: {}, transfers: new Map(), open: true, collapsed: new Set(), pal: null, stab: "appearance", sq: "", homeRandom: null,
   proton: { rows: [], busy: false, stage: "", percent: null, error: null },
   nav: { back: [], fwd: [] }, navLock: false, idsBusy: false };
@@ -47,6 +48,13 @@ function t(key, vars) {
   for (const [k, v] of Object.entries(vars || {})) s = s.split(`{${k}}`).join(v);
   return s;
 }
+// Libellé français/anglais commun à tous les écrans, traduit en es/de/pt/ru
+// par `i18n-l10n.js`.
+const L = (fr, en) => {
+  if (app.lang === "fr") return fr;
+  const index = L10N_LANGS.indexOf(app.lang);
+  return index >= 0 ? (L10N[en]?.[index] ?? en) : en;
+};
 
 // WebKitGTK bascule bien la case mais n'émet pas toujours `change` :
 // on le rejoue pour que le modèle suive l'état affiché.
@@ -120,8 +128,33 @@ function backendText(raw, values, tail = "") {
   const index = BACKEND_LANGS.indexOf(app.lang);
   return index >= 0 ? values[index] + tail : raw;
 }
+// Un échec réseau répété bascule le bandeau global « Hors ligne ».
+const NETWORK_ERROR = /(network|fetch|réseau|reseau|connexion|connection|connect|dns|timed out|timeout|service unavailable|bad gateway|gateway timeout|http 5\d\d)/i;
+function isNetworkError(message) {
+  return NETWORK_ERROR.test(String(message || ""));
+}
+function updateOfflineBanner() {
+  const el = $("#offline");
+  if (!el) return;
+  el.hidden = !app.offline;
+  if (!app.offline) return;
+  const title = $(".offline-title", el), hint = $(".offline-hint", el), retry = $("[data-offline-retry]", el);
+  if (title) title.textContent = L("Hors ligne", "Offline");
+  if (hint) hint.textContent = L("Certaines fonctions réseau sont indisponibles.", "Some network features are unavailable.");
+  if (retry) retry.textContent = L("Réessayer", "Retry");
+}
+function setOffline(value) {
+  app.offline = !!value;
+  updateOfflineBanner();
+}
+function retryNetwork() {
+  clearCaches();
+  setOffline(false);
+  if (app.data) renderAll();
+}
 const bt = (msg) => {
   const raw = String(msg);
+  if (isNetworkError(raw)) setOffline(true);
   const key = BACKEND_I18N[raw];
   if (key) return t(key);
   const exact = BACKEND_L10N[raw];
@@ -169,4 +202,16 @@ function applySettings() {
   root.setProperty("--sidew", `${Math.round(c.sidebar_width || 300)}px`);
   document.body.classList.toggle("compact", !!c.ui_compact);
   app.lang = LANGS[c.ui_language] || "fr"; document.documentElement.lang = app.lang;
+  updateOfflineBanner();
 }
+
+window.addEventListener("offline", () => setOffline(true));
+window.addEventListener("online", () => {
+  clearCaches();
+  setOffline(false);
+  if (app.data) renderAll();
+  toast(L("Connexion revenue.", "Back online."));
+});
+document.addEventListener("click", (event) => {
+  if (event.target.closest("[data-offline-retry]")) retryNetwork();
+});

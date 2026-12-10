@@ -1159,6 +1159,9 @@ pub struct Settings {
     /// Désactivable dans « À propos » ; les binaires de développement et les
     /// installations en lecture seule sont ignorés.
     pub auto_update: bool,
+    /// Télécharge et installe les nouvelles versions de Proton au démarrage.
+    /// Actif par défaut : comportement historique de Quark.
+    pub proton_auto_update: bool,
     /// Garde Quark dans la zone de notification : la croix ne quitte plus
     /// l'application, elle la range dans l'icône.
     pub tray_icon: bool,
@@ -1259,6 +1262,7 @@ impl Default for Settings {
             prefix_defaults_migrated: false,
             schema_version: 0,
             auto_update: false,
+            proton_auto_update: true,
             tray_icon: true,
             screenshot_key: "F12".to_string(),
             notify_install_done: true,
@@ -4080,6 +4084,47 @@ mod tests {
         let lib: Library = serde_json::from_str(r#"{"games":[]}"#).unwrap();
         assert!(lib.settings.rawg_api_key.is_empty());
         assert!(lib.settings.launch_profiles.is_empty());
+    }
+
+    #[test]
+    fn le_reglage_proton_auto_update_est_actif_par_defaut() {
+        let lib: Library =
+            serde_json::from_str(r#"{"games":[],"settings":{"auto_update":true}}"#).unwrap();
+        assert!(lib.settings.proton_auto_update);
+        let mut lib = lib;
+        lib.settings.proton_auto_update = false;
+        let json = serde_json::to_string(&lib).unwrap();
+        let back: Library = serde_json::from_str(&json).unwrap();
+        assert!(!back.settings.proton_auto_update);
+    }
+
+    #[test]
+    fn les_secrets_ne_sont_pas_serialises_dans_config_json() {
+        let mut lib = Library::default();
+        lib.settings.sgdb_api_key = "sgdb-secret".to_string();
+        lib.settings.rawg_api_key = "rawg-secret".to_string();
+        lib.settings.igdb_client_secret = "igdb-secret".to_string();
+        lib.settings.nexus_api_key = "nexus-secret".to_string();
+        lib.settings.steam_api_key = "steam-secret".to_string();
+        let json = serde_json::to_string(&lib).unwrap();
+        for secret in [
+            "sgdb-secret",
+            "rawg-secret",
+            "igdb-secret",
+            "nexus-secret",
+            "steam-secret",
+        ] {
+            assert!(!json.contains(secret), "{secret}");
+        }
+        for key in [
+            "sgdb_api_key",
+            "rawg_api_key",
+            "igdb_client_secret",
+            "nexus_api_key",
+            "steam_api_key",
+        ] {
+            assert!(!json.contains(key), "{key}");
+        }
     }
 
     #[test]
