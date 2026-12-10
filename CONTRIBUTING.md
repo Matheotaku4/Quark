@@ -45,3 +45,6 @@ Portuguese and Russian.
 
 Update `docs/release-notes.md`, commit, wait for CI, then create and push the
 `v<version>` tag. The release workflow builds only from that tag.
+
+Release titles and release notes are written in English. The changelog and the
+commit messages stay in French.
