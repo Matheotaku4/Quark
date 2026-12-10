@@ -620,6 +620,41 @@ customGames:
     }
 
     #[test]
+    fn des_lancements_simultanes_ne_perdent_aucune_entree() {
+        let root = test_dir("ludusavi-concurrent");
+        let dir = root.join("ludusavi");
+        let saves = root.join("saves");
+        let threads: usize = 16;
+        let barrier = std::sync::Barrier::new(threads);
+        std::thread::scope(|scope| {
+            for index in 0..threads {
+                let barrier = &barrier;
+                let dir = &dir;
+                let saves = &saves;
+                scope.spawn(move || {
+                    let name = format!("Jeu {index:02}");
+                    barrier.wait();
+                    write_named_config(dir, saves, &name).unwrap();
+                });
+            }
+        });
+        let mut names = config_names(&dir);
+        names.sort();
+        let mut expected: Vec<String> = (0..threads)
+            .map(|index| format!("Jeu {index:02}"))
+            .collect();
+        expected.sort();
+        assert_eq!(names, expected);
+        let value = config_value(&dir);
+        assert!(value["backup"]["path"].as_str().is_some());
+        assert!(value["restore"]["path"].as_str().is_some());
+        for entry in value["customGames"].as_sequence().unwrap() {
+            assert_valid_entry(entry);
+        }
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn une_entree_valide_est_gardee_et_celle_du_jeu_courant_est_remplacee() {
         let root = test_dir("ludusavi-remplace");
         let dir = root.join("ludusavi");
