@@ -162,18 +162,29 @@ layout is responsive but some blocks need a minimum width.
   shows a notice if that fails too. Check the game's log.
 - **Wrong save restored**: each game has its own Ludusavi entry; check the
   active installation.
-- **Unreadable configuration**: Quark keeps it and reports the error; do not
-  overwrite it with an empty configuration.
+- **Invalid configuration**: Quark regenerates its own Ludusavi configuration at
+  each launch and keeps the previous copy in `config.yaml.bak`. The game still
+  starts without Ludusavi if the file cannot be written.
 
 ### Sauvegarde de secours impossible
 
-Ludusavi doit pouvoir télécharger son manifeste au moins une fois. Quand le
-réseau manque, Quark continue sans mise à jour du manifeste : le jeu se lance et
-la sauvegarde n'échoue plus pour cette raison. Le détail de la sauvegarde de
-secours est écrit dans `~/.local/share/quark/ludusavi.log` ; la sortie de
-`ludusavi wrap` reste dans le `session.log` du jeu. Sans manifeste en cache,
-Ludusavi ne sauvegarde rien pour les jeux connus : reconnecte le réseau et
-relance une sauvegarde.
+Le message affiche maintenant le statut et les trois premières lignes d'erreur
+de Ludusavi : la ligne qui nomme le champ fautif n'est plus perdue. La sortie
+complète est écrite dans `~/.local/share/quark/ludusavi.log` ; la sortie de
+`ludusavi wrap` reste dans le `session.log` du jeu.
+
+Quand le message contient `The config file is invalid`, Quark a déjà réparé sa
+configuration au lancement : il régénère `~/.local/share/quark/ludusavi/config.yaml`
+à chaque partie et ne conserve plus les entrées invalides des anciennes
+versions. L'ancienne copie est dans `config.yaml.bak`. Relance le jeu ou la
+sauvegarde : l'erreur ne doit plus revenir. Si elle revient, joins `ludusavi.log`
+et `config.yaml` au rapport de bug.
+
+Ludusavi doit aussi pouvoir télécharger son manifeste au moins une fois. Quand
+le réseau manque, Quark continue sans mise à jour : le jeu se lance et la
+sauvegarde n'échoue plus pour cette raison. Sans manifeste en cache, Ludusavi ne
+sauvegarde rien pour les jeux connus : reconnecte le réseau et relance une
+sauvegarde.
 
 ## Update blocked
 
