@@ -1,34 +1,33 @@
-# Quark 2.4.16 — configuration Ludusavi sérialisée
+# Quark 2.4.16 — serialized Ludusavi configuration
 
 <!-- release-gallery:start -->
 <!-- release-gallery:end -->
 
-## Configuration Ludusavi verrouillée
+## Ludusavi configuration locked
 
-Depuis 2.4.15, `write_config` garde les entrées valides des autres jeux pour
-que deux sessions simultanées conservent leurs sauvegardes. Il restait une
-fenêtre : deux jeux lancés à quelques millisecondes d'écart pouvaient lire le
-même ancien `config.yaml`, calculer chacun leur liste, puis écrire l'un après
-l'autre. Le dernier effaçait l'entrée de l'autre, et la sauvegarde du premier
-jeu échouait avec `No info for these games`.
+Since 2.4.15, `write_config` keeps the valid entries of the other games so
+that two concurrent sessions keep their saves. One window remained: two games
+started a few milliseconds apart could read the same old `config.yaml`,
+compute their own list, then write one after the other. The last write erased
+the other game's entry, and the first game's backup failed with
+`No info for these games`.
 
-`write_config` prend maintenant un verrou de processus pour tout son cycle :
-lecture de l'ancien fichier, conservation des entrées, copie `config.yaml.bak`,
-écriture et renommage atomique. Le verrou est libéré avant l'exécution de
-Ludusavi : `wrap` et `backup` ne le tiennent jamais, et aucune fonction appelée
-sous le verrou ne le reprend. Un verrou empoisonné par une panique est récupéré
-sans propager la panique.
+`write_config` now holds a process-wide lock for its whole cycle: reading the
+old file, keeping the entries, copying `config.yaml.bak`, writing and the
+atomic rename. The lock is released before Ludusavi runs: `wrap` and `backup`
+never hold it, and no function called under the lock takes it again. A lock
+poisoned by a panic is recovered without propagating the panic.
 
-Le contenu écrit ne change pas : même ordre, même plafond de 200 entrées, même
-validation, même règle « n'écrire que si le contenu change ».
+The written content does not change: same order, same 200-entry cap, same
+validation, same "write only if the content changes" rule.
 
-## Vérifications
+## Checks
 
-- `cargo test --locked` : 454 tests verts, 5 ignorés.
-- Test `des_lancements_simultanes_ne_perdent_aucune_entree` : 16 threads
-  partent ensemble et gardent leurs 16 entrées. Vingt exécutions de suite
-  passent ; sans le verrou, les vingt échouent.
-- `cargo fmt --all -- --check` et
-  `cargo clippy --all-targets --locked -- -D warnings` passent.
-- `node --test ui-tests/*.test.mjs` : 56 tests verts.
-- `tools/check-version.sh` confirme la version 2.4.16 partout.
+- `cargo test --locked`: 454 tests pass, 5 ignored.
+- Test `des_lancements_simultanes_ne_perdent_aucune_entree`: 16 threads start
+  together and keep their 16 entries. Twenty runs in a row pass; without the
+  lock, all twenty fail.
+- `cargo fmt --all -- --check` and
+  `cargo clippy --all-targets --locked -- -D warnings` pass.
+- `node --test ui-tests/*.test.mjs`: 56 tests pass.
+- `tools/check-version.sh` confirms version 2.4.16 everywhere.
