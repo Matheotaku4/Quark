@@ -3,6 +3,21 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [2.4.16] - 2026-12-10
+
+### Corrigé
+
+- **Configuration Ludusavi verrouillée.** Deux jeux lancés presque en même
+  temps ne peuvent plus s'effacer mutuellement de la configuration Ludusavi :
+  les écritures de `config.yaml` sont sérialisées par un verrou de processus,
+  tenu de la lecture jusqu'au renommage atomique et libéré avant l'exécution de
+  Ludusavi.
+
+### Tests
+
+- **Lancements simultanés.** Seize lancements simultanés conservent tous leur
+  entrée, sans doublon, et les chemins de sauvegarde restent des chaînes.
+
 ## [2.4.15] - 2026-12-10
 
 ### Corrigé
