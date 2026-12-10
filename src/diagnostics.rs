@@ -10,6 +10,7 @@ use serde::Serialize;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DoctorTool {
     pub id: String,
     pub label: String,
@@ -18,12 +19,14 @@ pub struct DoctorTool {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DoctorProton {
     pub name: String,
     pub path: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DoctorProvider {
     pub id: String,
     pub configured: bool,
@@ -31,6 +34,7 @@ pub struct DoctorProvider {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DoctorSettings {
     pub ui_language: String,
     pub theme: String,
@@ -47,6 +51,7 @@ pub struct DoctorSettings {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DoctorReport {
     pub app: String,
     pub version: String,
