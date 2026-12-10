@@ -3,6 +3,36 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [2.4.14] - 2026-12-10
+
+### Corrigé
+
+- **Configuration Ludusavi invalide.** Quark régénère
+  `~/.local/share/quark/ludusavi/config.yaml` à chaque lancement : seuls
+  `backup.path`, `restore.path` et une entrée `customGames` pour le jeu lancé
+  sont écrits. Les entrées héritées d'avant 2.4.6 (`winePrefix` ou `installDir` en
+  chaîne, clé `executables`) ne rendent plus le fichier invalide et
+  `ludusavi wrap` ne refuse plus de lancer le jeu. L'ancienne configuration est
+  gardée une fois dans `config.yaml.bak`.
+
+### Modifié
+
+- **Erreur de sauvegarde de secours lisible.** Le message reprend les trois
+  premières lignes non vides de Ludusavi (400 caractères au plus), donc la ligne
+  qui nomme le champ fautif n'est plus perdue. La sortie complète reste dans
+  `~/.local/share/quark/ludusavi.log`.
+- **Écriture atomique.** La configuration est écrite dans un fichier temporaire
+  puis renommée : une coupure ne laisse plus un `config.yaml` tronqué.
+
+### Tests
+
+- **Régénération et schéma.** Tests sur une configuration héritée invalide, un
+  fichier vide, un YAML cassé, une racine en liste, des chemins avec espaces et
+  accents, et deux appels identiques. Test facultatif avec le vrai Ludusavi via
+  `QUARK_TEST_LUDUSAVI`.
+- **Lecture des erreurs.** Un faux exécutable écrit quatre lignes : les trois
+  premières apparaissent dans le message, la quatrième non.
+
 ## [2.4.13] - 2026-12-09
 
 ### Corrigé

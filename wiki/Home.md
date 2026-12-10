@@ -23,6 +23,14 @@ repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
 | **First launch** | **Home** |
 | ![Welcome guide](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/onboarding-en.png) | ![Quark home](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/home-en.png) |
 
+## What's new in 2.4.14
+
+- **Ludusavi config repaired.** Quark regenerates its private Ludusavi
+  configuration at every launch. Entries written by older versions can no
+  longer make Ludusavi reject the file with "The config file is invalid".
+- **Fuller backup errors.** The notice keeps the first three error lines of
+  Ludusavi; the complete output goes to `ludusavi.log`.
+
 ## What's new in 2.4.13
 
 - **Ludusavi tolerant to network failures.** `wrap` and `backup` use
