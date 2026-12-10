@@ -3,6 +3,7 @@
 use crate::config::{Game, Settings};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 pub struct WrapSpec {
     pub executable: PathBuf,
@@ -21,6 +22,16 @@ pub fn config_dir() -> PathBuf {
     crate::config::data_dir().join("ludusavi")
 }
 
+/// Écrit la configuration Ludusavi que Quark passe à `wrap` et `backup`.
+///
+/// Le dossier `data_dir()/ludusavi` est privé à Quark : le fichier est
+/// **régénéré** à chaque appel avec les seules clés dont Quark connaît le type
+/// (`backup.path`, `restore.path`) et une entrée `customGames` pour le jeu
+/// lancé. Les entrées d'anciennes versions ne sont plus conservées : les
+/// versions antérieures à 2.4.6 ont écrit `winePrefix` et `installDir` comme de
+/// simples chaînes et ajouté la clé `executables`, ce que le schéma refuse.
+/// Une seule entrée invalide suffisait
+/// à faire échouer Ludusavi pour tous les jeux (`The config file is invalid`).
 pub fn write_config(
     config_dir: &Path,
     save_root: &Path,
@@ -30,65 +41,33 @@ pub fn write_config(
     std::fs::create_dir_all(config_dir)
         .map_err(|_| "dossier de configuration Ludusavi non créé".to_string())?;
     let path = config_dir.join("config.yaml");
-    let mut config = match std::fs::read(&path) {
-        Ok(contents) => match serde_yaml_ng::from_slice::<serde_yaml_ng::Value>(&contents) {
-            Ok(value) if value.is_mapping() => value,
-            _ => {
-                std::fs::copy(&path, config_dir.join("config.yaml.bak")).map_err(|_| {
-                    "sauvegarde de la configuration Ludusavi impossible".to_string()
-                })?;
-                serde_yaml_ng::Value::Mapping(serde_yaml_ng::Mapping::new())
-            }
-        },
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            serde_yaml_ng::Value::Mapping(serde_yaml_ng::Mapping::new())
-        }
+    let previous = match std::fs::read(&path) {
+        Ok(contents) => Some(contents),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
         Err(_) => return Err("configuration Ludusavi illisible".to_string()),
     };
-    let mapping = config
-        .as_mapping_mut()
-        .ok_or_else(|| "configuration Ludusavi invalide".to_string())?;
-    for key in ["backup", "restore"] {
-        let section = mapping
-            .entry(serde_yaml_ng::Value::from(key))
-            .or_insert_with(|| serde_yaml_ng::Value::Mapping(serde_yaml_ng::Mapping::new()));
-        let section = section
-            .as_mapping_mut()
-            .ok_or_else(|| format!("configuration Ludusavi : « {key} » invalide"))?;
-        section.insert(
+
+    let save_root = save_root.display().to_string();
+    let mut config = serde_yaml_ng::Mapping::new();
+    for section in ["backup", "restore"] {
+        let mut values = serde_yaml_ng::Mapping::new();
+        values.insert(
             serde_yaml_ng::Value::from("path"),
-            serde_yaml_ng::Value::from(save_root.display().to_string()),
+            serde_yaml_ng::Value::from(save_root.clone()),
+        );
+        config.insert(
+            serde_yaml_ng::Value::from(section),
+            serde_yaml_ng::Value::Mapping(values),
         );
     }
-    let games_key = serde_yaml_ng::Value::from("customGames");
-    if !mapping.contains_key(&games_key) {
-        mapping.insert(
-            games_key.clone(),
-            serde_yaml_ng::Value::Sequence(Vec::new()),
-        );
-    }
-    let games = mapping
-        .get_mut(&games_key)
-        .and_then(serde_yaml_ng::Value::as_sequence_mut)
-        .ok_or_else(|| "configuration Ludusavi : « customGames » invalide".to_string())?;
-    let name_key = serde_yaml_ng::Value::from("name");
-    let index = match games.iter().position(|entry| {
-        entry.get("name").and_then(serde_yaml_ng::Value::as_str) == Some(&game.name)
-    }) {
-        Some(index) => index,
-        None => {
-            let mut entry = serde_yaml_ng::Mapping::new();
-            entry.insert(name_key, serde_yaml_ng::Value::from(game.name.clone()));
-            games.push(serde_yaml_ng::Value::Mapping(entry));
-            games.len() - 1
-        }
-    };
-    let entry = games[index]
-        .as_mapping_mut()
-        .ok_or_else(|| "configuration Ludusavi : entrée invalide".to_string())?;
-    // Le schéma Ludusavi attend des listes pour winePrefix et installDir.
-    // Écrire une chaîne, ou le champ inexistant « executables », fait échouer
-    // le chargement de la configuration : Ludusavi sort alors avec le code 2.
+    let mut entry = serde_yaml_ng::Mapping::new();
+    entry.insert(
+        serde_yaml_ng::Value::from("name"),
+        serde_yaml_ng::Value::from(game.name.clone()),
+    );
+    // Le schéma attend une liste pour `winePrefix`, et aucun `installDir` ni
+    // `executables` : ces deux clés n'existent pas et rendent le fichier
+    // invalide.
     entry.insert(
         serde_yaml_ng::Value::from("winePrefix"),
         serde_yaml_ng::Value::Sequence(vec![serde_yaml_ng::Value::from(
@@ -99,11 +78,52 @@ pub fn write_config(
         serde_yaml_ng::Value::from("integration"),
         serde_yaml_ng::Value::from("extend"),
     );
-    entry.remove(serde_yaml_ng::Value::from("installDir"));
-    entry.remove(serde_yaml_ng::Value::from("executables"));
-    let yaml = serde_yaml_ng::to_string(&config)
+    config.insert(
+        serde_yaml_ng::Value::from("customGames"),
+        serde_yaml_ng::Value::Sequence(vec![serde_yaml_ng::Value::Mapping(entry)]),
+    );
+    let yaml = serde_yaml_ng::to_string(&serde_yaml_ng::Value::Mapping(config))
         .map_err(|_| "configuration Ludusavi impossible à sérialiser".to_string())?;
-    std::fs::write(&path, yaml).map_err(|_| "configuration Ludusavi non écrite".to_string())
+
+    if previous.as_deref() != Some(yaml.as_bytes()) {
+        backup_config_once(config_dir, &path, previous.as_deref())?;
+        write_config_atomic(&path, yaml.as_bytes())?;
+    }
+    Ok(())
+}
+
+/// Garde une seule copie de la configuration précédente : la première est
+/// l'état d'origine, une seconde exécution ne doit pas l'écraser.
+fn backup_config_once(
+    config_dir: &Path,
+    path: &Path,
+    previous: Option<&[u8]>,
+) -> Result<(), String> {
+    if previous.is_none() {
+        return Ok(());
+    }
+    let backup = config_dir.join("config.yaml.bak");
+    if backup.exists() {
+        return Ok(());
+    }
+    std::fs::copy(path, backup)
+        .map(|_| ())
+        .map_err(|_| "sauvegarde de la configuration Ludusavi impossible".to_string())
+}
+
+/// Écrit à côté puis renomme : une coupure en cours d'écriture ne laisse pas un
+/// `config.yaml` tronqué à la place de la configuration.
+fn write_config_atomic(path: &Path, contents: &[u8]) -> Result<(), String> {
+    static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+    let unique = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    let temp = path.with_file_name(format!(".config.yaml.{}-{unique}.tmp", std::process::id()));
+    std::fs::write(&temp, contents)
+        .map_err(|_| "configuration Ludusavi impossible à écrire".to_string())?;
+    if std::fs::rename(&temp, path).is_err() {
+        let _ = std::fs::remove_file(&temp);
+        return Err("configuration Ludusavi impossible à remplacer".into());
+    }
+    Ok(())
 }
 
 /// `backup` prend le titre en argument positionnel. `--name` n'existe que
@@ -157,19 +177,28 @@ fn run_backup(executable: &Path, config_dir: &Path, name: &str) -> Result<(), St
     }
     let stderr = String::from_utf8_lossy(&output.stderr);
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let detail = first_nonempty_line(&stderr).or_else(|| first_nonempty_line(&stdout));
-    match detail {
-        Some(line) => Err(format!(
-            "Ludusavi a échoué ({}) : {}",
-            output.status,
-            truncate_chars(line, 200)
-        )),
+    match error_detail(&stdout, &stderr) {
+        Some(detail) => Err(format!("Ludusavi a échoué ({}) : {detail}", output.status)),
         None => Err(format!("Ludusavi a échoué ({})", output.status)),
     }
 }
 
-fn first_nonempty_line(text: &str) -> Option<&str> {
-    text.lines().map(str::trim).find(|line| !line.is_empty())
+/// Les trois premières lignes non vides de stderr (à défaut stdout). Ludusavi
+/// écrit la cause réelle sur la deuxième ligne : « The config file is invalid »
+/// puis le champ fautif. Ne garder que la première cachait la cause.
+fn error_detail(stdout: &str, stderr: &str) -> Option<String> {
+    let text = if stderr.lines().any(|line| !line.trim().is_empty()) {
+        stderr
+    } else {
+        stdout
+    };
+    let lines: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .take(3)
+        .collect();
+    (!lines.is_empty()).then(|| truncate_chars(&lines.join(" | "), 400))
 }
 
 fn truncate_chars(text: &str, max: usize) -> String {
@@ -344,6 +373,176 @@ mod tests {
         )
         .unwrap();
         assert!(root.join("ludusavi/config.yaml.bak").is_file());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    fn write_named_config(dir: &Path, save_root: &Path, name: &str) -> Result<(), String> {
+        let game = Game {
+            id: "test-game".into(),
+            name: name.into(),
+            exe: "/tmp/game.exe".into(),
+            ..Game::default()
+        };
+        write_config(dir, save_root, &game, &Settings::default())
+    }
+
+    /// Vérifie le schéma que Ludusavi attend : chemins en chaînes, `customGames`
+    /// en liste, `winePrefix` en liste de chaînes, et aucune clé inventée.
+    fn assert_valid_config(dir: &Path, expected_root: &Path, expected_name: &str) {
+        let text = std::fs::read(dir.join("config.yaml")).unwrap();
+        let value: serde_yaml_ng::Value = serde_yaml_ng::from_slice(&text).unwrap();
+        let root = expected_root.display().to_string();
+        assert_eq!(value["backup"]["path"].as_str(), Some(root.as_str()));
+        assert_eq!(value["restore"]["path"].as_str(), Some(root.as_str()));
+        let games = value["customGames"].as_sequence().unwrap();
+        assert_eq!(games.len(), 1);
+        let entry = games[0].as_mapping().unwrap();
+        assert_eq!(entry["name"].as_str(), Some(expected_name));
+        let prefixes = entry["winePrefix"].as_sequence().unwrap();
+        assert!(!prefixes.is_empty());
+        assert!(prefixes.iter().all(|prefix| prefix.as_str().is_some()));
+        assert_eq!(entry["integration"].as_str(), Some("extend"));
+        assert!(!entry.contains_key("installDir"));
+        assert!(!entry.contains_key("executables"));
+        let top: Vec<_> = value.as_mapping().unwrap().keys().cloned().collect();
+        assert_eq!(top.len(), 3);
+    }
+
+    #[test]
+    fn une_configuration_anterieure_a_2_4_6_est_entierement_regeneres() {
+        let root = test_dir("ludusavi-heritee");
+        let dir = root.join("ludusavi");
+        std::fs::create_dir_all(&dir).unwrap();
+        let original = r#"# Configuration écrite avant 2.4.6
+backup:
+  path: /tmp/old
+restore:
+  path: /tmp/old
+theme: dark
+customGames:
+- name: Ancien jeu
+  winePrefix: /tmp/lbin/pfx
+  installDir: /tmp/lbin
+  executables:
+  - /tmp/lbin/game.exe
+- name: Autre ancien jeu
+  winePrefix: /tmp/other/pfx
+  installDir: /tmp/other
+  integration: extend
+"#;
+        std::fs::write(dir.join("config.yaml"), original).unwrap();
+        let save_root = root.join("sauvegardes");
+        write_named_config(&dir, &save_root, "Hades").unwrap();
+        assert_valid_config(&dir, &save_root, "Hades");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("config.yaml.bak")).unwrap(),
+            original
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn un_fichier_vide_produit_une_configuration_valide() {
+        let root = test_dir("ludusavi-vide");
+        let dir = root.join("ludusavi");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("config.yaml"), "").unwrap();
+        write_named_config(&dir, &root.join("saves"), "Hades").unwrap();
+        assert_valid_config(&dir, &root.join("saves"), "Hades");
+        assert!(dir.join("config.yaml.bak").is_file());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn un_yaml_casse_ou_une_racine_liste_produisent_une_configuration_valide() {
+        let root = test_dir("ludusavi-casse");
+        let dir = root.join("ludusavi");
+        std::fs::create_dir_all(&dir).unwrap();
+        for original in ["not: [valid", "- pas\n- une\n- table\n"] {
+            std::fs::write(dir.join("config.yaml"), original).unwrap();
+            write_named_config(&dir, &root.join("saves"), "Hades").unwrap();
+            assert_valid_config(&dir, &root.join("saves"), "Hades");
+        }
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn les_chemins_avec_espaces_et_accents_sont_conserves() {
+        let root = test_dir("ludusavi-accents");
+        let dir = root.join("ludusavi");
+        let save_root = root.join("sauvegardes éà ü");
+        write_named_config(&dir, &save_root, "Jeu accentué").unwrap();
+        assert_valid_config(&dir, &save_root, "Jeu accentué");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn deux_appels_identiques_sont_idempotents_et_ne_touchent_pas_la_sauvegarde() {
+        let root = test_dir("ludusavi-idempotent");
+        let dir = root.join("ludusavi");
+        write_named_config(&dir, &root.join("saves"), "Hades").unwrap();
+        let first = std::fs::read(dir.join("config.yaml")).unwrap();
+        std::fs::write(dir.join("config.yaml.bak"), "déjà sauvegardé").unwrap();
+        write_named_config(&dir, &root.join("saves"), "Hades").unwrap();
+        assert_eq!(std::fs::read(dir.join("config.yaml")).unwrap(), first);
+        assert_eq!(
+            std::fs::read_to_string(dir.join("config.yaml.bak")).unwrap(),
+            "déjà sauvegardé"
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_backup_remonte_les_trois_premieres_lignes_derreur() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = test_dir("ludusavi-run-error-lines");
+        let executable = root.join("ludusavi");
+        std::fs::write(
+            &executable,
+            "#!/bin/sh\nprintf '%s\\n' 'Error: The config file is invalid.' 'customGames[1].winePrefix: invalid type' 'troisième ligne' 'quatrième ligne' >&2\nexit 1\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let error = run_backup(&executable, &root, "Hades").unwrap_err();
+        assert!(error.contains("The config file is invalid."), "{error}");
+        assert!(error.contains("customGames[1].winePrefix"), "{error}");
+        assert!(error.contains("troisième ligne"), "{error}");
+        assert!(!error.contains("quatrième ligne"), "{error}");
+        assert!(error.chars().count() <= 450, "{error}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Test facultatif avec le vrai binaire : `QUARK_TEST_LUDUSAVI=/chemin/ludusavi`.
+    #[test]
+    fn la_configuration_generee_est_acceptee_par_le_vrai_ludusavi() {
+        let Ok(executable) = std::env::var("QUARK_TEST_LUDUSAVI") else {
+            return;
+        };
+        let root = test_dir("ludusavi-vrai");
+        let dir = root.join("ludusavi");
+        write_named_config(&dir, &root.join("saves"), "Hades").unwrap();
+        let output = Command::new(executable)
+            .arg("--no-manifest-update")
+            .arg("--config")
+            .arg(&dir)
+            .arg("backup")
+            .arg("--preview")
+            .arg("--force")
+            .arg("--no-cloud-sync")
+            .arg("Hades")
+            .output()
+            .unwrap();
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            !text.to_ascii_lowercase().contains("config file is invalid"),
+            "{text}"
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 }
