@@ -1124,10 +1124,15 @@ fn game_view(state: &AppState, id: &str) -> Result<GameDto, String> {
     ))
 }
 
+/// Prépare la configuration Ludusavi, puis la commande enveloppée. La
+/// configuration est toujours écrite avant `wrap` : une configuration héritée
+/// invalide est ainsi réparée au lancement suivant. Un échec ne bloque pas le
+/// jeu : il démarre sans Ludusavi et la raison part dans `session.log`.
 fn prepare_ludusavi(
     app: &AppHandle,
     game: &Game,
     settings: &Settings,
+    diagnostics: &mut Vec<String>,
 ) -> Option<ludusavi::WrapSpec> {
     let save_root = settings
         .save_root
@@ -1148,6 +1153,7 @@ fn prepare_ludusavi(
     let _ = std::fs::create_dir_all(&save_root);
     let config_dir = ludusavi::config_dir();
     if let Err(error) = ludusavi::write_config(&config_dir, &save_root, game, settings) {
+        diagnostics.push(format!("Ludusavi · configuration impossible : {error}"));
         let _ = app.emit(
             "quark://notice",
             serde_json::json!({
@@ -1315,7 +1321,7 @@ async fn start_game(app: &AppHandle, state: &AppState, id: &str) -> Result<GameD
     if let Some(line) = prelaunch_line {
         diagnostics.push(line);
     }
-    let wrap = prepare_ludusavi(app, &game, &settings);
+    let wrap = prepare_ludusavi(app, &game, &settings, &mut diagnostics);
     let session = session::start_with_wrap(&game, &resolved, &diagnostics, wrap)?;
     let label = resolved.label();
     lock(&state.sessions).insert(
