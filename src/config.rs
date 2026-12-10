@@ -2538,7 +2538,7 @@ impl Library {
                 if installation
                     .prefix
                     .as_deref()
-                    .is_some_and(|prefix| *prefix == auto)
+                    .is_some_and(|prefix| std::path::Path::new(prefix) == auto.as_path())
                     && !auto.join("drive_c").is_dir()
                 {
                     installation.prefix = None;
@@ -2546,7 +2546,10 @@ impl Library {
             }
             if let Some(active) = game.active_installation().cloned() {
                 let auto = prefix_root().join(format!("{}-{}", game.id, active.slug()));
-                if game.prefix.as_deref().is_some_and(|prefix| *prefix == auto)
+                if game
+                    .prefix
+                    .as_deref()
+                    .is_some_and(|prefix| std::path::Path::new(prefix) == auto.as_path())
                     && !auto.join("drive_c").is_dir()
                 {
                     game.prefix = None;

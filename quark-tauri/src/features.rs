@@ -88,7 +88,6 @@ pub async fn save_doctor_report(report: String) -> Option<String> {
     })
     .await
     .ok()
-    .and_then(Result::ok)
     .flatten()
 }
 
