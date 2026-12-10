@@ -20,13 +20,13 @@ remain available without linking a Steam account.
 [Troubleshooting](https://github.com/Matheotaku4/Quark/wiki/Troubleshooting)
 
 The interface is available in French, English, Spanish, German, Portuguese and
-Russian. Screenshots use English.
+Russian. Screenshots use English and Steam artwork.
 
 ## Preview
 
 | Library | Game page |
 | --- | --- |
-| ![Library with a game selected](docs/images/library-en.png) | ![Game page for A Short Hike](docs/images/game-en.png) |
+| ![Library grid with Steam covers](docs/images/library-en.png) | ![Game page for Baldur's Gate 3](docs/images/game-en.png) |
 | **Store:** deals, recommendations and search | **My games:** owned and installed games by store |
 | ![Steam store page](docs/images/store-en.png) | ![My games library](docs/images/my-games-en.png) |
 | **Site search:** optional extensions | **Settings:** full-page navigation and live previews |
