@@ -190,18 +190,6 @@ open pages in your browser.
 - **No bypassing store protections.** Store clients, tokens and entitlements are
   used as published, never circumvented.
 
-## Ce que Quark ne fera jamais
-
-- **Aucun gestionnaire Wine système.** Quark ne remplace ni ne patche le Wine
-  système. Ses builds Proton viennent de Steam ou des releases officielles
-  CachyOS et GE-Proton.
-- **Aucun contournement de DRM, crack ou aide au piratage.** Les protections,
-  activations et licences des boutiques ne sont jamais contournées.
-- **Aucun téléchargement direct de jeu.** Les jeux viennent des boutiques que
-  vous possédez déjà ou des fichiers que vous ajoutez vous-même.
-- **Aucun contournement des protections de boutique.** Les clients, jetons et
-  droits sont utilisés tels que publiés, jamais détournés.
-
 ## Installation
 
 ### AppImage
