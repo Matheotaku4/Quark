@@ -11,7 +11,7 @@ remain available without linking a Steam account.
 
 <p align="center"><sub>Home: continue playing, browse the library, launch in one click.</sub></p>
 
-**Version 2.4.14** · **Linux x86_64** · **MIT licence**
+**Version 2.4.15** · **Linux x86_64** · **MIT licence**
 
 **Website:** [matheotaku4.github.io/Quark](https://matheotaku4.github.io/Quark/) ·
 **Documentation:** [GitHub Wiki](https://github.com/Matheotaku4/Quark/wiki) ·
@@ -33,6 +33,14 @@ Russian. Screenshots use English.
 | ![Opt-in site search extensions](docs/images/site-search-en.png) | ![Appearance settings](docs/images/settings-en.png) |
 | **First launch:** language, theme and startup page | **Home:** continue playing and browse the library |
 | ![Welcome guide](docs/images/onboarding-en.png) | ![Quark home page](docs/images/home-en.png) |
+
+## What's new in 2.4.15
+
+- **Concurrent sessions keep their saves.** Starting a second game no longer
+  removes the first game from the Ludusavi configuration, so the first backup
+  no longer fails with "No info for these games".
+- **Valid entries kept, invalid ones removed.** The list keeps up to 200 valid
+  games and drops entries written before 2.4.6.
 
 ## What's new in 2.4.14
 
@@ -190,27 +198,27 @@ open pages in your browser.
 
 ### AppImage
 
-Download `quark-2.4.14-linux-x86_64.AppImage` and its `.sha256` file from the
+Download `quark-2.4.15-linux-x86_64.AppImage` and its `.sha256` file from the
 [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
 verify and run it:
 
 ```bash
-sha256sum -c quark-2.4.14-linux-x86_64.AppImage.sha256
-chmod +x quark-2.4.14-linux-x86_64.AppImage
-./quark-2.4.14-linux-x86_64.AppImage
+sha256sum -c quark-2.4.15-linux-x86_64.AppImage.sha256
+chmod +x quark-2.4.15-linux-x86_64.AppImage
+./quark-2.4.15-linux-x86_64.AppImage
 ```
 
 Quark updates the AppImage in place from its update dialog, then restarts.
 
 ### Release archive
 
-Download `quark-2.4.14-linux-x86_64.tar.gz` and its `.sha256` file from the
+Download `quark-2.4.15-linux-x86_64.tar.gz` and its `.sha256` file from the
 [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
 verify and unpack it:
 
 ```bash
-sha256sum -c quark-2.4.14-linux-x86_64.tar.gz.sha256
-tar -xzf quark-2.4.14-linux-x86_64.tar.gz
+sha256sum -c quark-2.4.15-linux-x86_64.tar.gz.sha256
+tar -xzf quark-2.4.15-linux-x86_64.tar.gz
 ./quark/quark
 ```
 

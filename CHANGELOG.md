@@ -3,6 +3,27 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [2.4.15] - 2026-12-10
+
+### Corrigé
+
+- **Sessions simultanées.** Lancer un deuxième jeu pendant qu'un premier tourne
+  ne casse plus la sauvegarde Ludusavi du premier. La configuration conserve
+  les entrées valides des autres jeux, plafonnées à 200 entrées, et retire
+  seulement les invalides.
+
+### Tests
+
+- **Sessions simultanées.** Deux jeux lancés à la suite restent tous les deux
+  dans la configuration ; une entrée valide d'un autre jeu est conservée et
+  celle du jeu courant est remplacée.
+- **Entrées héritées et plafond.** Les entrées invalides parmi des entrées
+  valides disparaissent ; 205 entrées plus le jeu courant donnent 200 entrées.
+- **Idempotence.** Deux appels identiques ne modifient pas le fichier et ne
+  recréent pas `config.yaml.bak`.
+- **Vrai Ludusavi.** `QUARK_TEST_LUDUSAVI` vérifie la sauvegarde en aperçu de
+  trois jeux.
+
 ## [2.4.14] - 2026-12-10
 
 ### Corrigé
