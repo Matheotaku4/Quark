@@ -180,9 +180,6 @@ open pages in your browser.
 
 ## What Quark will never do
 
-- **No system Wine manager.** Quark does not replace or patch the system Wine.
-  Its own Proton builds are downloaded from Steam or the official CachyOS and
-  GE-Proton releases.
 - **No DRM removal, cracking or piracy help.** It does not bypass store
   protections, activation or licence checks.
 - **No direct game downloads.** Games come from the stores you already own or
