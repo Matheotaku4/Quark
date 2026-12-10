@@ -15,7 +15,7 @@ repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
 
 | Library | Game page |
 | --- | --- |
-| ![Library with list and game page](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/library-en.png) | ![Game page](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/game-en.png) |
+| ![Library grid with Steam covers](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/library-en.png) | ![Game page for Baldur's Gate 3](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/game-en.png) |
 | **Store** | **My games** |
 | ![Store page](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/store-en.png) | ![My games](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/my-games-en.png) |
 | **Site search** | **Settings** |
@@ -135,8 +135,7 @@ repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
 
 ## About this documentation
 
-- Screenshots come from the `--demo` mode: their covers are deliberately
-  neutral placeholders, not the real game artwork.
+- Screenshots show the demo library with Steam artwork.
 - Epic/GOG accounts and a real graphical server are not available in the build
   environment. Code paths, migrations and errors are tested, but a manual check
   with a real account is still recommended.
