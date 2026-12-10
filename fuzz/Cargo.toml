@@ -1,0 +1,44 @@
+[package]
+name = "quark-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+
+[workspace]
+
+[[bin]]
+name = "artwork_image_size"
+path = "fuzz_targets/artwork_image_size.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "archive_extract_member"
+path = "fuzz_targets/archive_extract_member.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "update_verify_elf"
+path = "fuzz_targets/update_verify_elf.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "unpack_safe_relative"
+path = "fuzz_targets/unpack_safe_relative.rs"
+test = false
+doc = false
+bench = false
+
+[dependencies.quark]
+path = ".."

@@ -8,6 +8,7 @@
 mod extras;
 mod features;
 mod gamepad;
+mod profiles;
 mod proton_manager;
 mod providers;
 mod screenshot;
@@ -483,58 +484,28 @@ fn tool_found(program: &str) -> bool {
     }
 }
 
-fn cli_doctor() -> i32 {
-    println!("Quark {}", env!("CARGO_PKG_VERSION"));
-    println!(
-        "Système : {} {}",
-        std::env::consts::OS,
-        std::env::consts::ARCH
-    );
-    println!(
-        "Affichage : {}",
-        if std::env::var_os("WAYLAND_DISPLAY").is_some() {
-            "Wayland"
-        } else if std::env::var_os("DISPLAY").is_some() {
-            "X11"
-        } else {
-            "aucun (mode console)"
-        }
-    );
-    for (label, program) in [
-        ("python3", "python3"),
-        ("Legendary", "legendary"),
-        ("gogdl", "gogdl"),
-        ("Ludusavi", "ludusavi"),
-        ("GameMode", "gamemoderun"),
-        ("MangoHud", "mangohud"),
-        ("umu-launcher", "umu-run"),
-        ("gamescope", "gamescope"),
-        ("Wine", "wine"),
-    ] {
-        println!(
-            "{label:<14} {}",
-            if tool_found(program) {
-                "trouvé"
-            } else {
-                "absent"
+fn cli_doctor(json: bool) -> i32 {
+    let library = Library::load();
+    let report = quark::diagnostics::DoctorReport::from_library(&library);
+    if json {
+        match report.to_json() {
+            Ok(text) => println!("{text}"),
+            Err(error) => {
+                eprintln!("{error}");
+                return 1;
             }
-        );
-    }
-    let runtimes = proton::detect_runtimes();
-    if runtimes.is_empty() {
-        println!("Proton         aucun runtime détecté");
-    } else {
-        println!("Proton         {} runtime(s)", runtimes.len());
-        for runtime in runtimes.iter().take(8) {
-            println!("  · {}", runtime.name);
         }
+    } else {
+        print!("{}", report.render_text());
     }
     0
 }
 
 fn cli_main(args: &[String]) -> Option<i32> {
     match args.first().map(String::as_str) {
-        Some("--doctor") => Some(cli_doctor()),
+        Some("--doctor") => Some(cli_doctor(
+            args.get(1).is_some_and(|argument| argument == "--json"),
+        )),
         Some("launch") => {
             let query = args[1..].join(" ");
             match cli_launch(&query) {
@@ -2097,15 +2068,28 @@ fn quit_request(app: AppHandle) -> Result<bool, String> {
 
 #[tauri::command]
 fn win_close(window: tauri::Window) {
-    let state = window.app_handle().state::<AppState>();
+    let app = window.app_handle();
+    let state = app.state::<AppState>();
     if lock(&state.library).settings.tray_icon && state.tray_ready.load(Ordering::Relaxed) {
         // Détruire la WebView libère la mémoire du moteur ; la fenêtre est
         // reconstruite depuis tauri.conf.json au clic sur l'icône.
         let _ = window.destroy();
         release_free_memory();
-    } else {
-        let _ = window.close();
+        return;
     }
+    // Une partie ou un installateur en cours ne doit pas être tué par la croix
+    // sans confirmation : même dialogue que Ctrl+Q et le menu du tray.
+    let sessions = lock(&state.sessions).len();
+    let installers = lock(&state.installers).len();
+    if sessions > 0 || installers > 0 {
+        let _ = show_main_window(app);
+        let _ = app.emit(
+            "quark://quit-requested",
+            serde_json::json!({ "sessions": sessions, "installers": installers }),
+        );
+        return;
+    }
+    let _ = window.close();
 }
 
 #[tauri::command]
@@ -2850,28 +2834,13 @@ async fn installer_cancel(state: State<'_, AppState>, id: String) -> Result<(), 
     };
     tauri::async_runtime::spawn_blocking(move || {
         #[cfg(unix)]
-        terminate_group(pid, Duration::from_secs(5));
+        quark::process::terminate_group(pid, Duration::from_secs(5));
         #[cfg(not(unix))]
         let _ = pid;
     })
     .await
     .map_err(|error| error.to_string())?;
     Ok(())
-}
-
-#[cfg(unix)]
-fn terminate_group(pid: i32, grace: Duration) {
-    unsafe {
-        libc::kill(-pid, libc::SIGTERM);
-        let deadline = Instant::now() + grace;
-        while Instant::now() < deadline {
-            if libc::kill(-pid, 0) != 0 {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        libc::kill(-pid, libc::SIGKILL);
-    }
 }
 
 fn finalize_installers(app: &AppHandle) {
@@ -2882,7 +2851,7 @@ fn finalize_installers(app: &AppHandle) {
         .collect();
     #[cfg(unix)]
     for pid in pids {
-        terminate_group(pid, Duration::from_secs(5));
+        quark::process::terminate_group(pid, Duration::from_secs(5));
     }
     #[cfg(not(unix))]
     let _ = pids;
@@ -3186,6 +3155,13 @@ fn main() {
             extras::rawg_search,
             extras::cloud_sync,
             extras::artwork_fetch,
+            profiles::pick_profile_export_path,
+            profiles::pick_profile_import_path,
+            profiles::export_profile,
+            profiles::read_profile,
+            profiles::import_profile,
+            features::doctor_report,
+            features::save_doctor_report,
         ])
         .setup(|app| {
             update::cleanup_stale();
@@ -3213,7 +3189,9 @@ fn main() {
             let _ = register_shortcuts(app.handle(), &settings);
             spawn_extension_refresh(app.handle().clone(), settings.extension_sources.clone());
             spawn_monitor(app.handle().clone());
-            proton_manager::spawn_auto_update(app.handle().clone());
+            if settings.proton_auto_update {
+                proton_manager::spawn_auto_update(app.handle().clone());
+            }
             gamepad::spawn(app.handle().clone());
             Ok(())
         })

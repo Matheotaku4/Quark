@@ -1,0 +1,26 @@
+name: Fuzz
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - artwork_image_size
+          - archive_extract_member
+          - update_verify_elf
+          - unpack_safe_relative
+    steps:
+    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+    - uses: dtolnay/rust-toolchain@nightly
+    - name: Installer cargo-fuzz
+      run: cargo install cargo-fuzz --locked
+    - name: Fuzzer ${{ matrix.target }}
+      working-directory: fuzz
+      run: cargo +nightly fuzz run ${{ matrix.target }} -- -max_total_time=60

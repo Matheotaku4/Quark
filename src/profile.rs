@@ -1,0 +1,795 @@
+//! Profil Quark portable (`.quarkprofile`).
+//!
+//! Un profil contient les réglages portables, les vues enregistrées, les
+//! profils de lancement et les données personnelles des jeux : statut, notes,
+//! favoris, étiquettes, temps de jeu et sessions. Il ne contient **aucun
+//! secret** : les clés API et jetons ne sont jamais sérialisés.
+
+use crate::config::{
+    Game, GameStatus, LaunchProfile, Library, PlaySession, SavedView, Settings, now_ts,
+};
+use crate::providers::Provider;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use std::collections::HashSet;
+
+pub const PROFILE_FORMAT: &str = "quark-profile";
+pub const PROFILE_VERSION: u32 = 1;
+/// Garde-fou de lecture : un profil reste un petit fichier JSON.
+pub const PROFILE_MAX_BYTES: usize = 24 * 1024 * 1024;
+pub const PROFILE_MAX_GAMES: usize = 20_000;
+
+/// Réglages qui voyagent d'une machine à l'autre.
+///
+/// C'est une liste blanche : un champ ajouté plus tard (secret ou chemin
+/// propre à la machine) n'entre pas dans un export sans une décision explicite.
+pub const PORTABLE_SETTINGS: &[&str] = &[
+    "view",
+    "home_sort",
+    "theme",
+    "ui_language",
+    "deck_mode",
+    "detail_tab",
+    "default_tabs",
+    "my_games_list",
+    "ui_compact",
+    "media_volume",
+    "sidebar_width",
+    "grid_tile_width",
+    "game_actions",
+    "language",
+    "country",
+    "default_proton",
+    "default_args",
+    "default_anticheat",
+    "default_launch",
+    "default_proton_log",
+    "default_umu",
+    "default_env",
+    "auto_update",
+    "proton_auto_update",
+    "tray_icon",
+    "screenshot_key",
+    "notify_install_done",
+    "notify_save_done",
+    "notify_session_done",
+    "save_backup_on_start",
+    "cloud_saves",
+    "carousel_auto",
+    "carousel_secs",
+    "home_genre",
+    "home_tag",
+    "home_status",
+    "start_page",
+    "group_by",
+    "library_sort",
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum ImportMode {
+    /// Complète les données manquantes sans écraser ce qui existe.
+    #[default]
+    Merge,
+    /// Remplace les catégories choisies par les valeurs du profil.
+    Replace,
+}
+
+/// Catégories choisies dans l'aperçu d'import.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ImportCategories {
+    pub settings: bool,
+    pub views: bool,
+    pub status: bool,
+    pub notes: bool,
+    pub favorite: bool,
+    pub tags: bool,
+    pub playtime: bool,
+}
+
+impl Default for ImportCategories {
+    fn default() -> Self {
+        Self {
+            settings: true,
+            views: true,
+            status: true,
+            notes: true,
+            favorite: true,
+            tags: true,
+            playtime: true,
+        }
+    }
+}
+
+/// Données personnelles d'un jeu. L'identité de boutique sert à retrouver la
+/// fiche sur une autre machine ; le chemin n'est qu'un dernier recours.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProfileGame {
+    pub name: String,
+    pub steam_app_id: Option<u32>,
+    pub rawg_id: Option<u64>,
+    pub igdb_id: Option<u64>,
+    pub provider: Option<Provider>,
+    pub product_id: Option<String>,
+    pub exe: String,
+    pub status: GameStatus,
+    pub notes: String,
+    pub favorite: bool,
+    pub tags: Vec<String>,
+    pub playtime_secs: u64,
+    pub last_played: Option<i64>,
+    pub sessions: Vec<PlaySession>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Profile {
+    pub format: String,
+    pub version: u32,
+    pub app_version: String,
+    pub exported_at: i64,
+    pub settings: Map<String, Value>,
+    pub saved_views: Vec<SavedView>,
+    pub launch_profiles: Vec<LaunchProfile>,
+    pub games: Vec<ProfileGame>,
+}
+
+impl Default for Profile {
+    fn default() -> Self {
+        Self {
+            format: PROFILE_FORMAT.to_string(),
+            version: PROFILE_VERSION,
+            app_version: env!("CARGO_PKG_VERSION").to_string(),
+            exported_at: now_ts(),
+            settings: Map::new(),
+            saved_views: Vec::new(),
+            launch_profiles: Vec::new(),
+            games: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ExportReport {
+    pub games: usize,
+    pub views: usize,
+    pub settings: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ImportReport {
+    /// Réglages portables appliqués.
+    pub settings: usize,
+    /// Vues enregistrées importées.
+    pub views: usize,
+    /// Profils de lancement importés.
+    pub profiles: usize,
+    pub matched: usize,
+    pub unmatched: Vec<String>,
+    /// Jeux dont le chemin d'exécutable est absent sur cette machine.
+    pub missing_paths: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ProfilePreview {
+    pub app_version: String,
+    pub exported_at: i64,
+    pub settings: usize,
+    pub views: usize,
+    pub profiles: usize,
+    pub games: usize,
+    pub matched: usize,
+    pub unmatched: Vec<String>,
+    pub missing_paths: Vec<String>,
+}
+
+fn portable_settings(settings: &Settings) -> Map<String, Value> {
+    let Ok(Value::Object(all)) = serde_json::to_value(settings) else {
+        return Map::new();
+    };
+    PORTABLE_SETTINGS
+        .iter()
+        .filter_map(|key| {
+            all.get(*key)
+                .map(|value| ((*key).to_string(), value.clone()))
+        })
+        .collect()
+}
+
+fn profile_game(game: &Game) -> ProfileGame {
+    let installation = game.active_installation();
+    ProfileGame {
+        name: game.name.clone(),
+        steam_app_id: game.steam_app_id,
+        rawg_id: game.rawg_id,
+        igdb_id: game.igdb_id,
+        provider: installation.and_then(|item| item.provider),
+        product_id: installation.and_then(|item| item.product_id.clone()),
+        exe: game.exe.clone(),
+        status: game.status,
+        notes: game.notes.clone(),
+        favorite: game.favorite,
+        tags: game.tags.clone(),
+        playtime_secs: game.playtime_secs,
+        last_played: game.last_played,
+        sessions: game.sessions.clone(),
+    }
+}
+
+impl Profile {
+    pub fn from_library(library: &Library) -> Self {
+        Self {
+            format: PROFILE_FORMAT.to_string(),
+            version: PROFILE_VERSION,
+            app_version: env!("CARGO_PKG_VERSION").to_string(),
+            exported_at: now_ts(),
+            settings: portable_settings(&library.settings),
+            saved_views: library.settings.saved_views.clone(),
+            launch_profiles: library.settings.launch_profiles.clone(),
+            games: library.games.iter().map(profile_game).collect(),
+        }
+    }
+
+    pub fn to_json(&self) -> Result<String, String> {
+        serde_json::to_string_pretty(self).map_err(|error| error.to_string())
+    }
+
+    /// Valide un profil avant de l'appliquer. Les tailles sont bornées pour
+    /// qu'un fichier étranger ne puisse pas épuiser la mémoire.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        if text.len() > PROFILE_MAX_BYTES {
+            return Err("Profil trop volumineux.".to_string());
+        }
+        let profile: Self =
+            serde_json::from_str(text).map_err(|error| format!("Profil illisible : {error}"))?;
+        if profile.format != PROFILE_FORMAT {
+            return Err("Ce fichier n'est pas un profil Quark.".to_string());
+        }
+        if profile.version == 0 || profile.version > PROFILE_VERSION {
+            return Err(format!(
+                "Version de profil non prise en charge : {}.",
+                profile.version
+            ));
+        }
+        if profile.games.len() > PROFILE_MAX_GAMES {
+            return Err("Profil trop volumineux.".to_string());
+        }
+        Ok(profile)
+    }
+
+    pub fn load(path: &std::path::Path) -> Result<Self, String> {
+        let metadata = std::fs::metadata(path).map_err(|error| error.to_string())?;
+        if metadata.len() > PROFILE_MAX_BYTES as u64 {
+            return Err("Profil trop volumineux.".to_string());
+        }
+        let text = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
+        Self::parse(&text)
+    }
+
+    pub fn write(&self, path: &std::path::Path) -> Result<(), String> {
+        let text = self.to_json()?;
+        std::fs::write(path, text).map_err(|error| error.to_string())?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+        }
+        Ok(())
+    }
+
+    pub fn preview(&self, library: &Library) -> ProfilePreview {
+        let mut unmatched = Vec::new();
+        let mut missing_paths = Vec::new();
+        let mut matched = 0;
+        for entry in &self.games {
+            match find_game_index(&library.games, entry) {
+                Some(index) => {
+                    matched += 1;
+                    if path_missing(&library.games[index].exe) || path_missing(&entry.exe) {
+                        missing_paths.push(entry.name.clone());
+                    }
+                }
+                None => unmatched.push(entry.name.clone()),
+            }
+        }
+        missing_paths.extend(
+            self.games
+                .iter()
+                .filter(|entry| path_missing(&entry.exe))
+                .map(|entry| entry.name.clone()),
+        );
+        ProfilePreview {
+            app_version: self.app_version.clone(),
+            exported_at: self.exported_at,
+            settings: self.settings.len(),
+            views: self.saved_views.len(),
+            profiles: self.launch_profiles.len(),
+            games: self.games.len(),
+            matched,
+            unmatched: unique(unmatched),
+            missing_paths: unique(missing_paths),
+        }
+    }
+
+    /// Applique le profil à la bibliothèque. L'appelant sauvegarde ensuite.
+    pub fn apply(
+        &self,
+        library: &mut Library,
+        mode: ImportMode,
+        categories: ImportCategories,
+    ) -> Result<ImportReport, String> {
+        let mut report = ImportReport {
+            settings: 0,
+            views: 0,
+            profiles: 0,
+            matched: 0,
+            unmatched: Vec::new(),
+            missing_paths: Vec::new(),
+        };
+        if categories.settings {
+            report.settings = apply_settings(&mut library.settings, &self.settings)?;
+            report.profiles = apply_profiles(
+                &mut library.settings.launch_profiles,
+                &self.launch_profiles,
+                mode,
+            );
+        }
+        if categories.views {
+            report.views = apply_views(&mut library.settings.saved_views, &self.saved_views, mode);
+        }
+        for entry in &self.games {
+            match find_game_index(&library.games, entry) {
+                Some(index) => {
+                    let game = &mut library.games[index];
+                    apply_game(game, entry, mode, categories);
+                    report.matched += 1;
+                    if path_missing(&game.exe) || path_missing(&entry.exe) {
+                        report.missing_paths.push(entry.name.clone());
+                    }
+                }
+                None => report.unmatched.push(entry.name.clone()),
+            }
+        }
+        report.unmatched = unique(report.unmatched);
+        report.missing_paths = unique(report.missing_paths);
+        Ok(report)
+    }
+}
+
+fn unique(values: Vec<String>) -> Vec<String> {
+    let mut seen = HashSet::new();
+    values
+        .into_iter()
+        .filter(|value| !value.trim().is_empty() && seen.insert(value.clone()))
+        .collect()
+}
+
+fn path_missing(path: &str) -> bool {
+    let path = path.trim();
+    path.contains('/') && !std::path::Path::new(path).is_file()
+}
+
+fn find_game_index(games: &[Game], entry: &ProfileGame) -> Option<usize> {
+    if let (Some(provider), Some(product_id)) = (entry.provider, entry.product_id.as_deref())
+        && !product_id.trim().is_empty()
+        && let Some(index) = games.iter().position(|game| {
+            game.installations.iter().any(|installation| {
+                installation.provider == Some(provider)
+                    && installation.product_id.as_deref() == Some(product_id)
+            })
+        })
+    {
+        return Some(index);
+    }
+    if let Some(app_id) = entry.steam_app_id
+        && let Some(index) = games
+            .iter()
+            .position(|game| game.steam_app_id == Some(app_id))
+    {
+        return Some(index);
+    }
+    let name = crate::config::normalized_search(entry.name.trim());
+    if !name.is_empty() {
+        let matches: Vec<usize> = games
+            .iter()
+            .enumerate()
+            .filter(|(_, game)| crate::config::normalized_search(game.name.trim()) == name)
+            .map(|(index, _)| index)
+            .collect();
+        if matches.len() == 1 {
+            return Some(matches[0]);
+        }
+    }
+    if !entry.exe.trim().is_empty() {
+        return games.iter().position(|game| game.exe == entry.exe);
+    }
+    None
+}
+
+fn apply_settings(settings: &mut Settings, values: &Map<String, Value>) -> Result<usize, String> {
+    let previous = settings.clone();
+    let mut current = serde_json::to_value(&*settings).map_err(|error| error.to_string())?;
+    let Some(object) = current.as_object_mut() else {
+        return Err("Réglages du profil invalides.".to_string());
+    };
+    let mut applied = 0;
+    for key in PORTABLE_SETTINGS {
+        if let Some(value) = values.get(*key) {
+            object.insert((*key).to_string(), value.clone());
+            applied += 1;
+        }
+    }
+    let mut next: Settings = serde_json::from_value(current)
+        .map_err(|error| format!("Réglages du profil invalides : {error}"))?;
+    // Les secrets ne sont pas sérialisés : la conversion les a vidés. Ils
+    // restent ceux de la machine d'accueil.
+    next.sgdb_api_key = previous.sgdb_api_key;
+    next.rawg_api_key = previous.rawg_api_key;
+    next.igdb_client_secret = previous.igdb_client_secret;
+    next.nexus_api_key = previous.nexus_api_key;
+    next.steam_api_key = previous.steam_api_key;
+    *settings = next;
+    Ok(applied)
+}
+
+fn apply_views(current: &mut Vec<SavedView>, incoming: &[SavedView], mode: ImportMode) -> usize {
+    let incoming: Vec<SavedView> = incoming
+        .iter()
+        .cloned()
+        .filter_map(SavedView::normalized)
+        .collect();
+    match mode {
+        ImportMode::Replace => {
+            let count = incoming.len();
+            *current = incoming;
+            count
+        }
+        ImportMode::Merge => {
+            let mut count = 0;
+            for view in incoming {
+                let exists = current
+                    .iter()
+                    .any(|saved| saved.name.eq_ignore_ascii_case(&view.name));
+                if !exists {
+                    current.push(view);
+                    count += 1;
+                }
+            }
+            count
+        }
+    }
+}
+
+fn apply_profiles(
+    current: &mut Vec<LaunchProfile>,
+    incoming: &[LaunchProfile],
+    mode: ImportMode,
+) -> usize {
+    let incoming: Vec<LaunchProfile> = incoming
+        .iter()
+        .filter(|profile| !profile.name.trim().is_empty())
+        .cloned()
+        .collect();
+    match mode {
+        ImportMode::Replace => {
+            let count = incoming.len();
+            *current = incoming;
+            count
+        }
+        ImportMode::Merge => {
+            let mut count = 0;
+            for profile in incoming {
+                let exists = current
+                    .iter()
+                    .any(|saved| saved.id == profile.id || saved.name == profile.name);
+                if !exists {
+                    current.push(profile);
+                    count += 1;
+                }
+            }
+            count
+        }
+    }
+}
+
+fn apply_game(
+    game: &mut Game,
+    entry: &ProfileGame,
+    mode: ImportMode,
+    categories: ImportCategories,
+) {
+    if categories.status {
+        match mode {
+            ImportMode::Merge if game.status == GameStatus::None => game.status = entry.status,
+            ImportMode::Replace => game.status = entry.status,
+            ImportMode::Merge => {}
+        }
+    }
+    if categories.notes && (mode == ImportMode::Replace || game.notes.trim().is_empty()) {
+        game.notes = entry.notes.clone();
+    }
+    if categories.favorite {
+        game.favorite = match mode {
+            ImportMode::Merge => game.favorite || entry.favorite,
+            ImportMode::Replace => entry.favorite,
+        };
+    }
+    if categories.tags {
+        match mode {
+            ImportMode::Replace => game.tags = entry.tags.clone(),
+            ImportMode::Merge => {
+                for tag in &entry.tags {
+                    if !game.tags.iter().any(|saved| saved == tag) {
+                        game.tags.push(tag.clone());
+                    }
+                }
+            }
+        }
+    }
+    if categories.playtime {
+        match mode {
+            ImportMode::Replace => {
+                game.sessions = entry.sessions.clone();
+                game.sessions.sort_by_key(|session| session.start);
+                let total: u64 = game.sessions.iter().map(|session| session.secs).sum();
+                game.playtime_secs = entry.playtime_secs.max(total);
+                game.last_played = entry.last_played;
+            }
+            ImportMode::Merge => {
+                for session in &entry.sessions {
+                    match game
+                        .sessions
+                        .iter_mut()
+                        .find(|saved| saved.start == session.start)
+                    {
+                        Some(saved) => saved.secs = saved.secs.max(session.secs),
+                        None => game.sessions.push(session.clone()),
+                    }
+                }
+                game.sessions.sort_by_key(|session| session.start);
+                let total: u64 = game.sessions.iter().map(|session| session.secs).sum();
+                game.playtime_secs = game.playtime_secs.max(total).max(entry.playtime_secs);
+                game.last_played = match (game.last_played, entry.last_played) {
+                    (Some(left), Some(right)) => Some(left.max(right)),
+                    (left, right) => left.or(right),
+                };
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Installation;
+
+    fn game_with_secret(name: &str, exe: &str) -> Game {
+        let mut game = Game::new(name, exe);
+        game.steam_app_id = Some(42);
+        game
+    }
+
+    #[test]
+    fn un_export_ne_contient_aucun_secret() {
+        let mut library = Library::default();
+        library.settings.sgdb_api_key = "sgdb-secret".to_string();
+        library.settings.rawg_api_key = "rawg-secret".to_string();
+        library.settings.igdb_client_secret = "igdb-secret".to_string();
+        library.settings.nexus_api_key = "nexus-secret".to_string();
+        library.settings.steam_api_key = "steam-secret".to_string();
+        library
+            .games
+            .push(game_with_secret("Hades", "/games/hades"));
+
+        let text = Profile::from_library(&library).to_json().unwrap();
+        for secret in [
+            "sgdb-secret",
+            "rawg-secret",
+            "igdb-secret",
+            "nexus-secret",
+            "steam-secret",
+        ] {
+            assert!(!text.contains(secret), "{secret}");
+        }
+        for key in [
+            "sgdb_api_key",
+            "rawg_api_key",
+            "igdb_client_secret",
+            "nexus_api_key",
+            "steam_api_key",
+        ] {
+            assert!(!text.contains(key), "{key}");
+        }
+    }
+
+    #[test]
+    fn un_aller_retour_restaure_statut_temps_et_vues() {
+        let mut source = Library::default();
+        let mut game = game_with_secret("Hades", "/games/hades");
+        game.status = GameStatus::Finished;
+        game.notes = "Excellent".to_string();
+        game.favorite = true;
+        game.tags = vec!["rogue".to_string()];
+        game.record_session(1_000, 3_600);
+        source.games.push(game);
+        source.settings.saved_views.push(SavedView {
+            name: "Terminés".to_string(),
+            ..Default::default()
+        });
+        source.settings.ui_language = crate::config::UiLanguage::English;
+
+        let text = Profile::from_library(&source).to_json().unwrap();
+        let profile = Profile::parse(&text).unwrap();
+        let mut target = Library::default();
+        let mut other = game_with_secret("Hades", "/autre/hades");
+        other.id = "autre".to_string();
+        target.games.push(other);
+
+        let report = profile
+            .apply(
+                &mut target,
+                ImportMode::Replace,
+                ImportCategories::default(),
+            )
+            .unwrap();
+        assert_eq!(report.matched, 1);
+        assert_eq!(target.games[0].status, GameStatus::Finished);
+        assert_eq!(target.games[0].notes, "Excellent");
+        assert_eq!(target.games[0].playtime_secs, 3_600);
+        assert_eq!(target.games[0].tags, vec!["rogue"]);
+        assert!(target.games[0].favorite);
+        assert_eq!(target.settings.saved_views.len(), 1);
+        assert!(matches!(
+            target.settings.ui_language,
+            crate::config::UiLanguage::English
+        ));
+    }
+
+    #[test]
+    fn la_fusion_garde_les_notes_et_reunit_les_etiquettes() {
+        let mut source = Library::default();
+        let mut exported = game_with_secret("Hades", "/games/hades");
+        exported.notes = "profil".to_string();
+        exported.tags = vec!["coop".to_string(), "rogue".to_string()];
+        source.games.push(exported);
+
+        let mut target = Library::default();
+        let mut local = game_with_secret("Hades", "/games/hades");
+        local.notes = "local".to_string();
+        local.tags = vec!["rogue".to_string()];
+        target.games.push(local);
+
+        let profile = Profile::from_library(&source);
+        profile
+            .apply(&mut target, ImportMode::Merge, ImportCategories::default())
+            .unwrap();
+        assert_eq!(target.games[0].notes, "local");
+        assert_eq!(target.games[0].tags, vec!["rogue", "coop"]);
+    }
+
+    #[test]
+    fn le_remplacement_ecrase_les_notes() {
+        let mut source = Library::default();
+        let mut exported = game_with_secret("Hades", "/games/hades");
+        exported.notes = "profil".to_string();
+        source.games.push(exported);
+
+        let mut target = Library::default();
+        let mut local = game_with_secret("Hades", "/games/hades");
+        local.notes = "local".to_string();
+        target.games.push(local);
+
+        let profile = Profile::from_library(&source);
+        profile
+            .apply(
+                &mut target,
+                ImportMode::Replace,
+                ImportCategories::default(),
+            )
+            .unwrap();
+        assert_eq!(target.games[0].notes, "profil");
+    }
+
+    #[test]
+    fn un_jeu_est_retrouve_par_son_identifiant_de_boutique() {
+        let mut profile = Profile::default();
+        profile.games.push(ProfileGame {
+            name: "Nom exporté".to_string(),
+            provider: Some(Provider::Gog),
+            product_id: Some("123".to_string()),
+            ..Default::default()
+        });
+
+        let mut target = Library::default();
+        let mut local = Game::new("Nom local", "/games/local");
+        local.installations.push(Installation {
+            provider: Some(Provider::Gog),
+            product_id: Some("123".to_string()),
+            ..Default::default()
+        });
+        target.games.push(local);
+
+        let report = profile
+            .apply(
+                &mut target,
+                ImportMode::Replace,
+                ImportCategories::default(),
+            )
+            .unwrap();
+        assert_eq!(report.matched, 1);
+        assert!(report.unmatched.is_empty());
+        assert_eq!(target.games[0].status, GameStatus::None);
+    }
+
+    #[test]
+    fn un_jeu_inconnu_est_signale() {
+        let mut source = Library::default();
+        source
+            .games
+            .push(game_with_secret("Inconnu", "/games/inconnu"));
+        let mut target = Library::default();
+        let report = Profile::from_library(&source)
+            .apply(&mut target, ImportMode::Merge, ImportCategories::default())
+            .unwrap();
+        assert_eq!(report.matched, 0);
+        assert_eq!(report.unmatched, vec!["Inconnu"]);
+    }
+
+    #[test]
+    fn un_chemin_absent_est_signale() {
+        let mut source = Library::default();
+        source
+            .games
+            .push(game_with_secret("Hades", "/dossier/qui/n/existe/pas/hades"));
+        let mut target = Library::default();
+        let mut local = game_with_secret("Hades", "/autre/hades");
+        local.id = "local".to_string();
+        target.games.push(local);
+        let report = Profile::from_library(&source)
+            .apply(&mut target, ImportMode::Merge, ImportCategories::default())
+            .unwrap();
+        assert_eq!(report.missing_paths, vec!["Hades"]);
+    }
+
+    #[test]
+    fn un_profil_invalide_est_refuse() {
+        assert!(Profile::parse("{").is_err());
+        assert!(Profile::parse(r#"{"format":"autre","version":1}"#).is_err());
+        assert!(
+            Profile::parse(r#"{"format":"quark-profile","version":99}"#).is_err(),
+            "version future"
+        );
+    }
+
+    #[test]
+    fn les_reglages_machine_ne_sont_pas_exportes() {
+        let mut library = Library::default();
+        library.settings.save_root = Some("/home/moi/saves".to_string());
+        library.settings.default_prefix = Some("/home/moi/prefix".to_string());
+        let profile = Profile::from_library(&library);
+        assert!(!profile.settings.contains_key("save_root"));
+        assert!(!profile.settings.contains_key("default_prefix"));
+        assert!(!profile.settings.contains_key("schema_version"));
+        assert!(profile.settings.contains_key("ui_language"));
+    }
+
+    #[test]
+    fn l_import_des_reglages_garde_les_secrets_locaux() {
+        let mut source = Library::default();
+        source.settings.theme = "nord".to_string();
+        let profile = Profile::from_library(&source);
+        let mut target = Library::default();
+        target.settings.sgdb_api_key = "secret-local".to_string();
+        profile
+            .apply(
+                &mut target,
+                ImportMode::Replace,
+                ImportCategories::default(),
+            )
+            .unwrap();
+        assert_eq!(target.settings.sgdb_api_key, "secret-local");
+        assert_eq!(target.settings.theme, "nord");
+    }
+}

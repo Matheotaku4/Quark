@@ -66,6 +66,33 @@ fn settings_value(settings: &Settings) -> Result<Value, String> {
 }
 
 #[tauri::command]
+pub fn doctor_report(state: State<'_, AppState>) -> Result<Value, String> {
+    let library = lock(&state.library);
+    let report = quark::diagnostics::DoctorReport::from_library(&library);
+    serde_json::to_value(report).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub async fn save_doctor_report(report: String) -> Option<String> {
+    blocking(move || {
+        let Some(path) = rfd::FileDialog::new()
+            .set_title("Exporter le rapport de diagnostic")
+            .set_file_name("quark-diagnostic.json")
+            .add_filter("Rapport Quark", &["json", "txt"])
+            .save_file()
+        else {
+            return Ok(None);
+        };
+        std::fs::write(&path, report).map_err(|error| error.to_string())?;
+        Ok(Some(path.display().to_string()))
+    })
+    .await
+    .ok()
+    .and_then(Result::ok)
+    .flatten()
+}
+
+#[tauri::command]
 pub fn get_settings_raw(state: State<'_, AppState>) -> Result<Value, String> {
     settings_value(&lock(&state.library).settings)
 }

@@ -26,6 +26,10 @@ button{cursor:pointer}
 .pip{position:absolute;top:7px;right:8px;width:7px;height:7px;border-radius:50%;background:var(--accent)}
 .vsep{width:1px;height:20px;background:var(--border);margin:0 8px}
 .wb{width:44px;height:100%;display:grid;place-items:center;color:var(--text-faint)}.wb:hover{background:var(--surface-hover);color:var(--text)}.wb.x:hover{background:var(--danger);color:#fff}
+.offline{flex:none;display:flex;align-items:center;gap:10px;padding:7px 16px;background:color-mix(in srgb,var(--danger) 12%,var(--surface));border-bottom:1px solid var(--border);font-size:12.5px;color:var(--text-dim)}
+.offline b{color:var(--text);font-weight:500}
+.offline-dot{width:8px;height:8px;border-radius:50%;background:var(--danger);flex:none}
+.offline .btn{margin-left:auto}
 .main{position:relative;z-index:1;flex:1;min-height:0;display:grid;grid-template-columns:var(--sidew) 1fr}
 body.grid .main,body:not([data-view=library]) .main{grid-template-columns:1fr}
 body.grid .side,body:not([data-view=library]) .side{display:none}

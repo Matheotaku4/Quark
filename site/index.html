@@ -14,7 +14,7 @@
 <meta property="og:image" content="https://matheotaku4.github.io/Quark/assets/home-en.png">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="assets/quark.png">
-<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Quark","applicationCategory":"GameApplication","operatingSystem":"Linux","softwareVersion":"2.4.17","license":"https://opensource.org/licenses/MIT","offers":{"@type":"Offer","price":"0","priceCurrency":"EUR"},"url":"https://matheotaku4.github.io/Quark/"}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Quark","applicationCategory":"GameApplication","operatingSystem":"Linux","softwareVersion":"2.5.0","license":"https://opensource.org/licenses/MIT","offers":{"@type":"Offer","price":"0","priceCurrency":"EUR"},"url":"https://matheotaku4.github.io/Quark/"}</script>
 <style>
 @font-face{font-family:Archivo;src:url(assets/Archivo-Regular.ttf) format("truetype");font-weight:400;font-display:swap}
 @font-face{font-family:Archivo;src:url(assets/Archivo-Medium.ttf) format("truetype");font-weight:500 600;font-display:swap}
@@ -125,7 +125,7 @@ pre{white-space:pre-wrap;word-break:break-word}
     <h1 data-i="h1"></h1>
     <p class="lead" data-i="lead"></p>
     <div class="cta">
-      <a class="btn p" id="dl" href="https://github.com/Matheotaku4/Quark/releases/latest"><span data-i="dl"></span> <span id="ver">v2.4.17</span></a>
+      <a class="btn p" id="dl" href="https://github.com/Matheotaku4/Quark/releases/latest"><span data-i="dl"></span> <span id="ver">v2.5.0</span></a>
       <a class="btn s" href="#install" data-i="how"></a>
     </div>
     <p class="meta" data-i="fine"></p>
@@ -189,7 +189,7 @@ h1:"Vos jeux. <span>Un seul lanceur.</span>",lead:"Quark réunit jeux locaux, Ep
 dl:"Télécharger",how:"Installation",fine:"Gratuit et open source · licence MIT · Linux x86_64",
 f1:"boutiques, une bibliothèque",f2:"thèmes sombres",f3:"langues d’interface",f4:"télémétrie",
 e1:"L’essentiel",t1:"Tout autour du jeu. Rien devant.",
-nw:"Version",bn:"2.4.17 : liens Proton réparés",fin:"Prêt à lancer ?",finp:"Une AppImage, une bibliothèque, zéro télémétrie. Quark s’efface dès que le jeu démarre.",
+nw:"Version",bn:"2.5.0 : profil portable et mode hors ligne",fin:"Prêt à lancer ?",finp:"Une AppImage, une bibliothèque, zéro télémétrie. Quark s’efface dès que le jeu démarre.",
 c1t:"Une seule bibliothèque",c1:"Dossiers locaux et jeux de boutiques partagent jaquettes, notes, tags, statut et temps de jeu. Un jeu en plusieurs éditions reste une seule entrée, avec ses installations, ses vues enregistrées et ses statistiques.",
 c2t:"Epic, GOG, itch.io",c2:"Connexion directe à Epic, GOG via gogdl, itch.io avec votre clé API. La boutique Steam et la recherche de métadonnées restent disponibles sans compte Steam.",
 c3t:"Proton sans terminal",c3:"Runtime, préfixe, GameMode, MangoHud, gamescope, PRIME et wrapper par jeu, en cases à cocher.",
@@ -214,7 +214,7 @@ h1:"Your games. <span>One quiet launcher.</span>",lead:"Quark gathers local game
 dl:"Download",how:"Install",fine:"Free and open source · MIT licence · Linux x86_64",
 f1:"stores, one library",f2:"dark themes",f3:"interface languages",f4:"telemetry",
 e1:"The essentials",t1:"Everything around the game. Nothing in front of it.",
-nw:"Version",bn:"2.4.17: Proton symlinks repaired",fin:"Ready to play?",finp:"One AppImage, one library, zero telemetry. Quark gets out of the way as soon as the game starts.",
+nw:"Version",bn:"2.5.0: portable profile and offline mode",fin:"Ready to play?",finp:"One AppImage, one library, zero telemetry. Quark gets out of the way as soon as the game starts.",
 c1t:"One library",c1:"Local folders and store games share covers, notes, tags, status and playtime. A game with several editions stays one entry, with its installations, saved views and statistics.",
 c2t:"Epic, GOG, itch.io",c2:"Signs in to Epic directly, uses gogdl for GOG and your API key for itch.io. Steam store discovery and metadata search stay available without a Steam account.",
 c3t:"Proton without a terminal",c3:"Per-game runtime, prefix, GameMode, MangoHud, gamescope, PRIME and wrapper command, in plain checkboxes.",
@@ -240,7 +240,7 @@ fr:{home:"Accueil de Quark avec un jeu récent et la rangée de la bibliothèque
 en:{home:"Quark home screen with a recently played game and the library rail",library:"Library grid with Steam covers",game:"Game page for Baldur's Gate 3","my-games":"Store games on the My games page","site-search":"Multi-site search results grouped by extension site",store:"Steam store with a featured deal",settings:"General settings with theme choices",onboarding:"First launch guide with language and theme"}};
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 let lang=(()=>{try{const s=localStorage.getItem("q-lang");if(s)return s}catch(e){}return "en"})();
-let tab="library",ver="2.4.17";
+let tab="library",ver="2.5.0";
 const img=t=>`assets/${t}-${lang}.webp`;
 function cmd(){const v=ver||"<version>";return `<span class="c"># ${lang==="fr"?"après téléchargement de l’AppImage":"after downloading the AppImage"}</span>
 sha256sum -c quark-${v}-linux-x86_64.AppImage.sha256

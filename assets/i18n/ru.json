@@ -729,7 +729,7 @@
   "téléchargement et vérification de {}": "загрузка и проверка {}",
   "installation de {} et redémarrage…": "установка {} и перезапуск…",
   "{} texture(s) en cache": "{} текстур в кэше",
-  "Mémoire résidente : {}": "Resident memory: {}",
+  "Mémoire résidente : {}": "Резидентная память: {}",
   "il y a 1 mois": "1 месяц назад",
   "il y a {} mois": "{} мес. назад",
   "{} de jeu · {}": "{} сыграно · {}",

@@ -1,11 +1,6 @@
 "use strict";
 // Page Paramètres : 10 onglets, recherche, enregistrement automatique (aucun bouton « Appliquer »).
 
-const L = (fr, en) => {
-  if (app.lang === "fr") return fr;
-  const index = L10N_LANGS.indexOf(app.lang);
-  return index >= 0 ? (L10N[en]?.[index] ?? en) : en;
-};
 const swk = (k, label, hint) => `<div class="sw" data-s="${esc(label + " " + (hint || ""))}"><span>${esc(label)}${hint ? `<small>${esc(hint)}</small>` : ""}</span><input type="checkbox" data-k="${k}" ${getPath(app.cfg, k) ? "checked" : ""}></div>`;
 const selk = (k, label, opts, hint, extra = "") => `<div class="sw" data-s="${esc(label + " " + (hint || ""))}"><span>${esc(label)}${hint ? `<small>${esc(hint)}</small>` : ""}</span><select data-k="${k}" ${extra}>${opts.map(([v, l]) => `<option value="${esc(v)}" ${String(getPath(app.cfg, k) ?? "") === String(v) ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></div>`;
 const rangek = (k, label, min, max, step, hint) => `<div class="sw" data-s="${esc(label + " " + (hint || ""))}"><span>${esc(label)}${hint ? `<small>${esc(hint)}</small>` : ""}</span><span class="rg"><input type="range" data-k="${k}" min="${min}" max="${max}" step="${step}" value="${getPath(app.cfg, k) ?? min}"><output>${getPath(app.cfg, k) ?? min}</output></span></div>`;
@@ -24,6 +19,7 @@ function tabsDef() {
       card(t("nav.library"), selk("view", L("Affichage", "Layout"), [["list", L("Liste", "List")], ["grid", L("Grille", "Grid")]]), swk("ui_compact", t("settings.compact"), t("settings.compactHint")),
         selk("game_actions", L("Boutons d'action du jeu", "Game action buttons"), [["top_right", L("En haut à droite", "Top right")], ["beside_play", L("À côté de Jouer", "Beside Play")]])),
       card(L("Mode Deck", "Deck mode"), selk("deck_mode", L("Manette et plein écran", "Gamepad and fullscreen"), [["auto", L("Automatique", "Automatic")], ["on", L("Toujours", "Always")], ["off", L("Désactivé", "Disabled")]], L("Auto : Steam Deck, gamescope ou première manette connectée.", "Auto: Steam Deck, gamescope or the first connected gamepad."))),
+      card(L("Proton", "Proton"), swk("proton_auto_update", L("Mettre à jour Proton au démarrage", "Update Proton at startup"), L("Télécharge les nouvelles versions CachyOS et GE-Proton.", "Downloads new CachyOS and GE-Proton builds."))),
       card(L("Fiche de jeu", "Game page"), selk("detail_tab", L("Onglet par défaut", "Default tab"), DETAIL_TABS.map(([id, label]) => [id, t(label)]), L("Onglet ouvert quand tu sélectionnes un jeu.", "Tab opened when you select a game."))),
       card(t("x.home"), selk("home_sort", L("Tri du carrousel", "Carousel sort"), [["recent", t("sort.recent")], ["added", t("sort.added")], ["playtime", t("sort.playtime")], ["favorites", t("detail.favorite")]]), swk("carousel_auto", L("Défilement automatique", "Auto advance")), rangek("carousel_secs", L("Intervalle (s)", "Interval (s)"), 3, 30, 1)),
       card(L("Zone de notification", "Notification area"), swk("tray_icon", L("Garder Quark dans la zone de notification", "Keep Quark in the tray"), L("Quark reste accessible dans la zone de notification.", "Keep Quark available from the notification area."))),
@@ -58,6 +54,7 @@ function tabsDef() {
         textk("save_root", t("saves.root"), t("saves.rootHint"), "~/Sauvegardes"),
         `<div class="foot l"><button class="btn sec sm" id="sv-pick-root">${ic("folder")}${esc(t("saves.pickFolder"))}</button><button class="btn sec sm" id="sv-clear-root">${esc(t("saves.clear"))}</button></div>`,
         `<p class="dim">${esc(app.data.ludusaviInstalled ? t("saves.ludusaviDetected") : t("saves.ludusaviMissing"))}</p>`),
+      profileCard(),
     ],
     providers: () => [providersSettings()],
     extensions: () => [extensionsSettings()],
@@ -65,7 +62,8 @@ function tabsDef() {
     disk: () => [card(L("Espace disque", "Disk usage"), `<div id="disk"><button class="btn sm" id="disk-go">${esc(L("Analyser", "Analyze"))}</button></div>`), `<div id="maint"></div>`],
     about: () => [card(t("settings.about"), `<div class="kv"><span>${esc(t("settings.version"))}</span><b>${esc(app.data.version)}</b></div>${app.data.memoryMb ? `<div class="kv"><span>${esc(t("settings.memory"))}</span><b>${app.data.memoryMb} MB</b></div>` : ""}<div class="kv"><span>${esc(t("settings.configPath"))}</span><b class="path">${esc(app.data.configPath)}</b></div><div class="kv"><span>${esc(t("settings.dataDir"))}</span><b class="path">${esc(app.data.dataDir)}</b></div>${app.data.demo ? `<div class="kv"><span>${esc(t("settings.demo"))}</span><b>✓</b></div>` : ""}`,
       swk("auto_update", L("Vérifier les mises à jour au démarrage", "Check for updates at startup")),
-      `<div class="foot l"><button class="btn sec sm" id="ab-upd">${esc(t("x.updates"))}</button><button class="btn sec sm" data-open="${esc(app.data.configPath)}">${esc(t("settings.openFolder"))}</button><button class="btn sec sm" id="ab-reload">${esc(t("settings.reload"))}</button><button class="btn sec sm" id="ab-guide">${esc(L("Revoir le guide", "Review the guide"))}</button><button class="btn sec sm" data-open="https://github.com/Matheotaku4/Quark">GitHub</button></div>`)],
+      `<div class="foot l"><button class="btn sec sm" id="ab-upd">${esc(t("x.updates"))}</button><button class="btn sec sm" data-open="${esc(app.data.configPath)}">${esc(t("settings.openFolder"))}</button><button class="btn sec sm" id="ab-reload">${esc(t("settings.reload"))}</button><button class="btn sec sm" id="ab-guide">${esc(L("Revoir le guide", "Review the guide"))}</button><button class="btn sec sm" data-open="https://github.com/Matheotaku4/Quark">GitHub</button></div>`),
+      card(L("Diagnostic", "Diagnostics"), `<p class="hint">${esc(L("Version, session, pilote graphique, outils et état des fournisseurs. Aucun secret n'est inclus.", "Version, session, graphics driver, tools and provider status. No secret is included."))}</p><pre class="logbox diagbox" id="doctor-out">${esc(L("Aucun rapport généré.", "No report generated."))}</pre><div class="foot l"><button class="btn sec sm" id="doctor-run">${ic("file-text")}${esc(L("Générer le rapport", "Generate report"))}</button><button class="btn sec sm" id="doctor-copy" disabled>${esc(L("Copier", "Copy"))}</button><button class="btn sec sm" id="doctor-save" disabled>${esc(L("Enregistrer", "Save"))}</button></div>`)],
   };
 }
 const STABS = [["appearance", "Général", "General"], ["ingame", "En jeu", "In game"], ["defaults", "Valeurs par défaut", "Game defaults"], ["artworks", "Illustrations", "Artwork"], ["saves", "Sauvegardes", "Saves"], ["providers", "Boutiques & outils", "Stores & tools"], ["extensions", "Extensions", "Extensions"], ["stats", "Statistiques", "Statistics"], ["disk", "Disque", "Disk"], ["about", "À propos", "About"]];
@@ -142,6 +140,52 @@ function renderMaintenance(m) {
     <h4>${esc(t("maint.orphans"))}</h4>${m.prefixes.map(prefix).join("") || `<div class="dim">${esc(t("maint.noOrphans"))}</div>`}
     <h4>${esc(t("maint.missing"))}</h4>${m.missing.map(missing).join("") || `<div class="dim">${esc(t("maint.noMissing"))}</div>`}
     <h4>${esc(t("maint.caches"))}</h4>${m.caches.map(cache).join("") || `<div class="dim">${esc(t("maint.noCaches"))}</div>`}</div>`;
+}
+
+const PF_CATS = [
+  ["settings", () => L("Réglages", "Settings")],
+  ["views", () => L("Vues enregistrées", "Saved views")],
+  ["status", () => L("Statuts", "Statuses")],
+  ["notes", () => L("Notes", "Notes")],
+  ["favorite", () => L("Favoris", "Favorites")],
+  ["tags", () => L("Étiquettes", "Tags")],
+  ["playtime", () => L("Temps de jeu", "Playtime")],
+];
+
+function profileCard() {
+  return card(L("Profil Quark", "Quark profile"),
+    `<p class="hint">${esc(L("Exporte tes réglages, vues, statuts, notes et temps de jeu. Aucun secret n'est inclus.", "Exports your settings, views, statuses, notes and playtime. No secret is included."))}</p>
+    <div class="foot l"><button class="btn sec sm" id="pf-export">${ic("download")}${esc(L("Exporter le profil", "Export profile"))}</button><button class="btn sec sm" id="pf-import">${ic("file-text")}${esc(L("Importer un profil", "Import profile"))}</button></div>`);
+}
+
+async function profileImportModal() {
+  const path = await invoke("pick_profile_import_path");
+  if (!path) return;
+  const p = await invoke("read_profile", { path });
+  const dateText = p.exportedAt ? new Date(p.exportedAt * 1000).toLocaleDateString(locale()) : "—";
+  const names = (items) => `<ul class="pflist">${items.map((name) => `<li>${esc(name)}</li>`).join("")}</ul>`;
+  modal(`<h2>${esc(L("Importer un profil", "Import profile"))}</h2>
+    <p class="desc">${esc(L("Profil du {date} · {games} jeux · {matched} reconnus sur cette machine.", "Profile from {date} · {games} games · {matched} matched on this machine.").replace("{date}", dateText).replace("{games}", p.games).replace("{matched}", p.matched))}</p>
+    <h4>${esc(L("Données à importer", "Data to import"))}</h4>
+    <div class="sw2">${PF_CATS.map(([id, label]) => `<label class="ck"><input type="checkbox" id="pf-cat-${id}" checked><span>${esc(label())}</span></label>`).join("")}</div>
+    <h4>${esc(L("Mode", "Mode"))}</h4>
+    <label class="ck"><input type="radio" name="pf-mode" value="merge" checked><span>${esc(L("Fusionner (garde mes données)", "Merge (keep my data)"))}</span></label>
+    <label class="ck"><input type="radio" name="pf-mode" value="replace"><span>${esc(L("Remplacer les catégories choisies", "Replace the selected categories"))}</span></label>
+    ${p.unmatched.length ? `<h4>${esc(L("Jeux introuvables ici (ignorés)", "Games not found here (skipped)"))}</h4>${names(p.unmatched)}` : ""}
+    ${p.missingPaths.length ? `<h4>${esc(L("Chemins absents à relier", "Missing paths to relink"))}</h4>${names(p.missingPaths)}` : ""}
+    ${foot(L("Importer", "Import"))}`, true);
+  $("#ok").onclick = () => run(async () => {
+    const categories = Object.fromEntries(PF_CATS.map(([id]) => [id, !!$(`#pf-cat-${id}`)?.checked]));
+    const mode = $('input[name="pf-mode"]:checked')?.value || "merge";
+    const report = await invoke("import_profile", { path, mode, categories });
+    app.data = await invoke("reload_library");
+    app.cfg = Object.assign({}, await invoke("get_settings_raw"));
+    setRunning(app.data.running);
+    applySettings();
+    closeModal();
+    renderAll();
+    toast(L("Profil importé : {matched} jeux reconnus.", "Profile imported: {matched} games matched.").replace("{matched}", report.matched));
+  });
 }
 
 function renderSettings() {
@@ -270,6 +314,32 @@ function bindSettings() {
     renderSheetKeepScroll();
     toast(t("ext.removed"));
   })));
+  const doctorRun = $("#doctor-run"); doctorRun && (doctorRun.onclick = () => run(async () => {
+    doctorRun.disabled = true;
+    try {
+      app.doctor = await invoke("doctor_report");
+      $("#doctor-out").textContent = JSON.stringify(app.doctor, null, 2);
+      $("#doctor-copy").disabled = false;
+      $("#doctor-save").disabled = false;
+    } finally { doctorRun.disabled = false; }
+  }));
+  const doctorCopy = $("#doctor-copy"); doctorCopy && (doctorCopy.onclick = () => {
+    if (!app.doctor) return;
+    navigator.clipboard?.writeText(JSON.stringify(app.doctor, null, 2)).catch(() => {});
+    toast(t("pv.copied"));
+  });
+  const doctorSave = $("#doctor-save"); doctorSave && (doctorSave.onclick = () => run(async () => {
+    if (!app.doctor) return;
+    const path = await invoke("save_doctor_report", { report: JSON.stringify(app.doctor, null, 2) });
+    if (path) toast(t("toast.saved"));
+  }));
+  const pfExport = $("#pf-export"); pfExport && (pfExport.onclick = () => run(async () => {
+    const path = await invoke("pick_profile_export_path");
+    if (!path) return;
+    const report = await invoke("export_profile", { path });
+    toast(L("Profil exporté : {games} jeux.", "Profile exported: {games} games.").replace("{games}", report.games));
+  }));
+  const pfImport = $("#pf-import"); pfImport && (pfImport.onclick = () => run(profileImportModal));
   const au = $("#ab-upd"); au && (au.onclick = updatesModal);
   const ar = $("#ab-reload"); ar && (ar.onclick = () => run(async () => { app.data = await invoke("reload_library"); setRunning(app.data.running); app.cfg = Object.assign({}, await invoke("get_settings_raw")); applySettings(); renderAll(); toast(t("toast.saved")); }));
   const ag = $("#ab-guide"); ag && (ag.onclick = onboardingModal);
