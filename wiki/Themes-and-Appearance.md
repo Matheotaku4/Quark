@@ -3,7 +3,7 @@
 > [Home](Home) · [Getting started](Getting-Started) · **Themes and
 > appearance** · [Settings](Settings)
 
-![Appearance in French](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/settings-fr.png)
+![General settings in French](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/settings-fr.png)
 
 ## A full-screen page, not a small dialog
 
@@ -12,13 +12,14 @@ active page is outlined with the accent colour, and each section is separated
 by a title and a rule. The **×** button in the top right closes settings.
 Content scrolls independently of the navigation.
 
-The pages are: **Appearance**, **In game**, **Game defaults**, **Artwork**,
-**Saves**, **Stores & tools**, **Statistics**, **Disk** and **About**. The
+The pages are: **General**, **In game**, **Game defaults**, **Artwork**,
+**Saves**, **Stores & tools**, **Extensions**, **Statistics**, **Disk** and
+**About**. The
 [Settings](Settings) page describes each one.
 
 ## Interface language
 
-**Appearance → Interface language** offers **Français**, **English**,
+**General → Interface language** offers **Français**, **English**,
 **Español**, **Deutsch**, **Português** and **Русский**. The change is
 immediate: the whole interface is rebuilt with the new catalogue, without
 restarting Quark. The choice is stored in `settings.ui_language`.
@@ -32,7 +33,7 @@ Application labels, tooltips, buttons, statuses and error messages are.
 
 ## The built-in themes
 
-The **Appearance → Theme** grid shows a preview of each palette. One click
+The **General → Theme** grid shows a preview of each palette. One click
 applies the theme to the whole interface immediately and saves it.
 
 | Theme | Mood |
@@ -62,7 +63,7 @@ A search extension can also contain a `themes` array. Each entry has an `id`, a
 as the built-in palettes. Colours must use `#RGB` or `#RRGGBB`; any other value
 rejects the whole manifest.
 
-Extension themes appear in the same **Appearance → Theme** grid with an
+Extension themes appear in the same **General → Theme** grid with an
 **Extension** badge. Their identifier is stable:
 `ext:<extension-id>:<theme-id>`. It is stored as a string in
 `settings.theme`, so a theme keeps working after a restart and old built-in
@@ -71,11 +72,11 @@ names such as `catppuccin_mocha` are still read correctly.
 If the selected extension is removed, Quark falls back to the first available
 theme instead of leaving the interface unstyled.
 
-![Appearance in English](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/settings-en.png)
+![General settings in English](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/settings-en.png)
 
 ## Startup page
 
-**Appearance → Startup → Startup page**:
+**General → Startup → Startup page**:
 
 - **Home** (default);
 - **Library**;
@@ -88,7 +89,7 @@ without this field starts on Home.
 
 ## Library display
 
-**Appearance → Library** controls:
+**General → Library** controls:
 
 - the default view, **list** or **grid**;
 - the Home sort: last session, date added or playtime;
@@ -105,7 +106,7 @@ the icon instead of quitting. Left-clicking the icon toggles the window: it open
 Quark when the window is closed or minimised, and closes it back to the icon when
 it is already visible. Right-click opens the menu and closes the application. Desktop notifications can also
 announce the end of an installation, a save backup or a game session. These
-settings are in **Appearance** and **In game**.
+settings are in **General** and **In game**.
 
 The icon uses StatusNotifierItem. KDE, Cinnamon and Xfce support it natively;
 GNOME needs the AppIndicator extension. On environments without a notification
@@ -121,7 +122,7 @@ not change the global theme and is not saved as a separate theme.
 
 To return to the defaults without losing the library:
 
-1. **Settings → Appearance**.
+1. **Settings → General**.
 2. Choose **AMOLED**, **Home** and the **List** view.
 3. If needed, set the language back to French.
 

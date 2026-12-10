@@ -82,7 +82,7 @@ rather than failing. A missing Proton runtime, however, prevents the launch.
 
 ## Language problem
 
-- The interface language is changed in **Settings → Appearance → Interface
+- The interface language is changed in **Settings → General → Interface
   language**.
 - The Steam page language is a separate setting in **Stores & tools**.
 - Game names, tags and personal genres are not translated.

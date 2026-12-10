@@ -10,7 +10,7 @@ sections. A search field above the navigation finds a setting by task (for
 example **cloud saves**, **screenshots** or **disk**) and opens the page that
 contains it. Every change is saved automatically; there is no **Apply** button.
 
-## Appearance
+## General
 
 - **Interface language**: French, English, Spanish, German, Portuguese or Russian, applied immediately.
 - **Theme**: thirteen built-in palettes plus extension themes, applied immediately.
@@ -92,6 +92,17 @@ See [Stores and saves](Stores-and-Saves).
 - **Epic overlay (EOS)**: download and activation.
 
 See [Stores and saves](Stores-and-Saves).
+
+## Extensions
+
+- Paste a public HTTPS manifest URL to enable multi-site search.
+- Each extension lists its sites; **Refresh** fetches it again and **Remove**
+  deletes it.
+- Extensions can also add themes. Quark installs none by default and never
+  downloads a file from a search site.
+
+See [Library and views](Library-and-Views#download-sites) for the search
+dialog.
 
 ## Statistics
 

@@ -27,10 +27,10 @@ Russian. Screenshots use English and Steam artwork.
 | Library | Game page |
 | --- | --- |
 | ![Library grid with Steam covers](docs/images/library-en.png) | ![Game page for Baldur's Gate 3](docs/images/game-en.png) |
-| **Store:** deals, recommendations and search | **My games:** owned and installed games by store |
-| ![Steam store page](docs/images/store-en.png) | ![My games library](docs/images/my-games-en.png) |
-| **Site search:** optional extensions | **Settings:** full-page navigation and live previews |
-| ![Opt-in site search extensions](docs/images/site-search-en.png) | ![Appearance settings](docs/images/settings-en.png) |
+| **Store:** featured deal, most played and search | **My games:** owned and installed games by store |
+| ![Steam store with a featured deal](docs/images/store-en.png) | ![Store games on the My games page](docs/images/my-games-en.png) |
+| **Site search:** results grouped by extension site | **Settings:** language, theme and startup page |
+| ![Multi-site search grouped by extension site](docs/images/site-search-en.png) | ![General settings with theme choices](docs/images/settings-en.png) |
 | **First launch:** language, theme and startup page | **Home:** continue playing and browse the library |
 | ![Welcome guide](docs/images/onboarding-en.png) | ![Quark home page](docs/images/home-en.png) |
 
@@ -162,8 +162,8 @@ Russian. Screenshots use English and Steam artwork.
 
 ### Settings and updates
 
-- Searchable full-page settings: Appearance, In game, Game defaults, Artwork,
-  Saves, Stores & tools, Statistics, Disk and About.
+- Searchable full-page settings: General, In game, Game defaults, Artwork,
+  Saves, Stores & tools, Extensions, Statistics, Disk and About.
 - Game defaults are inherited until a game overrides a field.
 - Statistics include total playtime, current week, streak, twelve-week bars,
   26-week heat map and most played games.
