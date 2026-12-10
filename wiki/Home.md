@@ -23,13 +23,20 @@ repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
 | **First launch** | **Home** |
 | ![Welcome guide](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/onboarding-en.png) | ![Quark home](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/home-en.png) |
 
-## What's new in 2.4.16
+## What's new in 2.4.17
 
-- **Concurrent launches keep their saves.** Two games started almost at the
-  same time no longer erase each other from the Ludusavi configuration. The
-  writes of `config.yaml` are serialized by a process-wide lock.
-- **Same file content.** Order, 200-entry cap, validation and `config.yaml.bak`
-  policy are unchanged from 2.4.15.
+- **Proton archives keep their symlinks.** CachyOS and GE-Proton store the
+  prefix DLLs in `files/lib/wine` and link them into `default_pfx`. Quark now
+  extracts these relative symlinks, so Proton no longer stops with
+  `FileNotFoundError` for `d3d8.dll`, `nvcuda.dll` or another DLL.
+- **Existing builds are repaired.** At startup Quark recreates the known
+  missing links (`d3d8.dll`, `nvcuda.dll`, Internet Explorer, ADO/OLE DB). The
+  Proton manager shows **Incomplete installation** and a **Repair** button.
+  The row stays marked **Update required** after the targeted repair;
+  **Update** downloads the full build and restores every prefix link.
+- **Safer extraction.** A file or folder from an archive can no longer follow
+  a symlink already present at its path. ZIP, TAR and TAR.XZ archives are
+  capped at 32 GiB decompressed and 100,000 entries.
 
 ## What's new in 2.4.15
 

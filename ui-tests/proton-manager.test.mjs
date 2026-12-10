@@ -37,6 +37,65 @@ test("le gestionnaire affiche les quatre canaux Proton", () => {
   assert.match(markup, /proton.installed/);
 });
 
+test("un build incomplet propose une réparation", () => {
+  const context = load();
+  context.app.proton.rows = [
+    { id: "ge", label: "GE-Proton", installed: true, version: "GE-Proton11-17", source: "GitHub", broken: true },
+  ];
+  const markup = vm.runInNewContext("protonRows()", context);
+  assert.match(markup, /proton.broken/);
+  assert.match(markup, /data-proton-repair="ge"/);
+  assert.match(markup, /data-proton-install="ge"/);
+});
+
+test("un ancien build réparé demande une mise à jour", () => {
+  const context = load();
+  context.app.proton.rows = [
+    { id: "ge", label: "GE-Proton", installed: true, version: "GE-Proton11-17", source: "GitHub", broken: false, needsUpdate: true },
+  ];
+  const markup = vm.runInNewContext("protonRows()", context);
+  assert.match(markup, /proton.needsUpdate/);
+  assert.match(markup, /data-proton-install="ge"/);
+  assert.doesNotMatch(markup, /data-proton-repair="ge"/);
+});
+
+test("la réparation partielle renvoie vers la mise à jour", async () => {
+  const context = load();
+  context.app.proton.rows = [
+    { id: "ge", label: "GE-Proton", installed: true, version: "GE-Proton11-17", source: "GitHub", broken: true, needsUpdate: true },
+  ];
+  const toasts = [];
+  context.invoke = async () => ({
+    rows: [
+      { id: "ge", label: "GE-Proton", installed: true, version: "GE-Proton11-17", source: "GitHub", broken: false, needsUpdate: true },
+    ],
+    repaired: 5,
+  });
+  context.toast = (message) => toasts.push(message);
+  context.renderProtonManager = () => {};
+  await context.protonRepair("ge");
+  assert.match(toasts[0], /proton.repairPartial/);
+});
+
+test("la réparation met à jour les lignes", async () => {
+  const context = load();
+  context.app.proton.rows = [
+    { id: "ge", label: "GE-Proton", installed: true, version: "GE-Proton11-17", source: "GitHub", broken: true },
+  ];
+  const toasts = [];
+  context.invoke = async () => ({
+    rows: [
+      { id: "ge", label: "GE-Proton", installed: true, version: "GE-Proton11-17", source: "GitHub", broken: false },
+    ],
+    repaired: 2,
+  });
+  context.toast = (message) => toasts.push(message);
+  context.renderProtonManager = () => {};
+  await context.protonRepair("ge");
+  assert.equal(context.app.proton.rows[0].broken, false);
+  assert.match(toasts[0], /proton.repaired/);
+});
+
 test("le bouton verre de vin est relié à l'action proton", () => {
   const app = readFileSync(new URL("../quark-tauri/ui/app.js", import.meta.url), "utf8");
   assert.match(app, /proton:\s*\(\)\s*=>\s*protonManagerModal\(\)/);

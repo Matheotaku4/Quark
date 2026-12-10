@@ -63,6 +63,7 @@ fn main() {
             "provider_tool_install",
             "proton_manager_status",
             "proton_install",
+            "proton_repair",
             "proton_remove",
             "epic_overlay_status",
             "epic_overlay_install",
