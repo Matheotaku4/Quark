@@ -25,6 +25,12 @@ pub fn config_dir() -> PathBuf {
 /// Nombre maximal d'entrées `customGames` écrites par Quark.
 const MAX_CUSTOM_GAMES: usize = 200;
 
+/// Verrou de processus autour de [`write_config`] : le cycle lire, modifier,
+/// écrire doit être exclusif, sinon deux lancements simultanés partent du même
+/// ancien fichier et le dernier efface l'entrée de l'autre. Il n'est jamais tenu
+/// pendant l'exécution de Ludusavi (`wrap` ou `backup`).
+static CONFIG_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Écrit la configuration Ludusavi que Quark passe à `wrap` et `backup`.
 ///
 /// Le dossier `data_dir()/ludusavi` est privé à Quark : le fichier est
@@ -42,6 +48,10 @@ pub fn write_config(
     game: &Game,
     settings: &Settings,
 ) -> Result<(), String> {
+    // Tenu jusqu'à la fin de la fonction, donc après le renommage atomique.
+    let _config_lock = CONFIG_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     std::fs::create_dir_all(config_dir)
         .map_err(|_| "dossier de configuration Ludusavi non créé".to_string())?;
     let path = config_dir.join("config.yaml");
