@@ -23,6 +23,14 @@ repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
 | **First launch** | **Home** |
 | ![Welcome guide](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/onboarding-en.png) | ![Quark home](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/home-en.png) |
 
+## What's new in 2.4.15
+
+- **Concurrent sessions keep their saves.** Starting a second game no longer
+  removes the first game from the Ludusavi configuration. The first backup no
+  longer fails with "No info for these games".
+- **Valid entries kept.** Up to 200 valid games stay in the configuration;
+  entries written before 2.4.6 are removed.
+
 ## What's new in 2.4.14
 
 - **Ludusavi config repaired.** Quark regenerates its private Ludusavi
