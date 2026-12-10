@@ -152,6 +152,7 @@ impl Default for Profile {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ExportReport {
     pub games: usize,
     pub views: usize,
@@ -159,6 +160,7 @@ pub struct ExportReport {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ImportReport {
     /// Réglages portables appliqués.
     pub settings: usize,
@@ -173,6 +175,7 @@ pub struct ImportReport {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ProfilePreview {
     pub app_version: String,
     pub exported_at: i64,
@@ -761,6 +764,16 @@ mod tests {
             Profile::parse(r#"{"format":"quark-profile","version":99}"#).is_err(),
             "version future"
         );
+    }
+
+    #[test]
+    fn l_apercu_est_serialise_en_camel_case() {
+        let profile = Profile::default();
+        let preview = profile.preview(&Library::default());
+        let json = serde_json::to_value(&preview).unwrap();
+        assert!(json.get("exportedAt").is_some());
+        assert!(json.get("missingPaths").is_some());
+        assert!(json.get("appVersion").is_some());
     }
 
     #[test]
