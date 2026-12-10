@@ -10,7 +10,7 @@
 The library opens as a **list** with the game page on the right, or as a
 **grid** of covers. The grid button in the top bar switches between them; the
 choice is stored in the configuration and can also be changed in
-**Settings → Appearance → Library layout**.
+**Settings → General → Library layout**.
 
 - **List**: one row per game, with a square icon, name, playtime, last use,
   status dot and selection marker. The selected game opens beside the list.
@@ -71,7 +71,7 @@ session, the ProtonDB rating and the native-Linux badge. Below it, the
 added or hours played.
 
 The carousel can advance automatically; the delay is set in
-**Settings → Appearance → Home**. The main button becomes **Stop** while the
+**Settings → General → Home**. The main button becomes **Stop** while the
 game is running.
 
 ## Game page
@@ -101,15 +101,15 @@ per-game runtime, prefix, arguments, environment and compatibility options.
 
 ## Download sites
 
-![Opt-in site search prompt](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/site-search-en.png)
+![Multi-site search grouped by extension site](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/site-search-en.png)
 
 Quark installs no search extension by default. The screenshot shows the
-opt-in prompt displayed until a manifest is added. The banner action with the
-external-link icon opens a search across the sites declared by the manifests
-you added in **Settings → Extensions**. Paste an HTTPS manifest URL to install
-it; the same tab refreshes or removes it. A manifest can describe any public
-site, including sites Quark does not know, with a generic JSON or HTML driver.
-Store cards open the same dialog with the game name already filled in.
+multi-site dialog with the results of two extension sites. Add an HTTPS
+manifest URL in **Settings → Extensions**; the same tab refreshes or removes
+it. A manifest can describe any public site, including sites Quark does not
+know, with a generic JSON or HTML driver. Store cards open the same dialog with
+the game name already filled in. Without an extension, the dialog explains how
+to add one.
 
 - Results are grouped by source. A source that fails shows
   its own message; the other results stay visible.

@@ -21,7 +21,7 @@ To see it again: **Settings → About → Review the guide**.
   controls store descriptions.
 - **Startup page**: Home (default), Library, Store or My games. It is read on the
   next launch, not on every click.
-- Both settings remain available in **Settings → Appearance**.
+- Both settings remain available in **Settings → General**.
 
 ### The release summary
 
@@ -96,7 +96,8 @@ use the **Launch** tab.
 Every page is described in [Settings](Settings). The most useful ones at the
 beginning:
 
-- **Appearance**: language, theme, startup page and home page.
+- **General**: language, theme, startup page and home page.
+- **Extensions**: opt-in manifests for multi-site search.
 - **Game defaults**: global values that games inherit until they customize the
   same field. Changing a default updates every game that still inherits it.
 - **Stores & tools**: accounts, synchronization, Legendary, gogdl and Ludusavi.
