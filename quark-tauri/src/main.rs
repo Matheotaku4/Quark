@@ -349,39 +349,16 @@ fn cli_launch(query: &str) -> Result<(), String> {
     let library = Library::load();
     let game = cli_find_game(&library, query)?.clone();
     let settings = library.settings.clone();
-    drop(library);
-    let mut game = game;
-    game.normalize_installations();
-    if game.exe_missing() {
-        return Err(format!(
-            "{} : exécutable introuvable ({}).",
-            game.name,
-            if game.exe.trim().is_empty() {
-                "aucun chemin défini".to_string()
-            } else {
-                game.exe.clone()
-            }
-        ));
-    }
-    let resolved = proton::resolve_with(
-        &game,
-        &settings,
-        &proton::detect_runtimes(),
-        proton::Tools::detect(),
-    )?;
-    if let Some(prefix) = &resolved.prefix {
-        std::fs::create_dir_all(prefix).map_err(|error| format!("Préfixe Proton : {error}"))?;
-    }
-    let diagnostics =
-        core_providers::connection_diagnostics(None, Some(&game.wine_prefix_path(&settings)));
-    let mut diagnostics = diagnostics;
-    if let Some(line) = enable_epic_overlay_for_launch(&game, &settings) {
-        diagnostics.push(line);
-    }
-    if let Some(line) = session::run_pre_launch_script(&game) {
-        diagnostics.push(line);
-    }
-    let session = session::start(&game, &resolved, &diagnostics)?;
+    let runtimes = proton::detect_runtimes();
+    let plan = prepare_launch(game, settings, library, runtimes)?;
+    let LaunchPlan {
+        game,
+        resolved,
+        diagnostics,
+        wrap,
+        ..
+    } = plan;
+    let session = session::start_with_wrap(&game, &resolved, &diagnostics, wrap)?;
     let pid = session.pid;
     let started = session.started_ts;
     let executable = std::env::current_exe()
@@ -455,6 +432,40 @@ mod cli_tests {
         let error = cli_find_game(&library, "port").unwrap_err();
         assert!(error.contains("Portal"));
         assert!(error.contains("Portal 2"));
+    }
+
+    #[test]
+    fn les_deux_chemins_construisent_la_meme_ligne_de_commande() {
+        let mut game = Game::new("Test", "/bin/sleep");
+        game.proton = ProtonMode::Native;
+        let library = Library::default();
+        let settings = library.settings.clone();
+        // L'interface et `quark launch` passent tous deux par prepare_launch :
+        // seul le stockage de la session change ensuite.
+        let interface =
+            prepare_launch(game.clone(), settings.clone(), library.clone(), Vec::new()).unwrap();
+        let cli = prepare_launch(game, settings, library, Vec::new()).unwrap();
+        assert_eq!(interface.resolved.spec.program, cli.resolved.spec.program);
+        assert_eq!(interface.resolved.spec.args, cli.resolved.spec.args);
+        assert_eq!(interface.resolved.spec.env, cli.resolved.spec.env);
+    }
+
+    #[test]
+    fn un_echec_epic_donne_un_lancement_sans_parametres() {
+        let (parameters, line) = epic_parameters_or_empty(Err(
+            "Legendary absent -AUTH_PASSWORD=secret-epic".to_string(),
+        ));
+        assert!(parameters.is_empty());
+        let line = line.unwrap();
+        assert!(line.contains("Paramètres Epic indisponibles"), "{line}");
+        assert!(!line.contains("secret-epic"), "{line}");
+        assert!(line.contains("-AUTH_PASSWORD=***"), "{line}");
+    }
+
+    #[test]
+    fn un_jeu_non_epic_ne_reclame_aucun_parametre() {
+        let game = Game::new("Local", "/bin/sleep");
+        assert_eq!(epic_launch_parameters(&game), Ok(Vec::new()));
     }
 }
 
@@ -1098,52 +1109,68 @@ fn game_view(state: &AppState, id: &str) -> Result<GameDto, String> {
     ))
 }
 
+/// Résultat de la préparation Ludusavi : la commande enveloppée éventuelle,
+/// les lignes de journal et les notices à afficher dans l'interface.
+struct LudusaviPlan {
+    wrap: Option<ludusavi::WrapSpec>,
+    diagnostics: Vec<String>,
+    notices: Vec<(String, bool)>,
+}
+
+/// Une seule notice de manifeste absent par exécution : sinon chaque lancement
+/// afficherait de nouveau le même avertissement.
+static LUDUSAVI_MANIFEST_NOTICE: AtomicBool = AtomicBool::new(false);
+
 /// Prépare la configuration Ludusavi, puis la commande enveloppée. La
 /// configuration est toujours écrite avant `wrap` : une configuration héritée
 /// invalide est ainsi réparée au lancement suivant. Un échec ne bloque pas le
 /// jeu : il démarre sans Ludusavi et la raison part dans `session.log`.
-fn prepare_ludusavi(
-    app: &AppHandle,
-    game: &Game,
-    settings: &Settings,
-    diagnostics: &mut Vec<String>,
-) -> Option<ludusavi::WrapSpec> {
-    let save_root = settings
+fn prepare_ludusavi(game: &Game, settings: &Settings) -> LudusaviPlan {
+    let mut plan = LudusaviPlan {
+        wrap: None,
+        diagnostics: Vec::new(),
+        notices: Vec::new(),
+    };
+    let Some(save_root) = settings
         .save_root
         .as_deref()
         .map(str::trim)
         .filter(|root| !root.is_empty())
-        .map(|root| PathBuf::from(config::expand_tilde(root)))?;
+        .map(|root| PathBuf::from(config::expand_tilde(root)))
+    else {
+        return plan;
+    };
     let Some(executable) = ludusavi::installed() else {
-        let _ = app.emit(
-            "quark://notice",
-            serde_json::json!({
-                "message": "Ludusavi est absent : les sauvegardes ne seront pas gérées.",
-                "error": true
-            }),
-        );
-        return None;
+        plan.notices.push((
+            "Ludusavi est absent : les sauvegardes ne seront pas gérées.".to_string(),
+            true,
+        ));
+        return plan;
     };
     let _ = std::fs::create_dir_all(&save_root);
     let config_dir = ludusavi::config_dir();
-    if let Err(error) = ludusavi::write_config(&config_dir, &save_root, game, settings) {
-        diagnostics.push(format!("Ludusavi · configuration impossible : {error}"));
-        let _ = app.emit(
-            "quark://notice",
-            serde_json::json!({
-                "message": format!("Configuration Ludusavi impossible : {error}"),
-                "error": true
-            }),
-        );
-        return None;
+    if ludusavi::manifest_missing(&config_dir) {
+        let message = "Manifeste Ludusavi absent : pas de sauvegarde automatique tant qu'il n'est pas téléchargé.";
+        plan.diagnostics.push(message.to_string());
+        if !LUDUSAVI_MANIFEST_NOTICE.swap(true, Ordering::Relaxed) {
+            plan.notices.push((quark::i18n::tr(message), false));
+        }
     }
-    Some(ludusavi::WrapSpec {
+    if let Err(error) = ludusavi::write_config(&config_dir, &save_root, game, settings) {
+        plan.diagnostics
+            .push(format!("Ludusavi · configuration impossible : {error}"));
+        plan.notices
+            .push((format!("Configuration Ludusavi impossible : {error}"), true));
+        return plan;
+    }
+    plan.wrap = Some(ludusavi::WrapSpec {
         executable,
         config_dir,
         title: game.name.clone(),
         save_root,
         pid_file: config::log_dir(&game.id).join("game.pid"),
-    })
+    });
+    plan
 }
 
 enum PrefixInitError {
@@ -1208,23 +1235,64 @@ fn enable_epic_overlay_for_launch(game: &Game, settings: &Settings) -> Option<St
     )
 }
 
-async fn start_game(app: &AppHandle, state: &AppState, id: &str) -> Result<GameDto, String> {
-    if state.demo {
-        return Err("Le lancement est désactivé en mode démonstration.".to_string());
-    }
-    if lock(&state.sessions).contains_key(id) {
-        return Err("Ce jeu est déjà en cours.".to_string());
-    }
-    let (game, settings) = {
-        let library = lock(&state.library);
-        (
-            library
-                .get(id)
-                .cloned()
-                .ok_or_else(|| "Jeu introuvable".to_string())?,
-            library.settings.clone(),
-        )
+/// Plan de lancement commun à l'interface et à `quark launch` : préfixe
+/// Epic, synchronisation cloud, Ludusavi, paramètres d'authentification et
+/// script avant lancement sont préparés une seule fois, au même endroit.
+struct LaunchPlan {
+    game: Game,
+    resolved: proton::Resolved,
+    diagnostics: Vec<String>,
+    wrap: Option<ludusavi::WrapSpec>,
+    notices: Vec<(String, bool)>,
+}
+
+/// Paramètres d'authentification Epic calculés par Legendary. Un jeu non Epic
+/// n'en reçoit aucun ; un échec est signalé sans jamais recopier le jeton.
+fn epic_launch_parameters(game: &Game) -> Result<Vec<String>, String> {
+    let Some(installation) = game.active_installation() else {
+        return Ok(Vec::new());
     };
+    if installation.provider != Some(core_providers::Provider::Epic) {
+        return Ok(Vec::new());
+    }
+    let Some(app_name) = installation
+        .product_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+    else {
+        return Ok(Vec::new());
+    };
+    let parameters =
+        core_providers::legendary::LegendaryAdapter::new().launch_parameters(app_name)?;
+    Ok(parameters
+        .game_parameters
+        .into_iter()
+        .chain(parameters.egl_parameters)
+        .collect())
+}
+
+/// Un échec de Legendary ne bloque pas la partie : le jeu démarre sans
+/// paramètres et la raison devient une ligne de diagnostic, sans le jeton.
+fn epic_parameters_or_empty(result: Result<Vec<String>, String>) -> (Vec<String>, Option<String>) {
+    match result {
+        Ok(parameters) => (parameters, None),
+        Err(error) => (
+            Vec::new(),
+            Some(format!(
+                "Paramètres Epic indisponibles : {}",
+                session::mask_epic_credentials(&error)
+            )),
+        ),
+    }
+}
+
+fn prepare_launch(
+    game: Game,
+    settings: Settings,
+    library: Library,
+    runtimes: Vec<proton::ProtonRuntime>,
+) -> Result<LaunchPlan, String> {
     let mut game = game.effective(&settings);
     game.normalize_installations();
     if game.exe_missing() {
@@ -1238,67 +1306,93 @@ async fn start_game(app: &AppHandle, state: &AppState, id: &str) -> Result<GameD
             }
         ));
     }
-    // Redétecte les runtimes à chaque lancement : Steam peut en avoir ajouté
-    // ou renommé un depuis le démarrage de Quark.
-    let runtimes = proton::detect_runtimes();
-    let resolved = proton::resolve_with(&game, &settings, &runtimes, proton::Tools::detect())?;
+    let mut diagnostics = Vec::new();
+    let mut notices = Vec::new();
+    let (store_parameters, epic_line) = epic_parameters_or_empty(epic_launch_parameters(&game));
+    if let Some(line) = epic_line {
+        diagnostics.push(line);
+    }
+    let resolved = proton::resolve_with_parameters(&game, &settings, &runtimes, &store_parameters)?;
     for warning in &resolved.warnings {
-        let _ = app.emit(
-            "quark://notice",
-            serde_json::json!({ "message": warning, "error": false }),
-        );
+        notices.push((warning.clone(), false));
     }
     if let Some(prefix) = &resolved.prefix {
         std::fs::create_dir_all(prefix).map_err(|error| format!("Préfixe Proton : {error}"))?;
     }
-    let diagnostics =
-        core_providers::connection_diagnostics(None, Some(&game.wine_prefix_path(&settings)));
-    let mut diagnostics = diagnostics;
-    let prefix_line = if extras::cloud_sync_needs_prefix(state, id, settings.cloud_saves) {
-        let prefix_game = game.clone();
-        let prefix_settings = settings.clone();
-        match tauri::async_runtime::spawn_blocking(move || {
-            ensure_prefix_initialized(&prefix_game, &prefix_settings)
-        })
-        .await
-        {
-            Ok(Ok(())) => None,
-            Ok(Err(error)) => Some(format!(
+    diagnostics.extend(core_providers::connection_diagnostics(
+        None,
+        Some(&game.wine_prefix_path(&settings)),
+    ));
+    if settings.cloud_saves && extras::cloud_sync_needs_prefix_in(&library, &game.id, true) {
+        if let Err(error) = ensure_prefix_initialized(&game, &settings) {
+            diagnostics.push(format!(
                 "Synchronisation cloud avant lancement ignorée : préfixe Wine non initialisé ({error})"
-            )),
-            Err(error) => Some(format!(
-                "Synchronisation cloud avant lancement ignorée : préfixe Wine non initialisé ({error})"
-            )),
+            ));
         }
-    } else {
-        None
-    };
-    if let Some(line) = prefix_line {
+    }
+    if let Some(line) = enable_epic_overlay_for_launch(&game, &settings) {
         diagnostics.push(line);
     }
-    let overlay_game = game.clone();
-    let overlay_settings = settings.clone();
-    let overlay_line = tauri::async_runtime::spawn_blocking(move || {
-        enable_epic_overlay_for_launch(&overlay_game, &overlay_settings)
+    diagnostics.extend(session::run_pre_launch_script(&game));
+    if settings.cloud_saves {
+        if let Some(line) = extras::prelaunch_sync_core(&library, &game.id) {
+            if line.contains("impossible") || line.contains("dépassé") {
+                notices.push((line.clone(), true));
+            }
+            diagnostics.push(line);
+        }
+    }
+    let ludusavi = prepare_ludusavi(&game, &settings);
+    diagnostics.extend(ludusavi.diagnostics);
+    notices.extend(ludusavi.notices);
+    Ok(LaunchPlan {
+        game,
+        resolved,
+        diagnostics,
+        wrap: ludusavi.wrap,
+        notices,
+    })
+}
+
+async fn start_game(app: &AppHandle, state: &AppState, id: &str) -> Result<GameDto, String> {
+    if state.demo {
+        return Err("Le lancement est désactivé en mode démonstration.".to_string());
+    }
+    if lock(&state.sessions).contains_key(id) {
+        return Err("Ce jeu est déjà en cours.".to_string());
+    }
+    let (game, settings, library) = {
+        let library = lock(&state.library);
+        (
+            library
+                .get(id)
+                .cloned()
+                .ok_or_else(|| "Jeu introuvable".to_string())?,
+            library.settings.clone(),
+            library.clone(),
+        )
+    };
+    // Redétecte les runtimes à chaque lancement : Steam peut en avoir ajouté
+    // ou renommé un depuis le démarrage de Quark.
+    let runtimes = proton::detect_runtimes();
+    let plan = tauri::async_runtime::spawn_blocking(move || {
+        prepare_launch(game, settings, library, runtimes)
     })
     .await
-    .ok()
-    .flatten();
-    if let Some(line) = overlay_line {
-        diagnostics.push(line);
+    .map_err(|error| error.to_string())??;
+    let LaunchPlan {
+        game,
+        resolved,
+        diagnostics,
+        wrap,
+        notices,
+    } = plan;
+    for (message, error) in notices {
+        let _ = app.emit(
+            "quark://notice",
+            serde_json::json!({ "message": message, "error": error }),
+        );
     }
-    if let Some(line) = session::run_pre_launch_script(&game) {
-        diagnostics.push(line);
-    }
-    let prelaunch_line = if settings.cloud_saves {
-        extras::prelaunch_sync(app, state, id).await
-    } else {
-        None
-    };
-    if let Some(line) = prelaunch_line {
-        diagnostics.push(line);
-    }
-    let wrap = prepare_ludusavi(app, &game, &settings, &mut diagnostics);
     let session = session::start_with_wrap(&game, &resolved, &diagnostics, wrap)?;
     let label = resolved.label();
     lock(&state.sessions).insert(
