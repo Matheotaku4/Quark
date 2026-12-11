@@ -1370,6 +1370,9 @@ pub struct LaunchOptions {
     pub prime: bool,
     /// Commande wrapper : `%command%` y est remplacé par la commande du jeu.
     pub wrapper: String,
+    /// Script exécuté dans un shell avant le lancement du jeu (vide = aucun).
+    /// Sert par exemple à changer la disposition du clavier avec `setxkbmap`.
+    pub pre_launch_script: String,
 }
 
 impl Default for LaunchOptions {
@@ -1384,6 +1387,7 @@ impl Default for LaunchOptions {
             gamescope_fps: 0,
             prime: false,
             wrapper: String::new(),
+            pre_launch_script: String::new(),
         }
     }
 }
@@ -1397,6 +1401,7 @@ impl LaunchOptions {
             || self.gamescope
             || self.prime
             || !self.wrapper.trim().is_empty()
+            || !self.pre_launch_script.trim().is_empty()
     }
 
     /// Résolution gamescope, bornée pour ne jamais produire `0`.
@@ -1821,6 +1826,10 @@ impl Game {
             ),
             ("launch.prime", self.launch.prime == launch.prime),
             ("launch.wrapper", self.launch.wrapper == launch.wrapper),
+            (
+                "launch.pre_launch_script",
+                self.launch.pre_launch_script == launch.pre_launch_script,
+            ),
             ("env", envs_equal(&self.env, &settings.default_env)),
             ("tabs", self.tabs == settings.default_tabs),
         ]

@@ -159,4 +159,9 @@ const L10N = {
   "Proton": ["Proton", "Proton", "Proton", "Proton"],
   "Update Proton at startup": ["Actualizar Proton al iniciar", "Proton beim Start aktualisieren", "Atualizar o Proton ao iniciar", "Обновлять Proton при запуске"],
   "Downloads new CachyOS and GE-Proton builds.": ["Descarga nuevas versiones de CachyOS y GE-Proton.", "Lädt neue CachyOS- und GE-Proton-Versionen herunter.", "Transfere novas versões de CachyOS e GE-Proton.", "Загружает новые сборки CachyOS и GE-Proton."],
+  "Pre-launch script": ["Script antes del lanzamiento", "Skript vor dem Start", "Script antes do lançamento", "Скрипт перед запуском"],
+  "US keyboard (QWERTY)": ["Teclado US (QWERTY)", "US-Tastatur (QWERTY)", "Teclado US (QWERTY)", "Клавиатура US (QWERTY)"],
+  "FR keyboard (AZERTY)": ["Teclado FR (AZERTY)", "FR-Tastatur (AZERTY)", "Teclado FR (AZERTY)", "Клавиатура FR (AZERTY)"],
+  "Runs before the game, for example setxkbmap fr.": ["Se ejecuta antes del juego, por ejemplo setxkbmap fr.", "Läuft vor dem Spiel, zum Beispiel setxkbmap fr.", "Executado antes do jogo, por exemplo setxkbmap fr.", "Запускается до игры, например setxkbmap fr."],
+  "local file": ["archivo local", "lokale Datei", "arquivo local", "локальный файл"],
 };

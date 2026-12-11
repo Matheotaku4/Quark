@@ -282,17 +282,6 @@ pub(crate) fn sync_cloud_after_install(app: &AppHandle, id: &str) {
     }
 }
 
-fn achievement_source(state: &AppState, id: &str) -> Result<(Provider, String), String> {
-    let library = lock(&state.library);
-    if library.get(id).is_none() {
-        return Err("Jeu introuvable.".to_string());
-    }
-    let record = provider_record(&library, id).ok_or_else(|| {
-        "Les succès sont disponibles pour les jeux de boutique installés.".to_string()
-    })?;
-    Ok((record.key.provider, record.key.product_id.clone()))
-}
-
 fn fetch_achievement_info(
     provider: Provider,
     product: String,
@@ -318,20 +307,12 @@ fn fetch_achievement_info(
     Ok(info)
 }
 
-#[tauri::command]
-pub async fn game_achievements(
-    state: State<'_, AppState>,
-    id: String,
-) -> Result<AchievementsDto, String> {
-    let (provider, product) = achievement_source(&state, &id)?;
-    let result =
-        tauri::async_runtime::spawn_blocking(move || fetch_achievement_info(provider, product))
-            .await
-            .map_err(|error| error.to_string())??;
-    Ok(AchievementsDto {
+fn achievements_dto(mut result: achievements::AchievementInfo, source: &str) -> AchievementsDto {
+    result.normalize();
+    AchievementsDto {
         total: result.total,
         unlocked: result.unlocked,
-        provider: format!("{provider:?}").to_lowercase(),
+        provider: source.to_string(),
         // Les succès arrivent triés par rareté : le plus courant d'abord, puis
         // les débloqués, puis le nom.
         rows: achievements::sorted_rows(&result.rows)
@@ -352,7 +333,46 @@ pub async fn game_achievements(
                     .or(row.icon_url),
             })
             .collect(),
-    })
+    }
+}
+
+#[tauri::command]
+pub async fn game_achievements(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<AchievementsDto, String> {
+    let (game, source) = {
+        let library = lock(&state.library);
+        let game = library
+            .get(&id)
+            .cloned()
+            .ok_or_else(|| "Jeu introuvable.".to_string())?;
+        let source = provider_record(&library, &id)
+            .map(|record| (record.key.provider, record.key.product_id.clone()));
+        (game, source)
+    };
+    // Le fichier local est prioritaire : il est propre à cette installation et
+    // l'utilisateur l'a préparé exprès.
+    let local = tauri::async_runtime::spawn_blocking(move || quark::achievements_file::load(&game))
+        .await
+        .map_err(|error| error.to_string())??;
+    if let Some(info) = local {
+        return Ok(achievements_dto(info, "local"));
+    }
+    let Some((provider, product)) = source else {
+        return Err(
+            "Aucun succès à afficher : ajoute achievements/achievements.ini au dossier du jeu, ou relie une boutique."
+                .to_string(),
+        );
+    };
+    let result =
+        tauri::async_runtime::spawn_blocking(move || fetch_achievement_info(provider, product))
+            .await
+            .map_err(|error| error.to_string())??;
+    Ok(achievements_dto(
+        result,
+        &format!("{provider:?}").to_lowercase(),
+    ))
 }
 
 struct MediaFetch {

@@ -131,6 +131,42 @@ pub fn start(game: &Game, resolved: &Resolved, diagnostics: &[String]) -> Result
     start_with_wrap(game, resolved, diagnostics, None)
 }
 
+/// Exécute le script d'avant-lancement, s'il est défini, et attend sa fin.
+///
+/// Le script tourne dans le dossier du jeu, avec l'environnement courant. Un
+/// échec n'empêche pas le lancement : il revient comme ligne de diagnostic
+/// pour le journal et la notification, comme le fait Heroic.
+pub fn run_pre_launch_script(game: &Game) -> Option<String> {
+    let script = game.launch.pre_launch_script.trim();
+    if script.is_empty() {
+        return None;
+    }
+    let mut command = Command::new("/bin/sh");
+    command.arg("-c").arg(script);
+    if let Some(dir) = game.exe_path().parent().filter(|dir| dir.is_dir()) {
+        command.current_dir(dir);
+    }
+    match command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+    {
+        Ok(output) if output.status.success() => {
+            Some("Script avant lancement exécuté.".to_string())
+        }
+        Ok(output) => Some(format!(
+            "Script avant lancement : {}",
+            output
+                .status
+                .code()
+                .map(|code| format!("code {code}"))
+                .unwrap_or_else(|| "arrêté par un signal".to_string())
+        )),
+        Err(error) => Some(format!("Script avant lancement impossible : {error}")),
+    }
+}
+
 pub fn start_with_wrap(
     game: &Game,
     resolved: &Resolved,
@@ -779,5 +815,24 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         let err = read_log_tail(&path, 10).unwrap_err();
         assert!(err.contains("illisible"), "{err}");
+    }
+
+    #[test]
+    fn un_script_avant_lancement_vide_ne_fait_rien() {
+        let game = Game::new("Jeu", "/tmp/jeu.exe");
+        assert_eq!(run_pre_launch_script(&game), None);
+    }
+
+    #[test]
+    fn un_script_avant_lancement_est_execute_et_son_echec_est_signale() {
+        let mut game = Game::new("Jeu", "/tmp/jeu.exe");
+        game.launch.pre_launch_script = "exit 0".to_string();
+        assert_eq!(
+            run_pre_launch_script(&game).as_deref(),
+            Some("Script avant lancement exécuté.")
+        );
+        game.launch.pre_launch_script = "exit 3".to_string();
+        let line = run_pre_launch_script(&game).unwrap();
+        assert!(line.contains("code 3"), "{line}");
     }
 }

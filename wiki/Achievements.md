@@ -28,6 +28,25 @@ progress. Icons are cached locally.
 
 An achievement unlocked during the session can carry a **session** badge.
 
+## Achievements file
+
+A game can carry its own list in `achievements/achievements.ini`, next to its
+ executable:
+
+```ini
+[ACH_1]
+Name=First step
+Description=Finish the first level.
+Percent=12.5
+Hidden=1
+Unlocked=1
+```
+
+Quark reads `Name`, `Description`, `Percent` and `Unlocked`. For a locked
+achievement it uses `<key>_locked.jpg`; for an unlocked one, `<key>.jpg`. The
+local file takes priority over Epic or GOG. A game with no store link can
+therefore show achievements.
+
 ## Local achievements API
 
 A game or script can report an unlock through the small local server:

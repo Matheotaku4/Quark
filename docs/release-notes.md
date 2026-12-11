@@ -1,56 +1,45 @@
-# Quark 2.5.0 — reliable core and living library
+# Quark 2.5.1 — pre-launch scripts and local achievements
 
 <!-- release-gallery:start -->
 <!-- release-gallery:end -->
 
-## Move your library to a new machine
+## Run a command before the game
 
-**Settings → Saves** now has **Export profile** and **Import profile**. A
-`.quarkprofile` file keeps portable settings, saved views, launch profiles and
-the personal side of every game: status, notes, favorites, tags, playtime and
-sessions. Import shows a preview, lets you choose the categories and offers
-merge or replace. Games are matched by store id first, then by Steam id, then by
-name, so a new PC or Steam Deck finds them without the old paths. Missing paths
-are listed so you can relink them.
+Each game now has a **Pre-launch script** field in its Proton settings. Quark
+runs it with `sh -c` in the game folder before the game starts.
 
-No API key, token or machine path is written to the profile. In merge mode your
-local notes and playtime stay, and tags are combined.
+Two presets fill the field for the common keyboard case:
 
-## Know when you are offline
+- **US keyboard (QWERTY)** writes `setxkbmap us`.
+- **FR keyboard (AZERTY)** writes `setxkbmap fr`.
 
-A global **Offline** banner appears on a network failure. It explains that some
-features are unavailable, offers **Retry** to reload every failed panel, and
-clears itself when the connection returns. The local library and game launch
-keep working.
+The same field is available for game defaults in **Settings → Defaults**. A
+script that fails does not block the launch: the exit code goes to the session
+log.
 
-## Copy a clear diagnostic report
+## Read achievements from the game folder
 
-**Settings → About** has a **Diagnostics** card. It shows the version, session,
-GPU and driver, detected tools, Proton runtimes and provider status. You can
-copy the report or save it as JSON. `quark --doctor --json` prints the same
-report for scripts. Secrets are never included and personal paths are shortened
-to `~`.
+A game can now provide its own achievement list in
+`achievements/achievements.ini`:
 
-## Smaller fixes
+```ini
+[ACH_1]
+Name=First step
+Description=Finish the first level.
+Percent=12.5
+Hidden=1
+Unlocked=1
+```
 
-- **Proton at startup** is now a setting in General. It stays on by default.
-- **Closing Quark** with a game or an installer running asks first. Installers
-  get five seconds to stop before `SIGKILL`.
-- **Store installs** are refused before download when free disk space is too
-  low.
-- **Unicode titles** no longer break when an edition suffix is removed.
-- **Translations** for es, de, pt and ru lose the last English leftovers.
-
-## Quality
-
-- MSRV is Rust 1.89 and has its own CI job.
-- Nightly fuzzing covers the artwork, tar, ELF and zip-path parsers.
-- `docs/unsafe-audit.md` lists every `unsafe` block with its invariant.
-- A new integration test exports a profile to disk and imports it back.
+Each section becomes a row with its name, description, rarity and unlock state.
+Quark looks for `<key>.jpg` for an unlocked achievement and
+`<key>_locked.jpg` for a locked one. The local file takes priority over the
+store source, so a game without Epic or GOG can show achievements in the same
+tab.
 
 ## Checks
 
-- `cargo test --locked`: 495 tests pass, 5 ignored.
-- `node --test ui-tests/*.test.mjs`: 77 tests pass.
+- `cargo test --locked` covers the INI parser and the pre-launch command.
+- `node --test ui-tests/*.test.mjs` covers the presets and the local label.
 - `cargo fmt --check`, clippy `-D warnings` and `tools/check-version.sh` pass.
 - The Tauri crate is compiled by CI with WebKitGTK.

@@ -4,6 +4,7 @@
 //! Proton, sessions et sauvegardes.
 
 pub mod achievements_bridge;
+pub mod achievements_file;
 pub mod archive;
 pub mod artwork;
 pub mod config;
