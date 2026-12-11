@@ -340,6 +340,46 @@ function wireVisibility() {
   });
 }
 
+/// Remplit les illustrations absentes. Au démarrage, le travail est silencieux
+/// (plusieurs jeux peuvent être corrigés d'un coup) ; après un import ou un
+/// scan, l'interface annonce le nombre de fiches complétées.
+async function backfillArtwork(silent = true) {
+  if (app.data?.demo) return 0;
+  try {
+    const updated = await invoke("backfill_artwork");
+    if (Array.isArray(updated) && updated.length) {
+      updated.forEach(setGame);
+      renderList();
+      if (app.view === "library") renderSheet();
+      if (!silent) toast(t("artwork.filled", { n: updated.length }));
+    }
+    return Array.isArray(updated) ? updated.length : 0;
+  } catch { return 0; }
+}
+
+/// Aide proposée quand un lancement échoue ou quand le jeu s'arrête aussitôt.
+/// Un seul endroit pour le journal, la vérification, Proton et ProtonDB.
+function launchHelpModal(failure) {
+  const failureId = failure.id;
+  const name = failure.name || "";
+  modal(`<h2>${esc(t("launch.helpTitle"))}</h2>
+    <p class="desc">${esc([name, failure.message].filter(Boolean).join(" · "))}</p>
+    <p class="hint">${esc(t("launch.helpHint"))}</p>
+    <div class="foot l">
+      <button class="btn sec sm" data-help-log>${ic("file-text")}${esc(t("launch.helpLog"))}</button>
+      <button class="btn sec sm" data-help-verify>${ic("search")}${esc(t("launch.helpVerify"))}</button>
+      <button class="btn sec sm" data-help-proton>${ic("wine")}${esc(t("launch.helpProton"))}</button>
+      <button class="btn sec sm" data-open="https://www.protondb.com/search?q=${esc(encodeURIComponent(name))}">${ic("ext")}${esc(t("launch.helpProtonDB"))}</button>
+    </div>
+    <div class="foot"><button class="btn" data-act="close">${esc(t("launch.helpClose"))}</button></div>`, true);
+  const log = $("[data-help-log]");
+  log && (log.onclick = () => { app.sel = failureId; closeModal(); logModal(); });
+  const verify = $("[data-help-verify]");
+  verify && (verify.onclick = () => { closeModal(); run(async () => maintCheckModal(await invoke("game_verify", { id: failureId }))); });
+  const proton = $("[data-help-proton]");
+  proton && (proton.onclick = () => { closeModal(); protonManagerModal(); });
+}
+
 async function resolveMissingIds() {
   if (app.idsBusy || app.data?.demo) return;
   app.idsBusy = true;
@@ -353,6 +393,7 @@ async function resolveMissingIds() {
   } catch {} finally { app.idsBusy = false; }
 }
 function wireWindow() {
+  window.addEventListener("resize", updateRoundedWindow);
   const d = $("#top");
   d.addEventListener("mousedown", (e) => e.button === 0 && !e.target.closest("button,input") && invoke("win_start_drag", {}));
   d.addEventListener("dblclick", (e) => !e.target.closest("button,input") && invoke("win_toggle_maximize", {}));
@@ -407,6 +448,11 @@ async function boot() {
     }
     if (document.querySelector("#proton-rows")) renderProtonManager();
   });
+  await listen("quark://launch-failed", (e) => {
+    const failure = e.payload || {};
+    if (failure.id) { app.running.delete(failure.id); renderList(); }
+    launchHelpModal(failure);
+  });
   await listen("quark://notice", (e) => toast(e.payload.message, !!e.payload.error));
   await listen("quark://screenshot-saved", (e) => toast(t("toast.screenshot", { path: e.payload.path })));
   await listen("quark://extensions-updated", async () => {
@@ -418,6 +464,7 @@ async function boot() {
   setInterval(tick, 1000);
   setInterval(() => { if (document.hidden) return; run(async () => { setRunning(await invoke("running_games")); if (app.view === "library") renderList(); }); }, 15000);
   setTimeout(resolveMissingIds, 2500);
+  setTimeout(() => backfillArtwork(true), 5000);
   if (app.cfg.onboarding_done && !(app.cfg.save_root || "").trim() && !localStorage.getItem("quark.savesFirstRun")) {
     localStorage.setItem("quark.savesFirstRun", "1");
     setTimeout(savesFirstRunModal, 900);

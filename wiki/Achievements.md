@@ -44,10 +44,18 @@ Unlocked=1
 
 Quark reads `Name`, `Description`, `Percent`, `Hidden` and `Unlocked`. `Percent`
 accepts a dot or a comma as the decimal separator. `Unlocked` is true for `1`,
-`true`, `yes` or `oui` (case does not matter). For a locked achievement Quark
-uses `<key>_locked.jpg`; for an unlocked one, `<key>.jpg` (256 × 256 pixels).
-The local file takes priority over Epic or GOG. A game with no store link can
-therefore show achievements.
+`true`, `yes` or `oui` (case does not matter). Quark also accepts `Achieved`,
+`Earned`, `UnlockTime`, `CurProgress` and `MaxProgress`. For a locked
+achievement Quark uses `<key>_locked.jpg`; for an unlocked one, `<key>.jpg`
+(256 × 256 pixels). The local file takes priority over Epic or GOG. A game with
+no store link can therefore show achievements.
+
+Goldberg/GBE packs work too: `steam_settings/achievements.json` or
+`achievements.json` with `name`, `displayName`, `description`, `icon` and
+`icongray`. Icons are matched without case or separators and copied into the
+local artwork cache. The unlock state written by the emulator in the Proton
+prefix (`Goldberg SteamEmu Saves`, `GSE Saves`, CODEX, RUNE) or next to the
+definitions is merged with the definitions.
 
 ## Local achievements API
 

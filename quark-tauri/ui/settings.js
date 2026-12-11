@@ -19,6 +19,7 @@ function tabsDef() {
       card(t("nav.library"), selk("view", L("Affichage", "Layout"), [["list", L("Liste", "List")], ["grid", L("Grille", "Grid")]]), swk("ui_compact", t("settings.compact"), t("settings.compactHint")),
         selk("game_actions", L("Boutons d'action du jeu", "Game action buttons"), [["top_right", L("En haut à droite", "Top right")], ["beside_play", L("À côté de Jouer", "Beside Play")]])),
       card(L("Mode Deck", "Deck mode"), selk("deck_mode", L("Manette et plein écran", "Gamepad and fullscreen"), [["auto", L("Automatique", "Automatic")], ["on", L("Toujours", "Always")], ["off", L("Désactivé", "Disabled")]], L("Auto : Steam Deck, gamescope ou première manette connectée.", "Auto: Steam Deck, gamescope or the first connected gamepad."))),
+      card(L("Fenêtre", "Window"), swk("rounded_corners", t("settings.rounded"), t("settings.roundedHint"))),
       card(L("Proton", "Proton"), swk("proton_auto_update", L("Mettre à jour Proton au démarrage", "Update Proton at startup"), L("Télécharge les nouvelles versions CachyOS et GE-Proton.", "Downloads new CachyOS and GE-Proton builds."))),
       card(L("Fiche de jeu", "Game page"), selk("detail_tab", L("Onglet par défaut", "Default tab"), DETAIL_TABS.map(([id, label]) => [id, t(label)]), L("Onglet ouvert quand tu sélectionnes un jeu.", "Tab opened when you select a game."))),
       card(t("x.home"), selk("home_sort", L("Tri du carrousel", "Carousel sort"), [["recent", t("sort.recent")], ["added", t("sort.added")], ["playtime", t("sort.playtime")], ["favorites", t("detail.favorite")]]), swk("carousel_auto", L("Défilement automatique", "Auto advance")), rangek("carousel_secs", L("Intervalle (s)", "Interval (s)"), 3, 30, 1)),
@@ -27,7 +28,7 @@ function tabsDef() {
     ingame: () => [
       card(L("Captures d'écran", "Screenshots"), textk("screenshot_key", L("Raccourci de capture", "Screenshot shortcut"), L("Uniquement pendant une partie.", "Only while playing."), "F12", false)),
 
-      card("Notifications", swk("notify_install_done", L("Fin d'une installation", "Installation finished")), swk("notify_save_done", L("Sauvegarde Ludusavi terminée", "Ludusavi backup done")), swk("notify_session_done", L("Fin d'une session de jeu", "Game session ended"))),
+      card("Notifications", swk("notify_install_done", L("Fin d'une installation", "Installation finished")), swk("notify_save_done", L("Sauvegarde Ludusavi terminée", "Ludusavi backup done")), swk("notify_session_done", L("Fin d'une session de jeu", "Game session ended")), swk("notify_save_summary", t("settings.saveSummary"), t("settings.saveSummaryHint"))),
       card(L("Sauvegardes cloud", "Cloud saves"), swk("cloud_saves", L("Synchronisation Epic/GOG", "Epic/GOG sync"), L("Après l'installation et à la sortie du jeu.", "After install and on exit."))),
     ],
     defaults: () => [
@@ -228,7 +229,7 @@ function bindSettings() {
   const root = $("#sheet");
   bindModel(root, app.cfg, (k) => {
     const top = k.split(".")[0], patch = { [top]: app.cfg[top] };
-    run(() => cfgSet(patch)).then(() => { if (k === "sgdb_api_key" || k === "rawg_api_key" || k === "igdb_client_id" || k === "igdb_client_secret" || k === "nexus_api_key") clearCaches(); if (k === "nexus_api_key") app.mods = { id: null, loading: false, report: null, error: null }; if (k === "tray_icon" || k === "ui_language") invoke("tray_visibility", { visible: !!app.cfg.tray_icon }).catch(() => toast(t("x.trayUnavailable"), true)); if (k === "deck_mode") { QuarkDeck.mode(app.cfg.deck_mode); renderTop(); } else if (k === "ui_language" || k === "ui_compact" || k === "game_actions") { renderAllKeepScroll(); } else if (k === "view") renderTop(); });
+    run(() => cfgSet(patch)).then(() => { if (k === "sgdb_api_key" || k === "rawg_api_key" || k === "igdb_client_id" || k === "igdb_client_secret" || k === "nexus_api_key") clearCaches(); if (k === "nexus_api_key") app.mods = { id: null, loading: false, report: null, error: null }; if (k === "tray_icon" || k === "ui_language") invoke("tray_visibility", { visible: !!app.cfg.tray_icon }).catch(() => toast(t("x.trayUnavailable"), true)); if (k === "deck_mode") { QuarkDeck.mode(app.cfg.deck_mode); renderTop(); } else if (k === "ui_language" || k === "ui_compact" || k === "game_actions") { renderAllKeepScroll(); } else if (k === "view") renderTop(); if (k === "rounded_corners") toast(t("settings.roundedRestart")); });
   });
   $$('[data-k="screenshot_key"]', root).forEach((el) =>
     el.addEventListener("change", () => run(async () => {

@@ -23,9 +23,11 @@ use quark::config::{
 };
 use quark::installer;
 use quark::ludusavi;
+use quark::maintenance;
 use quark::proton;
 use quark::providers as core_providers;
 use quark::session::{self, Session};
+use quark::steamlib;
 use quark::update;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
@@ -37,7 +39,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 use tauri::http::{header, Response, StatusCode};
-use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
+use tauri::window::Color;
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 use themes::THEMES;
 
@@ -54,6 +57,39 @@ struct Running {
     checkpoint: std::time::Instant,
 }
 
+/// Session d'un jeu Steam. Steam garde le lancement et le préfixe : Quark
+/// surveille seulement le processus du jeu par son `SteamAppId`, puis enregistre
+/// la session comme pour un jeu local.
+struct SteamRun {
+    app_id: u32,
+    name: String,
+    label: String,
+    started: Instant,
+    /// Premier instant où le processus du jeu a été vu, et son horodatage
+    /// epoch : c'est lui qui date la session, pas le clic sur Jouer.
+    first_seen: Option<Instant>,
+    first_seen_ts: Option<i64>,
+    last_seen: Option<Instant>,
+    /// Prochain scan de `/proc` (toutes les trois secondes).
+    next_check: Instant,
+    /// Dernier point de contrôle écrit (toutes les minutes).
+    checkpoint: Instant,
+    /// Arrêt demandé par l'utilisateur.
+    stopping: Option<Instant>,
+    /// `SIGKILL` déjà envoyé après le délai de grâce.
+    kill_sent: bool,
+}
+
+impl SteamRun {
+    fn elapsed(&self) -> u64 {
+        self.started.elapsed().as_secs()
+    }
+
+    fn stopping(&self) -> bool {
+        self.stopping.is_some()
+    }
+}
+
 pub(crate) struct InstallJob {
     pub cancel: Arc<AtomicBool>,
 }
@@ -66,6 +102,8 @@ struct InstallerProcess {
 struct AppState {
     library: Mutex<Library>,
     sessions: Mutex<HashMap<String, Running>>,
+    /// Jeux lancés par Steam, suivis sans processus enfant direct.
+    steam_runs: Mutex<HashMap<String, SteamRun>>,
     /// Jeux réservés par un lancement ou une suppression : les deux opérations
     /// ne peuvent pas se croiser.
     removing: Mutex<HashSet<String>>,
@@ -345,6 +383,112 @@ fn cli_record_session(id: &str, started: i64, pid: i32) -> Result<(), String> {
             &format!("{name} · {duration}"),
         );
     }
+    if settings
+        .save_root
+        .as_deref()
+        .is_some_and(|root| !root.trim().is_empty())
+    {
+        if let Some(game) = library.get(id).cloned() {
+            if let Err(error) = quark::ludusavi::backup_game(&game, &settings) {
+                eprintln!("Sauvegarde de secours impossible : {error}");
+            }
+            if settings.notify_save_summary {
+                if let Ok(Some(entry)) = quark::ludusavi::latest_backup(&game, &settings) {
+                    send_notification(
+                        &quark::i18n::tr("Sauvegarde prête"),
+                        &format!(
+                            "{} · {} · {}",
+                            name,
+                            quark::disk::format_bytes(entry.size),
+                            entry
+                                .when
+                                .replace('T', " ")
+                                .chars()
+                                .take(16)
+                                .collect::<String>()
+                        ),
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Suit une session lancée par Steam depuis le terminal. Quark ne peut pas
+/// attendre le processus : Steam le possède. Un petit processus Quark écoute
+/// donc `/proc` avec le même `SteamAppId`, puis enregistre la session et sa
+/// sauvegarde comme l'interface le fait.
+fn cli_record_steam_session(id: &str, app_id: u32) -> Result<(), String> {
+    let mut first_seen: Option<Instant> = None;
+    let mut first_seen_ts: Option<i64> = None;
+    let mut last_seen = Instant::now();
+    let waited = Instant::now();
+    loop {
+        if quark::steamlib::app_running(app_id) {
+            if first_seen.is_none() {
+                first_seen = Some(Instant::now());
+                first_seen_ts = Some(config::now_ts());
+            }
+            last_seen = Instant::now();
+        } else if first_seen.is_some() && last_seen.elapsed() >= Duration::from_secs(15) {
+            break;
+        } else if first_seen.is_none() && waited.elapsed() >= Duration::from_secs(120) {
+            return Err(format!(
+                "Steam n'a pas démarré le jeu {app_id} dans les deux minutes."
+            ));
+        }
+        std::thread::sleep(Duration::from_secs(3));
+    }
+    let secs = first_seen
+        .map(|first| last_seen.saturating_duration_since(first).as_secs().max(1))
+        .unwrap_or(1);
+    let started = first_seen_ts.unwrap_or_else(|| config::now_ts() - secs as i64);
+    let mut library = Library::load();
+    let settings = library.settings.clone();
+    let name = library
+        .get(id)
+        .map(|game| game.name.clone())
+        .unwrap_or_else(|| "Quark".to_string());
+    if let Some(game) = library.get_mut(id) {
+        game.record_session(started, secs);
+    }
+    library.save()?;
+    if settings.notify_session_done {
+        send_notification(
+            &quark::i18n::tr("Partie terminée"),
+            &format!("{name} · {}", session_duration(secs)),
+        );
+    }
+    if settings
+        .save_root
+        .as_deref()
+        .is_some_and(|root| !root.trim().is_empty())
+    {
+        if let Some(game) = library.get(id).cloned() {
+            if let Err(error) = quark::ludusavi::backup_game(&game, &settings) {
+                eprintln!("Sauvegarde de secours impossible : {error}");
+            }
+            if settings.notify_save_summary {
+                if let Ok(Some(entry)) = quark::ludusavi::latest_backup(&game, &settings) {
+                    send_notification(
+                        &quark::i18n::tr("Sauvegarde prête"),
+                        &format!(
+                            "{} · {} · {}",
+                            name,
+                            quark::disk::format_bytes(entry.size),
+                            entry
+                                .when
+                                .replace('T', " ")
+                                .chars()
+                                .take(16)
+                                .collect::<String>()
+                        ),
+                    );
+                }
+            }
+        }
+    }
     Ok(())
 }
 
@@ -353,6 +497,16 @@ fn cli_launch(query: &str) -> Result<(), String> {
     let game = cli_find_game(&library, query)?.clone();
     if let Some(app_id) = game.steam_launch_app_id() {
         quark::steamlib::launch(app_id)?;
+        // Le processus de suivi est détaché : `quark launch` rend la main,
+        // mais la session et la sauvegarde restent comptées.
+        if let Ok(executable) = std::env::current_exe() {
+            let _ = std::process::Command::new(executable)
+                .args(["--record-steam-session", &game.id, &app_id.to_string()])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn();
+        }
         println!("Lancement de {} par Steam…", game.name);
         return Ok(());
     }
@@ -545,6 +699,17 @@ fn cli_main(args: &[String]) -> Option<i32> {
                 Some(1)
             }
         },
+        Some("--record-steam-session") if args.len() >= 3 => {
+            let id = &args[1];
+            let app_id = args[2].parse::<u32>().unwrap_or(0);
+            match cli_record_steam_session(id, app_id) {
+                Ok(()) => Some(0),
+                Err(error) => {
+                    eprintln!("{error}");
+                    Some(1)
+                }
+            }
+        }
         Some("--record-session") if args.len() >= 4 => {
             let id = &args[1];
             let started = args[2].parse::<i64>().unwrap_or_else(|_| config::now_ts());
@@ -991,7 +1156,7 @@ fn theme_dtos(cache: &quark::extensions::ExtensionCache, sources: &[String]) -> 
 }
 
 fn running_dtos(state: &AppState) -> Vec<RunningDto> {
-    lock(&state.sessions)
+    let mut out: Vec<RunningDto> = lock(&state.sessions)
         .iter()
         .map(|(id, run)| RunningDto {
             id: id.clone(),
@@ -1000,7 +1165,15 @@ fn running_dtos(state: &AppState) -> Vec<RunningDto> {
             elapsed: run.session.started.elapsed().as_secs(),
             stopping: run.session.stopping.is_some(),
         })
-        .collect()
+        .collect();
+    out.extend(lock(&state.steam_runs).iter().map(|(id, run)| RunningDto {
+        id: id.clone(),
+        name: run.name.clone(),
+        label: run.label.clone(),
+        elapsed: run.elapsed(),
+        stopping: run.stopping(),
+    }));
+    out
 }
 
 fn bootstrap(state: &AppState) -> Bootstrap {
@@ -1111,12 +1284,14 @@ fn game_view(state: &AppState, id: &str) -> Result<GameDto, String> {
         .ok_or_else(|| "Jeu introuvable".to_string())?;
     let sessions = lock(&state.sessions);
     let run = sessions.get(id);
-    Ok(game_dto(
-        game,
-        &settings,
-        run.is_some(),
-        run.map(|run| run.label.clone()),
-    ))
+    let steam_runs = lock(&state.steam_runs);
+    let steam_run = steam_runs.get(id);
+    let (running, label) = match (run, steam_run) {
+        (Some(run), _) => (true, Some(run.label.clone())),
+        (None, Some(run)) => (true, Some(run.label.clone())),
+        (None, None) => (false, None),
+    };
+    Ok(game_dto(game, &settings, running, label))
 }
 
 /// Résultat de la préparation Ludusavi : la commande enveloppée éventuelle,
@@ -1363,11 +1538,68 @@ fn prepare_launch(
     })
 }
 
+/// Signale un échec de lancement à l'interface, qui ouvre l'aide et propose le
+/// journal, la vérification et ProtonDB. L'erreur est aussi renvoyée à l'appel.
+fn emit_launch_failed(app: &AppHandle, id: &str, name: &str, kind: &str, message: &str) {
+    let _ = app.emit(
+        "quark://launch-failed",
+        serde_json::json!({
+            "id": id,
+            "name": name,
+            "kind": kind,
+            "message": message,
+        }),
+    );
+}
+
+/// Contrôle avant lancement d'un jeu local. Une erreur bloquante évite un
+/// échec obscur ; les avertissements partent en notice mais ne bloquent pas.
+fn prelaunch_checks(game: &Game, settings: &Settings) -> Result<Vec<(String, bool)>, String> {
+    let windows = proton::looks_windows(&game.exe_path());
+    let mut notices = Vec::new();
+    for check in maintenance::verify_game(game, settings) {
+        match (check.key, check.status) {
+            ("maint.checkExe", maintenance::CheckStatus::Fail) => {
+                return Err(format!(
+                    "{} : exécutable introuvable. Vérifie le chemin dans les paramètres du jeu.",
+                    game.name
+                ));
+            }
+            ("maint.checkInstall", maintenance::CheckStatus::Fail) => {
+                return Err(format!(
+                    "{} : dossier d'installation introuvable. Vérifie l'installation avant de jouer.",
+                    game.name
+                ));
+            }
+            ("maint.checkPrefix", maintenance::CheckStatus::Warning) if windows => {
+                notices.push((
+                    "Préfixe Proton absent : Quark va l'initialiser au lancement.".to_string(),
+                    false,
+                ));
+            }
+            ("maint.checkPath", maintenance::CheckStatus::Warning) => notices.push((
+                "Le chemin de l'exécutable est introuvable : le lancement peut échouer."
+                    .to_string(),
+                false,
+            )),
+            _ => {}
+        }
+    }
+    if windows && game.anticheat != quark::config::AnticheatMode::None {
+        notices.push((
+            "Anti-triche activé : sous Proton, le jeu peut refuser de démarrer. Le journal de session indiquera la cause."
+                .to_string(),
+            false,
+        ));
+    }
+    Ok(notices)
+}
+
 async fn start_game(app: &AppHandle, state: &AppState, id: &str) -> Result<GameDto, String> {
     if state.demo {
         return Err("Le lancement est désactivé en mode démonstration.".to_string());
     }
-    if lock(&state.sessions).contains_key(id) {
+    if lock(&state.sessions).contains_key(id) || lock(&state.steam_runs).contains_key(id) {
         return Err("Ce jeu est déjà en cours.".to_string());
     }
     let (game, settings, library) = {
@@ -1382,26 +1614,80 @@ async fn start_game(app: &AppHandle, state: &AppState, id: &str) -> Result<GameD
         )
     };
     // Un jeu importé de Steam reste lancé par Steam, jamais par son exécutable
-    // local : Steam gère le préfixe, les mises à jour et les overlays.
+    // local : Steam gère le préfixe, les mises à jour et les overlays. Quark
+    // suit quand même le processus par son AppID pour compter la session.
     if let Some(app_id) = game.steam_launch_app_id() {
-        quark::steamlib::launch(app_id)?;
+        if steamlib::manifest_path(app_id).is_none() {
+            let message = format!(
+                "Steam ne trouve plus {} installé. Vérifie l'installation dans Steam.",
+                game.name
+            );
+            emit_launch_failed(app, id, &game.name, "precheck", &message);
+            return Err(message);
+        }
+        if let Err(error) = steamlib::launch(app_id) {
+            emit_launch_failed(app, id, &game.name, "steam", &error);
+            return Err(error);
+        }
+        let now = Instant::now();
+        let mut runs = lock(&state.steam_runs);
+        if runs.contains_key(id) {
+            return Err("Ce jeu est déjà en cours.".to_string());
+        }
+        runs.insert(
+            id.to_string(),
+            SteamRun {
+                app_id,
+                name: game.name.clone(),
+                label: "Steam".to_string(),
+                started: now,
+                first_seen: None,
+                first_seen_ts: None,
+                last_seen: None,
+                next_check: now,
+                checkpoint: now,
+                stopping: None,
+                kill_sent: false,
+            },
+        );
+        drop(runs);
+        let _ = app.emit(
+            "quark://session-started",
+            serde_json::json!({ "id": id, "label": "Steam" }),
+        );
         return game_view(state, id);
     }
+    let pre_notices = match prelaunch_checks(&game, &settings) {
+        Ok(notices) => notices,
+        Err(error) => {
+            emit_launch_failed(app, id, &game.name, "precheck", &error);
+            return Err(error);
+        }
+    };
     // Redétecte les runtimes à chaque lancement : Steam peut en avoir ajouté
     // ou renommé un depuis le démarrage de Quark.
     let runtimes = proton::detect_runtimes();
-    let plan = tauri::async_runtime::spawn_blocking(move || {
+    let game_name = game.name.clone();
+    let plan = match tauri::async_runtime::spawn_blocking(move || {
         prepare_launch(game, settings, library, runtimes)
     })
     .await
-    .map_err(|error| error.to_string())??;
+    .map_err(|error| error.to_string())?
+    {
+        Ok(plan) => plan,
+        Err(error) => {
+            emit_launch_failed(app, id, &game_name, "prepare", &error);
+            return Err(error);
+        }
+    };
     let LaunchPlan {
         game,
         resolved,
         diagnostics,
         wrap,
-        notices,
+        mut notices,
     } = plan;
+    notices.splice(0..0, pre_notices);
     for (message, error) in notices {
         let _ = app.emit(
             "quark://notice",
@@ -1422,7 +1708,15 @@ async fn start_game(app: &AppHandle, state: &AppState, id: &str) -> Result<GameD
     if sessions.contains_key(id) {
         return Err("Ce jeu est déjà en cours.".to_string());
     }
-    let session = session::start_with_wrap(&game, &resolved, &diagnostics, wrap)?;
+    let session = match session::start_with_wrap(&game, &resolved, &diagnostics, wrap) {
+        Ok(session) => session,
+        Err(error) => {
+            drop(sessions);
+            drop(library_guard);
+            emit_launch_failed(app, id, &game.name, "start", &error);
+            return Err(error);
+        }
+    };
     let label = resolved.label();
     sessions.insert(
         id.to_string(),
@@ -1455,18 +1749,36 @@ async fn launch_game(
 #[tauri::command]
 fn stop_game(app: AppHandle, state: State<'_, AppState>, id: String) -> Result<RunningDto, String> {
     let mut sessions = lock(&state.sessions);
-    let run = sessions
+    if let Some(run) = sessions.get_mut(&id) {
+        session::stop(&mut run.session);
+        let dto = RunningDto {
+            id: id.clone(),
+            name: run.name.clone(),
+            label: run.label.clone(),
+            elapsed: run.session.started.elapsed().as_secs(),
+            stopping: run.session.stopping.is_some(),
+        };
+        drop(sessions);
+        let _ = app.emit("quark://session-stopping", serde_json::json!({ "id": id }));
+        return Ok(dto);
+    }
+    drop(sessions);
+    let mut runs = lock(&state.steam_runs);
+    let run = runs
         .get_mut(&id)
         .ok_or_else(|| "Ce jeu n'est pas en cours.".to_string())?;
-    session::stop(&mut run.session);
+    steamlib::stop_app(run.app_id)?;
+    if run.stopping.is_none() {
+        run.stopping = Some(Instant::now());
+    }
     let dto = RunningDto {
         id: id.clone(),
         name: run.name.clone(),
         label: run.label.clone(),
-        elapsed: run.session.started.elapsed().as_secs(),
-        stopping: run.session.stopping.is_some(),
+        elapsed: run.elapsed(),
+        stopping: true,
     };
-    drop(sessions);
+    drop(runs);
     let _ = app.emit("quark://session-stopping", serde_json::json!({ "id": id }));
     Ok(dto)
 }
@@ -2783,13 +3095,30 @@ fn spawn_extension_refresh(app: AppHandle, sources: Vec<String>) {
     });
 }
 
+fn session_duration(secs: u64) -> String {
+    if secs >= 3600 {
+        format!("{} h {:02}", secs / 3600, (secs % 3600) / 60)
+    } else {
+        format!("{} min", secs / 60)
+    }
+}
+
+struct EndedSteamRun {
+    id: String,
+    name: String,
+    started_ts: i64,
+    secs: u64,
+    timed_out: bool,
+}
+
 fn spawn_monitor(app: AppHandle) {
     std::thread::spawn(move || {
         loop {
             std::thread::sleep(Duration::from_millis(1000));
             let state = app.state::<AppState>();
             let mut ended = Vec::new();
-            let mut checkpoints = Vec::new();
+            let mut checkpoints: Vec<(String, i64, u64)> = Vec::new();
+            let mut steam_ended: Vec<EndedSteamRun> = Vec::new();
             {
                 let mut sessions = lock(&state.sessions);
                 let mut remove = Vec::new();
@@ -2823,12 +3152,80 @@ fn spawn_monitor(app: AppHandle) {
                                 .wrapper_status
                                 .as_ref()
                                 .is_some_and(|status| !status.success());
+                        let code = run
+                            .session
+                            .wrapper_status
+                            .as_ref()
+                            .and_then(std::process::ExitStatus::code);
                         ended.push((
                             id,
                             run.started_ts,
                             run.session.started.elapsed().as_secs().max(1),
                             fallback,
+                            code,
                         ));
+                    }
+                }
+            }
+            {
+                let now = Instant::now();
+                let mut runs = lock(&state.steam_runs);
+                let mut remove = Vec::new();
+                for (id, run) in runs.iter_mut() {
+                    if now >= run.next_check {
+                        run.next_check = now + Duration::from_secs(3);
+                        if steamlib::app_running(run.app_id) {
+                            run.first_seen.get_or_insert(now);
+                            run.first_seen_ts.get_or_insert(config::now_ts());
+                            run.last_seen = Some(now);
+                        }
+                    }
+                    if let Some(since) = run.stopping {
+                        if !run.kill_sent
+                            && since.elapsed() >= Duration::from_secs(10)
+                            && steamlib::app_running(run.app_id)
+                        {
+                            steamlib::kill_app(run.app_id);
+                            run.kill_sent = true;
+                        }
+                    }
+                    let gone = run
+                        .last_seen
+                        .is_some_and(|last| last.elapsed() >= Duration::from_secs(15));
+                    let timeout = run.first_seen.is_none()
+                        && run.started.elapsed() >= Duration::from_secs(120);
+                    if gone || timeout {
+                        remove.push(id.clone());
+                    } else if run.checkpoint.elapsed() >= Duration::from_secs(60) {
+                        if let Some(started_ts) = run.first_seen_ts {
+                            run.checkpoint = now;
+                            let secs = run
+                                .first_seen
+                                .map(|first| first.elapsed().as_secs())
+                                .unwrap_or(1)
+                                .max(1);
+                            checkpoints.push((id.clone(), started_ts, secs));
+                        }
+                    }
+                }
+                for id in remove {
+                    if let Some(run) = runs.remove(&id) {
+                        let secs = match (run.first_seen, run.last_seen) {
+                            (Some(first), Some(last)) => {
+                                last.saturating_duration_since(first).as_secs().max(1)
+                            }
+                            _ => 0,
+                        };
+                        let started_ts = run
+                            .first_seen_ts
+                            .unwrap_or_else(|| config::now_ts() - secs as i64);
+                        steam_ended.push(EndedSteamRun {
+                            id,
+                            name: run.name,
+                            started_ts,
+                            secs,
+                            timed_out: run.first_seen.is_none(),
+                        });
                     }
                 }
             }
@@ -2843,7 +3240,7 @@ fn spawn_monitor(app: AppHandle) {
                     let _ = library.save();
                 }
             }
-            for (id, started, secs, fallback) in ended {
+            for (id, started, secs, fallback, code) in ended {
                 let mut library = lock(&state.library);
                 if let Some(game) = library.get_mut(&id) {
                     game.record_session(started, secs);
@@ -2859,41 +3256,96 @@ fn spawn_monitor(app: AppHandle) {
                     .as_ref()
                     .map(|game| game.name.clone())
                     .unwrap_or_default();
-                let fallback_game = fallback.then(|| library.get(&id).cloned()).flatten();
                 drop(library);
-                if let Some(game) = fallback_game {
-                    let settings = settings.clone();
-                    let app = app.clone();
-                    std::thread::spawn(move || {
-                        if let Err(error) = quark::ludusavi::backup_game(&game, &settings) {
-                            let _ = app.emit(
-                                "quark://notice",
-                                serde_json::json!({
-                                    "message": format!("Sauvegarde de secours impossible : {error}"),
-                                    "error": true
-                                }),
-                            );
-                        }
-                    });
-                }
                 refresh_tray(&state);
                 let _ = app.emit(
                     "quark://session-ended",
                     serde_json::json!({ "id": id.clone(), "secs": secs, "game": dto }),
                 );
-                // Sauvegarde de fin de session et synchronisation cloud, en
-                // arrière-plan pour ne pas retarder la notification.
+                // La sauvegarde de secours et le résumé de fin de session
+                // tournent en arrière-plan pour ne pas retarder l'interface.
                 extras::after_session(&app, &state, &id);
+                extras::after_session_saves(&app, &state, &id, fallback);
                 if settings.notify_session_done {
-                    let duration = if secs >= 3600 {
-                        format!("{} h {:02}", secs / 3600, (secs % 3600) / 60)
-                    } else {
-                        format!("{} min", secs / 60)
-                    };
                     notify_desktop(
                         &app,
                         &quark::i18n::tr("Partie terminée"),
-                        &format!("{name} · {duration}"),
+                        &format!("{name} · {}", session_duration(secs)),
+                    );
+                }
+                if secs <= 20 && code.is_some_and(|code| code != 0) {
+                    emit_launch_failed(
+                        &app,
+                        &id,
+                        &name,
+                        "early",
+                        &format!(
+                            "Le jeu s'est arrêté après {} s (code {}). Ouvre le journal pour voir la cause probable.",
+                            secs,
+                            code.unwrap_or(-1)
+                        ),
+                    );
+                }
+            }
+            for run in steam_ended {
+                let EndedSteamRun {
+                    id,
+                    name,
+                    started_ts,
+                    secs,
+                    timed_out,
+                } = run;
+                if timed_out {
+                    let message = format!(
+                        "Steam n'a pas démarré {} dans les deux minutes. Vérifie que Steam est ouvert et que le jeu est bien installé.",
+                        name
+                    );
+                    let _ = app.emit(
+                        "quark://notice",
+                        serde_json::json!({ "message": message, "error": true }),
+                    );
+                    emit_launch_failed(&app, &id, &name, "steam-timeout", &message);
+                    continue;
+                }
+                let mut library = lock(&state.library);
+                if let Some(game) = library.get_mut(&id) {
+                    game.record_session(started_ts, secs);
+                }
+                if !state.demo {
+                    let _ = library.save();
+                }
+                let settings = library.settings.clone();
+                let dto = library
+                    .get(&id)
+                    .map(|game| game_dto(game, &settings, false, None));
+                drop(library);
+                refresh_tray(&state);
+                let _ = app.emit(
+                    "quark://session-ended",
+                    serde_json::json!({ "id": id.clone(), "secs": secs, "game": dto }),
+                );
+                // Steam n'enveloppe pas le jeu dans Ludusavi : Quark crée la
+                // sauvegarde de fin de session lui-même, avec le préfixe
+                // compatdata du jeu.
+                extras::after_session(&app, &state, &id);
+                extras::after_session_saves(&app, &state, &id, true);
+                if settings.notify_session_done {
+                    notify_desktop(
+                        &app,
+                        &quark::i18n::tr("Partie terminée"),
+                        &format!("{name} · {}", session_duration(secs)),
+                    );
+                }
+                if secs <= 20 {
+                    emit_launch_failed(
+                        &app,
+                        &id,
+                        &name,
+                        "early",
+                        &format!(
+                            "{} s'est arrêté après {} s. Steam a peut-être rencontré un problème de préfixe ou de mise à jour.",
+                            name, secs
+                        ),
                     );
                 }
             }
@@ -3012,6 +3464,23 @@ fn finalize_installers(app: &AppHandle) {
 fn finalize_sessions(app: &AppHandle) {
     let state = app.state::<AppState>();
     let mut ended = Vec::new();
+    // Steam garde la main sur ses jeux : on enregistre le temps déjà joué sans
+    // envoyer de signal au processus, puis le suivi reprendra au prochain
+    // lancement. Un arrêt de Quark ne doit pas tuer une partie Steam.
+    let steam_runs: Vec<_> = lock(&state.steam_runs).drain().collect();
+    for (id, run) in steam_runs {
+        let secs = run
+            .first_seen
+            .map(|first| first.elapsed().as_secs().max(1))
+            .unwrap_or(0);
+        if secs == 0 {
+            continue;
+        }
+        let started = run
+            .first_seen_ts
+            .unwrap_or_else(|| config::now_ts() - secs as i64);
+        ended.push((id, started, secs));
+    }
     let running: Vec<_> = lock(&state.sessions).drain().collect();
     for (id, mut run) in running {
         // Quitter Quark ne doit pas laisser le jeu orphelin : on ferme le
@@ -3072,8 +3541,22 @@ fn is_wayland_session() -> bool {
 }
 
 #[cfg(target_os = "linux")]
-fn configure_wayland_rendering() {
+fn configure_wayland_rendering(rounded: bool) {
     if !is_wayland_session() {
+        return;
+    }
+    if rounded {
+        // Coins arrondis = surface transparente. Les replis DMA-BUF désactivés
+        // peignent un fond opaque noir dans les coins : on garde donc le chemin
+        // accéléré. Chez NVIDIA, le premier correctif documenté est de couper
+        // la synchronisation explicite, qui déconnecte KWin avec « Error 71 ».
+        // Ce mode reste expérimental et uniquement activé par l'utilisateur.
+        if Path::new("/proc/driver/nvidia/version").is_file()
+            && std::env::var_os("__NV_DISABLE_EXPLICIT_SYNC").is_none()
+        {
+            // SAFETY: called before GTK or any other thread starts.
+            unsafe { std::env::set_var("__NV_DISABLE_EXPLICIT_SYNC", "1") };
+        }
         return;
     }
     // WebKitGTK's DMA-BUF renderer and accelerated compositing both rely on
@@ -3088,6 +3571,31 @@ fn configure_wayland_rendering() {
             unsafe { std::env::set_var(key, "1") };
         }
     }
+}
+
+/// Crée la fenêtre principale. La transparence est une propriété de création :
+/// la basculer demande un redémarrage de Quark. Un échec de création avec
+/// transparence retombe sur une fenêtre opaque plutôt que de bloquer le
+/// démarrage.
+fn create_main_window(app: &mut tauri::App, transparent: bool) -> tauri::Result<()> {
+    let background = if transparent {
+        Color(0, 0, 0, 0)
+    } else {
+        Color(0, 0, 0, 255)
+    };
+    WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+        .title("Quark")
+        .inner_size(1360.0, 860.0)
+        .min_inner_size(1000.0, 640.0)
+        .center()
+        .resizable(true)
+        .decorations(false)
+        .shadow(false)
+        .transparent(transparent)
+        .theme(Some(tauri::Theme::Dark))
+        .background_color(background)
+        .build()?;
+    Ok(())
 }
 
 static INSTANCE_APP: OnceLock<AppHandle> = OnceLock::new();
@@ -3135,8 +3643,6 @@ fn claim_single_instance() -> bool {
 }
 
 fn main() {
-    #[cfg(target_os = "linux")]
-    configure_wayland_rendering();
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|arg| arg == "--version") {
         println!("Quark {}", env!("CARGO_PKG_VERSION"));
@@ -3147,7 +3653,9 @@ fn main() {
         println!("       quark list");
         println!("       quark launch <jeu>");
         println!("       quark --doctor");
-        println!("Options : --help, --version, --doctor, --demo, --demo-empty, --deck");
+        println!(
+            "Options : --help, --version, --doctor, --demo, --demo-empty, --deck, --no-rounded"
+        );
         return;
     }
     if let Some(code) = cli_main(&args) {
@@ -3167,11 +3675,19 @@ fn main() {
         Some(root) => demo_library(root, !empty),
         None => Library::load(),
     };
+    // `--no-rounded` et `QUARK_NO_ROUNDING=1` permettent de récupérer un
+    // affichage carré si une surface transparente casse le rendu Wayland.
+    let window_transparent = library.settings.rounded_corners
+        && !args.iter().any(|argument| argument == "--no-rounded")
+        && std::env::var_os("QUARK_NO_ROUNDING").is_none();
+    #[cfg(target_os = "linux")]
+    configure_wayland_rendering(window_transparent);
     quark::i18n::set_language(library.settings.ui_language);
     let tray_visible = Arc::new(AtomicBool::new(library.settings.tray_icon));
     let state = AppState {
         library: Mutex::new(library),
         sessions: Mutex::new(HashMap::new()),
+        steam_runs: Mutex::new(HashMap::new()),
         installs: Mutex::new(HashMap::new()),
         installers: Mutex::new(HashMap::new()),
         removing: Mutex::new(HashSet::new()),
@@ -3256,6 +3772,7 @@ fn main() {
             features::ludusavi_backups,
             features::ludusavi_preview,
             features::ludusavi_restore,
+            features::ludusavi_export,
             features::wrapped_data,
             features::winetricks_status,
             features::winetricks_run,
@@ -3316,6 +3833,7 @@ fn main() {
             extras::rawg_search,
             extras::cloud_sync,
             extras::artwork_fetch,
+            extras::backfill_artwork,
             profiles::pick_profile_export_path,
             profiles::pick_profile_import_path,
             profiles::export_profile,
@@ -3328,7 +3846,15 @@ fn main() {
             features::doctor_report,
             features::save_doctor_report,
         ])
-        .setup(|app| {
+        .setup(move |app| {
+            if let Err(error) = create_main_window(app, window_transparent) {
+                if window_transparent {
+                    eprintln!("Fenêtre transparente impossible ({error}), repli opaque.");
+                }
+                if let Err(fallback) = create_main_window(app, false) {
+                    return Err(fallback.into());
+                }
+            }
             update::cleanup_stale();
             update::cleanup_archives(&config::data_dir().join("updates"));
             let _ = INSTANCE_APP.set(app.handle().clone());

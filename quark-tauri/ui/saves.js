@@ -60,7 +60,7 @@ function renderSaveBackups() {
   }
   box.innerHTML = `<div class="svlist">${state.entries.map((entry) => `<div class="svrow">
     <span class="svwhen"><b>${esc(svDate(entry.when))}</b><small>${esc(svBytes(entry.size))}${entry.locked ? " · " + esc(t("saves.locked")) : ""}</small></span>
-    <span class="svacts"><button class="btn sec sm" data-sv-preview="${esc(entry.id)}">${esc(t("saves.preview"))}</button><button class="btn sm" data-sv-restore="${esc(entry.id)}">${esc(t("saves.restore"))}</button></span>
+    <span class="svacts"><button class="btn sec sm" data-sv-preview="${esc(entry.id)}">${esc(t("saves.preview"))}</button><button class="btn sec sm" data-sv-export="${esc(entry.id)}">${esc(t("saves.export"))}</button><button class="btn sm" data-sv-restore="${esc(entry.id)}">${esc(t("saves.restore"))}</button></span>
   </div>`).join("")}</div>`;
   $$("[data-sv-preview]", box).forEach((button) => (button.onclick = () => run(async () => {
     if (button.disabled) return;
@@ -70,6 +70,18 @@ function renderSaveBackups() {
       if (preview) preview.innerHTML = `<pre class="logbox">${esc(t("log.loading"))}</pre>`;
       const text = await invoke("ludusavi_preview", { id: state.id, backupId: button.dataset.svPreview });
       if (preview) preview.innerHTML = `<h4>${esc(t("saves.previewTitle"))}</h4><pre class="logbox">${esc(text || t("saves.previewEmpty"))}</pre>`;
+    } finally {
+      svSetBusy(box, false);
+    }
+  })));
+  $$("[data-sv-export]", box).forEach((button) => (button.onclick = () => run(async () => {
+    if (button.disabled) return;
+    const destination = await invoke("pick_folder");
+    if (!destination) return;
+    svSetBusy(box, true);
+    try {
+      const path = await invoke("ludusavi_export", { id: state.id, backupId: button.dataset.svExport, destination });
+      toast(t("saves.exported", { path }));
     } finally {
       svSetBusy(box, false);
     }

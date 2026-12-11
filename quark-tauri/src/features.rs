@@ -340,6 +340,27 @@ pub async fn ludusavi_restore(
     blocking(move || ludusavi::restore_game(&game, &settings, &backup_id)).await
 }
 
+/// Copie une sauvegarde choisie vers un dossier. Le ZIP est écrit à côté puis
+/// renommé, pour ne jamais laisser un export tronqué à la place du fichier.
+#[tauri::command]
+pub async fn ludusavi_export(
+    state: State<'_, AppState>,
+    id: String,
+    backup_id: String,
+    destination: String,
+) -> Result<String, String> {
+    let (game, settings) = saved_game(&state, &id)?;
+    let destination = PathBuf::from(destination.trim());
+    if destination.as_os_str().is_empty() {
+        return Err("Choisis un dossier de destination.".to_string());
+    }
+    blocking(move || {
+        ludusavi::export_backup(&game, &settings, &backup_id, &destination)
+            .map(|path| path.display().to_string())
+    })
+    .await
+}
+
 // ---------------------------------------------------------------------------
 // Quark Wrapped
 // ---------------------------------------------------------------------------
@@ -1309,11 +1330,29 @@ pub async fn artwork_candidates(
         let outcome = artwork::search(&client, &query, &settings);
         let mut items = Vec::new();
         let mut warnings = outcome.warnings.clone();
-        for hit in outcome.hits.iter().take(2) {
-            let plan = artwork::build_plan(&client, hit, &settings);
+        // Trente images au maximum, réparties entre les quatre types et les
+        // trois meilleures fiches : la fenêtre « Choisir une image » reste
+        // lisible tout en proposant assez d'alternatives.
+        const PICK_LIMIT: usize = 30;
+        const PER_KIND: usize = 8;
+        let hits: Vec<&artwork::SearchHit> = outcome.hits.iter().take(3).collect();
+        let plans: Vec<artwork::AssetPlan> = hits
+            .iter()
+            .map(|hit| artwork::build_plan(&client, hit, &settings))
+            .collect();
+        for plan in &plans {
             warnings.extend(plan.warnings.iter().cloned());
-            for kind in quark::config::AssetKind::ALL {
-                for (index, url) in plan.candidates(kind).iter().take(6).enumerate() {
+        }
+        'kinds: for kind in quark::config::AssetKind::ALL {
+            let mut per_kind = 0usize;
+            'hits: for (hit, plan) in hits.iter().zip(&plans) {
+                for (index, url) in plan.candidates(kind).iter().enumerate() {
+                    if per_kind >= PER_KIND {
+                        break 'hits;
+                    }
+                    if items.len() >= PICK_LIMIT {
+                        break 'kinds;
+                    }
                     if items
                         .iter()
                         .any(|item: &ArtworkCandidateDto| item.url == *url)
@@ -1327,6 +1366,7 @@ pub async fn artwork_candidates(
                         url: url.clone(),
                         preview: plan.preview(kind, index).map(str::to_string),
                     });
+                    per_kind += 1;
                 }
             }
         }

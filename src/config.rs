@@ -1017,6 +1017,11 @@ pub struct Settings {
     /// Interface resserrée : moins de marges et d'espacement, sans toucher aux
     /// tailles de police. Vrai par défaut pour une fenêtre plus dense.
     pub ui_compact: bool,
+    /// Coins arrondis de la fenêtre elle-même. La fenêtre doit être créée
+    /// transparente : le changement demande un redémarrage de Quark. Désactivé
+    /// par défaut, car certains compositeurs Wayland et les pilotes NVIDIA
+    /// affichent des coins noirs ou un rendu incomplet.
+    pub rounded_corners: bool,
     /// Position mémorisée du curseur de volume des bandes-annonces (0 à 1).
     pub media_volume: f32,
     /// Largeur de la colonne de gauche, en pixels logiques.
@@ -1109,6 +1114,9 @@ pub struct Settings {
     pub save_backup_on_start: bool,
     /// Notifie la fin d'une session de jeu.
     pub notify_session_done: bool,
+    /// Notifie un petit résumé de la sauvegarde à la fin d'une session.
+    /// Désactivé par défaut : la sauvegarde elle-même reste automatique.
+    pub notify_save_summary: bool,
     /// Synchronise les sauvegardes cloud Epic/GOG après installation et à la
     /// fermeture du jeu.
     pub cloud_saves: bool,
@@ -1156,6 +1164,7 @@ impl Default for Settings {
             last_seen_version: String::new(),
             my_games_list: true,
             ui_compact: true,
+            rounded_corners: false,
             media_volume: 0.8,
             sidebar_width: 252.0,
             grid_tile_width: 144.0,
@@ -1190,6 +1199,7 @@ impl Default for Settings {
             save_search_dirs: Vec::new(),
             save_backup_on_start: true,
             notify_session_done: true,
+            notify_save_summary: false,
             cloud_saves: true,
             carousel_auto: true,
             carousel_secs: 8.0,

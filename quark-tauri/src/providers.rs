@@ -127,6 +127,9 @@ pub async fn steam_import_installed(
     for candidate in &installed {
         let product_id = candidate.app_id.to_string();
         let install_path = candidate.dir.display().to_string();
+        // Préfixe Proton écrit par Steam : Ludusavi y cherche les sauvegardes.
+        let prefix = quark::steamlib::compatdata_dir(&candidate.dir, candidate.app_id)
+            .map(|path| path.display().to_string());
         let existing = library.games.iter().position(|game| {
             game.steam_app_id == Some(candidate.app_id)
                 || game.installations.iter().any(|installation| {
@@ -151,7 +154,15 @@ pub async fn steam_import_installed(
                     && game.active_installation.as_deref() == Some(installation.id.as_str())
             });
             if already_ready {
-                if already_linked {
+                let missing_prefix = prefix.is_some()
+                    && steam_install
+                        .is_some_and(|position| game.installations[position].prefix.is_none());
+                if missing_prefix {
+                    if let Some(position) = steam_install {
+                        game.installations[position].prefix = prefix.clone();
+                    }
+                    updated += 1;
+                } else if already_linked {
                     skipped += 1;
                 } else {
                     // Une installation Steam existait déjà, mais la fiche ne
@@ -166,6 +177,7 @@ pub async fn steam_import_installed(
                 installation.path = Some(install_path);
                 installation.installed = true;
                 installation.label = "Steam".to_string();
+                installation.prefix = prefix.clone();
                 installation.exe.clear();
             } else {
                 game.upsert_installation(Installation {
@@ -174,6 +186,7 @@ pub async fn steam_import_installed(
                     product_id: Some(product_id),
                     label: "Steam".to_string(),
                     path: Some(install_path),
+                    prefix: prefix.clone(),
                     installed: true,
                     ..Installation::default()
                 });
@@ -192,6 +205,7 @@ pub async fn steam_import_installed(
             product_id: Some(product_id),
             label: "Steam".to_string(),
             path: Some(install_path),
+            prefix: prefix.clone(),
             exe: String::new(),
             installed: true,
             ..Installation::default()

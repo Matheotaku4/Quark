@@ -24,18 +24,22 @@ repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
 | **First launch** | **Home** |
 | ![Welcome guide](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/onboarding-en.png) | ![Quark home](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/home-en.png) |
 
-## What's new in 2.6.1
+## What's new in 2.7.0
 
-- **Local Steam import.** Settings → Stores & tools → Steam adds only installed
-  games found in the local Steam libraries. They launch with
-  `steam://launch/APPID`; no account or Web API key is used.
-- **Multi-selection right click.** `Ctrl`/`Cmd`-click marks games, then a right
-  click inside the selection offers **Remove selection**.
-- **Saved views removed.** The view menu and its settings are gone; filters,
-  sort and grouping remain in the library.
-- **Migration and diagnostic in one click.** Settings → Saves exports one
-  `.quarkbundle` with the portable profile and a redacted diagnostic report, and
-  imports it on the new machine in one action.
+- **Pre-launch checks and failure help.** One dialog covers the log, the game
+  check, the Proton manager and ProtonDB when a launch fails.
+- **Saves without regret.** A restore snapshots the current saves first; every
+  backup can also be exported as a ZIP.
+- **Complete Steam sessions.** Imported Steam games count playtime and sessions,
+  including from `quark launch`, without an account or Web API key.
+- **Automatic artwork.** Adding a game fetches its images in one step, missing
+  covers are filled at startup and after imports, and up to 30 images are shown.
+- **Optional rounded corners.** A Wayland/NVIDIA-aware setting rounds the
+  window corners; it is off by default and needs a restart.
+- **Save summary notification.** Off by default, it reports the save size and
+  time at the end of a session.
+- **Local achievements.** INI and Goldberg JSON packs show their icons and the
+  unlocks saved in the Proton prefix.
 
 ## Where to start
 

@@ -557,6 +557,10 @@ pub fn restore_preview(
 
 /// Restaure la sauvegarde choisie. L'aperçu a déjà montré les fichiers ;
 /// `--force` évite seulement la question interactive de Ludusavi.
+///
+/// Un instantané des sauvegardes **actuelles** est créé avant l'écrasement.
+/// Si ce snapshot échoue, la restauration est annulée : sans lui, un clic
+/// malheureux détruirait la progression en cours sans retour possible.
 pub fn restore_game(game: &Game, settings: &Settings, backup_id: &str) -> Result<String, String> {
     let executable =
         installed().ok_or_else(|| "Ludusavi introuvable : restauration impossible".to_string())?;
@@ -573,9 +577,177 @@ pub fn restore_game(game: &Game, settings: &Settings, backup_id: &str) -> Result
     }
     let config = config_dir();
     write_config(&config, &root, game, settings)?;
+    if let Err(error) = run_backup(&executable, &config, &game.name) {
+        return Err(format!(
+            "Restauration annulée : l'instantané de sécurité a échoué ({error})"
+        ));
+    }
     let args = restore_args(&config, &root, &game.name, Some(backup_id), false);
     let output = run_command(&executable, &args)?;
     Ok(truncate_chars(&output_text(&output), 800))
+}
+
+/// Dernière sauvegarde d'un jeu, pour le résumé de fin de session.
+pub fn latest_backup(game: &Game, settings: &Settings) -> Result<Option<BackupEntry>, String> {
+    Ok(list_backups(game, settings)?.into_iter().next())
+}
+
+/// Chemin réel d'une sauvegarde dans le dossier central. L'identifiant vient
+/// de Ludusavi : un seul composant, sans `..` ni sous-dossier.
+fn backup_source(base: Option<&Path>, id: &str) -> Option<PathBuf> {
+    let base = base?;
+    let rel = crate::unpack::safe_relative(Path::new(id.trim()))?;
+    if rel.as_os_str().is_empty() || rel.components().count() != 1 {
+        return None;
+    }
+    let path = base.join(rel);
+    path.exists().then_some(path)
+}
+
+/// Nom de fichier sûr : lettres, chiffres, tiret et souligné. Un titre de jeu
+/// peut contenir `/` ou `:` ; il ne doit jamais changer le dossier de sortie.
+fn safe_stem(value: &str) -> String {
+    let mut out = String::new();
+    for character in value.trim().chars() {
+        if character.is_alphanumeric() || matches!(character, '-' | '_') {
+            out.push(character);
+        } else if character.is_whitespace() || matches!(character, '.' | ':' | '/' | '\\') {
+            out.push('-');
+        }
+        if out.chars().count() >= 80 {
+            break;
+        }
+    }
+    let out = out.trim_matches('-').to_string();
+    if out.is_empty() {
+        "sauvegarde".to_string()
+    } else {
+        out
+    }
+}
+
+/// Exporte une sauvegarde choisie vers un dossier. Un dossier Ludusavi est
+/// zippé, un fichier déjà compressé est copié tel quel. L'écriture passe par
+/// un fichier temporaire puis un renommage, pour ne jamais laisser un ZIP
+/// tronqué à la place de l'export.
+pub fn export_backup(
+    game: &Game,
+    settings: &Settings,
+    backup_id: &str,
+    destination: &Path,
+) -> Result<PathBuf, String> {
+    let id = backup_id.trim();
+    if id.is_empty() {
+        return Err("Sauvegarde non choisie.".to_string());
+    }
+    let executable =
+        installed().ok_or_else(|| "Ludusavi introuvable : export impossible".to_string())?;
+    let root = save_root(settings)?;
+    if !root.is_dir() {
+        return Err(format!(
+            "Dossier de sauvegarde introuvable : {}",
+            root.display()
+        ));
+    }
+    if !destination.is_absolute() {
+        return Err("Choisis un dossier de destination absolu.".to_string());
+    }
+    let metadata = std::fs::symlink_metadata(destination)
+        .map_err(|_| "Dossier de destination introuvable.".to_string())?;
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return Err("Le chemin de destination n'est pas un dossier.".to_string());
+    }
+    let config = config_dir();
+    write_config(&config, &root, game, settings)?;
+    let output = run_command(&executable, &backups_args(&config, &root, &game.name))?;
+    let value: Value = serde_json::from_slice(&output.stdout)
+        .map_err(|error| format!("liste de sauvegardes illisible : {error}"))?;
+    let base = find_backup_path(&value);
+    let source = backup_source(base.as_deref(), id)
+        .ok_or_else(|| "Sauvegarde introuvable dans le dossier central.".to_string())?;
+    let is_dir = source.is_dir();
+    let extension = source
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .filter(|extension| extension.chars().all(|c| c.is_ascii_alphanumeric()))
+        .unwrap_or("zip");
+    let stem = format!("{}-{}", safe_stem(&game.name), safe_stem(id));
+    let target = destination.join(format!("{stem}.{extension}"));
+    let temp = destination.join(format!(".{stem}.{}.tmp", std::process::id()));
+    let _ = std::fs::remove_file(&temp);
+    let result = if is_dir {
+        zip_folder(&source, &temp)
+    } else {
+        std::fs::copy(&source, &temp)
+            .map(|_| ())
+            .map_err(|error| format!("copie de la sauvegarde impossible : {error}"))
+    };
+    if let Err(error) = result {
+        let _ = std::fs::remove_file(&temp);
+        return Err(error);
+    }
+    if std::fs::rename(&temp, &target).is_err() {
+        let _ = std::fs::remove_file(&temp);
+        return Err("export impossible : fichier de destination non remplaçable".to_string());
+    }
+    Ok(target)
+}
+
+/// Compresse un dossier récursivement. Les liens symboliques sont ignorés :
+/// un export ne doit pas suivre un lien vers l'extérieur de la sauvegarde.
+fn zip_folder(source: &Path, target: &Path) -> Result<(), String> {
+    let file =
+        std::fs::File::create(target).map_err(|error| format!("export impossible : {error}"))?;
+    let mut zip = zip::ZipWriter::new(file);
+    let options = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated)
+        .unix_permissions(0o644);
+    fn walk(
+        zip: &mut zip::ZipWriter<std::fs::File>,
+        root: &Path,
+        current: &Path,
+        options: zip::write::SimpleFileOptions,
+    ) -> Result<(), String> {
+        let entries = std::fs::read_dir(current)
+            .map_err(|error| format!("lecture de la sauvegarde impossible : {error}"))?;
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let metadata = match std::fs::symlink_metadata(&path) {
+                Ok(metadata) => metadata,
+                Err(_) => continue,
+            };
+            if metadata.file_type().is_symlink() {
+                continue;
+            }
+            if metadata.is_dir() {
+                walk(zip, root, &path, options)?;
+                continue;
+            }
+            if !metadata.is_file() {
+                continue;
+            }
+            let Ok(relative) = path.strip_prefix(root) else {
+                continue;
+            };
+            let name = relative.to_string_lossy().replace('\\', "/");
+            if name.is_empty() {
+                continue;
+            }
+            zip.start_file(name, options)
+                .map_err(|error| format!("écriture du ZIP impossible : {error}"))?;
+            let mut input = std::fs::File::open(&path).map_err(|error| {
+                format!("lecture d'un fichier de sauvegarde impossible : {error}")
+            })?;
+            std::io::copy(&mut input, zip)
+                .map_err(|error| format!("écriture du ZIP impossible : {error}"))?;
+        }
+        Ok(())
+    }
+    walk(&mut zip, source, source, options)?;
+    zip.finish()
+        .map(|_| ())
+        .map_err(|error| format!("ZIP incomplet : {error}"))?;
+    Ok(())
 }
 
 pub fn wrap_command(spec: &WrapSpec, program: &Path, args: &[String]) -> Command {
@@ -633,6 +805,46 @@ mod tests {
         assert_eq!(entries[0].id, "2026-12-01T10-00-00");
         assert_eq!(entries[0].when, "2026-12-01T10:00:00Z");
         assert_eq!(entries[0].size, 0);
+    }
+
+    #[test]
+    fn un_identifiant_de_sauvegarde_reste_dans_le_dossier_central() {
+        let root = test_dir("ludusavi-source");
+        let folder = root.join("2026-12-11T20-00-00");
+        std::fs::create_dir_all(&folder).unwrap();
+        assert_eq!(
+            backup_source(Some(&root), "2026-12-11T20-00-00"),
+            Some(folder)
+        );
+        assert_eq!(backup_source(Some(&root), "../secret"), None);
+        assert_eq!(backup_source(Some(&root), "a/b"), None);
+        assert_eq!(backup_source(None, "x"), None);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn le_nom_d_export_est_sur() {
+        assert_eq!(safe_stem("Portal 2"), "Portal-2");
+        assert_eq!(safe_stem("../Hades"), "Hades");
+        assert_eq!(safe_stem("  "), "sauvegarde");
+        assert!(safe_stem(&"x".repeat(200)).chars().count() <= 80);
+    }
+
+    #[test]
+    fn un_dossier_de_sauvegarde_est_zippe() {
+        let root = test_dir("ludusavi-zip");
+        let save = root.join("2026-12-11T20-00-00");
+        std::fs::create_dir_all(save.join("slot1")).unwrap();
+        std::fs::write(save.join("slot1/save.dat"), b"progression").unwrap();
+        let archive = root.join("export.zip");
+        zip_folder(&save, &archive).unwrap();
+        let file = std::fs::File::open(&archive).unwrap();
+        let mut zip = zip::ZipArchive::new(file).unwrap();
+        assert_eq!(zip.len(), 1);
+        let mut text = String::new();
+        std::io::Read::read_to_string(&mut zip.by_index(0).unwrap(), &mut text).unwrap();
+        assert_eq!(text, "progression");
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

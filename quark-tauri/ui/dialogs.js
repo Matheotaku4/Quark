@@ -31,7 +31,7 @@ function addModal(initialName = "") {
     ${lab(t("add.exe"), `<div class="row2">${inp("f-exe", "", t("add.exePlaceholder"))}<button class="btn sec sm" id="browse">${esc(t("add.browse"))}</button></div>`)}
     ${lab(t("add.args"), inp("f-args", "", t("add.argsPlaceholder")))}
     <div class="row2"><button class="btn sec sm" id="run-installer">${ic("down")}${esc(t("installer.run"))}</button><button class="btn sec sm" id="scan-open">${ic("search")}${esc(t("scan.title"))}</button><button class="btn sec sm" id="web-open">${ic("ext")}${esc(t("web.title"))}</button></div>
-    ${foot(t("add.next"))}`);
+    ${foot(t("add.add"))}`);
   wireBrowse();
   const scan = $("#scan-open"); scan && (scan.onclick = scanModal);
   const web = $("#web-open"); web && (web.onclick = () => webSearchModal());
@@ -75,9 +75,14 @@ function addModal(initialName = "") {
         description: preview?.description || "",
       }});
     }
+    // L'ajout reste ouvert pendant la recherche d'images : aucun écran
+    // « Suivant » séparé, et le jeu apparaît déjà illustré.
+    const filled = await invoke("artwork_fetch", { id: g.id, query: null }).catch(() => null);
+    if (filled) g = filled;
     setGame(g); app.sel = g.id; app.open = true;
+    closeModal(); renderAll(); select(g.id);
+    toast(t("toast.added"));
     invoke("resolve_game_ids", { id: g.id }).then(setGame).catch(() => {});
-    customizeModal(true);
   };
   $("#run-installer").onclick = () => run(async () => {
     const installer = await invoke("pick_executable");
@@ -96,8 +101,15 @@ function addModal(initialName = "") {
     const exe = $("#f-exe").value.trim();
     const title = name.value.trim();
     if (!exe) return toast(t("add.exeRequired"), true);
-    const g = await invoke("add_game", { name: title, exe });
-    await finishAdd(g);
+    const button = $("#ok");
+    if (button) { button.disabled = true; button.textContent = t("add.adding"); }
+    try {
+      const g = await invoke("add_game", { name: title, exe });
+      await finishAdd(g);
+    } finally {
+      const current = $("#ok");
+      if (current) { current.disabled = false; current.textContent = t("add.add"); }
+    }
   });
 }
 
@@ -132,6 +144,7 @@ function scanModal() {
     }
     app.data = await invoke("bootstrap_data"); closeModal(); renderAll(); if (lastId) select(lastId); toast(t("scan.added", { n: added }));
     resolveMissingIds();
+    backfillArtwork(false);
   });
 }
 let webSearchSeq = 0;
