@@ -13,6 +13,10 @@ test("l'onglet Sauvegardes propose l'export et l'import du profil", () => {
   assert.ok(start > 0 && end > start);
   const tab = settings.slice(start, end);
   assert.match(tab, /profileCard\(\)/);
+  assert.match(settings, /id="pf-bundle"/);
+  assert.match(settings, /id="pf-bundle-import"/);
+  assert.match(settings, /invoke\("export_migration_bundle"/);
+  assert.match(settings, /invoke\("import_migration_bundle"/);
   assert.match(settings, /invoke\("export_profile"/);
   assert.match(settings, /invoke\("read_profile"/);
   assert.match(settings, /invoke\("import_profile"/);
@@ -50,7 +54,6 @@ test("les catégories d'import ont quatre traductions", () => {
   const l10n = vm.runInContext("L10N", context);
   for (const key of [
     "Settings",
-    "Saved views",
     "Statuses",
     "Notes",
     "Favorites",

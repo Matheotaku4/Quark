@@ -3,8 +3,9 @@
 Quark is a game launcher for Linux, written in Rust with a Tauri 2 interface.
 It brings local games and your Epic Games, GOG and itch.io libraries together,
 launches Windows games through Proton or umu-launcher, and keeps achievements
-and verified local saves alongside the library. Steam store discovery and
-metadata search stay available without a Steam account.
+and verified local saves alongside the library. Installed Steam games can be
+imported from local libraries and launched by Steam, without an account or a
+Web API key. Steam store discovery and metadata search stay available too.
 
 This documentation describes the current Quark release. Its source is versioned in the
 repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
@@ -23,17 +24,18 @@ repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
 | **First launch** | **Home** |
 | ![Welcome guide](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/onboarding-en.png) | ![Quark home](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/home-en.png) |
 
-## What's new in 2.6.0
+## What's new in 2.6.1
 
-- **Guided save restore.** **Settings → Saves** lists the Ludusavi backups of a
-  game, previews the files and restores the chosen backup after confirmation.
-- **Complete mod manager.** Install Thunderstore, GameBanana and Nexus Mods,
-  enable or disable an installed mod, remove it cleanly and see files shared by
-  several mods.
-- **Quark Wrapped.** An annual recap of local playtime, top games, genre, best
-  day, longest session and monthly bars, with a year selector.
-- **Winetricks.** The Proton manager runs common or custom Winetricks verbs on a
-  game prefix, using the Proton runtime Wine or the system Wine.
+- **Local Steam import.** Settings → Stores & tools → Steam adds only installed
+  games found in the local Steam libraries. They launch with
+  `steam://launch/APPID`; no account or Web API key is used.
+- **Multi-selection right click.** `Ctrl`/`Cmd`-click marks games, then a right
+  click inside the selection offers **Remove selection**.
+- **Saved views removed.** The view menu and its settings are gone; filters,
+  sort and grouping remain in the library.
+- **Migration and diagnostic in one click.** Settings → Saves exports one
+  `.quarkbundle` with the portable profile and a redacted diagnostic report, and
+  imports it on the new machine in one action.
 
 ## Where to start
 
@@ -41,7 +43,7 @@ repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
 | --- | --- |
 | Install or update Quark | [Installation](Installation) |
 | Learn the first launch, library and basic settings | [Getting started](Getting-Started) |
-| Understand the list, grid, views and filters | [Library and views](Library-and-Views) |
+| Understand the list, grid, filters and grouping | [Library and views](Library-and-Views) |
 | Use Steam, Epic, GOG, accounts and cloud saves | [Stores and saves](Stores-and-Saves) |
 | Configure Proton, umu, Wine, variables and launch options | [Proton, Wine and launch options](Proton-Wine-and-Launch-Options) |
 | Change themes, language or startup page | [Themes and appearance](Themes-and-Appearance) |

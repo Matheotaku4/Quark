@@ -156,8 +156,8 @@ pub fn store_load(state: State<'_, AppState>) -> Option<StorePageDto> {
     Some(page_dto(snapshot, &games, None))
 }
 
-/// Recharge les catégories, les jeux les plus joués et, si une clé Web API est
-/// enregistrée, la bibliothèque Steam du compte (pour mieux recommander).
+/// Recharge les catégories et les jeux les plus joués depuis le cache local
+/// du magasin Steam.
 #[tauri::command]
 pub async fn store_refresh(state: State<'_, AppState>) -> Result<StorePageDto, String> {
     if state.demo {

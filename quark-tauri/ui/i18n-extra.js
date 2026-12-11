@@ -14,7 +14,7 @@ const EXTRA_I18N = {
     "pv.empty": "Aucun jeu de boutique synchronisé.", "pv.noMatch": "Aucun jeu ne correspond aux filtres.",
     "pv.all": "Toutes", "pv.search": "Rechercher un jeu de boutique…", "pv.filter.all": "Tous", "pv.filter.installed": "Installés", "pv.filter.missing": "Non installés",
     "pv.syncAll": "Tout synchroniser", "pv.sync": "Synchroniser", "pv.synced": "Bibliothèques synchronisées.", "pv.syncHint": "Chaque boutique se synchronise indépendamment.",
-    "pv.importSteam": "Importer de Steam", "pv.importSteamHint": "Jeux installés détectés dans les bibliothèques Steam locales.",
+    "pv.importSteam": "Importer de Steam", "pv.importSteamHint": "Jeux installés détectés dans les bibliothèques Steam locales.", "pv.steamLaunchHint": "Les jeux importés sont lancés par Steam via steam://launch/APPID. Aucun compte ni clé Web API n'est nécessaire.",
     "pv.import": "Importer", "pv.imported": "{n} jeu(x) importé(s).", "pv.noSteam": "Aucun jeu Steam installé détecté.", "pv.noneSelected": "Aucun jeu sélectionné.", "pv.already": "déjà dans Quark",
     "pv.open": "Ouvrir", "pv.adopt": "Ajouter à Quark", "pv.adopted": "{name} ajouté à la bibliothèque.", "pv.install": "Installer", "pv.installSteam": "Installer via Steam",
     "pv.steamInstallHint": "Steam s'ouvre sur la fiche du jeu et gère le téléchargement.", "pv.openSteam": "Ouvrir Steam",
@@ -29,7 +29,6 @@ const EXTRA_I18N = {
     "pv.codeRequired": "Colle le code d'autorisation.", "pv.openLogin": "Ouvrir la page de connexion",
     "pv.epicLoginHint": "Connecte-toi sur la page Legendary, copie la valeur authorizationCode puis colle-la ici.",
     "pv.gogLoginHint": "Connecte-toi sur GOG, copie le code affiché à la fin de l'adresse de retour puis colle-le ici.",
-    "pv.steamCreds": "Identifiants Steam", "pv.steamHint": "Facultatif : la clé Web API et le SteamID64 ajoutent la bibliothèque possédée et les succès.",
     "pv.itchKey": "Clé API itch.io", "pv.itchHint": "Crée une clé API personnelle sur itch.io. Elle reste dans le fichier local protégé.",
     "pv.tools": "Outils gérés", "pv.toolsHint": "Legendary, gogdl et Ludusavi sont téléchargés depuis leurs releases officielles et vérifiés par SHA-256.",
     "pv.toolReady": "Installé et prêt", "pv.toolMissing": "Non installé", "pv.installTool": "Installer", "pv.toolInstalling": "Téléchargement de l'outil…", "pv.toolDone": "Outil installé.", "pv.overlayLabel": "Overlay Epic (EOS)", "pv.overlayReady": "Installé · activé au lancement",
@@ -39,11 +38,9 @@ const EXTRA_I18N = {
     "onboarding.autoUpdate": "Vérifier les mises à jour",
     "onboarding.finish": "Commencer", "onboarding.skip": "Plus tard",
     "whatsnew.title": "Nouveautés", "whatsnew.body": "Cette version restaure les images de la boutique, des médias et des illustrations. La recherche par extensions est désormais opt-in : aucune extension ni aucun site n'est installé par défaut.",
-    "views.title": "Vues enregistrées", "views.save": "Enregistrer la vue actuelle", "views.name": "Nom de la vue", "views.empty": "Aucune vue enregistrée.",
-    "views.apply": "Appliquer", "views.delete": "Supprimer", "views.saved": "Vue enregistrée.", "views.deleted": "Vue supprimée.",
     "batch.selected": "{n} sélectionné(s)", "batch.remove": "Retirer la sélection", "batch.removeBody": "Retirer {n} jeu(x) de la bibliothèque ? Les fichiers ne sont pas supprimés.", "remove.batchNote": "Les dossiers des jeux ne sont pas supprimés.",
     "batch.clear": "Tout désélectionner",
-    "settings.providers": "Boutiques & outils", "settings.savedViews": "Vues enregistrées",
+    "settings.providers": "Boutiques & outils",
     "saves.title": "Sauvegardes locales", "saves.hint": "Ludusavi crée des instantanés locaux avant et après le jeu. Rien n'est envoyé sans ton accord.", "saves.preview": "Aperçu", "saves.backup": "Créer une sauvegarde", "saves.backups": "Sauvegardes", "saves.restore": "Restaurer",
     "saves.none": "Aucune sauvegarde.", "saves.files": "Fichiers", "saves.changed": "Modifications", "saves.addFolder": "Ajouter un dossier",
     "saves.folder": "Dossier de sauvegarde", "saves.cloud": "Synchroniser le cloud", "saves.cloudDone": "Sauvegardes cloud synchronisées.",
@@ -62,7 +59,7 @@ const EXTRA_I18N = {
     "pv.empty": "No store game synced yet.", "pv.noMatch": "No game matches these filters.",
     "pv.all": "All", "pv.search": "Search store games…", "pv.filter.all": "All", "pv.filter.installed": "Installed", "pv.filter.missing": "Not installed",
     "pv.syncAll": "Sync all", "pv.sync": "Sync", "pv.synced": "Libraries synced.", "pv.syncHint": "Each store syncs independently.",
-    "pv.importSteam": "Import from Steam", "pv.importSteamHint": "Installed games found in local Steam libraries.",
+    "pv.importSteam": "Import from Steam", "pv.importSteamHint": "Installed games found in local Steam libraries.", "pv.steamLaunchHint": "Imported games launch through Steam with steam://launch/APPID. No account or Web API key is needed.",
     "pv.import": "Import", "pv.imported": "{n} game(s) imported.", "pv.noSteam": "No installed Steam game found.", "pv.noneSelected": "No game selected.", "pv.already": "already in Quark",
     "pv.open": "Open", "pv.adopt": "Add to Quark", "pv.adopted": "{name} added to the library.", "pv.install": "Install", "pv.installSteam": "Install via Steam",
     "pv.steamInstallHint": "Steam opens on the game page and handles the download.", "pv.openSteam": "Open Steam",
@@ -77,7 +74,6 @@ const EXTRA_I18N = {
     "pv.codeRequired": "Paste the authorization code.", "pv.openLogin": "Open login page",
     "pv.epicLoginHint": "Sign in on the Legendary page, copy the authorizationCode value and paste it here.",
     "pv.gogLoginHint": "Sign in on GOG, copy the code shown at the end of the return address and paste it here.",
-    "pv.steamCreds": "Steam credentials", "pv.steamHint": "Optional: the Web API key and SteamID64 add the owned library and achievements.",
     "pv.itchKey": "itch.io API key", "pv.itchHint": "Create a personal API key on itch.io. It stays in the protected local file.",
     "pv.tools": "Managed tools", "pv.toolsHint": "Legendary, gogdl and Ludusavi are downloaded from official releases and verified with SHA-256.",
     "pv.toolReady": "Installed and ready", "pv.toolMissing": "Not installed", "pv.installTool": "Install", "pv.toolInstalling": "Downloading tool…", "pv.toolDone": "Tool installed.", "pv.overlayLabel": "Epic overlay (EOS)", "pv.overlayReady": "Installed · enabled at launch",
@@ -87,11 +83,9 @@ const EXTRA_I18N = {
     "onboarding.autoUpdate": "Check for updates",
     "onboarding.finish": "Get started", "onboarding.skip": "Later",
     "whatsnew.title": "What's new", "whatsnew.body": "This release restores store, media and artwork images. Search extensions are now opt-in: no extension or site is installed by default.",
-    "views.title": "Saved views", "views.save": "Save current view", "views.name": "View name", "views.empty": "No saved view.",
-    "views.apply": "Apply", "views.delete": "Delete", "views.saved": "View saved.", "views.deleted": "View deleted.",
     "batch.selected": "{n} selected", "batch.remove": "Remove selection", "batch.removeBody": "Remove {n} game(s) from the library? Files are not deleted.", "remove.batchNote": "Game folders are not deleted.",
     "batch.clear": "Clear selection",
-    "settings.providers": "Stores & tools", "settings.savedViews": "Saved views",
+    "settings.providers": "Stores & tools",
     "saves.title": "Local saves", "saves.hint": "Ludusavi creates local snapshots before and after play. Nothing is sent without your consent.", "saves.preview": "Preview", "saves.backup": "Create backup", "saves.backups": "Backups", "saves.restore": "Restore",
     "saves.none": "No backup.", "saves.files": "Files", "saves.changed": "Changes", "saves.addFolder": "Add folder",
     "saves.folder": "Save folder", "saves.cloud": "Sync cloud", "saves.cloudDone": "Cloud saves synced.",
@@ -110,7 +104,7 @@ const EXTRA_I18N = {
     "pv.empty": "Ningún juego de tienda sincronizado.", "pv.noMatch": "Ningún juego coincide con los filtros.",
     "pv.all": "Todas", "pv.search": "Buscar un juego de tienda…", "pv.filter.all": "Todos", "pv.filter.installed": "Instalados", "pv.filter.missing": "No instalados",
     "pv.syncAll": "Sincronizar todo", "pv.sync": "Sincronizar", "pv.synced": "Bibliotecas sincronizadas.", "pv.syncHint": "Cada tienda se sincroniza de forma independiente.",
-    "pv.importSteam": "Importar de Steam", "pv.importSteamHint": "Juegos instalados detectados en las bibliotecas locales de Steam.",
+    "pv.importSteam": "Importar de Steam", "pv.importSteamHint": "Juegos instalados detectados en las bibliotecas locales de Steam.", "pv.steamLaunchHint": "Los juegos importados se inician con Steam mediante steam://launch/APPID. No hace falta cuenta ni clave Web API.",
     "pv.import": "Importar", "pv.imported": "{n} juego(s) importado(s).", "pv.noSteam": "No se detectó ningún juego de Steam instalado.", "pv.noneSelected": "Ningún juego seleccionado.", "pv.already": "ya en Quark",
     "pv.open": "Abrir", "pv.adopt": "Añadir a Quark", "pv.adopted": "{name} añadido a la biblioteca.", "pv.install": "Instalar", "pv.installSteam": "Instalar con Steam",
     "pv.steamInstallHint": "Steam se abre en la página del juego y gestiona la descarga.", "pv.openSteam": "Abrir Steam",
@@ -125,7 +119,6 @@ const EXTRA_I18N = {
     "pv.codeRequired": "Pega el código de autorización.", "pv.openLogin": "Abrir página de conexión",
     "pv.epicLoginHint": "Inicia sesión en la página de Legendary, copia el valor authorizationCode y pégalo aquí.",
     "pv.gogLoginHint": "Inicia sesión en GOG, copia el código que aparece al final de la dirección de retorno y pégalo aquí.",
-    "pv.steamCreds": "Credenciales de Steam", "pv.steamHint": "Opcional: la clave Web API y el SteamID64 añaden la biblioteca poseída y los logros.",
     "pv.itchKey": "Clave API de itch.io", "pv.itchHint": "Crea una clave API personal en itch.io. Permanece en el archivo local protegido.",
     "pv.tools": "Herramientas gestionadas", "pv.toolsHint": "Legendary, gogdl y Ludusavi se descargan desde sus versiones oficiales y se verifican con SHA-256.",
     "pv.toolReady": "Instalada y lista", "pv.toolMissing": "No instalada", "pv.installTool": "Instalar", "pv.toolInstalling": "Descargando herramienta…", "pv.toolDone": "Herramienta instalada.", "pv.overlayLabel": "Overlay de Epic (EOS)", "pv.overlayReady": "Instalado · activado al iniciar",
@@ -135,11 +128,9 @@ const EXTRA_I18N = {
     "onboarding.autoUpdate": "Buscar actualizaciones",
     "onboarding.finish": "Empezar", "onboarding.skip": "Más tarde",
     "whatsnew.title": "Novedades", "whatsnew.body": "Esta versión restaura las imágenes de la tienda, los medios y las ilustraciones. Las extensiones de búsqueda son opcionales: ninguna extensión ni sitio se instala por defecto.",
-    "views.title": "Vistas guardadas", "views.save": "Guardar vista actual", "views.name": "Nombre de la vista", "views.empty": "Ninguna vista guardada.",
-    "views.apply": "Aplicar", "views.delete": "Eliminar", "views.saved": "Vista guardada.", "views.deleted": "Vista eliminada.",
     "batch.selected": "{n} seleccionado(s)", "batch.remove": "Quitar selección", "batch.removeBody": "¿Quitar {n} juego(s) de la biblioteca? Los archivos no se eliminan.", "remove.batchNote": "Las carpetas de los juegos no se eliminan.",
     "batch.clear": "Deseleccionar todo",
-    "settings.providers": "Tiendas y herramientas", "settings.savedViews": "Vistas guardadas",
+    "settings.providers": "Tiendas y herramientas",
     "saves.title": "Partidas locales", "saves.hint": "Ludusavi crea instantáneas locales antes y después del juego. Nada se envía sin tu permiso.", "saves.preview": "Vista previa", "saves.backup": "Crear copia", "saves.backups": "Copias", "saves.restore": "Restaurar",
     "saves.none": "Ninguna copia.", "saves.files": "Archivos", "saves.changed": "Cambios", "saves.addFolder": "Añadir carpeta",
     "saves.folder": "Carpeta de partidas", "saves.cloud": "Sincronizar nube", "saves.cloudDone": "Partidas en la nube sincronizadas.",
@@ -159,7 +150,7 @@ const EXTRA_I18N = {
     "pv.empty": "Noch kein Store-Spiel synchronisiert.", "pv.noMatch": "Kein Spiel entspricht den Filtern.",
     "pv.all": "Alle", "pv.search": "Store-Spiel suchen…", "pv.filter.all": "Alle", "pv.filter.installed": "Installiert", "pv.filter.missing": "Nicht installiert",
     "pv.syncAll": "Alle synchronisieren", "pv.sync": "Synchronisieren", "pv.synced": "Bibliotheken synchronisiert.", "pv.syncHint": "Jeder Store wird unabhängig synchronisiert.",
-    "pv.importSteam": "Aus Steam importieren", "pv.importSteamHint": "Installierte Spiele aus lokalen Steam-Bibliotheken.",
+    "pv.importSteam": "Aus Steam importieren", "pv.importSteamHint": "Installierte Spiele aus lokalen Steam-Bibliotheken.", "pv.steamLaunchHint": "Importierte Spiele starten über Steam mit steam://launch/APPID. Konto und Web-API-Schlüssel sind nicht nötig.",
     "pv.import": "Importieren", "pv.imported": "{n} Spiel(e) importiert.", "pv.noSteam": "Kein installiertes Steam-Spiel gefunden.", "pv.noneSelected": "Kein Spiel ausgewählt.", "pv.already": "bereits in Quark",
     "pv.open": "Öffnen", "pv.adopt": "Zu Quark hinzufügen", "pv.adopted": "{name} zur Bibliothek hinzugefügt.", "pv.install": "Installieren", "pv.installSteam": "Über Steam installieren",
     "pv.steamInstallHint": "Steam öffnet die Spielseite und übernimmt den Download.", "pv.openSteam": "Steam öffnen",
@@ -174,7 +165,6 @@ const EXTRA_I18N = {
     "pv.codeRequired": "Autorisierungscode einfügen.", "pv.openLogin": "Anmeldeseite öffnen",
     "pv.epicLoginHint": "Melde dich auf der Legendary-Seite an, kopiere den authorizationCode und füge ihn hier ein.",
     "pv.gogLoginHint": "Melde dich bei GOG an, kopiere den Code am Ende der Rücksprungadresse und füge ihn hier ein.",
-    "pv.steamCreds": "Steam-Zugangsdaten", "pv.steamHint": "Optional: Web-API-Schlüssel und SteamID64 ergänzen die eigene Bibliothek und Erfolge.",
     "pv.itchKey": "itch.io API-Schlüssel", "pv.itchHint": "Erstelle einen persönlichen API-Schlüssel auf itch.io. Er bleibt in der geschützten lokalen Datei.",
     "pv.tools": "Verwaltete Werkzeuge", "pv.toolsHint": "Legendary, gogdl und Ludusavi werden aus offiziellen Releases geladen und per SHA-256 geprüft.",
     "pv.toolReady": "Installiert und bereit", "pv.toolMissing": "Nicht installiert", "pv.installTool": "Installieren", "pv.toolInstalling": "Werkzeug wird geladen…", "pv.toolDone": "Werkzeug installiert.", "pv.overlayLabel": "Epic-Overlay (EOS)", "pv.overlayReady": "Installiert · beim Start aktiviert",
@@ -184,11 +174,9 @@ const EXTRA_I18N = {
     "onboarding.autoUpdate": "Nach Updates suchen",
     "onboarding.finish": "Loslegen", "onboarding.skip": "Später",
     "whatsnew.title": "Neuigkeiten", "whatsnew.body": "Diese Version stellt Store-, Medien- und Artwork-Bilder wieder her. Suchextensions sind jetzt optional: Weder eine Extension noch eine Seite wird standardmäßig installiert.",
-    "views.title": "Gespeicherte Ansichten", "views.save": "Aktuelle Ansicht speichern", "views.name": "Name der Ansicht", "views.empty": "Keine gespeicherte Ansicht.",
-    "views.apply": "Anwenden", "views.delete": "Löschen", "views.saved": "Ansicht gespeichert.", "views.deleted": "Ansicht gelöscht.",
     "batch.selected": "{n} ausgewählt", "batch.remove": "Auswahl entfernen", "batch.removeBody": "{n} Spiel(e) aus der Bibliothek entfernen? Dateien werden nicht gelöscht.", "remove.batchNote": "Die Spielordner werden nicht gelöscht.",
     "batch.clear": "Auswahl aufheben",
-    "settings.providers": "Stores & Werkzeuge", "settings.savedViews": "Gespeicherte Ansichten",
+    "settings.providers": "Stores & Werkzeuge",
     "saves.title": "Lokale Spielstände", "saves.hint": "Ludusavi erstellt lokale Schnappschüsse vor und nach dem Spiel. Nichts wird ohne Zustimmung gesendet.", "saves.preview": "Vorschau", "saves.backup": "Sicherung erstellen", "saves.backups": "Sicherungen", "saves.restore": "Wiederherstellen",
     "saves.none": "Keine Sicherung.", "saves.files": "Dateien", "saves.changed": "Änderungen", "saves.addFolder": "Ordner hinzufügen",
     "saves.folder": "Spielstand-Ordner", "saves.cloud": "Cloud synchronisieren", "saves.cloudDone": "Cloud-Spielstände synchronisiert.",
@@ -208,7 +196,7 @@ const EXTRA_I18N = {
     "pv.empty": "Nenhum jogo de loja sincronizado.", "pv.noMatch": "Nenhum jogo corresponde aos filtros.",
     "pv.all": "Todas", "pv.search": "Pesquisar um jogo de loja…", "pv.filter.all": "Todos", "pv.filter.installed": "Instalados", "pv.filter.missing": "Não instalados",
     "pv.syncAll": "Sincronizar tudo", "pv.sync": "Sincronizar", "pv.synced": "Bibliotecas sincronizadas.", "pv.syncHint": "Cada loja sincroniza de forma independente.",
-    "pv.importSteam": "Importar do Steam", "pv.importSteamHint": "Jogos instalados detectados nas bibliotecas locais do Steam.",
+    "pv.importSteam": "Importar do Steam", "pv.importSteamHint": "Jogos instalados detectados nas bibliotecas locais do Steam.", "pv.steamLaunchHint": "Os jogos importados são iniciados pelo Steam com steam://launch/APPID. Não é necessário conta nem chave Web API.",
     "pv.import": "Importar", "pv.imported": "{n} jogo(s) importado(s).", "pv.noSteam": "Nenhum jogo do Steam instalado detectado.", "pv.noneSelected": "Nenhum jogo selecionado.", "pv.already": "já no Quark",
     "pv.open": "Abrir", "pv.adopt": "Adicionar ao Quark", "pv.adopted": "{name} adicionado à biblioteca.", "pv.install": "Instalar", "pv.installSteam": "Instalar pelo Steam",
     "pv.steamInstallHint": "O Steam abre a página do jogo e cuida do download.", "pv.openSteam": "Abrir Steam",
@@ -223,7 +211,6 @@ const EXTRA_I18N = {
     "pv.codeRequired": "Cole o código de autorização.", "pv.openLogin": "Abrir página de login",
     "pv.epicLoginHint": "Entre na página do Legendary, copie o valor authorizationCode e cole aqui.",
     "pv.gogLoginHint": "Entre no GOG, copie o código exibido no fim do endereço de retorno e cole aqui.",
-    "pv.steamCreds": "Credenciais do Steam", "pv.steamHint": "Opcional: a chave Web API e o SteamID64 adicionam a biblioteca possuída e as conquistas.",
     "pv.itchKey": "Chave API do itch.io", "pv.itchHint": "Crie uma chave API pessoal no itch.io. Ela fica no arquivo local protegido.",
     "pv.tools": "Ferramentas gerenciadas", "pv.toolsHint": "Legendary, gogdl e Ludusavi são baixados das releases oficiais e verificados com SHA-256.",
     "pv.toolReady": "Instalada e pronta", "pv.toolMissing": "Não instalada", "pv.installTool": "Instalar", "pv.toolInstalling": "Baixando ferramenta…", "pv.toolDone": "Ferramenta instalada.", "pv.overlayLabel": "Overlay da Epic (EOS)", "pv.overlayReady": "Instalado · ativado ao iniciar",
@@ -233,11 +220,9 @@ const EXTRA_I18N = {
     "onboarding.autoUpdate": "Verificar atualizações",
     "onboarding.finish": "Começar", "onboarding.skip": "Depois",
     "whatsnew.title": "Novidades", "whatsnew.body": "Esta versão restaura as imagens da loja, das mídias e das artes. As extensões de pesquisa são opcionais: nenhuma extensão nem site é instalado por predefinição.",
-    "views.title": "Visualizações salvas", "views.save": "Salvar visualização atual", "views.name": "Nome da visualização", "views.empty": "Nenhuma visualização salva.",
-    "views.apply": "Aplicar", "views.delete": "Excluir", "views.saved": "Visualização salva.", "views.deleted": "Visualização excluída.",
     "batch.selected": "{n} selecionado(s)", "batch.remove": "Remover seleção", "batch.removeBody": "Remover {n} jogo(s) da biblioteca? Os arquivos não são excluídos.", "remove.batchNote": "As pastas dos jogos não são apagadas.",
     "batch.clear": "Limpar seleção",
-    "settings.providers": "Lojas e ferramentas", "settings.savedViews": "Visualizações salvas",
+    "settings.providers": "Lojas e ferramentas",
     "saves.title": "Saves locais", "saves.hint": "O Ludusavi cria instantâneos locais antes e depois do jogo. Nada é enviado sem o seu consentimento.", "saves.preview": "Prévia", "saves.backup": "Criar backup", "saves.backups": "Backups", "saves.restore": "Restaurar",
     "saves.none": "Nenhum backup.", "saves.files": "Arquivos", "saves.changed": "Alterações", "saves.addFolder": "Adicionar pasta",
     "saves.folder": "Pasta de saves", "saves.cloud": "Sincronizar nuvem", "saves.cloudDone": "Saves na nuvem sincronizados.",
@@ -653,13 +638,13 @@ Object.assign(I18N.de, { "mods.installedCount": "{count} Mod(s) installiert.", "
 Object.assign(I18N.pt, { "mods.installedCount": "{count} mod(s) instalado(s).", "st.ports": "{n} port(s) de {total}", "st.recoHint": "Com base em {source} · nenhum dado de navegação é enviado à Steam" });
 Object.assign(I18N.ru, { "mods.installedCount": "Установлено модов: {count}.", "st.ports": "{n} порт(ов) из {total}", "st.recoHint": "На основе {source} · данные просмотра не отправляются в Steam" });
 
-// Confirmation de sortie et champs Steam.
-Object.assign(I18N.fr, { "quit.title": "Quitter Quark ?", "quit.body": "{sessions} partie(s) et {installers} installation(s) sont en cours. Quitter les arrêtera.", "quit.confirm": "Quitter quand même", "pv.steamKey": "Clé Web API Steam", "pv.steamKeyHint": "Disponible sur steamcommunity.com/dev/apikey." });
-Object.assign(I18N.en, { "quit.title": "Quit Quark?", "quit.body": "{sessions} game(s) and {installers} installation(s) are running. Quitting will stop them.", "quit.confirm": "Quit anyway", "pv.steamKey": "Steam Web API key", "pv.steamKeyHint": "Available at steamcommunity.com/dev/apikey." });
-Object.assign(I18N.es, { "quit.title": "¿Salir de Quark?", "quit.body": "{sessions} partida(s) y {installers} instalación(es) están en curso. Salir las detendrá.", "quit.confirm": "Salir de todos modos", "pv.steamKey": "Clave Web API de Steam", "pv.steamKeyHint": "Disponible en steamcommunity.com/dev/apikey." });
-Object.assign(I18N.de, { "quit.title": "Quark beenden?", "quit.body": "{sessions} Spiel(e) und {installers} Installation(en) laufen. Beim Beenden werden sie gestoppt.", "quit.confirm": "Trotzdem beenden", "pv.steamKey": "Steam Web-API-Schlüssel", "pv.steamKeyHint": "Verfügbar unter steamcommunity.com/dev/apikey." });
-Object.assign(I18N.pt, { "quit.title": "Sair do Quark?", "quit.body": "{sessions} jogo(s) e {installers} instalação(ões) estão em curso. Sair irá pará-los.", "quit.confirm": "Sair mesmo assim", "pv.steamKey": "Chave Web API da Steam", "pv.steamKeyHint": "Disponível em steamcommunity.com/dev/apikey." });
-Object.assign(I18N.ru, { "quit.title": "Выйти из Quark?", "quit.body": "Запущено игр: {sessions}, установок: {installers}. При выходе они будут остановлены.", "quit.confirm": "Всё равно выйти", "pv.steamKey": "Ключ веб-API Steam", "pv.steamKeyHint": "Доступен на steamcommunity.com/dev/apikey." });
+// Confirmation de sortie.
+Object.assign(I18N.fr, { "quit.title": "Quitter Quark ?", "quit.body": "{sessions} partie(s) et {installers} installation(s) sont en cours. Quitter les arrêtera.", "quit.confirm": "Quitter quand même" });
+Object.assign(I18N.en, { "quit.title": "Quit Quark?", "quit.body": "{sessions} game(s) and {installers} installation(s) are running. Quitting will stop them.", "quit.confirm": "Quit anyway" });
+Object.assign(I18N.es, { "quit.title": "¿Salir de Quark?", "quit.body": "{sessions} partida(s) y {installers} instalación(es) están en curso. Salir las detendrá.", "quit.confirm": "Salir de todos modos" });
+Object.assign(I18N.de, { "quit.title": "Quark beenden?", "quit.body": "{sessions} Spiel(e) und {installers} Installation(en) laufen. Beim Beenden werden sie gestoppt.", "quit.confirm": "Trotzdem beenden" });
+Object.assign(I18N.pt, { "quit.title": "Sair do Quark?", "quit.body": "{sessions} jogo(s) e {installers} instalação(ões) estão em curso. Sair irá pará-los.", "quit.confirm": "Sair mesmo assim" });
+Object.assign(I18N.ru, { "quit.title": "Выйти из Quark?", "quit.body": "Запущено игр: {sessions}, установок: {installers}. При выходе они будут остановлены.", "quit.confirm": "Всё равно выйти" });
 Object.assign(I18N.fr, { "secret.configured": "Configurée" });
 Object.assign(I18N.en, { "secret.configured": "Configured" });
 Object.assign(I18N.es, { "secret.configured": "Configurada" });

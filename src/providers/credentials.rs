@@ -41,8 +41,6 @@ pub struct Credentials {
     pub igdb_client_secret: Option<String>,
     #[serde(default)]
     pub nexus_api_key: Option<String>,
-    #[serde(default)]
-    pub steam_api_key: Option<String>,
 }
 
 /// Lit les identifiants. Un fichier absent signifie que les boutiques sont
@@ -61,8 +59,15 @@ pub fn load(path: &Path) -> Result<Credentials, String> {
         }
         Err(_) => return Err("impossible de lire le fichier local des identifiants".to_string()),
     };
-    serde_json::from_str(&text)
-        .map_err(|_| "le fichier local des identifiants est invalide".to_string())
+    let credentials: Credentials = serde_json::from_str(&text)
+        .map_err(|_| "le fichier local des identifiants est invalide".to_string())?;
+    // Les anciennes versions stockaient une clé Web API Steam et un SteamID64.
+    // Ils ne servent plus à rien : la première lecture réécrit le fichier sans
+    // eux au lieu de les laisser traîner sur le disque.
+    if text.contains("\"steam_api_key\"") || text.contains("\"steam_id64\"") {
+        let _ = save_atomic(path, &credentials);
+    }
+    Ok(credentials)
 }
 
 /// Modifie le fichier sous un verrou puis l'écrit atomiquement. Le chargement
@@ -234,6 +239,22 @@ mod tests {
         assert_eq!(updated.epic, initial.epic);
         assert_eq!(updated.itch_api_key.as_deref(), Some("itch-secret"));
         assert_eq!(load(&path).unwrap(), updated);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn les_anciens_identifiants_steam_sont_effaces_a_la_lecture() {
+        let path = temp_path("legacy-steam");
+        std::fs::write(
+            &path,
+            br#"{"steam_api_key":"secret","steam_id64":"7656119","itch_api_key":"itch"}"#,
+        )
+        .unwrap();
+        let credentials = load(&path).unwrap();
+        assert_eq!(credentials.itch_api_key.as_deref(), Some("itch"));
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("steam_api_key"));
+        assert!(!text.contains("steam_id64"));
         let _ = std::fs::remove_file(path);
     }
 

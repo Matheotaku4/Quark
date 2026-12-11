@@ -11,9 +11,15 @@
 
 Quark uses the public Steam store and metadata APIs without a Steam account.
 The Store page lists deals and recommendations, and metadata search fills
-covers, descriptions and playtime. Steam libraries, accounts, achievements and
-Steam Cloud are not read or modified; manage installed Steam games in the Steam
-client.
+covers, descriptions and playtime.
+
+**Local import.** **Settings → Stores & tools → Steam** reads
+`libraryfolders.vdf` and the `appmanifest_*.acf` files. It keeps only entries
+whose state is fully installed and whose `steamapps/common/<folder>` exists.
+No account, SteamID64 or Web API key is required. Imported games are launched
+only through `steam://launch/APPID`, so Steam keeps its updates, Proton prefix and
+overlay. Quark does not start their executable or track a session it cannot see.
+Steam accounts, achievements and Steam Cloud remain managed by the Steam client.
 
 ### Epic Games
 
@@ -157,7 +163,7 @@ stay disabled and the panel explains what to install.
 
 | Path | Content |
 | --- | --- |
-| `~/.config/quark/credentials.json` | Optional Steam Web API key and SteamID64 |
+| `~/.config/quark/credentials.json` | Store sessions and optional metadata API keys |
 | `~/.config/quark/legendary/user.json` | Epic session written by Legendary |
 | `~/.local/share/quark/gogdl-auth.json` | GOG token written by gogdl |
 | `~/.config/quark/ludusavi/` | Generated Ludusavi configuration |

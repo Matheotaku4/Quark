@@ -463,10 +463,7 @@ function providersSettings() {
   return `<div class="card"><h3>${esc(t("pv.accounts"))}</h3><p class="hint">${esc(t("pv.accountsHint"))}</p><div class="accounts col">${accounts.map(accountBadge).join("")}</div></div>
     <div class="card"><h3>${esc(t("pv.sync"))}</h3><p class="hint">${esc(t("pv.syncHint"))}</p><div class="chips">${["epic", "gog", "itch"].map((p) => `<button class="chipbtn" data-pv="sync" data-provider="${p}">${ic("refresh")}${esc(PV_LABEL[p])}</button>`).join("")}</div></div>
     <div class="card"><h3>${esc(t("pv.tools"))}</h3><p class="hint">${esc(t("pv.toolsHint"))}</p><div class="tools">${tools.map(toolRow).join("")}${overlayRow()}</div></div>
-    <div class="card"><h3>${esc(t("pv.steamCreds"))}</h3><p class="hint">${esc(t("pv.steamHint"))}</p>
-      <div class="fl2"><span>${esc(t("pv.steamKey"))}<small>${esc(t("pv.steamKeyHint"))}</small></span><input type="password" autocomplete="off" spellcheck="false" data-k="steam_api_key" value="" placeholder="${app.cfg.steam_api_key_set ? esc(t("secret.configured")) : ""}"></div>
-      <div class="fl2"><span>SteamID64</span><input type="text" inputmode="numeric" autocomplete="off" spellcheck="false" data-k="steam_id64" value="${esc(app.cfg.steam_id64 ?? "")}" placeholder="7656119…"></div>
-      <a class="btn sec sm" data-open="https://steamcommunity.com/dev/apikey">Steam Web API</a></div>
+    <div class="card"><h3>Steam</h3><p class="hint">${esc(t("pv.importSteamHint"))}</p><p class="hint">${esc(t("pv.steamLaunchHint"))}</p><div class="foot l"><button class="btn" data-pv="steam-import">${ic("down")}${esc(t("pv.importSteam"))}</button></div></div>
     <div class="card"><h3>Mods</h3><p class="hint">${esc(tr("Thunderstore et GameBanana fonctionnent sans compte. Nexus Mods demande une clé API personnelle, stockée dans la configuration locale.", "Thunderstore and GameBanana work without an account. Nexus Mods needs a personal API key, stored in the local configuration."))}</p><div class="fl2"><span>${esc(tr("Clé API Nexus Mods (facultative)", "Nexus Mods API key (optional)"))}<small>${esc(tr("Nécessaire uniquement pour l'onglet Mods via Nexus.", "Only needed for the Mods tab through Nexus."))}</small></span><input type="password" autocomplete="off" spellcheck="false" data-k="nexus_api_key" value="" placeholder="${app.cfg.nexus_api_key_set ? esc(t("secret.configured")) : ""}"></div><button class="btn sec sm" data-nexus-key>Nexus API</button></div>`;
 }
 
@@ -480,11 +477,23 @@ async function providerAction(action, data) {
   if (action === "disconnect") return confirmProviderDisconnect(p);
   if (action === "tool") return run(async () => { toast(t("pv.toolInstalling")); await invoke("provider_tool_install", { tool: data.tool }); await providersLoad(true); toast(t("pv.toolDone")); });
   if (action === "overlay") return run(async () => { toast(t("pv.toolInstalling")); app.pv.overlay = await invoke("epic_overlay_install"); await providersLoad(true); toast(t("pv.toolDone")); });
+  if (action === "steam-import") return run(steamImportInstalled);
   if (action === "itch-key") return itchKeyModal();
   if (action === "open") { const g = game(data.game); if (g) { app.view = "library"; app.open = true; renderAll(); select(g.id); } return; }
   if (action === "adopt") return run(async () => { const g = await invoke("provider_adopt", { provider: data.provider, productId: data.product }); setGame(g); app.view = "library"; app.open = true; renderAll(); select(g.id); toast(t("pv.adopted", { name: g.name })); });
   if (action === "install") return installProviderModal(p, data.product);
   if (action === "uninstall") return confirmUninstall(p, data.product);
+}
+
+async function steamImportInstalled() {
+  const report = await invoke("steam_import_installed");
+  if (!report.found) return toast(t("pv.noSteam"));
+  app.data = await invoke("reload_library");
+  setRunning(app.data.running);
+  renderAll();
+  const changed = report.added + report.updated;
+  if (!changed) return toast(t("pv.already"));
+  toast(t("pv.imported", { n: changed }));
 }
 
 function providerLogin(provider) {

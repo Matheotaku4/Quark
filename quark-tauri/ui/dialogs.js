@@ -246,10 +246,11 @@ function removeModal() {
   const g = game(app.sel);
   const installation = (g.installations || []).find((i) => i.active) || (g.installations || [])[0];
   let folder = installation?.path || dirOf(g.exe || "");
-  // Le dossier n'est proposé que s'il est connu : sans chemin, seul le jeu
-  // quitte la bibliothèque.
+  // Le dossier n'est proposé que s'il est connu et hors de Steam : Steam gère
+  // ses fichiers, Quark se contente de retirer la fiche de sa bibliothèque.
+  const canDelete = !!folder && !g.launchViaSteam;
   modal(`<h2>${esc(t("remove.title"))}</h2><p class="desc">${esc(g.name)}<br>${esc(t("remove.body"))}</p>
-    ${folder ? `<label class="ck" id="remove-folder-label"><input type="checkbox" id="remove-folder">${esc(t("remove.folder", { path: folder }))}</label><button type="button" class="btn sec sm" id="remove-pick">${esc(t("remove.chooseFolder"))}</button>` : ""}
+    ${canDelete ? `<label class="ck" id="remove-folder-label"><input type="checkbox" id="remove-folder">${esc(t("remove.folder", { path: folder }))}</label><button type="button" class="btn sec sm" id="remove-pick">${esc(t("remove.chooseFolder"))}</button>` : ""}
     ${foot(t("remove.confirm"), "red")}`);
   const pick = $("#remove-pick");
   if (pick) pick.onclick = () => run(async () => {
@@ -262,6 +263,7 @@ function removeModal() {
   $("#ok").onclick = () => run(async () => {
     const deleteFolder = !!$("#remove-folder")?.checked;
     await invoke("remove_game", { id: g.id, deleteFolder, folder: deleteFolder ? folder : null });
+    app.marked.delete(g.id);
     app.data.games = app.data.games.filter((x) => x.id !== g.id); closeModal();
     app.sel = filtered()[0]?.id ?? null; renderAll(); toast(t("toast.removed"));
   });

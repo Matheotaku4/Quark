@@ -3,6 +3,37 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [2.6.1] - 2026-12-11
+
+### Ajouté
+
+- **Import Steam local.** Réglages → Boutiques & outils → Steam importe les
+  jeux réellement installés, lus dans `libraryfolders.vdf` et les
+  `appmanifest_*.acf`. Aucun compte ni clé Web API n'est demandé. Le lancement
+  passe uniquement par `steam://launch/APPID`, y compris depuis `quark launch`.
+- **Migration et diagnostic en un clic.** Réglages → Sauvegardes exporte un
+  `.quarkbundle` contenant le profil portable et un rapport de diagnostic
+  expurgé, puis l'importe sur l'autre machine en une action. Le diagnostic
+  seul s'exporte aussi en un clic depuis **À propos**.
+
+### Modifié
+
+- **Sélection multiple au clic droit.** Un clic droit dans une sélection
+  `Ctrl`/`Cmd`-clic la conserve et propose de retirer tous les jeux marqués.
+  Hors sélection, il revient au jeu survolé.
+- **Fichiers Steam protégés.** Retirer un jeu importé ne propose pas de
+  supprimer son dossier : Steam garde la main sur ses fichiers et ses mises à
+  jour.
+
+### Supprimé
+
+- **Vues enregistrées.** Le menu, les réglages `saved_views` et les vues de
+  départ sont retirés. Les anciennes configurations restent lisibles ; les
+  champs inconnus sont ignorés.
+- **Clé Web API Steam et SteamID64.** Ils ne sont plus lus, écrits, exportés ni
+  affichés. `credentials.json` peut encore contenir les anciens champs :
+  ils sont ignorés et effacés dès la première lecture du fichier.
+
 ## [2.6.0] - 2026-12-11
 
 ### Ajouté

@@ -786,77 +786,6 @@ where
     Ok(LibrarySort::from_key(&value))
 }
 
-/// Une vue nommée de la bibliothèque : filtres, recherche, ordre et
-/// regroupement. Elle ne contient aucun chemin ni état d'interface volatile.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(default)]
-pub struct SavedView {
-    pub name: String,
-    pub status: GameStatus,
-    pub tag: String,
-    pub genre: String,
-    pub query: String,
-    #[serde(deserialize_with = "deserialize_group_by")]
-    pub group_by: GroupBy,
-    pub view: ViewMode,
-    #[serde(deserialize_with = "deserialize_library_sort")]
-    pub sort: LibrarySort,
-}
-
-impl SavedView {
-    pub const MAX_NAME_CHARS: usize = 48;
-
-    pub fn capture(name: &str, settings: &Settings, query: &str) -> Self {
-        Self {
-            name: name.trim().chars().take(Self::MAX_NAME_CHARS).collect(),
-            status: settings.home_status,
-            tag: settings.home_tag.trim().to_string(),
-            genre: settings.home_genre.trim().to_string(),
-            query: query.trim().chars().take(120).collect(),
-            group_by: settings.group_by,
-            view: settings.view,
-            sort: settings.library_sort,
-        }
-    }
-
-    /// Nettoie une vue lue sur le disque. Une vue sans nom est inutilisable :
-    /// elle est ignorée plutôt que de créer une entrée vide dans le menu.
-    pub fn normalized(mut self) -> Option<Self> {
-        self.name = self
-            .name
-            .trim()
-            .chars()
-            .take(Self::MAX_NAME_CHARS)
-            .collect();
-        if self.name.is_empty() {
-            return None;
-        }
-        self.tag = self.tag.trim().to_string();
-        self.genre = self.genre.trim().to_string();
-        self.query = self.query.trim().chars().take(120).collect();
-        Some(self)
-    }
-
-    pub fn apply_to(&self, settings: &mut Settings) {
-        settings.home_status = self.status;
-        settings.home_tag = self.tag.clone();
-        settings.home_genre = self.genre.clone();
-        settings.group_by = self.group_by;
-        settings.view = self.view;
-        settings.library_sort = self.sort;
-    }
-
-    pub fn matches(&self, settings: &Settings, query: &str) -> bool {
-        self.status == settings.home_status
-            && self.tag.eq_ignore_ascii_case(settings.home_tag.trim())
-            && self.genre.eq_ignore_ascii_case(settings.home_genre.trim())
-            && self.query.eq_ignore_ascii_case(query.trim())
-            && self.group_by == settings.group_by
-            && self.view == settings.view
-            && self.sort == settings.library_sort
-    }
-}
-
 /// Un groupe de la vue liste : un titre, une couleur éventuelle et les jeux
 /// dans l'ordre déjà trié. Les vues sans regroupement ont un seul groupe au
 /// titre vide.
@@ -1111,10 +1040,6 @@ pub struct Settings {
     /// Clé API personnelle Nexus Mods (facultative, pour l'onglet Mods).
     #[serde(skip_serializing)]
     pub nexus_api_key: String,
-    /// Clé Web API Steam et SteamID64, utilisées ensemble ou pas du tout.
-    #[serde(skip_serializing)]
-    pub steam_api_key: String,
-    pub steam_id64: String,
     /// Langue demandée à l'API Steam (storesearch).
     pub language: String,
     /// Pays demandé à l'API Steam (storesearch).
@@ -1206,14 +1131,9 @@ pub struct Settings {
     /// Ordre de la liste et de la grille de la bibliothèque.
     #[serde(deserialize_with = "deserialize_library_sort")]
     pub library_sort: LibrarySort,
-    /// Vues nommées, enregistrées avec la bibliothèque.
-    pub saved_views: Vec<SavedView>,
     /// Champ conservé pour relire les `config.json` existants : les commandes
     /// de profils de lancement ont été retirées de l'interface.
     pub launch_profiles: Vec<LaunchProfile>,
-    /// Les vues de départ ont déjà été proposées une fois. Le drapeau évite
-    /// de les recréer après que l'utilisateur les a supprimées.
-    pub saved_views_seeded: bool,
     /// URL des manifestes d'extensions de recherche. Vide par défaut :
     /// l'utilisateur ajoute lui-même les extensions qu'il souhaite.
     pub extension_sources: Vec<String>,
@@ -1245,8 +1165,6 @@ impl Default for Settings {
             igdb_client_id: String::new(),
             igdb_client_secret: String::new(),
             nexus_api_key: String::new(),
-            steam_api_key: String::new(),
-            steam_id64: String::new(),
             language: "french".to_string(),
             country: "FR".to_string(),
             default_proton: None,
@@ -1281,9 +1199,7 @@ impl Default for Settings {
             start_page: StartPage::Home,
             group_by: GroupBy::Status,
             library_sort: LibrarySort::Name,
-            saved_views: Vec::new(),
             launch_profiles: Vec::new(),
-            saved_views_seeded: false,
             extension_sources: Vec::new(),
             extension_defaults_cleared: false,
         }
@@ -2012,6 +1928,28 @@ impl Game {
         !crate::proton::looks_windows(&self.exe_path())
     }
 
+    /// AppID à passer à `steam://launch/<appid>` pour l'édition active.
+    ///
+    /// Seule une installation Steam déclenche ce lancement : un simple
+    /// rapprochement de fiche (`steam_app_id`) ne suffit pas, sinon un jeu
+    /// local serait confié à Steam à tort.
+    pub fn steam_launch_app_id(&self) -> Option<u32> {
+        let installation = self.active_installation()?;
+        if installation.provider != Some(crate::providers::Provider::Steam) {
+            return None;
+        }
+        installation
+            .product_id
+            .as_deref()
+            .and_then(|value| value.trim().parse::<u32>().ok())
+            .filter(|app_id| *app_id > 0)
+    }
+
+    /// Le jeu est lancé par Steam, jamais par son exécutable local.
+    pub fn launches_via_steam(&self) -> bool {
+        self.steam_launch_app_id().is_some()
+    }
+
     /// Préfixe Proton effectif : jeu > installation active > dossier géré par
     /// Quark.
     ///
@@ -2056,6 +1994,9 @@ impl Game {
     /// Un nom de commande sans `/` (« steam ») n'est pas un chemin, il reste
     /// accepté (c'est le PATH qui décidera).
     pub fn exe_missing(&self) -> bool {
+        if self.launches_via_steam() {
+            return false;
+        }
         let exe = self.exe.trim();
         if exe.is_empty() {
             return true;
@@ -2258,7 +2199,6 @@ impl Library {
                 let mut library = Self::default();
                 library.settings.ui_language = detect_ui_language();
                 library.migrate_secrets();
-                library.seed_saved_views();
                 return library;
             }
             Err(error) => {
@@ -2275,8 +2215,21 @@ impl Library {
         };
         match serde_json::from_str::<Library>(&text) {
             Ok(mut lib) => {
+                let legacy_fields = [
+                    "saved_views",
+                    "saved_views_seeded",
+                    "steam_api_key",
+                    "steam_id64",
+                ]
+                .iter()
+                .any(|field| text.contains(&format!("\"{field}\"")));
                 lib.migrate_defaults();
                 lib.migrate_secrets();
+                if legacy_fields {
+                    // Réécrit tout de suite `config.json` sans les champs
+                    // retirés, au lieu d'attendre une modification quelconque.
+                    let _ = lib.save();
+                }
                 lib
             }
             Err(error) => {
@@ -2326,10 +2279,6 @@ impl Library {
                 &mut self.settings.nexus_api_key,
                 &mut credentials.nexus_api_key,
             ),
-            (
-                &mut self.settings.steam_api_key,
-                &mut credentials.steam_api_key,
-            ),
         ] {
             let value = setting.trim().to_string();
             if !value.is_empty() {
@@ -2345,7 +2294,6 @@ impl Library {
         self.settings.rawg_api_key = credentials.rawg_api_key.unwrap_or_default();
         self.settings.igdb_client_secret = credentials.igdb_client_secret.unwrap_or_default();
         self.settings.nexus_api_key = credentials.nexus_api_key.unwrap_or_default();
-        self.settings.steam_api_key = credentials.steam_api_key.unwrap_or_default();
     }
 
     fn sync_secrets(&self) {
@@ -2360,7 +2308,6 @@ impl Library {
                 &mut credentials.igdb_client_secret,
             ),
             (&self.settings.nexus_api_key, &mut credentials.nexus_api_key),
-            (&self.settings.steam_api_key, &mut credentials.steam_api_key),
         ] {
             let value = value.trim();
             if !value.is_empty() && stored.as_deref() != Some(value) {
@@ -2382,7 +2329,6 @@ impl Library {
         }
         self.migrate_installations();
         self.sync_secrets();
-        self.prune_saved_views();
         std::fs::create_dir_all(config_dir()).map_err(|e| e.to_string())?;
         let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
         let tmp = config_dir().join(format!(
@@ -2431,17 +2377,10 @@ impl Library {
                 .retain(|source| source != LEGACY_DEFAULT_SOURCE);
             self.settings.extension_defaults_cleared = true;
         }
-        // Les configurations créées avant la 1.2 n'ont pas de parcours de
-        // bienvenue : on ne le leur impose pas, mais elles verront le résumé
-        // de la 1.2 une fois. Une configuration neuve garde le drapeau à faux
-        // et affiche donc le parcours au premier lancement.
-        if !self.settings.onboarding_done
-            && (!self.games.is_empty() || self.settings.saved_views_seeded)
-        {
-            self.settings.onboarding_done = true;
-        }
-        self.prune_saved_views();
-        self.seed_saved_views();
+        // Toute configuration chargée depuis le disque appartient à un
+        // utilisateur existant : la mise à jour ne lui impose pas le parcours
+        // de bienvenue. Un fichier absent reste une installation neuve.
+        self.settings.onboarding_done = true;
         // Le préfixe par défaut était appliqué à la volée à tous les jeux qui
         // n'en avaient pas : changer le réglage déplaçait donc leurs saves.
         // On le recopie une seule fois dans ces jeux ; ensuite le réglage ne
@@ -2709,73 +2648,6 @@ impl Library {
                 .sort_by_key(|game| (std::cmp::Reverse(game.favorite), game.name.to_lowercase())),
         }
         games.into_iter().map(|game| game.id.clone()).collect()
-    }
-
-    /// Nettoie les vues enregistrées après un chargement ou avant une
-    /// sauvegarde. Les doublons de nom, les entrées vides et les filtres qui
-    /// ne correspondent plus à aucun tag ou genre sont retirés : une vue ne
-    /// doit jamais ouvrir une bibliothèque vide à cause d'une ancienne donnée.
-    pub fn prune_saved_views(&mut self) {
-        let tags: HashSet<String> = self
-            .all_tags()
-            .into_iter()
-            .map(|(name, _)| name.to_lowercase())
-            .collect();
-        let genres: HashSet<String> = self
-            .all_genres()
-            .into_iter()
-            .map(|(name, _)| name.to_lowercase())
-            .collect();
-        let mut seen = HashSet::new();
-        let mut cleaned = Vec::new();
-        for view in self.settings.saved_views.drain(..) {
-            let Some(mut view) = view.normalized() else {
-                continue;
-            };
-            if !view.tag.is_empty() && !tags.contains(&view.tag.to_lowercase()) {
-                view.tag.clear();
-            }
-            if !view.genre.is_empty() && !genres.contains(&view.genre.to_lowercase()) {
-                view.genre.clear();
-            }
-            if seen.insert(view.name.to_lowercase()) {
-                cleaned.push(view);
-            }
-        }
-        cleaned.truncate(32);
-        self.settings.saved_views = cleaned;
-    }
-
-    /// Ajoute une fois les vues de départ (« À jouer », « En cours »,
-    /// « Terminés »). Heronite fait de même avec ses presets : la fonction est
-    /// visible dès l'installation, puis reste supprimable comme les autres.
-    pub fn seed_saved_views(&mut self) {
-        if self.settings.saved_views_seeded {
-            return;
-        }
-        for (name, status) in [
-            ("À jouer", GameStatus::Backlog),
-            ("En cours", GameStatus::Playing),
-            ("Terminés", GameStatus::Finished),
-        ] {
-            if self
-                .settings
-                .saved_views
-                .iter()
-                .any(|view| view.name.eq_ignore_ascii_case(name))
-            {
-                continue;
-            }
-            self.settings.saved_views.push(SavedView {
-                name: name.to_string(),
-                status,
-                group_by: GroupBy::Status,
-                view: ViewMode::List,
-                sort: LibrarySort::Name,
-                ..Default::default()
-            });
-        }
-        self.settings.saved_views_seeded = true;
     }
 
     /// Répartit des identifiants déjà triés en groupes affichables.
@@ -3091,7 +2963,7 @@ mod tests {
         // de la 1.2 (langue d'interface, onboarding, fond, version lue).
         let raw = r#"{
             "games": [{"id": "ancien", "name": "Ancien jeu"}],
-            "settings": {"theme": "amoled", "language": "french", "saved_views_seeded": false}
+            "settings": {"theme": "amoled", "language": "french"}
         }"#;
         let mut lib: Library = serde_json::from_str(raw).expect("config 1.1.4 lisible");
         assert_eq!(lib.games.len(), 1);
@@ -3103,14 +2975,11 @@ mod tests {
         // la mise à jour ne lui impose pas le parcours de première installation.
         lib.migrate_defaults();
         assert!(lib.settings.onboarding_done);
-        assert!(lib.settings.saved_views_seeded);
     }
 
     #[test]
-    fn une_configuration_neuve_garde_le_parcours_de_bienvenue() {
-        let raw = r#"{"games": [], "settings": {"saved_views_seeded": false}}"#;
-        let mut lib: Library = serde_json::from_str(raw).expect("configuration neuve lisible");
-        lib.migrate_defaults();
+    fn une_installation_neuve_garde_le_parcours_de_bienvenue() {
+        let lib = Library::default();
         assert!(!lib.settings.onboarding_done);
         assert_eq!(lib.settings.ui_language, UiLanguage::French);
     }
@@ -3644,7 +3513,6 @@ mod tests {
         assert_eq!(missing.settings.start_page, StartPage::Home);
         assert_eq!(missing.settings.group_by, GroupBy::Status);
         assert_eq!(missing.settings.library_sort, LibrarySort::Name);
-        assert!(missing.settings.saved_views.is_empty());
 
         // Une valeur inconnue écrite à la main ne doit pas rendre toute la
         // bibliothèque illisible : chaque nouveau réglage retombe sur son défaut.
@@ -3655,98 +3523,6 @@ mod tests {
         assert_eq!(unknown.settings.start_page, StartPage::Home);
         assert_eq!(unknown.settings.group_by, GroupBy::Status);
         assert_eq!(unknown.settings.library_sort, LibrarySort::Name);
-    }
-
-    #[test]
-    fn les_vues_de_depart_ne_sont_creees_qu_une_fois() {
-        let mut lib = Library::default();
-        lib.seed_saved_views();
-        let names: Vec<&str> = lib
-            .settings
-            .saved_views
-            .iter()
-            .map(|view| view.name.as_str())
-            .collect();
-        assert_eq!(names, ["À jouer", "En cours", "Terminés"]);
-        assert_eq!(lib.settings.saved_views[1].status, GameStatus::Playing);
-        lib.seed_saved_views();
-        assert_eq!(lib.settings.saved_views.len(), 3);
-
-        lib.settings.saved_views.remove(0);
-        lib.seed_saved_views();
-        assert_eq!(lib.settings.saved_views.len(), 2);
-    }
-
-    #[test]
-    fn une_vue_garde_les_filtres_le_tri_et_le_regroupement() {
-        let settings = Settings {
-            home_status: GameStatus::Playing,
-            home_tag: "Coop".to_string(),
-            home_genre: "RPG".to_string(),
-            group_by: GroupBy::Genre,
-            view: ViewMode::Grid,
-            library_sort: LibrarySort::Recent,
-            ..Settings::default()
-        };
-
-        let view = SavedView::capture("  Soir  ", &settings, "  zelda ");
-        assert_eq!(view.name, "Soir");
-        assert_eq!(view.query, "zelda");
-        assert!(view.matches(&settings, "zelda"));
-
-        let encoded = serde_json::to_string(&view).unwrap();
-        let restored: SavedView = serde_json::from_str(&encoded).unwrap();
-        assert_eq!(restored, view);
-
-        let mut target = Settings::default();
-        restored.apply_to(&mut target);
-        assert_eq!(target.home_status, GameStatus::Playing);
-        assert_eq!(target.home_tag, "Coop");
-        assert_eq!(target.home_genre, "RPG");
-        assert_eq!(target.group_by, GroupBy::Genre);
-        assert_eq!(target.view, ViewMode::Grid);
-        assert_eq!(target.library_sort, LibrarySort::Recent);
-    }
-
-    #[test]
-    fn les_vues_sont_nettoyees_sans_perdre_les_filtres_valides() {
-        let mut lib = Library::default();
-        let mut game = game("a");
-        game.tags = vec!["Coop".to_string()];
-        game.genres = vec!["RPG".to_string()];
-        lib.games.push(game);
-        lib.settings.saved_views = vec![
-            SavedView {
-                name: "   ".to_string(),
-                ..Default::default()
-            },
-            SavedView {
-                name: "Coop".to_string(),
-                status: GameStatus::Playing,
-                tag: "coop".to_string(),
-                genre: "RPG".to_string(),
-                ..Default::default()
-            },
-            SavedView {
-                name: "coop".to_string(),
-                tag: "coop".to_string(),
-                ..Default::default()
-            },
-            SavedView {
-                name: "Ancienne".to_string(),
-                tag: "disparu".to_string(),
-                genre: "RPG".to_string(),
-                ..Default::default()
-            },
-        ];
-
-        lib.prune_saved_views();
-        assert_eq!(lib.settings.saved_views.len(), 2);
-        assert_eq!(lib.settings.saved_views[0].name, "Coop");
-        assert_eq!(lib.settings.saved_views[1].name, "Ancienne");
-        // Le tag qui n'existe plus est retiré, le genre encore présent reste.
-        assert!(lib.settings.saved_views[1].tag.is_empty());
-        assert_eq!(lib.settings.saved_views[1].genre, "RPG");
     }
 
     #[test]
@@ -3819,6 +3595,27 @@ mod tests {
         game.tags.clear();
         assert!(!game.matches_query("witcher"));
         assert!(game.matches_query(""));
+    }
+
+    #[test]
+    fn une_installation_steam_lance_le_jeu_par_son_appid() {
+        let mut steam_game = game("steam");
+        steam_game.installations.push(Installation {
+            id: "steam:620".to_string(),
+            provider: Some(crate::providers::Provider::Steam),
+            product_id: Some("620".to_string()),
+            ..Installation::default()
+        });
+        steam_game.active_installation = Some("steam:620".to_string());
+        steam_game.exe.clear();
+        assert!(steam_game.launches_via_steam());
+        assert_eq!(steam_game.steam_launch_app_id(), Some(620));
+        assert!(!steam_game.exe_missing());
+
+        // Un simple appid de fiche ne suffit pas à confier le jeu à Steam.
+        let mut local_game = game("local");
+        local_game.steam_app_id = Some(620);
+        assert!(!local_game.launches_via_steam());
     }
 
     #[test]
@@ -4117,15 +3914,8 @@ mod tests {
         lib.settings.rawg_api_key = "rawg-secret".to_string();
         lib.settings.igdb_client_secret = "igdb-secret".to_string();
         lib.settings.nexus_api_key = "nexus-secret".to_string();
-        lib.settings.steam_api_key = "steam-secret".to_string();
         let json = serde_json::to_string(&lib).unwrap();
-        for secret in [
-            "sgdb-secret",
-            "rawg-secret",
-            "igdb-secret",
-            "nexus-secret",
-            "steam-secret",
-        ] {
+        for secret in ["sgdb-secret", "rawg-secret", "igdb-secret", "nexus-secret"] {
             assert!(!json.contains(secret), "{secret}");
         }
         for key in [
@@ -4133,7 +3923,6 @@ mod tests {
             "rawg_api_key",
             "igdb_client_secret",
             "nexus_api_key",
-            "steam_api_key",
         ] {
             assert!(!json.contains(key), "{key}");
         }

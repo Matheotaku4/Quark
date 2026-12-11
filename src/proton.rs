@@ -76,6 +76,7 @@ pub fn steam_root_candidates() -> Vec<PathBuf> {
         h.join(".steam/root"),
         h.join(".local/share/Steam"),
         h.join(".var/app/com.valvesoftware.Steam/data/Steam"),
+        h.join(".var/app/com.valvesoftware.Steam/.local/share/Steam"),
         h.join("snap/steam/common/.local/share/Steam"),
     ]
 }

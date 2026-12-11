@@ -1,71 +1,55 @@
-# Quark 2.6.0 — guided restore, full mod manager, Wrapped and Winetricks
+# Quark 2.6.1 — local Steam import, multi-select and one-click migration
 
 <!-- release-gallery:start -->
 <!-- release-gallery:end -->
 
-## Restore a save without guessing
+## Import only the Steam games that are installed
 
-**Settings → Saves** now has a restore panel. Pick a game, load its Ludusavi
-backups and see each one's date and size. **Preview** shows the files that would
-be written and changes nothing. **Restore** asks for confirmation, then restores
-the backup you chose.
+**Settings → Stores & tools → Steam** imports the games Steam already installed
+on this machine. Quark reads `libraryfolders.vdf` and each
+`appmanifest_*.acf`, keeps entries whose state is fully installed and whose
+`steamapps/common/<folder>` still exists. Nothing is downloaded and no store
+page is scraped.
 
-Quark writes its Ludusavi configuration first, so the game title and prefix are
-known. The preview never receives `--force`; only the confirmed restore does.
-The operation runs with `--no-cloud-sync` so a local restore cannot start a
-cloud conflict.
+The import is local: no Steam account, password, SteamID64 or Web API key. The
+old credential fields are gone from settings, profile exports and diagnostics.
 
-## The Mods tab installs and manages mods
+Imported games are always launched by Steam through
+`steam://launch/APPID`. Steam keeps its updates, Proton prefix and overlay; Quark
+does not run the game executable or start a fake session it cannot track.
 
-The Mods tab now installs Thunderstore, GameBanana and Nexus Mods archives.
-Thunderstore dependencies are still installed with the parent mod. GameBanana
-and Nexus archives go through the same extraction and manifest path as
-Thunderstore instead of staying in the game folder.
+## Right-click a multi-selection
 
-Below the catalog, **Installed mods** lists what Quark added to the game:
+`Ctrl`-click or `Cmd`-click marks several games. A right click inside that
+selection keeps every marked game and shows **Remove selection**, so the whole
+selection leaves the library after one confirmation. The game folders are not
+deleted. A right click outside the selection returns to the single game under
+the pointer.
 
-- **Enable** or **Disable** moves the mod files between the game and
-  `.quark-mods/disabled/`. The manifest keeps the list, so nothing is lost.
-- **Uninstall** removes the files and the manifest.
-- Files provided by several enabled mods are marked as a **conflict**.
+## Saved views removed
 
-Nexus direct downloads still need an API key and a Premium account. A free
-account keeps the manual page link.
+The saved-view button, its dialog, the starter views and the `saved_views`
+configuration fields are removed. Search, filters, sort and grouping stay in the
+library. Older `config.json` files still load: their unknown view fields are
+ignored safely.
 
-## Quark Wrapped
+## Migration and diagnostics in one click
 
-**Settings → Statistics** opens an annual recap built only from local session
-history. It shows:
+**Settings → Saves** now exports a single `.quarkbundle`:
 
-- total playtime, sessions, games and days played;
-- the best daily streak and the most played game;
-- the top five games with bars;
-- the favourite genre, best day and longest session;
-- playtime for each month.
+- `quark-profile.quarkprofile` — portable settings and personal game data;
+- `quark-diagnostic.json` — version, session, graphics driver, tools and
+  provider status;
+- `README.txt` — what the archive contains and how to import it.
 
-Previous years appear in the year selector. The screen never sends data
-anywhere and needs no account.
+The same panel imports the bundle on the new machine in one action. Quark merges
+the portable data and applies the same import filters as a profile: no secret,
+no pre-launch script, no wrapper and no dangerous environment variable from the
+archive. The separate **Export profile** and **Import profile** actions remain
+available under **Profile only** for an existing `.quarkprofile`. A standalone
+diagnostic is also one click away under **Settings → About**: **Export in one
+click** writes the redacted report directly.
 
-## Winetricks in the Proton manager
-
-The Proton manager now has a Winetricks section. Choose a game, tick common
-verbs such as `corefonts`, `vcrun2022` or `dotnet48`, or type a custom verb.
-Quark runs Winetricks with the game prefix.
-
-When the game uses a Proton runtime, Quark passes that runtime's Wine through
-`WINE`. Otherwise it uses the system Wine. A verb must be a simple word: no
-leading dash, no space and at most 64 characters. Eight verbs are allowed per
-run.
-
-Winetricks is a separate system package. Quark does not download it. The prefix
-must already exist, so start the game once first.
-
-## Checks
-
-- `cargo test --locked` covers backup JSON parsing, restore argument order,
-  preview without `--force`, mod enable/disable/uninstall, Wrapped aggregation
-  and Winetricks verb validation and logging.
-- `node --test ui-tests/*.test.mjs` covers the six interface languages, the mods
-  panel, the Proton manager and the existing UI rules.
-- `cargo fmt --check` and clippy `-D warnings` pass for the core crate.
-- The Tauri crate is compiled by CI with WebKitGTK and GTK 3.
+Quark never deletes a Steam game folder. Removing an imported game only removes
+its entry from the Quark library; Steam keeps the files and can still launch,
+repair or update the game.

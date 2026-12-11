@@ -7,7 +7,9 @@ const acts = {
     if (app.running.has(g.id)) return acts.stop();
     return run(async () => {
       setGame(await invoke("launch_game", { id: g.id }));
-      app.running.set(g.id, { id: g.id, elapsed: 0, at: Date.now(), label: "" });
+      // Un jeu Steam est lancé par Steam : Quark ne peut pas suivre son PID
+      // et ne doit donc pas afficher un faux bouton Stop.
+      if (!g.launchViaSteam) app.running.set(g.id, { id: g.id, elapsed: 0, at: Date.now(), label: "" });
       toast(t("toast.launched", { name: g.name }));
       renderList(); renderSheet();
     });
@@ -34,8 +36,8 @@ const acts = {
   "news-refresh": () => { const g = game(app.sel); g && loadNews(g, true); },
   "reset-filters": () => { app.f = { status: "", genre: "", tag: "", fav: false }; renderSide(); renderList(); renderSheet(); },
   "open-folder": () => run(() => invoke("open_folder", { id: app.sel })),
-  views: () => viewsModal(), "batch-remove": () => batchRemoveModal(), "batch-status": () => batchStatusModal(), "batch-fav": () => batchFavorite(),
-  "batch-clear": () => { app.marked.clear(); renderList(); },
+  "remove-marked": () => batchRemoveModal(), "batch-remove": () => batchRemoveModal(), "batch-status": () => batchStatusModal(), "batch-fav": () => batchFavorite(),
+  "batch-clear": () => { app.marked.clear(); renderMarks(); },
 };
 
 // ---------- historique de navigation (boutons souris) ----------
@@ -116,11 +118,22 @@ function showLogoMenu(event, g) {
 function showContextMenu(event, g) {
   event.preventDefault();
   ctxGame = g.id;
+  // Un clic droit dans la sélection garde tous les jeux marqués ; hors
+  // sélection, il repart d'une seule fiche comme un gestionnaire de fichiers.
+  const multi = app.marked.has(g.id) && app.marked.size > 1;
+  if (!app.marked.has(g.id)) {
+    app.marked.clear();
+    renderMarks();
+  }
   app.sel = g.id; app.open = true; updateSelection();
+  if (multi) renderBatch();
   const item = (action, icn, label, color) => `<button data-ctx="${action}" style="--c:${color || "currentColor"}">${ic(icn)}<span>${esc(label)}</span></button>`;
   const providerUninstall = (g.provider === "epic" || g.provider === "gog") && g.providerProductId;
+  const deleteItem = multi
+    ? item("remove-marked", "trash", `${t("batch.remove")} · ${app.marked.size}`, "var(--danger)")
+    : providerUninstall ? item("provider-uninstall", "trash", t("pv.uninstall"), "var(--danger)") : item("remove", "trash", t("x.remove"), "var(--danger)");
   const m = $("#ctxmenu");
-  m.innerHTML = `<div class="ctxhead">${esc(g.name)}</div>
+  m.innerHTML = `<div class="ctxhead">${esc(multi ? t("batch.selected", { n: app.marked.size }) : g.name)}</div>
     ${item("play", app.running.has(g.id) ? "stop" : "play", t(app.running.has(g.id) ? "detail.stop" : "detail.play"), "var(--accent)")}
     ${item("gsettings", "gear", t("x.settingsGame"), "var(--accent)")}${item("customize", "edit", t("x.customize"), "#ffc94d")}
     ${item("log", "log", t("x.logBtn"), "#4cd07d")}${item("open-folder", "folder", t("detail.openFolder"))}
@@ -128,7 +141,7 @@ function showContextMenu(event, g) {
     <div class="ctxsep"></div>
     <div class="ctxgroup"><button data-ctx="status-menu" class="has-sub" aria-haspopup="menu" aria-expanded="false"><i class="ctxdot" style="background:${g.status === "none" ? "var(--text-faint)" : g.statusColor}"></i><span>${esc(t("status.menu"))}</span><em>${esc(t("status." + g.status))}</em></button>
     <div class="ctxsub" role="menu">${ST_ORDER.map((s) => `<button data-ctx="status:${s}" class="${g.status === s ? "on" : ""}"><span>${esc(t("status." + s))}</span></button>`).join("")}</div></div>
-    <div class="ctxsep"></div>${providerUninstall ? item("provider-uninstall", "trash", t("pv.uninstall"), "var(--danger)") : item("remove", "trash", t("x.remove"), "var(--danger)")}`;
+    <div class="ctxsep"></div>${deleteItem}`;
   m.hidden = false;
   document.body.classList.add("ctx-open");
   const r = m.getBoundingClientRect();
@@ -219,7 +232,7 @@ document.addEventListener("click", (e) => {
   const inst = e.target.closest("[data-installation]");
   if (inst) { e.preventDefault(); return run(async () => { const g = await invoke("activate_installation", { id: app.sel, installationId: inst.dataset.installation }); setGame(g); renderAll(); toast(t("toast.saved")); }); }
   const r = e.target.closest(".row, .tile"); if (r) {
-    if (e.ctrlKey || e.metaKey) { app.marked.has(r.dataset.id) ? app.marked.delete(r.dataset.id) : app.marked.add(r.dataset.id); renderList(); if (document.body.classList.contains("grid")) renderSheet(); return; }
+    if (e.ctrlKey || e.metaKey) { app.marked.has(r.dataset.id) ? app.marked.delete(r.dataset.id) : app.marked.add(r.dataset.id); renderMarks(); return; }
     if (r.dataset.go) {
       rememberNav();
       app.navLock = true;
@@ -276,7 +289,7 @@ document.addEventListener("keydown", (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "q") { e.preventDefault(); run(() => invoke("quit_request")); }
   else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") { e.preventDefault(); palette(); }
   else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); palette(); }
-  else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a" && lib) { e.preventDefault(); app.marked = new Set(filtered().map((g) => g.id)); renderList(); }
+  else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a" && lib) { e.preventDefault(); app.marked = new Set(filtered().map((g) => g.id)); renderMarks(); }
   else if (e.key === "Escape") { if (!$("#ctxmenu")?.hidden) { const sub = $("#ctxmenu .ctxsub.open"); if (sub) { sub.classList.remove("open"); $("#ctxmenu .has-sub")?.setAttribute("aria-expanded", "false"); } else closeContextMenu(); } else if ($("#modal").firstChild) closeModal(); else if (app.query) { app.query = $("#q").value = ""; $("#q").blur(); renderList(); } else if (app.view === "settings") setView("library"); }
   else if (e.key === "/" && !typing && lib) { e.preventDefault(); palette(); }
   else if (!typing && lib && !document.body.classList.contains("grid") && (e.key === "ArrowDown" || e.key === "ArrowUp")) {

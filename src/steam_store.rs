@@ -110,53 +110,6 @@ fn parse_featured_item(item: &serde_json::Value) -> Option<StoreItem> {
     })
 }
 
-/// Vérifie une paire clé Web API / SteamID64 avant de l'enregistrer.
-pub fn verify_credentials(api_key: &str, steam_id: &str) -> Result<String, String> {
-    let key = api_key.trim();
-    let steam_id = steam_id.trim();
-    if key.is_empty() && steam_id.is_empty() {
-        return Ok(String::new());
-    }
-    if key.is_empty() || steam_id.is_empty() {
-        return Err("Renseigne la clé Web API Steam et le SteamID64 ensemble.".to_string());
-    }
-    if steam_id.len() != 17 || !steam_id.chars().all(|c| c.is_ascii_digit()) {
-        return Err("Le SteamID64 doit contenir 17 chiffres.".to_string());
-    }
-    let client = Client::builder()
-        .timeout(std::time::Duration::from_secs(12))
-        .build()
-        .map_err(|_| "client HTTP Steam indisponible".to_string())?;
-    let response = client
-        .get("https://api.steampowered.com/ISteamUser/GetPlayerSummaries/v2/")
-        .query(&[("key", key), ("steamids", steam_id)])
-        .send()
-        .map_err(|_| "connexion à Steam impossible".to_string())?;
-    let status = response.status();
-    let body = response
-        .text()
-        .map_err(|_| "réponse Steam illisible".to_string())?;
-    if !status.is_success() {
-        return Err(format!("Steam a répondu {} : {body}", status.as_u16()));
-    }
-    parse_player_name(&body)
-}
-
-fn parse_player_name(body: &str) -> Result<String, String> {
-    let value: serde_json::Value =
-        serde_json::from_str(body).map_err(|_| "réponse Steam illisible".to_string())?;
-    value["response"]["players"]
-        .as_array()
-        .and_then(|players| players.first())
-        .and_then(|player| player["personaname"].as_str())
-        .map(str::to_string)
-        .filter(|name| !name.trim().is_empty())
-        .ok_or_else(|| {
-            "Steam ne reconnaît pas cette clé ou ce SteamID64. Vérifie les deux valeurs."
-                .to_string()
-        })
-}
-
 pub fn parse_featured(json: &str) -> Result<StoreSnapshot, String> {
     if json.len() > 4 * 1024 * 1024 {
         return Err("réponse des offres trop volumineuse".to_string());
@@ -337,10 +290,7 @@ pub fn most_played(
         .send()
         .map_err(|_| "connexion au classement Steam impossible".to_string())?;
     if !response.status().is_success() {
-        return Err(format!(
-            "Steam Web API a répondu {}",
-            response.status().as_u16()
-        ));
+        return Err(format!("Steam a répondu {}", response.status().as_u16()));
     }
     let bytes = read_limited(response, 512 * 1024)?;
     let json = std::str::from_utf8(&bytes).map_err(|_| "réponse Steam non UTF-8".to_string())?;
@@ -815,33 +765,5 @@ mod tests {
         assert!(items[0].linux_available.unwrap());
         assert!(items[1].artwork_url.is_none());
         assert_eq!(items[1].price, None);
-    }
-
-    #[test]
-    fn les_identifiants_steam_doivent_etre_complets_et_valides() {
-        assert_eq!(verify_credentials("", "").unwrap(), "");
-        assert!(
-            verify_credentials("key", "")
-                .unwrap_err()
-                .contains("ensemble")
-        );
-        assert!(
-            verify_credentials("", "76561198000000000")
-                .unwrap_err()
-                .contains("ensemble")
-        );
-        assert!(
-            verify_credentials("key", "123")
-                .unwrap_err()
-                .contains("17 chiffres")
-        );
-    }
-
-    #[test]
-    fn le_nom_de_joueur_steam_est_lu() {
-        let body =
-            r#"{"response":{"players":[{"steamid":"76561198000000000","personaname":"Joueur"}]}}"#;
-        assert_eq!(parse_player_name(body).unwrap(), "Joueur");
-        assert!(parse_player_name(r#"{"response":{"players":[]}}"#).is_err());
     }
 }

@@ -19,7 +19,7 @@ test("le rapport de diagnostic est expurgé côté cœur", () => {
   assert.match(core, /sgdb_api_key/);
   assert.match(core, /redact_path/);
   assert.match(core, /pub fn render_text/);
-  assert.doesNotMatch(core, /pub (sgdb_api_key|steam_api_key): String/);
+  assert.doesNotMatch(core, /pub (sgdb_api_key|steam_api_key|steam_id64): String/);
 });
 
 test("les libellés du diagnostic ont quatre traductions", () => {

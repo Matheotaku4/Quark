@@ -38,12 +38,11 @@ async fn blocking<T: Send + 'static>(
 // Réglages et jeux, en JSON
 // ---------------------------------------------------------------------------
 
-const SECRET_KEYS: [&str; 5] = [
+const SECRET_KEYS: [&str; 4] = [
     "sgdb_api_key",
     "rawg_api_key",
     "igdb_client_secret",
     "nexus_api_key",
-    "steam_api_key",
 ];
 
 fn settings_value(settings: &Settings) -> Result<Value, String> {
@@ -57,7 +56,6 @@ fn settings_value(settings: &Settings) -> Result<Value, String> {
                 !settings.igdb_client_secret.trim().is_empty(),
             ),
             ("nexus_api_key", !settings.nexus_api_key.trim().is_empty()),
-            ("steam_api_key", !settings.steam_api_key.trim().is_empty()),
         ] {
             object.insert(key.to_string(), Value::String(String::new()));
             object.insert(format!("{key}_set"), Value::Bool(configured));
@@ -128,13 +126,9 @@ pub fn patch_settings_raw(state: State<'_, AppState>, patch: Value) -> Result<Va
                     next.igdb_client_secret = previous.igdb_client_secret.clone()
                 }
                 "nexus_api_key" => next.nexus_api_key = previous.nexus_api_key.clone(),
-                "steam_api_key" => next.steam_api_key = previous.steam_api_key.clone(),
                 _ => {}
             }
         }
-    }
-    if patch.get("steam_api_key").is_some() || patch.get("steam_id64").is_some() {
-        quark::steam_store::verify_credentials(&next.steam_api_key, &next.steam_id64)?;
     }
     library.settings = next;
     persist(&state, &mut library)?;

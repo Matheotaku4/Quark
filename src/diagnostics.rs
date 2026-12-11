@@ -43,8 +43,6 @@ pub struct DoctorSettings {
     pub rawg_key_configured: bool,
     pub steamgriddb_key_configured: bool,
     pub nexus_key_configured: bool,
-    pub steam_key_configured: bool,
-    pub steam_id_configured: bool,
     pub cloud_saves: bool,
     pub auto_update: bool,
     pub proton_auto_update: bool,
@@ -95,8 +93,6 @@ impl DoctorReport {
                 rawg_key_configured: !settings.rawg_api_key.trim().is_empty(),
                 steamgriddb_key_configured: !settings.sgdb_api_key.trim().is_empty(),
                 nexus_key_configured: !settings.nexus_api_key.trim().is_empty(),
-                steam_key_configured: !settings.steam_api_key.trim().is_empty(),
-                steam_id_configured: !settings.steam_id64.trim().is_empty(),
                 cloud_saves: settings.cloud_saves,
                 auto_update: settings.auto_update,
                 proton_auto_update: settings.proton_auto_update,
@@ -311,9 +307,8 @@ fn provider_report(settings: &Settings, tools: &[DoctorTool]) -> Vec<DoctorProvi
         },
         DoctorProvider {
             id: "steam".to_string(),
-            configured: !settings.steam_api_key.trim().is_empty()
-                && !settings.steam_id64.trim().is_empty(),
-            detail: "clé Web API et SteamID64".to_string(),
+            configured: !crate::steamlib::libraries().is_empty(),
+            detail: "bibliothèques locales".to_string(),
         },
         DoctorProvider {
             id: "epic".to_string(),
@@ -340,18 +335,9 @@ mod tests {
         library.settings.rawg_api_key = "rawg-secret".to_string();
         library.settings.igdb_client_secret = "igdb-secret".to_string();
         library.settings.nexus_api_key = "nexus-secret".to_string();
-        library.settings.steam_api_key = "steam-secret".to_string();
-        library.settings.steam_id64 = "76561198000000000".to_string();
         let report = DoctorReport::from_library(&library);
         let json = report.to_json().unwrap();
-        for secret in [
-            "sgdb-secret",
-            "rawg-secret",
-            "igdb-secret",
-            "nexus-secret",
-            "steam-secret",
-            "76561198000000000",
-        ] {
+        for secret in ["sgdb-secret", "rawg-secret", "igdb-secret", "nexus-secret"] {
             assert!(!json.contains(secret), "{secret}");
         }
         for key in [
@@ -359,8 +345,6 @@ mod tests {
             "rawg_api_key",
             "igdb_client_secret",
             "nexus_api_key",
-            "steam_api_key",
-            "steam_id64",
         ] {
             assert!(!json.contains(key), "{key}");
         }
