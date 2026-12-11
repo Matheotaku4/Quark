@@ -173,6 +173,7 @@ async function profileImportModal() {
     <label class="ck"><input type="radio" name="pf-mode" value="replace"><span>${esc(L("Remplacer les catégories choisies", "Replace the selected categories"))}</span></label>
     ${p.unmatched.length ? `<h4>${esc(L("Jeux introuvables ici (ignorés)", "Games not found here (skipped)"))}</h4>${names(p.unmatched)}` : ""}
     ${p.missingPaths.length ? `<h4>${esc(L("Chemins absents à relier", "Missing paths to relink"))}</h4>${names(p.missingPaths)}` : ""}
+    ${p.neutralized ? `<p class="hint">${esc(t("profile.neutralized").replace("{n}", p.neutralized))}</p>` : ""}
     ${foot(L("Importer", "Import"))}`, true);
   $("#ok").onclick = () => run(async () => {
     const categories = Object.fromEntries(PF_CATS.map(([id]) => [id, !!$(`#pf-cat-${id}`)?.checked]));
