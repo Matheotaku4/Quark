@@ -1,13 +1,12 @@
 //! Profil Quark portable (`.quarkprofile`).
 //!
-//! Un profil contient les réglages portables, les vues enregistrées, les
-//! profils de lancement et les données personnelles des jeux : statut, notes,
-//! favoris, étiquettes, temps de jeu et sessions. Il ne contient **aucun
-//! secret** : les clés API et jetons ne sont jamais sérialisés.
+//! Un profil contient les réglages portables, les profils de lancement et les
+//! données personnelles des jeux : statut, notes, favoris, étiquettes, temps de
+//! jeu et sessions. Il ne contient **aucun secret** : les clés API et jetons ne
+//! sont jamais sérialisés.
 
 use crate::config::{
-    EnvVar, Game, GameStatus, LaunchOptions, LaunchProfile, Library, PlaySession, SavedView,
-    Settings, now_ts,
+    EnvVar, Game, GameStatus, LaunchOptions, LaunchProfile, Library, PlaySession, Settings, now_ts,
 };
 use crate::providers::Provider;
 use serde::{Deserialize, Serialize};
@@ -15,9 +14,11 @@ use serde_json::{Map, Value};
 use std::collections::HashSet;
 
 pub const PROFILE_FORMAT: &str = "quark-profile";
-pub const PROFILE_VERSION: u32 = 1;
+pub const PROFILE_VERSION: u32 = 2;
 /// Garde-fou de lecture : un profil reste un petit fichier JSON.
 pub const PROFILE_MAX_BYTES: usize = 24 * 1024 * 1024;
+/// Archive de migration : profil JSON, diagnostic et notice.
+pub const BUNDLE_MAX_BYTES: usize = 64 * 1024 * 1024;
 pub const PROFILE_MAX_GAMES: usize = 20_000;
 
 /// Variables d'environnement qu'un profil importé ne peut jamais définir :
@@ -108,7 +109,6 @@ pub enum ImportMode {
 #[serde(default)]
 pub struct ImportCategories {
     pub settings: bool,
-    pub views: bool,
     pub status: bool,
     pub notes: bool,
     pub favorite: bool,
@@ -120,7 +120,6 @@ impl Default for ImportCategories {
     fn default() -> Self {
         Self {
             settings: true,
-            views: true,
             status: true,
             notes: true,
             favorite: true,
@@ -159,7 +158,6 @@ pub struct Profile {
     pub app_version: String,
     pub exported_at: i64,
     pub settings: Map<String, Value>,
-    pub saved_views: Vec<SavedView>,
     pub launch_profiles: Vec<LaunchProfile>,
     pub games: Vec<ProfileGame>,
 }
@@ -172,7 +170,6 @@ impl Default for Profile {
             app_version: env!("CARGO_PKG_VERSION").to_string(),
             exported_at: now_ts(),
             settings: Map::new(),
-            saved_views: Vec::new(),
             launch_profiles: Vec::new(),
             games: Vec::new(),
         }
@@ -183,7 +180,6 @@ impl Default for Profile {
 #[serde(rename_all = "camelCase")]
 pub struct ExportReport {
     pub games: usize,
-    pub views: usize,
     pub settings: usize,
 }
 
@@ -192,8 +188,6 @@ pub struct ExportReport {
 pub struct ImportReport {
     /// Réglages portables appliqués.
     pub settings: usize,
-    /// Vues enregistrées importées.
-    pub views: usize,
     /// Profils de lancement importés.
     pub profiles: usize,
     pub matched: usize,
@@ -210,7 +204,6 @@ pub struct ProfilePreview {
     pub app_version: String,
     pub exported_at: i64,
     pub settings: usize,
-    pub views: usize,
     pub profiles: usize,
     pub games: usize,
     pub matched: usize,
@@ -290,7 +283,6 @@ impl Profile {
             app_version: env!("CARGO_PKG_VERSION").to_string(),
             exported_at: now_ts(),
             settings: portable_settings(&library.settings),
-            saved_views: library.settings.saved_views.clone(),
             launch_profiles: library.settings.launch_profiles.clone(),
             games: library.games.iter().map(profile_game).collect(),
         }
@@ -343,6 +335,74 @@ impl Profile {
         Ok(())
     }
 
+    /// Écrit une archive de migration en un seul fichier : profil portable,
+    /// rapport de diagnostic expurgé et notice d'import.
+    pub fn write_bundle(&self, library: &Library, path: &std::path::Path) -> Result<(), String> {
+        use std::io::Write as _;
+
+        let profile = self.to_json()?;
+        let diagnostic = crate::diagnostics::DoctorReport::from_library(library).to_json()?;
+        let notice = format!(
+            "Quark {}\n\nCe paquet contient :\n- quark-profile.quarkprofile : reglages et donnees personnelles, sans aucun secret.\n- quark-diagnostic.json : rapport expurge (version, systeme, outils).\n\nPour migrer : Settings > Sauvegardes > Importer une migration.\n",
+            env!("CARGO_PKG_VERSION")
+        );
+        let file = std::fs::File::create(path).map_err(|error| error.to_string())?;
+        let mut zip = zip::ZipWriter::new(file);
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        for (name, body) in [
+            ("quark-profile.quarkprofile", profile.as_bytes()),
+            ("quark-diagnostic.json", diagnostic.as_bytes()),
+            ("README.txt", notice.as_bytes()),
+        ] {
+            zip.start_file(name, options)
+                .map_err(|error| error.to_string())?;
+            zip.write_all(body).map_err(|error| error.to_string())?;
+        }
+        zip.finish().map_err(|error| error.to_string())?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+        }
+        Ok(())
+    }
+
+    /// Lit un profil ou une archive de migration. Une archive doit contenir
+    /// exactement un `*.quarkprofile` en JSON ; le diagnostic n'est pas réappliqué.
+    pub fn load_bundle(path: &std::path::Path) -> Result<Self, String> {
+        let metadata = std::fs::metadata(path).map_err(|error| error.to_string())?;
+        if metadata.len() > BUNDLE_MAX_BYTES as u64 {
+            return Err("Paquet de migration trop volumineux.".to_string());
+        }
+        let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
+        if bytes.starts_with(b"PK\x03\x04") {
+            use std::io::Read as _;
+            let archive = std::io::Cursor::new(bytes);
+            let mut zip = zip::ZipArchive::new(archive)
+                .map_err(|_| "Archive de migration illisible.".to_string())?;
+            if zip.len() > 32 {
+                return Err("Archive de migration invalide.".to_string());
+            }
+            let mut entry = zip
+                .by_name("quark-profile.quarkprofile")
+                .map_err(|_| "Le paquet ne contient pas de profil Quark.".to_string())?;
+            let mut text = String::new();
+            entry
+                .by_ref()
+                .take(PROFILE_MAX_BYTES as u64 + 1)
+                .read_to_string(&mut text)
+                .map_err(|_| "Profil du paquet illisible.".to_string())?;
+            if text.len() > PROFILE_MAX_BYTES {
+                return Err("Profil trop volumineux.".to_string());
+            }
+            return Self::parse(&text);
+        }
+        let text = String::from_utf8(bytes)
+            .map_err(|_| "Ce fichier n'est pas un profil Quark.".to_string())?;
+        Self::parse(&text)
+    }
+
     pub fn preview(&self, library: &Library) -> ProfilePreview {
         let mut unmatched = Vec::new();
         let mut missing_paths = Vec::new();
@@ -368,7 +428,6 @@ impl Profile {
             app_version: self.app_version.clone(),
             exported_at: self.exported_at,
             settings: self.settings.len(),
-            views: self.saved_views.len(),
             profiles: self.launch_profiles.len(),
             games: self.games.len(),
             matched,
@@ -392,7 +451,6 @@ impl Profile {
     ) -> Result<ImportReport, String> {
         let mut report = ImportReport {
             settings: 0,
-            views: 0,
             profiles: 0,
             matched: 0,
             unmatched: Vec::new(),
@@ -409,9 +467,6 @@ impl Profile {
             report.settings = settings;
             report.profiles = profiles;
             report.neutralized = neutralized + profiles_neutralized;
-        }
-        if categories.views {
-            report.views = apply_views(&mut library.settings.saved_views, &self.saved_views, mode);
         }
         for entry in &self.games {
             match find_game_index(&library.games, entry) {
@@ -506,7 +561,6 @@ fn apply_settings(
     next.rawg_api_key = previous.rawg_api_key;
     next.igdb_client_secret = previous.igdb_client_secret;
     next.nexus_api_key = previous.nexus_api_key;
-    next.steam_api_key = previous.steam_api_key;
     // Un profil reçu d'un tiers ne doit jamais faire exécuter de commande :
     // le script avant lancement et le wrapper restent ceux de cette machine.
     next.default_launch.pre_launch_script = previous.default_launch.pre_launch_script.clone();
@@ -515,34 +569,6 @@ fn apply_settings(
     let neutralized = neutralized_settings(values);
     *settings = next;
     Ok((applied, neutralized))
-}
-
-fn apply_views(current: &mut Vec<SavedView>, incoming: &[SavedView], mode: ImportMode) -> usize {
-    let incoming: Vec<SavedView> = incoming
-        .iter()
-        .cloned()
-        .filter_map(SavedView::normalized)
-        .collect();
-    match mode {
-        ImportMode::Replace => {
-            let count = incoming.len();
-            *current = incoming;
-            count
-        }
-        ImportMode::Merge => {
-            let mut count = 0;
-            for view in incoming {
-                let exists = current
-                    .iter()
-                    .any(|saved| saved.name.eq_ignore_ascii_case(&view.name));
-                if !exists {
-                    current.push(view);
-                    count += 1;
-                }
-            }
-            count
-        }
-    }
 }
 
 fn apply_profiles(
@@ -664,25 +690,42 @@ mod tests {
     }
 
     #[test]
+    fn un_paquet_de_migration_contient_le_profil_et_le_diagnostic() {
+        let mut library = Library::default();
+        library
+            .games
+            .push(game_with_secret("Hades", "/games/hades"));
+        let path = std::env::temp_dir().join(format!(
+            "quark-bundle-{}-{}.quarkbundle",
+            std::process::id(),
+            now_ts()
+        ));
+        let profile = Profile::from_library(&library);
+        profile.write_bundle(&library, &path).unwrap();
+        let restored = Profile::load_bundle(&path).unwrap();
+        assert_eq!(restored.games.len(), 1);
+        assert_eq!(restored.games[0].name, "Hades");
+        let file = std::fs::File::open(&path).unwrap();
+        let mut archive = zip::ZipArchive::new(file).unwrap();
+        assert!(archive.by_name("quark-profile.quarkprofile").is_ok());
+        assert!(archive.by_name("quark-diagnostic.json").is_ok());
+        assert!(archive.by_name("README.txt").is_ok());
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
     fn un_export_ne_contient_aucun_secret() {
         let mut library = Library::default();
         library.settings.sgdb_api_key = "sgdb-secret".to_string();
         library.settings.rawg_api_key = "rawg-secret".to_string();
         library.settings.igdb_client_secret = "igdb-secret".to_string();
         library.settings.nexus_api_key = "nexus-secret".to_string();
-        library.settings.steam_api_key = "steam-secret".to_string();
         library
             .games
             .push(game_with_secret("Hades", "/games/hades"));
 
         let text = Profile::from_library(&library).to_json().unwrap();
-        for secret in [
-            "sgdb-secret",
-            "rawg-secret",
-            "igdb-secret",
-            "nexus-secret",
-            "steam-secret",
-        ] {
+        for secret in ["sgdb-secret", "rawg-secret", "igdb-secret", "nexus-secret"] {
             assert!(!text.contains(secret), "{secret}");
         }
         for key in [
@@ -690,14 +733,13 @@ mod tests {
             "rawg_api_key",
             "igdb_client_secret",
             "nexus_api_key",
-            "steam_api_key",
         ] {
             assert!(!text.contains(key), "{key}");
         }
     }
 
     #[test]
-    fn un_aller_retour_restaure_statut_temps_et_vues() {
+    fn un_aller_retour_restaure_statut_temps_et_reglages() {
         let mut source = Library::default();
         let mut game = game_with_secret("Hades", "/games/hades");
         game.status = GameStatus::Finished;
@@ -706,10 +748,6 @@ mod tests {
         game.tags = vec!["rogue".to_string()];
         game.record_session(1_000, 3_600);
         source.games.push(game);
-        source.settings.saved_views.push(SavedView {
-            name: "Terminés".to_string(),
-            ..Default::default()
-        });
         source.settings.ui_language = crate::config::UiLanguage::English;
 
         let text = Profile::from_library(&source).to_json().unwrap();
@@ -732,7 +770,6 @@ mod tests {
         assert_eq!(target.games[0].playtime_secs, 3_600);
         assert_eq!(target.games[0].tags, vec!["rogue"]);
         assert!(target.games[0].favorite);
-        assert_eq!(target.settings.saved_views.len(), 1);
         assert!(matches!(
             target.settings.ui_language,
             crate::config::UiLanguage::English

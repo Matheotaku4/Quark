@@ -52,8 +52,10 @@ can contain a launcher, an installer or a server build.
 ### Steam store
 
 Steam store discovery and metadata search are available without a Steam
-account. Quark does not import Steam libraries, connect a Steam account or read
-Steam achievements. Manage installed Steam games in the Steam client.
+account. **Settings → Stores & tools → Steam** also imports the games that are
+installed in the local Steam libraries. Only installed entries are added, and
+they launch through `steam://launch/APPID`. Quark does not connect a Steam
+account, request a Web API key or read Steam achievements.
 
 ### Add from Epic or GOG
 

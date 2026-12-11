@@ -66,7 +66,7 @@ function tabsDef() {
     about: () => [card(t("settings.about"), `<div class="kv"><span>${esc(t("settings.version"))}</span><b>${esc(app.data.version)}</b></div>${app.data.memoryMb ? `<div class="kv"><span>${esc(t("settings.memory"))}</span><b>${app.data.memoryMb} MB</b></div>` : ""}<div class="kv"><span>${esc(t("settings.configPath"))}</span><b class="path">${esc(app.data.configPath)}</b></div><div class="kv"><span>${esc(t("settings.dataDir"))}</span><b class="path">${esc(app.data.dataDir)}</b></div>${app.data.demo ? `<div class="kv"><span>${esc(t("settings.demo"))}</span><b>✓</b></div>` : ""}`,
       swk("auto_update", L("Vérifier les mises à jour au démarrage", "Check for updates at startup")),
       `<div class="foot l"><button class="btn sec sm" id="ab-upd">${esc(t("x.updates"))}</button><button class="btn sec sm" data-open="${esc(app.data.configPath)}">${esc(t("settings.openFolder"))}</button><button class="btn sec sm" id="ab-reload">${esc(t("settings.reload"))}</button><button class="btn sec sm" id="ab-guide">${esc(L("Revoir le guide", "Review the guide"))}</button><button class="btn sec sm" data-open="https://github.com/Matheotaku4/Quark">GitHub</button></div>`),
-      card(L("Diagnostic", "Diagnostics"), `<p class="hint">${esc(L("Version, session, pilote graphique, outils et état des fournisseurs. Aucun secret n'est inclus.", "Version, session, graphics driver, tools and provider status. No secret is included."))}</p><pre class="logbox diagbox" id="doctor-out">${esc(L("Aucun rapport généré.", "No report generated."))}</pre><div class="foot l"><button class="btn sec sm" id="doctor-run">${ic("file-text")}${esc(L("Générer le rapport", "Generate report"))}</button><button class="btn sec sm" id="doctor-copy" disabled>${esc(L("Copier", "Copy"))}</button><button class="btn sec sm" id="doctor-save" disabled>${esc(L("Enregistrer", "Save"))}</button></div>`)],
+      card(L("Diagnostic", "Diagnostics"), `<p class="hint">${esc(L("Version, session, pilote graphique, outils et état des fournisseurs. Aucun secret n'est inclus.", "Version, session, graphics driver, tools and provider status. No secret is included."))}</p><pre class="logbox diagbox" id="doctor-out">${esc(L("Aucun rapport généré.", "No report generated."))}</pre><div class="foot l"><button class="btn" id="doctor-quick">${ic("down")}${esc(L("Exporter en un clic", "Export in one click"))}</button><button class="btn sec sm" id="doctor-run">${ic("file-text")}${esc(L("Générer le rapport", "Generate report"))}</button><button class="btn sec sm" id="doctor-copy" disabled>${esc(L("Copier", "Copy"))}</button><button class="btn sec sm" id="doctor-save" disabled>${esc(L("Enregistrer", "Save"))}</button></div>`)],
   };
 }
 const STABS = [["appearance", "Général", "General"], ["ingame", "En jeu", "In game"], ["defaults", "Valeurs par défaut", "Game defaults"], ["artworks", "Illustrations", "Artwork"], ["saves", "Sauvegardes", "Saves"], ["providers", "Boutiques & outils", "Stores & tools"], ["extensions", "Extensions", "Extensions"], ["stats", "Statistiques", "Statistics"], ["disk", "Disque", "Disk"], ["about", "À propos", "About"]];
@@ -148,7 +148,6 @@ function renderMaintenance(m) {
 
 const PF_CATS = [
   ["settings", () => L("Réglages", "Settings")],
-  ["views", () => L("Vues enregistrées", "Saved views")],
   ["status", () => L("Statuts", "Statuses")],
   ["notes", () => L("Notes", "Notes")],
   ["favorite", () => L("Favoris", "Favorites")],
@@ -157,9 +156,10 @@ const PF_CATS = [
 ];
 
 function profileCard() {
-  return card(L("Profil Quark", "Quark profile"),
-    `<p class="hint">${esc(L("Exporte tes réglages, vues, statuts, notes et temps de jeu. Aucun secret n'est inclus.", "Exports your settings, views, statuses, notes and playtime. No secret is included."))}</p>
-    <div class="foot l"><button class="btn sec sm" id="pf-export">${ic("download")}${esc(L("Exporter le profil", "Export profile"))}</button><button class="btn sec sm" id="pf-import">${ic("file-text")}${esc(L("Importer un profil", "Import profile"))}</button></div>`);
+  return card(L("Migration et diagnostic", "Migration and diagnostics"),
+    `<p class="hint">${esc(L("Un seul fichier contient tes réglages, tes données de jeux et un rapport de diagnostic expurgé. Aucun secret n'est inclus.", "One file holds your settings, game data and a redacted diagnostic report. No secret is included."))}</p>
+    <div class="foot l"><button class="btn" id="pf-bundle">${ic("download")}${esc(L("Exporter en un clic", "Export in one click"))}</button><button class="btn sec" id="pf-bundle-import">${ic("file-text")}${esc(L("Importer une migration", "Import a migration"))}</button></div>
+    <details><summary>${esc(L("Profil seul", "Profile only"))}</summary><div class="foot l"><button class="btn sec sm" id="pf-export">${esc(L("Exporter le profil", "Export profile"))}</button><button class="btn sec sm" id="pf-import">${esc(L("Importer un profil", "Import profile"))}</button></div></details>`);
 }
 
 async function profileImportModal() {
@@ -330,6 +330,14 @@ function bindSettings() {
     renderSheetKeepScroll();
     toast(t("ext.removed"));
   })));
+  const doctorQuick = $("#doctor-quick"); doctorQuick && (doctorQuick.onclick = () => run(async () => {
+    doctorQuick.disabled = true;
+    try {
+      const report = await invoke("doctor_report");
+      const path = await invoke("save_doctor_report", { report: JSON.stringify(report, null, 2) });
+      if (path) toast(t("toast.saved"));
+    } finally { doctorQuick.disabled = false; }
+  }));
   const doctorRun = $("#doctor-run"); doctorRun && (doctorRun.onclick = () => run(async () => {
     doctorRun.disabled = true;
     try {
@@ -348,6 +356,23 @@ function bindSettings() {
     if (!app.doctor) return;
     const path = await invoke("save_doctor_report", { report: JSON.stringify(app.doctor, null, 2) });
     if (path) toast(t("toast.saved"));
+  }));
+  const pfBundle = $("#pf-bundle"); pfBundle && (pfBundle.onclick = () => run(async () => {
+    const path = await invoke("pick_migration_export_path");
+    if (!path) return;
+    const report = await invoke("export_migration_bundle", { path });
+    toast(L("Migration et diagnostic exportés : {games} jeux.", "Migration and diagnostics exported: {games} games.").replace("{games}", report.games));
+  }));
+  const pfBundleImport = $("#pf-bundle-import"); pfBundleImport && (pfBundleImport.onclick = () => run(async () => {
+    const path = await invoke("pick_migration_import_path");
+    if (!path) return;
+    const report = await invoke("import_migration_bundle", { path });
+    app.data = await invoke("reload_library");
+    setRunning(app.data.running);
+    app.cfg = Object.assign({}, await invoke("get_settings_raw"));
+    applySettings();
+    renderAll();
+    toast(L("Migration importée : {matched} jeux reconnus.", "Migration imported: {matched} games matched.").replace("{matched}", report.matched));
   }));
   const pfExport = $("#pf-export"); pfExport && (pfExport.onclick = () => run(async () => {
     const path = await invoke("pick_profile_export_path");

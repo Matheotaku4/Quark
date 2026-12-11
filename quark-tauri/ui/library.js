@@ -48,6 +48,11 @@ function row(g) {
     <span class="meta"><b>${esc(g.name)}</b><small>${sub}</small></span>
     ${app.marked.has(g.id) ? `<i class="check">${ic("check")}</i>` : ""}</button>`;
 }
+function renderMarks() {
+  renderList();
+  if (document.body.classList.contains("grid")) renderSheet();
+}
+
 function renderList() {
   const list = filtered(), by = app.cfg.group_by;
   if (by === "none") $("#list").innerHTML = list.map(row).join("");
@@ -74,8 +79,6 @@ function renderSide() {
     <label>${esc(t("overview.tags"))}</label>${sel("f-tag", [["", t("x.allTags")], ...tags.map((x) => [x, x])], app.f.tag)}
     ${sw("f-fav", t("x.favOnly"), "", app.f.fav)}<button class="btn sec sm" data-act="reset-filters">${esc(t("x.reset"))}</button>`;
   $("#fl-label").textContent = t("x.filters");
-  const foot = $(".side-foot");
-  if (foot && !$("#views-btn")) foot.insertAdjacentHTML("beforeend", `<button class="tb" id="views-btn" data-act="views" title="${esc(t("views.title"))}">${ic("list")}</button>`);
   $("#sort").innerHTML = ["recent", "name", "playtime", "added", "favorites"].map((k) => `<option value="${k}" ${app.cfg.library_sort === k ? "selected" : ""}>${esc(k === "favorites" ? t("detail.favorite") : t("sort." + k))}</option>`).join("");
   $("#group").innerHTML = ["status", "store", "genre", "year", "none"].map((k) => `<option value="${k}" ${app.cfg.group_by === k ? "selected" : ""}>${esc(t("x.groupBy"))} · ${esc(({ status: t("status.label"), store: t("overview.source"), genre: t("overview.genres"), year: t("overview.released"), none: "—" })[k])}</option>`).join("");
 }

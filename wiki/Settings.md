@@ -86,13 +86,15 @@ See [Stores and saves](Stores-and-Saves).
 
 ## Portable profile
 
-**Settings → Saves** offers **Export profile** and **Import profile**. A Quark
-profile (`.quarkprofile`) carries your settings, saved views, launch profiles
-and personal game data: status, notes, favorites, tags, playtime and sessions.
-Games are matched by store id first, then by name, then by executable path, so a
-new PC or Steam Deck finds the same entries.
+**Settings → Saves** offers **Export in one click** and **Import a migration**.
+The exported `.quarkbundle` contains your portable profile (settings, launch
+profiles and personal game data: status, notes, favorites, tags, playtime and
+sessions) and a redacted diagnostic report. Importing the bundle restores the
+portable data on the new machine in one action. Games are matched by store id
+first, then by name, then by executable path, so a new PC or Steam Deck finds the
+same entries. **Profile only** keeps the separate `.quarkprofile` actions.
 
-A profile never contains an API key, a token or a password. On import, Quark
+A bundle or profile never contains an API key, a token or a password. On import, Quark
 also ignores every setting that can run a command or change how a command is
 found:
 

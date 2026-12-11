@@ -52,15 +52,14 @@ List **grouping**:
 Group headers show a count and can be collapsed. Grouping does not change the
 order of games inside a group.
 
-## Saved views
+## Multi-selection
 
-The **Views** menu saves the current state: search, filters, sort and grouping.
-A view can be applied or deleted later.
-
-Three starter views are created once: **To play**, **Playing** and
-**Completed**. If you delete them, they are not recreated on the next start.
-Empty views, duplicates and filters pointing to a deleted tag or genre are
-cleaned on load and save. The list is limited to 32 views.
+`Ctrl`-click or `Cmd`-click marks several games in the list or grid. The batch
+bar can set a status, mark favorites, clear the selection or remove all marked
+games. A right click inside the selection keeps it and offers **Remove
+selection**; the game folders stay on disk. A right click outside the selection
+returns to the single game under the pointer. Saved views are not part of this
+version: search, filters, sort and grouping are applied directly in the library.
 
 ## Home
 

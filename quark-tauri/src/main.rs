@@ -28,7 +28,7 @@ use quark::providers as core_providers;
 use quark::session::{self, Session};
 use quark::update;
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -66,6 +66,9 @@ struct InstallerProcess {
 struct AppState {
     library: Mutex<Library>,
     sessions: Mutex<HashMap<String, Running>>,
+    /// Jeux réservés par un lancement ou une suppression : les deux opérations
+    /// ne peuvent pas se croiser.
+    removing: Mutex<HashSet<String>>,
     installs: Mutex<HashMap<String, InstallJob>>,
     installers: Mutex<HashMap<String, InstallerProcess>>,
     demo: bool,
@@ -348,6 +351,11 @@ fn cli_record_session(id: &str, started: i64, pid: i32) -> Result<(), String> {
 fn cli_launch(query: &str) -> Result<(), String> {
     let library = Library::load();
     let game = cli_find_game(&library, query)?.clone();
+    if let Some(app_id) = game.steam_launch_app_id() {
+        quark::steamlib::launch(app_id)?;
+        println!("Lancement de {} par Steam…", game.name);
+        return Ok(());
+    }
     let settings = library.settings.clone();
     let runtimes = proton::detect_runtimes();
     let plan = prepare_launch(game, settings, library, runtimes)?;
@@ -584,6 +592,7 @@ struct GameDto {
     provider_product_id: Option<String>,
     source_label: String,
     is_native: bool,
+    launch_via_steam: bool,
     exe_missing: bool,
     installed: bool,
     installations: Vec<InstallationDto>,
@@ -896,7 +905,8 @@ fn game_dto(
         provider,
         provider_product_id: active.and_then(|installation| installation.product_id.clone()),
         source_label,
-        is_native: game.is_native(),
+        is_native: !game.launches_via_steam() && game.is_native(),
+        launch_via_steam: game.launches_via_steam(),
         exe_missing: game.exe_missing(),
         installed,
         installations,
@@ -1371,6 +1381,12 @@ async fn start_game(app: &AppHandle, state: &AppState, id: &str) -> Result<GameD
             library.clone(),
         )
     };
+    // Un jeu importé de Steam reste lancé par Steam, jamais par son exécutable
+    // local : Steam gère le préfixe, les mises à jour et les overlays.
+    if let Some(app_id) = game.steam_launch_app_id() {
+        quark::steamlib::launch(app_id)?;
+        return game_view(state, id);
+    }
     // Redétecte les runtimes à chaque lancement : Steam peut en avoir ajouté
     // ou renommé un depuis le démarrage de Quark.
     let runtimes = proton::detect_runtimes();
@@ -1392,9 +1408,23 @@ async fn start_game(app: &AppHandle, state: &AppState, id: &str) -> Result<GameD
             serde_json::json!({ "message": message, "error": error }),
         );
     }
+    // Vérification finale sous les mêmes verrous que la suppression : un jeu
+    // retiré pendant la préparation ne peut pas démarrer juste après.
+    let removing = lock(&state.removing);
+    if removing.contains(id) {
+        return Err("Ce jeu est en cours de suppression.".to_string());
+    }
+    let library_guard = lock(&state.library);
+    if library_guard.get(id).is_none() {
+        return Err("Jeu introuvable".to_string());
+    }
+    let mut sessions = lock(&state.sessions);
+    if sessions.contains_key(id) {
+        return Err("Ce jeu est déjà en cours.".to_string());
+    }
     let session = session::start_with_wrap(&game, &resolved, &diagnostics, wrap)?;
     let label = resolved.label();
-    lock(&state.sessions).insert(
+    sessions.insert(
         id.to_string(),
         Running {
             session,
@@ -1404,6 +1434,8 @@ async fn start_game(app: &AppHandle, state: &AppState, id: &str) -> Result<GameD
             checkpoint: std::time::Instant::now(),
         },
     );
+    drop(library_guard);
+    drop(sessions);
     let _ = app.emit(
         "quark://session-started",
         serde_json::json!({ "id": id, "label": label }),
@@ -1717,12 +1749,19 @@ async fn recomp_install(
 
 #[tauri::command]
 fn remove_games(state: State<'_, AppState>, ids: Vec<String>) -> Result<usize, String> {
-    let running = lock(&state.sessions);
+    // Un lancement et une suppression prennent les verrous dans le même ordre :
+    // réservation, bibliothèque, sessions. La réservation empêche un lancement
+    // en préparation d'insérer sa session après la suppression.
+    let mut removing = lock(&state.removing);
+    for id in &ids {
+        removing.insert(id.clone());
+    }
     let mut library = lock(&state.library);
+    let sessions = lock(&state.sessions);
     let before = library.games.len();
     library
         .games
-        .retain(|game| !ids.contains(&game.id) || running.contains_key(&game.id));
+        .retain(|game| !ids.contains(&game.id) || sessions.contains_key(&game.id));
     let removed = before - library.games.len();
     persist(&state, &mut library)?;
     Ok(removed)
@@ -1765,8 +1804,22 @@ fn remove_game(
     delete_folder: Option<bool>,
     folder: Option<String>,
 ) -> Result<(), String> {
+    let mut removing = lock(&state.removing);
+    if removing.contains(&id) {
+        return Err("Ce jeu est déjà en cours de suppression.".to_string());
+    }
+    removing.insert(id.clone());
     if lock(&state.sessions).contains_key(&id) {
         return Err("Arrêtez le jeu avant de le retirer.".to_string());
+    }
+    if delete_folder.unwrap_or(false) {
+        let library = lock(&state.library);
+        let game = library
+            .get(&id)
+            .ok_or_else(|| "Jeu introuvable".to_string())?;
+        if game.launches_via_steam() {
+            return Err("Steam gère les fichiers de ce jeu.".to_string());
+        }
     }
     let (target, root, settings, other_games) = {
         let library = lock(&state.library);
@@ -3121,6 +3174,7 @@ fn main() {
         sessions: Mutex::new(HashMap::new()),
         installs: Mutex::new(HashMap::new()),
         installers: Mutex::new(HashMap::new()),
+        removing: Mutex::new(HashSet::new()),
         demo,
         deck_demo: args.iter().any(|arg| arg == "--deck"),
         demo_root,
@@ -3241,6 +3295,7 @@ fn main() {
             providers::provider_cancel,
             providers::provider_uninstall,
             providers::provider_adopt,
+            providers::steam_import_installed,
             features::scan_folder,
             features::site_search,
             features::extensions_add,
@@ -3266,6 +3321,10 @@ fn main() {
             profiles::export_profile,
             profiles::read_profile,
             profiles::import_profile,
+            profiles::pick_migration_export_path,
+            profiles::pick_migration_import_path,
+            profiles::export_migration_bundle,
+            profiles::import_migration_bundle,
             features::doctor_report,
             features::save_doctor_report,
         ])

@@ -96,7 +96,7 @@ without this field starts on Home.
 - automatic carousel advance and its interval;
 - the notification icon.
 
-Named views, sorting and grouping are described in
+Sorting, filters and grouping are described in
 [Library and views](Library-and-Views).
 
 ## Notifications and tray icon
@@ -127,13 +127,13 @@ To return to the defaults without losing the library:
 3. If needed, set the language back to French.
 
 There is no "reset everything" button that erases the library. A full reset would
-mean deleting `config.json`, which also deletes games, installations, views and
+mean deleting `config.json`, which also deletes games, installations and
 statistics. Prefer changing settings one at a time.
 
 ## See also
 
 - [Settings](Settings) for the other pages.
-- [Library and views](Library-and-Views) for named views.
+- [Library and views](Library-and-Views) for filters and grouping.
 - [Troubleshooting](Troubleshooting) if a text stays in the wrong language.
 
 ---

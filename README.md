@@ -2,8 +2,9 @@
 
 **A lightweight game launcher for Linux.** Quark gathers local games and your
 Epic Games, GOG and itch.io libraries in one place, then launches Windows games
-through Proton or umu-launcher. Steam store discovery and Steam metadata search
-remain available without linking a Steam account.
+through Proton or umu-launcher. Installed Steam games can be imported from the
+local Steam libraries and stay launched by Steam, without an account or a Web
+API key.
 
 <p align="center">
   <img src="docs/images/home-en.png" alt="Quark home page with a recently played game and the library rail" width="100%">
@@ -11,7 +12,7 @@ remain available without linking a Steam account.
 
 <p align="center"><sub>Home: continue playing, browse the library, launch in one click.</sub></p>
 
-**Version 2.6.0** · **Linux x86_64** · **MIT licence**
+**Version 2.6.1** · **Linux x86_64** · **MIT licence**
 
 **Website:** [matheotaku4.github.io/Quark](https://matheotaku4.github.io/Quark/) ·
 **Documentation:** [GitHub Wiki](https://github.com/Matheotaku4/Quark/wiki) ·
@@ -33,6 +34,25 @@ Russian. Screenshots use English and Steam artwork.
 | ![Multi-site search grouped by extension site](docs/images/site-search-en.png) | ![General settings with theme choices](docs/images/settings-en.png) |
 | **First launch:** language, theme and startup page | **Home:** continue playing and browse the library |
 | ![Welcome guide](docs/images/onboarding-en.png) | ![Quark home page](docs/images/home-en.png) |
+
+## What's new in 2.6.1
+
+- **Local Steam import.** **Settings → Stores & tools → Steam** imports only
+  the games that are actually installed, read from `libraryfolders.vdf` and
+  `appmanifest_*.acf`. No Steam account, password, SteamID64 or Web API key is
+  used, and imported games are always launched through
+  `steam://launch/APPID` so Steam keeps control of updates, Proton and overlays.
+- **Multi-selection works with the right click.** `Ctrl`/`Cmd`-click marks
+  several games; a right click inside the selection keeps it and offers
+  **Remove selection**, so several entries leave the library in one action.
+  Their files stay on disk.
+- **Saved views removed.** The view menu and its configuration fields are gone.
+  Search, filters, sort and grouping remain available directly in the library.
+- **Migration and diagnostic in one click.** **Settings → Saves** exports a
+  single `.quarkbundle` with the portable profile and a redacted diagnostic
+  report, and imports it on the new machine in one action. The standalone
+  diagnostic also has an **Export in one click** button in **About**. No secret
+  is included.
 
 ## What's new in 2.6.0
 
@@ -95,8 +115,7 @@ Russian. Screenshots use English and Steam artwork.
   notes, tags, status, favorite flag, playtime, sessions and statistics.
 - Local games, Epic Games, GOG and itch.io in the same library, plus a Steam store discovery page and Steam metadata search.
 - Grid or list view, adjustable panels, compact mode, home carousel, status
-  columns, tags, filters, saved views and grouping by status, store, genre or
-  year.
+  columns, tags, filters and grouping by status, store, genre or year.
 - Global search (`Ctrl+K` or `Ctrl+F`) across pages, actions, games, stores and
   settings. Keyboard navigation, `Enter` to launch, `Esc` to close, `Ctrl+Q`
   to quit.
@@ -107,9 +126,10 @@ Russian. Screenshots use English and Steam artwork.
 
 ### Stores, accounts and downloads
 
-- **Steam:** the store page reads the public catalogue for deals,
-  recommendations and search. Steam metadata search fills a game sheet; no
-  Steam account, library import or achievement API is used.
+- **Steam:** installed games can be imported from the local Steam libraries
+  (installed only) and are launched with `steam://launch/APPID`. The store page
+  reads the public catalogue for deals, recommendations and search, and Steam
+  metadata search fills a game sheet. No Steam account or Web API key is used.
 - **Epic Games:** direct OAuth sign-in and owned-library reading; Legendary
   handles installation and launch.
 - **GOG:** gogdl handles sign-in, library, installation and saves.
@@ -206,27 +226,27 @@ open pages in your browser.
 
 ### AppImage
 
-Download `quark-2.6.0-linux-x86_64.AppImage` and its `.sha256` file from the
+Download `quark-2.6.1-linux-x86_64.AppImage` and its `.sha256` file from the
 [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
 verify and run it:
 
 ```bash
-sha256sum -c quark-2.6.0-linux-x86_64.AppImage.sha256
-chmod +x quark-2.6.0-linux-x86_64.AppImage
-./quark-2.6.0-linux-x86_64.AppImage
+sha256sum -c quark-2.6.1-linux-x86_64.AppImage.sha256
+chmod +x quark-2.6.1-linux-x86_64.AppImage
+./quark-2.6.1-linux-x86_64.AppImage
 ```
 
 Quark updates the AppImage in place from its update dialog, then restarts.
 
 ### Release archive
 
-Download `quark-2.6.0-linux-x86_64.tar.gz` and its `.sha256` file from the
+Download `quark-2.6.1-linux-x86_64.tar.gz` and its `.sha256` file from the
 [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
 verify and unpack it:
 
 ```bash
-sha256sum -c quark-2.6.0-linux-x86_64.tar.gz.sha256
-tar -xzf quark-2.6.0-linux-x86_64.tar.gz
+sha256sum -c quark-2.6.1-linux-x86_64.tar.gz.sha256
+tar -xzf quark-2.6.1-linux-x86_64.tar.gz
 ./quark/quark
 ```
 
@@ -278,12 +298,13 @@ language, startup page, theme and store games folder.
 - **Home** shows a full-width carousel of recent games, the library covers and
   a random “Discover in My games” rail. The startup page can be Home, Library,
   Store or My games.
-- **Library** offers grid or list, filters, saved views, grouping, batch
-  selection and right-click actions. Missing executables are highlighted.
+- **Library** offers grid or list, filters, grouping, batch selection and
+  right-click actions. Missing executables are highlighted.
 - **Game page** shows the hero, badges, Play button and tabs. Customize replaces
   or removes artwork. History shows sessions and the last twelve weeks.
-- **Stores** is a Steam discovery page. **My games** lists owned or installed
-  Epic, GOG and itch.io titles and opens the install sheet.
+- **Stores** is a Steam discovery page; installed Steam games are imported from
+  **Settings → Stores & tools**. **My games** lists owned or installed Epic, GOG
+  and itch.io titles and opens the install sheet.
 - **One game, several installations:** the first launch migrates the old
   single-executable format. Selecting an edition changes the executable and
   prefix used by Play without touching the other edition.

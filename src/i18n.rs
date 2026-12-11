@@ -147,13 +147,11 @@ pub fn tr_with(template: &str, values: &[&str]) -> String {
 /// elles ne touchent qu'aux mots français isolés, jamais aux noms de jeux.
 fn dynamic_english(text: &str) -> String {
     let mut out = text.to_string();
-    let rules: [(&str, &str); 65] = [
-        ("Steam Web API a répondu ", "Steam Web API returned "),
+    let rules: [(&str, &str); 63] = [
         ("Steam Store a répondu ", "Steam Store returned "),
         ("Aucun jeu sélectionné", "No game selected"),
         ("Aucun jeu ne correspond", "No game matches"),
         ("Aucun résultat", "No results"),
-        ("Aucune vue enregistrée", "No saved views"),
         ("Aucune session enregistrée", "No session recorded"),
         ("Aucune sauvegarde", "No backup"),
         ("Aucun tag", "No tags"),

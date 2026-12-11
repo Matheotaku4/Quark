@@ -39,8 +39,9 @@ test("les comptes et les outils de Boutiques & outils se rendent", () => {
   };
 
   const markup = context.providersSettings();
-  assert.match(markup, /pv\.steamCreds/);
-  assert.match(markup, /data-k="steam_api_key"/);
+  assert.match(markup, /data-pv="steam-import"/);
+  assert.match(markup, /pv\.steamLaunchHint/);
+  assert.doesNotMatch(markup, /steam_api_key|steam_id64|Web API/);
   assert.match(markup, /data-pv="disconnect" data-provider="epic"/);
   assert.match(markup, /data-pv="tool" data-tool="legendary"/);
   assert.match(markup, /gogdl/);

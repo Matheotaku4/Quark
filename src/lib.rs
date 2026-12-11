@@ -35,6 +35,7 @@ pub mod scan;
 pub mod session;
 pub mod stats;
 pub mod steam_store;
+pub mod steamlib;
 pub mod unpack;
 pub mod update;
 pub mod winetricks;

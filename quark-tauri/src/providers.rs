@@ -5,7 +5,7 @@
 //! adoption d'un jeu de boutique dans la bibliothèque Quark.
 
 use super::{game_dto, lock, persist, AppState, GameDto};
-use quark::config::{self, AssetKind, Game, ProtonMode, Settings};
+use quark::config::{self, AssetKind, Game, Installation, ProtonMode, Settings};
 use quark::providers::{
     self, credentials, epic_account, epic_library, gog, itch, legendary,
     model::{InstallState, Provider, ProviderGame, ProviderGameKey},
@@ -68,6 +68,15 @@ pub struct ProvidersDto {
     error: Option<String>,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SteamImportReport {
+    found: usize,
+    added: usize,
+    updated: usize,
+    skipped: usize,
+}
+
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct EpicOverlayDto {
@@ -97,6 +106,110 @@ pub struct ProviderCoverDto {
     pub product_id: String,
     pub cover_url: Option<String>,
     pub error: Option<String>,
+}
+
+/// Importe uniquement les jeux Steam installés. Aucun compte, aucune clé Web
+/// API : les manifestes locaux suffisent. Le lancement reste confié à
+/// `steam://launch/<appid>`.
+#[tauri::command]
+pub async fn steam_import_installed(
+    state: State<'_, AppState>,
+) -> Result<SteamImportReport, String> {
+    let installed = tauri::async_runtime::spawn_blocking(quark::steamlib::installed)
+        .await
+        .map_err(|error| error.to_string())??;
+    let found = installed.len();
+    let mut library = lock(&state.library);
+    let settings = library.settings.clone();
+    let mut added = 0;
+    let mut updated = 0;
+    let mut skipped = 0;
+    for candidate in &installed {
+        let product_id = candidate.app_id.to_string();
+        let install_path = candidate.dir.display().to_string();
+        let existing = library.games.iter().position(|game| {
+            game.steam_app_id == Some(candidate.app_id)
+                || game.installations.iter().any(|installation| {
+                    installation.provider == Some(Provider::Steam)
+                        && installation.product_id.as_deref() == Some(product_id.as_str())
+                })
+        });
+        if let Some(index) = existing {
+            let game = &mut library.games[index];
+            let steam_install = game.installations.iter().position(|installation| {
+                installation.provider == Some(Provider::Steam)
+                    && installation.product_id.as_deref() == Some(product_id.as_str())
+            });
+            let install_id = steam_install
+                .map(|position| game.installations[position].id.clone())
+                .unwrap_or_else(|| format!("steam:{}", candidate.app_id));
+            let already_linked = game.steam_app_id == Some(candidate.app_id);
+            let already_ready = steam_install.is_some_and(|position| {
+                let installation = &game.installations[position];
+                installation.installed
+                    && installation.path.as_deref() == Some(install_path.as_str())
+                    && game.active_installation.as_deref() == Some(installation.id.as_str())
+            });
+            if already_ready {
+                if already_linked {
+                    skipped += 1;
+                } else {
+                    // Une installation Steam existait déjà, mais la fiche ne
+                    // pointait pas encore vers Steam : on répare le lien.
+                    game.steam_app_id = Some(candidate.app_id);
+                    updated += 1;
+                }
+                continue;
+            }
+            if let Some(position) = steam_install {
+                let installation = &mut game.installations[position];
+                installation.path = Some(install_path);
+                installation.installed = true;
+                installation.label = "Steam".to_string();
+                installation.exe.clear();
+            } else {
+                game.upsert_installation(Installation {
+                    id: install_id.clone(),
+                    provider: Some(Provider::Steam),
+                    product_id: Some(product_id),
+                    label: "Steam".to_string(),
+                    path: Some(install_path),
+                    installed: true,
+                    ..Installation::default()
+                });
+            }
+            game.steam_app_id = Some(candidate.app_id);
+            game.active_installation = Some(install_id);
+            game.refresh_inherited(&settings);
+            updated += 1;
+            continue;
+        }
+        let mut game = Game::new(candidate.name.clone(), "");
+        game.steam_app_id = Some(candidate.app_id);
+        game.upsert_installation(Installation {
+            id: format!("steam:{}", candidate.app_id),
+            provider: Some(Provider::Steam),
+            product_id: Some(product_id),
+            label: "Steam".to_string(),
+            path: Some(install_path),
+            exe: String::new(),
+            installed: true,
+            ..Installation::default()
+        });
+        game.active_installation = Some(format!("steam:{}", candidate.app_id));
+        game.refresh_inherited(&settings);
+        library.games.push(game);
+        added += 1;
+    }
+    if added + updated > 0 {
+        persist(&state, &mut library)?;
+    }
+    Ok(SteamImportReport {
+        found,
+        added,
+        updated,
+        skipped,
+    })
 }
 
 fn provider_key(provider: &str, product_id: &str) -> Result<ProviderGameKey, String> {

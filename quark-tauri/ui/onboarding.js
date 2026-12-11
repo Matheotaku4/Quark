@@ -1,5 +1,5 @@
 "use strict";
-// Onboarding, nouveautés, vues enregistrées et sélection multiple.
+// Onboarding, nouveautés et sélection multiple.
 
 function onboardingModal() {
   const langOpts = app.data.languages.map((l) => [l.id, l.label]);
@@ -36,38 +36,16 @@ function whatsNewModal() {
   $("#ok").onclick = () => run(async () => { await cfgSet({ last_seen_version: app.data.version }); closeModal(); });
 }
 
-function viewsModal() {
-  const views = app.cfg.saved_views || [];
-  modal(`<h2>${esc(t("views.title"))}</h2>
-    ${views.length ? `<div class="viewlist">${views.map((v, i) => `<div class="viewrow"><div><b>${esc(v.name)}</b><small>${esc([v.status && t("status." + v.status), v.genre, v.tag, v.query].filter(Boolean).join(" · ") || t("pv.all"))}</small></div>
-      <button class="btn sec sm" data-view-apply="${i}">${esc(t("views.apply"))}</button><button class="ib sm" data-view-del="${i}" title="${esc(t("views.delete"))}">${ic("trash")}</button></div>`).join("")}</div>` : `<p class="dim">${esc(t("views.empty"))}</p>`}
-    <div class="row2"><input type="text" id="view-name" placeholder="${esc(t("views.name"))}"><button class="btn sm" id="view-save">${esc(t("views.save"))}</button></div>
-    <div class="foot"><button class="btn sec" data-act="close">${esc(t("x.close"))}</button></div>`, true);
-  const save = () => run(async () => {
-    const name = $("#view-name").value.trim(); if (!name) return toast(t("views.name"), true);
-    const view = { name, status: app.f.status || "none", tag: app.f.tag || "", genre: app.f.genre || "", query: app.query.trim(), group_by: app.cfg.group_by, view: app.cfg.view, sort: app.cfg.library_sort };
-    const next = [...views.filter((v) => v.name !== name), view];
-    await cfgSet({ saved_views: next });
-    closeModal(); toast(t("views.saved"));
-  });
-  $("#view-save").onclick = save;
-  $$("[data-view-apply]").forEach((b) => (b.onclick = () => run(async () => {
-    const v = views[+b.dataset.viewApply]; if (!v) return;
-    await cfgSet({ home_status: v.status, home_tag: v.tag, home_genre: v.genre, group_by: v.group_by, view: v.view, library_sort: v.sort });
-    app.f = { status: v.status === "none" ? "" : v.status, genre: v.genre, tag: v.tag, fav: false };
-    app.query = v.query || ""; $("#q").value = app.query;
-    closeModal(); app.view = "library"; app.open = true; renderAll();
-  })));
-  $$("[data-view-del]").forEach((b) => (b.onclick = () => run(async () => { const next = views.filter((_, i) => i !== +b.dataset.viewDel); await cfgSet({ saved_views: next }); closeModal(); toast(t("views.deleted")); })));
-}
-
 function batchRemoveModal() {
   const n = app.marked.size;
   if (!n) return;
   modal(`<h2>${esc(t("batch.remove"))}</h2><p class="desc">${esc(t("batch.removeBody", { n }))}</p><p class="hint">${esc(t("remove.batchNote"))}</p>${foot(t("batch.remove"), "red")}`);
   $("#ok").onclick = () => run(async () => {
-    const removed = await invoke("remove_games", { ids: [...app.marked] });
-    for (const id of app.marked) app.data.games = app.data.games.filter((g) => g.id !== id);
+    const ids = [...app.marked];
+    const removed = await invoke("remove_games", { ids });
+    // Le backend conserve les jeux en cours : ne les retire pas de l'écran.
+    const gone = new Set(ids.filter((id) => !app.running.has(id)));
+    app.data.games = app.data.games.filter((g) => !gone.has(g.id));
     app.marked.clear(); closeModal(); app.sel = filtered()[0]?.id ?? null; renderAll(); toast(t("toast.removed") + (removed ? ` · ${removed}` : ""));
   });
 }
