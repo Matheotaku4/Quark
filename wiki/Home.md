@@ -23,76 +23,27 @@ repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
 | **First launch** | **Home** |
 | ![Welcome guide](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/onboarding-en.png) | ![Quark home](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/home-en.png) |
 
-## What's new in 2.5.0
+## What's new in 2.5.2
 
-- **Portable profile.** Export and import settings, saved views, statuses,
-  notes, favorites, tags and playtime from **Settings → Saves**. Games are
-  matched by store id, so a new PC or Steam Deck keeps the same state. The
-  profile never contains an API key or token.
-- **Offline banner.** A global banner reports a missing network, retries every
-  failed panel in one click and reloads them when the connection returns.
-- **Diagnostics.** **Settings → About** and `quark --doctor --json` show the
-  version, session, GPU driver, tools and provider status. The report has no
-  secret and personal paths are shortened to `~`.
-- **Proton at startup.** A new General setting turns the automatic CachyOS and
-  GE-Proton update on or off.
-- **Safer quit and installs.** Closing Quark with a game or an installer
-  running asks first; installers get five seconds to stop before `SIGKILL`.
-  Store installs are refused before download when free disk space is too low.
-
-## What's new in 2.4.15
-
-- **Concurrent sessions keep their saves.** Starting a second game no longer
-  removes the first game from the Ludusavi configuration. The first backup no
-  longer fails with "No info for these games".
-- **Valid entries kept.** Up to 200 valid games stay in the configuration;
-  entries written before 2.4.6 are removed.
-
-## What's new in 2.4.14
-
-- **Ludusavi config repaired.** Quark regenerates its private Ludusavi
-  configuration at every launch. Entries written by older versions can no
-  longer make Ludusavi reject the file with "The config file is invalid".
-- **Fuller backup errors.** The notice keeps the first three error lines of
-  Ludusavi; the complete output goes to `ludusavi.log`.
-
-## What's new in 2.4.13
-
-- **Ludusavi tolerant to network failures.** `wrap` and `backup` use
-  `--try-manifest-update`, so a missing manifest update no longer aborts the
-  launch or the fallback save.
-- **Readable backup errors.** The full Ludusavi output goes to `ludusavi.log`.
-
-## What's new in 2.4.12
-
-- **Proton archives fixed.** CachyOS `.tar.xz` and GE-Proton `.tar.gz` are
-  detected by signature, even when the download has no extension.
-- **Automatic Proton updates.** At startup Quark installs newer managed builds
-  and shows which ones were updated.
-
-## What's new in 2.4.11
-
-- **Proton manager button fixed.** The wine-glass button now opens the Proton
-  manager instead of doing nothing.
-- **Proton manager.** Install and remove Proton, Proton Experimental, CachyOS
-  latest and GE-Proton latest. Only managed builds are offered for games.
-
-## What's new in 2.4.10
-
-- **Proton manager.** Install and remove Proton, Proton Experimental, CachyOS
-  latest and GE-Proton latest from the wine-glass button left of the view
-  switcher. Only managed builds are offered for games.
-- **ProtonFixes fixed.** Every Proton launch now receives numeric `SteamAppId`
-  and `SteamGameId`, so GE-Proton no longer crashes on a Quark prefix path.
-
-## What's new in 2.4.9
-
-- **First Epic cloud sync protected.** On a first launch without the EOS
-  overlay, Quark initializes the Wine prefix before the download-only sync. The
-  cloud save arrives before the game can create a newer local one.
-- **Failure never blocks the game.** If the prefix cannot be initialized, the
-  reason goes to `session.log`, no red notice appears, and the game still
-  starts. The full sync after the session is unchanged.
+- **Safer profile import.** An imported profile can no longer add a pre-launch
+  script, a wrapper or a dangerous environment variable. Quark keeps your local
+  values and tells you how many launch settings it ignored. The profile still
+  carries settings, saved views, statuses, notes, favorites, tags and playtime.
+- **Pre-launch script limit.** The script has a 15-second deadline; Quark stops
+  its process group and starts the game anyway. Its output goes to
+  `session.log`.
+- **Epic sign-in at launch.** Quark asks Legendary for the ephemeral Epic
+  parameters and passes them to games that need an account. The token never
+  appears in a log or an error message.
+- **`quark launch` parity.** The command now uses the same launch path as the
+  window: Epic prefix, cloud sync, Ludusavi, pre-launch script and Epic
+  parameters.
+- **Clearer Proton message.** Without a managed Proton build, Quark now asks you
+  to open the Proton manager instead of mentioning Steam folders.
+- **Ludusavi manifest warning.** A missing `manifest.yaml` is reported once, so
+  you know why a known game is not backed up.
+- **Image address check.** Custom artwork URLs must be public HTTPS addresses;
+  `http://`, localhost and private IPs are refused.
 
 ## Where to start
 

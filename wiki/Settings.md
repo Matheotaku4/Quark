@@ -48,8 +48,8 @@ marks inherited rows **Hérité** and offers **Défaut** to return to inheritanc
 - **Arguments**: default arguments passed after the executable.
 - **Proton runtime**: preferred runtime; **Automatic** lets Quark choose.
 - **Anti-cheat**: BattlEye and EasyAntiCheat, two independent options.
-- **Launch options**: GameMode, MangoHud, gamescope, PRIME, wrapper, PROTON_LOG,
-  umu.
+- **Launch options**: GameMode, MangoHud, gamescope, PRIME, wrapper,
+  pre-launch script, PROTON_LOG, umu.
 - **Environment variables**: format `NAME=value`. An inherited game uses this
   list; a customized game replaces it with its own list.
 
@@ -81,6 +81,28 @@ local file.
 - **Cloud saves**: Epic/GOG synchronization is enabled on the **In game** page.
 
 See [Stores and saves](Stores-and-Saves).
+
+## Portable profile
+
+**Settings → Saves** offers **Export profile** and **Import profile**. A Quark
+profile (`.quarkprofile`) carries your settings, saved views, launch profiles
+and personal game data: status, notes, favorites, tags, playtime and sessions.
+Games are matched by store id first, then by name, then by executable path, so a
+new PC or Steam Deck finds the same entries.
+
+A profile never contains an API key, a token or a password. On import, Quark
+also ignores every setting that can run a command or change how a command is
+found:
+
+- pre-launch scripts;
+- wrappers;
+- dangerous environment variables such as `LD_PRELOAD`, `LD_LIBRARY_PATH`,
+  `PATH`, `BASH_ENV`, `PYTHONPATH`, `NODE_OPTIONS`, `JAVA_TOOL_OPTIONS` or
+  `IFS`.
+
+Your local values stay in place for those fields. The import dialog shows how
+many launch settings were ignored. Export keeps your own scripts and wrappers,
+so a profile made on your machine is complete; only its import is filtered.
 
 ## Stores & tools
 

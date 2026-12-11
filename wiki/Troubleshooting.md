@@ -29,8 +29,9 @@ quark --doctor
 2. Check that the executable still exists. A moved or uninstalled game leaves an
    entry with a dead path; Quark shows it in red.
 3. Check the Proton runtime. **Automatic** chooses an installed runtime; if none
-   is detected, install Proton in Steam or place a build in
-   `compatibilitytools.d/`.
+   is detected, open the Proton manager (wine-glass button) and install a build.
+   Quark lists only the builds installed from that manager. BattlEye and
+   EasyAntiCheat runtimes are still detected separately.
 4. Enable **PROTON_LOG** and launch again.
 5. Read the log in `~/.local/share/quark/logs/<game>/`.
 6. Try another Proton runtime before touching the prefix.

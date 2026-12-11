@@ -21,6 +21,9 @@ de reproduction et l'impact estimé. Une réponse arrive sous sept jours ouvrés
 - Les identifiants de boutiques sont écrits atomiquement avec les droits
   `0600` dans le dossier de configuration de l'utilisateur. Ils ne sont jamais
   journalisés ni envoyés à un serveur Quark.
+- Un profil portable importé n'exécute jamais de commande : les scripts avant
+  lancement, les wrappers et les variables d'environnement dangereuses qu'il
+  contient sont ignorés, et les valeurs locales sont conservées.
 - Les archives de release sont signées avec minisign ; Quark vérifie la
   signature avant d'installer une mise à jour.
 - Aucune télémétrie n'est collectée.
