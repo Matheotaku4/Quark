@@ -42,9 +42,11 @@ Hidden=1
 Unlocked=1
 ```
 
-Quark reads `Name`, `Description`, `Percent` and `Unlocked`. For a locked
-achievement it uses `<key>_locked.jpg`; for an unlocked one, `<key>.jpg`. The
-local file takes priority over Epic or GOG. A game with no store link can
+Quark reads `Name`, `Description`, `Percent`, `Hidden` and `Unlocked`. `Percent`
+accepts a dot or a comma as the decimal separator. `Unlocked` is true for `1`,
+`true`, `yes` or `oui` (case does not matter). For a locked achievement Quark
+uses `<key>_locked.jpg`; for an unlocked one, `<key>.jpg` (256 × 256 pixels).
+The local file takes priority over Epic or GOG. A game with no store link can
 therefore show achievements.
 
 ## Local achievements API

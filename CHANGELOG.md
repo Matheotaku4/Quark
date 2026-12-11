@@ -3,6 +3,47 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [2.5.2] - 2026-12-11
+
+### Sécurité
+
+- **Import de profil filtré.** Un profil reçu d'un tiers ne peut plus ajouter de
+  script avant lancement, de wrapper ni de variable d'environnement dangereuse
+  (`LD_PRELOAD`, `PATH`, `BASH_ENV`, `PYTHONPATH`, `NODE_OPTIONS`…). Les valeurs
+  locales restent en place et le dialogue d'import indique le nombre de réglages
+  ignorés.
+- **Script avant lancement borné.** Il tourne dans son propre groupe de
+  processus avec un délai maximal de 15 s ; au-delà, Quark arrête le groupe et
+  lance le jeu. La sortie standard et d'erreur est bornée et reprise dans
+  `session.log`.
+
+### Corrigé
+
+- **Paramètres Epic au lancement.** Legendary fournit les paramètres
+  d'authentification éphémères aux jeux Epic. Un échec n'empêche pas la partie et
+  le jeton n'apparaît jamais dans un journal ou un message.
+- **`quark launch` aligné sur l'interface.** La commande passe par le même code :
+  préfixe Epic, synchronisation cloud, Ludusavi, script avant lancement et
+  paramètres Epic.
+- **Message Proton.** Sans Proton géré, Quark invite à ouvrir le gestionnaire
+  Proton au lieu de citer Steam et `compatibilitytools.d`.
+- **Manifeste Ludusavi.** Son absence est signalée une fois et écrite dans le
+  journal, au lieu de laisser une sauvegarde silencieusement vide.
+- **Adresses d'images.** Seul le HTTPS public est accepté pour les illustrations
+  personnalisées ; `http://`, localhost et les adresses privées sont refusés.
+
+### Modifié
+
+- **Traductions Rust.** Les clés inutilisées des catalogues embarqués sont
+  supprimées ; un test vérifie que chaque clé traduite est utilisée et que les six
+  catalogues ont le même ensemble de clés.
+
+### Tests
+
+- Import de profil malveillant en fusion et en remplacement, délai et sortie du
+  script avant lancement, paramètres Epic et masquage du jeton, manifeste
+  Ludusavi absent, adresses d'images et cohérence des catalogues.
+
 ## [2.5.1] - 2026-12-11
 
 ### Ajouté

@@ -68,8 +68,8 @@ a Quark server.
 
 | Case | Setting |
 | --- | --- |
-| Windows game with Proton installed by Steam | **Automatic** or a specific Proton runtime |
-| Windows game without Steam | A detected Proton runtime, or umu-launcher |
+| Windows game with a managed Proton build | **Automatic** or a specific Proton runtime |
+| Windows game without a managed build | Install one from the Proton manager, or use umu-launcher |
 | Native Linux game | **Native** (no Proton) |
 | Old game or video that rejects DXVK | Try Proton, then a compatibility variable |
 | Game with anti-cheat | Choose the matching anti-cheat runtime on the game page |

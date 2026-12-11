@@ -11,7 +11,7 @@ remain available without linking a Steam account.
 
 <p align="center"><sub>Home: continue playing, browse the library, launch in one click.</sub></p>
 
-**Version 2.5.1** · **Linux x86_64** · **MIT licence**
+**Version 2.5.2** · **Linux x86_64** · **MIT licence**
 
 **Website:** [matheotaku4.github.io/Quark](https://matheotaku4.github.io/Quark/) ·
 **Documentation:** [GitHub Wiki](https://github.com/Matheotaku4/Quark/wiki) ·
@@ -34,22 +34,26 @@ Russian. Screenshots use English and Steam artwork.
 | **First launch:** language, theme and startup page | **Home:** continue playing and browse the library |
 | ![Welcome guide](docs/images/onboarding-en.png) | ![Quark home page](docs/images/home-en.png) |
 
-## What's new in 2.5.1
+## What's new in 2.5.2
 
-- **Portable profile.** Export and import your settings, saved views,
-  statuses, notes, favorites, tags and playtime from **Settings → Saves**.
-  Games are matched by store id, so a new PC or Steam Deck keeps the same
-  library state. The profile never contains an API key or token.
-- **Offline banner.** A global banner reports a missing network, retries every
-  failed panel in one click and reloads them when the connection returns.
-- **Diagnostics.** **Settings → About** and `quark --doctor --json` show the
-  version, session, GPU driver, tools and provider status. The report has no
-  secret and personal paths are shortened to `~`.
-- **Proton at startup.** A new General setting turns the automatic CachyOS and
-  GE-Proton update on or off.
-- **Safer quit and installs.** Closing Quark with a game or an installer
-  running asks first; installers get five seconds to stop before `SIGKILL`.
-  Store installs are refused before download when free disk space is too low.
+- **Safer profile import.** An imported profile can no longer add a pre-launch
+  script, a wrapper or a dangerous environment variable. Quark keeps your local
+  values and tells you how many launch settings it ignored.
+- **Pre-launch script limit.** The script has a 15-second deadline; Quark stops
+  its process group and starts the game anyway. Its output goes to
+  `session.log`.
+- **Epic sign-in at launch.** Quark asks Legendary for the ephemeral Epic
+  parameters and passes them to games that need an account. The token never
+  appears in a log or an error message.
+- **`quark launch` parity.** The command now uses the same launch path as the
+  window: Epic prefix, cloud sync, Ludusavi, pre-launch script and Epic
+  parameters.
+- **Clearer Proton message.** Without a managed Proton build, Quark now asks you
+  to open the Proton manager instead of mentioning Steam folders.
+- **Ludusavi manifest warning.** A missing `manifest.yaml` is reported once, so
+  you know why a known game is not backed up.
+- **Image address check.** Custom artwork URLs must be public HTTPS addresses;
+  `http://`, localhost and private IPs are refused.
 
 ## What's new in 2.4.15
 
@@ -203,27 +207,27 @@ open pages in your browser.
 
 ### AppImage
 
-Download `quark-2.5.1-linux-x86_64.AppImage` and its `.sha256` file from the
+Download `quark-2.5.2-linux-x86_64.AppImage` and its `.sha256` file from the
 [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
 verify and run it:
 
 ```bash
-sha256sum -c quark-2.5.1-linux-x86_64.AppImage.sha256
-chmod +x quark-2.5.1-linux-x86_64.AppImage
-./quark-2.5.1-linux-x86_64.AppImage
+sha256sum -c quark-2.5.2-linux-x86_64.AppImage.sha256
+chmod +x quark-2.5.2-linux-x86_64.AppImage
+./quark-2.5.2-linux-x86_64.AppImage
 ```
 
 Quark updates the AppImage in place from its update dialog, then restarts.
 
 ### Release archive
 
-Download `quark-2.5.1-linux-x86_64.tar.gz` and its `.sha256` file from the
+Download `quark-2.5.2-linux-x86_64.tar.gz` and its `.sha256` file from the
 [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
 verify and unpack it:
 
 ```bash
-sha256sum -c quark-2.5.1-linux-x86_64.tar.gz.sha256
-tar -xzf quark-2.5.1-linux-x86_64.tar.gz
+sha256sum -c quark-2.5.2-linux-x86_64.tar.gz.sha256
+tar -xzf quark-2.5.2-linux-x86_64.tar.gz
 ./quark/quark
 ```
 

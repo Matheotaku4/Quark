@@ -14,7 +14,7 @@ variables. Examples are starting points: a game may need a different setting.
 | **Wine** | Compatibility layer that runs a Windows program on Linux. |
 | **Proton** | Distribution of Wine, DXVK, VKD3D and patches designed for Steam. Quark runs the `proton` script of an installed runtime. |
 | **Prefix** | Folder containing a fake Windows drive (`drive_c`), the registry and installed components. A game's saves and settings often live there. |
-| **Runtime** | Proton version installed in Steam (`Proton 9.0`, `Proton Experimental`, a `compatibilitytools.d` build, Flatpak or Snap). |
+| **Runtime** | Proton build installed from the Quark Proton manager (`Proton`, `Proton Experimental`, CachyOS or GE-Proton). |
 | **umu-launcher** | Launcher that applies umu database patches and can use UMU-Proton without Steam. |
 | **DXVK** | Translates Direct3D 9/10/11 to Vulkan. |
 | **VKD3D-Proton** | Translates Direct3D 12 to Vulkan. |
@@ -40,6 +40,12 @@ Only these managed builds appear in the runtime lists. A build is stored under
 `~/.local/share/quark/proton/<channel>/`. **Supprimer** removes that build, not
 the game prefixes. A game that still points to a removed build falls back to the
 automatic choice with a warning.
+
+Quark does **not** list the Proton builds that Steam keeps for itself, builds
+placed in `compatibilitytools.d/`, or Flatpak and Snap runtimes. Install a build
+from the Proton manager and use it for your games. BattlEye and EasyAntiCheat
+runtimes are still detected separately, because they are not complete Proton
+builds: Quark passes their folder to Proton through the anti-cheat variables.
 
 Valve does not publish standalone binaries for Proton and Proton Experimental.
 Quark imports the copy already installed by Steam, or downloads it with
@@ -206,10 +212,19 @@ probably be ignored by the game. Use the Variables section for the environment.
 ## Pre-launch script
 
 The **Pre-launch script** field runs a command with `sh -c` in the game folder
-before the game starts. The **US keyboard** and **FR keyboard** buttons fill it
-with `setxkbmap us` and `setxkbmap fr`. A failing script is written to the
-session log but does not block the launch. The same field is available for new
-games in **Settings → Defaults**.
+before the game starts. It runs with your user rights, exactly like the game:
+Quark does not sandbox it. Only use scripts you understand.
+
+The **US keyboard** and **FR keyboard** buttons fill it with `setxkbmap us` and
+`setxkbmap fr`. The same field is available for new games in
+**Settings → Defaults**.
+
+Quark waits at most **15 seconds** for the script. At the deadline it stops the
+whole process group, first with `SIGTERM` and then with `SIGKILL`, so a script
+that never ends cannot prevent the game from starting. A non-zero exit code, a
+missing command or an interruption never blocks the launch. The result and up
+to three lines of output (stdout and stderr) go to `session.log`, prefixed with
+`Script avant lancement`. The game then starts normally.
 
 ## Wrapper examples
 
