@@ -393,7 +393,6 @@ async function resolveMissingIds() {
   } catch {} finally { app.idsBusy = false; }
 }
 function wireWindow() {
-  window.addEventListener("resize", updateRoundedWindow);
   const d = $("#top");
   d.addEventListener("mousedown", (e) => e.button === 0 && !e.target.closest("button,input") && invoke("win_start_drag", {}));
   d.addEventListener("dblclick", (e) => !e.target.closest("button,input") && invoke("win_toggle_maximize", {}));
@@ -460,6 +459,13 @@ async function boot() {
       app.data = await invoke("bootstrap_data");
       if (app.view === "settings" && app.stab === "extensions") renderSheetKeepScroll();
     } catch {}
+  });
+  await listen("quark://artwork-filled", (e) => {
+    const games = Array.isArray(e.payload) ? e.payload : [];
+    if (!games.length) return;
+    games.forEach(setGame);
+    renderList();
+    if (app.view === "library" && games.some((g) => g.id === app.sel)) renderSheet();
   });
   setInterval(tick, 1000);
   setInterval(() => { if (document.hidden) return; run(async () => { setRunning(await invoke("running_games")); if (app.view === "library") renderList(); }); }, 15000);

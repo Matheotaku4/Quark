@@ -3,6 +3,29 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [2.8.0] - 2026-12-11
+
+### Corrigé
+
+- **Réouverture depuis la zone de notification.** Fermer Quark dans la zone de
+  notification détruit la fenêtre pour libérer la WebView. Le clic gauche sur
+  l'icône et **Ouvrir Quark** la reconstruisent maintenant avec le même code
+  qu'au démarrage ; un second lancement de Quark affiche aussi la fenêtre déjà
+  ouverte.
+- **Temps de jeu Steam.** Quark lit le temps de jeu et le dernier lancement que
+  Steam écrit dans `userdata/<compte>/config/localconfig.vdf`, sans compte ni
+  clé Web API. L'import remplit les jeux à 0 h et le démarrage recopie le total
+  local sans jamais réduire le temps déjà suivi.
+- **Images Steam à l'import.** Chaque jeu importé reçoit sa couverture, sa
+  bannière, son logo et son icône depuis son AppID. Les fiches sont enregistrées
+  et affichées une par une, et les images choisies à la main restent intactes.
+
+### Supprimé
+
+- **Coins arrondis.** L'option expérimentale, la fenêtre transparente,
+  `--no-rounded` et `QUARK_NO_ROUNDING` sont retirés. La fenêtre reste opaque et
+  carrée sur tous les bureaux ; une ancienne clé `rounded_corners` est ignorée.
+
 ## [2.7.0] - 2026-12-11
 
 ### Ajouté

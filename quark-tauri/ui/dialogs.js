@@ -76,9 +76,13 @@ function addModal(initialName = "") {
       }});
     }
     // L'ajout reste ouvert pendant la recherche d'images : aucun écran
-    // « Suivant » séparé, et le jeu apparaît déjà illustré.
-    const filled = await invoke("artwork_fetch", { id: g.id, query: null }).catch(() => null);
-    if (filled) g = filled;
+    // « Suivant » séparé, et le jeu apparaît déjà illustré. Une fiche Steam
+    // choisie utilise son AppID, jamais une recherche par titre.
+    if (selected) g = await invoke("game_link_steam", { id: g.id, appId: selected.appId }).catch(() => g);
+    else {
+      const filled = await invoke("artwork_fetch", { id: g.id, query: null }).catch(() => null);
+      if (filled) g = filled;
+    }
     setGame(g); app.sel = g.id; app.open = true;
     closeModal(); renderAll(); select(g.id);
     toast(t("toast.added"));

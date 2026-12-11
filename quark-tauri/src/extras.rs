@@ -1205,74 +1205,168 @@ fn fill_missing_artwork(
     changed
 }
 
+/// Un seul remplissage à la fois : un import et le rattrapage de démarrage
+/// peuvent viser les mêmes fiches et écrire les mêmes fichiers.
+static ARTWORK_FILL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Remplit les illustrations manquantes de fiches précises, en arrière-plan.
+/// Chaque fiche est enregistrée dès qu'elle est complète et signalée à
+/// l'interface : les images apparaissent sans attendre la fin du lot.
+pub(crate) fn spawn_artwork_fill(app: AppHandle, ids: Vec<String>) {
+    if ids.is_empty() {
+        return;
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        fill_artwork_games(&app, ids, true);
+    });
+}
+
+/// Recopie dans la fiche courante les seuls champs que le remplissage peut
+/// apporter : identifiants absents, métadonnées vides et images manquantes.
+/// Une valeur déjà saisie ou choisie n'est jamais remplacée.
+fn merge_filled_game(current: &mut config::Game, filled: &config::Game, kinds: &[AssetKind]) {
+    if current.steam_app_id.is_none() {
+        current.steam_app_id = filled.steam_app_id;
+    }
+    if current.sgdb_id.is_none() {
+        current.sgdb_id = filled.sgdb_id;
+    }
+    if current.rawg_id.is_none() {
+        current.rawg_id = filled.rawg_id;
+    }
+    if current.igdb_id.is_none() {
+        current.igdb_id = filled.igdb_id;
+    }
+    if current.developer.trim().is_empty() {
+        current.developer = filled.developer.clone();
+    }
+    if current.genres.is_empty() {
+        current.genres = filled.genres.clone();
+    }
+    if current.released.trim().is_empty() {
+        current.released = filled.released.clone();
+    }
+    if current.description.trim().is_empty() {
+        current.description = filled.description.clone();
+    }
+    for &kind in kinds {
+        if current.artwork.get(kind).is_none_or(|path| !path.is_file()) {
+            if let Some(path) = filled.artwork.get(kind) {
+                current.artwork.set(kind, path.clone());
+            }
+        }
+    }
+}
+
+fn fill_artwork_games(app: &AppHandle, ids: Vec<String>, emit: bool) -> Vec<GameDto> {
+    let _guard = ARTWORK_FILL
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
+    let state = app.state::<AppState>();
+    let mut done = Vec::new();
+    for id in ids {
+        let (mut game, settings) = {
+            let library = lock(&state.library);
+            let Some(game) = library.get(&id).cloned() else {
+                continue;
+            };
+            (game, library.settings.clone())
+        };
+        let missing = artwork::missing_kinds(&game);
+        if missing.is_empty() {
+            continue;
+        }
+        let before = game.artwork.clone();
+        let client = artwork::http();
+        if let Some(app_id) = game.steam_app_id {
+            artwork::link_steam(&client, &mut game, app_id, &settings);
+        }
+        if game.artwork == before {
+            fill_missing_artwork(&client, &mut game, &settings);
+        }
+        if game.artwork == before {
+            continue;
+        }
+        let mut library = lock(&state.library);
+        let Some(current) = library.get_mut(&id) else {
+            continue;
+        };
+        // L'utilisateur a pu choisir une image entre-temps : seuls les types
+        // encore absents sont complétés.
+        merge_filled_game(current, &game, &missing);
+        let saved = current.clone();
+        if !state.demo {
+            let _ = library.save();
+        }
+        drop(library);
+        let dto = game_dto(&saved, &settings, false, None);
+        if emit {
+            let _ = app.emit("quark://artwork-filled", vec![&dto]);
+        }
+        done.push(dto);
+    }
+    done
+}
+
 /// Vérifie toute la bibliothèque et télécharge les illustrations manquantes.
 /// Appelé après l'ajout d'un jeu, après un import Steam et au démarrage.
 #[tauri::command]
-pub async fn backfill_artwork(state: State<'_, AppState>) -> Result<Vec<GameDto>, String> {
+pub async fn backfill_artwork(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<Vec<GameDto>, String> {
     if state.demo {
         return Ok(Vec::new());
     }
-    let (games, settings) = {
+    let ids: Vec<String> = {
         let library = lock(&state.library);
-        let games: Vec<_> = library
+        library
             .games
             .iter()
             .filter(|game| !artwork::missing_kinds(game).is_empty())
-            .cloned()
-            .collect();
-        (games, library.settings.clone())
+            .map(|game| game.id.clone())
+            .collect()
     };
-    if games.is_empty() {
+    if ids.is_empty() {
         return Ok(Vec::new());
     }
-    let settings_for_job = settings.clone();
-    let updated = tauri::async_runtime::spawn_blocking(move || {
-        let client = artwork::http();
-        let mut updated = Vec::new();
-        for mut game in games {
-            let before = game.artwork.clone();
-            if let Some(app_id) = game.steam_app_id {
-                artwork::link_steam(&client, &mut game, app_id, &settings_for_job);
-            }
-            if game.artwork == before {
-                fill_missing_artwork(&client, &mut game, &settings_for_job);
-            }
-            if game.artwork != before {
-                updated.push(game);
-            }
-        }
-        updated
-    })
-    .await
-    .map_err(|error| error.to_string())?;
-    if updated.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut library = lock(&state.library);
-    for game in &updated {
-        if let Some(current) = library.get_mut(&game.id) {
-            *current = game.clone();
-        }
-    }
-    persist(&state, &mut library)?;
-    let settings = library.settings.clone();
-    let sessions = lock(&state.sessions);
-    let steam_runs = lock(&state.steam_runs);
-    Ok(updated
-        .iter()
-        .map(|game| {
-            let label = sessions
-                .get(&game.id)
-                .map(|run| run.label.clone())
-                .or_else(|| steam_runs.get(&game.id).map(|run| run.label.clone()));
-            game_dto(game, &settings, label.is_some(), label)
-        })
-        .collect())
+    tauri::async_runtime::spawn_blocking(move || fill_artwork_games(&app, ids, false))
+        .await
+        .map_err(|error| error.to_string())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn le_remplissage_complete_les_metadonnees_sans_ecraser_un_choix() {
+        let root = temp_dir("merge-fill");
+        let cover = root.join("cover.png");
+        std::fs::write(&cover, b"png").unwrap();
+        let mut current = config::Game::new("Portal 2", "");
+        current.developer = "Saisi a la main".into();
+        current.artwork.set(AssetKind::Cover, cover.clone());
+        let mut filled = config::Game::new("Portal 2", "");
+        filled.steam_app_id = Some(620);
+        filled.sgdb_id = Some(42);
+        filled.developer = "Valve".into();
+        filled.genres = vec!["Puzzle".into()];
+        filled.released = "2011".into();
+        filled.description = "Description Steam".into();
+        filled.artwork.set(AssetKind::Cover, root.join("autre.png"));
+        filled.artwork.set(AssetKind::Hero, root.join("hero.jpg"));
+        merge_filled_game(&mut current, &filled, &[AssetKind::Cover, AssetKind::Hero]);
+        assert_eq!(current.steam_app_id, Some(620));
+        assert_eq!(current.sgdb_id, Some(42));
+        assert_eq!(current.developer, "Saisi a la main");
+        assert_eq!(current.genres, vec!["Puzzle".to_string()]);
+        assert_eq!(current.released, "2011");
+        assert_eq!(current.description, "Description Steam");
+        assert_eq!(current.artwork.cover, Some(cover));
+        assert_eq!(current.artwork.hero, Some(root.join("hero.jpg")));
+        let _ = std::fs::remove_dir_all(root);
+    }
 
     fn temp_dir(label: &str) -> PathBuf {
         let path =

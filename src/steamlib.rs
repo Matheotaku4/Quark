@@ -243,6 +243,219 @@ pub fn compatdata_dir(game_dir: &Path, app_id: u32) -> Option<PathBuf> {
     Some(steamapps.join("compatdata").join(app_id.to_string()))
 }
 
+/// Temps de jeu Steam d'un jeu, lu dans le `localconfig.vdf` du compte.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SteamPlaytime {
+    /// Total en secondes (Steam stocke des minutes).
+    pub playtime_secs: u64,
+    /// Dernier lancement, horodatage UNIX.
+    pub last_played: Option<i64>,
+}
+
+/// Temps de jeu de tous les comptes Steam locaux, par AppID.
+///
+/// Steam écrit le total dans `userdata/<compte>/config/localconfig.vdf`, sans
+/// compte en ligne ni clé Web API. Plusieurs comptes peuvent exister : la plus
+/// grande valeur gagne.
+pub fn playtimes() -> HashMap<u32, SteamPlaytime> {
+    let mut merged: HashMap<u32, SteamPlaytime> = HashMap::new();
+    for root in steam_roots() {
+        let Ok(accounts) = std::fs::read_dir(root.join("userdata")) else {
+            continue;
+        };
+        for account in accounts.flatten() {
+            let path = account.path().join("config/localconfig.vdf");
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            for (app_id, stats) in parse_playtimes(&text) {
+                let entry = merged.entry(app_id).or_insert(SteamPlaytime {
+                    playtime_secs: 0,
+                    last_played: None,
+                });
+                entry.playtime_secs = entry.playtime_secs.max(stats.playtime_secs);
+                if let Some(last) = stats.last_played {
+                    entry.last_played =
+                        Some(entry.last_played.map_or(last, |current| current.max(last)));
+                }
+            }
+        }
+    }
+    merged
+}
+
+/// Recopie les statistiques Steam d'un jeu sans jamais réduire une valeur
+/// existante : un temps Steam plus complet remplace un zéro, et la date la
+/// plus récente gagne. Retourne vrai quand le jeu a changé.
+pub fn apply_playtime(game: &mut crate::config::Game, stats: &SteamPlaytime) -> bool {
+    let mut changed = false;
+    if stats.playtime_secs > game.playtime_secs {
+        game.playtime_secs = stats.playtime_secs;
+        changed = true;
+    }
+    if let Some(last) = stats.last_played
+        && game.last_played.is_none_or(|current| last > current)
+    {
+        game.last_played = Some(last);
+        changed = true;
+    }
+    changed
+}
+
+/// Recopie les temps de jeu Steam dans la bibliothèque Quark.
+///
+/// La plus grande valeur gagne : un temps déjà suivi par Quark n'est jamais
+/// réduit, et un temps Steam plus complet remplace un zéro. Retourne vrai
+/// quand au moins un jeu a changé.
+pub fn apply_playtimes(
+    library: &mut crate::config::Library,
+    playtimes: &HashMap<u32, SteamPlaytime>,
+) -> bool {
+    let mut changed = false;
+    for game in &mut library.games {
+        let Some(app_id) = game.steam_app_id else {
+            continue;
+        };
+        let Some(stats) = playtimes.get(&app_id) else {
+            continue;
+        };
+        if apply_playtime(game, stats) {
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// Lit les temps de jeu locaux et les applique à la bibliothèque.
+pub fn sync_playtime(library: &mut crate::config::Library) -> bool {
+    let playtimes = playtimes();
+    if playtimes.is_empty() {
+        return false;
+    }
+    apply_playtimes(library, &playtimes)
+}
+
+/// Entrée VDF : valeur simple ou bloc imbriqué.
+#[derive(Debug, PartialEq, Eq)]
+enum VdfEntry {
+    Value(String),
+    Block(Vec<(String, VdfEntry)>),
+}
+
+fn parse_entries(tokens: &[String], index: &mut usize, nested: bool) -> Vec<(String, VdfEntry)> {
+    let mut entries = Vec::new();
+    while *index < tokens.len() {
+        if tokens[*index] == "}" {
+            *index += 1;
+            if nested {
+                break;
+            }
+            continue;
+        }
+        let key = tokens[*index].clone();
+        *index += 1;
+        let Some(token) = tokens.get(*index) else {
+            break;
+        };
+        if token == "{" {
+            *index += 1;
+            entries.push((key, VdfEntry::Block(parse_entries(tokens, index, true))));
+        } else if token == "}" {
+            *index += 1;
+            entries.push((key, VdfEntry::Value(String::new())));
+        } else {
+            entries.push((key, VdfEntry::Value(token.clone())));
+            *index += 1;
+        }
+    }
+    entries
+}
+
+fn block<'a>(entries: &'a [(String, VdfEntry)], name: &str) -> Option<&'a [(String, VdfEntry)]> {
+    entries
+        .iter()
+        .find(|(key, _)| key.eq_ignore_ascii_case(name))
+        .and_then(|(_, entry)| match entry {
+            VdfEntry::Block(fields) => Some(fields.as_slice()),
+            VdfEntry::Value(_) => None,
+        })
+}
+
+fn value_of<'a>(entries: &'a [(String, VdfEntry)], name: &str) -> Option<&'a str> {
+    entries
+        .iter()
+        .find(|(key, _)| key.eq_ignore_ascii_case(name))
+        .and_then(|(_, entry)| match entry {
+            VdfEntry::Value(value) => Some(value.as_str()),
+            VdfEntry::Block(_) => None,
+        })
+}
+
+fn parse_minutes(value: &str) -> Option<u64> {
+    value.trim().parse::<u64>().ok().or_else(|| {
+        value
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|minutes| minutes.is_finite() && *minutes >= 0.0)
+            .map(|minutes| minutes as u64)
+    })
+}
+
+/// Extrait les temps de jeu d'un `localconfig.vdf`.
+///
+/// Seuls les blocs `Software → Valve → Steam → apps` sont lus. Une entrée
+/// sans `Playtime` ni `LastPlayed` exploitable est ignorée.
+pub fn parse_playtimes(text: &str) -> HashMap<u32, SteamPlaytime> {
+    let tokens = all_tokens(text);
+    let mut index = 0;
+    let root = parse_entries(&tokens, &mut index, false);
+    let mut out = HashMap::new();
+    let Some(store) = block(&root, "UserLocalConfigStore") else {
+        return out;
+    };
+    let Some(software) = block(store, "Software") else {
+        return out;
+    };
+    let Some(valve) = block(software, "Valve") else {
+        return out;
+    };
+    let Some(steam) = block(valve, "Steam") else {
+        return out;
+    };
+    let Some(apps) = block(steam, "apps") else {
+        return out;
+    };
+    for (key, entry) in apps {
+        let Ok(app_id) = key.parse::<u32>() else {
+            continue;
+        };
+        if app_id == 0 {
+            continue;
+        }
+        let VdfEntry::Block(fields) = entry else {
+            continue;
+        };
+        let minutes = value_of(fields, "Playtime")
+            .and_then(parse_minutes)
+            .unwrap_or(0);
+        let last_played = value_of(fields, "LastPlayed")
+            .and_then(|value| value.trim().parse::<i64>().ok())
+            .filter(|timestamp| *timestamp > 0);
+        if minutes == 0 && last_played.is_none() {
+            continue;
+        }
+        out.insert(
+            app_id,
+            SteamPlaytime {
+                playtime_secs: minutes.saturating_mul(60),
+                last_played,
+            },
+        );
+    }
+    out
+}
+
 /// Vrai quand un processus du jeu tourne encore.
 ///
 /// Steam écrit `SteamAppId` et `SteamGameId` dans l'environnement du jeu, y
@@ -383,24 +596,41 @@ fn key_values(text: &str) -> HashMap<String, String> {
 }
 
 /// Chaînes entre guillemets et accolades, dans l'ordre du fichier.
+///
+/// Les valeurs Steam peuvent contenir des séquences échappées :
+/// `LaunchOptions` vaut par exemple `"MANGOHUD=1" %command%` dans le fichier
+/// (`\"MANGOHUD=1\" %command%`). Sans les décoder, le jeton suivant serait lu
+/// comme une nouvelle clé et tout le bloc `apps` serait perdu.
 fn all_tokens(text: &str) -> Vec<String> {
     let mut out = Vec::new();
-    let mut chars = text.char_indices();
-    while let Some((start, character)) = chars.next() {
+    let mut chars = text.chars();
+    while let Some(character) = chars.next() {
         match character {
             '{' => out.push("{".to_string()),
             '}' => out.push("}".to_string()),
             '"' => {
-                let value_start = start + 1;
-                let mut value_end = None;
-                for (index, next) in chars.by_ref() {
-                    if next == '"' {
-                        value_end = Some(index);
+                let mut value = String::new();
+                let mut closed = false;
+                let mut escaped = false;
+                for next in chars.by_ref() {
+                    if escaped {
+                        value.push(match next {
+                            'n' => '\n',
+                            't' => '\t',
+                            other => other,
+                        });
+                        escaped = false;
+                    } else if next == '\\' {
+                        escaped = true;
+                    } else if next == '"' {
+                        closed = true;
                         break;
+                    } else {
+                        value.push(next);
                     }
                 }
-                if let Some(end) = value_end {
-                    out.push(text[value_start..end].to_string());
+                if closed {
+                    out.push(value);
                 }
             }
             _ => {}
@@ -411,17 +641,10 @@ fn all_tokens(text: &str) -> Vec<String> {
 
 /// Chaînes entre guillemets uniquement.
 fn tokens(text: &str) -> Vec<String> {
-    let mut tokens = Vec::new();
-    let mut rest = text;
-    while let Some(start) = rest.find('"') {
-        let after = &rest[start + 1..];
-        let Some(end) = after.find('"') else {
-            break;
-        };
-        tokens.push(after[..end].to_string());
-        rest = &after[end + 1..];
-    }
-    tokens
+    all_tokens(text)
+        .into_iter()
+        .filter(|token| token != "{" && token != "}")
+        .collect()
 }
 
 #[cfg(test)]
@@ -536,6 +759,124 @@ mod tests {
         assert!(!environ_has_app_id(env, 6200));
         assert!(!environ_has_app_id(b"SteamAppId=6200\0", 620));
         assert!(!environ_has_app_id(b"", 620));
+    }
+
+    #[test]
+    fn le_temps_de_jeu_est_lu_dans_localconfig() {
+        let text = r#"
+"UserLocalConfigStore"
+{
+    "Software"
+    {
+        "Valve"
+        {
+            "Steam"
+            {
+                "apps"
+                {
+                    "620"
+                    {
+                        "LastPlayed" "1796325574"
+                        "Playtime" "1234"
+                        "playtime2wks" "90"
+                    }
+                    "400"
+                    {
+                        "Playtime" "0"
+                    }
+                    "730"
+                    {
+                        "LastPlayed" "1700000000"
+                    }
+                    "not-an-app"
+                    {
+                        "Playtime" "99"
+                    }
+                }
+            }
+        }
+    }
+}
+"#;
+        let times = parse_playtimes(text);
+        assert_eq!(times.len(), 2);
+        assert_eq!(times[&620].playtime_secs, 1234 * 60);
+        assert_eq!(times[&620].last_played, Some(1_796_325_574));
+        assert_eq!(times[&730].playtime_secs, 0);
+        assert_eq!(times[&730].last_played, Some(1_700_000_000));
+        assert!(!times.contains_key(&400));
+        assert!(!times.contains_key(&0));
+    }
+
+    #[test]
+    fn les_valeurs_echappees_ne_cassent_pas_le_temps_de_jeu() {
+        // `LaunchOptions` contient des guillemets échappés dans un vrai
+        // localconfig.vdf : le découpage doit les garder dans la valeur.
+        let text = r#"
+"UserLocalConfigStore"
+{
+    "Software"
+    {
+        "Valve"
+        {
+            "Steam"
+            {
+                "apps"
+                {
+                    "620"
+                    {
+                        "LaunchOptions" "\"MANGOHUD=1\" %command%"
+                        "Playtime" "12"
+                    }
+                    "730"
+                    {
+                        "LaunchOptions" "C:\\Jeux\\cs2.exe"
+                        "Playtime" "7"
+                    }
+                }
+            }
+        }
+    }
+}
+"#;
+        let times = parse_playtimes(text);
+        assert_eq!(times.len(), 2);
+        assert_eq!(times[&620].playtime_secs, 12 * 60);
+        assert_eq!(times[&730].playtime_secs, 7 * 60);
+    }
+
+    #[test]
+    fn les_temps_steam_ne_reduisent_jamais_le_temps_quark() {
+        use crate::config::{Game, Library};
+        let mut library = Library::default();
+        let mut steam = Game::new("Portal 2", "");
+        steam.steam_app_id = Some(620);
+        steam.playtime_secs = 7_200;
+        steam.last_played = Some(1_700_000_000);
+        let mut local = Game::new("Jeu local", "/bin/sleep");
+        local.playtime_secs = 60;
+        library.games = vec![steam, local];
+        let times = HashMap::from([(
+            620,
+            SteamPlaytime {
+                playtime_secs: 3_600,
+                last_played: Some(1_600_000_000),
+            },
+        )]);
+        assert!(!apply_playtimes(&mut library, &times));
+        assert_eq!(library.games[0].playtime_secs, 7_200);
+        assert_eq!(library.games[0].last_played, Some(1_700_000_000));
+        let times = HashMap::from([(
+            620,
+            SteamPlaytime {
+                playtime_secs: 360_000,
+                last_played: Some(1_800_000_000),
+            },
+        )]);
+        assert!(apply_playtimes(&mut library, &times));
+        assert_eq!(library.games[0].playtime_secs, 360_000);
+        assert_eq!(library.games[0].last_played, Some(1_800_000_000));
+        assert_eq!(library.games[1].playtime_secs, 60);
     }
 
     #[test]

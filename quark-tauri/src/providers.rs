@@ -111,25 +111,35 @@ pub struct ProviderCoverDto {
 /// Importe uniquement les jeux Steam installés. Aucun compte, aucune clé Web
 /// API : les manifestes locaux suffisent. Le lancement reste confié à
 /// `steam://launch/<appid>`.
+///
+/// Le temps de jeu et le dernier lancement viennent du `localconfig.vdf` de
+/// Steam. Les images manquantes sont téléchargées en arrière-plan, fiche par
+/// fiche, dès que l'AppID est connu.
 #[tauri::command]
 pub async fn steam_import_installed(
+    app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<SteamImportReport, String> {
     let installed = tauri::async_runtime::spawn_blocking(quark::steamlib::installed)
         .await
         .map_err(|error| error.to_string())??;
+    let playtimes = tauri::async_runtime::spawn_blocking(quark::steamlib::playtimes)
+        .await
+        .map_err(|error| error.to_string())?;
     let found = installed.len();
     let mut library = lock(&state.library);
     let settings = library.settings.clone();
     let mut added = 0;
     let mut updated = 0;
     let mut skipped = 0;
+    let mut fill_ids: Vec<String> = Vec::new();
     for candidate in &installed {
         let product_id = candidate.app_id.to_string();
         let install_path = candidate.dir.display().to_string();
         // Préfixe Proton écrit par Steam : Ludusavi y cherche les sauvegardes.
         let prefix = quark::steamlib::compatdata_dir(&candidate.dir, candidate.app_id)
             .map(|path| path.display().to_string());
+        let stats = playtimes.get(&candidate.app_id);
         let existing = library.games.iter().position(|game| {
             game.steam_app_id == Some(candidate.app_id)
                 || game.installations.iter().any(|installation| {
@@ -153,6 +163,8 @@ pub async fn steam_import_installed(
                     && installation.path.as_deref() == Some(install_path.as_str())
                     && game.active_installation.as_deref() == Some(installation.id.as_str())
             });
+            let playtime_changed =
+                stats.is_some_and(|stats| quark::steamlib::apply_playtime(game, stats));
             if already_ready {
                 let missing_prefix = prefix.is_some()
                     && steam_install
@@ -162,13 +174,18 @@ pub async fn steam_import_installed(
                         game.installations[position].prefix = prefix.clone();
                     }
                     updated += 1;
-                } else if already_linked {
-                    skipped += 1;
-                } else {
+                } else if !already_linked {
                     // Une installation Steam existait déjà, mais la fiche ne
                     // pointait pas encore vers Steam : on répare le lien.
                     game.steam_app_id = Some(candidate.app_id);
                     updated += 1;
+                } else if playtime_changed {
+                    updated += 1;
+                } else {
+                    skipped += 1;
+                }
+                if !quark::artwork::missing_kinds(game).is_empty() {
+                    fill_ids.push(game.id.clone());
                 }
                 continue;
             }
@@ -194,11 +211,17 @@ pub async fn steam_import_installed(
             game.steam_app_id = Some(candidate.app_id);
             game.active_installation = Some(install_id);
             game.refresh_inherited(&settings);
+            if !quark::artwork::missing_kinds(game).is_empty() {
+                fill_ids.push(game.id.clone());
+            }
             updated += 1;
             continue;
         }
         let mut game = Game::new(candidate.name.clone(), "");
         game.steam_app_id = Some(candidate.app_id);
+        if let Some(stats) = stats {
+            quark::steamlib::apply_playtime(&mut game, stats);
+        }
         game.upsert_installation(Installation {
             id: format!("steam:{}", candidate.app_id),
             provider: Some(Provider::Steam),
@@ -212,11 +235,16 @@ pub async fn steam_import_installed(
         });
         game.active_installation = Some(format!("steam:{}", candidate.app_id));
         game.refresh_inherited(&settings);
+        fill_ids.push(game.id.clone());
         library.games.push(game);
         added += 1;
     }
     if added + updated > 0 {
         persist(&state, &mut library)?;
+    }
+    drop(library);
+    if !state.demo {
+        super::extras::spawn_artwork_fill(app, fill_ids);
     }
     Ok(SteamImportReport {
         found,

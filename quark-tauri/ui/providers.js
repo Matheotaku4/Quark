@@ -494,9 +494,8 @@ async function steamImportInstalled() {
   const changed = report.added + report.updated;
   if (!changed) return toast(t("pv.already"));
   toast(t("pv.imported", { n: changed }));
-  // Les jaquettes Steam sont déjà présentes ; le remplissage couvre les jeux
-  // importés sans capsule (DLC, outils, entrées locales).
-  await backfillArtwork(false);
+  // L'import remplit les images en arrière-plan, fiche par fiche, et prévient
+  // l'interface à chaque fiche terminée (événement quark://artwork-filled).
 }
 
 function providerLogin(provider) {

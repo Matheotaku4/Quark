@@ -1,67 +1,45 @@
-# Quark 2.7.0 — launch help, safer saves and complete Steam sessions
+# Quark 2.8.0 — tray reopen, Steam playtime and artwork, square window
 
 <!-- release-gallery:start -->
 <!-- release-gallery:end -->
 
-## Checks before launch, help after a failure
+## Quark opens again from the notification area
 
-Before starting a local game, Quark verifies the executable, the save folder,
-the Proton prefix and, for Steam games, that the manifest is still installed. A
-blocking problem names the cause instead of starting a process that cannot
-work.
+With **Keep Quark in the tray** active, closing the window destroys the WebView
+to free memory. To open it again, Quark used a window description that was
+missing from `tauri.conf.json`, so both the left click and **Open Quark** did
+nothing. The window is now rebuilt by the same code at startup and on reopen,
+with its icon, size and dark theme. A second launch of Quark also shows the
+window that is already running.
 
-When a launch fails, or when a game stops within 20 seconds, one dialog offers
-the session log, the game check, the Proton manager and ProtonDB. The same help
-appears when Steam does not start a game within two minutes.
+## Steam playtime, read locally
 
-## Saves without regret
+Steam writes the total playtime and the last launch date in
+`userdata/<account>/config/localconfig.vdf`. Quark now reads this file for every
+local Steam account, without a Steam login or a Web API key.
 
-Restoring a Ludusavi backup now creates a snapshot of the **current** saves
-first. If that snapshot fails, the restore is cancelled: a wrong click can no
-longer erase progress without a way back.
+The import fills the playtime of new games and updates existing games that still
+show 0 h. At every start, Quark also compares the local Steam total with its own
+counter and keeps the larger value, so a session is never counted twice and the
+time already tracked by Quark is never reduced.
 
-Every backup in Settings → Saves also has an **Export** button. A backup folder
-is compressed to a ZIP; an already compressed file is copied as is. The export
-is written to a temporary file and renamed, so an interrupted copy never leaves
-a truncated archive under the final name.
+## Steam artwork, filled at import
 
-## Complete Steam sessions
+An imported Steam game already has its AppID. After the import, Quark downloads
+the missing cover, hero, logo and icon from the Steam CDN, one game at a time.
+A Steam result chosen in the add dialog uses its AppID too, instead of a second
+search by title.
+Each game is saved and sent to the interface as soon as its images are ready, so
+a large library fills progressively and the work is kept even if Quark closes
+before the end. Images already chosen by the user are never replaced.
 
-Imported Steam games now contribute their playtime and sessions to Quark, just
-like local games. Quark follows the game process through `SteamAppId` in
-`/proc`, so it never attaches to Steam, never needs an account and never uses
-the Steam Web API. Closing Quark during a Steam game keeps the time already
-played and never kills the game. `quark launch` starts the same detached
-tracker, so terminal launches are counted too.
+## Square window on every desktop
 
-At the end of a session, Quark writes a backup with the game's `compatdata`
-prefix. A new notification, **Save summary after a session**, is off by default
-and reports the save name, size and time.
-
-## Artwork, without a second step
-
-Adding a game now downloads its artwork before closing the add dialog; the old
-“Next, then images” screen is gone. At startup, after a Steam import and after
-a folder scan, Quark fills every cover that is still missing without replacing
-the ones already chosen. The artwork picker offers up to 30 images, including
-8 propositions per image type.
-
-## Local achievement packs
-
-A game folder can now carry a Goldberg/GBE `achievements.json` (with `icon`
-and `icongray`) as well as the existing `achievements.ini`. Quark copies every
-icon into its own cache, so the achievement tab always has a usable image
-instead of a broken placeholder. Unlock states saved by the emulator in the
-Proton prefix (Goldberg SteamEmu Saves, GSE Saves, CODEX, RUNE) are merged with
-the definitions: a finished achievement shows as finished.
-
-## Rounded corners on Wayland
-
-A new experimental setting rounds the window corners on Wayland, including KWin
-and NVIDIA. It is off by default because a transparent surface can produce
-black corners or an incomplete render on some drivers. The window is created
-opaque unless the setting is active, a restart is required, and `--no-rounded`
-or `QUARK_NO_ROUNDING=1` restores square corners at the next start.
+The experimental rounded corners are removed. Quark no longer creates a
+transparent window, the **Window** setting is gone, and the `--no-rounded`
+option and `QUARK_NO_ROUNDING` variable are no longer read. The window is always
+opaque and square. An old configuration that still contains `rounded_corners`
+loads normally; the unknown key is ignored.
 
 ## Downloads
 
