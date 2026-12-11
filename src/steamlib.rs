@@ -100,7 +100,7 @@ fn installed_in(libraries: &[PathBuf]) -> Result<Vec<SteamGame>, String> {
     }
     let mut games: Vec<SteamGame> = Vec::new();
     for library in libraries {
-        let Ok(entries) = std::fs::read_dir(&library) else {
+        let Ok(entries) = std::fs::read_dir(library) else {
             continue;
         };
         for entry in entries.flatten() {
