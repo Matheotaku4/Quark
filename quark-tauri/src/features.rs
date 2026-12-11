@@ -888,6 +888,30 @@ mod tests {
 
         std::fs::remove_dir_all(root).unwrap();
     }
+
+    #[test]
+    fn les_adresses_d_images_non_https_sont_refusees() {
+        let error = validate_artwork_url("http://cdn.example.com/a.jpg").unwrap_err();
+        assert!(error.starts_with("Adresse d'image invalide : "), "{error}");
+        assert!(error.contains("HTTPS"), "{error}");
+    }
+
+    #[test]
+    fn les_adresses_locales_sont_refusees() {
+        for url in ["https://localhost/a.jpg", "https://192.168.1.10/a.jpg"] {
+            let error = validate_artwork_url(url).unwrap_err();
+            assert!(error.starts_with("Adresse d'image invalide : "), "{error}");
+            assert!(error.contains("privé"), "{error}");
+        }
+    }
+
+    #[test]
+    fn une_adresse_du_cdn_steam_est_acceptee() {
+        assert!(validate_artwork_url(
+            "https://cdn.akamai.steamstatic.com/steam/apps/620/header.jpg"
+        )
+        .is_ok());
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1232,6 +1256,13 @@ pub async fn artwork_candidates(
     .await
 }
 
+/// Seul le HTTPS public est accepté : une adresse `http://` ou un hôte local
+/// pourrait faire lire une ressource interne à la machine.
+fn validate_artwork_url(url: &str) -> Result<(), String> {
+    quark::net::validate_public_https(url, false)
+        .map_err(|reason| format!("Adresse d'image invalide : {reason}"))
+}
+
 #[tauri::command]
 pub async fn artwork_choose(
     state: State<'_, AppState>,
@@ -1247,9 +1278,7 @@ pub async fn artwork_choose(
         _ => return Err("Type d'illustration inconnu.".to_string()),
     };
     let url = url.trim().to_string();
-    if !(url.starts_with("https://") || url.starts_with("http://")) {
-        return Err("Adresse d'image invalide.".to_string());
-    }
+    validate_artwork_url(&url)?;
     let game_id = id.clone();
     let path = blocking(move || {
         let client = artwork::http();
