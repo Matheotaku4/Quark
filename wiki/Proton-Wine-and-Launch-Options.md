@@ -203,6 +203,14 @@ An argument containing a space must be quoted in the Quark field, for example
 `"-username" "Name"`. Arguments are not variables: `FOO=1` in this field will
 probably be ignored by the game. Use the Variables section for the environment.
 
+## Pre-launch script
+
+The **Pre-launch script** field runs a command with `sh -c` in the game folder
+before the game starts. The **US keyboard** and **FR keyboard** buttons fill it
+with `setxkbmap us` and `setxkbmap fr`. A failing script is written to the
+session log but does not block the launch. The same field is available for new
+games in **Settings → Defaults**.
+
 ## Wrapper examples
 
 The wrapper is a shell line run with `sh -c`. `%command%` represents the complete

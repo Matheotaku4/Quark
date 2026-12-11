@@ -11,7 +11,7 @@ remain available without linking a Steam account.
 
 <p align="center"><sub>Home: continue playing, browse the library, launch in one click.</sub></p>
 
-**Version 2.5.0** · **Linux x86_64** · **MIT licence**
+**Version 2.5.1** · **Linux x86_64** · **MIT licence**
 
 **Website:** [matheotaku4.github.io/Quark](https://matheotaku4.github.io/Quark/) ·
 **Documentation:** [GitHub Wiki](https://github.com/Matheotaku4/Quark/wiki) ·
@@ -34,7 +34,7 @@ Russian. Screenshots use English and Steam artwork.
 | **First launch:** language, theme and startup page | **Home:** continue playing and browse the library |
 | ![Welcome guide](docs/images/onboarding-en.png) | ![Quark home page](docs/images/home-en.png) |
 
-## What's new in 2.5.0
+## What's new in 2.5.1
 
 - **Portable profile.** Export and import your settings, saved views,
   statuses, notes, favorites, tags and playtime from **Settings → Saves**.
@@ -146,6 +146,8 @@ Russian. Screenshots use English and Steam artwork.
 ### Achievements and cloud saves
 
 - Epic and GOG achievements with icons, rarity and session unlocks.
+- Local `achievements/achievements.ini` files, with icons and locked images, for
+  games without a store source.
 - Epic overlay (EOS) can be installed in a game prefix.
 - Local achievement bridge for games that report unlocks over HTTP.
 - Epic and GOG cloud saves after installation and when a game exits, with a
@@ -158,8 +160,9 @@ Russian. Screenshots use English and Steam artwork.
   latest. Only builds installed from the wine-glass button are offered, with a
   global default and per-game override.
 - GameMode, MangoHud, gamescope (resolution, FSR, frame limit), PRIME offload,
-  free wrapper command, `PROTON_LOG`, environment variables, umu-launcher,
-  BattlEye and EasyAntiCheat runtimes.
+  free wrapper command, a pre-launch script with `setxkbmap us`/`fr` presets,
+  `PROTON_LOG`, environment variables, umu-launcher, BattlEye and
+  EasyAntiCheat runtimes.
 - A central Ludusavi save folder chosen in **Settings → Saves**. Quark writes
   the per-game Ludusavi configuration and launches through `ludusavi wrap`, so
   saves are backed up before and after each session.
@@ -200,27 +203,27 @@ open pages in your browser.
 
 ### AppImage
 
-Download `quark-2.5.0-linux-x86_64.AppImage` and its `.sha256` file from the
+Download `quark-2.5.1-linux-x86_64.AppImage` and its `.sha256` file from the
 [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
 verify and run it:
 
 ```bash
-sha256sum -c quark-2.5.0-linux-x86_64.AppImage.sha256
-chmod +x quark-2.5.0-linux-x86_64.AppImage
-./quark-2.5.0-linux-x86_64.AppImage
+sha256sum -c quark-2.5.1-linux-x86_64.AppImage.sha256
+chmod +x quark-2.5.1-linux-x86_64.AppImage
+./quark-2.5.1-linux-x86_64.AppImage
 ```
 
 Quark updates the AppImage in place from its update dialog, then restarts.
 
 ### Release archive
 
-Download `quark-2.5.0-linux-x86_64.tar.gz` and its `.sha256` file from the
+Download `quark-2.5.1-linux-x86_64.tar.gz` and its `.sha256` file from the
 [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
 verify and unpack it:
 
 ```bash
-sha256sum -c quark-2.5.0-linux-x86_64.tar.gz.sha256
-tar -xzf quark-2.5.0-linux-x86_64.tar.gz
+sha256sum -c quark-2.5.1-linux-x86_64.tar.gz.sha256
+tar -xzf quark-2.5.1-linux-x86_64.tar.gz
 ./quark/quark
 ```
 

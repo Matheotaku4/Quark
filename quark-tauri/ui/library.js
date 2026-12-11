@@ -448,7 +448,7 @@ async function loadAchievements(g) {
   }
   if (app.sel !== g.id || app.tab !== "ach" || !$("#tabc")) return;
   const pct = a.total ? Math.round((a.unlocked / a.total) * 100) : 0;
-  box.innerHTML = `<div class="achhead"><h3>${esc(t("x.ach"))}<span>${a.unlocked} / ${a.total}</span></h3><div class="pbar"><i style="width:${pct}%"></i></div><small>${pct} % · ${esc(a.provider)}</small></div>
+  box.innerHTML = `<div class="achhead"><h3>${esc(t("x.ach"))}<span>${a.unlocked} / ${a.total}</span></h3><div class="pbar"><i style="width:${pct}%"></i></div><small>${pct} % · ${esc(a.provider === "local" ? L("fichier local", "local file") : a.provider)}</small></div>
     <div class="achlist">${a.rows.map((r) => `<div class="ach ${r.unlocked ? "on" : ""}"><div class="achico">${r.iconUrl ? `<img src="${esc(r.iconUrl)}" alt="">` : ic(r.unlocked ? "star" : "x")}</div><div><b>${esc(r.name)}</b><small>${esc(r.description)}</small></div><div class="achmeta">${r.rarity != null ? `<em>${r.rarity.toFixed(1)} %</em>` : ""}<span>${r.unlocked ? ic("check") : Math.round((r.progress || 0) * 100) + " %"}</span></div></div>`).join("")}</div>`;
 }
 async function loadNews(g, force) {

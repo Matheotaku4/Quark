@@ -3,6 +3,20 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [2.5.1] - 2026-12-11
+
+### Ajouté
+
+- **Script avant lancement.** Un champ par jeu, avec les raccourcis
+  « Clavier US (QWERTY) » et « Clavier FR (AZERTY) » qui écrivent
+  `setxkbmap us` et `setxkbmap fr`. Le script tourne dans le dossier du jeu ;
+  un échec est écrit dans le journal sans bloquer le lancement. Un défaut
+  global existe dans les réglages.
+- **Succès depuis un fichier local.** Si le dossier du jeu contient
+  `achievements/achievements.ini`, Quark lit les noms, descriptions,
+  pourcentages, états débloqués et images `_locked`, même sans boutique
+  connectée. Ce fichier est prioritaire sur la source en ligne.
+
 ## [2.5.0] - 2026-12-10
 
 ### Ajouté

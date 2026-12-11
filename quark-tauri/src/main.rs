@@ -378,6 +378,9 @@ fn cli_launch(query: &str) -> Result<(), String> {
     if let Some(line) = enable_epic_overlay_for_launch(&game, &settings) {
         diagnostics.push(line);
     }
+    if let Some(line) = session::run_pre_launch_script(&game) {
+        diagnostics.push(line);
+    }
     let session = session::start(&game, &resolved, &diagnostics)?;
     let pid = session.pid;
     let started = session.started_ts;
@@ -1282,6 +1285,9 @@ async fn start_game(app: &AppHandle, state: &AppState, id: &str) -> Result<GameD
     .ok()
     .flatten();
     if let Some(line) = overlay_line {
+        diagnostics.push(line);
+    }
+    if let Some(line) = session::run_pre_launch_script(&game) {
         diagnostics.push(line);
     }
     let prelaunch_line = if settings.cloud_saves {
