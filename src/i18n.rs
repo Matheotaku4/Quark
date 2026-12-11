@@ -490,4 +490,204 @@ mod tests {
         assert_eq!(tr("Bibliothèque : 12 jeux"), "Bibliothèque : 12 games");
         set_language(UiLanguage::French);
     }
+
+    /// Clés atteintes par un `tr` dont l'argument n'est pas un littéral.
+    /// `InstallProgress::label` traduit `self.stage`, et le lancement traduit
+    /// le message du manifeste Ludusavi construit plus haut.
+    const DYNAMIC_KEYS: &[&str] = &[
+        "Préparation…",
+        "Manifeste Ludusavi absent : pas de sauvegarde automatique tant qu'il n'est pas téléchargé.",
+    ];
+
+    fn rust_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                rust_files(&path, out);
+            } else if path.extension().and_then(|extension| extension.to_str()) == Some("rs") {
+                out.push(path);
+            }
+        }
+    }
+
+    /// Retire les modules `#[cfg(test)]` : leurs chaînes servent à vérifier le
+    /// repli et ne sont pas des clés du catalogue.
+    fn without_tests(text: &str) -> String {
+        let mut out = String::new();
+        let mut rest = text;
+        while let Some(position) = rest.find("#[cfg(test)]") {
+            out.push_str(&rest[..position]);
+            let tail = &rest[position..];
+            match tail.find("\n}\n") {
+                Some(end) => rest = &tail[end + 3..],
+                None => rest = "",
+            }
+        }
+        out.push_str(rest);
+        out
+    }
+
+    /// Tous les littéraux d'une expression Rust (les arguments d'un `tr`).
+    fn string_literals(expression: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut chars = expression.chars().peekable();
+        while let Some(character) = chars.next() {
+            if character != '"' {
+                continue;
+            }
+            let mut raw = String::new();
+            while let Some(next) = chars.next() {
+                if next == '\\' {
+                    if let Some(escaped) = chars.next() {
+                        raw.push('\\');
+                        raw.push(escaped);
+                    }
+                } else if next == '"' {
+                    break;
+                } else {
+                    raw.push(next);
+                }
+            }
+            out.push(decode_literal(&raw));
+        }
+        out
+    }
+
+    fn decode_literal(raw: &str) -> String {
+        let mut out = String::new();
+        let mut chars = raw.chars();
+        while let Some(character) = chars.next() {
+            if character != '\\' {
+                out.push(character);
+                continue;
+            }
+            match chars.next() {
+                Some('n') => out.push('\n'),
+                Some('t') => out.push('\t'),
+                Some('r') => out.push('\r'),
+                Some('"') => out.push('"'),
+                Some('\\') => out.push('\\'),
+                Some('u') => {
+                    if chars.next() == Some('{') {
+                        let hex: String = chars.by_ref().take_while(|c| *c != '}').collect();
+                        if let Some(character) =
+                            u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32)
+                        {
+                            out.push(character);
+                        }
+                    }
+                }
+                Some(other) => out.push(other),
+                None => {}
+            }
+        }
+        out
+    }
+
+    /// Repère les appels `tr(...)` et `tr_with(...)` et renvoie leurs littéraux.
+    /// `first_only` ne garde que l'appel dont l'argument commence par `"`.
+    fn tr_literals(source: &str, first_only: bool) -> Vec<String> {
+        let mut out = Vec::new();
+        for name in ["tr_with(", "tr("] {
+            let mut search = 0;
+            while let Some(found) = source[search..].find(name) {
+                let start = search + found;
+                search = start + name.len();
+                if start > 0 {
+                    let previous = source.as_bytes()[start - 1];
+                    if previous.is_ascii_alphanumeric() || previous == b'_' {
+                        continue;
+                    }
+                }
+                if name == "tr(" && source[start..].starts_with("tr_with(") {
+                    continue;
+                }
+                let argument_start = start + name.len();
+                let mut cursor = argument_start;
+                let mut depth = 1;
+                let mut in_string = false;
+                let mut escaped = false;
+                while cursor < source.len() && depth > 0 {
+                    let character = source.as_bytes()[cursor];
+                    if in_string {
+                        if escaped {
+                            escaped = false;
+                        } else if character == b'\\' {
+                            escaped = true;
+                        } else if character == b'"' {
+                            in_string = false;
+                        }
+                    } else if character == b'"' {
+                        in_string = true;
+                    } else if character == b'(' {
+                        depth += 1;
+                    } else if character == b')' {
+                        depth -= 1;
+                    }
+                    cursor += 1;
+                }
+                let expression = &source[argument_start..cursor.saturating_sub(1)];
+                let literals = string_literals(expression);
+                if first_only {
+                    if expression.trim_start().starts_with('"')
+                        && let Some(first) = literals.first()
+                    {
+                        out.push(first.clone());
+                    }
+                } else {
+                    out.extend(literals);
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn chaque_cle_traduite_est_utilisee() {
+        let _guard = language_lock();
+        let mut files = Vec::new();
+        rust_files(std::path::Path::new("src"), &mut files);
+        rust_files(std::path::Path::new("quark-tauri/src"), &mut files);
+        assert!(!files.is_empty(), "aucun fichier Rust trouvé");
+
+        let mut found = std::collections::BTreeSet::new();
+        let mut direct = std::collections::BTreeSet::new();
+        for file in files {
+            let Ok(text) = std::fs::read_to_string(&file) else {
+                continue;
+            };
+            found.extend(tr_literals(&text, false));
+            direct.extend(tr_literals(&without_tests(&text), true));
+        }
+        assert!(!direct.is_empty(), "aucun tr(\"littéral\") trouvé");
+
+        let catalogs: [(&str, HashMap<String, String>); 6] = [
+            (
+                "fr",
+                serde_json::from_str(include_str!("../assets/i18n/fr.json")).unwrap(),
+            ),
+            ("en", serde_json::from_str(EN).unwrap()),
+            ("es", serde_json::from_str(ES).unwrap()),
+            ("de", serde_json::from_str(DE).unwrap()),
+            ("pt", serde_json::from_str(PT).unwrap()),
+            ("ru", serde_json::from_str(RU).unwrap()),
+        ];
+        for key in &direct {
+            for (name, catalog) in &catalogs {
+                assert!(
+                    catalog.contains_key(key),
+                    "clé {key:?} utilisée par tr() mais absente de {name}.json"
+                );
+            }
+        }
+        for key in catalogs[0].1.keys() {
+            assert!(
+                found.contains(key) || DYNAMIC_KEYS.contains(&key.as_str()),
+                "clé morte dans les catalogues : {key:?}"
+            );
+        }
+    }
 }
