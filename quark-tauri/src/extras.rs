@@ -94,9 +94,8 @@ struct CloudJob {
     wine_prefix: Option<PathBuf>,
 }
 
-fn cloud_job(state: &AppState, id: &str) -> Option<CloudJob> {
-    let library = lock(&state.library);
-    let record = provider_record(&library, id)?;
+fn cloud_job_in(library: &config::Library, id: &str) -> Option<CloudJob> {
+    let record = provider_record(library, id)?;
     let save_path = cloud_saves::save_path_for(library.get(id), &record);
     let timestamp = library
         .installation_for_provider(id, &record.key)
@@ -110,6 +109,11 @@ fn cloud_job(state: &AppState, id: &str) -> Option<CloudJob> {
         timestamp,
         wine_prefix,
     })
+}
+
+fn cloud_job(state: &AppState, id: &str) -> Option<CloudJob> {
+    let library = lock(&state.library);
+    cloud_job_in(&library, id)
 }
 
 fn spawn_cloud_sync(
@@ -168,12 +172,12 @@ fn needs_prefix_for_cloud_sync(
         .is_file()
 }
 
-pub(crate) fn cloud_sync_needs_prefix(
-    state: &AppState,
+pub(crate) fn cloud_sync_needs_prefix_in(
+    library: &config::Library,
     id: &str,
     cloud_saves_enabled: bool,
 ) -> bool {
-    let Some(job) = cloud_job(state, id) else {
+    let Some(job) = cloud_job_in(library, id) else {
         return false;
     };
     needs_prefix_for_cloud_sync(
@@ -202,9 +206,9 @@ fn skip_epic_prelaunch(
 
 /// Synchronisation descendante avant le lancement : le cloud doit reprendre
 /// le dessus sur une copie locale périmée. Un échec ou un dépassement du délai
-/// ne bloque jamais la partie, il produit une notice d'erreur.
-pub(crate) async fn prelaunch_sync(app: &AppHandle, state: &AppState, id: &str) -> Option<String> {
-    let job = cloud_job(state, id)?;
+/// ne bloque jamais la partie, il devient une ligne de diagnostic.
+pub(crate) fn prelaunch_sync_core(library: &config::Library, id: &str) -> Option<String> {
+    let job = cloud_job_in(library, id)?;
     if !matches!(job.record.key.provider, Provider::Epic | Provider::Gog) {
         return None;
     }
@@ -218,33 +222,22 @@ pub(crate) async fn prelaunch_sync(app: &AppHandle, state: &AppState, id: &str) 
                 .to_string(),
         );
     }
-    let record_for_job = job.record.clone();
-    let result = tauri::async_runtime::spawn_blocking(move || {
-        cloud_saves::sync_with(
-            &record_for_job,
-            job.save_path.as_deref(),
-            job.timestamp,
-            job.wine_prefix.as_deref(),
-            cloud_saves::SyncDirection::DownloadOnly,
-            cloud_saves::PRELAUNCH_TIMEOUT,
-        )
-    })
-    .await;
-    let error = match result {
-        Ok(Ok(_)) => return None,
-        Ok(Err(error)) => error,
-        Err(error) => error.to_string(),
-    };
-    let message = if error.contains("délai") {
-        "Synchronisation cloud avant lancement : délai de 45 s dépassé".to_string()
-    } else {
-        format!("Synchronisation cloud avant lancement impossible : {error}")
-    };
-    let _ = app.emit(
-        "quark://notice",
-        serde_json::json!({ "message": message, "error": true }),
-    );
-    Some(message)
+    match cloud_saves::sync_with(
+        &job.record,
+        job.save_path.as_deref(),
+        job.timestamp,
+        job.wine_prefix.as_deref(),
+        cloud_saves::SyncDirection::DownloadOnly,
+        cloud_saves::PRELAUNCH_TIMEOUT,
+    ) {
+        Ok(_) => None,
+        Err(error) if error.contains("délai") => {
+            Some("Synchronisation cloud avant lancement : délai de 45 s dépassé".to_string())
+        }
+        Err(error) => Some(format!(
+            "Synchronisation cloud avant lancement impossible : {error}"
+        )),
+    }
 }
 
 /// Après une session : synchronisation cloud si elle est activée.

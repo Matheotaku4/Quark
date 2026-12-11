@@ -22,6 +22,12 @@ pub fn config_dir() -> PathBuf {
     crate::config::data_dir().join("ludusavi")
 }
 
+/// Vrai quand Ludusavi n'a pas encore de manifeste : sans lui, les jeux connus
+/// ne sont pas sauvegardés et `wrap` se termine pourtant en succès.
+pub fn manifest_missing(config_dir: &Path) -> bool {
+    !config_dir.join("manifest.yaml").is_file()
+}
+
 /// Nombre maximal d'entrées `customGames` écrites par Quark.
 const MAX_CUSTOM_GAMES: usize = 200;
 
@@ -823,5 +829,20 @@ customGames:
             );
         }
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn le_manifeste_absent_est_signale() {
+        let root = std::env::temp_dir().join(format!(
+            "quark-ludusavi-manifest-{}-{}",
+            std::process::id(),
+            crate::config::now_ts()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        assert!(manifest_missing(&root));
+        std::fs::write(root.join("manifest.yaml"), "[]").unwrap();
+        assert!(!manifest_missing(&root));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

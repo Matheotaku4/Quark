@@ -685,7 +685,8 @@ fn resolve_with_extra(
             chosen
                 .or_else(|| suggested_default(runtimes).cloned())
                 .ok_or_else(|| {
-                    "Aucun runtime Proton détecté (ni Steam, ni compatibilitytools.d).".to_string()
+                    "Aucun Proton installé : ouvre le gestionnaire Proton pour en installer un."
+                        .to_string()
                 })?
         }
     };
@@ -927,6 +928,33 @@ mod tests {
         env.iter()
             .find(|(key, _)| key == name)
             .map(|(_, value)| value.clone())
+    }
+
+    #[test]
+    fn les_parametres_epic_finissent_sur_la_ligne_de_commande() {
+        let dir = dossier("parametres-epic");
+        let game = jeu_binaire(&dir);
+        let parameters = vec![
+            "-AUTH_PASSWORD=jeton-ephemere".to_string(),
+            "-EpicPortal".to_string(),
+        ];
+        let resolu = resolve_with_extra(
+            &game,
+            &Settings::default(),
+            &[],
+            Tools::default(),
+            &parameters,
+        )
+        .unwrap();
+        let args: Vec<String> = resolu
+            .spec
+            .args
+            .iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert!(args.contains(&"-AUTH_PASSWORD=jeton-ephemere".to_string()));
+        assert!(args.contains(&"-EpicPortal".to_string()));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
