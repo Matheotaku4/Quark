@@ -949,3 +949,53 @@ Object.assign(I18N.es, { "saves.locked": "bloqueada", "saves.bytes": "B", "saves
 Object.assign(I18N.de, { "saves.locked": "gesperrt", "saves.bytes": "B", "saves.kb": "KB", "saves.mb": "MB", "wrapped.daysUnit": "Tage" });
 Object.assign(I18N.pt, { "saves.locked": "bloqueada", "saves.bytes": "B", "saves.kb": "KB", "saves.mb": "MB", "wrapped.daysUnit": "dias" });
 Object.assign(I18N.ru, { "saves.locked": "заблокирована", "saves.bytes": "Б", "saves.kb": "КБ", "saves.mb": "МБ", "wrapped.daysUnit": "дней" });
+
+// 2.6.2 : aide au lancement, instantané et export de sauvegarde, coins arrondis.
+Object.assign(I18N.fr, {
+  "saves.export": "Exporter", "saves.exported": "Sauvegarde exportée : {path}",
+  "saves.restoreConfirm": "Un instantané des sauvegardes actuelles est créé, puis cette sauvegarde est restaurée. Continuer ?",
+  "launch.helpTitle": "Le lancement n'a pas abouti", "launch.helpHint": "Vérifie le journal, le runtime Proton et l'anti-triche. Ces pistes couvrent la plupart des échecs sous Linux.", "launch.helpLog": "Ouvrir le journal", "launch.helpVerify": "Vérifier le jeu", "launch.helpProton": "Gestionnaire Proton", "launch.helpProtonDB": "Voir sur ProtonDB", "launch.helpClose": "Fermer",
+  "settings.rounded": "Coins arrondis de la fenêtre", "settings.roundedHint": "Expérimental, redémarrage requis. Sur Wayland avec NVIDIA, des coins noirs ou un rendu incomplet sont possibles ; l'option --no-rounded rétablit un affichage carré.", "settings.roundedRestart": "Redémarre Quark pour appliquer les coins arrondis.",
+  "settings.saveSummary": "Résumé de sauvegarde en fin de session", "settings.saveSummaryHint": "Désactivé par défaut. La sauvegarde reste automatique.",
+  "add.adding": "Ajout…", "add.autoArtHint": "Les images sont téléchargées automatiquement pendant l'ajout.", "artwork.filled": "{n} jeu(x) complété(s) avec des images."
+});
+Object.assign(I18N.en, {
+  "saves.export": "Export", "saves.exported": "Save exported: {path}",
+  "saves.restoreConfirm": "A snapshot of the current saves is created, then this backup is restored. Continue?",
+  "launch.helpTitle": "The launch did not succeed", "launch.helpHint": "Check the log, the Proton runtime and the anti-cheat. These causes cover most failures on Linux.", "launch.helpLog": "Open the log", "launch.helpVerify": "Check the game", "launch.helpProton": "Proton manager", "launch.helpProtonDB": "View on ProtonDB", "launch.helpClose": "Close",
+  "settings.rounded": "Rounded window corners", "settings.roundedHint": "Experimental, restart required. On Wayland with NVIDIA, black corners or an incomplete render are possible; --no-rounded restores square corners.", "settings.roundedRestart": "Restart Quark to apply rounded corners.",
+  "settings.saveSummary": "Save summary after a session", "settings.saveSummaryHint": "Off by default. Saving stays automatic.",
+  "add.adding": "Adding…", "add.autoArtHint": "Artwork is downloaded automatically during the add.", "artwork.filled": "{n} game(s) filled with artwork."
+});
+Object.assign(I18N.es, {
+  "saves.export": "Exportar", "saves.exported": "Partida exportada: {path}",
+  "saves.restoreConfirm": "Se crea una instantánea de las partidas actuales y luego se restaura esta copia. ¿Continuar?",
+  "launch.helpTitle": "El lanzamiento no ha funcionado", "launch.helpHint": "Revisa el registro, el runtime de Proton y el anti-trampas. Estas causas cubren la mayoría de los fallos en Linux.", "launch.helpLog": "Abrir el registro", "launch.helpVerify": "Comprobar el juego", "launch.helpProton": "Gestor de Proton", "launch.helpProtonDB": "Ver en ProtonDB", "launch.helpClose": "Cerrar",
+  "settings.rounded": "Esquinas redondeadas de la ventana", "settings.roundedHint": "Experimental, requiere reinicio. En Wayland con NVIDIA pueden aparecer esquinas negras o un renderizado incompleto; --no-rounded restaura las esquinas cuadradas.", "settings.roundedRestart": "Reinicia Quark para aplicar las esquinas redondeadas.",
+  "settings.saveSummary": "Resumen de partida al terminar la sesión", "settings.saveSummaryHint": "Desactivado por defecto. La copia sigue siendo automática.",
+  "add.adding": "Añadiendo…", "add.autoArtHint": "Las imágenes se descargan automáticamente durante el alta.", "artwork.filled": "{n} juego(s) completado(s) con imágenes."
+});
+Object.assign(I18N.de, {
+  "saves.export": "Exportieren", "saves.exported": "Spielstand exportiert: {path}",
+  "saves.restoreConfirm": "Zuerst wird ein Schnappschuss der aktuellen Spielstände erstellt, dann wird diese Sicherung wiederhergestellt. Fortfahren?",
+  "launch.helpTitle": "Der Start ist fehlgeschlagen", "launch.helpHint": "Prüfe das Protokoll, die Proton-Laufzeit und den Anti-Cheat. Diese Ursachen decken die meisten Fehler unter Linux ab.", "launch.helpLog": "Protokoll öffnen", "launch.helpVerify": "Spiel prüfen", "launch.helpProton": "Proton-Verwaltung", "launch.helpProtonDB": "Auf ProtonDB ansehen", "launch.helpClose": "Schließen",
+  "settings.rounded": "Abgerundete Fensterecken", "settings.roundedHint": "Experimentell, Neustart nötig. Unter Wayland mit NVIDIA sind schwarze Ecken oder eine unvollständige Darstellung möglich; --no-rounded stellt eckige Ecken wieder her.", "settings.roundedRestart": "Starte Quark neu, um die abgerundeten Ecken anzuwenden.",
+  "settings.saveSummary": "Spielstand-Zusammenfassung nach einer Sitzung", "settings.saveSummaryHint": "Standardmäßig aus. Das Speichern bleibt automatisch.",
+  "add.adding": "Wird hinzugefügt…", "add.autoArtHint": "Die Bilder werden beim Hinzufügen automatisch geladen.", "artwork.filled": "{n} Spiel(e) mit Bildern ergänzt."
+});
+Object.assign(I18N.pt, {
+  "saves.export": "Exportar", "saves.exported": "Save exportado: {path}",
+  "saves.restoreConfirm": "É criado um instantâneo dos saves atuais e depois esta cópia é restaurada. Continuar?",
+  "launch.helpTitle": "O lançamento não funcionou", "launch.helpHint": "Verifica o registo, o runtime Proton e o anti-cheat. Estas causas cobrem a maioria das falhas no Linux.", "launch.helpLog": "Abrir o registo", "launch.helpVerify": "Verificar o jogo", "launch.helpProton": "Gestor Proton", "launch.helpProtonDB": "Ver no ProtonDB", "launch.helpClose": "Fechar",
+  "settings.rounded": "Cantos arredondados da janela", "settings.roundedHint": "Experimental, requer reinício. No Wayland com NVIDIA, cantos pretos ou uma renderização incompleta são possíveis; --no-rounded repõe os cantos quadrados.", "settings.roundedRestart": "Reinicia o Quark para aplicar os cantos arredondados.",
+  "settings.saveSummary": "Resumo do save no fim de uma sessão", "settings.saveSummaryHint": "Desativado por predefinição. O save continua automático.",
+  "add.adding": "A adicionar…", "add.autoArtHint": "As imagens são transferidas automaticamente durante a adição.", "artwork.filled": "{n} jogo(s) completado(s) com imagens."
+});
+Object.assign(I18N.ru, {
+  "saves.export": "Экспорт", "saves.exported": "Сохранение экспортировано: {path}",
+  "saves.restoreConfirm": "Сначала создаётся снимок текущих сохранений, затем восстанавливается эта копия. Продолжить?",
+  "launch.helpTitle": "Запуск не удался", "launch.helpHint": "Проверь журнал, рантайм Proton и античит. Эти причины покрывают большинство сбоев в Linux.", "launch.helpLog": "Открыть журнал", "launch.helpVerify": "Проверить игру", "launch.helpProton": "Менеджер Proton", "launch.helpProtonDB": "Посмотреть на ProtonDB", "launch.helpClose": "Закрыть",
+  "settings.rounded": "Скруглённые углы окна", "settings.roundedHint": "Экспериментально, нужен перезапуск. В Wayland с NVIDIA возможны чёрные углы или неполный рендер; --no-rounded возвращает прямые углы.", "settings.roundedRestart": "Перезапусти Quark, чтобы применить скруглённые углы.",
+  "settings.saveSummary": "Сводка сохранения после сеанса", "settings.saveSummaryHint": "Отключено по умолчанию. Сохранение остаётся автоматическим.",
+  "add.adding": "Добавление…", "add.autoArtHint": "Изображения загружаются автоматически при добавлении.", "artwork.filled": "Изображения добавлены для {n} игр(ы)."
+});

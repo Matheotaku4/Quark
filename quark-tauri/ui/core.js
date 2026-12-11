@@ -194,6 +194,15 @@ const sw = (id, label, hint, on) => `<div class="sw"><span>${esc(label)}${hint ?
 const sel = (id, opts, cur, cls = "") => `<select id="${id}" class="${cls}">${opts.map(([v, l]) => `<option value="${esc(v)}" ${String(v) === String(cur) ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
 const inp = (id, v, ph = "", extra = "") => `<input type="text" id="${id}" value="${esc(v ?? "")}" placeholder="${esc(ph)}" ${extra}>`;
 const lab = (l, body) => `<label class="fl"><span>${esc(l)}</span>${body}</label>`;
+/// Les coins arrondis viennent d'une surface transparente créée au démarrage.
+/// Maximisé, la fenêtre doit rester carrée : sinon le bureau apparaît dans les
+/// angles et les poignées de redimensionnement deviennent incohérentes.
+function updateRoundedWindow() {
+  const maximized = window.innerWidth >= (screen.availWidth || 0) - 2
+    && window.innerHeight >= (screen.availHeight || 0) - 2;
+  document.body.classList.toggle("rounded", !!app.cfg.rounded_corners && !maximized);
+}
+
 function applySettings() {
   const c = app.cfg, th = app.data.themes.find((x) => x.id === c.theme) || app.data.themes[0], root = document.documentElement.style;
   for (const [k, v] of Object.entries(th.vars)) root.setProperty(`--${k}`, v);
@@ -202,6 +211,7 @@ function applySettings() {
   root.setProperty("--sidew", `${Math.round(c.sidebar_width || 300)}px`);
   document.body.classList.toggle("compact", !!c.ui_compact);
   app.lang = LANGS[c.ui_language] || "fr"; document.documentElement.lang = app.lang;
+  updateRoundedWindow();
   updateOfflineBanner();
 }
 

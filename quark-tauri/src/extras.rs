@@ -240,6 +240,72 @@ pub(crate) fn prelaunch_sync_core(library: &config::Library, id: &str) -> Option
     }
 }
 
+/// Sauvegarde de secours et résumé de fin de session.
+///
+/// `needs_backup` est vrai quand le jeu n'est pas passé par `ludusavi wrap` :
+/// session de secours après un wrapper en erreur, ou jeu lancé par Steam.
+/// Le résumé n'est envoyé que si le réglage est activé ; la sauvegarde, elle,
+/// reste automatique.
+pub(crate) fn after_session_saves(app: &AppHandle, state: &AppState, id: &str, needs_backup: bool) {
+    let (game, settings) = {
+        let library = lock(&state.library);
+        let Some(game) = library.get(id).cloned() else {
+            return;
+        };
+        (game, library.settings.clone())
+    };
+    if !needs_backup && !settings.notify_save_summary {
+        return;
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        if needs_backup {
+            if let Err(error) = quark::ludusavi::backup_game(&game, &settings) {
+                let _ = app.emit(
+                    "quark://notice",
+                    serde_json::json!({
+                        "message": format!("Sauvegarde de secours impossible : {error}"),
+                        "error": true
+                    }),
+                );
+                return;
+            }
+        }
+        if !settings.notify_save_summary {
+            return;
+        }
+        if settings
+            .save_root
+            .as_deref()
+            .is_none_or(|root| root.trim().is_empty())
+        {
+            return;
+        }
+        let detail = match quark::ludusavi::latest_backup(&game, &settings) {
+            Ok(Some(entry)) => {
+                let when: String = entry.when.replace('T', " ").chars().take(16).collect();
+                let when = if when.trim().is_empty() {
+                    quark::i18n::tr("date inconnue")
+                } else {
+                    when
+                };
+                format!(
+                    "{} · {} · {when}",
+                    game.name,
+                    quark::disk::format_bytes(entry.size)
+                )
+            }
+            Ok(None) => format!(
+                "{} · {}",
+                game.name,
+                quark::i18n::tr("Aucune sauvegarde trouvée")
+            ),
+            Err(error) => format!("{} · {error}", game.name),
+        };
+        super::notify_desktop(&app, &quark::i18n::tr("Sauvegarde prête"), &detail);
+    });
+}
+
 /// Après une session : synchronisation cloud si elle est activée.
 pub(crate) fn after_session(app: &AppHandle, state: &AppState, id: &str) {
     if !lock(&state.library).settings.cloud_saves {
@@ -354,7 +420,7 @@ pub async fn game_achievements(
     }
     let Some((provider, product)) = source else {
         return Err(
-            "Aucun succès à afficher : ajoute achievements/achievements.ini au dossier du jeu, ou relie une boutique."
+            "Aucun succès à afficher : ajoute achievements/achievements.ini ou un paquet achievements.json au dossier du jeu, ou relie une boutique."
                 .to_string(),
         );
     };
@@ -1106,6 +1172,102 @@ pub async fn artwork_fetch(
         run.is_some(),
         run.map(|run| run.label.clone()),
     ))
+}
+
+/// Complète uniquement les illustrations absentes, à partir du titre. Les
+/// fichiers déjà en place ne sont jamais remplacés.
+fn fill_missing_artwork(
+    client: &artwork::HttpClient,
+    game: &mut config::Game,
+    settings: &config::Settings,
+) -> bool {
+    let missing = artwork::missing_kinds(game);
+    if missing.is_empty() {
+        return false;
+    }
+    let outcome = artwork::search(client, &game.name, settings);
+    let hit = artwork::best_hit(&outcome, &game.name)
+        .unwrap_or_else(|| artwork::SearchHit::from_game(game));
+    let plan = artwork::build_plan(client, &hit, settings);
+    let dir = config::artwork_root().join(&game.id);
+    let mut changed = false;
+    for kind in missing {
+        let (art, _) = artwork::apply_plan(client, &dir, &plan.only(kind));
+        if let Some(path) = art.get(kind) {
+            game.artwork.set(kind, path.clone());
+            changed = true;
+        }
+    }
+    game.steam_app_id = hit.steam_app_id.or(game.steam_app_id);
+    game.sgdb_id = hit.sgdb_id.or(game.sgdb_id);
+    game.rawg_id = hit.rawg_id.or(game.rawg_id);
+    game.igdb_id = hit.igdb_id.or(game.igdb_id);
+    changed
+}
+
+/// Vérifie toute la bibliothèque et télécharge les illustrations manquantes.
+/// Appelé après l'ajout d'un jeu, après un import Steam et au démarrage.
+#[tauri::command]
+pub async fn backfill_artwork(state: State<'_, AppState>) -> Result<Vec<GameDto>, String> {
+    if state.demo {
+        return Ok(Vec::new());
+    }
+    let (games, settings) = {
+        let library = lock(&state.library);
+        let games: Vec<_> = library
+            .games
+            .iter()
+            .filter(|game| !artwork::missing_kinds(game).is_empty())
+            .cloned()
+            .collect();
+        (games, library.settings.clone())
+    };
+    if games.is_empty() {
+        return Ok(Vec::new());
+    }
+    let settings_for_job = settings.clone();
+    let updated = tauri::async_runtime::spawn_blocking(move || {
+        let client = artwork::http();
+        let mut updated = Vec::new();
+        for mut game in games {
+            let before = game.artwork.clone();
+            if let Some(app_id) = game.steam_app_id {
+                artwork::link_steam(&client, &mut game, app_id, &settings_for_job);
+            }
+            if game.artwork == before {
+                fill_missing_artwork(&client, &mut game, &settings_for_job);
+            }
+            if game.artwork != before {
+                updated.push(game);
+            }
+        }
+        updated
+    })
+    .await
+    .map_err(|error| error.to_string())?;
+    if updated.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut library = lock(&state.library);
+    for game in &updated {
+        if let Some(current) = library.get_mut(&game.id) {
+            *current = game.clone();
+        }
+    }
+    persist(&state, &mut library)?;
+    let settings = library.settings.clone();
+    let sessions = lock(&state.sessions);
+    let steam_runs = lock(&state.steam_runs);
+    Ok(updated
+        .iter()
+        .map(|game| {
+            let label = sessions
+                .get(&game.id)
+                .map(|run| run.label.clone())
+                .or_else(|| steam_runs.get(&game.id).map(|run| run.label.clone()));
+            game_dto(game, &settings, label.is_some(), label)
+        })
+        .collect())
 }
 
 #[cfg(test)]

@@ -1017,10 +1017,12 @@ fn steam_cdn(appid: u32, file: &str) -> Vec<String> {
 }
 
 /// Les artworks les mieux notés d'abord (SteamGridDB trie déjà par score).
+/// Huit propositions par type laissent assez de choix à la fenêtre
+/// « Choisir une image », qui en affiche jusqu'à trente au total.
 fn pick_sgdb(assets: &[SgdbAsset]) -> Vec<SgdbAsset> {
     let mut list: Vec<&SgdbAsset> = assets.iter().filter(|a| !a.url.is_empty()).collect();
     list.sort_by_key(|a| -(a.upvotes - a.downvotes));
-    list.into_iter().take(3).cloned().collect()
+    list.into_iter().take(8).cloned().collect()
 }
 
 fn sgdb_assets(

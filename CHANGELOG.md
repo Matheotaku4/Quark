@@ -3,6 +3,39 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [2.7.0] - 2026-12-11
+
+### Ajouté
+
+- **Contrôle avant lancement.** Un jeu local est vérifié avant de démarrer :
+  exécutable, dossier de sauvegarde, préfixe Proton et présence dans Steam. Un
+  échec bloquant affiche la cause au lieu de lancer un processus condamné.
+- **Aide après échec.** Quand un lancement échoue, ou quand un jeu s'arrête en
+  moins de 20 secondes, une seule fenêtre propose le journal, la vérification
+  du jeu, le gestionnaire Proton et ProtonDB.
+- **Sauvegardes sans regret.** Restaurer une sauvegarde crée d'abord un
+  instantané des fichiers actuels ; si l'instantané échoue, la restauration est
+  annulée. Chaque sauvegarde peut aussi être exportée en ZIP vers un dossier
+  choisi, par écriture temporaire puis renommage.
+- **Steam complet.** Les jeux Steam importés comptent désormais leur temps de
+  jeu et leurs sessions dans Quark, y compris depuis `quark launch`. Le suivi
+  lit `SteamAppId` dans `/proc` et ne demande ni compte ni clé Web API. Une
+  sauvegarde de fin de session est créée avec le préfixe `compatdata`.
+- **Résumé de sauvegarde.** Une option, désactivée par défaut, affiche le nom,
+  la taille et la date de la sauvegarde en notification de fin de session.
+- **Images automatiques.** À l'ajout d'un jeu, Quark télécharge ses images et
+  ferme la fenêtre en une étape, sans écran « Suivant puis images ». Au
+  démarrage, après un import Steam et après un scan, les fiches sans image sont
+  complétées. Le sélecteur propose jusqu'à 30 images (8 par type).
+- **Coins arrondis.** Une option expérimentale, désactivée par défaut, crée une
+  fenêtre transparente et arrondit les angles sous Wayland, KWin et NVIDIA.
+  Elle demande un redémarrage et se désactive avec `--no-rounded` ou
+  `QUARK_NO_ROUNDING=1`.
+- **Succès locaux complets.** Les paquets `achievements.ini` et Goldberg
+  (`achievements.json`, icônes `icon`/`icongray`) sont lus, les images sont
+  copiées dans le cache affiché et l'état enregistré par l'émulateur
+  (Goldberg, GSE, CODEX, RUNE) marque les succès réellement terminés.
+
 ## [2.6.1] - 2026-12-11
 
 ### Ajouté

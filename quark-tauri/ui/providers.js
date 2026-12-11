@@ -494,6 +494,9 @@ async function steamImportInstalled() {
   const changed = report.added + report.updated;
   if (!changed) return toast(t("pv.already"));
   toast(t("pv.imported", { n: changed }));
+  // Les jaquettes Steam sont déjà présentes ; le remplissage couvre les jeux
+  // importés sans capsule (DLC, outils, entrées locales).
+  await backfillArtwork(false);
 }
 
 function providerLogin(provider) {

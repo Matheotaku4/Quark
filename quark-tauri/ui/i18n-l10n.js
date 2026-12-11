@@ -163,4 +163,5 @@ const L10N = {
   "FR keyboard (AZERTY)": ["Teclado FR (AZERTY)", "FR-Tastatur (AZERTY)", "Teclado FR (AZERTY)", "Клавиатура FR (AZERTY)"],
   "Runs before the game, for example setxkbmap fr.": ["Se ejecuta antes del juego, por ejemplo setxkbmap fr.", "Läuft vor dem Spiel, zum Beispiel setxkbmap fr.", "Executado antes do jogo, por exemplo setxkbmap fr.", "Запускается до игры, например setxkbmap fr."],
   "local file": ["archivo local", "lokale Datei", "arquivo local", "локальный файл"],
+  "Window": ["Ventana", "Fenster", "Janela", "Окно"],
 };

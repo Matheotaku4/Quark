@@ -215,6 +215,121 @@ pub fn safe_install_dir(value: &str) -> bool {
         && !Path::new(value).is_absolute()
 }
 
+/// Chemin du manifeste Steam d'un jeu installé, s'il existe encore.
+///
+/// Sert au contrôle avant lancement : un jeu retiré par Steam ne doit pas
+/// laisser Quark ouvrir un `steam://launch` qui échoue silencieusement.
+pub fn manifest_path(app_id: u32) -> Option<PathBuf> {
+    if app_id == 0 {
+        return None;
+    }
+    libraries()
+        .into_iter()
+        .map(|library| library.join(format!("appmanifest_{app_id}.acf")))
+        .find(|path| path.is_file())
+}
+
+/// Dossier `steamapps/compatdata/<appid>` d'un jeu installé. C'est là que
+/// Proton range le préfixe du jeu ; Ludusavi en a besoin pour trouver les
+/// sauvegardes sans compte Steam.
+pub fn compatdata_dir(game_dir: &Path, app_id: u32) -> Option<PathBuf> {
+    let steamapps = game_dir.parent()?.parent()?;
+    if !steamapps
+        .file_name()
+        .is_some_and(|name| name == "steamapps")
+    {
+        return None;
+    }
+    Some(steamapps.join("compatdata").join(app_id.to_string()))
+}
+
+/// Vrai quand un processus du jeu tourne encore.
+///
+/// Steam écrit `SteamAppId` et `SteamGameId` dans l'environnement du jeu, y
+/// compris pour les processus Windows lancés par Proton. Lire `/proc` évite
+/// d'attacher Quark au processus de Steam ou de deviner le nom de l'exécutable.
+pub fn app_running(app_id: u32) -> bool {
+    !app_pids(app_id).is_empty()
+}
+
+/// Envoie `SIGTERM` aux processus du jeu. Retourne le nombre de processus
+/// trouvés. Steam reste le propriétaire du jeu : Quark ne touche ni au client
+/// Steam ni aux autres jeux.
+pub fn stop_app(app_id: u32) -> Result<usize, String> {
+    let pids = app_pids(app_id);
+    if pids.is_empty() {
+        return Err("Le jeu Steam n'est pas en cours.".to_string());
+    }
+    #[cfg(unix)]
+    for pid in &pids {
+        unsafe {
+            libc::kill(*pid, libc::SIGTERM);
+        }
+    }
+    Ok(pids.len())
+}
+
+/// Dernier recours quand le jeu ignore `SIGTERM`.
+pub fn kill_app(app_id: u32) {
+    #[cfg(unix)]
+    for pid in app_pids(app_id) {
+        unsafe {
+            libc::kill(pid, libc::SIGKILL);
+        }
+    }
+}
+
+/// PID des processus qui portent l'identifiant du jeu dans leur environnement.
+fn app_pids(app_id: u32) -> Vec<i32> {
+    if app_id == 0 {
+        return Vec::new();
+    }
+    let Ok(entries) = std::fs::read_dir("/proc") else {
+        return Vec::new();
+    };
+    let mut pids = Vec::new();
+    for entry in entries.flatten() {
+        let Some(pid) = entry
+            .file_name()
+            .to_str()
+            .and_then(|name| name.parse::<i32>().ok())
+        else {
+            continue;
+        };
+        if pid == std::process::id() as i32 || !alive(pid) {
+            continue;
+        }
+        let Ok(environ) = std::fs::read(entry.path().join("environ")) else {
+            continue;
+        };
+        if environ_has_app_id(&environ, app_id) {
+            pids.push(pid);
+        }
+    }
+    pids
+}
+
+/// Un processus zombie est déjà terminé ; son environnement resterait sinon
+/// visible jusqu'à ce que son parent le récolte.
+fn alive(pid: i32) -> bool {
+    let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
+        return false;
+    };
+    stat.rsplit_once(')')
+        .is_none_or(|(_, rest)| !rest.trim_start().starts_with('Z'))
+}
+
+/// Vrai si l'environnement contient exactement `SteamAppId=<id>` ou
+/// `SteamGameId=<id>`. Les variables voisines (`SteamAppId=1234` pour 123) ne
+/// doivent pas correspondre.
+pub fn environ_has_app_id(environ: &[u8], app_id: u32) -> bool {
+    let app = format!("SteamAppId={app_id}");
+    let game = format!("SteamGameId={app_id}");
+    environ
+        .split(|byte| *byte == 0)
+        .any(|entry| entry == app.as_bytes() || entry == game.as_bytes())
+}
+
 /// Ouvre le jeu par le protocole officiel Steam, sans lancer l'exécutable.
 pub fn launch(app_id: u32) -> Result<(), String> {
     if app_id == 0 {
@@ -411,6 +526,28 @@ mod tests {
         assert_eq!(games[0].name, "Portal 2");
         assert!(games[0].dir.ends_with("common/Portal 2"));
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn l_environnement_reconnait_l_app_id_exact() {
+        let env = b"PATH=/usr/bin\0SteamAppId=620\0SteamGameId=620\0";
+        assert!(environ_has_app_id(env, 620));
+        assert!(!environ_has_app_id(env, 62));
+        assert!(!environ_has_app_id(env, 6200));
+        assert!(!environ_has_app_id(b"SteamAppId=6200\0", 620));
+        assert!(!environ_has_app_id(b"", 620));
+    }
+
+    #[test]
+    fn le_prefixe_compatdata_est_deduit_du_dossier_du_jeu() {
+        let dir = Path::new("/mnt/jeux/SteamLibrary/steamapps/common/Portal 2");
+        assert_eq!(
+            compatdata_dir(dir, 620),
+            Some(PathBuf::from(
+                "/mnt/jeux/SteamLibrary/steamapps/compatdata/620"
+            ))
+        );
+        assert_eq!(compatdata_dir(Path::new("/tmp/Portal 2"), 620), None);
     }
 
     #[test]
