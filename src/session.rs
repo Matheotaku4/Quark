@@ -14,6 +14,7 @@ use crate::ludusavi::WrapSpec;
 use crate::proton::Resolved;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
+use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -27,6 +28,16 @@ const MAX_LOG_BYTES: u64 = 4 * 1024 * 1024;
 
 /// Délai avant d'abandonner la politesse et de tuer le groupe de processus.
 const KILL_AFTER: Duration = Duration::from_secs(4);
+
+/// Délai maximal du script avant lancement : un script bloqué ne doit pas
+/// empêcher le jeu de démarrer.
+const PRE_LAUNCH_TIMEOUT: Duration = Duration::from_secs(15);
+/// Octets conservés pour chaque flux du script avant lancement.
+const PRE_LAUNCH_OUTPUT_LIMIT: usize = 64 * 1024;
+/// Lignes de sortie reprises dans le diagnostic.
+const PRE_LAUNCH_OUTPUT_LINES: usize = 3;
+/// Longueur maximale d'une ligne de sortie reprise.
+const PRE_LAUNCH_OUTPUT_LINE_CHARS: usize = 200;
 
 pub struct Session {
     pub child: Child,
@@ -131,39 +142,163 @@ pub fn start(game: &Game, resolved: &Resolved, diagnostics: &[String]) -> Result
     start_with_wrap(game, resolved, diagnostics, None)
 }
 
+/// Masque un jeton Epic dans une ligne de journal ou un message d'erreur.
+/// `-AUTH_PASSWORD=…` ne doit jamais être recopié, même dans un diagnostic.
+pub fn mask_epic_credentials(line: &str) -> String {
+    line.split_whitespace()
+        .map(|word| {
+            if word.starts_with("-AUTH_PASSWORD=") {
+                "-AUTH_PASSWORD=***"
+            } else {
+                word
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// Exécute le script d'avant-lancement, s'il est défini, et attend sa fin.
 ///
-/// Le script tourne dans le dossier du jeu, avec l'environnement courant. Un
-/// échec n'empêche pas le lancement : il revient comme ligne de diagnostic
-/// pour le journal et la notification, comme le fait Heroic.
-pub fn run_pre_launch_script(game: &Game) -> Option<String> {
+/// Le script tourne dans le dossier du jeu, avec l'environnement courant et
+/// dans son propre groupe de processus. Un échec ou un dépassement de délai
+/// n'empêche pas le lancement : il revient comme lignes de diagnostic pour le
+/// journal et la notification, comme le fait Heroic.
+pub fn run_pre_launch_script(game: &Game) -> Vec<String> {
+    run_pre_launch_script_with_timeout(game, PRE_LAUNCH_TIMEOUT)
+}
+
+/// Variante testable avec un délai choisi.
+pub fn run_pre_launch_script_with_timeout(game: &Game, timeout: Duration) -> Vec<String> {
     let script = game.launch.pre_launch_script.trim();
     if script.is_empty() {
-        return None;
+        return Vec::new();
     }
     let mut command = Command::new("/bin/sh");
     command.arg("-c").arg(script);
     if let Some(dir) = game.exe_path().parent().filter(|dir| dir.is_dir()) {
         command.current_dir(dir);
     }
-    match command
+    command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .output()
-    {
-        Ok(output) if output.status.success() => {
-            Some("Script avant lancement exécuté.".to_string())
+        .process_group(0);
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(error) => return vec![format!("Script avant lancement impossible : {error}")],
+    };
+    let pid = child.id() as i32;
+    let out = child.stdout.take().map(read_limited);
+    let err = child.stderr.take().map(read_limited);
+
+    let started = Instant::now();
+    let mut timed_out = false;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) => {}
+            Err(_) => break None,
         }
-        Ok(output) => Some(format!(
-            "Script avant lancement : {}",
-            output
-                .status
-                .code()
-                .map(|code| format!("code {code}"))
-                .unwrap_or_else(|| "arrêté par un signal".to_string())
-        )),
-        Err(error) => Some(format!("Script avant lancement impossible : {error}")),
+        if started.elapsed() >= timeout {
+            timed_out = true;
+            signal_group(pid, libc::SIGTERM);
+            let grace = Instant::now();
+            while grace.elapsed() < Duration::from_secs(2) {
+                match child.try_wait() {
+                    Ok(Some(status)) => {
+                        return finish_script(Some(status), timed_out, timeout, out, err);
+                    }
+                    Ok(None) => {}
+                    Err(_) => break,
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            if child.try_wait().ok().flatten().is_none() {
+                signal_group(pid, libc::SIGKILL);
+            }
+            break None;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    if timed_out {
+        let _ = child.wait();
+    }
+    finish_script(status, timed_out, timeout, out, err)
+}
+
+fn finish_script(
+    status: Option<std::process::ExitStatus>,
+    timed_out: bool,
+    timeout: Duration,
+    out: Option<std::thread::JoinHandle<Vec<u8>>>,
+    err: Option<std::thread::JoinHandle<Vec<u8>>>,
+) -> Vec<String> {
+    let mut lines = vec![if timed_out {
+        format!(
+            "Script avant lancement interrompu après {} s.",
+            timeout.as_secs()
+        )
+    } else {
+        match status {
+            Some(status) if status.success() => "Script avant lancement exécuté.".to_string(),
+            Some(status) => format!(
+                "Script avant lancement : {}",
+                status
+                    .code()
+                    .map(|code| format!("code {code}"))
+                    .unwrap_or_else(|| "arrêté par un signal".to_string())
+            ),
+            None => "Script avant lancement interrompu.".to_string(),
+        }
+    }];
+    let mut output = Vec::new();
+    for handle in [out, err].into_iter().flatten() {
+        if let Ok(bytes) = handle.join() {
+            output.extend_from_slice(&bytes);
+        }
+    }
+    let text = String::from_utf8_lossy(&output);
+    lines.extend(
+        text.lines()
+            .map(str::trim_end)
+            .filter(|line| !line.trim().is_empty())
+            .take(PRE_LAUNCH_OUTPUT_LINES)
+            .map(|line| {
+                let shortened: String = line.chars().take(PRE_LAUNCH_OUTPUT_LINE_CHARS).collect();
+                format!("Script avant lancement > {shortened}")
+            }),
+    );
+    lines
+}
+
+/// Lit un flux sans jamais bloquer l'enfant : tout est consommé, seuls les
+/// premiers octets sont conservés.
+fn read_limited(mut pipe: impl Read + Send + 'static) -> std::thread::JoinHandle<Vec<u8>> {
+    std::thread::spawn(move || {
+        let mut kept = Vec::new();
+        let mut buffer = [0u8; 8192];
+        loop {
+            match pipe.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(read) => {
+                    if kept.len() < PRE_LAUNCH_OUTPUT_LIMIT {
+                        let room = PRE_LAUNCH_OUTPUT_LIMIT - kept.len();
+                        kept.extend_from_slice(&buffer[..read.min(room)]);
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+        kept
+    })
+}
+
+fn signal_group(pid: i32, signal: i32) {
+    if pid > 0 {
+        // Négatif : tout le groupe du script, pas seulement le shell.
+        unsafe {
+            libc::kill(-pid, signal);
+        }
     }
 }
 
@@ -190,7 +325,7 @@ pub fn start_with_wrap(
         let _ = writeln!(file, "[quark] préfixe {}", prefix.display());
     }
     for line in diagnostics {
-        let _ = writeln!(file, "[quark] {line}");
+        let _ = writeln!(file, "[quark] {}", mask_epic_credentials(line));
     }
     for (name, _value) in &resolved.spec.env {
         // Les valeurs peuvent contenir des identifiants (API_KEY, AUTH,
@@ -818,9 +953,18 @@ mod tests {
     }
 
     #[test]
+    fn un_jeton_epic_est_masque_dans_les_messages() {
+        let line = "Epic -AUTH_PASSWORD=secret-tres-long -EpicPortal";
+        let masked = mask_epic_credentials(line);
+        assert!(!masked.contains("secret-tres-long"), "{masked}");
+        assert!(masked.contains("-AUTH_PASSWORD=***"), "{masked}");
+        assert!(masked.contains("-EpicPortal"), "{masked}");
+    }
+
+    #[test]
     fn un_script_avant_lancement_vide_ne_fait_rien() {
         let game = Game::new("Jeu", "/tmp/jeu.exe");
-        assert_eq!(run_pre_launch_script(&game), None);
+        assert!(run_pre_launch_script(&game).is_empty());
     }
 
     #[test]
@@ -828,11 +972,87 @@ mod tests {
         let mut game = Game::new("Jeu", "/tmp/jeu.exe");
         game.launch.pre_launch_script = "exit 0".to_string();
         assert_eq!(
-            run_pre_launch_script(&game).as_deref(),
-            Some("Script avant lancement exécuté.")
+            run_pre_launch_script(&game),
+            vec!["Script avant lancement exécuté.".to_string()]
         );
         game.launch.pre_launch_script = "exit 3".to_string();
-        let line = run_pre_launch_script(&game).unwrap();
-        assert!(line.contains("code 3"), "{line}");
+        let lines = run_pre_launch_script(&game);
+        assert!(lines[0].contains("code 3"), "{lines:?}");
+    }
+
+    #[test]
+    fn la_sortie_du_script_est_reprise_sur_trois_lignes() {
+        let mut game = Game::new("Jeu", "/tmp/jeu.exe");
+        game.launch.pre_launch_script =
+            "echo premier; echo deuxieme; echo troisieme; echo quatrieme".to_string();
+        let lines = run_pre_launch_script(&game);
+        assert_eq!(lines[0], "Script avant lancement exécuté.");
+        let output: Vec<&String> = lines.iter().skip(1).collect();
+        assert_eq!(output.len(), 3, "{lines:?}");
+        assert!(
+            output
+                .iter()
+                .all(|line| line.starts_with("Script avant lancement > "))
+        );
+        assert!(
+            output.iter().any(|line| line.contains("premier")),
+            "{lines:?}"
+        );
+    }
+
+    #[test]
+    fn la_sortie_d_erreur_du_script_est_reprise() {
+        let mut game = Game::new("Jeu", "/tmp/jeu.exe");
+        game.launch.pre_launch_script = "echo probleme >&2".to_string();
+        let lines = run_pre_launch_script(&game);
+        assert!(
+            lines.iter().any(|line| line.contains("probleme")),
+            "{lines:?}"
+        );
+    }
+
+    #[test]
+    fn un_script_trop_bavard_est_borne() {
+        let mut game = Game::new("Jeu", "/tmp/jeu.exe");
+        game.launch.pre_launch_script = "yes x | head -c 200000".to_string();
+        let lines = run_pre_launch_script(&game);
+        assert!(lines.len() <= 4, "{lines:?}");
+        for line in lines.iter().skip(1) {
+            assert!(
+                line.chars().count() <= "Script avant lancement > ".chars().count() + 200,
+                "ligne non bornée : {line}"
+            );
+        }
+    }
+
+    #[test]
+    fn un_script_bloque_est_interrompu_rapidement() {
+        let path = std::env::temp_dir().join(format!(
+            "quark-script-timeout-{}-{}",
+            std::process::id(),
+            config::now_ts()
+        ));
+        let _ = std::fs::remove_file(&path);
+        let mut game = Game::new("Jeu", "/tmp/jeu.exe");
+        game.launch.pre_launch_script = format!("sleep 30 & echo $! > {}; wait", path.display());
+        let started = Instant::now();
+        let lines = run_pre_launch_script_with_timeout(&game, Duration::from_secs(1));
+        assert!(started.elapsed() < Duration::from_secs(5), "{lines:?}");
+        assert!(lines[0].contains("interrompu après 1 s"), "{lines:?}");
+        let pid = std::fs::read_to_string(&path)
+            .expect("pid du sleep")
+            .trim()
+            .to_string();
+        let _ = std::fs::remove_file(&path);
+        let process = PathBuf::from(format!("/proc/{pid}"));
+        let mut gone = false;
+        for _ in 0..40 {
+            if !process.exists() {
+                gone = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(gone, "le processus {pid} du script survit");
     }
 }
