@@ -52,6 +52,18 @@ Quark imports the copy already installed by Steam, or downloads it with
 SteamCMD. If neither is available, the manager says so instead of silently
 falling back to another runtime.
 
+### Winetricks
+
+The same manager has a **Winetricks** section. Choose a game, tick common verbs
+(`corefonts`, `vcrun2022`, `dotnet48`, `d3dx9`, `xact`, `faudio`, `dxvk`,
+`vkd3d`) or type a custom verb, then click **Run**.
+
+Quark passes the game prefix in `WINEPREFIX`. If the game uses a specific Proton
+runtime, its Wine binary is passed in `WINE`; otherwise Quark uses the system
+Wine. The prefix must already contain `drive_c`, so start the game once first.
+Winetricks is a separate system package: Quark does not download it and does not
+run verbs on a prefix it created silently.
+
 ## How Quark chooses the launch mode
 
 1. **Native**: the game is explicitly marked native.

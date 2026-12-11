@@ -11,7 +11,7 @@ remain available without linking a Steam account.
 
 <p align="center"><sub>Home: continue playing, browse the library, launch in one click.</sub></p>
 
-**Version 2.5.2** · **Linux x86_64** · **MIT licence**
+**Version 2.6.0** · **Linux x86_64** · **MIT licence**
 
 **Website:** [matheotaku4.github.io/Quark](https://matheotaku4.github.io/Quark/) ·
 **Documentation:** [GitHub Wiki](https://github.com/Matheotaku4/Quark/wiki) ·
@@ -34,26 +34,22 @@ Russian. Screenshots use English and Steam artwork.
 | **First launch:** language, theme and startup page | **Home:** continue playing and browse the library |
 | ![Welcome guide](docs/images/onboarding-en.png) | ![Quark home page](docs/images/home-en.png) |
 
-## What's new in 2.5.2
+## What's new in 2.6.0
 
-- **Safer profile import.** An imported profile can no longer add a pre-launch
-  script, a wrapper or a dangerous environment variable. Quark keeps your local
-  values and tells you how many launch settings it ignored.
-- **Pre-launch script limit.** The script has a 15-second deadline; Quark stops
-  its process group and starts the game anyway. Its output goes to
-  `session.log`.
-- **Epic sign-in at launch.** Quark asks Legendary for the ephemeral Epic
-  parameters and passes them to games that need an account. The token never
-  appears in a log or an error message.
-- **`quark launch` parity.** The command now uses the same launch path as the
-  window: Epic prefix, cloud sync, Ludusavi, pre-launch script and Epic
-  parameters.
-- **Clearer Proton message.** Without a managed Proton build, Quark now asks you
-  to open the Proton manager instead of mentioning Steam folders.
-- **Ludusavi manifest warning.** A missing `manifest.yaml` is reported once, so
-  you know why a known game is not backed up.
-- **Image address check.** Custom artwork URLs must be public HTTPS addresses;
-  `http://`, localhost and private IPs are refused.
+- **Guided save restore.** **Settings → Saves** lists the Ludusavi backups of a
+  chosen game with their date and size. A preview shows the files before
+  anything is written; the restore then asks for confirmation.
+- **Complete mod manager.** The **Mods** tab installs Thunderstore, GameBanana
+  and Nexus Mods archives, lists what Quark installed, enables or disables a mod
+  without deleting it, removes it cleanly and flags files shared by several
+  mods. Nexus direct downloads still need an API key and a Premium account.
+- **Quark Wrapped.** **Settings → Statistics** opens an annual recap built from
+  local sessions: total playtime, top games, favourite genre, best day, longest
+  session, monthly bars and years you can switch between. Nothing leaves the
+  machine.
+- **Winetricks in the Proton manager.** Choose a game, tick common verbs or type
+  your own, and run them on the game prefix. Quark uses the Proton runtime Wine
+  when the game has one, otherwise the system Wine.
 
 ## What's new in 2.4.15
 
@@ -143,9 +139,10 @@ Russian. Screenshots use English and Steam artwork.
   separate cover, hero, logo and icon.
 - SteamGridDB, RAWG and IGDB keys are optional and stored locally. RAWG and IGDB
   identifiers are resolved from the title, with manual override.
-- A **Mods** tab detects GameBanana and Nexus identifiers. GameBanana archives
-  are downloaded into the game's mods folder; Nexus downloads require the user's
-  API key.
+- A **Mods** tab detects GameBanana and Nexus identifiers. Thunderstore,
+  GameBanana and Nexus archives install into the game folder, with dependencies
+  for Thunderstore. Installed mods can be enabled, disabled or removed; files
+  shared by several mods are flagged.
 
 ### Achievements and cloud saves
 
@@ -162,14 +159,16 @@ Russian. Screenshots use English and Steam artwork.
 
 - Proton manager for Proton, Proton Experimental, CachyOS latest and GE-Proton
   latest. Only builds installed from the wine-glass button are offered, with a
-  global default and per-game override.
+  global default and per-game override. A Winetricks section runs common or
+  custom verbs on a game prefix.
 - GameMode, MangoHud, gamescope (resolution, FSR, frame limit), PRIME offload,
   free wrapper command, a pre-launch script with `setxkbmap us`/`fr` presets,
   `PROTON_LOG`, environment variables, umu-launcher, BattlEye and
   EasyAntiCheat runtimes.
 - A central Ludusavi save folder chosen in **Settings → Saves**. Quark writes
   the per-game Ludusavi configuration and launches through `ludusavi wrap`, so
-  saves are backed up before and after each session.
+  saves are backed up before and after each session. The same page lists backups
+  per game, previews a restore and applies it after confirmation.
 - A fallback backup if the wrapper exits with an error, and a ten-second grace
   period when Quark closes so the wrapper can finish.
 - Custom save folders per installation, plus GOG save-folder detection from an
@@ -182,7 +181,7 @@ Russian. Screenshots use English and Steam artwork.
   Saves, Stores & tools, Extensions, Statistics, Disk and About.
 - Game defaults are inherited until a game overrides a field.
 - Statistics include total playtime, current week, streak, twelve-week bars,
-  26-week heat map and most played games.
+  26-week heat map, most played games and the annual **Quark Wrapped** recap.
 - Disk analysis measures prefixes, artwork, logs, updates and game folders.
 - Automatic updates verify the SHA-256 and the new binary, replace the binary
   or the running AppImage in place, keep a rollback copy and relaunch Quark.
@@ -207,27 +206,27 @@ open pages in your browser.
 
 ### AppImage
 
-Download `quark-2.5.2-linux-x86_64.AppImage` and its `.sha256` file from the
+Download `quark-2.6.0-linux-x86_64.AppImage` and its `.sha256` file from the
 [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
 verify and run it:
 
 ```bash
-sha256sum -c quark-2.5.2-linux-x86_64.AppImage.sha256
-chmod +x quark-2.5.2-linux-x86_64.AppImage
-./quark-2.5.2-linux-x86_64.AppImage
+sha256sum -c quark-2.6.0-linux-x86_64.AppImage.sha256
+chmod +x quark-2.6.0-linux-x86_64.AppImage
+./quark-2.6.0-linux-x86_64.AppImage
 ```
 
 Quark updates the AppImage in place from its update dialog, then restarts.
 
 ### Release archive
 
-Download `quark-2.5.2-linux-x86_64.tar.gz` and its `.sha256` file from the
+Download `quark-2.6.0-linux-x86_64.tar.gz` and its `.sha256` file from the
 [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
 verify and unpack it:
 
 ```bash
-sha256sum -c quark-2.5.2-linux-x86_64.tar.gz.sha256
-tar -xzf quark-2.5.2-linux-x86_64.tar.gz
+sha256sum -c quark-2.6.0-linux-x86_64.tar.gz.sha256
+tar -xzf quark-2.6.0-linux-x86_64.tar.gz
 ./quark/quark
 ```
 
@@ -343,6 +342,10 @@ archive, its SHA-256 and its minisign signature from `docs/release-notes.md`.
   Media tab shows the thumbnail and a link to the Steam page.
 - Epic installation and launch still go through Legendary. The direct session
   removes the Legendary requirement for the library, not for those actions.
+- Nexus Mods direct downloads need a Premium account; a free account still opens
+  the mod page for a manual download.
+- Winetricks is a separate system package. Quark does not download it, and a
+  prefix must exist before a verb can run.
 
 ## Licence
 

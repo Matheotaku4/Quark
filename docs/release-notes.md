@@ -1,63 +1,71 @@
-# Quark 2.5.2 — safer profile import and Epic launch fixes
+# Quark 2.6.0 — guided restore, full mod manager, Wrapped and Winetricks
 
 <!-- release-gallery:start -->
 <!-- release-gallery:end -->
 
-## An imported profile cannot run commands
+## Restore a save without guessing
 
-A `.quarkprofile` received from someone else can no longer add a pre-launch
-script or a wrapper. Quark also removes dangerous environment variables such as
-`LD_PRELOAD`, `PATH`, `BASH_ENV`, `PYTHONPATH` and `NODE_OPTIONS` during import.
-Your local values stay in place for those fields.
+**Settings → Saves** now has a restore panel. Pick a game, load its Ludusavi
+backups and see each one's date and size. **Preview** shows the files that would
+be written and changes nothing. **Restore** asks for confirmation, then restores
+the backup you chose.
 
-The import dialog now reports how many launch settings were ignored. Export is
-unchanged: your own profile still keeps your scripts and wrappers, and only the
-import is filtered.
+Quark writes its Ludusavi configuration first, so the game title and prefix are
+known. The preview never receives `--force`; only the confirmed restore does.
+The operation runs with `--no-cloud-sync` so a local restore cannot start a
+cloud conflict.
 
-## The pre-launch script has a deadline
+## The Mods tab installs and manages mods
 
-The pre-launch script runs in its own process group with a 15-second limit. When
-it runs longer, Quark stops the whole group with `SIGTERM`, then `SIGKILL`, and
-starts the game anyway. Standard output and standard error are limited and
-copied to `session.log`, so a script cannot block a launch or fill the log.
+The Mods tab now installs Thunderstore, GameBanana and Nexus Mods archives.
+Thunderstore dependencies are still installed with the parent mod. GameBanana
+and Nexus archives go through the same extraction and manifest path as
+Thunderstore instead of staying in the game folder.
 
-## Epic games get their sign-in parameters
+Below the catalog, **Installed mods** lists what Quark added to the game:
 
-For an Epic installation, Quark asks Legendary for the ephemeral launch
-parameters and passes them to the game. A game that needs an Epic account can
-now sign in when it starts.
+- **Enable** or **Disable** moves the mod files between the game and
+  `.quark-mods/disabled/`. The manifest keeps the list, so nothing is lost.
+- **Uninstall** removes the files and the manifest.
+- Files provided by several enabled mods are marked as a **conflict**.
 
-If Legendary fails, the game still starts without the parameters and
-`session.log` explains why. The ephemeral token is masked in every log line and
-error message.
+Nexus direct downloads still need an API key and a Premium account. A free
+account keeps the manual page link.
 
-## `quark launch` follows the window
+## Quark Wrapped
 
-The command-line launch now uses the same path as the interface: Epic prefix
-initialization, cloud save download before launch, Ludusavi wrap, pre-launch
-script and Epic parameters. Both paths build the same command line.
+**Settings → Statistics** opens an annual recap built only from local session
+history. It shows:
 
-## Clearer messages and safer images
+- total playtime, sessions, games and days played;
+- the best daily streak and the most played game;
+- the top five games with bars;
+- the favourite genre, best day and longest session;
+- playtime for each month.
 
-- Without a managed Proton build, the error now says to open the Proton manager
-  instead of mentioning Steam folders or `compatibilitytools.d`.
-- A missing Ludusavi `manifest.yaml` is reported once, so a known game that is
-  not backed up no longer fails silently.
-- Custom artwork addresses must be public HTTPS URLs. `http://`, localhost and
-  private addresses are refused.
+Previous years appear in the year selector. The screen never sends data
+anywhere and needs no account.
 
-## Smaller translation catalogs
+## Winetricks in the Proton manager
 
-Unused keys are removed from the six embedded Rust catalogs. A test checks that
-every translated literal exists in all six files and that no catalog key is
-dead.
+The Proton manager now has a Winetricks section. Choose a game, tick common
+verbs such as `corefonts`, `vcrun2022` or `dotnet48`, or type a custom verb.
+Quark runs Winetricks with the game prefix.
+
+When the game uses a Proton runtime, Quark passes that runtime's Wine through
+`WINE`. Otherwise it uses the system Wine. A verb must be a simple word: no
+leading dash, no space and at most 64 characters. Eight verbs are allowed per
+run.
+
+Winetricks is a separate system package. Quark does not download it. The prefix
+must already exist, so start the game once first.
 
 ## Checks
 
-- `cargo test --locked` covers profile import filtering, the pre-launch timeout
-  and output, Epic parameters and token masking, the missing Ludusavi manifest,
-  artwork URL checks and catalog consistency.
-- `node --test ui-tests/*.test.mjs` covers the six interface translations and
-  the import hint.
-- `cargo fmt --check`, clippy `-D warnings` and `tools/check-version.sh` pass.
-- The Tauri crate is compiled by CI with WebKitGTK.
+- `cargo test --locked` covers backup JSON parsing, restore argument order,
+  preview without `--force`, mod enable/disable/uninstall, Wrapped aggregation
+  and Winetricks verb validation and logging.
+- `node --test ui-tests/*.test.mjs` covers the six interface languages, the mods
+  panel, the Proton manager and the existing UI rules.
+- `cargo fmt --check` and clippy `-D warnings` pass for the core crate.
+- The Tauri crate is compiled by CI with WebKitGTK and GTK 3.

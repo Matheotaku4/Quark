@@ -133,9 +133,25 @@ to finish before force-killing it.
 
 Each game has its own Ludusavi entry, so two editions do not mix.
 
-Quark never replaces an unreadable Ludusavi configuration: it reports the error
-and keeps the file. If Ludusavi is not installed, saves stay disabled and the
-panel explains what to install.
+### Restoring a backup
+
+**Settings → Saves** also restores an older backup:
+
+1. Choose the game and click **Show backups**. Quark lists the Ludusavi
+   backups with their date and size.
+2. Click **Preview**. The panel shows the files that would be written; nothing
+   is changed yet.
+3. Click **Restore** and confirm. Quark restores the selected backup with
+   `--no-cloud-sync`.
+
+Ludusavi must be installed, the central save folder must exist, and the game
+prefix must still be present. A failed restore shows Ludusavi's error message.
+Ludusavi may already have written some files before it stopped, so check the
+game's saves before you retry.
+
+If the existing Ludusavi configuration cannot be read, Quark keeps a copy as
+`config.yaml.bak` and writes a fresh one. If Ludusavi is not installed, saves
+stay disabled and the panel explains what to install.
 
 ## Account and data files
 

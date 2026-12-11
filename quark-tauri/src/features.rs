@@ -5,7 +5,8 @@
 use super::{game_dto, lock, persist, AppState, GameDto};
 use quark::config::{Game, Settings};
 use quark::{
-    artwork, disk, extensions, howlongtobeat, maintenance, news, proton, protondb, update,
+    artwork, disk, extensions, howlongtobeat, ludusavi, maintenance, news, proton, protondb, stats,
+    update, winetricks,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -217,13 +218,34 @@ pub async fn game_mods(
     Ok(report)
 }
 
-/// Installe un mod Thunderstore dans le dossier du jeu, avec ses dépendances.
+/// Installe un mod de n'importe quelle source téléchargeable dans le dossier du
+/// jeu, avec les dépendances Thunderstore.
 #[tauri::command]
 pub async fn mod_install(
     state: State<'_, AppState>,
     id: String,
     item: quark::mods::ModItem,
 ) -> Result<quark::mods::InstallReport, String> {
+    let (game, nexus_key) = {
+        let library = lock(&state.library);
+        let game = library
+            .get(&id)
+            .ok_or_else(|| "Jeu introuvable".to_string())?
+            .clone();
+        (game, library.settings.nexus_api_key.clone())
+    };
+    tauri::async_runtime::spawn_blocking(move || quark::mods::install_mod(&game, &item, &nexus_key))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn mod_toggle(
+    state: State<'_, AppState>,
+    id: String,
+    mod_id: String,
+    enabled: bool,
+) -> Result<quark::mods::InstalledMod, String> {
     let game = {
         let library = lock(&state.library);
         library
@@ -231,9 +253,11 @@ pub async fn mod_install(
             .ok_or_else(|| "Jeu introuvable".to_string())?
             .clone()
     };
-    tauri::async_runtime::spawn_blocking(move || quark::mods::install_thunderstore(&game, &item))
-        .await
-        .map_err(|error| error.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        quark::mods::set_mod_enabled(&game, &mod_id, enabled)
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -275,11 +299,83 @@ pub async fn mod_uninstall(
             .ok_or_else(|| "Jeu introuvable".to_string())?
             .clone()
     };
-    tauri::async_runtime::spawn_blocking(move || {
-        quark::mods::uninstall_thunderstore(&game, &mod_id)
-    })
-    .await
-    .map_err(|error| error.to_string())?
+    tauri::async_runtime::spawn_blocking(move || quark::mods::uninstall_mod(&game, &mod_id))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+// ---------------------------------------------------------------------------
+// Restauration guidée des sauvegardes Ludusavi
+// ---------------------------------------------------------------------------
+
+fn saved_game(state: &State<'_, AppState>, id: &str) -> Result<(Game, Settings), String> {
+    let library = lock(&state.library);
+    let game = library
+        .get(id)
+        .ok_or_else(|| "Jeu introuvable".to_string())?
+        .clone();
+    Ok((game, library.settings.clone()))
+}
+
+#[tauri::command]
+pub async fn ludusavi_backups(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<Vec<ludusavi::BackupEntry>, String> {
+    let (game, settings) = saved_game(&state, &id)?;
+    blocking(move || ludusavi::list_backups(&game, &settings)).await
+}
+
+#[tauri::command]
+pub async fn ludusavi_preview(
+    state: State<'_, AppState>,
+    id: String,
+    backup_id: String,
+) -> Result<String, String> {
+    let (game, settings) = saved_game(&state, &id)?;
+    blocking(move || ludusavi::restore_preview(&game, &settings, &backup_id)).await
+}
+
+#[tauri::command]
+pub async fn ludusavi_restore(
+    state: State<'_, AppState>,
+    id: String,
+    backup_id: String,
+) -> Result<String, String> {
+    let (game, settings) = saved_game(&state, &id)?;
+    blocking(move || ludusavi::restore_game(&game, &settings, &backup_id)).await
+}
+
+// ---------------------------------------------------------------------------
+// Quark Wrapped
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+pub fn wrapped_data(
+    state: State<'_, AppState>,
+    year: Option<i64>,
+) -> Result<stats::Wrapped, String> {
+    let library = lock(&state.library);
+    Ok(stats::wrapped(&library, year))
+}
+
+// ---------------------------------------------------------------------------
+// Winetricks
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+pub fn winetricks_status() -> winetricks::Status {
+    winetricks::status()
+}
+
+#[tauri::command]
+pub async fn winetricks_run(
+    state: State<'_, AppState>,
+    id: String,
+    verbs: Vec<String>,
+) -> Result<String, String> {
+    let (game, settings) = saved_game(&state, &id)?;
+    blocking(move || winetricks::run_verbs(&game, &settings, &verbs)).await
 }
 
 fn touched_inheritance_keys(patch: &Value) -> Vec<String> {

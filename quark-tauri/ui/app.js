@@ -232,8 +232,6 @@ document.addEventListener("click", (e) => {
   const tb = e.target.closest("[data-tab]"); if (tb) { app.tab = tb.dataset.tab; $$(".tabs [data-tab]").forEach((b) => b.classList.toggle("on", b === tb)); const g = game(app.sel); g && renderTab(g); }
   const mr = e.target.closest("[data-mods-refresh]"); if (mr) { const g = game(app.sel); if (g) { mr.disabled = true; loadMods(g, true); } }
   const mi = e.target.closest("[data-mods-install]"); if (mi) { installMod(mi.dataset.modsInstall); return; }
-  const md = e.target.closest("[data-mods-download]"); if (md) { downloadMod(md.dataset.modsDownload); return; }
-  const mu = e.target.closest("[data-mods-uninstall]"); if (mu) { uninstallMod(mu.dataset.modsUninstall); return; }
   const st = e.target.closest("[data-stab]"); if (st) { app.stab = st.dataset.stab; app.sq = ""; renderSheet(); $("#sheet").scrollTop = 0; }
   const th = e.target.closest("[data-theme]"); if (th) run(async () => { await cfgSet({ theme: th.dataset.theme }); renderSheet(); });
   const nx = e.target.closest("[data-nexus-key]"); if (nx) { e.preventDefault(); return nexusKeyModal(); }

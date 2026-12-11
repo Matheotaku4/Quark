@@ -1167,7 +1167,6 @@ fn prepare_ludusavi(game: &Game, settings: &Settings) -> LudusaviPlan {
         executable,
         config_dir,
         title: game.name.clone(),
-        save_root,
         pid_file: config::log_dir(&game.id).join("game.pid"),
     });
     plan
@@ -3199,6 +3198,13 @@ fn main() {
             features::mod_install,
             features::mod_download,
             features::mod_uninstall,
+            features::mod_toggle,
+            features::ludusavi_backups,
+            features::ludusavi_preview,
+            features::ludusavi_restore,
+            features::wrapped_data,
+            features::winetricks_status,
+            features::winetricks_run,
             features::maintenance_report,
             features::maintenance_clear_cache,
             features::maintenance_remove_prefix,

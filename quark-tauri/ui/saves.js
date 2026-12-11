@@ -33,6 +33,61 @@ function bindSavesPanel(g) {
   });
 }
 
+function svBytes(n) {
+  const value = Number(n) || 0;
+  if (value < 1024) return `${value} ${t("saves.bytes")}`;
+  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} ${t("saves.kb")}`;
+  return `${(value / (1024 * 1024)).toFixed(1)} ${t("saves.mb")}`;
+}
+
+function svSetBusy(box, busy) {
+  $$("[data-sv-preview], [data-sv-restore]", box).forEach((button) => (button.disabled = busy));
+}
+
+function svDate(when) {
+  if (!when) return "—";
+  const date = new Date(when);
+  return Number.isNaN(date.getTime()) ? when : date.toLocaleString(locale());
+}
+
+function renderSaveBackups() {
+  const box = $("#sv-backups");
+  const state = app.svBackups;
+  if (!box || !state) return;
+  if (!state.entries.length) {
+    box.innerHTML = `<div class="dim">${esc(t("saves.noBackups"))}</div>`;
+    return;
+  }
+  box.innerHTML = `<div class="svlist">${state.entries.map((entry) => `<div class="svrow">
+    <span class="svwhen"><b>${esc(svDate(entry.when))}</b><small>${esc(svBytes(entry.size))}${entry.locked ? " · " + esc(t("saves.locked")) : ""}</small></span>
+    <span class="svacts"><button class="btn sec sm" data-sv-preview="${esc(entry.id)}">${esc(t("saves.preview"))}</button><button class="btn sm" data-sv-restore="${esc(entry.id)}">${esc(t("saves.restore"))}</button></span>
+  </div>`).join("")}</div>`;
+  $$("[data-sv-preview]", box).forEach((button) => (button.onclick = () => run(async () => {
+    if (button.disabled) return;
+    svSetBusy(box, true);
+    try {
+      const preview = $("#sv-preview");
+      if (preview) preview.innerHTML = `<pre class="logbox">${esc(t("log.loading"))}</pre>`;
+      const text = await invoke("ludusavi_preview", { id: state.id, backupId: button.dataset.svPreview });
+      if (preview) preview.innerHTML = `<h4>${esc(t("saves.previewTitle"))}</h4><pre class="logbox">${esc(text || t("saves.previewEmpty"))}</pre>`;
+    } finally {
+      svSetBusy(box, false);
+    }
+  })));
+  $$("[data-sv-restore]", box).forEach((button) => (button.onclick = () => run(async () => {
+    if (button.disabled || !confirm(t("saves.restoreConfirm"))) return;
+    svSetBusy(box, true);
+    try {
+      const text = await invoke("ludusavi_restore", { id: state.id, backupId: button.dataset.svRestore });
+      toast(t("saves.restored"));
+      const preview = $("#sv-preview");
+      if (preview) preview.innerHTML = text ? `<pre class="logbox">${esc(text)}</pre>` : "";
+    } finally {
+      svSetBusy(box, false);
+    }
+  })));
+}
+
 function savesFirstRunModal() {
   modal(`<h2>${esc(t("saves.firstRun"))}</h2><p class="desc">${esc(t("saves.firstRunHint"))}</p>
     <div class="foot"><button class="btn sec" data-act="close">${esc(t("saves.skip"))}</button><button class="btn" id="ok">${esc(t("saves.chooseRoot"))}</button></div>`, true);

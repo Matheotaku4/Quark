@@ -78,6 +78,8 @@ local file.
   launches through `ludusavi wrap`, before and after the session.
 - **Fallback**: if the wrapper fails, Quark runs a direct backup and reports a
   notice when that also fails.
+- **Restore**: choose a game, load its backups, preview the files and restore
+  the selected one after confirmation.
 - **Cloud saves**: Epic/GOG synchronization is enabled on the **In game** page.
 
 See [Stores and saves](Stores-and-Saves).
@@ -132,6 +134,9 @@ dialog.
 - Bars for the last twelve weeks.
 - A 26-week heat map.
 - Most played games.
+- **Quark Wrapped**: an annual recap with total playtime, sessions, games,
+  days, best streak, top five, favourite genre, best day, longest session and
+  monthly bars. Use the year selector to open another year.
 
 Statistics come from the local session history. Playtime published by a store
 can be shown on the game page, but the detailed history remains what Quark

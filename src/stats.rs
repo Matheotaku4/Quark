@@ -7,6 +7,7 @@
 
 use crate::config::{Library, PlaySession, now_ts};
 use crate::session::civil_from_days;
+use serde::Serialize;
 
 /// Noms de mois abrégés, pour les libellés du calendrier.
 pub const MONTHS: [&str; 12] = [
@@ -207,6 +208,167 @@ pub fn top_games(lib: &Library, limit: usize) -> Vec<(String, u64)> {
     games
 }
 
+/// Un jeu dans le récapitulatif annuel.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct WrappedGame {
+    pub id: String,
+    pub name: String,
+    pub secs: u64,
+    pub sessions: u64,
+}
+
+/// Données du « Quark Wrapped » : un bilan d'une année de jeu, calculé
+/// uniquement depuis l'historique local des sessions.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Wrapped {
+    pub year: i64,
+    /// Années qui ont au moins une session, de la plus récente à la plus
+    /// ancienne. Sert au sélecteur de l'interface.
+    pub years: Vec<i64>,
+    pub total_secs: u64,
+    pub sessions: u64,
+    pub games_played: u64,
+    pub days_played: u64,
+    pub best_streak: u64,
+    pub top_games: Vec<WrappedGame>,
+    pub top_genre: String,
+    pub best_day_secs: u64,
+    /// Minuit du meilleur jour, pour un libellé local dans l'interface.
+    pub best_day_ts: i64,
+    pub longest_secs: u64,
+    pub longest_game: String,
+    pub months: Vec<u64>,
+}
+
+pub fn year_of(ts: i64) -> i64 {
+    civil_from_days(day_of(ts)).0
+}
+
+fn current_year() -> i64 {
+    year_of(now_ts())
+}
+
+/// Années présentes dans l'historique, la plus récente d'abord.
+pub fn wrapped_years(lib: &Library) -> Vec<i64> {
+    let mut years: Vec<i64> = lib
+        .games
+        .iter()
+        .flat_map(|game| game.sessions.iter())
+        .map(|session| year_of(session.start))
+        .collect();
+    years.sort_unstable_by(|left, right| right.cmp(left));
+    years.dedup();
+    years
+}
+
+fn longest_streak(mut days: Vec<i64>) -> u64 {
+    days.sort_unstable();
+    days.dedup();
+    let mut best = 0u64;
+    let mut current = 0u64;
+    let mut previous = None;
+    for day in days {
+        current = if previous.is_some_and(|last| day == last + 1) {
+            current + 1
+        } else {
+            1
+        };
+        previous = Some(day);
+        best = best.max(current);
+    }
+    best
+}
+
+/// Bilan de l'année demandée, ou de l'année la plus récente de l'historique.
+pub fn wrapped(lib: &Library, year: Option<i64>) -> Wrapped {
+    let years = wrapped_years(lib);
+    let year = year.unwrap_or_else(|| years.first().copied().unwrap_or_else(current_year));
+    let mut total_secs = 0u64;
+    let mut sessions = 0u64;
+    let mut months = vec![0u64; 12];
+    let mut days = Vec::new();
+    let mut per_day: std::collections::HashMap<i64, u64> = std::collections::HashMap::new();
+    let mut games: std::collections::HashMap<&str, (u64, u64)> = std::collections::HashMap::new();
+    let mut genres: std::collections::HashMap<&str, u64> = std::collections::HashMap::new();
+    let mut longest_secs = 0u64;
+    let mut longest_game = String::new();
+    for game in &lib.games {
+        for session in &game.sessions {
+            if year_of(session.start) != year {
+                continue;
+            }
+            let day = day_of(session.start);
+            total_secs += session.secs;
+            sessions += 1;
+            days.push(day);
+            *per_day.entry(day).or_insert(0) += session.secs;
+            let month = (civil_from_days(day).1 as usize).clamp(1, 12) - 1;
+            months[month] += session.secs;
+            let entry = games.entry(game.id.as_str()).or_insert((0, 0));
+            entry.0 += session.secs;
+            entry.1 += 1;
+            if let Some(genre) = game.genres.first().filter(|genre| !genre.trim().is_empty()) {
+                *genres.entry(genre.as_str()).or_insert(0) += session.secs;
+            }
+            if session.secs > longest_secs {
+                longest_secs = session.secs;
+                longest_game = game.name.clone();
+            }
+        }
+    }
+    let mut top_games: Vec<WrappedGame> = games
+        .into_iter()
+        .filter_map(|(id, (secs, count))| {
+            let game = lib.get(id)?;
+            Some(WrappedGame {
+                id: id.to_string(),
+                name: game.name.clone(),
+                secs,
+                sessions: count,
+            })
+        })
+        .collect();
+    top_games.sort_by(|left, right| {
+        right
+            .secs
+            .cmp(&left.secs)
+            .then_with(|| left.name.cmp(&right.name))
+    });
+    let games_played = top_games.len() as u64;
+    top_games.truncate(5);
+    let top_genre = genres
+        .into_iter()
+        .max_by(|left, right| left.1.cmp(&right.1).then_with(|| right.0.cmp(left.0)))
+        .map(|(genre, _)| genre.to_string())
+        .unwrap_or_default();
+    let (best_day, best_day_secs) = per_day
+        .into_iter()
+        .max_by(|left, right| left.1.cmp(&right.1).then_with(|| right.0.cmp(&left.0)))
+        .unwrap_or((0, 0));
+    days.sort_unstable();
+    days.dedup();
+    let days_played = days.len() as u64;
+    let best_streak = longest_streak(days);
+    Wrapped {
+        year,
+        years,
+        total_secs,
+        sessions,
+        games_played,
+        days_played,
+        best_streak,
+        top_games,
+        top_genre,
+        best_day_secs,
+        best_day_ts: best_day * 86_400,
+        longest_secs,
+        longest_game,
+        months,
+    }
+}
+
 /// « 2 h 15 » : durée lisible pour une case de calendrier.
 pub fn human(secs: u64) -> String {
     if secs < 60 {
@@ -274,6 +436,54 @@ mod tests {
         assert_eq!(today - map.first_day, 3 * 7 + weekday(today) as i64);
         assert_eq!(map.max, 120);
         assert_eq!(map.cells[3][weekday(today)], 120);
+    }
+
+    #[test]
+    fn le_wrapped_regroupe_une_annee_de_sessions() {
+        use crate::config::{Game, Library};
+        let now = now_ts();
+        let year = year_of(now);
+        let mut hades = Game {
+            id: "hades".into(),
+            name: "Hades".into(),
+            genres: vec!["Roguelike".into()],
+            ..Game::default()
+        };
+        hades.sessions = vec![
+            PlaySession {
+                start: now,
+                secs: 3600,
+            },
+            PlaySession {
+                start: now,
+                secs: 1800,
+            },
+        ];
+        let mut celeste = Game {
+            id: "celeste".into(),
+            name: "Celeste".into(),
+            genres: vec!["Platformer".into()],
+            ..Game::default()
+        };
+        celeste.sessions = vec![PlaySession {
+            start: now,
+            secs: 7200,
+        }];
+        let lib = Library {
+            games: vec![hades, celeste],
+            ..Library::default()
+        };
+        let report = wrapped(&lib, Some(year));
+        assert_eq!(report.total_secs, 12_600);
+        assert_eq!(report.sessions, 3);
+        assert_eq!(report.games_played, 2);
+        assert_eq!(report.days_played, 1);
+        assert_eq!(report.top_games[0].name, "Celeste");
+        assert_eq!(report.top_genre, "Platformer");
+        assert_eq!(report.best_day_secs, 12_600);
+        assert_eq!(report.months.iter().sum::<u64>(), 12_600);
+        assert!(report.years.contains(&year));
+        assert!(wrapped_years(&lib).contains(&year));
     }
 
     #[test]

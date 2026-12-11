@@ -37,6 +37,7 @@ pub mod stats;
 pub mod steam_store;
 pub mod unpack;
 pub mod update;
+pub mod winetricks;
 
 /// Pont minimal pour les cibles `cargo-fuzz` (IRD-201). Les fonctions sont
 /// stables et ne servent qu'à exercer les parseurs d'entrées non fiables.
