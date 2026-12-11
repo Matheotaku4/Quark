@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const CACHE_TTL_SECS: i64 = 6 * 60 * 60;
 const THUNDERSTORE_CHUNKS: usize = 2;
@@ -58,6 +58,9 @@ pub struct Report {
     pub stale: bool,
     pub sources: Vec<SourceStatus>,
     pub items: Vec<ModItem>,
+    /// Mods déposés dans le jeu et suivis par Quark, actifs ou non.
+    #[serde(default)]
+    pub installed: Vec<InstalledMod>,
     pub errors: Vec<String>,
 }
 
@@ -803,7 +806,11 @@ fn save_cache(path: &Path, cache: &Cache) {
     let Ok(bytes) = serde_json::to_vec(cache) else {
         return;
     };
-    let temp = parent.join(format!(".mods-{}.tmp", std::process::id()));
+    let stem = path
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or("mods");
+    let temp = parent.join(format!(".{stem}-{}.tmp", std::process::id()));
     if std::fs::write(&temp, bytes).is_ok() {
         let _ = std::fs::rename(&temp, path);
     }
@@ -959,6 +966,7 @@ pub fn for_game(game: &Game, nexus_key: &str, refresh: bool) -> Result<Report, S
                 stale: false,
                 sources: cache.sources.clone(),
                 items: cache.items.clone(),
+                installed: Vec::new(),
                 errors: cache.errors.clone(),
             });
         }
@@ -976,6 +984,7 @@ pub fn for_game(game: &Game, nexus_key: &str, refresh: bool) -> Result<Report, S
             stale: true,
             sources: cache.sources,
             items: cache.items,
+            installed: Vec::new(),
             errors,
         });
     }
@@ -1004,6 +1013,14 @@ pub struct InstalledMod {
     pub page_url: String,
     pub installed_at: i64,
     pub files: Vec<String>,
+    /// Un mod désactivé garde ses fichiers sous `.quark-mods/disabled/`.
+    /// Les manifestes écrits avant 2.6.0 n'ont pas ce champ : ils sont actifs.
+    #[serde(default = "default_enabled")]
+    pub enabled: bool,
+}
+
+fn default_enabled() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -1056,6 +1073,29 @@ fn manifest_path(root: &Path, id: &str) -> PathBuf {
     manifest_dir(root).join(format!("{id}.json"))
 }
 
+/// Dossier interne de Quark : une archive ou un manifeste ne doit jamais y
+/// écrire, sous peine d'écraser les manifestes des autres mods.
+fn is_reserved(rel: &Path) -> bool {
+    rel.components().next().is_some_and(|component| {
+        component
+            .as_os_str()
+            .to_string_lossy()
+            .eq_ignore_ascii_case(".quark-mods")
+    })
+}
+
+/// Dossier de travail unique : deux installations du même mod lancées dans la
+/// même seconde ne doivent pas supprimer le staging l'une de l'autre.
+fn staging_dir(id: &str) -> PathBuf {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    data_dir()
+        .join("mods-staging")
+        .join(format!("{}-{id}-{nanos}", std::process::id()))
+}
+
 /// Liste les mods installés par Quark dans le dossier du jeu.
 pub fn installed_mods(root: &Path) -> Vec<InstalledMod> {
     let Ok(entries) = std::fs::read_dir(manifest_dir(root)) else {
@@ -1075,11 +1115,11 @@ pub fn installed_mods(root: &Path) -> Vec<InstalledMod> {
 pub fn mark_installed(report: &mut Report, root: &Path) {
     let installed = installed_mods(root);
     for item in &mut report.items {
-        if item.source != "thunderstore" {
-            continue;
-        }
         let id = safe_mod_id(&item.name);
-        if let Some(found) = installed.iter().find(|entry| entry.id == id) {
+        if let Some(found) = installed
+            .iter()
+            .find(|entry| entry.id == id && entry.source == item.source)
+        {
             item.installed = true;
             item.install_path = Some(manifest_path(root, &id).display().to_string());
             if item.version.is_empty() {
@@ -1087,6 +1127,7 @@ pub fn mark_installed(report: &mut Report, root: &Path) {
             }
         }
     }
+    report.installed = installed;
 }
 
 pub fn mod_download_dir(game: &Game) -> Result<PathBuf, String> {
@@ -1133,7 +1174,7 @@ pub fn download_gamebanana(game: &Game, item: &ModItem) -> Result<PathBuf, Strin
     let dir = mod_download_dir(game)?.join(safe_mod_id(&item.name));
     std::fs::create_dir_all(&dir).map_err(|_| "dossier de mods non créé".to_string())?;
     let path = dir.join(filename);
-    download_to(&client, &file.url, &path)?;
+    download_to(&file.url, &path)?;
     Ok(path)
 }
 
@@ -1231,16 +1272,33 @@ pub fn nexus_download(
     let dir = mod_download_dir(game)?.join(safe_mod_id(&item.name));
     std::fs::create_dir_all(&dir).map_err(|_| "dossier de mods non créé".to_string())?;
     let path = dir.join(filename);
-    download_to(client, &link.uri, &path)?;
+    download_to(&link.uri, &path)?;
     Ok(path)
 }
 
-fn download_to(client: &Client, url: &str, path: &Path) -> Result<(), String> {
+fn download_to(url: &str, path: &Path) -> Result<(), String> {
     crate::net::validate_public_https(url, false)?;
+    let client = Client::builder()
+        .user_agent(crate::artwork::user_agent())
+        .timeout(Duration::from_secs(25))
+        // Chaque saut est validé avant d'être suivi : une redirection vers le
+        // réseau local ne doit jamais être contactée.
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            if attempt.previous().len() >= 5 {
+                return attempt.error("trop de redirections");
+            }
+            if crate::net::validate_public_https(attempt.url().as_str(), false).is_err() {
+                return attempt.error("redirection vers un hôte interdit");
+            }
+            attempt.follow()
+        }))
+        .build()
+        .map_err(|error| format!("téléchargement du mod impossible : {error}"))?;
     let response = client
         .get(url)
         .send()
         .map_err(|error| format!("téléchargement du mod impossible : {error}"))?;
+    crate::net::validate_public_https(response.url().as_str(), false)?;
     if !response.status().is_success() {
         return Err(format!(
             "le serveur du mod a répondu {}",
@@ -1271,6 +1329,9 @@ fn copy_tree(root: &Path, src: &Path, rel: &Path, files: &mut Vec<String>) -> Re
         let Some(child) = crate::unpack::safe_relative(&child) else {
             continue;
         };
+        if is_reserved(&child) {
+            continue;
+        }
         let path = entry.path();
         let meta = std::fs::symlink_metadata(&path).map_err(|_| "mod illisible".to_string())?;
         if meta.file_type().is_symlink() {
@@ -1303,6 +1364,7 @@ fn top_level_dirs(path: &Path) -> Vec<String> {
         .flatten()
         .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
         .map(|entry| entry.file_name().to_string_lossy().to_ascii_lowercase())
+        .filter(|dir| !dir.eq_ignore_ascii_case(".quark-mods"))
         .collect()
 }
 
@@ -1364,8 +1426,9 @@ fn write_manifest(root: &Path, installed: &InstalledMod) -> Result<(), String> {
     let dir = manifest_dir(root);
     std::fs::create_dir_all(&dir)
         .map_err(|_| "dossier de manifeste de mod non créé".to_string())?;
-    let path = manifest_path(root, &installed.id);
-    let temp = dir.join(format!(".{}.tmp", installed.id));
+    let id = safe_mod_id(&installed.id);
+    let path = manifest_path(root, &id);
+    let temp = dir.join(format!(".{id}.tmp"));
     let bytes = serde_json::to_vec_pretty(installed)
         .map_err(|_| "manifeste de mod invalide".to_string())?;
     std::fs::write(&temp, bytes).map_err(|_| "manifeste de mod non écrit".to_string())?;
@@ -1373,26 +1436,57 @@ fn write_manifest(root: &Path, installed: &InstalledMod) -> Result<(), String> {
     Ok(())
 }
 
-fn install_one(game: &Game, item: &ModItem) -> Result<InstalledMod, String> {
-    let url = item
-        .download_url
-        .as_deref()
-        .filter(|url| !url.trim().is_empty())
-        .ok_or_else(|| "Cette source ne fournit pas de téléchargement direct.".to_string())?;
+/// Décompresse une archive déjà téléchargée, la copie dans le jeu et écrit le
+/// manifeste. Toutes les sources passent par ce même chemin.
+fn install_archive(game: &Game, item: &ModItem, archive: &Path) -> Result<InstalledMod, String> {
     let root = mods_root(game)?;
     let id = safe_mod_id(&item.name);
-    let staging = data_dir()
-        .join("mods-staging")
-        .join(format!("{}-{id}", std::process::id()));
+    let manifest = manifest_path(&root, &id);
+    let previous = match std::fs::read_to_string(&manifest) {
+        Ok(text) => Some(
+            serde_json::from_str::<InstalledMod>(&text)
+                .map_err(|_| "Manifeste de mod illisible.".to_string())?,
+        ),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(_) => return Err("Manifeste de mod illisible.".to_string()),
+    };
+    if let Some(previous) = &previous
+        && !previous.source.is_empty()
+        && previous.source != item.source
+    {
+        return Err(format!(
+            "Un mod « {} » d'une autre source est déjà installé.",
+            previous.name
+        ));
+    }
+    let staging = staging_dir(&id);
     let _ = std::fs::remove_dir_all(&staging);
     std::fs::create_dir_all(&staging)
         .map_err(|_| "dossier temporaire de mod inaccessible".to_string())?;
-    let archive = staging.join("mod.zip");
     let extracted = staging.join("extracted");
     let result = (|| -> Result<InstalledMod, String> {
-        download_to(&crate::artwork::http(), url, &archive)?;
-        crate::unpack::unpack(&archive, &extracted)?;
-        let files = merge_into_game(&root, &extracted, &id)?;
+        crate::unpack::unpack(archive, &extracted)?;
+        if previous.as_ref().is_some_and(|previous| !previous.enabled) {
+            set_mod_enabled(game, &id, true)?;
+        }
+        let mut files = merge_into_game(&root, &extracted, &id)?;
+        if files.is_empty() {
+            return Err("Archive de mod vide.".to_string());
+        }
+        if let Some(previous) = &previous {
+            for file in &previous.files {
+                let Some(rel) = crate::unpack::safe_relative(Path::new(file)) else {
+                    continue;
+                };
+                if rel.as_os_str().is_empty() {
+                    continue;
+                }
+                let file = rel.to_string_lossy().replace('\\', "/");
+                if !files.contains(&file) {
+                    files.push(file);
+                }
+            }
+        }
         let installed = InstalledMod {
             id: id.clone(),
             name: item.name.clone(),
@@ -1402,10 +1496,28 @@ fn install_one(game: &Game, item: &ModItem) -> Result<InstalledMod, String> {
             page_url: item.url.clone(),
             installed_at: now_ts(),
             files,
+            enabled: true,
         };
         write_manifest(&root, &installed)?;
         Ok(installed)
     })();
+    let _ = std::fs::remove_dir_all(&staging);
+    result
+}
+
+fn install_one(game: &Game, item: &ModItem) -> Result<InstalledMod, String> {
+    let url = item
+        .download_url
+        .as_deref()
+        .filter(|url| !url.trim().is_empty())
+        .ok_or_else(|| "Cette source ne fournit pas de téléchargement direct.".to_string())?;
+    let id = safe_mod_id(&item.name);
+    let staging = staging_dir(&id);
+    let _ = std::fs::remove_dir_all(&staging);
+    std::fs::create_dir_all(&staging)
+        .map_err(|_| "dossier temporaire de mod inaccessible".to_string())?;
+    let archive = staging.join("mod.zip");
+    let result = download_to(url, &archive).and_then(|_| install_archive(game, item, &archive));
     let _ = std::fs::remove_dir_all(&staging);
     result
 }
@@ -1424,7 +1536,10 @@ pub fn install_thunderstore(game: &Game, item: &ModItem) -> Result<InstallReport
         if !seen.insert(id.clone()) {
             continue;
         }
-        if installed_mods(&root).iter().any(|entry| entry.id == id) {
+        if installed_mods(&root)
+            .iter()
+            .any(|entry| entry.id == id && entry.source == current.source)
+        {
             continue;
         }
         match install_one(game, &current) {
@@ -1443,8 +1558,110 @@ pub fn install_thunderstore(game: &Game, item: &ModItem) -> Result<InstallReport
     Ok(report)
 }
 
-/// Retire les fichiers listés dans le manifeste du mod.
-pub fn uninstall_thunderstore(game: &Game, id: &str) -> Result<usize, String> {
+fn remove_empty_parents(root: &Path, target: &Path) {
+    let mut parent = target.parent();
+    while let Some(dir) = parent {
+        if dir == root || std::fs::remove_dir(dir).is_err() {
+            break;
+        }
+        parent = dir.parent();
+    }
+}
+
+fn disabled_dir(root: &Path, id: &str) -> PathBuf {
+    manifest_dir(root).join("disabled").join(id)
+}
+
+fn move_file(from: &Path, to: &Path) -> Result<(), String> {
+    if let Some(parent) = to.parent() {
+        std::fs::create_dir_all(parent).map_err(|_| "dossier de mod non créé".to_string())?;
+    }
+    if std::fs::rename(from, to).is_ok() {
+        return Ok(());
+    }
+    std::fs::copy(from, to).map_err(|_| "fichier de mod non déplacé".to_string())?;
+    std::fs::remove_file(from).map_err(|_| "fichier de mod non déplacé".to_string())
+}
+
+/// Active ou désactive un mod sans le désinstaller. Les fichiers désactivés
+/// vont dans `.quark-mods/disabled/<id>/` et gardent leur chemin relatif.
+pub fn set_mod_enabled(game: &Game, id: &str, enabled: bool) -> Result<InstalledMod, String> {
+    let root = mods_root(game)?;
+    let id = safe_mod_id(id);
+    let path = manifest_path(&root, &id);
+    let text = std::fs::read_to_string(&path)
+        .map_err(|_| "Ce mod n'est pas installé par Quark.".to_string())?;
+    let mut installed: InstalledMod =
+        serde_json::from_str(&text).map_err(|_| "Manifeste de mod illisible.".to_string())?;
+    if installed.enabled == enabled {
+        return Ok(installed);
+    }
+    let shared: HashSet<String> = installed_mods(&root)
+        .into_iter()
+        .filter(|entry| entry.id != id && entry.enabled)
+        .flat_map(|entry| entry.files)
+        .collect();
+    let stash = disabled_dir(&root, &id);
+    for file in &installed.files {
+        let Some(rel) = crate::unpack::safe_relative(Path::new(file)) else {
+            continue;
+        };
+        if rel.as_os_str().is_empty() || is_reserved(&rel) {
+            continue;
+        }
+        crate::unpack::ensure_no_symlink_ancestors(&root, &rel)?;
+        let live = root.join(&rel);
+        let stored = stash.join(&rel);
+        if enabled {
+            if stored.is_file() && !(live.is_file() && shared.contains(file)) {
+                move_file(&stored, &live)?;
+            }
+        } else if live.is_file() && !shared.contains(file) {
+            move_file(&live, &stored)?;
+            remove_empty_parents(&root, &live);
+        }
+    }
+    if enabled {
+        let _ = std::fs::remove_dir_all(&stash);
+    }
+    installed.enabled = enabled;
+    write_manifest(&root, &installed)?;
+    Ok(installed)
+}
+
+/// Installe un mod de n'importe quelle source téléchargeable : Thunderstore,
+/// GameBanana ou Nexus Mods. Les dépendances ne concernent que Thunderstore.
+pub fn install_mod(game: &Game, item: &ModItem, nexus_key: &str) -> Result<InstallReport, String> {
+    match item.source.as_str() {
+        "thunderstore" => install_thunderstore(game, item),
+        "gamebanana" => {
+            let archive = download_gamebanana(game, item)?;
+            let result = install_archive(game, item, &archive).map(|installed| InstallReport {
+                installed: vec![installed],
+                errors: Vec::new(),
+            });
+            if let Some(parent) = archive.parent() {
+                let _ = std::fs::remove_dir_all(parent);
+            }
+            result
+        }
+        "nexus" => {
+            let archive = nexus_download_for(game, item, nexus_key)?;
+            let result = install_archive(game, item, &archive).map(|installed| InstallReport {
+                installed: vec![installed],
+                errors: Vec::new(),
+            });
+            if let Some(parent) = archive.parent() {
+                let _ = std::fs::remove_dir_all(parent);
+            }
+            result
+        }
+        _ => Err("Téléchargement indisponible pour cette source.".to_string()),
+    }
+}
+
+/// Retire les fichiers listés dans le manifeste du mod, actif ou désactivé.
+pub fn uninstall_mod(game: &Game, id: &str) -> Result<usize, String> {
     let root = mods_root(game)?;
     let id = safe_mod_id(id);
     let path = manifest_path(&root, &id);
@@ -1452,29 +1669,39 @@ pub fn uninstall_thunderstore(game: &Game, id: &str) -> Result<usize, String> {
         .map_err(|_| "Ce mod n'est pas installé par Quark.".to_string())?;
     let installed: InstalledMod =
         serde_json::from_str(&text).map_err(|_| "Manifeste de mod illisible.".to_string())?;
+    let shared: HashSet<String> = installed_mods(&root)
+        .into_iter()
+        .filter(|entry| entry.id != id && entry.enabled)
+        .flat_map(|entry| entry.files)
+        .collect();
+    let stash = disabled_dir(&root, &id);
     let mut removed = 0;
     for file in &installed.files {
         let Some(rel) = crate::unpack::safe_relative(Path::new(file)) else {
             continue;
         };
-        if rel.as_os_str().is_empty() {
+        if rel.as_os_str().is_empty() || is_reserved(&rel) {
             continue;
         }
         crate::unpack::ensure_no_symlink_ancestors(&root, &rel)?;
         let target = root.join(&rel);
-        if std::fs::remove_file(&target).is_ok() {
+        if !shared.contains(file) && std::fs::remove_file(&target).is_ok() {
             removed += 1;
-            let mut parent = target.parent();
-            while let Some(dir) = parent {
-                if dir == root || std::fs::remove_dir(dir).is_err() {
-                    break;
-                }
-                parent = dir.parent();
-            }
+            remove_empty_parents(&root, &target);
+        }
+        let stored = stash.join(&rel);
+        if stored.is_file() && std::fs::remove_file(&stored).is_ok() {
+            removed += 1;
         }
     }
+    let _ = std::fs::remove_dir_all(&stash);
     let _ = std::fs::remove_file(&path);
     Ok(removed)
+}
+
+/// Ancien nom conservé pour les appels existants.
+pub fn uninstall_thunderstore(game: &Game, id: &str) -> Result<usize, String> {
+    uninstall_mod(game, id)
 }
 
 /// Récupère la dernière version d'un paquet Thunderstore par son nom complet.
@@ -1682,6 +1909,69 @@ mod tests {
     }
 
     #[test]
+    fn un_mod_peut_etre_desactive_puis_reactive() {
+        let root = scratch("toggle");
+        std::fs::create_dir_all(root.join("BepInEx/plugins")).unwrap();
+        std::fs::write(root.join("BepInEx/plugins/a.dll"), b"MZ").unwrap();
+        let exe = root.join("game");
+        std::fs::write(&exe, b"").unwrap();
+        let game = Game::new("Toggle", exe.display().to_string());
+        let installed = InstalledMod {
+            id: "mon-mod".into(),
+            name: "Mon Mod".into(),
+            source: "thunderstore".into(),
+            files: vec!["BepInEx/plugins/a.dll".into()],
+            enabled: true,
+            ..InstalledMod::default()
+        };
+        write_manifest(&root, &installed).unwrap();
+        let off = set_mod_enabled(&game, "mon-mod", false).unwrap();
+        assert!(!off.enabled);
+        assert!(!root.join("BepInEx/plugins/a.dll").exists());
+        assert!(
+            root.join(".quark-mods/disabled/mon-mod/BepInEx/plugins/a.dll")
+                .is_file()
+        );
+        let on = set_mod_enabled(&game, "mon-mod", true).unwrap();
+        assert!(on.enabled);
+        assert!(root.join("BepInEx/plugins/a.dll").is_file());
+        assert_eq!(uninstall_mod(&game, "mon-mod").unwrap(), 1);
+        assert!(installed_mods(&root).is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn desactiver_un_mod_ne_retire_pas_un_fichier_partage() {
+        let root = scratch("shared");
+        std::fs::create_dir_all(root.join("BepInEx/plugins")).unwrap();
+        std::fs::write(root.join("BepInEx/plugins/shared.dll"), b"MZ").unwrap();
+        let exe = root.join("game");
+        std::fs::write(&exe, b"").unwrap();
+        let game = Game::new("Shared", exe.display().to_string());
+        for (id, name) in [("mod-a", "Mod A"), ("mod-b", "Mod B")] {
+            write_manifest(
+                &root,
+                &InstalledMod {
+                    id: id.into(),
+                    name: name.into(),
+                    source: "thunderstore".into(),
+                    files: vec!["BepInEx/plugins/shared.dll".into()],
+                    enabled: true,
+                    ..InstalledMod::default()
+                },
+            )
+            .unwrap();
+        }
+        set_mod_enabled(&game, "mod-a", false).unwrap();
+        assert!(root.join("BepInEx/plugins/shared.dll").is_file());
+        uninstall_mod(&game, "mod-a").unwrap();
+        assert!(root.join("BepInEx/plugins/shared.dll").is_file());
+        uninstall_mod(&game, "mod-b").unwrap();
+        assert!(!root.join("BepInEx/plugins/shared.dll").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn des_fichiers_seuls_vont_dans_bepinex_plugins() {
         let root = scratch("root2");
         let staging = scratch("staging2");
@@ -1714,6 +2004,35 @@ mod tests {
         assert!(!report.installed.is_empty(), "{:?}", report.errors);
         assert!(root.join("BepInEx").is_dir());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn un_manifeste_ne_sort_pas_du_dossier_interne() {
+        let root = scratch("manifest-reserved");
+        let installed = InstalledMod {
+            id: "../../evil".into(),
+            name: "Evil".into(),
+            ..InstalledMod::default()
+        };
+        write_manifest(&root, &installed).unwrap();
+        assert!(root.join(".quark-mods/evil.json").is_file());
+        assert!(!root.join("evil.json").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn une_archive_ne_touche_pas_au_dossier_interne() {
+        let root = scratch("reserved-root");
+        let staging = scratch("reserved-staging");
+        std::fs::create_dir_all(staging.join("BepInEx")).unwrap();
+        std::fs::create_dir_all(staging.join(".quark-mods")).unwrap();
+        std::fs::write(staging.join("BepInEx/mod.dll"), b"MZ").unwrap();
+        std::fs::write(staging.join(".quark-mods/evil.json"), b"{}").unwrap();
+        let files = merge_into_game(&root, &staging, "mod").unwrap();
+        assert_eq!(files, vec!["BepInEx/mod.dll"]);
+        assert!(!root.join(".quark-mods/evil.json").exists());
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&staging);
     }
 
     #[test]

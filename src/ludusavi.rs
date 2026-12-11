@@ -1,6 +1,8 @@
 //! Lancement des jeux sous Ludusavi pour sauvegarder avant et après.
 
 use crate::config::{Game, Settings};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -9,7 +11,6 @@ pub struct WrapSpec {
     pub executable: PathBuf,
     pub config_dir: PathBuf,
     pub title: String,
-    pub save_root: PathBuf,
     pub pid_file: PathBuf,
 }
 
@@ -302,6 +303,281 @@ fn write_backup_log(stdout: &[u8], stderr: &[u8]) {
     let _ = std::fs::write(dir.join("ludusavi.log"), text);
 }
 
+/// Une sauvegarde Ludusavi proposée à la restauration guidée.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupEntry {
+    /// Identifiant renvoyé par `ludusavi backups --api`.
+    pub id: String,
+    /// Date ISO donnée par Ludusavi, vide si la version ne la fournit pas.
+    pub when: String,
+    pub size: u64,
+    pub locked: bool,
+}
+
+fn save_root(settings: &Settings) -> Result<PathBuf, String> {
+    settings
+        .save_root
+        .as_deref()
+        .map(str::trim)
+        .filter(|root| !root.is_empty())
+        .map(|root| PathBuf::from(crate::config::expand_tilde(root)))
+        .ok_or_else(|| "dossier de sauvegarde absent".to_string())
+}
+
+/// `backups` liste les sauvegardes d'un jeu sans écrire quoi que ce soit.
+/// `--config` est global : il doit précéder la sous-commande pour que
+/// Ludusavi reconnaisse les jeux personnalisés écrits par Quark.
+pub fn backups_args(config_dir: &Path, save_root: &Path, name: &str) -> Vec<String> {
+    vec![
+        "--config".into(),
+        config_dir.display().to_string(),
+        "backups".into(),
+        "--path".into(),
+        save_root.display().to_string(),
+        "--api".into(),
+        name.into(),
+    ]
+}
+
+/// Arguments de `restore`. `--backup` n'est valide que pour un seul jeu, et
+/// `--preview` ne doit pas recevoir `--force` : on veut justement voir avant
+/// d'écraser.
+pub fn restore_args(
+    config_dir: &Path,
+    save_root: &Path,
+    name: &str,
+    backup_id: Option<&str>,
+    preview: bool,
+) -> Vec<String> {
+    let mut args = vec![
+        "--try-manifest-update".into(),
+        "--config".into(),
+        config_dir.display().to_string(),
+        "restore".into(),
+        "--path".into(),
+        save_root.display().to_string(),
+        "--no-cloud-sync".into(),
+    ];
+    if preview {
+        args.push("--preview".into());
+    } else {
+        args.push("--force".into());
+    }
+    if let Some(id) = backup_id.map(str::trim).filter(|id| !id.is_empty()) {
+        args.push("--backup".into());
+        args.push(id.to_string());
+    }
+    args.push(name.into());
+    args
+}
+
+/// Collecte les objets de sauvegarde où qu'ils soient dans le JSON. Le schéma
+/// actuel de `backups --api` utilise `name` (l'identifiant accepté par
+/// `restore --backup`) et `when` ; les anciennes formes avec `id` restent lues.
+fn collect_backups(value: &Value, out: &mut Vec<BackupEntry>) {
+    match value {
+        Value::Object(map) => {
+            if let Some(id) = map
+                .get("name")
+                .or_else(|| map.get("id"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+                && map.contains_key("when")
+                && !out.iter().any(|entry| entry.id == id)
+            {
+                out.push(BackupEntry {
+                    id: id.to_string(),
+                    when: map
+                        .get("when")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_string(),
+                    size: map
+                        .get("size")
+                        .and_then(Value::as_u64)
+                        .or_else(|| map.get("bytes").and_then(Value::as_u64))
+                        .unwrap_or(0),
+                    locked: map.get("locked").and_then(Value::as_bool).unwrap_or(false),
+                });
+            }
+            for child in map.values() {
+                collect_backups(child, out);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                collect_backups(item, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn parse_backups_value(value: &Value) -> Vec<BackupEntry> {
+    let mut entries = Vec::new();
+    collect_backups(value, &mut entries);
+    entries.sort_by(|left, right| {
+        right
+            .when
+            .cmp(&left.when)
+            .then_with(|| left.id.cmp(&right.id))
+    });
+    entries
+}
+
+pub fn parse_backups(text: &[u8]) -> Result<Vec<BackupEntry>, String> {
+    let value: Value = serde_json::from_slice(text)
+        .map_err(|error| format!("liste de sauvegardes illisible : {error}"))?;
+    Ok(parse_backups_value(&value))
+}
+
+/// `backupPath` est le dossier des sauvegardes du jeu. Il sert uniquement à
+/// calculer la taille locale : aucune écriture n'est faite ici.
+fn find_backup_path(value: &Value) -> Option<PathBuf> {
+    match value {
+        Value::Object(map) => {
+            if let Some(path) = map
+                .get("backupPath")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|path| !path.is_empty())
+            {
+                return Some(PathBuf::from(path));
+            }
+            map.values().find_map(find_backup_path)
+        }
+        Value::Array(items) => items.iter().find_map(find_backup_path),
+        _ => None,
+    }
+}
+
+/// Taille d'une sauvegarde simple (dossier) ou zip (fichier). Un nom qui
+/// contient un sous-dossier ou `..` est ignoré : il ne vient pas de Ludusavi.
+fn backup_size(base: Option<&Path>, id: &str) -> u64 {
+    let Some(base) = base else {
+        return 0;
+    };
+    let Some(rel) = crate::unpack::safe_relative(Path::new(id)) else {
+        return 0;
+    };
+    if rel.as_os_str().is_empty() || rel.components().count() != 1 {
+        return 0;
+    }
+    let path = base.join(rel);
+    match std::fs::metadata(&path) {
+        Ok(meta) if meta.is_file() => meta.len(),
+        Ok(meta) if meta.is_dir() => crate::disk::dir_size(&path),
+        _ => 0,
+    }
+}
+
+fn run_command(executable: &Path, args: &[String]) -> Result<std::process::Output, String> {
+    let output = Command::new(executable)
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|error| format!("Ludusavi : {error}"))?;
+    write_backup_log(&output.stdout, &output.stderr);
+    if output.status.success() {
+        return Ok(output);
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    match error_detail(&stdout, &stderr) {
+        Some(detail) => Err(format!("Ludusavi a échoué ({}) : {detail}", output.status)),
+        None => Err(format!("Ludusavi a échoué ({})", output.status)),
+    }
+}
+
+fn output_text(output: &std::process::Output) -> String {
+    let mut text = String::from_utf8_lossy(&output.stdout).to_string();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if !stderr.trim().is_empty() {
+        if !text.trim().is_empty() {
+            text.push('\n');
+        }
+        text.push_str(&stderr);
+    }
+    text.trim().to_string()
+}
+
+/// Liste les sauvegardes du jeu avec leur identifiant, leur date et leur taille.
+pub fn list_backups(game: &Game, settings: &Settings) -> Result<Vec<BackupEntry>, String> {
+    let executable =
+        installed().ok_or_else(|| "Ludusavi introuvable : restauration impossible".to_string())?;
+    let root = save_root(settings)?;
+    if !root.is_dir() {
+        return Err(format!(
+            "Dossier de sauvegarde introuvable : {}",
+            root.display()
+        ));
+    }
+    let config = config_dir();
+    write_config(&config, &root, game, settings)?;
+    let output = run_command(&executable, &backups_args(&config, &root, &game.name))?;
+    let value: Value = serde_json::from_slice(&output.stdout)
+        .map_err(|error| format!("liste de sauvegardes illisible : {error}"))?;
+    let base = find_backup_path(&value);
+    let mut entries = parse_backups_value(&value);
+    for entry in &mut entries {
+        if entry.size == 0 {
+            entry.size = backup_size(base.as_deref(), &entry.id);
+        }
+    }
+    Ok(entries)
+}
+
+/// Aperçu en lecture seule de ce que la restauration écrirait.
+pub fn restore_preview(
+    game: &Game,
+    settings: &Settings,
+    backup_id: &str,
+) -> Result<String, String> {
+    let executable =
+        installed().ok_or_else(|| "Ludusavi introuvable : restauration impossible".to_string())?;
+    let backup_id = backup_id.trim();
+    if backup_id.is_empty() {
+        return Err("Sauvegarde non choisie.".to_string());
+    }
+    let root = save_root(settings)?;
+    if !root.is_dir() {
+        return Err(format!(
+            "Dossier de sauvegarde introuvable : {}",
+            root.display()
+        ));
+    }
+    let config = config_dir();
+    write_config(&config, &root, game, settings)?;
+    let args = restore_args(&config, &root, &game.name, Some(backup_id), true);
+    let output = run_command(&executable, &args)?;
+    Ok(truncate_chars(&output_text(&output), 4000))
+}
+
+/// Restaure la sauvegarde choisie. L'aperçu a déjà montré les fichiers ;
+/// `--force` évite seulement la question interactive de Ludusavi.
+pub fn restore_game(game: &Game, settings: &Settings, backup_id: &str) -> Result<String, String> {
+    let executable =
+        installed().ok_or_else(|| "Ludusavi introuvable : restauration impossible".to_string())?;
+    let backup_id = backup_id.trim();
+    if backup_id.is_empty() {
+        return Err("Sauvegarde non choisie.".to_string());
+    }
+    let root = save_root(settings)?;
+    if !root.is_dir() {
+        return Err(format!(
+            "Dossier de sauvegarde introuvable : {}",
+            root.display()
+        ));
+    }
+    let config = config_dir();
+    write_config(&config, &root, game, settings)?;
+    let args = restore_args(&config, &root, &game.name, Some(backup_id), false);
+    let output = run_command(&executable, &args)?;
+    Ok(truncate_chars(&output_text(&output), 800))
+}
+
 pub fn wrap_command(spec: &WrapSpec, program: &Path, args: &[String]) -> Command {
     let mut command = Command::new(&spec.executable);
     command
@@ -340,6 +616,65 @@ mod tests {
     }
 
     #[test]
+    fn les_sauvegardes_json_sont_lues_et_triees() {
+        let text = br#"{"games":{"Hades":{"backups":[{"id":"vieux","when":"2026-01-01T10:00:00Z","size":10},{"id":"recent","when":"2026-12-01T10:00:00Z","size":20,"locked":true}]}}}"#;
+        let entries = parse_backups(text).unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].id, "recent");
+        assert_eq!(entries[0].size, 20);
+        assert!(entries[0].locked);
+    }
+
+    #[test]
+    fn les_sauvegardes_du_schema_actuel_utilisent_le_nom() {
+        let text = br#"{"games":{"Hades":{"backupPath":"/tmp/saves/Hades","backups":[{"name":"2026-12-01T10-00-00","when":"2026-12-01T10:00:00Z","locked":false}]}}}"#;
+        let entries = parse_backups(text).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].id, "2026-12-01T10-00-00");
+        assert_eq!(entries[0].when, "2026-12-01T10:00:00Z");
+        assert_eq!(entries[0].size, 0);
+    }
+
+    #[test]
+    fn la_taille_d_une_sauvegarde_est_calculee() {
+        let root = test_dir("ludusavi-size");
+        let folder = root.join("2026-12-01T10-00-00");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("save.dat"), b"1234567890").unwrap();
+        assert_eq!(backup_size(Some(&root), "2026-12-01T10-00-00"), 10);
+        std::fs::write(root.join("old.zip"), b"12345").unwrap();
+        assert_eq!(backup_size(Some(&root), "old.zip"), 5);
+        assert_eq!(backup_size(Some(&root), "../secret"), 0);
+        assert_eq!(backup_size(None, "old.zip"), 0);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn la_restauration_utilise_l_identifiant_choisi() {
+        let dir = Path::new("/tmp/ludusavi");
+        let root = Path::new("/tmp/saves");
+        let args = restore_args(dir, root, "Hades", Some("sauvegarde-1"), false);
+        assert!(args.iter().any(|arg| arg == "--force"));
+        assert!(!args.iter().any(|arg| arg == "--preview"));
+        let backup = args.iter().position(|arg| arg == "--backup").unwrap();
+        assert_eq!(args[backup + 1], "sauvegarde-1");
+        assert_eq!(args.last().map(String::as_str), Some("Hades"));
+        let preview = restore_args(dir, root, "Hades", Some("sauvegarde-1"), true);
+        assert!(preview.iter().any(|arg| arg == "--preview"));
+        assert!(!preview.iter().any(|arg| arg == "--force"));
+    }
+
+    #[test]
+    fn la_liste_des_sauvegardes_demande_le_json() {
+        let args = backups_args(Path::new("/tmp/ludusavi"), Path::new("/tmp/saves"), "Hades");
+        assert_eq!(args[0], "--config");
+        assert!(args.iter().any(|arg| arg == "backups"));
+        assert!(args.iter().any(|arg| arg == "--api"));
+        assert!(args.iter().any(|arg| arg == "--path"));
+        assert_eq!(args.last().map(String::as_str), Some("Hades"));
+    }
+
+    #[test]
     fn la_commande_backup_n_utilise_pas_l_option_name_reservee_a_wrap() {
         let args = backup_args("Hades");
         assert_eq!(args[0], "backup");
@@ -353,7 +688,6 @@ mod tests {
             executable: "/usr/bin/ludusavi".into(),
             config_dir: "/tmp/ludusavi".into(),
             title: "Hades".into(),
-            save_root: "/tmp/saves".into(),
             pid_file: "/tmp/game.pid".into(),
         };
         let wrap = wrap_command(&spec, Path::new("/tmp/Hades.exe"), &[]);

@@ -54,6 +54,9 @@ function tabsDef() {
         textk("save_root", t("saves.root"), t("saves.rootHint"), "~/Sauvegardes"),
         `<div class="foot l"><button class="btn sec sm" id="sv-pick-root">${ic("folder")}${esc(t("saves.pickFolder"))}</button><button class="btn sec sm" id="sv-clear-root">${esc(t("saves.clear"))}</button></div>`,
         `<p class="dim">${esc(app.data.ludusaviInstalled ? t("saves.ludusaviDetected") : t("saves.ludusaviMissing"))}</p>`),
+      card(t("saves.restoreTitle"), `<p class="hint">${esc(t("saves.restoreHint"))}</p>
+        <div class="row2"><select id="sv-restore-game">${app.data.games.map((g) => `<option value="${esc(g.id)}">${esc(g.name)}</option>`).join("")}</select><button class="btn sec sm" id="sv-restore-load">${ic("refresh")}${esc(t("saves.load"))}</button></div>
+        <div id="sv-backups" class="svbackups"></div><div id="sv-preview"></div>`),
       profileCard(),
     ],
     providers: () => [providersSettings()],
@@ -124,6 +127,7 @@ function renderStats() {
   return `<div class="card"><h3>${esc(L("Vue d'ensemble", "Overview"))}</h3><div class="stats3"><div><b>${hm(total)}</b><span>${esc(L("Temps de jeu total", "Total playtime"))}</span></div><div><b>${hm(wk(0))}</b><span>${esc(L("Cette semaine", "This week"))}</span></div><div><b>${streak} ${esc(L("j", "d"))}</b><span>${esc(L("Série de jours", "Day streak"))}</span></div></div></div>
     <div class="card"><h3>${esc(t("x.weeks"))}</h3><div class="bars">${weeks.map((v, i) => `<i class="${i === 11 ? "now " : ""}${v ? "v" : ""}" style="height:${Math.max(6, (v / max) * 100)}%" title="${hm(v)}"></i>`).join("")}</div></div>
     <div class="card"><h3>${esc(L("26 dernières semaines", "Last 26 weeks"))}</h3><div class="heat">${cells.join("")}</div></div>
+    <div class="card wrappedteaser"><div><h3>Quark Wrapped</h3><p class="hint">${esc(t("wrapped.hint"))}</p></div><button class="btn" id="wrapped-open">${esc(t("wrapped.open"))}</button></div>
     <div class="card"><h3>${esc(L("Jeux les plus joués", "Most played"))}</h3>${top.map((g) => `<div class="topg"><span>${esc(g.name)}</span><i style="width:${(g.playtimeSecs / tm) * 60}%"></i><b>${hm(g.playtimeSecs)}</b></div>`).join("")}</div>`;
 }
 
@@ -256,6 +260,17 @@ function bindSettings() {
     renderSheetKeepScroll();
     toast(t("toast.saved"));
   }));
+  const svLoad = $("#sv-restore-load"); svLoad && (svLoad.onclick = () => run(async () => {
+    const id = $("#sv-restore-game")?.value;
+    const box = $("#sv-backups");
+    if (!id || !box) return;
+    box.innerHTML = `<div class="dim">${esc(t("log.loading"))}</div>`;
+    $("#sv-preview").innerHTML = "";
+    const entries = await invoke("ludusavi_backups", { id });
+    app.svBackups = { id, entries };
+    renderSaveBackups();
+  }));
+  const wrappedOpen = $("#wrapped-open"); wrappedOpen && (wrappedOpen.onclick = () => run(openWrapped));
   const rr = $("#rt-redo"); rr && (rr.onclick = () => run(async () => { app.runtimes = await invoke("list_runtimes"); renderSheetKeepScroll(); }));
   const bindMaint = () => {
     const box = $("#maint"); if (!box) return;

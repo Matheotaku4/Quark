@@ -1,6 +1,8 @@
 "use strict";
 // Gestionnaire des builds Proton installés par Quark.
 
+const WT_VERBS = ["corefonts", "vcrun2022", "dotnet48", "d3dx9", "xact", "faudio", "dxvk", "vkd3d"];
+
 function protonRows() {
   const rows = app.proton.rows || [];
   return rows
@@ -43,15 +45,38 @@ function renderProtonManager() {
   }
 }
 
+function winetricksBox() {
+  const games = app.data?.games || [];
+  const options = games.map((g) => `<option value="${esc(g.id)}">${esc(g.name)}</option>`).join("");
+  return `<div class="wt" id="wt-box"><h3>${esc(t("wt.title"))}</h3><p class="hint">${esc(t("wt.hint"))}</p>
+    <p class="hint" id="wt-status"></p>
+    <div class="row2"><select id="wt-game" aria-label="${esc(t("wt.game"))}">${options || `<option value="">${esc(t("wt.noGame"))}</option>`}</select><input id="wt-custom" type="text" placeholder="${esc(t("wt.custom"))}" spellcheck="false"></div>
+    <div class="chips" id="wt-verbs">${WT_VERBS.map((verb) => `<button type="button" class="chip" data-wt-verb="${verb}">${verb}</button>`).join("")}</div>
+    <div class="foot l"><button class="btn sm" id="wt-run">${ic("play")}${esc(t("wt.run"))}</button></div>
+    <pre class="logbox" id="wt-log">${esc(t("wt.logEmpty"))}</pre></div>`;
+}
+
+function winetricksStatus(status) {
+  const line = $("#wt-status");
+  const button = $("#wt-run");
+  if (!line) return;
+  if (!status?.installed) line.textContent = t("wt.missing");
+  else if (!status.wine) line.textContent = `${status.path} · ${t("wt.noWine")}`;
+  else line.textContent = `${status.path} · ${status.wine}`;
+  // Le Wine du runtime Proton suffit : ne bloque pas sur le Wine système.
+  if (button) button.disabled = !status?.installed || !app.data?.games?.length;
+}
+
 function protonManagerModal() {
   app.proton.busy = false;
   app.proton.error = null;
-  modal(`<h2>${ic("wine")}${esc(t("proton.title"))}</h2><p class="desc">${esc(t("proton.hint"))}</p><div class="tools" id="proton-rows">${protonRows()}</div><p class="hint" id="proton-progress"></p>${app.proton.error ? `<p class="err">${esc(app.proton.error)}</p>` : ""}<div class="foot"><button class="btn sec" data-act="close">${esc(t("x.close"))}</button></div>`);
+  modal(`<h2>${ic("wine")}${esc(t("proton.title"))}</h2><p class="desc">${esc(t("proton.hint"))}</p><div class="tools" id="proton-rows">${protonRows()}</div><p class="hint" id="proton-progress"></p>${app.proton.error ? `<p class="err">${esc(app.proton.error)}</p>` : ""}${winetricksBox()}<div class="foot"><button class="btn sec" data-act="close">${esc(t("x.close"))}</button></div>`);
   bindProtonManager();
   run(async () => {
     const data = await invoke("proton_manager_status");
     app.proton.rows = data.rows || [];
     renderProtonManager();
+    winetricksStatus(await invoke("winetricks_status"));
   });
 }
 
@@ -66,6 +91,28 @@ function bindProtonManager() {
     const remove = event.target.closest("[data-proton-remove]");
     if (remove) return protonRemove(remove.dataset.protonRemove);
   };
+  $$("[data-wt-verb]").forEach((button) => (button.onclick = () => button.classList.toggle("on")));
+  const wtRun = $("#wt-run");
+  if (wtRun) wtRun.onclick = () => run(async () => {
+    const id = $("#wt-game")?.value;
+    if (!id) return toast(t("wt.noGame"), true);
+    const verbs = $$("[data-wt-verb].on").map((button) => button.dataset.wtVerb);
+    const custom = ($("#wt-custom")?.value || "").split(/[\s,]+/).filter(Boolean);
+    if (!verbs.length && !custom.length) return toast(t("wt.chooseVerbs"), true);
+    const log = $("#wt-log");
+    wtRun.disabled = true;
+    if (log) log.textContent = t("wt.running");
+    try {
+      const text = await invoke("winetricks_run", { id, verbs: [...verbs, ...custom] });
+      if (log) log.textContent = text || t("wt.done");
+      toast(t("wt.done"));
+    } catch (error) {
+      if (log) log.textContent = String(error);
+      toast(String(error), true);
+    } finally {
+      wtRun.disabled = false;
+    }
+  });
 }
 
 async function protonInstall(id) {

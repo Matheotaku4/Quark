@@ -762,7 +762,6 @@ mod tests {
             executable: "/usr/bin/ludusavi".into(),
             config_dir: "/tmp/ludusavi".into(),
             title: "Hades".into(),
-            save_root: "/tmp/saves".into(),
             pid_file: "/tmp/game.pid".into(),
         };
         let cmd = crate::ludusavi::wrap_command(

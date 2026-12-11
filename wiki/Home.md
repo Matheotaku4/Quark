@@ -23,27 +23,17 @@ repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
 | **First launch** | **Home** |
 | ![Welcome guide](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/onboarding-en.png) | ![Quark home](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/home-en.png) |
 
-## What's new in 2.5.2
+## What's new in 2.6.0
 
-- **Safer profile import.** An imported profile can no longer add a pre-launch
-  script, a wrapper or a dangerous environment variable. Quark keeps your local
-  values and tells you how many launch settings it ignored. The profile still
-  carries settings, saved views, statuses, notes, favorites, tags and playtime.
-- **Pre-launch script limit.** The script has a 15-second deadline; Quark stops
-  its process group and starts the game anyway. Its output goes to
-  `session.log`.
-- **Epic sign-in at launch.** Quark asks Legendary for the ephemeral Epic
-  parameters and passes them to games that need an account. The token never
-  appears in a log or an error message.
-- **`quark launch` parity.** The command now uses the same launch path as the
-  window: Epic prefix, cloud sync, Ludusavi, pre-launch script and Epic
-  parameters.
-- **Clearer Proton message.** Without a managed Proton build, Quark now asks you
-  to open the Proton manager instead of mentioning Steam folders.
-- **Ludusavi manifest warning.** A missing `manifest.yaml` is reported once, so
-  you know why a known game is not backed up.
-- **Image address check.** Custom artwork URLs must be public HTTPS addresses;
-  `http://`, localhost and private IPs are refused.
+- **Guided save restore.** **Settings → Saves** lists the Ludusavi backups of a
+  game, previews the files and restores the chosen backup after confirmation.
+- **Complete mod manager.** Install Thunderstore, GameBanana and Nexus Mods,
+  enable or disable an installed mod, remove it cleanly and see files shared by
+  several mods.
+- **Quark Wrapped.** An annual recap of local playtime, top games, genre, best
+  day, longest session and monthly bars, with a year selector.
+- **Winetricks.** The Proton manager runs common or custom Winetricks verbs on a
+  game prefix, using the Proton runtime Wine or the system Wine.
 
 ## Where to start
 

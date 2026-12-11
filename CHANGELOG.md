@@ -3,6 +3,55 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [2.6.0] - 2026-12-11
+
+### Ajouté
+
+- **Restauration guidée des sauvegardes.** Réglages → Sauvegardes liste les
+  sauvegardes Ludusavi d'un jeu avec leur date et leur taille. Un aperçu montre
+  les fichiers concernés, puis la restauration demande confirmation. La
+  commande utilise `restore --backup` avec l'identifiant choisi.
+- **Mods complets.** L'onglet Mods installe les archives Thunderstore,
+  GameBanana et Nexus Mods, avec les dépendances Thunderstore. La liste des
+  mods installés permet de les activer, de les désactiver sans supprimer leurs
+  fichiers, de les désinstaller et de repérer les fichiers fournis par
+  plusieurs mods. Un mod désactivé est déplacé sous `.quark-mods/disabled/`.
+- **Quark Wrapped.** Les statistiques ouvrent un bilan annuel : temps de jeu,
+  sessions, jeux, jours joués, meilleure série, top 5, genre favori, meilleur
+  jour, plus longue session et barres mensuelles. L'année est choisie dans
+  l'écran et tout reste local.
+- **Winetricks.** Le gestionnaire Proton propose des verbes courants et un
+  verbe personnalisé sur le préfixe d'un jeu. Quark utilise le Wine du runtime
+  Proton du jeu, sinon le Wine du système, et refuse un verbe qui ressemble à
+  une option.
+
+### Modifié
+
+- **Restauration Ludusavi.** L'aperçu ne passe pas `--force` ; seule la
+  restauration confirmée l'ajoute, avec `--no-cloud-sync`.
+- **Téléchargement des mods.** GameBanana et Nexus passent par le même chemin
+  d'installation que Thunderstore au lieu de laisser une archive dans le
+  dossier du jeu.
+- **Manifestes de mods.** Le champ `enabled` est ajouté ; un manifeste écrit
+  avant 2.6.0 reste actif.
+
+### Sécurité
+
+- **Verbes Winetricks validés.** Un verbe est limité à 64 caractères, sans
+  espace ni tiret initial ; huit verbes au maximum par opération. Quark ne
+  télécharge pas Winetricks lui-même.
+- **Fichiers désactivés confinés.** Un chemin de manifeste ne peut pas sortir
+  du dossier du jeu ni traverser un lien symbolique. Une archive de mod ne peut
+  pas écrire dans `.quark-mods`, et chaque redirection de téléchargement est
+  validée avant d'être suivie.
+
+### Tests
+
+- Lecture des sauvegardes JSON, ordre des arguments de restauration et aperçu
+  sans `--force`, activation puis réactivation d'un mod, désinstallation,
+  agrégation du Wrapped, validation des verbes Winetricks et journal d'un faux
+  Winetricks.
+
 ## [2.5.2] - 2026-12-11
 
 ### Sécurité
