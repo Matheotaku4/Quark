@@ -2474,30 +2474,24 @@ fn toggle_main_window(app: &AppHandle) {
     }
 }
 
+/// Affiche la fenêtre principale, ou la reconstruit après sa destruction dans
+/// la zone de notification. La fenêtre n'existe pas dans `tauri.conf.json` :
+/// elle est toujours créée par le code, avec la même configuration.
 fn show_main_window(app: &AppHandle) -> Result<(), String> {
     if let Some(window) = app.get_webview_window("main") {
-        window.show().map_err(|error| error.to_string())?;
+        let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();
         return Ok(());
     }
-    let config = app
-        .config()
-        .app
-        .windows
-        .iter()
-        .find(|window| window.label == "main")
-        .cloned()
-        .ok_or_else(|| "Configuration de la fenêtre principale introuvable.".to_string())?;
-    let window = tauri::WebviewWindowBuilder::from_config(app, &config)
-        .map_err(|error| error.to_string())?
-        .build()
-        .map_err(|error| error.to_string())?;
-    let icon =
-        tauri::image::Image::new_owned(include_bytes!("../icons/icon.rgba").to_vec(), 128, 128);
-    let _ = window.set_icon(icon);
-    window.show().map_err(|error| error.to_string())?;
-    let _ = window.set_focus();
+    create_main_window(app).map_err(|error| error.to_string())?;
+    if let Some(window) = app.get_webview_window("main") {
+        let icon =
+            tauri::image::Image::new_owned(include_bytes!("../icons/icon.rgba").to_vec(), 128, 128);
+        let _ = window.set_icon(icon);
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
     Ok(())
 }
 
@@ -3541,22 +3535,8 @@ fn is_wayland_session() -> bool {
 }
 
 #[cfg(target_os = "linux")]
-fn configure_wayland_rendering(rounded: bool) {
+fn configure_wayland_rendering() {
     if !is_wayland_session() {
-        return;
-    }
-    if rounded {
-        // Coins arrondis = surface transparente. Les replis DMA-BUF désactivés
-        // peignent un fond opaque noir dans les coins : on garde donc le chemin
-        // accéléré. Chez NVIDIA, le premier correctif documenté est de couper
-        // la synchronisation explicite, qui déconnecte KWin avec « Error 71 ».
-        // Ce mode reste expérimental et uniquement activé par l'utilisateur.
-        if Path::new("/proc/driver/nvidia/version").is_file()
-            && std::env::var_os("__NV_DISABLE_EXPLICIT_SYNC").is_none()
-        {
-            // SAFETY: called before GTK or any other thread starts.
-            unsafe { std::env::set_var("__NV_DISABLE_EXPLICIT_SYNC", "1") };
-        }
         return;
     }
     // WebKitGTK's DMA-BUF renderer and accelerated compositing both rely on
@@ -3573,16 +3553,9 @@ fn configure_wayland_rendering(rounded: bool) {
     }
 }
 
-/// Crée la fenêtre principale. La transparence est une propriété de création :
-/// la basculer demande un redémarrage de Quark. Un échec de création avec
-/// transparence retombe sur une fenêtre opaque plutôt que de bloquer le
-/// démarrage.
-fn create_main_window(app: &mut tauri::App, transparent: bool) -> tauri::Result<()> {
-    let background = if transparent {
-        Color(0, 0, 0, 0)
-    } else {
-        Color(0, 0, 0, 255)
-    };
+/// Crée la fenêtre principale, opaque et carrée. La même fonction sert au
+/// démarrage et à la réouverture depuis la zone de notification.
+fn create_main_window(app: &AppHandle) -> tauri::Result<()> {
     WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
         .title("Quark")
         .inner_size(1360.0, 860.0)
@@ -3591,9 +3564,9 @@ fn create_main_window(app: &mut tauri::App, transparent: bool) -> tauri::Result<
         .resizable(true)
         .decorations(false)
         .shadow(false)
-        .transparent(transparent)
+        .transparent(false)
         .theme(Some(tauri::Theme::Dark))
-        .background_color(background)
+        .background_color(Color(0, 0, 0, 255))
         .build()?;
     Ok(())
 }
@@ -3653,9 +3626,7 @@ fn main() {
         println!("       quark list");
         println!("       quark launch <jeu>");
         println!("       quark --doctor");
-        println!(
-            "Options : --help, --version, --doctor, --demo, --demo-empty, --deck, --no-rounded"
-        );
+        println!("Options : --help, --version, --doctor, --demo, --demo-empty, --deck");
         return;
     }
     if let Some(code) = cli_main(&args) {
@@ -3671,17 +3642,17 @@ fn main() {
     }
     let empty = args.iter().any(|arg| arg == "--demo-empty");
     let demo_root = demo.then(|| std::env::temp_dir().join("quark-tauri-demo"));
-    let library = match &demo_root {
+    let mut library = match &demo_root {
         Some(root) => demo_library(root, !empty),
         None => Library::load(),
     };
-    // `--no-rounded` et `QUARK_NO_ROUNDING=1` permettent de récupérer un
-    // affichage carré si une surface transparente casse le rendu Wayland.
-    let window_transparent = library.settings.rounded_corners
-        && !args.iter().any(|argument| argument == "--no-rounded")
-        && std::env::var_os("QUARK_NO_ROUNDING").is_none();
+    // Steam garde le temps de jeu dans localconfig.vdf. Il est recopié au
+    // démarrage pour que les jeux importés n'affichent plus 0 h.
+    if demo_root.is_none() && steamlib::sync_playtime(&mut library) {
+        let _ = library.save();
+    }
     #[cfg(target_os = "linux")]
-    configure_wayland_rendering(window_transparent);
+    configure_wayland_rendering();
     quark::i18n::set_language(library.settings.ui_language);
     let tray_visible = Arc::new(AtomicBool::new(library.settings.tray_icon));
     let state = AppState {
@@ -3847,13 +3818,8 @@ fn main() {
             features::save_doctor_report,
         ])
         .setup(move |app| {
-            if let Err(error) = create_main_window(app, window_transparent) {
-                if window_transparent {
-                    eprintln!("Fenêtre transparente impossible ({error}), repli opaque.");
-                }
-                if let Err(fallback) = create_main_window(app, false) {
-                    return Err(fallback.into());
-                }
+            if let Err(error) = create_main_window(app.handle()) {
+                return Err(error.into());
             }
             update::cleanup_stale();
             update::cleanup_archives(&config::data_dir().join("updates"));

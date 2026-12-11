@@ -37,7 +37,7 @@ const EXTRA_I18N = {
     "onboarding.language": "Langue", "onboarding.theme": "Thème", "onboarding.start": "Page d'ouverture", "onboarding.install": "Dossier des jeux de boutique",
     "onboarding.autoUpdate": "Vérifier les mises à jour",
     "onboarding.finish": "Commencer", "onboarding.skip": "Plus tard",
-    "whatsnew.title": "Nouveautés", "whatsnew.body": "Cette version restaure les images de la boutique, des médias et des illustrations. La recherche par extensions est désormais opt-in : aucune extension ni aucun site n'est installé par défaut.",
+    "whatsnew.title": "Nouveautés", "whatsnew.body": "Cette version rétablit l'ouverture depuis la zone de notification, importe le temps de jeu Steam et remplit les images des jeux Steam. Les coins arrondis sont retirés : la fenêtre reste carrée.",
     "batch.selected": "{n} sélectionné(s)", "batch.remove": "Retirer la sélection", "batch.removeBody": "Retirer {n} jeu(x) de la bibliothèque ? Les fichiers ne sont pas supprimés.", "remove.batchNote": "Les dossiers des jeux ne sont pas supprimés.",
     "batch.clear": "Tout désélectionner",
     "settings.providers": "Boutiques & outils",
@@ -82,7 +82,7 @@ const EXTRA_I18N = {
     "onboarding.language": "Language", "onboarding.theme": "Theme", "onboarding.start": "Startup page", "onboarding.install": "Store games folder",
     "onboarding.autoUpdate": "Check for updates",
     "onboarding.finish": "Get started", "onboarding.skip": "Later",
-    "whatsnew.title": "What's new", "whatsnew.body": "This release restores store, media and artwork images. Search extensions are now opt-in: no extension or site is installed by default.",
+    "whatsnew.title": "What's new", "whatsnew.body": "This release restores opening from the notification area, imports Steam playtime and fills Steam game artwork. Rounded corners are removed: the window stays square.",
     "batch.selected": "{n} selected", "batch.remove": "Remove selection", "batch.removeBody": "Remove {n} game(s) from the library? Files are not deleted.", "remove.batchNote": "Game folders are not deleted.",
     "batch.clear": "Clear selection",
     "settings.providers": "Stores & tools",
@@ -127,7 +127,7 @@ const EXTRA_I18N = {
     "onboarding.language": "Idioma", "onboarding.theme": "Tema", "onboarding.start": "Página inicial", "onboarding.install": "Carpeta de juegos de tienda",
     "onboarding.autoUpdate": "Buscar actualizaciones",
     "onboarding.finish": "Empezar", "onboarding.skip": "Más tarde",
-    "whatsnew.title": "Novedades", "whatsnew.body": "Esta versión restaura las imágenes de la tienda, los medios y las ilustraciones. Las extensiones de búsqueda son opcionales: ninguna extensión ni sitio se instala por defecto.",
+    "whatsnew.title": "Novedades", "whatsnew.body": "Esta versión restaura la apertura desde el área de notificación, importa el tiempo de juego de Steam y rellena las imágenes de los juegos de Steam. Se quitan las esquinas redondeadas: la ventana sigue cuadrada.",
     "batch.selected": "{n} seleccionado(s)", "batch.remove": "Quitar selección", "batch.removeBody": "¿Quitar {n} juego(s) de la biblioteca? Los archivos no se eliminan.", "remove.batchNote": "Las carpetas de los juegos no se eliminan.",
     "batch.clear": "Deseleccionar todo",
     "settings.providers": "Tiendas y herramientas",
@@ -173,7 +173,7 @@ const EXTRA_I18N = {
     "onboarding.language": "Sprache", "onboarding.theme": "Design", "onboarding.start": "Startseite", "onboarding.install": "Ordner für Store-Spiele",
     "onboarding.autoUpdate": "Nach Updates suchen",
     "onboarding.finish": "Loslegen", "onboarding.skip": "Später",
-    "whatsnew.title": "Neuigkeiten", "whatsnew.body": "Diese Version stellt Store-, Medien- und Artwork-Bilder wieder her. Suchextensions sind jetzt optional: Weder eine Extension noch eine Seite wird standardmäßig installiert.",
+    "whatsnew.title": "Neuigkeiten", "whatsnew.body": "Diese Version stellt das Öffnen aus dem Infobereich wieder her, importiert die Steam-Spielzeit und ergänzt die Bilder der Steam-Spiele. Abgerundete Ecken werden entfernt: Das Fenster bleibt eckig.",
     "batch.selected": "{n} ausgewählt", "batch.remove": "Auswahl entfernen", "batch.removeBody": "{n} Spiel(e) aus der Bibliothek entfernen? Dateien werden nicht gelöscht.", "remove.batchNote": "Die Spielordner werden nicht gelöscht.",
     "batch.clear": "Auswahl aufheben",
     "settings.providers": "Stores & Werkzeuge",
@@ -219,7 +219,7 @@ const EXTRA_I18N = {
     "onboarding.language": "Idioma", "onboarding.theme": "Tema", "onboarding.start": "Página inicial", "onboarding.install": "Pasta dos jogos de loja",
     "onboarding.autoUpdate": "Verificar atualizações",
     "onboarding.finish": "Começar", "onboarding.skip": "Depois",
-    "whatsnew.title": "Novidades", "whatsnew.body": "Esta versão restaura as imagens da loja, das mídias e das artes. As extensões de pesquisa são opcionais: nenhuma extensão nem site é instalado por predefinição.",
+    "whatsnew.title": "Novidades", "whatsnew.body": "Esta versão repõe a abertura a partir da área de notificação, importa o tempo de jogo Steam e completa as imagens dos jogos Steam. Os cantos arredondados são removidos: a janela fica quadrada.",
     "batch.selected": "{n} selecionado(s)", "batch.remove": "Remover seleção", "batch.removeBody": "Remover {n} jogo(s) da biblioteca? Os arquivos não são excluídos.", "remove.batchNote": "As pastas dos jogos não são apagadas.",
     "batch.clear": "Limpar seleção",
     "settings.providers": "Lojas e ferramentas",
@@ -950,12 +950,11 @@ Object.assign(I18N.de, { "saves.locked": "gesperrt", "saves.bytes": "B", "saves.
 Object.assign(I18N.pt, { "saves.locked": "bloqueada", "saves.bytes": "B", "saves.kb": "KB", "saves.mb": "MB", "wrapped.daysUnit": "dias" });
 Object.assign(I18N.ru, { "saves.locked": "заблокирована", "saves.bytes": "Б", "saves.kb": "КБ", "saves.mb": "МБ", "wrapped.daysUnit": "дней" });
 
-// 2.6.2 : aide au lancement, instantané et export de sauvegarde, coins arrondis.
+// 2.6.2 : aide au lancement, instantané et export de sauvegarde.
 Object.assign(I18N.fr, {
   "saves.export": "Exporter", "saves.exported": "Sauvegarde exportée : {path}",
   "saves.restoreConfirm": "Un instantané des sauvegardes actuelles est créé, puis cette sauvegarde est restaurée. Continuer ?",
   "launch.helpTitle": "Le lancement n'a pas abouti", "launch.helpHint": "Vérifie le journal, le runtime Proton et l'anti-triche. Ces pistes couvrent la plupart des échecs sous Linux.", "launch.helpLog": "Ouvrir le journal", "launch.helpVerify": "Vérifier le jeu", "launch.helpProton": "Gestionnaire Proton", "launch.helpProtonDB": "Voir sur ProtonDB", "launch.helpClose": "Fermer",
-  "settings.rounded": "Coins arrondis de la fenêtre", "settings.roundedHint": "Expérimental, redémarrage requis. Sur Wayland avec NVIDIA, des coins noirs ou un rendu incomplet sont possibles ; l'option --no-rounded rétablit un affichage carré.", "settings.roundedRestart": "Redémarre Quark pour appliquer les coins arrondis.",
   "settings.saveSummary": "Résumé de sauvegarde en fin de session", "settings.saveSummaryHint": "Désactivé par défaut. La sauvegarde reste automatique.",
   "add.adding": "Ajout…", "add.autoArtHint": "Les images sont téléchargées automatiquement pendant l'ajout.", "artwork.filled": "{n} jeu(x) complété(s) avec des images."
 });
@@ -963,7 +962,6 @@ Object.assign(I18N.en, {
   "saves.export": "Export", "saves.exported": "Save exported: {path}",
   "saves.restoreConfirm": "A snapshot of the current saves is created, then this backup is restored. Continue?",
   "launch.helpTitle": "The launch did not succeed", "launch.helpHint": "Check the log, the Proton runtime and the anti-cheat. These causes cover most failures on Linux.", "launch.helpLog": "Open the log", "launch.helpVerify": "Check the game", "launch.helpProton": "Proton manager", "launch.helpProtonDB": "View on ProtonDB", "launch.helpClose": "Close",
-  "settings.rounded": "Rounded window corners", "settings.roundedHint": "Experimental, restart required. On Wayland with NVIDIA, black corners or an incomplete render are possible; --no-rounded restores square corners.", "settings.roundedRestart": "Restart Quark to apply rounded corners.",
   "settings.saveSummary": "Save summary after a session", "settings.saveSummaryHint": "Off by default. Saving stays automatic.",
   "add.adding": "Adding…", "add.autoArtHint": "Artwork is downloaded automatically during the add.", "artwork.filled": "{n} game(s) filled with artwork."
 });
@@ -971,7 +969,6 @@ Object.assign(I18N.es, {
   "saves.export": "Exportar", "saves.exported": "Partida exportada: {path}",
   "saves.restoreConfirm": "Se crea una instantánea de las partidas actuales y luego se restaura esta copia. ¿Continuar?",
   "launch.helpTitle": "El lanzamiento no ha funcionado", "launch.helpHint": "Revisa el registro, el runtime de Proton y el anti-trampas. Estas causas cubren la mayoría de los fallos en Linux.", "launch.helpLog": "Abrir el registro", "launch.helpVerify": "Comprobar el juego", "launch.helpProton": "Gestor de Proton", "launch.helpProtonDB": "Ver en ProtonDB", "launch.helpClose": "Cerrar",
-  "settings.rounded": "Esquinas redondeadas de la ventana", "settings.roundedHint": "Experimental, requiere reinicio. En Wayland con NVIDIA pueden aparecer esquinas negras o un renderizado incompleto; --no-rounded restaura las esquinas cuadradas.", "settings.roundedRestart": "Reinicia Quark para aplicar las esquinas redondeadas.",
   "settings.saveSummary": "Resumen de partida al terminar la sesión", "settings.saveSummaryHint": "Desactivado por defecto. La copia sigue siendo automática.",
   "add.adding": "Añadiendo…", "add.autoArtHint": "Las imágenes se descargan automáticamente durante el alta.", "artwork.filled": "{n} juego(s) completado(s) con imágenes."
 });
@@ -979,7 +976,6 @@ Object.assign(I18N.de, {
   "saves.export": "Exportieren", "saves.exported": "Spielstand exportiert: {path}",
   "saves.restoreConfirm": "Zuerst wird ein Schnappschuss der aktuellen Spielstände erstellt, dann wird diese Sicherung wiederhergestellt. Fortfahren?",
   "launch.helpTitle": "Der Start ist fehlgeschlagen", "launch.helpHint": "Prüfe das Protokoll, die Proton-Laufzeit und den Anti-Cheat. Diese Ursachen decken die meisten Fehler unter Linux ab.", "launch.helpLog": "Protokoll öffnen", "launch.helpVerify": "Spiel prüfen", "launch.helpProton": "Proton-Verwaltung", "launch.helpProtonDB": "Auf ProtonDB ansehen", "launch.helpClose": "Schließen",
-  "settings.rounded": "Abgerundete Fensterecken", "settings.roundedHint": "Experimentell, Neustart nötig. Unter Wayland mit NVIDIA sind schwarze Ecken oder eine unvollständige Darstellung möglich; --no-rounded stellt eckige Ecken wieder her.", "settings.roundedRestart": "Starte Quark neu, um die abgerundeten Ecken anzuwenden.",
   "settings.saveSummary": "Spielstand-Zusammenfassung nach einer Sitzung", "settings.saveSummaryHint": "Standardmäßig aus. Das Speichern bleibt automatisch.",
   "add.adding": "Wird hinzugefügt…", "add.autoArtHint": "Die Bilder werden beim Hinzufügen automatisch geladen.", "artwork.filled": "{n} Spiel(e) mit Bildern ergänzt."
 });
@@ -987,7 +983,6 @@ Object.assign(I18N.pt, {
   "saves.export": "Exportar", "saves.exported": "Save exportado: {path}",
   "saves.restoreConfirm": "É criado um instantâneo dos saves atuais e depois esta cópia é restaurada. Continuar?",
   "launch.helpTitle": "O lançamento não funcionou", "launch.helpHint": "Verifica o registo, o runtime Proton e o anti-cheat. Estas causas cobrem a maioria das falhas no Linux.", "launch.helpLog": "Abrir o registo", "launch.helpVerify": "Verificar o jogo", "launch.helpProton": "Gestor Proton", "launch.helpProtonDB": "Ver no ProtonDB", "launch.helpClose": "Fechar",
-  "settings.rounded": "Cantos arredondados da janela", "settings.roundedHint": "Experimental, requer reinício. No Wayland com NVIDIA, cantos pretos ou uma renderização incompleta são possíveis; --no-rounded repõe os cantos quadrados.", "settings.roundedRestart": "Reinicia o Quark para aplicar os cantos arredondados.",
   "settings.saveSummary": "Resumo do save no fim de uma sessão", "settings.saveSummaryHint": "Desativado por predefinição. O save continua automático.",
   "add.adding": "A adicionar…", "add.autoArtHint": "As imagens são transferidas automaticamente durante a adição.", "artwork.filled": "{n} jogo(s) completado(s) com imagens."
 });
@@ -995,7 +990,6 @@ Object.assign(I18N.ru, {
   "saves.export": "Экспорт", "saves.exported": "Сохранение экспортировано: {path}",
   "saves.restoreConfirm": "Сначала создаётся снимок текущих сохранений, затем восстанавливается эта копия. Продолжить?",
   "launch.helpTitle": "Запуск не удался", "launch.helpHint": "Проверь журнал, рантайм Proton и античит. Эти причины покрывают большинство сбоев в Linux.", "launch.helpLog": "Открыть журнал", "launch.helpVerify": "Проверить игру", "launch.helpProton": "Менеджер Proton", "launch.helpProtonDB": "Посмотреть на ProtonDB", "launch.helpClose": "Закрыть",
-  "settings.rounded": "Скруглённые углы окна", "settings.roundedHint": "Экспериментально, нужен перезапуск. В Wayland с NVIDIA возможны чёрные углы или неполный рендер; --no-rounded возвращает прямые углы.", "settings.roundedRestart": "Перезапусти Quark, чтобы применить скруглённые углы.",
   "settings.saveSummary": "Сводка сохранения после сеанса", "settings.saveSummaryHint": "Отключено по умолчанию. Сохранение остаётся автоматическим.",
   "add.adding": "Добавление…", "add.autoArtHint": "Изображения загружаются автоматически при добавлении.", "artwork.filled": "Изображения добавлены для {n} игр(ы)."
 });

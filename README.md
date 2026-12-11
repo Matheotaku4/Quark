@@ -12,7 +12,7 @@ API key.
 
 <p align="center"><sub>Home: continue playing, browse the library, launch in one click.</sub></p>
 
-**Version 2.7.0** · **Linux x86_64** · **MIT licence**
+**Version 2.8.0** · **Linux x86_64** · **MIT licence**
 
 **Website:** [matheotaku4.github.io/Quark](https://matheotaku4.github.io/Quark/) ·
 **Documentation:** [GitHub Wiki](https://github.com/Matheotaku4/Quark/wiki) ·
@@ -35,30 +35,19 @@ Russian. Screenshots use English and Steam artwork.
 | **First launch:** language, theme and startup page | **Home:** continue playing and browse the library |
 | ![Welcome guide](docs/images/onboarding-en.png) | ![Quark home page](docs/images/home-en.png) |
 
-## What's new in 2.7.0
+## What's new in 2.8.0
 
-- **Pre-launch checks and failure help.** Quark checks the executable, the save
-  folder, the prefix and Steam before starting a game. When a launch fails or a
-  game stops within 20 seconds, one dialog offers the log, the game check, the
-  Proton manager and ProtonDB.
-- **Saves without regret.** A restore first creates a snapshot of the current
-  saves and refuses to continue if that snapshot fails. Every listed backup can
-  also be exported as a ZIP to a folder you choose.
-- **Complete Steam sessions.** Installed Steam games now contribute their
-  playtime and sessions to Quark, including games launched from the terminal.
-  Steam stays the owner of the process and no account or Web API key is used.
-- **Automatic artwork.** Adding a game waits for its artwork and closes in one
-  step; no separate image page. At startup, after a Steam import and after a
-  folder scan, Quark fills every cover that is still missing. The artwork picker
-  now offers up to 30 images.
-- **Optional rounded corners.** A new setting rounds the window corners on
-  Wayland, including KWin and NVIDIA. It is off by default, needs a restart and
-  falls back to square corners with `--no-rounded` or `QUARK_NO_ROUNDING=1`.
-- **Save summary notification.** A new setting, off by default, shows the save
-  name, size and time in a desktop notification at the end of a session.
-- **Local achievement packs.** A game's `achievements.ini` or a Goldberg
-  `achievements.json` now shows its icons and the unlocks saved by the emulator
-  in the Proton prefix; finished achievements are marked as finished.
+- **Tray reopen fixed.** Closing Quark to the notification area now rebuilds the
+  window: left click on the icon or **Open Quark** works again. Starting Quark a
+  second time shows the existing window too.
+- **Steam playtime imported.** Quark reads the playtime and last launch that
+  Steam stores locally, then fills 0 h entries at import and at every start. No
+  account or Web API key is used.
+- **Steam artwork filled.** After a Steam import, Quark downloads every missing
+  cover, hero, logo and icon from the AppID. Each game is saved and shown as
+  soon as its images are ready.
+- **Square window.** The experimental rounded corners are removed. The window is
+  always opaque, with square corners on every desktop.
 
 ## What's new in 2.6.0
 
@@ -232,27 +221,27 @@ open pages in your browser.
 
 ### AppImage
 
-Download `quark-2.7.0-linux-x86_64.AppImage` and its `.sha256` file from the
+Download `quark-2.8.0-linux-x86_64.AppImage` and its `.sha256` file from the
 [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
 verify and run it:
 
 ```bash
-sha256sum -c quark-2.7.0-linux-x86_64.AppImage.sha256
-chmod +x quark-2.7.0-linux-x86_64.AppImage
-./quark-2.7.0-linux-x86_64.AppImage
+sha256sum -c quark-2.8.0-linux-x86_64.AppImage.sha256
+chmod +x quark-2.8.0-linux-x86_64.AppImage
+./quark-2.8.0-linux-x86_64.AppImage
 ```
 
 Quark updates the AppImage in place from its update dialog, then restarts.
 
 ### Release archive
 
-Download `quark-2.7.0-linux-x86_64.tar.gz` and its `.sha256` file from the
+Download `quark-2.8.0-linux-x86_64.tar.gz` and its `.sha256` file from the
 [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
 verify and unpack it:
 
 ```bash
-sha256sum -c quark-2.7.0-linux-x86_64.tar.gz.sha256
-tar -xzf quark-2.7.0-linux-x86_64.tar.gz
+sha256sum -c quark-2.8.0-linux-x86_64.tar.gz.sha256
+tar -xzf quark-2.8.0-linux-x86_64.tar.gz
 ./quark/quark
 ```
 
