@@ -3243,16 +3243,15 @@ fn demo_library(root: &Path, with_games: bool) -> Library {
 /// locales. Elle force la liste virtuelle et donne un temps d'ouverture de
 /// fiche réaliste sans toucher à la configuration de l'utilisateur.
 fn perf_library(root: &Path) -> Library {
+    const PERF_GAMES: usize = 600;
     let mut library = demo_library(root, true);
     let originals = library.games.clone();
-    let mut games = Vec::with_capacity(originals.len() * 100);
-    for round in 0..100 {
-        for (index, game) in originals.iter().enumerate() {
-            let mut copy = game.clone();
-            copy.id = format!("perf-{round}-{index}");
-            copy.name = format!("{} {}", game.name, round * originals.len() + index + 1);
-            games.push(copy);
-        }
+    let mut games = Vec::with_capacity(PERF_GAMES);
+    for index in 0..PERF_GAMES {
+        let mut copy = originals[index % originals.len()].clone();
+        copy.id = format!("perf-{index}");
+        copy.name = format!("{} {}", copy.name, index + 1);
+        games.push(copy);
     }
     library.games = games;
     library.provider_library.games.clear();
