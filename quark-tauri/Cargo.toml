@@ -11,6 +11,7 @@ publish = false
 # Cœur métier partagé, sans dépendance graphique.
 quark = { path = ".." }
 tauri = "2"
+tauri-plugin-dialog = "2"
 tauri-plugin-global-shortcut = "2"
 ksni = { version = "0.3", default-features = false, features = ["blocking", "async-io"] }
 tauri-runtime = "2"

@@ -3,7 +3,7 @@
 //! HowLongToBeat, ProtonDB), disque et mises à jour.
 
 use super::{autostart, game_dto, lock, persist, AppState, GameDto};
-use quark::config::{Game, Settings};
+use quark::config::{Game, ProtonMode, Settings};
 use quark::{
     artwork, disk, extensions, howlongtobeat, ludusavi, maintenance, news, proton, protondb, stats,
     update, winetricks,
@@ -12,6 +12,7 @@ use serde::Serialize;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Emitter, State};
+use tauri_plugin_dialog::DialogExt;
 
 /// Fusionne `patch` dans `target` clé par clé (les sous-objets sont remplacés
 /// en entier : l'interface renvoie toujours l'objet complet).
@@ -159,11 +160,10 @@ fn game_defaults(settings: &Settings) -> Value {
     })
 }
 
-#[tauri::command]
-pub fn get_game_raw(state: State<'_, AppState>, id: String) -> Result<Value, String> {
+fn game_raw_value(state: &AppState, id: &str) -> Result<Value, String> {
     let library = lock(&state.library);
     let game = library
-        .get(&id)
+        .get(id)
         .ok_or_else(|| "Jeu introuvable".to_string())?;
     let mut value = serde_json::to_value(game.effective(&library.settings))
         .map_err(|error| error.to_string())?;
@@ -178,6 +178,11 @@ pub fn get_game_raw(state: State<'_, AppState>, id: String) -> Result<Value, Str
         );
     }
     Ok(value)
+}
+
+#[tauri::command]
+pub fn get_game_raw(state: State<'_, AppState>, id: String) -> Result<Value, String> {
+    game_raw_value(&state, &id)
 }
 
 #[tauri::command]
@@ -423,18 +428,13 @@ fn touched_inheritance_keys(patch: &Value) -> Vec<String> {
     keys
 }
 
-#[tauri::command]
-pub fn patch_game_raw(
-    state: State<'_, AppState>,
-    id: String,
-    patch: Value,
-) -> Result<GameDto, String> {
+fn patch_game_value(state: &AppState, id: &str, patch: Value) -> Result<GameDto, String> {
     let mut library = lock(&state.library);
     let settings = library.settings.clone();
     let touched = touched_inheritance_keys(&patch);
     let mut current = {
         let game = library
-            .get(&id)
+            .get(id)
             .ok_or_else(|| "Jeu introuvable".to_string())?;
         serde_json::to_value(game).map_err(|error| error.to_string())?
     };
@@ -444,14 +444,14 @@ pub fn patch_game_raw(
     next.refresh_inherited_touched(&settings, &touched);
     next.normalize_installations();
     *library
-        .get_mut(&id)
+        .get_mut(id)
         .ok_or_else(|| "Jeu introuvable".to_string())? = next;
-    persist(&state, &mut library)?;
+    persist(state, &mut library)?;
     let settings = library.settings.clone();
     let sessions = lock(&state.sessions);
-    let run = sessions.get(&id);
+    let run = sessions.get(id);
     let game = library
-        .get(&id)
+        .get(id)
         .ok_or_else(|| "Jeu introuvable".to_string())?;
     Ok(game_dto(
         game,
@@ -459,6 +459,75 @@ pub fn patch_game_raw(
         run.is_some(),
         run.map(|run| run.label.clone()),
     ))
+}
+
+#[tauri::command]
+pub fn patch_game_raw(
+    state: State<'_, AppState>,
+    id: String,
+    patch: Value,
+) -> Result<GameDto, String> {
+    patch_game_value(&state, &id, patch)
+}
+
+/// Charge tout ce qu'il faut à la modale de réglages : le jeu complet (tous
+/// les champs du cœur, sans DTO à maintenir), les runtimes Proton détectés et
+/// le libellé de compatibilité affiché à côté du sélecteur.
+#[tauri::command]
+pub async fn load_game_settings(state: State<'_, AppState>, id: String) -> Result<Value, String> {
+    let game = game_raw_value(&state, &id)?;
+    let runtimes: Vec<RuntimeDto> = blocking(|| Ok(runtime_dtos())).await?;
+    let library = lock(&state.library);
+    let row = library
+        .get(&id)
+        .ok_or_else(|| "Jeu introuvable".to_string())?;
+    let selected = match &row.proton {
+        ProtonMode::Default => "Auto".to_string(),
+        ProtonMode::Native => "Native".to_string(),
+        ProtonMode::Runtime(key) => runtimes
+            .iter()
+            .find(|runtime| &runtime.key == key)
+            .map(|runtime| runtime.name.clone())
+            .unwrap_or_else(|| key.clone()),
+    };
+    let url = row
+        .steam_app_id
+        .map(|app_id| format!("https://www.protondb.com/app/{app_id}"));
+    Ok(serde_json::json!({
+        "game": game,
+        "runtimes": runtimes,
+        "compatibility": { "selected": selected, "url": url },
+    }))
+}
+
+/// Sauvegarde la configuration d'un jeu depuis la modale.
+///
+/// Le patch est fusionné comme [`patch_game_raw`] ; la réponse contient le DTO
+/// de la fiche (pour la bibliothèque) et le jeu brut relu (pour la modale).
+#[tauri::command]
+pub fn save_game_settings(
+    state: State<'_, AppState>,
+    id: String,
+    settings: Value,
+) -> Result<Value, String> {
+    let game = patch_game_value(&state, &id, settings)?;
+    let raw = game_raw_value(&state, &id)?;
+    Ok(serde_json::json!({ "game": game, "settings": raw }))
+}
+
+/// Sélecteur de dossier natif Tauri pour le préfixe Wine/Proton.
+#[tauri::command]
+pub async fn pick_prefix_folder(app: AppHandle) -> Result<Option<String>, String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.dialog().file().pick_folder(move |path| {
+        let _ = tx.send(path);
+    });
+    let picked = tauri::async_runtime::spawn_blocking(move || rx.recv().ok().flatten())
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(picked
+        .and_then(|path| path.into_path().ok())
+        .map(|path| path.display().to_string()))
 }
 
 #[derive(Serialize)]
@@ -593,21 +662,22 @@ pub struct RuntimeDto {
     version: Option<String>,
 }
 
+fn runtime_dtos() -> Vec<RuntimeDto> {
+    proton::detect_runtimes()
+        .into_iter()
+        .filter(|runtime| runtime.has_proton_script)
+        .map(|runtime| RuntimeDto {
+            key: runtime.key,
+            name: runtime.name,
+            version: runtime.version,
+        })
+        .collect()
+}
+
 /// Détection à chaud : « Détecter à nouveau » dans les réglages.
 #[tauri::command]
 pub async fn list_runtimes() -> Result<Vec<RuntimeDto>, String> {
-    blocking(|| {
-        Ok(proton::detect_runtimes()
-            .into_iter()
-            .filter(|runtime| runtime.has_proton_script)
-            .map(|runtime| RuntimeDto {
-                key: runtime.key,
-                name: runtime.name,
-                version: runtime.version,
-            })
-            .collect())
-    })
-    .await
+    blocking(|| Ok(runtime_dtos())).await
 }
 
 // ---------------------------------------------------------------------------

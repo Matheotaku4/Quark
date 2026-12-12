@@ -3912,6 +3912,7 @@ fn main() {
                 })
                 .build(),
         )
+        .plugin(tauri_plugin_dialog::init())
         .manage(state)
         .register_uri_scheme_protocol("quarkimg", |ctx, request| {
             let state = ctx.app_handle().state::<AppState>();
@@ -3960,6 +3961,9 @@ fn main() {
             features::patch_settings_raw,
             features::get_game_raw,
             features::patch_game_raw,
+            features::load_game_settings,
+            features::save_game_settings,
+            features::pick_prefix_folder,
             features::game_mods,
             features::mod_install,
             features::mod_download,
