@@ -608,6 +608,8 @@ body.resizing{cursor:ew-resize;user-select:none}
 #modal .gs-tile-title{display:flex;align-items:center;gap:7px;min-width:0;color:var(--text)}
 #modal .gs-tile-title .ic{width:15px;height:15px;flex:none;color:var(--accent)}
 #modal .gs-tile-title b{font-size:11.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#modal .gs-tile-name{display:flex;flex-direction:column;min-width:0;line-height:1.15}
+#modal .gs-tile-name small{font-size:9.5px;color:var(--text-faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #modal .gs-switch{display:inline-flex;align-items:center;gap:8px;cursor:pointer;user-select:none}
 #modal .gs-switch input{appearance:none;width:36px;height:20px;border-radius:99px;background:var(--surface-3);border:1px solid var(--border);position:relative;flex:none;cursor:pointer;transition:background .15s,border-color .15s}
 #modal .gs-switch input::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:var(--text-faint);transition:left .15s,background .15s}
@@ -677,3 +679,16 @@ body.resizing{cursor:ew-resize;user-select:none}
   #modal .gs-head{flex-wrap:wrap}
   #modal .gs-search{width:100%}
 }
+#modal .gs-reset{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;margin-left:5px;border-radius:50%;border:1px solid transparent;color:var(--text-faint);vertical-align:middle;flex:none}
+#modal .gs-reset .ic{width:11px;height:11px}
+#modal .gs-reset:hover{color:var(--accent);border-color:var(--border);background:var(--surface-2)}
+#modal .gs-tile-title .gs-reset{margin-left:auto}
+#modal .gs-small-field>span{display:flex;align-items:center;gap:4px}
+#modal .gs-small-field>span .gs-reset{margin-left:auto}
+#modal .gs-card-tools{display:flex;justify-content:flex-end;margin:-4px 0 8px}
+#modal .gs-reset-text{display:inline-flex;align-items:center;gap:5px;padding:3px 7px;border-radius:6px;color:var(--text-faint);font-size:10.5px}
+#modal .gs-reset-text .ic{width:11px;height:11px}
+#modal .gs-reset-text:hover{color:var(--accent);background:var(--surface-2)}
+#modal .gs-toggle{display:inline-flex;align-items:center;gap:6px}
+#modal [data-gs-gsdep].off{opacity:.55}
+#modal .gs-switch-line{display:flex;align-items:center;gap:8px;flex-wrap:wrap}

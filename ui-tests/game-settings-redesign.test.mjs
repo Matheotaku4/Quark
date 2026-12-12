@@ -1,0 +1,44 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+const root = new URL("../", import.meta.url);
+const gameSettings = readFileSync(new URL("quark-tauri/ui/game-settings.js", root), "utf8");
+const dialogs = readFileSync(new URL("quark-tauri/ui/dialogs.js", root), "utf8");
+const features = readFileSync(new URL("quark-tauri/src/features.rs", root), "utf8");
+
+test("les backends Wine sont sélectionnables par jeu", () => {
+  assert.match(gameSettings, /\["auto".*"esync".*"fsync".*"ntsync"\]/);
+  assert.match(gameSettings, /data-gs-sync="\$\{value\}"/);
+  assert.match(gameSettings, /wine_sync/);
+});
+
+test("la fiche charge, sauvegarde et choisit un préfixe via Tauri", () => {
+  assert.match(gameSettings, /invoke\("load_game_settings"/);
+  assert.match(gameSettings, /invoke\("save_game_settings"/);
+  assert.match(gameSettings, /invoke\("pick_prefix_folder"/);
+  assert.match(features, /pub async fn load_game_settings/);
+  assert.match(features, /pub fn save_game_settings/);
+  assert.match(features, /pub async fn pick_prefix_folder/);
+});
+
+test("les valeurs héritées restent réinitialisables", () => {
+  assert.match(gameSettings, /quarkDefaults/);
+  assert.match(gameSettings, /quarkInherited/);
+  assert.match(gameSettings, /data-gs-default/);
+});
+
+test("les onglets vides restent hérités à la sauvegarde", () => {
+  assert.match(gameSettings, /tabs: Array\.isArray\(s\.raw\.tabs\) \? s\.raw\.tabs : \[\]/);
+});
+
+test("la fermeture demande confirmation si des changements existent", () => {
+  assert.match(gameSettings, /function requestClose\(\)/);
+  assert.match(gameSettings, /id="gs-confirm"/);
+  assert.match(gameSettings, /data-gs-action="discard"/);
+});
+
+test("l'ancienne modale de réglages a été retirée", () => {
+  assert.doesNotMatch(dialogs, /function gameSettingsModal/);
+  assert.match(dialogs, /async function updatesModal/);
+});
