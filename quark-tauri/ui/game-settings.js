@@ -1,0 +1,836 @@
+"use strict";
+// Réglages d'un jeu : modale refondue, état local typé et recherche en direct.
+// Les composants sont des fonctions pures qui renvoient du HTML ; la délégation
+// d'événements sur #modal garde un seul point d'entrée.
+
+function gameSettingsModal() { return QuarkGameSettings.open(); }
+
+const QuarkGameSettings = (() => {
+  const tabs = () => [
+    ["compatibility", "wine", L("Compatibilité", "Compatibility")],
+    ["graphics", "scaling", L("Graphiques et gamescope", "Graphics & Gamescope")],
+    ["performance", "gauge", L("Performances et outils", "Performance & Tools")],
+    ["launch", "play", L("Lancement et scripts", "Launch & Scripts")],
+    ["data", "database", L("Données et mods", "Data & Mods")],
+    ["dll", "settings", t("x.dll")],
+  ];
+  const syncModes = () => [["auto", L("Auto", "Auto")], ["esync", "ESYNC"], ["fsync", "FSYNC"], ["ntsync", "NTSYNC"]];
+  const ON = () => L("Activé", "On");
+  const OFF = () => L("Désactivé", "Off");
+  const UNSAVED = () => L("Modifications non enregistrées", "Unsaved changes");
+  const SAVE_CHANGES = () => L("Enregistrer les modifications", "Save Changes");
+  const SAVING = () => L("Enregistrement…", "Saving…");
+  const KEEP_EDITING = () => L("Continuer la saisie", "Keep editing");
+  const DISCARD = () => L("Fermer sans enregistrer", "Discard changes");
+  const DISCARD_BODY = () => L("Des modifications ne sont pas enregistrées. Les fermer ?", "You have unsaved changes. Discard them?");
+
+  /**
+   * État local de la modale, aligné sur les champs du cœur.
+   * @typedef {Object} GameSettings
+   * @property {string} name
+   * @property {string} exe
+   * @property {{mode:string, runtime?:string}} proton
+   * @property {string|null} prefix
+   * @property {string} anticheat
+   * @property {boolean} umu
+   * @property {Object} launch
+   * @property {Array<{name:string,value:string}>} env
+   * @property {string[]} tabs
+   */
+  /** @type {null | {id:string, raw:GameSettings, original:string, tab:string, runtimes:any[], compat:any, ratioLocked:boolean, dirty:boolean, dll:{folder:string, rows:any[]|null, busy:boolean, error:string}}} */
+  let s = null;
+
+  const card = (title, hint, body) => `<section class="gs-card">
+    <header class="gs-card-head"><h3>${esc(title)}</h3>${hint ? `<p>${esc(hint)}</p>` : ""}</header>
+    ${body}
+  </section>`;
+
+  const field = (label, control, search, hint = "") => `<div class="gs-field" data-gs-item data-gs-search="${esc(search)}">
+    <span class="gs-label">${esc(label)}</span>
+    ${hint ? `<p class="gs-hint">${esc(hint)}</p>` : ""}
+    ${control}
+  </div>`;
+
+  const textInput = (path, value, placeholder = "", extra = "") =>
+    `<input type="text" data-gs-field="${path}" value="${esc(value ?? "")}" placeholder="${esc(placeholder)}" ${extra}>`;
+
+  const switchLabel = (checked) => `<i class="gs-track"></i><em>${esc(checked ? ON() : OFF())}</em>`;
+
+  const tile = (path, icon, label, search) => {
+    const checked = !!getPath(s.raw, path);
+    return `<label class="gs-tile" data-gs-item data-gs-search="${esc(search)}">
+      <span class="gs-tile-title">${ic(icon)}<b>${esc(label)}</b></span>
+      <span class="gs-switch"><input type="checkbox" data-gs-field="${path}" ${checked ? "checked" : ""}>${switchLabel(checked)}</span>
+    </label>`;
+  };
+
+  const inlineSwitch = (path, label, search) => {
+    const checked = !!getPath(s.raw, path);
+    return `<label class="gs-switch gs-switch-row" data-gs-item data-gs-search="${esc(search)}">
+      <input type="checkbox" data-gs-field="${path}" ${checked ? "checked" : ""}>${switchLabel(checked)}<b>${esc(label)}</b>
+    </label>`;
+  };
+
+  function protonChoice() {
+    const proton = s.raw.proton || { mode: "default" };
+    return proton.mode === "runtime" ? proton.runtime : proton.mode === "native" ? "native" : "default";
+  }
+
+  function protonLabel(value = protonChoice()) {
+    if (value === "default") return L("Auto", "Auto");
+    if (value === "native") return t("launch.native");
+    return s.runtimes.find((runtime) => runtime.key === value)?.name || value;
+  }
+
+  function protonOptions() {
+    return [["default", L("Auto", "Auto")], ["native", t("launch.native")], ...s.runtimes.map((runtime) => [runtime.key, runtime.version ? `${runtime.name} · ${runtime.version}` : runtime.name])]
+      .map(([value, label]) => `<option value="${esc(value)}" ${value === protonChoice() ? "selected" : ""}>${esc(label)}</option>`).join("");
+  }
+
+  function envRows() {
+    return (s.raw.env || []).map((variable, index) => ({ variable, index }))
+      .filter(({ variable }) => variable.name !== "WINEDLLOVERRIDES")
+      .map(({ variable, index }) => `<div class="gs-env-row" data-gs-item data-gs-search="${esc(`variable ${variable.name} ${variable.value}`)}">
+        <input type="text" data-gs-env="name" data-i="${index}" value="${esc(variable.name)}" placeholder="NAME">
+        <input type="text" data-gs-env="value" data-i="${index}" value="${esc(variable.value)}" placeholder="value">
+        <button type="button" class="gs-icon-btn" data-gs-action="env-del" data-i="${index}" title="${esc(L("Supprimer", "Remove"))}">${ic("x")}</button>
+      </div>`).join("") || `<p class="gs-muted">${esc(t("x.noEnv"))}</p>`;
+  }
+
+  function tabIds() {
+    const list = Array.isArray(s.raw.tabs) ? s.raw.tabs : [];
+    return list.length ? list : DETAIL_TABS.map(([id]) => id);
+  }
+
+  // ---------- panneaux ----------
+  function CompatibilityCard() {
+    const compat = protonLabel();
+    return `${card(L("Compatibilité et environnement", "Compatibility & Environment"), "",
+      field(L("Version de Proton", "Proton Version"), `<div class="gs-inline">
+          <select id="gs-proton" data-gs-proton>${protonOptions()}</select>
+          <button type="button" class="gs-badge" id="gs-compat" data-gs-action="compat">${ic("circle-help")}<span>${esc(L("Infos de compatibilité :", "Compatibility info:"))} ${esc(compat)}</span></button>
+        </div>`, "proton version runtime compatibility")
+      + field(L("Chemin du préfixe", "Prefix Path"), `<div class="gs-inline">
+          <input type="text" id="gs-prefix" data-gs-field="prefix" data-gs-nullable value="${esc(s.raw.prefix ?? "")}" placeholder="${esc(t("launch.automatic"))}">
+          <button type="button" class="gs-icon-btn" data-gs-action="pick-prefix" title="${esc(L("Choisir un dossier", "Choose a folder"))}">${ic("folder")}</button>
+          <button type="button" class="btn sec sm" data-gs-action="clear-prefix">${esc(t("launch.automatic"))}</button>
+        </div>`, "prefix prefix path wine proton folder")
+      + field(L("Anti-triche", "Anti-cheat"), `<select data-gs-field="anticheat">${ANTICHEAT.map(([value, label]) => `<option value="${value}" ${s.raw.anticheat === value ? "selected" : ""}>${esc(label)}</option>`).join("")}</select>`, "anticheat battle eye easy anti cheat battleye eac")
+      + field(L("Compatibilité umu", "umu Compatibility"), `<div class="gs-inline gs-umu">
+          ${inlineSwitch("umu", L("Activer umu", "Enable umu"), "umu enable compatibility")}
+          <input type="text" id="gs-umu-id" data-gs-field="umu_game_id" value="${esc(s.raw.umu_game_id ?? "")}" placeholder="umu GAMEID">
+        </div>`, "umu gameid compatibility launcher")
+    )}
+    ${card(t("x.env"), L("Variables passées au jeu avant Proton.", "Variables passed to the game before Proton."),
+      `<div class="gs-env-list" id="gs-env-list">${envRows()}</div>
+       <button type="button" class="btn sec sm" data-gs-action="env-add">${ic("plus")}${esc(t("x.addVar"))}</button>`
+    )}`;
+  }
+
+  function GamescopeCard() {
+    const checked = !!s.raw.launch?.gamescope;
+    return `${card(L("Gamescope et affichage", "Gamescope & Display"), "",
+      `<div class="gs-field" data-gs-item data-gs-search="gamescope enable display composer">
+        <span class="gs-switch gs-switch-row"><input type="checkbox" data-gs-field="launch.gamescope" ${checked ? "checked" : ""}>${switchLabel(checked)}<b>${esc(L("Activer Gamescope", "Enable Gamescope"))}</b></span>
+      </div>
+      <div class="gs-res" data-gs-gsdep>
+        <div class="gs-res-grid">
+          <label class="gs-small-field">${esc(L("Largeur", "Width"))}<input type="text" id="gs-width" data-gs-field="launch.gamescope_width" data-gs-num data-gs-dim="w" value="${s.raw.launch?.gamescope_width ?? 1920}"></label>
+          <button type="button" class="gs-lock" id="gs-ratio" data-gs-action="ratio" title="${esc(L("Verrouiller le ratio 16:9", "Lock the 16:9 ratio"))}">${ic("lock")}</button>
+          <label class="gs-small-field">${esc(L("Hauteur", "Height"))}<input type="text" id="gs-height" data-gs-field="launch.gamescope_height" data-gs-num value="${s.raw.launch?.gamescope_height ?? 1080}"></label>
+          <label class="gs-small-field">${esc(L("Limite d'images (FPS)", "Framerate Limit (FPS)"))}<input type="text" data-gs-field="launch.gamescope_fps" data-gs-num value="${s.raw.launch?.gamescope_fps ?? 0}"></label>
+        </div>
+      </div>
+      <div class="gs-presets" data-gs-item data-gs-search="quick presets deck 40 hz 90 hdr vrr">
+        <span class="gs-label">${esc(L("Préréglages rapides", "Quick Presets"))}</span>
+        <div class="gs-preset-row">
+          <button type="button" class="gs-preset" data-gs-preset="deck">Deck 1280×800</button>
+          <button type="button" class="gs-preset" data-gs-preset="40">40 Hz</button>
+          <button type="button" class="gs-preset" data-gs-preset="90">90 Hz</button>
+          <button type="button" class="gs-preset" data-gs-preset="hdr">HDR</button>
+          <button type="button" class="gs-preset" data-gs-preset="vrr">VRR</button>
+        </div>
+      </div>
+      <div class="gs-toggle-row" data-gs-gsdep>
+        ${inlineSwitch("launch.gamescope_hdr", "HDR", "hdr gamescope")}
+        ${inlineSwitch("launch.gamescope_vrr", "VRR", "vrr adaptive sync gamescope")}
+        ${inlineSwitch("launch.gamescope_fsr", "FSR", "fsr upscaling gamescope")}
+      </div>`, "gamescope resolution framerate display hdr vrr fsr")}`;
+  }
+
+  function PerformanceCard() {
+    return `${card(L("Performances et optimisation", "Performance & Optimization"), "",
+      `<div class="gs-tile-grid">
+        ${tile("launch.gamemode", "gamepad", "GameMode", "gamemode performance cpu governour")}
+        ${tile("launch.mangohud", "activity", "MangoHud", "mangohud overlay performance fps")}
+        ${tile("launch.prime", "monitor", L("PRIME (GPU dédiée)", "PRIME (Dedicated GPU)"), "prime dedicated gpu nvidia optimus")}
+        ${tile("proton_log", "log", "PROTON_LOG", "proton log journal debugging")}
+      </div>`)}
+    ${card(L("Synchronisation Wine", "Wine sync"), L("Auto laisse Proton choisir. ESYNC, FSYNC ou NTSYNC force un backend ; NTSYNC demande Linux 6.10 ou plus.", "Auto lets Proton choose. ESYNC, FSYNC or NTSYNC forces a backend; NTSYNC needs Linux 6.10 or later."),
+      `<div class="gs-field" data-gs-item data-gs-search="wine sync esync fsync ntsync backend">
+        <div class="gs-seg" role="group" aria-label="${esc(L("Synchronisation Wine", "Wine sync"))}">${syncModes().map(([value, label]) => `<button type="button" data-gs-sync="${value}" class="${(s.raw.launch?.wine_sync || "auto") === value ? "on" : ""}">${esc(label)}</button>`).join("")}</div>
+      </div>`)}`;
+  }
+
+  function LaunchCommandsCard() {
+    return `${card(L("Jeu", "Game"), "",
+      field(t("add.name"), textInput("name", s.raw.name, t("add.name")), "name game title")
+      + field(t("add.exe"), `<div class="gs-inline"><input type="text" id="gs-exe" data-gs-field="exe" value="${esc(s.raw.exe ?? "")}"><button type="button" class="gs-icon-btn" data-gs-action="pick-exe" title="${esc(t("add.browse"))}">${ic("folder")}</button></div>`, "exe executable binary path")
+      + field(t("add.args"), textInput("args", s.raw.args, t("add.args")), "arguments args command line")
+    )}
+    ${card(L("Arguments et commandes de lancement", "Launch Arguments & Commands"), "",
+      field(L("Commande wrapper", "Wrapper command"), textInput("launch.wrapper", s.raw.launch?.wrapper, "wrapper %command%"), "wrapper command steam %command%")
+      + field(L("Script avant lancement", "Pre-launch script"), textInput("launch.pre_launch_script", s.raw.launch?.pre_launch_script, "setxkbmap fr"), "pre launch script setxkbmap keyboard", L("Exécuté avant le jeu, par exemple setxkbmap fr.", "Runs before the game, for example setxkbmap fr."))
+      + `<div class="gs-inline gs-keyboard" data-gs-item data-gs-search="keyboard qwerty azerty setxkbmap">
+          <button type="button" class="btn sec sm" data-gs-action="pre" data-value="setxkbmap us">${esc(L("Clavier US (QWERTY)", "US keyboard (QWERTY)"))}</button>
+          <button type="button" class="btn sec sm" data-gs-action="pre" data-value="setxkbmap fr">${esc(L("Clavier FR (AZERTY)", "FR keyboard (AZERTY)"))}</button>
+        </div>`)}`;
+  }
+
+  function metadataField(label, path, id, kind) {
+    return field(label, `<div class="gs-inline">
+      <input type="text" id="${id}" data-gs-field="${path}" data-gs-num data-gs-nullable value="${esc(s.raw[path] ?? "")}">
+      ${kind ? `<button type="button" class="btn sec sm" data-gs-action="meta-search" data-gs-kind="${kind}">${ic("search")}${esc(kind === "steam" ? t("steam.search") : kind === "rawg" ? t("rawg.search") : t("igdb.search"))}</button>` : ""}
+    </div>`, `${label} ${path} metadata identifier search`);
+  }
+
+  function DataModsCard() {
+    return `${card(L("Métadonnées", "Metadata"), "",
+      metadataField("Steam AppID", "steam_app_id", "gs-steam", "steam")
+      + metadataField("SteamGridDB ID", "sgdb_id", "gs-sgdb", "")
+      + metadataField("RAWG ID", "rawg_id", "gs-rawg", "rawg")
+      + metadataField("IGDB ID", "igdb_id", "gs-igdb", "igdb")
+      + `<div class="gs-meta-results" id="gs-meta-results"></div>`)}
+    ${card(L("Onglets visibles", "Visible tabs"), L("Choisis les onglets visibles dans la fiche de ce jeu.", "Choose which tabs are visible on this game's page."),
+      `<div class="gs-chip-grid">${DETAIL_TABS.map(([id, key]) => `<label class="gs-chip-switch" data-gs-item data-gs-search="${esc(t(key))}">
+        <input type="checkbox" data-gs-tab="${id}" ${tabIds().includes(id) ? "checked" : ""}><span>${esc(t(key))}</span>
+      </label>`).join("")}</div>`)}
+    ${card(L("Sources de mods", "Mod sources"), L("Laisse vide pour détecter automatiquement le jeu.", "Leave empty to detect the game automatically."),
+      field("Thunderstore", textInput("mod_sources.thunderstore", s.raw.mod_sources?.thunderstore, "lethal-company"), "thunderstore mods source")
+      + field("GameBanana", textInput("mod_sources.gamebanana", s.raw.mod_sources?.gamebanana, "ID numérique"), "gamebanana mods source id")
+      + field("Nexus Mods", textInput("mod_sources.nexus", s.raw.mod_sources?.nexus, "skyrimspecialedition"), "nexus mods source"))}`;
+  }
+
+  function DllOverridesCard() {
+    return `<div id="gs-dll-body">${dllBody()}</div>`;
+  }
+
+  function activeOverrides() {
+    return parseDll((s.raw.env || []).find((variable) => variable.name === "WINEDLLOVERRIDES")?.value);
+  }
+
+  function dllBody() {
+    const rows = s.dll.rows || [];
+    const overrides = activeOverrides();
+    const found = s.dll.busy
+      ? `<p class="gs-muted">${esc(t("log.loading"))}</p>`
+      : s.dll.error ? `<p class="gs-error">${esc(s.dll.error)}</p>`
+        : rows.length ? `<div class="gs-dll-grid">${rows.map((row) => {
+          const on = overrides.some((item) => dllEq(item.name, row.name));
+          return `<label class="gs-dll-row" data-gs-item data-gs-search="${esc(`dll ${row.name} ${row.relative}`)}"><input type="checkbox" data-gs-dll="${esc(row.name)}" ${on ? "checked" : ""}><span><b>${esc(row.name)}.dll</b><small>${esc(row.relative)}</small></span></label>`;
+        }).join("")}</div>` : `<p class="gs-muted">${esc(t("x.dllNone"))}</p>`;
+    return `${card(t("x.dll"), "",
+      `<div class="gs-field" data-gs-item data-gs-search="dll folder scan source">
+        <span class="gs-label">${esc(t("x.dllFolder"))}</span>
+        <div class="gs-inline"><input type="text" id="gs-dll-folder" readonly value="${esc(s.dll.folder || "")}">
+          <button type="button" class="gs-icon-btn" data-gs-action="dll-pick" title="${esc(t("x.dllChange"))}">${ic("folder")}</button>
+          <button type="button" class="btn sec sm" data-gs-action="dll-scan">${ic("refresh")}${esc(t("x.dllScan"))}</button>
+        </div>
+      </div>`)}
+    ${card(L("DLL trouvées", "DLLs found"), "", found)}
+    ${card(t("x.dllActive"), "",
+      `<div class="gs-dll-active-list">${overrides.map((item, index) => `<div class="gs-dll-active" data-gs-item data-gs-search="dll ${item.name} ${item.native ? "native" : ""} ${item.builtin ? "builtin" : ""}">
+        <b>${esc(item.name)}</b>
+        <label class="gs-chip-switch small"><input type="checkbox" data-gs-dn="${index}" ${item.native ? "checked" : ""}><span>${esc(t("x.native"))}</span></label>
+        <label class="gs-chip-switch small"><input type="checkbox" data-gs-db="${index}" ${item.builtin ? "checked" : ""}><span>${esc(t("x.builtin"))}</span></label>
+        <button type="button" class="gs-icon-btn" data-gs-action="dll-del" data-i="${index}">${ic("x")}</button>
+      </div>`).join("") || `<p class="gs-muted">${esc(t("x.noDll"))}</p>`}</div>
+      <div class="gs-inline" data-gs-item data-gs-search="dll add override"><input type="text" id="gs-dll-new" placeholder="winmm, d3d11…"><button type="button" class="btn sec sm" data-gs-action="dll-add">${ic("plus")}${esc(t("x.addDll"))}</button></div>`)}`;
+  }
+
+  // ---------- coquille ----------
+  function SettingsSidebar() {
+    return `<nav class="gs-nav" aria-label="${esc(L("Sections des réglages", "Settings sections"))}">
+      ${tabs().map(([key, icon, label]) => `<button type="button" data-gs-tabnav="${key}" class="${key === "compatibility" ? "on" : ""}">${ic(icon)}<span>${esc(label)}</span></button>`).join("")}
+    </nav>`;
+  }
+
+  function GameSettingsModal(base) {
+    const art = base.iconUrl || base.coverUrl;
+    return `<div class="gs-modal">
+      <header class="gs-head">
+        <div class="gs-head-main">
+          <i class="gs-art" style="${art ? `background-image:url('${esc(art)}')` : ""}">${art ? "" : esc(base.monogram || (s.raw.name || "?")[0])}</i>
+          <div><h2 id="gs-title">${esc(s.raw.name || "")}</h2><p>${esc(L("Configuration et réglages du jeu", "Game Configuration & Settings"))}</p></div>
+        </div>
+        <div class="gs-head-tools">
+          <label class="gs-search">${ic("search")}<input id="gs-search" type="search" autocomplete="off" spellcheck="false" placeholder="${esc(L("Rechercher un réglage…", "Search settings…"))}"></label>
+          <button type="button" class="gs-close" data-gs-action="close" aria-label="${esc(L("Fermer", "Close"))}">${ic("x")}</button>
+        </div>
+      </header>
+      <div class="gs-main">
+        ${SettingsSidebar()}
+        <div class="gs-content" id="gs-content">
+          <section class="gs-panel" data-gs-panel="compatibility">${CompatibilityCard()}</section>
+          <section class="gs-panel" data-gs-panel="graphics" hidden>${GamescopeCard()}</section>
+          <section class="gs-panel" data-gs-panel="performance" hidden>${PerformanceCard()}</section>
+          <section class="gs-panel" data-gs-panel="launch" hidden>${LaunchCommandsCard()}</section>
+          <section class="gs-panel" data-gs-panel="data" hidden>${DataModsCard()}</section>
+          <section class="gs-panel" data-gs-panel="dll" hidden>${DllOverridesCard()}</section>
+          <p class="gs-empty" id="gs-empty" hidden>${esc(L("Aucun réglage ne correspond.", "No settings match."))}</p>
+        </div>
+      </div>
+      <footer class="gs-foot">
+        <div class="gs-confirm" id="gs-confirm" hidden>
+          <span>${esc(DISCARD_BODY())}</span>
+          <button type="button" class="btn sec sm" data-gs-action="keep">${esc(KEEP_EDITING())}</button>
+          <button type="button" class="btn red sm" data-gs-action="discard">${esc(DISCARD())}</button>
+        </div>
+        <div class="gs-foot-row">
+          <span class="gs-dirty" id="gs-dirty" hidden>${esc(UNSAVED())}</span>
+          <div class="gs-actions">
+            <button type="button" class="btn sec" data-gs-action="cancel">${esc(t("add.cancel"))}</button>
+            <button type="button" class="btn" data-gs-action="save" id="gs-save">${esc(SAVE_CHANGES())}</button>
+          </div>
+        </div>
+      </footer>
+    </div>`;
+  }
+
+  // ---------- état ----------
+  function patch() {
+    const launch = s.raw.launch || {};
+    const number = (value) => (value === "" || value == null ? null : Number(value));
+    return {
+      name: String(s.raw.name || "").trim(),
+      exe: String(s.raw.exe || "").trim(),
+      args: s.raw.args || "",
+      proton: s.raw.proton || { mode: "default" },
+      prefix: s.raw.prefix?.trim() || null,
+      anticheat: s.raw.anticheat || "none",
+      umu: !!s.raw.umu,
+      umu_game_id: s.raw.umu_game_id || "",
+      proton_log: !!s.raw.proton_log,
+      launch: {
+        gamemode: !!launch.gamemode,
+        mangohud: !!launch.mangohud,
+        gamescope: !!launch.gamescope,
+        gamescope_width: Number(launch.gamescope_width) || 1920,
+        gamescope_height: Number(launch.gamescope_height) || 1080,
+        gamescope_fsr: !!launch.gamescope_fsr,
+        gamescope_hdr: !!launch.gamescope_hdr,
+        gamescope_vrr: !!launch.gamescope_vrr,
+        gamescope_fps: Number(launch.gamescope_fps) || 0,
+        prime: !!launch.prime,
+        wrapper: launch.wrapper || "",
+        pre_launch_script: launch.pre_launch_script || "",
+        wine_sync: ["auto", "esync", "fsync", "ntsync"].includes(launch.wine_sync) ? launch.wine_sync : "auto",
+      },
+      env: (s.raw.env || []).filter((variable) => String(variable.name || "").trim()),
+      steam_app_id: number(s.raw.steam_app_id),
+      sgdb_id: number(s.raw.sgdb_id),
+      rawg_id: number(s.raw.rawg_id),
+      igdb_id: number(s.raw.igdb_id),
+      dll_source: s.raw.dll_source?.trim() || null,
+      tabs: tabIds(),
+      mod_sources: {
+        thunderstore: s.raw.mod_sources?.thunderstore || "",
+        gamebanana: s.raw.mod_sources?.gamebanana || "",
+        nexus: s.raw.mod_sources?.nexus || "",
+      },
+    };
+  }
+
+  function touch() {
+    if (!s) return;
+    s.dirty = JSON.stringify(patch()) !== s.original;
+    const dirty = $("#gs-dirty");
+    if (dirty) dirty.hidden = !s.dirty;
+  }
+
+  function close() {
+    s = null;
+    closeModal();
+  }
+
+  function requestClose() {
+    if (!s) return;
+    if (!s.dirty) return close();
+    const confirm = $("#gs-confirm");
+    if (!confirm) return close();
+    confirm.hidden = !confirm.hidden;
+  }
+
+  function updateSwitch(input) {
+    const label = input.closest(".gs-switch");
+    if (!label) return;
+    const text = label.querySelector("em");
+    if (text) text.textContent = input.checked ? ON() : OFF();
+  }
+
+  function updateCompat() {
+    const badge = $("#gs-compat");
+    if (!badge) return;
+    badge.innerHTML = `${ic("circle-help")}<span>${esc(L("Infos de compatibilité :", "Compatibility info:"))} ${esc(protonLabel())}</span>`;
+    badge.disabled = !s.compat?.url;
+  }
+
+  function syncDeps() {
+    if (!s) return;
+    const gamescope = !!s.raw.launch?.gamescope;
+    $$("[data-gs-gsdep]").forEach((box) => {
+      box.classList.toggle("off", !gamescope);
+      $$("input, button, select", box).forEach((control) => {
+        if (!control.closest(".gs-switch")) control.disabled = !gamescope;
+      });
+    });
+    const umu = $("#gs-umu-id");
+    if (umu) umu.disabled = !s.raw.umu;
+    $$(".gs-switch input[type=checkbox]").forEach(updateSwitch);
+    const ratio = $("#gs-ratio");
+    if (ratio) ratio.classList.toggle("on", s.ratioLocked);
+  }
+
+  function syncForm() {
+    $$("[data-gs-field]").forEach((control) => {
+      const value = getPath(s.raw, control.dataset.gsField);
+      if (control.type === "checkbox") control.checked = !!value;
+      else control.value = value ?? "";
+    });
+    const proton = $("#gs-proton");
+    if (proton) proton.value = protonChoice();
+    const title = $("#gs-title");
+    if (title) title.textContent = s.raw.name || "";
+    syncDeps();
+    updateCompat();
+  }
+
+  function showTab(key) {
+    if (!s) return;
+    s.tab = key;
+    $$("[data-gs-panel]").forEach((panel) => { panel.hidden = panel.dataset.gsPanel !== key; });
+    $$("[data-gs-tabnav]").forEach((button) => button.classList.toggle("on", button.dataset.gsTabnav === key));
+    const content = $("#gs-content");
+    if (content) content.scrollTop = 0;
+    if (key === "dll" && s.dll.rows === null && !s.dll.busy) refreshDlls();
+  }
+
+  function filter(query) {
+    if (!s) return;
+    const needle = norm(String(query || "").trim());
+    let first = null;
+    for (const button of $$("[data-gs-tabnav]")) {
+      const key = button.dataset.gsTabnav;
+      const panel = $(`[data-gs-panel="${key}"]`);
+      if (!panel) continue;
+      let count = 0;
+      $$("[data-gs-item]", panel).forEach((item) => {
+        const hit = !needle || norm(`${item.dataset.gsSearch || ""} ${item.textContent}`).includes(needle);
+        item.hidden = !hit;
+        if (hit) count++;
+      });
+      $$(".gs-card", panel).forEach((box) => {
+        const items = $$("[data-gs-item]", box);
+        box.hidden = items.length > 0 && !items.some((item) => !item.hidden);
+      });
+      button.classList.toggle("gs-nav-empty", !!needle && count === 0);
+      if (count && !first) first = key;
+    }
+    const empty = $("#gs-empty");
+    if (empty) empty.hidden = !needle || !!first;
+    if (needle && first) {
+      const current = $(`[data-gs-panel="${s.tab}"]`);
+      const visible = current && $$("[data-gs-item]", current).some((item) => !item.hidden);
+      if (!visible) showTab(first);
+    }
+  }
+
+  // ---------- détection DLL ----------
+  async function refreshDlls() {
+    if (!s || s.dll.busy) return;
+    s.dll.busy = true;
+    s.dll.error = "";
+    paintDlls();
+    try {
+      s.dll.rows = await invoke("detect_game_dlls", { id: s.id, folder: s.dll.folder || null });
+    } catch (error) {
+      s.dll.rows = [];
+      s.dll.error = bt(error);
+    }
+    if (!s) return;
+    s.dll.busy = false;
+    paintDlls();
+  }
+
+  function paintDlls() {
+    const body = $("#gs-dll-body");
+    if (!body) return;
+    body.innerHTML = dllBody();
+    filter($("#gs-search")?.value || "");
+  }
+
+  function paintEnv() {
+    const list = $("#gs-env-list");
+    if (!list) return;
+    list.innerHTML = envRows();
+    filter($("#gs-search")?.value || "");
+  }
+
+  function setDll(overrides) {
+    const env = (s.raw.env ||= []);
+    const index = env.findIndex((variable) => variable.name === "WINEDLLOVERRIDES");
+    const value = dllValue(overrides);
+    if (!overrides.length) {
+      if (index >= 0) env.splice(index, 1);
+    } else if (index >= 0) env[index].value = value;
+    else env.push({ name: "WINEDLLOVERRIDES", value });
+  }
+
+  // ---------- métadonnées ----------
+  async function metaSearch(kind) {
+    const box = $("#gs-meta-results");
+    if (!box) return;
+    if (kind === "igdb") {
+      const found = await run(() => invoke("game_resolve_igdb", { id: s.id }));
+      if (!found || !s) return;
+      s.raw.igdb_id = found.igdbId;
+      const input = $("#gs-igdb");
+      if (input) input.value = found.igdbId ?? "";
+      touch();
+      return;
+    }
+    const query = String(s.raw.name || "").trim();
+    if (query.length < 2) return;
+    box.innerHTML = `<p class="gs-muted">${esc(t("log.loading"))}</p>`;
+    let hits = [];
+    try {
+      hits = kind === "steam" ? await invoke("steam_search", { query }) : await invoke("rawg_search", { query });
+    } catch (error) {
+      box.innerHTML = `<p class="gs-error">${esc(bt(error))}</p>`;
+      return;
+    }
+    if (!s) return;
+    box.innerHTML = (hits || []).slice(0, 6).map((hit) => {
+      const id = kind === "steam" ? hit.appId : hit.id;
+      const image = kind === "steam" ? hit.image : hit.background;
+      return `<button type="button" class="gs-hit" data-gs-meta="${kind}" data-gs-id="${id}">${image ? `<img src="${esc(image)}" alt="" loading="lazy">` : `<i>${ic("image")}</i>`}<span><b>${esc(hit.name)}</b><small>${esc(kind === "steam" ? id : hit.released || "")}</small></span></button>`;
+    }).join("") || `<p class="gs-muted">${esc(t("steam.none"))}</p>`;
+  }
+
+  function metadataPick(kind, id) {
+    s.raw[kind === "steam" ? "steam_app_id" : "rawg_id"] = Number(id);
+    const input = $(kind === "steam" ? "#gs-steam" : "#gs-rawg");
+    if (input) input.value = id;
+    const box = $("#gs-meta-results");
+    if (box) box.innerHTML = "";
+    touch();
+  }
+
+  // ---------- enregistrement ----------
+  async function save() {
+    if (!s) return;
+    if (!tabIds().length) {
+      toast(L("Garde au moins un onglet.", "Keep at least one tab."), true);
+      return;
+    }
+    const button = $("#gs-save");
+    if (!button || button.disabled) return;
+    const label = button.textContent;
+    button.disabled = true;
+    button.textContent = SAVING();
+    const result = await run(() => invoke("save_game_settings", { id: s.id, settings: patch() }));
+    if (!s) return;
+    button.disabled = false;
+    button.textContent = label;
+    if (!result) return;
+    setGame(result.game);
+    close();
+    renderAll();
+    toast(t("toast.saved"));
+  }
+
+  // ---------- événements ----------
+  function onInput(event) {
+    if (!s || !event.target.closest?.("#modal .gs-shell")) return;
+    const target = event.target;
+    if (target.id === "gs-search") {
+      filter(target.value);
+      return;
+    }
+    if (target.matches("[data-gs-env]")) {
+      const index = Number(target.dataset.i);
+      const variable = s.raw.env?.[index];
+      if (!variable) return;
+      variable[target.dataset.gsEnv] = target.value;
+      touch();
+      return;
+    }
+    if (!target.matches("[data-gs-field]") || target.type === "checkbox" || target.tagName === "SELECT") return;
+    const path = target.dataset.gsField;
+    let value = target.value;
+    if (target.dataset.gsNum != null) {
+      value = target.value.trim() === ""
+        ? (target.dataset.gsNullable != null ? null : 0)
+        : Math.max(0, Number(target.value) || 0);
+    } else if (target.dataset.gsNullable != null && value === "") {
+      value = null;
+    }
+    setPath(s.raw, path, value);
+    if (path === "name") {
+      const title = $("#gs-title");
+      if (title) title.textContent = value || "";
+    }
+    if (path === "launch.gamescope_width" && s.ratioLocked) {
+      const height = Math.max(1, Math.round((Number(value) || 0) * 9 / 16));
+      setPath(s.raw, "launch.gamescope_height", height);
+      const input = $("#gs-height");
+      if (input) input.value = height;
+    }
+    touch();
+  }
+
+  function onChange(event) {
+    if (!s || !event.target.closest?.("#modal .gs-shell")) return;
+    const target = event.target;
+    if (target.matches("[data-gs-tab]")) {
+      const checked = $$("[data-gs-tab]").filter((box) => box.checked).map((box) => box.dataset.gsTab);
+      if (!checked.length) {
+        target.checked = true;
+        toast(L("Garde au moins un onglet.", "Keep at least one tab."), true);
+        return;
+      }
+      s.raw.tabs = checked;
+      touch();
+      return;
+    }
+    if (target.matches("[data-gs-dll]")) {
+      const overrides = activeOverrides();
+      const index = overrides.findIndex((item) => dllEq(item.name, target.dataset.gsDll));
+      if (target.checked && index < 0) overrides.push({ name: target.dataset.gsDll, native: true, builtin: true });
+      if (!target.checked && index >= 0) overrides.splice(index, 1);
+      setDll(overrides);
+      paintDlls();
+      touch();
+      return;
+    }
+    if (target.matches("[data-gs-dn]") || target.matches("[data-gs-db]")) {
+      const overrides = activeOverrides();
+      const item = overrides[Number(target.dataset.gsDn ?? target.dataset.gsDb)];
+      if (!item) return;
+      if (target.dataset.gsDn != null) item.native = target.checked;
+      else item.builtin = target.checked;
+      setDll(overrides);
+      touch();
+      return;
+    }
+    if (target.id === "gs-proton") {
+      const value = target.value;
+      s.raw.proton = value === "default" || value === "native" ? { mode: value } : { mode: "runtime", runtime: value };
+      updateCompat();
+      touch();
+      return;
+    }
+    if (target.matches("[data-gs-field]")) {
+      const path = target.dataset.gsField;
+      let value = target.type === "checkbox" ? target.checked : target.value;
+      if (target.tagName === "SELECT" && target.dataset.gsNum != null) value = Number(value);
+      if (target.dataset.gsNullable != null && value === "") value = null;
+      setPath(s.raw, path, value);
+      if (target.type === "checkbox") updateSwitch(target);
+      if (path === "umu" || path.startsWith("launch.gamescope")) syncDeps();
+      touch();
+    }
+  }
+
+  function onClick(event) {
+    if (!s) return;
+    const shell = event.target.closest?.("#modal .gs-shell");
+    if (!shell) return;
+    const nav = event.target.closest("[data-gs-tabnav]");
+    if (nav) return showTab(nav.dataset.gsTabnav);
+    const sync = event.target.closest("[data-gs-sync]");
+    if (sync) {
+      setPath(s.raw, "launch.wine_sync", sync.dataset.gsSync);
+      $$("[data-gs-sync]").forEach((button) => button.classList.toggle("on", button === sync));
+      touch();
+      return;
+    }
+    const preset = event.target.closest("[data-gs-preset]");
+    if (preset) return applyPreset(preset.dataset.gsPreset);
+    const hit = event.target.closest("[data-gs-meta]");
+    if (hit) return metadataPick(hit.dataset.gsMeta, hit.dataset.gsId);
+    const action = event.target.closest("[data-gs-action]")?.dataset.gsAction;
+    if (!action) return;
+    switch (action) {
+      case "close":
+      case "cancel":
+        return requestClose();
+      case "discard":
+        return close();
+      case "keep": {
+        const confirm = $("#gs-confirm");
+        if (confirm) confirm.hidden = true;
+        return;
+      }
+      case "save":
+        return save();
+      case "compat":
+        if (s.compat?.url) return run(() => invoke("open_url", { target: s.compat.url }));
+        return;
+      case "pick-prefix":
+        return run(async () => {
+          const picked = await invoke("pick_prefix_folder");
+          if (!picked || !s) return;
+          s.raw.prefix = picked;
+          const input = $("#gs-prefix");
+          if (input) input.value = picked;
+          touch();
+        });
+      case "clear-prefix":
+        s.raw.prefix = null;
+        if ($("#gs-prefix")) $("#gs-prefix").value = "";
+        return touch();
+      case "pick-exe":
+        return run(async () => {
+          const picked = await invoke("pick_executable");
+          if (!picked || !s) return;
+          s.raw.exe = picked;
+          if ($("#gs-exe")) $("#gs-exe").value = picked;
+          touch();
+        });
+      case "ratio":
+        s.ratioLocked = !s.ratioLocked;
+        if (s.ratioLocked) {
+          const width = Number(s.raw.launch?.gamescope_width) || 1920;
+          const height = Math.max(1, Math.round(width * 9 / 16));
+          s.raw.launch.gamescope_height = height;
+          if ($("#gs-height")) $("#gs-height").value = height;
+          touch();
+        }
+        return syncDeps();
+      case "pre": {
+        const value = event.target.closest("[data-value]")?.dataset.value || "setxkbmap fr";
+        s.raw.launch.pre_launch_script = value;
+        const input = $('[data-gs-field="launch.pre_launch_script"]');
+        if (input) input.value = value;
+        return touch();
+      }
+      case "env-add":
+        (s.raw.env ||= []).push({ name: "", value: "" });
+        paintEnv();
+        return touch();
+      case "env-del":
+        s.raw.env.splice(Number(event.target.closest("[data-i]").dataset.i), 1);
+        paintEnv();
+        return touch();
+      case "dll-pick":
+        return run(async () => {
+          const picked = await invoke("pick_folder");
+          if (!picked || !s) return;
+          s.dll.folder = picked;
+          s.raw.dll_source = picked;
+          s.dll.rows = null;
+          touch();
+          refreshDlls();
+        });
+      case "dll-scan":
+        s.dll.rows = null;
+        return refreshDlls();
+      case "dll-del": {
+        const overrides = activeOverrides();
+        overrides.splice(Number(event.target.closest("[data-i]").dataset.i), 1);
+        setDll(overrides);
+        paintDlls();
+        return touch();
+      }
+      case "dll-add": {
+        const input = $("#gs-dll-new");
+        const names = String(input?.value || "").split(",").map((name) => name.trim()).filter(Boolean);
+        if (!names.length) return;
+        const overrides = activeOverrides();
+        for (const name of names) if (!overrides.some((item) => dllEq(item.name, name))) overrides.push({ name, native: true, builtin: true });
+        setDll(overrides);
+        if (input) input.value = "";
+        paintDlls();
+        return touch();
+      }
+      case "meta-search":
+        return metaSearch(event.target.closest("[data-gs-kind]")?.dataset.gsKind);
+      default:
+        return;
+    }
+  }
+
+  function applyPreset(name) {
+    const launch = (s.raw.launch ||= {});
+    launch.gamescope = true;
+    if (name === "deck") {
+      launch.gamescope_width = 1280;
+      launch.gamescope_height = 800;
+    }
+    if (name === "40" || name === "90") launch.gamescope_fps = Number(name);
+    if (name === "hdr") launch.gamescope_hdr = true;
+    if (name === "vrr") launch.gamescope_vrr = true;
+    syncForm();
+    touch();
+  }
+
+  async function open() {
+    if (!app.sel) return;
+    const pack = await run(() => invoke("load_game_settings", { id: app.sel }));
+    if (!pack) return;
+    const data = pack.game;
+    if (!data.launch) data.launch = {};
+    if (!data.env) data.env = [];
+    if (!data.mod_sources) data.mod_sources = {};
+    data.tabs = Array.isArray(data.tabs) && data.tabs.length ? data.tabs : DETAIL_TABS.map(([id]) => id);
+    if (!["auto", "esync", "fsync", "ntsync"].includes(data.launch.wine_sync)) data.launch.wine_sync = "auto";
+    s = {
+      id: app.sel,
+      raw: data,
+      original: "",
+      tab: "compatibility",
+      runtimes: pack.runtimes || [],
+      compat: pack.compatibility || {},
+      ratioLocked: false,
+      dirty: false,
+      dll: { folder: data.dll_source || dirOf(data.exe), rows: null, busy: false, error: "" },
+    };
+    const base = game(app.sel) || {};
+    modal(GameSettingsModal(base), true);
+    const box = $("#modal .modal");
+    const scrim = $("#modal .scrim");
+    if (box) box.classList.add("gs-shell");
+    if (scrim) scrim.classList.add("gs-scrim");
+    syncForm();
+    s.original = JSON.stringify(patch());
+    touch();
+    filter("");
+  }
+
+  // Un seul jeu d'écouteurs pour toutes les ouvertures : les contrôles sont
+  // recréés à chaque fois, mais la délégation reste valide.
+  document.addEventListener("input", onInput);
+  document.addEventListener("change", onChange);
+  document.addEventListener("click", onClick);
+  document.addEventListener("keydown", (event) => {
+    if (!s || !$("#modal .gs-shell")) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      requestClose();
+    } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      save();
+    }
+  }, true);
+  document.addEventListener("click", (event) => {
+    if (!s || !event.target.classList?.contains("scrim")) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    requestClose();
+  }, true);
+
+  return { open, requestClose };
+})();
