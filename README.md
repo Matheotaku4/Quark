@@ -51,58 +51,6 @@ Russian. Screenshots use English and Steam artwork.
   HDR and VRR presets. HDR and VRR are also available as separate options and
   as defaults for new games.
 
-## What's new in 2.6.0
-
-- **Guided save restore.** **Settings → Saves** lists the Ludusavi backups of a
-  chosen game with their date and size. A preview shows the files before
-  anything is written; the restore then asks for confirmation.
-- **Complete mod manager.** The **Mods** tab installs Thunderstore, GameBanana
-  and Nexus Mods archives, lists what Quark installed, enables or disables a mod
-  without deleting it, removes it cleanly and flags files shared by several
-  mods. Nexus direct downloads still need an API key and a Premium account.
-- **Quark Wrapped.** **Settings → Statistics** opens an annual recap built from
-  local sessions: total playtime, top games, favourite genre, best day, longest
-  session, monthly bars and years you can switch between. Nothing leaves the
-  machine.
-- **Winetricks in the Proton manager.** Choose a game, tick common verbs or type
-  your own, and run them on the game prefix. Quark uses the Proton runtime Wine
-  when the game has one, otherwise the system Wine.
-
-## What's new in 2.4.15
-
-- **Concurrent sessions keep their saves.** Starting a second game no longer
-  removes the first game from the Ludusavi configuration, so the first backup
-  no longer fails with "No info for these games".
-- **Valid entries kept, invalid ones removed.** The list keeps up to 200 valid
-  games and drops entries written before 2.4.6.
-
-## What's new in 2.4.14
-
-- **Ludusavi config repaired.** Quark regenerates its private Ludusavi
-  configuration at every launch, so entries left by older versions can no
-  longer make Ludusavi reject it with "The config file is invalid".
-- **Fuller backup errors.** The fallback notice keeps the first three error
-  lines (up to 400 characters); the complete output stays in `ludusavi.log`.
-
-## What's new in 2.4.13
-
-- **Ludusavi starts without its manifest update.** `wrap` and `backup` use
-  `--try-manifest-update`, so a network failure no longer aborts the launch or
-  the fallback save.
-- **Readable backup errors.** The fallback notice shows Ludusavi's status and
-  first error line; the full output goes to `ludusavi.log`.
-
-## What's new in 2.4.12
-
-- **Proton archives fixed.** CachyOS `.tar.xz` and GE-Proton `.tar.gz` downloads
-  are detected by signature, so installation no longer stops with
-  "unsupported archive format".
-- **Automatic Proton updates.** At startup Quark checks installed builds and
-  installs newer CachyOS/GE-Proton releases, plus newer local Steam builds, then
-  shows which builds were updated.
-- **Proton manager button fixed.** The wine-glass button opens the manager.
-- **No more ProtonFixes crash.** Quark passes a numeric `SteamAppId` and
-  `SteamGameId` to every Proton launch.
 
 ## Features
 
