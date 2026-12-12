@@ -1,6 +1,6 @@
 //! Détection des runtimes Proton et construction de la commande de lancement.
 
-use crate::config::{AnticheatMode, Game, ProtonMode, Settings};
+use crate::config::{AnticheatMode, Game, ProtonMode, Settings, WineSync};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
@@ -555,6 +555,34 @@ pub fn launch_env(game: &Game) -> Vec<(String, String)> {
     out
 }
 
+/// Applique le backend de synchronisation Wine choisi pour le jeu.
+///
+/// Les variables sont posées après celles du jeu : le choix explicite de
+/// l'interface gagne sur une variable héritée ou copiée. Proton 11 utilise
+/// ntsync par défaut ; `PROTON_NO_NTSYNC` le désactive pour forcer fsync/esync.
+fn apply_wine_sync(env: &mut Vec<(String, String)>, sync: WineSync) {
+    let vars: &[(&str, &str)] = match sync {
+        WineSync::Auto => return,
+        WineSync::Esync => &[
+            ("WINEESYNC", "1"),
+            ("PROTON_NO_FSYNC", "1"),
+            ("PROTON_NO_NTSYNC", "1"),
+        ],
+        WineSync::Fsync => &[("WINEFSYNC", "1"), ("PROTON_NO_NTSYNC", "1")],
+        WineSync::Ntsync => &[("PROTON_USE_NTSYNC", "1")],
+    };
+    for (name, value) in vars {
+        let entry = ((*name).to_string(), (*value).to_string());
+        match env
+            .iter_mut()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+        {
+            Some(slot) => *slot = entry,
+            None => env.push(entry),
+        }
+    }
+}
+
 /// Détermine le mode de lancement effectif et construit la commande.
 pub fn resolve(
     game: &Game,
@@ -639,6 +667,11 @@ fn resolve_with_extra(
             crate::config::log_dir(&game.id).display().to_string(),
         ));
         extras.push("PROTON_LOG".to_string());
+    }
+
+    apply_wine_sync(&mut env, game.launch.wine_sync);
+    if game.launch.wine_sync != WineSync::Auto {
+        extras.push(game.launch.wine_sync.as_str().to_uppercase());
     }
 
     if !want_proton {
@@ -1090,6 +1123,50 @@ mod tests {
         assert!(resolu.warnings.iter().any(|w| w.contains("gamescope")));
         assert!(resolu.warnings.iter().any(|w| w.contains("gamemoderun")));
         assert_eq!(resolu.label(), "Linux (natif)");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn les_backends_de_synchronisation_ajoutent_leurs_variables() {
+        let dir = dossier("sync-wine");
+        let mut game = jeu_binaire(&dir);
+        let settings = Settings::default();
+
+        game.launch.wine_sync = WineSync::Esync;
+        let resolu = resolve_with(&game, &settings, &[], Tools::default()).unwrap();
+        assert_eq!(valeur(&resolu.spec.env, "WINEESYNC").as_deref(), Some("1"));
+        assert_eq!(
+            valeur(&resolu.spec.env, "PROTON_NO_FSYNC").as_deref(),
+            Some("1")
+        );
+        assert_eq!(
+            valeur(&resolu.spec.env, "PROTON_NO_NTSYNC").as_deref(),
+            Some("1")
+        );
+        assert!(resolu.extras.contains(&"ESYNC".to_string()));
+
+        game.launch.wine_sync = WineSync::Fsync;
+        let resolu = resolve_with(&game, &settings, &[], Tools::default()).unwrap();
+        assert_eq!(valeur(&resolu.spec.env, "WINEFSYNC").as_deref(), Some("1"));
+        assert_eq!(
+            valeur(&resolu.spec.env, "PROTON_NO_NTSYNC").as_deref(),
+            Some("1")
+        );
+        assert!(resolu.extras.contains(&"FSYNC".to_string()));
+
+        game.launch.wine_sync = WineSync::Ntsync;
+        let resolu = resolve_with(&game, &settings, &[], Tools::default()).unwrap();
+        assert_eq!(
+            valeur(&resolu.spec.env, "PROTON_USE_NTSYNC").as_deref(),
+            Some("1")
+        );
+        assert!(resolu.extras.contains(&"NTSYNC".to_string()));
+
+        game.launch.wine_sync = WineSync::Auto;
+        let resolu = resolve_with(&game, &settings, &[], Tools::default()).unwrap();
+        assert!(valeur(&resolu.spec.env, "WINEESYNC").is_none());
+        assert!(valeur(&resolu.spec.env, "WINEFSYNC").is_none());
+        assert!(valeur(&resolu.spec.env, "PROTON_USE_NTSYNC").is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

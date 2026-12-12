@@ -1282,6 +1282,32 @@ impl Settings {
 // Jeux
 // ---------------------------------------------------------------------------
 
+/// Backend de synchronisation des primitives Windows dans Wine/Proton.
+///
+/// `Auto` laisse Proton choisir le meilleur backend disponible (ntsync, puis
+/// fsync, puis esync). Les autres valeurs forcent un backend pour les jeux qui
+/// se comportent mal avec celui choisi par défaut.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum WineSync {
+    #[default]
+    Auto,
+    Esync,
+    Fsync,
+    Ntsync,
+}
+
+impl WineSync {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Esync => "esync",
+            Self::Fsync => "fsync",
+            Self::Ntsync => "ntsync",
+        }
+    }
+}
+
 /// Options de lancement graphiques, réglées jeu par jeu : les cases à cocher
 /// remplacent des variables (`MANGOHUD=1`) ou des commandes (`gamescope`,
 /// `gamemoderun`) que tout le monde ne connaît pas.
@@ -1311,6 +1337,8 @@ pub struct LaunchOptions {
     /// Script exécuté dans un shell avant le lancement du jeu (vide = aucun).
     /// Sert par exemple à changer la disposition du clavier avec `setxkbmap`.
     pub pre_launch_script: String,
+    /// Backend de synchronisation Wine (esync, fsync, ntsync ou auto).
+    pub wine_sync: WineSync,
 }
 
 impl Default for LaunchOptions {
@@ -1328,6 +1356,7 @@ impl Default for LaunchOptions {
             prime: false,
             wrapper: String::new(),
             pre_launch_script: String::new(),
+            wine_sync: WineSync::Auto,
         }
     }
 }
@@ -1342,6 +1371,7 @@ impl LaunchOptions {
             || self.prime
             || !self.wrapper.trim().is_empty()
             || !self.pre_launch_script.trim().is_empty()
+            || self.wine_sync != WineSync::Auto
     }
 
     /// Résolution gamescope, bornée pour ne jamais produire `0`.
@@ -1777,6 +1807,10 @@ impl Game {
             (
                 "launch.pre_launch_script",
                 self.launch.pre_launch_script == launch.pre_launch_script,
+            ),
+            (
+                "launch.wine_sync",
+                self.launch.wine_sync == launch.wine_sync,
             ),
             ("env", envs_equal(&self.env, &settings.default_env)),
             ("tabs", self.tabs == settings.default_tabs),
@@ -3201,6 +3235,7 @@ mod tests {
         assert_eq!(game.launch.gamescope_size(), (1920, 1080));
         assert!(!game.launch.gamescope_hdr);
         assert!(!game.launch.gamescope_vrr);
+        assert_eq!(game.launch.wine_sync, WineSync::Auto);
         assert!(!game.umu);
         assert!(!game.proton_log);
         // Une configuration 2.8 sans HDR/VRR garde ses valeurs connues.
@@ -3210,6 +3245,7 @@ mod tests {
         assert_eq!(old_launch.gamescope_fps, 40);
         assert!(!old_launch.gamescope_hdr);
         assert!(!old_launch.gamescope_vrr);
+        assert_eq!(old_launch.wine_sync, WineSync::Auto);
         // Ancienne configuration sans ces clés : les valeurs par défaut s'appliquent.
         let old: Game = serde_json::from_str(r#"{ "name": "V", "steam_launch_id": 42 }"#).unwrap();
         assert_eq!(old.name, "V");
