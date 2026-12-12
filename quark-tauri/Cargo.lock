@@ -3362,7 +3362,7 @@ checksum = "d55d956fa96f5ec02be2e13af0e20391a5aa83d6a074e3ad368959d0fab299ea"
 
 [[package]]
 name = "quark"
-version = "2.8.0"
+version = "2.9.0"
 dependencies = [
  "ammonia",
  "dirs",
@@ -3384,7 +3384,7 @@ dependencies = [
 
 [[package]]
 name = "quark-tauri"
-version = "2.8.0"
+version = "2.9.0"
 dependencies = [
  "base64 0.22.1",
  "gilrs",

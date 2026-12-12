@@ -549,6 +549,8 @@ pub enum DetailTab {
     Overview,
     #[serde(rename = "media")]
     Media,
+    #[serde(rename = "shots")]
+    Screenshots,
     #[serde(rename = "ach")]
     Achievements,
     #[serde(rename = "news")]
@@ -570,9 +572,10 @@ pub fn all_detail_tabs() -> Vec<DetailTab> {
 }
 
 impl DetailTab {
-    pub const ALL: [DetailTab; 9] = [
+    pub const ALL: [DetailTab; 10] = [
         DetailTab::Overview,
         DetailTab::Media,
+        DetailTab::Screenshots,
         DetailTab::Achievements,
         DetailTab::News,
         DetailTab::History,
@@ -586,6 +589,7 @@ impl DetailTab {
         match self {
             DetailTab::Overview => "overview",
             DetailTab::Media => "media",
+            DetailTab::Screenshots => "shots",
             DetailTab::Achievements => "ach",
             DetailTab::News => "news",
             DetailTab::History => "hist",
@@ -1090,6 +1094,14 @@ pub struct Settings {
     /// Garde Quark dans la zone de notification : la croix ne quitte plus
     /// l'application, elle la range dans l'icône.
     pub tray_icon: bool,
+    /// Ouvre Quark à la connexion de l'utilisateur, avec l'icône de
+    /// notification seulement. La fenêtre et sa WebView ne sont créées qu'au
+    /// premier clic.
+    pub start_at_login: bool,
+    /// Migration 2.9 : l'onglet Captures a été ajouté une fois aux fiches et
+    /// aux onglets par défaut qui utilisaient encore la liste complète de 2.8.
+    /// Un utilisateur qui le décoche ensuite le garde décoché.
+    pub screenshots_tab_added: bool,
     /// Touche de capture d'écran globale (F12 par défaut).
     pub screenshot_key: String,
     /// Notifie la fin d'une installation Epic/GOG.
@@ -1185,6 +1197,8 @@ impl Default for Settings {
             auto_update: false,
             proton_auto_update: true,
             tray_icon: true,
+            start_at_login: false,
+            screenshots_tab_added: false,
             screenshot_key: "F12".to_string(),
             notify_install_done: true,
             notify_save_done: true,
@@ -1284,6 +1298,10 @@ pub struct LaunchOptions {
     pub gamescope_height: u32,
     /// `-F fsr` : agrandissement FSR de gamescope.
     pub gamescope_fsr: bool,
+    /// `--hdr-enabled` : sortie HDR de gamescope.
+    pub gamescope_hdr: bool,
+    /// `--adaptive-sync` : VRR (FreeSync/Adaptive-Sync) de gamescope.
+    pub gamescope_vrr: bool,
     /// Limite d'images gamescope (0 = aucune).
     pub gamescope_fps: u32,
     /// Rendu sur la carte NVIDIA dédiée (PRIME offload).
@@ -1304,6 +1322,8 @@ impl Default for LaunchOptions {
             gamescope_width: 1920,
             gamescope_height: 1080,
             gamescope_fsr: false,
+            gamescope_hdr: false,
+            gamescope_vrr: false,
             gamescope_fps: 0,
             prime: false,
             wrapper: String::new(),
@@ -1739,6 +1759,14 @@ impl Game {
             (
                 "launch.gamescope_fsr",
                 self.launch.gamescope_fsr == launch.gamescope_fsr,
+            ),
+            (
+                "launch.gamescope_hdr",
+                self.launch.gamescope_hdr == launch.gamescope_hdr,
+            ),
+            (
+                "launch.gamescope_vrr",
+                self.launch.gamescope_vrr == launch.gamescope_vrr,
             ),
             (
                 "launch.gamescope_fps",
@@ -2228,6 +2256,7 @@ impl Library {
                 .iter()
                 .any(|field| text.contains(&format!("\"{field}\"")));
                 lib.migrate_defaults();
+                lib.migrate_screenshot_tab();
                 lib.migrate_secrets();
                 if legacy_fields {
                     // Réécrit tout de suite `config.json` sans les champs
@@ -2257,6 +2286,27 @@ impl Library {
                 }
             }
         }
+    }
+
+    /// Ajoute l'onglet Captures aux configurations 2.8 qui utilisaient encore
+    /// la liste complète des onglets. La migration n'a lieu qu'une fois.
+    fn migrate_screenshot_tab(&mut self) {
+        if self.settings.screenshots_tab_added {
+            return;
+        }
+        let old: Vec<DetailTab> = DetailTab::ALL
+            .into_iter()
+            .filter(|tab| *tab != DetailTab::Screenshots)
+            .collect();
+        if self.settings.default_tabs == old {
+            self.settings.default_tabs = all_detail_tabs();
+        }
+        for game in &mut self.games {
+            if game.tabs == old {
+                game.tabs = all_detail_tabs();
+            }
+        }
+        self.settings.screenshots_tab_added = true;
     }
 
     /// Déplace les anciens secrets de `config.json` vers `credentials.json`
@@ -3149,16 +3199,60 @@ mod tests {
             serde_json::from_str(r#"{ "name": "Vieux", "exe": "/tmp/v.exe" }"#).unwrap();
         assert!(!game.launch.any());
         assert_eq!(game.launch.gamescope_size(), (1920, 1080));
+        assert!(!game.launch.gamescope_hdr);
+        assert!(!game.launch.gamescope_vrr);
         assert!(!game.umu);
         assert!(!game.proton_log);
+        // Une configuration 2.8 sans HDR/VRR garde ses valeurs connues.
+        let old_launch: LaunchOptions =
+            serde_json::from_str(r#"{"gamescope":true,"gamescope_fps":40}"#).unwrap();
+        assert!(old_launch.gamescope);
+        assert_eq!(old_launch.gamescope_fps, 40);
+        assert!(!old_launch.gamescope_hdr);
+        assert!(!old_launch.gamescope_vrr);
         // Ancienne configuration sans ces clés : les valeurs par défaut s'appliquent.
         let old: Game = serde_json::from_str(r#"{ "name": "V", "steam_launch_id": 42 }"#).unwrap();
         assert_eq!(old.name, "V");
     }
 
     #[test]
+    fn l_onglet_captures_est_ajoute_aux_anciennes_fiches_une_seule_fois() {
+        let old: Vec<DetailTab> = DetailTab::ALL
+            .into_iter()
+            .filter(|tab| *tab != DetailTab::Screenshots)
+            .collect();
+        let mut library = Library::default();
+        library.settings.default_tabs = old.clone();
+        let mut game = Game::new("Jeu", "/tmp/jeu");
+        game.tabs = old;
+        let id = game.id.clone();
+        library.games.push(game);
+        library.migrate_screenshot_tab();
+        assert!(
+            library
+                .settings
+                .default_tabs
+                .contains(&DetailTab::Screenshots)
+        );
+        assert!(
+            library
+                .get(&id)
+                .unwrap()
+                .tabs
+                .contains(&DetailTab::Screenshots)
+        );
+        // Le choix de l'utilisateur qui retire l'onglet ensuite est respecté.
+        library.games[0]
+            .tabs
+            .retain(|tab| *tab != DetailTab::Screenshots);
+        library.migrate_screenshot_tab();
+        assert!(!library.games[0].tabs.contains(&DetailTab::Screenshots));
+    }
+
+    #[test]
     fn l_onglet_par_defaut_de_la_fiche_est_stable() {
         assert_eq!(Settings::default().detail_tab, DetailTab::Overview);
+        assert!(DetailTab::ALL.contains(&DetailTab::Screenshots));
         for tab in DetailTab::ALL {
             let json = serde_json::to_value(tab).unwrap();
             assert_eq!(json, serde_json::Value::String(tab.id().to_string()));

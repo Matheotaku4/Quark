@@ -5,7 +5,7 @@
 const EXTRA_I18N = {
   fr: {
     "x.dllFolder": "Dossier analysé", "x.dllChange": "Changer de dossier", "x.dllScan": "Analyser", "x.dllNone": "Aucune DLL trouvée dans ce dossier.", "x.dllActive": "Overrides actifs", "pv.more": "Charger plus",
-    "x.media": "Médias", "x.noDescription": "Aucune description.", "x.noMedia": "Aucun média disponible.",
+    "x.media": "Médias", "x.shots": "Captures", "x.noDescription": "Aucune description.", "x.noMedia": "Aucun média disponible.",
     "x.trailer": "Bande-annonce", "x.trailerUnavailable": "Lecteur intégré indisponible : la bande-annonce peut être ouverte sur Steam.", "art.auto": "Rechercher automatiquement", "x.save": "Enregistrer", "x.cancel": "Annuler", "x.close": "Fermer",
     "notes.placeholder": "Vos notes sur ce jeu…", "launch.prefix": "Préfixe", "launch.options": "Options",
     "launch.env": "Variables d'environnement", "launch.anticheat": "Anti-triche",
@@ -50,7 +50,7 @@ const EXTRA_I18N = {
   },
   en: {
     "x.dllFolder": "Scanned folder", "x.dllChange": "Change folder", "x.dllScan": "Scan", "x.dllNone": "No DLL found in this folder.", "x.dllActive": "Active overrides", "pv.more": "Load more",
-    "x.media": "Media", "x.noDescription": "No description.", "x.noMedia": "No media available.",
+    "x.media": "Media", "x.shots": "Screenshots", "x.noDescription": "No description.", "x.noMedia": "No media available.",
     "x.trailer": "Trailer", "x.trailerUnavailable": "Built-in player unavailable: the trailer can be opened on Steam.", "art.auto": "Search automatically", "x.save": "Save", "x.cancel": "Cancel", "x.close": "Close",
     "notes.placeholder": "Your notes about this game…", "launch.prefix": "Prefix", "launch.options": "Options",
     "launch.env": "Environment variables", "launch.anticheat": "Anti-cheat",
@@ -95,7 +95,7 @@ const EXTRA_I18N = {
   },
   es: {
     "x.dllFolder": "Carpeta analizada", "x.dllChange": "Cambiar carpeta", "x.dllScan": "Analizar", "x.dllNone": "No se encontró ninguna DLL en esta carpeta.", "x.dllActive": "Overrides activos", "pv.more": "Cargar más",
-    "x.media": "Medios", "x.noDescription": "Sin descripción.", "x.noMedia": "No hay medios disponibles.",
+    "x.media": "Medios", "x.shots": "Capturas", "x.noDescription": "Sin descripción.", "x.noMedia": "No hay medios disponibles.",
     "x.trailer": "Tráiler", "x.trailerUnavailable": "Reproductor integrado no disponible: el tráiler se puede abrir en Steam.", "art.auto": "Buscar automáticamente", "x.save": "Guardar", "x.cancel": "Cancelar", "x.close": "Cerrar",
     "notes.placeholder": "Tus notas sobre este juego…", "launch.prefix": "Prefijo", "launch.options": "Opciones",
     "launch.env": "Variables de entorno", "launch.anticheat": "Antitrampas",
@@ -141,7 +141,7 @@ const EXTRA_I18N = {
   },
   de: {
     "x.dllFolder": "Analysierter Ordner", "x.dllChange": "Ordner wechseln", "x.dllScan": "Analysieren", "x.dllNone": "Keine DLL in diesem Ordner gefunden.", "x.dllActive": "Aktive Overrides", "pv.more": "Mehr laden",
-    "x.media": "Medien", "x.noDescription": "Keine Beschreibung.", "x.noMedia": "Keine Medien verfügbar.",
+    "x.media": "Medien", "x.shots": "Screenshots", "x.noDescription": "Keine Beschreibung.", "x.noMedia": "Keine Medien verfügbar.",
     "x.trailer": "Trailer", "x.trailerUnavailable": "Integrierter Player nicht verfügbar: der Trailer kann auf Steam geöffnet werden.", "art.auto": "Automatisch suchen", "x.save": "Speichern", "x.cancel": "Abbrechen", "x.close": "Schließen",
     "notes.placeholder": "Deine Notizen zu diesem Spiel…", "launch.prefix": "Präfix", "launch.options": "Optionen",
     "launch.env": "Umgebungsvariablen", "launch.anticheat": "Anti-Cheat",
@@ -187,7 +187,7 @@ const EXTRA_I18N = {
   },
   pt: {
     "x.dllFolder": "Pasta analisada", "x.dllChange": "Mudar de pasta", "x.dllScan": "Analisar", "x.dllNone": "Nenhuma DLL encontrada nesta pasta.", "x.dllActive": "Overrides ativos", "pv.more": "Carregar mais",
-    "x.media": "Mídias", "x.noDescription": "Sem descrição.", "x.noMedia": "Nenhuma mídia disponível.",
+    "x.media": "Mídias", "x.shots": "Capturas", "x.noDescription": "Sem descrição.", "x.noMedia": "Nenhuma mídia disponível.",
     "x.trailer": "Trailer", "x.trailerUnavailable": "Reprodutor integrado indisponível: o trailer pode ser aberto na Steam.", "art.auto": "Pesquisar automaticamente", "x.save": "Salvar", "x.cancel": "Cancelar", "x.close": "Fechar",
     "notes.placeholder": "Suas notas sobre este jogo…", "launch.prefix": "Prefixo", "launch.options": "Opções",
     "launch.env": "Variáveis de ambiente", "launch.anticheat": "Antitrapaça",

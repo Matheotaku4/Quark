@@ -1,0 +1,39 @@
+name: perf
+
+# Budget de performance : première image, ouverture d'une fiche, mémoire au
+# repos et liste virtuelle. Les seuils vivent dans `perf_report` (main.rs).
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+  workflow_dispatch:
+
+concurrency:
+  group: perf-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  budget:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+
+      - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
+
+      - name: Dépendances système Tauri et affichage virtuel
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config libwebkit2gtk-4.1-dev libgtk-3-dev \
+            librsvg2-dev libssl-dev libayatana-appindicator3-dev libudev-dev \
+            libgl1-mesa-dri xvfb xauth dbus-x11
+
+      - name: Compilation
+        run: cargo build --release --locked --manifest-path quark-tauri/Cargo.toml
+
+      - name: Budget de performance
+        run: ./tools/perf-budget.sh quark-tauri/target/release/quark-tauri

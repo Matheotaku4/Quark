@@ -169,6 +169,7 @@ I18N.ru = Object.assign(I18N.ru || {}, {
     "x.dllActive": "Активные переопределения",
     "pv.more": "Загрузить больше",
     "x.media": "Медиа",
+    "x.shots": "Скриншоты",
     "x.noDescription": "Нет описания.",
     "x.noMedia": "Нет доступных носителей.",
     "x.trailer": "Трейлер",

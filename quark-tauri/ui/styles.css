@@ -233,7 +233,9 @@ input[type=checkbox]{accent-color:var(--accent);width:15px;height:15px}
 .trailervol .ic{width:16px;height:16px}
 .trailervol input{width:96px;height:16px;accent-color:var(--accent);cursor:pointer}
 .trailerfail{margin:0;padding:12px;background:var(--surface);color:var(--text-dim);font-size:13px}
-.shots{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px}.shots button{border-radius:10px;overflow:hidden;aspect-ratio:16/9;background:var(--surface)}.shots img{width:100%;height:100%;object-fit:cover;transition:filter .2s}.shots button:hover img{filter:brightness(1.12)}
+.shots{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px}.shots>.shot-open,.shot-open{border-radius:10px;overflow:hidden;aspect-ratio:16/9;background:var(--surface);display:block;width:100%}.shots img,.shot-open img{width:100%;height:100%;object-fit:cover;transition:filter .2s}.shots button:hover img{filter:brightness(1.12)}
+.shotcard{display:flex;flex-direction:column;gap:6px}.shotbar{display:flex;align-items:center;gap:4px}.shotbar small{flex:1;color:var(--text-faint);font-size:12px}.pages{display:flex;align-items:center;justify-content:center;gap:12px;margin-top:16px}.pages span{font-size:12.5px;color:var(--text-dim);font-variant-numeric:tabular-nums}.pages .btn[disabled]{opacity:.4;cursor:default}
+.gspresets{flex-wrap:wrap;margin-top:12px}.gspresets .hint{margin-right:auto}
 .achhead{margin-bottom:16px}.achhead h3{display:flex;align-items:baseline;justify-content:space-between}.achhead h3 span{font:500 13px Archivo;color:var(--text-faint)}.achhead small{display:block;color:var(--text-faint);margin-top:6px}
 .pbar{height:7px;border-radius:99px;background:var(--surface-hover);overflow:hidden;margin-top:8px}.pbar i{display:block;height:100%;background:var(--accent);border-radius:99px}
 .achlist{display:grid;gap:6px}.ach{display:grid;grid-template-columns:46px 1fr auto;gap:12px;align-items:center;padding:9px 10px;border-radius:var(--radius-sm);background:var(--surface-2);opacity:.62}.ach.on{opacity:1;background:var(--surface)}

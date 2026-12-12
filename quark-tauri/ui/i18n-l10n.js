@@ -163,4 +163,13 @@ const L10N = {
   "FR keyboard (AZERTY)": ["Teclado FR (AZERTY)", "FR-Tastatur (AZERTY)", "Teclado FR (AZERTY)", "Клавиатура FR (AZERTY)"],
   "Runs before the game, for example setxkbmap fr.": ["Se ejecuta antes del juego, por ejemplo setxkbmap fr.", "Läuft vor dem Spiel, zum Beispiel setxkbmap fr.", "Executado antes do jogo, por exemplo setxkbmap fr.", "Запускается до игры, например setxkbmap fr."],
   "local file": ["archivo local", "lokale Datei", "arquivo local", "локальный файл"],
+  "Open in image viewer": ["Abrir en el visor de imágenes", "Im Bildbetrachter öffnen", "Abrir no visualizador de imagens", "Открыть в просмотрщике изображений"],
+  "Previous": ["Anterior", "Zurück", "Anterior", "Назад"],
+  "Next": ["Siguiente", "Weiter", "Seguinte", "Далее"],
+  "No screenshots for this game. Press F12 during a game.": ["No hay capturas para este juego. Pulsa F12 durante una partida.", "Keine Screenshots für dieses Spiel. Drücke während des Spiels F12.", "Sem capturas para este jogo. Prime F12 durante um jogo.", "Для этой игры нет скриншотов. Нажмите F12 во время игры."],
+  "Delete this screenshot?": ["¿Eliminar esta captura?", "Diesen Screenshot löschen?", "Eliminar esta captura?", "Удалить этот скриншот?"],
+  "Screenshot deleted.": ["Captura eliminada.", "Screenshot gelöscht.", "Captura eliminada.", "Скриншот удалён."],
+  "gamescope presets": ["Ajustes predefinidos de gamescope", "gamescope-Voreinstellungen", "Predefinições do gamescope", "Предустановки gamescope"],
+  "Open Quark at login": ["Abrir Quark al iniciar sesión", "Quark bei der Anmeldung öffnen", "Abrir o Quark ao iniciar sessão", "Открывать Quark при входе"],
+  "Opens the tray icon only, without a window or WebView. The window appears on click.": ["Abre solo el icono de notificación, sin ventana ni WebView. La ventana aparece al hacer clic.", "Öffnet nur das Benachrichtigungssymbol, ohne Fenster oder WebView. Das Fenster erscheint beim Klick.", "Abre apenas o ícone de notificação, sem janela nem WebView. A janela aparece ao clicar.", "Открывает только значок уведомлений, без окна и WebView. Окно появится по щелчку."],
 };

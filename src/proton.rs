@@ -420,6 +420,12 @@ fn finalize(
                 wrapped.push(OsString::from("-F"));
                 wrapped.push(OsString::from("fsr"));
             }
+            if opts.gamescope_hdr {
+                wrapped.push(OsString::from("--hdr-enabled"));
+            }
+            if opts.gamescope_vrr {
+                wrapped.push(OsString::from("--adaptive-sync"));
+            }
             if opts.gamescope_fps > 0 {
                 wrapped.push(OsString::from("--framerate-limit"));
                 wrapped.push(OsString::from(opts.gamescope_fps.min(1000).to_string()));
@@ -427,11 +433,17 @@ fn finalize(
             wrapped.push(OsString::from("--"));
             wrapped.extend(tokens);
             tokens = wrapped;
-            wrappers.push(if opts.gamescope_fsr {
-                format!("gamescope {width}×{height} FSR")
-            } else {
-                format!("gamescope {width}×{height}")
-            });
+            let mut label = format!("gamescope {width}×{height}");
+            if opts.gamescope_fsr {
+                label.push_str(" FSR");
+            }
+            if opts.gamescope_hdr {
+                label.push_str(" HDR");
+            }
+            if opts.gamescope_vrr {
+                label.push_str(" VRR");
+            }
+            wrappers.push(label);
         } else {
             warnings.push("gamescope n'est pas installé : l'option est ignorée".to_string());
         }
@@ -966,6 +978,8 @@ mod tests {
         game.launch.gamescope_width = 2560;
         game.launch.gamescope_height = 1440;
         game.launch.gamescope_fsr = true;
+        game.launch.gamescope_hdr = true;
+        game.launch.gamescope_vrr = true;
         game.launch.gamescope_fps = 60;
         game.launch.gamemode = true;
 
@@ -981,6 +995,8 @@ mod tests {
             "-f",
             "-F",
             "fsr",
+            "--hdr-enabled",
+            "--adaptive-sync",
             "--framerate-limit",
             "60",
             "--",
@@ -991,11 +1007,14 @@ mod tests {
         .map(OsString::from)
         .collect();
         assert_eq!(resolu.spec.args, expected);
-        assert_eq!(resolu.extras, ["gamescope 2560×1440 FSR", "GameMode"]);
+        assert_eq!(
+            resolu.extras,
+            ["gamescope 2560×1440 FSR HDR VRR", "GameMode"]
+        );
         assert!(resolu.warnings.is_empty());
         assert_eq!(
             resolu.label(),
-            "Linux (natif) · gamescope 2560×1440 FSR · GameMode"
+            "Linux (natif) · gamescope 2560×1440 FSR HDR VRR · GameMode"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

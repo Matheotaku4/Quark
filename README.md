@@ -12,7 +12,7 @@ API key.
 
 <p align="center"><sub>Home: continue playing, browse the library, launch in one click.</sub></p>
 
-**Version 2.8.0** · **Linux x86_64** · **MIT licence**
+**Version 2.9.0** · **Linux x86_64** · **MIT licence**
 
 **Website:** [matheotaku4.github.io/Quark](https://matheotaku4.github.io/Quark/) ·
 **Documentation:** [GitHub Wiki](https://github.com/Matheotaku4/Quark/wiki) ·
@@ -35,19 +35,21 @@ Russian. Screenshots use English and Steam artwork.
 | **First launch:** language, theme and startup page | **Home:** continue playing and browse the library |
 | ![Welcome guide](docs/images/onboarding-en.png) | ![Quark home page](docs/images/home-en.png) |
 
-## What's new in 2.8.0
+## What's new in 2.9.0
 
-- **Tray reopen fixed.** Closing Quark to the notification area now rebuilds the
-  window: left click on the icon or **Open Quark** works again. Starting Quark a
-  second time shows the existing window too.
-- **Steam playtime imported.** Quark reads the playtime and last launch that
-  Steam stores locally, then fills 0 h entries at import and at every start. No
-  account or Web API key is used.
-- **Steam artwork filled.** After a Steam import, Quark downloads every missing
-  cover, hero, logo and icon from the AppID. Each game is saved and shown as
-  soon as its images are ready.
-- **Square window.** The experimental rounded corners are removed. The window is
-  always opaque, with square corners on every desktop.
+- **Screenshot gallery.** Each game page has a **Screenshots** tab. It lists the
+  F12 captures with their date, 24 per page, and opens or deletes them without
+  leaving Quark.
+- **Performance budget.** A new CI run measures the first image, the opening of
+  a game page, idle memory and the number of rendered rows. Above 300 games the
+  library list renders only the visible rows, so a large collection stays
+  light.
+- **Start at login.** **Settings → Notification area** can open Quark at login
+  with the tray icon only. No window and no WebView are created until the icon
+  is clicked; the recent games stay in its menu.
+- **gamescope presets.** The game settings offer Deck 1280×800, 40 Hz, 90 Hz,
+  HDR and VRR presets. HDR and VRR are also available as separate options and
+  as defaults for new games.
 
 ## What's new in 2.6.0
 
@@ -110,7 +112,8 @@ Russian. Screenshots use English and Steam artwork.
   notes, tags, status, favorite flag, playtime, sessions and statistics.
 - Local games, Epic Games, GOG and itch.io in the same library, plus a Steam store discovery page and Steam metadata search.
 - Grid or list view, adjustable panels, compact mode, home carousel, status
-  columns, tags, filters and grouping by status, store, genre or year.
+  columns, tags, filters and grouping by status, store, genre or year. Above
+  300 games, the list renders only the visible rows.
 - Global search (`Ctrl+K` or `Ctrl+F`) across pages, actions, games, stores and
   settings. Keyboard navigation, `Enter` to launch, `Esc` to close, `Ctrl+Q`
   to quit.
@@ -147,8 +150,11 @@ Russian. Screenshots use English and Steam artwork.
 
 ### Game page, media and metadata
 
-- Overview, Media, Achievements, News, History, Notes, Launch and Log tabs.
+- Overview, Media, Screenshots, Achievements, News, History, Notes, Launch and
+  Log tabs.
 - Inline trailer player, screenshot filmstrip and volume slider.
+- **Screenshots** collects the F12 captures of the game, 24 per page, with
+  open-in-viewer and delete actions.
 - Favorite, ProtonDB, customize, open install folder and remove actions.
 - Artwork from SteamGridDB, Steam, the store, IGDB, RAWG or a local file, with
   separate cover, hero, logo and icon.
@@ -176,8 +182,9 @@ Russian. Screenshots use English and Steam artwork.
   latest. Only builds installed from the wine-glass button are offered, with a
   global default and per-game override. A Winetricks section runs common or
   custom verbs on a game prefix.
-- GameMode, MangoHud, gamescope (resolution, FSR, frame limit), PRIME offload,
-  free wrapper command, a pre-launch script with `setxkbmap us`/`fr` presets,
+- GameMode, MangoHud, gamescope (resolution, FSR, HDR, VRR, frame limit and
+  Deck/40 Hz/90 Hz presets), PRIME offload, free wrapper command, a pre-launch
+  script with `setxkbmap us`/`fr` presets,
   `PROTON_LOG`, environment variables, umu-launcher, BattlEye and
   EasyAntiCheat runtimes.
 - A central Ludusavi save folder chosen in **Settings → Saves**. Quark writes
@@ -201,8 +208,10 @@ Russian. Screenshots use English and Steam artwork.
 - Automatic updates verify the SHA-256 and the new binary, replace the binary
   or the running AppImage in place, keep a rollback copy and relaunch Quark.
   Old update archives and AppImages are cleaned up.
+- Start Quark at login with the tray icon only (`--tray`), without creating the
+  window or its WebView.
 - Command line: `--doctor`, `launch`, `list`, `--demo`, `--demo-empty`,
-  `--deck`, `--version` and `--help`.
+  `--deck`, `--tray`, `--version` and `--help`.
 
 Quark is not a store. It never buys anything, and it never downloads or
 extracts games from third-party download sites. Store and site search results
@@ -221,27 +230,27 @@ open pages in your browser.
 
 ### AppImage
 
-Download `quark-2.8.0-linux-x86_64.AppImage` and its `.sha256` file from the
+Download `quark-2.9.0-linux-x86_64.AppImage` and its `.sha256` file from the
 [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
 verify and run it:
 
 ```bash
-sha256sum -c quark-2.8.0-linux-x86_64.AppImage.sha256
-chmod +x quark-2.8.0-linux-x86_64.AppImage
-./quark-2.8.0-linux-x86_64.AppImage
+sha256sum -c quark-2.9.0-linux-x86_64.AppImage.sha256
+chmod +x quark-2.9.0-linux-x86_64.AppImage
+./quark-2.9.0-linux-x86_64.AppImage
 ```
 
 Quark updates the AppImage in place from its update dialog, then restarts.
 
 ### Release archive
 
-Download `quark-2.8.0-linux-x86_64.tar.gz` and its `.sha256` file from the
+Download `quark-2.9.0-linux-x86_64.tar.gz` and its `.sha256` file from the
 [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
 verify and unpack it:
 
 ```bash
-sha256sum -c quark-2.8.0-linux-x86_64.tar.gz.sha256
-tar -xzf quark-2.8.0-linux-x86_64.tar.gz
+sha256sum -c quark-2.9.0-linux-x86_64.tar.gz.sha256
+tar -xzf quark-2.9.0-linux-x86_64.tar.gz
 ./quark/quark
 ```
 
@@ -336,6 +345,10 @@ Quark has no server and sends no telemetry.
 cargo fmt --all --check
 cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
+
+# Budget de performance (600 jeux, affichage X virtuel)
+cargo build --release --manifest-path quark-tauri/Cargo.toml --locked
+./tools/perf-budget.sh quark-tauri/target/release/quark-tauri
 
 cd quark-tauri
 cargo fmt --check

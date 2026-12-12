@@ -440,7 +440,8 @@ async function gameSettingsModal() {
     proton: () => `${labi("proton", "Proton", sel("pm", [["default", "Auto"], ["native", t("launch.native")], ...(app.runtimes || []).map((r) => [r.key, r.name])], mode()))}
       ${labi("prefix", t("launch.prefix"), `<input type="text" ${bind("prefix", "data-nullable")} value="${esc(w.prefix ?? "")}" placeholder="${esc(t("launch.automatic"))}">`)}
       ${labi("anticheat", t("launch.anticheat"), `<select ${bind("anticheat")}>${ANTICHEAT.map(([v, l]) => `<option value="${v}" ${w.anticheat === v ? "selected" : ""}>${l}</option>`).join("")}</select>`)}
-      <div class="sw2">${["umu", "proton_log", "launch.gamemode", "launch.mangohud", "launch.prime", "launch.gamescope", "launch.gamescope_fsr"].map((k) => ck(k, ({ umu: "umu", proton_log: "PROTON_LOG", "launch.gamemode": "GameMode", "launch.mangohud": "MangoHud", "launch.prime": "PRIME", "launch.gamescope": "gamescope", "launch.gamescope_fsr": "FSR" })[k])).join("")}</div>
+      <div class="sw2">${["umu", "proton_log", "launch.gamemode", "launch.mangohud", "launch.prime", "launch.gamescope", "launch.gamescope_fsr", "launch.gamescope_hdr", "launch.gamescope_vrr"].map((k) => ck(k, ({ umu: "umu", proton_log: "PROTON_LOG", "launch.gamemode": "GameMode", "launch.mangohud": "MangoHud", "launch.prime": "PRIME", "launch.gamescope": "gamescope", "launch.gamescope_fsr": "FSR", "launch.gamescope_hdr": "HDR", "launch.gamescope_vrr": "VRR" })[k])).join("")}</div>
+      <div class="foot l gspresets"><span class="hint">${esc(L("Préréglages gamescope", "gamescope presets"))}</span><button type="button" class="btn sec sm" data-gs="deck">Deck 1280×800</button><button type="button" class="btn sec sm" data-gs="40">40 Hz</button><button type="button" class="btn sec sm" data-gs="90">90 Hz</button><button type="button" class="btn sec sm" data-gs="hdr">HDR</button><button type="button" class="btn sec sm" data-gs="vrr">VRR</button></div>
       <div class="row2">${labi("launch.gamescope_width", "gamescope L", `<input type="text" ${bind("launch.gamescope_width", "data-num")} value="${w.launch?.gamescope_width ?? 0}">`)}${labi("launch.gamescope_height", "H", `<input type="text" ${bind("launch.gamescope_height", "data-num")} value="${w.launch?.gamescope_height ?? 0}">`)}${labi("launch.gamescope_fps", "FPS", `<input type="text" ${bind("launch.gamescope_fps", "data-num")} value="${w.launch?.gamescope_fps ?? 0}">`)}</div>
       ${labi("launch.wrapper", t("launch.wrapper"), `<input type="text" ${bind("launch.wrapper")} value="${esc(w.launch?.wrapper ?? "")}" placeholder="wrapper %command%">`)}${lab("umu GAMEID", `<input type="text" ${bind("umu_game_id")} value="${esc(w.umu_game_id ?? "")}">`)}
       ${labi("launch.pre_launch_script", L("Script avant lancement", "Pre-launch script"), `<input type="text" id="pre-script" ${bind("launch.pre_launch_script")} value="${esc(w.launch?.pre_launch_script ?? "")}" placeholder="setxkbmap fr">`)}
@@ -502,6 +503,18 @@ async function gameSettingsModal() {
     const pm = $("#pm"); pm && (pm.onchange = () => { inh.delete("proton"); w.proton = pm.value === "default" || pm.value === "native" ? { mode: pm.value } : { mode: "runtime", runtime: pm.value }; });
     $$("[data-ev]", root).forEach((el) => (el.oninput = () => { inh.delete("env"); envList()[+el.dataset.i][el.dataset.ev] = el.value; })); $$("[data-evdel]", root).forEach((b) => (b.onclick = () => { inh.delete("env"); envList().splice(+b.dataset.evdel, 1); draw(); }));
     $$("[data-pre]", root).forEach((b) => (b.onclick = () => { const input = $("#pre-script"); if (!input) return; input.value = b.dataset.pre; input.dispatchEvent(new Event("input", { bubbles: true })); }));
+    // Préréglages gamescope : chacun active le compositeur et ne change que
+    // les champs concernés. Les valeurs restent éditables juste en dessous.
+    $$("[data-gs]", root).forEach((b) => (b.onclick = () => {
+      const launch = (w.launch ||= {});
+      launch.gamescope = true;
+      if (b.dataset.gs === "deck") { launch.gamescope_width = 1280; launch.gamescope_height = 800; }
+      if (b.dataset.gs === "40" || b.dataset.gs === "90") launch.gamescope_fps = +b.dataset.gs;
+      if (b.dataset.gs === "hdr") launch.gamescope_hdr = true;
+      if (b.dataset.gs === "vrr") launch.gamescope_vrr = true;
+      for (const key of ["gamescope", "gamescope_width", "gamescope_height", "gamescope_fps", "gamescope_hdr", "gamescope_vrr"]) inh.delete(`launch.${key}`);
+      draw();
+    }));
     const ea = $("#env-add"); ea && (ea.onclick = () => { inh.delete("env"); envList().push({ name: "", value: "" }); draw(); });
     const l = parseDll(w.env?.find((e) => e.name === "WINEDLLOVERRIDES")?.value);
     $$("[data-dn]", root).forEach((c) => (c.onchange = () => { l[+c.dataset.dn].native = c.checked; setDll(l); })); $$("[data-db]", root).forEach((c) => (c.onchange = () => { l[+c.dataset.db].builtin = c.checked; setDll(l); }));

@@ -53,21 +53,118 @@ function renderMarks() {
   if (document.body.classList.contains("grid")) renderSheet();
 }
 
-function renderList() {
-  const list = filtered(), by = app.cfg.group_by;
-  if (by === "none") $("#list").innerHTML = list.map(row).join("");
-  else {
-    const m = new Map();
-    for (const g of list) { const [k, l] = groupOf(g); (m.get(k) || m.set(k, { l, items: [], c: g.statusColor }).get(k)).items.push(g); }
-    let keys = [...m.keys()];
-    keys = by === "status" ? keys.sort((a, b) => ST_ORDER.indexOf(a) - ST_ORDER.indexOf(b)) : by === "year" ? keys.sort().reverse() : keys.sort((a, b) => a.localeCompare(b, locale()));
-    $("#list").innerHTML = keys.map((k) => { const x = m.get(k), cl = app.collapsed.has(k);
-      return `<h4 data-group="${esc(k)}" class="${cl ? "cl" : ""}">${ic("caret")}${by === "status" && k !== "none" ? `<i class="dot" style="background:${x.c}"></i>` : ""}<span>${esc(x.l)}</span><em>${x.items.length}</em></h4>${cl ? "" : x.items.map(row).join("")}`; }).join("");
+// Au-delà de quelques centaines de jeux, seules les lignes visibles existent
+// dans le DOM. La bibliothèque reste légère même avec des milliers de fiches.
+const VIRTUAL_THRESHOLD = 300;
+
+function listEntries(list) {
+  const by = app.cfg.group_by;
+  if (by === "none") return list.map((g) => ({ kind: "row", g }));
+  const m = new Map();
+  for (const g of list) { const [k, l] = groupOf(g); (m.get(k) || m.set(k, { l, items: [], c: g.statusColor }).get(k)).items.push(g); }
+  let keys = [...m.keys()];
+  keys = by === "status" ? keys.sort((a, b) => ST_ORDER.indexOf(a) - ST_ORDER.indexOf(b)) : by === "year" ? keys.sort().reverse() : keys.sort((a, b) => a.localeCompare(b, locale()));
+  const entries = [];
+  for (const key of keys) {
+    const group = m.get(key), collapsed = app.collapsed.has(key);
+    entries.push({ kind: "group", key, label: group.l, count: group.items.length, color: group.c, collapsed, dot: by === "status" && key !== "none" });
+    if (!collapsed) for (const g of group.items) entries.push({ kind: "row", g });
   }
-  if (!list.length) $("#list").innerHTML = `<div class="none">${esc(app.data.games.length ? t("list.empty") : t("list.emptyLibrary"))}</div>`;
+  return entries;
+}
+
+function entryMarkup(entry) {
+  if (entry.kind === "row") return row(entry.g);
+  return `<h4 data-group="${esc(entry.key)}" class="${entry.collapsed ? "cl" : ""}">${ic("caret")}${entry.dot ? `<i class="dot" style="background:${entry.color}"></i>` : ""}<span>${esc(entry.label)}</span><em>${entry.count}</em></h4>`;
+}
+
+function listMetrics(entries) {
+  const rowHeight = parseInt(getComputedStyle(document.body).getPropertyValue("--row-h")) || 54;
+  const groupHeight = 36;
+  const offsets = [0];
+  for (const entry of entries) offsets.push(offsets[offsets.length - 1] + (entry.kind === "group" ? groupHeight : rowHeight));
+  return { offsets, rowHeight, total: offsets[offsets.length - 1] };
+}
+
+function renderVirtualWindow() {
+  const virtual = app.vlist, el = $("#list");
+  if (!virtual || !el) return;
+  const viewport = el.clientHeight || 640;
+  const [start, end] = QuarkHTML.visibleRange(virtual.offsets, el.scrollTop, viewport, 3);
+  const top = virtual.offsets[start], bottom = virtual.total - virtual.offsets[end];
+  el.innerHTML = `${top ? `<div style="height:${top}px"></div>` : ""}${virtual.entries.slice(start, end).map(entryMarkup).join("")}${bottom ? `<div style="height:${bottom}px"></div>` : ""}`;
+}
+
+function revealSelected() {
+  const el = $("#list");
+  if (!el) return;
+  if (!app.vlist) { const active = $(".row.sel", el); active && active.scrollIntoView({ block: "nearest" }); return; }
+  const index = app.vlist.entries.findIndex((entry) => entry.kind === "row" && entry.g.id === app.sel);
+  if (index < 0) return;
+  const top = app.vlist.offsets[index], bottom = app.vlist.offsets[index + 1];
+  if (top < el.scrollTop || bottom > el.scrollTop + el.clientHeight) {
+    el.scrollTop = Math.max(0, top - 8);
+    renderVirtualWindow();
+  }
+}
+
+let listScrollFrame = 0;
+let listScrollBound = false;
+function renderVirtualSoon() {
+  if (!app.vlist || listScrollFrame) return;
+  listScrollFrame = requestAnimationFrame(() => { listScrollFrame = 0; renderVirtualWindow(); });
+}
+function bindListScroll() {
+  if (listScrollBound) return;
+  const el = $("#list");
+  if (!el) return;
+  listScrollBound = true;
+  el.addEventListener("scroll", renderVirtualSoon);
+  // La largeur et la hauteur visibles changent avec la fenêtre : une liste
+  // virtualisée doit recalculer sa fenêtre, sinon des lignes manquent.
+  window.addEventListener("resize", renderVirtualSoon);
+}
+
+/// Déplace le focus d'une ligne virtualisée au-delà de la fenêtre rendue.
+/// Le mode Deck garde ainsi accès à tous les jeux, pas seulement aux lignes
+/// présentes dans le DOM.
+function stepVirtualRow(direction) {
+  if (direction !== "up" && direction !== "down") return false;
+  const virtual = app.vlist, el = $("#list"), active = document.activeElement?.closest?.(".row");
+  if (!virtual || !el || !active) return false;
+  const index = virtual.entries.findIndex((entry) => entry.kind === "row" && entry.g.id === active.dataset.id);
+  if (index < 0) return false;
+  const delta = direction === "down" ? 1 : -1;
+  for (let next = index + delta; next >= 0 && next < virtual.entries.length; next += delta) {
+    const entry = virtual.entries[next];
+    if (entry.kind !== "row") continue;
+    const top = virtual.offsets[next];
+    if (top < el.scrollTop || top + virtual.rowHeight > el.scrollTop + el.clientHeight) {
+      el.scrollTop = Math.max(0, top - el.clientHeight / 2);
+      renderVirtualWindow();
+    }
+    const row = $$(".row", el).find((node) => node.dataset.id === entry.g.id);
+    if (!row) return false;
+    row.focus({ preventScroll: true });
+    return true;
+  }
+  return false;
+}
+if (typeof window !== "undefined") window.QuarkList = { step: stepVirtualRow };
+
+function renderList() {
+  const list = filtered(), el = $("#list");
+  if (!el) return;
+  bindListScroll();
+  const entries = listEntries(list);
+  const virtual = list.length > VIRTUAL_THRESHOLD;
+  app.vlist = virtual ? { entries, ...listMetrics(entries) } : null;
+  if (virtual) renderVirtualWindow();
+  else el.innerHTML = entries.map(entryMarkup).join("");
+  if (!list.length) el.innerHTML = `<div class="none">${esc(app.data.games.length ? t("list.empty") : t("list.emptyLibrary"))}</div>`;
   $("#count").textContent = t(list.length === 1 ? "library.countOne" : "library.countMany", { n: list.length });
   $("#lib-title").textContent = t("nav.library");
-  const act = $(".row.sel", $("#list")); act && act.scrollIntoView({ block: "nearest" });
+  revealSelected();
   $("#fl-btn").classList.toggle("on", !!(app.f.status || app.f.genre || app.f.tag || app.f.fav));
   renderBatch();
 }
@@ -224,6 +321,7 @@ function renderTab(g) {
   watchTab();
   if (app.tab === "news") return loadNews(g);
   if (app.tab === "media") return loadMedia(g);
+  if (app.tab === "shots") return loadShots(g);
   if (app.tab === "ach") return loadAchievements(g);
   if (app.tab === "notes") return renderNotesTab(g);
   if (app.tab === "launch") return renderLaunchTab(g);
@@ -292,7 +390,7 @@ function installerFlow(g, path) {
 }
 
 function renderLaunchTab(g) {
-  const opts = [g.launch.gamemode && "GameMode", g.launch.mangohud && "MangoHud", g.launch.gamescope && `gamescope ${g.launch.gamescope_width}×${g.launch.gamescope_height}`, g.launch.prime && "PRIME", g.launch.gamescope_fsr && "FSR", g.umu && "umu"].filter(Boolean);
+  const opts = [g.launch.gamemode && "GameMode", g.launch.mangohud && "MangoHud", g.launch.gamescope && `gamescope ${g.launch.gamescope_width}×${g.launch.gamescope_height}`, g.launch.gamescope_fps > 0 && `${g.launch.gamescope_fps} Hz`, g.launch.prime && "PRIME", g.launch.gamescope_fsr && "FSR", g.launch.gamescope_hdr && "HDR", g.launch.gamescope_vrr && "VRR", g.umu && "umu"].filter(Boolean);
   $("#tabc").innerHTML = `<div class="sec0"><h3>${esc(t("tab.launch"))}</h3><div class="kv"><span>Runtime</span><b>${esc(g.proton)}</b></div><div class="kv"><span>${esc(t("launch.prefix"))}</span><b class="path">${esc(g.prefix)}</b></div>
     <div class="kv"><span>${esc(t("add.args"))}</span><b>${esc(g.args || "—")}</b></div><div class="kv"><span>${esc(t("launch.options"))}</span><b>${esc(opts.join(" · ") || "—")}</b></div>
     <div class="kv"><span>${esc(t("launch.anticheat"))}</span><b>${esc(g.anticheat || "—")}</b></div>
@@ -342,6 +440,43 @@ async function loadMedia(g) {
   box.innerHTML = `${trailer ? `<div class="trailerwrap"><button class="trailerplay" data-trailer="${esc(trailer.video)}" data-poster="${esc(trailer.thumbnail)}"><img src="${esc(trailer.thumbnail)}" alt=""><span class="tplay">${ic("play")}</span></button><div class="trailerbar"><b>${esc(trailer.title || t("x.trailer"))}</b><div class="trailerbar-actions"><label class="trailervol" title="${esc(t("Volume"))}">${ic("volume")}<input type="range" min="0" max="1" step="0.01" value="${mediaSlider()}" aria-label="${esc(t("Volume"))}"></label><button class="btn sec sm" data-open="${esc(trailer.page)}">${ic("ext")}${esc(page)}</button></div></div><p class="trailerfail" hidden>${esc(t("x.trailerUnavailable"))}</p></div>` : `<div class="none">${esc(t("x.noMedia"))}</div>`}
     ${m.screenshots.length ? `<div class="shots">${m.screenshots.map((p, i) => `<button data-shot="${esc(p.full)}" data-shot-index="${i}"><img loading="lazy" decoding="async" src="${esc(p.thumbnail)}" alt=""></button>`).join("")}</div>` : ""}
     ${m.attribution ? `<div class="hint">${esc(t("rawg.attribution"))} · <button class="btn sec sm" data-open="${esc(m.attributionUrl)}">${esc(m.attribution)}</button></div>` : ""}`;
+}
+
+const SHOT_PAGE = 24;
+const shotDate = (ts) => new Date(ts * 1000).toLocaleString(locale(), { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+
+async function loadShots(g) {
+  const box = $("#tabc"); if (!box) return;
+  const cache = (app.cache.shots ||= {});
+  let shots = cache[g.id];
+  if (!shots) {
+    box.innerHTML = `<div class="none">${esc(t("log.loading"))}</div>`;
+    shots = await invoke("game_screenshots", { id: g.id }).catch((e) => ({ err: String(e) }));
+    if (shots?.err) { if (app.sel === g.id && app.tab === "shots" && $("#tabc")) box.innerHTML = `<div class="none">${esc(bt(shots.err))}</div>`; return; }
+    cache[g.id] = shots;
+  }
+  if (app.sel !== g.id || app.tab !== "shots" || !$("#tabc")) return;
+  const pages = (app.shotPage ||= {});
+  const p = QuarkHTML.paginate(shots.length, SHOT_PAGE, pages[g.id] || 0);
+  pages[g.id] = p.page;
+  const slice = shots.slice(p.start, p.end);
+  box.innerHTML = `<div class="sec0"><div class="newshead"><h3>${esc(t("x.shots"))}<span>${shots.length}</span></h3><button class="btn sec sm" id="shots-refresh">${ic("refresh")}${esc(t("x.refresh"))}</button></div>
+    ${shots.length ? `<div class="shots shotgrid">${slice.map((shot) => `<div class="shotcard"><button class="shot-open" data-shot="${esc(shot.url)}" title="${esc(shot.name)}"><img loading="lazy" decoding="async" src="${esc(shot.url)}" alt=""></button>
+      <div class="shotbar"><small>${esc(shotDate(shot.modified))} · ${esc(bytes(shot.bytes))}</small><button class="ib sm" data-shot-open="${esc(shot.path)}" title="${esc(L("Ouvrir dans le lecteur d'images", "Open in image viewer"))}">${ic("ext")}</button><button class="ib sm" data-shot-del="${esc(shot.path)}" title="${esc(t("x.remove"))}">${ic("trash")}</button></div></div>`).join("")}</div>
+      ${p.pages > 1 ? `<div class="pages"><button class="btn sec sm" data-shot-page="${p.page - 1}" ${p.page === 0 ? "disabled" : ""}>‹ ${esc(L("Précédent", "Previous"))}</button><span>${p.page + 1} / ${p.pages}</span><button class="btn sec sm" data-shot-page="${p.page + 1}" ${p.page >= p.pages - 1 ? "disabled" : ""}>${esc(L("Suivant", "Next"))} ›</button></div>` : ""}` : `<div class="none">${esc(L("Aucune capture pour ce jeu. Appuie sur F12 pendant une partie.", "No screenshots for this game. Press F12 during a game."))}</div>`}</div>`;
+  const refresh = $("#shots-refresh");
+  if (refresh) refresh.onclick = () => { delete cache[g.id]; loadShots(g); };
+  $$("[data-shot-page]", box).forEach((button) => (button.onclick = () => { pages[g.id] = +button.dataset.shotPage; loadShots(g); }));
+  $$("[data-shot-open]", box).forEach((button) => (button.onclick = () => invoke("screenshot_open", { path: button.dataset.shotOpen }).catch((e) => toast(String(e), true))));
+  $$("[data-shot-del]", box).forEach((button) => (button.onclick = () => {
+    if (!confirm(L("Supprimer cette capture ?", "Delete this screenshot?"))) return;
+    run(async () => {
+      await invoke("screenshot_delete", { path: button.dataset.shotDel });
+      delete cache[g.id];
+      toast(L("Capture supprimée.", "Screenshot deleted."));
+      if (app.sel === g.id && app.tab === "shots") loadShots(g);
+    });
+  }));
 }
 
 function openImage(url) {
@@ -596,8 +731,9 @@ function renderSheet() {
 }
 function renderAll() { renderTop(); renderSide(); renderList(); renderSheet(); renderLoadError(); QuarkDeck.refocus(); }
 function updateSelection() {
+  if (app.vlist) { renderVirtualWindow(); revealSelected(); return; }
   $$("#list .row").forEach((row) => row.classList.toggle("sel", row.dataset.id === app.sel));
-  const act = $(".row.sel", $("#list")); act && act.scrollIntoView({ block: "nearest" });
+  revealSelected();
 }
 function select(id) {
   if (!app.navLock) rememberNav();

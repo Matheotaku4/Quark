@@ -3,6 +3,33 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [2.9.0] - 2026-12-12
+
+### Ajouté
+
+- **Galerie de captures.** La fiche d'un jeu reçoit un onglet **Captures** qui
+  liste les images enregistrées avec F12, 24 par page. Chaque capture s'ouvre
+  dans le lecteur d'images ou se supprime après confirmation. Une nouvelle
+  capture apparaît sans changer d'onglet.
+- **Démarrage à la connexion.** Réglages → Zone de notification propose
+  d'ouvrir Quark à la connexion avec l'icône seule. L'entrée XDG Autostart
+  lance `quark --tray` : aucune fenêtre et aucune WebView ne sont créées avant
+  le premier clic, et les jeux récents restent dans le menu de l'icône.
+- **Préréglages gamescope.** Les réglages d'un jeu proposent Deck 1280×800,
+  40 Hz, 90 Hz, HDR et VRR. HDR et VRR sont aussi des options séparées et des
+  valeurs par défaut pour les nouveaux jeux.
+- **Budget de performance.** Un test dédié mesure la première image, l'ouverture
+  d'une fiche, la mémoire au repos et le nombre de lignes rendues. Il tourne en
+  CI sous Xvfb et échoue au-delà des seuils.
+
+### Modifié
+
+- **Liste virtuelle.** Au-delà de 300 jeux, la liste ne rend que les lignes
+  visibles. Une bibliothèque de 600 jeux garde une interface légère.
+- **Onglet Captures migré.** Les fiches et les onglets par défaut qui
+  utilisaient encore la liste complète de la 2.8 reçoivent l'onglet une seule
+  fois ; un retrait manuel reste respecté.
+
 ## [2.8.0] - 2026-12-11
 
 ### Corrigé

@@ -5,6 +5,7 @@
 //! Aucun réseau n'est nécessaire au rendu ; les images d'artwork passent par
 //! le protocole local `quarkimg://`.
 
+mod autostart;
 mod extras;
 mod features;
 mod gamepad;
@@ -111,6 +112,10 @@ struct AppState {
     installers: Mutex<HashMap<String, InstallerProcess>>,
     demo: bool,
     deck_demo: bool,
+    /// Mesure le budget de performance puis quitte : aucune donnée réelle.
+    perf_probe: bool,
+    /// Démarrage à la connexion : l'icône seulement, sans WebView.
+    tray_only: bool,
     demo_root: Option<PathBuf>,
     quitting: AtomicBool,
     tray: Mutex<Option<ksni::blocking::Handle<QuarkTray>>>,
@@ -800,6 +805,8 @@ struct LaunchDto {
     gamescope_width: u32,
     gamescope_height: u32,
     gamescope_fsr: bool,
+    gamescope_hdr: bool,
+    gamescope_vrr: bool,
     gamescope_fps: u32,
     prime: bool,
     wrapper: String,
@@ -921,6 +928,7 @@ struct Bootstrap {
     memory_mb: Option<u64>,
     demo: bool,
     deck: bool,
+    perf_probe: bool,
     load_error: Option<String>,
     extensions: Vec<quark::extensions::ExtensionStatus>,
     search_sites: Vec<SearchSiteDto>,
@@ -1092,6 +1100,8 @@ fn game_dto(
             gamescope_width: game.launch.gamescope_width,
             gamescope_height: game.launch.gamescope_height,
             gamescope_fsr: game.launch.gamescope_fsr,
+            gamescope_hdr: game.launch.gamescope_hdr,
+            gamescope_vrr: game.launch.gamescope_vrr,
             gamescope_fps: game.launch.gamescope_fps,
             prime: game.launch.prime,
             wrapper: game.launch.wrapper.clone(),
@@ -1232,6 +1242,7 @@ fn bootstrap(state: &AppState) -> Bootstrap {
         memory_mb: config::resident_mb(),
         demo: state.demo,
         deck: state.deck_demo,
+        perf_probe: state.perf_probe,
         load_error,
         extensions,
         search_sites,
@@ -2398,14 +2409,26 @@ fn refresh_shortcuts(app: AppHandle) -> Result<(), String> {
 }
 
 fn capture_active_session(app: &AppHandle) {
-    let name = {
+    let (id, name) = {
         let state = app.state::<AppState>();
         let sessions = lock(&state.sessions);
-        sessions
-            .values()
+        let regular = sessions
+            .iter()
             .next()
-            .map(|run| run.name.clone())
-            .unwrap_or_else(|| "jeu".to_string())
+            .map(|(id, run)| (Some(id.clone()), run.name.clone()));
+        if let Some(found) = regular {
+            found
+        } else {
+            drop(sessions);
+            // Steam lance le jeu hors du processus Quark : la session Steam
+            // en cours reste la source du nom et de l'identifiant.
+            let steam = lock(&state.steam_runs);
+            steam
+                .iter()
+                .next()
+                .map(|(id, run)| (Some(id.clone()), run.name.clone()))
+                .unwrap_or((None, "jeu".to_string()))
+        }
     };
     let path = screenshot::path_for(&name);
     match screenshot::capture(&path) {
@@ -2413,7 +2436,11 @@ fn capture_active_session(app: &AppHandle) {
             screenshot::play_shutter();
             let _ = app.emit(
                 "quark://screenshot-saved",
-                serde_json::json!({ "path": path.display().to_string(), "game": name }),
+                serde_json::json!({
+                    "path": path.display().to_string(),
+                    "game": name,
+                    "id": id
+                }),
             );
         }
         Err(error) => {
@@ -2426,6 +2453,150 @@ fn capture_active_session(app: &AppHandle) {
             );
         }
     }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ScreenshotDto {
+    name: String,
+    path: String,
+    url: String,
+    modified: u64,
+    bytes: u64,
+}
+
+#[tauri::command]
+fn game_screenshots(state: State<'_, AppState>, id: String) -> Result<Vec<ScreenshotDto>, String> {
+    let name = {
+        let library = lock(&state.library);
+        library
+            .get(&id)
+            .map(|game| game.name.clone())
+            .ok_or_else(|| "Jeu introuvable".to_string())?
+    };
+    Ok(screenshot::list(&name)
+        .into_iter()
+        .filter_map(|shot| {
+            let path = PathBuf::from(&shot.path);
+            Some(ScreenshotDto {
+                name: shot.name,
+                url: asset_url(Some(&path))?,
+                path: shot.path,
+                modified: shot.modified,
+                bytes: shot.bytes,
+            })
+        })
+        .collect())
+}
+
+#[tauri::command]
+fn screenshot_delete(path: String) -> Result<(), String> {
+    screenshot::delete(&PathBuf::from(path))
+}
+
+/// Ouvre une capture dans le lecteur d'images du bureau. Le chemin est
+/// d'abord confiné au dossier des captures, même si `open_url` accepterait un
+/// autre dossier. Un chemin hors de ce dossier est refusé.
+#[tauri::command]
+fn screenshot_open(path: String) -> Result<(), String> {
+    let canonical =
+        screenshot::allowed(Path::new(&path)).ok_or_else(|| "Capture introuvable".to_string())?;
+    std::process::Command::new("xdg-open")
+        .arg(canonical)
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| format!("xdg-open : {error}"))
+}
+
+/// Budget de performance de la 2.9.0. Le seuil est volontairement large pour
+/// rester stable sur un runner CI sans GPU, mais il attrape une vraie
+/// régression : démarrage, ouverture d'une fiche, mémoire et virtualisation.
+const PERF_FIRST_IMAGE_MS: u64 = 6000;
+const PERF_SHEET_MS: u64 = 500;
+const PERF_IDLE_RSS_MB: u64 = 400;
+const PERF_LIST_ROWS: usize = 120;
+
+/// Mémoire résidente du processus et de ses enfants (WebKitGTK lance plusieurs
+/// processus). Lit `/proc/<pid>/stat` : le champ 4 est le parent, le champ 24
+/// la mémoire résidente en pages.
+fn process_tree_rss_mb() -> u64 {
+    let page_kb = unsafe { libc::sysconf(libc::_SC_PAGESIZE) }.max(4096) as u64 / 1024;
+    let mut processes = Vec::new();
+    if let Ok(entries) = std::fs::read_dir("/proc") {
+        for entry in entries.flatten() {
+            let Ok(pid) = entry.file_name().to_string_lossy().parse::<u32>() else {
+                continue;
+            };
+            let Ok(stat) = std::fs::read_to_string(entry.path().join("stat")) else {
+                continue;
+            };
+            let Some(rest) = stat.rsplit_once(')').map(|(_, rest)| rest.trim()) else {
+                continue;
+            };
+            let fields: Vec<&str> = rest.split_whitespace().collect();
+            let (Some(parent), Some(rss)) = (
+                fields.get(1).and_then(|value| value.parse::<u32>().ok()),
+                fields.get(21).and_then(|value| value.parse::<u64>().ok()),
+            ) else {
+                continue;
+            };
+            processes.push((pid, parent, rss));
+        }
+    }
+    let mut tree = vec![std::process::id()];
+    let mut total_pages = 0u64;
+    while let Some(pid) = tree.pop() {
+        if let Some((_, _, rss)) = processes.iter().find(|(current, _, _)| *current == pid) {
+            total_pages += rss;
+        }
+        tree.extend(
+            processes
+                .iter()
+                .filter(|(_, parent, _)| *parent == pid)
+                .map(|(child, _, _)| *child),
+        );
+    }
+    total_pages.saturating_mul(page_kb) / 1024
+}
+
+#[tauri::command]
+fn perf_idle(app: AppHandle) -> Result<u64, String> {
+    let state = app.state::<AppState>();
+    if !state.perf_probe {
+        return Err("Mesure de performance non demandée".to_string());
+    }
+    Ok(process_tree_rss_mb())
+}
+
+#[tauri::command]
+fn perf_report(
+    app: AppHandle,
+    first_image_ms: u64,
+    sheet_ms: u64,
+    list_rows: usize,
+    games: usize,
+    idle_rss_mb: u64,
+) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    if !state.perf_probe {
+        return Err("Mesure de performance non demandée".to_string());
+    }
+    let rss_after_mb = process_tree_rss_mb();
+    let ok = first_image_ms <= PERF_FIRST_IMAGE_MS
+        && sheet_ms <= PERF_SHEET_MS
+        && idle_rss_mb > 0
+        && idle_rss_mb <= PERF_IDLE_RSS_MB
+        && list_rows <= PERF_LIST_ROWS;
+    println!(
+        "{{\"first_image_ms\":{first_image_ms},\"sheet_ms\":{sheet_ms},\"idle_rss_mb\":{idle_rss_mb},\"rss_after_mb\":{rss_after_mb},\"list_rows\":{list_rows},\"games\":{games},\"ok\":{ok}}}"
+    );
+    if !ok {
+        eprintln!(
+            "Budget dépassé : première image ≤ {PERF_FIRST_IMAGE_MS} ms, fiche ≤ {PERF_SHEET_MS} ms, mémoire ≤ {PERF_IDLE_RSS_MB} Mo, lignes ≤ {PERF_LIST_ROWS}"
+        );
+    }
+    app.exit(if ok { 0 } else { 1 });
+    Ok(())
 }
 
 #[tauri::command]
@@ -2465,7 +2636,8 @@ fn toggle_main_window(app: &AppHandle) {
     };
     let visible = window.is_visible().unwrap_or(false);
     let minimized = window.is_minimized().unwrap_or(false);
-    let tray_on = lock(&app.state::<AppState>().library).settings.tray_icon;
+    let state = app.state::<AppState>();
+    let tray_on = lock(&state.library).settings.tray_icon || state.tray_only;
     if visible && !minimized && tray_on {
         let _ = window.destroy();
         release_free_memory();
@@ -2528,7 +2700,8 @@ fn quit_request(app: AppHandle) -> Result<bool, String> {
 fn win_close(window: tauri::Window) {
     let app = window.app_handle();
     let state = app.state::<AppState>();
-    if lock(&state.library).settings.tray_icon && state.tray_ready.load(Ordering::Relaxed) {
+    let tray_on = lock(&state.library).settings.tray_icon || state.tray_only;
+    if tray_on && state.tray_ready.load(Ordering::Relaxed) {
         // Détruire la WebView libère la mémoire du moteur ; la fenêtre est
         // reconstruite depuis tauri.conf.json au clic sur l'icône.
         let _ = window.destroy();
@@ -2600,6 +2773,9 @@ fn serve_asset(state: &AppState, request: tauri::http::Request<Vec<u8>>) -> Resp
     let allowed = std::fs::canonicalize(config::artwork_root())
         .ok()
         .is_some_and(|root| canonical.starts_with(root))
+        || std::fs::canonicalize(screenshot::directory())
+            .ok()
+            .is_some_and(|root| canonical.starts_with(root))
         || state
             .demo_root
             .as_ref()
@@ -3060,6 +3236,32 @@ fn demo_library(root: &Path, with_games: bool) -> Library {
             });
         library.games.push(game);
     }
+    library
+}
+
+/// Bibliothèque de mesure : 600 fiches issues de la démo, avec des images
+/// locales. Elle force la liste virtuelle et donne un temps d'ouverture de
+/// fiche réaliste sans toucher à la configuration de l'utilisateur.
+fn perf_library(root: &Path) -> Library {
+    let mut library = demo_library(root, true);
+    let originals = library.games.clone();
+    let mut games = Vec::with_capacity(originals.len() * 100);
+    for round in 0..100 {
+        for (index, game) in originals.iter().enumerate() {
+            let mut copy = game.clone();
+            copy.id = format!("perf-{round}-{index}");
+            copy.name = format!("{} {}", game.name, round * originals.len() + index + 1);
+            games.push(copy);
+        }
+    }
+    library.games = games;
+    library.provider_library.games.clear();
+    library.settings.start_page = quark::config::StartPage::Library;
+    library.settings.onboarding_done = true;
+    library.settings.carousel_auto = false;
+    library.settings.auto_update = false;
+    library.settings.proton_auto_update = false;
+    library.settings.tray_icon = false;
     library
 }
 
@@ -3622,27 +3824,42 @@ fn main() {
         return;
     }
     if args.iter().any(|arg| arg == "--help" || arg == "-h") {
-        println!("Usage: quark [--demo | --demo-empty | --deck]");
+        println!("Usage: quark [--demo | --demo-empty | --deck | --tray]");
         println!("       quark list");
         println!("       quark launch <jeu>");
         println!("       quark --doctor");
-        println!("Options : --help, --version, --doctor, --demo, --demo-empty, --deck");
+        println!("Options : --help, --version, --doctor, --demo, --demo-empty, --deck, --tray");
         return;
     }
     if let Some(code) = cli_main(&args) {
         std::process::exit(code);
     }
+    let perf_probe = args.iter().any(|arg| arg == "--perf-probe");
+    if perf_probe
+        && std::env::var_os("DISPLAY").is_none()
+        && std::env::var_os("WAYLAND_DISPLAY").is_none()
+    {
+        eprintln!("La mesure de performance demande un affichage (DISPLAY ou WAYLAND_DISPLAY).");
+        std::process::exit(2);
+    }
+    let tray_only = args.iter().any(|arg| arg == "--tray");
     let demo = args
         .iter()
-        .any(|arg| arg == "--demo" || arg == "--demo-empty");
+        .any(|arg| arg == "--demo" || arg == "--demo-empty")
+        || perf_probe;
     // Une démonstration doit démarrer même quand Quark tourne déjà : elle
     // n'utilise ni la même configuration ni la même instance.
     if !demo && !claim_single_instance() {
         return;
     }
     let empty = args.iter().any(|arg| arg == "--demo-empty");
-    let demo_root = demo.then(|| std::env::temp_dir().join("quark-tauri-demo"));
+    let demo_root = if perf_probe {
+        Some(std::env::temp_dir().join("quark-tauri-perf"))
+    } else {
+        demo.then(|| std::env::temp_dir().join("quark-tauri-demo"))
+    };
     let mut library = match &demo_root {
+        Some(root) if perf_probe => perf_library(root),
         Some(root) => demo_library(root, !empty),
         None => Library::load(),
     };
@@ -3654,7 +3871,9 @@ fn main() {
     #[cfg(target_os = "linux")]
     configure_wayland_rendering();
     quark::i18n::set_language(library.settings.ui_language);
-    let tray_visible = Arc::new(AtomicBool::new(library.settings.tray_icon));
+    let tray_visible = Arc::new(AtomicBool::new(
+        (library.settings.tray_icon || tray_only) && !perf_probe,
+    ));
     let state = AppState {
         library: Mutex::new(library),
         sessions: Mutex::new(HashMap::new()),
@@ -3664,6 +3883,8 @@ fn main() {
         removing: Mutex::new(HashSet::new()),
         demo,
         deck_demo: args.iter().any(|arg| arg == "--deck"),
+        perf_probe,
+        tray_only,
         demo_root,
         quitting: AtomicBool::new(false),
         tray: Mutex::new(None),
@@ -3679,7 +3900,7 @@ fn main() {
                         return;
                     }
                     let state = app.state::<AppState>();
-                    if lock(&state.sessions).is_empty() {
+                    if lock(&state.sessions).is_empty() && lock(&state.steam_runs).is_empty() {
                         return;
                     }
                     let settings = lock(&state.library).settings.clone();
@@ -3729,6 +3950,11 @@ fn main() {
             win_start_resize,
             refresh_shortcuts,
             tray_visibility,
+            game_screenshots,
+            screenshot_delete,
+            screenshot_open,
+            perf_idle,
+            perf_report,
             gamepad::deck_status,
             win_set_fullscreen,
             features::get_settings_raw,
@@ -3818,7 +4044,13 @@ fn main() {
             features::save_doctor_report,
         ])
         .setup(move |app| {
-            if let Err(error) = create_main_window(app.handle()) {
+            let tray_only = app.state::<AppState>().tray_only;
+            // À la connexion, seule l'icône est créée : aucune WebView, donc
+            // aucune mémoire de moteur avant le premier clic. Si le bureau
+            // n'a pas de zone de notification, la fenêtre reste le recours.
+            if tray_only && tray_available() && spawn_tray(app.handle()).is_ok() {
+                // icône seule
+            } else if let Err(error) = create_main_window(app.handle()) {
                 return Err(error.into());
             }
             update::cleanup_stale();
@@ -3843,12 +4075,17 @@ fn main() {
                 let settings = lock(&state.library).settings.clone();
                 settings
             };
-            let _ = register_shortcuts(app.handle(), &settings);
-            spawn_extension_refresh(app.handle().clone(), settings.extension_sources.clone());
-            spawn_monitor(app.handle().clone());
-            if settings.proton_auto_update {
-                proton_manager::spawn_auto_update(app.handle().clone());
+            if !app.state::<AppState>().demo {
+                let _ = autostart::sync(settings.start_at_login);
             }
+            let _ = register_shortcuts(app.handle(), &settings);
+            if !tray_only {
+                spawn_extension_refresh(app.handle().clone(), settings.extension_sources.clone());
+                if settings.proton_auto_update {
+                    proton_manager::spawn_auto_update(app.handle().clone());
+                }
+            }
+            spawn_monitor(app.handle().clone());
             gamepad::spawn(app.handle().clone());
             Ok(())
         })
@@ -3858,8 +4095,9 @@ fn main() {
     app.run(|app, event| {
         if let RunEvent::ExitRequested { api, .. } = event {
             let state = app.state::<AppState>();
+            let settings = lock(&state.library).settings.clone();
             let keep_alive = !state.quitting.load(Ordering::Relaxed)
-                && lock(&state.library).settings.tray_icon
+                && (settings.tray_icon || state.tray_only)
                 && state.tray_ready.load(Ordering::Relaxed);
             if keep_alive {
                 api.prevent_exit();
