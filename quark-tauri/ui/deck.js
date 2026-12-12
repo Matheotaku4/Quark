@@ -91,7 +91,11 @@ const QuarkDeck = (() => {
       best.focus({ preventScroll: true });
       best.scrollIntoView({ block: "nearest", inline: "nearest" });
       mark(best);
+      return;
     }
+    // Liste virtualisée : la ligne suivante n'existe pas encore dans le DOM.
+    // On fait défiler, on rend la fenêtre voisine puis on reprend le focus.
+    if (window.QuarkList?.step(direction)) mark(document.activeElement);
   }
 
   function activate(el) {

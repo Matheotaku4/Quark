@@ -24,16 +24,16 @@ repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
 | **First launch** | **Home** |
 | ![Welcome guide](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/onboarding-en.png) | ![Quark home](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/home-en.png) |
 
-## What's new in 2.8.0
+## What's new in 2.9.0
 
-- **Tray reopen fixed.** Closing Quark to the notification area keeps a working
-  icon: left click and **Open Quark** rebuild the window.
-- **Steam playtime imported.** Quark reads the playtime and last launch that
-  Steam stores locally, and fills 0 h entries at every start.
-- **Steam artwork filled.** After a Steam import, every missing cover, hero,
-  logo and icon is downloaded from the AppID, one game at a time.
-- **Square window.** The experimental rounded corners and the transparent
-  window surface are removed; the window is always opaque and square.
+- **Screenshot gallery.** A **Screenshots** tab on each game page lists the F12
+  captures, 24 per page, and opens or deletes them.
+- **Lighter library.** Above 300 games, the list renders only the visible rows.
+  A CI budget checks the first image, page opening and idle memory.
+- **Start at login.** Quark can open with the tray icon only, without a window
+  or WebView, and keeps the recent games in its menu.
+- **gamescope presets.** Deck 1280×800, 40 Hz, 90 Hz, HDR and VRR are one click
+  away in the game launch settings.
 
 ## Where to start
 

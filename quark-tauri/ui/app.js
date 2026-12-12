@@ -400,6 +400,48 @@ function wireWindow() {
   for (const [dir, css] of Object.entries(E)) { const h = Object.assign(document.createElement("div"), { className: "rz" }); h.style.cssText = css; h.onmousedown = (e) => { e.preventDefault(); invoke("win_start_resize", { direction: dir }); }; document.body.append(h); }
 }
 
+/// Attend la première image réellement peinte (jaquette de la liste ou logo).
+function firstPaintImage() {
+  const images = $$("#list img, .tile img, .brand img").slice(0, 12);
+  const pending = images.filter((img) => !(img.complete && img.naturalWidth > 0));
+  if (!pending.length) return Promise.resolve();
+  return new Promise((resolve) => {
+    let left = pending.length;
+    const timer = setTimeout(done, 4000);
+    function done() { clearTimeout(timer); resolve(); }
+    function step() { if (--left <= 0) done(); }
+    pending.forEach((img) => {
+      img.addEventListener("load", step, { once: true });
+      img.addEventListener("error", step, { once: true });
+    });
+  });
+}
+
+/// Mesure unique du budget de performance, puis quitte avec le code du seuil.
+/// Toute erreur intermédiaire envoie des valeurs au-delà des seuils : le probe
+/// quitte vite avec un échec au lieu d'attendre le délai du workflow.
+async function runPerfProbe() {
+  let firstImageMs = 999999, sheetMs = 999999, idleRssMb = 0, listRows = 99999;
+  try {
+    await firstPaintImage();
+    firstImageMs = Math.round(performance.now());
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    idleRssMb = await invoke("perf_idle");
+    const started = performance.now();
+    select(app.data.games[0].id);
+    sheetMs = Math.round(performance.now() - started);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    listRows = $$("#list .row").length;
+  } catch {}
+  invoke("perf_report", {
+    firstImageMs,
+    sheetMs,
+    listRows,
+    games: app.data?.games?.length || 0,
+    idleRssMb,
+  }).catch((error) => { document.body.textContent = String(error); });
+}
+
 async function boot() {
   wireWindow();
   wireSideResize();
@@ -413,6 +455,7 @@ async function boot() {
   app.sel = game(saved) ? saved : filtered()[0]?.id ?? null; app.open = app.cfg.view !== "grid";
   app.tab = defaultDetailTab(game(app.sel));
   renderAll();
+  if (app.data.perfProbe) { runPerfProbe(); return; }
   providersLoad().catch(() => {});
   await QuarkDeck.init();
   // Une bibliothèque illisible n'est pas une première installation : le
@@ -453,7 +496,14 @@ async function boot() {
     launchHelpModal(failure);
   });
   await listen("quark://notice", (e) => toast(e.payload.message, !!e.payload.error));
-  await listen("quark://screenshot-saved", (e) => toast(t("toast.screenshot", { path: e.payload.path })));
+  await listen("quark://screenshot-saved", (e) => {
+    toast(t("toast.screenshot", { path: e.payload.path }));
+    if (e.payload.id && app.sel === e.payload.id && app.tab === "shots") {
+      delete (app.cache.shots ||= {})[app.sel];
+      const selected = game(app.sel);
+      if (selected) loadShots(selected);
+    }
+  });
   await listen("quark://extensions-updated", async () => {
     try {
       app.data = await invoke("bootstrap_data");

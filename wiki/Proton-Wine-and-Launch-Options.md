@@ -115,9 +115,12 @@ registry and sometimes saves do not follow. Back up before moving a prefix.
 | --- | --- | --- |
 | **GameMode** | `gamemoderun <command>` | Asks the GameMode daemon to apply its performance profile. |
 | **MangoHud** | `MANGOHUD=1` | Enables the MangoHud Vulkan/OpenGL layer; the package must be installed. |
-| **gamescope** | `gamescope -W <width> -H <height> -f [ -F fsr ] [--framerate-limit N] -- <command>` | Game compositor, resizing, FSR and frame limit. |
+| **gamescope** | `gamescope -W <width> -H <height> -f [ -F fsr ] [--hdr-enabled] [--adaptive-sync] [--framerate-limit N] -- <command>` | Game compositor, resizing, FSR, HDR, VRR and frame limit. |
 | **gamescope resolution** | width × height | Window/compositor size. |
 | **gamescope FSR** | `-F fsr` | Enables gamescope FSR upscaling. |
+| **gamescope HDR** | `--hdr-enabled` | Enables HDR output when the display supports it. |
+| **gamescope VRR** | `--adaptive-sync` | Enables variable refresh rate. |
+| **Presets** | Deck 1280×800, 40 Hz, 90 Hz, HDR, VRR | One click sets the matching fields and turns gamescope on. |
 | **Frame limit** | `--framerate-limit N` | 0 disables the limit; the value is capped at 1000. |
 | **PRIME** | NVIDIA/AMD variables below | Forces rendering on a hybrid laptop's discrete GPU. |
 | **PROTON_LOG** | `PROTON_LOG=1`, `PROTON_LOG_DIR=...` | Writes a Proton log in the game log folder. |
@@ -275,12 +278,18 @@ complex command, quote paths and test without a wrapper first.
 The gamescope checkbox produces approximately:
 
 ```bash
-gamescope -W 2560 -H 1440 -f -F fsr --framerate-limit 60 -- <command>
+gamescope -W 2560 -H 1440 -f -F fsr --hdr-enabled --adaptive-sync --framerate-limit 60 -- <command>
 ```
+
+The launch settings also offer five presets: **Deck 1280×800**, **40 Hz**,
+**90 Hz**, **HDR** and **VRR**. A preset turns gamescope on and changes only its
+own fields, so the values stay editable afterwards.
 
 - `-W`/`-H`: compositor logical size.
 - `-f`: fullscreen.
 - `-F fsr`: FSR upscaling.
+- `--hdr-enabled`: HDR output, when the display and the game support it.
+- `--adaptive-sync`: FreeSync/Adaptive-Sync variable refresh rate.
 - `--framerate-limit`: limits frames, useful on a laptop or to stabilize power
   use.
 

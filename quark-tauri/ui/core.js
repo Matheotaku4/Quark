@@ -90,6 +90,7 @@ const game = (id) => app.data.games.find((g) => g.id === id);
 const DETAIL_TABS = [
   ["overview", "x.overview"],
   ["media", "x.media"],
+  ["shots", "x.shots"],
   ["ach", "x.ach"],
   ["news", "x.news"],
   ["hist", "x.hist"],

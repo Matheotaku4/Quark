@@ -1,10 +1,85 @@
 //! Capture d'écran globale (F12), sans dépendre d'un outil graphique externe.
 
+use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub fn directory() -> PathBuf {
     quark::config::data_dir().join("screenshots")
+}
+
+/// Une capture enregistrée pour un jeu.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Shot {
+    pub name: String,
+    pub path: String,
+    pub modified: u64,
+    pub bytes: u64,
+}
+
+pub fn game_dir(game: &str) -> PathBuf {
+    directory().join(safe_name(game))
+}
+
+/// Liste les captures d'un jeu, de la plus récente à la plus ancienne. Un
+/// dossier absent est une galerie vide, pas une erreur.
+pub fn list(game: &str) -> Vec<Shot> {
+    let Ok(entries) = std::fs::read_dir(game_dir(game)) else {
+        return Vec::new();
+    };
+    let mut shots = entries
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            if !path.is_file()
+                || path
+                    .extension()
+                    .and_then(|extension| extension.to_str())
+                    .is_none_or(|extension| !extension.eq_ignore_ascii_case("png"))
+            {
+                return None;
+            }
+            let meta = entry.metadata().ok()?;
+            let modified = meta
+                .modified()
+                .ok()
+                .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+                .map(|duration| duration.as_secs())
+                .unwrap_or(0);
+            Some(Shot {
+                name: path.file_name()?.to_string_lossy().to_string(),
+                path: path.display().to_string(),
+                modified,
+                bytes: meta.len(),
+            })
+        })
+        .collect::<Vec<_>>();
+    shots.sort_by_key(|shot| std::cmp::Reverse((shot.modified, shot.name.clone())));
+    shots
+}
+
+/// Canonise un chemin de capture et refuse tout fichier hors du dossier des
+/// captures. Sert au protocole d'image et à la suppression.
+pub fn allowed(path: &Path) -> Option<PathBuf> {
+    let root = std::fs::canonicalize(directory()).ok()?;
+    let canonical = std::fs::canonicalize(path).ok()?;
+    (canonical.starts_with(&root) && canonical.is_file()).then_some(canonical)
+}
+
+pub fn delete(path: &Path) -> Result<(), String> {
+    let canonical = allowed(path).ok_or_else(|| "Capture introuvable".to_string())?;
+    std::fs::remove_file(&canonical)
+        .map_err(|_| "Suppression de la capture impossible".to_string())?;
+    if let Some(parent) = canonical.parent() {
+        let empty = std::fs::read_dir(parent)
+            .map(|mut entries| entries.next().is_none())
+            .unwrap_or(false);
+        if empty && parent != directory() {
+            let _ = std::fs::remove_dir(parent);
+        }
+    }
+    Ok(())
 }
 
 pub fn path_for(game: &str) -> PathBuf {
@@ -17,7 +92,7 @@ pub fn path_for(game: &str) -> PathBuf {
         .join(format!("{stamp}.png"))
 }
 
-fn safe_name(name: &str) -> String {
+pub fn safe_name(name: &str) -> String {
     let mut out = String::new();
     let mut last_dash = false;
     for ch in name.chars() {
@@ -184,6 +259,13 @@ fn capture_external(path: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nom_de_dossier_sur() {
+        assert_eq!(safe_name("Hollow Knight"), "Hollow-Knight");
+        assert_eq!(safe_name("  "), "jeu");
+        assert_eq!(safe_name("A/B:C"), "A-B-C");
+    }
 
     #[test]
     fn capture_produit_un_png() {

@@ -81,7 +81,8 @@ The game page shows:
 
 - the banner, logo or title and the ProtonDB/Linux badges;
 - the **Play/Stop** button, playtime and last session;
-- Overview, Media, Achievements, News, History, Notes, Launch and Log tabs;
+- Overview, Media, Screenshots, Achievements, News, History, Notes, Launch and
+  Log tabs;
 - action icons on the banner: favorite, ProtonDB, customize, open the install
   folder and remove.
 
@@ -89,6 +90,15 @@ The game page shows:
 screenshots in a horizontal filmstrip. Click a screenshot to show it full size,
 click the video to bring it back and start playback, and scroll the strip with
 the wheel, a drag or the previous/next arrows.
+
+**Screenshots** groups the images saved with F12 for this game, newest first,
+24 per page. Click one to view it full size, open it in the system image viewer
+or delete it after a confirmation. The page controls appear only when there is
+more than one page.
+
+Above 300 games, the library list renders only the visible rows. Scrolling,
+selection, filters and grouping keep working; the scroll bar still covers the
+whole library.
 
 **History** summarises sessions, shows the last twelve weeks and lists recent
 play sessions. Playtime published by Epic or GOG replaces local playtime when

@@ -2,7 +2,7 @@
 //! (toutes les options du cœur, sans DTO à maintenir), réseau (actualités,
 //! HowLongToBeat, ProtonDB), disque et mises à jour.
 
-use super::{game_dto, lock, persist, AppState, GameDto};
+use super::{autostart, game_dto, lock, persist, AppState, GameDto};
 use quark::config::{Game, Settings};
 use quark::{
     artwork, disk, extensions, howlongtobeat, ludusavi, maintenance, news, proton, protondb, stats,
@@ -132,6 +132,12 @@ pub fn patch_settings_raw(state: State<'_, AppState>, patch: Value) -> Result<Va
     }
     library.settings = next;
     persist(&state, &mut library)?;
+    // Le fichier XDG Autostart accompagne le réglage, sans toucher au reste.
+    if !state.demo && patch.get("start_at_login").is_some() {
+        if let Err(error) = autostart::sync(library.settings.start_at_login) {
+            eprintln!("{error}");
+        }
+    }
     settings_value(&library.settings)
 }
 

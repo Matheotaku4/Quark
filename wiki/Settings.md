@@ -17,7 +17,9 @@ contains it. Every change is saved automatically; there is no **Apply** button.
 - **Startup**: startup page (Home, Library, Store, My games).
 - **Library**: list or grid layout, compact interface density and the default game tab.
 - **Home**: carousel sort, automatic advance and interval.
-- **Notification area**: keep Quark in the tray icon instead of quitting.
+- **Notification area**: keep Quark in the tray icon instead of quitting, and
+  optionally open it at login (`--tray`) with the icon only. No window or
+  WebView starts before the first click.
 
 Details and screenshots: [Themes and appearance](Themes-and-Appearance).
 
@@ -33,7 +35,8 @@ Details and screenshots: [Themes and appearance](Themes-and-Appearance).
 - **Epic overlay (EOS)**: download and enable the EOS overlay in the game prefix
   when available.
 
-The default screenshot shortcut is `F12`. See [Achievements](Achievements).
+The default screenshot shortcut is `F12`. The captures appear in the game's
+**Screenshots** tab. See [Library and views](Library-and-Views).
 
 ## Game defaults
 
