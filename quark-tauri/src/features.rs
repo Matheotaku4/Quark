@@ -481,14 +481,17 @@ pub async fn load_game_settings(state: State<'_, AppState>, id: String) -> Resul
     let row = library
         .get(&id)
         .ok_or_else(|| "Jeu introuvable".to_string())?;
+    // Seul un runtime a un libellé fourni par le backend ; Auto et Native
+    // restent localisés par l'interface.
     let selected = match &row.proton {
-        ProtonMode::Default => "Auto".to_string(),
-        ProtonMode::Native => "Native".to_string(),
-        ProtonMode::Runtime(key) => runtimes
-            .iter()
-            .find(|runtime| &runtime.key == key)
-            .map(|runtime| runtime.name.clone())
-            .unwrap_or_else(|| key.clone()),
+        ProtonMode::Runtime(key) => Some(
+            runtimes
+                .iter()
+                .find(|runtime| &runtime.key == key)
+                .map(|runtime| runtime.name.clone())
+                .unwrap_or_else(|| key.clone()),
+        ),
+        ProtonMode::Default | ProtonMode::Native => None,
     };
     let url = row
         .steam_app_id

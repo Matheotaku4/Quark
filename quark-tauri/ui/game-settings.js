@@ -29,15 +29,24 @@ const QuarkGameSettings = (() => {
    * @typedef {Object} GameSettings
    * @property {string} name
    * @property {string} exe
+   * @property {string} args
    * @property {{mode:string, runtime?:string}} proton
    * @property {string|null} prefix
    * @property {string} anticheat
    * @property {boolean} umu
+   * @property {string} umu_game_id
+   * @property {boolean} proton_log
    * @property {Object} launch
    * @property {Array<{name:string,value:string}>} env
+   * @property {number|null} steam_app_id
+   * @property {number|null} sgdb_id
+   * @property {number|null} rawg_id
+   * @property {number|null} igdb_id
+   * @property {string|null} dll_source
    * @property {string[]} tabs
+   * @property {{thunderstore:string,gamebanana:string,nexus:string}} mod_sources
    */
-  /** @type {null | {id:string, raw:GameSettings, original:string, tab:string, runtimes:any[], compat:any, ratioLocked:boolean, dirty:boolean, dll:{folder:string, rows:any[]|null, busy:boolean, error:string}}} */
+  /** @type {null | {id:string, raw:GameSettings, initialProton:string, original:string, tab:string, runtimes:any[], compat:any, ratioLocked:boolean, ratio:number, dirty:boolean, dll:{folder:string, rows:any[]|null, busy:boolean, error:string}}} */
   let s = null;
 
   const card = (title, hint, body) => `<section class="gs-card">
@@ -45,8 +54,13 @@ const QuarkGameSettings = (() => {
     ${body}
   </section>`;
 
-  const field = (label, control, search, hint = "") => `<div class="gs-field" data-gs-item data-gs-search="${esc(search)}">
-    <span class="gs-label">${esc(label)}</span>
+  const fieldPath = (control) => /data-gs-field="([^"]+)"/.exec(control)?.[1] || "";
+  const hasDefault = (path) => !!path && getPath(s.raw.quarkDefaults || {}, path) !== undefined;
+  const resetButton = (path) => hasDefault(path) ? `<button type="button" class="gs-reset" data-gs-default="${esc(path)}" title="${esc(t("x.useDefault"))}" aria-label="${esc(t("x.useDefault"))}">${ic("refresh")}</button>` : "";
+  const resetText = (path) => hasDefault(path) ? `<button type="button" class="gs-reset-text" data-gs-default="${esc(path)}">${ic("refresh")}${esc(t("x.useDefault"))}</button>` : "";
+
+  const field = (label, control, search, hint = "", defaultPath = "") => `<div class="gs-field" data-gs-item data-gs-search="${esc(search)}">
+    <span class="gs-label">${esc(label)}${resetButton(defaultPath || fieldPath(control))}</span>
     ${hint ? `<p class="gs-hint">${esc(hint)}</p>` : ""}
     ${control}
   </div>`;
@@ -56,10 +70,10 @@ const QuarkGameSettings = (() => {
 
   const switchLabel = (checked) => `<i class="gs-track"></i><em>${esc(checked ? ON() : OFF())}</em>`;
 
-  const tile = (path, icon, label, search) => {
+  const tile = (path, icon, label, search, sub = "") => {
     const checked = !!getPath(s.raw, path);
     return `<label class="gs-tile" data-gs-item data-gs-search="${esc(search)}">
-      <span class="gs-tile-title">${ic(icon)}<b>${esc(label)}</b></span>
+      <span class="gs-tile-title">${ic(icon)}<span class="gs-tile-name"><b>${esc(label)}</b>${sub ? `<small>${esc(sub)}</small>` : ""}</span>${resetButton(path)}</span>
       <span class="gs-switch"><input type="checkbox" data-gs-field="${path}" ${checked ? "checked" : ""}>${switchLabel(checked)}</span>
     </label>`;
   };
@@ -77,6 +91,7 @@ const QuarkGameSettings = (() => {
   }
 
   function protonLabel(value = protonChoice()) {
+    if (s.compat?.selected && value === s.initialProton) return s.compat.selected;
     if (value === "default") return L("Auto", "Auto");
     if (value === "native") return t("launch.native");
     return s.runtimes.find((runtime) => runtime.key === value)?.name || value;
@@ -109,10 +124,11 @@ const QuarkGameSettings = (() => {
       field(L("Version de Proton", "Proton Version"), `<div class="gs-inline">
           <select id="gs-proton" data-gs-proton>${protonOptions()}</select>
           <button type="button" class="gs-badge" id="gs-compat" data-gs-action="compat">${ic("circle-help")}<span>${esc(L("Infos de compatibilité :", "Compatibility info:"))} ${esc(compat)}</span></button>
-        </div>`, "proton version runtime compatibility")
+        </div>`, "proton version runtime compatibility", "", "proton")
       + field(L("Chemin du préfixe", "Prefix Path"), `<div class="gs-inline">
           <input type="text" id="gs-prefix" data-gs-field="prefix" data-gs-nullable value="${esc(s.raw.prefix ?? "")}" placeholder="${esc(t("launch.automatic"))}">
           <button type="button" class="gs-icon-btn" data-gs-action="pick-prefix" title="${esc(L("Choisir un dossier", "Choose a folder"))}">${ic("folder")}</button>
+          <button type="button" class="gs-icon-btn" data-gs-action="open-prefix" title="${esc(t("detail.openFolder"))}">${ic("ext")}</button>
           <button type="button" class="btn sec sm" data-gs-action="clear-prefix">${esc(t("launch.automatic"))}</button>
         </div>`, "prefix prefix path wine proton folder")
       + field(L("Anti-triche", "Anti-cheat"), `<select data-gs-field="anticheat">${ANTICHEAT.map(([value, label]) => `<option value="${value}" ${s.raw.anticheat === value ? "selected" : ""}>${esc(label)}</option>`).join("")}</select>`, "anticheat battle eye easy anti cheat battleye eac")
@@ -121,8 +137,9 @@ const QuarkGameSettings = (() => {
           <input type="text" id="gs-umu-id" data-gs-field="umu_game_id" value="${esc(s.raw.umu_game_id ?? "")}" placeholder="umu GAMEID">
         </div>`, "umu gameid compatibility launcher")
     )}
-    ${card(t("x.env"), L("Variables passées au jeu avant Proton.", "Variables passed to the game before Proton."),
-      `<div class="gs-env-list" id="gs-env-list">${envRows()}</div>
+    ${card(t("x.env"), `${L("Variables passées au jeu avant Proton.", "Variables passed to the game before Proton.")} ${new Set(s.raw.quarkInherited || []).has("env") ? t("x.envInherited") : t("x.envCustom")}`,
+      `<div class="gs-card-tools">${resetText("env")}</div>
+       <div class="gs-env-list" id="gs-env-list">${envRows()}</div>
        <button type="button" class="btn sec sm" data-gs-action="env-add">${ic("plus")}${esc(t("x.addVar"))}</button>`
     )}`;
   }
@@ -131,14 +148,14 @@ const QuarkGameSettings = (() => {
     const checked = !!s.raw.launch?.gamescope;
     return `${card(L("Gamescope et affichage", "Gamescope & Display"), "",
       `<div class="gs-field" data-gs-item data-gs-search="gamescope enable display composer">
-        <span class="gs-switch gs-switch-row"><input type="checkbox" data-gs-field="launch.gamescope" ${checked ? "checked" : ""}>${switchLabel(checked)}<b>${esc(L("Activer Gamescope", "Enable Gamescope"))}</b></span>
+        <span class="gs-switch-line"><span class="gs-switch gs-switch-row"><input type="checkbox" data-gs-field="launch.gamescope" ${checked ? "checked" : ""}>${switchLabel(checked)}<b>${esc(L("Activer Gamescope", "Enable Gamescope"))}</b></span>${resetButton("launch.gamescope")}</span>
       </div>
       <div class="gs-res" data-gs-gsdep>
         <div class="gs-res-grid">
-          <label class="gs-small-field">${esc(L("Largeur", "Width"))}<input type="text" id="gs-width" data-gs-field="launch.gamescope_width" data-gs-num data-gs-dim="w" value="${s.raw.launch?.gamescope_width ?? 1920}"></label>
-          <button type="button" class="gs-lock" id="gs-ratio" data-gs-action="ratio" title="${esc(L("Verrouiller le ratio 16:9", "Lock the 16:9 ratio"))}">${ic("lock")}</button>
-          <label class="gs-small-field">${esc(L("Hauteur", "Height"))}<input type="text" id="gs-height" data-gs-field="launch.gamescope_height" data-gs-num value="${s.raw.launch?.gamescope_height ?? 1080}"></label>
-          <label class="gs-small-field">${esc(L("Limite d'images (FPS)", "Framerate Limit (FPS)"))}<input type="text" data-gs-field="launch.gamescope_fps" data-gs-num value="${s.raw.launch?.gamescope_fps ?? 0}"></label>
+          <div class="gs-small-field"><span>${esc(L("Largeur", "Width"))}${resetButton("launch.gamescope_width")}</span><input type="text" id="gs-width" data-gs-field="launch.gamescope_width" data-gs-num data-gs-dim="w" value="${s.raw.launch?.gamescope_width ?? 1920}"></div>
+          <button type="button" class="gs-lock" id="gs-ratio" data-gs-action="ratio" title="${esc(L("Verrouiller le ratio", "Lock the ratio"))}">${ic("lock")}</button>
+          <div class="gs-small-field"><span>${esc(L("Hauteur", "Height"))}${resetButton("launch.gamescope_height")}</span><input type="text" id="gs-height" data-gs-field="launch.gamescope_height" data-gs-num value="${s.raw.launch?.gamescope_height ?? 1080}"></div>
+          <div class="gs-small-field"><span>${esc(L("Limite d'images (FPS)", "Framerate Limit (FPS)"))}${resetButton("launch.gamescope_fps")}</span><input type="text" data-gs-field="launch.gamescope_fps" data-gs-num value="${s.raw.launch?.gamescope_fps ?? 0}"></div>
         </div>
       </div>
       <div class="gs-presets" data-gs-item data-gs-search="quick presets deck 40 hz 90 hdr vrr">
@@ -152,9 +169,9 @@ const QuarkGameSettings = (() => {
         </div>
       </div>
       <div class="gs-toggle-row" data-gs-gsdep>
-        ${inlineSwitch("launch.gamescope_hdr", "HDR", "hdr gamescope")}
-        ${inlineSwitch("launch.gamescope_vrr", "VRR", "vrr adaptive sync gamescope")}
-        ${inlineSwitch("launch.gamescope_fsr", "FSR", "fsr upscaling gamescope")}
+        <span class="gs-toggle">${inlineSwitch("launch.gamescope_hdr", "HDR", "hdr gamescope")}${resetButton("launch.gamescope_hdr")}</span>
+        <span class="gs-toggle">${inlineSwitch("launch.gamescope_vrr", "VRR", "vrr adaptive sync gamescope")}${resetButton("launch.gamescope_vrr")}</span>
+        <span class="gs-toggle">${inlineSwitch("launch.gamescope_fsr", "FSR", "fsr upscaling gamescope")}${resetButton("launch.gamescope_fsr")}</span>
       </div>`, "gamescope resolution framerate display hdr vrr fsr")}`;
   }
 
@@ -163,11 +180,12 @@ const QuarkGameSettings = (() => {
       `<div class="gs-tile-grid">
         ${tile("launch.gamemode", "gamepad", "GameMode", "gamemode performance cpu governour")}
         ${tile("launch.mangohud", "activity", "MangoHud", "mangohud overlay performance fps")}
-        ${tile("launch.prime", "monitor", L("PRIME (GPU dédiée)", "PRIME (Dedicated GPU)"), "prime dedicated gpu nvidia optimus")}
+        ${tile("launch.prime", "monitor", "PRIME", "prime dedicated gpu nvidia optimus", L("GPU dédiée", "Dedicated GPU"))}
         ${tile("proton_log", "log", "PROTON_LOG", "proton log journal debugging")}
       </div>`)}
     ${card(L("Synchronisation Wine", "Wine sync"), L("Auto laisse Proton choisir. ESYNC, FSYNC ou NTSYNC force un backend ; NTSYNC demande Linux 6.10 ou plus.", "Auto lets Proton choose. ESYNC, FSYNC or NTSYNC forces a backend; NTSYNC needs Linux 6.10 or later."),
-      `<div class="gs-field" data-gs-item data-gs-search="wine sync esync fsync ntsync backend">
+      `<div class="gs-card-tools">${resetText("launch.wine_sync")}</div>
+      <div class="gs-field" data-gs-item data-gs-search="wine sync esync fsync ntsync backend">
         <div class="gs-seg" role="group" aria-label="${esc(L("Synchronisation Wine", "Wine sync"))}">${syncModes().map(([value, label]) => `<button type="button" data-gs-sync="${value}" class="${(s.raw.launch?.wine_sync || "auto") === value ? "on" : ""}">${esc(label)}</button>`).join("")}</div>
       </div>`)}`;
   }
@@ -202,7 +220,8 @@ const QuarkGameSettings = (() => {
       + metadataField("IGDB ID", "igdb_id", "gs-igdb", "igdb")
       + `<div class="gs-meta-results" id="gs-meta-results"></div>`)}
     ${card(L("Onglets visibles", "Visible tabs"), L("Choisis les onglets visibles dans la fiche de ce jeu.", "Choose which tabs are visible on this game's page."),
-      `<div class="gs-chip-grid">${DETAIL_TABS.map(([id, key]) => `<label class="gs-chip-switch" data-gs-item data-gs-search="${esc(t(key))}">
+      `<div class="gs-card-tools">${resetText("tabs")}</div>
+      <div class="gs-chip-grid">${DETAIL_TABS.map(([id, key]) => `<label class="gs-chip-switch" data-gs-item data-gs-search="${esc(t(key))}">
         <input type="checkbox" data-gs-tab="${id}" ${tabIds().includes(id) ? "checked" : ""}><span>${esc(t(key))}</span>
       </label>`).join("")}</div>`)}
     ${card(L("Sources de mods", "Mod sources"), L("Laisse vide pour détecter automatiquement le jeu.", "Leave empty to detect the game automatically."),
@@ -332,7 +351,7 @@ const QuarkGameSettings = (() => {
       rawg_id: number(s.raw.rawg_id),
       igdb_id: number(s.raw.igdb_id),
       dll_source: s.raw.dll_source?.trim() || null,
-      tabs: tabIds(),
+      tabs: Array.isArray(s.raw.tabs) ? s.raw.tabs : [],
       mod_sources: {
         thunderstore: s.raw.mod_sources?.thunderstore || "",
         gamebanana: s.raw.mod_sources?.gamebanana || "",
@@ -346,6 +365,31 @@ const QuarkGameSettings = (() => {
     s.dirty = JSON.stringify(patch()) !== s.original;
     const dirty = $("#gs-dirty");
     if (dirty) dirty.hidden = !s.dirty;
+  }
+
+  function syncTabs() {
+    const visible = tabIds();
+    $$("[data-gs-tab]").forEach((box) => { box.checked = visible.includes(box.dataset.gsTab); });
+  }
+
+  function applyDefault(path) {
+    if (!s) return;
+    const defaults = s.raw.quarkDefaults || {};
+    if (path === "env") {
+      s.raw.env = (defaults.env || []).map((variable) => ({ ...variable }));
+      paintEnv();
+    } else if (path === "tabs") {
+      s.raw.tabs = Array.isArray(defaults.tabs) ? defaults.tabs.slice() : [];
+      syncTabs();
+    } else if (path === "proton") {
+      s.raw.proton = defaults.proton ? { ...defaults.proton } : { mode: "default" };
+      syncForm();
+    } else {
+      setPath(s.raw, path, getPath(defaults, path));
+      syncForm();
+    }
+    updateCompat();
+    touch();
   }
 
   function close() {
@@ -375,14 +419,17 @@ const QuarkGameSettings = (() => {
     badge.disabled = !s.compat?.url;
   }
 
+  function syncSync() {
+    const value = s.raw.launch?.wine_sync || "auto";
+    $$("[data-gs-sync]").forEach((button) => button.classList.toggle("on", button.dataset.gsSync === value));
+  }
+
   function syncDeps() {
     if (!s) return;
     const gamescope = !!s.raw.launch?.gamescope;
     $$("[data-gs-gsdep]").forEach((box) => {
       box.classList.toggle("off", !gamescope);
-      $$("input, button, select", box).forEach((control) => {
-        if (!control.closest(".gs-switch")) control.disabled = !gamescope;
-      });
+      $$("input, button, select", box).forEach((control) => { control.disabled = !gamescope; });
     });
     const umu = $("#gs-umu-id");
     if (umu) umu.disabled = !s.raw.umu;
@@ -402,6 +449,7 @@ const QuarkGameSettings = (() => {
     const title = $("#gs-title");
     if (title) title.textContent = s.raw.name || "";
     syncDeps();
+    syncSync();
     updateCompat();
   }
 
@@ -581,7 +629,7 @@ const QuarkGameSettings = (() => {
       if (title) title.textContent = value || "";
     }
     if (path === "launch.gamescope_width" && s.ratioLocked) {
-      const height = Math.max(1, Math.round((Number(value) || 0) * 9 / 16));
+      const height = Math.max(1, Math.round((Number(value) || 0) / (s.ratio || 16 / 9)));
       setPath(s.raw, "launch.gamescope_height", height);
       const input = $("#gs-height");
       if (input) input.value = height;
@@ -647,7 +695,10 @@ const QuarkGameSettings = (() => {
     const shell = event.target.closest?.("#modal .gs-shell");
     if (!shell) return;
     const nav = event.target.closest("[data-gs-tabnav]");
-    if (nav) return showTab(nav.dataset.gsTabnav);
+    if (nav) {
+      if (nav.classList.contains("gs-nav-empty")) return;
+      return showTab(nav.dataset.gsTabnav);
+    }
     const sync = event.target.closest("[data-gs-sync]");
     if (sync) {
       setPath(s.raw, "launch.wine_sync", sync.dataset.gsSync);
@@ -690,6 +741,10 @@ const QuarkGameSettings = (() => {
         s.raw.prefix = null;
         if ($("#gs-prefix")) $("#gs-prefix").value = "";
         return touch();
+      case "open-prefix": {
+        if (s.raw.prefix) return run(() => invoke("open_url", { target: s.raw.prefix }));
+        return;
+      }
       case "pick-exe":
         return run(async () => {
           const picked = await invoke("pick_executable");
@@ -699,13 +754,13 @@ const QuarkGameSettings = (() => {
           touch();
         });
       case "ratio":
-        s.ratioLocked = !s.ratioLocked;
-        if (s.ratioLocked) {
+        if (!s.ratioLocked) {
           const width = Number(s.raw.launch?.gamescope_width) || 1920;
-          const height = Math.max(1, Math.round(width * 9 / 16));
-          s.raw.launch.gamescope_height = height;
-          if ($("#gs-height")) $("#gs-height").value = height;
-          touch();
+          const height = Number(s.raw.launch?.gamescope_height) || 1080;
+          s.ratio = width > 0 && height > 0 ? width / height : 16 / 9;
+          s.ratioLocked = true;
+        } else {
+          s.ratioLocked = false;
         }
         return syncDeps();
       case "pre": {
@@ -783,16 +838,20 @@ const QuarkGameSettings = (() => {
     if (!data.launch) data.launch = {};
     if (!data.env) data.env = [];
     if (!data.mod_sources) data.mod_sources = {};
-    data.tabs = Array.isArray(data.tabs) && data.tabs.length ? data.tabs : DETAIL_TABS.map(([id]) => id);
+    if (!Array.isArray(data.tabs)) data.tabs = [];
     if (!["auto", "esync", "fsync", "ntsync"].includes(data.launch.wine_sync)) data.launch.wine_sync = "auto";
+    const proton = data.proton || { mode: "default" };
+    const initialProton = proton.mode === "runtime" ? proton.runtime : proton.mode === "native" ? "native" : "default";
     s = {
       id: app.sel,
       raw: data,
+      initialProton,
       original: "",
       tab: "compatibility",
       runtimes: pack.runtimes || [],
       compat: pack.compatibility || {},
       ratioLocked: false,
+      ratio: 16 / 9,
       dirty: false,
       dll: { folder: data.dll_source || dirOf(data.exe), rows: null, busy: false, error: "" },
     };
@@ -826,7 +885,15 @@ const QuarkGameSettings = (() => {
     }
   }, true);
   document.addEventListener("click", (event) => {
-    if (!s || !event.target.classList?.contains("scrim")) return;
+    if (!s) return;
+    const reset = event.target.closest?.("[data-gs-default]");
+    if (reset) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      applyDefault(reset.dataset.gsDefault);
+      return;
+    }
+    if (!event.target.classList?.contains("scrim")) return;
     event.preventDefault();
     event.stopImmediatePropagation();
     requestClose();
