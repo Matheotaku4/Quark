@@ -301,11 +301,12 @@ function customizeModal(draft = false, startTab = null) {
   let draftFetched = false;
   let alive = true;
   let candidates = null;
-  const art = (g, k, l, url) => `<div class="art"><div class="thumb${url ? " has" : ""}" id="th-${k}" style="${url ? `background-image:url('${esc(url)}')` : ""}">${url ? "" : `<span class="artph">${ic("image")}</span>`}</div><button class="btn sec sm" data-art="${k}">${esc(l)}</button></div>`;
+  const KINDS = () => [["cover", t("detail.changeCover")], ["hero", t("detail.changeHero")], ["logo", t("x.logo")], ["icon", t("x.icon")]];
+  const artBox = (g, kind, label, url) => `<div class="gs-art"><div class="gs-art-preview" id="th-${kind}" style="${url ? `background-image:url('${esc(url)}')` : ""}">${url ? "" : ic("image")}</div><span>${esc(label)}</span><button type="button" class="btn sec sm" data-art="${kind}">${ic("edit")}${esc(L("Changer", "Change"))}</button></div>`;
   const paintCandidates = () => {
     const grid = $("#art-grid");
     if (!grid || !candidates) return;
-    grid.innerHTML = candidates.length ? candidates.map((item, index) => `<button class="artcand" data-cand="${index}" title="${esc(item.source)} · ${esc(item.title)}"><img src="${esc(item.preview || item.url)}" loading="lazy" alt=""><span>${esc(t("art." + item.kind))}</span></button>`).join("") : `<div class="dim">${esc(t("art.none"))}</div>`;
+    grid.innerHTML = candidates.length ? candidates.map((item, index) => `<button class="gs-art-candidate" data-cand="${index}" title="${esc(item.source)} · ${esc(item.title)}"><img src="${esc(item.preview || item.url)}" loading="lazy" alt=""><span>${esc(t("art." + item.kind))}</span></button>`).join("") : `<div class="dim">${esc(t("art.none"))}</div>`;
     $$("[data-cand]", grid).forEach((button) => (button.onclick = () => run(async () => {
       const item = candidates[+button.dataset.cand];
       setGame(await invoke("artwork_choose", { id, kind: item.kind, url: item.url }));
@@ -315,16 +316,23 @@ function customizeModal(draft = false, startTab = null) {
   const draw = () => {
     if (!alive) return;
     const g = game(id); if (!g) return;
-    const tabs = draft ? "" : `<div class="tabs sm"><button data-cust="meta" class="${tab === "meta" ? "on" : ""}">${esc(t("customize.metadata"))}</button><button data-cust="images" class="${tab === "images" ? "on" : ""}">${esc(t("customize.images"))}</button></div>`;
-    const body = tab === "images"
-      ? `<div class="arts">${art(g, "cover", t("detail.changeCover"), g.coverUrl)}${art(g, "hero", t("detail.changeHero"), g.heroUrl)}${art(g, "logo", t("x.logo"), g.logoUrl)}${art(g, "icon", t("x.icon"), g.iconUrl)}</div>
-        ${lab(t("art.search"), `<div class="row2"><input type="text" id="art-q" value="${esc(g.name)}"><button class="btn sec sm" id="art-auto">${ic("search")}${esc(t("art.auto"))}</button><button class="btn sec sm" id="art-find">${esc(t("art.choose"))}</button></div>`)}
-        <p class="hint">${esc(t("customize.imagesHint"))}</p><div class="artgrid" id="art-grid"></div>`
-      : `${lab(t("add.name"), inp("c-name", g.name))}<div class="row2">${lab(t("overview.developer"), inp("c-dev", g.developer))}${lab(t("overview.released"), inp("c-rel", g.released))}</div>
-        ${lab(t("overview.genres"), inp("c-gen", g.genres.join(", ")))}${lab(t("overview.tags"), inp("c-tags", g.tags.join(", ")))}
-        ${lab(t("overview.about"), `<textarea id="c-desc">${esc(g.description)}</textarea>`)}${lab(t("tab.notes"), `<textarea id="c-notes" placeholder="${esc(t("notes.placeholder"))}">${esc(g.notes)}</textarea>`)}`;
-    modal(`<h2>${esc(draft ? t("add.imagesTitle") : t("x.customize"))}</h2>${draft ? `<p class="hint">${esc(t("add.imagesHint"))}</p>` : ""}${tabs}${body}${foot(draft ? t("add.add") : (tab === "images" ? t("x.close") : t("x.save")))}`, true);
+    const art = g.iconUrl || g.coverUrl;
+    const head = `<header class="gs-head"><div class="gs-head-main"><i class="gs-avatar" style="${art ? `background-image:url('${esc(art)}')` : ""}">${art ? "" : esc((g.name || "?")[0])}</i><div><h2>${esc(draft ? t("add.imagesTitle") : t("x.customize"))}</h2><p>${esc(draft ? t("add.imagesHint") : L("Illustrations et informations du jeu", "Game artwork and information"))}</p></div></div><div class="gs-head-tools"><button type="button" class="gs-close" data-act="close" aria-label="${esc(t("x.close"))}">${ic("x")}</button></div></header>`;
+    const nav = draft ? "" : `<nav class="gs-nav">${[["meta", "database", t("customize.metadata")], ["images", "image", L("Images", "Artwork")]].map(([key, ico, label]) => `<button type="button" data-cust="${key}" class="${tab === key ? "on" : ""}">${ic(ico)}<span>${esc(label)}</span></button>`).join("")}</nav>`;
+    const images = `<section class="gs-card"><header class="gs-card-head"><h3>${esc(t("customize.images"))}</h3><p>${esc(t("customize.imagesHint"))}</p></header><div class="gs-art-grid">${KINDS().map(([kind, label]) => artBox(g, kind, label, { cover: g.coverUrl, hero: g.heroUrl, logo: g.logoUrl, icon: g.iconUrl }[kind])).join("")}</div></section>
+      <section class="gs-card"><header class="gs-card-head"><h3>${esc(t("art.search"))}</h3></header><div class="gs-field"><div class="gs-inline"><input type="text" id="art-q" value="${esc(g.name)}"><button type="button" class="btn sec sm" id="art-auto">${ic("search")}${esc(t("art.auto"))}</button><button type="button" class="btn sec sm" id="art-find">${esc(t("art.choose"))}</button></div></div><div class="gs-art-results"><div class="gs-art-results-grid" id="art-grid"></div></div></section>`;
+    const meta = `<section class="gs-card"><header class="gs-card-head"><h3>${esc(t("customize.metadata"))}</h3></header>
+      <div class="gs-field"><span class="gs-label">${esc(t("add.name"))}</span><input type="text" id="c-name" value="${esc(g.name)}"></div>
+      <div class="gs-inline"><div class="gs-field"><span class="gs-label">${esc(t("overview.developer"))}</span><input type="text" id="c-dev" value="${esc(g.developer)}"></div><div class="gs-field"><span class="gs-label">${esc(t("overview.released"))}</span><input type="text" id="c-rel" value="${esc(g.released)}"></div></div>
+      <div class="gs-field"><span class="gs-label">${esc(t("overview.genres"))}</span><input type="text" id="c-gen" value="${esc(g.genres.join(", "))}"></div>
+      <div class="gs-field"><span class="gs-label">${esc(t("overview.tags"))}</span><input type="text" id="c-tags" value="${esc(g.tags.join(", "))}"></div>
+      <div class="gs-field"><span class="gs-label">${esc(t("overview.about"))}</span><textarea id="c-desc">${esc(g.description)}</textarea></div>
+      <div class="gs-field"><span class="gs-label">${esc(t("tab.notes"))}</span><textarea id="c-notes" placeholder="${esc(t("notes.placeholder"))}">${esc(g.notes)}</textarea></div></section>`;
+    modal(`<div class="gs-modal">${head}<div class="gs-main${draft ? " solo" : ""}">${nav}<div class="gs-content">${tab === "images" ? images : meta}</div></div>
+      <footer class="gs-foot"><div class="gs-foot-row"><span class="gs-dirty"></span><div class="gs-actions">${draft || tab === "meta" ? `<button type="button" class="btn sec" data-act="close">${esc(t("add.cancel"))}</button>` : ""}<button type="button" class="btn" id="ok">${esc(draft ? t("add.add") : tab === "images" ? t("x.close") : t("x.save"))}</button></div></div></footer></div>`, true);
     const root = $("#modal");
+    $("#modal .modal")?.classList.add("gs-shell");
+    $("#modal .scrim")?.classList.add("gs-scrim");
     if (draft) {
       const discard = async () => {
         alive = false;
@@ -333,40 +341,43 @@ function customizeModal(draft = false, startTab = null) {
         app.data = await invoke("bootstrap_data").catch(() => app.data);
         renderAll();
       };
-      const cancel = root.querySelector('[data-act="close"]');
-      cancel && (cancel.onclick = (event) => { event.stopPropagation(); run(discard); });
+      $$('[data-act="close"]', root).forEach((button) => (button.onclick = (event) => { event.stopPropagation(); run(discard); }));
       const scrim = root.querySelector(".scrim");
-      scrim && (scrim.onclick = (event) => { if (event.target === scrim) { event.stopPropagation(); run(discard); } });
+      if (scrim) scrim.onclick = (event) => { if (event.target === scrim) { event.stopPropagation(); run(discard); } };
     }
     $$("[data-cust]", root).forEach((b) => (b.onclick = () => { tab = b.dataset.cust; draw(); }));
-    const list = (s) => s.split(",").map((x) => x.trim()).filter(Boolean);
+    const list = (value) => value.split(",").map((x) => x.trim()).filter(Boolean);
     if (tab === "meta") {
-      $("#ok").onclick = () => run(async () => {
+      const ok = $("#ok");
+      if (ok) ok.onclick = () => run(async () => {
         await gameSet(id, { name: $("#c-name").value.trim() || g.name, developer: $("#c-dev").value, released: $("#c-rel").value, genres: list($("#c-gen").value), tags: list($("#c-tags").value), description: $("#c-desc").value, notes: $("#c-notes").value });
         closeModal(); renderAll(); toast(t("toast.saved"));
       });
       return;
     }
-    $("#ok").onclick = draft ? () => { alive = false; closeModal(); renderAll(); select(id); toast(t("toast.added")); } : closeModal;
+    const ok = $("#ok");
+    if (ok) ok.onclick = draft ? () => { alive = false; closeModal(); renderAll(); select(id); toast(t("toast.added")); } : closeModal;
     if (draft && !draftFetched) {
       draftFetched = true;
       run(async () => { setGame(await invoke("artwork_fetch", { id, query: null })); draw(); renderAll(); });
     }
-    const auto = $("#art-auto"); auto && (auto.onclick = () => run(async () => {
+    const auto = $("#art-auto");
+    if (auto) auto.onclick = () => run(async () => {
       auto.disabled = true;
       try { setGame(await invoke("artwork_fetch", { id, query: $("#art-q").value.trim() || null })); draw(); renderAll(); toast(t("toast.saved")); }
       finally { auto.disabled = false; }
-    }));
-    const find = $("#art-find"); find && (find.onclick = () => run(async () => {
+    });
+    const find = $("#art-find");
+    if (find) find.onclick = () => run(async () => {
       const grid = $("#art-grid");
       find.disabled = true;
-      grid.innerHTML = `<div class="dim">${esc(t("art.loading"))}</div>`;
+      if (grid) grid.innerHTML = `<div class="dim">${esc(t("art.loading"))}</div>`;
       try {
         const result = await invoke("artwork_candidates", { id, query: $("#art-q").value.trim() || null });
         candidates = result.items || [];
         paintCandidates();
       } finally { find.disabled = false; }
-    }));
+    });
     paintCandidates();
     $$("[data-art]", root).forEach((b) => (b.onclick = () => run(async () => { setGame(await invoke("pick_artwork", { id, kind: b.dataset.art })); draw(); renderAll(); })));
   };

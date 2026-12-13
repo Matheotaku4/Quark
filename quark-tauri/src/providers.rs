@@ -1269,6 +1269,16 @@ pub async fn provider_install(
                         Some(format!("{} : {reason}", record_for_job.title));
                 }
                 let executable = gog::find_executable(&install_path, &record_for_job.title);
+                // gogdl 1.x ne crée pas le manifeste GOG : on l'écrit une fois
+                // le dossier accepté, pour les mises à jour et la détection
+                // d'une installation existante.
+                let _ = gog::write_install_manifest(
+                    &install_path,
+                    &key_for_job.product_id,
+                    &record_for_job.title,
+                    &info.stdout,
+                    executable.as_deref(),
+                );
                 Ok(ProviderGame {
                     key: key_for_job.clone(),
                     title: record_for_job.title.clone(),
@@ -1512,11 +1522,29 @@ pub fn provider_uninstall(
             providers::operations::remove_install_directory(&path, &root)?;
         }
     }
+    let linked_game = record.quark_game_id.clone();
     let mut updated = record;
     updated.install_state = InstallState::NotInstalled;
     updated.install_path = None;
     updated.install_exe = None;
+    updated.quark_game_id = None;
     update_provider_record(&state, &key, updated)?;
+    // Une installation adoptée automatiquement reste sinon dans la
+    // bibliothèque après la suppression du dossier. On ne retire que la fiche
+    // réellement liée à cette installation de boutique.
+    if let Some(id) = linked_game {
+        let mut library = lock(&state.library);
+        let linked = library.get(&id).is_some_and(|game| {
+            game.installations.iter().any(|installation| {
+                installation.provider == Some(key.provider)
+                    && installation.product_id.as_deref() == Some(key.product_id.as_str())
+            })
+        });
+        if linked {
+            library.remove(&id);
+            let _ = persist(&state, &mut library);
+        }
+    }
     Ok(providers_dto(&state, None))
 }
 

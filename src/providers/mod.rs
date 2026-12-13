@@ -38,9 +38,12 @@ pub use playtime::PlaytimeState;
 /// la contient pas.
 pub fn install_size_from_json(text: &str) -> Option<u64> {
     let root = first_json_value(text)?;
-    fn find(value: &serde_json::Value, depth: usize) -> Option<u64> {
+    // Une réponse de boutique contient aussi des tailles de fichiers isolés
+    // (manifeste de 203 octets, tâche de 44 octets). Prendre la plus grande
+    // valeur évite d'annoncer une taille d'installation absurde.
+    fn collect(value: &serde_json::Value, depth: usize, best: &mut u64) {
         if depth > 6 {
-            return None;
+            return;
         }
         match value {
             serde_json::Value::Object(map) => {
@@ -55,20 +58,26 @@ pub fn install_size_from_json(text: &str) -> Option<u64> {
                         serde_json::Value::Number(number) => number.as_u64(),
                         serde_json::Value::String(text) => text.trim().parse::<u64>().ok(),
                         _ => None,
-                    }) && size > 0
+                    }) && size > *best
                     {
-                        return Some(size);
+                        *best = size;
                     }
                 }
-                map.values().find_map(|value| find(value, depth + 1))
+                for value in map.values() {
+                    collect(value, depth + 1, best);
+                }
             }
             serde_json::Value::Array(items) => {
-                items.iter().find_map(|value| find(value, depth + 1))
+                for value in items {
+                    collect(value, depth + 1, best);
+                }
             }
-            _ => None,
+            _ => {}
         }
     }
-    find(&root, 0)
+    let mut best = 0;
+    collect(&root, 0, &mut best);
+    (best > 0).then_some(best)
 }
 
 /// Première valeur JSON complète d'une sortie d'outil, même entourée de

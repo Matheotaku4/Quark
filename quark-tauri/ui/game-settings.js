@@ -13,8 +13,6 @@ const QuarkGameSettings = (() => {
     ["mangohud", "activity", "MangoHud"],
     ["launch", "play", L("Lancement et scripts", "Launch & Scripts")],
     ["data", "database", L("Données et mods", "Data & Mods")],
-    ["images", "image", L("Images", "Artwork")],
-    ["global", "gear", L("Réglages globaux", "Global settings")],
     ["dll", "settings", t("x.dll")],
   ];
   /** Un interrupteur par backend : les trois sont indépendants. */
@@ -384,13 +382,6 @@ const QuarkGameSettings = (() => {
     return { cover: base.coverUrl || "", hero: base.heroUrl || "", logo: base.logoUrl || "", icon: base.iconUrl || "" };
   }
 
-  function paintImages() {
-    const panel = $('[data-gs-panel="images"]');
-    if (!panel) return;
-    panel.innerHTML = ImagesCard();
-    filter($("#gs-search")?.value || "");
-  }
-
   function DllOverridesCard() {
     return `<div id="gs-dll-body">${dllBody()}</div>`;
   }
@@ -440,7 +431,7 @@ const QuarkGameSettings = (() => {
     return `<div class="gs-modal">
       <header class="gs-head">
         <div class="gs-head-main">
-          <i class="gs-art" style="${art ? `background-image:url('${esc(art)}')` : ""}">${art ? "" : esc(base.monogram || (s.raw.name || "?")[0])}</i>
+          <i class="gs-avatar" style="${art ? `background-image:url('${esc(art)}')` : ""}">${art ? "" : esc(base.monogram || (s.raw.name || "?")[0])}</i>
           <div><h2 id="gs-title">${esc(s.raw.name || "")}</h2><p>${esc(L("Configuration et réglages du jeu", "Game Configuration & Settings"))}</p></div>
         </div>
         <div class="gs-head-tools">
@@ -456,8 +447,6 @@ const QuarkGameSettings = (() => {
           <section class="gs-panel" data-gs-panel="mangohud" hidden>${MangoHudCard()}</section>
           <section class="gs-panel" data-gs-panel="launch" hidden>${LaunchCommandsCard()}</section>
           <section class="gs-panel" data-gs-panel="data" hidden>${DataModsCard()}</section>
-          <section class="gs-panel" data-gs-panel="images" hidden>${ImagesCard()}</section>
-          <section class="gs-panel" data-gs-panel="global" hidden>${GlobalSettingsCard()}</section>
           <section class="gs-panel" data-gs-panel="dll" hidden>${DllOverridesCard()}</section>
           <p class="gs-empty" id="gs-empty" hidden>${esc(L("Aucun réglage ne correspond.", "No settings match."))}</p>
         </div>
@@ -1003,46 +992,6 @@ const QuarkGameSettings = (() => {
         if (input) input.value = value;
         return touch();
       }
-      case "art-find":
-        return findArtwork(event.target.closest("[data-gs-kind]")?.dataset.gsKind || null);
-      case "art-pick":
-        return findArtwork(event.target.closest("[data-gs-kind]")?.dataset.gsKind || null);
-      case "art-apply": {
-        const index = Number(event.target.closest("[data-gs-index]")?.dataset.gsIndex);
-        const item = s.art?.items?.[index];
-        if (!item) return;
-        return run(async () => {
-          const updated = await invoke("artwork_choose", { id: s.id, kind: item.kind, url: item.url });
-          setGame(updated);
-          if (s) paintImages();
-          toast(t("toast.saved"));
-        });
-      }
-      case "art-auto":
-        return run(async () => {
-          const updated = await invoke("artwork_fetch", { id: s.id, query: null });
-          setGame(updated);
-          if (s) paintImages();
-          toast(t("toast.saved"));
-        });
-      case "open-customize":
-        if (s.dirty) return toast(L("Enregistre ou ferme d'abord les réglages du jeu.", "Save or close the game settings first."), true);
-        close();
-        return customizeModal(false, "images");
-      case "open-app-settings":
-        close();
-        app.view = "settings";
-        app.stab = "appearance";
-        return renderAll();
-      case "pick-save-root":
-        return run(async () => {
-          const picked = await invoke("pick_folder");
-          if (!picked || !s) return;
-          app.cfg.save_root = picked;
-          const input = $('[data-gs-cfg="save_root"]');
-          if (input) input.value = picked;
-          persistCfg("save_root", true);
-        });
       case "env-add":
         (s.raw.env ||= []).push({ name: "", value: "" });
         paintEnv();

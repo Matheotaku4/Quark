@@ -686,6 +686,10 @@ function providerProgress(p) {
   const fresh = !app.transfers.has(p.key);
   app.transfers.set(p.key, { ...p, at: Date.now() });
   renderTop();
+  // La file doit suivre les événements du backend en direct, dans la page
+  // comme dans la modale. Sans ce rendu, le pourcentage restait figé jusqu'à
+  // la prochaine action de l'utilisateur.
+  if ($("#queue-list")) paintQueueModal();
   if (app.view === "mygames" && p.state === "installing") {
     const line = [...document.querySelectorAll("[data-pv-progress]")].find((el) => el.dataset.key === p.key);
     if (fresh || !line) repaintMyGamesResults();
@@ -764,6 +768,11 @@ function paintQueueModal() {
     else if (button.dataset.q === "down") QuarkQueue.bump(key, -1);
     paintQueueModal();
   }));
+}
+
+function renderDownloads() {
+  return `<div class="downloads"><div class="pvhero"><div><span class="pill">${esc(t("pv.transfers"))}</span><h2>${esc(L("Téléchargements", "Downloads"))}</h2><p>${esc(L("Un téléchargement à la fois. Les priorités élevées passent devant ; la file reprend après un redémarrage.", "One download at a time. Higher priorities go first; the queue resumes after a restart."))}</p></div></div>
+    <div class="transfers" id="queue-list"></div></div>`;
 }
 
 function transfersModal() {
