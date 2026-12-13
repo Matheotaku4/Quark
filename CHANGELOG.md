@@ -3,6 +3,19 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [3.0.2] - 2026-12-13
+
+### Corrigé
+
+- **Téléchargement GOG.** Quark ne prend plus `.gogdl-download-cache` pour une
+  reprise interrompue. Une installation réussie n'échoue plus avec « gogdl a
+  terminé sans dossier d'installation complet ».
+- **Dossier GOG imbriqué.** Un jeu installé dans `Pack/Jeu` est retrouvé même
+  quand d'autres jeux occupent le dossier de destination.
+- **Désinstallation.** La fiche du jeu disparaît de la bibliothèque dès la
+  désinstallation, sans redémarrage. La sélection et les jeux marqués sont
+  nettoyés.
+
 ## [3.0.1] - 2026-12-13
 
 ### Ajouté
