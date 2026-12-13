@@ -37,18 +37,13 @@ impl ManagedToolId {
     }
 
     pub fn installed_path(self) -> PathBuf {
-        let directory = crate::config::data_dir().join("tools");
-        let path = directory.join(self.installed_name());
-        // Les versions 2.x installaient le zipapp Python `gogdl.pyz`. Le garder
-        // évite de casser une session GOG existante ; l'installation suivante
-        // le remplace par le binaire Rust.
-        if self == Self::Gogdl && !path.exists() {
-            let legacy = directory.join("gogdl.pyz");
-            if legacy.is_file() {
-                return legacy;
-            }
-        }
-        path
+        self.installed_path_in(&crate::config::data_dir().join("tools"))
+    }
+
+    /// Chemin de l'outil dans un dossier donné. L'ancien zipapp Python
+    /// `gogdl.pyz` n'est jamais reconnu : seul le binaire Rust compte.
+    fn installed_path_in(self, directory: &Path) -> PathBuf {
+        directory.join(self.installed_name())
     }
 
     fn repo(self) -> &'static str {
@@ -291,7 +286,18 @@ pub fn install_verified(
     result?;
     std::fs::rename(&temp, &target)
         .map_err(|_| "impossible de remplacer atomiquement l'outil".to_string())?;
+    if tool == ManagedToolId::Gogdl {
+        remove_legacy_gogdl_zipapp(destination_dir);
+    }
     Ok(target)
+}
+
+/// Retire l'ancien zipapp Python après l'installation du binaire Rust.
+/// Une absence n'est pas une erreur.
+fn remove_legacy_gogdl_zipapp(directory: &Path) {
+    // Meilleur effort : un zipapp absent ou protégé ne doit pas faire échouer
+    // une installation réussie.
+    let _ = std::fs::remove_file(directory.join("gogdl.pyz"));
 }
 
 fn decompress_ludusavi(bytes: &[u8]) -> Result<Vec<u8>, String> {
@@ -407,6 +413,48 @@ fn inspect_version(path: &Path, expected_tag: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn temp_tools_dir(name: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("quark-tools-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    #[test]
+    fn un_zipapp_seul_n_est_pas_l_executable_gogdl() {
+        let root = temp_tools_dir("zipapp-seul");
+        std::fs::write(root.join("gogdl.pyz"), b"ancien zipapp").unwrap();
+        let path = ManagedToolId::Gogdl.installed_path_in(&root);
+        assert_eq!(path, root.join("gogdl"));
+        assert!(
+            !path.is_file(),
+            "le zipapp ne doit pas compter comme installé"
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn le_binaire_gogdl_est_l_executable_installe() {
+        let root = temp_tools_dir("binaire-gogdl");
+        std::fs::write(root.join("gogdl"), b"ELF").unwrap();
+        assert_eq!(
+            ManagedToolId::Gogdl.installed_path_in(&root),
+            root.join("gogdl")
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn l_installation_retire_le_zipapp_legacy() {
+        let root = temp_tools_dir("retrait-zipapp");
+        std::fs::write(root.join("gogdl.pyz"), b"ancien zipapp").unwrap();
+        remove_legacy_gogdl_zipapp(&root);
+        assert!(!root.join("gogdl.pyz").exists());
+        // Un zipapp déjà absent n'est pas une erreur.
+        remove_legacy_gogdl_zipapp(&root);
+        let _ = std::fs::remove_dir_all(root);
+    }
 
     #[test]
     fn les_metadonnees_de_release_sont_lues_sous_un_plafond() {
