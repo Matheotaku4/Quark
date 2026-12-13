@@ -23,6 +23,9 @@ Le projet suit [SemVer](https://semver.org/lang/fr/).
 
 ### Tests
 
+- Parcours complet avec un faux gogdl : installation neuve après un échec,
+  reprise avec un ancien manifeste, mise à jour, sortie 0 sans dossier et
+  dossier incomplet avec sa raison.
 - État gogdl avec ancien marqueur, dossier imbriqué renommé et indice profond.
 
 ## [3.1.1] - 2026-12-13

@@ -1335,7 +1335,7 @@ pub fn find_install_folder(
 }
 
 /// Dossiers à examiner, du plus précis au plus large : indice publié, état
-/// gogdl, destination, manifeste imbriqué, puis sous-dossiers triés.
+/// gogdl, destination, puis manifeste imbriqué.
 fn install_candidates(destination: &Path, folder_hint: &str, product_id: &str) -> Vec<PathBuf> {
     let mut candidates = Vec::new();
     if let Some(path) = hint_path(destination, folder_hint) {
