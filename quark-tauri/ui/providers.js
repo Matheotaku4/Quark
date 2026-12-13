@@ -672,8 +672,16 @@ async function confirmUninstall(provider, productId) {
   $("#ok").onclick = () => run(async () => {
     closeModal();
     toast(t("pv.uninstalling"));
-    await invoke("provider_uninstall", { provider, productId });
+    const data = await invoke("provider_uninstall", { provider, productId });
+    app.pv.data = data || app.pv.data;
     app.pv.updates.delete(`${provider}:${productId}`);
+    // Le backend retire aussi la fiche liée de la bibliothèque. Sans ce
+    // rechargement, le jeu restait affiché jusqu'au redémarrage.
+    app.data = await invoke("bootstrap_data").catch(() => app.data);
+    setRunning(app.data.running);
+    const alive = new Set(app.data.games.map((g) => g.id));
+    for (const id of [...app.marked]) if (!alive.has(id)) app.marked.delete(id);
+    if (!game(app.sel)) app.sel = filtered()[0]?.id ?? null;
     await providersLoad(true);
     renderAll();
     toast(t("pv.uninstalled"));

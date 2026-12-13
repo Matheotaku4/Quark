@@ -404,7 +404,9 @@ fn contains_executable(dir: &Path, depth: usize) -> bool {
 
 /// Marqueurs laissés par un téléchargement interrompu. `gogdl` écrit
 /// `.gogdl-resume` ; GOG Galaxy utilise `.info.download` avant de renommer le
-/// manifeste final.
+/// manifeste final. `.gogdl-download-cache` n'est pas un marqueur : Python
+/// gogdl le laisse dans le dossier après une installation réussie, et le
+/// compter comme une reprise faisait échouer tous les téléchargements GOG.
 fn contains_partial_download(dir: &Path, depth: usize) -> bool {
     if depth > 3 {
         return false;
@@ -414,10 +416,7 @@ fn contains_partial_download(dir: &Path, depth: usize) -> bool {
     };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
-        if name == ".gogdl-resume"
-            || name == ".gogdl-download-cache"
-            || name.ends_with(".info.download")
-        {
+        if name == ".gogdl-resume" || name.ends_with(".info.download") {
             return true;
         }
         let path = entry.path();
@@ -834,7 +833,11 @@ pub fn resolve_install_path_after_install(
 fn gogdl_install_folder(destination: &Path, folder_hint: &str) -> Option<PathBuf> {
     let hint = Path::new(folder_hint);
     let mut candidates = Vec::new();
-    if !folder_hint.trim().is_empty() && !hint.is_absolute() && hint.components().count() == 1 {
+    // gogdl publie parfois un dossier imbriqué (`Pack/Jeu`) : `folder_from_info`
+    // n'accepte que des composants normaux, donc ce chemin reste sous la
+    // destination. Ne pas l'essayer quand d'autres jeux sont déjà installés
+    // faisait échouer l'installation après un téléchargement réussi.
+    if !folder_hint.trim().is_empty() && !hint.is_absolute() {
         candidates.push(destination.join(hint));
     }
     // La destination seule n'est jamais retenue par ce chemin : elle contient
@@ -1409,6 +1412,51 @@ mod tests {
             game,
             "le dossier reste identifiable par son manifeste"
         );
+    }
+
+    #[test]
+    fn le_cache_gogdl_d_une_installation_reussie_ne_bloque_pas_le_dossier() {
+        // Python gogdl laisse `.gogdl-download-cache` après une installation
+        // réussie. Ce n'est pas une reprise : le refuser faisait échouer chaque
+        // téléchargement avec « gogdl a terminé sans dossier d'installation
+        // complet ».
+        let root = temp_root("cache-gogdl");
+        let game = root.join("Jeu");
+        std::fs::create_dir_all(game.join(".gogdl-download-cache")).unwrap();
+        std::fs::write(
+            game.join("goggame-123.info"),
+            r#"{"gameId":"123","playTasks":[{"type":"FileTask","isPrimary":true,"category":"game","path":"jeu.exe"}]}"#,
+        )
+        .unwrap();
+        std::fs::write(game.join("jeu.exe"), b"exe").unwrap();
+
+        assert!(is_complete_install(&game, "123"));
+        let (path, reason) = resolve_install_path_after_install(&root, "Jeu", "123").unwrap();
+        assert_eq!(path, game);
+        assert!(reason.is_none());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn un_dossier_imbrique_est_retrouve_meme_avec_d_autres_jeux() {
+        let root = temp_root("imbrique");
+        let game = root.join("Pack").join("Jeu");
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::write(game.join("jeu.exe"), b"exe").unwrap();
+        // Un autre jeu complet à côté ne doit pas masquer le dossier imbriqué.
+        let other = root.join("Autre jeu");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(
+            other.join("goggame-999.info"),
+            r#"{"gameId":"999","playTasks":[{"type":"FileTask","path":"autre.exe"}]}"#,
+        )
+        .unwrap();
+        std::fs::write(other.join("autre.exe"), b"exe").unwrap();
+
+        let (path, reason) = resolve_install_path_after_install(&root, "Pack/Jeu", "123").unwrap();
+        assert_eq!(path, game);
+        assert!(reason.is_none());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

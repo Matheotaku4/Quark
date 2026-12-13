@@ -1,35 +1,24 @@
-# Quark 3.0.1 — téléchargements en direct et installations GOG réparées
+# Quark 3.0.2 — téléchargements GOG réparés et désinstallation immédiate
 
 <!-- release-gallery:start -->
 <!-- release-gallery:end -->
 
-## Téléchargements
+## Téléchargements GOG
 
-La file a maintenant sa propre page, à droite de **Bibliothèque**. Vous y voyez
-chaque jeu, son état, sa priorité, sa vitesse et son pourcentage. La progression
-suit les événements du backend en direct : plus besoin de fermer et rouvrir la
-fenêtre. La barre du haut garde une seule icône, celle des mises à jour.
+Quark n'affiche plus « gogdl a terminé sans dossier d'installation complet »
+après un téléchargement GOG réussi. gogdl laisse un dossier
+`.gogdl-download-cache` dans le jeu installé ; Quark le prenait pour une reprise
+interrompue et refusait l'installation. Ce dossier n'est plus un marqueur de
+reprise : seuls `.gogdl-resume` et les fichiers `.info.download` en sont.
 
-## Réglages d'un jeu
+Quark retrouve aussi un jeu installé dans un sous-dossier imbriqué, par exemple
+`Pack/Jeu`, même quand d'autres jeux sont déjà dans le dossier de destination.
 
-Les onglets **Images** et **Réglages globaux** sont retirés de la fiche de jeu.
-Ces deux menus restent disponibles séparément et reprennent le même thème :
-même disposition à deux colonnes, mêmes cartes et mêmes icônes que les réglages
-du jeu.
+## Désinstallation
 
-## GOG
-
-gogdl 1.x ne crée pas le fichier `goggame-<id>.info`. Quark accepte maintenant
-le dossier créé après une sortie réussie, puis écrit le manifeste manquant pour
-les mises à jour et la détection d'une installation existante. La taille
-annoncée avant l'installation prend `install_size`, sinon la plus grande valeur
-du bloc `size`. Quark n'additionne plus les dépôts universel et anglais ; les
-valeurs de quelques octets ne sont plus affichées.
-
-## Désinstallation Epic
-
-La désinstallation supprime le dossier **et** la fiche du jeu dans la
-bibliothèque Quark.
+La fiche du jeu disparaît de la bibliothèque dès la fin de la désinstallation.
+La sélection, les jeux marqués et la bibliothèque sont mis à jour tout de suite,
+sans redémarrer le launcher.
 
 ## Mise à jour
 
