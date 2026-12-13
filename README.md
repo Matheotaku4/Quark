@@ -12,7 +12,7 @@ API key.
 
 <p align="center"><sub>Home: continue playing, browse the library, launch in one click.</sub></p>
 
-**Version 3.1.0** · **Linux x86_64** · **MIT licence**
+**Version 3.1.1** · **Linux x86_64** · **MIT licence**
 
 **Website:** [matheotaku4.github.io/Quark](https://matheotaku4.github.io/Quark/) ·
 **Documentation:** [GitHub Wiki](https://github.com/Matheotaku4/Quark/wiki) ·
@@ -34,6 +34,18 @@ Russian. Screenshots use English and Steam artwork.
 | ![Multi-site search grouped by extension site](docs/images/site-search-en.png) | ![General settings with theme choices](docs/images/settings-en.png) |
 | **First launch:** language, theme and startup page | **Home:** continue playing and browse the library |
 | ![Welcome guide](docs/images/onboarding-en.png) | ![Quark home page](docs/images/home-en.png) |
+
+## What's new in 3.1.1
+
+- **GOG nested install folders.** Games that GOG publishes under a nested
+  folder, such as `Publisher/Game`, install at the correct level. Quark no
+  longer reports a missing install folder or records the parent folder.
+- **Clearer GOG diagnostics.** A failed install folder check writes
+  `gog-install.log`, with the expected path and the end of the gogdl output.
+  Tokens and passwords are masked.
+- **CI and dependencies.** `cargo deny` accepts the `epicdl` Git dependency,
+  four crates removed from crates.io are updated, and the forgotten
+  `achievements.zip` archive is removed.
 
 ## What's new in 3.1.0
 
@@ -215,27 +227,27 @@ open pages in your browser.
 
 ### AppImage
 
-Download `quark-3.1.0-linux-x86_64.AppImage` and its `.sha256` file from the
+Download `quark-3.1.1-linux-x86_64.AppImage` and its `.sha256` file from the
 [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
 verify and run it:
 
 ```bash
-sha256sum -c quark-3.1.0-linux-x86_64.AppImage.sha256
-chmod +x quark-3.1.0-linux-x86_64.AppImage
-./quark-3.1.0-linux-x86_64.AppImage
+sha256sum -c quark-3.1.1-linux-x86_64.AppImage.sha256
+chmod +x quark-3.1.1-linux-x86_64.AppImage
+./quark-3.1.1-linux-x86_64.AppImage
 ```
 
 Quark updates the AppImage in place from its update dialog, then restarts.
 
 ### Debian package
 
-Download `quark-3.1.0-linux-x86_64.deb` and its `.sha256` file from the
+Download `quark-3.1.1-linux-x86_64.deb` and its `.sha256` file from the
 [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
 verify and install it:
 
 ```bash
-sha256sum -c quark-3.1.0-linux-x86_64.deb.sha256
-sudo apt install ./quark-3.1.0-linux-x86_64.deb
+sha256sum -c quark-3.1.1-linux-x86_64.deb.sha256
+sudo apt install ./quark-3.1.1-linux-x86_64.deb
 quark
 ```
 
@@ -244,12 +256,12 @@ the new `.deb`. The in-app update is disabled for a system package.
 
 ### Flatpak
 
-Download `quark-3.1.0-linux-x86_64.flatpak` and its `.sha256` file, then verify
+Download `quark-3.1.1-linux-x86_64.flatpak` and its `.sha256` file, then verify
 and install it:
 
 ```bash
-sha256sum -c quark-3.1.0-linux-x86_64.flatpak.sha256
-flatpak install --user ./quark-3.1.0-linux-x86_64.flatpak
+sha256sum -c quark-3.1.1-linux-x86_64.flatpak.sha256
+flatpak install --user ./quark-3.1.1-linux-x86_64.flatpak
 flatpak run io.github.matheotaku4.quark
 ```
 
@@ -260,13 +272,13 @@ through `flatpak update`; the in-app update is disabled. Settings live under
 
 ### Release archive
 
-Download `quark-3.1.0-linux-x86_64.tar.gz` and its `.sha256` file from the
+Download `quark-3.1.1-linux-x86_64.tar.gz` and its `.sha256` file from the
 [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
 verify and unpack it:
 
 ```bash
-sha256sum -c quark-3.1.0-linux-x86_64.tar.gz.sha256
-tar -xzf quark-3.1.0-linux-x86_64.tar.gz
+sha256sum -c quark-3.1.1-linux-x86_64.tar.gz.sha256
+tar -xzf quark-3.1.1-linux-x86_64.tar.gz
 ./quark/quark
 ```
 

@@ -50,6 +50,15 @@ quark --doctor
 A missing graphics tool is reported and ignored: Quark continues without it
 rather than failing. A missing Proton runtime, however, prevents the launch.
 
+### "gogdl a terminé sans dossier d'installation complet."
+
+GOG can publish an install folder with several levels, such as
+`Publisher/Game`. Quark 3.1.1 resolves the full path. If the message still
+appears, read `~/.local/share/quark/gog-install.log`: it lists the published
+folder, the expected path, the first subfolders and the end of the gogdl
+output. Tokens and passwords are masked. Check that the game folder exists and
+that the disk is not full, then install again.
+
 ## Black screen, crash or return to desktop
 
 - Enable `PROTON_LOG=1` and read the last lines of the log.

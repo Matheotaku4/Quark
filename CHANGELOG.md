@@ -3,6 +3,37 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [3.1.1] - 2026-12-13
+
+### Corrigé
+
+- **Installation GOG.** Un jeu dont GOG publie un dossier imbriqué
+  (`Éditeur/Jeu`) s'installe au bon niveau. Quark ne retient plus le dossier
+  parent quand la destination est vide, et n'échoue plus avec « gogdl a terminé
+  sans dossier d'installation complet » quand d'autres jeux occupent la
+  destination.
+- **CI.** `cargo deny` accepte la dépendance Git `epicdl` et ne signale plus de
+  dépendance sans version.
+
+### Modifié
+
+- **Journal GOG.** Un échec de résolution écrit `gog-install.log` dans le
+  dossier de données : indice publié, dossier attendu, premiers sous-dossiers
+  et fin de la sortie gogdl, sans jeton ni mot de passe.
+- **Dépendances.** `serde`, `serde_core`, `serde_derive` et `pin-project-lite`
+  passent à une version encore publiée sur crates.io.
+
+### Supprimé
+
+- **`achievements.zip`.** L'archive oubliée à la racine est retirée ; un zip à
+  la racine est désormais ignoré.
+
+### Tests
+
+- Dossiers GOG imbriqués, indice parent absent, indices invalides (`..`,
+  absolu, `\`, vide, plus de quatre niveaux), marqueurs de reprise et dossier
+  d'état `.gogdl-quarked`.
+
 ## [3.1.0] - 2026-12-13
 
 ### Ajouté
