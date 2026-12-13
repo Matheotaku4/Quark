@@ -465,11 +465,8 @@ impl GogAdapter {
         ];
         complete.extend(args);
         ProviderCommand {
-            program: PathBuf::from("python3"),
-            args: std::iter::once(self.executable.display().to_string())
-                .chain(complete)
-                .map(Into::into)
-                .collect(),
+            program: self.executable.clone(),
+            args: complete.into_iter().map(Into::into).collect(),
             env: vec![],
             cwd: None,
             // gogdl auth output may contain access/refresh tokens; callers that
@@ -522,7 +519,7 @@ impl GogAdapter {
     }
 
     /// Téléchargement avec avancement publié (gogdl écrit le même format que
-    /// Legendary : `= Progress: 12.50 4472…/1053…`).
+    /// gogdl : `= Progress: 12.50 4472…/1053…`).
     pub fn run_install_streaming(
         &self,
         args: impl IntoIterator<Item = String>,
@@ -636,6 +633,81 @@ pub fn folder_from_info(text: &str) -> Result<String, String> {
         })
         .map(str::to_string)
         .ok_or_else(|| "gogdl ne publie pas de dossier pour ce jeu".to_string())
+}
+
+/// Identifiant de build publié par `gogdl info`, ou par le manifeste
+/// `.goggame-<id>.info` d'une installation existante.
+pub fn build_id_from_info(text: &str) -> Option<String> {
+    let root = super::first_json_value(text)?;
+    fn find(value: &serde_json::Value, depth: usize) -> Option<String> {
+        if depth > 6 {
+            return None;
+        }
+        match value {
+            serde_json::Value::Object(map) => {
+                for key in ["buildId", "build_id", "buildVersion"] {
+                    if let Some(found) = map.get(key).and_then(|value| match value {
+                        serde_json::Value::String(text) => Some(text.trim().to_string()),
+                        serde_json::Value::Number(number) => Some(number.to_string()),
+                        _ => None,
+                    }) && !found.is_empty()
+                    {
+                        return Some(found);
+                    }
+                }
+                map.values().find_map(|value| find(value, depth + 1))
+            }
+            serde_json::Value::Array(items) => {
+                items.iter().find_map(|value| find(value, depth + 1))
+            }
+            _ => None,
+        }
+    }
+    find(&root, 0)
+}
+
+/// Build installé, lu dans le manifeste GOG du dossier du jeu.
+pub fn installed_build_id(install_path: &Path, product_id: &str) -> Option<String> {
+    let path = find_info_file(install_path, product_id)?;
+    let bytes = std::fs::read(path).ok()?;
+    let text = String::from_utf8_lossy(&bytes);
+    build_id_from_info(&text)
+}
+
+/// Compare le build installé au build publié par GOG.
+///
+/// Renvoie `(installé, disponible)` seulement quand les deux valeurs existent
+/// et diffèrent. Un manifeste absent ne déclenche jamais une fausse mise à jour.
+pub fn update_status(
+    record: &super::model::ProviderGame,
+) -> Result<Option<(String, String)>, String> {
+    let install_path = record
+        .install_path
+        .as_deref()
+        .filter(|path| path.is_dir())
+        .ok_or_else(|| "dossier d'installation GOG introuvable".to_string())?;
+    let Some(installed) = installed_build_id(install_path, &record.key.product_id) else {
+        return Ok(None);
+    };
+    let adapter = GogAdapter::new(auth_config_path());
+    if !adapter.executable.is_file() {
+        return Err("gogdl n'est pas installé".to_string());
+    }
+    let output = adapter.run(
+        GogAdapter::info_args(&record.key.product_id, "windows"),
+        None,
+    )?;
+    if output.exit_code != Some(0) {
+        return Ok(None);
+    }
+    let Some(latest) = build_id_from_info(&output.stdout) else {
+        return Ok(None);
+    };
+    if latest != installed {
+        Ok(Some((installed, latest)))
+    } else {
+        Ok(None)
+    }
 }
 
 /// Retrouve le dossier réellement créé par gogdl. `gogdl info` publie un
@@ -959,16 +1031,38 @@ mod tests {
     }
 
     #[test]
-    fn gogdl_runs_zipapp_through_python_and_places_auth_config_first() {
+    fn le_build_installe_et_le_build_publie_sont_compareables() {
+        let root = std::env::temp_dir().join(format!(
+            "quark-gog-build-{}-{}",
+            std::process::id(),
+            crate::config::now_ts()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(
+            root.join("goggame-123.info"),
+            r#"{"gameId":"123","buildId":"111"}"#,
+        )
+        .unwrap();
+        assert_eq!(installed_build_id(&root, "123"), Some("111".to_string()));
+        assert_eq!(
+            build_id_from_info(r#"[INFO] lecture\n{"game":{"buildId":222}}"#),
+            Some("222".to_string())
+        );
+        assert!(build_id_from_info("pas de json").is_none());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn gogdl_runs_as_a_direct_binary_and_places_auth_config_first() {
         let adapter = GogAdapter::new(PathBuf::from("/private/auth config.json"));
         let command = adapter.command(GogAdapter::login_args("code"));
-        assert_eq!(command.program, PathBuf::from("python3"));
-        assert_eq!(command.args[0], adapter.executable.as_os_str());
-        assert_eq!(command.args[1], "--auth-config-path");
-        assert_eq!(command.args[2], "/private/auth config.json");
-        assert_eq!(command.args[3], "auth");
-        assert_eq!(command.args[4], "--code");
-        assert_eq!(command.args[5], "code");
+        assert_eq!(command.program, adapter.executable);
+        assert_eq!(command.args[0], "--auth-config-path");
+        assert_eq!(command.args[1], "/private/auth config.json");
+        assert_eq!(command.args[2], "auth");
+        assert_eq!(command.args[3], "--code");
+        assert_eq!(command.args[4], "code");
         assert!(!command.discard_output);
     }
 
@@ -985,13 +1079,13 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         let auth = root.join("gogdl-auth.json");
         let adapter = GogAdapter {
-            executable: root.join("gogdl.pyz"),
+            executable: root.join("gogdl"),
             auth_config: auth.clone(),
             timeout: Duration::from_secs(5),
         };
 
         // gogdl imprime {"error": true} et sort en 0 quand le code est refusé.
-        std::fs::write(&adapter.executable, "pass\n").unwrap();
+        std::fs::write(&adapter.executable, "#!/bin/sh\nexit 0\n").unwrap();
         std::fs::set_permissions(&adapter.executable, std::fs::Permissions::from_mode(0o700))
             .unwrap();
         assert!(adapter.login_with_code("code").is_err());
@@ -999,8 +1093,8 @@ mod tests {
         std::fs::write(
             &adapter.executable,
             format!(
-                "open({:?}, 'w').write('{{\"access_token\":\"a\",\"refresh_token\":\"r\"}}')\n",
-                auth.display().to_string()
+                "#!/bin/sh\nprintf '%s' '{{\"access_token\":\"a\",\"refresh_token\":\"r\"}}' > '{}'\n",
+                auth.display()
             ),
         )
         .unwrap();

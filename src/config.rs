@@ -1282,29 +1282,280 @@ impl Settings {
 // Jeux
 // ---------------------------------------------------------------------------
 
-/// Backend de synchronisation des primitives Windows dans Wine/Proton.
+/// Backends de synchronisation Wine/Proton.
 ///
-/// `Auto` laisse Proton choisir le meilleur backend disponible (ntsync, puis
-/// fsync, puis esync). Les autres valeurs forcent un backend pour les jeux qui
-/// se comportent mal avec celui choisi par défaut.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "lowercase")]
-pub enum WineSync {
-    #[default]
-    Auto,
-    Esync,
-    Fsync,
-    Ntsync,
+/// Les trois interrupteurs sont indépendants : on peut en activer plusieurs,
+/// un seul, ou aucun. Aucun backend coché laisse Proton choisir son défaut
+/// (ntsync, puis fsync, puis esync). L'ancienne valeur unique `"esync"`,
+/// `"fsync"` ou `"ntsync"` reste lisible pour les configurations existantes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
+#[serde(default)]
+pub struct WineSync {
+    pub esync: bool,
+    pub fsync: bool,
+    pub ntsync: bool,
 }
 
 impl WineSync {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Auto => "auto",
-            Self::Esync => "esync",
-            Self::Fsync => "fsync",
-            Self::Ntsync => "ntsync",
+    pub const fn none() -> Self {
+        Self {
+            esync: false,
+            fsync: false,
+            ntsync: false,
         }
+    }
+
+    pub const fn esync() -> Self {
+        Self {
+            esync: true,
+            fsync: false,
+            ntsync: false,
+        }
+    }
+
+    pub const fn fsync() -> Self {
+        Self {
+            esync: false,
+            fsync: true,
+            ntsync: false,
+        }
+    }
+
+    pub const fn ntsync() -> Self {
+        Self {
+            esync: false,
+            fsync: false,
+            ntsync: true,
+        }
+    }
+
+    /// Vrai quand aucun backend n'est forcé : Proton garde son choix auto.
+    pub const fn is_auto(self) -> bool {
+        !self.esync && !self.fsync && !self.ntsync
+    }
+
+    pub fn labels(self) -> Vec<&'static str> {
+        let mut labels = Vec::new();
+        if self.esync {
+            labels.push("ESYNC");
+        }
+        if self.fsync {
+            labels.push("FSYNC");
+        }
+        if self.ntsync {
+            labels.push("NTSYNC");
+        }
+        labels
+    }
+
+    pub fn summary(self) -> String {
+        let labels = self.labels();
+        if labels.is_empty() {
+            "Auto".to_string()
+        } else {
+            labels.join(" + ")
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for WineSync {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Repr {
+            Legacy(String),
+            List(Vec<String>),
+            Flags {
+                #[serde(default)]
+                esync: bool,
+                #[serde(default)]
+                fsync: bool,
+                #[serde(default)]
+                ntsync: bool,
+            },
+        }
+
+        let from_name = |name: &str| match name.to_ascii_lowercase().as_str() {
+            "esync" => WineSync::esync(),
+            "fsync" => WineSync::fsync(),
+            "ntsync" => WineSync::ntsync(),
+            _ => WineSync::none(),
+        };
+        Ok(match Repr::deserialize(deserializer)? {
+            Repr::Legacy(name) => from_name(&name),
+            Repr::List(names) => {
+                let mut sync = WineSync::none();
+                for name in names {
+                    let item = from_name(&name);
+                    sync.esync |= item.esync;
+                    sync.fsync |= item.fsync;
+                    sync.ntsync |= item.ntsync;
+                }
+                sync
+            }
+            Repr::Flags {
+                esync,
+                fsync,
+                ntsync,
+            } => WineSync {
+                esync,
+                fsync,
+                ntsync,
+            },
+        })
+    }
+}
+
+/// Réglages MangoHud d'un jeu. Chaque champ correspond à une clé de
+/// `MANGOHUD_CONFIG` ; les valeurs par défaut reprennent un HUD lisible
+/// (images, charge GPU/CPU, températures) sans surcharger l'écran.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MangoHudOptions {
+    pub position: String,
+    pub font_size: u32,
+    /// Opacité du fond, de 0 à 100 %.
+    pub background_alpha: u32,
+    pub toggle_key: String,
+    pub fps: bool,
+    pub frame_time: bool,
+    pub gpu_stats: bool,
+    pub cpu_stats: bool,
+    pub gpu_temp: bool,
+    pub cpu_temp: bool,
+    pub gpu_load: bool,
+    pub cpu_load: bool,
+    pub ram: bool,
+    pub vram: bool,
+    pub battery: bool,
+    pub network: bool,
+    pub fan: bool,
+    pub resolution: bool,
+    pub engine: bool,
+    pub api: bool,
+    pub refresh_rate: bool,
+    pub gpu_name: bool,
+    pub vulkan_driver: bool,
+    pub wine: bool,
+    /// Limite d'images affichée dans le HUD (0 = aucune).
+    pub fps_limit: u32,
+    /// Couleur des images, par exemple `#00ff00`.
+    pub fps_color: String,
+}
+
+impl Default for MangoHudOptions {
+    fn default() -> Self {
+        Self {
+            position: "top-left".to_string(),
+            font_size: 20,
+            background_alpha: 40,
+            toggle_key: "F12".to_string(),
+            fps: true,
+            frame_time: false,
+            gpu_stats: true,
+            cpu_stats: true,
+            gpu_temp: true,
+            cpu_temp: true,
+            gpu_load: false,
+            cpu_load: false,
+            ram: false,
+            vram: false,
+            battery: false,
+            network: false,
+            fan: false,
+            resolution: false,
+            engine: true,
+            api: false,
+            refresh_rate: false,
+            gpu_name: false,
+            vulkan_driver: false,
+            wine: false,
+            fps_limit: 0,
+            fps_color: String::new(),
+        }
+    }
+}
+
+impl MangoHudOptions {
+    /// Clé `MANGOHUD_CONFIG` complète, ou `None` si le HUD garde ses valeurs
+    /// par défaut de MangoHud.
+    pub fn config(&self) -> Option<String> {
+        let mut parts: Vec<String> = Vec::new();
+        let position = self.position.trim();
+        if matches!(
+            position,
+            "top-left"
+                | "top-right"
+                | "bottom-left"
+                | "bottom-right"
+                | "top-center"
+                | "bottom-center"
+        ) {
+            parts.push(format!("position={position}"));
+        }
+        if self.font_size > 0 {
+            parts.push(format!("font_size={}", self.font_size.clamp(8, 72)));
+        }
+        if self.background_alpha > 0 {
+            parts.push(format!(
+                "background_alpha={:.2}",
+                self.background_alpha.min(100) as f32 / 100.0
+            ));
+        }
+        let toggle = self.toggle_key.trim();
+        if !toggle.is_empty()
+            && toggle.len() <= 24
+            && toggle
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '+' | '-' | '_'))
+        {
+            parts.push(format!("toggle_hud={toggle}"));
+        }
+        for (enabled, key) in [
+            (self.fps, "fps"),
+            (self.frame_time, "frame_timing"),
+            (self.gpu_stats, "gpu_stats"),
+            (self.cpu_stats, "cpu_stats"),
+            (self.gpu_temp, "gpu_temp"),
+            (self.cpu_temp, "cpu_temp"),
+            (self.gpu_load, "gpu_load"),
+            (self.cpu_load, "cpu_load"),
+            (self.ram, "ram"),
+            (self.vram, "vram"),
+            (self.battery, "battery"),
+            (self.network, "network"),
+            (self.fan, "fan"),
+            (self.resolution, "resolution"),
+            (self.engine, "engine"),
+            (self.api, "api"),
+            (self.refresh_rate, "refresh_rate"),
+            (self.gpu_name, "gpu_name"),
+            (self.vulkan_driver, "vulkan_driver"),
+            (self.wine, "wine"),
+        ] {
+            if enabled {
+                parts.push(key.to_string());
+            }
+        }
+        if self.fps_limit > 0 {
+            parts.push(format!("fps_limit={}", self.fps_limit.clamp(1, 1000)));
+        }
+        let color = self.fps_color.trim();
+        if color.starts_with('#')
+            && color.len() == 7
+            && color[1..].chars().all(|ch| ch.is_ascii_hexdigit())
+        {
+            parts.push(format!("fps_color={color}"));
+        }
+        (!parts.is_empty()).then(|| parts.join(","))
+    }
+
+    /// Les réglages par défaut n'ajoutent pas de clé : MangoHud reste maître.
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
     }
 }
 
@@ -1337,8 +1588,10 @@ pub struct LaunchOptions {
     /// Script exécuté dans un shell avant le lancement du jeu (vide = aucun).
     /// Sert par exemple à changer la disposition du clavier avec `setxkbmap`.
     pub pre_launch_script: String,
-    /// Backend de synchronisation Wine (esync, fsync, ntsync ou auto).
+    /// Backends de synchronisation Wine (esync, fsync, ntsync ou aucun).
     pub wine_sync: WineSync,
+    /// Réglages détaillés du HUD MangoHud, utilisés quand `mangohud` est actif.
+    pub mangohud_options: MangoHudOptions,
 }
 
 impl Default for LaunchOptions {
@@ -1356,7 +1609,8 @@ impl Default for LaunchOptions {
             prime: false,
             wrapper: String::new(),
             pre_launch_script: String::new(),
-            wine_sync: WineSync::Auto,
+            wine_sync: WineSync::none(),
+            mangohud_options: MangoHudOptions::default(),
         }
     }
 }
@@ -1371,7 +1625,7 @@ impl LaunchOptions {
             || self.prime
             || !self.wrapper.trim().is_empty()
             || !self.pre_launch_script.trim().is_empty()
-            || self.wine_sync != WineSync::Auto
+            || !self.wine_sync.is_auto()
     }
 
     /// Résolution gamescope, bornée pour ne jamais produire `0`.
@@ -1811,6 +2065,10 @@ impl Game {
             (
                 "launch.wine_sync",
                 self.launch.wine_sync == launch.wine_sync,
+            ),
+            (
+                "launch.mangohud_options",
+                self.launch.mangohud_options == launch.mangohud_options,
             ),
             ("env", envs_equal(&self.env, &settings.default_env)),
             ("tabs", self.tabs == settings.default_tabs),
@@ -3235,7 +3493,7 @@ mod tests {
         assert_eq!(game.launch.gamescope_size(), (1920, 1080));
         assert!(!game.launch.gamescope_hdr);
         assert!(!game.launch.gamescope_vrr);
-        assert_eq!(game.launch.wine_sync, WineSync::Auto);
+        assert!(game.launch.wine_sync.is_auto());
         assert!(!game.umu);
         assert!(!game.proton_log);
         // Une configuration 2.8 sans HDR/VRR garde ses valeurs connues.
@@ -3245,7 +3503,8 @@ mod tests {
         assert_eq!(old_launch.gamescope_fps, 40);
         assert!(!old_launch.gamescope_hdr);
         assert!(!old_launch.gamescope_vrr);
-        assert_eq!(old_launch.wine_sync, WineSync::Auto);
+        assert!(old_launch.wine_sync.is_auto());
+        assert!(old_launch.mangohud_options.is_default());
         // Ancienne configuration sans ces clés : les valeurs par défaut s'appliquent.
         let old: Game = serde_json::from_str(r#"{ "name": "V", "steam_launch_id": 42 }"#).unwrap();
         assert_eq!(old.name, "V");

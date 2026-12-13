@@ -620,7 +620,7 @@ mod cli_tests {
     #[test]
     fn un_echec_epic_donne_un_lancement_sans_parametres() {
         let (parameters, line) = epic_parameters_or_empty(Err(
-            "Legendary absent -AUTH_PASSWORD=secret-epic".to_string(),
+            "epicdl absent -AUTH_PASSWORD=secret-epic".to_string(),
         ));
         assert!(parameters.is_empty());
         let line = line.unwrap();
@@ -652,9 +652,6 @@ fn tool_found(program: &str) -> bool {
         return true;
     }
     match program {
-        "legendary" => quark::providers::tools::ManagedToolId::Legendary
-            .installed_path()
-            .is_file(),
         "gogdl" => quark::providers::tools::ManagedToolId::Gogdl
             .installed_path()
             .is_file(),
@@ -1405,10 +1402,9 @@ fn enable_epic_overlay_for_launch(game: &Game, settings: &Settings) -> Option<St
         return None;
     }
     let prefix = game.wine_prefix_path(settings);
-    let installed = core_providers::legendary::LegendaryAdapter::eos_overlay_installed_path()
-        .is_some()
-        || core_providers::legendary::LegendaryAdapter::eos_overlay_installed_for_prefix(&prefix)
-            .is_some();
+    let installed = core_providers::epic_bridge::overlay_status(Some(&prefix))
+        .map(|status| status.install_path.is_some())
+        .unwrap_or(false);
     if !installed {
         return None;
     }
@@ -1423,8 +1419,8 @@ fn enable_epic_overlay_for_launch(game: &Game, settings: &Settings) -> Option<St
         });
     }
     Some(
-        match core_providers::legendary::LegendaryAdapter::new().enable_eos_overlay(&prefix) {
-            Ok(()) => "Epic · overlay EOS activé".to_string(),
+        match core_providers::epic_bridge::enable_overlay(&prefix) {
+            Ok(_) => "Epic · overlay EOS activé".to_string(),
             Err(error) => format!("Epic · overlay EOS non activé : {error}"),
         },
     )
@@ -1441,7 +1437,7 @@ struct LaunchPlan {
     notices: Vec<(String, bool)>,
 }
 
-/// Paramètres d'authentification Epic calculés par Legendary. Un jeu non Epic
+/// Paramètres d'authentification Epic calculés par epicdl. Un jeu non Epic
 /// n'en reçoit aucun ; un échec est signalé sans jamais recopier le jeton.
 fn epic_launch_parameters(game: &Game) -> Result<Vec<String>, String> {
     let Some(installation) = game.active_installation() else {
@@ -1458,8 +1454,28 @@ fn epic_launch_parameters(game: &Game) -> Result<Vec<String>, String> {
     else {
         return Ok(Vec::new());
     };
-    let parameters =
-        core_providers::legendary::LegendaryAdapter::new().launch_parameters(app_name)?;
+    // Une installation faite avant la migration n'est pas encore dans le
+    // registre epicdl : on la décrit ici pour la lancer sans re-télécharger.
+    let legacy = installation.path.as_deref().filter(|path| !path.is_empty()).map(|path| {
+        let path = PathBuf::from(path);
+        let executable = game
+            .exe_path()
+            .is_absolute()
+            .then(|| game.exe_path());
+        core_providers::epic_bridge::LegacyInstall {
+            app_name: app_name.to_string(),
+            title: game.name.clone(),
+            install_path: path.clone(),
+            install_root: None,
+            install_exe: executable.filter(|exe| exe.starts_with(&path)),
+            save_path: installation
+                .save_path
+                .as_deref()
+                .filter(|path| !path.trim().is_empty())
+                .map(|path| PathBuf::from(config::expand_tilde(path))),
+        }
+    });
+    let parameters = core_providers::epic_bridge::launch_parameters(app_name, legacy.as_ref())?;
     Ok(parameters
         .game_parameters
         .into_iter()
@@ -1467,8 +1483,8 @@ fn epic_launch_parameters(game: &Game) -> Result<Vec<String>, String> {
         .collect())
 }
 
-/// Un échec de Legendary ne bloque pas la partie : le jeu démarre sans
-/// paramètres et la raison devient une ligne de diagnostic, sans le jeton.
+/// Un échec d'epicdl ne bloque pas la partie : le jeu démarre sans paramètres
+/// et la raison devient une ligne de diagnostic, sans le jeton.
 fn epic_parameters_or_empty(result: Result<Vec<String>, String>) -> (Vec<String>, Option<String>) {
     match result {
         Ok(parameters) => (parameters, None),
@@ -4009,6 +4025,7 @@ fn main() {
             providers::epic_overlay_install,
             providers::provider_install,
             providers::provider_install_info,
+            providers::provider_check_updates,
             providers::provider_cancel,
             providers::provider_uninstall,
             providers::provider_adopt,
@@ -4032,6 +4049,7 @@ fn main() {
             extras::game_resolve_igdb,
             extras::rawg_search,
             extras::cloud_sync,
+            extras::cloud_conflict_resolve,
             extras::artwork_fetch,
             extras::backfill_artwork,
             profiles::pick_profile_export_path,

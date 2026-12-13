@@ -313,7 +313,7 @@ const io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){e.targ
 $$(".rv,.chips").forEach(e=>io.observe(e));
 $$(".grid>.rv").forEach((e,i)=>e.style.setProperty("--d",i%3*.09+"s"));
 $("#shot").onload=e=>e.target.style.opacity=1;
-const M=["Steam","Epic Games","GOG","Proton","umu-launcher","MangoHud","gamescope","GameMode","Ludusavi","Legendary","gogdl","DirectX 11/12","itch.io","IGDB","RAWG"];
+const M=["Steam","Epic Games","GOG","Proton","umu-launcher","MangoHud","gamescope","GameMode","Ludusavi","epicdl","gogdl","DirectX 11/12","itch.io","IGDB","RAWG"];
 $("#mq").innerHTML=M.map((x,i)=>`<span class="chip" style="--i:${i}"><i></i>${x}</span>`).join("");
 const bar=$("#bar");addEventListener("scroll",()=>bar.style.transform=`scaleX(${scrollY/(document.documentElement.scrollHeight-innerHeight||1)})`,{passive:true});
 $$(".card").forEach(c=>c.addEventListener("mousemove",e=>{const r=c.getBoundingClientRect();c.style.setProperty("--mx",e.clientX-r.left+"px");c.style.setProperty("--my",e.clientY-r.top+"px")}));

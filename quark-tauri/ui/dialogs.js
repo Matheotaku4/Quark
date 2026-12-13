@@ -87,6 +87,9 @@ function addModal(initialName = "") {
     closeModal(); renderAll(); select(g.id);
     toast(t("toast.added"));
     invoke("resolve_game_ids", { id: g.id }).then(setGame).catch(() => {});
+    // Un jeu déjà joué a peut-être d'anciennes sauvegardes Ludusavi : proposer
+    // la plus récente évite d'écraser sa progression avec une partie neuve.
+    setTimeout(() => offerOldSave(g), 700);
   };
   $("#run-installer").onclick = () => run(async () => {
     const installer = await invoke("pick_executable");
@@ -209,7 +212,7 @@ function webSearchModal(query = "") {
     modal(`<h2>${esc(t("web.title"))}</h2><p class="desc">${esc(t("web.disabled"))}</p>
       <div class="foot"><button class="btn sec" data-act="close">${esc(t("x.close"))}</button><button class="btn" id="web-settings">${ic("gear")}${esc(t("settings.extensions"))}</button></div>`, true);
     const settings = $("#web-settings");
-    if (settings) settings.onclick = () => { closeModal(); app.sq = ""; app.stab = "extensions"; app.view = "settings"; renderAll(); };
+    if (settings) settings.onclick = () => { closeModal(); app.stab = "extensions"; app.view = "settings"; renderAll(); };
     return;
   }
   const seq = ++webSearchSeq;

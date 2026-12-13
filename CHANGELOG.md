@@ -3,6 +3,48 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [3.0.0] - 2026-12-13
+
+### Ajouté
+
+- **Réglages unifiés.** La fiche d'un jeu devient le point d'entrée de tous les
+  réglages : jeu, images, MangoHud et valeurs globales. La recherche de
+  réglages a été retirée au profit de cette navigation par onglets.
+- **MangoHud personnalisable.** Un onglet dédié propose préréglages, position,
+  police, opacité, touche d'affichage, limite de FPS, couleurs et indicateurs
+  GPU/CPU/batterie/réseau, avec aperçu de `MANGOHUD_CONFIG`.
+- **Synchronisation Wine multi-backend.** ESYNC, FSYNC et NTSYNC sont trois
+  interrupteurs indépendants ; plusieurs, un seul ou aucun peuvent être actifs.
+- **File de téléchargements.** Installations et mises à jour passent par une
+  file persistante : une seule à la fois, pause, reprise, priorités et reprise
+  après redémarrage.
+- **Mises à jour des jeux Epic et GOG.** Quark compare les builds installés et
+  publiés, affiche « Mettre à jour » à la place de « Jouer » et réinstalle via
+  l'outil de la boutique.
+- **Fiche Steam proposée à l'installation.** Pour un jeu Epic ou GOG, Quark
+  cherche la meilleure fiche Steam, affiche les candidats avec leur vignette et
+  applique les images choisies avant l'ajout à la bibliothèque.
+- **Choix d'une ancienne sauvegarde.** Après l'ajout d'un jeu déjà joué, les
+  sauvegardes Ludusavi récentes sont proposées à la restauration.
+- **Conflits de sauvegarde cloud.** Un dialogue permet de garder le local, le
+  cloud ou les deux ; un instantané local est créé avant toute résolution.
+- **Mode Big Picture enrichi.** Le menu manette donne accès aux boutiques, aux
+  téléchargements, aux mises à jour et aux réglages, toujours au pad.
+
+### Modifié
+
+- **Epic passe à `epicdl-quarked`.** Legendary, son zipapp Python et son
+  interpréteur ne sont plus nécessaires : bibliothèque, installation, mise à
+  jour, lancement, sauvegardes cloud, succès, temps de jeu et overlay EOS sont
+  assurés par le client Rust intégré. La session `user.json` existante est
+  importée sans nouvelle connexion, et les installations Legendary déjà
+  présentes sont adoptées.
+- **GOG passe à `gogdl-quarked`.** Le zipapp Python est remplacé par le binaire
+  Rust statique publié par le projet Quark ; les anciennes installations
+  `gogdl.pyz` restent reconnues.
+- **Un seul téléchargement natif à la fois.** La limite de trois installations
+  simultanées est remplacée par la file de l'interface.
+
 ## [2.9.0] - 2026-12-12
 
 ### Ajouté

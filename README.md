@@ -128,16 +128,19 @@ Russian. Screenshots use English and Steam artwork.
   (installed only) and are launched with `steam://launch/APPID`. The store page
   reads the public catalogue for deals, recommendations and search, and Steam
   metadata search fills a game sheet. No Steam account or Web API key is used.
-- **Epic Games:** direct OAuth sign-in and owned-library reading; Legendary
-  handles installation and launch.
+- **Epic Games:** the built-in `epicdl` client handles sign-in, owned
+  library, installation, launch, cloud saves, achievements and the EOS overlay.
+  No Python and no external Epic tool are needed.
 - **GOG:** gogdl handles sign-in, library, installation and saves.
 - **itch.io:** a personal API key lists owned keys; Quark downloads and extracts
   the chosen Windows archive without executing it.
 - **Stores** page with featured deal, recommendations, most played, top sellers,
   specials, new releases and upcoming titles. Prices are regional.
 - **My games** with one tab per store, cover or list view, search, install
-  sheet, up to three concurrent downloads with progress, speed, ETA and cancel,
-  plus a global transfer list.
+  sheet, a persistent download queue with progress, speed, ETA, pause, resume,
+  priority and cancel, plus a global transfer list.
+- **Cloud conflicts** ask before a save is replaced: keep the local copy, take
+  the cloud copy, or keep both with a local snapshot.
 - **`.exe` and `.msi` installers** run inside the game prefix, with a journal,
   cancellation and an executable picker. `.msi` needs `msiexec.exe` in the
   prefix.
@@ -265,7 +268,8 @@ update-desktop-database ~/.local/share/applications 2>/dev/null || true
 
 Quark needs WebKitGTK 4.1, GTK 3 and X11 or Wayland. The tray icon uses
 StatusNotifierItem: KDE, Cinnamon and Xfce support it natively; GNOME needs the
-AppIndicator extension. Legendary and gogdl need `python3`. Inline trailers need
+AppIndicator extension. gogdl is a native binary and Epic needs no Python.
+Inline trailers need
 GStreamer with HLS/H.264 plugins; the volume slider also needs `pactl` and a
 PulseAudio or PipeWire server.
 
@@ -290,7 +294,8 @@ sudo apt-get install build-essential pkg-config libwebkit2gtk-4.1-dev \
 The welcome panel is not blocking and can be reopened later. It sets the
 language, startup page, theme and store games folder.
 
-1. Open **Settings → Stores & tools** and install Legendary and/or gogdl.
+1. Epic is built in. Open **Settings → Stores & tools** to install gogdl or
+   Ludusavi when you need them.
 2. Connect Epic or GOG with the browser code. Epic credentials stay in a
    private local file and are never sent to a Quark server.
 3. Add a game with **+**, or browse **Stores** and **My games**.
@@ -312,9 +317,9 @@ language, startup page, theme and store games folder.
 - **One game, several installations:** the first launch migrates the old
   single-executable format. Selecting an edition changes the executable and
   prefix used by Play without touching the other edition.
-- **Accounts:** Epic uses direct OAuth plus Legendary; GOG uses gogdl; itch.io
-  uses a personal API key. Steam accounts are not connected. Passwords never
-  pass through Quark.
+- **Accounts:** Epic uses the built-in `epicdl` client; GOG uses gogdl;
+  itch.io uses a personal API key. Steam accounts are not connected. Passwords
+  never pass through Quark.
 - **Settings** contains appearance, in-game options, defaults, artwork sources,
   saves, stores and tools, statistics, disk usage and updates. Defaults are
   inherited until a game overrides them.
@@ -325,7 +330,9 @@ language, startup page, theme and store games folder.
 | --- | --- |
 | `~/.config/quark/config.json` | Settings, library, installations and play history |
 | `~/.config/quark/credentials.json` | Optional itch.io API key and provider sessions |
-| `~/.config/quark/legendary/user.json` | Epic session written by Legendary |
+| `~/.config/quark/legendary/user.json` | Epic session kept for migration to `epicdl` |
+| `~/.config/epicdl/session.json` | `epicdl` session, mode `0600` |
+| `~/.local/share/epicdl/installed.json` | `epicdl` install registry |
 | `~/.local/share/quark/gogdl-auth.json` | GOG tokens written by gogdl |
 | `~/.local/share/quark/artwork/` | Cached artwork and achievement icons |
 | `~/.local/share/quark/prefixes/` | Automatic Proton prefixes |
@@ -365,12 +372,12 @@ archive, its SHA-256 and its minisign signature from `docs/release-notes.md`.
 - Steam library import, Steam account linking and Steam achievements were
   removed. Steam store discovery and metadata search still work without an
   account.
-- GOG cloud saves need an explicit save folder; gogdl cannot infer it. Epic can
-  compute its path with Legendary.
+- GOG cloud saves need an explicit save folder; gogdl cannot infer it. Epic
+  resolves its path from the game metadata and the Wine prefix.
 - Inline trailers need GStreamer and its HLS/H.264 plugins. Without them the
   Media tab shows the thumbnail and a link to the Steam page.
-- Epic installation and launch still go through Legendary. The direct session
-  removes the Legendary requirement for the library, not for those actions.
+- Epic installs made by Quark 2.x are adopted from their existing folder. A
+  full verify or repair needs the manifest that only a new download writes.
 - Nexus Mods direct downloads need a Premium account; a free account still opens
   the mod page for a manual download.
 - Winetricks is a separate system package. Quark does not download it, and a

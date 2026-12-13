@@ -1,18 +1,17 @@
 //! Synchronisation des sauvegardes cloud Epic et GOG.
 //!
-//! Epic passe par `legendary sync-saves`, qui compare les dates locales et
-//! distantes : la sauvegarde la plus récente gagne. `-y` et `--accept-path`
-//! rendent la commande non interactive ; le dossier calculé par Legendary est
-//! accepté une seule fois puis mémorisé par l'outil.
+//! Epic passe par `epicdl`, dans le processus de Quark : la sauvegarde la plus
+//! récente gagne, et un essai à blanc détecte un vrai conflit (copie locale et
+//! cloud modifiées depuis la dernière synchro) avant toute écriture.
 //!
 //! GOG passe par `gogdl save-sync`, qui exige un dossier et un horodatage. Le
 //! dossier vient du réglage de sauvegarde de l'installation (ou de la fiche de
 //! boutique) ; l'horodatage renvoyé par gogdl est conservé dans l'installation
 //! pour que la comparaison suivante reste correcte.
 
+use super::epic_bridge::{self, CloudDirection};
 use super::model::{Provider, ProviderGame};
-use super::runner::{self, ProviderCommand};
-use std::ffi::OsString;
+use super::runner;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -29,12 +28,73 @@ pub enum SyncDirection {
     #[default]
     Both,
     DownloadOnly,
+    UploadOnly,
+    /// Choix explicite de l'utilisateur dans un conflit : le cloud gagne,
+    /// même si la copie locale est plus récente.
+    ForceDownload,
 }
 
 impl SyncDirection {
     fn skip_upload(self) -> bool {
-        self == Self::DownloadOnly
+        matches!(self, Self::DownloadOnly | Self::ForceDownload)
     }
+
+    fn force_download(self) -> bool {
+        self == Self::ForceDownload
+    }
+}
+
+/// Copie le dossier de sauvegarde local dans un instantané horodaté avant de
+/// résoudre un conflit cloud. Le dossier d'origine n'est jamais modifié.
+pub fn snapshot_save_folder(save_path: &Path, game_id: &str) -> Result<PathBuf, String> {
+    if !save_path.is_absolute() || !save_path.is_dir() {
+        return Err("dossier de sauvegarde local introuvable".to_string());
+    }
+    let safe: String = game_id
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' {
+                ch
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if safe.trim_matches('_').is_empty() {
+        return Err("identifiant de jeu invalide".to_string());
+    }
+    let root = crate::config::data_dir()
+        .join("save-conflicts")
+        .join(safe)
+        .join(crate::config::now_ts().to_string());
+    std::fs::create_dir_all(&root)
+        .map_err(|_| "création de l'instantané impossible".to_string())?;
+    copy_directory(save_path, &root)?;
+    Ok(root)
+}
+
+fn copy_directory(source: &Path, destination: &Path) -> Result<(), String> {
+    for entry in std::fs::read_dir(source)
+        .map_err(|_| "lecture du dossier de sauvegarde impossible".to_string())?
+    {
+        let entry = entry.map_err(|_| "lecture du dossier de sauvegarde impossible".to_string())?;
+        let kind = entry
+            .file_type()
+            .map_err(|_| "type de fichier de sauvegarde illisible".to_string())?;
+        if kind.is_symlink() {
+            continue;
+        }
+        let target = destination.join(entry.file_name());
+        if kind.is_dir() {
+            std::fs::create_dir_all(&target)
+                .map_err(|_| "copie de l'instantané impossible".to_string())?;
+            copy_directory(&entry.path(), &target)?;
+        } else if kind.is_file() {
+            std::fs::copy(entry.path(), &target)
+                .map_err(|_| "copie de l'instantané impossible".to_string())?;
+        }
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,10 +104,10 @@ pub struct SyncReport {
 }
 
 /// Synchronise une installation. `save_path` est obligatoire pour GOG ; Epic
-/// peut laisser Legendary calculer son chemin. `wine_prefix` est le préfixe
-/// réellement utilisé par le jeu, transmis à Legendary dans `WINEPREFIX`.
-/// `DownloadOnly` sert avant un lancement : la copie locale ne doit pas
-/// écraser le cloud.
+/// peut laisser epicdl calculer son chemin depuis les métadonnées du jeu.
+/// `wine_prefix` est le préfixe réellement utilisé par le jeu, transmis à
+/// epicdl pour résoudre les dossiers Wine. `DownloadOnly` sert avant un
+/// lancement : la copie locale ne doit pas écraser le cloud.
 pub fn sync(
     record: &ProviderGame,
     save_path: Option<&Path>,
@@ -96,48 +156,68 @@ pub fn wine_prefix_env_path(prefix: &Path) -> PathBuf {
     prefix.to_path_buf()
 }
 
-pub fn epic_sync_args(
-    product_id: &str,
-    save_path: Option<&Path>,
-    direction: SyncDirection,
-) -> Vec<String> {
-    let mut args = vec![
-        "-y".to_string(),
-        "sync-saves".to_string(),
-        product_id.to_string(),
-        "--accept-path".to_string(),
-    ];
-    if let Some(path) = save_path {
-        args.push("--save-path".to_string());
-        args.push(path.display().to_string());
-    }
-    if direction.skip_upload() {
-        args.push("--skip-upload".to_string());
-    }
-    args
+/// Dernière synchro Epic réussie : c'est la base qui permet de distinguer un
+/// vrai conflit (les deux côtés ont changé) d'une simple avance du cloud.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+struct SyncMarker {
+    local: Option<i64>,
+    cloud_manifest: Option<String>,
 }
 
-pub fn epic_sync_env(wine_prefix: Option<&Path>) -> Vec<(OsString, OsString)> {
-    wine_prefix
-        .map(|prefix| {
-            vec![(
-                OsString::from("WINEPREFIX"),
-                wine_prefix_env_path(prefix).into_os_string(),
-            )]
+fn sync_marker_path(product_id: &str) -> PathBuf {
+    let safe: String = product_id
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' || ch == '.' {
+                ch
+            } else {
+                '_'
+            }
         })
-        .unwrap_or_default()
+        .collect();
+    crate::config::data_dir()
+        .join("epic-save-sync")
+        .join(format!("{safe}.json"))
 }
 
-pub fn epic_sync_command(
-    adapter: &super::legendary::LegendaryAdapter,
-    record: &ProviderGame,
-    save_path: Option<&Path>,
-    wine_prefix: Option<&Path>,
-    direction: SyncDirection,
-) -> ProviderCommand {
-    let mut command = adapter.command(epic_sync_args(&record.key.product_id, save_path, direction));
-    command.env = epic_sync_env(wine_prefix);
-    command
+fn read_marker(path: &Path) -> Option<SyncMarker> {
+    let bytes = std::fs::read(path).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+fn write_marker(path: &Path, local: Option<i64>, cloud_manifest: Option<&str>) {
+    let Some(parent) = path.parent() else {
+        return;
+    };
+    let _ = std::fs::create_dir_all(parent);
+    let marker = SyncMarker {
+        local,
+        cloud_manifest: cloud_manifest.map(str::to_string),
+    };
+    if let Ok(bytes) = serde_json::to_vec_pretty(&marker) {
+        let _ = std::fs::write(path, bytes);
+    }
+}
+
+/// Vrai quand la copie locale et le cloud ont tous les deux changé depuis la
+/// dernière synchro. Un côté inchangé n'est pas un conflit : la synchro
+/// automatique peut le résoudre sans risque.
+fn is_conflict(previous: &SyncMarker, local: Option<i64>, cloud_manifest: Option<&str>) -> bool {
+    let local_changed = match (local, previous.local) {
+        (Some(local), Some(previous)) => (local - previous).abs() > 2,
+        (Some(_), None) => true,
+        (None, _) => false,
+    };
+    let cloud_changed = cloud_manifest != previous.cloud_manifest.as_deref();
+    local_changed && cloud_changed
+}
+
+fn cloud_message(action: &str) -> String {
+    match action {
+        "download" => "sauvegarde cloud téléchargée".to_string(),
+        "upload" => "sauvegarde locale envoyée dans le cloud".to_string(),
+        _ => "sauvegarde déjà à jour".to_string(),
+    }
 }
 
 fn sync_epic(
@@ -147,26 +227,70 @@ fn sync_epic(
     direction: SyncDirection,
     timeout: Duration,
 ) -> Result<SyncReport, String> {
-    let adapter = super::legendary::LegendaryAdapter::new();
-    if !adapter.executable.is_file() {
-        return Err("Legendary n'est pas installé".to_string());
+    let _ = timeout;
+    if !epic_bridge::session_present() {
+        return Err(
+            "compte Epic non connecté : connecte-le dans Paramètres → Boutiques & outils"
+                .to_string(),
+        );
     }
-    let output = runner::run(
-        epic_sync_command(&adapter, record, save_path, wine_prefix, direction),
-        timeout,
-        None,
-    )?;
-    if output.exit_code != Some(0) {
-        return Err(format!(
-            "Legendary n'a pas pu synchroniser les sauvegardes ({})",
-            runner::failure_hint(&output)
-        ));
+    let product_id = &record.key.product_id;
+    let marker_path = sync_marker_path(product_id);
+    if direction == SyncDirection::Both
+        && let Some(previous) = read_marker(&marker_path)
+    {
+        let preview = epic_bridge::preview_saves(product_id, save_path, wine_prefix)?;
+        if is_conflict(
+            &previous,
+            preview.local_timestamp,
+            preview.cloud_manifest.as_deref(),
+        ) {
+            return Err(
+                "conflit de sauvegarde Epic : choisis local, cloud ou les deux".to_string(),
+            );
+        }
     }
-    classify_sync_output(Provider::Epic, &output.stdout, &output.stderr)?;
+    let cloud_direction = match direction {
+        SyncDirection::Both => CloudDirection::Both,
+        SyncDirection::DownloadOnly => CloudDirection::DownloadOnly,
+        SyncDirection::UploadOnly => CloudDirection::UploadOnly,
+        SyncDirection::ForceDownload => CloudDirection::ForceDownload,
+    };
+    let outcome = epic_bridge::sync_saves(product_id, save_path, wine_prefix, cloud_direction)?;
+    write_marker(
+        &marker_path,
+        outcome.local_timestamp,
+        outcome.cloud_manifest.as_deref(),
+    );
     Ok(SyncReport {
-        message: summarize(&output.stdout, &output.stderr),
+        message: cloud_message(&outcome.action),
         timestamp: Some(crate::config::now_ts()),
     })
+}
+
+/// Arguments `gogdl save-sync`. `--force-download` est exclusif avec
+/// `--skip-upload`, `--skip-download` et `--force-upload` : le choix forcé ne
+/// doit donc envoyer que `--force-download`.
+fn gog_sync_args(
+    path: &Path,
+    product_id: &str,
+    timestamp: i64,
+    direction: SyncDirection,
+) -> Vec<String> {
+    let mut args = super::gog::GogAdapter::save_sync_args(
+        path,
+        product_id,
+        timestamp,
+        "windows",
+        direction.skip_upload() && !direction.force_download(),
+    );
+    if direction == SyncDirection::UploadOnly {
+        args.push("--force-upload".to_string());
+    }
+    if direction.force_download() {
+        args.push("--force-download".to_string());
+    }
+    args
 }
 
 fn sync_gog(
@@ -189,12 +313,11 @@ fn sync_gog(
     if !super::gog::GogAdapter::is_logged_in() {
         return Err("Session GOG absente : connecte la boutique dans Paramètres".to_string());
     }
-    let args = super::gog::GogAdapter::save_sync_args(
+    let args = gog_sync_args(
         path,
         &record.key.product_id,
         timestamp.unwrap_or(0),
-        "windows",
-        direction.skip_upload(),
+        direction,
     );
     let output = runner::run(adapter.command(args), timeout, None)?;
     if output.exit_code != Some(0) {
@@ -216,21 +339,12 @@ fn sync_gog(
 }
 
 /// Classe la sortie d'une synchronisation que le code de sortie ne signale
-/// pas : Legendary saute un jeu sans chemin résolu, gogdl avertit d'un conflit
-/// tout en terminant normalement. Renvoie le message à montrer à l'utilisateur.
+/// pas : gogdl avertit d'un conflit tout en terminant normalement. Renvoie le
+/// message à montrer à l'utilisateur.
 pub fn classify_sync_output(provider: Provider, stdout: &str, stderr: &str) -> Result<(), String> {
     let text = format!("{stdout}\n{stderr}").to_lowercase();
     match provider {
-        Provider::Epic => {
-            if text.contains("unprocessed variables")
-                || text.contains("has not been set")
-                || text.contains("skipping")
-            {
-                Err("chemin de sauvegarde Epic non résolu : choisis un dossier".to_string())
-            } else {
-                Ok(())
-            }
-        }
+        Provider::Epic => Ok(()),
         Provider::Gog => {
             if text.contains("in conflict") {
                 Err(
@@ -444,57 +558,21 @@ mod tests {
         );
     }
 
-    fn epic_record() -> ProviderGame {
-        ProviderGame {
-            key: super::super::model::ProviderGameKey {
-                provider: Provider::Epic,
-                product_id: "app_123".to_string(),
-            },
-            ..ProviderGame::default()
-        }
-    }
-
     #[test]
-    fn la_synchro_epic_recoit_le_wineprefix_du_prefixe_proton() {
-        let root = std::env::temp_dir().join(format!("quark-sync-prefix-{}", std::process::id()));
-        std::fs::create_dir_all(root.join("pfx")).unwrap();
-        std::fs::write(root.join("pfx/user.reg"), b"").unwrap();
-        let adapter = super::super::legendary::LegendaryAdapter::new();
-        let command = epic_sync_command(
-            &adapter,
-            &epic_record(),
-            None,
-            Some(&root),
-            SyncDirection::DownloadOnly,
+    fn un_conflit_epic_exige_que_les_deux_cotes_aient_change() {
+        let previous = SyncMarker {
+            local: Some(100),
+            cloud_manifest: Some("cloud-1".to_string()),
+        };
+        assert!(!is_conflict(&previous, Some(100), Some("cloud-1")));
+        assert!(!is_conflict(&previous, Some(200), Some("cloud-1")));
+        assert!(!is_conflict(&previous, Some(100), Some("cloud-2")));
+        assert!(is_conflict(&previous, Some(200), Some("cloud-2")));
+        assert!(is_conflict(&previous, Some(200), None));
+        assert!(
+            !is_conflict(&SyncMarker::default(), Some(200), None),
+            "première synchro"
         );
-        let env: Vec<(String, String)> = command
-            .env
-            .iter()
-            .map(|(key, value)| {
-                (
-                    key.to_string_lossy().into_owned(),
-                    value.to_string_lossy().into_owned(),
-                )
-            })
-            .collect();
-        assert_eq!(
-            env,
-            vec![(
-                "WINEPREFIX".to_string(),
-                root.join("pfx").display().to_string()
-            )]
-        );
-        assert!(command.args.iter().any(|arg| arg == "--skip-upload"));
-        assert!(command.args.iter().any(|arg| arg == "sync-saves"));
-        let both = epic_sync_command(
-            &adapter,
-            &epic_record(),
-            None,
-            Some(&root),
-            SyncDirection::Both,
-        );
-        assert!(!both.args.iter().any(|arg| arg == "--skip-upload"));
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -504,6 +582,42 @@ mod tests {
         std::fs::write(root.join("user.reg"), b"").unwrap();
         assert_eq!(wine_prefix_env_path(&root), root);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn un_instantane_de_conflit_copie_les_fichiers_et_ignore_les_liens() {
+        let base = std::env::temp_dir().join(format!(
+            "quark-save-snapshot-{}-{}",
+            std::process::id(),
+            crate::config::now_ts()
+        ));
+        let saves = base.join("saves");
+        std::fs::create_dir_all(saves.join("sous")).unwrap();
+        std::fs::write(saves.join("slot1.sav"), b"local").unwrap();
+        std::fs::write(saves.join("sous/slot2.sav"), b"deux").unwrap();
+        if cfg!(unix) {
+            std::os::unix::fs::symlink(saves.join("slot1.sav"), saves.join("lien.sav")).unwrap();
+        }
+        let snapshot = snapshot_save_folder(&saves, "jeu:1").unwrap();
+        assert!(snapshot.is_dir());
+        assert_eq!(std::fs::read(snapshot.join("slot1.sav")).unwrap(), b"local");
+        assert_eq!(
+            std::fs::read(snapshot.join("sous/slot2.sav")).unwrap(),
+            b"deux"
+        );
+        assert!(!snapshot.join("lien.sav").exists());
+        assert!(snapshot_save_folder(&saves.join("absent"), "jeu").is_err());
+        let _ = std::fs::remove_dir_all(base);
+        let _ = std::fs::remove_dir_all(snapshot.parent().unwrap());
+    }
+
+    #[test]
+    fn un_conflit_gog_force_ne_combine_pas_skip_upload_et_force_download() {
+        let args = gog_sync_args(Path::new("/saves"), "123", 5, SyncDirection::ForceDownload);
+        assert!(args.iter().any(|arg| arg == "--force-download"));
+        assert!(!args.iter().any(|arg| arg == "--skip-upload"));
+        assert!(!args.iter().any(|arg| arg == "--skip-download"));
+        assert!(!args.iter().any(|arg| arg == "--force-upload"));
     }
 
     #[test]
@@ -527,18 +641,7 @@ mod tests {
     }
 
     #[test]
-    fn la_classification_de_sortie_distingue_succes_chemin_epic_et_conflit_gog() {
-        assert!(classify_sync_output(Provider::Epic, "Uploading local save\n", "").is_ok());
-        assert_eq!(
-            classify_sync_output(
-                Provider::Epic,
-                "",
-                "Skipping app: save path has not been set"
-            )
-            .unwrap_err(),
-            "chemin de sauvegarde Epic non résolu : choisis un dossier"
-        );
-        assert!(classify_sync_output(Provider::Epic, "Unprocessed variables remain", "").is_err());
+    fn la_classification_de_sortie_distingue_succes_et_conflit_gog() {
         assert!(classify_sync_output(Provider::Gog, "Downloading files\n", "").is_ok());
         assert_eq!(
             classify_sync_output(Provider::Gog, "Files in conflict, skipping\n", "").unwrap_err(),

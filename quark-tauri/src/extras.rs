@@ -6,7 +6,7 @@
 use super::{game_dto, lock, persist, AppState, GameDto};
 use quark::config::{self, AssetKind};
 use quark::providers::{
-    self, achievements, cloud_saves, gog, gog_library, legendary,
+    self, achievements, cloud_saves, epic_bridge, gog, gog_library,
     model::{Provider, ProviderGame},
 };
 use quark::{artwork, igdb, media, rawg};
@@ -134,6 +134,12 @@ fn spawn_cloud_sync(
         ) {
             Ok(result) => result,
             Err(error) => {
+                if error.contains("conflit") {
+                    let _ = app.emit(
+                        "quark://cloud-conflict",
+                        serde_json::json!({ "id": id, "message": error }),
+                    );
+                }
                 let _ = app.emit(
                     "quark://notice",
                     serde_json::json!({ "message": error, "error": true }),
@@ -352,7 +358,7 @@ fn fetch_achievement_info(
                     .to_string(),
             );
         }
-        Provider::Epic => legendary::epic_achievements(&product)?,
+        Provider::Epic => epic_bridge::achievements(&product)?,
         Provider::Gog => {
             let tokens = gog_library::usable_tokens(&gog::auth_config_path(), config::now_ts())?;
             gog_library::fetch_achievements(&product, &tokens.access_token, &tokens.user_id)?
@@ -1084,6 +1090,85 @@ pub async fn cloud_sync(state: State<'_, AppState>, id: String) -> Result<CloudS
         persist(&state, &mut library)?;
     }
     Ok(CloudSyncDto {
+        message: result.message,
+        timestamp: result.timestamp,
+    })
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudConflictDto {
+    snapshot: Option<String>,
+    message: String,
+    timestamp: Option<i64>,
+}
+
+/// Résout un conflit de sauvegarde cloud après un instantané local.
+///
+/// `local` force l'envoi de la copie locale, `cloud` force la descente du
+/// cloud, `both` garde la copie locale dans l'instantané puis applique le cloud.
+/// Aucun fichier local n'est écrasé sans cette copie de secours.
+#[tauri::command]
+pub async fn cloud_conflict_resolve(
+    state: State<'_, AppState>,
+    id: String,
+    choice: String,
+) -> Result<CloudConflictDto, String> {
+    let direction = match choice.as_str() {
+        "local" => cloud_saves::SyncDirection::UploadOnly,
+        "cloud" | "both" => cloud_saves::SyncDirection::ForceDownload,
+        _ => return Err("Choix de conflit inconnu.".to_string()),
+    };
+    let CloudJob {
+        record,
+        save_path,
+        timestamp,
+        wine_prefix,
+    } = {
+        let library = lock(&state.library);
+        let record = provider_record(&library, &id)
+            .ok_or_else(|| "Aucune installation de boutique vérifiée.".to_string())?;
+        let game = library.get(&id);
+        let save_path = cloud_saves::save_path_for(game, &record);
+        let timestamp = library
+            .installation_for_provider(&id, &record.key)
+            .and_then(|installation| installation.save_sync_ts);
+        let wine_prefix = game.map(|game| game.wine_prefix_path(&library.settings));
+        CloudJob {
+            record,
+            save_path,
+            timestamp,
+            wine_prefix,
+        }
+    };
+    let path = save_path
+        .clone()
+        .ok_or_else(|| "Choisis d'abord un dossier de sauvegarde pour ce jeu.".to_string())?;
+    let snapshot = cloud_saves::snapshot_save_folder(&path, &id)?;
+    let record_for_job = record.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        cloud_saves::sync(
+            &record_for_job,
+            save_path.as_deref(),
+            timestamp,
+            wine_prefix.as_deref(),
+            direction,
+        )
+    })
+    .await
+    .map_err(|error| error.to_string())??;
+    {
+        let mut library = lock(&state.library);
+        if let Some(installation) = library.installation_for_provider_mut(&id, &record.key) {
+            installation.last_synced = Some(config::now_ts());
+            if let Some(timestamp) = result.timestamp {
+                installation.save_sync_ts = Some(timestamp);
+            }
+        }
+        persist(&state, &mut library)?;
+    }
+    Ok(CloudConflictDto {
+        snapshot: Some(snapshot.display().to_string()),
         message: result.message,
         timestamp: result.timestamp,
     })

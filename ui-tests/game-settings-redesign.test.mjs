@@ -5,12 +5,15 @@ import { readFileSync } from "node:fs";
 const root = new URL("../", import.meta.url);
 const gameSettings = readFileSync(new URL("quark-tauri/ui/game-settings.js", root), "utf8");
 const dialogs = readFileSync(new URL("quark-tauri/ui/dialogs.js", root), "utf8");
+const settingsUi = readFileSync(new URL("quark-tauri/ui/settings.js", root), "utf8");
 const features = readFileSync(new URL("quark-tauri/src/features.rs", root), "utf8");
 
 test("les backends Wine sont sélectionnables par jeu", () => {
-  assert.match(gameSettings, /\["auto".*"esync".*"fsync".*"ntsync"\]/);
-  assert.match(gameSettings, /data-gs-sync="\$\{value\}"/);
+  assert.match(gameSettings, /launch\.wine_sync\.esync/);
+  assert.match(gameSettings, /launch\.wine_sync\.fsync/);
+  assert.match(gameSettings, /launch\.wine_sync\.ntsync/);
   assert.match(gameSettings, /wine_sync/);
+  assert.match(gameSettings, /mangohud_options/);
 });
 
 test("la fiche charge, sauvegarde et choisit un préfixe via Tauri", () => {
@@ -36,6 +39,15 @@ test("la fermeture demande confirmation si des changements existent", () => {
   assert.match(gameSettings, /function requestClose\(\)/);
   assert.match(gameSettings, /id="gs-confirm"/);
   assert.match(gameSettings, /data-gs-action="discard"/);
+});
+
+test("la recherche de réglages a été retirée au profit des onglets", () => {
+  assert.doesNotMatch(gameSettings, /id="gs-search"/);
+  assert.match(gameSettings, /data-gs-panel="global"/);
+  assert.match(gameSettings, /data-gs-panel="images"/);
+  assert.match(gameSettings, /data-gs-panel="mangohud"/);
+  assert.doesNotMatch(settingsUi, /id="sq"/);
+  assert.doesNotMatch(settingsUi, /Search settings/);
 });
 
 test("l'ancienne modale de réglages a été retirée", () => {

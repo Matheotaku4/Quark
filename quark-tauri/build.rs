@@ -82,6 +82,8 @@ fn main() {
             "provider_ensure_covers",
             "provider_install",
             "provider_install_info",
+            "provider_check_updates",
+            "cloud_conflict_resolve",
             "provider_login",
             "provider_save_credentials",
             "provider_test_credentials",

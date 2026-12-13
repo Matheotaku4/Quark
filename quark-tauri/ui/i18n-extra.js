@@ -16,7 +16,8 @@ const EXTRA_I18N = {
     "pv.syncAll": "Tout synchroniser", "pv.sync": "Synchroniser", "pv.synced": "Bibliothèques synchronisées.", "pv.syncHint": "Chaque boutique se synchronise indépendamment.",
     "pv.importSteam": "Importer de Steam", "pv.importSteamHint": "Jeux installés détectés dans les bibliothèques Steam locales.", "pv.steamLaunchHint": "Les jeux importés sont lancés par Steam via steam://launch/APPID. Aucun compte ni clé Web API n'est nécessaire.",
     "pv.import": "Importer", "pv.imported": "{n} jeu(x) importé(s).", "pv.noSteam": "Aucun jeu Steam installé détecté.", "pv.noneSelected": "Aucun jeu sélectionné.", "pv.already": "déjà dans Quark",
-    "pv.open": "Ouvrir", "pv.adopt": "Ajouter à Quark", "pv.adopted": "{name} ajouté à la bibliothèque.", "pv.install": "Installer", "pv.installSteam": "Installer via Steam",
+    "pv.open": "Jouer", "pv.adopt": "Ajouter à Quark", "pv.adopted": "{name} ajouté à la bibliothèque.", "pv.install": "Installer", "pv.installSteam": "Installer via Steam",
+    "pv.update": "Mettre à jour", "pv.updating": "Mise à jour…", "pv.updateAvailable": "Mise à jour disponible", "pv.checkUpdates": "Vérifier les mises à jour", "pv.updatesFound": "{n} mise(s) à jour disponible(s).", "pv.upToDate": "Tous les jeux installés sont à jour.",
     "pv.steamInstallHint": "Steam s'ouvre sur la fiche du jeu et gère le téléchargement.", "pv.openSteam": "Ouvrir Steam",
     "pv.uninstall": "Désinstaller", "pv.uninstallBody": "Supprimer les fichiers de {name} du disque ?", "pv.uninstalling": "Désinstallation…", "pv.uninstalled": "Jeu désinstallé.",
     "pv.destination": "Dossier d'installation", "pv.installStarted": "Installation lancée.", "pv.installing": "Installation…",
@@ -27,10 +28,10 @@ const EXTRA_I18N = {
     "pv.connect": "Connecter", "pv.disconnect": "Déconnecter", "pv.disconnectBody": "La session locale sera oubliée. Tes jeux et sauvegardes restent sur le disque.",
     "pv.disconnected": "Boutique déconnectée.", "pv.connecting": "Connexion…", "pv.authCode": "Code d'autorisation",
     "pv.codeRequired": "Colle le code d'autorisation.", "pv.openLogin": "Ouvrir la page de connexion",
-    "pv.epicLoginHint": "Connecte-toi sur la page Legendary, copie la valeur authorizationCode puis colle-la ici.",
+    "pv.epicLoginHint": "Connecte-toi sur la page Epic, copie la valeur authorizationCode puis colle-la ici.",
     "pv.gogLoginHint": "Connecte-toi sur GOG, copie le code affiché à la fin de l'adresse de retour puis colle-le ici.",
     "pv.itchKey": "Clé API itch.io", "pv.itchHint": "Crée une clé API personnelle sur itch.io. Elle reste dans le fichier local protégé.",
-    "pv.tools": "Outils gérés", "pv.toolsHint": "Legendary, gogdl et Ludusavi sont téléchargés depuis leurs releases officielles et vérifiés par SHA-256.",
+    "pv.tools": "Outils gérés", "pv.toolsHint": "gogdl et Ludusavi sont téléchargés depuis leurs releases officielles et vérifiés par SHA-256. Le client Epic est intégré à Quark.",
     "pv.toolReady": "Installé et prêt", "pv.toolMissing": "Non installé", "pv.installTool": "Installer", "pv.toolInstalling": "Téléchargement de l'outil…", "pv.toolDone": "Outil installé.", "pv.overlayLabel": "Overlay Epic (EOS)", "pv.overlayReady": "Installé · activé au lancement",
     "pv.reload": "Actualiser", "pv.connected": "Connecté",
     "onboarding.title": "Bienvenue dans Quark", "onboarding.subtitle": "Quelques choix pour commencer, tout reste modifiable ensuite.",
@@ -61,7 +62,8 @@ const EXTRA_I18N = {
     "pv.syncAll": "Sync all", "pv.sync": "Sync", "pv.synced": "Libraries synced.", "pv.syncHint": "Each store syncs independently.",
     "pv.importSteam": "Import from Steam", "pv.importSteamHint": "Installed games found in local Steam libraries.", "pv.steamLaunchHint": "Imported games launch through Steam with steam://launch/APPID. No account or Web API key is needed.",
     "pv.import": "Import", "pv.imported": "{n} game(s) imported.", "pv.noSteam": "No installed Steam game found.", "pv.noneSelected": "No game selected.", "pv.already": "already in Quark",
-    "pv.open": "Open", "pv.adopt": "Add to Quark", "pv.adopted": "{name} added to the library.", "pv.install": "Install", "pv.installSteam": "Install via Steam",
+    "pv.open": "Play", "pv.adopt": "Add to Quark", "pv.adopted": "{name} added to the library.", "pv.install": "Install", "pv.installSteam": "Install via Steam",
+    "pv.update": "Update", "pv.updating": "Updating…", "pv.updateAvailable": "Update available", "pv.checkUpdates": "Check for updates", "pv.updatesFound": "{n} update(s) available.", "pv.upToDate": "All installed games are up to date.",
     "pv.steamInstallHint": "Steam opens on the game page and handles the download.", "pv.openSteam": "Open Steam",
     "pv.uninstall": "Uninstall", "pv.uninstallBody": "Delete {name} files from disk?", "pv.uninstalling": "Uninstalling…", "pv.uninstalled": "Game uninstalled.",
     "pv.destination": "Install folder", "pv.installStarted": "Installation started.", "pv.installing": "Installing…",
@@ -72,10 +74,10 @@ const EXTRA_I18N = {
     "pv.connect": "Connect", "pv.disconnect": "Disconnect", "pv.disconnectBody": "The local session will be forgotten. Your games and saves stay on disk.",
     "pv.disconnected": "Store disconnected.", "pv.connecting": "Connecting…", "pv.authCode": "Authorization code",
     "pv.codeRequired": "Paste the authorization code.", "pv.openLogin": "Open login page",
-    "pv.epicLoginHint": "Sign in on the Legendary page, copy the authorizationCode value and paste it here.",
+    "pv.epicLoginHint": "Sign in on the Epic page, copy the authorizationCode value and paste it here.",
     "pv.gogLoginHint": "Sign in on GOG, copy the code shown at the end of the return address and paste it here.",
     "pv.itchKey": "itch.io API key", "pv.itchHint": "Create a personal API key on itch.io. It stays in the protected local file.",
-    "pv.tools": "Managed tools", "pv.toolsHint": "Legendary, gogdl and Ludusavi are downloaded from official releases and verified with SHA-256.",
+    "pv.tools": "Managed tools", "pv.toolsHint": "gogdl and Ludusavi are downloaded from official releases and verified with SHA-256. The Epic client is built into Quark.",
     "pv.toolReady": "Installed and ready", "pv.toolMissing": "Not installed", "pv.installTool": "Install", "pv.toolInstalling": "Downloading tool…", "pv.toolDone": "Tool installed.", "pv.overlayLabel": "Epic overlay (EOS)", "pv.overlayReady": "Installed · enabled at launch",
     "pv.reload": "Refresh", "pv.connected": "Connected",
     "onboarding.title": "Welcome to Quark", "onboarding.subtitle": "A few choices to get started; everything can be changed later.",
@@ -106,7 +108,8 @@ const EXTRA_I18N = {
     "pv.syncAll": "Sincronizar todo", "pv.sync": "Sincronizar", "pv.synced": "Bibliotecas sincronizadas.", "pv.syncHint": "Cada tienda se sincroniza de forma independiente.",
     "pv.importSteam": "Importar de Steam", "pv.importSteamHint": "Juegos instalados detectados en las bibliotecas locales de Steam.", "pv.steamLaunchHint": "Los juegos importados se inician con Steam mediante steam://launch/APPID. No hace falta cuenta ni clave Web API.",
     "pv.import": "Importar", "pv.imported": "{n} juego(s) importado(s).", "pv.noSteam": "No se detectó ningún juego de Steam instalado.", "pv.noneSelected": "Ningún juego seleccionado.", "pv.already": "ya en Quark",
-    "pv.open": "Abrir", "pv.adopt": "Añadir a Quark", "pv.adopted": "{name} añadido a la biblioteca.", "pv.install": "Instalar", "pv.installSteam": "Instalar con Steam",
+    "pv.open": "Jugar", "pv.adopt": "Añadir a Quark", "pv.adopted": "{name} añadido a la biblioteca.", "pv.install": "Instalar", "pv.installSteam": "Instalar con Steam",
+    "pv.update": "Actualizar", "pv.updating": "Actualizando…", "pv.updateAvailable": "Actualización disponible", "pv.checkUpdates": "Buscar actualizaciones", "pv.updatesFound": "{n} actualización(es) disponible(s).", "pv.upToDate": "Todos los juegos instalados están al día.",
     "pv.steamInstallHint": "Steam se abre en la página del juego y gestiona la descarga.", "pv.openSteam": "Abrir Steam",
     "pv.uninstall": "Desinstalar", "pv.uninstallBody": "¿Eliminar los archivos de {name} del disco?", "pv.uninstalling": "Desinstalando…", "pv.uninstalled": "Juego desinstalado.",
     "pv.destination": "Carpeta de instalación", "pv.installStarted": "Instalación iniciada.", "pv.installing": "Instalando…",
@@ -117,10 +120,10 @@ const EXTRA_I18N = {
     "pv.connect": "Conectar", "pv.disconnect": "Desconectar", "pv.disconnectBody": "Se olvidará la sesión local. Tus juegos y partidas permanecen en el disco.",
     "pv.disconnected": "Tienda desconectada.", "pv.connecting": "Conectando…", "pv.authCode": "Código de autorización",
     "pv.codeRequired": "Pega el código de autorización.", "pv.openLogin": "Abrir página de conexión",
-    "pv.epicLoginHint": "Inicia sesión en la página de Legendary, copia el valor authorizationCode y pégalo aquí.",
+    "pv.epicLoginHint": "Inicia sesión en la página de Epic, copia el valor authorizationCode y pégalo aquí.",
     "pv.gogLoginHint": "Inicia sesión en GOG, copia el código que aparece al final de la dirección de retorno y pégalo aquí.",
     "pv.itchKey": "Clave API de itch.io", "pv.itchHint": "Crea una clave API personal en itch.io. Permanece en el archivo local protegido.",
-    "pv.tools": "Herramientas gestionadas", "pv.toolsHint": "Legendary, gogdl y Ludusavi se descargan desde sus versiones oficiales y se verifican con SHA-256.",
+    "pv.tools": "Herramientas gestionadas", "pv.toolsHint": "gogdl y Ludusavi se descargan desde sus versiones oficiales y se verifican con SHA-256. El cliente Epic está integrado en Quark.",
     "pv.toolReady": "Instalada y lista", "pv.toolMissing": "No instalada", "pv.installTool": "Instalar", "pv.toolInstalling": "Descargando herramienta…", "pv.toolDone": "Herramienta instalada.", "pv.overlayLabel": "Overlay de Epic (EOS)", "pv.overlayReady": "Instalado · activado al iniciar",
     "pv.reload": "Actualizar", "pv.connected": "Conectado",
     "onboarding.title": "Bienvenido a Quark", "onboarding.subtitle": "Unas elecciones para empezar; todo se puede cambiar después.",
@@ -152,7 +155,8 @@ const EXTRA_I18N = {
     "pv.syncAll": "Alle synchronisieren", "pv.sync": "Synchronisieren", "pv.synced": "Bibliotheken synchronisiert.", "pv.syncHint": "Jeder Store wird unabhängig synchronisiert.",
     "pv.importSteam": "Aus Steam importieren", "pv.importSteamHint": "Installierte Spiele aus lokalen Steam-Bibliotheken.", "pv.steamLaunchHint": "Importierte Spiele starten über Steam mit steam://launch/APPID. Konto und Web-API-Schlüssel sind nicht nötig.",
     "pv.import": "Importieren", "pv.imported": "{n} Spiel(e) importiert.", "pv.noSteam": "Kein installiertes Steam-Spiel gefunden.", "pv.noneSelected": "Kein Spiel ausgewählt.", "pv.already": "bereits in Quark",
-    "pv.open": "Öffnen", "pv.adopt": "Zu Quark hinzufügen", "pv.adopted": "{name} zur Bibliothek hinzugefügt.", "pv.install": "Installieren", "pv.installSteam": "Über Steam installieren",
+    "pv.open": "Spielen", "pv.adopt": "Zu Quark hinzufügen", "pv.adopted": "{name} zur Bibliothek hinzugefügt.", "pv.install": "Installieren", "pv.installSteam": "Über Steam installieren",
+    "pv.update": "Aktualisieren", "pv.updating": "Aktualisierung…", "pv.updateAvailable": "Update verfügbar", "pv.checkUpdates": "Nach Updates suchen", "pv.updatesFound": "{n} Update(s) verfügbar.", "pv.upToDate": "Alle installierten Spiele sind aktuell.",
     "pv.steamInstallHint": "Steam öffnet die Spielseite und übernimmt den Download.", "pv.openSteam": "Steam öffnen",
     "pv.uninstall": "Deinstallieren", "pv.uninstallBody": "Dateien von {name} von der Festplatte löschen?", "pv.uninstalling": "Wird deinstalliert…", "pv.uninstalled": "Spiel deinstalliert.",
     "pv.destination": "Installationsordner", "pv.installStarted": "Installation gestartet.", "pv.installing": "Installation…",
@@ -163,10 +167,10 @@ const EXTRA_I18N = {
     "pv.connect": "Verbinden", "pv.disconnect": "Trennen", "pv.disconnectBody": "Die lokale Sitzung wird vergessen. Spiele und Spielstände bleiben auf der Festplatte.",
     "pv.disconnected": "Store getrennt.", "pv.connecting": "Verbinden…", "pv.authCode": "Autorisierungscode",
     "pv.codeRequired": "Autorisierungscode einfügen.", "pv.openLogin": "Anmeldeseite öffnen",
-    "pv.epicLoginHint": "Melde dich auf der Legendary-Seite an, kopiere den authorizationCode und füge ihn hier ein.",
+    "pv.epicLoginHint": "Melde dich auf der Epic-Seite an, kopiere den authorizationCode und füge ihn hier ein.",
     "pv.gogLoginHint": "Melde dich bei GOG an, kopiere den Code am Ende der Rücksprungadresse und füge ihn hier ein.",
     "pv.itchKey": "itch.io API-Schlüssel", "pv.itchHint": "Erstelle einen persönlichen API-Schlüssel auf itch.io. Er bleibt in der geschützten lokalen Datei.",
-    "pv.tools": "Verwaltete Werkzeuge", "pv.toolsHint": "Legendary, gogdl und Ludusavi werden aus offiziellen Releases geladen und per SHA-256 geprüft.",
+    "pv.tools": "Verwaltete Werkzeuge", "pv.toolsHint": "gogdl und Ludusavi werden aus offiziellen Releases geladen und per SHA-256 geprüft. Der Epic-Client ist in Quark integriert.",
     "pv.toolReady": "Installiert und bereit", "pv.toolMissing": "Nicht installiert", "pv.installTool": "Installieren", "pv.toolInstalling": "Werkzeug wird geladen…", "pv.toolDone": "Werkzeug installiert.", "pv.overlayLabel": "Epic-Overlay (EOS)", "pv.overlayReady": "Installiert · beim Start aktiviert",
     "pv.reload": "Aktualisieren", "pv.connected": "Verbunden",
     "onboarding.title": "Willkommen bei Quark", "onboarding.subtitle": "Ein paar Entscheidungen für den Start; alles ist später änderbar.",
@@ -198,7 +202,8 @@ const EXTRA_I18N = {
     "pv.syncAll": "Sincronizar tudo", "pv.sync": "Sincronizar", "pv.synced": "Bibliotecas sincronizadas.", "pv.syncHint": "Cada loja sincroniza de forma independente.",
     "pv.importSteam": "Importar do Steam", "pv.importSteamHint": "Jogos instalados detectados nas bibliotecas locais do Steam.", "pv.steamLaunchHint": "Os jogos importados são iniciados pelo Steam com steam://launch/APPID. Não é necessário conta nem chave Web API.",
     "pv.import": "Importar", "pv.imported": "{n} jogo(s) importado(s).", "pv.noSteam": "Nenhum jogo do Steam instalado detectado.", "pv.noneSelected": "Nenhum jogo selecionado.", "pv.already": "já no Quark",
-    "pv.open": "Abrir", "pv.adopt": "Adicionar ao Quark", "pv.adopted": "{name} adicionado à biblioteca.", "pv.install": "Instalar", "pv.installSteam": "Instalar pelo Steam",
+    "pv.open": "Jogar", "pv.adopt": "Adicionar ao Quark", "pv.adopted": "{name} adicionado à biblioteca.", "pv.install": "Instalar", "pv.installSteam": "Instalar pelo Steam",
+    "pv.update": "Atualizar", "pv.updating": "A atualizar…", "pv.updateAvailable": "Atualização disponível", "pv.checkUpdates": "Procurar atualizações", "pv.updatesFound": "{n} atualização(ões) disponível(is).", "pv.upToDate": "Todos os jogos instalados estão atualizados.",
     "pv.steamInstallHint": "O Steam abre a página do jogo e cuida do download.", "pv.openSteam": "Abrir Steam",
     "pv.uninstall": "Desinstalar", "pv.uninstallBody": "Excluir os arquivos de {name} do disco?", "pv.uninstalling": "Desinstalando…", "pv.uninstalled": "Jogo desinstalado.",
     "pv.destination": "Pasta de instalação", "pv.installStarted": "Instalação iniciada.", "pv.installing": "Instalando…",
@@ -209,10 +214,10 @@ const EXTRA_I18N = {
     "pv.connect": "Conectar", "pv.disconnect": "Desconectar", "pv.disconnectBody": "A sessão local será esquecida. Seus jogos e saves permanecem no disco.",
     "pv.disconnected": "Loja desconectada.", "pv.connecting": "Conectando…", "pv.authCode": "Código de autorização",
     "pv.codeRequired": "Cole o código de autorização.", "pv.openLogin": "Abrir página de login",
-    "pv.epicLoginHint": "Entre na página do Legendary, copie o valor authorizationCode e cole aqui.",
+    "pv.epicLoginHint": "Inicia sessão na página da Epic, copia o valor authorizationCode e cola-o aqui.",
     "pv.gogLoginHint": "Entre no GOG, copie o código exibido no fim do endereço de retorno e cole aqui.",
     "pv.itchKey": "Chave API do itch.io", "pv.itchHint": "Crie uma chave API pessoal no itch.io. Ela fica no arquivo local protegido.",
-    "pv.tools": "Ferramentas gerenciadas", "pv.toolsHint": "Legendary, gogdl e Ludusavi são baixados das releases oficiais e verificados com SHA-256.",
+    "pv.tools": "Ferramentas gerenciadas", "pv.toolsHint": "gogdl e Ludusavi são baixados das releases oficiais e verificados com SHA-256. O cliente Epic está integrado no Quark.",
     "pv.toolReady": "Instalada e pronta", "pv.toolMissing": "Não instalada", "pv.installTool": "Instalar", "pv.toolInstalling": "Baixando ferramenta…", "pv.toolDone": "Ferramenta instalada.", "pv.overlayLabel": "Overlay da Epic (EOS)", "pv.overlayReady": "Instalado · ativado ao iniciar",
     "pv.reload": "Atualizar", "pv.connected": "Conectado",
     "onboarding.title": "Bem-vindo ao Quark", "onboarding.subtitle": "Algumas escolhas para começar; tudo pode ser alterado depois.",
@@ -283,11 +288,11 @@ Object.assign(I18N.es, { "ach.storeOnly": "Los logros están disponibles para lo
 Object.assign(I18N.de, { "ach.storeOnly": "Erfolge sind für installierte Store-Spiele verfügbar.", "x.noSteamId": "Dieses Spiel hat keine Steam-ID.", "x.noGame": "Spiel nicht gefunden.", "x.noStoreInstall": "Keine verifizierte Store-Installation." });
 Object.assign(I18N.pt, { "ach.storeOnly": "As conquistas estão disponíveis para jogos de loja instalados.", "x.noSteamId": "Este jogo não tem identificador Steam.", "x.noGame": "Jogo não encontrado.", "x.noStoreInstall": "Nenhuma instalação de loja verificada." });
 
-Object.assign(I18N.fr, { "pv.legendaryMissing": "Legendary n'est pas installé", "pv.legendaryInstalled": "Legendary installé · compte non connecté", "pv.legendarySession": "Session Legendary", "pv.epicDirect": "Connexion directe", "pv.gogMissing": "gogdl n'est pas installé", "pv.gogInstalled": "gogdl installé · compte non connecté", "pv.gogSession": "Session gogdl", "pv.itchSaved": "Clé API personnelle enregistrée", "pv.itchHint": "Clé API personnelle, pour la bibliothèque possédée" });
-Object.assign(I18N.en, { "pv.legendaryMissing": "Legendary is not installed", "pv.legendaryInstalled": "Legendary installed · no account connected", "pv.legendarySession": "Legendary session", "pv.epicDirect": "Direct connection", "pv.gogMissing": "gogdl is not installed", "pv.gogInstalled": "gogdl installed · no account connected", "pv.gogSession": "gogdl session", "pv.itchSaved": "Personal API key saved", "pv.itchHint": "Personal API key for your owned library" });
-Object.assign(I18N.es, { "pv.legendaryMissing": "Legendary no está instalado", "pv.legendaryInstalled": "Legendary instalado · cuenta no conectada", "pv.legendarySession": "Sesión de Legendary", "pv.epicDirect": "Conexión directa", "pv.gogMissing": "gogdl no está instalado", "pv.gogInstalled": "gogdl instalado · cuenta no conectada", "pv.gogSession": "Sesión de gogdl", "pv.itchSaved": "Clave API personal guardada", "pv.itchHint": "Clave API personal para tu biblioteca" });
-Object.assign(I18N.de, { "pv.legendaryMissing": "Legendary ist nicht installiert", "pv.legendaryInstalled": "Legendary installiert · kein Konto verbunden", "pv.legendarySession": "Legendary-Sitzung", "pv.epicDirect": "Direkte Verbindung", "pv.gogMissing": "gogdl ist nicht installiert", "pv.gogInstalled": "gogdl installiert · kein Konto verbunden", "pv.gogSession": "gogdl-Sitzung", "pv.itchSaved": "Persönlicher API-Schlüssel gespeichert", "pv.itchHint": "Persönlicher API-Schlüssel für deine Bibliothek" });
-Object.assign(I18N.pt, { "pv.legendaryMissing": "O Legendary não está instalado", "pv.legendaryInstalled": "Legendary instalado · conta não conectada", "pv.legendarySession": "Sessão do Legendary", "pv.epicDirect": "Conexão direta", "pv.gogMissing": "O gogdl não está instalado", "pv.gogInstalled": "gogdl instalado · conta não conectada", "pv.gogSession": "Sessão do gogdl", "pv.itchSaved": "Chave API pessoal salva", "pv.itchHint": "Chave API pessoal para sua biblioteca" });
+Object.assign(I18N.fr, { "pv.epicBuiltin": "Moteur epicdl intégré · compte non connecté", "pv.epicSession": "Session epicdl", "pv.epicDirect": "Connexion directe", "pv.gogMissing": "gogdl n'est pas installé", "pv.gogInstalled": "gogdl installé · compte non connecté", "pv.gogSession": "Session gogdl", "pv.itchSaved": "Clé API personnelle enregistrée", "pv.itchHint": "Clé API personnelle, pour la bibliothèque possédée" });
+Object.assign(I18N.en, { "pv.epicBuiltin": "Built-in epicdl engine · no account connected", "pv.epicSession": "epicdl session", "pv.epicDirect": "Direct connection", "pv.gogMissing": "gogdl is not installed", "pv.gogInstalled": "gogdl installed · no account connected", "pv.gogSession": "gogdl session", "pv.itchSaved": "Personal API key saved", "pv.itchHint": "Personal API key for your owned library" });
+Object.assign(I18N.es, { "pv.epicBuiltin": "Motor epicdl integrado · cuenta no conectada", "pv.epicSession": "Sesión de epicdl", "pv.epicDirect": "Conexión directa", "pv.gogMissing": "gogdl no está instalado", "pv.gogInstalled": "gogdl instalado · cuenta no conectada", "pv.gogSession": "Sesión de gogdl", "pv.itchSaved": "Clave API personal guardada", "pv.itchHint": "Clave API personal para tu biblioteca" });
+Object.assign(I18N.de, { "pv.epicBuiltin": "Integrierte epicdl-Engine · kein Konto verbunden", "pv.epicSession": "epicdl-Sitzung", "pv.epicDirect": "Direkte Verbindung", "pv.gogMissing": "gogdl ist nicht installiert", "pv.gogInstalled": "gogdl installiert · kein Konto verbunden", "pv.gogSession": "gogdl-Sitzung", "pv.itchSaved": "Persönlicher API-Schlüssel gespeichert", "pv.itchHint": "Persönlicher API-Schlüssel für deine Bibliothek" });
+Object.assign(I18N.pt, { "pv.epicBuiltin": "Motor epicdl integrado · conta não conectada", "pv.epicSession": "Sessão epicdl", "pv.epicDirect": "Conexão direta", "pv.gogMissing": "O gogdl não está instalado", "pv.gogInstalled": "gogdl instalado · conta não conectada", "pv.gogSession": "Sessão do gogdl", "pv.itchSaved": "Chave API pessoal salva", "pv.itchHint": "Chave API pessoal para sua biblioteca" });
 
 Object.assign(I18N.fr, { "x.logo": "Logo", "x.icon": "Icône", "art.search": "Rechercher une illustration" });
 Object.assign(I18N.en, { "x.logo": "Logo", "x.icon": "Icon", "art.search": "Search artwork" });

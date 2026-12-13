@@ -7,7 +7,7 @@
 use super::{game_dto, lock, persist, AppState, GameDto};
 use quark::config::{self, AssetKind, Game, Installation, ProtonMode, Settings};
 use quark::providers::{
-    self, credentials, epic_account, epic_library, gog, itch, legendary,
+    self, credentials, epic_account, epic_bridge, gog, itch,
     model::{InstallState, Provider, ProviderGame, ProviderGameKey},
     tools,
 };
@@ -66,6 +66,7 @@ pub struct ProvidersDto {
     accounts: Vec<AccountDto>,
     tools: Vec<ToolDto>,
     error: Option<String>,
+    epic_login_url: String,
 }
 
 #[derive(Serialize)]
@@ -85,7 +86,9 @@ pub struct EpicOverlayDto {
 }
 
 fn epic_overlay_dto() -> EpicOverlayDto {
-    let path = legendary::LegendaryAdapter::eos_overlay_installed_path();
+    let path = epic_bridge::overlay_status(None)
+        .ok()
+        .and_then(|status| status.install_path);
     EpicOverlayDto {
         installed: path.is_some(),
         path: path.map(|path| path.display().to_string()),
@@ -279,7 +282,6 @@ fn capability_label(state: &providers::model::CapabilityState) -> String {
 
 struct ProviderContext {
     credentials: credentials::Credentials,
-    legendary_ready: bool,
     gogdl_ready: bool,
     cached_covers: HashSet<PathBuf>,
 }
@@ -304,7 +306,6 @@ fn cached_cover_paths(dir: &Path) -> HashSet<PathBuf> {
 fn provider_context() -> ProviderContext {
     ProviderContext {
         credentials: credentials::load(&config::credentials_path()).unwrap_or_default(),
-        legendary_ready: tools::ManagedToolId::Legendary.installed_path().is_file(),
         gogdl_ready: tools::ManagedToolId::Gogdl.installed_path().is_file(),
         cached_covers: cached_cover_paths(&providers::covers::cache_dir()),
     }
@@ -323,7 +324,9 @@ fn provider_game_dto(record: &ProviderGame, ctx: &ProviderContext) -> ProviderGa
     };
     let can_install = match record.key.provider {
         Provider::Steam => false,
-        Provider::Epic => ctx.legendary_ready,
+        // Le client Epic est intégré : le bouton reste disponible même sans
+        // session, et l'installation explique alors comment se connecter.
+        Provider::Epic => true,
         Provider::Gog => ctx.gogdl_ready,
         Provider::Itch => ctx.credentials.itch_api_key.is_some(),
     };
@@ -361,32 +364,27 @@ fn provider_game_dto(record: &ProviderGame, ctx: &ProviderContext) -> ProviderGa
 
 fn accounts(ctx: &ProviderContext) -> Vec<AccountDto> {
     let credentials = &ctx.credentials;
-    let legendary_ready = ctx.legendary_ready;
+    let epic_connected = epic_bridge::is_logged_in();
     let epic_direct = epic_account::connected_account();
-    let epic_legendary = legendary_ready && legendary::LegendaryAdapter::is_logged_in();
     let gog_connected = gog::GogAdapter::is_logged_in();
     vec![
         AccountDto {
             id: "epic".to_string(),
             label: "Epic Games".to_string(),
-            connected: epic_direct.is_some() || epic_legendary,
-            detail: if epic_direct.is_some() {
+            connected: epic_connected || epic_direct.is_some(),
+            detail: if epic_connected || epic_direct.is_some() {
                 format!(
-                    "Connexion directe{}",
+                    "Session epicdl{}",
                     epic_direct
                         .as_ref()
                         .map(|(_, name)| format!(" · {name}"))
                         .unwrap_or_default()
                 )
-            } else if epic_legendary {
-                "Session Legendary".to_string()
-            } else if legendary_ready {
-                "Legendary installé · compte non connecté".to_string()
             } else {
-                "Legendary n'est pas installé".to_string()
+                "Moteur epicdl intégré · compte non connecté".to_string()
             },
-            can_connect: legendary_ready || epic_direct.is_none(),
-            can_disconnect: epic_direct.is_some() || epic_legendary,
+            can_connect: true,
+            can_disconnect: epic_connected || epic_direct.is_some(),
         },
         AccountDto {
             id: "gog".to_string(),
@@ -445,6 +443,7 @@ fn providers_dto_from(games: Vec<ProviderGame>, error: Option<String>) -> Provid
         accounts: accounts(&ctx),
         tools: tools_dto(),
         error,
+        epic_login_url: epic_bridge::login_url(),
     }
 }
 
@@ -592,20 +591,23 @@ fn sync_provider(
             Err("L'intégration Steam a été retirée. Les jeux Steam déjà ajoutés restent dans la bibliothèque locale.".to_string())
         }
         Provider::Epic => {
-            let adapter = legendary::LegendaryAdapter::new();
-            if adapter.executable.is_file() && legendary::LegendaryAdapter::is_logged_in() {
-                let owned = adapter.sync_owned(now, None)?;
-                let installed = adapter.sync_installed(now, None).unwrap_or_default();
-                Ok((
-                    legendary::merge_epic_with_verified_installs(existing, &owned, &installed),
-                    None,
-                ))
-            } else if epic_account::connected_account().is_some() {
-                let owned = epic_library::library(now)?;
-                Ok((legendary::merge_epic(existing, &owned), None))
-            } else {
-                Err("Compte Epic non connecté. Installe Legendary puis connecte le compte, ou utilise la connexion directe par code.".to_string())
+            if !epic_bridge::is_logged_in() {
+                return Err("Compte Epic non connecté : connecte-le dans Paramètres → Boutiques & outils.".to_string());
             }
+            let owned = epic_bridge::sync_owned(now)?;
+            let installed = epic_bridge::sync_installed(now).unwrap_or_default();
+            // Une installation faite par Quark 2.x/Legendary n'est pas dans le
+            // registre epicdl : on l'y décrit pour qu'elle reste lançable.
+            let legacy: Vec<epic_bridge::LegacyInstall> = existing
+                .iter()
+                .filter(|game| game.key.provider == Provider::Epic)
+                .filter_map(epic_bridge::LegacyInstall::from_game)
+                .collect();
+            epic_bridge::seed_installed(&legacy);
+            Ok((
+                epic_bridge::merge_epic_with_verified_installs(existing, &owned, &installed),
+                None,
+            ))
         }
         Provider::Gog => {
             let adapter = gog::GogAdapter::new(gog::auth_config_path());
@@ -668,13 +670,17 @@ pub async fn provider_login(provider: String, code: String) -> Result<String, St
         return Err("Code d'autorisation invalide.".to_string());
     }
     tauri::async_runtime::spawn_blocking(move || match provider {
-        Provider::Epic => epic_account::login_with_code(&code).map(|session| {
-            if session.display_name.is_empty() {
+        Provider::Epic => {
+            let session = epic_account::login_with_code(&code)?;
+            // La même session sert désormais à epicdl : plus de second
+            // stockage ni de nouvelle connexion au premier téléchargement.
+            epic_bridge::import_session(true)?;
+            Ok(if session.display_name.is_empty() {
                 "Compte Epic connecté".to_string()
             } else {
                 format!("Compte Epic connecté : {}", session.display_name)
-            }
-        }),
+            })
+        }
         Provider::Gog => gog::GogAdapter::new(gog::auth_config_path())
             .login_with_code(&code)
             .map(|()| "Compte GOG connecté".to_string()),
@@ -702,6 +708,10 @@ pub fn provider_disconnect(
         Provider::Gog => credentials.gog = None,
         Provider::Itch => credentials.itch_api_key = None,
     })?;
+    if provider == Provider::Epic {
+        let _ = epic_bridge::logout();
+        let _ = std::fs::remove_file(epic_bridge::legacy_session_path());
+    }
     {
         let mut library = lock(&state.library);
         if provider == Provider::Itch {
@@ -762,7 +772,6 @@ pub async fn provider_tool_install(
     tool: String,
 ) -> Result<ProvidersDto, String> {
     let managed = match tool.to_ascii_lowercase().as_str() {
-        "legendary" => tools::ManagedToolId::Legendary,
         "gogdl" => tools::ManagedToolId::Gogdl,
         "ludusavi" => tools::ManagedToolId::Ludusavi,
         _ => return Err(format!("Outil inconnu : {tool}")),
@@ -813,8 +822,7 @@ pub async fn epic_overlay_install(app: AppHandle) -> Result<EpicOverlayDto, Stri
     };
     let progress_for_job = progress.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
-        legendary::LegendaryAdapter::new()
-            .install_eos_overlay_streaming(progress_for_job, None)
+        epic_bridge::install_overlay(progress_for_job, Arc::new(AtomicBool::new(false)))
             .map(|_| epic_overlay_dto())
     })
     .await
@@ -969,7 +977,7 @@ pub async fn provider_install_info(
     let provider_kind = key.provider;
     let product = key.product_id.clone();
     let size = tauri::async_runtime::spawn_blocking(move || match provider_kind {
-        Provider::Epic => legendary::epic_install_size(&product),
+        Provider::Epic => epic_bridge::install_size(&product),
         Provider::Gog => gog::gog_install_size(&product),
         _ => Ok(None),
     })
@@ -982,6 +990,74 @@ pub async fn provider_install_info(
     })
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderUpdateDto {
+    provider: String,
+    product_id: String,
+    installed: Option<String>,
+    latest: Option<String>,
+}
+
+/// Compare les builds installés aux builds publiés par Epic et GOG.
+///
+/// La vérification se fait à la demande : Epic interroge le catalogue par jeu
+/// installé, ce qui coûte quelques secondes. Un jeu sans build identifié des
+/// deux côtés n'est jamais annoncé comme obsolète.
+#[tauri::command]
+pub async fn provider_check_updates(
+    state: State<'_, AppState>,
+) -> Result<Vec<ProviderUpdateDto>, String> {
+    let records: Vec<ProviderGame> = lock(&state.library)
+        .provider_library
+        .games
+        .iter()
+        .filter(|game| {
+            game.install_state == InstallState::Installed
+                && matches!(game.key.provider, Provider::Epic | Provider::Gog)
+                && game.install_path.as_deref().is_some_and(|path| path.is_dir())
+        })
+        .cloned()
+        .collect();
+    tauri::async_runtime::spawn_blocking(move || {
+        let epic_versions = epic_bridge::installed_versions().unwrap_or_default();
+        let mut updates = Vec::new();
+        for record in records {
+            match record.key.provider {
+                Provider::Gog => {
+                    if let Ok(Some((installed, latest))) = gog::update_status(&record) {
+                        updates.push(ProviderUpdateDto {
+                            provider: "gog".to_string(),
+                            product_id: record.key.product_id.clone(),
+                            installed: Some(installed),
+                            latest: Some(latest),
+                        });
+                    }
+                }
+                Provider::Epic => {
+                    let installed = epic_versions.get(&record.key.product_id).cloned();
+                    let latest = epic_bridge::latest_version(&record.key.product_id)
+                        .unwrap_or(None);
+                    if let (Some(installed), Some(latest)) = (installed, latest) {
+                        if installed != latest {
+                            updates.push(ProviderUpdateDto {
+                                provider: "epic".to_string(),
+                                product_id: record.key.product_id.clone(),
+                                installed: Some(installed),
+                                latest: Some(latest),
+                            });
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(updates)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
 #[tauri::command]
 pub async fn provider_install(
     app: AppHandle,
@@ -989,6 +1065,7 @@ pub async fn provider_install(
     provider: String,
     product_id: String,
     destination: Option<String>,
+    update: Option<bool>,
 ) -> Result<ProvidersDto, String> {
     let key = provider_key(&provider, &product_id)?;
     let (record, settings, credentials) = {
@@ -1023,7 +1100,7 @@ pub async fn provider_install(
         let provider_kind = key.provider;
         let product = key.product_id.clone();
         let size = tauri::async_runtime::spawn_blocking(move || match provider_kind {
-            Provider::Epic => legendary::epic_install_size(&product),
+            Provider::Epic => epic_bridge::install_size(&product),
             Provider::Gog => gog::gog_install_size(&product),
             _ => Ok(None),
         })
@@ -1045,8 +1122,8 @@ pub async fn provider_install(
     let cancel = Arc::new(AtomicBool::new(false));
     {
         let mut installs = lock(&state.installs);
-        if installs.len() >= 3 {
-            return Err("Trois téléchargements sont déjà en cours.".to_string());
+        if !installs.is_empty() {
+            return Err("Un téléchargement est déjà en cours.".to_string());
         }
         if installs.contains_key(&job_key) {
             return Err("Ce jeu est déjà en cours de téléchargement.".to_string());
@@ -1066,7 +1143,14 @@ pub async fn provider_install(
             .iter_mut()
             .find(|game| game.key == key)
         {
-            current.install_state = InstallState::Installing;
+            current.install_state = if update.unwrap_or(false)
+                || record.install_path.as_deref().is_some_and(|path| path.is_dir())
+                || record.install_state == InstallState::Installed
+            {
+                InstallState::Updating
+            } else {
+                InstallState::Installing
+            };
         }
         if let Err(error) = persist(&state, &mut library) {
             lock(&state.installs).remove(&job_key);
@@ -1121,33 +1205,30 @@ pub async fn provider_install(
             .map_err(|error| format!("Dossier d'installation : {error}"))?;
         match key_for_job.provider {
             Provider::Epic => {
-                let adapter = legendary::LegendaryAdapter::new();
-                if !adapter.executable.is_file() {
-                    return Err("Legendary n'est pas installé.".to_string());
-                }
-                let cancel_for_overlay = cancel_for_job.clone();
-                adapter.run_install_streaming(
-                    legendary::LegendaryAdapter::install_args(
-                        &key_for_job.product_id,
-                        &destination_for_job,
-                    ),
-                    Some(cancel_for_job),
+                epic_bridge::install(
+                    &key_for_job.product_id,
+                    &destination_for_job,
                     progress_for_job.clone(),
+                    cancel_for_job,
                 )?;
-                if legendary::LegendaryAdapter::eos_overlay_installed_path().is_none() {
-                    if let Err(error) = adapter
-                        .install_eos_overlay_streaming(progress_for_job, Some(cancel_for_overlay))
-                    {
+                let overlay_ready = epic_bridge::overlay_status(None)
+                    .map(|status| status.install_path.is_some())
+                    .unwrap_or(false);
+                if !overlay_ready {
+                    if let Err(error) = epic_bridge::install_overlay(
+                        progress_for_job,
+                        Arc::new(AtomicBool::new(false)),
+                    ) {
                         *note_for_job.lock().unwrap_or_else(|e| e.into_inner()) =
                             Some(format!("Overlay Epic (EOS) : {error}"));
                     }
                 }
-                let installed = adapter.sync_installed(config::now_ts(), None)?;
+                let installed = epic_bridge::sync_installed(config::now_ts())?;
                 installed
                     .into_iter()
                     .find(|game| game.key == key_for_job)
                     .ok_or_else(|| {
-                        "Legendary a terminé mais le jeu n'apparaît pas installé.".to_string()
+                        "epicdl a terminé mais le jeu n'apparaît pas installé.".to_string()
                     })
             }
             Provider::Gog => {

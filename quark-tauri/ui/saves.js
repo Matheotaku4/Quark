@@ -28,9 +28,35 @@ function bindSavesPanel(g) {
   });
   const cloud = $("#sv-cloud");
   if (cloud) cloud.onclick = () => run(async () => {
-    const result = await invoke("cloud_sync", { id: g.id });
-    toast(result.message || t("saves.cloudDone"));
+    try {
+      const result = await invoke("cloud_sync", { id: g.id });
+      toast(result.message || t("saves.cloudDone"));
+    } catch (error) {
+      if (String(error).includes("conflit")) return cloudConflictModal(g.id, String(error));
+      throw error;
+    }
   });
+}
+
+// ---------- conflit de sauvegarde cloud ----------
+function cloudConflictModal(id, message) {
+  modal(`<h2>${esc(L("Conflit de sauvegarde cloud", "Cloud save conflict"))}</h2>
+    <p class="desc">${esc(message || L("Les sauvegardes locale et cloud ont changé toutes les deux.", "Both the local and cloud saves changed."))}</p>
+    <div class="conflict">
+      <button class="btn sec conflict-opt" data-conflict="local"><b>${esc(L("Garder la sauvegarde locale", "Keep the local save"))}</b><small>${esc(L("La copie locale remplace le cloud.", "The local copy replaces the cloud."))}</small></button>
+      <button class="btn sec conflict-opt" data-conflict="cloud"><b>${esc(L("Prendre la sauvegarde cloud", "Take the cloud save"))}</b><small>${esc(L("Le cloud remplace la copie locale.", "The cloud replaces the local copy."))}</small></button>
+      <button class="btn sec conflict-opt" data-conflict="both"><b>${esc(L("Garder les deux", "Keep both"))}</b><small>${esc(L("La copie locale reste dans un instantané, puis le cloud est restauré.", "The local copy is kept in a snapshot, then the cloud is restored."))}</small></button>
+    </div>
+    <p class="hint">${esc(L("Un instantané de la sauvegarde locale est créé avant toute résolution.", "A snapshot of the local save is made before any resolution."))}</p>
+    <div class="foot"><button class="btn sec" data-act="close">${esc(t("add.cancel"))}</button></div>`, true);
+  $$("[data-conflict]").forEach((button) => (button.onclick = () => run(async () => {
+    button.disabled = true;
+    $$("[data-conflict]").forEach((item) => (item.disabled = true));
+    const result = await invoke("cloud_conflict_resolve", { id, choice: button.dataset.conflict });
+    closeModal();
+    toast(result.snapshot ? L("Conflit résolu. Instantané : {path}", "Conflict resolved. Snapshot: {path}").replace("{path}", result.snapshot) : L("Conflit résolu.", "Conflict resolved."));
+    if (app.sel === id) renderSheet();
+  })));
 }
 
 function svBytes(n) {

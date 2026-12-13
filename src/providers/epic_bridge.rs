@@ -1,0 +1,843 @@
+//! Pont synchrone vers le client Epic natif `epicdl` (dépôt
+//! `Matheotaku4/epicdl-quarked`).
+//!
+//! L'ancien adaptateur lançait le CLI Python Legendary et lisait sa sortie.
+//! Ici, tout passe par `epicdl::quark::EpicProvider`, dans le processus de
+//! Quark : une seule session Epic, des octets réels pour l'avancement et une
+//! annulation coopérative. Le pont garde une API synchrone pour le cœur de
+//! Quark ; chaque appel s'exécute sur un petit runtime Tokio dédié, jamais sur
+//! le runtime asynchrone de Tauri.
+
+use crate::providers::model::{
+    CapabilityState, GameCapabilities, InstallState, Provider, ProviderGame, ProviderGameKey,
+};
+use crate::providers::runner::InstallProgress;
+use epicdl::config::{Config, Paths};
+use epicdl::install::InstallOptions;
+use epicdl::quark::{EpicProvider, QuarkAchievementInfo, QuarkCapability, QuarkProviderGame};
+use epicdl::saves::{SaveSyncOptions, SaveSyncReport};
+use epicdl::util::{CancelToken, ProgressSink};
+use serde_json::json;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
+
+struct EpicRuntime {
+    runtime: tokio::runtime::Runtime,
+    provider: Arc<EpicProvider>,
+}
+
+impl EpicRuntime {
+    fn open() -> Result<Self, String> {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .thread_name("quark-epicdl")
+            .enable_all()
+            .build()
+            .map_err(|_| "moteur Epic indisponible".to_string())?;
+        let provider = runtime
+            .block_on(async {
+                let config = Config::discover()?;
+                let provider = EpicProvider::new(config).await?;
+                // Migration invisible depuis Quark 2.x/Legendary : la session
+                // déjà écrite par Quark sert de source, sans nouvelle connexion.
+                if !provider.api().has_session().await {
+                    let _ = provider.import_legendary_session().await;
+                }
+                Ok::<_, epicdl::Error>(Arc::new(provider))
+            })
+            .map_err(friendly)?;
+        Ok(Self { runtime, provider })
+    }
+
+    fn provider(&self) -> &EpicProvider {
+        &self.provider
+    }
+
+    fn block_on<F: std::future::Future>(&self, future: F) -> F::Output {
+        self.runtime.block_on(future)
+    }
+}
+
+fn engine() -> Result<&'static EpicRuntime, String> {
+    static ENGINE: OnceLock<Result<EpicRuntime, String>> = OnceLock::new();
+    match ENGINE.get_or_init(EpicRuntime::open) {
+        Ok(engine) => Ok(engine),
+        Err(error) => Err(error.clone()),
+    }
+}
+
+/// Message utilisateur pour une erreur `epicdl`. Les jetons et les chemins de
+/// session ne sortent jamais d'ici.
+fn friendly(error: epicdl::Error) -> String {
+    match error {
+        epicdl::Error::NotSignedIn(_) => {
+            "compte Epic non connecté : connecte-le dans Paramètres → Boutiques & outils"
+                .to_string()
+        }
+        epicdl::Error::Cancelled => "téléchargement annulé".to_string(),
+        epicdl::Error::NotInstalled(game) => format!("{game} n'est pas installé par epicdl"),
+        epicdl::Error::Unsupported(reason) => reason,
+        other => other.to_string(),
+    }
+}
+
+/// Fichier de session écrit par Quark 2.x et Legendary. `epicdl` le lit à la
+/// première utilisation, puis garde sa propre session rafraîchie.
+pub fn legacy_session_path() -> PathBuf {
+    if let Some(custom) = std::env::var_os("LEGENDARY_CONFIG_PATH").map(PathBuf::from) {
+        return custom.join("user.json");
+    }
+    std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .unwrap_or_else(|| crate::config::home_dir().join(".config"))
+        .join("legendary")
+        .join("user.json")
+}
+
+/// Page de connexion officielle Epic : le code d'autorisation se copie depuis
+/// la réponse JSON, comme avant, mais sans page tierce.
+pub fn login_url() -> String {
+    epicdl::EpicApi::login_url()
+}
+
+pub fn session_present() -> bool {
+    Paths::discover()
+        .map(|paths| paths.session().is_file())
+        .unwrap_or(false)
+        || legacy_session_path().is_file()
+}
+
+pub fn is_logged_in() -> bool {
+    session_present()
+}
+
+/// Importe (ou remplace) la session epicdl depuis `user.json`. Appelé après
+/// une connexion Quark, pour que les deux chemins partagent le même compte.
+pub fn import_session(force: bool) -> Result<(), String> {
+    let engine = engine()?;
+    engine
+        .block_on(async {
+            if force {
+                let _ = engine.provider().api().logout().await;
+            }
+            engine.provider().import_legendary_session().await
+        })
+        .map_err(friendly)?;
+    Ok(())
+}
+
+pub fn logout() -> Result<(), String> {
+    let engine = engine()?;
+    engine
+        .block_on(engine.provider().api().logout())
+        .map_err(friendly)
+}
+
+fn convert_capability(capability: QuarkCapability) -> CapabilityState {
+    match capability {
+        QuarkCapability::Supported => CapabilityState::Supported,
+        QuarkCapability::Unsupported(reason) => CapabilityState::Unsupported(reason),
+        QuarkCapability::Unknown => CapabilityState::Unknown,
+        QuarkCapability::RequiresSetup(reason) => CapabilityState::RequiresSetup(reason),
+    }
+}
+
+fn convert(game: QuarkProviderGame) -> ProviderGame {
+    ProviderGame {
+        key: ProviderGameKey {
+            provider: Provider::Epic,
+            product_id: game.key.product_id,
+        },
+        title: game.title,
+        owned: game.owned,
+        install_path: game.install_path,
+        install_root: game.install_root,
+        custom_save_paths: game.custom_save_paths,
+        install_state: match game.install_state {
+            epicdl::quark::QuarkInstallState::Unknown => InstallState::Unknown,
+            epicdl::quark::QuarkInstallState::NotInstalled => InstallState::NotInstalled,
+            epicdl::quark::QuarkInstallState::Queued => InstallState::Queued,
+            epicdl::quark::QuarkInstallState::Installing => InstallState::Installing,
+            epicdl::quark::QuarkInstallState::Installed => InstallState::Installed,
+            epicdl::quark::QuarkInstallState::Updating => InstallState::Updating,
+            epicdl::quark::QuarkInstallState::Repairing => InstallState::Repairing,
+            epicdl::quark::QuarkInstallState::Failed => InstallState::Failed,
+        },
+        cover_url: game.cover_url,
+        install_exe: game.install_exe,
+        quark_game_id: game.quark_game_id,
+        capabilities: GameCapabilities {
+            achievements: convert_capability(game.capabilities.achievements),
+            cloud_saves: convert_capability(game.capabilities.cloud_saves),
+        },
+        last_synced: game.last_synced,
+    }
+}
+
+pub fn sync_owned(fetched_at: i64) -> Result<Vec<ProviderGame>, String> {
+    let engine = engine()?;
+    let games = engine
+        .block_on(engine.provider().sync_owned(true))
+        .map_err(friendly)?;
+    Ok(games
+        .into_iter()
+        .map(convert)
+        .map(|mut game| {
+            game.last_synced = Some(fetched_at);
+            game
+        })
+        .collect())
+}
+
+pub fn sync_installed(fetched_at: i64) -> Result<Vec<ProviderGame>, String> {
+    let engine = engine()?;
+    let games = engine
+        .block_on(engine.provider().sync_installed())
+        .map_err(friendly)?;
+    Ok(games
+        .into_iter()
+        .map(convert)
+        .map(|mut game| {
+            game.last_synced = Some(fetched_at);
+            game
+        })
+        .collect())
+}
+
+pub fn installed_versions() -> Result<std::collections::HashMap<String, String>, String> {
+    let engine = engine()?;
+    let installed = engine
+        .block_on(async { engine.provider().list_installed() })
+        .map_err(friendly)?;
+    Ok(installed
+        .into_iter()
+        .filter(|game| !game.version.trim().is_empty())
+        .map(|game| (game.app_name, game.version))
+        .collect())
+}
+
+pub fn latest_version(app_name: &str) -> Result<Option<String>, String> {
+    let engine = engine()?;
+    let game = engine
+        .block_on(async { engine.provider().api().game(app_name).await })
+        .map_err(friendly)?;
+    Ok(game
+        .version("Windows")
+        .map(str::trim)
+        .filter(|version| !version.is_empty())
+        .map(str::to_string))
+}
+
+pub fn install_size(app_name: &str) -> Result<Option<u64>, String> {
+    let engine = engine()?;
+    engine
+        .block_on(engine.provider().install_size(app_name))
+        .map(Some)
+        .map_err(friendly)
+}
+
+fn stage_label(stage: &str) -> String {
+    match stage {
+        "preparing" => "Préparation…",
+        "downloading" => "Téléchargement",
+        "verifying" => "Vérification",
+        "repairing" => "Réparation",
+        "finishing" => "Installation terminée",
+        _ => stage,
+    }
+    .to_string()
+}
+
+fn format_eta(seconds: u64) -> String {
+    format!("{:02}:{:02}", seconds / 60, seconds % 60)
+}
+
+fn progress_sink(progress: Arc<Mutex<InstallProgress>>) -> ProgressSink {
+    Arc::new(move |event| {
+        let mut current = progress
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        current.percent = event.percent();
+        current.stage = stage_label(&event.stage);
+        current.speed = event.speed_text();
+        current.eta = event.eta_seconds().map(format_eta);
+        current.written = Some(event.downloaded_bytes);
+        current.total = Some(event.total_bytes);
+    })
+}
+
+/// Relaie l'annulation de Quark vers le jeton coopératif d'epicdl, sans tuer
+/// de processus au milieu d'une écriture.
+fn cancel_bridge(cancel: Arc<AtomicBool>) -> (CancelToken, Arc<AtomicBool>) {
+    let token = CancelToken::new();
+    let done = Arc::new(AtomicBool::new(false));
+    let watcher = {
+        let token = token.clone();
+        let done = done.clone();
+        std::thread::spawn(move || {
+            while !done.load(Ordering::Relaxed) {
+                if cancel.load(Ordering::Relaxed) {
+                    token.cancel();
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(150));
+            }
+        })
+    };
+    // Le thread se termine au plus tard quand `done` passe à vrai ; il n'est
+    // pas joint ici pour garder la valeur de retour simple. Il ne touche qu'un
+    // AtomicBool et un jeton cloné.
+    drop(watcher);
+    (token, done)
+}
+
+pub fn install(
+    app_name: &str,
+    base_path: &Path,
+    progress: Arc<Mutex<InstallProgress>>,
+    cancel: Arc<AtomicBool>,
+) -> Result<(), String> {
+    let engine = engine()?;
+    let options = InstallOptions {
+        base_path: base_path.to_path_buf(),
+        folder: None,
+        workers: engine.provider().api().config().settings.max_workers,
+        // Une mise à jour réutilise le dossier existant ; `force` ne sert
+        // qu'à réinstaller un jeu déjà à jour, ce que Quark ne demande pas.
+        force: false,
+        verify_after: false,
+    };
+    let (token, done) = cancel_bridge(cancel);
+    let result = engine
+        .block_on(
+            engine
+                .provider()
+                .install(app_name, options, progress_sink(progress), token),
+        )
+        .map_err(friendly);
+    done.store(true, Ordering::Relaxed);
+    result.map(|_| ())
+}
+
+pub fn achievements(
+    app_name: &str,
+) -> Result<crate::providers::achievements::AchievementInfo, String> {
+    let engine = engine()?;
+    let info: QuarkAchievementInfo = engine
+        .block_on(engine.provider().achievements(app_name))
+        .map_err(friendly)?;
+    Ok(crate::providers::achievements::AchievementInfo {
+        total: info.total,
+        unlocked: info.unlocked,
+        rows: info
+            .rows
+            .into_iter()
+            .map(|row| crate::providers::achievements::AchievementRow {
+                key: row.key,
+                id: row.id,
+                name: row.name,
+                description: row.description,
+                unlocked: row.unlocked,
+                progress: row.progress,
+                session: row.session,
+                rarity: row.rarity,
+                icon_url: row.icon_url,
+                icon_path: row.icon_path,
+            })
+            .collect(),
+    })
+}
+
+pub fn playtime(app_name: &str) -> Result<u64, String> {
+    let engine = engine()?;
+    engine
+        .block_on(engine.provider().playtime(app_name))
+        .map_err(friendly)
+}
+
+pub fn cover_url(app_name: &str) -> Result<String, String> {
+    let engine = engine()?;
+    let game = engine
+        .block_on(async { engine.provider().api().game(app_name).await })
+        .map_err(friendly)?;
+    game.cover_url()
+        .ok_or_else(|| "fiche Epic sans couverture".to_string())
+}
+
+pub fn hero_url(app_name: &str) -> Result<String, String> {
+    let engine = engine()?;
+    let game = engine
+        .block_on(async { engine.provider().api().game(app_name).await })
+        .map_err(friendly)?;
+    game.hero_url()
+        .ok_or_else(|| "fiche Epic sans illustration large".to_string())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct EpicLaunchParameters {
+    pub game_parameters: Vec<String>,
+    pub egl_parameters: Vec<String>,
+}
+
+/// Installation écrite par Quark 2.x/Legendary et absente du registre epicdl.
+/// Quark la décrit pour qu'epicdl puisse la lancer sans re-télécharger le jeu.
+#[derive(Debug, Clone)]
+pub struct LegacyInstall {
+    pub app_name: String,
+    pub title: String,
+    pub install_path: PathBuf,
+    pub install_root: Option<PathBuf>,
+    pub install_exe: Option<PathBuf>,
+    pub save_path: Option<PathBuf>,
+}
+
+impl LegacyInstall {
+    pub fn from_game(record: &ProviderGame) -> Option<Self> {
+        let install_path = record.install_path.clone().filter(|path| path.is_dir())?;
+        Some(Self {
+            app_name: record.key.product_id.clone(),
+            title: record.title.clone(),
+            install_path,
+            install_root: record.install_root.clone(),
+            install_exe: record.install_exe.clone(),
+            save_path: record.custom_save_paths.first().cloned(),
+        })
+    }
+}
+
+fn registry_value(path: &Path) -> serde_json::Value {
+    std::fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .filter(|value| value.get("games").is_some_and(|games| games.is_object()))
+        .unwrap_or_else(|| json!({ "format_version": 1, "games": {} }))
+}
+
+fn write_registry(path: &Path, value: &serde_json::Value) -> Result<(), String> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| "dossier du registre Epic introuvable".to_string())?;
+    std::fs::create_dir_all(parent)
+        .map_err(|_| "dossier du registre Epic inaccessible".to_string())?;
+    let temp = parent.join(format!(".installed-{}.tmp", std::process::id()));
+    let bytes =
+        serde_json::to_vec_pretty(value).map_err(|_| "registre Epic illisible".to_string())?;
+    std::fs::write(&temp, bytes).map_err(|_| "registre Epic non enregistrable".to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(0o600));
+    }
+    std::fs::rename(&temp, path).map_err(|_| "registre Epic non enregistrable".to_string())
+}
+
+fn seed_one(engine: &EpicRuntime, legacy: &LegacyInstall) -> Result<(), String> {
+    let paths = engine.provider().api().config().paths.clone();
+    let registry_path = paths.registry();
+    let mut registry = registry_value(&registry_path);
+    if registry["games"]
+        .get(&legacy.app_name)
+        .is_some_and(|entry| entry.is_object())
+    {
+        return Ok(());
+    }
+    let game = engine
+        .block_on(async { engine.provider().api().game(&legacy.app_name).await })
+        .map_err(friendly)?;
+    let executable = legacy
+        .install_exe
+        .as_deref()
+        .and_then(|path| path.strip_prefix(&legacy.install_path).ok())
+        .map(|path| path.to_string_lossy().replace('\\', "/"))
+        .filter(|path| !path.is_empty())
+        .or_else(|| {
+            legacy
+                .install_exe
+                .as_deref()
+                .and_then(Path::file_name)
+                .map(|name| name.to_string_lossy().to_string())
+        })
+        .unwrap_or_default();
+    let install_root = legacy
+        .install_root
+        .clone()
+        .or_else(|| legacy.install_path.parent().map(Path::to_path_buf))
+        .unwrap_or_else(|| legacy.install_path.clone());
+    let now = crate::config::now_ts();
+    let entry = json!({
+        "app_name": &legacy.app_name,
+        "title": &legacy.title,
+        "install_path": &legacy.install_path,
+        "install_root": install_root,
+        "version": game.version("Windows").unwrap_or_default(),
+        "platform": "Windows",
+        "executable": executable,
+        "install_size": 0,
+        "can_run_offline": game.can_run_offline(),
+        "requires_ot": game.requires_ownership_token(),
+        "save_path": &legacy.save_path,
+        "manifest_path": legacy.install_path.join(".epicdl/manifest.bin"),
+        "base_urls": &game.base_urls,
+        "launch_parameters": "",
+        "namespace": game.namespace().unwrap_or_default(),
+        "catalog_item_id": game.catalog_item_id().unwrap_or_default(),
+        "deployment_id": &game.deployment_id,
+        "installed_at": now,
+        "updated_at": now,
+    });
+    registry["games"][&legacy.app_name] = entry;
+    write_registry(&registry_path, &registry)
+}
+
+/// Enregistre les installations faites par Legendary avant la migration. Sans
+/// cela, epicdl refuserait de lancer un jeu pourtant présent sur le disque.
+pub fn seed_installed(legacy: &[LegacyInstall]) {
+    let Ok(engine) = engine() else {
+        return;
+    };
+    for install in legacy {
+        let _ = seed_one(engine, install);
+    }
+}
+
+pub fn launch_parameters(
+    app_name: &str,
+    legacy: Option<&LegacyInstall>,
+) -> Result<EpicLaunchParameters, String> {
+    let engine = engine()?;
+    if let Some(legacy) = legacy {
+        let _ = seed_one(engine, legacy);
+    }
+    let parameters = engine
+        .block_on(
+            engine
+                .provider()
+                .launch_parameters(app_name, false, Vec::new()),
+        )
+        .map_err(friendly)?;
+    Ok(EpicLaunchParameters {
+        game_parameters: parameters.game_parameters,
+        egl_parameters: parameters.egl_parameters,
+    })
+}
+
+/// Résultat lisible d'une synchronisation cloud Epic.
+#[derive(Debug, Clone, Default)]
+pub struct CloudOutcome {
+    pub action: String,
+    pub local_timestamp: Option<i64>,
+    pub cloud_timestamp: Option<i64>,
+    pub cloud_manifest: Option<String>,
+    pub backup_path: Option<PathBuf>,
+    pub files_uploaded: usize,
+    pub files_downloaded: usize,
+    pub bytes: u64,
+}
+
+impl CloudOutcome {
+    fn from_report(report: SaveSyncReport) -> Self {
+        Self {
+            action: report.action,
+            local_timestamp: report.local_timestamp,
+            cloud_timestamp: report.cloud_timestamp,
+            cloud_manifest: report.cloud_manifest,
+            backup_path: report.backup_path,
+            files_uploaded: report.files_uploaded,
+            files_downloaded: report.files_downloaded,
+            bytes: report.bytes,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CloudDirection {
+    Both,
+    DownloadOnly,
+    UploadOnly,
+    ForceDownload,
+}
+
+fn save_options(
+    app_name: &str,
+    save_path: Option<&Path>,
+    wine_prefix: Option<&Path>,
+    direction: CloudDirection,
+    dry_run: bool,
+) -> SaveSyncOptions {
+    SaveSyncOptions {
+        app_name: app_name.to_string(),
+        wine_prefix: wine_prefix.map(Path::to_path_buf),
+        save_path: save_path.map(Path::to_path_buf),
+        force_upload: direction == CloudDirection::UploadOnly,
+        force_download: direction == CloudDirection::ForceDownload,
+        backup: true,
+        dry_run,
+    }
+}
+
+fn run_sync(engine: &EpicRuntime, options: SaveSyncOptions) -> Result<CloudOutcome, String> {
+    engine
+        .block_on(
+            engine
+                .provider()
+                .sync_saves(options, Arc::new(|_| {}), CancelToken::new()),
+        )
+        .map(CloudOutcome::from_report)
+        .map_err(friendly)
+}
+
+/// Synchronisation cloud. `DownloadOnly` ne remonte jamais la copie locale :
+/// un essai à blanc décide d'abord si le cloud est réellement plus récent.
+pub fn sync_saves(
+    app_name: &str,
+    save_path: Option<&Path>,
+    wine_prefix: Option<&Path>,
+    direction: CloudDirection,
+) -> Result<CloudOutcome, String> {
+    let engine = engine()?;
+    match direction {
+        CloudDirection::UploadOnly | CloudDirection::ForceDownload => run_sync(
+            engine,
+            save_options(app_name, save_path, wine_prefix, direction, false),
+        ),
+        CloudDirection::DownloadOnly => {
+            let preview = run_sync(
+                engine,
+                save_options(app_name, save_path, wine_prefix, direction, true),
+            )?;
+            if preview.action == "download" {
+                run_sync(
+                    engine,
+                    save_options(
+                        app_name,
+                        save_path,
+                        wine_prefix,
+                        CloudDirection::ForceDownload,
+                        false,
+                    ),
+                )
+            } else {
+                Ok(preview)
+            }
+        }
+        CloudDirection::Both => run_sync(
+            engine,
+            save_options(app_name, save_path, wine_prefix, direction, false),
+        ),
+    }
+}
+
+/// Essai à blanc utilisé pour détecter un vrai conflit avant toute écriture.
+pub fn preview_saves(
+    app_name: &str,
+    save_path: Option<&Path>,
+    wine_prefix: Option<&Path>,
+) -> Result<CloudOutcome, String> {
+    let engine = engine()?;
+    run_sync(
+        engine,
+        save_options(app_name, save_path, wine_prefix, CloudDirection::Both, true),
+    )
+}
+
+pub fn overlay_status(prefix: Option<&Path>) -> Result<epicdl::overlay::OverlayStatus, String> {
+    let config = Config::discover().map_err(friendly)?;
+    Ok(epicdl::overlay::status(&config, prefix))
+}
+
+pub fn install_overlay(
+    progress: Arc<Mutex<InstallProgress>>,
+    cancel: Arc<AtomicBool>,
+) -> Result<PathBuf, String> {
+    let engine = engine()?;
+    let (token, done) = cancel_bridge(cancel);
+    let result = engine
+        .block_on(
+            engine
+                .provider()
+                .install_overlay(None, progress_sink(progress), token),
+        )
+        .map_err(friendly);
+    done.store(true, Ordering::Relaxed);
+    result
+}
+
+pub fn enable_overlay(prefix: &Path) -> Result<PathBuf, String> {
+    let engine = engine()?;
+    engine
+        .block_on(async { engine.provider().enable_overlay(prefix) })
+        .map_err(friendly)
+}
+
+/// Fusionne la bibliothèque Epic rafraîchie avec l'état local. Une
+/// installation présente sur le disque reste installée même si epicdl ne la
+/// connaît pas encore (migration depuis Legendary).
+pub fn merge_epic_with_verified_installs(
+    existing: &[ProviderGame],
+    refreshed_owned: &[ProviderGame],
+    verified_installed: &[ProviderGame],
+) -> Vec<ProviderGame> {
+    let refreshed = refreshed_owned.iter().map(|incoming| {
+        let mut game = incoming.clone();
+        if let Some(previous) = existing
+            .iter()
+            .find(|previous| previous.key == incoming.key)
+        {
+            if previous.install_state == InstallState::Installed
+                && previous
+                    .install_path
+                    .as_ref()
+                    .is_some_and(|path| path.is_dir())
+            {
+                game.install_state = InstallState::Installed;
+                game.install_path = previous.install_path.clone();
+            } else if matches!(
+                previous.install_state,
+                InstallState::Installing | InstallState::Queued
+            ) {
+                game.install_state = previous.install_state;
+                game.install_path = previous.install_path.clone();
+            }
+            let mut custom_paths = previous.custom_save_paths.clone();
+            for path in &game.custom_save_paths {
+                if !custom_paths.contains(path) {
+                    custom_paths.push(path.clone());
+                }
+            }
+            game.custom_save_paths = custom_paths;
+            if game.quark_game_id.is_none() {
+                game.quark_game_id = previous.quark_game_id.clone();
+            }
+            if game.cover_url.is_none() {
+                game.cover_url = previous.cover_url.clone();
+            }
+            if game.install_exe.is_none() {
+                game.install_exe = previous.install_exe.clone();
+            }
+            if game.install_root.is_none() {
+                game.install_root = previous.install_root.clone();
+            }
+            if game.capabilities.achievements == CapabilityState::Unknown {
+                game.capabilities.achievements = previous.capabilities.achievements.clone();
+            }
+            if game.capabilities.cloud_saves == CapabilityState::Unknown {
+                game.capabilities.cloud_saves = previous.capabilities.cloud_saves.clone();
+            }
+        }
+        game
+    });
+    let mut merged: Vec<ProviderGame> = existing
+        .iter()
+        .filter(|game| game.key.provider != Provider::Epic)
+        .cloned()
+        .collect();
+    for game in refreshed {
+        if let Some(previous) = merged.iter_mut().find(|previous| previous.key == game.key) {
+            *previous = game;
+        } else {
+            merged.push(game);
+        }
+    }
+    for installed in verified_installed {
+        if let Some(previous) = merged
+            .iter_mut()
+            .find(|previous| previous.key == installed.key)
+        {
+            let mut custom_paths = previous.custom_save_paths.clone();
+            for path in &installed.custom_save_paths {
+                if !custom_paths.contains(path) {
+                    custom_paths.push(path.clone());
+                }
+            }
+            let quark_game_id = previous.quark_game_id.clone();
+            *previous = installed.clone();
+            previous.custom_save_paths = custom_paths;
+            if previous.quark_game_id.is_none() {
+                previous.quark_game_id = quark_game_id;
+            }
+        } else {
+            merged.push(installed.clone());
+        }
+    }
+    merged
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn une_reponse_epicdl_se_projette_sur_le_modele_quark() {
+        let raw = json!({
+            "key": {"provider": "epic", "product_id": "App"},
+            "title": "Un jeu",
+            "owned": true,
+            "install_path": "/games/App",
+            "install_root": "/games",
+            "custom_save_paths": [],
+            "install_state": "installed",
+            "cover_url": "https://cdn/cover.jpg",
+            "install_exe": "/games/App/Game.exe",
+            "capabilities": {
+                "achievements": {"state": "supported"},
+                "cloud_saves": {"state": "unsupported", "reason": "none"}
+            }
+        });
+        let game: QuarkProviderGame = serde_json::from_value(raw).unwrap();
+        let converted = convert(game);
+        assert_eq!(converted.key.provider, Provider::Epic);
+        assert_eq!(converted.install_state, InstallState::Installed);
+        assert_eq!(
+            converted.capabilities.achievements,
+            CapabilityState::Supported
+        );
+        assert_eq!(
+            converted.capabilities.cloud_saves,
+            CapabilityState::Unsupported("none".to_string())
+        );
+    }
+
+    #[test]
+    fn le_chemin_de_session_legacy_reste_lu_sans_runtime() {
+        let path = legacy_session_path();
+        assert!(path.ends_with("legendary/user.json") || path.ends_with("user.json"));
+    }
+
+    #[test]
+    fn une_installation_legendary_reste_installee_apres_la_migration() {
+        let root = std::env::temp_dir().join(format!(
+            "quark-epic-merge-{}-{}",
+            std::process::id(),
+            crate::config::now_ts()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let key = ProviderGameKey {
+            provider: Provider::Epic,
+            product_id: "App".to_string(),
+        };
+        let previous = ProviderGame {
+            key: key.clone(),
+            title: "Un jeu".to_string(),
+            owned: true,
+            install_path: Some(root.clone()),
+            install_state: InstallState::Installed,
+            install_exe: Some(root.join("Game.exe")),
+            quark_game_id: Some("q1".to_string()),
+            ..ProviderGame::default()
+        };
+        let refreshed = ProviderGame {
+            key,
+            title: "Un jeu".to_string(),
+            owned: true,
+            install_state: InstallState::NotInstalled,
+            ..ProviderGame::default()
+        };
+        let merged = merge_epic_with_verified_installs(&[previous], &[refreshed], &[]);
+        assert_eq!(merged[0].install_state, InstallState::Installed);
+        assert_eq!(merged[0].quark_game_id.as_deref(), Some("q1"));
+        let _ = std::fs::remove_dir_all(root);
+    }
+}

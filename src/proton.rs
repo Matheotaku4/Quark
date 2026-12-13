@@ -555,24 +555,31 @@ pub fn launch_env(game: &Game) -> Vec<(String, String)> {
     out
 }
 
-/// Applique le backend de synchronisation Wine choisi pour le jeu.
+/// Applique les backends de synchronisation Wine cochés pour le jeu.
 ///
 /// Les variables sont posées après celles du jeu : le choix explicite de
 /// l'interface gagne sur une variable héritée ou copiée. Proton 11 utilise
-/// ntsync par défaut ; `PROTON_NO_NTSYNC` le désactive pour forcer fsync/esync.
+/// ntsync par défaut ; `PROTON_NO_NTSYNC` le désactive quand seuls esync et/ou
+/// fsync sont demandés. Plusieurs backends peuvent coexister : Proton choisit
+/// alors celui qu'il sait initialiser en premier.
 fn apply_wine_sync(env: &mut Vec<(String, String)>, sync: WineSync) {
-    let vars: &[(&str, &str)] = match sync {
-        WineSync::Auto => return,
-        WineSync::Esync => &[
-            ("WINEESYNC", "1"),
-            ("PROTON_NO_FSYNC", "1"),
-            ("PROTON_NO_NTSYNC", "1"),
-        ],
-        WineSync::Fsync => &[("WINEFSYNC", "1"), ("PROTON_NO_NTSYNC", "1")],
-        WineSync::Ntsync => &[("PROTON_USE_NTSYNC", "1")],
-    };
+    if sync.is_auto() {
+        return;
+    }
+    let mut vars: Vec<(&str, &str)> = Vec::new();
+    if sync.esync {
+        vars.push(("WINEESYNC", "1"));
+    }
+    if sync.fsync {
+        vars.push(("WINEFSYNC", "1"));
+    }
+    if sync.ntsync {
+        vars.push(("PROTON_USE_NTSYNC", "1"));
+    } else if sync.esync || sync.fsync {
+        vars.push(("PROTON_NO_NTSYNC", "1"));
+    }
     for (name, value) in vars {
-        let entry = ((*name).to_string(), (*value).to_string());
+        let entry = (name.to_string(), value.to_string());
         match env
             .iter_mut()
             .find(|(key, _)| key.eq_ignore_ascii_case(name))
@@ -657,6 +664,9 @@ fn resolve_with_extra(
     // installer en plus du paquet MangoHud.
     if game.launch.mangohud {
         env.push(("MANGOHUD".to_string(), "1".to_string()));
+        if let Some(config) = game.launch.mangohud_options.config() {
+            env.push(("MANGOHUD_CONFIG".to_string(), config));
+        }
         extras.push("MangoHud".to_string());
     }
 
@@ -670,9 +680,13 @@ fn resolve_with_extra(
     }
 
     apply_wine_sync(&mut env, game.launch.wine_sync);
-    if game.launch.wine_sync != WineSync::Auto {
-        extras.push(game.launch.wine_sync.as_str().to_uppercase());
-    }
+    extras.extend(
+        game.launch
+            .wine_sync
+            .labels()
+            .into_iter()
+            .map(str::to_string),
+    );
 
     if !want_proton {
         if game.umu {
@@ -1132,20 +1146,16 @@ mod tests {
         let mut game = jeu_binaire(&dir);
         let settings = Settings::default();
 
-        game.launch.wine_sync = WineSync::Esync;
+        game.launch.wine_sync = WineSync::esync();
         let resolu = resolve_with(&game, &settings, &[], Tools::default()).unwrap();
         assert_eq!(valeur(&resolu.spec.env, "WINEESYNC").as_deref(), Some("1"));
-        assert_eq!(
-            valeur(&resolu.spec.env, "PROTON_NO_FSYNC").as_deref(),
-            Some("1")
-        );
         assert_eq!(
             valeur(&resolu.spec.env, "PROTON_NO_NTSYNC").as_deref(),
             Some("1")
         );
         assert!(resolu.extras.contains(&"ESYNC".to_string()));
 
-        game.launch.wine_sync = WineSync::Fsync;
+        game.launch.wine_sync = WineSync::fsync();
         let resolu = resolve_with(&game, &settings, &[], Tools::default()).unwrap();
         assert_eq!(valeur(&resolu.spec.env, "WINEFSYNC").as_deref(), Some("1"));
         assert_eq!(
@@ -1154,7 +1164,7 @@ mod tests {
         );
         assert!(resolu.extras.contains(&"FSYNC".to_string()));
 
-        game.launch.wine_sync = WineSync::Ntsync;
+        game.launch.wine_sync = WineSync::ntsync();
         let resolu = resolve_with(&game, &settings, &[], Tools::default()).unwrap();
         assert_eq!(
             valeur(&resolu.spec.env, "PROTON_USE_NTSYNC").as_deref(),
@@ -1162,7 +1172,22 @@ mod tests {
         );
         assert!(resolu.extras.contains(&"NTSYNC".to_string()));
 
-        game.launch.wine_sync = WineSync::Auto;
+        // Plusieurs backends : les variables sont toutes posées.
+        game.launch.wine_sync = WineSync {
+            esync: true,
+            fsync: true,
+            ntsync: true,
+        };
+        let resolu = resolve_with(&game, &settings, &[], Tools::default()).unwrap();
+        for (name, value) in [
+            ("WINEESYNC", "1"),
+            ("WINEFSYNC", "1"),
+            ("PROTON_USE_NTSYNC", "1"),
+        ] {
+            assert_eq!(valeur(&resolu.spec.env, name).as_deref(), Some(value));
+        }
+
+        game.launch.wine_sync = WineSync::none();
         let resolu = resolve_with(&game, &settings, &[], Tools::default()).unwrap();
         assert!(valeur(&resolu.spec.env, "WINEESYNC").is_none());
         assert!(valeur(&resolu.spec.env, "WINEFSYNC").is_none());
@@ -1180,6 +1205,9 @@ mod tests {
 
         let resolu = resolve_with(&game, &Settings::default(), &[], Tools::default()).unwrap();
         assert_eq!(valeur(&resolu.spec.env, "MANGOHUD").as_deref(), Some("1"));
+        let config = valeur(&resolu.spec.env, "MANGOHUD_CONFIG").unwrap_or_default();
+        assert!(config.contains("fps"));
+        assert!(config.contains("gpu_stats"));
         assert_eq!(
             valeur(&resolu.spec.env, "__NV_PRIME_RENDER_OFFLOAD").as_deref(),
             Some("1")

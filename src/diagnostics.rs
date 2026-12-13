@@ -248,13 +248,6 @@ fn tool(id: &str, label: &str, program: &str, managed: Option<ManagedToolId>) ->
 
 fn tool_report() -> (Vec<DoctorTool>, Vec<DoctorProton>) {
     let tools = vec![
-        tool("python3", "python3", "python3", None),
-        tool(
-            "legendary",
-            "Legendary",
-            "legendary",
-            Some(ManagedToolId::Legendary),
-        ),
         tool("gogdl", "gogdl", "gogdl", Some(ManagedToolId::Gogdl)),
         tool(
             "ludusavi",
@@ -312,8 +305,8 @@ fn provider_report(settings: &Settings, tools: &[DoctorTool]) -> Vec<DoctorProvi
         },
         DoctorProvider {
             id: "epic".to_string(),
-            configured: found("legendary"),
-            detail: "outil Legendary".to_string(),
+            configured: super::providers::epic_bridge::is_logged_in(),
+            detail: "moteur epicdl intégré".to_string(),
         },
         DoctorProvider {
             id: "gog".to_string(),
@@ -358,7 +351,7 @@ mod tests {
         assert_eq!(report.app, "Quark");
         assert_eq!(report.version, env!("CARGO_PKG_VERSION"));
         assert!(!report.tools.is_empty());
-        assert!(report.tools.iter().any(|tool| tool.id == "python3"));
+        assert!(report.tools.iter().any(|tool| tool.id == "gogdl"));
         assert!(report.render_text().contains("Quark"));
         assert!(report.to_json().is_ok());
     }

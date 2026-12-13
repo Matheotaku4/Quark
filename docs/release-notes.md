@@ -1,57 +1,75 @@
-# Quark 2.9.0 — screenshot gallery, a lighter library and tray at login
+# Quark 3.0.0 — native Epic, unified settings and a real download queue
 
 <!-- release-gallery:start -->
 <!-- release-gallery:end -->
 
-## A gallery for F12 captures
+## Epic without Legendary
 
-Each game page now has a **Screenshots** tab. Quark lists the PNG files that F12
-saved for that game, newest first, with their date. The gallery shows 24 images
-per page, so a long capture history stays readable.
+Quark now ships its own Epic engine. `epicdl` is a native Rust client, built into
+Quark: sign-in, owned library, install, update, launch parameters, cloud saves,
+achievements, playtime and the EOS overlay all run in the same process.
 
-Click an image to view it full size. Two buttons open it in the system image
-viewer or delete it after a confirmation. A new capture taken during a game
-appears in the tab without a restart.
+What changes for you:
 
-## A lighter library, with measured limits
+- No Python, no zipapp and no `Legendary` download. The Epic tool is not listed
+  in **Stores & tools** because there is nothing to install.
+- Your existing session is imported on first use, so you do not sign in again.
+- Games installed by Quark 2.x are adopted from their current folder. A verify
+  or repair needs the manifest that a new download writes.
+- Installs report real bytes, speed and ETA, and Cancel stops the download
+  cleanly instead of killing a process mid-write.
 
-Above 300 games, the library list now renders only the visible rows. The scroll
-bar keeps the full height and the selection stays reachable, but the page no
-longer creates thousands of buttons and images at once. A 600-game demo is part
-of the performance check.
+## One place for every setting
 
-A new CI workflow measures the promise that Quark stays light:
+The game page is now the entry point for all settings: game, artwork, MangoHud,
+launch options, saves, DLLs and global defaults. The separate settings search is
+gone; the tabs replace it.
 
-- time to the first image;
-- time to open a game page;
-- idle resident memory of the process tree;
-- number of rendered list rows for 600 games.
+**MangoHud** has its own tab with presets, position, font, opacity, toggle key,
+FPS limit, colours and GPU/CPU/battery/network indicators. The generated
+`MANGOHUD_CONFIG` is shown before you save.
 
-The thresholds live in the code: 6 s for the first image, 500 ms to open a game
-page, 400 MB of idle memory and 120 rendered rows for 600 games. A dedicated
-workflow runs the app under Xvfb on every push to `main` and every pull request,
-and fails when a limit is crossed.
+**Wine sync** is three independent switches: ESYNC, FSYNC and NTSYNC. Use one,
+two, all or none. With none, Quark leaves the choice to Proton.
 
-## Start at login without the WebView
+## A persistent download queue
 
-**Settings → Notification area** now offers **Open Quark at login**. Quark writes
-a standard XDG Autostart entry that runs `quark --tray`.
+Installs and updates go through one queue instead of three parallel downloads.
+One job runs at a time. You can pause, resume, cancel and change priority, and
+the queue survives a restart.
 
-At login, only the notification icon starts. No window and no WebView are
-created, so the idle memory stays low. Left click or **Open Quark** builds the
-window with the same code as a normal start, and the tray menu already lists the
-five recent games. If the desktop has no notification area, Quark opens its
-window instead.
+Epic and GOG games now show **Update** instead of **Play** when the installed
+build is older than the published build. Quark checks on demand or after a
+library sync.
 
-## gamescope presets
+When an Epic or GOG download starts, Quark suggests the closest Steam page and
+the matching artwork. You can accept it, choose another candidate or skip it.
+After a game already played is added, recent Ludusavi backups are offered for
+restore.
 
-The game launch settings have a preset row: **Deck 1280×800**, **40 Hz**,
-**90 Hz**, **HDR** and **VRR**. Each preset turns gamescope on and changes only
-its own fields. The values stay editable below the row.
+## Cloud saves ask before they replace anything
 
-HDR and VRR are also separate switches for a game and in **Settings → Game
-defaults**. They add `--hdr-enabled` and `--adaptive-sync` to the gamescope
-command line.
+A real conflict means the local copy and the cloud copy both changed since the
+last sync. Quark then offers three choices:
+
+- keep the local copy and upload it;
+- take the cloud copy;
+- keep both: a local snapshot is written first, then the cloud copy is applied.
+
+The snapshot lives in `~/.local/share/quark/save-conflicts/<game>/<timestamp>`.
+
+## Big Picture
+
+The controller mode now reaches stores, downloads, updates and settings from the
+same menu, so you can install, update and launch without a keyboard.
+
+## Under the hood
+
+- GOG uses `gogdl-quarked`, a static Rust binary. Old `gogdl.pyz` files are
+  still recognized.
+- The Epic session is stored with mode `0600` in `~/.config/epicdl/session.json`.
+- The Epic install registry is `~/.local/share/epicdl/installed.json`.
+- `~/.config/quark/legendary/user.json` is kept only for the first migration.
 
 ## Downloads
 

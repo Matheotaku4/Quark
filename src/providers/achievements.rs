@@ -1,10 +1,10 @@
 //! Succès communs aux boutiques, et succès rapportés par une session de jeu.
 //!
-//! Epic (`legendary achievements --json`) et GOG (`gameplay.gog.com`) publient
-//! des listes différentes mais la même information utile : un identifiant, un
-//! nom, une description et une date de déblocage. Ce module donne une forme
-//! unique aux deux, plus la fusion des succès envoyés pendant une partie par le
-//! pont local (`QUARK_ACHIEVEMENTS_URL`).
+//! Epic (`epicdl`, dans le processus de Quark) et GOG (`gameplay.gog.com`)
+//! publient des listes différentes mais la même information utile : un
+//! identifiant, un nom, une description et une date de déblocage. Ce module
+//! donne une forme unique aux deux, plus la fusion des succès envoyés pendant
+//! une partie par le pont local (`QUARK_ACHIEVEMENTS_URL`).
 
 use super::model::Provider;
 use serde::{Deserialize, Serialize};

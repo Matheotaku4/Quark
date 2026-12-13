@@ -54,8 +54,8 @@ repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
 - **One library.** Local and store games share covers, hero images, logos,
   notes, favorites, tags, playtime and statistics. A game can have several
   installations without appearing twice.
-- **Epic Games, GOG and itch.io.** Legendary manages Epic, gogdl manages GOG
-  and itch.io uses a personal API key. Steam store discovery and metadata
+- **Epic Games, GOG and itch.io.** The built-in `epicdl` client manages Epic,
+  gogdl manages GOG and itch.io uses a personal API key. Steam store discovery and metadata
   search stay available without a Steam account. Passwords never pass through
   Quark; only the tokens written by those tools stay on the machine.
 - **Proton without command lines.** Per-game runtime, prefix, GameMode,

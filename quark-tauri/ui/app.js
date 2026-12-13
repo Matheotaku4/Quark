@@ -159,7 +159,7 @@ function palItems() {
   const q = norm(app.pal.q.trim());
   const games = app.data.games.filter((g) => !q || norm(g.name).includes(q)).sort((a, b) => (b.lastPlayed || 0) - (a.lastPlayed || 0)).slice(0, 8).map((g) => ({ label: g.name, hint: rel(g.lastPlayed), go: () => { app.view = "library"; renderAll(); select(g.id); }, play: g.id }));
   const providerGames = (app.pv?.data?.games || []).filter((g) => !q || norm(g.title).includes(q)).slice(0, 6).map((g) => ({ label: g.title, hint: PV_LABEL[g.provider] || g.provider, icon: "grid", action: true, go: () => { app.pv.q = g.title; app.pv.provider = ""; app.view = "mygames"; renderAll(); } }));
-  const actions = [[t("add.title"), addModal, "plus"], [t("settings.title"), () => setView("settings"), "gear"], [t("x.home"), () => setView("home"), "home"], [t("nav.library"), () => setView("library"), "grid"], ...(app.pal.q.trim().length >= 2 ? [[t("web.title"), () => webSearchModal(app.pal.q.trim()), "search"]] : [])].filter(([l]) => !q || norm(l).includes(q)).map(([label, go, icon]) => ({ label, hint: "", go, icon, action: true }));
+  const actions = [[t("add.title"), addModal, "plus"], [t("settings.title"), () => setView("settings"), "gear"], [t("pv.transfers"), () => transfersModal(), "download"], [t("x.home"), () => setView("home"), "home"], [t("nav.library"), () => setView("library"), "grid"], ...(app.pal.q.trim().length >= 2 ? [[t("web.title"), () => webSearchModal(app.pal.q.trim()), "search"]] : [])].filter(([l]) => !q || norm(l).includes(q)).map(([label, go, icon]) => ({ label, hint: "", go, icon, action: true }));
   return [...games, ...providerGames, ...actions];
 }
 function palList() {
@@ -245,7 +245,7 @@ document.addEventListener("click", (e) => {
   const tb = e.target.closest("[data-tab]"); if (tb) { app.tab = tb.dataset.tab; $$(".tabs [data-tab]").forEach((b) => b.classList.toggle("on", b === tb)); const g = game(app.sel); g && renderTab(g); }
   const mr = e.target.closest("[data-mods-refresh]"); if (mr) { const g = game(app.sel); if (g) { mr.disabled = true; loadMods(g, true); } }
   const mi = e.target.closest("[data-mods-install]"); if (mi) { installMod(mi.dataset.modsInstall); return; }
-  const st = e.target.closest("[data-stab]"); if (st) { app.stab = st.dataset.stab; app.sq = ""; renderSheet(); $("#sheet").scrollTop = 0; }
+  const st = e.target.closest("[data-stab]"); if (st) { app.stab = st.dataset.stab; renderSheet(); $("#sheet").scrollTop = 0; }
   const th = e.target.closest("[data-theme]"); if (th) run(async () => { await cfgSet({ theme: th.dataset.theme }); renderSheet(); });
   const nx = e.target.closest("[data-nexus-key]"); if (nx) { e.preventDefault(); return nexusKeyModal(); }
   const o = e.target.closest("[data-open]"); if (o && o.dataset.open) run(() => invoke("open_url", { target: o.dataset.open }));
@@ -496,6 +496,7 @@ async function boot() {
     launchHelpModal(failure);
   });
   await listen("quark://notice", (e) => toast(e.payload.message, !!e.payload.error));
+  await listen("quark://cloud-conflict", (e) => cloudConflictModal(e.payload.id, e.payload.message));
   await listen("quark://screenshot-saved", (e) => {
     toast(t("toast.screenshot", { path: e.payload.path }));
     if (e.payload.id && app.sel === e.payload.id && app.tab === "shots") {
