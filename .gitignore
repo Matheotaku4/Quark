@@ -1,5 +1,8 @@
 /target
 
+# Archives oubliées à la racine (ex. achievements.zip en 3.0.x)
+/*.zip
+
 # Rendus de controle de l'interface (quark --ui)
 artifacts/
 
