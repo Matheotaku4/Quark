@@ -597,7 +597,38 @@ impl GogAdapter {
 }
 
 /// Taille annoncée par `gogdl info`, quand gogdl la publie.
+///
+/// gogdl range les tailles par langue (`*` puis `en-US`) et publie aussi des
+/// tailles de fichiers dans `dlcs` ou `builds`. Lire le premier `size` venu
+/// affichait des valeurs de quelques octets ; on additionne ici les tailles
+/// disque des dépôts universel et anglais, les seuls téléchargés par Quark.
 pub fn install_size_from_info(text: &str) -> Option<u64> {
+    if let Some(size) = super::first_json_value(text).and_then(|root| root.get("size").cloned())
+        && let Some(map) = size.as_object()
+    {
+        let disk = |key: &str| -> Option<u64> {
+            let entry = map.get(key)?;
+            ["disk_size", "download_size"]
+                .iter()
+                .find_map(|field| entry.get(*field).and_then(serde_json::Value::as_u64))
+        };
+        let total = disk("*").unwrap_or(0) + disk("en-US").unwrap_or(0);
+        if total > 0 {
+            return Some(total);
+        }
+        let best = map
+            .values()
+            .filter_map(|entry| {
+                ["disk_size", "download_size"]
+                    .iter()
+                    .find_map(|field| entry.get(*field).and_then(serde_json::Value::as_u64))
+            })
+            .max()
+            .unwrap_or(0);
+        if best > 0 {
+            return Some(best);
+        }
+    }
     super::install_size_from_json(text)
 }
 
@@ -778,6 +809,11 @@ pub fn find_install_folder(
 /// refuser un jeu complet dont une tâche `game` secondaire n'a pas été
 /// téléchargée : on retient alors le dossier qui porte le manifeste et on
 /// explique ce qui manque, au lieu de perdre l'installation.
+///
+/// gogdl 1.x n'écrit pas `goggame-<id>.info` dans le dossier du jeu : après
+/// une sortie 0, le dossier qu'il a créé est l'installation. On l'accepte donc
+/// quand il existe, qu'il contient des fichiers et qu'aucune reprise n'est en
+/// cours. Le manifeste est écrit ensuite par [`write_install_manifest`].
 pub fn resolve_install_path_after_install(
     destination: &Path,
     folder_hint: &str,
@@ -786,10 +822,121 @@ pub fn resolve_install_path_after_install(
     if let Some(path) = resolve_install_path(destination, folder_hint, product_id) {
         return Ok((path, None));
     }
-    let path = find_install_folder(destination, folder_hint, product_id)
-        .ok_or_else(|| "gogdl a terminé sans dossier d'installation complet.".to_string())?;
-    let reason = incomplete_reason(&path, product_id);
-    Ok((path, Some(reason)))
+    if let Some(path) = gogdl_install_folder(destination, folder_hint) {
+        let reason = find_info_file(&path, product_id)
+            .map(|_| incomplete_reason(&path, product_id))
+            .filter(|reason| !reason.is_empty());
+        return Ok((path, reason));
+    }
+    Err("gogdl a terminé sans dossier d'installation complet.".to_string())
+}
+
+/// Dossier créé par gogdl après un téléchargement réussi. On vérifie d'abord le
+/// nom publié par `gogdl info`, puis la destination elle-même, puis un unique
+/// sous-dossier non vide. Les dossiers d'installeurs redistribuables ne
+/// comptent jamais.
+fn gogdl_install_folder(destination: &Path, folder_hint: &str) -> Option<PathBuf> {
+    let hint = Path::new(folder_hint);
+    let mut candidates = Vec::new();
+    if !folder_hint.trim().is_empty() && !hint.is_absolute() && hint.components().count() == 1 {
+        candidates.push(destination.join(hint));
+    }
+    // La destination seule n'est jamais retenue par ce chemin : elle contient
+    // les autres jeux installés. gogdl ajoute le nom publié par `info`, et le
+    // secours ci-dessous couvre un nom légèrement différent.
+    if let Some(path) = candidates.iter().find(|path| gogdl_folder_ok(path)) {
+        return Some(path.clone());
+    }
+    let mut children: Vec<PathBuf> = std::fs::read_dir(destination)
+        .ok()?
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.is_dir()
+                && path
+                    .file_name()
+                    .is_some_and(|name| !is_installer_folder(&name.to_string_lossy()))
+        })
+        .collect();
+    children.sort();
+    let mut complete: Vec<PathBuf> = children
+        .into_iter()
+        .filter(|path| gogdl_folder_ok(path))
+        .collect();
+    (complete.len() == 1).then(|| complete.remove(0))
+}
+
+fn gogdl_folder_ok(dir: &Path) -> bool {
+    dir.is_dir() && !contains_partial_download(dir, 0) && contains_any_file(dir, 0)
+}
+
+fn contains_any_file(dir: &Path, depth: usize) -> bool {
+    if depth > 3 {
+        return false;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        let path = entry.path();
+        if path.is_dir() {
+            if !is_installer_folder(&name) && contains_any_file(&path, depth + 1) {
+                return true;
+            }
+        } else if path.is_file() {
+            return true;
+        }
+    }
+    false
+}
+
+/// Écrit le manifeste GOG absent après un téléchargement gogdl réussi.
+///
+/// Sans `goggame-<id>.info`, Quark ne peut ni vérifier une installation
+/// existante, ni comparer les builds pour les mises à jour. Le manifeste
+/// reprend le build publié et la tâche primaire réellement trouvée. Un
+/// manifeste déjà présent n'est jamais modifié et aucun fichier n'est écrit
+/// quand l'exécutable manque (le dossier reste alors utilisable, mais ne sera
+/// pas adopté comme complet au prochain démarrage).
+pub fn write_install_manifest(
+    dir: &Path,
+    product_id: &str,
+    title: &str,
+    info: &str,
+    executable: Option<&Path>,
+) -> Option<PathBuf> {
+    if find_info_file(dir, product_id).is_some() {
+        return None;
+    }
+    let relative = executable?
+        .strip_prefix(dir)
+        .ok()?
+        .to_string_lossy()
+        .replace('\\', "/");
+    if relative.is_empty() {
+        return None;
+    }
+    let mut root = serde_json::Map::new();
+    root.insert("gameId".into(), serde_json::json!(product_id));
+    root.insert("rootGameId".into(), serde_json::json!(product_id));
+    root.insert("name".into(), serde_json::json!(title));
+    if let Some(build) = build_id_from_info(info) {
+        root.insert("buildId".into(), serde_json::json!(build));
+    }
+    root.insert(
+        "playTasks".into(),
+        serde_json::json!([{
+            "type": "FileTask",
+            "path": relative,
+            "isPrimary": true,
+            "category": "game"
+        }]),
+    );
+    let path = dir.join(format!("goggame-{product_id}.info"));
+    let text = serde_json::to_string_pretty(&serde_json::Value::Object(root)).ok()?;
+    std::fs::write(&path, text).ok()?;
+    Some(path)
 }
 
 /// Ce qui empêche [`is_complete_gog_install`] d'accepter ce dossier, en clair.
@@ -1269,13 +1416,35 @@ mod tests {
     }
 
     #[test]
-    fn un_dossier_sans_manifeste_n_est_jamais_retenu() {
+    fn un_dossier_gogdl_sans_manifeste_est_accepte_puis_complete_par_quark() {
         let root = temp_root("sans-manifeste");
-        std::fs::create_dir_all(root.join("Jeu")).unwrap();
-        std::fs::write(root.join("Jeu/jeu.exe"), b"exe").unwrap();
-        assert!(resolve_install_path_after_install(&root, "Jeu", "123").is_err());
-        assert!(find_install_folder(&root, "", "123").is_none());
+        let game = root.join("Jeu");
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::write(game.join("jeu.exe"), b"exe").unwrap();
+        // Avant l'installation, un dossier sans manifeste n'est jamais adopté.
+        assert!(existing_install_path(&root, "Jeu", "123").is_none());
+        // gogdl 1.x sort en 0 sans écrire goggame-<id>.info : le dossier est
+        // accepté, sans faux avertissement sur un manifeste absent.
+        let (path, reason) = resolve_install_path_after_install(&root, "Jeu", "123").unwrap();
+        assert_eq!(path, game);
+        assert!(reason.is_none());
+        // Quark écrit le manifeste manquant pour les mises à jour.
+        let info = r#"{"buildId":"42","folder_name":"Jeu"}"#;
+        assert!(
+            write_install_manifest(&game, "123", "Jeu", info, Some(&game.join("jeu.exe")))
+                .is_some()
+        );
+        assert!(is_complete_install(&game, "123"));
+        assert_eq!(installed_build_id(&game, "123").as_deref(), Some("42"));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn la_taille_gog_suit_les_depots_et_ignore_les_fichiers_isoles() {
+        let info = r#"{"size":{"*":{"download_size":1000,"disk_size":4000},"en-US":{"download_size":500,"disk_size":1000}},"files":[{"size":203}],"dlcs":[{"size":{"*":{"disk_size":999999}}}]}"#;
+        assert_eq!(install_size_from_info(info), Some(5000));
+        let no_language = r#"{"size":{"*":{"download_size":44,"disk_size":44}}}"#;
+        assert_eq!(install_size_from_info(no_language), Some(44));
     }
 
     #[test]

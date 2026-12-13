@@ -1,7 +1,7 @@
 "use strict";
 // Navigation, bibliothèque (liste groupée / grille), fiche de jeu et accueil.
 
-const NAV = [["home", "x.home"], ["store", "x.store"], ["mygames", "x.mygames"], ["library", "nav.library"]];
+const NAV = [["home", "x.home"], ["store", "x.store"], ["mygames", "x.mygames"], ["library", "nav.library"], ["downloads", "pv.transfers"]];
 const ST_ORDER = ["playing", "backlog", "finished", "dropped", "none"];
 const SORTS = { name: (a, b) => a.name.localeCompare(b.name, locale()), recent: (a, b) => (b.lastPlayed || 0) - (a.lastPlayed || 0), added: (a, b) => b.addedAt - a.addedAt,
   playtime: (a, b) => b.playtimeSecs - a.playtimeSecs, favorites: (a, b) => (b.favorite - a.favorite) || (b.lastPlayed || 0) - (a.lastPlayed || 0) };
@@ -14,11 +14,11 @@ function srcLabel(g) {
 }
 
 function renderTop() {
-  $("#top-tabs").innerHTML = NAV.map(([k, l]) => `<button data-view="${k}" class="${app.view === k ? "on" : ""}">${esc(t(l))}</button>`).join("");
+  const activeDownloads = typeof QuarkQueue !== "undefined" && QuarkQueue.active();
+  $("#top-tabs").innerHTML = NAV.map(([k, l]) => `<button data-view="${k}" class="${app.view === k ? "on" : ""}">${esc(t(l))}${k === "downloads" && activeDownloads ? '<i class="pip"></i>' : ""}</button>`).join("");
   const grid = app.cfg.view === "grid", upd = app.upd && app.upd.newer;
   $("#top-right").innerHTML = `<button class="tb" data-act="proton" title="${esc(t("proton.title"))}">${ic("wine")}</button><button class="tb" data-act="toggle-view" title="${esc(t("x.view"))}">${ic(grid ? "list" : "grid")}</button>
     <button class="tb" data-act="add" title="${esc(t("x.add"))}">${ic("plus")}</button><button class="tb" data-act="palette" title="${esc(t("x.search"))}">${ic("search")}</button>
-    <button class="tb" data-act="transfers" title="${esc(t("pv.transfers"))}">${ic("download")}${(app.transfers.size || (typeof QuarkQueue !== "undefined" && QuarkQueue.active())) ? '<i class="pip"></i>' : ""}</button>
     <button class="tb" data-act="updates" title="${esc(t("x.updates"))}">${ic("down")}${upd ? '<i class="pip"></i>' : ""}</button>
     ${QuarkDeck.available() ? `<button class="tb${QuarkDeck.active() ? " on" : ""}" data-act="deck" title="${esc(t("deck.mode"))}">${ic("gamepad")}</button>` : ""}
     <button class="tb ${app.view === "settings" ? "on" : ""}" data-act="settings" title="${esc(t("settings.title"))}">${ic("gear")}</button><span class="vsep"></span>
@@ -719,6 +719,7 @@ function renderSheet() {
   if (v === "home") { el.innerHTML = renderHome(); providersLoad().catch(() => {}); return; }
   if (v === "store") { el.innerHTML = renderStore(); bindStore(); storeEnter(); return; }
   if (v === "mygames") { el.innerHTML = renderMyGames(); bindMyGames(); providersLoad(); return; }
+  if (v === "downloads") { el.innerHTML = renderDownloads(); paintQueueModal(); return; }
   if (document.body.classList.contains("grid") && !app.open) { el.innerHTML = renderGrid(); bindGridWidth(); return; }
   const g = game(app.sel);
   if (!g) {

@@ -140,10 +140,10 @@ input[type=checkbox]{accent-color:var(--accent);width:15px;height:15px}
 #toasts{position:fixed;right:18px;bottom:18px;z-index:70;display:grid;gap:8px}.toast{background:var(--surface-hover);border:1px solid var(--border);padding:10px 16px;border-radius:11px;max-width:380px}.toast.err{border-color:var(--danger);color:#ffb3b3}
 /* ---------- paramètres ---------- */
 .settings{display:grid;grid-template-columns:230px 1fr;min-height:100%;align-items:start;background:linear-gradient(90deg,color-mix(in srgb,var(--panel) 90%,transparent) 0 229px,var(--border) 229px 230px,transparent 230px)}
-.snav{padding:22px 14px;display:flex;flex-direction:column;gap:2px;border-right:1px solid var(--border);background:var(--panel);position:sticky;top:0;align-self:start;max-height:calc(100vh - 56px);overflow-y:auto}
-.snav input{margin-bottom:12px}.snav button{text-align:left;padding:9px 12px;border-radius:9px;color:var(--text-dim)}.snav button:hover{background:var(--surface)}.snav button.on{background:var(--surface-hover);color:var(--text)}
-.sbody{padding:26px 44px 60px;max-width:860px}.sbody h2{font:700 26px Archivo;letter-spacing:-.02em;margin-bottom:20px}
-.card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-lg);padding:18px 20px;margin-bottom:var(--space-4)}.card h3{margin-bottom:6px}
+.snav{padding:18px 11px;display:flex;flex-direction:column;gap:3px;border-right:1px solid var(--border);background:color-mix(in srgb,var(--panel) 86%,#060b12);position:sticky;top:0;align-self:start;max-height:calc(100vh - 56px);overflow-y:auto}
+.snav input{margin-bottom:12px}.snav button{display:flex;align-items:center;gap:9px;text-align:left;padding:9px 10px;border-radius:9px;border:1px solid transparent;color:var(--text-dim);font-size:12.5px}.snav button .ic{width:16px;height:16px;flex:none}.snav button:hover{background:var(--surface);color:var(--text)}.snav button.on{background:color-mix(in srgb,var(--accent) 14%,var(--surface));border-color:color-mix(in srgb,var(--accent) 38%,var(--border));color:var(--text)}.snav button.on .ic{color:var(--accent)}
+.sbody{padding:24px 34px 60px;max-width:880px}.sbody h2{display:flex;align-items:center;gap:10px;font:700 26px Archivo;letter-spacing:-.02em;margin-bottom:20px}.sbody h2 .ic{width:22px;height:22px;color:var(--accent)}
+.settings .card{background:var(--surface);border:1px solid var(--border);border-radius:13px;padding:16px 18px;margin-bottom:14px;box-shadow:0 1px 0 #ffffff05}.settings .card h3{font:600 15px Archivo;letter-spacing:-.01em;margin:0 0 10px;text-transform:none}
 .hint{color:var(--text-faint);font-size:13px;margin:6px 0 10px}
 .sw,.fl2{display:flex;justify-content:space-between;align-items:center;gap:24px;padding:11px 0;border-bottom:1px solid color-mix(in srgb,var(--border) 55%,transparent)}.card>:last-child{border-bottom:0}
 .sw small,.fl2 small{display:block;color:var(--text-faint);font-size:12px;font-weight:400}.sw.col{flex-direction:column;align-items:stretch}.fl2 input{max-width:290px}.card input[type=text],.card textarea,.modal input[type=text],.modal textarea{background:var(--surface-hover);border-color:var(--border)}.card input[type=text]:focus,.card textarea:focus,.modal input[type=text]:focus,.modal textarea:focus{border-color:var(--accent)}
@@ -185,6 +185,7 @@ input[type=checkbox]{accent-color:var(--accent);width:15px;height:15px}
 
 /* ---------- Mes jeux, comptes et outils ---------- */
 .mygames{padding:26px 34px 40px}
+.downloads{padding:26px 34px 40px;max-width:980px}.downloads .transfers{margin-top:18px}#top-tabs button .pip{top:11px;right:5px}
 .pvhero{display:flex;align-items:flex-end;justify-content:space-between;gap:24px;margin-bottom:18px}
 .pvhero h2{font:700 34px/1.1 Archivo;letter-spacing:-.03em;margin:8px 0 4px}.pvhero p{color:var(--text-dim);max-width:640px}
 .pvactions{display:flex;gap:8px;flex:none}
@@ -559,7 +560,7 @@ body.resizing{cursor:ew-resize;user-select:none}
 #modal .gs-modal{display:flex;flex-direction:column;height:100%;min-height:0}
 #modal .gs-head{display:flex;align-items:center;justify-content:space-between;gap:18px;padding:15px 20px;border-bottom:1px solid var(--border);background:color-mix(in srgb,var(--surface) 42%,var(--panel));flex:none}
 #modal .gs-head-main{display:flex;align-items:center;gap:12px;min-width:0}
-#modal .gs-art{width:46px;height:46px;border-radius:11px;background:var(--surface-3) center/cover;border:1px solid var(--border);display:grid;place-items:center;font:700 18px Archivo;color:var(--text-dim);font-style:normal;flex:none}
+#modal .gs-avatar{width:46px;height:46px;border-radius:11px;background:var(--surface-3) center/cover;border:1px solid var(--border);display:grid;place-items:center;font:700 18px Archivo;color:var(--text-dim);font-style:normal;flex:none}
 #modal .gs-head h2{font:700 21px/1.2 Archivo;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #modal .gs-head p{margin:3px 0 0;color:var(--text-faint);font-size:12px}
 #modal .gs-head-tools{display:flex;align-items:center;gap:10px;flex:none}
@@ -709,6 +710,9 @@ body.resizing{cursor:ew-resize;user-select:none}
 #modal .gs-art>span{font-size:11px;font-weight:600;color:var(--text-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #modal .gs-art-preview{aspect-ratio:3/4;border-radius:7px;background:var(--surface-3) center/cover no-repeat;display:grid;place-items:center;color:var(--text-faint)}
 #modal .gs-art-preview .ic{width:20px;height:20px}
+#modal .gs-main.solo{grid-template-columns:1fr}
+#modal .gs-field textarea{width:100%;min-height:120px;padding:9px 10px;border:1px solid var(--border);border-radius:8px;background:var(--surface-2);color:var(--text);font:12.5px/1.5 Archivo;resize:vertical}
+#modal .gs-field textarea:focus{border-color:var(--accent);outline:0}
 #modal .gs-art-results{margin-top:12px}
 #modal .gs-art-results-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px;max-height:280px;overflow-y:auto;padding:2px}
 #modal .gs-art-candidate{position:relative;padding:0;border:1px solid var(--border);border-radius:8px;overflow:hidden;background:var(--surface-2)}

@@ -3,6 +3,34 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [3.0.1] - 2026-12-13
+
+### Ajouté
+
+- **Onglet Téléchargements.** La file a sa page à droite de Bibliothèque, avec
+  l'état de chaque téléchargement. La barre du haut n'a plus de doublon avec
+  l'icône des mises à jour.
+
+### Modifié
+
+- **Progression en direct.** La file et sa page suivent les événements de
+  téléchargement sans rouvrir la fenêtre.
+- **Réglages d'un jeu.** Les onglets Images et Réglages globaux sont retirés :
+  ces deux menus gardent leur propre fenêtre, désormais alignée sur le même
+  thème (disposition à deux colonnes et icônes identiques).
+
+### Corrigé
+
+- **Installation GOG.** gogdl 1.x n'écrit pas `goggame-<id>.info` : Quark
+  accepte désormais le dossier créé après une sortie réussie, puis écrit le
+  manifeste qui manque pour les mises à jour et la détection d'une installation
+  existante.
+- **Taille GOG.** La taille affichée avant l'installation additionne les
+  dépôts universel et anglais, et ignore les tailles de fichiers isolés qui
+  donnaient « 203 B » ou « 44 B ».
+- **Désinstallation Epic.** La fiche du jeu est aussi retirée de la
+  bibliothèque Quark, pas seulement son dossier.
+
 ## [3.0.0] - 2026-12-13
 
 ### Ajouté

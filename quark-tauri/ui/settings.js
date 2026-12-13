@@ -70,7 +70,7 @@ function tabsDef() {
       card(L("Diagnostic", "Diagnostics"), `<p class="hint">${esc(L("Version, session, pilote graphique, outils et état des fournisseurs. Aucun secret n'est inclus.", "Version, session, graphics driver, tools and provider status. No secret is included."))}</p><pre class="logbox diagbox" id="doctor-out">${esc(L("Aucun rapport généré.", "No report generated."))}</pre><div class="foot l"><button class="btn" id="doctor-quick">${ic("down")}${esc(L("Exporter en un clic", "Export in one click"))}</button><button class="btn sec sm" id="doctor-run">${ic("file-text")}${esc(L("Générer le rapport", "Generate report"))}</button><button class="btn sec sm" id="doctor-copy" disabled>${esc(L("Copier", "Copy"))}</button><button class="btn sec sm" id="doctor-save" disabled>${esc(L("Enregistrer", "Save"))}</button></div>`)],
   };
 }
-const STABS = [["appearance", "Général", "General"], ["ingame", "En jeu", "In game"], ["defaults", "Valeurs par défaut", "Game defaults"], ["artworks", "Illustrations", "Artwork"], ["saves", "Sauvegardes", "Saves"], ["providers", "Boutiques & outils", "Stores & tools"], ["extensions", "Extensions", "Extensions"], ["stats", "Statistiques", "Statistics"], ["disk", "Disque", "Disk"], ["about", "À propos", "About"]];
+const STABS = [["appearance", "Général", "General", "settings"], ["ingame", "En jeu", "In game", "activity"], ["defaults", "Valeurs par défaut", "Game defaults", "gamepad"], ["artworks", "Illustrations", "Artwork", "image"], ["saves", "Sauvegardes", "Saves", "database"], ["providers", "Boutiques & outils", "Stores & tools", "grid"], ["extensions", "Extensions", "Extensions", "plus"], ["stats", "Statistiques", "Statistics", "gauge"], ["disk", "Disque", "Disk", "trash"], ["about", "À propos", "About", "circle-help"]];
 
 function extensionDate(ts) {
   if (!ts) return "";
@@ -197,8 +197,9 @@ async function profileImportModal() {
 function renderSettings() {
   const defs = tabsDef();
   const body = defs[app.stab]().join("");
-  return `<div class="settings"><nav class="snav">
-    ${STABS.map(([id, fr, en]) => `<button data-stab="${id}" class="${app.stab === id ? "on" : ""}">${esc(L(fr, en))}</button>`).join("")}</nav><div class="sbody"><h2>${esc(L(...STABS.find((x) => x[0] === app.stab).slice(1)))}</h2>${body}</div></div>`;
+  const current = STABS.find((x) => x[0] === app.stab) || STABS[0];
+  return `<div class="settings"><nav class="snav" aria-label="${esc(L("Sections des réglages", "Settings sections"))}">
+    ${STABS.map(([id, fr, en, icon]) => `<button data-stab="${id}" class="${app.stab === id ? "on" : ""}">${ic(icon)}<span>${esc(L(fr, en))}</span></button>`).join("")}</nav><div class="sbody"><h2>${ic(current[3])}<span>${esc(L(current[1], current[2]))}</span></h2>${body}</div></div>`;
 }
 function nexusKeyModal() {
   modal(`<h2>Nexus Mods</h2><p class="desc">${esc(t("mods.nexusHint"))}</p>

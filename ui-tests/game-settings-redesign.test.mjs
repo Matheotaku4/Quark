@@ -43,11 +43,27 @@ test("la fermeture demande confirmation si des changements existent", () => {
 
 test("la recherche de réglages a été retirée au profit des onglets", () => {
   assert.doesNotMatch(gameSettings, /id="gs-search"/);
-  assert.match(gameSettings, /data-gs-panel="global"/);
-  assert.match(gameSettings, /data-gs-panel="images"/);
+  assert.doesNotMatch(gameSettings, /data-gs-panel="global"/);
+  assert.doesNotMatch(gameSettings, /data-gs-panel="images"/);
   assert.match(gameSettings, /data-gs-panel="mangohud"/);
   assert.doesNotMatch(settingsUi, /id="sq"/);
   assert.doesNotMatch(settingsUi, /Search settings/);
+});
+
+test("les menus Images et Réglages globaux suivent le thème des réglages de jeu", () => {
+  assert.match(dialogs, /class="gs-main/);
+  assert.match(dialogs, /\["images", "image"/);
+  assert.match(settingsUi, /<nav class="snav"/);
+  assert.match(settingsUi, /ic\(icon\)/);
+});
+
+test("les téléchargements ont leur page à droite de la bibliothèque", () => {
+  const libraryUi = readFileSync(new URL("quark-tauri/ui/library.js", root), "utf8");
+  const providersUi = readFileSync(new URL("quark-tauri/ui/providers.js", root), "utf8");
+  assert.match(libraryUi, /\["downloads", "pv.transfers"\]/);
+  assert.doesNotMatch(libraryUi, /data-act="transfers"/);
+  assert.match(providersUi, /function renderDownloads/);
+  assert.match(providersUi, /if \(\$\("#queue-list"\)\) paintQueueModal\(\);/);
 });
 
 test("l'ancienne modale de réglages a été retirée", () => {
