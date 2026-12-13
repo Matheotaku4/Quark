@@ -114,6 +114,7 @@ jobs:
 
       - name: AppImage et paquet Debian
         run: |
+          set -x
           cd quark-tauri
           cargo tauri build --bundles appimage,deb
           appimage="$(find target/release/bundle/appimage -maxdepth 1 -type f -name '*.AppImage' | head -1)"
@@ -123,14 +124,25 @@ jobs:
           cp "$appimage" "../quark-${{ steps.version.outputs.value }}-linux-x86_64.AppImage"
           cp "$deb" "../quark-${{ steps.version.outputs.value }}-linux-x86_64.deb"
           cd ..
+          file "quark-${{ steps.version.outputs.value }}-linux-x86_64.AppImage"
           file "quark-${{ steps.version.outputs.value }}-linux-x86_64.AppImage" | grep -q 'ELF 64-bit'
+          set +e
           APPIMAGE_EXTRACT_AND_RUN=1 "./quark-${{ steps.version.outputs.value }}-linux-x86_64.AppImage" --version \
-            | grep -qx "Quark ${{ steps.version.outputs.value }}"
+            > /tmp/quark-appimage-version.txt 2>&1
+          appimage_status=$?
+          set -e
+          cat /tmp/quark-appimage-version.txt
+          test "$appimage_status" -eq 0
+          grep -qx "Quark ${{ steps.version.outputs.value }}" /tmp/quark-appimage-version.txt
+          echo "Paquet Debian : $(dpkg-deb -f "quark-${{ steps.version.outputs.value }}-linux-x86_64.deb" Package)"
+          echo "Version Debian : $(dpkg-deb -f "quark-${{ steps.version.outputs.value }}-linux-x86_64.deb" Version)"
           test "$(dpkg-deb -f "quark-${{ steps.version.outputs.value }}-linux-x86_64.deb" Package)" = "quark"
           test "$(dpkg-deb -f "quark-${{ steps.version.outputs.value }}-linux-x86_64.deb" Version)" = "${{ steps.version.outputs.value }}"
+          dpkg-deb --contents "quark-${{ steps.version.outputs.value }}-linux-x86_64.deb" | grep 'usr/bin/'
           dpkg-deb --contents "quark-${{ steps.version.outputs.value }}-linux-x86_64.deb" \
-            | grep -q './usr/bin/quark'
+            | grep -q 'usr/bin/quark'
           sudo dpkg -i "quark-${{ steps.version.outputs.value }}-linux-x86_64.deb"
+          /usr/bin/quark --version
           test "$(/usr/bin/quark --version)" = "Quark ${{ steps.version.outputs.value }}"
           sudo dpkg -r quark
           sha256sum "quark-${{ steps.version.outputs.value }}-linux-x86_64.AppImage" > "quark-${{ steps.version.outputs.value }}-linux-x86_64.AppImage.sha256"
