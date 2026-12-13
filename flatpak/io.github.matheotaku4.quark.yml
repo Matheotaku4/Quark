@@ -10,6 +10,10 @@ runtime: org.gnome.Platform
 runtime-version: "50"
 sdk: org.gnome.Sdk
 command: quark
+# flatpak-builder 1.2.2 (Ubuntu 22.04) appelle l'ancien `appstream-compose`,
+# retiré du SDK GNOME 47 et suivants. Le bundle garde son fichier metainfo,
+# mais la composition AppStream est sautée : Quark n'est pas publié sur Flathub.
+appstream-compose: false
 
 finish-args:
   # Un lanceur doit voir les jeux installés ailleurs que dans le dossier
