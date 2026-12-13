@@ -3,7 +3,7 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
-## [Non publié]
+## [3.1.2] - 2026-12-13
 
 ### Corrigé
 
