@@ -3,6 +3,28 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [Non publié]
+
+### Corrigé
+
+- **Installation GOG.** Quark supprime de nouveau le manifeste gogdl avant une
+  installation neuve. Un ancien manifeste faisait sortir gogdl en 0 sans rien
+  télécharger (« Nothing to do »), puis l'installation échouait avec « gogdl a
+  terminé sans dossier d'installation complet ». Un dossier complet n'est plus
+  refusé à cause d'un ancien marqueur `.gogdl-resume`, et Quark retrouve le
+  dossier par son état `.gogdl-quarked` même si son nom a changé.
+- **Mise à jour GOG.** Le manifeste n'est supprimé que pour une installation
+  neuve ou si le dossier enregistré a disparu. Une mise à jour garde la base de
+  patch de gogdl et ne retélécharge plus tout le jeu.
+- **Dossier GOG.** Les noms publiés avec des niveaux profonds, des composants
+  vides, `.` ou des deux-points sont lus comme gogdl les crée.
+- **Exécutable GOG.** Les fichiers de `gog-support`, le cache et l'état gogdl ne
+  sont plus choisis comme exécutable du jeu.
+
+### Tests
+
+- État gogdl avec ancien marqueur, dossier imbriqué renommé et indice profond.
+
 ## [3.1.1] - 2026-12-13
 
 ### Corrigé
