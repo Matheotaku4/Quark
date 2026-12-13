@@ -6,6 +6,7 @@
 use super::model::{CapabilityState, InstallState, Provider, ProviderGame};
 use super::runner::{CommandOutput, ProviderCommand};
 use super::tools::ManagedToolId;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -107,6 +108,35 @@ fn clear_gogdl_manifest_in(config_dir: &Path, product_id: &str) -> Result<(), St
     }
 }
 
+/// Chemin sûr sous la destination pour un `folder_name` publié par GOG.
+///
+/// GOG peut publier plusieurs niveaux (`Editeur/Jeu`). L'indice doit rester
+/// relatif, sans `.`, `..`, racine, préfixe ni composant vide, et rester borné
+/// à quatre niveaux. Les `\` sont normalisés en `/`.
+fn hint_path(destination: &Path, folder_hint: &str) -> Option<PathBuf> {
+    let normalized = folder_hint.trim().replace('\\', "/");
+    if normalized.is_empty() {
+        return None;
+    }
+    let parts: Vec<&str> = normalized.split('/').collect();
+    if parts.is_empty() || parts.len() > 4 {
+        return None;
+    }
+    if parts.iter().any(|part| {
+        part.is_empty()
+            || *part == "."
+            || *part == ".."
+            || part.contains('\0')
+            || part.contains(':')
+    }) {
+        return None;
+    }
+    if Path::new(&normalized).is_absolute() {
+        return None;
+    }
+    Some(destination.join(normalized))
+}
+
 /// Cherche une installation GOG déjà présente dans la destination choisie.
 ///
 /// Le manifeste `goggame-<id>.info` est la preuve que le dossier appartient
@@ -120,9 +150,8 @@ pub fn existing_install_path(
     product_id: &str,
 ) -> Option<PathBuf> {
     let mut candidates = vec![destination.to_path_buf()];
-    let hint = Path::new(folder_hint);
-    if !folder_hint.trim().is_empty() && !hint.is_absolute() && hint.components().count() == 1 {
-        candidates.push(destination.join(hint));
+    if let Some(hint) = hint_path(destination, folder_hint) {
+        candidates.push(hint);
     }
     if let Ok(entries) = std::fs::read_dir(destination) {
         candidates.extend(
@@ -427,6 +456,82 @@ fn contains_partial_download(dir: &Path, depth: usize) -> bool {
     false
 }
 
+/// Écrit le journal de la dernière résolution GOG en échec.
+///
+/// Le message affiché reste inchangé ; ce fichier donne l'indice brut, le
+/// dossier attendu, les premiers sous-dossiers et la fin de la sortie gogdl.
+/// Les lignes qui parlent de jeton ou de mot de passe sont masquées.
+pub fn write_install_diagnostics(destination: &Path, folder_hint: &str, output: &CommandOutput) {
+    let path = crate::config::data_dir().join("gog-install.log");
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = std::fs::write(
+        path,
+        install_diagnostics_text(destination, folder_hint, output),
+    );
+}
+
+fn install_diagnostics_text(
+    destination: &Path,
+    folder_hint: &str,
+    output: &CommandOutput,
+) -> String {
+    let expected = hint_path(destination, folder_hint)
+        .map(|path| path.display().to_string())
+        .unwrap_or_else(|| "(indice inutilisable)".to_string());
+    let mut children: Vec<String> = std::fs::read_dir(destination)
+        .map(|entries| {
+            entries
+                .flatten()
+                .filter(|entry| entry.path().is_dir())
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    children.sort();
+    children.truncate(10);
+    let combined = redact_install_output(&format!("{}\n{}", output.stdout, output.stderr));
+    let tail: String = combined
+        .chars()
+        .rev()
+        .take(200)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    format!(
+        "Date : {}\nDossier demandé : {}\nIndice : {}\nDossier attendu : {}\nSous-dossiers : {}\nFin de la sortie gogdl :\n{}\n",
+        crate::config::now_ts(),
+        destination.display(),
+        folder_hint,
+        expected,
+        if children.is_empty() {
+            "(aucun)".to_string()
+        } else {
+            children.join(", ")
+        },
+        tail
+    )
+}
+
+fn redact_install_output(text: &str) -> String {
+    text.lines()
+        .map(|line| {
+            let lower = line.to_ascii_lowercase();
+            if ["token", "password", "secret", "authorization"]
+                .iter()
+                .any(|word| lower.contains(word))
+            {
+                "[ligne masquée]".to_string()
+            } else {
+                line.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// Message d'échec gogdl compréhensible, sans exposer ses tuples de taille.
 pub fn install_failure_hint(output: &CommandOutput) -> String {
     let text = format!("{}\n{}", output.stdout, output.stderr).to_ascii_lowercase();
@@ -546,29 +651,68 @@ impl GogAdapter {
     }
 
     /// `--path` est le dossier **parent** : gogdl y ajoute le nom de dossier
-    /// publié par `gogdl info` (`folder_name`). DLC et langue sont explicites
-    /// pour que rien ne dépende d'un choix interactif.
-    pub fn install_args(game_id: &str, destination: &Path, platform: &str) -> Vec<String> {
-        vec![
-            "download".into(),
+    /// publié par `gogdl info` (`folder_name`). La langue et les DLC sont
+    /// explicites pour que rien ne dépende d'un choix interactif.
+    pub fn install_args(
+        game_id: &str,
+        destination: &Path,
+        platform: &str,
+        language: &str,
+        dlcs: &[String],
+    ) -> Vec<String> {
+        Self::download_args("download", game_id, destination, platform, language, dlcs)
+    }
+
+    /// Même contrat que `download`, avec `repair` : gogdl ne retélécharge que
+    /// les fichiers absents ou corrompus.
+    pub fn repair_args(
+        game_id: &str,
+        destination: &Path,
+        platform: &str,
+        language: &str,
+        dlcs: &[String],
+    ) -> Vec<String> {
+        Self::download_args("repair", game_id, destination, platform, language, dlcs)
+    }
+
+    fn download_args(
+        command: &str,
+        game_id: &str,
+        destination: &Path,
+        platform: &str,
+        language: &str,
+        dlcs: &[String],
+    ) -> Vec<String> {
+        let language = language_or_default(language);
+        let mut args = vec![
+            command.into(),
             game_id.into(),
             "--path".into(),
             destination.display().to_string(),
             "--platform".into(),
             platform.into(),
             "--lang".into(),
-            "en-US".into(),
-            "--skip-dlcs".into(),
-        ]
+            language,
+        ];
+        let dlcs = clean_dlcs(dlcs);
+        if dlcs.is_empty() {
+            args.push("--skip-dlcs".into());
+        } else {
+            args.push("--dlcs".into());
+            args.push(dlcs.join(","));
+        }
+        args
     }
 
-    /// Taille et nom de dossier du téléchargement (`gogdl info` sort du JSON).
-    pub fn info_args(game_id: &str, platform: &str) -> Vec<String> {
+    /// Taille, langues, DLC et nom de dossier (`gogdl info` sort du JSON).
+    pub fn info_args(game_id: &str, platform: &str, language: &str) -> Vec<String> {
         vec![
             "info".into(),
             game_id.into(),
             "--platform".into(),
             platform.into(),
+            "--lang".into(),
+            language_or_default(language),
         ]
     }
 
@@ -627,17 +771,235 @@ pub fn install_size_from_info(text: &str) -> Option<u64> {
     super::install_size_from_json(text)
 }
 
-/// Taille d'installation demandée à gogdl pour le jeu choisi.
-pub fn gog_install_size(game_id: &str) -> Result<Option<u64>, String> {
+/// Une DLC GOG publiée par `gogdl info`, avec sa taille par langue.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GogDlcInfo {
+    pub id: String,
+    pub title: String,
+    pub sizes: BTreeMap<String, u64>,
+}
+
+/// Réponse de `gogdl info` utile au choix de langue et de DLC.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GogInstallInfo {
+    pub folder: String,
+    /// Langues réelles, sans `*` (qui signifie « toutes »). Vide quand le jeu
+    /// n'a qu'une variante indifférenciée.
+    pub languages: Vec<String>,
+    pub dlcs: Vec<GogDlcInfo>,
+    /// Taille disque de base par langue, `*` compris.
+    pub base_sizes: BTreeMap<String, u64>,
+    pub install_size: Option<u64>,
+}
+
+impl GogInstallInfo {
+    /// Langue à demander quand l'utilisateur ou le jeu n'en impose pas.
+    pub fn preferred_language(&self, wanted: Option<&str>) -> String {
+        let wanted = wanted.map(clean_language).filter(|value| !value.is_empty());
+        let wanted = wanted.filter(|value| {
+            self.languages.is_empty() || self.languages.iter().any(|lang| lang == value)
+        });
+        if let Some(wanted) = wanted {
+            return wanted;
+        }
+        for fallback in ["en-US", "en-GB"] {
+            if self.languages.iter().any(|lang| lang == fallback) {
+                return fallback.to_string();
+            }
+        }
+        self.languages
+            .first()
+            .cloned()
+            .unwrap_or_else(|| "en-US".to_string())
+    }
+
+    /// Taille disque de la variante choisie, DLC comprises. `None` quand
+    /// gogdl ne publie aucune taille exploitable.
+    pub fn size_for(&self, language: &str, dlcs: &[String]) -> Option<u64> {
+        let language = clean_language(language);
+        let base = self
+            .base_sizes
+            .get(&language)
+            .or_else(|| self.base_sizes.get("*"))
+            .copied()
+            .or(self.install_size)?;
+        let selected = clean_dlcs(dlcs);
+        let extra: u64 = self
+            .dlcs
+            .iter()
+            .filter(|dlc| selected.iter().any(|id| id == &dlc.id))
+            .map(|dlc| {
+                dlc.sizes
+                    .get(&language)
+                    .or_else(|| dlc.sizes.get("*"))
+                    .copied()
+                    .unwrap_or(0)
+            })
+            .sum();
+        Some(base.saturating_add(extra))
+    }
+}
+
+/// Lit `gogdl info` sans perdre les langues ni les DLC publiés.
+pub fn install_info_from_json(text: &str) -> Result<GogInstallInfo, String> {
+    fn number(value: &serde_json::Value) -> Option<u64> {
+        match value {
+            serde_json::Value::Number(number) => number.as_u64(),
+            serde_json::Value::String(text) => text.trim().parse::<u64>().ok(),
+            _ => None,
+        }
+    }
+    let folder = folder_from_info(text)?;
+    let root =
+        super::first_json_value(text).ok_or_else(|| "réponse gogdl illisible".to_string())?;
+    let mut languages: Vec<String> = Vec::new();
+    for language in root
+        .get("languages")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(serde_json::Value::as_str)
+    {
+        let language = clean_language(language);
+        if language.is_empty()
+            || language == "*"
+            || languages.iter().any(|known| known == &language)
+        {
+            continue;
+        }
+        languages.push(language);
+    }
+    languages.sort();
+    let mut base_sizes = BTreeMap::new();
+    if let Some(map) = root.get("size").and_then(serde_json::Value::as_object) {
+        for (language, entry) in map {
+            if let Some(size) = ["disk_size", "download_size", "install_size"]
+                .iter()
+                .find_map(|field| entry.get(*field).and_then(number))
+                .filter(|size| *size > 0)
+            {
+                base_sizes.insert(language.clone(), size);
+            }
+        }
+    }
+    let mut dlcs = Vec::new();
+    for dlc in root
+        .get("dlcs")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let id = dlc
+            .get("id")
+            .and_then(|value| match value {
+                serde_json::Value::String(text) => Some(text.clone()),
+                serde_json::Value::Number(number) => Some(number.to_string()),
+                _ => None,
+            })
+            .map(|id| clean_dlcs(std::slice::from_ref(&id)))
+            .and_then(|ids| ids.into_iter().next());
+        let Some(id) = id else { continue };
+        if dlcs.iter().any(|known: &GogDlcInfo| known.id == id) {
+            continue;
+        }
+        let title = dlc
+            .get("title")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|title| !title.is_empty())
+            .unwrap_or(&id)
+            .to_string();
+        let mut sizes = BTreeMap::new();
+        if let Some(map) = dlc.get("size").and_then(serde_json::Value::as_object) {
+            for (language, entry) in map {
+                if let Some(size) = ["disk_size", "download_size", "install_size"]
+                    .iter()
+                    .find_map(|field| entry.get(*field).and_then(number))
+                    .filter(|size| *size > 0)
+                {
+                    sizes.insert(language.clone(), size);
+                }
+            }
+        }
+        dlcs.push(GogDlcInfo { id, title, sizes });
+    }
+    Ok(GogInstallInfo {
+        folder,
+        languages,
+        dlcs,
+        base_sizes,
+        install_size: root.get("install_size").and_then(number),
+    })
+}
+
+/// Interroge gogdl pour la langue demandée et renvoie toutes les informations
+/// nécessaires au choix de l'utilisateur.
+pub fn install_info(game_id: &str, language: &str) -> Result<GogInstallInfo, String> {
     let adapter = GogAdapter::new(auth_config_path());
     if !adapter.executable.is_file() {
         return Err("gogdl n'est pas installé".to_string());
     }
-    let output = adapter.run(GogAdapter::info_args(game_id, "windows"), None)?;
+    let output = adapter.run(GogAdapter::info_args(game_id, "windows", language), None)?;
     if output.exit_code != Some(0) {
         return Err("gogdl n'a pas pu lire la taille du jeu".to_string());
     }
-    Ok(install_size_from_info(&output.stdout))
+    install_info_from_json(&output.stdout)
+}
+
+/// Taille de la variante choisie, DLC comprises.
+pub fn gog_install_size(
+    game_id: &str,
+    language: &str,
+    dlcs: &[String],
+) -> Result<Option<u64>, String> {
+    let info = install_info(game_id, language)?;
+    Ok(info.size_for(language, dlcs))
+}
+
+/// Code de langue GOG valide, ou chaîne vide. `*` (toutes les langues) est
+/// volontairement refusé : ce n'est pas une valeur à passer à `--lang`.
+fn clean_language(language: &str) -> String {
+    let language = language.trim();
+    if language.is_empty()
+        || language.len() > 16
+        || !language
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || character == '-')
+    {
+        String::new()
+    } else {
+        language.to_string()
+    }
+}
+
+fn language_or_default(language: &str) -> String {
+    let language = clean_language(language);
+    if language.is_empty() {
+        "en-US".to_string()
+    } else {
+        language
+    }
+}
+
+fn clean_dlcs(dlcs: &[String]) -> Vec<String> {
+    let mut clean = Vec::new();
+    for id in dlcs {
+        let id = id.trim();
+        if id.is_empty()
+            || id.len() > 32
+            || !id
+                .chars()
+                .all(|character| character.is_ascii_alphanumeric())
+            || clean.iter().any(|known| known == id)
+        {
+            continue;
+        }
+        clean.push(id.to_string());
+        if clean.len() >= 200 {
+            break;
+        }
+    }
+    clean
 }
 
 /// Nom du dossier d'installation publié par `gogdl info`.
@@ -720,7 +1082,11 @@ pub fn update_status(
         return Err("gogdl n'est pas installé".to_string());
     }
     let output = adapter.run(
-        GogAdapter::info_args(&record.key.product_id, "windows"),
+        GogAdapter::info_args(
+            &record.key.product_id,
+            "windows",
+            record.install_language.as_deref().unwrap_or("en-US"),
+        ),
         None,
     )?;
     if output.exit_code != Some(0) {
@@ -746,8 +1112,9 @@ pub fn resolve_install_path(
     folder_hint: &str,
     product_id: &str,
 ) -> Option<PathBuf> {
-    let exact = destination.join(folder_hint);
-    if !folder_hint.trim().is_empty() && is_complete_gog_install(&exact, product_id) {
+    if let Some(exact) = hint_path(destination, folder_hint)
+        && is_complete_gog_install(&exact, product_id)
+    {
         return Some(exact);
     }
     // Certaines versions installent directement dans le dossier choisi.
@@ -831,21 +1198,24 @@ pub fn resolve_install_path_after_install(
 /// sous-dossier non vide. Les dossiers d'installeurs redistribuables ne
 /// comptent jamais.
 fn gogdl_install_folder(destination: &Path, folder_hint: &str) -> Option<PathBuf> {
-    let hint = Path::new(folder_hint);
-    let mut candidates = Vec::new();
-    // gogdl publie parfois un dossier imbriqué (`Pack/Jeu`) : `folder_from_info`
-    // n'accepte que des composants normaux, donc ce chemin reste sous la
-    // destination. Ne pas l'essayer quand d'autres jeux sont déjà installés
-    // faisait échouer l'installation après un téléchargement réussi.
-    if !folder_hint.trim().is_empty() && !hint.is_absolute() {
-        candidates.push(destination.join(hint));
-    }
-    // La destination seule n'est jamais retenue par ce chemin : elle contient
-    // les autres jeux installés. gogdl ajoute le nom publié par `info`, et le
-    // secours ci-dessous couvre un nom légèrement différent.
-    if let Some(path) = candidates.iter().find(|path| gogdl_folder_ok(path)) {
+    let hint = hint_path(destination, folder_hint);
+    // gogdl ajoute le nom publié par `info` à la destination. Quand ce dossier
+    // existe et contient des fichiers, c'est lui, sans consulter le repli.
+    if let Some(path) = hint.as_ref().filter(|path| gogdl_folder_ok(path)) {
         return Some(path.clone());
     }
+    // Un indice imbriqué ne retombe jamais sur un dossier parent : `Editeur`
+    // ne contient pas le jeu et fausserait le manifeste, l'exécutable et la
+    // désinstallation. Un indice absent ou invalide garde le repli ci-dessous.
+    if hint.as_ref().is_some_and(|path| {
+        path.strip_prefix(destination)
+            .is_ok_and(|relative| relative.components().count() > 1)
+    }) {
+        return None;
+    }
+    // La destination seule n'est jamais retenue par ce chemin : elle contient
+    // les autres jeux installés. Le secours ci-dessous couvre un nom
+    // légèrement différent pour un indice simple.
     let mut children: Vec<PathBuf> = std::fs::read_dir(destination)
         .ok()?
         .flatten()
@@ -1055,6 +1425,8 @@ pub fn merge_gog(existing: &[ProviderGame], refreshed: &[ProviderGame]) -> Vec<P
             });
         if let Some(previous) = previous {
             game.custom_save_paths = previous.custom_save_paths.clone();
+            game.install_language = previous.install_language.clone();
+            game.install_dlcs = previous.install_dlcs.clone();
             if game.quark_game_id.is_none() {
                 game.quark_game_id = previous.quark_game_id.clone();
             }
@@ -1160,7 +1532,9 @@ mod tests {
             GogAdapter::install_args(
                 "game; $(touch x)",
                 Path::new("/Games With Space"),
-                "windows"
+                "windows",
+                "fr-FR",
+                &["123".to_string(), "456".to_string()]
             ),
             vec![
                 "download",
@@ -1170,9 +1544,69 @@ mod tests {
                 "--platform",
                 "windows",
                 "--lang",
-                "en-US",
-                "--skip-dlcs"
+                "fr-FR",
+                "--dlcs",
+                "123,456"
             ]
+        );
+    }
+
+    #[test]
+    fn une_langue_invalide_retombe_sur_l_anglais_et_les_dlc_sont_nettoyes() {
+        assert_eq!(
+            GogAdapter::install_args(
+                "1",
+                Path::new("/Games"),
+                "windows",
+                "../fr",
+                &["12 3".to_string(), "456".to_string(), "456".to_string()]
+            ),
+            vec![
+                "download",
+                "1",
+                "--path",
+                "/Games",
+                "--platform",
+                "windows",
+                "--lang",
+                "en-US",
+                "--dlcs",
+                "456"
+            ]
+        );
+    }
+
+    #[test]
+    fn les_langues_et_les_dlc_de_gogdl_info_sont_lus_et_tarifes() {
+        let info = install_info_from_json(
+            r#"{"buildId":"42","folder_name":"Jeu","languages":["*","en-US","fr-FR","en-US"],
+                 "size":{"*":{"disk_size":1000,"download_size":500},"fr-FR":{"disk_size":1200,"download_size":600}},
+                 "dlcs":[{"id":"9","title":"Extension","size":{"*":{"disk_size":300},"fr-FR":{"disk_size":350}}}]}"#,
+        )
+        .unwrap();
+        assert_eq!(info.folder, "Jeu");
+        assert_eq!(info.languages, vec!["en-US", "fr-FR"]);
+        assert_eq!(info.preferred_language(Some("fr-FR")), "fr-FR");
+        assert_eq!(info.preferred_language(Some("de-DE")), "en-US");
+        assert_eq!(info.size_for("fr-FR", &[]), Some(1200));
+        assert_eq!(info.size_for("fr-FR", &["9".to_string()]), Some(1550));
+        assert_eq!(info.size_for("de-DE", &[]), Some(1000));
+        assert_eq!(info.dlcs[0].title, "Extension");
+    }
+
+    #[test]
+    fn gogdl_repair_reprend_la_meme_langue_et_les_memes_dlc() {
+        assert_eq!(
+            GogAdapter::repair_args(
+                "42",
+                Path::new("/Games"),
+                "windows",
+                "fr-FR",
+                &["9".to_string()]
+            )
+            .first()
+            .map(String::as_str),
+            Some("repair")
         );
     }
 
@@ -1457,6 +1891,139 @@ mod tests {
         assert_eq!(path, game);
         assert!(reason.is_none());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn un_indice_imbrique_choisit_toujours_le_bon_niveau() {
+        // Indice simple, destination vide.
+        let root = temp_root("indice-simple");
+        let game = root.join("Cyber Game");
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::write(game.join("jeu.exe"), b"exe").unwrap();
+        let (path, reason) =
+            resolve_install_path_after_install(&root, "Cyber Game", "123").unwrap();
+        assert_eq!(path, game);
+        assert!(reason.is_none());
+
+        // Indice simple, avec d'autres jeux dans la destination.
+        let root = temp_root("indice-simple-voisins");
+        let game = root.join("Cyber Game");
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::write(game.join("jeu.exe"), b"exe").unwrap();
+        let other = root.join("Autre jeu");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(other.join("autre.exe"), b"exe").unwrap();
+        let (path, reason) =
+            resolve_install_path_after_install(&root, "Cyber Game", "123").unwrap();
+        assert_eq!(path, game);
+        assert!(reason.is_none());
+
+        // Indice imbriqué, avec d'autres jeux dans la destination.
+        let root = temp_root("indice-imbrique-voisins");
+        let game = root.join("Editeur").join("Cyber Game");
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::write(game.join("jeu.exe"), b"exe").unwrap();
+        let other = root.join("Autre jeu");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(other.join("autre.exe"), b"exe").unwrap();
+        let (path, reason) =
+            resolve_install_path_after_install(&root, "Editeur/Cyber Game", "123").unwrap();
+        assert_eq!(path, game);
+        assert!(reason.is_none());
+
+        // Indice imbriqué, destination vide : jamais le dossier `Editeur`.
+        let root = temp_root("indice-imbrique-vide");
+        let game = root.join("Editeur").join("Cyber Game");
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::write(game.join("jeu.exe"), b"exe").unwrap();
+        let (path, reason) =
+            resolve_install_path_after_install(&root, "Editeur/Cyber Game", "123").unwrap();
+        assert_eq!(path, game);
+        assert_ne!(path, root.join("Editeur"));
+        assert!(reason.is_none());
+    }
+
+    #[test]
+    fn un_indice_imbrique_absent_ne_retombe_pas_sur_le_parent() {
+        let root = temp_root("indice-imbrique-absent");
+        let parent = root.join("Editeur");
+        std::fs::create_dir_all(&parent).unwrap();
+        std::fs::write(parent.join("lisez-moi.txt"), b"x").unwrap();
+        assert_eq!(
+            resolve_install_path_after_install(&root, "Editeur/Cyber Game", "123").unwrap_err(),
+            "gogdl a terminé sans dossier d'installation complet."
+        );
+        assert_eq!(gogdl_install_folder(&root, "Editeur/Cyber Game"), None);
+    }
+
+    #[test]
+    fn les_indices_de_dossier_invalides_sont_ignores_sans_panique() {
+        let root = temp_root("indice-invalide");
+        assert_eq!(hint_path(&root, ""), None);
+        assert_eq!(hint_path(&root, ".."), None);
+        assert_eq!(hint_path(&root, "../Jeu"), None);
+        assert_eq!(hint_path(&root, "/tmp/Jeu"), None);
+        assert_eq!(hint_path(&root, "C:/Jeu"), None);
+        assert_eq!(hint_path(&root, "1/2/3/4/5"), None);
+        assert_eq!(
+            hint_path(&root, r"Editeur\Cyber Game"),
+            Some(root.join("Editeur").join("Cyber Game"))
+        );
+
+        // Un indice invalide est traité comme absent : le repli reste permis.
+        let game = root.join("Jeu");
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::write(game.join("jeu.exe"), b"exe").unwrap();
+        assert_eq!(gogdl_install_folder(&root, ".."), Some(game.clone()));
+        assert_eq!(gogdl_install_folder(&root, "/tmp/Jeu"), Some(game));
+    }
+
+    #[test]
+    fn les_marqueurs_de_reprise_refusent_toujours_le_dossier() {
+        for marker in [".gogdl-resume", "goggame-123.info.download"] {
+            let root = temp_root(&format!("reprise-{}", marker.replace('.', "-")));
+            let game = root.join("Editeur").join("Cyber Game");
+            std::fs::create_dir_all(&game).unwrap();
+            std::fs::write(game.join("jeu.exe"), b"exe").unwrap();
+            std::fs::write(game.join(marker), b"reprise").unwrap();
+            assert!(!gogdl_folder_ok(&game), "{marker}");
+            assert!(
+                resolve_install_path_after_install(&root, "Editeur/Cyber Game", "123").is_err(),
+                "{marker}"
+            );
+        }
+    }
+
+    #[test]
+    fn le_dossier_d_etat_de_gogdl_quarked_ne_rend_pas_le_jeu_partiel() {
+        let root = temp_root("etat-gogdl-quarked");
+        let game = root.join("Editeur").join("Cyber Game");
+        std::fs::create_dir_all(game.join(".gogdl-quarked")).unwrap();
+        std::fs::write(game.join(".gogdl-quarked/state.json"), b"{}").unwrap();
+        std::fs::write(game.join("jeu.exe"), b"exe").unwrap();
+        assert!(gogdl_folder_ok(&game));
+        let (path, reason) =
+            resolve_install_path_after_install(&root, "Editeur/Cyber Game", "123").unwrap();
+        assert_eq!(path, game);
+        assert!(reason.is_none());
+    }
+
+    #[test]
+    fn le_journal_d_installation_gog_masque_les_jetons() {
+        let root = temp_root("journal-gog");
+        std::fs::create_dir_all(root.join("Editeur")).unwrap();
+        let output = CommandOutput {
+            stdout: format!("{} access_token: secret-123", "x".repeat(300)),
+            stderr: "refresh_token: secret-456".to_string(),
+            exit_code: Some(0),
+        };
+        let text = install_diagnostics_text(&root, r"Editeur\Cyber Game", &output);
+        assert!(text.contains("Indice : Editeur\\Cyber Game"));
+        assert!(text.contains("Dossier attendu :"));
+        assert!(text.contains("Sous-dossiers : Editeur"));
+        assert!(!text.contains("secret-123"));
+        assert!(!text.contains("secret-456"));
+        assert!(!text.contains("access_token"));
     }
 
     #[test]

@@ -29,6 +29,8 @@ pub struct ProviderGameDto {
     install_path: Option<String>,
     install_root: Option<String>,
     install_exe: Option<String>,
+    install_language: Option<String>,
+    install_dlcs: Vec<String>,
     cover_url: Option<String>,
     cover_cached: bool,
     quark_game_id: Option<String>,
@@ -351,6 +353,8 @@ fn provider_game_dto(record: &ProviderGame, ctx: &ProviderContext) -> ProviderGa
             .install_exe
             .as_ref()
             .map(|path| path.display().to_string()),
+        install_language: record.install_language.clone(),
+        install_dlcs: record.install_dlcs.clone(),
         cover_url: cover,
         cover_cached: cached.is_some(),
         quark_game_id: record.quark_game_id.clone(),
@@ -907,6 +911,14 @@ fn preserve_provider_link(mut installed: ProviderGame, previous: &ProviderGame) 
         }
     }
     installed.custom_save_paths = save_paths;
+    // Une réparation ou une réinstallation garde la langue et les DLC déjà
+    // choisis quand le fournisseur ne les renvoie pas.
+    if installed.install_language.is_none() {
+        installed.install_language = previous.install_language.clone();
+    }
+    if installed.install_dlcs.is_empty() {
+        installed.install_dlcs = previous.install_dlcs.clone();
+    }
     installed
 }
 
@@ -943,10 +955,36 @@ fn emit_install_progress(
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ProviderInstallDlcDto {
+    id: String,
+    title: String,
+    size: Option<u64>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ProviderInstallInfoDto {
     title: String,
     destination: String,
     size: Option<u64>,
+    /// Langue retenue par GOG. Vide pour Epic.
+    language: String,
+    /// Langues réellement proposées, sans `*`. Vide quand le jeu n'en publie
+    /// qu'une variante indifférenciée.
+    languages: Vec<String>,
+    dlcs: Vec<ProviderInstallDlcDto>,
+}
+
+/// Langue GOG par défaut, alignée sur la langue de l'interface.
+fn gog_language_default(settings: &Settings) -> &'static str {
+    match settings.ui_language {
+        config::UiLanguage::French => "fr-FR",
+        config::UiLanguage::English => "en-US",
+        config::UiLanguage::Spanish => "es-ES",
+        config::UiLanguage::German => "de-DE",
+        config::UiLanguage::Portuguese => "pt-BR",
+        config::UiLanguage::Russian => "ru-RU",
+    }
 }
 
 #[tauri::command]
@@ -955,6 +993,7 @@ pub async fn provider_install_info(
     provider: String,
     product_id: String,
     destination: Option<String>,
+    language: Option<String>,
 ) -> Result<ProviderInstallInfoDto, String> {
     let key = provider_key(&provider, &product_id)?;
     let (record, settings) = {
@@ -974,19 +1013,55 @@ pub async fn provider_install_info(
         .filter(|path| !path.trim().is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| install_destination(&settings));
+    let requested = language
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .or_else(|| record.install_language.clone())
+        .unwrap_or_else(|| gog_language_default(&settings).to_string());
     let provider_kind = key.provider;
     let product = key.product_id.clone();
-    let size = tauri::async_runtime::spawn_blocking(move || match provider_kind {
-        Provider::Epic => epic_bridge::install_size(&product),
-        Provider::Gog => gog::gog_install_size(&product),
-        _ => Ok(None),
-    })
-    .await
-    .map_err(|error| error.to_string())??;
+    let (size, language, languages, dlcs) =
+        tauri::async_runtime::spawn_blocking(move || -> Result<_, String> {
+            match provider_kind {
+                Provider::Epic => Ok((
+                    epic_bridge::install_size(&product)?,
+                    String::new(),
+                    Vec::new(),
+                    Vec::new(),
+                )),
+                Provider::Gog => {
+                    let info = gog::install_info(&product, &requested)?;
+                    let language = info.preferred_language(Some(&requested));
+                    let size = info.size_for(&language, &[]);
+                    let dlcs = info
+                        .dlcs
+                        .iter()
+                        .map(|dlc| ProviderInstallDlcDto {
+                            id: dlc.id.clone(),
+                            title: dlc.title.clone(),
+                            size: dlc
+                                .sizes
+                                .get(&language)
+                                .or_else(|| dlc.sizes.get("*"))
+                                .copied(),
+                        })
+                        .collect();
+                    Ok((size, language, info.languages, dlcs))
+                }
+                _ => Ok((None, String::new(), Vec::new(), Vec::new())),
+            }
+        })
+        .await
+        .map_err(|error| error.to_string())??;
     Ok(ProviderInstallInfoDto {
         title: record.title,
         destination: destination.display().to_string(),
         size,
+        language,
+        languages,
+        dlcs,
     })
 }
 
@@ -1061,6 +1136,9 @@ pub async fn provider_check_updates(
     .map_err(|error| error.to_string())?
 }
 
+// La commande expose chaque option à l'interface : langue, DLC et réparation
+// restent des paramètres nommés plutôt qu'un objet imbriqué côté JavaScript.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn provider_install(
     app: AppHandle,
@@ -1069,7 +1147,11 @@ pub async fn provider_install(
     product_id: String,
     destination: Option<String>,
     update: Option<bool>,
+    language: Option<String>,
+    dlcs: Option<Vec<String>>,
+    repair: Option<bool>,
 ) -> Result<ProvidersDto, String> {
+    let repair = repair.unwrap_or(false);
     let key = provider_key(&provider, &product_id)?;
     let (record, settings, credentials) = {
         let library = lock(&state.library);
@@ -1086,25 +1168,60 @@ pub async fn provider_install(
             credentials::load(&config::credentials_path()).unwrap_or_default(),
         )
     };
-    let destination = destination
-        .as_deref()
-        .map(config::expand_tilde)
-        .filter(|path| !path.trim().is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| install_destination(&settings));
-
     if key.provider == Provider::Steam {
         return Err(
             "L'intégration Steam a été retirée. Ajoute le jeu manuellement ou via son exécutable."
                 .to_string(),
         );
     }
-    let size = if matches!(key.provider, Provider::Epic | Provider::Gog) {
+    let destination = if repair {
+        record
+            .install_root
+            .clone()
+            .or_else(|| {
+                record
+                    .install_path
+                    .as_deref()
+                    .and_then(|path| path.parent().map(Path::to_path_buf))
+            })
+            .ok_or_else(|| "Dossier d'installation introuvable : réinstalle le jeu.".to_string())?
+    } else {
+        destination
+            .as_deref()
+            .map(config::expand_tilde)
+            .filter(|path| !path.trim().is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| install_destination(&settings))
+    };
+    let requested_language = language
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .or_else(|| record.install_language.clone())
+        .unwrap_or_else(|| gog_language_default(&settings).to_string());
+    let selected_dlcs = dlcs.unwrap_or_else(|| record.install_dlcs.clone());
+
+    if repair {
+        if !matches!(key.provider, Provider::Epic | Provider::Gog) {
+            return Err("Seuls Epic et GOG peuvent être réparés.".to_string());
+        }
+        if record.install_state != InstallState::Installed
+            && !record.install_path.as_deref().is_some_and(Path::is_dir)
+        {
+            return Err("Ce jeu n'est pas installé : rien à réparer.".to_string());
+        }
+    }
+    let size = if repair {
+        None
+    } else if matches!(key.provider, Provider::Epic | Provider::Gog) {
         let provider_kind = key.provider;
         let product = key.product_id.clone();
+        let language = requested_language.clone();
+        let dlcs = selected_dlcs.clone();
         let size = tauri::async_runtime::spawn_blocking(move || match provider_kind {
             Provider::Epic => epic_bridge::install_size(&product),
-            Provider::Gog => gog::gog_install_size(&product),
+            Provider::Gog => gog::gog_install_size(&product, &language, &dlcs),
             _ => Ok(None),
         })
         .await
@@ -1118,7 +1235,9 @@ pub async fn provider_install(
     } else {
         None
     };
-    quark::disk::check_install_space(&destination, size)?;
+    if !repair {
+        quark::disk::check_install_space(&destination, size)?;
+    }
 
     let job_key = install_job_key(&provider, &product_id);
     let progress = Arc::new(Mutex::new(providers::runner::InstallProgress::default()));
@@ -1146,7 +1265,9 @@ pub async fn provider_install(
             .iter_mut()
             .find(|game| game.key == key)
         {
-            current.install_state = if update.unwrap_or(false)
+            current.install_state = if repair {
+                InstallState::Repairing
+            } else if update.unwrap_or(false)
                 || record
                     .install_path
                     .as_deref()
@@ -1206,9 +1327,76 @@ pub async fn provider_install(
     let destination_for_job = destination.clone();
     let cancel_for_job = cancel.clone();
     let progress_for_job = progress.clone();
+    let language_for_job = requested_language.clone();
+    let dlcs_for_job = selected_dlcs.clone();
+    let repair_for_job = repair;
     let result = tauri::async_runtime::spawn_blocking(move || -> Result<ProviderGame, String> {
         std::fs::create_dir_all(&destination_for_job)
             .map_err(|error| format!("Dossier d'installation : {error}"))?;
+        if repair_for_job {
+            return match key_for_job.provider {
+                Provider::Epic => {
+                    let report = epic_bridge::repair(
+                        &key_for_job.product_id,
+                        progress_for_job,
+                        cancel_for_job,
+                    )?;
+                    if !report.is_ok() {
+                        return Err(format!(
+                            "La réparation Epic laisse {} fichier(s) invalide(s).",
+                            report.missing.len()
+                                + report.corrupted.len()
+                                + report.symlink_mismatch.len()
+                        ));
+                    }
+                    epic_bridge::sync_installed(config::now_ts())?
+                        .into_iter()
+                        .find(|game| game.key == key_for_job)
+                        .ok_or_else(|| "Jeu Epic introuvable après la réparation.".to_string())
+                }
+                Provider::Gog => {
+                    let adapter = gog::GogAdapter::new(gog::auth_config_path());
+                    if !adapter.executable.is_file() {
+                        return Err("gogdl n'est pas installé.".to_string());
+                    }
+                    adapter.run_install_streaming(
+                        gog::GogAdapter::repair_args(
+                            &key_for_job.product_id,
+                            &destination_for_job,
+                            "windows",
+                            &language_for_job,
+                            &dlcs_for_job,
+                        ),
+                        Some(cancel_for_job),
+                        progress_for_job,
+                    )?;
+                    let install_path = record_for_job
+                        .install_path
+                        .clone()
+                        .filter(|path| path.is_dir())
+                        .or_else(|| {
+                            gog::find_install_folder(
+                                &destination_for_job,
+                                "",
+                                &key_for_job.product_id,
+                            )
+                        })
+                        .ok_or_else(|| {
+                            "gogdl a terminé la réparation sans dossier d'installation.".to_string()
+                        })?;
+                    Ok(ProviderGame {
+                        install_path: Some(install_path),
+                        install_root: Some(destination_for_job),
+                        install_state: InstallState::Installed,
+                        install_language: Some(language_for_job),
+                        install_dlcs: dlcs_for_job,
+                        last_synced: Some(config::now_ts()),
+                        ..record_for_job
+                    })
+                }
+                _ => Err("Seuls Epic et GOG peuvent être réparés.".to_string()),
+            };
+        }
         match key_for_job.provider {
             Provider::Epic => {
                 epic_bridge::install(
@@ -1243,27 +1431,39 @@ pub async fn provider_install(
                     return Err("gogdl n'est pas installé.".to_string());
                 }
                 let info = adapter.run(
-                    gog::GogAdapter::info_args(&key_for_job.product_id, "windows"),
+                    gog::GogAdapter::info_args(
+                        &key_for_job.product_id,
+                        "windows",
+                        &language_for_job,
+                    ),
                     None,
                 )?;
                 if info.exit_code != Some(0) {
                     return Err("gogdl n'a pas pu lire les informations du jeu.".to_string());
                 }
-                let folder = gog::folder_from_info(&info.stdout)?;
-                adapter.run_install_streaming(
+                let folder = gog::install_info_from_json(&info.stdout)?.folder;
+                let output = adapter.run_install_streaming(
                     gog::GogAdapter::install_args(
                         &key_for_job.product_id,
                         &destination_for_job,
                         "windows",
+                        &language_for_job,
+                        &dlcs_for_job,
                     ),
                     Some(cancel_for_job),
                     progress_for_job,
                 )?;
-                let (install_path, incomplete) = gog::resolve_install_path_after_install(
+                let (install_path, incomplete) = match gog::resolve_install_path_after_install(
                     &destination_for_job,
                     &folder,
                     &key_for_job.product_id,
-                )?;
+                ) {
+                    Ok(found) => found,
+                    Err(error) => {
+                        gog::write_install_diagnostics(&destination_for_job, &folder, &output);
+                        return Err(error);
+                    }
+                };
                 if let Some(reason) = incomplete {
                     *note_for_job.lock().unwrap_or_else(|e| e.into_inner()) =
                         Some(format!("{} : {reason}", record_for_job.title));
@@ -1290,6 +1490,8 @@ pub async fn provider_install(
                     cover_url: record_for_job.cover_url.clone(),
                     quark_game_id: record_for_job.quark_game_id.clone(),
                     custom_save_paths: record_for_job.custom_save_paths.clone(),
+                    install_language: Some(language_for_job.clone()),
+                    install_dlcs: dlcs_for_job.clone(),
                     capabilities: record_for_job.capabilities.clone(),
                     last_synced: Some(config::now_ts()),
                 })
@@ -1328,7 +1530,11 @@ pub async fn provider_install(
                 .iter_mut()
                 .find(|game| game.key == key)
             {
-                current.install_state = InstallState::Failed;
+                current.install_state = if repair {
+                    InstallState::Installed
+                } else {
+                    InstallState::Failed
+                };
             }
             let _ = persist(&state, &mut library);
             emit_install_progress(
@@ -1360,7 +1566,11 @@ pub async fn provider_install(
                 .and_then(|game| game.quark_game_id.clone());
             let mut final_progress = lock(&progress).clone();
             final_progress.percent = Some(100.0);
-            final_progress.stage = "Installation terminée".to_string();
+            final_progress.stage = if repair {
+                "Réparation terminée".to_string()
+            } else {
+                "Installation terminée".to_string()
+            };
             emit_install_progress(
                 &app,
                 &job_key,
@@ -1379,11 +1589,15 @@ pub async fn provider_install(
             if settings.notify_install_done {
                 super::notify_desktop(
                     &app,
-                    &quark::i18n::tr("Installation terminée"),
+                    &quark::i18n::tr(if repair {
+                        "Réparation terminée"
+                    } else {
+                        "Installation terminée"
+                    }),
                     &record.title,
                 );
             }
-            if settings.cloud_saves {
+            if settings.cloud_saves && !repair {
                 if let Some(id) = quark_game_id {
                     super::extras::sync_cloud_after_install(&app, &id);
                 }
@@ -1398,7 +1612,11 @@ pub async fn provider_install(
                 .iter_mut()
                 .find(|game| game.key == key)
             {
-                current.install_state = InstallState::Failed;
+                current.install_state = if repair {
+                    InstallState::Installed
+                } else {
+                    InstallState::Failed
+                };
             }
             let _ = persist(&state, &mut library);
             emit_install_progress(
