@@ -1,25 +1,32 @@
-# Quark 3.1.1 — GOG nested install folders and CI fix
+# Quark 3.1.2 — GOG install and update fixes
 
 <!-- release-gallery:start -->
 <!-- release-gallery:end -->
 
-## GOG nested install folders
+## GOG installs finish again
 
-Some GOG games publish an install folder with several levels, such as
-`Publisher/Game`. Quark now resolves the full path, not the parent folder. This
-fixes installs that ended with "gogdl a terminé sans dossier d'installation
-complet." when other games were already in the destination. It also fixes an
-empty destination that was recorded at the wrong level.
+Before a new install, Quark now clears the old gogdl manifest. A stale manifest
+made gogdl exit in 0 without downloading anything ("Nothing to do"), and the
+install then failed with "gogdl a terminé sans dossier d'installation complet."
+A new install also works after a failed attempt.
 
-If the folder still cannot be found, Quark writes `gog-install.log` in its data
-folder. The log gives the published folder, the expected path, the first
-subfolders and the end of the gogdl output. Tokens and passwords are masked.
+## GOG updates keep their base
 
-## CI and dependencies
+An update of an existing folder keeps the gogdl manifest, so gogdl patches the
+game instead of downloading it again. Quark deletes the manifest only for a new
+install, or when the recorded folder is gone.
 
-`cargo deny` now accepts the `epicdl` Git dependency, and `serde`, `serde_core`,
-`serde_derive` and `pin-project-lite` are updated to versions that are still
-published on crates.io. The forgotten `achievements.zip` archive is removed.
+## GOG folder detection
+
+A completed folder stays valid when an old `.gogdl-resume` marker remains.
+Quark also finds the folder through the gogdl state `.gogdl-quarked` when the
+folder was renamed. Folder names with deep levels, empty components, `.` or
+colons are read as gogdl creates them. Files from `gog-support`, the cache and
+the gogdl state are no longer chosen as the game executable.
+
+If the message still appears, read `~/.local/share/quark/gog-install.log`. It
+gives the published folder, the expected path, the first subfolders and the end
+of the gogdl output. Tokens and passwords are masked.
 
 ## Update
 

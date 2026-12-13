@@ -24,6 +24,16 @@ repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
 | **First launch** | **Home** |
 | ![Welcome guide](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/onboarding-en.png) | ![Quark home](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/home-en.png) |
 
+## What's new in 3.1.2
+
+- **GOG installs finish again.** Quark clears the old gogdl manifest before a
+  new install, so gogdl no longer exits in 0 without downloading anything.
+- **GOG updates keep their base.** An update keeps the manifest of an existing
+  folder and patches the game instead of downloading it again.
+- **GOG folder detection.** A completed folder stays valid when an old
+  `.gogdl-resume` marker remains, and Quark finds it through the gogdl state
+  even when the folder was renamed.
+
 ## What's new in 3.1.1
 
 - **GOG nested install folders.** A game published under a folder such as
