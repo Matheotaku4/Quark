@@ -1015,7 +1015,10 @@ pub async fn provider_check_updates(
         .filter(|game| {
             game.install_state == InstallState::Installed
                 && matches!(game.key.provider, Provider::Epic | Provider::Gog)
-                && game.install_path.as_deref().is_some_and(|path| path.is_dir())
+                && game
+                    .install_path
+                    .as_deref()
+                    .is_some_and(|path| path.is_dir())
         })
         .cloned()
         .collect();
@@ -1036,8 +1039,8 @@ pub async fn provider_check_updates(
                 }
                 Provider::Epic => {
                     let installed = epic_versions.get(&record.key.product_id).cloned();
-                    let latest = epic_bridge::latest_version(&record.key.product_id)
-                        .unwrap_or(None);
+                    let latest =
+                        epic_bridge::latest_version(&record.key.product_id).unwrap_or(None);
                     if let (Some(installed), Some(latest)) = (installed, latest) {
                         if installed != latest {
                             updates.push(ProviderUpdateDto {
@@ -1144,7 +1147,10 @@ pub async fn provider_install(
             .find(|game| game.key == key)
         {
             current.install_state = if update.unwrap_or(false)
-                || record.install_path.as_deref().is_some_and(|path| path.is_dir())
+                || record
+                    .install_path
+                    .as_deref()
+                    .is_some_and(|path| path.is_dir())
                 || record.install_state == InstallState::Installed
             {
                 InstallState::Updating

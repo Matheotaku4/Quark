@@ -619,9 +619,8 @@ mod cli_tests {
 
     #[test]
     fn un_echec_epic_donne_un_lancement_sans_parametres() {
-        let (parameters, line) = epic_parameters_or_empty(Err(
-            "epicdl absent -AUTH_PASSWORD=secret-epic".to_string(),
-        ));
+        let (parameters, line) =
+            epic_parameters_or_empty(Err("epicdl absent -AUTH_PASSWORD=secret-epic".to_string()));
         assert!(parameters.is_empty());
         let line = line.unwrap();
         assert!(line.contains("Paramètres Epic indisponibles"), "{line}");
@@ -1418,12 +1417,10 @@ fn enable_epic_overlay_for_launch(game: &Game, settings: &Settings) -> Option<St
             }
         });
     }
-    Some(
-        match core_providers::epic_bridge::enable_overlay(&prefix) {
-            Ok(_) => "Epic · overlay EOS activé".to_string(),
-            Err(error) => format!("Epic · overlay EOS non activé : {error}"),
-        },
-    )
+    Some(match core_providers::epic_bridge::enable_overlay(&prefix) {
+        Ok(_) => "Epic · overlay EOS activé".to_string(),
+        Err(error) => format!("Epic · overlay EOS non activé : {error}"),
+    })
 }
 
 /// Plan de lancement commun à l'interface et à `quark launch` : préfixe
@@ -1456,25 +1453,26 @@ fn epic_launch_parameters(game: &Game) -> Result<Vec<String>, String> {
     };
     // Une installation faite avant la migration n'est pas encore dans le
     // registre epicdl : on la décrit ici pour la lancer sans re-télécharger.
-    let legacy = installation.path.as_deref().filter(|path| !path.is_empty()).map(|path| {
-        let path = PathBuf::from(path);
-        let executable = game
-            .exe_path()
-            .is_absolute()
-            .then(|| game.exe_path());
-        core_providers::epic_bridge::LegacyInstall {
-            app_name: app_name.to_string(),
-            title: game.name.clone(),
-            install_path: path.clone(),
-            install_root: None,
-            install_exe: executable.filter(|exe| exe.starts_with(&path)),
-            save_path: installation
-                .save_path
-                .as_deref()
-                .filter(|path| !path.trim().is_empty())
-                .map(|path| PathBuf::from(config::expand_tilde(path))),
-        }
-    });
+    let legacy = installation
+        .path
+        .as_deref()
+        .filter(|path| !path.is_empty())
+        .map(|path| {
+            let path = PathBuf::from(path);
+            let executable = game.exe_path().is_absolute().then(|| game.exe_path());
+            core_providers::epic_bridge::LegacyInstall {
+                app_name: app_name.to_string(),
+                title: game.name.clone(),
+                install_path: path.clone(),
+                install_root: None,
+                install_exe: executable.filter(|exe| exe.starts_with(&path)),
+                save_path: installation
+                    .save_path
+                    .as_deref()
+                    .filter(|path| !path.trim().is_empty())
+                    .map(|path| PathBuf::from(config::expand_tilde(path))),
+            }
+        });
     let parameters = core_providers::epic_bridge::launch_parameters(app_name, legacy.as_ref())?;
     Ok(parameters
         .game_parameters
