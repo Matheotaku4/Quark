@@ -702,9 +702,6 @@ body.resizing{cursor:ew-resize;user-select:none}
 #modal .gs-field input[type=number]{width:100%;min-width:0;height:36px;padding:0 10px;border:1px solid var(--border);border-radius:8px;background:var(--surface-2);color:var(--text);font-size:12.5px}
 #modal .gs-field input[type=number]:focus{border-color:var(--accent);outline:0}
 #modal .gs-config{display:block;padding:9px 11px;border:1px solid var(--border);border-radius:8px;background:var(--surface-2);font:11px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;color:color-mix(in srgb,var(--accent) 80%,var(--text));overflow-wrap:anywhere}
-#modal .gs-cfg-row{align-items:center;padding:9px 10px;border:1px solid var(--border);border-radius:9px;background:var(--surface-2)}
-#modal .gs-cfg-label{display:grid;gap:1px;min-width:0}
-#modal .gs-cfg-label small{font-size:10px;color:var(--text-faint)}
 #modal .gs-art-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
 #modal .gs-art{display:grid;gap:6px;min-width:0;padding:8px;border:1px solid var(--border);border-radius:10px;background:var(--surface-2)}
 #modal .gs-art>span{font-size:11px;font-weight:600;color:var(--text-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

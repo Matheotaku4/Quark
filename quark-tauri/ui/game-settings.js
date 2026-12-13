@@ -111,24 +111,6 @@ const QuarkGameSettings = (() => {
     </label>`;
   };
 
-  /** Interrupteur global (Paramètres de l'application), enregistré tout de suite. */
-  const cfgSwitch = (key, label, hint = "") => {
-    const checked = !!getPath(app.cfg, key);
-    return `<label class="gs-switch gs-switch-row gs-cfg-row" data-gs-item data-gs-search="${esc(label + " " + hint)}">
-      <input type="checkbox" data-gs-cfg="${key}" ${checked ? "checked" : ""}>${switchLabel(checked)}
-      <span class="gs-cfg-label"><b>${esc(label)}</b>${hint ? `<small>${esc(hint)}</small>` : ""}</span>
-    </label>`;
-  };
-
-  const cfgSelect = (key, label, options) => {
-    const value = String(getPath(app.cfg, key) ?? "");
-    return field(label, `<select data-gs-cfg="${key}">${options.map(([option, text]) => `<option value="${esc(option)}" ${option === value ? "selected" : ""}>${esc(text)}</option>`).join("")}</select>`, label);
-  };
-
-  const cfgText = (key, label, hint = "", placeholder = "") => field(label,
-    `<input type="text" data-gs-cfg="${key}" value="${esc(getPath(app.cfg, key) ?? "")}" placeholder="${esc(placeholder)}">`,
-    `${label} ${hint}`, hint);
-
   function protonChoice() {
     const proton = s.raw.proton || { mode: "default" };
     return proton.mode === "runtime" ? proton.runtime : proton.mode === "native" ? "native" : "default";
@@ -323,65 +305,6 @@ const QuarkGameSettings = (() => {
       + field("Nexus Mods", textInput("mod_sources.nexus", s.raw.mod_sources?.nexus, "skyrimspecialedition"), "nexus mods source"))}`;
   }
 
-  function ImagesCard() {
-    const urls = artworkUrls();
-    const kinds = [
-      ["cover", L("Couverture", "Cover")],
-      ["hero", L("Bannière", "Hero")],
-      ["logo", "Logo"],
-      ["icon", L("Icône", "Icon")],
-    ];
-    return `${card(L("Images du jeu", "Game artwork"), L("Choisis les images affichées dans la bibliothèque et la fiche. Une image personnalisée remplace celle de Steam.", "Choose the images shown in the library and game page. A custom image replaces the Steam one."),
-      `<div class="gs-art-grid">${kinds.map(([kind, label]) => `<div class="gs-art" data-gs-item data-gs-search="image artwork ${kind} ${label}">
-        <div class="gs-art-preview" style="${urls[kind] ? `background-image:url('${esc(urls[kind])}')` : ""}">${urls[kind] ? "" : ic("image")}</div>
-        <span>${esc(label)}</span>
-        <button type="button" class="btn sec sm" data-gs-action="art-pick" data-gs-kind="${kind}">${ic("edit")}${esc(L("Changer", "Change"))}</button>
-      </div>`).join("")}</div>`)}
-    ${card(L("Rechercher des images", "Search artwork"), L("La recherche utilise le nom du jeu. Clique sur une proposition pour l'appliquer.", "The search uses the game name. Click a candidate to apply it."),
-      `<div class="gs-field" data-gs-item data-gs-search="image artwork search recherche">
-        <div class="gs-inline"><input type="text" id="gs-art-query" value="${esc(s.raw.name || "")}" placeholder="${esc(L("Nom du jeu", "Game name"))}">
-          <button type="button" class="btn sec sm" data-gs-action="art-find">${ic("search")}${esc(L("Chercher", "Search"))}</button>
-          <button type="button" class="btn sec sm" data-gs-action="art-auto">${ic("refresh")}${esc(L("Remplissage auto", "Auto fill"))}</button>
-        </div>
-      </div>
-      <div class="gs-art-results" id="gs-art-results"></div>`)}`;
-  }
-
-  function GlobalSettingsCard() {
-    return `${card(L("Application", "Application"), L("Ces réglages sont enregistrés immédiatement, pour toute l'application.", "These settings are saved immediately, for the whole application."),
-      cfgSelect("theme", t("settings.theme"), (app.data.themes || []).map((theme) => [theme.id, theme.label]))
-      + cfgSelect("ui_language", L("Langue de l'interface", "Interface language"), (app.data.languages || []).map((language) => [language.id, language.label]))
-      + cfgSelect("start_page", L("Page d'ouverture", "Startup page"), [["home", t("x.home")], ["library", t("nav.library")], ["store", t("x.store")], ["my_games", t("x.mygames")]])
-      + cfgSwitch("ui_compact", t("settings.compact"), t("settings.compactHint"))
-      + cfgSwitch("tray_icon", L("Garder Quark dans la zone de notification", "Keep Quark in the tray"))
-      + cfgSwitch("auto_update", L("Vérifier les mises à jour au démarrage", "Check for updates at startup")))}
-    ${card(L("Valeurs par défaut des jeux", "Game defaults"), L("Les jeux qui suivent ces valeurs les reprennent quand tu les changes.", "Games that follow these values use them when you change them."),
-      cfgText("default_prefix", L("Préfixe Proton", "Proton prefix"), L("Vide = préfixe automatique par jeu.", "Empty = automatic prefix per game."), "~/.local/share/quark/prefixes/<jeu>")
-      + cfgText("default_install_dir", L("Dossier d'installation des boutiques", "Store install folder"), L("Vide = ~/Games.", "Empty = ~/Games."), "~/Games")
-      + cfgText("default_args", L("Arguments", "Arguments"))
-      + cfgSelect("default_proton", L("Runtime Proton", "Proton runtime"), [["", L("Automatique", "Automatic")], ...(app.runtimes || []).map((runtime) => [runtime.key, runtime.name])])
-      + cfgSelect("default_anticheat", t("launch.anticheat"), ANTICHEAT)
-      + `<div class="gs-tile-grid">${[
-        ["default_launch.gamemode", "GameMode"], ["default_launch.mangohud", "MangoHud"], ["default_launch.prime", "PRIME"],
-        ["default_launch.gamescope", "gamescope"], ["default_launch.gamescope_hdr", "HDR"], ["default_launch.gamescope_vrr", "VRR"],
-      ].map(([key, label]) => cfgSwitch(key, label)).join("")}</div>`)}
-    ${card(L("Illustrations et métadonnées", "Artwork and metadata"), L("Ces sources servent au remplissage des images et des informations.", "These sources fill artwork and metadata."),
-      cfgSelect("language", L("Langue des métadonnées", "Metadata language"), STEAM_LANGS)
-      + cfgText("country", L("Pays de la boutique", "Store country"), "", "FR")
-      + cfgText("igdb_client_id", t("igdb.clientId"), t("igdb.clientIdHint"), "")
-      + `<div class="gs-inline" data-gs-item data-gs-search="image artwork customizer personnalisation"><button type="button" class="btn sec sm" data-gs-action="open-customize">${ic("image")}${esc(L("Ouvrir le studio d'images", "Open image studio"))}</button><button type="button" class="btn sec sm" data-gs-action="open-app-settings">${ic("gear")}${esc(L("Tous les réglages", "All settings"))}</button></div>`)}
-    ${card(L("Sauvegardes", "Saves"), L("Dossier central utilisé par Ludusavi et les sauvegardes locales.", "Central folder used by Ludusavi and local saves."),
-      `<div class="gs-field" data-gs-item data-gs-search="sauvegardes saves ludusavi dossier"><span class="gs-label">${esc(t("saves.root"))}</span>
-        <div class="gs-inline"><input type="text" data-gs-cfg="save_root" value="${esc(app.cfg.save_root ?? "")}" placeholder="~/Sauvegardes">
-          <button type="button" class="gs-icon-btn" data-gs-action="pick-save-root" title="${esc(t("saves.pickFolder"))}">${ic("folder")}</button>
-        </div></div>`)}`;
-  }
-
-  function artworkUrls() {
-    const base = game(s.id) || {};
-    return { cover: base.coverUrl || "", hero: base.heroUrl || "", logo: base.logoUrl || "", icon: base.iconUrl || "" };
-  }
-
   function DllOverridesCard() {
     return `<div id="gs-dll-body">${dllBody()}</div>`;
   }
@@ -547,12 +470,6 @@ const QuarkGameSettings = (() => {
   }
 
   function close() {
-    // Les réglages globaux s'appliquent immédiatement : ne jamais perdre le
-    // dernier champ modifié quand la fenêtre se ferme avant le debounce.
-    if (cfgPending.size) {
-      clearTimeout(cfgTimer);
-      flushCfg();
-    }
     s = null;
     closeModal();
   }
@@ -649,29 +566,6 @@ const QuarkGameSettings = (() => {
       const current = $(`[data-gs-panel="${s.tab}"]`);
       const visible = current && $$("[data-gs-item]", current).some((item) => !item.hidden);
       if (!visible) showTab(first);
-    }
-  }
-
-  // ---------- studio d'images ----------
-  async function findArtwork(kind) {
-    const box = $("#gs-art-results");
-    if (!box || !s) return;
-    const query = String($("#gs-art-query")?.value || s.raw.name || "").trim();
-    if (query.length < 2) return toast(L("Saisis au moins deux caractères.", "Type at least two characters."), true);
-    box.innerHTML = `<p class="gs-muted">${esc(t("log.loading"))}</p>`;
-    try {
-      const result = await invoke("artwork_candidates", { id: s.id, query });
-      if (!s) return;
-      s.art = { items: result.items || [], kind };
-      const items = kind ? s.art.items.filter((item) => item.kind === kind) : s.art.items;
-      box.innerHTML = items.length
-        ? `<div class="gs-art-results-grid">${items.map((item) => {
-          const index = s.art.items.indexOf(item);
-          return `<button type="button" class="gs-art-candidate" data-gs-action="art-apply" data-gs-index="${index}" title="${esc(item.source || "")} · ${esc(item.title || "")}"><img src="${esc(item.preview || item.url)}" alt="" loading="lazy"><span>${esc(item.kind)}</span></button>`;
-        }).join("")}</div>`
-        : `<p class="gs-muted">${esc(t("art.none"))}</p>`;
-    } catch (error) {
-      box.innerHTML = `<p class="gs-error">${esc(bt(error))}</p>`;
     }
   }
 
@@ -780,38 +674,11 @@ const QuarkGameSettings = (() => {
   }
 
   // ---------- événements ----------
-  let cfgTimer = null;
-  const cfgPending = new Set();
-
-  function flushCfg() {
-    if (!cfgPending.size) return;
-    const patch = {};
-    for (const top of cfgPending) patch[top] = app.cfg[top];
-    const keys = [...cfgPending];
-    cfgPending.clear();
-    run(() => cfgSet(patch)).then(() => {
-      if (keys.some((key) => ["theme", "ui_language", "ui_compact"].includes(key))) applySettings();
-    }).catch(() => {});
-  }
-
-  function persistCfg(path, immediate = false) {
-    if (!path) return;
-    cfgPending.add(path.split(".")[0]);
-    clearTimeout(cfgTimer);
-    cfgTimer = setTimeout(flushCfg, immediate ? 0 : 400);
-  }
-
   function onInput(event) {
     if (!s || !event.target.closest?.("#modal .gs-shell")) return;
     const target = event.target;
     if (target.id === "gs-search") {
       filter(target.value);
-      return;
-    }
-    if (target.matches("[data-gs-cfg]")) {
-      if (target.type === "checkbox" || target.tagName === "SELECT") return;
-      setPath(app.cfg, target.dataset.gsCfg, target.value);
-      persistCfg(target.dataset.gsCfg);
       return;
     }
     if (target.matches("[data-gs-env]")) {
@@ -849,15 +716,6 @@ const QuarkGameSettings = (() => {
   function onChange(event) {
     if (!s || !event.target.closest?.("#modal .gs-shell")) return;
     const target = event.target;
-    if (target.matches("[data-gs-cfg]")) {
-      const path = target.dataset.gsCfg;
-      let value = target.type === "checkbox" ? target.checked : target.value;
-      if (path === "default_proton" && value === "") value = null;
-      setPath(app.cfg, path, value);
-      if (target.type === "checkbox") updateSwitch(target);
-      persistCfg(path, true);
-      return;
-    }
     if (target.matches("[data-gs-tab]")) {
       const checked = $$("[data-gs-tab]").filter((box) => box.checked).map((box) => box.dataset.gsTab);
       if (!checked.length) {
@@ -1083,7 +941,6 @@ const QuarkGameSettings = (() => {
       ratio: 16 / 9,
       dirty: false,
       dll: { folder: data.dll_source || dirOf(data.exe), rows: null, busy: false, error: "" },
-      art: { items: [], kind: null },
     };
     const base = game(app.sel) || {};
     modal(GameSettingsModal(base), true);

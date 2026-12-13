@@ -25,9 +25,10 @@ Le projet suit [SemVer](https://semver.org/lang/fr/).
   accepte désormais le dossier créé après une sortie réussie, puis écrit le
   manifeste qui manque pour les mises à jour et la détection d'une installation
   existante.
-- **Taille GOG.** La taille affichée avant l'installation additionne les
-  dépôts universel et anglais, et ignore les tailles de fichiers isolés qui
-  donnaient « 203 B » ou « 44 B ».
+- **Taille GOG.** La taille affichée avant l'installation prend `install_size`,
+  sinon la plus grande valeur du bloc `size`. Les dépôts ne sont plus
+  additionnés et les tailles de fichiers isolés qui donnaient « 203 B » ou
+  « 44 B » sont ignorées.
 - **Désinstallation Epic.** La fiche du jeu est aussi retirée de la
   bibliothèque Quark, pas seulement son dossier.
 

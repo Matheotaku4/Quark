@@ -22,7 +22,8 @@ du jeu.
 gogdl 1.x ne crée pas le fichier `goggame-<id>.info`. Quark accepte maintenant
 le dossier créé après une sortie réussie, puis écrit le manifeste manquant pour
 les mises à jour et la détection d'une installation existante. La taille
-annoncée avant l'installation additionne les dépôts universel et anglais ; les
+annoncée avant l'installation prend `install_size`, sinon la plus grande valeur
+du bloc `size`. Quark n'additionne plus les dépôts universel et anglais ; les
 valeurs de quelques octets ne sont plus affichées.
 
 ## Désinstallation Epic

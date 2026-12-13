@@ -599,35 +599,31 @@ impl GogAdapter {
 /// Taille annoncée par `gogdl info`, quand gogdl la publie.
 ///
 /// gogdl range les tailles par langue (`*` puis `en-US`) et publie aussi des
-/// tailles de fichiers dans `dlcs` ou `builds`. Lire le premier `size` venu
-/// affichait des valeurs de quelques octets ; on additionne ici les tailles
-/// disque des dépôts universel et anglais, les seuls téléchargés par Quark.
+/// tailles de fichiers dans `files`, `dlcs` ou `builds`. Additionner les langues
+/// gonfle la taille : les dépôts se recouvrent. On prend `install_size` s'il
+/// existe, sinon la plus grande valeur du bloc `size`.
 pub fn install_size_from_info(text: &str) -> Option<u64> {
-    if let Some(size) = super::first_json_value(text).and_then(|root| root.get("size").cloned())
-        && let Some(map) = size.as_object()
-    {
-        let disk = |key: &str| -> Option<u64> {
-            let entry = map.get(key)?;
-            ["disk_size", "download_size"]
-                .iter()
-                .find_map(|field| entry.get(*field).and_then(serde_json::Value::as_u64))
-        };
-        let total = disk("*").unwrap_or(0) + disk("en-US").unwrap_or(0);
-        if total > 0 {
-            return Some(total);
+    fn number(value: &serde_json::Value) -> Option<u64> {
+        match value {
+            serde_json::Value::Number(number) => number.as_u64(),
+            serde_json::Value::String(text) => text.trim().parse::<u64>().ok(),
+            _ => None,
         }
-        let best = map
+    }
+    let root = super::first_json_value(text)?;
+    if let Some(size) = root.get("install_size").and_then(number) {
+        return Some(size);
+    }
+    if let Some(map) = root.get("size").and_then(serde_json::Value::as_object) {
+        return map
             .values()
             .filter_map(|entry| {
-                ["disk_size", "download_size"]
+                ["disk_size", "download_size", "install_size"]
                     .iter()
-                    .find_map(|field| entry.get(*field).and_then(serde_json::Value::as_u64))
+                    .find_map(|field| entry.get(*field).and_then(number))
             })
             .max()
-            .unwrap_or(0);
-        if best > 0 {
-            return Some(best);
-        }
+            .filter(|size| *size > 0);
     }
     super::install_size_from_json(text)
 }
@@ -1440,11 +1436,23 @@ mod tests {
     }
 
     #[test]
-    fn la_taille_gog_suit_les_depots_et_ignore_les_fichiers_isoles() {
-        let info = r#"{"size":{"*":{"download_size":1000,"disk_size":4000},"en-US":{"download_size":500,"disk_size":1000}},"files":[{"size":203}],"dlcs":[{"size":{"*":{"disk_size":999999}}}]}"#;
-        assert_eq!(install_size_from_info(info), Some(5000));
-        let no_language = r#"{"size":{"*":{"download_size":44,"disk_size":44}}}"#;
-        assert_eq!(install_size_from_info(no_language), Some(44));
+    fn la_taille_gog_prend_le_maximum_et_ne_somme_pas_les_langues() {
+        // Sortie réelle de `gogdl info`, encadrée par les lignes de journal.
+        let output = "[INFO] Reading manifest\n\
+                      {\"buildId\": \"42\", \"folder_name\": \"Test Game\", \"size\": {\"*\": {\"download_size\": 1000, \"disk_size\": 4000}, \"en-US\": {\"download_size\": 500, \"disk_size\": 1000}}}\n\
+                      [INFO] Finished";
+        // Le dépôt `en-US` recouvre `*` : 4000, pas 5000.
+        assert_eq!(install_size_from_info(output), Some(4000));
+        // `install_size` est prioritaire sur le bloc `size`.
+        let with_install_size = r#"{"install_size": 6442450944, "size":{"*":{"disk_size":4000}}}"#;
+        assert_eq!(
+            install_size_from_info(with_install_size),
+            Some(6_442_450_944)
+        );
+        // Les tailles de fichiers de `files` et `dlcs` ne servent pas.
+        let files =
+            r#"{"size":{"*":{"disk_size":44}},"files":[{"size":203}],"dlcs":[{"size":999999}]}"#;
+        assert_eq!(install_size_from_info(files), Some(44));
     }
 
     #[test]
