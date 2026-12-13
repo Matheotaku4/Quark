@@ -24,16 +24,16 @@ repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
 | **First launch** | **Home** |
 | ![Welcome guide](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/onboarding-en.png) | ![Quark home](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/home-en.png) |
 
-## What's new in 2.9.0
+## What's new in 3.1.1
 
-- **Screenshot gallery.** A **Screenshots** tab on each game page lists the F12
-  captures, 24 per page, and opens or deletes them.
-- **Lighter library.** Above 300 games, the list renders only the visible rows.
-  A CI budget checks the first image, page opening and idle memory.
-- **Start at login.** Quark can open with the tray icon only, without a window
-  or WebView, and keeps the recent games in its menu.
-- **gamescope presets.** Deck 1280×800, 40 Hz, 90 Hz, HDR and VRR are one click
-  away in the game launch settings.
+- **GOG nested install folders.** A game published under a folder such as
+  `Publisher/Game` installs at the correct level, even when other games are in
+  the destination.
+- **GOG diagnostics.** A failed install folder check writes `gog-install.log`
+  in the Quark data folder, with the expected path and the end of the gogdl
+  output. Tokens and passwords are masked.
+- **CI and cleanup.** `cargo deny` accepts the `epicdl` Git dependency, four
+  crates removed from crates.io are updated, and `achievements.zip` is gone.
 
 ## Where to start
 
