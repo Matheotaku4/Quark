@@ -969,6 +969,9 @@ pub struct UpdateDto {
     body_html: String,
     published_at: String,
     newer: bool,
+    /// Vrai pour un Flatpak ou un paquet système : la mise à jour intégrée est
+    /// désactivée et l'interface renvoie vers la release.
+    managed: bool,
 }
 
 #[tauri::command]
@@ -984,6 +987,7 @@ pub async fn check_update() -> Result<UpdateDto, String> {
             body: release.body,
             body_html: update::sanitize_release_html(&release.body_html),
             published_at: release.published_at,
+            managed: update::running_flatpak() || update::running_system_package(),
         })
     })
     .await
@@ -995,6 +999,17 @@ pub async fn check_update() -> Result<UpdateDto, String> {
 #[tauri::command]
 pub async fn install_update() -> Result<(), String> {
     blocking(|| {
+        if update::running_flatpak() {
+            return Err(
+                "Les mises à jour passent par Flatpak : utilise `flatpak update`.".to_string(),
+            );
+        }
+        if update::running_system_package() {
+            return Err(
+                "Cette installation vient d'un paquet système : utilise ton gestionnaire de paquets ou installe la nouvelle release."
+                    .to_string(),
+            );
+        }
         if !update::automatic_update_allowed() {
             return Err("La mise à jour intégrée est désactivée pour cette exécution.".to_string());
         }

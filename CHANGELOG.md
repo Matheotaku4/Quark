@@ -3,6 +3,30 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [3.1.0] - 2026-12-13
+
+### Ajouté
+
+- **Réparation Epic et GOG.** Depuis Ma bibliothèque, un jeu installé peut être
+  vérifié : Quark télécharge uniquement les fichiers manquants ou corrompus.
+  La réparation passe par la file existante, avec annulation et progression.
+- **Langue GOG.** La fiche d'installation liste les langues publiées par GOG et
+  propose celle de l'interface par défaut. Le choix est enregistré et repris
+  par les mises à jour et les réparations.
+- **DLC GOG.** Les DLC possédés sont listés avec leur taille. Tout ou aucun
+  peut être sélectionné ; la sélection est aussi reprise par les mises à jour et
+  les réparations.
+- **Paquet Debian.** La release publie un `.deb` qui installe `/usr/bin/quark`,
+  son entrée de menu et ses dépendances.
+- **Flatpak.** Un manifeste et un bundle Flatpak sont publiés ; les réglages
+  restent dans `~/.var/app/io.github.matheotaku4.quark/`.
+
+### Modifié
+
+- **Mise à jour intégrée.** Elle est désactivée pour le `.deb` et le Flatpak :
+  l'interface renvoie vers la release ou le gestionnaire de paquets pour ne pas
+  remplacer un fichier géré par le système.
+
 ## [3.0.2] - 2026-12-13
 
 ### Corrigé

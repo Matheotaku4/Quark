@@ -21,3 +21,11 @@ __pycache__/
 /quark-tauri/target/
 /quark-tauri/gen/
 /quark-tauri/permissions/
+
+# Artefacts Flatpak générés par le workflow de release
+/.flatpak-builder/
+/flatpak/build-dir/
+/flatpak/.flatpak-builder/
+/flatpak/repo/
+/flatpak/quark
+/flatpak/io.github.matheotaku4.quark.png

@@ -1243,6 +1243,8 @@ pub fn to_games(entries: &[OwnedGame], fetched_at: i64) -> Vec<ProviderGame> {
             install_path: None,
             install_root: None,
             custom_save_paths: Vec::new(),
+            install_language: None,
+            install_dlcs: Vec::new(),
             cover_url: entry.cover_url.clone(),
             install_exe: None,
             install_state: InstallState::NotInstalled,

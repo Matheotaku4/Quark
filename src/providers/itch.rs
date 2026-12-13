@@ -696,6 +696,8 @@ pub fn install(
         cover_url: game.cover_url.clone(),
         quark_game_id: None,
         custom_save_paths: Vec::new(),
+        install_language: None,
+        install_dlcs: Vec::new(),
         capabilities: game.capabilities.clone(),
         last_synced: Some(crate::config::now_ts()),
     })

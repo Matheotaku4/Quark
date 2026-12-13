@@ -45,6 +45,9 @@ const QuarkQueue = (() => {
         existing.destination = item.destination || existing.destination;
         existing.steamAppId = item.steamAppId ?? existing.steamAppId;
         existing.update = !!item.update;
+        existing.repair = !!item.repair;
+        if (item.language !== undefined) existing.language = item.language;
+        if (Array.isArray(item.dlcs)) existing.dlcs = item.dlcs;
         // Réinstaller ou mettre à jour un jeu déjà terminé doit repartir :
         // sinon l'entrée reste « done » et la file ne relance jamais rien.
         if (!["running", "pausing"].includes(existing.state)) existing.state = "queued";
@@ -58,6 +61,11 @@ const QuarkQueue = (() => {
         destination: item.destination || null,
         steamAppId: item.steamAppId ?? null,
         update: !!item.update,
+        repair: !!item.repair,
+        language: item.language ?? null,
+        // `null` laisse le backend reprendre la langue et les DLC enregistrés
+        // (réparation) ; un tableau vide veut dire « aucun DLC ».
+        dlcs: Array.isArray(item.dlcs) ? item.dlcs : null,
         priority: Number(item.priority) || 0,
         state: "queued",
         error: "",
