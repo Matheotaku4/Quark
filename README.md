@@ -12,7 +12,7 @@ API key.
 
 <p align="center"><sub>Home: continue playing, browse the library, launch in one click.</sub></p>
 
-**Version 2.9.0** · **Linux x86_64** · **MIT licence**
+**Version 3.0.0** · **Linux x86_64** · **MIT licence**
 
 **Website:** [matheotaku4.github.io/Quark](https://matheotaku4.github.io/Quark/) ·
 **Documentation:** [GitHub Wiki](https://github.com/Matheotaku4/Quark/wiki) ·
@@ -35,21 +35,21 @@ Russian. Screenshots use English and Steam artwork.
 | **First launch:** language, theme and startup page | **Home:** continue playing and browse the library |
 | ![Welcome guide](docs/images/onboarding-en.png) | ![Quark home page](docs/images/home-en.png) |
 
-## What's new in 2.9.0
+## What's new in 3.0.0
 
-- **Screenshot gallery.** Each game page has a **Screenshots** tab. It lists the
-  F12 captures with their date, 24 per page, and opens or deletes them without
-  leaving Quark.
-- **Performance budget.** A new CI run measures the first image, the opening of
-  a game page, idle memory and the number of rendered rows. Above 300 games the
-  library list renders only the visible rows, so a large collection stays
-  light.
-- **Start at login.** **Settings → Notification area** can open Quark at login
-  with the tray icon only. No window and no WebView are created until the icon
-  is clicked; the recent games stay in its menu.
-- **gamescope presets.** The game settings offer Deck 1280×800, 40 Hz, 90 Hz,
-  HDR and VRR presets. HDR and VRR are also available as separate options and
-  as defaults for new games.
+- **Epic without Legendary.** The built-in `epicdl` client handles sign-in,
+  library, install, update, launch, cloud saves, achievements, playtime and the
+  EOS overlay. No Python and no external Epic tool are needed, and existing
+  installs are adopted.
+- **Unified game settings.** Game, artwork, MangoHud, launch options, saves,
+  DLLs and global defaults share one tabbed window. MangoHud has presets,
+  position, colours, FPS limit and GPU/CPU/battery indicators.
+- **Persistent download queue.** One job at a time, with pause, resume, cancel,
+  priorities and restart recovery. Epic and GOG games show **Update** when a
+  newer build is published.
+- **Cloud conflicts and Big Picture.** A real save conflict offers local, cloud
+  or both, with a local snapshot first. The controller menu reaches stores,
+  downloads, updates and settings.
 
 ## What's new in 2.6.0
 
@@ -233,27 +233,27 @@ open pages in your browser.
 
 ### AppImage
 
-Download `quark-2.9.0-linux-x86_64.AppImage` and its `.sha256` file from the
+Download `quark-3.0.0-linux-x86_64.AppImage` and its `.sha256` file from the
 [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
 verify and run it:
 
 ```bash
-sha256sum -c quark-2.9.0-linux-x86_64.AppImage.sha256
-chmod +x quark-2.9.0-linux-x86_64.AppImage
-./quark-2.9.0-linux-x86_64.AppImage
+sha256sum -c quark-3.0.0-linux-x86_64.AppImage.sha256
+chmod +x quark-3.0.0-linux-x86_64.AppImage
+./quark-3.0.0-linux-x86_64.AppImage
 ```
 
 Quark updates the AppImage in place from its update dialog, then restarts.
 
 ### Release archive
 
-Download `quark-2.9.0-linux-x86_64.tar.gz` and its `.sha256` file from the
+Download `quark-3.0.0-linux-x86_64.tar.gz` and its `.sha256` file from the
 [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
 verify and unpack it:
 
 ```bash
-sha256sum -c quark-2.9.0-linux-x86_64.tar.gz.sha256
-tar -xzf quark-2.9.0-linux-x86_64.tar.gz
+sha256sum -c quark-3.0.0-linux-x86_64.tar.gz.sha256
+tar -xzf quark-3.0.0-linux-x86_64.tar.gz
 ./quark/quark
 ```
 
