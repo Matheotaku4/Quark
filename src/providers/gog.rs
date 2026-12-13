@@ -4,10 +4,12 @@
 //! l'adaptateur ne déduit donc jamais une bibliothèque possédée de `info`.
 
 use super::model::{CapabilityState, InstallState, Provider, ProviderGame};
-use super::runner::{CommandOutput, ProviderCommand};
+use super::runner::{CommandOutput, InstallProgress, ProviderCommand};
 use super::tools::ManagedToolId;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// Page d'autorisation GOG utilisée par gogdl (client public de GOG Galaxy).
@@ -65,7 +67,7 @@ fn parse_windows_build_count(body: &str) -> Result<u64, String> {
 /// vers une installation qui n'existe plus, gogdl répond « Nothing to do » et
 /// sort en 0 sans rien télécharger. Heroic supprime ce manifeste avant une
 /// nouvelle installation ; Quark fait de même.
-fn gogdl_base_config_dir() -> PathBuf {
+pub fn gogdl_config_dir() -> PathBuf {
     if let Some(path) = std::env::var_os("GOGDL_CONFIG_PATH").map(PathBuf::from) {
         return path;
     }
@@ -87,7 +89,14 @@ fn gogdl_manifest_path_in(config_dir: &Path, product_id: &str) -> PathBuf {
 /// cela, un ancien manifeste fait croire à gogdl que les fichiers existent
 /// encore et aucun dossier n'est créé.
 pub fn clear_gogdl_install_manifest(product_id: &str) -> Result<(), String> {
-    clear_gogdl_manifest_in(&gogdl_base_config_dir(), product_id)
+    clear_gogdl_manifest_in(&gogdl_config_dir(), product_id)
+}
+
+/// Un manifeste gogdl ne doit être supprimé que si l'installation est neuve
+/// ou si le dossier enregistré n'existe plus. Sinon, l'ancien gogdl perd la
+/// base de son patch et retélécharge tout le jeu.
+pub fn should_clear_install_manifest(update: bool, install_path: Option<&Path>) -> bool {
+    !update || !install_path.is_some_and(Path::is_dir)
 }
 
 fn clear_gogdl_manifest_in(config_dir: &Path, product_id: &str) -> Result<(), String> {
@@ -108,33 +117,38 @@ fn clear_gogdl_manifest_in(config_dir: &Path, product_id: &str) -> Result<(), St
     }
 }
 
-/// Chemin sûr sous la destination pour un `folder_name` publié par GOG.
+/// Normalise un nom de dossier publié par GOG sans changer son sens.
 ///
-/// GOG peut publier plusieurs niveaux (`Editeur/Jeu`). L'indice doit rester
-/// relatif, sans `.`, `..`, racine, préfixe ni composant vide, et rester borné
-/// à quatre niveaux. Les `\` sont normalisés en `/`.
-fn hint_path(destination: &Path, folder_hint: &str) -> Option<PathBuf> {
+/// gogdl accepte les séparateurs Windows, les niveaux multiples et les
+/// composants vides (`Pack//Jeu`) ou `.` (`./Jeu`). Quark doit lire le même
+/// chemin, sinon un indice valide est traité comme absent et l'installation
+/// échoue alors que le dossier existe. Les composants qui remontent (`..`),
+/// les chemins absolus, les préfixes de lecteur et le NUL restent refusés.
+fn normalized_hint(folder_hint: &str) -> Option<String> {
     let normalized = folder_hint.trim().replace('\\', "/");
-    if normalized.is_empty() {
+    if normalized.is_empty() || normalized.contains('\0') || normalized.starts_with('/') {
         return None;
     }
-    let parts: Vec<&str> = normalized.split('/').collect();
-    if parts.is_empty() || parts.len() > 4 {
+    if normalized.len() >= 2
+        && normalized.as_bytes()[0].is_ascii_alphabetic()
+        && normalized.as_bytes()[1] == b':'
+    {
         return None;
     }
-    if parts.iter().any(|part| {
-        part.is_empty()
-            || *part == "."
-            || *part == ".."
-            || part.contains('\0')
-            || part.contains(':')
-    }) {
-        return None;
+    let mut parts = Vec::new();
+    for part in normalized.split('/') {
+        match part {
+            "" | "." => continue,
+            ".." => return None,
+            _ => parts.push(part),
+        }
     }
-    if Path::new(&normalized).is_absolute() {
-        return None;
-    }
-    Some(destination.join(normalized))
+    (!parts.is_empty()).then(|| parts.join("/"))
+}
+
+/// Chemin sûr sous la destination pour un `folder_name` publié par GOG.
+fn hint_path(destination: &Path, folder_hint: &str) -> Option<PathBuf> {
+    normalized_hint(folder_hint).map(|relative| destination.join(relative))
 }
 
 /// Cherche une installation GOG déjà présente dans la destination choisie.
@@ -209,7 +223,10 @@ fn is_complete_gog_install(dir: &Path, product_id: &str) -> bool {
     {
         return false;
     }
-    if contains_partial_download(dir, 0) {
+    // Un ancien `.gogdl-resume` peut rester après une installation réussie par
+    // une version précédente. L'état `.gogdl-quarked` est écrit seulement à la
+    // fin : il prouve que le marqueur est périmé et ne doit plus bloquer le jeu.
+    if contains_partial_download(dir, 0) && !has_install_state(dir, product_id) {
         return false;
     }
     let (required, has_file_task) = required_play_task_paths(&json);
@@ -229,6 +246,68 @@ fn is_complete_gog_install(dir: &Path, product_id: &str) -> bool {
     required
         .iter()
         .all(|relative| resolve_relative(dir, relative).is_some_and(|path| path.is_file()))
+}
+
+/// Dossier d'état écrit par gogdl-quarked à la fin d'une installation.
+const INSTALL_STATE_DIR: &str = ".gogdl-quarked";
+
+/// Produit inscrit dans `.gogdl-quarked/state.json`, quand ce fichier existe.
+fn install_state_product(dir: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(dir.join(INSTALL_STATE_DIR).join("state.json")).ok()?;
+    let json: serde_json::Value = serde_json::from_str(&text).ok()?;
+    ["product_id", "productId"]
+        .iter()
+        .find_map(|key| json.get(*key).and_then(serde_json::Value::as_str))
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(str::to_string)
+}
+
+fn has_install_state(dir: &Path, product_id: &str) -> bool {
+    install_state_product(dir).is_some_and(|id| id == product_id)
+}
+
+/// Cherche le dossier qui porte l'état de ce produit, y compris dans les
+/// sous-dossiers créés par certains packs (`Pack/Jeu`). L'état est la preuve
+/// la plus fiable : gogdl l'écrit après tous les fichiers et tous les liens.
+/// Si plusieurs états du même produit existent, le plus récent gagne.
+fn find_state_dir(dir: &Path, product_id: &str, depth: usize) -> Option<PathBuf> {
+    let mut found = Vec::new();
+    collect_state_dirs(dir, product_id, depth, &mut found);
+    found.sort_by_key(|path| {
+        std::fs::metadata(path.join(INSTALL_STATE_DIR).join("state.json"))
+            .and_then(|metadata| metadata.modified())
+            .ok()
+    });
+    found.pop()
+}
+
+fn collect_state_dirs(dir: &Path, product_id: &str, depth: usize, found: &mut Vec<PathBuf>) {
+    if has_install_state(dir, product_id) {
+        found.push(dir.to_path_buf());
+    }
+    if depth == 0 || found.len() >= 16 {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut children: Vec<PathBuf> = entries
+        .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+        .map(|entry| entry.path())
+        .collect();
+    children.sort();
+    for child in children {
+        let name = child
+            .file_name()
+            .map(|name| name.to_string_lossy().to_ascii_lowercase())
+            .unwrap_or_default();
+        if is_installer_folder(&name) || name == INSTALL_STATE_DIR {
+            continue;
+        }
+        collect_state_dirs(&child, product_id, depth - 1, found);
+    }
 }
 
 fn find_info_file(dir: &Path, product_id: &str) -> Option<PathBuf> {
@@ -397,7 +476,7 @@ fn resolve_relative(dir: &Path, relative: &str) -> Option<PathBuf> {
 fn is_installer_folder(name: &str) -> bool {
     matches!(
         name.to_ascii_lowercase().as_str(),
-        "__redist" | "__support" | "commonappdata" | "tmp" | "!downloading"
+        "__redist" | "__support" | "gog-support" | "commonappdata" | "tmp" | "!downloading"
     )
 }
 
@@ -412,9 +491,12 @@ fn contains_executable(dir: &Path, depth: usize) -> bool {
         let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
         let path = entry.path();
         if path.is_dir() {
-            // Les installeurs redistribuables ne prouvent jamais que le jeu
-            // lui-même a été téléchargé.
-            if is_installer_folder(&name) {
+            // Les installeurs redistribuables, le cache et l'état interne de
+            // gogdl ne prouvent jamais que le jeu lui-même a été téléchargé.
+            if is_installer_folder(&name)
+                || name == INSTALL_STATE_DIR
+                || name == ".gogdl-download-cache"
+            {
                 continue;
             }
             if contains_executable(&path, depth + 1) {
@@ -461,8 +543,16 @@ fn contains_partial_download(dir: &Path, depth: usize) -> bool {
 /// Le message affiché reste inchangé ; ce fichier donne l'indice brut, le
 /// dossier attendu, les premiers sous-dossiers et la fin de la sortie gogdl.
 /// Les lignes qui parlent de jeton ou de mot de passe sont masquées.
-pub fn write_install_diagnostics(destination: &Path, folder_hint: &str, output: &CommandOutput) {
-    let path = crate::config::data_dir().join("gog-install.log");
+pub fn install_diagnostics_path() -> PathBuf {
+    crate::config::data_dir().join("gog-install.log")
+}
+
+pub fn write_install_diagnostics(
+    path: &Path,
+    destination: &Path,
+    folder_hint: &str,
+    output: &CommandOutput,
+) {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
@@ -739,6 +829,100 @@ impl GogAdapter {
     }
 }
 
+/// Demande d'installation GOG. Le parcours vit ici, hors de Tauri, pour être
+/// testé de bout en bout avec un faux gogdl.
+pub struct GogInstallRequest<'a> {
+    pub adapter: &'a GogAdapter,
+    pub destination: &'a Path,
+    pub gogdl_config: &'a Path,
+    pub diagnostics: &'a Path,
+    pub record: &'a ProviderGame,
+    pub update: bool,
+    pub language: &'a str,
+    pub dlcs: &'a [String],
+}
+
+/// Télécharge un jeu GOG et renvoie l'enregistrement installé, avec la raison
+/// d'un éventuel dossier incomplet.
+///
+/// Une installation neuve efface le manifeste gogdl périmé ; une mise à jour
+/// d'un dossier présent le garde pour ne télécharger que les différences. Une
+/// sortie nulle sans dossier garde le message historique, et une sortie non
+/// nulle affiche la vraie erreur de gogdl.
+pub fn install_game(
+    request: GogInstallRequest<'_>,
+    progress: Arc<Mutex<InstallProgress>>,
+    cancel: Arc<AtomicBool>,
+) -> Result<(ProviderGame, Option<String>), String> {
+    let GogInstallRequest {
+        adapter,
+        destination,
+        gogdl_config,
+        diagnostics,
+        record,
+        update,
+        language,
+        dlcs,
+    } = request;
+    let product_id = record.key.product_id.as_str();
+    let info = adapter.run(GogAdapter::info_args(product_id, "windows", language), None)?;
+    if info.exit_code != Some(0) {
+        return Err("gogdl n'a pas pu lire les informations du jeu.".to_string());
+    }
+    let folder = install_info_from_json(&info.stdout)?.folder;
+    if should_clear_install_manifest(update, record.install_path.as_deref()) {
+        clear_gogdl_manifest_in(gogdl_config, product_id)?;
+    }
+    let output = adapter.run_install_streaming(
+        GogAdapter::install_args(product_id, destination, "windows", language, dlcs),
+        Some(cancel),
+        progress,
+    )?;
+    if output.exit_code != Some(0) {
+        write_install_diagnostics(diagnostics, destination, &folder, &output);
+        return Err(format!(
+            "gogdl a échoué : {}",
+            install_failure_hint(&output)
+        ));
+    }
+    let (install_path, incomplete) =
+        match resolve_install_path_after_install(destination, &folder, product_id) {
+            Ok(found) => found,
+            Err(error) => {
+                write_install_diagnostics(diagnostics, destination, &folder, &output);
+                return Err(error);
+            }
+        };
+    clear_stale_gogdl_resume(&install_path);
+    let executable = find_executable(&install_path, &record.title);
+    let _ = write_install_manifest(
+        &install_path,
+        product_id,
+        &record.title,
+        &info.stdout,
+        executable.as_deref(),
+    );
+    Ok((
+        ProviderGame {
+            key: record.key.clone(),
+            title: record.title.clone(),
+            owned: true,
+            install_root: Some(destination.to_path_buf()),
+            install_path: Some(install_path),
+            install_exe: executable,
+            install_state: InstallState::Installed,
+            cover_url: record.cover_url.clone(),
+            quark_game_id: record.quark_game_id.clone(),
+            custom_save_paths: record.custom_save_paths.clone(),
+            install_language: Some(language.to_string()),
+            install_dlcs: dlcs.to_vec(),
+            capabilities: record.capabilities.clone(),
+            last_synced: Some(crate::config::now_ts()),
+        },
+        incomplete,
+    ))
+}
+
 /// Taille annoncée par `gogdl info`, quand gogdl la publie.
 ///
 /// gogdl range les tailles par langue (`*` puis `en-US`) et publie aussi des
@@ -1011,15 +1195,7 @@ pub fn folder_from_info(text: &str) -> Result<String, String> {
         .ok_or_else(|| "gogdl ne publie pas de dossier pour ce jeu".to_string())?;
     root.get("folder_name")
         .and_then(serde_json::Value::as_str)
-        .map(str::trim)
-        .filter(|name| {
-            !name.is_empty()
-                && !name.contains('\0')
-                && Path::new(name)
-                    .components()
-                    .all(|part| matches!(part, std::path::Component::Normal(_)))
-        })
-        .map(str::to_string)
+        .and_then(normalized_hint)
         .ok_or_else(|| "gogdl ne publie pas de dossier pour ce jeu".to_string())
 }
 
@@ -1123,13 +1299,10 @@ pub fn resolve_install_path(
     }
     // Après un code de sortie nul, gogdl peut avoir laissé un dossier partiel :
     // seuls les dossiers complets sont retenus.
-    let mut candidates: Vec<PathBuf> = std::fs::read_dir(destination)
-        .ok()?
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| path.is_dir() && is_complete_gog_install(path, product_id))
+    let candidates: Vec<PathBuf> = install_subdirs(destination)
+        .into_iter()
+        .filter(|path| is_complete_gog_install(path, product_id))
         .collect();
-    candidates.sort();
     // Le dossier annoncé par `info` d'abord, puis l'unique dossier complet :
     // jamais un autre jeu installé à côté.
     let hint_key = folder_key(folder_hint);
@@ -1154,17 +1327,42 @@ pub fn find_install_folder(
     folder_hint: &str,
     product_id: &str,
 ) -> Option<PathBuf> {
-    let mut candidates: Vec<PathBuf> = Vec::new();
-    if !folder_hint.trim().is_empty() {
-        candidates.push(destination.join(folder_hint));
+    install_candidates(destination, folder_hint, product_id)
+        .into_iter()
+        .find(|path| {
+            find_info_file(path, product_id).is_some() || has_install_state(path, product_id)
+        })
+}
+
+/// Dossiers à examiner, du plus précis au plus large : indice publié, état
+/// gogdl, destination, manifeste imbriqué, puis sous-dossiers triés.
+fn install_candidates(destination: &Path, folder_hint: &str, product_id: &str) -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Some(path) = hint_path(destination, folder_hint) {
+        candidates.push(path);
+    }
+    if let Some(path) = find_state_dir(destination, product_id, 4) {
+        candidates.push(path);
     }
     candidates.push(destination.to_path_buf());
     if let Some(path) = find_manifest_dir(destination, product_id, 3) {
         candidates.push(path);
     }
     candidates
-        .into_iter()
-        .find(|path| find_info_file(path, product_id).is_some())
+}
+
+/// Sous-dossiers de la destination, triés.
+fn install_subdirs(destination: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(destination) else {
+        return Vec::new();
+    };
+    let mut children: Vec<PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir())
+        .collect();
+    children.sort();
+    children
 }
 
 /// Résolution après un `gogdl download` sorti en 0. Le contrôle strict peut
@@ -1181,27 +1379,67 @@ pub fn resolve_install_path_after_install(
     folder_hint: &str,
     product_id: &str,
 ) -> Result<(PathBuf, Option<String>), String> {
+    // 1. Un dossier complet selon son manifeste : c'est le dossier que gogdl
+    //    vient de créer.
     if let Some(path) = resolve_install_path(destination, folder_hint, product_id) {
         return Ok((path, None));
     }
-    if let Some(path) = gogdl_install_folder(destination, folder_hint) {
-        let reason = find_info_file(&path, product_id)
-            .map(|_| incomplete_reason(&path, product_id))
-            .filter(|reason| !reason.is_empty());
-        return Ok((path, reason));
+    // 2. Après une sortie 0, l'état gogdl nomme le dossier même si son nom a
+    //    changé. Sinon, l'indice exact ou l'unique sous-dossier non vide.
+    if let Some(path) =
+        find_state_dir(destination, product_id, 4).filter(|path| folder_ok(path, Some(product_id)))
+    {
+        return Ok(with_incomplete_reason(path, product_id));
+    }
+    if let Some(path) = install_folder_with(destination, folder_hint, Some(product_id)) {
+        return Ok(with_incomplete_reason(path, product_id));
     }
     Err("gogdl a terminé sans dossier d'installation complet.".to_string())
 }
 
+fn with_incomplete_reason(path: PathBuf, product_id: &str) -> (PathBuf, Option<String>) {
+    let reason = find_info_file(&path, product_id)
+        .map(|_| incomplete_reason(&path, product_id))
+        .filter(|reason| !reason.is_empty());
+    (path, reason)
+}
+
+/// Vrai pour un dossier non vide qui peut être adopté. `after_success` porte
+/// l'identifiant du produit quand gogdl est sorti en 0 : son état prouve alors
+/// que l'ancien marqueur `.gogdl-resume` est périmé.
+fn folder_ok(dir: &Path, after_success: Option<&str>) -> bool {
+    let no_resume = after_success.is_some_and(|product_id| has_install_state(dir, product_id))
+        || !contains_partial_download(dir, 0);
+    dir.is_dir() && no_resume && contains_any_file(dir, 0)
+}
+
+#[cfg(test)]
+fn gogdl_folder_ok(dir: &Path) -> bool {
+    folder_ok(dir, None)
+}
+
+#[cfg(test)]
+fn gogdl_folder_ok_after_success(dir: &Path, product_id: &str) -> bool {
+    folder_ok(dir, Some(product_id))
+}
+
 /// Dossier créé par gogdl après un téléchargement réussi. On vérifie d'abord le
-/// nom publié par `gogdl info`, puis la destination elle-même, puis un unique
-/// sous-dossier non vide. Les dossiers d'installeurs redistribuables ne
-/// comptent jamais.
+/// nom publié par `gogdl info`, puis un unique sous-dossier non vide. Les
+/// dossiers d'installeurs redistribuables ne comptent jamais.
+#[cfg(test)]
 fn gogdl_install_folder(destination: &Path, folder_hint: &str) -> Option<PathBuf> {
+    install_folder_with(destination, folder_hint, None)
+}
+
+fn install_folder_with(
+    destination: &Path,
+    folder_hint: &str,
+    after_success: Option<&str>,
+) -> Option<PathBuf> {
     let hint = hint_path(destination, folder_hint);
     // gogdl ajoute le nom publié par `info` à la destination. Quand ce dossier
     // existe et contient des fichiers, c'est lui, sans consulter le repli.
-    if let Some(path) = hint.as_ref().filter(|path| gogdl_folder_ok(path)) {
+    if let Some(path) = hint.as_ref().filter(|path| folder_ok(path, after_success)) {
         return Some(path.clone());
     }
     // Un indice imbriqué ne retombe jamais sur un dossier parent : `Editeur`
@@ -1216,27 +1454,22 @@ fn gogdl_install_folder(destination: &Path, folder_hint: &str) -> Option<PathBuf
     // La destination seule n'est jamais retenue par ce chemin : elle contient
     // les autres jeux installés. Le secours ci-dessous couvre un nom
     // légèrement différent pour un indice simple.
-    let mut children: Vec<PathBuf> = std::fs::read_dir(destination)
-        .ok()?
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.is_dir()
-                && path
-                    .file_name()
-                    .is_some_and(|name| !is_installer_folder(&name.to_string_lossy()))
-        })
-        .collect();
-    children.sort();
-    let mut complete: Vec<PathBuf> = children
+    let mut complete: Vec<PathBuf> = install_subdirs(destination)
         .into_iter()
-        .filter(|path| gogdl_folder_ok(path))
+        .filter(|path| {
+            path.file_name()
+                .is_some_and(|name| !is_installer_folder(&name.to_string_lossy()))
+        })
+        .filter(|path| folder_ok(path, after_success))
         .collect();
     (complete.len() == 1).then(|| complete.remove(0))
 }
 
-fn gogdl_folder_ok(dir: &Path) -> bool {
-    dir.is_dir() && !contains_partial_download(dir, 0) && contains_any_file(dir, 0)
+/// Supprime le marqueur de reprise laissé par une ancienne version de gogdl
+/// après une installation réussie. Sans cela, un dossier complet resterait
+/// marqué incomplet au prochain démarrage.
+pub fn clear_stale_gogdl_resume(dir: &Path) {
+    let _ = std::fs::remove_file(dir.join(".gogdl-resume"));
 }
 
 fn contains_any_file(dir: &Path, depth: usize) -> bool {
@@ -1250,10 +1483,14 @@ fn contains_any_file(dir: &Path, depth: usize) -> bool {
         let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
         let path = entry.path();
         if path.is_dir() {
-            if !is_installer_folder(&name) && contains_any_file(&path, depth + 1) {
+            if !is_installer_folder(&name)
+                && name != INSTALL_STATE_DIR
+                && name != ".gogdl-download-cache"
+                && contains_any_file(&path, depth + 1)
+            {
                 return true;
             }
-        } else if path.is_file() {
+        } else if path.is_file() && name != ".gogdl-resume" && !name.ends_with(".info.download") {
             return true;
         }
     }
@@ -1356,8 +1593,17 @@ pub fn find_executable(root: &Path, title: &str) -> Option<PathBuf> {
             return;
         };
         for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
             let path = entry.path();
             if path.is_dir() {
+                // Les redistribuables, le cache et l'état gogdl ne sont jamais
+                // le jeu.
+                if is_installer_folder(&name)
+                    || name == INSTALL_STATE_DIR
+                    || name == ".gogdl-download-cache"
+                {
+                    continue;
+                }
                 walk(&path, depth + 1, found);
             } else if path
                 .extension()
@@ -1818,6 +2064,18 @@ mod tests {
         root
     }
 
+    fn write_install_state(dir: &Path, product_id: &str) {
+        let state = dir.join(".gogdl-quarked");
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::write(
+            state.join("state.json"),
+            format!(
+                r#"{{"product_id":"{product_id}","build_id":"42","files":["jeu.exe"],"support_files":[]}}"#
+            ),
+        )
+        .unwrap();
+    }
+
     #[test]
     fn un_jeu_installe_garde_son_dossier_meme_si_une_tache_secondaire_manque() {
         // gogdl sort en 0 mais `--skip-dlcs` ou une variante de langue laisse
@@ -1944,6 +2202,126 @@ mod tests {
     }
 
     #[test]
+    fn un_etat_gogdl_prouve_une_installation_malgre_un_ancien_marqueur() {
+        let root = temp_root("etat-marqueur");
+        let game = root.join("Editeur").join("Cyber Game");
+        std::fs::create_dir_all(&game).unwrap();
+        write_install_state(&game, "123");
+        std::fs::write(game.join("jeu.exe"), b"exe").unwrap();
+        std::fs::write(game.join(".gogdl-resume"), b"ancien").unwrap();
+
+        // gogdl a terminé : l'état écrit en dernier prouve que le marqueur est
+        // périmé. Le dossier complet ne doit plus être refusé.
+        let (path, reason) =
+            resolve_install_path_after_install(&root, "Editeur/Cyber Game", "123").unwrap();
+        assert_eq!(path, game);
+        assert!(reason.is_none());
+
+        // Quark écrit le manifeste, puis supprime le marqueur pour que le
+        // prochain démarrage reconnaisse aussi le jeu.
+        let info = r#"{"buildId":"42","folder_name":"Editeur/Cyber Game"}"#;
+        assert!(
+            write_install_manifest(
+                &game,
+                "123",
+                "Cyber Game",
+                info,
+                Some(&game.join("jeu.exe"))
+            )
+            .is_some()
+        );
+        clear_stale_gogdl_resume(&game);
+        assert!(!game.join(".gogdl-resume").exists());
+        assert!(is_complete_install(&game, "123"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn l_executable_du_jeu_n_est_pas_pris_dans_les_support_files() {
+        let root = temp_root("exe-support");
+        std::fs::create_dir_all(root.join("gog-support")).unwrap();
+        std::fs::create_dir_all(root.join("bin")).unwrap();
+        std::fs::write(root.join("gog-support/game.exe"), b"redist").unwrap();
+        std::fs::write(root.join("bin/launcher.exe"), b"jeu").unwrap();
+
+        assert_eq!(
+            find_executable(&root, "Game"),
+            Some(root.join("bin/launcher.exe"))
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn un_etat_seul_ne_prouve_pas_une_installation() {
+        let root = temp_root("etat-seul");
+        let game = root.join("Jeu");
+        std::fs::create_dir_all(&game).unwrap();
+        write_install_state(&game, "123");
+
+        assert!(!gogdl_folder_ok_after_success(&game, "123"));
+        assert!(resolve_install_path_after_install(&root, "Jeu", "123").is_err());
+
+        // Un marqueur de reprise n'est pas un fichier de jeu non plus.
+        std::fs::write(game.join(".gogdl-resume"), b"reprise").unwrap();
+        assert!(!gogdl_folder_ok_after_success(&game, "123"));
+        assert!(resolve_install_path_after_install(&root, "Jeu", "123").is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn le_manifeste_est_garde_pour_une_mise_a_jour_d_un_dossier_present() {
+        let root = temp_root("manifeste-update");
+        assert!(!should_clear_install_manifest(true, Some(&root)));
+        assert!(should_clear_install_manifest(
+            true,
+            Some(&root.join("dossier-absent"))
+        ));
+        assert!(should_clear_install_manifest(false, Some(&root)));
+        assert!(should_clear_install_manifest(false, None));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn un_etat_gogdl_retrouve_un_dossier_imbrique_renomme() {
+        let root = temp_root("etat-renomme");
+        let game = root.join("Editeur").join("Cyber Game");
+        std::fs::create_dir_all(&game).unwrap();
+        write_install_state(&game, "123");
+        std::fs::write(game.join("jeu.exe"), b"exe").unwrap();
+
+        // Un autre jeu complet à côté ne doit jamais être choisi à la place.
+        let other = root.join("Autre jeu");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(
+            other.join("goggame-999.info"),
+            r#"{"gameId":"999","playTasks":[{"type":"FileTask","path":"autre.exe"}]}"#,
+        )
+        .unwrap();
+        std::fs::write(other.join("autre.exe"), b"exe").unwrap();
+
+        let (path, reason) =
+            resolve_install_path_after_install(&root, "Editeur/nom publie different", "123")
+                .unwrap();
+        assert_eq!(path, game);
+        assert!(reason.is_none());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn un_indice_avec_deux_points_et_des_niveaux_profonds_reste_utilisable() {
+        let root = temp_root("indice-profond");
+        let game = root.join("Studio: Games").join("A/B/C/D");
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::write(game.join("jeu.exe"), b"exe").unwrap();
+
+        let (path, reason) =
+            resolve_install_path_after_install(&root, "Studio: Games//./A/B/C/D", "123").unwrap();
+        assert_eq!(path, game);
+        assert!(reason.is_none());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn un_indice_imbrique_absent_ne_retombe_pas_sur_le_parent() {
         let root = temp_root("indice-imbrique-absent");
         let parent = root.join("Editeur");
@@ -1964,7 +2342,17 @@ mod tests {
         assert_eq!(hint_path(&root, "../Jeu"), None);
         assert_eq!(hint_path(&root, "/tmp/Jeu"), None);
         assert_eq!(hint_path(&root, "C:/Jeu"), None);
-        assert_eq!(hint_path(&root, "1/2/3/4/5"), None);
+        // gogdl accepte les niveaux profonds, les composants vides, `.` et les
+        // deux-points dans un nom : Quark doit lire le même chemin.
+        assert_eq!(hint_path(&root, "1/2/3/4/5"), Some(root.join("1/2/3/4/5")));
+        assert_eq!(
+            hint_path(&root, "Editeur//./Cyber Game"),
+            Some(root.join("Editeur").join("Cyber Game"))
+        );
+        assert_eq!(
+            hint_path(&root, "Studio: Games/Jeu"),
+            Some(root.join("Studio: Games").join("Jeu"))
+        );
         assert_eq!(
             hint_path(&root, r"Editeur\Cyber Game"),
             Some(root.join("Editeur").join("Cyber Game"))
@@ -2084,6 +2472,10 @@ mod tests {
         );
         assert_eq!(
             folder_from_info(r#"{"folder_name":"Pack/Jeu"}"#).unwrap(),
+            "Pack/Jeu"
+        );
+        assert_eq!(
+            folder_from_info(r#"{"folder_name":"Pack//./Jeu"}"#).unwrap(),
             "Pack/Jeu"
         );
         assert!(folder_from_info(r#"{"folder_name":"../Jeu"}"#).is_err());
@@ -2368,6 +2760,161 @@ mod tests {
         );
         assert_eq!(merged[0].install_state, InstallState::Installed);
         assert_eq!(merged[0].install_path.as_deref(), Some(game_dir.as_path()));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Faux gogdl : `info` publie le dossier, `download` suit le mode écrit
+    /// par le test. Le script vérifie lui-même le manifeste gogdl, ce qui
+    /// prouve que Quark l'a effacé ou gardé au bon moment.
+    #[cfg(unix)]
+    fn fake_gogdl(root: &Path, destination: &Path, config: &Path) -> (PathBuf, PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let tool = root.join("gogdl-factice");
+        let log = root.join("gogdl-appels.log");
+        let mode = root.join("gogdl-mode");
+        let manifest = gogdl_manifest_path_in(config, "123");
+        let script = format!(
+            r#"#!/bin/sh
+printf '%s\n' "$@" >> "{log}"
+for arg in "$@"; do
+  [ "$arg" = "info" ] && info=1
+done
+if [ "$info" = "1" ]; then
+  echo '{{"buildId":"42","folder_name":"Jeu test","size":{{"*":{{"disk_size":1000}}}}}}'
+  exit 0
+fi
+mode=$(cat "{mode}" 2>/dev/null || echo installation)
+case "$mode" in
+  echec) echo "erreur de test gogdl" >&2; exit 7 ;;
+  vide) echo "Nothing to do"; exit 0 ;;
+  mise-a-jour)
+    [ -f "{manifest}" ] || {{ echo "manifeste absent en mise a jour" >&2; exit 8; }}
+    ;;
+  installation)
+    [ ! -f "{manifest}" ] || {{ echo "ancien manifeste encore present" >&2; exit 9; }}
+    ;;
+  partiel) ;;
+esac
+mkdir -p "{game}"
+echo jeu > "{game}/jeu.exe"
+mkdir -p "{game}/.gogdl-quarked"
+echo '{{"product_id":"123","build_id":"42"}}' > "{game}/.gogdl-quarked/state.json"
+if [ "$mode" = "partiel" ]; then
+  echo '{{"gameId":"123","playTasks":[{{"type":"FileTask","isPrimary":true,"category":"game","path":"jeu.exe"}},{{"type":"FileTask","category":"game","path":"jeu_dx8.exe"}}]}}' > "{game}/goggame-123.info"
+fi
+mkdir -p "$(dirname "{manifest}")"
+echo '{{"build_id":"42"}}' > "{manifest}"
+echo "= Progress: 100.00 10/10"
+exit 0
+"#,
+            log = log.display(),
+            mode = mode.display(),
+            manifest = manifest.display(),
+            game = destination.join("Jeu test").display(),
+        );
+        std::fs::write(&tool, script).unwrap();
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        (tool, log)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn le_parcours_gog_complet_fonctionne_avec_un_faux_gogdl() {
+        use std::sync::atomic::AtomicBool;
+        use std::sync::{Arc, Mutex};
+
+        let root = temp_root("parcours-complet");
+        let destination = root.join("jeux");
+        let config = root.join("config");
+        std::fs::create_dir_all(&destination).unwrap();
+        std::fs::create_dir_all(&config).unwrap();
+        let (tool, log) = fake_gogdl(&root, &destination, &config);
+        let adapter = GogAdapter {
+            executable: tool,
+            auth_config: root.join("auth.json"),
+            timeout: Duration::from_secs(30),
+        };
+        let diagnostics = root.join("gog-install.log");
+        let record = ProviderGame {
+            key: crate::providers::ProviderGameKey {
+                provider: Provider::Gog,
+                product_id: "123".into(),
+            },
+            title: "Jeu test".into(),
+            ..Default::default()
+        };
+        let progress = Arc::new(Mutex::new(InstallProgress::default()));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let run = |mode: &str, record: &ProviderGame, update: bool, destination: &Path| {
+            std::fs::write(root.join("gogdl-mode"), mode).unwrap();
+            install_game(
+                GogInstallRequest {
+                    adapter: &adapter,
+                    destination,
+                    gogdl_config: &config,
+                    diagnostics: &diagnostics,
+                    record,
+                    update,
+                    language: "fr-FR",
+                    dlcs: &[],
+                },
+                progress.clone(),
+                cancel.clone(),
+            )
+        };
+
+        // 1. Installation neuve : gogdl sort en erreur, rien n'est créé.
+        let error = run("echec", &record, false, &destination).unwrap_err();
+        assert!(error.starts_with("gogdl a échoué :"), "{error}");
+        assert!(error.contains("erreur de test gogdl"), "{error}");
+        assert!(!destination.join("Jeu test").exists());
+        assert!(diagnostics.is_file());
+
+        // 2. Nouvelle tentative après l'échec : un ancien manifeste traîne.
+        //    Quark doit l'effacer, sinon le faux gogdl sort en 9.
+        let manifest = gogdl_manifest_path_in(&config, "123");
+        std::fs::create_dir_all(manifest.parent().unwrap()).unwrap();
+        std::fs::write(&manifest, b"ancien").unwrap();
+        let (installed, incomplete) = run("installation", &record, false, &destination).unwrap();
+        let game = destination.join("Jeu test");
+        assert!(incomplete.is_none());
+        assert_eq!(installed.install_path.as_deref(), Some(game.as_path()));
+        assert_eq!(installed.install_state, InstallState::Installed);
+        assert!(game.join("jeu.exe").is_file());
+        assert!(game.join("goggame-123.info").is_file());
+        // Le faux gogdl recrée son manifeste après le téléchargement ; le
+        // script aurait refusé de démarrer si Quark ne l'avait pas effacé.
+        assert!(manifest.is_file());
+        let calls = std::fs::read_to_string(&log).unwrap();
+        assert!(calls.contains("download"));
+        assert!(calls.contains("--path"));
+
+        // 3. Mise à jour : le manifeste gogdl reste, le dossier est réutilisé.
+        let update_record = ProviderGame {
+            install_path: Some(game.clone()),
+            install_state: InstallState::Installed,
+            ..record.clone()
+        };
+        let (updated, incomplete) = run("mise-a-jour", &update_record, true, &destination).unwrap();
+        assert!(incomplete.is_none());
+        assert_eq!(updated.install_path.as_deref(), Some(game.as_path()));
+        assert!(manifest.is_file());
+        assert!(game.join("goggame-123.info").is_file());
+
+        // 4. Sortie 0 sans dossier : le message historique reste exact.
+        let empty = root.join("vide");
+        std::fs::create_dir_all(&empty).unwrap();
+        let error = run("vide", &record, false, &empty).unwrap_err();
+        assert_eq!(
+            error,
+            "gogdl a terminé sans dossier d'installation complet."
+        );
+
+        // 5. Dossier accepté mais incomplet : la raison remonte à l'interface.
+        let (partial, reason) = run("partiel", &record, false, &destination).unwrap();
+        assert_eq!(partial.install_path.as_deref(), Some(game.as_path()));
+        let reason = reason.expect("la raison du dossier incomplet est remontée");
+        assert!(reason.contains("jeu_dx8.exe"), "{reason}");
         let _ = std::fs::remove_dir_all(&root);
     }
 }

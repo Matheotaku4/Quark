@@ -1359,7 +1359,7 @@ pub async fn provider_install(
                     if !adapter.executable.is_file() {
                         return Err("gogdl n'est pas installé.".to_string());
                     }
-                    adapter.run_install_streaming(
+                    let output = adapter.run_install_streaming(
                         gog::GogAdapter::repair_args(
                             &key_for_job.product_id,
                             &destination_for_job,
@@ -1370,6 +1370,12 @@ pub async fn provider_install(
                         Some(cancel_for_job),
                         progress_for_job,
                     )?;
+                    if output.exit_code != Some(0) {
+                        return Err(format!(
+                            "gogdl a échoué pendant la réparation : {}",
+                            gog::install_failure_hint(&output)
+                        ));
+                    }
                     let install_path = record_for_job
                         .install_path
                         .clone()
@@ -1430,71 +1436,25 @@ pub async fn provider_install(
                 if !adapter.executable.is_file() {
                     return Err("gogdl n'est pas installé.".to_string());
                 }
-                let info = adapter.run(
-                    gog::GogAdapter::info_args(
-                        &key_for_job.product_id,
-                        "windows",
-                        &language_for_job,
-                    ),
-                    None,
-                )?;
-                if info.exit_code != Some(0) {
-                    return Err("gogdl n'a pas pu lire les informations du jeu.".to_string());
-                }
-                let folder = gog::install_info_from_json(&info.stdout)?.folder;
-                let output = adapter.run_install_streaming(
-                    gog::GogAdapter::install_args(
-                        &key_for_job.product_id,
-                        &destination_for_job,
-                        "windows",
-                        &language_for_job,
-                        &dlcs_for_job,
-                    ),
-                    Some(cancel_for_job),
+                let (installed, incomplete) = gog::install_game(
+                    gog::GogInstallRequest {
+                        adapter: &adapter,
+                        destination: &destination_for_job,
+                        gogdl_config: &gog::gogdl_config_dir(),
+                        diagnostics: &gog::install_diagnostics_path(),
+                        record: &record_for_job,
+                        update: update.unwrap_or(false),
+                        language: &language_for_job,
+                        dlcs: &dlcs_for_job,
+                    },
                     progress_for_job,
+                    cancel_for_job,
                 )?;
-                let (install_path, incomplete) = match gog::resolve_install_path_after_install(
-                    &destination_for_job,
-                    &folder,
-                    &key_for_job.product_id,
-                ) {
-                    Ok(found) => found,
-                    Err(error) => {
-                        gog::write_install_diagnostics(&destination_for_job, &folder, &output);
-                        return Err(error);
-                    }
-                };
                 if let Some(reason) = incomplete {
                     *note_for_job.lock().unwrap_or_else(|e| e.into_inner()) =
                         Some(format!("{} : {reason}", record_for_job.title));
                 }
-                let executable = gog::find_executable(&install_path, &record_for_job.title);
-                // gogdl 1.x ne crée pas le manifeste GOG : on l'écrit une fois
-                // le dossier accepté, pour les mises à jour et la détection
-                // d'une installation existante.
-                let _ = gog::write_install_manifest(
-                    &install_path,
-                    &key_for_job.product_id,
-                    &record_for_job.title,
-                    &info.stdout,
-                    executable.as_deref(),
-                );
-                Ok(ProviderGame {
-                    key: key_for_job.clone(),
-                    title: record_for_job.title.clone(),
-                    owned: true,
-                    install_root: Some(destination_for_job.clone()),
-                    install_path: Some(install_path),
-                    install_exe: executable,
-                    install_state: InstallState::Installed,
-                    cover_url: record_for_job.cover_url.clone(),
-                    quark_game_id: record_for_job.quark_game_id.clone(),
-                    custom_save_paths: record_for_job.custom_save_paths.clone(),
-                    install_language: Some(language_for_job.clone()),
-                    install_dlcs: dlcs_for_job.clone(),
-                    capabilities: record_for_job.capabilities.clone(),
-                    last_synced: Some(config::now_ts()),
-                })
+                Ok(installed)
             }
             Provider::Itch => {
                 let api_key = credentials
