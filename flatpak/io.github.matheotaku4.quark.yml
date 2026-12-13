@@ -1,0 +1,44 @@
+# Manifeste Flatpak de Quark.
+#
+# Le binaire est compilé par le workflow de release, puis copié dans ce dossier
+# avec son icône avant `flatpak-builder`. Aucune compilation Rust ne se fait
+# dans le bac à sable.
+app-id: io.github.matheotaku4.quark
+# GNOME 47 est EOL depuis octobre 2025. La branche 50 reste maintenue et
+# fournit encore webkit2gtk-4.1, requis par Tauri 2.
+runtime: org.gnome.Platform
+runtime-version: "50"
+sdk: org.gnome.Sdk
+command: quark
+
+finish-args:
+  # Un lanceur doit voir les jeux installés ailleurs que dans le dossier
+  # personnel, ainsi que les périphériques graphiques et les manettes.
+  - --filesystem=host
+  - --device=all
+  - --share=network
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --socket=pulseaudio
+  - --talk-name=org.freedesktop.Notifications
+  - --talk-name=org.kde.StatusNotifierWatcher
+  - --talk-name=org.freedesktop.Flatpak
+
+modules:
+  - name: quark
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 quark /app/bin/quark
+      - install -Dm644 io.github.matheotaku4.quark.desktop /app/share/applications/io.github.matheotaku4.quark.desktop
+      - install -Dm644 io.github.matheotaku4.quark.png /app/share/icons/hicolor/512x512/apps/io.github.matheotaku4.quark.png
+      - install -Dm644 io.github.matheotaku4.quark.metainfo.xml /app/share/metainfo/io.github.matheotaku4.quark.metainfo.xml
+    sources:
+      - type: file
+        path: quark
+      - type: file
+        path: io.github.matheotaku4.quark.desktop
+      - type: file
+        path: io.github.matheotaku4.quark.png
+      - type: file
+        path: io.github.matheotaku4.quark.metainfo.xml

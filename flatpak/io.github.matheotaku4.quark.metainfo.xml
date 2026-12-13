@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.matheotaku4.quark</id>
+  <name>Quark</name>
+  <summary>Lightweight game launcher for Linux</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <description>
+    <p>
+      Quark gathers local games and your Epic Games, GOG and itch.io libraries
+      in one place. It launches Windows games through Proton or umu-launcher,
+      imports installed Steam games, and keeps saves with Ludusavi.
+    </p>
+    <p>
+      Quark has no server and sends no telemetry. Store credentials stay in a
+      local private file.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.matheotaku4.quark.desktop</launchable>
+  <url type="homepage">https://github.com/Matheotaku4/Quark</url>
+  <url type="bugtracker">https://github.com/Matheotaku4/Quark/issues</url>
+  <developer id="io.github.matheotaku4">
+    <name>Matheotaku4</name>
+  </developer>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="3.1.0" date="2026-12-13"/>
+  </releases>
+</component>

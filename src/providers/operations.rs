@@ -298,6 +298,8 @@ mod tests {
             install_path: None,
             install_root: None,
             custom_save_paths: Vec::new(),
+            install_language: None,
+            install_dlcs: Vec::new(),
             cover_url: None,
             install_exe: None,
             install_state: InstallState::NotInstalled,

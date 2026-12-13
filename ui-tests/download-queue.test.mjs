@@ -78,3 +78,23 @@ test("un redémarrage remet les tâches interrompues en attente", async () => {
   assert.deepEqual(ran, ["x"]);
   assert.equal(queue.state("gog:x"), "done");
 });
+
+test("la file conserve la langue, les DLC et le mode réparation", async () => {
+  const { queue } = load();
+  let seen = null;
+  queue.setRunner(async (entry) => { seen = entry; });
+  queue.enqueue({ provider: "gog", productId: "g", title: "G", language: "fr-FR", dlcs: ["1", "2"] });
+  await wait(900);
+  assert.equal(seen.language, "fr-FR");
+  assert.deepEqual(seen.dlcs, ["1", "2"]);
+  queue.enqueue({ provider: "gog", productId: "g", title: "G", repair: true });
+  await wait(900);
+  assert.equal(seen.repair, true);
+  assert.equal(seen.update, false);
+  // Une réparation sans choix explicite garde la langue et les DLC du jeu.
+  queue.enqueue({ provider: "gog", productId: "r", title: "R", repair: true });
+  await wait(900);
+  assert.equal(seen.repair, true);
+  assert.equal(seen.language, null);
+  assert.equal(seen.dlcs, null);
+});

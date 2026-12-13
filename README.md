@@ -12,7 +12,7 @@ API key.
 
 <p align="center"><sub>Home: continue playing, browse the library, launch in one click.</sub></p>
 
-**Version 3.0.2** · **Linux x86_64** · **MIT licence**
+**Version 3.1.0** · **Linux x86_64** · **MIT licence**
 
 **Website:** [matheotaku4.github.io/Quark](https://matheotaku4.github.io/Quark/) ·
 **Documentation:** [GitHub Wiki](https://github.com/Matheotaku4/Quark/wiki) ·
@@ -34,6 +34,16 @@ Russian. Screenshots use English and Steam artwork.
 | ![Multi-site search grouped by extension site](docs/images/site-search-en.png) | ![General settings with theme choices](docs/images/settings-en.png) |
 | **First launch:** language, theme and startup page | **Home:** continue playing and browse the library |
 | ![Welcome guide](docs/images/onboarding-en.png) | ![Quark home page](docs/images/home-en.png) |
+
+## What's new in 3.1.0
+
+- **GOG language and DLC.** The install sheet lists the languages and the owned
+  DLCs published by GOG, with their sizes. Quark reuses the choice for updates
+  and repairs.
+- **Repair Epic and GOG installs.** Quark checks the installed files and
+  downloads only the missing or corrupt ones, from **My games**.
+- **Debian package and Flatpak.** Install Quark from a `.deb` or a Flatpak
+  bundle. Updates for these packages go through the system package manager.
 
 ## What's new in 3.0.2
 
@@ -100,7 +110,8 @@ Russian. Screenshots use English and Steam artwork.
 - **Epic Games:** the built-in `epicdl` client handles sign-in, owned
   library, installation, launch, cloud saves, achievements and the EOS overlay.
   No Python and no external Epic tool are needed.
-- **GOG:** gogdl handles sign-in, library, installation and saves.
+- **GOG:** gogdl handles sign-in, library, installation, language, DLC and
+  saves.
 - **itch.io:** a personal API key lists owned keys; Quark downloads and extracts
   the chosen Windows archive without executing it.
 - **Stores** page with featured deal, recommendations, most played, top sellers,
@@ -108,6 +119,8 @@ Russian. Screenshots use English and Steam artwork.
 - **My games** with one tab per store, cover or list view, search, install
   sheet, a persistent download queue with progress, speed, ETA, pause, resume,
   priority and cancel, plus a global transfer list.
+- **Repair** checks an Epic or GOG install and downloads only the missing or
+  corrupt files.
 - **Cloud conflicts** ask before a save is replaced: keep the local copy, take
   the cloud copy, or keep both with a local snapshot.
 - **`.exe` and `.msi` installers** run inside the game prefix, with a journal,
@@ -202,27 +215,58 @@ open pages in your browser.
 
 ### AppImage
 
-Download `quark-3.0.2-linux-x86_64.AppImage` and its `.sha256` file from the
+Download `quark-3.1.0-linux-x86_64.AppImage` and its `.sha256` file from the
 [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
 verify and run it:
 
 ```bash
-sha256sum -c quark-3.0.2-linux-x86_64.AppImage.sha256
-chmod +x quark-3.0.2-linux-x86_64.AppImage
-./quark-3.0.2-linux-x86_64.AppImage
+sha256sum -c quark-3.1.0-linux-x86_64.AppImage.sha256
+chmod +x quark-3.1.0-linux-x86_64.AppImage
+./quark-3.1.0-linux-x86_64.AppImage
 ```
 
 Quark updates the AppImage in place from its update dialog, then restarts.
 
+### Debian package
+
+Download `quark-3.1.0-linux-x86_64.deb` and its `.sha256` file from the
+[latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
+verify and install it:
+
+```bash
+sha256sum -c quark-3.1.0-linux-x86_64.deb.sha256
+sudo apt install ./quark-3.1.0-linux-x86_64.deb
+quark
+```
+
+The package installs `/usr/bin/quark` and its desktop entry. To update, install
+the new `.deb`. The in-app update is disabled for a system package.
+
+### Flatpak
+
+Download `quark-3.1.0-linux-x86_64.flatpak` and its `.sha256` file, then verify
+and install it:
+
+```bash
+sha256sum -c quark-3.1.0-linux-x86_64.flatpak.sha256
+flatpak install --user ./quark-3.1.0-linux-x86_64.flatpak
+flatpak run io.github.matheotaku4.quark
+```
+
+Flatpak downloads the GNOME runtime from Flathub when needed. The bundle is new:
+if a game does not start with it, use the AppImage or the `.deb`. Updates go
+through `flatpak update`; the in-app update is disabled. Settings live under
+`~/.var/app/io.github.matheotaku4.quark/`.
+
 ### Release archive
 
-Download `quark-3.0.2-linux-x86_64.tar.gz` and its `.sha256` file from the
+Download `quark-3.1.0-linux-x86_64.tar.gz` and its `.sha256` file from the
 [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
 verify and unpack it:
 
 ```bash
-sha256sum -c quark-3.0.2-linux-x86_64.tar.gz.sha256
-tar -xzf quark-3.0.2-linux-x86_64.tar.gz
+sha256sum -c quark-3.1.0-linux-x86_64.tar.gz.sha256
+tar -xzf quark-3.1.0-linux-x86_64.tar.gz
 ./quark/quark
 ```
 
@@ -334,7 +378,8 @@ cargo build --release --locked
 ```
 
 The release workflow builds the Tauri binary on Ubuntu 22.04 and publishes the
-archive, its SHA-256 and its minisign signature from `docs/release-notes.md`.
+archive, the AppImage, the `.deb` and the Flatpak, each with its SHA-256 and
+minisign signature, from `docs/release-notes.md`.
 
 ## Known limitations
 
@@ -345,8 +390,11 @@ archive, its SHA-256 and its minisign signature from `docs/release-notes.md`.
   resolves its path from the game metadata and the Wine prefix.
 - Inline trailers need GStreamer and its HLS/H.264 plugins. Without them the
   Media tab shows the thumbnail and a link to the Steam page.
-- Epic installs made by Quark 2.x are adopted from their existing folder. A
-  full verify or repair needs the manifest that only a new download writes.
+- Repair works for Epic and GOG installs that have a manifest. Epic installs
+  adopted from Quark 2.x may need a new download before a full verify.
+- The Flatpak is new. Host tools and some Proton setups may not work inside the
+  sandbox; use the AppImage or the `.deb` when a game does not start. Inline
+  trailers also need the GStreamer HLS/H.264 plugins inside the runtime.
 - Nexus Mods direct downloads need a Premium account; a free account still opens
   the mod page for a manual download.
 - Winetricks is a separate system package. Quark does not download it, and a

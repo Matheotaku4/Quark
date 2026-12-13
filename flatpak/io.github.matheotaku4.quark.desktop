@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Quark
+GenericName=Game Launcher
+Comment=Lightweight game launcher for Linux
+Keywords=game;launcher;proton;steam;epic;gog;
+Exec=quark
+Icon=io.github.matheotaku4.quark
+Terminal=false
+Categories=Game;
+StartupWMClass=quark
+StartupNotify=true

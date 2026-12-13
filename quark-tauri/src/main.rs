@@ -3245,6 +3245,8 @@ fn demo_library(root: &Path, with_games: bool) -> Library {
                 cover_url,
                 quark_game_id: installed.then(|| game.id.clone()),
                 custom_save_paths: Vec::new(),
+                install_language: None,
+                install_dlcs: Vec::new(),
                 capabilities: quark::providers::model::GameCapabilities::default(),
                 last_synced: Some(now),
             });

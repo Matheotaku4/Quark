@@ -452,7 +452,9 @@ async function updatesModal() {
     : notes ? `<pre class="updnotes">${esc(notes.slice(0, 6000))}</pre>` : "";
   const summary = changelog ? `<h3>${esc(t("update.changelog"))}</h3>${changelog}` : "";
   const actions = u.newer
-    ? `<div class="foot l"><button class="btn sm" id="upd-install">${ic("down")}${esc(t("x.updateInstall"))}</button><button class="btn sec sm" data-open="${esc(u.url)}">${ic("ext")}${esc(t("x.updates"))}</button></div>`
+    ? u.managed
+      ? `<p class="dim">${esc(t("update.managed"))}</p><div class="foot l"><button class="btn sec sm" data-open="${esc(u.url)}">${ic("ext")}${esc(t("x.updates"))}</button></div>`
+      : `<div class="foot l"><button class="btn sm" id="upd-install">${ic("down")}${esc(t("x.updateInstall"))}</button><button class="btn sec sm" data-open="${esc(u.url)}">${ic("ext")}${esc(t("x.updates"))}</button></div>`
     : `<p class="dim">${esc(t("update.upToDate"))}</p><div class="foot l"><button class="btn sec sm" data-open="${esc(u.url)}">${ic("ext")}${esc(t("x.updates"))}</button></div>`;
   el.innerHTML = `<div class="updgrid"><div><span>${esc(t("update.current"))}</span><b>${esc(u.current)}</b></div><div><span>${esc(t("update.latest"))}</span><b>${esc(u.tag || u.name || "—")}</b></div></div>${summary}${actions}`;
   const install = $("#upd-install");

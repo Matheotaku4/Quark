@@ -156,6 +156,10 @@ fn convert(game: QuarkProviderGame) -> ProviderGame {
         install_path: game.install_path,
         install_root: game.install_root,
         custom_save_paths: game.custom_save_paths,
+        // La langue et les DLC ne concernent que GOG. Les champs restent
+        // présents pour que la configuration garde une forme commune.
+        install_language: None,
+        install_dlcs: Vec::new(),
         install_state: match game.install_state {
             epicdl::quark::QuarkInstallState::Unknown => InstallState::Unknown,
             epicdl::quark::QuarkInstallState::NotInstalled => InstallState::NotInstalled,
@@ -320,6 +324,27 @@ pub fn install(
         .map_err(friendly);
     done.store(true, Ordering::Relaxed);
     result.map(|_| ())
+}
+
+/// Vérifie les fichiers installés et retélécharge seulement ceux qui manquent
+/// ou qui sont corrompus. Le rapport renvoyé est l'état après réparation.
+pub fn repair(
+    app_name: &str,
+    progress: Arc<Mutex<InstallProgress>>,
+    cancel: Arc<AtomicBool>,
+) -> Result<epicdl::install::VerifyReport, String> {
+    let engine = engine()?;
+    let (token, done) = cancel_bridge(cancel);
+    let result = engine
+        .block_on(
+            engine
+                .provider()
+                .repair(app_name, progress_sink(progress), token),
+        )
+        .map(|report| report.after)
+        .map_err(friendly);
+    done.store(true, Ordering::Relaxed);
+    result
 }
 
 pub fn achievements(
@@ -720,6 +745,8 @@ pub fn merge_epic_with_verified_installs(
             if game.install_root.is_none() {
                 game.install_root = previous.install_root.clone();
             }
+            game.install_language = previous.install_language.clone();
+            game.install_dlcs = previous.install_dlcs.clone();
             if game.capabilities.achievements == CapabilityState::Unknown {
                 game.capabilities.achievements = previous.capabilities.achievements.clone();
             }
@@ -753,8 +780,12 @@ pub fn merge_epic_with_verified_installs(
                 }
             }
             let quark_game_id = previous.quark_game_id.clone();
+            let install_language = previous.install_language.clone();
+            let install_dlcs = previous.install_dlcs.clone();
             *previous = installed.clone();
             previous.custom_save_paths = custom_paths;
+            previous.install_language = install_language;
+            previous.install_dlcs = install_dlcs;
             if previous.quark_game_id.is_none() {
                 previous.quark_game_id = quark_game_id;
             }

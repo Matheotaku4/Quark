@@ -58,6 +58,28 @@ pub fn running_appimage() -> Option<PathBuf> {
     appimage_from_env(std::env::var_os("APPIMAGE"))
 }
 
+/// Exécution dans un Flatpak : le binaire est monté en lecture seule dans
+/// `/app`. Seul le gestionnaire Flatpak peut le remplacer.
+pub fn running_flatpak() -> bool {
+    Path::new("/.flatpak-info").is_file()
+}
+
+/// Binaire installé par un paquet système (deb, rpm, Flatpak), hors AppImage.
+/// La mise à jour intégrée ne doit jamais tenter de remplacer un fichier géré
+/// par le gestionnaire de paquets.
+pub fn running_system_package() -> bool {
+    if running_appimage().is_some() {
+        return false;
+    }
+    std::env::current_exe()
+        .ok()
+        .is_some_and(|exe| is_system_package_path(&exe))
+}
+
+fn is_system_package_path(path: &Path) -> bool {
+    path.starts_with("/usr") || path.starts_with("/app") || path.starts_with("/opt")
+}
+
 /// Fichier à remplacer : l'AppImage elle-même, ou le binaire de l'archive.
 pub fn update_target() -> Result<PathBuf, String> {
     if let Some(path) = running_appimage() {
@@ -646,6 +668,11 @@ pub fn automatic_update_allowed() -> bool {
     if cfg!(debug_assertions) {
         return false;
     }
+    // Un paquet système ou un Flatpak se met à jour par son gestionnaire, pas
+    // en remplaçant un binaire en lecture seule.
+    if running_flatpak() || running_system_package() {
+        return false;
+    }
     if running_appimage().is_some() {
         return true;
     }
@@ -719,6 +746,17 @@ mod tests {
         let release: Release =
             serde_json::from_str(r#"{"tag_name":"v1","body_html":"<p>x</p>"}"#).unwrap();
         assert_eq!(release.body_html, "<p>x</p>");
+    }
+
+    #[test]
+    fn les_paquets_systeme_ne_sont_pas_mis_a_jour_par_l_app() {
+        assert!(is_system_package_path(Path::new("/usr/bin/quark")));
+        assert!(is_system_package_path(Path::new("/app/bin/quark")));
+        assert!(is_system_package_path(Path::new("/opt/quark/quark")));
+        assert!(!is_system_package_path(Path::new(
+            "/home/user/.local/bin/quark"
+        )));
+        assert!(!is_system_package_path(Path::new("/tmp/quark")));
     }
 
     #[test]

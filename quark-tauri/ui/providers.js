@@ -146,15 +146,20 @@ function pvButton(label, action, cls = "sec", attrs = "") {
 
 const pvUpdateKey = (g) => `${g.provider}:${g.productId}`;
 const pvUpdate = (g) => app.pv.updates.get(pvUpdateKey(g)) || null;
+const pvQueueEntry = (g) => QuarkQueue.items().find((entry) => QuarkQueue.key(entry) === pvUpdateKey(g)) || null;
 
 function pvActions(g) {
   const installed = pvInstalled(g);
   const linked = g.quarkGameId;
   const update = pvUpdate(g);
   const queued = QuarkQueue.state(pvUpdateKey(g));
+  const queueEntry = pvQueueEntry(g);
   const actions = [];
-  if (g.installState === "installing" || g.installState === "updating" || queued === "running" || queued === "queued" || queued === "pausing") {
-    actions.push(`<span class="pvwait">${esc(t(g.installState === "updating" ? "pv.updating" : "pv.installing"))}</span>`);
+  if (g.installState === "installing" || g.installState === "updating" || g.installState === "repairing" || queued === "running" || queued === "queued" || queued === "pausing") {
+    const wait = queueEntry?.repair || g.installState === "repairing"
+      ? t("pv.repairing")
+      : t(g.installState === "updating" ? "pv.updating" : "pv.installing");
+    actions.push(`<span class="pvwait">${esc(wait)}</span>`);
   } else if (installed) {
     if (update) {
       actions.push(pvButton(t("pv.update"), "update", "pri", `data-provider="${g.provider}" data-product="${esc(g.productId)}"`));
@@ -162,6 +167,11 @@ function pvActions(g) {
     actions.push(linked
       ? pvButton(t("pv.open"), "open", update ? "sec" : "pri", `data-game="${esc(linked)}"`)
       : pvButton(t("pv.adopt"), "adopt", update ? "sec" : "pri", `data-provider="${g.provider}" data-product="${esc(g.productId)}"`));
+    // Epic et GOG savent vérifier leurs fichiers ; itch.io télécharge une
+    // archive sans manifeste, donc rien à comparer.
+    if (g.provider === "epic" || g.provider === "gog") {
+      actions.push(pvButton(t("pv.repair"), "repair", "sec", `data-provider="${g.provider}" data-product="${esc(g.productId)}"`));
+    }
     actions.push(pvButton(t("pv.uninstall"), "uninstall", "sec", `data-provider="${g.provider}" data-product="${esc(g.productId)}"`));
   } else {
     actions.push(pvButton(t("pv.install"), "install", "pri", `data-provider="${g.provider}" data-product="${esc(g.productId)}"`));
@@ -509,6 +519,7 @@ async function providerAction(action, data) {
   });
   if (action === "install") return installProviderModal(p, data.product, false);
   if (action === "update") return installProviderModal(p, data.product, true);
+  if (action === "repair") return repairProvider(p, data.product);
   if (action === "check-updates") return run(async () => {
     const updates = await invoke("provider_check_updates");
     app.pv.updates = new Map(updates.map((item) => [`${item.provider}:${item.productId}`, item]));
@@ -583,9 +594,15 @@ async function installProviderModal(provider, productId, update = false) {
   let steamHits = [];
   let steamPick = null;
   let steamSeq = 0;
+  let info = null;
+  let language = rec.installLanguage || "";
+  // Nouveau jeu : tous les DLC possédés sont cochés. Mise à jour ou
+  // réinstallation : le choix enregistré est repris, même s'il est vide.
+  let selected = Array.isArray(rec.installDlcs) ? new Set(rec.installDlcs) : null;
   const label = update ? L("Mettre à jour", "Update") : t("pv.install");
   modal(`<h2>${esc(label + " · " + rec.title)}</h2>
     <div id="pv-install-info" class="dim">${esc(t("log.loading"))}</div>
+    <div id="pv-install-options"></div>
     <label class="fl"><span>${esc(t("pv.destination"))}</span><input type="text" id="pv-dest" value="${esc(rec.installRoot || app.cfg.default_install_dir || "~/Games")}" placeholder="~/Games"></label>
     <div class="pvsteam"><div class="pvsteam-head"><b>${esc(L("Page Steam et images", "Steam page and artwork"))}</b><small>${esc(L("Quark propose la meilleure correspondance. Tu peux en choisir une autre ou ignorer.", "Quark suggests the best match. You can choose another or skip it."))}</small></div><div id="pv-steam-list" class="dim">${esc(t("log.loading"))}</div></div>
     ${foot(label)}`);
@@ -625,23 +642,92 @@ async function installProviderModal(provider, productId, update = false) {
       destination,
       steamAppId: steamPick,
       update: !!update,
+      language: language || null,
+      dlcs: [...(selected || [])],
     });
     toast(L("Ajouté à la file de téléchargements.", "Added to the download queue."));
   };
-  const info = await invoke("provider_install_info", { provider, productId, destination: null }).catch(() => null);
-  const box = $("#pv-install-info");
-  if (!box) return;
-  if (!info) {
-    box.textContent = t("pv.installInfoUnavailable");
-    if (ok) { ok.disabled = false; ok.textContent = label; }
-  } else {
+  const langLabel = (code) => {
+    try {
+      const name = new Intl.DisplayNames([app.lang || "en"], { type: "language" }).of(code.split("-")[0]);
+      return name ? `${name} · ${code}` : code;
+    } catch { return code; }
+  };
+  const totalSize = () => {
+    if (!info || info.size == null) return null;
+    let total = info.size;
+    for (const dlc of info.dlcs || []) if (selected?.has(dlc.id) && dlc.size) total += dlc.size;
+    return total;
+  };
+  const paint = () => {
+    const box = $("#pv-install-info");
+    if (!box || !info) return;
     box.className = "";
+    const total = totalSize();
     box.innerHTML = `<div class="kv"><span>${esc(t("pv.installName"))}</span><b>${esc(info.title)}</b></div>
       <div class="kv"><span>${esc(t("pv.installFolder"))}</span><b class="path">${esc(info.destination)}</b></div>
-      <div class="kv"><span>${esc(t("pv.installSize"))}</span><b>${info.size ? bytes(info.size) : esc(t("pv.installSizeUnknown"))}</b></div>`;
-    if (ok) { ok.disabled = !info.size; ok.textContent = info.size ? label : t("pv.sizeUnavailable"); }
-  }
+      <div class="kv"><span>${esc(t("pv.installSize"))}</span><b>${total == null ? esc(t("pv.installSizeUnknown")) : bytes(total)}</b></div>`;
+    const options = $("#pv-install-options");
+    if (options) {
+      const languages = info.languages || [];
+      const dlcs = info.dlcs || [];
+      options.innerHTML = [
+        languages.length > 1
+          ? `<label class="fl"><span>${esc(t("pv.gameLanguage"))}</span><select id="pv-lang">${languages.map((code) => `<option value="${esc(code)}" ${code === language ? "selected" : ""}>${esc(langLabel(code))}</option>`).join("")}</select></label>`
+          : "",
+        dlcs.length
+          ? `<div class="pvdcl"><div class="pvdcl-head"><b>${esc(t("pv.dlcs"))}</b><span class="dim">${esc(t("pv.dlcCount", { n: selected?.size || 0 }))}</span></div>${dlcs.map((dlc) => `<label class="fl"><span><input type="checkbox" data-dlc="${esc(dlc.id)}" ${selected?.has(dlc.id) ? "checked" : ""}> ${esc(dlc.title)}</span><small>${dlc.size ? bytes(dlc.size) : esc(t("pv.installSizeUnknown"))}</small></label>`).join("")}<div class="foot l"><button type="button" class="btn sec sm" data-dlc-all>${esc(t("pv.dlcAll"))}</button><button type="button" class="btn sec sm" data-dlc-none>${esc(t("pv.dlcNone"))}</button></div></div>`
+          : "",
+      ].join("");
+      const select = $("#pv-lang", options);
+      if (select) select.onchange = () => refresh(select.value);
+      $$("[data-dlc]", options).forEach((input) => (input.onchange = () => {
+        if (input.checked) selected.add(input.dataset.dlc);
+        else selected.delete(input.dataset.dlc);
+        paint();
+      }));
+      const all = $("[data-dlc-all]", options);
+      if (all) all.onclick = () => { selected = new Set(dlcs.map((dlc) => dlc.id)); paint(); };
+      const none = $("[data-dlc-none]", options);
+      if (none) none.onclick = () => { selected = new Set(); paint(); };
+    }
+    if (ok) { ok.disabled = total == null; ok.textContent = total == null ? t("pv.sizeUnavailable") : label; }
+  };
+  const refresh = async (next) => {
+    const box = $("#pv-install-info");
+    if (box) { box.className = "dim"; box.textContent = t("log.loading"); }
+    if (ok) { ok.disabled = true; ok.textContent = t("pv.estimating"); }
+    info = await invoke("provider_install_info", {
+      provider,
+      productId,
+      destination: null,
+      language: next || language || null,
+    }).catch(() => null);
+    if (!info) {
+      if (box) { box.className = ""; box.textContent = t("pv.installInfoUnavailable"); }
+      if (ok) { ok.disabled = false; ok.textContent = label; }
+      return;
+    }
+    language = info.language || "";
+    if (!selected) {
+      selected = new Set((info.dlcs || []).map((dlc) => dlc.id));
+    } else {
+      const known = new Set((info.dlcs || []).map((dlc) => dlc.id));
+      for (const id of [...selected]) if (!known.has(id)) selected.delete(id);
+    }
+    paint();
+  };
   loadSteam();
+  await refresh(null);
+}
+
+/// Réparer ne télécharge que les fichiers manquants : la file garde la même
+/// limite d'un travail à la fois et la même annulation que l'installation.
+function repairProvider(provider, productId) {
+  const rec = app.pv.data?.games.find((g) => g.provider === provider && g.productId === productId);
+  if (!rec) return;
+  QuarkQueue.enqueue({ provider, productId, title: rec.title, repair: true });
+  toast(t("pv.repairQueued"));
 }
 
 // ---------- ancienne sauvegarde d'un jeu ajouté ----------
@@ -737,7 +823,7 @@ function transferRow(entry) {
   const running = entry.state === "running" || entry.state === "pausing";
   const done = entry.state === "done";
   return `<div class="transfer ${state}" data-queue-row="${esc(key)}">
-    <div class="t-top"><b>${esc(entry.title || entry.productId)}</b><small>${esc(PV_LABEL[entry.provider] || entry.provider)}${entry.update ? ` · ${esc(L("mise à jour", "update"))}` : ""}</small></div>
+    <div class="t-top"><b>${esc(entry.title || entry.productId)}</b><small>${esc(PV_LABEL[entry.provider] || entry.provider)}${entry.repair ? ` · ${esc(t("pv.repair"))}` : entry.update ? ` · ${esc(L("mise à jour", "update"))}` : ""}</small></div>
     <div class="t-bar${pct == null ? " indeterminate" : ""}"><i style="width:${pct == null ? 35 : pct}%"></i></div>
     <div class="t-meta"><span>${esc(meta || (running ? t("pv.preparing") : entry.state === "queued" ? L("En attente", "Queued") : entry.state === "paused" ? L("En pause", "Paused") : done ? t("pv.installDone") : t("pv.preparing")))}</span>${pct == null ? "" : `<b>${Math.round(pct)} %</b>`}${entry.priority ? `<em class="qprio">P${entry.priority > 0 ? "+" : ""}${entry.priority}</em>` : ""}</div>
     ${entry.state === "failed" ? `<div class="t-error">${esc(entry.error || t("pv.installFailed"))}</div>` : ""}
@@ -798,12 +884,15 @@ QuarkQueue.setRunner(async (entry) => {
     productId: entry.productId,
     destination: entry.destination,
     update: !!entry.update,
+    repair: !!entry.repair,
+    language: entry.language || null,
+    dlcs: Array.isArray(entry.dlcs) ? entry.dlcs : null,
   });
   app.pv.data = data || app.pv.data;
   app.data = await invoke("bootstrap_data").catch(() => app.data);
   const record = (data?.games || []).find((item) => item.provider === entry.provider && item.productId === entry.productId);
   if (entry.update) app.pv.updates.delete(`${entry.provider}:${entry.productId}`);
-  if (entry.steamAppId && record?.quarkGameId) {
+  if (!entry.repair && entry.steamAppId && record?.quarkGameId) {
     const id = record.quarkGameId;
     await invoke("game_link_steam", { id, appId: entry.steamAppId })
       .then((updated) => { if (updated) setGame(updated); })
@@ -811,6 +900,10 @@ QuarkQueue.setRunner(async (entry) => {
   }
   await providersLoad(true);
   if (app.view === "mygames") renderSheetKeepScroll();
+  if (entry.repair) {
+    toast(t("pv.repairDone"));
+    return;
+  }
   if (record?.quarkGameId && game(record.quarkGameId)) {
     app.view = "library";
     app.open = true;

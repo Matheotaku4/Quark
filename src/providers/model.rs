@@ -63,6 +63,15 @@ pub struct ProviderGame {
     pub install_root: Option<PathBuf>,
     #[serde(default)]
     pub custom_save_paths: Vec<PathBuf>,
+    /// Langue demandée à la boutique lors de l'installation. GOG s'en sert
+    /// pour les mises à jour et les réparations, qui doivent reprendre la même
+    /// variante que le téléchargement initial.
+    #[serde(default)]
+    pub install_language: Option<String>,
+    /// DLC GOG choisis à l'installation. Vide signifie « aucun DLC », comme
+    /// l'ancien comportement de Quark.
+    #[serde(default)]
+    pub install_dlcs: Vec<String>,
     pub install_state: InstallState,
     /// Image de couverture publiée par la boutique (jamais un secret).
     #[serde(default)]
@@ -88,6 +97,8 @@ impl Default for ProviderGame {
             install_path: None,
             install_root: None,
             custom_save_paths: Vec::new(),
+            install_language: None,
+            install_dlcs: Vec::new(),
             cover_url: None,
             install_exe: None,
             install_state: InstallState::Unknown,

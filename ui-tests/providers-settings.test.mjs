@@ -62,3 +62,14 @@ test("une réponse partielle ne casse pas l'onglet", () => {
   assert.match(markup, /pv\.accounts/);
   assert.match(markup, /pv\.tools/);
 });
+
+test("la réparation est proposée pour Epic et GOG installés, pas pour itch.io", () => {
+  const context = load();
+  context.app.pv.updates = new Map();
+  const epic = context.pvActions({ provider: "epic", productId: "1", installState: "installed", title: "Epic" });
+  const gog = context.pvActions({ provider: "gog", productId: "2", installState: "installed", title: "GOG" });
+  const itch = context.pvActions({ provider: "itch", productId: "3", installState: "installed", title: "Itch" });
+  assert.match(epic, /data-pv="repair"/);
+  assert.match(gog, /data-pv="repair"/);
+  assert.doesNotMatch(itch, /data-pv="repair"/);
+});
