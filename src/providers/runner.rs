@@ -157,10 +157,9 @@ impl InstallProgress {
     }
 }
 
-/// Lit un pourcentage et des octets dans une ligne de progression. Legendary
-/// écrit `Progress: 42.41% (5.42/12.78 GiB)` ; gogdl écrit
-/// `Progress: 42.41 4472934400/10536185856, … ETA: 00:02:11`. Les deux formes
-/// passent par ici.
+/// Lit un pourcentage et des octets dans une ligne de progression. gogdl écrit
+/// `Progress: 42.41 4472934400/10536185856, … ETA: 00:02:11`. L'ancienne forme
+/// `Progress: 42.41% (5.42/12.78 GiB)` reste acceptée.
 type ProgressSample = (Option<f32>, Option<u64>, Option<u64>, Option<String>);
 
 fn progress_sample(line: &str) -> Option<ProgressSample> {
@@ -252,9 +251,9 @@ fn progress_sample(line: &str) -> Option<ProgressSample> {
         .then_some((percent, written, total, eta))
 }
 
-/// Met à jour l'avancement à partir d'une ligne de sortie de Legendary ou de
-/// gogdl. Le pourcentage ne recule jamais : une reprise de fichier ferait
-/// clignoter la barre de 40 % à 3 %.
+/// Met à jour l'avancement à partir d'une ligne de sortie de gogdl. Le
+/// pourcentage ne recule jamais : une reprise de fichier ferait clignoter la
+/// barre de 40 % à 3 %.
 pub fn apply_progress(progress: &mut InstallProgress, line: &str) {
     let lower = line.to_ascii_lowercase();
     let stage = if lower.contains("download") && !lower.contains("downloaded:") {
@@ -361,7 +360,7 @@ fn run_inner(
     if let Some(cwd) = &command.cwd {
         process.current_dir(cwd);
     }
-    // Groupe dédié : `legendary` et `gogdl` lancent des scripts et des
+    // Groupe dédié : `gogdl` lance des scripts et des
     // processus d'extraction qui doivent aussi être arrêtés.
     #[cfg(unix)]
     {
@@ -634,7 +633,7 @@ mod tests {
     }
 
     #[test]
-    fn l_avancement_legendary_lit_pourcentage_octets_et_eta() {
+    fn l_avancement_gogdl_lit_pourcentage_octets_et_eta() {
         let mut progress = InstallProgress::default();
         apply_progress(
             &mut progress,

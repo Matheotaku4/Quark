@@ -56,7 +56,9 @@ list, a customized game uses its own complete list.
 | `~/.local/share/quark/prefixes/` | Proton prefixes. |
 | `~/.local/share/quark/logs/<game>/session.log` | Last launch log. |
 | `~/.local/share/quark/artwork/` | Cached cover, hero, logo and icon images. |
-| `~/.local/share/quark/tools/` | Legendary, gogdl and Ludusavi managed by Quark. |
+| `~/.local/share/quark/tools/` | gogdl and Ludusavi managed by Quark. |
+| `~/.config/epicdl/session.json` | Native Epic session used by the built-in client. |
+| `~/.local/share/epicdl/installed.json` | Epic install registry. |
 | `save_root` chosen in Settings → Saves | Central Ludusavi backup folder. |
 
 ## Release

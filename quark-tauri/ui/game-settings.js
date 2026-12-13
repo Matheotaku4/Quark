@@ -10,11 +10,39 @@ const QuarkGameSettings = (() => {
     ["compatibility", "wine", L("Compatibilité", "Compatibility")],
     ["graphics", "scaling", L("Graphiques et gamescope", "Graphics & Gamescope")],
     ["performance", "gauge", L("Performances et outils", "Performance & Tools")],
+    ["mangohud", "activity", "MangoHud"],
     ["launch", "play", L("Lancement et scripts", "Launch & Scripts")],
     ["data", "database", L("Données et mods", "Data & Mods")],
+    ["images", "image", L("Images", "Artwork")],
+    ["global", "gear", L("Réglages globaux", "Global settings")],
     ["dll", "settings", t("x.dll")],
   ];
-  const syncModes = () => [["auto", L("Auto", "Auto")], ["esync", "ESYNC"], ["fsync", "FSYNC"], ["ntsync", "NTSYNC"]];
+  /** Un interrupteur par backend : les trois sont indépendants. */
+  const wineSyncDefaults = () => ({ esync: false, fsync: false, ntsync: false });
+  const wineSyncValue = (raw) => {
+    const value = raw?.launch?.wine_sync;
+    if (value && typeof value === "object") return { ...wineSyncDefaults(), ...value };
+    const legacy = String(value || "");
+    return { esync: legacy === "esync", fsync: legacy === "fsync", ntsync: legacy === "ntsync" };
+  };
+  const MANGO_TOGGLES = [
+    ["fps", "FPS"], ["frame_time", L("Temps par image", "Frame time")],
+    ["gpu_stats", L("Charge GPU", "GPU load")], ["cpu_stats", L("Charge CPU", "CPU load")],
+    ["gpu_temp", L("Température GPU", "GPU temperature")], ["cpu_temp", L("Température CPU", "CPU temperature")],
+    ["gpu_load", L("Détail GPU", "GPU details")], ["cpu_load", L("Détail CPU", "CPU details")],
+    ["ram", "RAM"], ["vram", "VRAM"], ["battery", L("Batterie", "Battery")],
+    ["network", L("Réseau", "Network")], ["fan", L("Ventilateur", "Fan")],
+    ["resolution", L("Résolution", "Resolution")], ["engine", L("Moteur", "Engine")],
+    ["api", "API"], ["refresh_rate", L("Fréquence d'écran", "Refresh rate")],
+    ["gpu_name", L("Nom du GPU", "GPU name")], ["vulkan_driver", L("Pilote Vulkan", "Vulkan driver")],
+    ["wine", "Wine"],
+  ];
+  const MANGO_POSITIONS = [["top-left", L("Haut gauche", "Top left")], ["top-center", L("Haut centre", "Top center")], ["top-right", L("Haut droite", "Top right")], ["bottom-left", L("Bas gauche", "Bottom left")], ["bottom-center", L("Bas centre", "Bottom center")], ["bottom-right", L("Bas droite", "Bottom right")]];
+  const MANGO_PRESETS = {
+    minimal: { fps: true, gpu_stats: true, cpu_stats: true, gpu_temp: true, cpu_temp: true, frame_time: false, gpu_load: false, cpu_load: false, ram: false, vram: false, battery: false, network: false, fan: false, resolution: false, engine: false, api: false, refresh_rate: false, gpu_name: false, vulkan_driver: false, wine: false },
+    detailed: { fps: true, gpu_stats: true, cpu_stats: true, gpu_temp: true, cpu_temp: true, frame_time: true, gpu_load: true, cpu_load: true, ram: true, vram: true, battery: true, network: true, fan: true, resolution: true, engine: true, api: true, refresh_rate: true, gpu_name: true, vulkan_driver: true, wine: false },
+    performance: { fps: true, gpu_stats: true, cpu_stats: true, gpu_temp: false, cpu_temp: false, frame_time: true, gpu_load: true, cpu_load: true, ram: true, vram: true, battery: false, network: false, fan: false, resolution: false, engine: true, api: false, refresh_rate: true, gpu_name: false, vulkan_driver: false, wine: false },
+  };
   const ON = () => L("Activé", "On");
   const OFF = () => L("Désactivé", "Off");
   const UNSAVED = () => L("Modifications non enregistrées", "Unsaved changes");
@@ -84,6 +112,24 @@ const QuarkGameSettings = (() => {
       <input type="checkbox" data-gs-field="${path}" ${checked ? "checked" : ""}>${switchLabel(checked)}<b>${esc(label)}</b>
     </label>`;
   };
+
+  /** Interrupteur global (Paramètres de l'application), enregistré tout de suite. */
+  const cfgSwitch = (key, label, hint = "") => {
+    const checked = !!getPath(app.cfg, key);
+    return `<label class="gs-switch gs-switch-row gs-cfg-row" data-gs-item data-gs-search="${esc(label + " " + hint)}">
+      <input type="checkbox" data-gs-cfg="${key}" ${checked ? "checked" : ""}>${switchLabel(checked)}
+      <span class="gs-cfg-label"><b>${esc(label)}</b>${hint ? `<small>${esc(hint)}</small>` : ""}</span>
+    </label>`;
+  };
+
+  const cfgSelect = (key, label, options) => {
+    const value = String(getPath(app.cfg, key) ?? "");
+    return field(label, `<select data-gs-cfg="${key}">${options.map(([option, text]) => `<option value="${esc(option)}" ${option === value ? "selected" : ""}>${esc(text)}</option>`).join("")}</select>`, label);
+  };
+
+  const cfgText = (key, label, hint = "", placeholder = "") => field(label,
+    `<input type="text" data-gs-cfg="${key}" value="${esc(getPath(app.cfg, key) ?? "")}" placeholder="${esc(placeholder)}">`,
+    `${label} ${hint}`, hint);
 
   function protonChoice() {
     const proton = s.raw.proton || { mode: "default" };
@@ -179,15 +225,64 @@ const QuarkGameSettings = (() => {
     return `${card(L("Performances et optimisation", "Performance & Optimization"), "",
       `<div class="gs-tile-grid">
         ${tile("launch.gamemode", "gamepad", "GameMode", "gamemode performance cpu governour")}
-        ${tile("launch.mangohud", "activity", "MangoHud", "mangohud overlay performance fps")}
         ${tile("launch.prime", "monitor", "PRIME", "prime dedicated gpu nvidia optimus", L("GPU dédiée", "Dedicated GPU"))}
         ${tile("proton_log", "log", "PROTON_LOG", "proton log journal debugging")}
       </div>`)}
-    ${card(L("Synchronisation Wine", "Wine sync"), L("Auto laisse Proton choisir. ESYNC, FSYNC ou NTSYNC force un backend ; NTSYNC demande Linux 6.10 ou plus.", "Auto lets Proton choose. ESYNC, FSYNC or NTSYNC forces a backend; NTSYNC needs Linux 6.10 or later."),
+    ${card(L("Synchronisation Wine", "Wine sync"), L("Chaque interrupteur est indépendant : active plusieurs backends, un seul, ou aucun. Aucun backend laisse Proton choisir ; NTSYNC demande Linux 6.10 ou plus.", "Each switch is independent: enable several backends, one, or none. None lets Proton choose; NTSYNC needs Linux 6.10 or later."),
       `<div class="gs-card-tools">${resetText("launch.wine_sync")}</div>
-      <div class="gs-field" data-gs-item data-gs-search="wine sync esync fsync ntsync backend">
-        <div class="gs-seg" role="group" aria-label="${esc(L("Synchronisation Wine", "Wine sync"))}">${syncModes().map(([value, label]) => `<button type="button" data-gs-sync="${value}" class="${(s.raw.launch?.wine_sync || "auto") === value ? "on" : ""}">${esc(label)}</button>`).join("")}</div>
+      <div class="gs-tile-grid gs-sync-grid" role="group" aria-label="${esc(L("Synchronisation Wine", "Wine sync"))}">
+        ${tile("launch.wine_sync.esync", "wine", "ESYNC", "wine sync esync", L("Rapide, historique", "Fast, legacy"))}
+        ${tile("launch.wine_sync.fsync", "wine", "FSYNC", "wine sync fsync", L("Synchronisation par fichier", "File-based sync"))}
+        ${tile("launch.wine_sync.ntsync", "wine", "NTSYNC", "wine sync ntsync", L("Noyau Linux 6.10+", "Linux kernel 6.10+"))}
+      </div>
+      <p class="gs-hint">${esc(L("Aucun interrupteur = Auto (recommandé).", "No switch = Auto (recommended)."))}</p>`)}`;
+  }
+
+  function MangoHudCard() {
+    const options = s.raw.launch?.mangohud_options || {};
+    const enabled = !!s.raw.launch?.mangohud;
+    const config = mangoConfigPreview(options);
+    return `${card("MangoHud", L("Surcouche de mesures pour Vulkan/OpenGL. Le paquet mangohud doit être installé.", "Performance overlay for Vulkan/OpenGL. The mangohud package must be installed."),
+      `<div class="gs-field" data-gs-item data-gs-search="mangohud enable overlay mesure fps">
+        <span class="gs-switch-line"><span class="gs-switch gs-switch-row"><input type="checkbox" data-gs-field="launch.mangohud" ${enabled ? "checked" : ""}>${switchLabel(enabled)}<b>${esc(L("Activer MangoHud", "Enable MangoHud"))}</b></span>${resetButton("launch.mangohud")}</span>
+      </div>
+      <div class="gs-presets" data-gs-item data-gs-search="mangohud preset minimal detailed performance">
+        <span class="gs-label">${esc(L("Préréglages", "Presets"))}</span>
+        <div class="gs-preset-row">
+          <button type="button" class="gs-preset" data-gs-mh-preset="minimal">${esc(L("Minimal", "Minimal"))}</button>
+          <button type="button" class="gs-preset" data-gs-mh-preset="detailed">${esc(L("Détaillé", "Detailed"))}</button>
+          <button type="button" class="gs-preset" data-gs-mh-preset="performance">${esc(L("Performance", "Performance"))}</button>
+        </div>
+      </div>
+      <div class="gs-mh-grid">
+        ${field(L("Position", "Position"), `<select data-gs-field="launch.mangohud_options.position">${MANGO_POSITIONS.map(([value, label]) => `<option value="${value}" ${(options.position || "top-left") === value ? "selected" : ""}>${esc(label)}</option>`).join("")}</select>`, "mangohud position emplacement")}
+        ${field(L("Taille de police", "Font size"), `<input type="number" min="8" max="72" data-gs-field="launch.mangohud_options.font_size" data-gs-num value="${Number(options.font_size ?? 20)}">`, "mangohud font size police")}
+        ${field(L("Opacité du fond (%)", "Background opacity (%)"), `<input type="number" min="0" max="100" data-gs-field="launch.mangohud_options.background_alpha" data-gs-num value="${Number(options.background_alpha ?? 40)}">`, "mangohud background alpha opacite")}
+        ${field(L("Touche d'affichage", "Toggle key"), `<input type="text" data-gs-field="launch.mangohud_options.toggle_key" value="${esc(options.toggle_key ?? "F12")}" placeholder="F12">`, "mangohud toggle key raccourci")}
+        ${field(L("Limite d'images affichée", "Displayed FPS limit"), `<input type="number" min="0" max="1000" data-gs-field="launch.mangohud_options.fps_limit" data-gs-num value="${Number(options.fps_limit ?? 0)}">`, "mangohud fps limit")}
+        ${field(L("Couleur des FPS", "FPS color"), `<input type="text" data-gs-field="launch.mangohud_options.fps_color" value="${esc(options.fps_color ?? "")}" placeholder="#00ff00">`, "mangohud couleur fps color")}
+      </div>
+      <div class="gs-tile-grid gs-mh-toggles">${MANGO_TOGGLES.map(([key, label]) => tile(`launch.mangohud_options.${key}`, "activity", label, `mangohud ${key} ${label}`)).join("")}</div>
+      <div class="gs-field" data-gs-item data-gs-search="mangohud config preview">
+        <span class="gs-label">MANGOHUD_CONFIG</span>
+        <code class="gs-config" id="gs-mh-preview">${esc(config || L("Valeurs par défaut de MangoHud", "MangoHud defaults"))}</code>
       </div>`)}`;
+  }
+
+  function mangoConfigPreview(options) {
+    const parts = [];
+    if (options.position) parts.push(`position=${options.position}`);
+    if (Number(options.font_size) > 0) parts.push(`font_size=${Math.max(8, Math.min(72, Number(options.font_size)))}`);
+    const alpha = Number(options.background_alpha);
+    if (alpha > 0) parts.push(`background_alpha=${(Math.min(100, alpha) / 100).toFixed(2)}`);
+    const key = String(options.toggle_key || "").trim();
+    if (key) parts.push(`toggle_hud=${key}`);
+    for (const [field, configKey] of [["fps", "fps"], ["frame_time", "frame_timing"], ["gpu_stats", "gpu_stats"], ["cpu_stats", "cpu_stats"], ["gpu_temp", "gpu_temp"], ["cpu_temp", "cpu_temp"], ["gpu_load", "gpu_load"], ["cpu_load", "cpu_load"], ["ram", "ram"], ["vram", "vram"], ["battery", "battery"], ["network", "network"], ["fan", "fan"], ["resolution", "resolution"], ["engine", "engine"], ["api", "api"], ["refresh_rate", "refresh_rate"], ["gpu_name", "gpu_name"], ["vulkan_driver", "vulkan_driver"], ["wine", "wine"]]) {
+      if (options[field]) parts.push(configKey);
+    }
+    if (Number(options.fps_limit) > 0) parts.push(`fps_limit=${Math.max(1, Math.min(1000, Number(options.fps_limit)))}`);
+    if (/^#[0-9a-f]{6}$/i.test(String(options.fps_color || ""))) parts.push(`fps_color=${options.fps_color}`);
+    return parts.join(",");
   }
 
   function LaunchCommandsCard() {
@@ -228,6 +323,72 @@ const QuarkGameSettings = (() => {
       field("Thunderstore", textInput("mod_sources.thunderstore", s.raw.mod_sources?.thunderstore, "lethal-company"), "thunderstore mods source")
       + field("GameBanana", textInput("mod_sources.gamebanana", s.raw.mod_sources?.gamebanana, "ID numérique"), "gamebanana mods source id")
       + field("Nexus Mods", textInput("mod_sources.nexus", s.raw.mod_sources?.nexus, "skyrimspecialedition"), "nexus mods source"))}`;
+  }
+
+  function ImagesCard() {
+    const urls = artworkUrls();
+    const kinds = [
+      ["cover", L("Couverture", "Cover")],
+      ["hero", L("Bannière", "Hero")],
+      ["logo", "Logo"],
+      ["icon", L("Icône", "Icon")],
+    ];
+    return `${card(L("Images du jeu", "Game artwork"), L("Choisis les images affichées dans la bibliothèque et la fiche. Une image personnalisée remplace celle de Steam.", "Choose the images shown in the library and game page. A custom image replaces the Steam one."),
+      `<div class="gs-art-grid">${kinds.map(([kind, label]) => `<div class="gs-art" data-gs-item data-gs-search="image artwork ${kind} ${label}">
+        <div class="gs-art-preview" style="${urls[kind] ? `background-image:url('${esc(urls[kind])}')` : ""}">${urls[kind] ? "" : ic("image")}</div>
+        <span>${esc(label)}</span>
+        <button type="button" class="btn sec sm" data-gs-action="art-pick" data-gs-kind="${kind}">${ic("edit")}${esc(L("Changer", "Change"))}</button>
+      </div>`).join("")}</div>`)}
+    ${card(L("Rechercher des images", "Search artwork"), L("La recherche utilise le nom du jeu. Clique sur une proposition pour l'appliquer.", "The search uses the game name. Click a candidate to apply it."),
+      `<div class="gs-field" data-gs-item data-gs-search="image artwork search recherche">
+        <div class="gs-inline"><input type="text" id="gs-art-query" value="${esc(s.raw.name || "")}" placeholder="${esc(L("Nom du jeu", "Game name"))}">
+          <button type="button" class="btn sec sm" data-gs-action="art-find">${ic("search")}${esc(L("Chercher", "Search"))}</button>
+          <button type="button" class="btn sec sm" data-gs-action="art-auto">${ic("refresh")}${esc(L("Remplissage auto", "Auto fill"))}</button>
+        </div>
+      </div>
+      <div class="gs-art-results" id="gs-art-results"></div>`)}`;
+  }
+
+  function GlobalSettingsCard() {
+    return `${card(L("Application", "Application"), L("Ces réglages sont enregistrés immédiatement, pour toute l'application.", "These settings are saved immediately, for the whole application."),
+      cfgSelect("theme", t("settings.theme"), (app.data.themes || []).map((theme) => [theme.id, theme.label]))
+      + cfgSelect("ui_language", L("Langue de l'interface", "Interface language"), (app.data.languages || []).map((language) => [language.id, language.label]))
+      + cfgSelect("start_page", L("Page d'ouverture", "Startup page"), [["home", t("x.home")], ["library", t("nav.library")], ["store", t("x.store")], ["my_games", t("x.mygames")]])
+      + cfgSwitch("ui_compact", t("settings.compact"), t("settings.compactHint"))
+      + cfgSwitch("tray_icon", L("Garder Quark dans la zone de notification", "Keep Quark in the tray"))
+      + cfgSwitch("auto_update", L("Vérifier les mises à jour au démarrage", "Check for updates at startup")))}
+    ${card(L("Valeurs par défaut des jeux", "Game defaults"), L("Les jeux qui suivent ces valeurs les reprennent quand tu les changes.", "Games that follow these values use them when you change them."),
+      cfgText("default_prefix", L("Préfixe Proton", "Proton prefix"), L("Vide = préfixe automatique par jeu.", "Empty = automatic prefix per game."), "~/.local/share/quark/prefixes/<jeu>")
+      + cfgText("default_install_dir", L("Dossier d'installation des boutiques", "Store install folder"), L("Vide = ~/Games.", "Empty = ~/Games."), "~/Games")
+      + cfgText("default_args", L("Arguments", "Arguments"))
+      + cfgSelect("default_proton", L("Runtime Proton", "Proton runtime"), [["", L("Automatique", "Automatic")], ...(app.runtimes || []).map((runtime) => [runtime.key, runtime.name])])
+      + cfgSelect("default_anticheat", t("launch.anticheat"), ANTICHEAT)
+      + `<div class="gs-tile-grid">${[
+        ["default_launch.gamemode", "GameMode"], ["default_launch.mangohud", "MangoHud"], ["default_launch.prime", "PRIME"],
+        ["default_launch.gamescope", "gamescope"], ["default_launch.gamescope_hdr", "HDR"], ["default_launch.gamescope_vrr", "VRR"],
+      ].map(([key, label]) => cfgSwitch(key, label)).join("")}</div>`)}
+    ${card(L("Illustrations et métadonnées", "Artwork and metadata"), L("Ces sources servent au remplissage des images et des informations.", "These sources fill artwork and metadata."),
+      cfgSelect("language", L("Langue des métadonnées", "Metadata language"), STEAM_LANGS)
+      + cfgText("country", L("Pays de la boutique", "Store country"), "", "FR")
+      + cfgText("igdb_client_id", t("igdb.clientId"), t("igdb.clientIdHint"), "")
+      + `<div class="gs-inline" data-gs-item data-gs-search="image artwork customizer personnalisation"><button type="button" class="btn sec sm" data-gs-action="open-customize">${ic("image")}${esc(L("Ouvrir le studio d'images", "Open image studio"))}</button><button type="button" class="btn sec sm" data-gs-action="open-app-settings">${ic("gear")}${esc(L("Tous les réglages", "All settings"))}</button></div>`)}
+    ${card(L("Sauvegardes", "Saves"), L("Dossier central utilisé par Ludusavi et les sauvegardes locales.", "Central folder used by Ludusavi and local saves."),
+      `<div class="gs-field" data-gs-item data-gs-search="sauvegardes saves ludusavi dossier"><span class="gs-label">${esc(t("saves.root"))}</span>
+        <div class="gs-inline"><input type="text" data-gs-cfg="save_root" value="${esc(app.cfg.save_root ?? "")}" placeholder="~/Sauvegardes">
+          <button type="button" class="gs-icon-btn" data-gs-action="pick-save-root" title="${esc(t("saves.pickFolder"))}">${ic("folder")}</button>
+        </div></div>`)}`;
+  }
+
+  function artworkUrls() {
+    const base = game(s.id) || {};
+    return { cover: base.coverUrl || "", hero: base.heroUrl || "", logo: base.logoUrl || "", icon: base.iconUrl || "" };
+  }
+
+  function paintImages() {
+    const panel = $('[data-gs-panel="images"]');
+    if (!panel) return;
+    panel.innerHTML = ImagesCard();
+    filter($("#gs-search")?.value || "");
   }
 
   function DllOverridesCard() {
@@ -283,7 +444,6 @@ const QuarkGameSettings = (() => {
           <div><h2 id="gs-title">${esc(s.raw.name || "")}</h2><p>${esc(L("Configuration et réglages du jeu", "Game Configuration & Settings"))}</p></div>
         </div>
         <div class="gs-head-tools">
-          <label class="gs-search">${ic("search")}<input id="gs-search" type="search" autocomplete="off" spellcheck="false" placeholder="${esc(L("Rechercher un réglage…", "Search settings…"))}"></label>
           <button type="button" class="gs-close" data-gs-action="close" aria-label="${esc(L("Fermer", "Close"))}">${ic("x")}</button>
         </div>
       </header>
@@ -293,8 +453,11 @@ const QuarkGameSettings = (() => {
           <section class="gs-panel" data-gs-panel="compatibility">${CompatibilityCard()}</section>
           <section class="gs-panel" data-gs-panel="graphics" hidden>${GamescopeCard()}</section>
           <section class="gs-panel" data-gs-panel="performance" hidden>${PerformanceCard()}</section>
+          <section class="gs-panel" data-gs-panel="mangohud" hidden>${MangoHudCard()}</section>
           <section class="gs-panel" data-gs-panel="launch" hidden>${LaunchCommandsCard()}</section>
           <section class="gs-panel" data-gs-panel="data" hidden>${DataModsCard()}</section>
+          <section class="gs-panel" data-gs-panel="images" hidden>${ImagesCard()}</section>
+          <section class="gs-panel" data-gs-panel="global" hidden>${GlobalSettingsCard()}</section>
           <section class="gs-panel" data-gs-panel="dll" hidden>${DllOverridesCard()}</section>
           <p class="gs-empty" id="gs-empty" hidden>${esc(L("Aucun réglage ne correspond.", "No settings match."))}</p>
         </div>
@@ -320,6 +483,7 @@ const QuarkGameSettings = (() => {
   function patch() {
     const launch = s.raw.launch || {};
     const number = (value) => (value === "" || value == null ? null : Number(value));
+    const wineSync = wineSyncValue(s.raw);
     return {
       name: String(s.raw.name || "").trim(),
       exe: String(s.raw.exe || "").trim(),
@@ -343,7 +507,8 @@ const QuarkGameSettings = (() => {
         prime: !!launch.prime,
         wrapper: launch.wrapper || "",
         pre_launch_script: launch.pre_launch_script || "",
-        wine_sync: ["auto", "esync", "fsync", "ntsync"].includes(launch.wine_sync) ? launch.wine_sync : "auto",
+        wine_sync: wineSync,
+        mangohud_options: { ...(launch.mangohud_options || {}) },
       },
       env: (s.raw.env || []).filter((variable) => String(variable.name || "").trim()),
       steam_app_id: number(s.raw.steam_app_id),
@@ -393,6 +558,12 @@ const QuarkGameSettings = (() => {
   }
 
   function close() {
+    // Les réglages globaux s'appliquent immédiatement : ne jamais perdre le
+    // dernier champ modifié quand la fenêtre se ferme avant le debounce.
+    if (cfgPending.size) {
+      clearTimeout(cfgTimer);
+      flushCfg();
+    }
     s = null;
     closeModal();
   }
@@ -420,8 +591,7 @@ const QuarkGameSettings = (() => {
   }
 
   function syncSync() {
-    const value = s.raw.launch?.wine_sync || "auto";
-    $$("[data-gs-sync]").forEach((button) => button.classList.toggle("on", button.dataset.gsSync === value));
+    $$("[data-gs-sync]").forEach((button) => button.classList.remove("on"));
   }
 
   function syncDeps() {
@@ -490,6 +660,29 @@ const QuarkGameSettings = (() => {
       const current = $(`[data-gs-panel="${s.tab}"]`);
       const visible = current && $$("[data-gs-item]", current).some((item) => !item.hidden);
       if (!visible) showTab(first);
+    }
+  }
+
+  // ---------- studio d'images ----------
+  async function findArtwork(kind) {
+    const box = $("#gs-art-results");
+    if (!box || !s) return;
+    const query = String($("#gs-art-query")?.value || s.raw.name || "").trim();
+    if (query.length < 2) return toast(L("Saisis au moins deux caractères.", "Type at least two characters."), true);
+    box.innerHTML = `<p class="gs-muted">${esc(t("log.loading"))}</p>`;
+    try {
+      const result = await invoke("artwork_candidates", { id: s.id, query });
+      if (!s) return;
+      s.art = { items: result.items || [], kind };
+      const items = kind ? s.art.items.filter((item) => item.kind === kind) : s.art.items;
+      box.innerHTML = items.length
+        ? `<div class="gs-art-results-grid">${items.map((item) => {
+          const index = s.art.items.indexOf(item);
+          return `<button type="button" class="gs-art-candidate" data-gs-action="art-apply" data-gs-index="${index}" title="${esc(item.source || "")} · ${esc(item.title || "")}"><img src="${esc(item.preview || item.url)}" alt="" loading="lazy"><span>${esc(item.kind)}</span></button>`;
+        }).join("")}</div>`
+        : `<p class="gs-muted">${esc(t("art.none"))}</p>`;
+    } catch (error) {
+      box.innerHTML = `<p class="gs-error">${esc(bt(error))}</p>`;
     }
   }
 
@@ -598,11 +791,38 @@ const QuarkGameSettings = (() => {
   }
 
   // ---------- événements ----------
+  let cfgTimer = null;
+  const cfgPending = new Set();
+
+  function flushCfg() {
+    if (!cfgPending.size) return;
+    const patch = {};
+    for (const top of cfgPending) patch[top] = app.cfg[top];
+    const keys = [...cfgPending];
+    cfgPending.clear();
+    run(() => cfgSet(patch)).then(() => {
+      if (keys.some((key) => ["theme", "ui_language", "ui_compact"].includes(key))) applySettings();
+    }).catch(() => {});
+  }
+
+  function persistCfg(path, immediate = false) {
+    if (!path) return;
+    cfgPending.add(path.split(".")[0]);
+    clearTimeout(cfgTimer);
+    cfgTimer = setTimeout(flushCfg, immediate ? 0 : 400);
+  }
+
   function onInput(event) {
     if (!s || !event.target.closest?.("#modal .gs-shell")) return;
     const target = event.target;
     if (target.id === "gs-search") {
       filter(target.value);
+      return;
+    }
+    if (target.matches("[data-gs-cfg]")) {
+      if (target.type === "checkbox" || target.tagName === "SELECT") return;
+      setPath(app.cfg, target.dataset.gsCfg, target.value);
+      persistCfg(target.dataset.gsCfg);
       return;
     }
     if (target.matches("[data-gs-env]")) {
@@ -640,6 +860,15 @@ const QuarkGameSettings = (() => {
   function onChange(event) {
     if (!s || !event.target.closest?.("#modal .gs-shell")) return;
     const target = event.target;
+    if (target.matches("[data-gs-cfg]")) {
+      const path = target.dataset.gsCfg;
+      let value = target.type === "checkbox" ? target.checked : target.value;
+      if (path === "default_proton" && value === "") value = null;
+      setPath(app.cfg, path, value);
+      if (target.type === "checkbox") updateSwitch(target);
+      persistCfg(path, true);
+      return;
+    }
     if (target.matches("[data-gs-tab]")) {
       const checked = $$("[data-gs-tab]").filter((box) => box.checked).map((box) => box.dataset.gsTab);
       if (!checked.length) {
@@ -699,15 +928,19 @@ const QuarkGameSettings = (() => {
       if (nav.classList.contains("gs-nav-empty")) return;
       return showTab(nav.dataset.gsTabnav);
     }
-    const sync = event.target.closest("[data-gs-sync]");
-    if (sync) {
-      setPath(s.raw, "launch.wine_sync", sync.dataset.gsSync);
-      $$("[data-gs-sync]").forEach((button) => button.classList.toggle("on", button === sync));
-      touch();
-      return;
-    }
     const preset = event.target.closest("[data-gs-preset]");
     if (preset) return applyPreset(preset.dataset.gsPreset);
+    const mangoPreset = event.target.closest("[data-gs-mh-preset]");
+    if (mangoPreset) {
+      const preset = MANGO_PRESETS[mangoPreset.dataset.gsMhPreset];
+      if (preset) {
+        s.raw.launch.mangohud = true;
+        s.raw.launch.mangohud_options = { ...(s.raw.launch.mangohud_options || {}), ...preset };
+        syncForm();
+        touch();
+      }
+      return;
+    }
     const hit = event.target.closest("[data-gs-meta]");
     if (hit) return metadataPick(hit.dataset.gsMeta, hit.dataset.gsId);
     const action = event.target.closest("[data-gs-action]")?.dataset.gsAction;
@@ -770,6 +1003,46 @@ const QuarkGameSettings = (() => {
         if (input) input.value = value;
         return touch();
       }
+      case "art-find":
+        return findArtwork(event.target.closest("[data-gs-kind]")?.dataset.gsKind || null);
+      case "art-pick":
+        return findArtwork(event.target.closest("[data-gs-kind]")?.dataset.gsKind || null);
+      case "art-apply": {
+        const index = Number(event.target.closest("[data-gs-index]")?.dataset.gsIndex);
+        const item = s.art?.items?.[index];
+        if (!item) return;
+        return run(async () => {
+          const updated = await invoke("artwork_choose", { id: s.id, kind: item.kind, url: item.url });
+          setGame(updated);
+          if (s) paintImages();
+          toast(t("toast.saved"));
+        });
+      }
+      case "art-auto":
+        return run(async () => {
+          const updated = await invoke("artwork_fetch", { id: s.id, query: null });
+          setGame(updated);
+          if (s) paintImages();
+          toast(t("toast.saved"));
+        });
+      case "open-customize":
+        if (s.dirty) return toast(L("Enregistre ou ferme d'abord les réglages du jeu.", "Save or close the game settings first."), true);
+        close();
+        return customizeModal(false, "images");
+      case "open-app-settings":
+        close();
+        app.view = "settings";
+        app.stab = "appearance";
+        return renderAll();
+      case "pick-save-root":
+        return run(async () => {
+          const picked = await invoke("pick_folder");
+          if (!picked || !s) return;
+          app.cfg.save_root = picked;
+          const input = $('[data-gs-cfg="save_root"]');
+          if (input) input.value = picked;
+          persistCfg("save_root", true);
+        });
       case "env-add":
         (s.raw.env ||= []).push({ name: "", value: "" });
         paintEnv();
@@ -839,7 +1112,14 @@ const QuarkGameSettings = (() => {
     if (!data.env) data.env = [];
     if (!data.mod_sources) data.mod_sources = {};
     if (!Array.isArray(data.tabs)) data.tabs = [];
-    if (!["auto", "esync", "fsync", "ntsync"].includes(data.launch.wine_sync)) data.launch.wine_sync = "auto";
+    // Une configuration 3.0 garde ses trois booléens ; une ancienne valeur
+    // unique est convertie en interrupteur équivalent.
+    const legacySync = String(data.launch.wine_sync || "");
+    data.launch.wine_sync = wineSyncValue(data);
+    if (legacySync === "esync" || legacySync === "fsync" || legacySync === "ntsync") {
+      data.launch.wine_sync[legacySync] = true;
+    }
+    if (!data.launch.mangohud_options || typeof data.launch.mangohud_options !== "object") data.launch.mangohud_options = {};
     const proton = data.proton || { mode: "default" };
     const initialProton = proton.mode === "runtime" ? proton.runtime : proton.mode === "native" ? "native" : "default";
     s = {
@@ -854,6 +1134,7 @@ const QuarkGameSettings = (() => {
       ratio: 16 / 9,
       dirty: false,
       dll: { folder: data.dll_source || dirOf(data.exe), rows: null, busy: false, error: "" },
+      art: { items: [], kind: null },
     };
     const base = game(app.sel) || {};
     modal(GameSettingsModal(base), true);

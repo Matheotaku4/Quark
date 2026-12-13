@@ -23,20 +23,18 @@ Steam accounts, achievements and Steam Cloud remain managed by the Steam client.
 
 ### Epic Games
 
-Epic uses **Legendary**, an open-source command-line client.
+Epic uses **epicdl**, the native Rust client built into Quark.
 
 1. **Settings → Stores & tools**.
-2. Install or update Legendary with **Install / update**. Quark verifies the
-   published SHA-256 before running the binary.
-3. **Connect Epic** opens the authorization page. Copy the displayed code into
-   Quark.
-4. Quark exchanges the code with Epic directly and writes `user.json` in
-   Legendary's configuration folder. Legendary is still used for the library,
-   installation and launch, but `legendary auth` is not launched.
+2. **Connect Epic** opens the official Epic authorization page. Copy the
+   displayed code into Quark.
+3. Quark exchanges the code with Epic directly and stores the session with mode
+   `0600`. The same session serves the library, install, launch, cloud saves
+   and achievements. No Python and no external Epic tool are needed.
 
 Quark never asks for the Epic password and it never passes through the
-interface. To remove the account, use Legendary's logout action in **Stores &
-tools**; the session file is then deleted by the tool.
+interface. To remove the account, use **Disconnect** in **Stores & tools**; the
+session files are deleted.
 
 ### GOG
 
@@ -82,17 +80,13 @@ asynchronously and does not block the interface.
 
 ### Epic
 
-Quark runs:
-
-```bash
-legendary -y sync-saves <app> --accept-path
-```
-
-Legendary compares the local folder with the cloud manifest; the most recent
-side wins. A custom folder can be passed with `--save-path` from the game page.
-Before a launch Quark adds `--skip-upload`, so only the cloud copy is downloaded.
-On the first launch of an Epic game, Quark initializes the Wine prefix first so
-it can download the cloud save before the game starts.
+`epicdl` compares the local folder with the cloud manifest; the most recent side
+wins. A custom folder can be chosen from the game page. Before a launch Quark
+only downloads the cloud copy, so a local state cannot overwrite it. A real
+conflict (both sides changed since the last sync) opens a dialog: keep local,
+take cloud, or keep both with a local snapshot. On the first launch of an Epic
+game, Quark initializes the Wine prefix first so it can download the cloud save
+before the game starts.
 
 ### GOG
 
@@ -164,7 +158,9 @@ stay disabled and the panel explains what to install.
 | Path | Content |
 | --- | --- |
 | `~/.config/quark/credentials.json` | Store sessions and optional metadata API keys |
-| `~/.config/quark/legendary/user.json` | Epic session written by Legendary |
+| `~/.config/quark/legendary/user.json` | Epic session kept for migration to `epicdl` |
+| `~/.config/epicdl/session.json` | `epicdl` session |
+| `~/.local/share/epicdl/installed.json` | `epicdl` install registry |
 | `~/.local/share/quark/gogdl-auth.json` | GOG token written by gogdl |
 | `~/.config/quark/ludusavi/` | Generated Ludusavi configuration |
 | Save root chosen in settings | Central Ludusavi backups |
@@ -178,8 +174,8 @@ no complete command lines and no achievement token.
 
 ## Quick troubleshooting
 
-- **Legendary not found**: check `python3`, then reinstall the tool from the
-  settings.
+- **Epic is not connected**: use **Connect Epic** in the settings; the built-in
+  client needs no separate installation.
 - **Epic login expired**: connect the account again; the authorization code is
   short-lived.
 - **GOG does not synchronize**: a save folder is required.

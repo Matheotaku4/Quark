@@ -2,9 +2,9 @@
 //!
 //! Quark ne remplace jamais le temps d'Epic ou de GOG par ses propres sessions :
 //! une fiche de jeu liée à une boutique affiche la valeur de la boutique. Epic
-//! expose `library-service` (même jeton que Legendary, lu dans `user.json`) ;
-//! GOG expose les sessions Galaxy avec le jeton gogdl. Les deux lectures sont
-//! ponctuelles, uniquement pour le jeu affiché.
+//! est lu par `epicdl` avec la session du même nom ; GOG expose les sessions
+//! Galaxy avec le jeton gogdl. Les deux lectures sont ponctuelles, uniquement
+//! pour le jeu affiché.
 
 use super::{Provider, ProviderGameKey};
 
@@ -21,7 +21,7 @@ pub enum PlaytimeState {
 /// inventée : une erreur est renvoyée et la fiche l'affiche telle quelle.
 pub fn fetch(key: &ProviderGameKey) -> Result<u64, String> {
     match key.provider {
-        Provider::Epic => super::legendary::epic_playtime(&key.product_id),
+        Provider::Epic => super::epic_bridge::playtime(&key.product_id),
         Provider::Gog => super::gog_library::gog_playtime(
             &super::gog::auth_config_path(),
             &key.product_id,

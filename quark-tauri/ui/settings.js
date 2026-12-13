@@ -195,15 +195,10 @@ async function profileImportModal() {
 }
 
 function renderSettings() {
-  const defs = tabsDef(), q = norm(app.sq.trim());
-  let body;
-  if (q) {
-    body = ""; for (const [id, fr, en] of STABS) { if (id === "stats" || id === "disk" || id === "providers" || id === "extensions") continue; const html = defs[id]().join(""), d = document.createElement("div"); d.innerHTML = html;
-      const hits = $$("[data-s]", d).filter((n) => norm(n.dataset.s).includes(q)); if (hits.length) body += `<div class="card"><h3>${esc(L(fr, en))}</h3>${hits.map((n) => n.outerHTML).join("")}</div>`; }
-    body ||= `<div class="none">${esc(t("x.none"))}</div>`;
-  } else body = defs[app.stab]().join("");
-  return `<div class="settings"><nav class="snav"><input type="search" id="sq" placeholder="${esc(L("Rechercher un réglage…", "Search settings…"))}" value="${esc(app.sq)}">
-    ${STABS.map(([id, fr, en]) => `<button data-stab="${id}" class="${!q && app.stab === id ? "on" : ""}">${esc(L(fr, en))}</button>`).join("")}</nav><div class="sbody"><h2>${esc(q ? t("x.search") : L(...STABS.find((x) => x[0] === app.stab).slice(1)))}</h2>${body}</div></div>`;
+  const defs = tabsDef();
+  const body = defs[app.stab]().join("");
+  return `<div class="settings"><nav class="snav">
+    ${STABS.map(([id, fr, en]) => `<button data-stab="${id}" class="${app.stab === id ? "on" : ""}">${esc(L(fr, en))}</button>`).join("")}</nav><div class="sbody"><h2>${esc(L(...STABS.find((x) => x[0] === app.stab).slice(1)))}</h2>${body}</div></div>`;
 }
 function nexusKeyModal() {
   modal(`<h2>Nexus Mods</h2><p class="desc">${esc(t("mods.nexusHint"))}</p>
@@ -244,7 +239,6 @@ function bindSettings() {
     app.cfg.default_tabs = ids;
     run(() => cfgSet({ default_tabs: ids }));
   }));
-  const sqEl = $("#sq"); sqEl.oninput = () => { app.sq = sqEl.value; const pos = sqEl.selectionStart, top = $("#sheet").scrollTop; $("#sheet").innerHTML = renderSettings(); bindSettings(); $("#sheet").scrollTop = top; const n = $("#sq"); n.focus(); n.setSelectionRange(pos, pos); };
   const commitEnv = () => run(() => cfgSet({ default_env: app.cfg.default_env }));
   $$("[data-de]", root).forEach((el) => (el.oninput = () => { app.cfg.default_env[+el.dataset.i][el.dataset.de] = el.value; })); $$("[data-de]", root).forEach((el) => (el.onchange = commitEnv));
   $$("[data-dedel]", root).forEach((b) => (b.onclick = async () => { app.cfg.default_env.splice(+b.dataset.dedel, 1); await commitEnv(); renderSheetKeepScroll(); }));

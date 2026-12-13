@@ -1,7 +1,7 @@
 //! Couvertures des jeux de boutiques, téléchargées une fois puis lues du disque.
 //!
 //! Steam et GOG publient une URL de couverture dans leurs réponses ; Epic ne
-//! publie pas d'URL dérivable, donc elle est demandée à Legendary pour le seul
+//! publie pas d'URL dérivable, donc elle est demandée à epicdl pour le seul
 //! jeu concerné puis mémorisée dans la bibliothèque des boutiques. Aucune clé
 //! n'est utilisée et aucune requête n'est faite au moment du rendu.
 
@@ -194,7 +194,7 @@ pub fn ensure(game: &ProviderGame) -> Result<(PathBuf, Option<String>), String> 
         },
         Provider::Epic => match game.cover_url.clone() {
             Some(url) => Some(url),
-            None => match super::legendary::epic_cover_url(&game.key.product_id) {
+            None => match super::epic_bridge::cover_url(&game.key.product_id) {
                 Ok(url) => Some(url),
                 Err(error) => {
                     errors.push(error);
@@ -243,7 +243,7 @@ pub fn ensure_hero(game: &ProviderGame) -> Result<(PathBuf, Option<String>), Str
                 None
             }
         },
-        Provider::Epic => match super::legendary::epic_hero_url(&game.key.product_id) {
+        Provider::Epic => match super::epic_bridge::hero_url(&game.key.product_id) {
             Ok(url) => Some(url),
             Err(error) => {
                 errors.push(error);

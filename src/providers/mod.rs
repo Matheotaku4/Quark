@@ -8,11 +8,10 @@ pub mod cloud_saves;
 pub mod covers;
 pub mod credentials;
 pub mod epic_account;
-pub mod epic_library;
+pub mod epic_bridge;
 pub mod gog;
 pub mod gog_library;
 pub mod itch;
-pub mod legendary;
 pub mod model;
 pub mod operations;
 pub mod playtime;
@@ -28,10 +27,10 @@ pub use model::{
 pub use playtime::PlaytimeState;
 /// Vrai quand un fichier de session a été créé ou réécrit entre deux relevés.
 ///
-/// Legendary et gogdl sortent parfois avec le code 0 en cas de refus : c'est
-/// l'écriture du fichier de session qui prouve la connexion. Le contenu est
-/// comparé plutôt que l'horodatage, dont la résolution peut être grossière.
-/// Taille d'installation publiée par `legendary info` ou `gogdl info`.
+/// gogdl sort parfois avec le code 0 en cas de refus : c'est l'écriture du
+/// fichier de session qui prouve la connexion. Le contenu est comparé plutôt
+/// que l'horodatage, dont la résolution peut être grossière.
+/// Taille d'installation publiée par `gogdl info`.
 ///
 /// Les deux outils changent de forme selon leur version : on cherche donc les
 /// clés connues au premier niveau, puis récursivement, en acceptant un nombre
@@ -73,9 +72,9 @@ pub fn install_size_from_json(text: &str) -> Option<u64> {
 }
 
 /// Première valeur JSON complète d'une sortie d'outil, même entourée de
-/// lignes de journal : Legendary et gogdl écrivent parfois `[INFO] …` avant
-/// ou après le JSON. `serde_json::from_str` refusait alors toute la sortie,
-/// ce qui faisait échouer une installation GOG pourtant valide.
+/// lignes de journal : gogdl écrit parfois `[INFO] …` avant ou après le JSON.
+/// `serde_json::from_str` refusait alors toute la sortie, ce qui faisait
+/// échouer une installation GOG pourtant valide.
 pub fn first_json_value(text: &str) -> Option<serde_json::Value> {
     let mut rest = text;
     while let Some(index) = rest.find('{') {
@@ -167,33 +166,22 @@ pub fn connection_diagnostics(
         }
     ));
     lines.push(format!(
-        "Epic · session Legendary {}",
-        if legendary::LegendaryAdapter::is_logged_in() {
+        "Epic · session epicdl {}",
+        if epic_bridge::is_logged_in() {
             "connectée"
         } else {
             "absente"
         }
     ));
-    let overlay = legendary::LegendaryAdapter::eos_overlay_installed_path().or_else(|| {
-        wine_prefix.and_then(legendary::LegendaryAdapter::eos_overlay_installed_for_prefix)
-    });
+    let overlay = epic_bridge::overlay_status(wine_prefix).ok();
     lines.push(format!(
         "Epic · overlay EOS {}",
-        match overlay {
+        match overlay.and_then(|status| status.install_path) {
             Some(path) => format!("installé ({})", path.display()),
             None => "absent (à installer dans Paramètres → Boutiques & outils)".to_string(),
         }
     ));
-    let legendary = tools::ManagedToolId::Legendary.installed_path();
-    lines.push(format!(
-        "Epic · legendary {} ({})",
-        legendary.display(),
-        if legendary.is_file() {
-            "présent"
-        } else {
-            "absent"
-        }
-    ));
+    lines.push("Epic · moteur epicdl intégré (sans Python)".to_string());
     lines
 }
 

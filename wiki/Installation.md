@@ -9,8 +9,8 @@
 
 - Linux x86_64 with X11 or Wayland.
 - OpenGL and the usual graphics libraries of your distribution.
-- `python3` for Legendary and gogdl: both are Python applications packaged as
-  zipapps.
+- No Python: the Epic client (`epicdl`) is built into Quark and gogdl is a
+  native binary.
 - Optional, depending on the features you use: `gamescope`, `gamemoderun`
   (GameMode), `mangohud`, `umu-launcher` and `ludusavi`.
 - For inline trailers: GStreamer with the HLS demuxer and the H.264 decoder
@@ -99,7 +99,7 @@ If automatic updates are disabled or fail:
 
 3. Start Quark again. The configuration is migrated on first launch.
 
-Your games, prefixes, saves, artwork, Legendary/gogdl accounts and statistics
+Your games, prefixes, saves, artwork, Epic/gogdl accounts and statistics
 stay in the same folders. The welcome guide is skipped for an existing library;
 the **What's new** summary appears once.
 
@@ -150,8 +150,8 @@ does not contain a game's saves.
 ## Updates and integrity
 
 - Every published archive comes with a `.sha256` file.
-- Managed tools (Legendary, gogdl, Ludusavi) are also verified against their
-  published checksum before running.
+- Managed tools (gogdl, Ludusavi) are also verified against their published
+  checksum before running.
 - An update that does not match the expected tag is refused.
 - The release notes for the current release are in
   [`docs/release-notes.md`](https://github.com/Matheotaku4/Quark/blob/main/docs/release-notes.md).

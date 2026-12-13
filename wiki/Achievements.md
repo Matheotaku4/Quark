@@ -8,17 +8,10 @@ dates, rarity and progress when the store publishes them.
 
 ## Epic achievements
 
-Epic uses Legendary:
-
-```bash
-legendary achievements <app> --json
-```
-
-The parser accepts JSON surrounded by log lines, a null list and the older text
-table (`Total achievements`, `Completed`, `In progress`). If the metadata cache
-is incomplete, Quark runs `legendary info` and retries once. A missing session
-or a game without achievements produces an explicit message instead of an
-unreadable error.
+Epic achievements come from `epicdl` in the Quark process. Quark merges the
+published definitions with the player record, including hidden rows, progress,
+rarity and icons. A missing session or a game without achievements produces an
+explicit message instead of an unreadable error.
 
 ## GOG achievements
 
@@ -83,7 +76,8 @@ overlay once and enable it in the game prefix. This is the mechanism Heroic
 uses: the Epic overlay appears in-game with `Shift+F3`.
 
 This feature depends on the game, prefix and EOS version. It is not required for
-achievements: they are read through Legendary even without the EOS overlay.
+achievements: they are read through the built-in Epic client even without the
+EOS overlay.
 
 ## Steam achievements
 

@@ -116,8 +116,8 @@ so a profile made on your machine is complete; only its import is filtered.
 - **Synchronization**: refresh the Epic and GOG libraries.
 - **Accounts**: connect and disconnect Epic/GOG.
 - **Connections**: session state and synchronization actions.
-- **Tools managed by Quark**: Legendary, gogdl, Ludusavi; install, update and
-  SHA-256 verification.
+- **Tools managed by Quark**: gogdl and Ludusavi; install, update and SHA-256
+  verification. The Epic client is built in.
 - **Epic overlay (EOS)**: download and activation.
 
 See [Stores and saves](Stores-and-Saves).

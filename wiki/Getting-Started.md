@@ -59,12 +59,13 @@ account, request a Web API key or read Steam achievements.
 
 ### Add from Epic or GOG
 
-1. Install Legendary and/or gogdl from **Settings → Stores & tools**.
+1. Epic is built in; install gogdl from **Settings → Stores & tools** if you
+   use GOG.
 2. Connect the account with the code shown by the browser page.
 3. Open **My games**, choose the store, then install or open the game.
 
-Credentials are written by Legendary/gogdl in their own files and never sent to
-a Quark server.
+Credentials are written by `epicdl`/gogdl in their own private files and never
+sent to a Quark server.
 
 ## Choose the right launch mode
 
@@ -102,7 +103,7 @@ beginning:
 - **Extensions**: opt-in manifests for multi-site search.
 - **Game defaults**: global values that games inherit until they customize the
   same field. Changing a default updates every game that still inherits it.
-- **Stores & tools**: accounts, synchronization, Legendary, gogdl and Ludusavi.
+- **Stores & tools**: accounts, synchronization, gogdl and Ludusavi.
 - **Saves**: the central Ludusavi folder, backup status and cloud saves.
 - **In game**: screenshots, achievements and cloud saves.
 

@@ -133,6 +133,9 @@ const QuarkDeck = (() => {
     const items = [
       ["home", t("x.home"), "home"],
       ["library", t("nav.library"), "grid"],
+      ["mygames", t("pv.mygames"), "download"],
+      ["transfers", t("pv.transfers"), "download"],
+      ["updates", t("pv.checkUpdates"), "refresh"],
       ["settings", t("settings.title"), "gear"],
       ["exit", t("deck.exit"), "back"],
       ["quit", t("deck.quit"), "x"],
@@ -149,8 +152,10 @@ const QuarkDeck = (() => {
         closeModal();
         if (action === "exit") return disable();
         if (action === "quit") return invoke("quit_request");
+        if (action === "transfers") { transfersModal(); return; }
+        if (action === "updates") { updatesModal(); return; }
         if (action === "settings") app.stab = "appearance";
-        app.view = action === "home" || action === "library" ? action : "settings";
+        app.view = ["home", "library", "mygames"].includes(action) ? action : "settings";
         app.open = false;
         renderAll();
         refocus();

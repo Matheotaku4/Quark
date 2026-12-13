@@ -15,17 +15,15 @@ const VERSION_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ManagedToolId {
-    Legendary,
     Gogdl,
     Ludusavi,
 }
 
 impl ManagedToolId {
-    pub const ALL: [Self; 3] = [Self::Legendary, Self::Gogdl, Self::Ludusavi];
+    pub const ALL: [Self; 2] = [Self::Gogdl, Self::Ludusavi];
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Legendary => "Legendary · Epic Games",
             Self::Gogdl => "gogdl · GOG",
             Self::Ludusavi => "Ludusavi · sauvegardes locales",
         }
@@ -33,30 +31,36 @@ impl ManagedToolId {
 
     pub fn index(self) -> usize {
         match self {
-            Self::Legendary => 0,
-            Self::Gogdl => 1,
-            Self::Ludusavi => 2,
+            Self::Gogdl => 0,
+            Self::Ludusavi => 1,
         }
     }
 
     pub fn installed_path(self) -> PathBuf {
-        crate::config::data_dir()
-            .join("tools")
-            .join(self.installed_name())
+        let directory = crate::config::data_dir().join("tools");
+        let path = directory.join(self.installed_name());
+        // Les versions 2.x installaient le zipapp Python `gogdl.pyz`. Le garder
+        // évite de casser une session GOG existante ; l'installation suivante
+        // le remplace par le binaire Rust.
+        if self == Self::Gogdl && !path.exists() {
+            let legacy = directory.join("gogdl.pyz");
+            if legacy.is_file() {
+                return legacy;
+            }
+        }
+        path
     }
 
     fn repo(self) -> &'static str {
         match self {
-            Self::Legendary => "legendary-gl/legendary",
-            Self::Gogdl => "Heroic-Games-Launcher/heroic-gogdl",
+            Self::Gogdl => "Matheotaku4/gogdl-quarked",
             Self::Ludusavi => "mtkennerly/ludusavi",
         }
     }
 
     fn asset_name(self, tag: &str) -> Option<String> {
         match self {
-            Self::Legendary => Some("legendary_linux_x64".to_string()),
-            Self::Gogdl => Some("gogdl_linux_x86_64".to_string()),
+            Self::Gogdl => Some("gogdl-quarked-linux-x86_64".to_string()),
             Self::Ludusavi => {
                 let version = tag.strip_prefix('v').unwrap_or(tag);
                 Some(format!("ludusavi-v{version}-linux.tar.gz"))
@@ -66,20 +70,9 @@ impl ManagedToolId {
 
     fn installed_name(self) -> &'static str {
         match self {
-            Self::Legendary => "legendary",
-            Self::Gogdl => "gogdl.pyz",
+            Self::Gogdl => "gogdl",
             Self::Ludusavi => "ludusavi",
         }
-    }
-
-    /// Les releases Linux de Legendary et de gogdl sont des zipapps Python
-    /// (`#!/usr/bin/env python3` suivi d'une archive zip), pas des ELF.
-    fn is_python_zipapp(self) -> bool {
-        matches!(self, Self::Legendary | Self::Gogdl)
-    }
-
-    fn requires_python(self) -> bool {
-        self.is_python_zipapp()
     }
 }
 
@@ -283,11 +276,7 @@ pub fn install_verified(
     } else {
         bytes
     };
-    if tool.is_python_zipapp() {
-        verify_python_zipapp(&executable)?;
-    } else {
-        verify_elf_x86_64(&executable)?;
-    }
+    verify_elf_x86_64(&executable)?;
     let temp = destination_dir.join(format!(
         ".{}.{}-{}.tmp",
         tool.installed_name(),
@@ -295,7 +284,7 @@ pub fn install_verified(
         asset.sha256.get(..12).unwrap_or("digest")
     ));
     let target = destination_dir.join(tool.installed_name());
-    let result = write_and_verify(&temp, tool, &executable, &asset.release_tag);
+    let result = write_and_verify(&temp, &executable, &asset.release_tag);
     if result.is_err() {
         let _ = std::fs::remove_file(&temp);
     }
@@ -322,22 +311,6 @@ fn extract_ludusavi(bytes: &[u8]) -> Result<Vec<u8>, String> {
     crate::archive::extract_member(bytes, "ludusavi")
 }
 
-/// Accepte uniquement le zipapp Python officiel : shebang exact puis archive zip.
-fn verify_python_zipapp(bytes: &[u8]) -> Result<(), String> {
-    const SHEBANG: &[u8] = b"#!/usr/bin/env python3\n";
-    if !bytes.starts_with(SHEBANG) {
-        return Err("l'outil téléchargé n'est pas le zipapp Python officiel attendu".to_string());
-    }
-    let has_zip_magic = bytes
-        .windows(4)
-        .take(4096)
-        .any(|window| window == b"PK\x03\x04");
-    if !has_zip_magic {
-        return Err("l'outil téléchargé n'est pas le zipapp Python officiel attendu".to_string());
-    }
-    Ok(())
-}
-
 fn verify_elf_x86_64(bytes: &[u8]) -> Result<(), String> {
     if bytes.len() < 20
         || &bytes[..4] != b"\x7fELF"
@@ -350,12 +323,7 @@ fn verify_elf_x86_64(bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-fn write_and_verify(
-    temp: &Path,
-    tool: ManagedToolId,
-    bytes: &[u8],
-    expected_tag: &str,
-) -> Result<(), String> {
+fn write_and_verify(temp: &Path, bytes: &[u8], expected_tag: &str) -> Result<(), String> {
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -372,35 +340,19 @@ fn write_and_verify(
         std::fs::set_permissions(temp, std::fs::Permissions::from_mode(mode))
             .map_err(|_| "impossible de définir les droits de l'outil".to_string())?;
     }
-    inspect_version(temp, tool, expected_tag)
+    inspect_version(temp, expected_tag)
 }
 
-fn command_for_tool(tool: ManagedToolId, path: &Path) -> (PathBuf, Vec<String>) {
-    if tool.is_python_zipapp() {
-        (
-            PathBuf::from("python3"),
-            vec![path.display().to_string(), "--version".to_string()],
-        )
-    } else {
-        (path.to_path_buf(), vec!["--version".to_string()])
-    }
-}
-
-fn inspect_version(path: &Path, tool: ManagedToolId, expected_tag: &str) -> Result<(), String> {
-    let (program, args) = command_for_tool(tool, path);
-    let mut command = Command::new(program);
+fn inspect_version(path: &Path, expected_tag: &str) -> Result<(), String> {
+    let mut command = Command::new(path);
     command
-        .args(args)
+        .args(["--version"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut child = command.spawn().map_err(|_| {
-        if tool.requires_python() {
-            "Python 3 est requis pour lancer cet outil, mais python3 est introuvable".to_string()
-        } else {
-            "l'outil validé ne démarre pas".to_string()
-        }
-    })?;
+    let mut child = command
+        .spawn()
+        .map_err(|_| "l'outil validé ne démarre pas".to_string())?;
     let stdout = child
         .stdout
         .take()
@@ -457,41 +409,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn validation_zipapp_gogdl_utilise_python_meme_pour_le_fichier_temporaire() {
-        let temporary = Path::new("/tools/.gogdl.123-digest.tmp");
-        let (program, args) = command_for_tool(ManagedToolId::Gogdl, temporary);
-        assert_eq!(program, PathBuf::from("python3"));
-        assert_eq!(
-            args,
-            vec![temporary.display().to_string(), "--version".to_string()]
-        );
-    }
-
-    #[test]
     fn les_metadonnees_de_release_sont_lues_sous_un_plafond() {
         assert_eq!(read_bounded(&b"petit"[..], 5).unwrap(), b"petit");
         assert!(read_bounded(&b"trop long"[..], 5).is_err());
     }
 
     #[test]
-    fn gogdl_est_un_zipapp_lance_via_python_sans_shell() {
-        let (program, args) = command_for_tool(ManagedToolId::Gogdl, Path::new("/tools/gogdl.pyz"));
-        assert_eq!(program, PathBuf::from("python3"));
-        assert_eq!(args, vec!["/tools/gogdl.pyz", "--version"]);
-    }
-
-    #[test]
     fn release_github_selectionne_les_assets_linux_x86_64_exacts() {
         let json = r#"{
-            "tag_name": "0.21.1",
+            "tag_name": "v0.1.0",
             "assets": [
-                {"name":"legendary_linux_arm64","browser_download_url":"https://github.com/legendary-gl/legendary/releases/download/0.21.1/legendary_linux_arm64","size":5,"digest":"sha256:0000000000000000000000000000000000000000000000000000000000000000"},
-                {"name":"legendary_linux_x64","browser_download_url":"https://github.com/legendary-gl/legendary/releases/download/0.21.1/legendary_linux_x64","size":6,"digest":"sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}
+                {"name":"gogdl-quarked-windows-x86_64.exe","browser_download_url":"https://github.com/Matheotaku4/gogdl-quarked/releases/download/v0.1.0/gogdl-quarked-windows-x86_64.exe","size":5,"digest":"sha256:0000000000000000000000000000000000000000000000000000000000000000"},
+                {"name":"gogdl-quarked-linux-x86_64","browser_download_url":"https://github.com/Matheotaku4/gogdl-quarked/releases/download/v0.1.0/gogdl-quarked-linux-x86_64","size":6,"digest":"sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}
             ]
         }"#;
         let release = parse_release(json).unwrap();
-        let asset = release.asset(ManagedToolId::Legendary).unwrap();
-        assert_eq!(asset.name, "legendary_linux_x64");
+        let asset = release.asset(ManagedToolId::Gogdl).unwrap();
+        assert_eq!(asset.name, "gogdl-quarked-linux-x86_64");
         assert_eq!(
             asset.sha256,
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
@@ -500,7 +434,7 @@ mod tests {
 
     #[test]
     fn une_release_sans_digest_est_refusee() {
-        let json = r#"{"tag_name":"v1","assets":[{"name":"gogdl_linux_x86_64","browser_download_url":"https://github.com/Heroic-Games-Launcher/heroic-gogdl/releases/download/v1/gogdl_linux_x86_64","size":9}]}"#;
+        let json = r#"{"tag_name":"v1","assets":[{"name":"gogdl-quarked-linux-x86_64","browser_download_url":"https://github.com/Matheotaku4/gogdl-quarked/releases/download/v1/gogdl-quarked-linux-x86_64","size":9}]}"#;
         let release = parse_release(json).unwrap();
         assert!(release.asset(ManagedToolId::Gogdl).is_err());
     }
@@ -514,11 +448,11 @@ mod tests {
     #[test]
     fn les_tags_v_prefixes_sont_conserves_dans_les_urls_officielles() {
         let asset = ReleaseAsset {
-            name: "gogdl_linux_x86_64".to_string(),
-            url: "https://github.com/Heroic-Games-Launcher/heroic-gogdl/releases/download/v1.4.0/gogdl_linux_x86_64".to_string(),
+            name: "gogdl-quarked-linux-x86_64".to_string(),
+            url: "https://github.com/Matheotaku4/gogdl-quarked/releases/download/v0.1.0/gogdl-quarked-linux-x86_64".to_string(),
             size: 1,
             sha256: "0000000000000000000000000000000000000000000000000000000000000000".to_string(),
-            release_tag: "v1.4.0".to_string(),
+            release_tag: "v0.1.0".to_string(),
         };
         assert!(asset.is_official(ManagedToolId::Gogdl));
     }
@@ -526,27 +460,23 @@ mod tests {
     #[test]
     fn les_adresses_d_assets_sont_limitees_aux_releases_officielles() {
         let asset = ReleaseAsset {
-            name: "legendary_linux_x64".to_string(),
+            name: "gogdl-quarked-linux-x86_64".to_string(),
             url: "https://example.com/tool".to_string(),
             size: 3,
             sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad".to_string(),
-            release_tag: "1".to_string(),
+            release_tag: "v0.1.0".to_string(),
         };
-        assert!(!asset.is_official(ManagedToolId::Legendary));
+        assert!(!asset.is_official(ManagedToolId::Gogdl));
         let asset = ReleaseAsset {
-            url:
-                "https://github.com/legendary-gl/legendary/releases/download/1/legendary_linux_x64"
-                    .to_string(),
+            url: "https://github.com/Matheotaku4/gogdl-quarked/releases/download/v0.1.0/gogdl-quarked-linux-x86_64".to_string(),
             ..asset
         };
-        assert!(asset.is_official(ManagedToolId::Legendary));
+        assert!(asset.is_official(ManagedToolId::Gogdl));
         let wrong_tag = ReleaseAsset {
-            url:
-                "https://github.com/legendary-gl/legendary/releases/download/2/legendary_linux_x64"
-                    .to_string(),
+            url: "https://github.com/Matheotaku4/gogdl-quarked/releases/download/v0.1.1/gogdl-quarked-linux-x86_64".to_string(),
             ..asset
         };
-        assert!(!wrong_tag.is_official(ManagedToolId::Legendary));
+        assert!(!wrong_tag.is_official(ManagedToolId::Gogdl));
     }
 
     #[test]
@@ -558,39 +488,6 @@ mod tests {
         arm[18..20].copy_from_slice(&[0xb7, 0x00]);
         assert!(verify_elf_x86_64(&arm).is_err());
         assert!(verify_elf_x86_64(b"not an ELF").is_err());
-    }
-
-    #[test]
-    fn legendary_est_un_zipapp_python_et_non_un_elf() {
-        let mut zipapp = b"#!/usr/bin/env python3\n".to_vec();
-        zipapp.extend_from_slice(b"PK\x03\x04reste de l'archive");
-        assert!(verify_python_zipapp(&zipapp).is_ok());
-        assert!(verify_elf_x86_64(&zipapp).is_err());
-        assert!(ManagedToolId::Legendary.is_python_zipapp());
-        assert!(ManagedToolId::Gogdl.is_python_zipapp());
-        assert!(!ManagedToolId::Ludusavi.is_python_zipapp());
-    }
-
-    #[test]
-    fn un_zipapp_sans_en_tete_python_ou_sans_archive_est_refuse() {
-        assert!(verify_python_zipapp(b"PK\x03\x04archive seule").is_err());
-        let mut shebang_sans_archive = b"#!/usr/bin/env python3\n".to_vec();
-        shebang_sans_archive.extend_from_slice(b"pas une archive");
-        assert!(verify_python_zipapp(&shebang_sans_archive).is_err());
-    }
-
-    #[test]
-    fn les_zipapps_sont_inspectes_via_python() {
-        for tool in [ManagedToolId::Legendary, ManagedToolId::Gogdl] {
-            let (program, args) = command_for_tool(tool, Path::new("/tools/outil"));
-            assert_eq!(program, PathBuf::from("python3"));
-            assert_eq!(
-                args,
-                vec!["/tools/outil".to_string(), "--version".to_string()]
-            );
-            assert!(tool.requires_python());
-        }
-        assert!(!ManagedToolId::Ludusavi.requires_python());
     }
 
     #[test]
@@ -608,9 +505,9 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let path =
             std::env::temp_dir().join(format!("quark-tool-prefix-version-{}", std::process::id()));
-        std::fs::write(&path, "#!/bin/sh\necho Legendary 0.21.10\n").unwrap();
+        std::fs::write(&path, "#!/bin/sh\necho gogdl 0.1.10\n").unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
-        assert!(inspect_version(&path, ManagedToolId::Legendary, "0.21.1").is_err());
+        assert!(inspect_version(&path, "0.1.1").is_err());
         let _ = std::fs::remove_file(path);
     }
 
@@ -621,13 +518,13 @@ mod tests {
         let root = std::env::temp_dir().join(format!("quark-tool-version-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
-        let old = root.join("legendary");
+        let old = root.join("gogdl");
         std::fs::write(&old, b"previous working binary").unwrap();
         let candidate = root.join("candidate");
-        std::fs::write(&candidate, "#!/bin/sh\\necho Legendary 9.0\\n").unwrap();
+        std::fs::write(&candidate, "#!/bin/sh\\necho gogdl 9.0\\n").unwrap();
         std::fs::set_permissions(&candidate, std::fs::Permissions::from_mode(0o700)).unwrap();
 
-        assert!(inspect_version(&candidate, ManagedToolId::Legendary, "0.21.1").is_err());
+        assert!(inspect_version(&candidate, "0.1.1").is_err());
         assert_eq!(std::fs::read(&old).unwrap(), b"previous working binary");
         let _ = std::fs::remove_dir_all(root);
     }

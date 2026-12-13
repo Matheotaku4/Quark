@@ -109,10 +109,10 @@ layout is responsive but some blocks need a minimum width.
   player starts. It controls the player directly and remembers its position
   between videos and launches; if it is missing, update Quark.
 
-## Legendary, gogdl and accounts
+## Epic, gogdl and accounts
 
-- **Legendary not found**: check `python3`, then reinstall the tool in **Stores &
-  tools**. Quark verifies the SHA-256 before running it.
+- **Epic is not connected**: use **Connect Epic** in **Stores & tools**. The
+  built-in `epicdl` client needs no separate installation and no Python.
 - **Epic login refused**: the authorization code is time-limited; start the
   connection again. Quark exchanges it directly with Epic.
 - **GOG session expired**: reconnect GOG; the token is in a separate file with
@@ -136,17 +136,17 @@ layout is responsive but some blocks need a minimum width.
   inside the prefix (Epic Games Launcher, EOS artifacts or `OverlayPath`) is
   recognized too. A missing `user.reg` is created first, so the overlay can be
   active on the first launch. `Shift+F3` opens it in game.
-- **Epic shows connected without a direct session**: Quark now distinguishes a
-  direct Epic session from a Legendary session. A Legendary connection is
-  enough to install and launch, but direct account actions require the direct
-  connection.
+- **An Epic game installed by Quark 2.x is not launched**: Quark adopts the
+  existing folder in the `epicdl` registry on the first sync or launch. A
+  verify or repair needs the manifest that only a new download writes.
 
 ## Cloud saves
 
 - **Before launch**: Quark downloads the cloud copy only, with a 45-second
   limit. A failure shows a notice and the game still starts.
-- **Epic**: `legendary sync-saves` compares local and cloud, the most recent
-  wins. A custom folder may be required. Quark passes the game's `WINEPREFIX`.
+- **Epic**: `epicdl` compares local and cloud, the most recent wins. A custom
+  folder may be required. Quark passes the game's Wine prefix and asks before a
+  real conflict replaces a save.
 - **GOG**: gogdl requires an explicit save folder. Without it, synchronization
   cannot work. A conflict shows an error and keeps the previous timestamp.
 - **Steam**: Steam Cloud remains managed by Steam; Quark does not synchronize it.
