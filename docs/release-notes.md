@@ -1,52 +1,70 @@
-# Quark 3.1.5 — Speed, saves and a clearer store
+# Quark 3.2.0 — Scheduled backups, gamepads and console mode
 
 <!-- release-gallery:start -->
 <!-- release-gallery:end -->
 
-## Download speed and time left
+## Scheduled backups
 
-The download queue now shows the current speed and the estimated time left for
-every store. GOG and Epic do not always publish a rate, so Quark computes it
-from the bytes written between two progress updates. The same figures appear on
-the game card in **My games**.
+**Settings → Saves** starts with a new **Scheduled backups** card:
 
-## One Saves tab per game
+- turn it on and choose **Daily** or **Weekly**;
+- pick what to copy: **Game saves**, **Proton prefixes** or **Saves and prefixes**;
+- keep the default destination (Quark's `auto-backups` folder) or choose a folder;
+- keep the last 3 copies by default; older copies are removed after each run.
 
-**Game settings → Saves** now holds everything for one game:
+**Back up now** makes a copy immediately. A failed run never interrupts a game
+launch, and the last scheduled backup date is shown in the card.
 
-- **Ludusavi:** back up now without launching the game, list the backups, open
-  a preview, restore one copy, or export it to a folder.
-- **Cloud:** for a GOG or Epic game, see the synced folder, detect the likely
-  folders in the Wine prefix, choose another folder, forget it, and sync on
-  demand. A real conflict offers the local copy, the cloud copy or both, with a
-  local snapshot first.
+## PlayStation, Nintendo and other gamepads
 
-The central Ludusavi folder stays in **Settings → Saves** and can also be
-changed from the game tab.
+Quark now recognizes the gamepad family from its vendor and name:
 
-## Debugging
+- **Xbox:** A, B, X, Y;
+- **PlayStation (DualSense, DualShock):** ✕, ○, □, △;
+- **Nintendo (Switch Pro, Joy-Con):** A, B, X, Y. The right button confirms and
+  the bottom button goes back;
+- **Generic:** Xbox-style labels.
 
-A new **Debugging** switch in **Settings → General** is off by default. When it
-is on, errors show their technical detail in the toast, and unexpected errors
-from the interface are kept in a copyable debug log. Normal use stays quiet.
+The controller name appears in Big Picture, and the button hints follow the
+connected gamepad. Plugging or unplugging a gamepad updates the hints at once.
 
-## A clearer store
+## Console mode and Big Picture
 
-The Steam store page has a new layout with larger cards and clear sections:
+Turn on **Console mode** in **Settings → General** (or use automatic Deck
+detection). Quark then starts on the **Big Picture** screen:
 
-- free games are hidden;
-- the featured game gets a full-width banner;
-- **Trending** replaces the old popular list and shows more paid games, with
-  their player peak and price;
-- **Best deals** and recommendations are separate horizontal sections;
-- the other categories follow in a wider grid.
+- hero card for the game in progress or the last played game, with **Play** and
+  **Game page**;
+- **Jump back in** row with recent games;
+- **Browse** tiles: Library, Store, My games, Search, Downloads and Settings;
+- a clock in the header.
 
-Prices stay regional. Store search still shows every result, including free
-games, when you ask for them.
+Everything works from the gamepad: directions move the focus, confirm opens,
+back returns. Text fields open an on-screen AZERTY keyboard with letters,
+digits, space, backspace and a done key. The **Search** tile opens the command
+palette and its keyboard, so no physical keyboard is needed. **Back** from the
+library returns to Big Picture.
 
-## Update
+The old issue where the focus stayed stuck on the search field is fixed: down
+moves into the game list, up returns to the field.
 
-Install the new AppImage, `.deb`, Flatpak or archive over the previous version.
-Your configuration stays in place. The AppImage and the archive can also use
-the built-in update; the `.deb` and the Flatpak update through their package
-manager.
+## System dependencies
+
+**Settings → About** now checks the tools Quark relies on without running them:
+
+- Wine or umu-run, Winetricks, PulseAudio/PipeWire (`pactl`), GStreamer,
+  gamescope, GameMode and MangoHud;
+- each missing tool shows the install command for the detected distribution
+  (Debian/Ubuntu, Arch, Fedora), with a **Copy** button and commands for other
+  distributions;
+- when an essential tool is missing, a banner offers **View** to open the guide
+  or **Dismiss** for the session.
+
+## Fixes
+
+- **Saves cards layout.** The game settings footer no longer overlaps the
+  content, long paths wrap, and cloud candidates stay readable.
+- **Save folder and cloud sync tests.** New tests cover the save folder picker
+  and GOG and Epic cloud sync using fake Wine prefixes.
+- **Big Picture at 1000×640.** The screen fits its window without horizontal
+  scrolling.

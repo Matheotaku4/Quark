@@ -5,8 +5,8 @@
 use super::{autostart, game_dto, lock, persist, AppState, GameDto};
 use quark::config::{Game, ProtonMode, Settings};
 use quark::{
-    artwork, disk, extensions, howlongtobeat, ludusavi, maintenance, news, proton, protondb, stats,
-    update, winetricks,
+    artwork, backups, disk, extensions, howlongtobeat, ludusavi, maintenance, news, proton,
+    protondb, stats, sysdeps, update, winetricks,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -919,6 +919,30 @@ pub async fn maintenance_report(state: State<'_, AppState>) -> Result<Maintenanc
         })
     })
     .await
+}
+
+/// Vérification automatique des dépendances système (wine, winetricks, pactl,
+/// GStreamer, gamescope…). Lecture seule, sans lancer les binaires.
+#[tauri::command]
+pub fn system_dependencies() -> sysdeps::SystemDepsReport {
+    sysdeps::detect()
+}
+
+/// Lance une sauvegarde planifiée tout de suite, avec les réglages courants.
+#[tauri::command]
+pub async fn backup_run_now(state: State<'_, AppState>) -> Result<backups::BackupReport, String> {
+    let (settings, games) = {
+        let library = lock(&state.library);
+        (library.settings.clone(), library.games.clone())
+    };
+    let now = quark::config::now_ts();
+    let report = blocking(move || backups::execute(&settings, &games, now)).await?;
+    {
+        let mut library = lock(&state.library);
+        library.settings.auto_backup_last = now;
+        persist(&state, &mut library)?;
+    }
+    Ok(report)
 }
 
 #[tauri::command]

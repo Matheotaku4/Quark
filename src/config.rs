@@ -980,6 +980,38 @@ pub enum ProtonMode {
 
 impl ProtonMode {}
 
+fn default_auto_backup_keep() -> u32 {
+    3
+}
+
+/// Contenu d'une sauvegarde planifiée.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BackupScope {
+    #[default]
+    Saves,
+    Prefixes,
+    Both,
+}
+
+/// Fréquence d'une sauvegarde planifiée.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BackupFrequency {
+    #[default]
+    Daily,
+    Weekly,
+}
+
+impl BackupFrequency {
+    pub fn seconds(self) -> i64 {
+        match self {
+            Self::Daily => 24 * 3600,
+            Self::Weekly => 7 * 24 * 3600,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum DeckMode {
@@ -1004,6 +1036,10 @@ pub struct Settings {
     pub ui_language: UiLanguage,
     /// Mode Deck / manette : auto, toujours ou désactivé.
     pub deck_mode: DeckMode,
+    /// Mode console : démarre directement sur l'interface Big Picture, en
+    /// plein écran, avec la navigation à la manette.
+    #[serde(default)]
+    pub console_mode: bool,
     /// Onglet affiché à l'ouverture d'une fiche de jeu.
     pub detail_tab: DetailTab,
     /// Onglets proposés par défaut dans la fiche d'un nouveau jeu.
@@ -1119,6 +1155,24 @@ pub struct Settings {
     pub save_search_dirs: Vec<String>,
     /// Analyse les sauvegardes de tous les jeux au démarrage de Quark.
     pub save_backup_on_start: bool,
+    /// Sauvegardes automatiques planifiées vers un dossier.
+    #[serde(default)]
+    pub auto_backup: bool,
+    /// Contenu sauvegardé : sauvegardes, préfixes ou les deux.
+    #[serde(default)]
+    pub auto_backup_scope: BackupScope,
+    /// Fréquence : quotidienne ou hebdomadaire.
+    #[serde(default)]
+    pub auto_backup_frequency: BackupFrequency,
+    /// Dossier de destination. Vide = dossier de données de Quark.
+    #[serde(default)]
+    pub auto_backup_dir: Option<String>,
+    /// Nombre de copies conservées (1 à 10).
+    #[serde(default = "default_auto_backup_keep")]
+    pub auto_backup_keep: u32,
+    /// Horodatage de la dernière sauvegarde planifiée réussie.
+    #[serde(default)]
+    pub auto_backup_last: i64,
     /// Notifie la fin d'une session de jeu.
     pub notify_session_done: bool,
     /// Notifie un petit résumé de la sauvegarde à la fin d'une session.
@@ -1168,6 +1222,7 @@ impl Default for Settings {
             theme: default_theme(),
             ui_language: UiLanguage::French,
             deck_mode: DeckMode::Auto,
+            console_mode: false,
             detail_tab: DetailTab::Overview,
             default_tabs: all_detail_tabs(),
             onboarding_done: false,
@@ -1209,6 +1264,12 @@ impl Default for Settings {
             save_root: None,
             save_search_dirs: Vec::new(),
             save_backup_on_start: true,
+            auto_backup: false,
+            auto_backup_scope: BackupScope::Saves,
+            auto_backup_frequency: BackupFrequency::Daily,
+            auto_backup_dir: None,
+            auto_backup_keep: default_auto_backup_keep(),
+            auto_backup_last: 0,
             notify_session_done: true,
             notify_save_summary: false,
             cloud_saves: true,

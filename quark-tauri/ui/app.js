@@ -300,6 +300,7 @@ document.addEventListener("keydown", (e) => {
 function tick() {
   if (document.hidden) return;
   $$("[data-live]").forEach((el) => (el.textContent = clock(elapsed(el.dataset.live))));
+  const bpClock = $("#bp-clock"); if (bpClock) bpClock.textContent = bpClockText();
   if (app.view === "home" && app.cfg.carousel_auto && !$("#modal").firstChild) { app.hTick = (app.hTick || 0) + 1; if (app.hTick >= (app.cfg.carousel_secs || 8)) { app.hTick = 0; app.hi = (app.hi || 0) + 1; renderSheet(); } }
 }
 
@@ -451,6 +452,8 @@ async function boot() {
   setRunning(app.data.running);
   applySettings();
   app.view = ({ home: "home", library: "library", store: "store", my_games: "mygames" })[app.cfg.start_page] || "library";
+  // Mode console : démarrage direct sur l'accueil Big Picture.
+  if (app.cfg.console_mode || app.data.deck) app.view = "bigpicture";
   let saved = null; try { saved = localStorage.getItem("quark.sel"); } catch {}
   app.sel = game(saved) ? saved : filtered()[0]?.id ?? null; app.open = app.cfg.view !== "grid";
   app.tab = defaultDetailTab(game(app.sel));
@@ -465,6 +468,7 @@ async function boot() {
     else if (app.cfg.last_seen_version !== app.data.version) whatsNewModal();
   }
   invoke("list_runtimes").then((r) => (app.runtimes = r)).catch(() => (app.runtimes = []));
+  setTimeout(() => { loadSystemDeps(); }, 700);
   if (app.cfg.auto_update) invoke("check_update").then((u) => { app.upd = u; renderTop(); }).catch(() => {});
   await listen("quark://session-started", (e) => { app.running.set(e.payload.id, { id: e.payload.id, elapsed: 0, at: Date.now(), label: e.payload.label }); app.view === "library" && renderList(); app.sel === e.payload.id && renderSheet(); });
   await listen("quark://session-stopping", (e) => { const r = app.running.get(e.payload.id); r && (r.stopping = true); app.view === "library" && app.sel === e.payload.id && renderSheet(); });
@@ -474,6 +478,12 @@ async function boot() {
   });
   await listen("quark://quit-requested", (e) => quitConfirm(e.payload));
   await listen("quark://gamepad", (e) => QuarkDeck.handle(e.payload.action, e.payload.pressed));
+  await listen("quark://gamepad-info", (e) => { QuarkDeck.info(e.payload); if (app.view === "bigpicture" || app.view === "settings") renderSheetKeepScroll(); });
+  await listen("quark://auto-backup", (e) => {
+    const payload = e.payload || {};
+    if (payload.ok) toast(L("Sauvegarde planifiée terminée : {games} jeux, {files} fichiers.", "Scheduled backup finished: {games} games, {files} files.").replace("{games}", payload.games).replace("{files}", payload.files));
+    else toast(`${L("Sauvegarde planifiée impossible", "Scheduled backup failed")} : ${payload.error || ""}`, true);
+  });
   await listen("quark://provider-install-progress", (e) => providerProgress(e.payload));
   await listen("quark://proton-progress", (e) => protonProgress(e.payload));
   await listen("quark://proton-auto-update", (e) => {

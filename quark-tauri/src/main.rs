@@ -3324,6 +3324,58 @@ struct EndedSteamRun {
     timed_out: bool,
 }
 
+/// Sauvegardes automatiques planifiées : vérifie toutes les cinq minutes si
+/// une sauvegarde est due, sans tenir le verrou de la bibliothèque pendant la
+/// copie des fichiers.
+fn spawn_scheduled_backups(app: AppHandle) {
+    std::thread::Builder::new()
+        .name("quark-auto-backup".to_string())
+        .spawn(move || loop {
+            let (is_due, settings, games, now) = {
+                let state = app.state::<AppState>();
+                let library = lock(&state.library);
+                let now = config::now_ts();
+                (
+                    quark::backups::due(&library.settings, now),
+                    library.settings.clone(),
+                    library.games.clone(),
+                    now,
+                )
+            };
+            if is_due {
+                let result = quark::backups::execute(&settings, &games, now);
+                match result {
+                    Ok(report) => {
+                        {
+                            let state = app.state::<AppState>();
+                            let mut library = lock(&state.library);
+                            library.settings.auto_backup_last = now;
+                            let _ = persist(&state, &mut library);
+                        }
+                        let _ = app.emit(
+                            "quark://auto-backup",
+                            serde_json::json!({
+                                "ok": true,
+                                "games": report.games,
+                                "files": report.files,
+                                "snapshot": report.snapshot,
+                                "warnings": report.warnings,
+                            }),
+                        );
+                    }
+                    Err(error) => {
+                        let _ = app.emit(
+                            "quark://auto-backup",
+                            serde_json::json!({ "ok": false, "error": error }),
+                        );
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_secs(300));
+        })
+        .ok();
+}
+
 fn spawn_monitor(app: AppHandle) {
     std::thread::spawn(move || {
         loop {
@@ -3996,6 +4048,8 @@ fn main() {
             features::winetricks_status,
             features::winetricks_run,
             features::maintenance_report,
+            features::system_dependencies,
+            features::backup_run_now,
             features::maintenance_clear_cache,
             features::maintenance_remove_prefix,
             features::game_verify,
@@ -4114,6 +4168,9 @@ fn main() {
             }
             spawn_monitor(app.handle().clone());
             gamepad::spawn(app.handle().clone());
+            if !tray_only {
+                spawn_scheduled_backups(app.handle().clone());
+            }
             Ok(())
         })
         .build(tauri::generate_context!())

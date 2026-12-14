@@ -3,6 +3,38 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [3.2.0] - 2026-12-14
+
+### Ajouté
+
+- **Sauvegardes planifiées.** Un réglage dans l'onglet Sauvegardes copie
+  quotidiennement ou chaque semaine les sauvegardes des jeux, les préfixes ou
+  les deux vers un dossier choisi. Quark garde les dernières copies et supprime
+  les plus anciennes. Le bouton « Sauvegarder maintenant » lance une copie
+  immédiate.
+- **Manettes non-Xbox.** Quark reconnaît la famille d'une manette (Xbox,
+  PlayStation, Nintendo ou générique), affiche son nom et adapte les icônes des
+  boutons. Sur une manette Nintendo, le bouton de droite valide et celui du bas
+  revient en arrière.
+- **Mode console et Big Picture.** Le mode console ouvre directement
+  l'interface Big Picture : dernier jeu, reprises récentes, tuiles de
+  navigation et horloge. Toute la navigation se fait à la manette, y compris
+  les réglages, les listes et la recherche grâce à un clavier virtuel AZERTY.
+- **Dépendances système.** L'onglet À propos vérifie la présence de Wine ou
+  umu-run, Winetricks, pactl, GStreamer, gamescope, GameMode et MangoHud. Il
+  indique la commande d'installation adaptée à la distribution et permet de la
+  copier. Un bandeau prévient quand une dépendance essentielle manque.
+
+### Corrigé
+
+- **Navigation à la manette dans la recherche.** Le focus ne reste plus bloqué
+  sur la barre de recherche : il descend dans la liste et remonte au champ.
+- **Rendu des cartes Sauvegardes.** Le pied des réglages d'un jeu ne se colle
+  plus au contenu, les chemins longs reviennent à la ligne et la liste des
+  dossiers cloud candidats reste lisible.
+- **Tests de sauvegarde et de synchronisation cloud.** Des tests couvrent le
+  dossier de sauvegarde et la synchro GOG et Epic avec de faux préfixes.
+
 ## [3.1.5] - 2026-12-14
 
 ### Ajouté
