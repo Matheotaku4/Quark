@@ -215,7 +215,8 @@ pub fn protected_game_directories(settings: &crate::config::Settings) -> Vec<Pat
 }
 
 /// Variante testable de [`remove_game_directory`] : les chemins protégés et les
-/// autres jeux sont fournis par l'appelant.
+/// autres jeux sont fournis par l'appelant. Un dossier déjà absent compte comme
+/// supprimé.
 pub fn remove_game_directory_with(
     path: &Path,
     allowed_root: Option<&Path>,

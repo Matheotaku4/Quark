@@ -8,7 +8,8 @@
 A GOG game without a chosen save folder now skips cloud sync. Before, the
 launch showed "Synchronisation cloud avant lancement impossible : Choisis
 d'abord un dossier de sauvegarde pour ce jeu GOG", and the same error came
-back after an install. Mounting a save folder still syncs as before.
+back after an install. A game that already has a save folder still syncs as
+before.
 
 ## Uninstall works when the folder is gone
 

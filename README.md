@@ -37,9 +37,9 @@ Russian. Screenshots use English and Steam artwork.
 
 ## What's new in 3.1.3
 
-- **GOG cloud sync.** A GOG game without a chosen save folder no longer fails
-  before a launch or after an install. Quark skips the sync and keeps a
-  diagnostic line.
+- **GOG cloud sync.** A GOG game without a save folder no longer fails before a
+  launch or after an install. Quark skips the sync; before a launch, the log
+  says so.
 - **Uninstall without a folder.** Removing a game with its folder now finishes
   when the folder is already gone.
 - **gogdl.** Quark runs only the Rust binary and deletes a leftover
