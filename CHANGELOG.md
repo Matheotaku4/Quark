@@ -3,6 +3,16 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [3.1.4] - 2026-12-14
+
+### Ajouté
+
+- **Dossier de sauvegarde cloud.** La fiche d'un jeu GOG ou Epic affiche le
+  dossier synchronisé. « Détecter » propose les dossiers du préfixe (dossier
+  actuel, dossiers GOG connus, noms proches du titre) ; « Choisir… » ouvre un
+  sélecteur. Le choix est mémorisé dans l'installation et utilisé par la
+  synchronisation cloud.
+
 ## [3.1.3] - 2026-12-14
 
 ### Corrigé
