@@ -407,6 +407,7 @@ pub fn save_candidates(game_name: &str, wine_prefix: &Path) -> Vec<PathBuf> {
             "Documents",
             "Documents/My Games",
             "AppData/Local",
+            "AppData/LocalLow",
             "AppData/Roaming",
         ] {
             let root = user.join(relative);
@@ -417,11 +418,26 @@ pub fn save_candidates(game_name: &str, wine_prefix: &Path) -> Vec<PathBuf> {
                 if !child.is_dir() {
                     continue;
                 }
-                let Some(score) = candidate_score(&child, game_name, &tokens) else {
-                    continue;
-                };
-                if !best.iter().any(|(_, path)| path == &child) {
-                    best.push((score, child));
+                // Unity et Unreal rangent les sauvegardes sous
+                // `LocalLow/<studio>/<jeu>` : le jeu est un petit-enfant.
+                let mut dirs = vec![child.clone()];
+                if relative == "AppData/LocalLow"
+                    && let Ok(grandchildren) = std::fs::read_dir(&child)
+                {
+                    dirs.extend(
+                        grandchildren
+                            .flatten()
+                            .map(|entry| entry.path())
+                            .filter(|path| path.is_dir()),
+                    );
+                }
+                for dir in dirs {
+                    let Some(score) = candidate_score(&dir, game_name, &tokens) else {
+                        continue;
+                    };
+                    if !best.iter().any(|(_, path)| path == &dir) {
+                        best.push((score, dir));
+                    }
                 }
             }
         }
@@ -534,8 +550,14 @@ pub fn validate_save_path(path: &Path) -> Result<PathBuf, String> {
         return Err("le dossier de sauvegarde n'est pas un dossier".to_string());
     }
     let home = crate::config::home_dir();
-    if canonical == Path::new("/") || canonical == home.canonicalize().unwrap_or(home) {
+    let home = home.canonicalize().unwrap_or(home);
+    if canonical == Path::new("/") || canonical == home {
         return Err("dossier de sauvegarde trop large".to_string());
+    }
+    for sensitive in [".ssh", ".gnupg", ".config"] {
+        if canonical.starts_with(home.join(sensitive)) {
+            return Err("dossier sensible refusé".to_string());
+        }
     }
     const SYSTEM: [&str; 8] = [
         "/proc",
@@ -611,6 +633,24 @@ mod tests {
             Some(Path::new("/tmp/saves"))
         ));
         assert!(!missing_save_path(Provider::Epic, None));
+    }
+
+    #[test]
+    fn les_sauvegardes_local_low_sont_detectees() {
+        let root =
+            std::env::temp_dir().join(format!("quark-save-local-low-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(
+            root.join("drive_c/users/steamuser/AppData/LocalLow/Team Cherry/Hollow Knight"),
+        )
+        .unwrap();
+
+        let found = save_candidates("Hollow Knight", &root);
+        assert!(
+            found.iter().any(|path| path.ends_with("Hollow Knight")),
+            "{found:?}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
