@@ -225,14 +225,21 @@ pub fn remove_game_directory_with(
     if !path.is_absolute() {
         return Err("suppression refusée : chemin non absolu".to_string());
     }
-    let metadata =
-        std::fs::symlink_metadata(path).map_err(|_| "dossier du jeu introuvable".to_string())?;
+    let metadata = match std::fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        // Un dossier absent est déjà supprimé : la fiche du jeu doit pouvoir
+        // partir même si les fichiers ont été effacés à la main.
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(_) => return Err("dossier du jeu introuvable".to_string()),
+    };
     if metadata.file_type().is_symlink() {
         return Err("suppression refusée : le dossier est un lien symbolique".to_string());
     }
-    let canonical = path
-        .canonicalize()
-        .map_err(|_| "dossier du jeu introuvable".to_string())?;
+    let canonical = match path.canonicalize() {
+        Ok(canonical) => canonical,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(_) => return Err("dossier du jeu introuvable".to_string()),
+    };
     if !canonical.is_dir() {
         return Err("suppression refusée : ce n'est pas un dossier".to_string());
     }
@@ -512,6 +519,19 @@ mod tests {
 
         remove_game_directory(&games.join("Foo"), Some(&games)).unwrap();
         assert!(!games.join("Foo").exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn un_dossier_deja_absent_est_considere_comme_supprime() {
+        let base =
+            std::env::temp_dir().join(format!("quark-rmgame-missing-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let games = base.join("home/Games");
+        std::fs::create_dir_all(&games).unwrap();
+
+        remove_game_directory(&games.join("Disparu"), Some(&games)).unwrap();
+        assert!(!games.join("Disparu").exists());
         let _ = std::fs::remove_dir_all(&base);
     }
 

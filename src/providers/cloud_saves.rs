@@ -513,6 +513,13 @@ pub fn save_path_for(game: Option<&crate::config::Game>, record: &ProviderGame) 
     record.custom_save_paths.first().cloned()
 }
 
+/// Vrai quand une synchronisation cloud ne peut pas démarrer faute de dossier
+/// de sauvegarde. Seul GOG exige un dossier explicite : les autres boutiques le
+/// calculent elles-mêmes ou ne synchronisent pas. Ce n'est pas une erreur.
+pub fn missing_save_path(provider: Provider, save_path: Option<&Path>) -> bool {
+    provider == Provider::Gog && save_path.is_none()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -544,6 +551,16 @@ mod tests {
         assert!(cyberpunk[0].ends_with("Cyberpunk 2077"));
 
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn gog_sans_dossier_de_sauvegarde_saute_la_synchro() {
+        assert!(missing_save_path(Provider::Gog, None));
+        assert!(!missing_save_path(
+            Provider::Gog,
+            Some(Path::new("/tmp/saves"))
+        ));
+        assert!(!missing_save_path(Provider::Epic, None));
     }
 
     #[test]

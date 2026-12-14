@@ -124,6 +124,9 @@ fn spawn_cloud_sync(
     timestamp: Option<i64>,
     wine_prefix: Option<PathBuf>,
 ) {
+    if cloud_saves::missing_save_path(record.key.provider, save_path.as_deref()) {
+        return;
+    }
     std::thread::spawn(move || {
         let result = match cloud_saves::sync(
             &record,
@@ -225,6 +228,12 @@ pub(crate) fn prelaunch_sync_core(library: &config::Library, id: &str) -> Option
     ) {
         return Some(
             "Synchronisation cloud avant lancement ignorée : préfixe Wine pas encore initialisé"
+                .to_string(),
+        );
+    }
+    if cloud_saves::missing_save_path(job.record.key.provider, job.save_path.as_deref()) {
+        return Some(
+            "Synchronisation cloud avant lancement ignorée : aucun dossier de sauvegarde choisi pour ce jeu GOG"
                 .to_string(),
         );
     }
