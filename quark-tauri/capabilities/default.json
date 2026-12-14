@@ -31,6 +31,8 @@
     "allow-extensions-remove",
     "allow-extensions-add",
     "allow-game-achievements",
+    "allow-game-metadata-extended",
+    "allow-game-recommendations",
     "allow-game-media",
     "allow-game-screenshots",
     "allow-screenshot-delete",

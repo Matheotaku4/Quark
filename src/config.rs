@@ -1206,6 +1206,9 @@ pub struct Settings {
     /// Champ conservé pour relire les `config.json` existants : les commandes
     /// de profils de lancement ont été retirées de l'interface.
     pub launch_profiles: Vec<LaunchProfile>,
+    /// CSS personnalisé appliqué à l'interface (64 Ko maximum).
+    #[serde(default)]
+    pub custom_css: String,
     /// URL des manifestes d'extensions de recherche. Vide par défaut :
     /// l'utilisateur ajoute lui-même les extensions qu'il souhaite.
     pub extension_sources: Vec<String>,
@@ -1283,6 +1286,7 @@ impl Default for Settings {
             group_by: GroupBy::Status,
             library_sort: LibrarySort::Name,
             launch_profiles: Vec::new(),
+            custom_css: String::new(),
             extension_sources: Vec::new(),
             extension_defaults_cleared: false,
         }

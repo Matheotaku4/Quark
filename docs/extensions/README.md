@@ -64,9 +64,12 @@ Exemple avec le driver HTML générique :
 | `version` | oui | 1 à 32 caractères |
 | `description` | non | texte libre |
 | `homepage` | non | URL HTTPS publique |
-| `sites` | oui | 1 à 64 sites, identifiants uniques |
+| `sites` | non* | 1 à 64 sites, identifiants uniques |
 | `searchUrl` | oui | HTTPS public, contient `{query}` |
 | `driver` | oui | `json` ou `html` pour un site arbitraire |
+| `providers` | non* | 1 à 16 fournisseurs de métadonnées, identifiants uniques |
+
+\* Le manifeste doit contenir au moins un site, un thème ou un fournisseur.
 
 ### Driver JSON
 
@@ -100,12 +103,51 @@ Chaque champ accepte `selector`, `attr`, `template`, `stripPrefix` et
 `stripSuffix`. Sans `attr`, le texte de l'élément est lu. Les URL relatives sont
 résolues par rapport à l'adresse de la requête.
 
+## Fournisseurs de métadonnées
+
+Un fournisseur ajoute des images, des descriptions ou des notes à la fiche
+d'un jeu. Il utilise les mêmes lecteurs `json` et `html` qu'un site, mais
+indique son `kind` :
+
+- `image` : le champ `cover` doit donner une URL HTTPS d'image ;
+- `description` : le texte vient de `detail`, puis du `title` ;
+- `rating` : la note vient du `title`.
+
+```json
+{
+  "schemaVersion": 1,
+  "id": "my-metadata",
+  "name": "Mes métadonnées",
+  "version": "1.0.0",
+  "providers": [
+    {
+      "id": "backloggd",
+      "name": "Backloggd",
+      "kind": "description",
+      "driver": "html",
+      "request": { "url": "https://backloggd.com/search/?q={query}" },
+      "items": "div.game-card",
+      "title": { "selector": ".game-title" },
+      "url": { "selector": "a", "attr": "href" },
+      "detail": [{ "selector": ".game-desc" }],
+      "limit": 3
+    }
+  ]
+}
+```
+
+Les sélecteurs dépendent du site et peuvent changer : c'est à l'auteur de
+l'extension de les maintenir. Les résultats apparaissent dans **Métadonnées
+étendues** sur la fiche du jeu, avec un lien vers la source. Aucun code du
+manifeste n'est exécuté.
+
 ## Sécurité
 
 - HTTPS obligatoire, hôte public uniquement.
 - Aucun cookie, aucun `Authorization`, aucun code exécuté.
 - Un seul site invalide rejette tout le manifeste.
-- 256 Kio maximum, 64 sites maximum, 8 résultats par site par défaut.
+- 256 Kio maximum, 64 sites, 16 fournisseurs et 8 résultats par requête au
+  maximum.
 - En-têtes autorisés : `Accept`, `Accept-Language`, `Content-Type`,
   `User-Agent`, `Referer`, `Origin`, `Next-Action`, `X-Requested-With`.
 

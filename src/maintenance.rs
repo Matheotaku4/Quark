@@ -2,10 +2,21 @@ use crate::config::{self, Game, Library, Settings};
 use crate::disk;
 use std::path::{Path, PathBuf};
 
+/// Âge à partir duquel un préfixe orphelin est proposé au nettoyage.
+pub const ORPHAN_OLD_DAYS: u64 = 30;
+
 #[derive(Debug, Clone)]
 pub struct PrefixInfo {
     pub path: PathBuf,
     pub bytes: u64,
+    pub modified: i64,
+    pub age_days: u64,
+}
+
+impl PrefixInfo {
+    pub fn old(&self) -> bool {
+        self.age_days >= ORPHAN_OLD_DAYS
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -70,6 +81,7 @@ pub fn orphan_prefixes_in(root: &Path, lib: &Library) -> Vec<PrefixInfo> {
         .iter()
         .map(|p| canonical(p))
         .collect();
+    let now = config::now_ts();
     entries
         .flatten()
         .filter_map(|entry| {
@@ -81,9 +93,18 @@ pub fn orphan_prefixes_in(root: &Path, lib: &Library) -> Vec<PrefixInfo> {
             if referenced.contains(&canonical(&path)) {
                 return None;
             }
+            let modified = metadata
+                .modified()
+                .ok()
+                .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|duration| duration.as_secs() as i64)
+                .unwrap_or(now);
+            let age_days = u64::try_from(now.saturating_sub(modified) / 86_400).unwrap_or(0);
             Some(PrefixInfo {
                 bytes: disk::dir_size(&path),
                 path,
+                modified,
+                age_days,
             })
         })
         .collect()

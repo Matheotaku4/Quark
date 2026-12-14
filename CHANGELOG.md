@@ -3,6 +3,33 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [3.3.0] - 2026-12-14
+
+### Ajouté
+
+- **Fournisseurs de métadonnées.** Une extension peut déclarer des
+  fournisseurs d'images, de descriptions ou de notes, avec les mêmes lecteurs
+  JSON et HTML que la recherche. La fiche d'un jeu affiche les résultats dans
+  « Métadonnées étendues », avec les liens vers la source et un bouton
+  d'actualisation. Le nombre de fournisseurs apparaît dans la carte de
+  l'extension.
+- **CSS personnalisé.** Un champ dans **Réglages → Général** applique jusqu'à
+  64 Ko de règles CSS après les styles de Quark. Les boutons Appliquer et
+  Réinitialiser enregistrent le changement immédiatement.
+- **Recommandations locales.** La fiche d'un jeu propose jusqu'à quatre jeux
+  proches, calculés sans réseau à partir des genres, des tags, du développeur
+  et des sessions jouées à la même période.
+- **Nettoyage des préfixes orphelins.** Quark repère les préfixes inutilisés et
+  leur âge. Au démarrage, les préfixes de 30 jours et plus ouvrent une fenêtre
+  de confirmation qui liste les chemins et l'espace récupérable. L'onglet
+  Disque permet aussi de nettoyer les anciens ou un préfixe précis. Rien n'est
+  supprimé sans confirmation.
+
+### Corrigé
+
+- **Onglet Disque.** Les lignes d'entretien ont une mise en page lisible et le
+  bouton Analyser reste utilisable après chaque analyse.
+
 ## [3.2.0] - 2026-12-14
 
 ### Ajouté

@@ -5,6 +5,7 @@
 //! uniquement quand l'utilisateur l'ajoute ou demande une actualisation.
 
 use crate::game_search::{SiteDefinition, validate_site};
+use crate::metadata::{ProviderDefinition, validate_provider};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -30,6 +31,9 @@ pub struct ExtensionManifest {
     pub sites: Vec<SiteDefinition>,
     #[serde(default)]
     pub themes: Vec<ThemeDefinition>,
+    /// Fournisseurs de métadonnées (images, descriptions, notes).
+    #[serde(default)]
+    pub providers: Vec<ProviderDefinition>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -102,8 +106,23 @@ pub fn validate_manifest(manifest: &ExtensionManifest) -> Result<(), String> {
             "le manifeste ne peut pas dépasser {MAX_THEMES} thèmes"
         ));
     }
-    if manifest.sites.is_empty() && manifest.themes.is_empty() {
-        return Err("le manifeste doit contenir au moins un site ou un thème".to_string());
+    if manifest.providers.len() > crate::metadata::MAX_PROVIDERS {
+        return Err(format!(
+            "le manifeste ne peut pas dépasser {} fournisseurs de métadonnées",
+            crate::metadata::MAX_PROVIDERS
+        ));
+    }
+    if manifest.sites.is_empty() && manifest.themes.is_empty() && manifest.providers.is_empty() {
+        return Err(
+            "le manifeste doit contenir au moins un site, un thème ou un fournisseur".to_string(),
+        );
+    }
+    let mut providers = HashSet::new();
+    for provider in &manifest.providers {
+        validate_provider(provider)?;
+        if !providers.insert(provider.id.as_str()) {
+            return Err(format!("fournisseur en double : {}", provider.id));
+        }
     }
     let mut ids = HashSet::new();
     for site in &manifest.sites {
@@ -220,6 +239,7 @@ pub struct ExtensionStatus {
     pub version: String,
     pub site_count: usize,
     pub theme_count: usize,
+    pub provider_count: usize,
     pub fetched_at: i64,
     pub stale: bool,
     pub error: Option<String>,
@@ -239,6 +259,14 @@ pub struct ExtensionTheme {
     pub extension_id: String,
     pub extension_name: String,
     pub theme: ThemeDefinition,
+}
+
+#[derive(Debug, Clone)]
+pub struct ExtensionProvider {
+    pub uid: String,
+    pub extension_id: String,
+    pub extension_name: String,
+    pub provider: ProviderDefinition,
 }
 
 pub fn cache_path() -> PathBuf {
@@ -352,6 +380,7 @@ pub fn statuses(cache: &ExtensionCache, sources: &[String]) -> Vec<ExtensionStat
                     version: String::new(),
                     site_count: 0,
                     theme_count: 0,
+                    provider_count: 0,
                     fetched_at: 0,
                     stale: true,
                     error: Some("extension non téléchargée".to_string()),
@@ -404,6 +433,28 @@ pub fn active_themes(cache: &ExtensionCache, sources: &[String]) -> Vec<Extensio
     themes
 }
 
+pub fn active_providers(cache: &ExtensionCache, sources: &[String]) -> Vec<ExtensionProvider> {
+    let mut seen = HashSet::new();
+    let mut providers = Vec::new();
+    for source in sources {
+        let Some(entry) = cache.entries.iter().find(|entry| entry.url == *source) else {
+            continue;
+        };
+        if !seen.insert(entry.manifest.id.clone()) {
+            continue;
+        }
+        for provider in &entry.manifest.providers {
+            providers.push(ExtensionProvider {
+                uid: format!("{}:{}", entry.manifest.id, provider.id),
+                extension_id: entry.manifest.id.clone(),
+                extension_name: entry.manifest.name.clone(),
+                provider: provider.clone(),
+            });
+        }
+    }
+    providers
+}
+
 fn status_from_entry(entry: &CachedExtension) -> ExtensionStatus {
     ExtensionStatus {
         url: entry.url.clone(),
@@ -412,6 +463,7 @@ fn status_from_entry(entry: &CachedExtension) -> ExtensionStatus {
         version: entry.manifest.version.clone(),
         site_count: entry.manifest.sites.len(),
         theme_count: entry.manifest.themes.len(),
+        provider_count: entry.manifest.providers.len(),
         fetched_at: entry.fetched_at,
         stale: now_ts() - entry.fetched_at > STALE_AFTER_SECS,
         error: None,
@@ -507,6 +559,7 @@ mod tests {
             homepage: None,
             sites,
             themes: Vec::new(),
+            providers: Vec::new(),
         }
     }
 

@@ -177,7 +177,12 @@ pub fn validate_site(site: &SiteDefinition) -> Result<(), String> {
     crate::net::validate_public_https(&site.search_url, true)
         .map_err(|error| format!("searchUrl de {} : {error}", site.id))?;
 
-    match &site.driver {
+    validate_driver(&site.driver)
+}
+
+/// Vérifie un lecteur générique (`json` ou `html`) et son adresse.
+pub(crate) fn validate_driver(driver: &SiteDriver) -> Result<(), String> {
+    match driver {
         SiteDriver::GameBounty
         | SiteDriver::AnkerGames
         | SiteDriver::AstralGames
@@ -266,7 +271,7 @@ fn validate_request(request: &RequestSpec) -> Result<(), String> {
     Ok(())
 }
 
-fn urlencode(value: &str) -> String {
+pub(crate) fn urlencode(value: &str) -> String {
     let mut url = reqwest::Url::parse("https://example.invalid/").expect("adresse fixe");
     url.query_pairs_mut().append_pair("q", value);
     url.query()
@@ -658,7 +663,7 @@ fn search_json(driver: &JsonDriver, query: &str) -> Result<Vec<SiteHit>, String>
     parse_json(driver, &body)
 }
 
-fn request_text(request: &RequestSpec, query: &str) -> Result<String, String> {
+pub(crate) fn request_text(request: &RequestSpec, query: &str) -> Result<String, String> {
     let url = request.url.replace("{query}", &urlencode(query));
     let client = crate::artwork::http();
     let mut builder = match request.method {
@@ -688,7 +693,7 @@ fn request_text(request: &RequestSpec, query: &str) -> Result<String, String> {
     })
 }
 
-fn parse_json(driver: &JsonDriver, body: &str) -> Result<Vec<SiteHit>, String> {
+pub(crate) fn parse_json(driver: &JsonDriver, body: &str) -> Result<Vec<SiteHit>, String> {
     let root = json_root(body)?;
     let items = dot_path(&root, &driver.list)
         .and_then(Value::as_array)
@@ -785,7 +790,11 @@ fn search_html(driver: &HtmlDriver, query: &str) -> Result<Vec<SiteHit>, String>
     parse_html(driver, &body, &base)
 }
 
-fn parse_html(driver: &HtmlDriver, body: &str, base_url: &str) -> Result<Vec<SiteHit>, String> {
+pub(crate) fn parse_html(
+    driver: &HtmlDriver,
+    body: &str,
+    base_url: &str,
+) -> Result<Vec<SiteHit>, String> {
     let document = scraper::Html::parse_document(body);
     let items = scraper::Selector::parse(&driver.items)
         .map_err(|_| "sélecteur HTML des éléments invalide".to_string())?;

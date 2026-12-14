@@ -24,6 +24,16 @@ repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
 | **First launch** | **Home** |
 | ![Welcome guide](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/onboarding-en.png) | ![Quark home](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/home-en.png) |
 
+## What's new in 3.3.0
+
+- **Metadata providers.** Extensions can add image, description and rating
+  providers. The game page shows them in **Extended metadata**.
+- **Custom CSS.** **Settings → General** applies up to 64 KB of custom rules.
+- **Local recommendations.** The game page suggests similar games from the
+  local library, without network access.
+- **Orphan prefix cleanup.** Old unused prefixes are listed with their age and
+  removed only after a confirmation window.
+
 ## What's new in 3.2.0
 
 - **Scheduled backups.** **Settings → Saves** copies game saves, Proton
