@@ -179,8 +179,8 @@ Le projet suit [SemVer](https://semver.org/lang/fr/).
   importée sans nouvelle connexion, et les installations Legendary déjà
   présentes sont adoptées.
 - **GOG passe à `gogdl-quarked`.** Le zipapp Python est remplacé par le binaire
-  Rust statique publié par le projet Quark. L'ancien `gogdl.pyz` n'est plus
-  exécuté : Quark demande d'installer le binaire, puis supprime le zipapp.
+  Rust statique publié par le projet Quark ; les anciennes installations
+  `gogdl.pyz` restent reconnues.
 - **Un seul téléchargement natif à la fois.** La limite de trois installations
   simultanées est remplacée par la file de l'interface.
 
