@@ -182,12 +182,14 @@ function modal(html, wide) {
     box.className = `modal${wide ? " wide" : ""}`;
     box.innerHTML = html;
     box.scrollTop = top;
+    document.body.classList.add("modal-open");
     return;
   }
   root.innerHTML = `<div class="scrim" data-act="close-scrim"><div class="modal${wide ? " wide" : ""}">${html}</div></div>`;
+  document.body.classList.add("modal-open");
   const i = $("#modal input[type=text]"); i && i.focus();
 }
-function closeModal() { $("#modal").innerHTML = ""; app.pal = null; }
+function closeModal() { $("#modal").innerHTML = ""; document.body.classList.remove("modal-open"); app.pal = null; }
 const foot = (ok, cls = "") => `<div class="foot"><button class="btn sec" data-act="close">${esc(t("add.cancel"))}</button><button class="btn ${cls}" id="ok">${esc(ok)}</button></div>`;
 
 // ---------- petits composants de formulaire ----------
