@@ -160,8 +160,9 @@ layout is responsive but some blocks need a minimum width.
 - **Epic**: `epicdl` compares local and cloud, the most recent wins. A custom
   folder may be required. Quark passes the game's Wine prefix and asks before a
   real conflict replaces a save.
-- **GOG**: gogdl requires an explicit save folder. Without it, synchronization
-  cannot work. A conflict shows an error and keeps the previous timestamp.
+- **GOG**: gogdl requires an explicit save folder. Use **Saves → Detect** on
+  the game page to list the folders of the prefix, or **Choose…** for another
+  folder. A conflict shows an error and keeps the previous timestamp.
 - **Steam**: Steam Cloud remains managed by Steam; Quark does not synchronize it.
 - **Conflict**: back up the local folder before letting the cloud overwrite
   anything. Quark never invents a missing save.
