@@ -85,13 +85,6 @@ fn gogdl_manifest_path_in(config_dir: &Path, product_id: &str) -> PathBuf {
         .join(product_id)
 }
 
-/// Supprime l'état de téléchargement gogdl avant une installation neuve. Sans
-/// cela, un ancien manifeste fait croire à gogdl que les fichiers existent
-/// encore et aucun dossier n'est créé.
-pub fn clear_gogdl_install_manifest(product_id: &str) -> Result<(), String> {
-    clear_gogdl_manifest_in(&gogdl_config_dir(), product_id)
-}
-
 /// Un manifeste gogdl ne doit être supprimé que si l'installation est neuve
 /// ou si le dossier enregistré n'existe plus. Sinon, l'ancien gogdl perd la
 /// base de son patch et retélécharge tout le jeu.
@@ -1413,24 +1406,9 @@ fn folder_ok(dir: &Path, after_success: Option<&str>) -> bool {
     dir.is_dir() && no_resume && contains_any_file(dir, 0)
 }
 
-#[cfg(test)]
-fn gogdl_folder_ok(dir: &Path) -> bool {
-    folder_ok(dir, None)
-}
-
-#[cfg(test)]
-fn gogdl_folder_ok_after_success(dir: &Path, product_id: &str) -> bool {
-    folder_ok(dir, Some(product_id))
-}
-
 /// Dossier créé par gogdl après un téléchargement réussi. On vérifie d'abord le
 /// nom publié par `gogdl info`, puis un unique sous-dossier non vide. Les
 /// dossiers d'installeurs redistribuables ne comptent jamais.
-#[cfg(test)]
-fn gogdl_install_folder(destination: &Path, folder_hint: &str) -> Option<PathBuf> {
-    install_folder_with(destination, folder_hint, None)
-}
-
 fn install_folder_with(
     destination: &Path,
     folder_hint: &str,
@@ -2258,12 +2236,12 @@ mod tests {
         std::fs::create_dir_all(&game).unwrap();
         write_install_state(&game, "123");
 
-        assert!(!gogdl_folder_ok_after_success(&game, "123"));
+        assert!(!folder_ok(&game, Some("123")));
         assert!(resolve_install_path_after_install(&root, "Jeu", "123").is_err());
 
         // Un marqueur de reprise n'est pas un fichier de jeu non plus.
         std::fs::write(game.join(".gogdl-resume"), b"reprise").unwrap();
-        assert!(!gogdl_folder_ok_after_success(&game, "123"));
+        assert!(!folder_ok(&game, Some("123")));
         assert!(resolve_install_path_after_install(&root, "Jeu", "123").is_err());
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -2331,7 +2309,7 @@ mod tests {
             resolve_install_path_after_install(&root, "Editeur/Cyber Game", "123").unwrap_err(),
             "gogdl a terminé sans dossier d'installation complet."
         );
-        assert_eq!(gogdl_install_folder(&root, "Editeur/Cyber Game"), None);
+        assert_eq!(install_folder_with(&root, "Editeur/Cyber Game", None), None);
     }
 
     #[test]
@@ -2362,8 +2340,8 @@ mod tests {
         let game = root.join("Jeu");
         std::fs::create_dir_all(&game).unwrap();
         std::fs::write(game.join("jeu.exe"), b"exe").unwrap();
-        assert_eq!(gogdl_install_folder(&root, ".."), Some(game.clone()));
-        assert_eq!(gogdl_install_folder(&root, "/tmp/Jeu"), Some(game));
+        assert_eq!(install_folder_with(&root, "..", None), Some(game.clone()));
+        assert_eq!(install_folder_with(&root, "/tmp/Jeu", None), Some(game));
     }
 
     #[test]
@@ -2374,7 +2352,7 @@ mod tests {
             std::fs::create_dir_all(&game).unwrap();
             std::fs::write(game.join("jeu.exe"), b"exe").unwrap();
             std::fs::write(game.join(marker), b"reprise").unwrap();
-            assert!(!gogdl_folder_ok(&game), "{marker}");
+            assert!(!folder_ok(&game, None), "{marker}");
             assert!(
                 resolve_install_path_after_install(&root, "Editeur/Cyber Game", "123").is_err(),
                 "{marker}"
@@ -2389,7 +2367,7 @@ mod tests {
         std::fs::create_dir_all(game.join(".gogdl-quarked")).unwrap();
         std::fs::write(game.join(".gogdl-quarked/state.json"), b"{}").unwrap();
         std::fs::write(game.join("jeu.exe"), b"exe").unwrap();
-        assert!(gogdl_folder_ok(&game));
+        assert!(folder_ok(&game, None));
         let (path, reason) =
             resolve_install_path_after_install(&root, "Editeur/Cyber Game", "123").unwrap();
         assert_eq!(path, game);
