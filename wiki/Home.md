@@ -24,6 +24,18 @@ repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
 | **First launch** | **Home** |
 | ![Welcome guide](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/onboarding-en.png) | ![Quark home](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/home-en.png) |
 
+## What's new in 3.1.5
+
+- **Speed and time left.** The download queue shows the current speed and the
+  estimated time left for every store, even when the store tool does not
+  publish them.
+- **Saves tab in game settings.** One tab manages Ludusavi backups and the GOG
+  or Epic cloud folder for a single game.
+- **Debugging.** Off by default. It shows the technical detail of errors and
+  keeps a log of unexpected interface errors.
+- **Clearer store.** Free games are hidden, cards are larger, and trending
+  games replace the old popular list with more entries.
+
 ## What's new in 3.1.4
 
 - **GOG save folder.** The game page detects the likely save folders inside
@@ -90,7 +102,8 @@ repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
 - **Achievements.** Epic and GOG achievements share the same view on the game
   page, with icons, rarity and session unlocks.
 - **Saves.** Epic/GOG cloud synchronization and Ludusavi backups around every
-  launch, in one central folder.
+  launch, in one central folder. The **Saves** tab in game settings backs up,
+  restores and exports the saves of one game and manages its cloud folder.
 - **A configurable interface.** Thirteen dark themes plus extension themes,
   six interface languages
   (French, English, Spanish, German, Portuguese and Russian), list or grid, a

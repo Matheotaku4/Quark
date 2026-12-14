@@ -322,6 +322,21 @@ fn saved_game(state: &State<'_, AppState>, id: &str) -> Result<(Game, Settings),
     Ok((game, library.settings.clone()))
 }
 
+/// Crée une sauvegarde Ludusavi immédiatement, puis renvoie la liste à jour.
+/// Le panneau de jeu s'en sert pour sauvegarder sans lancer le jeu.
+#[tauri::command]
+pub async fn ludusavi_backup(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<Vec<ludusavi::BackupEntry>, String> {
+    let (game, settings) = saved_game(&state, &id)?;
+    blocking(move || {
+        ludusavi::backup_game(&game, &settings)?;
+        ludusavi::list_backups(&game, &settings)
+    })
+    .await
+}
+
 #[tauri::command]
 pub async fn ludusavi_backups(
     state: State<'_, AppState>,

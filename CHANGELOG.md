@@ -3,6 +3,26 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [3.1.5] - 2026-12-14
+
+### Ajouté
+
+- **Vitesse et temps restant.** La file de téléchargements affiche le débit et
+  l'ETA de chaque boutique. Quand l'outil de la boutique ne les publie pas,
+  Quark les calcule à partir des octets écrits entre deux relevés.
+- **Onglet Sauvegardes dans les réglages d'un jeu.** Il gère les copies
+  Ludusavi : sauvegarde immédiate, liste, aperçu, restauration et export. Pour
+  un jeu GOG ou Epic, il affiche aussi le dossier cloud, le détecte dans le
+  préfixe, accepte un choix manuel et propose les choix de conflit.
+- **Debugging.** Désactivé par défaut, ce réglage affiche le détail technique
+  des erreurs et garde un journal des erreurs inattendues de l'interface.
+
+### Modifié
+
+- **Boutique plus lisible.** Les jeux gratuits sont masqués, les cartes sont
+  plus grandes et la page sépare la une, les tendances et les offres. La section
+  « Populaires » devient « Tendances » et affiche plus de jeux.
+
 ## [3.1.4] - 2026-12-14
 
 ### Ajouté

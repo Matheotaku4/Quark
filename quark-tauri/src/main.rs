@@ -3987,6 +3987,7 @@ fn main() {
             features::mod_download,
             features::mod_uninstall,
             features::mod_toggle,
+            features::ludusavi_backup,
             features::ludusavi_backups,
             features::ludusavi_preview,
             features::ludusavi_restore,

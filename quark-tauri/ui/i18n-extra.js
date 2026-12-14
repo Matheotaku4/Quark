@@ -1013,3 +1013,57 @@ Object.assign(I18N.ru, {
   "settings.saveSummary": "Сводка сохранения после сеанса", "settings.saveSummaryHint": "Отключено по умолчанию. Сохранение остаётся автоматическим.",
   "add.adding": "Добавление…", "add.autoArtHint": "Изображения загружаются автоматически при добавлении.", "artwork.filled": "Изображения добавлены для {n} игр(ы)."
 });
+Object.assign(I18N.fr, {
+  "st.trending": "Tendances", "gs.savesTab": "Sauvegardes",
+  "gs.savesLocalHint": "Ludusavi garde des copies locales. Une sauvegarde est aussi créée au lancement et à la fermeture du jeu.",
+  "gs.savesCloudTitle": "Sauvegarde cloud", "gs.savesCloudHint": "Le dossier choisi est synchronisé avec le cloud de la boutique.", "gs.savesCloudOnly": "La synchronisation cloud demande une installation GOG ou Epic.",
+  "gs.savesBackupNow": "Sauvegarder maintenant", "gs.savesRefresh": "Actualiser", "gs.savesRoot": "Dossier des sauvegardes", "gs.savesLastSync": "Dernière synchronisation",
+  "gs.savesUnavailable": "Ludusavi est absent. Installe-le dans Réglages → Boutiques & outils.", "gs.savesConflict": "Les copies locale et cloud ont changé. Choisis la copie à garder.",
+  "debug.title": "Debugging", "debug.enable": "Messages d'erreur détaillés", "debug.hint": "Affiche le détail technique des erreurs et les erreurs inattendues de l'interface. Désactivé par défaut.",
+  "debug.log": "Journal de débogage", "debug.copy": "Copier", "debug.clear": "Vider", "debug.empty": "Aucune erreur enregistrée.", "debug.copied": "Journal copié."
+});
+Object.assign(I18N.en, {
+  "st.trending": "Trending", "gs.savesTab": "Saves",
+  "gs.savesLocalHint": "Ludusavi keeps local copies. A backup also runs when the game starts and exits.",
+  "gs.savesCloudTitle": "Cloud saves", "gs.savesCloudHint": "The chosen folder is synced with the store cloud.", "gs.savesCloudOnly": "Cloud sync needs a GOG or Epic install.",
+  "gs.savesBackupNow": "Back up now", "gs.savesRefresh": "Refresh", "gs.savesRoot": "Save folder", "gs.savesLastSync": "Last sync",
+  "gs.savesUnavailable": "Ludusavi is missing. Install it in Settings → Stores & tools.", "gs.savesConflict": "The local and cloud copies both changed. Choose the copy to keep.",
+  "debug.title": "Debugging", "debug.enable": "Detailed error messages", "debug.hint": "Shows the technical detail of errors and unexpected interface errors. Off by default.",
+  "debug.log": "Debug log", "debug.copy": "Copy", "debug.clear": "Clear", "debug.empty": "No error recorded.", "debug.copied": "Log copied."
+});
+Object.assign(I18N.es, {
+  "st.trending": "Tendencias", "gs.savesTab": "Partidas",
+  "gs.savesLocalHint": "Ludusavi guarda copias locales. También se crea una copia al iniciar y cerrar el juego.",
+  "gs.savesCloudTitle": "Partidas en la nube", "gs.savesCloudHint": "La carpeta elegida se sincroniza con la nube de la tienda.", "gs.savesCloudOnly": "La sincronización en la nube requiere una instalación de GOG o Epic.",
+  "gs.savesBackupNow": "Guardar ahora", "gs.savesRefresh": "Actualizar", "gs.savesRoot": "Carpeta de partidas", "gs.savesLastSync": "Última sincronización",
+  "gs.savesUnavailable": "Falta Ludusavi. Instálalo en Ajustes → Tiendas y herramientas.", "gs.savesConflict": "Las copias local y en la nube cambiaron. Elige la copia que quieres conservar.",
+  "debug.title": "Debugging", "debug.enable": "Mensajes de error detallados", "debug.hint": "Muestra el detalle técnico de los errores y los errores inesperados de la interfaz. Desactivado por defecto.",
+  "debug.log": "Registro de depuración", "debug.copy": "Copiar", "debug.clear": "Vaciar", "debug.empty": "Ningún error registrado.", "debug.copied": "Registro copiado."
+});
+Object.assign(I18N.de, {
+  "st.trending": "Im Trend", "gs.savesTab": "Spielstände",
+  "gs.savesLocalHint": "Ludusavi behält lokale Kopien. Beim Start und Beenden des Spiels läuft ebenfalls eine Sicherung.",
+  "gs.savesCloudTitle": "Cloud-Spielstände", "gs.savesCloudHint": "Der gewählte Ordner wird mit der Cloud des Shops synchronisiert.", "gs.savesCloudOnly": "Cloud-Sync braucht eine GOG- oder Epic-Installation.",
+  "gs.savesBackupNow": "Jetzt sichern", "gs.savesRefresh": "Aktualisieren", "gs.savesRoot": "Spielstand-Ordner", "gs.savesLastSync": "Letzte Synchronisierung",
+  "gs.savesUnavailable": "Ludusavi fehlt. Installiere es unter Einstellungen → Shops & Werkzeuge.", "gs.savesConflict": "Lokale und Cloud-Kopie haben sich beide geändert. Wähle die Kopie, die bleiben soll.",
+  "debug.title": "Debugging", "debug.enable": "Ausführliche Fehlermeldungen", "debug.hint": "Zeigt technische Details und unerwartete Fehler der Oberfläche. Standardmäßig aus.",
+  "debug.log": "Debug-Protokoll", "debug.copy": "Kopieren", "debug.clear": "Leeren", "debug.empty": "Kein Fehler aufgezeichnet.", "debug.copied": "Protokoll kopiert."
+});
+Object.assign(I18N.pt, {
+  "st.trending": "Em alta", "gs.savesTab": "Saves",
+  "gs.savesLocalHint": "O Ludusavi guarda cópias locais. Também cria uma cópia ao iniciar e fechar o jogo.",
+  "gs.savesCloudTitle": "Saves na nuvem", "gs.savesCloudHint": "A pasta escolhida é sincronizada com a nuvem da loja.", "gs.savesCloudOnly": "A sincronização na nuvem exige uma instalação GOG ou Epic.",
+  "gs.savesBackupNow": "Guardar agora", "gs.savesRefresh": "Atualizar", "gs.savesRoot": "Pasta dos saves", "gs.savesLastSync": "Última sincronização",
+  "gs.savesUnavailable": "O Ludusavi está ausente. Instala-o em Definições → Lojas e ferramentas.", "gs.savesConflict": "As cópias local e na nuvem mudaram. Escolhe a cópia a manter.",
+  "debug.title": "Debugging", "debug.enable": "Mensagens de erro detalhadas", "debug.hint": "Mostra o detalhe técnico dos erros e os erros inesperados da interface. Desativado por padrão.",
+  "debug.log": "Registo de depuração", "debug.copy": "Copiar", "debug.clear": "Limpar", "debug.empty": "Nenhum erro registado.", "debug.copied": "Registo copiado."
+});
+Object.assign(I18N.ru, {
+  "st.trending": "В тренде", "gs.savesTab": "Сохранения",
+  "gs.savesLocalHint": "Ludusavi хранит локальные копии. Копия также создаётся при запуске и закрытии игры.",
+  "gs.savesCloudTitle": "Облачные сохранения", "gs.savesCloudHint": "Выбранная папка синхронизируется с облаком магазина.", "gs.savesCloudOnly": "Для синхронизации нужна установка GOG или Epic.",
+  "gs.savesBackupNow": "Сохранить сейчас", "gs.savesRefresh": "Обновить", "gs.savesRoot": "Папка сохранений", "gs.savesLastSync": "Последняя синхронизация",
+  "gs.savesUnavailable": "Ludusavi не найден. Установите его в Настройки → Магазины и инструменты.", "gs.savesConflict": "Локальная копия и облако изменились. Выберите копию, которую нужно оставить.",
+  "debug.title": "Debugging", "debug.enable": "Подробные сообщения об ошибках", "debug.hint": "Показывает технические детали ошибок и неожиданные ошибки интерфейса. По умолчанию выключено.",
+  "debug.log": "Журнал отладки", "debug.copy": "Копировать", "debug.clear": "Очистить", "debug.empty": "Ошибок не записано.", "debug.copied": "Журнал скопирован."
+});

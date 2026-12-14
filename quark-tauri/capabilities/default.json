@@ -46,6 +46,7 @@
     "allow-mod-download",
     "allow-mod-uninstall",
     "allow-mod-toggle",
+    "allow-ludusavi-backup",
     "allow-ludusavi-backups",
     "allow-ludusavi-preview",
     "allow-ludusavi-restore",

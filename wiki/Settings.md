@@ -20,6 +20,8 @@ contains it. Every change is saved automatically; there is no **Apply** button.
 - **Notification area**: keep Quark in the tray icon instead of quitting, and
   optionally open it at login (`--tray`) with the icon only. No window or
   WebView starts before the first click.
+- **Debugging**: off by default. It shows technical error details in toasts
+  and keeps a copyable log of unexpected interface errors.
 
 Details and screenshots: [Themes and appearance](Themes-and-Appearance).
 
@@ -81,6 +83,8 @@ local file.
   launches through `ludusavi wrap`, before and after the session.
 - **Fallback**: if the wrapper fails, Quark runs a direct backup and reports a
   notice when that also fails.
+- **Game tab**: **game settings → Saves** does the same for one game and adds
+  the GOG or Epic cloud folder, with detection and conflict choices.
 - **Restore**: choose a game, load its backups, preview the files and restore
   the selected one after confirmation.
 - **Cloud saves**: Epic/GOG synchronization is enabled on the **In game** page.

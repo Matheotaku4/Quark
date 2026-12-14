@@ -12,6 +12,7 @@ const QuarkGameSettings = (() => {
     ["performance", "gauge", L("Performances et outils", "Performance & Tools")],
     ["mangohud", "activity", "MangoHud"],
     ["launch", "play", L("Lancement et scripts", "Launch & Scripts")],
+    ["saves", "database", t("gs.savesTab")],
     ["data", "database", L("Données et mods", "Data & Mods")],
     ["dll", "settings", t("x.dll")],
   ];
@@ -305,6 +306,135 @@ const QuarkGameSettings = (() => {
       + field("Nexus Mods", textInput("mod_sources.nexus", s.raw.mod_sources?.nexus, "skyrimspecialedition"), "nexus mods source"))}`;
   }
 
+  // ---------- sauvegardes ----------
+  function activeInstallation() {
+    const list = Array.isArray(s.raw.installations) ? s.raw.installations : [];
+    return list.find((item) => item.id === s.raw.active_installation)
+      || list.find((item) => item.installed)
+      || list[0] || null;
+  }
+
+  /// Seules les installations GOG et Epic ont une sauvegarde cloud.
+  function saveProvider() {
+    const provider = String(activeInstallation()?.provider || "");
+    return provider === "gog" || provider === "epic" ? provider : "";
+  }
+
+  const savePath = () => activeInstallation()?.save_path || "";
+
+  function saveSyncLabel(inst) {
+    if (!inst?.last_synced) return "—";
+    try { return new Date(inst.last_synced * 1000).toLocaleString(locale()); } catch { return "—"; }
+  }
+
+  function savesList() {
+    const st = s.saves;
+    if (st.busy) return `<p class="gs-muted">${esc(t("log.loading"))}</p>`;
+    if (st.error) return `<p class="gs-error">${esc(st.error)}</p>`;
+    if (!Array.isArray(st.entries)) return `<p class="gs-muted">${esc(t("saves.load"))}</p>`;
+    if (!st.entries.length) return `<p class="gs-muted">${esc(t("saves.noBackups"))}</p>`;
+    return `<div class="svlist">${st.entries.map((entry) => `<div class="svrow"><span class="svwhen"><b>${esc(svDate(entry.when))}</b><small>${esc(svBytes(entry.size))}${entry.locked ? " · " + esc(t("saves.locked")) : ""}</small></span><span class="svacts">
+      <button type="button" class="btn sec sm" data-gs-action="saves-preview" data-id="${esc(entry.id)}" ${st.busy ? "disabled" : ""}>${esc(t("saves.preview"))}</button>
+      <button type="button" class="btn sec sm" data-gs-action="saves-export" data-id="${esc(entry.id)}" ${st.busy ? "disabled" : ""}>${esc(t("saves.export"))}</button>
+      <button type="button" class="btn sm" data-gs-action="saves-restore" data-id="${esc(entry.id)}" ${st.busy ? "disabled" : ""}>${esc(t("saves.restore"))}</button>
+    </span></div>`).join("")}</div>`;
+  }
+
+  function saveCandidates() {
+    const list = s.saves.candidates;
+    if (!Array.isArray(list)) return "";
+    if (!list.length) return `<p class="gs-muted">${esc(t("saves.detectNone"))}</p>`;
+    const sources = { memory: "saves.detectMemory", preset: "saves.detectPreset", heuristic: "saves.detectHeuristic" };
+    return `<div class="svlist gs-save-candidates">${list.map((candidate) => `<div class="svrow"><span class="svwhen"><b>${esc(t(sources[candidate.source] || candidate.source))}</b><small class="path">${esc(candidate.path)}</small></span><span class="svacts"><button type="button" class="btn sec sm" data-gs-action="saves-use" data-path="${esc(candidate.path)}">${esc(t("saves.detectUse"))}</button></span></div>`).join("")}</div>`;
+  }
+
+  function saveConflict() {
+    if (!s.saves.conflict) return "";
+    return `<div class="gs-save-conflict"><p class="gs-error">${esc(s.saves.conflict)}</p><div class="foot l">
+      <button type="button" class="btn sec sm" data-gs-action="saves-conflict" data-choice="local">${esc(L("Garder le local", "Keep local"))}</button>
+      <button type="button" class="btn sec sm" data-gs-action="saves-conflict" data-choice="cloud">${esc(L("Prendre le cloud", "Take cloud"))}</button>
+      <button type="button" class="btn sec sm" data-gs-action="saves-conflict" data-choice="both">${esc(L("Garder les deux", "Keep both"))}</button>
+    </div></div>`;
+  }
+
+  function SavesCard() {
+    const root = (app.cfg.save_root || "").trim();
+    const st = s.saves;
+    const installed = !!app.data.ludusaviInstalled;
+    return card(t("saves.title"), t("gs.savesLocalHint"),
+      `<div class="kv"><span>${esc(t("gs.savesRoot"))}</span><b class="path">${esc(root || t("saves.disabled"))}</b></div>
+      <div class="kv"><span>Ludusavi</span><b>${esc(installed ? t("saves.ludusaviDetected") : t("saves.ludusaviMissing"))}</b></div>
+      <div class="foot l">
+        <button type="button" class="btn sec sm" data-gs-action="saves-root">${ic("folder")}${esc(t("saves.pickFolder"))}</button>
+        <button type="button" class="btn" data-gs-action="saves-backup" ${st.busy || !installed || !root ? "disabled" : ""}>${ic("database")}${esc(t("gs.savesBackupNow"))}</button>
+        <button type="button" class="btn sec sm" data-gs-action="saves-refresh" ${st.busy ? "disabled" : ""}>${ic("refresh")}${esc(t("gs.savesRefresh"))}</button>
+      </div>
+      ${!installed ? `<p class="gs-hint">${esc(t("gs.savesUnavailable"))}</p>` : ""}
+      ${savesList()}
+      ${st.preview ? `<pre class="logbox gs-save-preview">${esc(st.preview)}</pre>` : ""}`);
+  }
+
+  function CloudSavesCard() {
+    const inst = activeInstallation();
+    const provider = saveProvider();
+    if (!provider) return card(t("gs.savesCloudTitle"), "", `<p class="gs-muted">${esc(t("gs.savesCloudOnly"))}</p>`);
+    const path = savePath();
+    return card(t("gs.savesCloudTitle"), t("gs.savesCloudHint"),
+      `<div class="kv"><span>${esc(provider === "gog" ? "GOG" : "Epic Games")}</span><b>${esc(inst?.label || provider)}</b></div>
+      <div class="kv"><span>${esc(t("saves.currentPath"))}</span><b class="path">${esc(path || t("saves.notSet"))}</b></div>
+      <div class="kv"><span>${esc(t("gs.savesLastSync"))}</span><b>${esc(saveSyncLabel(inst))}</b></div>
+      <div class="foot l">
+        <button type="button" class="btn sec sm" data-gs-action="saves-detect">${ic("search")}${esc(t("saves.detect"))}</button>
+        <button type="button" class="btn sec sm" data-gs-action="saves-pick">${ic("folder")}${esc(t("saves.pickFolder"))}</button>
+        ${path ? `<button type="button" class="btn sec sm" data-gs-action="saves-clear">${esc(t("saves.clearPath"))}</button>` : ""}
+        <button type="button" class="btn" data-gs-action="saves-cloud" ${path ? "" : "disabled"}>${ic("refresh")}${esc(t("saves.cloud"))}</button>
+      </div>
+      ${saveCandidates()}${saveConflict()}`);
+  }
+
+  function SavesPanel() {
+    const search = "sauvegardes saves ludusavi cloud gog epic backup restore dossier";
+    return `<div data-gs-item data-gs-search="${search}">${SavesCard()}</div><div data-gs-item data-gs-search="${search}">${CloudSavesCard()}</div>`;
+  }
+
+  function paintSaves() {
+    const panel = $('[data-gs-panel="saves"]');
+    if (!panel || !s) return;
+    panel.innerHTML = SavesPanel();
+    filter($("#gs-search")?.value || "");
+  }
+
+  async function refreshSaves() {
+    if (!s || s.saves.busy) return;
+    s.saves.busy = true;
+    s.saves.error = "";
+    paintSaves();
+    try {
+      s.saves.entries = await invoke("ludusavi_backups", { id: s.id });
+    } catch (error) {
+      s.saves.entries = [];
+      s.saves.error = bt(error);
+    }
+    if (!s) return;
+    s.saves.busy = false;
+    paintSaves();
+  }
+
+  /// Le changement de dossier est immédiat : il ne passe pas par « Enregistrer »
+  /// et ne touche pas aux autres réglages en cours d'édition.
+  async function applySavePath(path) {
+    if (!path) return;
+    const dto = await invoke("save_set_path", { id: s.id, path });
+    setGame(dto);
+    const updated = (dto.installations || []).find((item) => item.active);
+    const target = (s.raw.installations || []).find((item) => item.id === updated?.id);
+    if (target) target.save_path = updated.savePath;
+    s.saves.candidates = null;
+    s.saves.conflict = "";
+    paintSaves();
+    toast(t("toast.saved"));
+  }
+
   function DllOverridesCard() {
     return `<div id="gs-dll-body">${dllBody()}</div>`;
   }
@@ -369,6 +499,7 @@ const QuarkGameSettings = (() => {
           <section class="gs-panel" data-gs-panel="performance" hidden>${PerformanceCard()}</section>
           <section class="gs-panel" data-gs-panel="mangohud" hidden>${MangoHudCard()}</section>
           <section class="gs-panel" data-gs-panel="launch" hidden>${LaunchCommandsCard()}</section>
+          <section class="gs-panel" data-gs-panel="saves" hidden>${SavesPanel()}</section>
           <section class="gs-panel" data-gs-panel="data" hidden>${DataModsCard()}</section>
           <section class="gs-panel" data-gs-panel="dll" hidden>${DllOverridesCard()}</section>
           <p class="gs-empty" id="gs-empty" hidden>${esc(L("Aucun réglage ne correspond.", "No settings match."))}</p>
@@ -537,6 +668,10 @@ const QuarkGameSettings = (() => {
     const content = $("#gs-content");
     if (content) content.scrollTop = 0;
     if (key === "dll" && s.dll.rows === null && !s.dll.busy) refreshDlls();
+    if (key === "saves" && s.saves.entries === null && !s.saves.busy) {
+      if ((app.cfg.save_root || "").trim()) refreshSaves();
+      else s.saves.entries = [];
+    }
   }
 
   function filter(query) {
@@ -891,6 +1026,110 @@ const QuarkGameSettings = (() => {
       }
       case "meta-search":
         return metaSearch(event.target.closest("[data-gs-kind]")?.dataset.gsKind);
+      case "saves-root":
+        return run(async () => {
+          const path = await invoke("pick_folder");
+          if (!path) return;
+          await cfgSet({ save_root: path });
+          s.saves.entries = null;
+          s.saves.preview = "";
+          toast(t("toast.saved"));
+          return refreshSaves();
+        });
+      case "saves-backup":
+        return run(async () => {
+          if (!s || s.saves.busy) return;
+          s.saves.busy = true;
+          s.saves.error = "";
+          paintSaves();
+          try {
+            s.saves.entries = await invoke("ludusavi_backup", { id: s.id });
+            toast(t("saves.backupDone"));
+          } finally {
+            if (s) { s.saves.busy = false; paintSaves(); }
+          }
+        });
+      case "saves-refresh":
+        return refreshSaves();
+      case "saves-detect":
+        return run(async () => {
+          s.saves.candidates = await invoke("save_detect", { id: s.id });
+          s.saves.conflict = "";
+          paintSaves();
+          if (!s.saves.candidates.length) toast(t("saves.detectNone"), true);
+        });
+      case "saves-use": {
+        const path = event.target.closest("[data-path]")?.dataset.path;
+        return run(() => applySavePath(path));
+      }
+      case "saves-pick":
+        return run(async () => {
+          const path = await invoke("pick_folder");
+          await applySavePath(path);
+        });
+      case "saves-clear":
+        return run(async () => {
+          const dto = await invoke("save_clear_path", { id: s.id });
+          setGame(dto);
+          const updated = (dto.installations || []).find((item) => item.active);
+          const target = (s.raw.installations || []).find((item) => item.id === updated?.id);
+          if (target) target.save_path = null;
+          s.saves.candidates = null;
+          s.saves.conflict = "";
+          paintSaves();
+          toast(t("toast.saved"));
+        });
+      case "saves-cloud":
+        return run(async () => {
+          try {
+            const result = await invoke("cloud_sync", { id: s.id });
+            const inst = activeInstallation();
+            if (inst) inst.last_synced = Math.floor(Date.now() / 1000);
+            paintSaves();
+            toast(result.message || t("saves.cloudDone"));
+          } catch (error) {
+            if (String(error).includes("conflit")) {
+              s.saves.conflict = bt(error);
+              paintSaves();
+              return;
+            }
+            throw error;
+          }
+        });
+      case "saves-conflict":
+        return run(async () => {
+          const choice = event.target.closest("[data-choice]")?.dataset.choice;
+          const result = await invoke("cloud_conflict_resolve", { id: s.id, choice });
+          const inst = activeInstallation();
+          if (inst) inst.last_synced = Math.floor(Date.now() / 1000);
+          s.saves.conflict = "";
+          paintSaves();
+          toast(result.snapshot ? L("Conflit résolu. Instantané : {path}", "Conflict resolved. Snapshot: {path}").replace("{path}", result.snapshot) : L("Conflit résolu.", "Conflict resolved."));
+        });
+      case "saves-preview":
+        return run(async () => {
+          const id = event.target.closest("[data-id]")?.dataset.id;
+          if (!id) return;
+          s.saves.preview = await invoke("ludusavi_preview", { id: s.id, backupId: id });
+          paintSaves();
+        });
+      case "saves-export":
+        return run(async () => {
+          const id = event.target.closest("[data-id]")?.dataset.id;
+          if (!id) return;
+          const destination = await invoke("pick_folder");
+          if (!destination) return;
+          const path = await invoke("ludusavi_export", { id: s.id, backupId: id, destination });
+          toast(t("saves.exported", { path }));
+        });
+      case "saves-restore":
+        return run(async () => {
+          const id = event.target.closest("[data-id]")?.dataset.id;
+          if (!id || !confirm(t("saves.restoreConfirm"))) return;
+          s.saves.preview = await invoke("ludusavi_restore", { id: s.id, backupId: id });
+          toast(t("saves.restored"));
+          paintSaves();
+        });
       default:
         return;
     }
@@ -941,6 +1180,7 @@ const QuarkGameSettings = (() => {
       ratio: 16 / 9,
       dirty: false,
       dll: { folder: data.dll_source || dirOf(data.exe), rows: null, busy: false, error: "" },
+      saves: { entries: null, busy: false, error: "", preview: "", candidates: null, conflict: "" },
     };
     const base = game(app.sel) || {};
     modal(GameSettingsModal(base), true);

@@ -20,6 +20,8 @@ function tabsDef() {
         selk("game_actions", L("Boutons d'action du jeu", "Game action buttons"), [["top_right", L("En haut à droite", "Top right")], ["beside_play", L("À côté de Jouer", "Beside Play")]])),
       card(L("Mode Deck", "Deck mode"), selk("deck_mode", L("Manette et plein écran", "Gamepad and fullscreen"), [["auto", L("Automatique", "Automatic")], ["on", L("Toujours", "Always")], ["off", L("Désactivé", "Disabled")]], L("Auto : Steam Deck, gamescope ou première manette connectée.", "Auto: Steam Deck, gamescope or the first connected gamepad."))),
       card(L("Proton", "Proton"), swk("proton_auto_update", L("Mettre à jour Proton au démarrage", "Update Proton at startup"), L("Télécharge les nouvelles versions CachyOS et GE-Proton.", "Downloads new CachyOS and GE-Proton builds."))),
+      card(t("debug.title"), swk("debug_logging", t("debug.enable"), t("debug.hint")),
+        `<div class="foot l"><button class="btn sec sm" id="dbg-show">${ic("file-text")}${esc(t("debug.log"))}</button><button class="btn sec sm" id="dbg-copy">${esc(t("debug.copy"))}</button><button class="btn sec sm" id="dbg-clear">${esc(t("debug.clear"))}</button></div>`),
       card(L("Fiche de jeu", "Game page"), selk("detail_tab", L("Onglet par défaut", "Default tab"), DETAIL_TABS.map(([id, label]) => [id, t(label)]), L("Onglet ouvert quand tu sélectionnes un jeu.", "Tab opened when you select a game."))),
       card(t("x.home"), selk("home_sort", L("Tri du carrousel", "Carousel sort"), [["recent", t("sort.recent")], ["added", t("sort.added")], ["playtime", t("sort.playtime")], ["favorites", t("detail.favorite")]]), swk("carousel_auto", L("Défilement automatique", "Auto advance")), rangek("carousel_secs", L("Intervalle (s)", "Interval (s)"), 3, 30, 1)),
       card(L("Zone de notification", "Notification area"), swk("tray_icon", L("Garder Quark dans la zone de notification", "Keep Quark in the tray"), L("Quark reste accessible dans la zone de notification.", "Keep Quark available from the notification area.")),
@@ -266,6 +268,17 @@ function bindSettings() {
     app.svBackups = { id, entries };
     renderSaveBackups();
   }));
+  const dbgShow = $("#dbg-show"); dbgShow && (dbgShow.onclick = () => {
+    const text = debugLogText();
+    modal(`<h2>${esc(t("debug.log"))}</h2><pre class="logbox">${esc(text || t("debug.empty"))}</pre><div class="foot"><button class="btn sec" data-act="close">${esc(t("x.close"))}</button></div>`, true);
+  });
+  const dbgCopy = $("#dbg-copy"); dbgCopy && (dbgCopy.onclick = () => {
+    navigator.clipboard?.writeText(debugLogText()).then(() => toast(t("debug.copied"))).catch((error) => toast(String(error), true));
+  });
+  const dbgClear = $("#dbg-clear"); dbgClear && (dbgClear.onclick = () => {
+    app.debugErrors.length = 0;
+    toast(t("debug.clear"));
+  });
   const wrappedOpen = $("#wrapped-open"); wrappedOpen && (wrappedOpen.onclick = () => run(openWrapped));
   const rr = $("#rt-redo"); rr && (rr.onclick = () => run(async () => { app.runtimes = await invoke("list_runtimes"); renderSheetKeepScroll(); }));
   const bindMaint = () => {
