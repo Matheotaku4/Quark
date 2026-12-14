@@ -81,7 +81,7 @@ asynchronously and does not block the interface.
 ### Epic
 
 `epicdl` compares the local folder with the cloud manifest; the most recent side
-wins. A custom folder can be chosen from the game page. Before a launch Quark
+wins. A custom folder can be chosen from **game settings → Saves**. Before a launch Quark
 only downloads the cloud copy, so a local state cannot overwrite it. A real
 conflict (both sides changed since the last sync) opens a dialog: keep local,
 take cloud, or keep both with a local snapshot. On the first launch of an Epic
@@ -96,11 +96,25 @@ Quark runs:
 gogdl save-sync <folder> <game-id> --ts <timestamp>
 ```
 
-gogdl requires an explicit folder. On the game page, open **Saves** and use
+gogdl requires an explicit folder. Open **game settings → Saves** and use
 **Detect** to list the likely folders inside the game prefix, or **Choose…** to
 pick another folder. Quark stores the choice with the installation. The
 timestamp returned by gogdl is stored with the installation and reused for the
 next comparison. Before a launch Quark adds `--skip-upload`.
+
+### The Saves tab in game settings
+
+**Game settings → Saves** has two cards:
+
+- **Ludusavi**: the central folder, its status, **Back up now**, the backups of
+  this game, a preview, restore and export. A backup created here does not need
+  a game session.
+- **Cloud saves**: for a GOG or Epic game, the synced folder, its detection
+  buttons, the last sync date and a manual sync. A conflict shows the local,
+  cloud and both choices. A local snapshot is written first.
+
+A local game still gets the Ludusavi card. The cloud card explains that a GOG or
+Epic installation is required.
 
 ### When synchronization happens
 
@@ -137,10 +151,12 @@ Each game has its own Ludusavi entry, so two editions do not mix.
 
 ### Restoring a backup
 
-**Settings → Saves** also restores an older backup:
+The **Saves** tab in a game's settings, or **Settings → Saves**, restores an
+older backup:
 
-1. Choose the game and click **Show backups**. Quark lists the Ludusavi
-   backups with their date and size.
+1. Open the game's **Saves** tab, or choose a game in **Settings → Saves** and
+   click **Show backups**. Quark lists the Ludusavi backups with their date and
+   size.
 2. Click **Preview**. The panel shows the files that would be written; nothing
    is changed yet.
 3. Click **Restore** and confirm. Quark restores the selected backup with

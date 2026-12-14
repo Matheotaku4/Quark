@@ -24,7 +24,10 @@ pub struct StoreItem {
     pub artwork_url: Option<String>,
     pub store_url: String,
     pub linux_available: Option<bool>,
-    /// Joueurs simultanés au pic, seulement pour la section « Populaires ».
+    /// Jeu gratuit ou free-to-play : masqué de la boutique.
+    #[serde(default)]
+    pub is_free: bool,
+    /// Joueurs simultanés au pic, seulement pour la section « Tendances ».
     #[serde(default)]
     pub players_peak: Option<u32>,
 }
@@ -97,6 +100,13 @@ fn parse_featured_item(item: &serde_json::Value) -> Option<StoreItem> {
             .filter(|n| *n <= 100)
             .filter(|n| *n > 0),
     });
+    let is_free = item
+        .get("is_free")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false)
+        || price
+            .as_ref()
+            .is_some_and(|price| price.initial == 0 && price.final_price == 0);
     Some(StoreItem {
         app_id,
         name: name.to_string(),
@@ -106,6 +116,7 @@ fn parse_featured_item(item: &serde_json::Value) -> Option<StoreItem> {
         linux_available: item
             .get("linux_available")
             .and_then(serde_json::Value::as_bool),
+        is_free,
         players_peak: None,
     })
 }
@@ -185,7 +196,7 @@ pub fn parse_most_played(json: &str) -> Result<Vec<(u32, u32)>, String> {
                 .unwrap_or(0);
             (app_id > 0).then_some((app_id, peak))
         })
-        .take(20)
+        .take(36)
         .collect())
 }
 
@@ -237,6 +248,13 @@ pub fn parse_app_details(json: &str) -> Option<StoreItem> {
                 .and_then(|n| u8::try_from(n).ok())
                 .filter(|n| *n > 0 && *n <= 100),
         });
+    let is_free = data
+        .get("is_free")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false)
+        || price
+            .as_ref()
+            .is_some_and(|price| price.initial == 0 && price.final_price == 0);
     Some(StoreItem {
         app_id,
         name: name.to_string(),
@@ -247,6 +265,7 @@ pub fn parse_app_details(json: &str) -> Option<StoreItem> {
             .get("platforms")
             .and_then(|platforms| platforms.get("linux"))
             .and_then(serde_json::Value::as_bool),
+        is_free,
         players_peak: None,
     })
 }
@@ -299,14 +318,22 @@ pub fn most_played(
         return Err("classement Steam vide".to_string());
     }
     let mut items = Vec::new();
+    // La section « Tendances » ne garde que des jeux payants : les jeux
+    // gratuits occupent le haut du classement et masquent le reste.
     for (app_id, peak) in ranks {
+        if items.len() >= 12 {
+            break;
+        }
         if let Ok(Some(mut item)) = app_details(client, app_id, language, country) {
+            if item.is_free {
+                continue;
+            }
             item.players_peak = Some(peak);
             items.push(item);
         }
     }
     if items.is_empty() {
-        return Err("aucune fiche Steam n'a pu être lue pour les jeux les plus joués".to_string());
+        return Err("aucune fiche Steam n'a pu être lue pour les tendances".to_string());
     }
     Ok(items)
 }
@@ -469,6 +496,8 @@ struct RawItem {
     tiny_image: Option<String>,
     #[serde(default)]
     platforms: Option<RawPlatforms>,
+    #[serde(default)]
+    is_free: bool,
 }
 
 #[derive(Deserialize)]
@@ -515,10 +544,14 @@ pub fn parse_search(json: &str) -> Result<Vec<StoreItem>, String> {
             StoreItem {
                 app_id: item.id,
                 name: item.name,
-                price,
+                price: price.clone(),
                 artwork_url: item.tiny_image.filter(|url| is_steam_artwork_url(url)),
                 store_url: store_url(item.id),
                 linux_available: item.platforms.map(|platforms| platforms.linux),
+                is_free: item.is_free
+                    || price
+                        .as_ref()
+                        .is_some_and(|price| price.initial == 0 && price.final_price == 0),
                 players_peak: None,
             }
         })
@@ -575,7 +608,7 @@ pub fn fetch_all(client: &Client, language: &str, country: &str) -> Result<Store
         snapshot.sections.insert(
             insert_at,
             StoreSection {
-                title: "Populaires sur Steam".to_string(),
+                title: "Tendances".to_string(),
                 items: popular,
             },
         );
@@ -644,6 +677,24 @@ mod tests {
         assert!(game.artwork_url.is_some());
         assert!(snapshot.sections[0].items[1].artwork_url.is_none());
         assert_eq!(snapshot.sections[0].items[1].price, None);
+    }
+
+    #[test]
+    fn les_jeux_gratuits_sont_marques_pour_etre_masques() {
+        let snapshot = parse_featured(
+            r#"{"specials":{"items":[
+                {"id":730,"name":"Counter-Strike 2","currency":"EUR","original_price":0,"final_price":0,"discount_percent":0},
+                {"id":620,"name":"Portal 2","currency":"EUR","original_price":1999,"final_price":499,"discount_percent":75}
+            ]}}"#,
+        )
+        .unwrap();
+        assert!(snapshot.sections[0].items[0].is_free);
+        assert!(!snapshot.sections[0].items[1].is_free);
+        let free = parse_app_details(
+            r#"{"570":{"success":true,"data":{"steam_appid":570,"name":"Dota 2","is_free":true}}}"#,
+        )
+        .unwrap();
+        assert!(free.is_free);
     }
 
     #[test]
@@ -717,6 +768,7 @@ mod tests {
             artwork_url: None,
             store_url: store_url(app_id),
             linux_available: None,
+            is_free: false,
             players_peak: None,
         }
     }

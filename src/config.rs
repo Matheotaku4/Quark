@@ -1127,6 +1127,9 @@ pub struct Settings {
     /// Synchronise les sauvegardes cloud Epic/GOG après installation et à la
     /// fermeture du jeu.
     pub cloud_saves: bool,
+    /// Affiche les détails techniques des erreurs dans l'interface. Désactivé
+    /// par défaut : les messages restent courts pour le jeu et la sauvegarde.
+    pub debug_logging: bool,
     /// Fait défiler le carrousel de l'accueil tout seul.
     pub carousel_auto: bool,
     /// Intervalle du défilement automatique, en secondes.
@@ -1209,6 +1212,7 @@ impl Default for Settings {
             notify_session_done: true,
             notify_save_summary: false,
             cloud_saves: true,
+            debug_logging: false,
             carousel_auto: true,
             carousel_secs: 8.0,
             home_genre: String::new(),

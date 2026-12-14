@@ -775,10 +775,46 @@ async function confirmUninstall(provider, productId) {
 }
 
 // ---------- transferts ----------
+/// Débit lisible calculé depuis deux relevés d'octets, quand l'outil de la
+/// boutique n'en publie pas.
+function rateText(bytesPerSec) {
+  if (!Number.isFinite(bytesPerSec) || bytesPerSec <= 0) return "";
+  const units = ["B", "KB", "MB", "GB"];
+  let value = bytesPerSec, unit = 0;
+  while (value >= 1024 && unit < units.length - 1) { value /= 1024; unit++; }
+  return `${value >= 100 || unit === 0 ? Math.round(value) : value.toFixed(1)} ${units[unit]}/s`;
+}
+
+/// Temps restant au format court : 4:05 ou 1:04:05.
+function etaText(seconds) {
+  if (!Number.isFinite(seconds) || seconds <= 0) return "";
+  const total = Math.min(359999, Math.round(seconds));
+  const h = Math.floor(total / 3600), m = Math.floor((total % 3600) / 60), s = total % 60;
+  const pad = (n) => String(n).padStart(2, "0");
+  return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
+}
+
 function providerProgress(p) {
   if (!p?.key) return;
-  const fresh = !app.transfers.has(p.key);
-  app.transfers.set(p.key, { ...p, at: Date.now() });
+  const previous = app.transfers.get(p.key);
+  const fresh = !previous;
+  const now = Date.now();
+  const transfer = { ...p, at: now };
+  // La vitesse et l'ETA sont calculées ici pour toutes les boutiques : gogdl
+  // et epicdl ne publient pas toujours un débit, mais les octets écrits sont
+  // réguliers. On garde la dernière valeur entre deux relevés.
+  if (p.written != null && previous?.written != null && now > previous.at) {
+    const delta = p.written - previous.written;
+    const seconds = (now - previous.at) / 1000;
+    if (delta > 0 && seconds >= 0.1 && seconds < 30) {
+      const rate = delta / seconds;
+      if (!transfer.speed) transfer.speed = rateText(rate);
+      if (!transfer.eta && p.total != null && p.total > p.written) transfer.eta = etaText((p.total - p.written) / rate);
+    }
+  }
+  if (!transfer.speed && previous?.speed && p.state === "installing") transfer.speed = previous.speed;
+  if (!transfer.eta && previous?.eta && p.state === "installing") transfer.eta = previous.eta;
+  app.transfers.set(p.key, transfer);
   renderTop();
   // La file doit suivre les événements du backend en direct, dans la page
   // comme dans la modale. Sans ce rendu, le pourcentage restait figé jusqu'à

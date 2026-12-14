@@ -33,7 +33,7 @@ const app = { data: null, cfg: {}, lang: "fr", view: "library", sel: null, query
   offline: navigator.onLine === false,
   cache: {}, transfers: new Map(), open: true, collapsed: new Set(), pal: null, stab: "appearance", homeRandom: null,
   proton: { rows: [], busy: false, stage: "", percent: null, error: null },
-  nav: { back: [], fwd: [] }, navLock: false, idsBusy: false };
+  nav: { back: [], fwd: [] }, navLock: false, idsBusy: false, debugErrors: [] };
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
 const esc = QuarkHTML.esc;
@@ -165,10 +165,41 @@ const bt = (msg) => {
   }
   return raw;
 };
-async function run(fn) { try { return await fn(); } catch (e) { toast(bt(e), true); } }
+// Mode Debugging : désactivé par défaut. Il garde les erreurs techniques et
+// affiche les erreurs inattendues que l'interface ignore habituellement.
+const debugOn = () => !!app.cfg?.debug_logging;
+function debugDetail(error) {
+  if (error == null) return "";
+  if (typeof error === "string") return error;
+  try { return error.stack || JSON.stringify(error); } catch { return String(error); }
+}
+function debugError(where, error) {
+  if (!debugOn()) return;
+  const detail = debugDetail(error);
+  app.debugErrors.push({ at: Date.now(), where: String(where), detail });
+  if (app.debugErrors.length > 100) app.debugErrors.splice(0, app.debugErrors.length - 100);
+  try { console.error(`[quark:${where}]`, error); } catch {}
+}
+function debugLogText() {
+  return app.debugErrors
+    .map((entry) => `${new Date(entry.at).toISOString()} [${entry.where}] ${entry.detail}`)
+    .join("\n");
+}
+window.addEventListener("error", (event) => debugError("interface", event.error || event.message));
+window.addEventListener("unhandledrejection", (event) => debugError("promesse", event.reason));
+async function run(fn) {
+  try {
+    return await fn();
+  } catch (e) {
+    debugError("action", e);
+    const message = bt(e);
+    const detail = String(e);
+    toast(debugOn() && detail && detail !== message ? `${message} — ${detail}` : message, true);
+  }
+}
 function toast(msg, err) {
   const el = Object.assign(document.createElement("div"), { className: "toast" + (err ? " err" : ""), textContent: msg });
-  $("#toasts").append(el); setTimeout(() => el.remove(), err ? 6000 : 2800);
+  $("#toasts").append(el); setTimeout(() => el.remove(), err ? (debugOn() ? 12000 : 6000) : 2800);
 }
 /** Écrit un ou plusieurs réglages du cœur (JSON brut) et met à jour le cache local. */
 async function cfgSet(patch) { Object.assign(app.cfg, await invoke("patch_settings_raw", { patch })); applySettings(); return app.cfg; }

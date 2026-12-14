@@ -25,6 +25,7 @@ pub struct ItemDto {
     artwork_url: Option<String>,
     store_url: String,
     linux_available: Option<bool>,
+    is_free: bool,
     players_peak: Option<u32>,
 }
 
@@ -58,6 +59,7 @@ fn item_dto(item: StoreItem) -> ItemDto {
         artwork_url: item.artwork_url,
         store_url: item.store_url,
         linux_available: item.linux_available,
+        is_free: item.is_free,
         players_peak: item.players_peak,
     }
 }
@@ -102,6 +104,7 @@ fn demo_item(app_id: u32, name: &str, initial: u64, discount: u8, players: u32) 
         artwork_url: Some(demo_art(app_id)),
         store_url: format!("https://store.steampowered.com/app/{app_id}"),
         linux_available: Some(true),
+        is_free: false,
         players_peak: Some(players),
     }
 }

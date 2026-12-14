@@ -1,6 +1,8 @@
 "use strict";
-const STORE_TITLES = { "Offres spéciales": "st.specials", "Meilleures ventes": "st.topSellers", "Nouveautés": "st.newReleases", "Prochainement": "st.comingSoon", "Populaires sur Steam": "st.popular" };
-const stTitle = (title) => { if (app.lang === "fr") return title; const key = STORE_TITLES[title]; return key ? t(key) : title; };
+const STORE_TITLES = { "Offres spéciales": "st.specials", "Meilleures ventes": "st.topSellers", "Nouveautés": "st.newReleases", "Prochainement": "st.comingSoon", "Populaires sur Steam": "st.trending", "Tendances": "st.trending" };
+const stTitle = (title) => { if (app.lang === "fr") return title === "Populaires sur Steam" ? "Tendances" : title; const key = STORE_TITLES[title]; return key ? t(key) : title; };
+// La boutique masque les jeux gratuits : le catalogue reste lisible et les
+// sections de jeux payants ne sont plus noyées par les free-to-play.
 // Boutique Steam : catalogue en cache, actualisation, recherche, « à la une », réductions, recommandations.
 
 app.store = { tab: "steam", page: null, loading: false, error: null, q: "", results: null, searching: false, sErr: null, started: false };
@@ -19,28 +21,47 @@ function priceLine(i) {
   const d = discountOf(i);
   return `${d ? `<em class="disc">-${d} %</em>` : ""}<b>${esc(money(i.price))}</b>${d ? `<s>${esc(moneyOld(i.price))}</s>` : ""}`;
 }
-function allItems() { return (app.store.page?.sections || []).flatMap((s) => s.items); }
+const isFreeItem = (i) => !!i.isFree || (i.price != null && i.price.finalPrice === 0);
+const paidItems = (items) => (items || []).filter((i) => !isFreeItem(i));
+function allItems() { return paidItems((app.store.page?.sections || []).flatMap((s) => s.items)); }
 function uniq(list) { const seen = new Set(); return list.filter((i) => !seen.has(i.appId) && seen.add(i.appId)); }
 const heroOf = () => allItems().filter((i) => i.artworkUrl).sort((a, b) => discountOf(b) - discountOf(a))[0];
 const dealsOf = (n) => uniq(allItems().filter((i) => discountOf(i) > 0).sort((a, b) => discountOf(b) - discountOf(a))).slice(0, n);
-function leadersOf(n) {
-  const l = uniq(allItems().slice().sort((a, b) => (b.playersPeak || 0) - (a.playersPeak || 0))).slice(0, n);
-  return l.length ? l : (app.store.page?.sections[0]?.items || []).slice(0, n);
+/// Section « Tendances » : les jeux payants les plus joués, sans doublon, avec
+/// un repli sur les pics de joueurs du reste du catalogue.
+function trendingOf(n) {
+  const section = (app.store.page?.sections || []).find((s) => /tendances|populaires/i.test(s.title));
+  let items = uniq(paidItems(section?.items || []));
+  if (items.length < 3) {
+    items = uniq(allItems().filter((i) => i.playersPeak).sort((a, b) => (b.playersPeak || 0) - (a.playersPeak || 0)));
+  }
+  return items.slice(0, n);
+}
+/// Sections de découverte sans la section Tendances et sans jeux gratuits.
+function paidSections() {
+  return (app.store.page?.sections || [])
+    .filter((s) => !/tendances|populaires/i.test(s.title))
+    .map((s) => ({ ...s, items: paidItems(s.items) }))
+    .filter((s) => s.items.length);
 }
 
-function storeCard(i, rank) {
+function storeCard(i) {
   const d = discountOf(i);
   return `<button class="scard" data-sites="${esc(i.name)}" title="${esc(i.name)}"><div class="simg" style="${i.artworkUrl ? `background-image:url('${esc(i.artworkUrl)}')` : ""}">
-    ${rank ? `<span class="rank">${rank}</span>` : ""}${d ? `<span class="dbadge">-${d}%</span>` : ""}${i.linuxAvailable ? `<span class="lx">Linux</span>` : ""}</div>
-    <div class="sinfo"><b>${esc(i.name)}</b><div class="price">${priceLine(i)}</div>${i.playersPeak ? `<small>${esc(thousands(i.playersPeak))} ${esc(L("joueurs en pic", "peak players"))}</small>` : ""}</div></button>`;
+    ${d ? `<span class="dbadge">-${d}%</span>` : ""}${i.linuxAvailable ? `<span class="lx">Linux</span>` : ""}</div>
+    <div class="sinfo"><b>${esc(i.name)}</b><div class="price">${priceLine(i)}</div></div></button>`;
+}
+function trendCard(i, rank) {
+  const d = discountOf(i);
+  return `<button class="tcard" data-sites="${esc(i.name)}" title="${esc(i.name)}"><div class="timg" style="${i.artworkUrl ? `background-image:url('${esc(i.artworkUrl)}')` : ""}">
+    <span class="trank">${rank}</span>${d ? `<span class="dbadge">-${d}%</span>` : ""}${i.linuxAvailable ? `<span class="lx">Linux</span>` : ""}</div>
+    <div class="tinfo"><b>${esc(i.name)}</b><div class="price">${priceLine(i)}</div>${i.playersPeak ? `<small>${esc(thousands(i.playersPeak))} ${esc(L("joueurs en pic", "peak players"))}</small>` : ""}</div></button>`;
 }
 const sectionHead = (id, title, caption) => `<div class="shead" id="${id}"><h3>${esc(title)}</h3>${caption ? `<small>${esc(caption)}</small>` : ""}</div>`;
 const grid = (items) => `<div class="sgrid">${items.map((i) => storeCard(i)).join("")}</div>`;
+const rail = (items, cls = "rail2") => `<div class="${cls}">${items.map((i) => storeCard(i)).join("")}</div>`;
 function sectionCaption(s) {
-  const peaks = s.items.filter((i) => i.playersPeak).length, parts = [`${s.items.length} ${L("jeux", "games")}`];
-  if (peaks) parts.push(`${peaks} ${L("pics de joueurs", "player peaks")}`);
-  if (/populaire|popular/i.test(s.title)) parts.push(L("classement officiel Steam", "official Steam ranking"));
-  return parts.join(" · ");
+  return `${s.items.length} ${L("jeux", "games")}`;
 }
 
 function recompImage(url) {
@@ -75,27 +96,31 @@ function renderRecomp() {
 }
 
 function renderStore() {
-  const s = app.store, p = s.page, hero = p && heroOf(), deals = p ? dealsOf(8) : [], reco = p?.recommendations || [];
-  const chips = p ? [deals.length && ["st-deals", L("Top réductions", "Top deals")], reco.length && ["st-reco", L("Recommandé pour vous", "Recommended for you")], ...p.sections.map((x, n) => [`st-s${n}`, stTitle(x.title)])].filter(Boolean) : [];
+  const s = app.store, p = s.page, hero = p && heroOf(), deals = p ? dealsOf(10) : [];
+  const reco = paidItems(p?.recommendations || []).slice(0, 12);
+  const sections = p ? paidSections() : [];
+  const trends = p ? trendingOf(12) : [];
+  const chips = p ? [trends.length && ["st-trends", L("Tendances", "Trending")], deals.length && ["st-deals", L("Meilleures offres", "Best deals")], reco.length && ["st-reco", L("Recommandé pour vous", "Recommended for you")], ...sections.map((x, n) => [`st-s${n}`, stTitle(x.title)])].filter(Boolean) : [];
   const tabs = `<div class="tabs storetabs"><button data-store-tab="steam" class="${s.tab === "steam" ? "on" : ""}">${esc(L("Boutique Steam", "Steam store"))}</button><button data-store-tab="recomp" class="${s.tab === "recomp" ? "on" : ""}">Recomp</button></div>`;
   if (s.tab === "recomp") return `<div class="store">${tabs}${renderRecomp()}</div>`;
   return `<div class="store">${tabs}
     <div class="sbar"><input type="text" id="store-q" placeholder="${esc(L("Rechercher un jeu sur Steam…", "Search Steam…"))}" value="${esc(s.q)}">
       <button class="btn sec" id="store-search" ${s.q.trim().length < 2 || s.searching ? "disabled" : ""}>${esc(L("Rechercher", "Search"))}</button>
       <button class="btn" id="store-refresh" ${s.loading ? "disabled" : ""}>${ic("refresh")}${esc(L("Actualiser", "Refresh"))}</button></div>
+    <p class="slead">${esc(L("Jeux payants uniquement. Les tendances viennent des joueurs Steam en ce moment.", "Paid games only. Trending comes from current Steam players."))}</p>
     ${s.searching ? `<div class="sline">${esc(L("Recherche dans Steam…", "Searching Steam…"))}</div>` : ""}${s.sErr ? `<div class="sline err">${esc(s.sErr)}</div>` : ""}
     ${s.results ? `${sectionHead("st-res", L("RÉSULTATS", "RESULTS"), `${s.results.length} ${L("correspondance(s)", "match(es)")}`)}${s.results.length ? grid(s.results) : `<div class="sline">${esc(L("Aucun jeu ne correspond à cette recherche.", "No game matches this search."))}</div>`}` : ""}
     ${s.loading ? `<div class="sline">${esc(L("Chargement du catalogue Steam…", "Loading the Steam catalog…"))}</div>` : ""}
     ${s.error ? `<div class="sline">${esc(s.error)}${p ? " · " + esc(L("les dernières offres en cache restent affichées.", "the last cached offers are still shown.")) : ""}</div>` : ""}
     ${p?.notice ? `<div class="sline">${esc(p.notice)}</div>` : ""}${p?.stale && !s.loading ? `<div class="sline">${esc(L("Cache local · données potentiellement périmées", "Local cache · data may be out of date"))}</div>` : ""}
     ${p ? `<div class="schips">${chips.map(([id, l]) => `<button data-jump="${id}">${esc(l)}</button>`).join("")}</div>
-      ${hero ? `<div class="stop"><div class="shero" style="background-image:url('${esc(hero.artworkUrl)}')"><div class="gh-fade"></div><div class="sh-in">
+      ${hero ? `<section class="sfeature"><div class="shero" style="background-image:url('${esc(hero.artworkUrl)}')"><div class="gh-fade"></div><div class="sh-in">
           <span class="pill">${esc(L("À LA UNE", "FEATURED"))}</span><h2>${esc(hero.name)}</h2><div class="price big">${priceLine(hero)}</div>
-          <button class="btn" data-open="${esc(hero.storeUrl)}">${esc(L("Voir sur Steam", "View on Steam"))}</button></div></div>
-        <aside class="ov"><h3>${esc(L("Les plus joués", "Most played"))}</h3>${leadersOf(5).map((i, n) => `<button class="lead" data-open="${esc(i.storeUrl)}"><span>${String(n + 1).padStart(2, "0")}</span><b>${esc(i.name)}</b>${i.playersPeak ? `<em>${esc(thousands(i.playersPeak))}</em>` : ""}</button>`).join("")}</aside></div>` : ""}
-      ${deals.length ? `${sectionHead("st-deals", L("TOP RÉDUCTIONS", "TOP DEALS"), L("Les plus fortes remises du catalogue, mises à jour avec lui", "The biggest discounts in the catalog"))}<div class="rail2">${deals.map((i, n) => storeCard(i, n + 1)).join("")}</div>` : ""}
+          <button class="btn" data-open="${esc(hero.storeUrl)}">${esc(L("Voir sur Steam", "View on Steam"))}</button></div></div></section>` : ""}
+      ${trends.length ? `${sectionHead("st-trends", L("TENDANCES", "TRENDING"), L("Les jeux payants les plus joués en ce moment", "The most played paid games right now"))}<div class="trail">${trends.map((i, n) => trendCard(i, n + 1)).join("")}</div>` : ""}
+      ${deals.length ? `${sectionHead("st-deals", L("MEILLEURES OFFRES", "BEST DEALS"), L("Les plus fortes remises du catalogue", "The biggest discounts in the catalog"))}${rail(deals)}` : ""}
       ${reco.length ? `${sectionHead("st-reco", L("RECOMMANDÉ POUR VOUS", "RECOMMENDED FOR YOU"), t("st.recoHint", { source: p.recommendationSource }))}${grid(reco)}` : ""}
-      ${p.sections.map((x, n) => `${sectionHead(`st-s${n}`, stTitle(x.title), sectionCaption(x))}${grid(x.items)}`).join("")}`
+      ${sections.map((x, n) => `${sectionHead(`st-s${n}`, stTitle(x.title), sectionCaption(x))}${grid(x.items)}`).join("")}`
     : !s.loading ? `<div class="sline">${esc(s.error ? L("Le catalogue Steam est indisponible et aucun cache n'est encore enregistré.", "The Steam catalog is unavailable and nothing is cached yet.") : L("Le catalogue Steam apparaîtra ici.", "The Steam catalog will appear here."))}</div>` : ""}
   </div>`;
 }

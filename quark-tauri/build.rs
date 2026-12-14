@@ -37,6 +37,7 @@ fn main() {
             "mod_download",
             "mod_uninstall",
             "mod_toggle",
+            "ludusavi_backup",
             "ludusavi_backups",
             "ludusavi_preview",
             "ludusavi_restore",
