@@ -344,7 +344,9 @@ function renderOverviewTab(g) {
   $("#tabc").innerHTML = `<div class="sec0"><h3>${esc(t("overview.about"))}</h3>${about}${tags}${metadata}</div>
     <div class="sec0"><h3>${esc(t("overview.details"))}</h3><div class="kv"><span>${esc(t("overview.developer"))}</span><b>${esc(g.developer || "—")}</b></div>
     <div class="kv"><span>${esc(t("overview.genres"))}</span><b>${esc(g.genres.join(" · ") || "—")}</b></div><div class="kv"><span>${esc(t("overview.released"))}</span><b>${esc(g.released || "—")}</b></div>
-    <div class="kv"><span>${esc(t("overview.added"))}</span><b>${esc(date(g.addedAt))}</b></div><div class="kv"><span>${esc(t("overview.source"))}</span><b>${esc(srcLabel(g))}</b></div></div>`;
+    <div class="kv"><span>${esc(t("overview.added"))}</span><b>${esc(date(g.addedAt))}</b></div><div class="kv"><span>${esc(t("overview.source"))}</span><b>${esc(srcLabel(g))}</b></div></div>
+    <div class="sec0"><h3>${esc(L("Les joueurs qui ont aimé {name} ont aussi joué à", "Players who liked {name} also played").replace("{name}", g.name))}</h3><div id="reco-list"><div class="dim">${esc(t("log.loading"))}</div></div></div>
+    <div class="sec0"><h3>${esc(L("Métadonnées étendues", "Extended metadata"))}</h3><div id="extmeta-box"><div class="dim">${esc(t("log.loading"))}</div></div></div>`;
   const complete = $("#rawg-complete");
   if (complete) complete.onclick = () => {
     if (metadataState === "link") return rawgModal(g.id, g.name);
@@ -354,6 +356,68 @@ function renderOverviewTab(g) {
       toast(t("rawg.completed"));
     });
   };
+  loadRecommendations(g);
+  loadExtendedMetadata(g);
+}
+
+function recoReason(r) {
+  const parts = [];
+  if (r.sharedGenres?.length) parts.push(r.sharedGenres.join(", "));
+  if (r.sharedTags?.length) parts.push(r.sharedTags.map((tag) => `#${tag}`).join(" "));
+  if (r.sessionBonus) parts.push(L("même période", "same period"));
+  return parts.join(" · ");
+}
+
+function paintRecommendations(g, list) {
+  const box = $("#reco-list"); if (!box || app.sel !== g.id) return;
+  if (!list.length) { box.innerHTML = `<div class="dim">${esc(L("Pas encore assez de jeux proches dans la bibliothèque.", "Not enough similar games in the library yet."))}</div>`; return; }
+  box.innerHTML = `<div class="reco-grid">${list.map((r) => {
+    const x = game(r.id); if (!x) return "";
+    const art = x.coverUrl || x.iconUrl;
+    return `<button class="tile sm reco-tile" data-id="${esc(x.id)}" data-go="library" style="${accent(x)}"><div class="cover" style="${art ? `background-image:url('${esc(art)}')` : ""}">${art ? "" : `<b>${esc(x.monogram)}</b>`}</div><span class="meta"><b>${esc(x.name)}</b><small>${esc(recoReason(r))}</small></span></button>`;
+  }).join("")}</div>`;
+}
+
+async function loadRecommendations(g) {
+  const cache = (app.cache.reco ||= {});
+  if (cache[g.id]) paintRecommendations(g, cache[g.id]);
+  try {
+    const list = await invoke("game_recommendations", { id: g.id });
+    cache[g.id] = list;
+    if (app.sel === g.id && app.tab === "overview") paintRecommendations(g, list);
+  } catch { const box = $("#reco-list"); if (box && !cache[g.id]) box.innerHTML = `<div class="dim">—</div>`; }
+}
+
+function paintExtendedMetadata(g, data) {
+  const box = $("#extmeta-box"); if (!box || app.sel !== g.id) return;
+  const providers = data?.providers || [];
+  if (!providers.length) {
+    box.innerHTML = `<p class="hint">${esc(L("Aucune extension ne fournit de métadonnées. Ajoute une extension avec des fournisseurs d'images, de descriptions ou de notes.", "No extension provides metadata. Add an extension with image, description or rating providers."))}</p><div class="foot l"><button class="btn sec sm" data-ext-open>${esc(t("settings.extensions"))}</button></div>`;
+    const open = $("[data-ext-open]", box); if (open) open.onclick = () => { app.stab = "extensions"; setView("settings"); };
+    return;
+  }
+  const kindLabel = { image: L("Images", "Images"), description: L("Descriptions", "Descriptions"), rating: L("Notes", "Ratings") };
+  box.innerHTML = `<div class="extmeta-providers">${providers.map((p) => {
+    const head = `<div class="extmeta-head"><b>${esc(p.providerName)}</b><small>${esc(p.extensionName)} · ${esc(kindLabel[p.kind] || p.kind)}</small></div>`;
+    const items = p.items || [];
+    if (p.error) return `<div class="extmeta-prov">${head}<p class="weberr">${esc(p.error)}</p></div>`;
+    if (!items.length) return `<div class="extmeta-prov">${head}<p class="dim">${esc(L("Aucun résultat.", "No result."))}</p></div>`;
+    if (p.kind === "image") return `<div class="extmeta-prov">${head}<div class="extmeta-imgs">${items.map((it) => it.value.startsWith("https://") ? `<button type="button" class="extmeta-img" ${it.link ? `data-open="${esc(it.link)}"` : ""} title="${esc(it.title || p.providerName)}"><img loading="lazy" src="${esc(it.value)}" alt="${esc(it.title || "")}"></button>` : "").join("")}</div></div>`;
+    if (p.kind === "rating") return `<div class="extmeta-prov">${head}<div class="extmeta-ratings">${items.map((it) => `<span class="badge">${esc(typeof it.value === "string" && it.value !== it.title ? `${it.value} · ${it.title}` : it.value)}</span>`).join("")}</div>${items[0]?.link ? `<button class="lnk" data-open="${esc(items[0].link)}">${esc(L("Source", "Source"))} →</button>` : ""}</div>`;
+    return `<div class="extmeta-prov">${head}<ul class="extmeta-desc">${items.map((it) => `<li>${esc(it.value)}${it.link ? ` <button class="lnk" data-open="${esc(it.link)}">${esc(L("Source", "Source"))}</button>` : ""}</li>`).join("")}</ul></div>`;
+  }).join("")}</div><div class="foot l"><button class="btn sec sm" id="extmeta-refresh">${ic("refresh")}${esc(L("Actualiser", "Refresh"))}</button></div>`;
+  const refresh = $("#extmeta-refresh", box); refresh && (refresh.onclick = () => { delete (app.cache.extmeta ||= {})[g.id]; loadExtendedMetadata(g, true); });
+}
+
+async function loadExtendedMetadata(g, force) {
+  const cache = (app.cache.extmeta ||= {});
+  if (cache[g.id] && !force) { paintExtendedMetadata(g, cache[g.id]); return; }
+  const box = $("#extmeta-box"); if (box && !cache[g.id]) box.innerHTML = `<div class="dim">${esc(t("log.loading"))}</div>`;
+  try {
+    const data = await invoke("game_metadata_extended", { id: g.id });
+    cache[g.id] = data;
+    if (app.sel === g.id && app.tab === "overview") paintExtendedMetadata(g, data);
+  } catch (error) { if (box && app.sel === g.id) box.innerHTML = `<div class="dim">${esc(bt(error))}</div>`; }
 }
 
 function renderNotesTab(g) {

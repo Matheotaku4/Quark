@@ -4048,6 +4048,8 @@ fn main() {
             features::winetricks_status,
             features::winetricks_run,
             features::maintenance_report,
+            features::game_recommendations,
+            features::game_metadata_extended,
             features::system_dependencies,
             features::backup_run_now,
             features::maintenance_clear_cache,

@@ -236,6 +236,10 @@ function applySettings() {
   root.setProperty("--sidew", `${Math.round(c.sidebar_width || 300)}px`);
   document.body.classList.toggle("compact", !!c.ui_compact);
   app.lang = LANGS[c.ui_language] || "fr"; document.documentElement.lang = app.lang;
+  let customCss = document.getElementById("custom-css");
+  if (!customCss) { customCss = document.createElement("style"); customCss.id = "custom-css"; document.head.append(customCss); }
+  const css = typeof c.custom_css === "string" ? c.custom_css : "";
+  if (customCss.textContent !== css) customCss.textContent = css;
   updateOfflineBanner();
 }
 

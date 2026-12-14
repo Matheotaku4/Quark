@@ -25,6 +25,8 @@ fn main() {
             "extensions_remove",
             "extensions_add",
             "game_achievements",
+            "game_metadata_extended",
+            "game_recommendations",
             "game_media",
             "game_screenshots",
             "screenshot_delete",

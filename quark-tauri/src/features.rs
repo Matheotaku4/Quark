@@ -5,8 +5,8 @@
 use super::{autostart, game_dto, lock, persist, AppState, GameDto};
 use quark::config::{Game, ProtonMode, Settings};
 use quark::{
-    artwork, backups, disk, extensions, howlongtobeat, ludusavi, maintenance, news, proton,
-    protondb, stats, sysdeps, update, winetricks,
+    artwork, backups, disk, extensions, howlongtobeat, ludusavi, maintenance, metadata, news,
+    proton, protondb, reco, stats, sysdeps, update, winetricks,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -38,6 +38,8 @@ async fn blocking<T: Send + 'static>(
 // ---------------------------------------------------------------------------
 // Réglages et jeux, en JSON
 // ---------------------------------------------------------------------------
+
+const CUSTOM_CSS_MAX: usize = 64 * 1024;
 
 const SECRET_KEYS: [&str; 4] = [
     "sgdb_api_key",
@@ -130,6 +132,9 @@ pub fn patch_settings_raw(state: State<'_, AppState>, patch: Value) -> Result<Va
                 _ => {}
             }
         }
+    }
+    if next.custom_css.len() > CUSTOM_CSS_MAX {
+        return Err("CSS personnalisé trop long : 64 Ko maximum.".to_string());
     }
     library.settings = next;
     persist(&state, &mut library)?;
@@ -832,6 +837,8 @@ pub struct PrefixDto {
     path: String,
     bytes: u64,
     human: String,
+    age_days: u64,
+    old: bool,
 }
 
 #[derive(Serialize)]
@@ -880,6 +887,8 @@ pub async fn maintenance_report(state: State<'_, AppState>) -> Result<Maintenanc
                 path: prefix.path.display().to_string(),
                 bytes: prefix.bytes,
                 human: disk::format_bytes(prefix.bytes),
+                age_days: prefix.age_days,
+                old: prefix.old(),
             })
             .collect();
         let missing: Vec<MissingGameDto> = maintenance::missing_games(&library)
@@ -926,6 +935,142 @@ pub async fn maintenance_report(state: State<'_, AppState>) -> Result<Maintenanc
 #[tauri::command]
 pub fn system_dependencies() -> sysdeps::SystemDepsReport {
     sysdeps::detect()
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecoDto {
+    id: String,
+    name: String,
+    score: u32,
+    shared_genres: Vec<String>,
+    shared_tags: Vec<String>,
+    session_bonus: bool,
+}
+
+/// Recommandations locales pour un jeu, calculées depuis la bibliothèque.
+#[tauri::command]
+pub async fn game_recommendations(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<Vec<RecoDto>, String> {
+    let library = lock(&state.library).clone();
+    blocking(move || {
+        Ok(reco::recommend(&library, &id, 4)
+            .into_iter()
+            .map(|item| RecoDto {
+                id: item.id,
+                name: item.name,
+                score: item.score,
+                shared_genres: item.shared_genres,
+                shared_tags: item.shared_tags,
+                session_bonus: item.session_bonus,
+            })
+            .collect())
+    })
+    .await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderItemDto {
+    title: String,
+    value: String,
+    link: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderResultDto {
+    provider_id: String,
+    provider_name: String,
+    extension_name: String,
+    kind: String,
+    items: Vec<ProviderItemDto>,
+    error: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtendedMetadataDto {
+    providers: Vec<ProviderResultDto>,
+}
+
+/// Interroge les fournisseurs de métadonnées déclarés par les extensions.
+#[tauri::command]
+pub async fn game_metadata_extended(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<ExtendedMetadataDto, String> {
+    let (title, sources) = {
+        let library = lock(&state.library);
+        let game = library
+            .get(&id)
+            .ok_or_else(|| "Jeu introuvable".to_string())?;
+        (
+            game.name.clone(),
+            library.settings.extension_sources.clone(),
+        )
+    };
+    blocking(move || {
+        let cache = extensions::load_cache(&sources);
+        let active = extensions::active_providers(&cache, &sources);
+        let mut results = Vec::new();
+        std::thread::scope(|scope| {
+            let mut handles = Vec::new();
+            for entry in &active {
+                let title = title.clone();
+                handles.push((
+                    entry,
+                    scope.spawn(move || metadata::fetch(&entry.provider, &title)),
+                ));
+            }
+            for (entry, handle) in handles {
+                let items = match handle.join() {
+                    Ok(Ok(hits)) => hits
+                        .into_iter()
+                        .map(|hit| ProviderItemDto {
+                            title: hit.title,
+                            value: hit.value,
+                            link: hit.link,
+                        })
+                        .collect(),
+                    Ok(Err(error)) => {
+                        results.push(ProviderResultDto {
+                            provider_id: entry.provider.id.clone(),
+                            provider_name: entry.provider.name.clone(),
+                            extension_name: entry.extension_name.clone(),
+                            kind: entry.provider.kind.key().to_string(),
+                            items: Vec::new(),
+                            error: Some(error),
+                        });
+                        continue;
+                    }
+                    Err(_) => {
+                        results.push(ProviderResultDto {
+                            provider_id: entry.provider.id.clone(),
+                            provider_name: entry.provider.name.clone(),
+                            extension_name: entry.extension_name.clone(),
+                            kind: entry.provider.kind.key().to_string(),
+                            items: Vec::new(),
+                            error: Some("fournisseur interrompu".to_string()),
+                        });
+                        continue;
+                    }
+                };
+                results.push(ProviderResultDto {
+                    provider_id: entry.provider.id.clone(),
+                    provider_name: entry.provider.name.clone(),
+                    extension_name: entry.extension_name.clone(),
+                    kind: entry.provider.kind.key().to_string(),
+                    items,
+                    error: None,
+                });
+            }
+        });
+        Ok(ExtendedMetadataDto { providers: results })
+    })
+    .await
 }
 
 /// Lance une sauvegarde planifiée tout de suite, avec les réglages courants.
@@ -1337,6 +1482,7 @@ pub async fn extensions_refresh(
                             version: String::new(),
                             site_count: 0,
                             theme_count: 0,
+                            provider_count: 0,
                             fetched_at: 0,
                             stale: true,
                             error: None,

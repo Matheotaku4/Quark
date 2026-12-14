@@ -469,6 +469,7 @@ async function boot() {
   }
   invoke("list_runtimes").then((r) => (app.runtimes = r)).catch(() => (app.runtimes = []));
   setTimeout(() => { loadSystemDeps(); }, 700);
+  if (app.cfg.onboarding_done && !app.cfg.console_mode && !app.data.deck) setTimeout(() => { checkOrphanPrefixes(); }, 1600);
   if (app.cfg.auto_update) invoke("check_update").then((u) => { app.upd = u; renderTop(); }).catch(() => {});
   await listen("quark://session-started", (e) => { app.running.set(e.payload.id, { id: e.payload.id, elapsed: 0, at: Date.now(), label: e.payload.label }); app.view === "library" && renderList(); app.sel === e.payload.id && renderSheet(); });
   await listen("quark://session-stopping", (e) => { const r = app.running.get(e.payload.id); r && (r.stopping = true); app.view === "library" && app.sel === e.payload.id && renderSheet(); });

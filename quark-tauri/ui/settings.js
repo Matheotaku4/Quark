@@ -91,6 +91,7 @@ function tabsDef() {
     appearance: () => [
       card(L("Langue et thème", "Language and theme"), selk("ui_language", L("Langue de l'interface", "Interface language"), app.data.languages.map((l) => [l.id, l.label])),
         `<div class="sw col" data-s="theme thème"><span>${esc(t("settings.theme"))}</span><div class="themes">${app.data.themes.map((th) => `<button class="th${th.id === c.theme ? " on" : ""}" data-theme="${th.id}" style="background:${th.vars.bg};color:${th.vars.text}"><i style="background:${th.vars.accent}"></i>${esc(th.label)}${th.id.startsWith("ext:") ? `<em class="thx">${esc(t("theme.extension"))}</em>` : ""}</button>`).join("")}</div></div>`),
+      card(L("CSS personnalisé", "Custom CSS"), `<p class="hint">${esc(L("Pour utilisateurs avancés : ces règles CSS sont ajoutées après les styles de Quark. 64 Ko maximum.", "For advanced users: these CSS rules are added after Quark's styles. 64 KB maximum."))}</p><textarea id="custom-css-input" class="cssbox" maxlength="65536" spellcheck="false" placeholder=".row.sel { border-color: #ff69b4; }">${esc(c.custom_css || "")}</textarea><div class="foot l"><small class="dim" id="custom-css-count"></small><button class="btn sec sm" id="custom-css-reset">${esc(L("Réinitialiser", "Reset"))}</button><button class="btn sm" id="custom-css-apply">${esc(L("Appliquer", "Apply"))}</button></div>`),
       card(L("Démarrage", "Startup"), selk("start_page", L("Page d'ouverture", "Startup page"), [["home", t("x.home")], ["library", t("nav.library")], ["store", t("x.store")], ["my_games", t("x.mygames")]])),
       card(t("nav.library"), selk("view", L("Affichage", "Layout"), [["list", L("Liste", "List")], ["grid", L("Grille", "Grid")]]), swk("ui_compact", t("settings.compact"), t("settings.compactHint")),
         selk("game_actions", L("Boutons d'action du jeu", "Game action buttons"), [["top_right", L("En haut à droite", "Top right")], ["beside_play", L("À côté de Jouer", "Beside Play")]])),
@@ -143,7 +144,7 @@ function tabsDef() {
     providers: () => [providersSettings()],
     extensions: () => [extensionsSettings()],
     stats: () => [renderStats()],
-    disk: () => [card(L("Espace disque", "Disk usage"), `<div id="disk"><button class="btn sm" id="disk-go">${esc(L("Analyser", "Analyze"))}</button></div>`), `<div id="maint"></div>`],
+    disk: () => [card(L("Espace disque", "Disk usage"), `<button class="btn sm" id="disk-go">${esc(L("Analyser", "Analyze"))}</button><div id="disk"></div>`), `<div id="maint"></div>`],
     about: () => [card(t("settings.about"), `<div class="kv"><span>${esc(t("settings.version"))}</span><b>${esc(app.data.version)}</b></div>${app.data.memoryMb ? `<div class="kv"><span>${esc(t("settings.memory"))}</span><b>${app.data.memoryMb} MB</b></div>` : ""}<div class="kv"><span>${esc(t("settings.configPath"))}</span><b class="path">${esc(app.data.configPath)}</b></div><div class="kv"><span>${esc(t("settings.dataDir"))}</span><b class="path">${esc(app.data.dataDir)}</b></div>${app.data.demo ? `<div class="kv"><span>${esc(t("settings.demo"))}</span><b>✓</b></div>` : ""}`,
       swk("auto_update", L("Vérifier les mises à jour au démarrage", "Check for updates at startup")),
       `<div class="foot l"><button class="btn sec sm" id="ab-upd">${esc(t("x.updates"))}</button><button class="btn sec sm" data-open="${esc(app.data.configPath)}">${esc(t("settings.openFolder"))}</button><button class="btn sec sm" id="ab-reload">${esc(t("settings.reload"))}</button><button class="btn sec sm" id="ab-guide">${esc(L("Revoir le guide", "Review the guide"))}</button><button class="btn sec sm" data-open="https://github.com/Matheotaku4/Quark">GitHub</button></div>`),
@@ -162,7 +163,7 @@ function extensionsSettings() {
   const list = app.data.extensions || [];
   const cards = list.map((ext) => {
     const name = ext.name || ext.id || t("ext.unknown");
-    const meta = [ext.version, t("ext.sites", { n: ext.siteCount || 0 }), ext.themeCount ? t("ext.themes", { n: ext.themeCount }) : ""].filter(Boolean).join(" · ");
+    const meta = [ext.version, t("ext.sites", { n: ext.siteCount || 0 }), ext.themeCount ? t("ext.themes", { n: ext.themeCount }) : "", ext.providerCount ? L("{n} fournisseurs de métadonnées", "{n} metadata providers").replace("{n}", ext.providerCount) : ""].filter(Boolean).join(" · ");
     const updated = ext.fetchedAt ? t("ext.updated", { date: extensionDate(ext.fetchedAt) }) : "";
     return `<div class="extcard">
       <div class="exthead"><div><b>${esc(name)}</b><small>${esc(meta)}</small></div>
@@ -218,12 +219,57 @@ function maintCheckModal(checks) {
   $("#ok").onclick = closeModal;
 }
 
+function orphanSize(bytes) {
+  const fr = app.lang === "fr", fmt = (value) => (fr ? value.replace(".", ",") : value);
+  if (bytes >= 1073741824) return `${fmt((bytes / 1073741824).toFixed(1))} ${fr ? "Go" : "GB"}`;
+  return `${Math.max(1, Math.round(bytes / 1048576))} ${fr ? "Mo" : "MB"}`;
+}
+
+function orphanAge(days) {
+  return L("il y a {n} j", "{n} days old").replace("{n}", days ?? 0);
+}
+
+function orphanConfirmModal(title, entries, onDone) {
+  const total = entries.reduce((sum, item) => sum + (item.bytes || 0), 0);
+  modal(`<h2>${esc(title)}</h2><p class="hint">${esc(L("Ces dossiers ne sont utilisés par aucun jeu. Vérifie la liste avant de supprimer : l'action est définitive.", "No game uses these folders. Check the list before deleting: this cannot be undone."))}</p>
+    <div class="orphanlist">${entries.map((p) => `<div class="orphanrow"><b class="path">${esc(p.path)}</b><small>${esc(p.human)} · ${esc(orphanAge(p.ageDays))}</small></div>`).join("")}</div>
+    <div class="kv"><span>${esc(L("Espace libéré", "Space freed"))}</span><b>${esc(orphanSize(total))}</b></div>
+    <div class="foot"><button class="btn sec" data-act="close">${esc(t("add.cancel"))}</button><button class="btn red" id="orphan-confirm">${esc(L("Supprimer ({n})", "Delete ({n})").replace("{n}", entries.length))}</button></div>`, true);
+  if (typeof QuarkDeck !== "undefined") QuarkDeck.refocus();
+  $("#orphan-confirm").onclick = () => run(async () => {
+    const button = $("#orphan-confirm");
+    if (button) button.disabled = true;
+    let removed = 0, freed = 0;
+    for (const entry of entries) {
+      try { freed += await invoke("maintenance_remove_prefix", { path: entry.path }); removed += 1; } catch (error) { debugError("nettoyage", error); }
+    }
+    closeModal();
+    toast(L("{n} préfixe(s) supprimé(s), {size} libérés.", "{n} prefix(es) deleted, {size} freed.").replace("{n}", removed).replace("{size}", orphanSize(freed)));
+    if (onDone) await onDone();
+  });
+}
+
+async function checkOrphanPrefixes() {
+  try {
+    if (document.querySelector("#modal .modal")) return;
+    const report = await invoke("maintenance_report");
+    const olds = (report.prefixes || []).filter((p) => p.old);
+    if (!olds.length) return;
+    const key = "quark.orphans." + olds.map((p) => p.path).join("|");
+    try { if (sessionStorage.getItem(key)) return; sessionStorage.setItem(key, "1"); } catch {}
+    const refresh = async () => { const dg = $("#disk-go"); if (dg) dg.click(); };
+    orphanConfirmModal(L("Vieux préfixes orphelins détectés", "Old orphan prefixes found"), olds, refresh);
+  } catch {}
+}
+
 function renderMaintenance(m) {
-  const prefix = (p) => `<div class="maintrow"><div><b class="path">${esc(p.path)}</b><small>${esc(p.human)}</small></div><button class="btn red sm" data-maint-prefix="${esc(p.path)}">${ic("trash")}${esc(t("maint.deletePrefix"))}</button></div>`;
+  const prefix = (p) => `<div class="maintrow"><div><b class="path">${esc(p.path)}</b><small>${esc(p.human)} · ${esc(orphanAge(p.ageDays))}${p.old ? " · " + esc(L("ancien", "old")) : ""}</small></div><button class="btn red sm" data-maint-prefix="${esc(p.path)}">${ic("trash")}${esc(t("maint.deletePrefix"))}</button></div>`;
   const cache = (c) => `<div class="maintrow"><div><b>${esc(c.name)}</b><small>${esc(c.human)} · ${esc(c.path)}</small></div><button class="btn red sm" data-maint-cache="${esc(c.id)}">${ic("trash")}${esc(t("maint.clearCache"))}</button></div>`;
   const missing = (g) => `<div class="maintrow"><div><b>${esc(g.name)}</b><small>${esc(g.reason)}</small></div><button class="btn sec sm" data-maint-verify="${esc(g.id)}">${ic("search")}${esc(t("maint.verify"))}</button></div>`;
+  const oldOnes = (m.prefixes || []).filter((p) => p.old);
+  const oldRow = oldOnes.length ? `<div class="maintold"><span>${esc(L("Vieux préfixes orphelins (30 jours et plus) : {n}", "Old orphan prefixes (30 days and older): {n}").replace("{n}", oldOnes.length))}</span><button class="btn red sm" id="maint-clean-old">${ic("trash")}${esc(L("Nettoyer les anciens", "Clean up old ones"))}</button></div>` : "";
   return `<div class="card"><h3>${esc(t("maint.title"))}</h3><div class="kv"><span>${esc(L("Espace récupérable", "Reclaimable space"))}</span><b>${esc(m.human)}</b></div>
-    <h4>${esc(t("maint.orphans"))}</h4>${m.prefixes.map(prefix).join("") || `<div class="dim">${esc(t("maint.noOrphans"))}</div>`}
+    <h4>${esc(t("maint.orphans"))}</h4>${oldRow}${m.prefixes.map(prefix).join("") || `<div class="dim">${esc(t("maint.noOrphans"))}</div>`}
     <h4>${esc(t("maint.missing"))}</h4>${m.missing.map(missing).join("") || `<div class="dim">${esc(t("maint.noMissing"))}</div>`}
     <h4>${esc(t("maint.caches"))}</h4>${m.caches.map(cache).join("") || `<div class="dim">${esc(t("maint.noCaches"))}</div>`}</div>`;
 }
@@ -304,6 +350,21 @@ function nexusKeyModal() {
 
 function bindSettings() {
   const root = $("#sheet");
+  const cssInput = $("#custom-css-input");
+  if (cssInput) {
+    const count = $("#custom-css-count");
+    const paintCount = () => { if (count) count.textContent = L("{n} caractères sur 65 536", "{n} characters of 65,536").replace("{n}", cssInput.value.length); };
+    paintCount();
+    cssInput.oninput = paintCount;
+    const applyCss = () => run(async () => {
+      if (cssInput.value.length > 65536) return toast(L("CSS personnalisé trop long : 64 Ko maximum.", "Custom CSS too long: 64 KB maximum."), true);
+      await cfgSet({ custom_css: cssInput.value });
+      toast(t("toast.saved"));
+    });
+    const cssApply = $("#custom-css-apply"); cssApply && (cssApply.onclick = applyCss);
+    cssInput.addEventListener("blur", () => { if ((app.cfg.custom_css || "") !== cssInput.value && cssInput.value.length <= 65536) applyCss(); });
+    const cssReset = $("#custom-css-reset"); cssReset && (cssReset.onclick = () => run(async () => { cssInput.value = ""; paintCount(); await cfgSet({ custom_css: "" }); toast(L("CSS personnalisé réinitialisé.", "Custom CSS reset.")); }));
+  }
   bindModel(root, app.cfg, (k) => {
     const top = k.split(".")[0], patch = { [top]: app.cfg[top] };
     run(() => cfgSet(patch)).then(() => { if (k === "sgdb_api_key" || k === "rawg_api_key" || k === "igdb_client_id" || k === "igdb_client_secret" || k === "nexus_api_key") clearCaches(); if (k === "nexus_api_key") app.mods = { id: null, loading: false, report: null, error: null }; if (k === "tray_icon" || k === "ui_language" || k === "start_at_login") invoke("tray_visibility", { visible: !!app.cfg.tray_icon || !!app.cfg.start_at_login }).catch(() => toast(t("x.trayUnavailable"), true)); if (k === "deck_mode") { QuarkDeck.mode(app.cfg.deck_mode); renderTop(); } else if (k === "console_mode") { if (app.cfg.console_mode) app.view = "bigpicture"; QuarkDeck.applyMode(); renderAll(); } else if (k === "ui_language" || k === "ui_compact" || k === "game_actions") { renderAllKeepScroll(); } else if (k === "view") renderTop(); });
@@ -383,14 +444,18 @@ function bindSettings() {
   });
   const wrappedOpen = $("#wrapped-open"); wrappedOpen && (wrappedOpen.onclick = () => run(openWrapped));
   const rr = $("#rt-redo"); rr && (rr.onclick = () => run(async () => { app.runtimes = await invoke("list_runtimes"); renderSheetKeepScroll(); }));
+  const refreshDisk = async () => { const dg = $("#disk-go"); if (dg) dg.click(); };
   const bindMaint = () => {
     const box = $("#maint"); if (!box) return;
-    $$("[data-maint-prefix]", box).forEach((b) => (b.onclick = () => run(async () => {
-      if (!confirm(t("maint.confirmPrefix"))) return;
-      await invoke("maintenance_remove_prefix", { path: b.dataset.maintPrefix });
-      await loadMaint();
-      toast(t("maint.removed"));
-    })));
+    $$("[data-maint-prefix]", box).forEach((b) => (b.onclick = () => {
+      const entry = (app.maintReport?.prefixes || []).find((p) => p.path === b.dataset.maintPrefix) || { path: b.dataset.maintPrefix, human: "", bytes: 0, ageDays: 0 };
+      orphanConfirmModal(L("Supprimer le préfixe orphelin", "Delete orphan prefix"), [entry], refreshDisk);
+    }));
+    const cleanOld = $("#maint-clean-old", box);
+    cleanOld && (cleanOld.onclick = () => {
+      const olds = (app.maintReport?.prefixes || []).filter((p) => p.old);
+      if (olds.length) orphanConfirmModal(L("Nettoyer les vieux préfixes orphelins", "Clean up old orphan prefixes"), olds, refreshDisk);
+    });
     $$("[data-maint-cache]", box).forEach((b) => (b.onclick = () => run(async () => {
       if (!confirm(t("maint.confirmCache"))) return;
       await invoke("maintenance_clear_cache", { id: b.dataset.maintCache });
@@ -403,11 +468,18 @@ function bindSettings() {
   };
   const loadMaint = async () => {
     const box = $("#maint"); if (!box) return;
-    box.innerHTML = renderMaintenance(await invoke("maintenance_report"));
+    const report = await invoke("maintenance_report");
+    app.maintReport = report;
+    box.innerHTML = renderMaintenance(report);
     bindMaint();
   };
-  const dg = $("#disk-go"); dg && (dg.onclick = () => run(async () => { dg.disabled = true; dg.textContent = t("log.loading"); const [d] = await Promise.all([invoke("disk_report"), loadMaint()]), m = Math.max(1, ...d.rows.map((r) => r.bytes));
-    $("#disk").innerHTML = `<div class="kv"><span>Total</span><b>${esc(d.human)}</b></div>` + d.rows.map((r) => `<div class="drow"><div><b>${esc(r.label)}</b><small>${esc(r.detail || r.path)}</small></div><i style="width:${(r.bytes / m) * 140}px"></i><span>${esc(r.human)}</span><button class="ib sm" data-open="${esc(r.path)}">${ic("folder")}</button></div>`).join(""); }));
+  const dg = $("#disk-go"); dg && (dg.onclick = () => run(async () => {
+    dg.disabled = true; dg.textContent = t("log.loading");
+    try {
+      const [d] = await Promise.all([invoke("disk_report"), loadMaint()]), m = Math.max(1, ...d.rows.map((r) => r.bytes));
+      $("#disk").innerHTML = `<div class="kv"><span>Total</span><b>${esc(d.human)}</b></div>` + d.rows.map((r) => `<div class="drow"><div><b>${esc(r.label)}</b><small>${esc(r.detail || r.path)}</small></div><i style="width:${(r.bytes / m) * 140}px"></i><span>${esc(r.human)}</span><button class="ib sm" data-open="${esc(r.path)}">${ic("folder")}</button></div>`).join("");
+    } finally { dg.disabled = false; dg.textContent = L("Analyser", "Analyze"); }
+  }));
   const refreshExtensionData = async () => {
     const data = await invoke("bootstrap_data");
     app.data.extensions = data.extensions || [];
