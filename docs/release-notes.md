@@ -1,31 +1,24 @@
-# Quark 3.1.3 — GOG cloud sync and uninstall fixes
+# Quark 3.1.4 — Choose the GOG save folder
 
 <!-- release-gallery:start -->
 <!-- release-gallery:end -->
 
-## GOG cloud sync no longer stops on a missing save folder
+## GOG cloud saves now have a folder
 
-A GOG game without a chosen save folder now skips cloud sync. Before, the
-launch showed "Synchronisation cloud avant lancement impossible : Choisis
-d'abord un dossier de sauvegarde pour ce jeu GOG", and the same error came
-back after an install. A game that already has a save folder still syncs as
-before.
+The Saves panel on a store game page shows the folder used for cloud sync.
+**Detect** lists the likely folders inside the game prefix: the current folder,
+known GOG folders, then folders whose name matches the game. **Choose…** opens
+a folder picker. Quark saves the choice in the installation, so the launch
+sync, the install sync and the sync after a session use it.
 
-## Uninstall works when the folder is gone
+A new folder resets the gogdl comparison timestamp, so the next sync starts
+from a clean base.
 
-"Remove from library" with "delete the folder" now finishes when the game
-folder no longer exists. The game leaves the library instead of stopping on a
-missing folder.
+## Before the first launch
 
-## The old gogdl.pyz is not used
-
-Quark now runs only the Rust binary in `tools/gogdl`. A successful install
-deletes a leftover `gogdl.pyz`.
-
-## Artwork
-
-The artwork picker shows larger image thumbnails and no longer adds a second
-scrollbar inside the window.
+A game prefix exists only after the first launch. If it is missing, detection
+asks you to launch the game once. Without a folder, GOG cloud sync is skipped
+and the launch still starts.
 
 ## Update
 

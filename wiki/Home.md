@@ -24,6 +24,12 @@ repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
 | **First launch** | **Home** |
 | ![Welcome guide](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/onboarding-en.png) | ![Quark home](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/home-en.png) |
 
+## What's new in 3.1.4
+
+- **GOG save folder.** The game page detects the likely save folders inside
+  the game prefix, or opens a folder picker. Quark saves the choice per
+  installation and uses it for cloud sync.
+
 ## What's new in 3.1.3
 
 - **GOG cloud sync.** A GOG game without a chosen save folder skips cloud sync
