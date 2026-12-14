@@ -12,7 +12,7 @@ API key.
 
 <p align="center"><sub>Home: continue playing, browse the library, launch in one click.</sub></p>
 
-**Version 3.1.5** · **Linux x86_64** · **MIT licence**
+**Version 3.2.0** · **Linux x86_64** · **MIT licence**
 
 **Website:** [matheotaku4.github.io/Quark](https://matheotaku4.github.io/Quark/) ·
 **Documentation:** [GitHub Wiki](https://github.com/Matheotaku4/Quark/wiki) ·
@@ -35,7 +35,28 @@ Russian. Screenshots use English and Steam artwork.
 | **First launch:** language, theme and startup page | **Home:** continue playing and browse the library |
 | ![Welcome guide](docs/images/onboarding-en.png) | ![Quark home page](docs/images/home-en.png) |
 
-## What's new in 3.1.5
+## What's new in 3.2.0
+
+- **Scheduled backups.** A card in **Settings → Saves** copies game saves,
+  Proton prefixes or both daily or weekly to a folder of your choice. It keeps
+  the last copies and removes older ones. **Back up now** runs a copy at once.
+- **Non-Xbox gamepads.** DualSense, DualShock, Switch Pro and other pads are
+  recognized, their name is shown and the button hints match the family. On a
+  Nintendo pad the right button confirms and the bottom button goes back.
+- **Console mode and Big Picture.** Quark can start straight on a full-screen
+  Big Picture home with the last game, recent games and large browse tiles.
+  Everything works from the gamepad, including settings, lists and search with
+  an on-screen AZERTY keyboard. The focus no longer gets stuck on the search
+  field.
+- **System dependencies.** **Settings → About** checks Wine or umu-run,
+  Winetricks, pactl, GStreamer, gamescope, GameMode and MangoHud, and shows the
+  install command for your distribution with a Copy button. A banner warns when
+  an essential tool is missing.
+- **Fixes.** The Saves cards no longer overlap their footer and long paths
+  wrap. New tests cover the save folder and GOG and Epic cloud sync with fake
+  prefixes.
+
+## What's new in 3.2.0
 
 - **Download speed and ETA.** The download queue shows the current speed and
   the estimated time left for every store, even when the store tool does not
@@ -275,27 +296,27 @@ open pages in your browser.
 
 ### AppImage
 
-Download `quark-3.1.5-linux-x86_64.AppImage` and its `.sha256` file from the
+Download `quark-3.2.0-linux-x86_64.AppImage` and its `.sha256` file from the
 [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
 verify and run it:
 
 ```bash
-sha256sum -c quark-3.1.5-linux-x86_64.AppImage.sha256
-chmod +x quark-3.1.5-linux-x86_64.AppImage
-./quark-3.1.5-linux-x86_64.AppImage
+sha256sum -c quark-3.2.0-linux-x86_64.AppImage.sha256
+chmod +x quark-3.2.0-linux-x86_64.AppImage
+./quark-3.2.0-linux-x86_64.AppImage
 ```
 
 Quark updates the AppImage in place from its update dialog, then restarts.
 
 ### Debian package
 
-Download `quark-3.1.5-linux-x86_64.deb` and its `.sha256` file from the
+Download `quark-3.2.0-linux-x86_64.deb` and its `.sha256` file from the
 [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
 verify and install it:
 
 ```bash
-sha256sum -c quark-3.1.5-linux-x86_64.deb.sha256
-sudo apt install ./quark-3.1.5-linux-x86_64.deb
+sha256sum -c quark-3.2.0-linux-x86_64.deb.sha256
+sudo apt install ./quark-3.2.0-linux-x86_64.deb
 quark
 ```
 
@@ -304,12 +325,12 @@ the new `.deb`. The in-app update is disabled for a system package.
 
 ### Flatpak
 
-Download `quark-3.1.5-linux-x86_64.flatpak` and its `.sha256` file, then verify
+Download `quark-3.2.0-linux-x86_64.flatpak` and its `.sha256` file, then verify
 and install it:
 
 ```bash
-sha256sum -c quark-3.1.5-linux-x86_64.flatpak.sha256
-flatpak install --user ./quark-3.1.5-linux-x86_64.flatpak
+sha256sum -c quark-3.2.0-linux-x86_64.flatpak.sha256
+flatpak install --user ./quark-3.2.0-linux-x86_64.flatpak
 flatpak run io.github.matheotaku4.quark
 ```
 
@@ -320,13 +341,13 @@ through `flatpak update`; the in-app update is disabled. Settings live under
 
 ### Release archive
 
-Download `quark-3.1.5-linux-x86_64.tar.gz` and its `.sha256` file from the
+Download `quark-3.2.0-linux-x86_64.tar.gz` and its `.sha256` file from the
 [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
 verify and unpack it:
 
 ```bash
-sha256sum -c quark-3.1.5-linux-x86_64.tar.gz.sha256
-tar -xzf quark-3.1.5-linux-x86_64.tar.gz
+sha256sum -c quark-3.2.0-linux-x86_64.tar.gz.sha256
+tar -xzf quark-3.2.0-linux-x86_64.tar.gz
 ./quark/quark
 ```
 

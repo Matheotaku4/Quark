@@ -24,6 +24,19 @@ repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
 | **First launch** | **Home** |
 | ![Welcome guide](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/onboarding-en.png) | ![Quark home](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/home-en.png) |
 
+## What's new in 3.2.0
+
+- **Scheduled backups.** **Settings → Saves** copies game saves, Proton
+  prefixes or both daily or weekly to a folder of your choice, keeps the last
+  copies and can run a backup at once.
+- **Non-Xbox gamepads.** PlayStation, Nintendo and generic gamepads are
+  recognized with their name and matching button hints.
+- **Console mode and Big Picture.** Quark can start directly on Big Picture,
+  fully playable with a gamepad, including search with an on-screen keyboard.
+- **System dependencies.** **Settings → About** checks Wine or umu-run,
+  Winetricks, pactl, GStreamer, gamescope, GameMode and MangoHud, and shows the
+  install command for your distribution.
+
 ## What's new in 3.1.5
 
 - **Speed and time left.** The download queue shows the current speed and the

@@ -715,6 +715,7 @@ function renderSheet() {
   stopMedia();
   stopMyGames();
   const el = $("#sheet"), v = app.view;
+  if (v === "bigpicture") { el.innerHTML = renderBigPicture(); bindBigPicture(); return; }
   if (v === "settings") { el.innerHTML = renderSettings(); bindSettings(); if (app.stab === "providers") providersLoad().catch(() => {}); return; }
   if (v === "home") { el.innerHTML = renderHome(); providersLoad().catch(() => {}); return; }
   if (v === "store") { el.innerHTML = renderStore(); bindStore(); storeEnter(); return; }

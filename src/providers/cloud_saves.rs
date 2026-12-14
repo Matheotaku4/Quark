@@ -313,6 +313,19 @@ fn sync_gog(
     if !super::gog::GogAdapter::is_logged_in() {
         return Err("Session GOG absente : connecte la boutique dans Paramètres".to_string());
     }
+    run_gog_sync(&adapter, record, path, timestamp, direction, timeout)
+}
+
+/// Partie testable de la synchro GOG : un adaptateur fourni (gogdl réel ou
+/// faux script) exécute `save-sync` dans un dossier de sauvegarde donné.
+fn run_gog_sync(
+    adapter: &super::gog::GogAdapter,
+    record: &ProviderGame,
+    path: &Path,
+    timestamp: Option<i64>,
+    direction: SyncDirection,
+    timeout: Duration,
+) -> Result<SyncReport, String> {
     let args = gog_sync_args(
         path,
         &record.key.product_id,
@@ -745,6 +758,173 @@ mod tests {
             false,
         );
         assert!(!both.iter().any(|arg| arg == "--skip-upload"));
+    }
+
+    fn provider_record(provider: Provider, title: &str, product_id: &str) -> ProviderGame {
+        ProviderGame {
+            key: super::super::model::ProviderGameKey {
+                provider,
+                product_id: product_id.to_string(),
+            },
+            title: title.to_string(),
+            ..ProviderGame::default()
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn synchro_gog_avec_un_faux_prefixe_et_un_faux_gogdl() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = std::env::temp_dir().join(format!(
+            "quark-cloud-gog-{}-{}",
+            std::process::id(),
+            crate::config::now_ts()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        // Faux préfixe GOG : dossier de sauvegarde du jeu dans Documents.
+        let prefix = base.join("gog-prefix");
+        let save_dir = prefix.join("drive_c/users/steamuser/Documents/The Witcher 3");
+        std::fs::create_dir_all(save_dir.join("gamesaves")).unwrap();
+        std::fs::write(save_dir.join("gamesaves/autosave.sav"), b"gerald").unwrap();
+        std::fs::create_dir_all(prefix.join("pfx")).unwrap();
+        std::fs::write(prefix.join("pfx/user.reg"), b"").unwrap();
+
+        // Le dossier est retrouvé par nom dans le préfixe et par le preset.
+        let found = save_candidates("The Witcher 3: Wild Hunt", &prefix);
+        assert!(found.iter().any(|path| path == &save_dir), "{found:?}");
+        let presets = crate::gog_saves::load_presets(&base.join("absent.json"));
+        let candidates = crate::gog_saves::candidates("The Witcher 3", &prefix, None, &presets);
+        assert_eq!(
+            candidates[0].path,
+            save_dir.join("gamesaves"),
+            "{candidates:?}"
+        );
+        assert_eq!(candidates[0].source.key(), "preset");
+        assert!(
+            candidates.iter().any(
+                |candidate| candidate.path == save_dir && candidate.source.key() == "heuristic"
+            )
+        );
+        assert_eq!(wine_prefix_env_path(&prefix), prefix.join("pfx"));
+
+        // Faux gogdl : note ses arguments et imprime un nouvel horodatage.
+        let args_log = base.join("gogdl-args.txt");
+        let executable = base.join("gogdl");
+        std::fs::write(
+            &executable,
+            format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\necho '[INFO] Uploading files'\necho '1700000123.5'\n",
+                args_log.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let adapter = super::super::gog::GogAdapter {
+            executable,
+            auth_config: base.join("auth.json"),
+            timeout: Duration::from_secs(5),
+        };
+        let record = provider_record(Provider::Gog, "The Witcher 3", "1207664643");
+        let report = run_gog_sync(
+            &adapter,
+            &record,
+            &save_dir,
+            Some(42),
+            SyncDirection::Both,
+            Duration::from_secs(5),
+        )
+        .unwrap();
+        assert_eq!(report.timestamp, Some(1_700_000_123));
+        assert_eq!(report.message, "sauvegarde locale envoyée dans le cloud");
+        let logged = std::fs::read_to_string(&args_log).unwrap();
+        let lines: Vec<&str> = logged.lines().collect();
+        assert!(lines.contains(&"--auth-config-path"), "{lines:?}");
+        assert!(lines.contains(&"save-sync"), "{lines:?}");
+        assert!(
+            lines.contains(&save_dir.display().to_string().as_str()),
+            "{lines:?}"
+        );
+        assert!(lines.contains(&"1207664643"), "{lines:?}");
+        assert!(lines.windows(2).any(|w| w == ["--ts", "42"]), "{lines:?}");
+        assert!(
+            lines.windows(2).any(|w| w == ["--platform", "windows"]),
+            "{lines:?}"
+        );
+        assert!(!lines.contains(&"--force-download"), "{lines:?}");
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn dossier_de_sauvegarde_epic_dans_un_faux_prefixe() {
+        let base = std::env::temp_dir().join(format!(
+            "quark-cloud-epic-{}-{}",
+            std::process::id(),
+            crate::config::now_ts()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        // Faux préfixe Epic : racine Proton avec pfx/user.reg.
+        let root = base.join("epic-prefix");
+        let pfx = root.join("pfx");
+        let local_low =
+            pfx.join("drive_c/users/steamuser/AppData/LocalLow/Team Cherry/Hollow Knight");
+        std::fs::create_dir_all(&local_low).unwrap();
+        std::fs::write(local_low.join("user1.dat"), b"chevalier").unwrap();
+        std::fs::write(pfx.join("user.reg"), b"").unwrap();
+        assert_eq!(wine_prefix_env_path(&root), pfx);
+        let found = save_candidates("Hollow Knight", &pfx);
+        assert!(found.iter().any(|path| path == &local_low), "{found:?}");
+        assert!(validate_save_path(&local_low).is_ok());
+
+        // La fiche boutique garde le souvenir du dossier choisi.
+        let record = ProviderGame {
+            custom_save_paths: vec![local_low.clone()],
+            ..provider_record(Provider::Epic, "Hollow Knight", "hollow-knight")
+        };
+        assert_eq!(save_path_for(None, &record), Some(local_low.clone()));
+        // Un réglage explicite de l'installation passe avant la fiche.
+        let mut game = crate::config::Game {
+            name: "Hollow Knight".to_string(),
+            ..crate::config::Game::default()
+        };
+        let chosen = base.join("saves-choisies");
+        std::fs::create_dir_all(&chosen).unwrap();
+        game.installations.push(crate::config::Installation {
+            provider: Some(Provider::Epic),
+            product_id: Some("hollow-knight".to_string()),
+            save_path: Some(chosen.display().to_string()),
+            ..crate::config::Installation::default()
+        });
+        assert_eq!(save_path_for(Some(&game), &record), Some(chosen));
+        assert!(!missing_save_path(Provider::Epic, None));
+        assert!(missing_save_path(Provider::Gog, None));
+        assert!(classify_sync_output(Provider::Epic, "Downloading remote savegame", "").is_ok());
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn le_marqueur_de_synchro_epic_est_relu_et_detecte_un_conflit() {
+        let base = std::env::temp_dir().join(format!(
+            "quark-cloud-marker-{}-{}",
+            std::process::id(),
+            crate::config::now_ts()
+        ));
+        let marker = base.join("epic-save-sync/hollow-knight.json");
+        write_marker(&marker, Some(1_700_000_000), Some("manifest-a"));
+        let previous = read_marker(&marker).unwrap();
+        assert_eq!(previous.local, Some(1_700_000_000));
+        assert_eq!(previous.cloud_manifest.as_deref(), Some("manifest-a"));
+        // Rien n'a changé : pas de conflit. Les deux côtés changent : conflit.
+        assert!(!is_conflict(
+            &previous,
+            Some(1_700_000_000),
+            Some("manifest-a")
+        ));
+        assert!(is_conflict(
+            &previous,
+            Some(1_700_000_300),
+            Some("manifest-b")
+        ));
+        let _ = std::fs::remove_dir_all(base);
     }
 
     #[test]

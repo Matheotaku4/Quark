@@ -9,6 +9,82 @@ const secretk = (k, label, hint) => `<div class="fl2" data-s="${esc(label + " " 
 const card = (title, ...rows) => `<div class="card"><h3>${esc(title)}</h3>${rows.join("")}</div>`;
 const STEAM_LANGS = [["english", "English"], ["french", "Français"], ["german", "Deutsch"], ["spanish", "Español"], ["portuguese", "Português"], ["italian", "Italiano"], ["russian", "Русский"], ["japanese", "日本語"], ["korean", "한국어"], ["schinese", "简体中文"], ["polish", "Polski"], ["turkish", "Türkçe"]];
 
+function autoBackupCard() {
+  const c = app.cfg;
+  const last = c.auto_backup_last ? new Date(c.auto_backup_last * 1000).toLocaleString(locale()) : "—";
+  const dir = c.auto_backup_dir || "";
+  const keepOpts = [[1, "1"], [2, "2"], [3, "3"], [4, "4"], [5, "5"], [10, "10"]];
+  return card(L("Sauvegardes planifiées", "Scheduled backups"),
+    `<p class="hint">${esc(L("Copie les sauvegardes détectées ou les préfixes de tes jeux dans un dossier, à la fréquence choisie. Les copies les plus anciennes sont supprimées au-delà du nombre conservé.", "Copies detected game saves or your game prefixes to a folder at the chosen frequency. Older copies are removed beyond the kept count."))}</p>`,
+    swk("auto_backup", L("Activer les sauvegardes planifiées", "Enable scheduled backups")),
+    selk("auto_backup_frequency", L("Fréquence", "Frequency"), [["daily", L("Quotidienne", "Daily")], ["weekly", L("Hebdomadaire", "Weekly")]]),
+    selk("auto_backup_scope", L("Contenu", "Content"), [["saves", L("Sauvegardes des jeux", "Game saves")], ["prefixes", L("Préfixes Proton", "Proton prefixes")], ["both", L("Sauvegardes et préfixes", "Saves and prefixes")]]),
+    textk("auto_backup_dir", L("Dossier de destination", "Destination folder"), L("Vide = dossier de données de Quark (auto-backups).", "Empty = Quark data folder (auto-backups)."), "~/.local/share/quark/auto-backups"),
+    `<div class="foot l"><button class="btn sec sm" id="abk-pick">${ic("folder")}${esc(t("saves.pickFolder"))}</button>${dir ? `<button class="btn sec sm" id="abk-clear">${esc(t("saves.clear"))}</button>` : ""}</div>`,
+    selk("auto_backup_keep", L("Copies conservées", "Copies kept"), keepOpts, "", "data-num"),
+    `<div class="kv"><span>${esc(L("Dernière sauvegarde planifiée", "Last scheduled backup"))}</span><b>${esc(last)}</b></div>`,
+    `<div class="foot l"><button class="btn" id="abk-run">${ic("database")}${esc(L("Sauvegarder maintenant", "Back up now"))}</button></div>`);
+}
+
+function sysdepsCurrentHint(dep) {
+  const family = app.sysdeps?.family || "other";
+  return dep.install.find((hint) => hint.family === family) || dep.install.find((hint) => hint.family === "debian") || dep.install[0];
+}
+
+function renderSysdepsBox() {
+  const report = app.sysdeps;
+  if (!report) return `<div class="dim">${esc(t("log.loading"))}</div>`;
+  const rows = report.dependencies.map((dep) => {
+    const hint = sysdepsCurrentHint(dep);
+    const others = dep.install.filter((item) => item !== hint);
+    return `<div class="sysdep-row ${dep.found ? "ok" : dep.essential ? "missing" : "warn"}">
+      <div class="sysdep-main"><b>${esc(dep.name)}</b><small>${esc(dep.purpose)}</small>${dep.found ? `<code class="sysdep-path">${esc(dep.path || "")}</code>` : ""}</div>
+      <span class="sysdep-state">${esc(dep.found ? L("Installé", "Installed") : dep.essential ? L("Manquant", "Missing") : L("Facultatif manquant", "Optional, missing"))}</span>
+      ${dep.found ? "" : `<div class="sysdep-fix">${hint ? `<code>${esc(hint.command)}</code><button class="btn sec sm" data-copy-dep="${esc(dep.id)}">${esc(L("Copier", "Copy"))}</button>` : ""}${others.length ? `<details><summary>${esc(L("Autres distributions", "Other distributions"))}</summary>${others.map((item) => `<code>${esc(item.command)}</code>`).join("")}</details>` : ""}</div>`}
+    </div>`;
+  }).join("");
+  const intro = L("Détection automatique ({distro}) : {missing} manquante(s), dont {essential} essentielle(s). Les binaires sont cherchés dans le PATH, sans être lancés.", "Automatic check ({distro}): {missing} missing, {essential} essential. Binaries are looked up in PATH without running them.")
+    .replace("{distro}", report.label).replace("{missing}", report.missing).replace("{essential}", report.missingEssential);
+  return `<p class="hint">${esc(intro)}</p><div class="sysdep-list">${rows}</div>`;
+}
+
+function renderSysdepsBanner() {
+  const el = $("#sysdeps-banner");
+  if (!el) return;
+  const report = app.sysdeps;
+  let dismissed = false;
+  try { dismissed = sessionStorage.getItem("quark.sysdeps.dismiss") === "1"; } catch {}
+  if (!report || !report.missingEssential || dismissed) { el.hidden = true; return; }
+  const names = report.dependencies.filter((dep) => !dep.found && dep.essential).map((dep) => dep.name);
+  $(".offline-title", el).textContent = L("Dépendances système manquantes", "Missing system dependencies");
+  $(".offline-hint", el).textContent = `${names.join(", ")} · ${L("Voir le guide d'installation dans À propos.", "See the install guide in About.")}`;
+  const open = $("#sysdeps-open", el);
+  open.textContent = L("Voir", "View");
+  open.onclick = () => { app.stab = "about"; setView("settings"); $("#sysdeps-box")?.scrollIntoView({ block: "center" }); QuarkDeck.refocus(); };
+  $("#sysdeps-dismiss", el).onclick = () => { try { sessionStorage.setItem("quark.sysdeps.dismiss", "1"); } catch {} el.hidden = true; };
+  el.hidden = false;
+}
+
+function paintSysdeps() {
+  const box = $("#sysdeps-box");
+  if (box) {
+    box.innerHTML = renderSysdepsBox();
+    $$("[data-copy-dep]", box).forEach((button) => (button.onclick = () => {
+      const dep = app.sysdeps?.dependencies.find((item) => item.id === button.dataset.copyDep);
+      const hint = dep && sysdepsCurrentHint(dep);
+      if (!hint) return;
+      navigator.clipboard?.writeText(hint.command).then(() => toast(L("Commande copiée.", "Command copied."))).catch(() => toast(L("Copie impossible.", "Copy failed."), true));
+    }));
+  }
+  renderSysdepsBanner();
+}
+
+async function loadSystemDeps() {
+  try { app.sysdeps = await invoke("system_dependencies"); } catch { app.sysdeps = null; }
+  paintSysdeps();
+  return app.sysdeps;
+}
+
 function tabsDef() {
   const c = app.cfg, runtimes = [["", L("Automatique", "Automatic")], ...(app.runtimes || []).map((r) => [r.key, r.name])];
   return {
@@ -18,7 +94,8 @@ function tabsDef() {
       card(L("Démarrage", "Startup"), selk("start_page", L("Page d'ouverture", "Startup page"), [["home", t("x.home")], ["library", t("nav.library")], ["store", t("x.store")], ["my_games", t("x.mygames")]])),
       card(t("nav.library"), selk("view", L("Affichage", "Layout"), [["list", L("Liste", "List")], ["grid", L("Grille", "Grid")]]), swk("ui_compact", t("settings.compact"), t("settings.compactHint")),
         selk("game_actions", L("Boutons d'action du jeu", "Game action buttons"), [["top_right", L("En haut à droite", "Top right")], ["beside_play", L("À côté de Jouer", "Beside Play")]])),
-      card(L("Mode Deck", "Deck mode"), selk("deck_mode", L("Manette et plein écran", "Gamepad and fullscreen"), [["auto", L("Automatique", "Automatic")], ["on", L("Toujours", "Always")], ["off", L("Désactivé", "Disabled")]], L("Auto : Steam Deck, gamescope ou première manette connectée.", "Auto: Steam Deck, gamescope or the first connected gamepad."))),
+      card(L("Mode Deck", "Deck mode"), selk("deck_mode", L("Manette et plein écran", "Gamepad and fullscreen"), [["auto", L("Automatique", "Automatic")], ["on", L("Toujours", "Always")], ["off", L("Désactivé", "Disabled")]], L("Auto : Steam Deck, gamescope ou première manette connectée.", "Auto: Steam Deck, gamescope or the first connected gamepad.")),
+        swk("console_mode", L("Mode console (Big Picture)", "Console mode (Big Picture)"), L("Démarre directement sur l'interface Big Picture, en plein écran, et revient à l'accueil console avec B. La manette est détectée automatiquement (Xbox, DualSense, Switch Pro…).", "Starts directly on the Big Picture interface in fullscreen, and returns to console home with B. The gamepad is detected automatically (Xbox, DualSense, Switch Pro…)."))),
       card(L("Proton", "Proton"), swk("proton_auto_update", L("Mettre à jour Proton au démarrage", "Update Proton at startup"), L("Télécharge les nouvelles versions CachyOS et GE-Proton.", "Downloads new CachyOS and GE-Proton builds."))),
       card(t("debug.title"), swk("debug_logging", t("debug.enable"), t("debug.hint")),
         `<div class="foot l"><button class="btn sec sm" id="dbg-show">${ic("file-text")}${esc(t("debug.log"))}</button><button class="btn sec sm" id="dbg-copy">${esc(t("debug.copy"))}</button><button class="btn sec sm" id="dbg-clear">${esc(t("debug.clear"))}</button></div>`),
@@ -52,6 +129,7 @@ function tabsDef() {
       secretk("nexus_api_key", L("Clé API Nexus Mods (facultative)", "Nexus Mods API key (optional)"), L("Nécessaire pour l'onglet Mods via Nexus. Stockée dans la configuration locale.", "Needed for the Mods tab through Nexus. Stored in the local configuration.")), `<button class="btn sec sm" data-nexus-key>Nexus API</button>`,
       selk("language", L("Langue des métadonnées", "Metadata language"), STEAM_LANGS), textk("country", L("Pays de la boutique", "Store country"), "", "FR", false)), card(L("Cache", "Cache"), `<button class="btn sec sm" data-open="${esc(app.data.dataDir)}">${ic("folder")}${esc(t("settings.openFolder"))}</button>`)],
     saves: () => [
+      autoBackupCard(),
       card(L("Ludusavi", "Ludusavi"),
         `<p class="hint">${esc(t("saves.hint"))}</p>`,
         textk("save_root", t("saves.root"), t("saves.rootHint"), "~/Sauvegardes"),
@@ -69,6 +147,7 @@ function tabsDef() {
     about: () => [card(t("settings.about"), `<div class="kv"><span>${esc(t("settings.version"))}</span><b>${esc(app.data.version)}</b></div>${app.data.memoryMb ? `<div class="kv"><span>${esc(t("settings.memory"))}</span><b>${app.data.memoryMb} MB</b></div>` : ""}<div class="kv"><span>${esc(t("settings.configPath"))}</span><b class="path">${esc(app.data.configPath)}</b></div><div class="kv"><span>${esc(t("settings.dataDir"))}</span><b class="path">${esc(app.data.dataDir)}</b></div>${app.data.demo ? `<div class="kv"><span>${esc(t("settings.demo"))}</span><b>✓</b></div>` : ""}`,
       swk("auto_update", L("Vérifier les mises à jour au démarrage", "Check for updates at startup")),
       `<div class="foot l"><button class="btn sec sm" id="ab-upd">${esc(t("x.updates"))}</button><button class="btn sec sm" data-open="${esc(app.data.configPath)}">${esc(t("settings.openFolder"))}</button><button class="btn sec sm" id="ab-reload">${esc(t("settings.reload"))}</button><button class="btn sec sm" id="ab-guide">${esc(L("Revoir le guide", "Review the guide"))}</button><button class="btn sec sm" data-open="https://github.com/Matheotaku4/Quark">GitHub</button></div>`),
+      card(L("Dépendances système", "System dependencies"), `<div id="sysdeps-box"><div class="dim">${esc(t("log.loading"))}</div></div><div class="foot l"><button class="btn sec sm" id="sysdep-refresh">${ic("refresh")}${esc(L("Vérifier à nouveau", "Check again"))}</button></div>`),
       card(L("Diagnostic", "Diagnostics"), `<p class="hint">${esc(L("Version, session, pilote graphique, outils et état des fournisseurs. Aucun secret n'est inclus.", "Version, session, graphics driver, tools and provider status. No secret is included."))}</p><pre class="logbox diagbox" id="doctor-out">${esc(L("Aucun rapport généré.", "No report generated."))}</pre><div class="foot l"><button class="btn" id="doctor-quick">${ic("down")}${esc(L("Exporter en un clic", "Export in one click"))}</button><button class="btn sec sm" id="doctor-run">${ic("file-text")}${esc(L("Générer le rapport", "Generate report"))}</button><button class="btn sec sm" id="doctor-copy" disabled>${esc(L("Copier", "Copy"))}</button><button class="btn sec sm" id="doctor-save" disabled>${esc(L("Enregistrer", "Save"))}</button></div>`)],
   };
 }
@@ -227,7 +306,7 @@ function bindSettings() {
   const root = $("#sheet");
   bindModel(root, app.cfg, (k) => {
     const top = k.split(".")[0], patch = { [top]: app.cfg[top] };
-    run(() => cfgSet(patch)).then(() => { if (k === "sgdb_api_key" || k === "rawg_api_key" || k === "igdb_client_id" || k === "igdb_client_secret" || k === "nexus_api_key") clearCaches(); if (k === "nexus_api_key") app.mods = { id: null, loading: false, report: null, error: null }; if (k === "tray_icon" || k === "ui_language" || k === "start_at_login") invoke("tray_visibility", { visible: !!app.cfg.tray_icon || !!app.cfg.start_at_login }).catch(() => toast(t("x.trayUnavailable"), true)); if (k === "deck_mode") { QuarkDeck.mode(app.cfg.deck_mode); renderTop(); } else if (k === "ui_language" || k === "ui_compact" || k === "game_actions") { renderAllKeepScroll(); } else if (k === "view") renderTop(); });
+    run(() => cfgSet(patch)).then(() => { if (k === "sgdb_api_key" || k === "rawg_api_key" || k === "igdb_client_id" || k === "igdb_client_secret" || k === "nexus_api_key") clearCaches(); if (k === "nexus_api_key") app.mods = { id: null, loading: false, report: null, error: null }; if (k === "tray_icon" || k === "ui_language" || k === "start_at_login") invoke("tray_visibility", { visible: !!app.cfg.tray_icon || !!app.cfg.start_at_login }).catch(() => toast(t("x.trayUnavailable"), true)); if (k === "deck_mode") { QuarkDeck.mode(app.cfg.deck_mode); renderTop(); } else if (k === "console_mode") { if (app.cfg.console_mode) app.view = "bigpicture"; QuarkDeck.applyMode(); renderAll(); } else if (k === "ui_language" || k === "ui_compact" || k === "game_actions") { renderAllKeepScroll(); } else if (k === "view") renderTop(); });
   });
   $$('[data-k="screenshot_key"]', root).forEach((el) =>
     el.addEventListener("change", () => run(async () => {
@@ -246,6 +325,29 @@ function bindSettings() {
   $$("[data-de]", root).forEach((el) => (el.oninput = () => { app.cfg.default_env[+el.dataset.i][el.dataset.de] = el.value; })); $$("[data-de]", root).forEach((el) => (el.onchange = commitEnv));
   $$("[data-dedel]", root).forEach((b) => (b.onclick = async () => { app.cfg.default_env.splice(+b.dataset.dedel, 1); await commitEnv(); renderSheetKeepScroll(); }));
   const ea = $("#denv-add"); ea && (ea.onclick = () => { (app.cfg.default_env ||= []).push({ name: "", value: "" }); renderSheetKeepScroll(); });
+  const abkPick = $("#abk-pick"); abkPick && (abkPick.onclick = () => run(async () => {
+    const path = await invoke("pick_folder");
+    if (!path) return;
+    await cfgSet({ auto_backup_dir: path });
+    renderSheetKeepScroll();
+    toast(t("toast.saved"));
+  }));
+  const abkClear = $("#abk-clear"); abkClear && (abkClear.onclick = () => run(async () => {
+    await cfgSet({ auto_backup_dir: null });
+    renderSheetKeepScroll();
+    toast(t("toast.saved"));
+  }));
+  const abkRun = $("#abk-run"); abkRun && (abkRun.onclick = () => run(async () => {
+    abkRun.disabled = true;
+    try {
+      const report = await invoke("backup_run_now");
+      app.cfg.auto_backup_last = report.createdAt;
+      renderSheetKeepScroll();
+      toast(L("Sauvegarde terminée : {games} jeux, {files} fichiers.", "Backup finished: {games} games, {files} files.").replace("{games}", report.games).replace("{files}", report.files));
+    } finally { abkRun.disabled = false; }
+  }));
+  const sysdepRefresh = $("#sysdep-refresh"); sysdepRefresh && (sysdepRefresh.onclick = () => run(loadSystemDeps));
+  if ($("#sysdeps-box")) { paintSysdeps(); if (!app.sysdeps) loadSystemDeps(); }
   const pickRoot = $("#sv-pick-root"); pickRoot && (pickRoot.onclick = () => run(async () => {
     const path = await invoke("pick_folder");
     if (!path) return;
