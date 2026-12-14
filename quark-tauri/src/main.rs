@@ -788,6 +788,7 @@ struct InstallationDto {
     source: String,
     exe: String,
     path: Option<String>,
+    save_path: Option<String>,
     installed: bool,
     active: bool,
 }
@@ -1028,6 +1029,7 @@ fn game_dto(
             source: installation.source_label().to_string(),
             exe: installation.exe.clone(),
             path: installation.path.clone(),
+            save_path: installation.save_path.clone(),
             installed: installation.installed,
             active: active.is_some_and(|current| current.id == installation.id),
         })
@@ -4050,6 +4052,9 @@ fn main() {
             extras::rawg_search,
             extras::cloud_sync,
             extras::cloud_conflict_resolve,
+            extras::save_detect,
+            extras::save_set_path,
+            extras::save_clear_path,
             extras::artwork_fetch,
             extras::backfill_artwork,
             profiles::pick_profile_export_path,

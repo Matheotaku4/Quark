@@ -520,6 +520,39 @@ pub fn missing_save_path(provider: Provider, save_path: Option<&Path>) -> bool {
     provider == Provider::Gog && save_path.is_none()
 }
 
+/// Valide un dossier de sauvegarde choisi à la main. Le chemin doit être
+/// absolu, exister, ne pas être le dossier personnel ni une racine système.
+/// Renvoie le chemin canonique à enregistrer.
+pub fn validate_save_path(path: &Path) -> Result<PathBuf, String> {
+    if !path.is_absolute() {
+        return Err("le dossier de sauvegarde doit être absolu".to_string());
+    }
+    let canonical = path
+        .canonicalize()
+        .map_err(|_| "dossier de sauvegarde introuvable".to_string())?;
+    if !canonical.is_dir() {
+        return Err("le dossier de sauvegarde n'est pas un dossier".to_string());
+    }
+    let home = crate::config::home_dir();
+    if canonical == Path::new("/") || canonical == home.canonicalize().unwrap_or(home) {
+        return Err("dossier de sauvegarde trop large".to_string());
+    }
+    const SYSTEM: [&str; 8] = [
+        "/proc",
+        "/sys",
+        "/dev",
+        "/boot",
+        "/etc",
+        "/usr",
+        "/var/lib",
+        "/run/user",
+    ];
+    if SYSTEM.iter().any(|root| canonical.starts_with(root)) {
+        return Err("dossier système refusé".to_string());
+    }
+    Ok(canonical)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -551,6 +584,23 @@ mod tests {
         assert!(cyberpunk[0].ends_with("Cyberpunk 2077"));
 
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn un_dossier_de_sauvegarde_doit_etre_un_dossier_reel() {
+        let root = std::env::temp_dir().join(format!("quark-save-path-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("saves")).unwrap();
+
+        assert!(validate_save_path(Path::new("relatif/saves")).is_err());
+        assert!(validate_save_path(&root.join("absent")).is_err());
+        assert!(validate_save_path(Path::new("/")).is_err());
+        assert!(validate_save_path(Path::new("/etc")).is_err());
+        assert_eq!(
+            validate_save_path(&root.join("saves")).unwrap(),
+            root.join("saves").canonicalize().unwrap()
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

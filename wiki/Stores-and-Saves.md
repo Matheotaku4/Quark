@@ -96,9 +96,11 @@ Quark runs:
 gogdl save-sync <folder> <game-id> --ts <timestamp>
 ```
 
-gogdl requires an explicit folder: choose it on the game page or in **My games →
-Save folder**. The timestamp returned by gogdl is stored with the installation
-and reused for the next comparison. Before a launch Quark adds `--skip-upload`.
+gogdl requires an explicit folder. On the game page, open **Saves** and use
+**Detect** to list the likely folders inside the game prefix, or **Choose…** to
+pick another folder. Quark stores the choice with the installation. The
+timestamp returned by gogdl is stored with the installation and reused for the
+next comparison. Before a launch Quark adds `--skip-upload`.
 
 ### When synchronization happens
 
@@ -178,7 +180,8 @@ no complete command lines and no achievement token.
   client needs no separate installation.
 - **Epic login expired**: connect the account again; the authorization code is
   short-lived.
-- **GOG does not synchronize**: a save folder is required.
+- **GOG does not synchronize**: choose a save folder on the game page with
+  **Saves → Detect** or **Choose…**.
 - **No central folder**: choose one in **Settings → Saves**; an empty value
   disables Ludusavi saves.
 - **Ludusavi missing**: install it from **Stores & tools**, then reopen the

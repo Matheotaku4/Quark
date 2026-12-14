@@ -1,12 +1,22 @@
 "use strict";
 
+/// Dossier de synchronisation cloud de l'installation active, avec détection
+/// dans le préfixe et choix manuel. Les jeux hors boutique n'en ont pas.
+function saveSyncPathRow(g) {
+  if (!["gog", "epic"].includes(g.provider)) return "";
+  const installation = (g.installations || []).find((i) => i.active) || (g.installations || [])[0];
+  const path = installation?.savePath || "";
+  return `<div class="kv"><span>${esc(t("saves.currentPath"))}</span><b class="path">${esc(path || t("saves.notSet"))}</b></div>
+    <div class="foot l"><button class="btn sec sm" id="sv-sync-detect">${ic("search")}${esc(t("saves.detect"))}</button><button class="btn sec sm" id="sv-sync-pick">${ic("folder")}${esc(t("saves.pickFolder"))}</button>${path ? `<button class="btn sec sm" id="sv-sync-clear">${esc(t("saves.clearPath"))}</button>` : ""}</div>`;
+}
+
 function renderSavesPanel(g) {
   const root = (app.cfg.save_root || "").trim();
   const status = app.data.ludusaviInstalled ? t("saves.ludusaviDetected") : t("saves.ludusaviMissing");
   return `<div class="sec0" id="saves"><h3>${esc(t("saves.title"))}</h3>
     <p class="hint">${esc(t("saves.hint"))}</p>
     <div class="kv"><span>${esc(t("saves.root"))}</span><b class="path">${esc(root || t("saves.disabled"))}</b></div>
-    <div class="kv"><span>Ludusavi</span><b>${esc(status)}</b></div>
+    <div class="kv"><span>Ludusavi</span><b>${esc(status)}</b></div>${saveSyncPathRow(g)}
     <div class="foot l"><button class="btn sec sm" id="sv-root-pick">${ic("folder")}${esc(t("saves.pickFolder"))}</button>${root ? `<button class="btn sec sm" id="sv-root-clear">${esc(t("saves.clear"))}</button>` : ""}<button class="btn sec sm" id="sv-cloud">${ic("refresh")}${esc(t("saves.cloud"))}</button></div>
     <div id="sv-out" class="dim">${esc(t("saves.lastOperation"))}</div></div>`;
 }
@@ -25,6 +35,41 @@ function bindSavesPanel(g) {
     await cfgSet({ save_root: null });
     toast(t("toast.saved"));
     renderAll();
+  });
+  const detectSync = $("#sv-sync-detect");
+  if (detectSync) detectSync.onclick = () => run(async () => {
+    const list = await invoke("save_detect", { id: g.id });
+    if (!list.length) { toast(t("saves.detectNone"), true); return; }
+    const sources = { memory: "saves.detectMemory", preset: "saves.detectPreset", heuristic: "saves.detectHeuristic" };
+    modal(`<h2>${esc(t("saves.detectTitle"))}</h2><p class="hint">${esc(t("saves.detectHint"))}</p><div class="viewlist">${list.map((c) => `<div class="viewrow"><div><b>${esc(t(sources[c.source] || c.source))}</b><small>${esc(c.label)}</small><code>${esc(c.path)}</code></div><button class="btn sec sm" data-use="${esc(c.path)}">${esc(t("saves.detectUse"))}</button></div>`).join("")}</div><div class="foot"><button class="btn sec" data-other>${esc(t("saves.detectOther"))}</button><button class="btn sec" data-act="close">${esc(t("x.close"))}</button></div>`, true);
+    $$("[data-use]").forEach((button) => (button.onclick = () => run(async () => {
+      await invoke("save_set_path", { id: g.id, path: button.dataset.use });
+      closeModal();
+      toast(t("toast.saved"));
+      renderSheet();
+    })));
+    $("[data-other]").onclick = () => run(async () => {
+      const path = await invoke("pick_folder");
+      if (!path) return;
+      await invoke("save_set_path", { id: g.id, path });
+      closeModal();
+      toast(t("toast.saved"));
+      renderSheet();
+    });
+  });
+  const pickSync = $("#sv-sync-pick");
+  if (pickSync) pickSync.onclick = () => run(async () => {
+    const path = await invoke("pick_folder");
+    if (!path) return;
+    await invoke("save_set_path", { id: g.id, path });
+    toast(t("toast.saved"));
+    renderSheet();
+  });
+  const clearSync = $("#sv-sync-clear");
+  if (clearSync) clearSync.onclick = () => run(async () => {
+    await invoke("save_clear_path", { id: g.id });
+    toast(t("toast.saved"));
+    renderSheet();
   });
   const cloud = $("#sv-cloud");
   if (cloud) cloud.onclick = () => run(async () => {
