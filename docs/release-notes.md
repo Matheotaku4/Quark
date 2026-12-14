@@ -1,32 +1,30 @@
-# Quark 3.1.2 — GOG install and update fixes
+# Quark 3.1.3 — GOG cloud sync and uninstall fixes
 
 <!-- release-gallery:start -->
 <!-- release-gallery:end -->
 
-## GOG installs finish again
+## GOG cloud sync no longer stops on a missing save folder
 
-Before a new install, Quark now clears the old gogdl manifest. A stale manifest
-made gogdl exit in 0 without downloading anything ("Nothing to do"), and the
-install then failed with "gogdl a terminé sans dossier d'installation complet."
-A new install also works after a failed attempt.
+A GOG game without a chosen save folder now skips cloud sync. Before, the
+launch showed "Synchronisation cloud avant lancement impossible : Choisis
+d'abord un dossier de sauvegarde pour ce jeu GOG", and the same error came
+back after an install. Mounting a save folder still syncs as before.
 
-## GOG updates keep their base
+## Uninstall works when the folder is gone
 
-An update of an existing folder keeps the gogdl manifest, so gogdl patches the
-game instead of downloading it again. Quark deletes the manifest only for a new
-install, or when the recorded folder is gone.
+"Remove from library" with "delete the folder" now finishes when the game
+folder no longer exists. The game leaves the library instead of stopping on a
+missing folder.
 
-## GOG folder detection
+## The old gogdl.pyz is not used
 
-A completed folder stays valid when an old `.gogdl-resume` marker remains.
-Quark also finds the folder through the gogdl state `.gogdl-quarked` when the
-folder was renamed. Folder names with deep levels, empty components, `.` or
-colons are read as gogdl creates them. Files from `gog-support`, the cache and
-the gogdl state are no longer chosen as the game executable.
+Quark now runs only the Rust binary in `tools/gogdl`. A successful install
+deletes a leftover `gogdl.pyz`.
 
-If the message still appears, read `~/.local/share/quark/gog-install.log`. It
-gives the published folder, the expected path, the first subfolders and the end
-of the gogdl output. Tokens and passwords are masked.
+## Artwork
+
+The artwork picker shows larger image thumbnails and no longer adds a second
+scrollbar inside the window.
 
 ## Update
 

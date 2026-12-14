@@ -24,6 +24,16 @@ repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
 | **First launch** | **Home** |
 | ![Welcome guide](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/onboarding-en.png) | ![Quark home](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/home-en.png) |
 
+## What's new in 3.1.3
+
+- **GOG cloud sync.** A GOG game without a chosen save folder skips cloud sync
+  instead of failing before a launch or after an install.
+- **Uninstall.** Removing a game with its folder works when the folder is
+  already gone.
+- **gogdl.** Quark runs only the Rust binary and deletes a leftover
+  `gogdl.pyz`.
+- **Artwork.** Larger thumbnails and a single scrollbar in the artwork picker.
+
 ## What's new in 3.1.2
 
 - **GOG installs finish again.** Quark clears the old gogdl manifest before a

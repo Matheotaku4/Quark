@@ -3,6 +3,23 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [3.1.3] - 2026-12-14
+
+### Corrigé
+
+- **Synchronisation cloud GOG.** Un jeu GOG sans dossier de sauvegarde choisi
+  n'échoue plus avant un lancement ni après une installation. La
+  synchronisation est ignorée et le lancement continue.
+- **Désinstallation.** « Retirer de la bibliothèque » avec la suppression du
+  dossier va au bout quand le dossier a déjà disparu.
+- **gogdl.** Seul le binaire Rust `tools/gogdl` est exécuté. Un ancien
+  `gogdl.pyz` est supprimé après une installation réussie.
+
+### Interface
+
+- **Illustrations.** Les vignettes de résultats sont plus grandes et la fenêtre
+  n'affiche plus deux barres de défilement.
+
 ## [3.1.2] - 2026-12-13
 
 ### Corrigé
