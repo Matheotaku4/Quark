@@ -1,7 +1,22 @@
-# Quark 3.3.1 — Metadata providers, custom CSS and local picks
+# Quark 3.3.2 — Metadata providers, custom CSS and local picks
 
 <!-- release-gallery:start -->
 <!-- release-gallery:end -->
+
+## Fixes in 3.3.2
+
+- **Epic cloud sync timeout:** the 45-second limit before launch now covers the
+  whole sync, conflict preview included, and cancels `epicdl` at the deadline
+  with a one-second grace period. Manual syncs keep a 10-minute cap.
+- **GOG playtime for private profiles:** Quark reads the account's
+  authenticated sessions first (`time_sum` in minutes), which work when the
+  public profile is hidden. The public profile page remains a fallback. The
+  playtime command is restored and an installed GOG or Epic game now shows
+  **Store playtime** on its page.
+- **Custom CSS:** a test locks custom CSS out of exported and imported
+  profiles. The wiki notes that rules can load HTTPS images.
+- **Verification sheets:** `docs/verification/` now covers 3.1.5, 3.2.0,
+  3.3.0, 3.3.1 and 3.3.2, with the manual checks still to run.
 
 ## Fixes in 3.3.1
 

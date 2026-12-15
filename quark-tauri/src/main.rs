@@ -4101,6 +4101,7 @@ fn main() {
             features::steam_preview,
             features::game_link_steam,
             extras::game_achievements,
+            extras::game_playtime,
             extras::game_media,
             extras::game_link_rawg,
             extras::game_metadata_fetch,

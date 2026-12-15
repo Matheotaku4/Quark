@@ -227,7 +227,8 @@ fn sync_epic(
     direction: SyncDirection,
     timeout: Duration,
 ) -> Result<SyncReport, String> {
-    let _ = timeout;
+    // Une seule échéance pour l'aperçu de conflit et la synchro elle-même.
+    let deadline = epic_bridge::SyncDeadline::after(timeout);
     if !epic_bridge::session_present() {
         return Err(
             "compte Epic non connecté : connecte-le dans Paramètres → Boutiques & outils"
@@ -239,7 +240,8 @@ fn sync_epic(
     if direction == SyncDirection::Both
         && let Some(previous) = read_marker(&marker_path)
     {
-        let preview = epic_bridge::preview_saves(product_id, save_path, wine_prefix)?;
+        let preview =
+            epic_bridge::preview_saves(product_id, save_path, wine_prefix, deadline.remaining()?)?;
         if is_conflict(
             &previous,
             preview.local_timestamp,
@@ -256,7 +258,13 @@ fn sync_epic(
         SyncDirection::UploadOnly => CloudDirection::UploadOnly,
         SyncDirection::ForceDownload => CloudDirection::ForceDownload,
     };
-    let outcome = epic_bridge::sync_saves(product_id, save_path, wine_prefix, cloud_direction)?;
+    let outcome = epic_bridge::sync_saves(
+        product_id,
+        save_path,
+        wine_prefix,
+        cloud_direction,
+        deadline.remaining()?,
+    )?;
     write_marker(
         &marker_path,
         outcome.local_timestamp,

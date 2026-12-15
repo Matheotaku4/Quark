@@ -3,6 +3,23 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [3.3.2] - 2026-12-15
+
+### Corrigé
+
+- **Synchro cloud Epic.** Le délai avant lancement (45 s) s'applique maintenant
+  à tout l'appel, aperçu de conflit compris, et annule epicdl à l'échéance
+  (courte grâce d'une seconde). Les synchros manuelles restent plafonnées à
+  10 minutes.
+- **Temps de jeu GOG.** La lecture interroge d'abord les sessions authentifiées
+  du compte (`time_sum`, en minutes), lisibles même avec un profil privé ; la
+  page de profil publique reste un repli. La commande de lecture est rétablie
+  et la fiche d'un jeu GOG ou Epic installé affiche **Temps de jeu boutique**.
+- **CSS personnalisé.** Un test vérifie qu'il n'est ni exporté ni importé par
+  un profil ; le wiki signale que le CSS peut charger des images HTTPS.
+- **Documentation.** Fiches de vérification 3.1.5, 3.2.0, 3.3.0, 3.3.1 et
+  3.3.2 ajoutées, avec les contrôles manuels restants.
+
 ## [3.3.1] - 2026-12-14
 
 ### Corrigé

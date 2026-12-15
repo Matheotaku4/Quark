@@ -862,7 +862,7 @@ fn gameplay_get(url: &str, token: &str) -> Result<reqwest::blocking::Response, S
         .header("X-Gog-Lc", LOCALE)
         .timeout(http_timeout())
         .send()
-        .map_err(|_| "GOG injoignable pendant la lecture des succès".to_string())
+        .map_err(|_| "GOG injoignable pendant la lecture".to_string())
 }
 
 /// Succès d'un jeu, lus avec la session gogdl. `product_id` est l'identifiant
@@ -1016,9 +1016,69 @@ pub fn parse_profile_playtime(html: &str, user_id: &str) -> Result<u64, String> 
     Ok(minutes.saturating_mul(60))
 }
 
-/// Temps de jeu GOG, reconstruit à partir des sessions Galaxy du compte.
-/// Chaque session publie `time` en minutes ; les formes `seconds` et
-/// `duration` sont acceptées au cas où GOG change d'unité.
+/// Lit le temps de jeu sur les sessions authentifiées du compte. Le premier
+/// appel qui répond remplace la page de profil publique.
+fn sessions_playtime(
+    tokens: &GogTokens,
+    product_id: &str,
+    fetch: &mut impl FnMut(&str, &str) -> Result<(u16, String), String>,
+) -> Result<u64, String> {
+    let urls = [
+        format!(
+            "{GAMEPLAY_URL}/games/{product_id}/users/{}/sessions",
+            tokens.user_id
+        ),
+        format!(
+            "{GAMEPLAY_URL}/clients/{product_id}/users/{}/sessions",
+            tokens.user_id
+        ),
+    ];
+    let mut last_error = None;
+    for url in urls {
+        match fetch(&url, &tokens.access_token) {
+            Ok((status, body)) if (200..300).contains(&status) => {
+                match parse_sessions_seconds(&body) {
+                    Ok(seconds) => return Ok(seconds),
+                    Err(error) => last_error = Some(error),
+                }
+            }
+            Ok((401 | 403, _)) => {
+                last_error = Some(
+                    "GOG a refusé la session pour le temps de jeu : reconnecte la boutique \
+                     dans Paramètres → Boutiques & outils"
+                        .to_string(),
+                );
+            }
+            Ok((status, _)) => {
+                last_error = Some(format!("GOG a répondu {status} pour le temps de jeu"));
+            }
+            Err(error) => last_error = Some(error),
+        }
+    }
+    Err(last_error.unwrap_or_else(|| "temps de jeu GOG introuvable".to_string()))
+}
+
+/// Les sessions du compte passent avant la page de profil publique. Si le
+/// profil répond qu'il est privé ou n'est pas joignable, l'erreur des sessions
+/// est plus utile ; un refus de session est conservé tel quel.
+fn resolve_gog_playtime(
+    sessions: Result<u64, String>,
+    profile: impl FnOnce() -> Result<u64, String>,
+) -> Result<u64, String> {
+    match sessions {
+        Ok(seconds) => Ok(seconds),
+        Err(sessions_error) => match profile() {
+            Ok(seconds) => Ok(seconds),
+            Err(error) if error.contains("injoignable") => Err(sessions_error),
+            Err(error) => Err(error),
+        },
+    }
+}
+
+/// Temps de jeu GOG, lu d'abord sur les sessions authentifiées du compte
+/// (`gameplay.gog.com`, `time_sum` en minutes). Cette lecture dépend seulement
+/// du jeton gogdl : elle fonctionne aussi quand le profil public est privé.
+/// La page de profil publique reste un repli pour les comptes plus anciens.
 pub fn gog_playtime(auth_path: &Path, product_id: &str, now: i64) -> Result<u64, String> {
     if product_id.trim().is_empty() {
         return Err("identifiant GOG vide".to_string());
@@ -1031,41 +1091,18 @@ pub fn gog_playtime(auth_path: &Path, product_id: &str, now: i64) -> Result<u64,
                 .to_string(),
         );
     }
-    let urls = [
-        format!(
-            "{GAMEPLAY_URL}/clients/{product_id}/users/{}/sessions",
-            tokens.user_id
-        ),
-        format!(
-            "{GAMEPLAY_URL}/games/{product_id}/users/{}/sessions",
-            tokens.user_id
-        ),
-    ];
-    let mut last_error = match profile_playtime(&tokens, product_id) {
-        Ok(seconds) => return Ok(seconds),
-        Err(error) => error,
-    };
-    for url in urls {
-        let response = gameplay_get(&url, &tokens.access_token)?;
-        if !response.status().is_success() {
-            last_error = match response.status().as_u16() {
-                401 | 403 => {
-                    "GOG a refusé la session pour le temps de jeu : reconnecte la boutique \
-                             dans Paramètres → Boutiques & outils"
-                        .to_string()
-                }
-                status => format!("GOG a répondu {status} pour le temps de jeu"),
-            };
-            continue;
-        }
-        let body = crate::net::text(response, crate::net::MAX_JSON, "temps de jeu GOG")
-            .map_err(|_| "temps de jeu GOG illisible".to_string())?;
-        match parse_sessions_seconds(&body) {
-            Ok(seconds) => return Ok(seconds),
-            Err(error) => last_error = error,
-        }
-    }
-    Err(last_error)
+    let sessions = sessions_playtime(&tokens, product_id, &mut |url, token| {
+        let response = gameplay_get(url, token)?;
+        let status = response.status().as_u16();
+        let body = if (200..300).contains(&status) {
+            crate::net::text(response, crate::net::MAX_JSON, "temps de jeu GOG")
+                .map_err(|_| "temps de jeu GOG illisible".to_string())?
+        } else {
+            String::new()
+        };
+        Ok((status, body))
+    });
+    resolve_gog_playtime(sessions, || profile_playtime(&tokens, product_id))
 }
 
 /// Charge utile d'une session GOG, comme Heroic : début en secondes Unix et
@@ -1112,11 +1149,14 @@ pub fn post_playtime_session(
     }
 }
 
-/// Somme les sessions publiées par GOG. `time` est en minutes ; `seconds` et
-/// `duration` restent acceptés tels quels.
+/// Somme les sessions publiées par GOG. `time` et `time_sum` sont en minutes ;
+/// `seconds` et `duration` restent acceptés tels quels.
 pub fn parse_sessions_seconds(body: &str) -> Result<u64, String> {
     let root: Value =
         serde_json::from_str(body).map_err(|_| "temps de jeu GOG illisible".to_string())?;
+    if let Some(minutes) = root.get("time_sum").and_then(Value::as_u64) {
+        return Ok(minutes.saturating_mul(60));
+    }
     for pointer in ["/total_time", "/totalTime", "/playtime", "/total_playtime"] {
         if let Some(value) = root.pointer(pointer).and_then(Value::as_u64) {
             return Ok(value);
@@ -1307,7 +1347,69 @@ mod tests {
             7200
         );
         assert!(parse_sessions_seconds(r#"{"items":[]}"#).unwrap() == 0);
+        // Réponse agrégée de `gameplay.gog.com` : minutes, lisible avec un
+        // profil privé puisque la requête porte le jeton du compte.
+        assert_eq!(
+            parse_sessions_seconds(r#"{"time_sum":2966}"#).unwrap(),
+            2966 * 60
+        );
+        assert_eq!(parse_sessions_seconds(r#"{"time_sum":0}"#).unwrap(), 0);
         assert!(parse_sessions_seconds(r#"{"autre":1}"#).is_err());
+    }
+
+    #[test]
+    fn la_lecture_gog_des_sessions_utilise_le_jeu_authentifie_avant_le_profil() {
+        let tokens = read_tokens(SESSION).unwrap();
+        let mut seen = Vec::new();
+        let mut fetch = |url: &str, token: &str| {
+            assert_eq!(token, "access-1");
+            seen.push(url.to_string());
+            if url.ends_with("/games/1207664643/users/456/sessions") {
+                Ok((200, r#"{"time_sum": 120}"#.to_string()))
+            } else {
+                Ok((404, String::new()))
+            }
+        };
+        assert_eq!(
+            sessions_playtime(&tokens, "1207664643", &mut fetch).unwrap(),
+            120 * 60
+        );
+        assert_eq!(seen.len(), 1);
+        assert!(seen[0].contains("/games/1207664643/users/456/sessions"));
+    }
+
+    #[test]
+    fn la_lecture_gog_des_sessions_signale_une_session_refusee() {
+        let tokens = read_tokens(SESSION).unwrap();
+        let mut fetch = |_url: &str, _token: &str| Ok((403, String::new()));
+        let error = sessions_playtime(&tokens, "1207664643", &mut fetch).unwrap_err();
+        assert!(error.contains("reconnecte la boutique"), "{error}");
+    }
+
+    #[test]
+    fn le_temps_gog_bascule_sur_le_profil_public_si_les_sessions_manquent() {
+        assert_eq!(
+            resolve_gog_playtime(Err("indisponible".to_string()), || Ok(3600)).unwrap(),
+            3600
+        );
+        assert_eq!(
+            resolve_gog_playtime(Ok(120), || panic!("le profil ne doit pas être lu")).unwrap(),
+            120
+        );
+        assert_eq!(
+            resolve_gog_playtime(Err("sessions".to_string()), || Err(
+                "GOG ne publie pas le temps de jeu sur ce profil".to_string()
+            ))
+            .unwrap_err(),
+            "GOG ne publie pas le temps de jeu sur ce profil"
+        );
+        assert_eq!(
+            resolve_gog_playtime(Err("sessions".to_string()), || Err(
+                "profil GOG injoignable pour le temps de jeu".to_string()
+            ))
+            .unwrap_err(),
+            "sessions"
+        );
     }
 
     #[test]

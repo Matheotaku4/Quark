@@ -15,7 +15,9 @@ contains it. Every change is saved automatically; there is no **Apply** button.
 - **Interface language**: French, English, Spanish, German, Portuguese or Russian, applied immediately.
 - **Theme**: thirteen built-in palettes plus extension themes, applied immediately.
 - **Custom CSS**: up to 64 KB of rules, applied after Quark's styles. **Apply**
-  saves and applies at once; **Reset** removes them.
+  saves and applies at once; **Reset** removes them. Rules never travel in a
+  profile. They can load remote HTTPS images, as covers already do, so paste
+  only rules you trust.
 - **Startup**: startup page (Home, Library, Store, My games).
 - **Library**: list or grid layout, compact interface density and the default game tab.
 - **Home**: carousel sort, automatic advance and interval.

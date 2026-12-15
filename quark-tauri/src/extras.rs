@@ -449,6 +449,18 @@ pub async fn game_achievements(
     ))
 }
 
+#[tauri::command]
+pub async fn game_playtime(state: State<'_, AppState>, id: String) -> Result<u64, String> {
+    let record = {
+        let library = lock(&state.library);
+        provider_record(&library, &id)
+            .ok_or_else(|| "Aucune installation de boutique vérifiée.".to_string())?
+    };
+    tauri::async_runtime::spawn_blocking(move || providers::playtime::fetch(&record.key))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
 struct MediaFetch {
     media: media::GameMedia,
     source: &'static str,
