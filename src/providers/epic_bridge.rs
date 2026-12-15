@@ -21,7 +21,13 @@ use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+/// Message commun aux délais de synchronisation cloud Epic.
+const SYNC_TIMEOUT_ERROR: &str = "délai de synchronisation Epic dépassé";
+/// Après l'expiration, laisse la synchro s'arrêter proprement (écritures en
+/// cours) sans attendre une requête réseau entière.
+const SYNC_CANCEL_GRACE: Duration = Duration::from_secs(1);
 
 struct EpicRuntime {
     runtime: tokio::runtime::Runtime,
@@ -603,35 +609,95 @@ fn save_options(
     }
 }
 
-fn run_sync(engine: &EpicRuntime, options: SaveSyncOptions) -> Result<CloudOutcome, String> {
-    engine
-        .block_on(
+/// Échéance unique d'une synchro cloud Epic, partagée entre l'aperçu de
+/// conflit et la copie.
+#[derive(Clone, Copy)]
+pub struct SyncDeadline(Instant);
+
+impl SyncDeadline {
+    pub fn after(timeout: Duration) -> Self {
+        Self(Instant::now() + timeout)
+    }
+
+    pub fn remaining(self) -> Result<Duration, String> {
+        let left = self.0.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            Err(SYNC_TIMEOUT_ERROR.to_string())
+        } else {
+            Ok(left)
+        }
+    }
+}
+
+/// `epicdl` a des délais par requête, mais aucun plafond global : une grosse
+/// sauvegarde pourrait retarder le lancement de plusieurs minutes. Le délai
+/// couvre l'appel entier ; à l'échéance, le jeton d'annulation est activé et
+/// la synchro dispose d'une courte grâce pour finir proprement.
+async fn run_bounded<F, T>(future: F, cancel: CancelToken, timeout: Duration) -> Result<T, String>
+where
+    F: std::future::Future<Output = Result<T, String>>,
+{
+    if timeout.is_zero() {
+        return Err(SYNC_TIMEOUT_ERROR.to_string());
+    }
+    let mut future = std::pin::pin!(future);
+    match tokio::time::timeout(timeout, future.as_mut()).await {
+        Ok(result) => result,
+        Err(_) => {
+            cancel.cancel();
+            let _ = tokio::time::timeout(SYNC_CANCEL_GRACE, future.as_mut()).await;
+            Err(SYNC_TIMEOUT_ERROR.to_string())
+        }
+    }
+}
+
+fn run_sync(
+    engine: &EpicRuntime,
+    options: SaveSyncOptions,
+    timeout: Duration,
+) -> Result<CloudOutcome, String> {
+    if timeout.is_zero() {
+        return Err(SYNC_TIMEOUT_ERROR.to_string());
+    }
+    let cancel = CancelToken::new();
+    let future_cancel = cancel.clone();
+    let result = engine.block_on(run_bounded(
+        async move {
             engine
                 .provider()
-                .sync_saves(options, Arc::new(|_| {}), CancelToken::new()),
-        )
-        .map(CloudOutcome::from_report)
-        .map_err(friendly)
+                .sync_saves(options, Arc::new(|_| {}), future_cancel)
+                .await
+                .map_err(friendly)
+        },
+        cancel,
+        timeout,
+    ));
+    result.map(CloudOutcome::from_report)
 }
 
 /// Synchronisation cloud. `DownloadOnly` ne remonte jamais la copie locale :
 /// un essai à blanc décide d'abord si le cloud est réellement plus récent.
+/// Le délai est une échéance globale, partagée entre l'aperçu et la copie.
 pub fn sync_saves(
     app_name: &str,
     save_path: Option<&Path>,
     wine_prefix: Option<&Path>,
     direction: CloudDirection,
+    timeout: Duration,
 ) -> Result<CloudOutcome, String> {
+    let deadline = SyncDeadline::after(timeout);
     let engine = engine()?;
     match direction {
         CloudDirection::UploadOnly | CloudDirection::ForceDownload => run_sync(
             engine,
             save_options(app_name, save_path, wine_prefix, direction, false),
+            deadline.remaining()?,
         ),
         CloudDirection::DownloadOnly => {
             let preview = run_sync(
                 engine,
                 save_options(app_name, save_path, wine_prefix, direction, true),
+                deadline.remaining()?,
             )?;
             if preview.action == "download" {
                 run_sync(
@@ -643,6 +709,7 @@ pub fn sync_saves(
                         CloudDirection::ForceDownload,
                         false,
                     ),
+                    deadline.remaining()?,
                 )
             } else {
                 Ok(preview)
@@ -651,6 +718,7 @@ pub fn sync_saves(
         CloudDirection::Both => run_sync(
             engine,
             save_options(app_name, save_path, wine_prefix, direction, false),
+            deadline.remaining()?,
         ),
     }
 }
@@ -660,11 +728,14 @@ pub fn preview_saves(
     app_name: &str,
     save_path: Option<&Path>,
     wine_prefix: Option<&Path>,
+    timeout: Duration,
 ) -> Result<CloudOutcome, String> {
+    let deadline = SyncDeadline::after(timeout);
     let engine = engine()?;
     run_sync(
         engine,
         save_options(app_name, save_path, wine_prefix, CloudDirection::Both, true),
+        deadline.remaining()?,
     )
 }
 
@@ -828,6 +899,40 @@ mod tests {
         assert_eq!(
             converted.capabilities.cloud_saves,
             CapabilityState::Unsupported("none".to_string())
+        );
+    }
+
+    #[test]
+    fn le_budget_de_synchro_expire_a_l_echeance() {
+        assert!(
+            SyncDeadline::after(Duration::from_secs(5))
+                .remaining()
+                .is_ok()
+        );
+        assert_eq!(
+            SyncDeadline::after(Duration::ZERO).remaining().unwrap_err(),
+            SYNC_TIMEOUT_ERROR
+        );
+    }
+
+    #[test]
+    fn le_delai_borne_une_synchro_bloquee_et_renvoie_le_message() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let start = Instant::now();
+        let result: Result<(), String> = runtime.block_on(run_bounded(
+            std::future::pending::<Result<(), String>>(),
+            CancelToken::new(),
+            Duration::from_millis(25),
+        ));
+        assert_eq!(result.unwrap_err(), SYNC_TIMEOUT_ERROR);
+        let elapsed = start.elapsed();
+        assert!(elapsed >= Duration::from_millis(25));
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "arrêt borné : {elapsed:?}"
         );
     }
 

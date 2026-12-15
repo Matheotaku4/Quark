@@ -101,8 +101,9 @@ selection, filters and grouping keep working; the scroll bar still covers the
 whole library.
 
 **History** summarises sessions, shows the last twelve weeks and lists recent
-play sessions. Playtime published by Epic or GOG replaces local playtime when
-the store provides it; Steam Cloud remains managed by Steam.
+play sessions. When Epic or GOG publishes a playtime for an installed store
+game, the game page shows it as **Store playtime** next to the local playtime.
+Steam Cloud remains managed by Steam.
 
 **Customize** replaces or removes the cover, hero, logo and icon from
 SteamGridDB, Steam, the store or a local file. The **Launch** tab holds the

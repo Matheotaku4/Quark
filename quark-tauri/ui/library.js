@@ -265,9 +265,13 @@ function weeks(g) {
   for (const s of g.sessions) { const i = 11 - Math.floor((now - s.start) / 604800); if (i >= 0 && i < 12) w[i] += s.secs; }
   return w;
 }
+function storePlaytimeRow(g) {
+  const secs = (app.cache.playtime || {})[g.id];
+  return secs ? `<div class="kv"><span>${esc(L("Temps de jeu boutique", "Store playtime"))}</span><b>${esc(hm(secs))}</b></div>` : "";
+}
 function renderOverview(g) {
   const live = app.running.has(g.id), row2 = (l, v) => (v ? `<div class="kv"><span>${esc(l)}</span><b>${v}</b></div>` : "");
-  $("#ov").innerHTML = `<h3>${esc(t("x.overview"))}</h3>${row2(t("overview.playtime"), hm(g.playtimeSecs + (live ? elapsed(g.id) : 0)))}${row2(t("overview.lastPlayed"), esc(live ? t("detail.playingNow") : rel(g.lastPlayed)))}
+  $("#ov").innerHTML = `<h3>${esc(t("x.overview"))}</h3>${row2(t("overview.playtime"), hm(g.playtimeSecs + (live ? elapsed(g.id) : 0)))}<div id="store-playtime" style="display:contents">${storePlaytimeRow(g)}</div>${row2(t("overview.lastPlayed"), esc(live ? t("detail.playingNow") : rel(g.lastPlayed)))}
     ${row2(t("x.sessions"), g.sessions.length)}${row2(t("overview.genres"), esc(g.genres.join(" · ")))}${row2(t("overview.developer"), esc(g.developer))}${row2(t("overview.released"), esc(g.released))}${row2(t("overview.source"), esc(srcLabel(g)))}
     ${g.installations.length > 1 ? `<div class="hr"></div><h3>${esc(t("installs.title"))}</h3>${g.installations.map((i) => `<button class="instrow${i.active ? " on" : ""}" data-installation="${esc(i.id)}"><b>${esc(i.label)}</b><small>${esc(i.path || i.exe)}</small></button>`).join("")}` : ""}
     <div class="hr"></div><div id="hltb"><h3 class="blue">HowLongToBeat</h3><div class="dim">…</div></div>`;
@@ -704,7 +708,13 @@ function hltbBar(h, playtimeSecs) {
 }
 
 async function loadExtras(g) {
-  const c = (app.cache.hltb ||= {}), p = (app.cache.pdb ||= {});
+  const c = (app.cache.hltb ||= {}), p = (app.cache.pdb ||= {}), pt = (app.cache.playtime ||= {});
+  if ((g.provider === "gog" || g.provider === "epic") && g.providerProductId && !(g.id in pt)) {
+    invoke("game_playtime", { id: g.id }).then((r) => {
+      if (Number.isFinite(r) && r >= 0) pt[g.id] = r;
+      if (app.sel === g.id) { const sp = $("#store-playtime"); if (sp) sp.innerHTML = storePlaytimeRow(g); }
+    }).catch(() => {});
+  }
   if (!(g.id in c)) { const r = await invoke("fetch_hltb", { title: g.name }).catch(() => null); if (r) c[g.id] = r; }
   if (g.steamAppId && !(g.id in p)) { const r = await invoke("fetch_protondb", { appId: g.steamAppId }).catch(() => null); if (r) p[g.id] = r; }
   if (app.sel !== g.id) return;

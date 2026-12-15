@@ -904,6 +904,29 @@ mod tests {
     }
 
     #[test]
+    fn le_css_personnalise_ne_voyage_pas_dans_un_profil() {
+        let mut source = Library::default();
+        source.settings.custom_css = "body { color: red; }".to_string();
+        let mut profile = Profile::from_library(&source);
+        assert!(!profile.settings.contains_key("custom_css"));
+        // Un profil reçu qui tente d'imposer son CSS est ignoré.
+        profile.settings.insert(
+            "custom_css".to_string(),
+            serde_json::json!("body { display: none; }"),
+        );
+        let mut target = Library::default();
+        target.settings.custom_css = "body { color: blue; }".to_string();
+        profile
+            .apply(
+                &mut target,
+                ImportMode::Replace,
+                ImportCategories::default(),
+            )
+            .unwrap();
+        assert_eq!(target.settings.custom_css, "body { color: blue; }");
+    }
+
+    #[test]
     fn les_reglages_machine_ne_sont_pas_exportes() {
         let mut library = Library::default();
         library.settings.save_root = Some("/home/moi/saves".to_string());

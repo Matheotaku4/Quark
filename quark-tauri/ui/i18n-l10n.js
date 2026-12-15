@@ -30,6 +30,7 @@ const L10N = {
   "Notes": ["Notas", "Notizen", "Notas", "Заметки"],
   "One file holds your settings, game data and a redacted diagnostic report. No secret is included.": ["Un solo archivo contiene tus ajustes, los datos de tus juegos y un informe de diagnóstico censurado. No se incluye ningún secreto.", "Eine Datei enthält deine Einstellungen, Spieldaten und einen geschwärzten Diagnosebericht. Keine Geheimnisse.", "Um único ficheiro contém as tuas definições, os dados dos jogos e um relatório de diagnóstico expurgado. Nenhum segredo é incluído.", "Один файл содержит настройки, данные игр и очищенный отчёт диагностики. Секреты не включаются."],
   "Playtime": ["Tiempo de juego", "Spielzeit", "Tempo de jogo", "Время в игре"],
+  "Store playtime": ["Tiempo de juego de la tienda", "Spielzeit im Shop", "Tempo de jogo da loja", "Время в игре в магазине"],
   "Profile only": ["Solo el perfil", "Nur Profil", "Apenas o perfil", "Только профиль"],
   "Profile exported: {games} games.": ["Perfil exportado: {games} juegos.", "Profil exportiert: {games} Spiele.", "Perfil exportado: {games} jogos.", "Профиль экспортирован: игр — {games}."],
   "Profile from {date} · {games} games · {matched} matched on this machine.": ["Perfil del {date} · {games} juegos · {matched} reconocidos en esta máquina.", "Profil vom {date} · {games} Spiele · {matched} hier gefunden.", "Perfil de {date} · {games} jogos · {matched} reconhecidos nesta máquina.", "Профиль от {date} · игр: {games} · найдено здесь: {matched}."],
