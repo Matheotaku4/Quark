@@ -69,6 +69,10 @@ pub fn recommend(library: &Library, id: &str, limit: usize) -> Vec<Recommendatio
         if other.id == target.id {
             continue;
         }
+        // « ont aussi joué » : un jeu seulement possédé n'a pas sa place ici.
+        if other.playtime_secs == 0 && other.sessions.is_empty() {
+            continue;
+        }
         let genres = key_list(&other.genres);
         let tags = key_list(&other.tags);
         let shared_genres = shared(&target_genres, &genres, &target.genres);
@@ -191,9 +195,10 @@ mod tests {
         a.developer = "Studio Test".to_string();
         let mut b = game("b", "Beta", &["Sport"], &[]);
         b.developer = "studio test".to_string();
+        b.playtime_secs = 60;
         lib.games = vec![a, b];
         let out = recommend(&lib, "a", 4);
         assert_eq!(out.len(), 1);
-        assert_eq!(out[0].score, 1);
+        assert_eq!(out[0].score, 2);
     }
 }

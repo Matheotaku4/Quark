@@ -10,7 +10,8 @@ extension. The extension is data only.
 
 The manifest may describe any public HTTPS site, including sites Quark has
 never seen. Use the generic `json` or `html` driver and describe how to read
-the site yourself.
+the site yourself. A manifest can also declare metadata providers (images,
+descriptions or ratings) instead of, or in addition to, search sites.
 
 ## Preconditions
 
@@ -94,10 +95,30 @@ if not data.get("name") or len(data["name"]) > 80:
     errors.append("invalid name")
 if not data.get("version") or len(data["version"]) > 32:
     errors.append("invalid version")
-sites = data.get("sites")
-if not isinstance(sites, list) or not 1 <= len(sites) <= 64:
-    errors.append("sites must contain 1..64 entries")
+sites = data.get("sites", [])
+providers = data.get("providers", [])
+themes = data.get("themes", [])
+if not sites and not providers and not themes:
+    errors.append("manifest must contain a site, a theme or a provider")
+if not isinstance(sites, list) or len(sites) > 64:
+    errors.append("sites must contain at most 64 entries")
     sites = []
+if not isinstance(providers, list) or len(providers) > 16:
+    errors.append("providers must contain at most 16 entries")
+    providers = []
+for provider in providers:
+    pid = provider.get("id", "")
+    if not re.fullmatch(r"[a-z0-9._-]{1,64}", pid):
+        errors.append(f"invalid provider id: {pid!r}")
+    if not provider.get("name") or len(provider["name"]) > 80:
+        errors.append(f"invalid provider name: {pid}")
+    if provider.get("kind") not in {"image", "description", "rating"}:
+        errors.append(f"invalid provider kind: {pid}")
+    if provider.get("driver") not in {"json", "html"}:
+        errors.append(f"provider driver must be json or html: {pid}")
+    request = provider.get("request", {})
+    if "{query}" not in request.get("url", ""):
+        errors.append(f"provider URL without {{query}}: {pid}")
 seen = set()
 for site in sites:
     sid = site.get("id", "")

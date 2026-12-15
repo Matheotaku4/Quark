@@ -939,6 +939,34 @@ pub fn system_dependencies() -> sysdeps::SystemDepsReport {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct OrphanAgeDto {
+    path: String,
+    age_days: u64,
+    old: bool,
+}
+
+/// Scan léger des préfixes orphelins pour la fenêtre de démarrage : aucun
+/// calcul de taille, donc aucun parcours disque.
+#[tauri::command]
+pub async fn maintenance_orphans_quick(
+    state: State<'_, AppState>,
+) -> Result<Vec<OrphanAgeDto>, String> {
+    let library = lock(&state.library).clone();
+    blocking(move || {
+        Ok(maintenance::orphan_ages(&library)
+            .into_iter()
+            .map(|orphan| OrphanAgeDto {
+                path: orphan.path.display().to_string(),
+                age_days: orphan.age_days,
+                old: orphan.old(),
+            })
+            .collect())
+    })
+    .await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RecoDto {
     id: String,
     name: String,

@@ -79,6 +79,7 @@
     "allow-open-url",
     "allow-patch-game-raw",
     "allow-maintenance-report",
+    "allow-maintenance-orphans-quick",
     "allow-maintenance-clear-cache",
     "allow-maintenance-remove-prefix",
     "allow-game-verify",

@@ -1,7 +1,20 @@
-# Quark 3.3.0 — Metadata providers, custom CSS and local picks
+# Quark 3.3.1 — Metadata providers, custom CSS and local picks
 
 <!-- release-gallery:start -->
 <!-- release-gallery:end -->
+
+## Fixes in 3.3.1
+
+- **Scheduled backups** now run when Quark starts in the notification area only.
+  A scheduled run and **Back up now** run one after the other, and a destination
+  inside a backed-up folder is skipped with a warning instead of copying itself.
+- **Orphan prefix check at startup** reads names and ages only, without
+  measuring folder sizes. Sizes stay in **Settings → Disk**, on demand.
+- **Orphan deletion** refuses a folder that does not look like a Wine prefix.
+- **Extended metadata** truncates long descriptions and limits image URLs.
+- **Recommendations** only suggest games you have already played.
+- **Docs:** the extension guide covers metadata providers, and the Settings
+  wiki page covers custom CSS, scheduled backups and orphan cleanup.
 
 ## Metadata providers in extensions
 
