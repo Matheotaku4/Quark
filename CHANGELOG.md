@@ -3,6 +3,26 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [3.3.1] - 2026-12-14
+
+### Corrigé
+
+- **Sauvegardes planifiées.** Le planificateur tourne aussi quand Quark démarre
+  seulement dans la zone de notification. Deux sauvegardes simultanées
+  (planifiée et manuelle) passent l'une après l'autre. Une destination placée
+  dans un dossier sauvegardé est ignorée avec un avertissement au lieu de se
+  copier elle-même.
+- **Préfixes orphelins.** Le contrôle de démarrage lit seulement le nom et
+  l'âge des dossiers, sans calculer leur taille : les tailles restent dans
+  l'onglet Disque, à la demande. La suppression refuse un dossier qui ne
+  ressemble pas à un préfixe Wine.
+- **Métadonnées étendues.** Les descriptions sont limitées à 2 000 caractères
+  et les images à des URL HTTPS de 2 048 caractères au plus.
+- **Recommandations.** Seuls les jeux déjà joués sont proposés.
+- **Documentation.** Le guide des extensions décrit les fournisseurs de
+  métadonnées et la page Réglages du wiki couvre le CSS personnalisé, les
+  sauvegardes planifiées et le nettoyage des orphelins.
+
 ## [3.3.0] - 2026-12-14
 
 ### Ajouté

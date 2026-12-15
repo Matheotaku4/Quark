@@ -232,8 +232,8 @@ function orphanAge(days) {
 function orphanConfirmModal(title, entries, onDone) {
   const total = entries.reduce((sum, item) => sum + (item.bytes || 0), 0);
   modal(`<h2>${esc(title)}</h2><p class="hint">${esc(L("Ces dossiers ne sont utilisés par aucun jeu. Vérifie la liste avant de supprimer : l'action est définitive.", "No game uses these folders. Check the list before deleting: this cannot be undone."))}</p>
-    <div class="orphanlist">${entries.map((p) => `<div class="orphanrow"><b class="path">${esc(p.path)}</b><small>${esc(p.human)} · ${esc(orphanAge(p.ageDays))}</small></div>`).join("")}</div>
-    <div class="kv"><span>${esc(L("Espace libéré", "Space freed"))}</span><b>${esc(orphanSize(total))}</b></div>
+    <div class="orphanlist">${entries.map((p) => `<div class="orphanrow"><b class="path">${esc(p.path)}</b><small>${p.human ? `${esc(p.human)} · ` : ""}${esc(orphanAge(p.ageDays))}</small></div>`).join("")}</div>
+    ${total > 0 ? `<div class="kv"><span>${esc(L("Espace libéré", "Space freed"))}</span><b>${esc(orphanSize(total))}</b></div>` : ""}
     <div class="foot"><button class="btn sec" data-act="close">${esc(t("add.cancel"))}</button><button class="btn red" id="orphan-confirm">${esc(L("Supprimer ({n})", "Delete ({n})").replace("{n}", entries.length))}</button></div>`, true);
   if (typeof QuarkDeck !== "undefined") QuarkDeck.refocus();
   $("#orphan-confirm").onclick = () => run(async () => {
@@ -252,8 +252,8 @@ function orphanConfirmModal(title, entries, onDone) {
 async function checkOrphanPrefixes() {
   try {
     if (document.querySelector("#modal .modal")) return;
-    const report = await invoke("maintenance_report");
-    const olds = (report.prefixes || []).filter((p) => p.old);
+    const report = await invoke("maintenance_orphans_quick");
+    const olds = (report || []).filter((p) => p.old).map((p) => ({ ...p, bytes: 0, human: "" }));
     if (!olds.length) return;
     const key = "quark.orphans." + olds.map((p) => p.path).join("|");
     try { if (sessionStorage.getItem(key)) return; sessionStorage.setItem(key, "1"); } catch {}

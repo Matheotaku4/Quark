@@ -281,8 +281,21 @@ pub fn prune(root: &Path, keep: usize) -> Vec<PathBuf> {
     removed
 }
 
+/// Une seule sauvegarde à la fois : le planificateur et le bouton manuel
+/// partagent le même dossier temporaire et la même destination.
+static RUN_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn is_within(parent: &Path, child: &Path) -> bool {
+    let parent = parent
+        .canonicalize()
+        .unwrap_or_else(|_| parent.to_path_buf());
+    let child = child.canonicalize().unwrap_or_else(|_| child.to_path_buf());
+    child != parent && child.starts_with(&parent)
+}
+
 /// Exécute une sauvegarde planifiée. `now` est l'horodatage de l'instantané.
 pub fn execute(settings: &Settings, games: &[Game], now: i64) -> Result<BackupReport, String> {
+    let _run = RUN_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     let root = destination(settings);
     std::fs::create_dir_all(&root)
         .map_err(|error| format!("Dossier de sauvegarde planifiée non créé : {error}"))?;
@@ -320,6 +333,13 @@ pub fn execute(settings: &Settings, games: &[Game], now: i64) -> Result<BackupRe
             if with_saves {
                 let dirs = save_dirs(game, settings, &presets);
                 for (index, dir) in dirs.iter().enumerate() {
+                    if is_within(dir, &root) {
+                        report.warnings.push(format!(
+                            "{} : la destination est dans le dossier sauvegardé, copie ignorée",
+                            game.name
+                        ));
+                        continue;
+                    }
                     let label = dir
                         .file_name()
                         .map(|name| safe_component(&name.to_string_lossy()))
@@ -346,6 +366,13 @@ pub fn execute(settings: &Settings, games: &[Game], now: i64) -> Result<BackupRe
             if with_prefixes {
                 let prefixes = game_prefixes(game, settings);
                 for (index, prefix) in prefixes.iter().enumerate() {
+                    if is_within(prefix, &root) {
+                        report.warnings.push(format!(
+                            "{} : la destination est dans le préfixe, archive ignorée",
+                            game.name
+                        ));
+                        continue;
+                    }
                     let file_name = if index == 0 {
                         format!("{game_key}.tar.gz")
                     } else {
@@ -496,6 +523,17 @@ mod tests {
             names.iter().any(|name| name.ends_with("slot1.sav")),
             "{names:?}"
         );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn une_destination_dans_un_dossier_sauvegarde_est_detectee() {
+        let root = temp_root("dest-inside");
+        let source = root.join("saves");
+        let destination = source.join("auto-backups");
+        std::fs::create_dir_all(&destination).unwrap();
+        assert!(is_within(&source, &destination));
+        assert!(!is_within(&destination, &source));
         let _ = std::fs::remove_dir_all(root);
     }
 

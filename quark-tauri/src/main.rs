@@ -4048,6 +4048,7 @@ fn main() {
             features::winetricks_status,
             features::winetricks_run,
             features::maintenance_report,
+            features::maintenance_orphans_quick,
             features::game_recommendations,
             features::game_metadata_extended,
             features::system_dependencies,
@@ -4170,9 +4171,9 @@ fn main() {
             }
             spawn_monitor(app.handle().clone());
             gamepad::spawn(app.handle().clone());
-            if !tray_only {
-                spawn_scheduled_backups(app.handle().clone());
-            }
+            // Les sauvegardes planifiées tournent aussi quand Quark démarre
+            // seulement dans la zone de notification.
+            spawn_scheduled_backups(app.handle().clone());
             Ok(())
         })
         .build(tauri::generate_context!())

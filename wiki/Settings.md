@@ -14,6 +14,8 @@ contains it. Every change is saved automatically; there is no **Apply** button.
 
 - **Interface language**: French, English, Spanish, German, Portuguese or Russian, applied immediately.
 - **Theme**: thirteen built-in palettes plus extension themes, applied immediately.
+- **Custom CSS**: up to 64 KB of rules, applied after Quark's styles. **Apply**
+  saves and applies at once; **Reset** removes them.
 - **Startup**: startup page (Home, Library, Store, My games).
 - **Library**: list or grid layout, compact interface density and the default game tab.
 - **Home**: carousel sort, automatic advance and interval.
@@ -79,6 +81,9 @@ local file.
 - **Ludusavi save folder** (`save_root`): the central folder for backups. Empty
   disables Ludusavi saves and shows a banner in the library.
 - **Ludusavi status**: detected or missing, with a direct install action.
+- **Scheduled backups**: daily or weekly copies of game saves, Proton prefixes
+  or both to a folder, with a number of copies to keep. **Back up now** runs a
+  copy at once.
 - **Automatic backups**: Quark writes the per-game Ludusavi configuration and
   launches through `ludusavi wrap`, before and after the session.
 - **Fallback**: if the wrapper fails, Quark runs a direct backup and reports a
@@ -131,8 +136,10 @@ See [Stores and saves](Stores-and-Saves).
 - Paste a public HTTPS manifest URL to enable multi-site search.
 - Each extension lists its sites; **Refresh** fetches it again and **Remove**
   deletes it.
-- Extensions can also add themes. Quark installs none by default and never
-  downloads a file from a search site.
+- Extensions can also add themes and metadata providers (images, descriptions
+  or ratings). Provider results appear in **Extended metadata** on the game
+  page. Quark installs none by default and never downloads a file from a search
+  site.
 
 See [Library and views](Library-and-Views#download-sites) for the search
 dialog.
@@ -161,9 +168,10 @@ Background measurement of:
 - update archives;
 - game folders.
 
-The measurement can take time on a large library. It deletes nothing and offers
-no automatic cleanup: the folder button opens the location so you can decide
-what to remove.
+The measurement can take time on a large library. **Orphan prefixes** lists the
+prefixes no game uses, with their size and age. Prefixes older than 30 days
+open a confirmation window at startup; **Clean up old ones** and the per-prefix
+button also ask for confirmation. Nothing is deleted without it.
 
 ## About
 

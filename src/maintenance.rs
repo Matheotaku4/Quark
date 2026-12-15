@@ -114,6 +114,57 @@ pub fn orphan_prefixes(lib: &Library) -> Vec<PrefixInfo> {
     orphan_prefixes_in(&config::prefix_root(), lib)
 }
 
+#[derive(Debug, Clone)]
+pub struct OrphanAge {
+    pub path: PathBuf,
+    pub age_days: u64,
+}
+
+impl OrphanAge {
+    pub fn old(&self) -> bool {
+        self.age_days >= ORPHAN_OLD_DAYS
+    }
+}
+
+/// Liste les préfixes orphelins sans calculer leur taille : le démarrage ne
+/// parcourt pas des gigaoctets. Les tailles restent calculées dans l'onglet
+/// Disque, à la demande.
+pub fn orphan_ages_in(root: &Path, lib: &Library) -> Vec<OrphanAge> {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return Vec::new();
+    };
+    let referenced: Vec<PathBuf> = referenced_prefixes(lib)
+        .iter()
+        .map(|p| canonical(p))
+        .collect();
+    let now = config::now_ts();
+    entries
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            let metadata = entry.metadata().ok()?;
+            if metadata.file_type().is_symlink() || !metadata.is_dir() {
+                return None;
+            }
+            if referenced.contains(&canonical(&path)) {
+                return None;
+            }
+            let modified = metadata
+                .modified()
+                .ok()
+                .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|duration| duration.as_secs() as i64)
+                .unwrap_or(now);
+            let age_days = u64::try_from(now.saturating_sub(modified) / 86_400).unwrap_or(0);
+            Some(OrphanAge { path, age_days })
+        })
+        .collect()
+}
+
+pub fn orphan_ages(lib: &Library) -> Vec<OrphanAge> {
+    orphan_ages_in(&config::prefix_root(), lib)
+}
+
 pub fn missing_games(lib: &Library) -> Vec<MissingGame> {
     let settings = Settings::default();
     let mut missing = Vec::new();
@@ -271,6 +322,14 @@ pub fn remove_prefix_in(root: &Path, lib: &Library, path: &Path) -> Result<u64, 
     if target.parent() != Some(root.as_path()) {
         return Err("Ce dossier n'est pas un préfixe géré par Quark.".to_string());
     }
+    // Un dossier utilisateur posé par erreur dans la racine ne doit jamais
+    // partir : seuls les préfixes Wine reconnus sont supprimés.
+    if !target.join("drive_c").is_dir()
+        && !target.join("user.reg").is_file()
+        && !target.join("pfx").is_dir()
+    {
+        return Err("Ce dossier ne ressemble pas à un préfixe Wine.".to_string());
+    }
     if std::fs::symlink_metadata(path)
         .map(|metadata| metadata.file_type().is_symlink())
         .unwrap_or(false)
@@ -353,6 +412,20 @@ mod tests {
                 .any(|item| item.reason.contains("Préfixe Wine incomplet"))
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn un_dossier_ordinaire_dans_la_racine_n_est_pas_supprime() {
+        let root = std::env::temp_dir().join(format!("quark-maint-safe-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let ordinary = root.join("documents-perso");
+        std::fs::create_dir_all(&ordinary).unwrap();
+        let lib = Library::default();
+        let error = remove_prefix_in(&root, &lib, &ordinary).unwrap_err();
+        assert!(error.contains("préfixe Wine"), "{error}");
+        assert!(ordinary.is_dir(), "le dossier ordinaire reste intact");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

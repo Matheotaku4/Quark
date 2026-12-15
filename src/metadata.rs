@@ -161,23 +161,33 @@ pub fn fetch(provider: &ProviderDefinition, title: &str) -> Result<Vec<ProviderH
     Ok(select_hits(provider.kind, hits, provider.limit))
 }
 
+fn truncate(value: String, max: usize) -> String {
+    if value.chars().count() <= max {
+        return value;
+    }
+    let mut out: String = value.chars().take(max).collect();
+    out.push('…');
+    out
+}
+
 fn select_hits(kind: ProviderKind, hits: Vec<SiteHit>, limit: usize) -> Vec<ProviderHit> {
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for hit in hits {
         let value = match kind {
             ProviderKind::Image => match hit.cover {
-                Some(url) if url.starts_with("https://") => url,
+                Some(url) if url.starts_with("https://") && url.len() <= 2048 => url,
                 _ => continue,
             },
             ProviderKind::Description => {
-                if !hit.detail.trim().is_empty() {
+                let text = if !hit.detail.trim().is_empty() {
                     hit.detail.trim().to_string()
                 } else {
                     hit.title.trim().to_string()
-                }
+                };
+                truncate(text, 2000)
             }
-            ProviderKind::Rating => hit.title.trim().to_string(),
+            ProviderKind::Rating => truncate(hit.title.trim().to_string(), 200),
         };
         if value.is_empty() || !seen.insert(value.clone()) {
             continue;
@@ -286,6 +296,20 @@ mod tests {
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].value, "https://cdn.example.org/b.jpg");
         assert_eq!(out[0].link, "https://example.org/b");
+    }
+
+    #[test]
+    fn les_textes_trop_longs_sont_tronques() {
+        let long = "x".repeat(5000);
+        let hits = vec![SiteHit {
+            title: "Jeu".into(),
+            url: "https://example.org/a".into(),
+            detail: long,
+            cover: None,
+        }];
+        let out = select_hits(ProviderKind::Description, hits, 4);
+        assert_eq!(out[0].value.chars().count(), 2001);
+        assert!(out[0].value.ends_with('…'));
     }
 
     #[test]

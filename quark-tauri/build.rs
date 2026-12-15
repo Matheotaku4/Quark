@@ -70,6 +70,7 @@ fn main() {
             "open_url",
             "patch_game_raw",
             "maintenance_report",
+            "maintenance_orphans_quick",
             "maintenance_clear_cache",
             "maintenance_remove_prefix",
             "game_verify",
