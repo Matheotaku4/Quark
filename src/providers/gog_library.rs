@@ -243,8 +243,12 @@ fn refresh_request(refresh_token: &str) -> Result<Value, String> {
                 .into(),
         );
     }
-    let body: Value = response
-        .json()
+    let bytes = crate::net::bytes(
+        response,
+        crate::net::MAX_JSON,
+        "réponse GOG pendant le renouvellement",
+    )?;
+    let body: Value = serde_json::from_slice(&bytes)
         .map_err(|_| "réponse GOG illisible pendant le renouvellement de session".to_string())?;
     if body
         .get("access_token")
@@ -266,19 +270,32 @@ pub fn merge_refreshed(text: &str, refreshed: &Value, login_time: i64) -> Result
     let Value::Object(map) = &mut root else {
         return Err("session GOG illisible".into());
     };
-    let key = if map.contains_key(CLIENT_ID) {
-        CLIENT_ID.to_string()
+    // Ancien format plat de gogdl : la session est à la racine du fichier.
+    // Réécrire un objet sous `client_id` ferait perdre la session à gogdl.
+    let flat = map.contains_key("access_token") && map.contains_key("refresh_token");
+    let key = if flat {
+        None
+    } else if map.contains_key(CLIENT_ID) {
+        Some(CLIENT_ID.to_string())
     } else {
-        map.keys()
-            .find(|key| map.get(*key).is_some_and(Value::is_object))
-            .cloned()
-            .unwrap_or_else(|| CLIENT_ID.to_string())
+        Some(
+            map.keys()
+                .find(|key| map.get(*key).is_some_and(Value::is_object))
+                .cloned()
+                .unwrap_or_else(|| CLIENT_ID.to_string()),
+        )
     };
-    let entry = map
-        .entry(key)
-        .or_insert_with(|| Value::Object(serde_json::Map::new()));
-    let Value::Object(entry) = entry else {
-        return Err("session GOG illisible".into());
+    let entry = match key {
+        None => map,
+        Some(key) => {
+            let entry = map
+                .entry(key)
+                .or_insert_with(|| Value::Object(serde_json::Map::new()));
+            let Value::Object(entry) = entry else {
+                return Err("session GOG illisible".into());
+            };
+            entry
+        }
     };
     for field in ["access_token", "expires_in", "scope", "token_type"] {
         if let Some(value) = refreshed.get(field) {
@@ -344,11 +361,25 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
 
 /// Session utilisable pour interroger la bibliothèque, renouvelée et
 /// enregistrée dans le fichier gogdl si nécessaire.
+///
+/// Deux requêtes simultanées (bibliothèque et succès, par exemple) ne doivent
+/// pas renouveler le même jeton en parallèle : le verrou sérialise le
+/// renouvellement et la seconde requête relit le fichier déjà mis à jour.
 pub fn usable_tokens(auth_path: &Path, now: i64) -> Result<GogTokens, String> {
-    let text = std::fs::read_to_string(auth_path).map_err(|_| {
+    static REFRESH_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let read_error = || {
         "session GOG absente : connecte la boutique dans Paramètres → Boutiques & outils"
             .to_string()
-    })?;
+    };
+    let text = std::fs::read_to_string(auth_path).map_err(|_| read_error())?;
+    let tokens = read_tokens(&text)?;
+    if !tokens_are_expired(&tokens, now) {
+        return Ok(tokens);
+    }
+    let _guard = REFRESH_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let text = std::fs::read_to_string(auth_path).map_err(|_| read_error())?;
     let tokens = read_tokens(&text)?;
     if !tokens_are_expired(&tokens, now) {
         return Ok(tokens);
@@ -1571,6 +1602,25 @@ mod tests {
             root[CLIENT_ID].get("user_id").and_then(Value::as_str),
             Some("456")
         );
+    }
+
+    #[test]
+    fn renouvellement_garde_le_format_plat_de_gogdl() {
+        let flat = r#"{"access_token":"a1","refresh_token":"r1","expires_in":3600,"loginTime":1}"#;
+        let refreshed = serde_json::json!({
+            "access_token": "a2",
+            "refresh_token": "r2",
+            "expires_in": 3600,
+            "user_id": "456"
+        });
+        let merged = merge_refreshed(flat, &refreshed, 1_800_000_000).unwrap();
+        let tokens = read_tokens(&merged).unwrap();
+        assert_eq!(tokens.access_token, "a2");
+        assert_eq!(tokens.refresh_token, "r2");
+        assert_eq!(tokens.login_time, 1_800_000_000);
+        let root: Value = serde_json::from_str(&merged).unwrap();
+        assert_eq!(root.get("access_token").and_then(Value::as_str), Some("a2"));
+        assert!(root.get(CLIENT_ID).is_none());
     }
 
     #[test]

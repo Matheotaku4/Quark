@@ -29,6 +29,18 @@ impl Tier {
         }
     }
 
+    /// Identifiant stable et neutre, pour que l'interface traduise la note.
+    pub fn key(self) -> &'static str {
+        match self {
+            Tier::Platinum => "platinum",
+            Tier::Gold => "gold",
+            Tier::Silver => "silver",
+            Tier::Bronze => "bronze",
+            Tier::Borked => "borked",
+            Tier::Pending => "pending",
+        }
+    }
+
     /// Nom affiché, en français comme le reste de l'interface.
     pub fn label(self) -> &'static str {
         match self {
@@ -72,6 +84,16 @@ pub struct Report {
 }
 
 impl Report {
+    /// Clé neutre de la note principale (voir [`Tier::key`]).
+    pub fn tier_key(&self) -> &'static str {
+        self.tier.key()
+    }
+
+    /// Clé neutre de la meilleure note jamais rapportée.
+    pub fn best_key(&self) -> Option<&'static str> {
+        self.best.map(Tier::key)
+    }
+
     /// « Or · 379 rapports · confiance forte ».
     pub fn label(&self) -> String {
         let mut parts = vec![self.tier.label().to_string()];
@@ -158,6 +180,29 @@ mod tests {
         assert_eq!(report.tier, Tier::Platinum);
         assert_eq!(report.best, Some(Tier::Platinum));
         assert_eq!(report.label(), "Platine · 379 rapports · confiance strong");
+    }
+
+    #[test]
+    fn les_notes_exposent_des_cles_neutres() {
+        let cases = [
+            (Tier::Platinum, "platinum"),
+            (Tier::Gold, "gold"),
+            (Tier::Silver, "silver"),
+            (Tier::Bronze, "bronze"),
+            (Tier::Borked, "borked"),
+            (Tier::Pending, "pending"),
+        ];
+        for (tier, key) in cases {
+            assert_eq!(tier.key(), key);
+        }
+        let report = Report {
+            tier: Tier::Gold,
+            confidence: "strong".to_string(),
+            total: 10,
+            best: Some(Tier::Platinum),
+        };
+        assert_eq!(report.tier_key(), "gold");
+        assert_eq!(report.best_key(), Some("platinum"));
     }
 
     #[test]

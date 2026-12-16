@@ -95,6 +95,23 @@ fn run_proton(resolved: &Resolved, log: &Path) -> Result<(), String> {
     run_logged(command, log, "wineboot")
 }
 
+/// Cible de repli Proton pour `wineboot` : umu est désactivé pour que
+/// `resolve_with` lance bien le script Proton du runtime et non `umu-run`.
+fn boot_for_runtime(
+    game: &Game,
+    settings: &Settings,
+    runtime: &ProtonRuntime,
+    wineboot: &Path,
+) -> Game {
+    let mut boot = game.effective(settings);
+    boot.umu = false;
+    boot.exe = wineboot.display().to_string();
+    boot.args.clear();
+    boot.launch = LaunchOptions::default();
+    boot.proton = ProtonMode::Runtime(runtime.key.clone());
+    boot
+}
+
 pub fn initialize_prefix(
     game: &Game,
     settings: &Settings,
@@ -103,6 +120,8 @@ pub fn initialize_prefix(
 ) -> Result<(), String> {
     let log = installer_log(game);
     let tools = Tools::detect();
+    let msiexec = prefix.join("drive_c/windows/system32/msiexec.exe");
+    let mut last_error: Option<String> = None;
     if game.umu && tools.umu_run {
         let mut command = std::process::Command::new("umu-run");
         command.arg("wineboot");
@@ -113,35 +132,44 @@ pub fn initialize_prefix(
             game.umu_game_id.trim()
         };
         command.env("GAMEID", game_id);
-        run_logged(command, &log, "umu-run wineboot")?;
-        if prefix
-            .join("drive_c/windows/system32/msiexec.exe")
-            .is_file()
-        {
-            return Ok(());
+        // Un échec d'umu (MSI non pris en charge, umu-run en erreur) ne doit
+        // jamais bloquer le repli Proton.
+        match run_logged(command, &log, "umu-run wineboot") {
+            Ok(()) => {
+                if msiexec.is_file() {
+                    return Ok(());
+                }
+            }
+            Err(error) => last_error = Some(error),
         }
     }
     for runtime in runtimes {
         let Some(wineboot) = wineboot_for(runtime) else {
             continue;
         };
-        let mut boot = game.effective(settings);
-        boot.exe = wineboot.display().to_string();
-        boot.args.clear();
-        boot.launch = LaunchOptions::default();
-        boot.proton = ProtonMode::Runtime(runtime.key.clone());
-        let resolved = proton::resolve_with(&boot, settings, runtimes, tools)?;
-        run_proton(&resolved, &log)?;
-        if prefix
-            .join("drive_c/windows/system32/msiexec.exe")
-            .is_file()
-        {
+        let boot = boot_for_runtime(game, settings, runtime, &wineboot);
+        let resolved = match proton::resolve_with(&boot, settings, runtimes, tools) {
+            Ok(resolved) => resolved,
+            Err(error) => {
+                last_error = Some(error);
+                continue;
+            }
+        };
+        if let Err(error) = run_proton(&resolved, &log) {
+            last_error = Some(error);
+            continue;
+        }
+        if msiexec.is_file() {
             return Ok(());
         }
     }
+    let detail = last_error
+        .filter(|error| !error.trim().is_empty())
+        .map(|error| format!(" Dernière erreur : {error}"))
+        .unwrap_or_default();
     Err(format!(
         "Impossible d'initialiser le préfixe : aucun runtime Proton lançable ne fournit msiexec.exe. \
-         Utilise un installateur .exe, active umu, ou choisis un préfixe déjà initialisé. Journal : {}",
+         Utilise un installateur .exe, active umu, ou choisis un préfixe déjà initialisé. Journal : {}.{detail}",
         log.display()
     ))
 }
@@ -215,6 +243,36 @@ mod tests {
             windows_path(Path::new("/home/moi/Setup.msi")),
             r"Z:\home\moi\Setup.msi"
         );
+    }
+
+    #[test]
+    fn le_repli_proton_pour_wineboot_desactive_umu() {
+        let game = Game {
+            umu: true,
+            proton: ProtonMode::Default,
+            ..Game::new("Test", "/tmp/jeu.exe")
+        };
+        let runtime = ProtonRuntime {
+            key: "GE-Proton9-20".to_string(),
+            name: "GE-Proton9-20".to_string(),
+            version: None,
+            path: PathBuf::from("/tmp/steam/GE-Proton9-20/proton"),
+            steam_root: PathBuf::from("/tmp/steam"),
+            kind: proton::RuntimeKind::Proton,
+            has_proton_script: true,
+        };
+        let boot = boot_for_runtime(
+            &game,
+            &Settings::default(),
+            &runtime,
+            Path::new("/tmp/wineboot.exe"),
+        );
+        assert!(!boot.umu, "le repli doit passer par Proton, pas umu");
+        assert_eq!(
+            boot.proton,
+            ProtonMode::Runtime("GE-Proton9-20".to_string())
+        );
+        assert_eq!(boot.exe, "/tmp/wineboot.exe");
     }
 
     #[test]

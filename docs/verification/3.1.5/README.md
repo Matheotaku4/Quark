@@ -18,7 +18,7 @@ version et n'ont pas été rejouées depuis.
 
 ## Vérifications d'interface
 
-Harnais navigateur simulé, captures dans `screenshots/ui-preview/` :
+Vérifications effectuées dans le harnais navigateur simulé local (captures non versionnées) :
 
 - Boutique : cartes, filtres et barre de recherche sans débordement.
 - Onglet **Sauvegardes** : pied de page sur une ligne, chemins longs repliés,

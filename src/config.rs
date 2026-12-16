@@ -984,6 +984,10 @@ fn default_auto_backup_keep() -> u32 {
     3
 }
 
+fn default_true() -> bool {
+    true
+}
+
 /// Contenu d'une sauvegarde planifiée.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1181,6 +1185,14 @@ pub struct Settings {
     /// Synchronise les sauvegardes cloud Epic/GOG après installation et à la
     /// fermeture du jeu.
     pub cloud_saves: bool,
+    /// Importe automatiquement les nouveaux jeux Steam installés au démarrage
+    /// et périodiquement. Désactivable dans Boutiques & outils.
+    #[serde(default = "default_true")]
+    pub steam_auto_import: bool,
+    /// Identifiants Steam retirés manuellement par l'utilisateur : l'import
+    /// automatique ne les ajoute pas de nouveau. L'import manuel les oublie.
+    #[serde(default)]
+    pub steam_auto_import_ignored: Vec<u32>,
     /// Affiche les détails techniques des erreurs dans l'interface. Désactivé
     /// par défaut : les messages restent courts pour le jeu et la sauvegarde.
     pub debug_logging: bool,
@@ -1276,6 +1288,8 @@ impl Default for Settings {
             notify_session_done: true,
             notify_save_summary: false,
             cloud_saves: true,
+            steam_auto_import: true,
+            steam_auto_import_ignored: Vec::new(),
             debug_logging: false,
             carousel_auto: true,
             carousel_secs: 8.0,
@@ -2565,6 +2579,33 @@ fn unique_corrupt_path(base: &str) -> PathBuf {
     dir.join(format!("{base}.corrompu-{stamp}-{}", std::process::id()))
 }
 
+/// Recopie les clés API des réglages vers `credentials.json`. Une clé vidée
+/// dans les réglages est retirée des identifiants au lieu d'y rester latente.
+fn sync_credentials(
+    credentials: &mut crate::providers::credentials::Credentials,
+    settings: &Settings,
+) -> bool {
+    let mut changed = false;
+    for (value, stored) in [
+        (&settings.sgdb_api_key, &mut credentials.sgdb_api_key),
+        (&settings.rawg_api_key, &mut credentials.rawg_api_key),
+        (
+            &settings.igdb_client_secret,
+            &mut credentials.igdb_client_secret,
+        ),
+        (&settings.nexus_api_key, &mut credentials.nexus_api_key),
+    ] {
+        let value = value.trim();
+        if value.is_empty() {
+            changed |= stored.take().is_some();
+        } else if stored.as_deref() != Some(value) {
+            *stored = Some(value.to_string());
+            changed = true;
+        }
+    }
+    changed
+}
+
 impl Library {
     /// Jeux visibles selon les filtres de l'accueil (genre, tag, statut).
     pub fn filtered_ids(&self, sort: HomeSort) -> Vec<String> {
@@ -2714,23 +2755,7 @@ impl Library {
     fn sync_secrets(&self) {
         let path = credentials_path();
         let mut credentials = crate::providers::credentials::load(&path).unwrap_or_default();
-        let mut changed = false;
-        for (value, stored) in [
-            (&self.settings.sgdb_api_key, &mut credentials.sgdb_api_key),
-            (&self.settings.rawg_api_key, &mut credentials.rawg_api_key),
-            (
-                &self.settings.igdb_client_secret,
-                &mut credentials.igdb_client_secret,
-            ),
-            (&self.settings.nexus_api_key, &mut credentials.nexus_api_key),
-        ] {
-            let value = value.trim();
-            if !value.is_empty() && stored.as_deref() != Some(value) {
-                *stored = Some(value.to_string());
-                changed = true;
-            }
-        }
-        if changed {
+        if sync_credentials(&mut credentials, &self.settings) {
             let _ = crate::providers::credentials::save_atomic(&path, &credentials);
         }
     }
@@ -4512,6 +4537,48 @@ mod tests {
         game.refresh_inherited_touched(&settings, &["tabs".to_string()]);
         assert!(!game.inherits("tabs"));
     }
+    #[test]
+    fn l_import_steam_automatique_est_actif_par_defaut_et_desactivable() {
+        let missing: Library = serde_json::from_str(r#"{"settings":{}}"#).unwrap();
+        assert!(missing.settings.steam_auto_import);
+        assert!(missing.settings.steam_auto_import_ignored.is_empty());
+
+        let off: Library =
+            serde_json::from_str(r#"{"settings":{"steam_auto_import":false}}"#).unwrap();
+        assert!(!off.settings.steam_auto_import);
+
+        let ignored: Library =
+            serde_json::from_str(r#"{"settings":{"steam_auto_import_ignored":[10,20]}}"#).unwrap();
+        assert_eq!(ignored.settings.steam_auto_import_ignored, vec![10, 20]);
+    }
+
+    #[test]
+    fn vider_une_cle_api_la_retire_des_identifiants() {
+        let mut credentials = crate::providers::credentials::Credentials {
+            sgdb_api_key: Some("sgdb-secret".to_string()),
+            rawg_api_key: Some("rawg-secret".to_string()),
+            igdb_client_secret: Some("igdb-secret".to_string()),
+            nexus_api_key: Some("nexus-secret".to_string()),
+            ..Default::default()
+        };
+        // Seule la clé SGDB est renseignée : les trois autres sont retirées.
+        let mut settings = Settings {
+            sgdb_api_key: "nouvelle-cle".to_string(),
+            ..Default::default()
+        };
+        assert!(sync_credentials(&mut credentials, &settings));
+        assert_eq!(credentials.sgdb_api_key.as_deref(), Some("nouvelle-cle"));
+        assert_eq!(credentials.rawg_api_key, None);
+        assert_eq!(credentials.igdb_client_secret, None);
+        assert_eq!(credentials.nexus_api_key, None);
+        // Rien ne change au second passage.
+        assert!(!sync_credentials(&mut credentials, &settings));
+        // Vider la dernière clé la retire à son tour.
+        settings.sgdb_api_key.clear();
+        assert!(sync_credentials(&mut credentials, &settings));
+        assert_eq!(credentials.sgdb_api_key, None);
+    }
+
     #[test]
     fn un_ancien_dossier_de_sauvegarde_devient_le_dossier_central() {
         let mut settings: Settings =

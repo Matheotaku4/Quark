@@ -349,7 +349,7 @@ function renderOverviewTab(g) {
     <div class="sec0"><h3>${esc(t("overview.details"))}</h3><div class="kv"><span>${esc(t("overview.developer"))}</span><b>${esc(g.developer || "—")}</b></div>
     <div class="kv"><span>${esc(t("overview.genres"))}</span><b>${esc(g.genres.join(" · ") || "—")}</b></div><div class="kv"><span>${esc(t("overview.released"))}</span><b>${esc(g.released || "—")}</b></div>
     <div class="kv"><span>${esc(t("overview.added"))}</span><b>${esc(date(g.addedAt))}</b></div><div class="kv"><span>${esc(t("overview.source"))}</span><b>${esc(srcLabel(g))}</b></div></div>
-    <div class="sec0"><h3>${esc(L("Les joueurs qui ont aimé {name} ont aussi joué à", "Players who liked {name} also played").replace("{name}", g.name))}</h3><div id="reco-list"><div class="dim">${esc(t("log.loading"))}</div></div></div>
+    <div class="sec0"><h3>${esc(L("Jeux proches dans ta bibliothèque", "Similar games in your library"))}</h3><div id="reco-list"><div class="dim">${esc(t("log.loading"))}</div></div></div>
     <div class="sec0"><h3>${esc(L("Métadonnées étendues", "Extended metadata"))}</h3><div id="extmeta-box"><div class="dim">${esc(t("log.loading"))}</div></div></div>`;
   const complete = $("#rawg-complete");
   if (complete) complete.onclick = () => {
@@ -433,26 +433,65 @@ function renderNotesTab(g) {
 function installerFlow(g, path) {
   return new Promise((resolve) => {
     const type = path.toLowerCase().endsWith(".msi") ? "MSI" : "EXE";
+    let settled = false;
+    let started = false;
+    // Ferme la modale sans rappeler le hook de fermeture, puis résout le flux.
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      setModalCloseHook(null);
+      closeModal();
+      resolve(value);
+    };
+    // Échap ou clic sur le fond : résout le flux pour que l'appelant ne reste
+    // jamais bloqué en attente.
+    const armDismiss = (value) => {
+      setModalCloseHook(() => {
+        if (settled) return;
+        settled = true;
+        resolve(value);
+      });
+    };
     modal(`<h2>${esc(t("installer.confirm"))}</h2><div class="kv"><span>${esc(t("installer.file"))}</span><b class="path">${esc(path)}</b></div><div class="kv"><span>${esc(t("launch.prefix"))}</span><b class="path">${esc(g.prefix)}</b></div><div class="kv"><span>Runtime</span><b>${esc(g.proton)}</b></div><div class="kv"><span>Type</span><b>${esc(type)}</b></div><div class="foot"><button class="btn sec" id="installer-abort">${esc(t("add.cancel"))}</button><button class="btn" id="ok">${esc(t("installer.run"))}</button></div>`, true);
-    $("#installer-abort").onclick = () => { closeModal(); resolve(null); };
+    armDismiss(null);
+    $("#installer-abort").onclick = () => finish(null);
     $("#ok").onclick = () => {
+      if (started) return;
+      started = true;
       modal(`<h2>${esc(t("installer.title"))}</h2><p>${esc(t("installer.running"))}</p><div class="foot"><button class="btn sec" id="installer-cancel">${esc(t("installer.cancel"))}</button></div>`, true);
-      $("#installer-cancel").onclick = () => invoke("installer_cancel", { id: g.id }).catch((error) => toast(String(error), true));
+      setModalCloseHook(() => {
+        // Pendant l'installation, Échap ou le fond demandent l'annulation mais
+        // gardent la modale ouverte jusqu'à la fin du processus.
+        invoke("installer_cancel", { id: g.id }).catch(() => {});
+        return false;
+      });
+      const cancel = $("#installer-cancel");
+      if (cancel) cancel.onclick = () => invoke("installer_cancel", { id: g.id }).catch((error) => toast(String(error), true));
       invoke("installer_run", { id: g.id, path }).then((result) => {
+        if (settled) return;
         const ok = result.exitCode === 0;
         modal(`<h2>${esc(t(ok ? "installer.done" : "installer.failed"))}</h2><div class="kv"><span>Code</span><b>${result.exitCode}</b></div><div class="kv"><span>${esc(L("Durée", "Duration"))}</span><b>${result.durationSecs}s</b></div><div class="foot l"><button class="btn sec sm" id="installer-log">${ic("log")}${esc(t("installer.openLog"))}</button><button class="btn sm" id="installer-exe">${ic("folder")}${esc(t("installer.chooseExe"))}</button><button class="btn sec" id="installer-close">${esc(t("x.close"))}</button></div>`, true);
-        $("#installer-log").onclick = () => invoke("open_url", { target: result.log }).catch((error) => toast(String(error), true));
-        $("#installer-close").onclick = () => { closeModal(); resolve(null); };
-        $("#installer-exe").onclick = () => run(async () => {
+        // Une installation réussie garde la fiche même si l'exe n'est pas
+        // encore choisi ; seule une installation échouée est abandonnée.
+        const doneValue = ok ? g : null;
+        armDismiss(doneValue);
+        const log = $("#installer-log");
+        if (log) log.onclick = () => invoke("open_url", { target: result.log }).catch((error) => toast(String(error), true));
+        const close = $("#installer-close");
+        if (close) close.onclick = () => finish(doneValue);
+        const exeButton = $("#installer-exe");
+        if (exeButton) exeButton.onclick = () => run(async () => {
           const exe = await invoke("pick_executable");
           if (!exe) return;
           const updated = await invoke("patch_game_raw", { id: g.id, patch: { exe } });
-          closeModal();
-          resolve(updated);
+          finish(updated);
         });
       }).catch((error) => {
+        if (settled) return;
         modal(`<h2>${esc(t("installer.failed"))}</h2><p class="desc">${esc(String(error))}</p><div class="foot"><button class="btn sec" id="installer-close">${esc(t("x.close"))}</button></div>`, true);
-        $("#installer-close").onclick = () => { closeModal(); resolve(null); };
+        armDismiss(null);
+        const close = $("#installer-close");
+        if (close) close.onclick = () => finish(null);
       });
     };
   });

@@ -153,7 +153,19 @@ const QuarkQueue = (() => {
   }
 
   function clearDone() {
-    entries = entries.filter((entry) => entry.state !== "done");
+    const next = entries.filter((entry) => entry.state !== "done");
+    if (next.length !== entries.length) {
+      entries = next;
+      save();
+    }
+    emit();
+  }
+
+  /// Ferme uniquement la ligne terminée demandée, sans toucher aux autres.
+  function dismiss(key) {
+    const entry = find(key);
+    if (!entry || entry.state !== "done") return;
+    entries = entries.filter((item) => keyOf(item) !== key);
     save();
     emit();
   }
@@ -193,6 +205,7 @@ const QuarkQueue = (() => {
     cancel,
     bump,
     clearDone,
+    dismiss,
     resumeAfterRestart,
     setRunner,
     subscribe,

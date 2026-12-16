@@ -23,6 +23,17 @@ pub fn auth_config_path() -> PathBuf {
     crate::config::data_dir().join("gogdl-auth.json")
 }
 
+/// Déconnexion GOG : retire le fichier de session partagé avec gogdl pour
+/// qu'aucune requête ultérieure ne réutilise les anciens jetons. Un fichier
+/// déjà absent n'est pas une erreur.
+pub fn forget_auth() -> Result<(), String> {
+    match std::fs::remove_file(auth_config_path()) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(_) => Err("impossible de supprimer la session GOG enregistrée".to_string()),
+    }
+}
+
 const CONTENT_SYSTEM_URL: &str = "https://content-system.gog.com";
 
 /// Vrai quand gogdl trouve un build Windows pour ce produit. Un pack Amazon

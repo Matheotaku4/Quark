@@ -54,8 +54,12 @@ can contain a launcher, an installer or a server build.
 Steam store discovery and metadata search are available without a Steam
 account. **Settings → Stores & tools → Steam** also imports the games that are
 installed in the local Steam libraries. Only installed entries are added, and
-they launch through `steam://launch/APPID`. Quark does not connect a Steam
-account, request a Web API key or read Steam achievements.
+they launch through `steam://launch/APPID`. Import runs automatically by default
+(about 20 seconds after startup, then every 10 minutes) and can be turned off
+in the Steam settings card without a restart. A removed Steam game is not
+imported again automatically; the **Import** button remains available. Quark
+does not connect a Steam account, request a Web API key or read Steam
+achievements.
 
 ### Add from Epic or GOG
 
@@ -101,8 +105,9 @@ beginning:
 
 - **General**: language, theme, startup page and home page.
 - **Extensions**: opt-in manifests for multi-site search.
-- **Game defaults**: global values that games inherit until they customize the
-  same field. Changing a default updates every game that still inherits it.
+- **Game defaults**: global values copied into a game when it is added. Changing
+  a default later does not modify existing games; a game can reset a field to
+  the current default from its settings dialog.
 - **Stores & tools**: accounts, synchronization, gogdl and Ludusavi.
 - **Saves**: the central Ludusavi folder, backup status and cloud saves.
 - **In game**: screenshots, achievements and cloud saves.

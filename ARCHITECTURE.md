@@ -25,28 +25,31 @@ tested with `cargo test`. The Tauri crate exposes the core through
 
 ## Settings inheritance
 
-Launch settings have three levels:
+Global defaults are copied into a game when it is added (`default_args`,
+`default_launch`, prefix, Proton, anti-cheat, umu, log and environment). Later
+changes to a global default do **not** modify existing games: the copy stored
+on the game is the source of truth for launch. A game can still reset a field
+to the current global default from its settings dialog.
 
-```
-game value (customized)
-  ↘ global default (Settings.default_*)
-      ↘ application default
-```
+- `Game.inherited` is a stored list of keys that matched the global default
+  when they were evaluated. The UI marks a field as inherited from it.
+- `Game::matches_defaults(settings)` compares the game's current values with
+  the global defaults and returns the matching keys; the settings dialog uses
+  this live comparison for its **Default** badge.
+- `Game::effective(settings)` returns a clone of the game. It does not merge
+  global defaults at launch.
+- `refresh_inherited` recalculates the stored flags for every key. It runs at
+  the schema 2 migration and when a game is added.
+- `refresh_inherited_touched(settings, touched)` only re-evaluates the keys
+  present in a patch; other inherited keys stay inherited even when their
+  stored value matches an older global default, and a customized key that
+  becomes equal to the default is attached to inheritance again.
+- The schema 2 migration writes `config.json.bak-<version>-<timestamp>` before
+  changing anything, then sets `schema_version = 2`.
 
-`Game.inherited` stores the keys that follow the global default. `Game::effective`
-returns a copy with those keys replaced. This function is the only source used by
-launch, preview and the raw settings dialog:
-
-- changing a global default updates every game that inherits it;
-- changing a field in a game marks that key as customized;
-- `refresh_inherited_touched` only re-evaluates the keys present in a patch, so
-  a stale inherited copy is never mistaken for a custom value after a global
-  change;
-- the migration sets `schema_version = 2` and writes
-  `config.json.bak-<version>-<timestamp>` before changing anything.
-
-Environment variables follow the same rule: an inherited game uses the global
-list, a customized game uses its own complete list.
+Environment variables (`env`) and detail tabs (`tabs`) follow the same model:
+they are compared as complete lists, and a match is tracked by the `env` and
+`tabs` keys.
 
 ## Files
 
@@ -55,6 +58,8 @@ list, a customized game uses its own complete list.
 | `~/.config/quark/config.json` | Settings, games, installations and provider cache. |
 | `~/.local/share/quark/prefixes/` | Proton prefixes. |
 | `~/.local/share/quark/logs/<game>/session.log` | Last launch log. |
+| `~/.local/share/quark/cloud-sync-journal.json` | Last 100 cloud sync results. |
+| `~/.local/share/quark/save-conflicts/<game>/` | Local cloud save snapshots. |
 | `~/.local/share/quark/artwork/` | Cached cover, hero, logo and icon images. |
 | `~/.local/share/quark/tools/` | gogdl and Ludusavi managed by Quark. |
 | `~/.config/epicdl/session.json` | Native Epic session used by the built-in client. |

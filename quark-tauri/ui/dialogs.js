@@ -6,7 +6,7 @@ function setPath(o, p, v) { const ks = p.split("."); const last = ks.pop(); ks.r
 /** Lie les champs [data-k] de `root` à l'objet `model` ; `onChange(chemin)` est appelé après chaque modification. */
 function bindModel(root, model, onChange) {
   $$("[data-k]", root).forEach((el) => {
-    const k = el.dataset.k, ev = el.type === "checkbox" || el.tagName === "SELECT" ? "change" : "input";
+    const k = el.dataset.k, ev = el.type === "checkbox" || el.type === "password" || el.tagName === "SELECT" ? "change" : "input";
     el.addEventListener(ev, () => {
       let v = el.type === "checkbox" ? el.checked : el.value;
       if (el.dataset.num != null) v = v === "" ? (el.dataset.nullable != null ? null : 0) : Number(v);
@@ -65,7 +65,10 @@ function addModal(initialName = "") {
   name.oninput = () => { selected = null; preview = null; clearTimeout(addSearchTimer); addSearchTimer = setTimeout(search, 300); };
   if (initialName.trim().length >= 2) search();
   const finishAdd = async (g) => {
-    if ($("#f-args").value.trim()) g = await invoke("update_game", { id: g.id, args: $("#f-args").value });
+    // Après un installateur, la modale d'ajout a été remplacée : ses champs
+    // ne sont plus dans le DOM, seul le jeu créé compte.
+    const argsInput = $("#f-args");
+    if (argsInput?.value.trim()) g = await invoke("update_game", { id: g.id, args: argsInput.value });
     if (selected) {
       g = await invoke("patch_game_raw", { id: g.id, patch: {
         steam_app_id: selected.appId,
@@ -305,7 +308,7 @@ function customizeModal(draft = false, startTab = null) {
   const artBox = (g, kind, label, url) => `<div class="gs-art"><div class="gs-art-preview" id="th-${kind}" style="${url ? `background-image:url('${esc(url)}')` : ""}">${url ? "" : ic("image")}</div><span>${esc(label)}</span><button type="button" class="btn sec sm" data-art="${kind}">${ic("edit")}${esc(L("Changer", "Change"))}</button></div>`;
   const paintCandidates = () => {
     const grid = $("#art-grid");
-    if (!grid || !candidates) return;
+    if (!alive || !grid || !candidates) return;
     grid.innerHTML = candidates.length ? candidates.map((item, index) => `<button class="gs-art-candidate" data-cand="${index}" title="${esc(item.source)} · ${esc(item.title)}"><img src="${esc(item.preview || item.url)}" loading="lazy" alt=""><span>${esc(t("art." + item.kind))}</span></button>`).join("") : `<div class="dim">${esc(t("art.none"))}</div>`;
     $$("[data-cand]", grid).forEach((button) => (button.onclick = () => run(async () => {
       const item = candidates[+button.dataset.cand];
@@ -330,6 +333,9 @@ function customizeModal(draft = false, startTab = null) {
       <div class="gs-field"><span class="gs-label">${esc(t("tab.notes"))}</span><textarea id="c-notes" placeholder="${esc(t("notes.placeholder"))}">${esc(g.notes)}</textarea></div></section>`;
     modal(`<div class="gs-modal">${head}<div class="gs-main${draft ? " solo" : ""}">${nav}<div class="gs-content">${tab === "images" ? images : meta}</div></div>
       <footer class="gs-foot"><div class="gs-foot-row"><span class="gs-dirty"></span><div class="gs-actions">${draft || tab === "meta" ? `<button type="button" class="btn sec" data-act="close">${esc(t("add.cancel"))}</button>` : ""}<button type="button" class="btn" id="ok">${esc(draft ? t("add.add") : tab === "images" ? t("x.close") : t("x.save"))}</button></div></div></footer></div>`, true);
+    // Toute fermeture (Échap, fond, bouton) invalide les callbacks asynchrones
+    // pour qu'ils ne rouvrent pas la modale après coup.
+    setModalCloseHook(() => { alive = false; });
     const root = $("#modal");
     $("#modal .modal")?.classList.add("gs-shell");
     $("#modal .scrim")?.classList.add("gs-scrim");
@@ -374,6 +380,7 @@ function customizeModal(draft = false, startTab = null) {
       if (grid) grid.innerHTML = `<div class="dim">${esc(t("art.loading"))}</div>`;
       try {
         const result = await invoke("artwork_candidates", { id, query: $("#art-q").value.trim() || null });
+        if (!alive) return;
         candidates = result.items || [];
         paintCandidates();
       } finally { find.disabled = false; }

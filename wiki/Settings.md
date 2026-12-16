@@ -6,9 +6,11 @@
 ![Settings](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/settings-en.png)
 
 Settings fill the whole window as cards, with side navigation and separate
-sections. A search field above the navigation finds a setting by task (for
-example **cloud saves**, **screenshots** or **disk**) and opens the page that
-contains it. Every change is saved automatically; there is no **Apply** button.
+sections. A search field above the navigation filters cards and finds a setting
+by task (for example **cloud saves**, **screenshots** or **disk**); when the
+current section has no match, Quark switches to the first section that does.
+The global `Ctrl+K` palette also finds settings tabs. Every change is saved
+automatically; there is no **Apply** button.
 
 ## General
 
@@ -41,15 +43,17 @@ Details and screenshots: [Themes and appearance](Themes-and-Appearance).
 - **Epic overlay (EOS)**: download and enable the EOS overlay in the game prefix
   when available.
 
-The default screenshot shortcut is `F12`. The captures appear in the game's
-**Screenshots** tab. See [Library and views](Library-and-Views).
+The screenshot shortcut is configurable; the default is `F12`. The captures
+appear in the game's **Screenshots** tab and are stored by game id. See
+[Library and views](Library-and-Views).
 
 ## Game defaults
 
-These are the global defaults. A game inherits them until you customize the
-matching field in its own settings dialog. Changing a default updates every game
-that still inherits it; changing one game never affects the others. The dialog
-marks inherited rows **Hérité** and offers **Défaut** to return to inheritance.
+These are the global defaults. When a game is added, it receives a copy of the
+current defaults. Changing a default later does not modify existing games;
+changing one game never affects the others either. In a game's settings dialog
+the **Défaut** button resets a field to the current global default, and rows
+that match the current default are marked **Hérité**.
 
 - **Proton prefix**: folder used as-is. Empty = automatic prefix under
   `~/.local/share/quark/prefixes/<game>`.
@@ -59,8 +63,9 @@ marks inherited rows **Hérité** and offers **Défaut** to return to inheritanc
 - **Anti-cheat**: BattlEye and EasyAntiCheat, two independent options.
 - **Launch options**: GameMode, MangoHud, gamescope, PRIME, wrapper,
   pre-launch script, PROTON_LOG, umu.
-- **Environment variables**: format `NAME=value`. An inherited game uses this
-  list; a customized game replaces it with its own list.
+- **Environment variables**: format `NAME=value`. A new game receives a copy of
+  this list; editing it later does not change existing games. A game can reset
+  its own list to the current default from its settings dialog.
 
 Detected runtimes and their count are shown on this page, with **Detect again**.
 Only builds installed from the Proton manager are listed. Open it with the
@@ -71,7 +76,8 @@ and variable does.
 ## Artwork
 
 - **Sources**: SteamGridDB, Steam, store and local file.
-- **SteamGridDB key**: optional, stored in the local configuration.
+- **SteamGridDB key**: optional, stored in the local configuration. Use
+  **Clear** next to a saved key to remove it from `credentials.json`.
 - **Download and replace** covers, heroes, logos and icons.
 - **Cache**: downloaded images are kept in `~/.local/share/quark/artwork/`.
 
@@ -95,6 +101,8 @@ local file.
 - **Restore**: choose a game, load its backups, preview the files and restore
   the selected one after confirmation.
 - **Cloud saves**: Epic/GOG synchronization is enabled on the **In game** page.
+  The cloud card of a store game also shows a local sync journal and local
+  snapshots that can be restored in one click, with a safety snapshot first.
 
 See [Stores and saves](Stores-and-Saves).
 
@@ -118,14 +126,24 @@ found:
   `PATH`, `BASH_ENV`, `PYTHONPATH`, `NODE_OPTIONS`, `JAVA_TOOL_OPTIONS` or
   `IFS`.
 
-Your local values stay in place for those fields. The import dialog shows how
-many launch settings were ignored. Export keeps your own scripts and wrappers,
-so a profile made on your machine is complete; only its import is filtered.
+Your local values stay in place for those fields. In **Merge** mode, settings
+that are already set locally are kept and local environment variables are
+preserved; only missing or default values are completed from the profile. The
+import dialog shows how many launch settings were ignored. Export keeps your
+own scripts and wrappers, so a profile made on your machine is complete; only
+its import is filtered.
 
 ## Stores & tools
 
-- **Synchronization**: refresh the Epic and GOG libraries.
-- **Accounts**: connect and disconnect Epic/GOG.
+- **Synchronization**: refresh the Epic and GOG libraries. Refresh updates only
+  the selected store and keeps other stores and local game data.
+- **Accounts**: connect and disconnect Epic/GOG. Disconnecting GOG also deletes
+  the `gogdl-auth.json` session.
+- **Steam**: **Import** reads the installed Steam games and their playtime.
+  **Automatically import new Steam games** is on by default and can be turned
+  off without a restart; the automatic import runs about 20 seconds after
+  startup, then every 10 minutes. A Steam game removed from the library is not
+  imported again automatically; the **Import** button always imports it again.
 - **Connections**: session state and synchronization actions.
 - **Tools managed by Quark**: gogdl and Ludusavi; install, update and SHA-256
   verification. The Epic client is built in.
@@ -140,8 +158,9 @@ See [Stores and saves](Stores-and-Saves).
   deletes it.
 - Extensions can also add themes and metadata providers (images, descriptions
   or ratings). Provider results appear in **Extended metadata** on the game
-  page. Quark installs none by default and never downloads a file from a search
-  site.
+  page. Adding, refreshing or removing an extension refreshes its themes at
+  once without restarting Quark. Quark installs none by default and never
+  downloads a file from a search site.
 
 See [Library and views](Library-and-Views#download-sites) for the search
 dialog.
@@ -177,11 +196,21 @@ button also ask for confirmation. Nothing is deleted without it.
 
 ## About
 
+- **Health check**: a quick offline check of the configuration and data
+  folders, the save folder, gogdl, Ludusavi, the default Proton runtime, the
+  presence of a Proton runtime when games need one, and orphan prefixes. Each
+  issue has a guided action: open the folder, choose a save folder, install
+  gogdl or Ludusavi, open the Proton manager or open the Disk tab. **Run check
+  again** refreshes the result. No data is sent.
 - Installed version.
 - **Check for updates**, last check state, archive size and installation.
 - **Install updates on startup**.
 - **Review the guide**: reopen the welcome guide.
 - **Release page**, resources and data folders.
+
+The same health check runs at startup. When something needs attention, a
+banner appears above the page with **View** and **Dismiss**; dismissing it
+hides it for the current session only.
 
 Updates verify the SHA-256 and refuse a binary that does not match the expected
 tag. See [Installation](Installation).

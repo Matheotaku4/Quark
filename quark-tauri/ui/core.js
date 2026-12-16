@@ -33,7 +33,7 @@ const app = { data: null, cfg: {}, lang: "fr", view: "library", sel: null, query
   offline: navigator.onLine === false,
   cache: {}, transfers: new Map(), open: true, collapsed: new Set(), pal: null, stab: "appearance", homeRandom: null,
   proton: { rows: [], busy: false, stage: "", percent: null, error: null },
-  nav: { back: [], fwd: [] }, navLock: false, idsBusy: false, debugErrors: [] };
+  nav: { back: [], fwd: [] }, navLock: false, idsBusy: false, debugErrors: [], health: null, launching: new Set(), themeVars: [] };
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
 const esc = QuarkHTML.esc;
@@ -57,11 +57,22 @@ const L = (fr, en) => {
 };
 
 // WebKitGTK bascule bien la case mais n'émet pas toujours `change` :
-// on le rejoue pour que le modèle suive l'état affiché.
+// on le rejoue après le clic seulement si le `change` natif n'a pas eu lieu,
+// sinon le changement serait traité deux fois.
+const checkboxNativeChange = new WeakMap();
+document.addEventListener("change", (event) => {
+  const box = event.target;
+  if (box && box.type === "checkbox") checkboxNativeChange.set(box, performance.now());
+}, true);
 document.addEventListener("click", (event) => {
-  const box = event.target.closest('input[type="checkbox"]');
+  const box = event.target.closest?.('input[type="checkbox"]');
   if (!box || box.disabled) return;
-  box.dispatchEvent(new Event("change", { bubbles: true }));
+  const clickedAt = performance.now();
+  setTimeout(() => {
+    if (!box.isConnected || box.disabled) return;
+    if ((checkboxNativeChange.get(box) || 0) >= clickedAt) return;
+    box.dispatchEvent(new Event("change", { bubbles: true }));
+  }, 0);
 }, true);
 
 
@@ -206,21 +217,79 @@ async function cfgSet(patch) { Object.assign(app.cfg, await invoke("patch_settin
 async function gameSet(id, patch) { const g = await invoke("patch_game_raw", { id, patch }); setGame(g); return g; }
 
 // ---------- fenêtres modales ----------
+let modalCloseHook = null;
+let modalReturnFocus = null;
+function setModalCloseHook(fn) { modalCloseHook = typeof fn === "function" ? fn : null; }
+function syncModalAria(box) {
+  if (!box) return;
+  box.setAttribute("role", "dialog");
+  box.setAttribute("aria-modal", "true");
+  if (!box.hasAttribute("tabindex")) box.setAttribute("tabindex", "-1");
+  const title = box.querySelector("h2, h3");
+  if (title) {
+    if (!title.id) title.id = "modal-title";
+    box.setAttribute("aria-labelledby", title.id);
+  } else box.removeAttribute("aria-labelledby");
+}
+function focusModal(box) {
+  if (!box) return;
+  const preferred = box.querySelector('input[type="text"]:not([disabled]), input[type="search"]:not([disabled]), input[type="password"]:not([disabled]), input:not([type]):not([disabled]), select:not([disabled]), textarea:not([disabled])');
+  if (preferred && preferred.getClientRects().length) { preferred.focus(); return; }
+  const first = box.querySelector('button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])');
+  if (first && first.getClientRects().length) { first.focus(); return; }
+  box.focus();
+}
 function modal(html, wide) {
-  const root = $("#modal"), scrim = root.querySelector(".scrim");
-  if (scrim) {
-    const box = scrim.querySelector(".modal"), top = box.scrollTop;
-    box.className = `modal${wide ? " wide" : ""}`;
-    box.innerHTML = html;
-    box.scrollTop = top;
+  modalCloseHook = null;
+  const root = $("#modal"), scrim = root.querySelector(".scrim"), existing = scrim?.querySelector(".modal");
+  if (existing) {
+    const top = existing.scrollTop;
+    existing.className = `modal${wide ? " wide" : ""}`;
+    existing.innerHTML = html;
+    existing.scrollTop = top;
     document.body.classList.add("modal-open");
+    syncModalAria(existing);
+    if (!existing.contains(document.activeElement)) focusModal(existing);
     return;
   }
-  root.innerHTML = `<div class="scrim" data-act="close-scrim"><div class="modal${wide ? " wide" : ""}">${html}</div></div>`;
+  if (!scrim) modalReturnFocus = document.activeElement && document.activeElement !== document.body ? document.activeElement : null;
+  root.innerHTML = `<div class="scrim" data-act="close-scrim"><div class="modal${wide ? " wide" : ""}" role="dialog" aria-modal="true" tabindex="-1">${html}</div></div>`;
   document.body.classList.add("modal-open");
-  const i = $("#modal input[type=text]"); i && i.focus();
+  const box = root.querySelector(".modal");
+  syncModalAria(box);
+  focusModal(box);
 }
-function closeModal() { $("#modal").innerHTML = ""; document.body.classList.remove("modal-open"); app.pal = null; }
+function closeModal() {
+  const root = $("#modal"), hook = modalCloseHook;
+  modalCloseHook = null;
+  if (hook) {
+    let result;
+    try { result = hook(); } catch (error) { debugError("modale", error); }
+    if (result === false) { modalCloseHook = hook; return false; }
+  }
+  if (!root.firstChild) { app.pal = null; document.body.classList.remove("modal-open"); return true; }
+  root.innerHTML = "";
+  document.body.classList.remove("modal-open");
+  app.pal = null;
+  const back = modalReturnFocus;
+  modalReturnFocus = null;
+  if (back && back.isConnected && typeof back.focus === "function") { try { back.focus(); } catch {} }
+  return true;
+}
+// Piège le focus clavier dans la modale ouverte.
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Tab") return;
+  const box = $("#modal .modal");
+  if (!box) return;
+  const focusables = $$('button:not([disabled]), a[href], input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])', box).filter((el) => !el.hidden && el.getClientRects().length);
+  if (!focusables.length) { event.preventDefault(); box.focus(); return; }
+  const first = focusables[0], last = focusables[focusables.length - 1], active = document.activeElement;
+  if (event.shiftKey) {
+    if (active === first || !box.contains(active)) { event.preventDefault(); last.focus(); }
+  } else if (active === last || !box.contains(active)) {
+    event.preventDefault(); first.focus();
+  }
+}, true);
 const foot = (ok, cls = "") => `<div class="foot"><button class="btn sec" data-act="close">${esc(t("add.cancel"))}</button><button class="btn ${cls}" id="ok">${esc(ok)}</button></div>`;
 
 // ---------- petits composants de formulaire ----------
@@ -230,12 +299,24 @@ const inp = (id, v, ph = "", extra = "") => `<input type="text" id="${id}" value
 const lab = (l, body) => `<label class="fl"><span>${esc(l)}</span>${body}</label>`;
 function applySettings() {
   const c = app.cfg, th = app.data.themes.find((x) => x.id === c.theme) || app.data.themes[0], root = document.documentElement.style;
-  for (const [k, v] of Object.entries(th.vars)) root.setProperty(`--${k}`, v);
-  const lum = (h) => { const n = parseInt(h.slice(1), 16); return (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255; };
-  root.setProperty("--on-accent", lum(th.vars.accent) > 0.6 ? "#05070a" : "#fff");
+  if (Array.isArray(app.themeVars)) for (const k of app.themeVars) root.removeProperty(`--${k}`);
+  app.themeVars = [];
+  if (th) {
+    for (const [k, v] of Object.entries(th.vars || {})) { root.setProperty(`--${k}`, v); app.themeVars.push(k); }
+    if (c.theme !== th.id) c.theme = th.id;
+    const lum = (h) => { const n = parseInt(h.slice(1), 16); return (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255; };
+    root.setProperty("--on-accent", lum(th.vars.accent) > 0.6 ? "#05070a" : "#fff");
+  }
   root.setProperty("--sidew", `${Math.round(c.sidebar_width || 300)}px`);
   document.body.classList.toggle("compact", !!c.ui_compact);
   app.lang = LANGS[c.ui_language] || "fr"; document.documentElement.lang = app.lang;
+  const labels = [["#sysdeps-dismiss", t("x.close")], ["#side-resize", L("Redimensionner", "Resize")], ["#fl-btn summary", L("Filtres", "Filters")], ["#sort", t("sort.label")], ["#group", L("Grouper", "Group")]];
+  for (const [selector, text] of labels) {
+    const element = document.querySelector(selector);
+    if (!element) continue;
+    element.setAttribute("aria-label", text);
+    if (selector === "#side-resize") element.setAttribute("title", text);
+  }
   let customCss = document.getElementById("custom-css");
   if (!customCss) { customCss = document.createElement("style"); customCss.id = "custom-css"; document.head.append(customCss); }
   const css = typeof c.custom_css === "string" ? c.custom_css : "";

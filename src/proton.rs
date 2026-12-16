@@ -621,6 +621,55 @@ pub fn resolve_with(
     resolve_with_extra(game, settings, runtimes, tools, &[])
 }
 
+/// Proton local facultatif pour umu : umu peut utiliser son propre build
+/// (UMU-Proton). On ne transmet `PROTONPATH` que si un runtime lançable a été
+/// choisi explicitement (jeu ou réglages généraux).
+fn umu_runtime(
+    game: &Game,
+    settings: &Settings,
+    runtimes: &[ProtonRuntime],
+    warnings: &mut Vec<String>,
+) -> Option<ProtonRuntime> {
+    let launchable =
+        |runtime: &ProtonRuntime| runtime.kind == RuntimeKind::Proton && runtime.has_proton_script;
+    let by_key = |key: &str| {
+        runtimes
+            .iter()
+            .find(|runtime| runtime.key == key && launchable(runtime))
+            .cloned()
+    };
+    match &game.proton {
+        ProtonMode::Runtime(key) => {
+            if let Some(found) = by_key(key) {
+                return Some(found);
+            }
+            if let Some(fallback) = settings.default_proton.as_deref().and_then(by_key) {
+                warnings.push(format!(
+                    "Runtime Proton « {key} » introuvable ou non lançable : « {} » utilisé à la place par umu.",
+                    fallback.name
+                ));
+                return Some(fallback);
+            }
+            warnings.push(format!(
+                "Runtime Proton « {key} » introuvable ou non lançable : umu utilisera son Proton par défaut."
+            ));
+            None
+        }
+        _ => {
+            let key = settings.default_proton.as_deref()?;
+            match by_key(key) {
+                Some(found) => Some(found),
+                None => {
+                    warnings.push(format!(
+                        "Runtime Proton « {key} » introuvable ou non lançable : umu utilisera son Proton par défaut."
+                    ));
+                    None
+                }
+            }
+        }
+    }
+}
+
 fn resolve_with_extra(
     game: &Game,
     settings: &Settings,
@@ -712,63 +761,73 @@ fn resolve_with_extra(
         });
     }
 
-    let runtime = match &game.proton {
-        ProtonMode::Runtime(key) => match runtimes.iter().find(|r| &r.key == key).cloned() {
-            Some(runtime) => runtime,
-            None => {
-                // Un runtime choisi puis supprimé ou renommé par Steam ne doit
-                // pas bloquer tous les lancements : on se rabat sur le défaut
-                // disponible et on explique le changement.
-                let fallback = settings
+    // umu n'exige aucun Proton local : sans runtime choisi explicitement, il
+    // utilise son propre build (UMU-Proton). Le chemin Proton classique, lui,
+    // garde la sélection stricte ci-dessous.
+    let umu = game.umu;
+    let runtime = if umu {
+        umu_runtime(game, settings, runtimes, &mut warnings)
+    } else {
+        Some(match &game.proton {
+            ProtonMode::Runtime(key) => match runtimes.iter().find(|r| &r.key == key).cloned() {
+                Some(runtime) => runtime,
+                None => {
+                    // Un runtime choisi puis supprimé ou renommé par Steam ne doit
+                    // pas bloquer tous les lancements : on se rabat sur le défaut
+                    // disponible et on explique le changement.
+                    let fallback = settings
+                        .default_proton
+                        .as_ref()
+                        .and_then(|k| runtimes.iter().find(|r| &r.key == k).cloned())
+                        .filter(|r| r.kind == RuntimeKind::Proton)
+                        .or_else(|| suggested_default(runtimes).cloned())
+                        .ok_or_else(|| {
+                            format!(
+                                "Runtime Proton « {key} » introuvable et aucun autre Proton détecté. Vérifie les paramètres."
+                            )
+                        })?;
+                    warnings.push(format!(
+                        "Runtime Proton « {key} » introuvable : « {} » utilisé à la place.",
+                        fallback.name
+                    ));
+                    fallback
+                }
+            },
+            _ => {
+                let chosen = settings
                     .default_proton
                     .as_ref()
-                    .and_then(|k| runtimes.iter().find(|r| &r.key == k).cloned())
-                    .filter(|r| r.kind == RuntimeKind::Proton)
+                    .and_then(|k| runtimes.iter().find(|r| &r.key == k).cloned());
+                chosen
                     .or_else(|| suggested_default(runtimes).cloned())
                     .ok_or_else(|| {
-                        format!(
-                            "Runtime Proton « {key} » introuvable et aucun autre Proton détecté. Vérifie les paramètres."
-                        )
-                    })?;
-                warnings.push(format!(
-                    "Runtime Proton « {key} » introuvable : « {} » utilisé à la place.",
-                    fallback.name
-                ));
-                fallback
+                        "Aucun Proton installé : ouvre le gestionnaire Proton pour en installer un."
+                            .to_string()
+                    })?
             }
-        },
-        _ => {
-            let chosen = settings
-                .default_proton
-                .as_ref()
-                .and_then(|k| runtimes.iter().find(|r| &r.key == k).cloned());
-            chosen
-                .or_else(|| suggested_default(runtimes).cloned())
-                .ok_or_else(|| {
-                    "Aucun Proton installé : ouvre le gestionnaire Proton pour en installer un."
-                        .to_string()
-                })?
-        }
+        })
     };
 
-    // Un runtime anti-triche est un dossier de données, pas un Proton
-    // lançable. Il peut être choisi par erreur comme runtime par défaut ou
-    // dans les réglages du jeu : refuser ici évite d'exécuter un dossier.
-    if runtime.kind == RuntimeKind::AntiCheat {
-        return Err(format!(
-            "« {} » est un runtime anti-triche, pas un Proton lançable. Choisis un runtime Proton \
-             dans les paramètres du jeu.",
-            runtime.name
-        ));
-    }
-    // Un runtime Proton sans script `proton` (installation incomplète ou
-    // dossier supprimé) ne doit pas non plus être exécuté comme un dossier.
-    if !runtime.has_proton_script {
-        return Err(format!(
-            "« {} » n'est pas un Proton lançable : son script `proton` est introuvable. \
-             Réinstalle ce runtime ou choisis-en un autre dans les paramètres du jeu.",
-            runtime.name
-        ));
+    if let Some(runtime) = &runtime {
+        // Un runtime anti-triche est un dossier de données, pas un Proton
+        // lançable. Il peut être choisi par erreur comme runtime par défaut ou
+        // dans les réglages du jeu : refuser ici évite d'exécuter un dossier.
+        if runtime.kind == RuntimeKind::AntiCheat {
+            return Err(format!(
+                "« {} » est un runtime anti-triche, pas un Proton lançable. Choisis un runtime Proton \
+                 dans les paramètres du jeu.",
+                runtime.name
+            ));
+        }
+        // Un runtime Proton sans script `proton` (installation incomplète ou
+        // dossier supprimé) ne doit pas non plus être exécuté comme un dossier.
+        if !runtime.has_proton_script {
+            return Err(format!(
+                "« {} » n'est pas un Proton lançable : son script `proton` est introuvable. \
+                 Réinstalle ce runtime ou choisis-en un autre dans les paramètres du jeu.",
+                runtime.name
+            ));
+        }
     }
 
     // Option anti-triche : Steam installe ces dossiers à part (« Proton
@@ -791,11 +850,15 @@ fn resolve_with_extra(
         }
     }
     if !missing.is_empty() {
+        let steam_root = runtime
+            .as_ref()
+            .map(|runtime| runtime.steam_root.display().to_string())
+            .unwrap_or_else(|| "Steam".to_string());
         return Err(format!(
             "Runtime {} introuvable sous {} (dossiers anti-triche vus : {}). Vérifie le nom du \
              dossier, ou installe « Proton {} Runtime » depuis Steam.",
             missing.join(" et "),
-            runtime.steam_root.display(),
+            steam_root,
             anticheat_summary(runtimes),
             missing[0]
         ));
@@ -819,7 +882,7 @@ fn resolve_with_extra(
         }
     }
 
-    if game.umu {
+    if umu {
         if !tools.umu_run {
             return Err(
                 "umu-run introuvable : installe umu-launcher (paquet `umu-launcher` ou \
@@ -834,11 +897,9 @@ fn resolve_with_extra(
             game.umu_game_id.trim().to_string()
         };
         env.push(("GAMEID".to_string(), game_id));
-        // Un Proton choisi explicitement est transmis à umu ; sinon umu prend
-        // son propre build (UMU-Proton), comme il le fait sans Steam.
-        let pinned =
-            matches!(game.proton, ProtonMode::Runtime(_)) || settings.default_proton.is_some();
-        if pinned && runtime.kind == RuntimeKind::Proton {
+        // Un Proton choisi explicitement et lançable est transmis à umu ;
+        // sinon umu prend son propre build (UMU-Proton).
+        if let Some(runtime) = &runtime {
             env.push((
                 "PROTONPATH".to_string(),
                 runtime.dir().display().to_string(),
@@ -858,13 +919,20 @@ fn resolve_with_extra(
         return Ok(Resolved {
             kind: LaunchKind::Umu,
             spec,
-            runtime: Some(runtime),
+            runtime,
             prefix: Some(prefix),
             anticheat: game.anticheat,
             extras,
             warnings,
         });
     }
+
+    let Some(runtime) = runtime else {
+        return Err(
+            "Aucun Proton installé : ouvre le gestionnaire Proton pour en installer un."
+                .to_string(),
+        );
+    };
 
     // ProtonFixes lit ces variables avant de retomber sur les chiffres du
     // chemin du préfixe. Un préfixe Quark n'en contient pas : sans elles,
@@ -1348,6 +1416,36 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.contains("umu"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn umu_sans_proton_local_demarre_avec_son_proton_auto() {
+        let dir = dossier("umu-sans-proton");
+        let mut game = jeu_binaire(&dir);
+        game.umu = true;
+        game.umu_game_id = "367520".to_string();
+        game.proton = ProtonMode::Default;
+        let resolu =
+            resolve_with(&game, &Settings::default(), &[], outils(false, false, true)).unwrap();
+        assert_eq!(resolu.kind, LaunchKind::Umu);
+        assert_eq!(resolu.spec.program, PathBuf::from("umu-run"));
+        assert!(valeur(&resolu.spec.env, "PROTONPATH").is_none());
+        assert!(resolu.runtime.is_none());
+        assert_eq!(resolu.label(), "umu · Proton auto");
+
+        // Runtime explicite absent : umu reste lancé avec son Proton par défaut.
+        game.proton = ProtonMode::Runtime("GE-Proton9-20".to_string());
+        let resolu =
+            resolve_with(&game, &Settings::default(), &[], outils(false, false, true)).unwrap();
+        assert_eq!(resolu.kind, LaunchKind::Umu);
+        assert!(resolu.runtime.is_none());
+        assert!(valeur(&resolu.spec.env, "PROTONPATH").is_none());
+        assert!(
+            resolu.warnings.iter().any(|line| line.contains("umu")),
+            "{:?}",
+            resolu.warnings
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

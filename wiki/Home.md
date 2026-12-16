@@ -24,6 +24,37 @@ repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
 | **First launch** | **Home** |
 | ![Welcome guide](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/onboarding-en.png) | ![Quark home](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/home-en.png) |
 
+## What's new in 3.4.0
+
+- **Cloud journal and snapshots.** The **Saves** tab of a game lists the latest
+  cloud sync results and local snapshots. A snapshot can be restored in one
+  click after confirmation, with a safety snapshot first. Epic conflicts and
+  snapshots work without a custom save folder: Quark finds the save folder
+  automatically and lists the backups to restore.
+- **Settings search.** The settings page filters its cards and jumps to the
+  matching section; game settings have their own search field, and `Ctrl+K`
+  finds settings tabs.
+- **Startup health check.** A dismissable banner and a card in **Settings →
+  About** check folders, tools, Proton runtimes and orphan prefixes, with
+  guided repair actions. No data is sent.
+- **Mod updates.** Check and apply updates for Thunderstore, GameBanana and
+  Nexus mods; a disabled mod stays disabled and shared files are preserved.
+- **Steam auto-import.** New Steam games are imported automatically by default.
+  Turn it off in **Settings → Stores & tools → Steam**; a removed Steam game is
+  not imported again automatically and the **Import** button stays available.
+- **Fixes.** Merge profile import keeps local settings and environment
+  variables, GOG disconnect removes the gogdl session, API keys can be cleared,
+  own DLCs are checked by default on first install, store sync no longer blocks
+  the interface, uninstall keeps the game sheet, partial backups are cleaned
+  up and Recomp downloads verify their SHA-256.
+
+## What's new in 3.3.1
+
+- **Background fixes.** Scheduled backups run in tray-only mode and never run
+  twice at once. The orphan check at startup stays lightweight, orphan deletion
+  refuses non-prefix folders, recommendations only include played games, and
+  extended metadata text is bounded.
+
 ## What's new in 3.3.0
 
 - **Metadata providers.** Extensions can add image, description and rating
@@ -138,10 +169,10 @@ repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
 
 | Shortcut | Action |
 | --- | --- |
-| `Ctrl+K` | Global search: pages, actions, games and settings |
+| `Ctrl+K` | Global search: pages, actions, games and settings tabs |
 | `Ctrl+F` or `/` | Global search (games, stores, settings) |
 | `Escape` | Close a search, panel or the cinema player |
-| `Enter` | Launch the selected game |
+| `Enter` | Launch the selected game (when its game page is open) |
 | Arrow keys | Move through the library |
 | `Ctrl+Q` | Quit Quark |
 

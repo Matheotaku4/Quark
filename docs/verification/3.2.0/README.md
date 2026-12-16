@@ -27,8 +27,8 @@ Date : 2026-12-14.
 Fiche rétroactive : les commandes ont été exécutées lors de la sortie de cette
 version et n'ont pas été rejouées depuis.
 
-Les captures d'interface sont dans `screenshots/ui-preview/` (harnais navigateur
-simulé).
+Les vérifications d'interface ont été faites dans le harnais navigateur simulé
+local ; les captures ne sont pas versionnées dans le dépôt.
 
 ## Contrôles manuels restants
 

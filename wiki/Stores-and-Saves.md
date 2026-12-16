@@ -21,6 +21,15 @@ only through `steam://launch/APPID`, so Steam keeps its updates, Proton prefix a
 overlay. Quark does not start their executable or track a session it cannot see.
 Steam accounts, achievements and Steam Cloud remain managed by the Steam client.
 
+**Automatic import** is on by default. Quark runs it about 20 seconds after
+startup, then every 10 minutes, and updates playtime for existing games too.
+Turn it off with **Automatically import new Steam games** in **Settings →
+Stores & tools → Steam**; the change applies at once without a restart. The
+**Import** button still works when automatic import is off. When you remove a
+Steam game from the library, its app id is remembered in
+`steam_auto_import_ignored` and the automatic import does not add it again;
+clicking **Import** imports it again and removes it from that list.
+
 ### Epic Games
 
 Epic uses **epicdl**, the native Rust client built into Quark.
@@ -41,6 +50,8 @@ session files are deleted.
 GOG uses **gogdl**, also installed and verified by Quark. The GOG token is
 written to a file separate from `credentials.json`, with private permissions.
 GOG achievements are read from `gameplay.gog.com` with this session.
+**Disconnect** deletes both the saved credentials and the `gogdl-auth.json`
+session file, so the next connection starts clean.
 
 ## Install a store game
 
@@ -50,6 +61,9 @@ opens its actions.
 
 - The proposed installation folder comes from **Settings → Game defaults → Default
   installation folder**. It can be changed for one installation.
+- The install sheet lists available languages and owned DLCs. On the first
+  install all owned DLCs are checked by default; you can uncheck some. Quark
+  remembers the saved choice for updates and repairs.
 - Up to three Epic/GOG downloads can run at once. Each shows progress, speed,
   time remaining and a **Cancel** button.
 - The download icon in the top bar lists every transfer.
@@ -66,6 +80,13 @@ opens its actions.
 
 ![My games across Epic, GOG and itch.io](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/my-games-en.png)
 
+- Refreshing a store with **Synchronize** updates only that store's games and
+  keeps local data and the other stores. The interface stays usable during the
+  refresh.
+- Uninstalling a store game removes its installation files but keeps the game
+  sheet and its notes, status, favorites, playtime and sessions. Uninstall is
+  refused while the game is running or downloading.
+
 For the Epic overlay, install it once from **Settings → Stores & tools**.
 Before each Epic launch, Quark enables it in the game prefix. An overlay already
 present in the prefix (Epic Games Launcher, EOS artifacts or `OverlayPath`) is
@@ -81,8 +102,10 @@ asynchronously and does not block the interface.
 ### Epic
 
 `epicdl` compares the local folder with the cloud manifest; the most recent side
-wins. A custom folder can be chosen from **game settings → Saves**. Before a launch Quark
-only downloads the cloud copy, so a local state cannot overwrite it. A real
+wins. A custom folder can be chosen from **game settings → Saves**, but an Epic
+game also syncs without one: `epicdl` resolves the path and supplies its own
+backup. Before a launch Quark only downloads the cloud copy, so a local state
+cannot overwrite it; this download-only sync also detects a conflict. A real
 conflict (both sides changed since the last sync) opens a dialog: keep local,
 take cloud, or keep both with a local snapshot. On the first launch of an Epic
 game, Quark initializes the Wine prefix first so it can download the cloud save
@@ -112,6 +135,16 @@ next comparison. Before a launch Quark adds `--skip-upload`.
 - **Cloud saves**: for a GOG or Epic game, the synced folder, its detection
   buttons, the last sync date and a manual sync. A conflict shows the local,
   cloud and both choices. A local snapshot is written first.
+- **Cloud journal**: the latest sync results for this game, with date, provider,
+  message, status (succeeded, conflict or failed) and the snapshot path when one
+  exists. Quark keeps the last 100 entries in
+  `~/.local/share/quark/cloud-sync-journal.json`.
+- **Snapshots**: the local snapshots of this game stored under
+  `~/.local/share/quark/save-conflicts/<game>/`. **Restore** asks for
+  confirmation, creates a safety snapshot of the current local save first, then
+  replaces the local save with the chosen snapshot. Restoring needs a local
+  save folder chosen for the game (for Epic without one, use **Saves → Choose…**
+  first); the journal still shows the internal `epicdl` backup path.
 
 A local game still gets the Ludusavi card. The cloud card explains that a GOG or
 Epic installation is required.
@@ -180,6 +213,8 @@ stay disabled and the panel explains what to install.
 | `~/.config/epicdl/session.json` | `epicdl` session |
 | `~/.local/share/epicdl/installed.json` | `epicdl` install registry |
 | `~/.local/share/quark/gogdl-auth.json` | GOG token written by gogdl |
+| `~/.local/share/quark/cloud-sync-journal.json` | Last 100 cloud sync results |
+| `~/.local/share/quark/save-conflicts/<game>/` | Local cloud save snapshots |
 | `~/.config/quark/ludusavi/` | Generated Ludusavi configuration |
 | Save root chosen in settings | Central Ludusavi backups |
 | `~/.local/share/quark/artwork/` | Cached artwork and achievement icons |
@@ -204,6 +239,9 @@ no complete command lines and no achievement token.
   saves panel.
 - **Restored save is not visible**: check that the game uses the active
   installation's prefix, then run the Ludusavi backup again.
+- **Something looks wrong at startup**: open **Settings → About → Health check**
+  for folder, tool, Proton and prefix checks with repair actions. The same check
+  feeds the startup banner.
 
 See [Troubleshooting](Troubleshooting) for launch and prefix errors.
 

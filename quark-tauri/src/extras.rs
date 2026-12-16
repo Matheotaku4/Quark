@@ -69,6 +69,7 @@ pub struct MediaDto {
 pub struct CloudSyncDto {
     message: String,
     timestamp: Option<i64>,
+    snapshot: Option<String>,
 }
 
 fn provider_record(library: &config::Library, game_id: &str) -> Option<ProviderGame> {
@@ -89,6 +90,7 @@ fn provider_record(library: &config::Library, game_id: &str) -> Option<ProviderG
 
 struct CloudJob {
     record: ProviderGame,
+    game_name: String,
     save_path: Option<PathBuf>,
     timestamp: Option<i64>,
     wine_prefix: Option<PathBuf>,
@@ -96,6 +98,11 @@ struct CloudJob {
 
 fn cloud_job_in(library: &config::Library, id: &str) -> Option<CloudJob> {
     let record = provider_record(library, id)?;
+    let game_name = library
+        .get(id)
+        .map(|game| game.name.clone())
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| record.key.product_id.clone());
     let save_path = cloud_saves::save_path_for(library.get(id), &record);
     let timestamp = library
         .installation_for_provider(id, &record.key)
@@ -105,6 +112,7 @@ fn cloud_job_in(library: &config::Library, id: &str) -> Option<CloudJob> {
         .map(|game| game.wine_prefix_path(&library.settings));
     Some(CloudJob {
         record,
+        game_name,
         save_path,
         timestamp,
         wine_prefix,
@@ -116,9 +124,130 @@ fn cloud_job(state: &AppState, id: &str) -> Option<CloudJob> {
     cloud_job_in(&library, id)
 }
 
+fn provider_slug(provider: Provider) -> &'static str {
+    match provider {
+        Provider::Steam => "steam",
+        Provider::Epic => "epic",
+        Provider::Gog => "gog",
+        Provider::Itch => "itch",
+    }
+}
+
+/// Ajoute une ligne au journal cloud. Le journal ne doit jamais faire échouer
+/// une synchronisation : son erreur d'écriture est ignorée.
+fn record_cloud_journal(
+    game_id: &str,
+    game_name: &str,
+    provider: Provider,
+    message: &str,
+    outcome: &str,
+    snapshot: Option<&Path>,
+    demo: bool,
+) {
+    if demo {
+        return;
+    }
+    let entry = cloud_saves::JournalEntry {
+        id: String::new(),
+        game_id: game_id.to_string(),
+        game_name: game_name.to_string(),
+        provider: provider_slug(provider).to_string(),
+        message: message.to_string(),
+        outcome: outcome.to_string(),
+        at: config::now_ts(),
+        snapshot: snapshot.map(|path| path.display().to_string()),
+    };
+    let _ = cloud_saves::append_journal(&entry);
+}
+
+fn cloud_outcome(error: &str) -> &'static str {
+    if error.contains("conflit") {
+        "conflict"
+    } else {
+        "error"
+    }
+}
+
+/// Range la sauvegarde retournée par une boutique dans le magasin
+/// d'instantanés du jeu, pour qu'elle soit listée et restaurable. En cas
+/// d'échec de copie, le chemin d'origine reste utilisable.
+fn adopt_cloud_snapshot(game_id: &str, snapshot: Option<&Path>, demo: bool) -> Option<PathBuf> {
+    let snapshot = snapshot?;
+    if demo {
+        return Some(snapshot.to_path_buf());
+    }
+    Some(cloud_saves::import_snapshot(game_id, snapshot).unwrap_or_else(|_| snapshot.to_path_buf()))
+}
+
+/// Résout le dossier de sauvegarde quand la boutique ne le connaît pas :
+/// Epic publie le dossier de ses jeux, résolu par epicdl avec le préfixe.
+fn cloud_save_path(
+    record: &ProviderGame,
+    save_path: Option<PathBuf>,
+    wine_prefix: Option<&Path>,
+) -> Result<Option<PathBuf>, String> {
+    if save_path.is_some() || record.key.provider != Provider::Epic {
+        return Ok(save_path);
+    }
+    let path = epic_bridge::save_target_path(&record.key.product_id, wine_prefix)
+        .map_err(|error| format!("Dossier de sauvegarde Epic introuvable : {error}"))?;
+    Ok(Some(path))
+}
+
+/// Cible locale d'une restauration : le dossier choisi pour le jeu, sinon
+/// pour Epic le dossier publié par la boutique, résolu par epicdl.
+fn restore_target_path(
+    provider: Provider,
+    save_path: Option<PathBuf>,
+    epic_target: Option<PathBuf>,
+) -> Result<PathBuf, String> {
+    if let Some(path) = save_path {
+        return Ok(path);
+    }
+    if provider == Provider::Epic {
+        return epic_target.ok_or_else(|| {
+            "Dossier de sauvegarde Epic introuvable pour restaurer cet instantané.".to_string()
+        });
+    }
+    Err(
+        "Choisis d'abord un dossier de sauvegarde pour ce jeu avant de restaurer un instantané."
+            .to_string(),
+    )
+}
+
+/// Enregistre le succès d'une synchro : journal, date de synchro et
+/// horodatage GOG. Le journal n'empêche jamais l'enregistrement.
+fn record_cloud_success(
+    state: &AppState,
+    id: &str,
+    game_name: &str,
+    record: &ProviderGame,
+    result: &cloud_saves::SyncReport,
+    snapshot: Option<&Path>,
+) -> Result<(), String> {
+    record_cloud_journal(
+        id,
+        game_name,
+        record.key.provider,
+        &result.message,
+        "ok",
+        snapshot,
+        state.demo,
+    );
+    let mut library = lock(&state.library);
+    if let Some(installation) = library.installation_for_provider_mut(id, &record.key) {
+        installation.last_synced = Some(config::now_ts());
+        if let Some(timestamp) = result.timestamp {
+            installation.save_sync_ts = Some(timestamp);
+        }
+    }
+    persist(state, &mut library)
+}
+
 fn spawn_cloud_sync(
     app: AppHandle,
     id: String,
+    game_name: String,
     record: ProviderGame,
     save_path: Option<PathBuf>,
     timestamp: Option<i64>,
@@ -128,6 +257,8 @@ fn spawn_cloud_sync(
         return;
     }
     std::thread::spawn(move || {
+        let state = app.state::<AppState>();
+        let demo = state.demo;
         let result = match cloud_saves::sync(
             &record,
             save_path.as_deref(),
@@ -147,20 +278,27 @@ fn spawn_cloud_sync(
                     "quark://notice",
                     serde_json::json!({ "message": error, "error": true }),
                 );
+                record_cloud_journal(
+                    &id,
+                    &game_name,
+                    record.key.provider,
+                    &error,
+                    cloud_outcome(&error),
+                    None,
+                    demo,
+                );
                 return;
             }
         };
-        let state = app.state::<AppState>();
-        let mut library = lock(&state.library);
-        if let Some(installation) = library.installation_for_provider_mut(&id, &record.key) {
-            installation.last_synced = Some(config::now_ts());
-            if let Some(timestamp) = result.timestamp {
-                installation.save_sync_ts = Some(timestamp);
-            }
-        }
-        if !state.demo {
-            let _ = library.save();
-        }
+        let snapshot = adopt_cloud_snapshot(&id, result.snapshot.as_deref(), demo);
+        let _ = record_cloud_success(
+            &state,
+            &id,
+            &game_name,
+            &record,
+            &result,
+            snapshot.as_deref(),
+        );
     });
 }
 
@@ -272,8 +410,18 @@ pub(crate) fn after_session_saves(app: &AppHandle, state: &AppState, id: &str, n
     if !needs_backup && !settings.notify_save_summary {
         return;
     }
+    let has_save_root = settings
+        .save_root
+        .as_deref()
+        .is_some_and(|root| !root.trim().is_empty());
     let app = app.clone();
     std::thread::spawn(move || {
+        // Sans dossier de sauvegarde configuré, la sauvegarde automatique est
+        // simplement ignorée : pas d'erreur ni de notification à la fin d'une
+        // partie.
+        if !has_save_root {
+            return;
+        }
         if needs_backup {
             if let Err(error) = quark::ludusavi::backup_game(&game, &settings) {
                 let _ = app.emit(
@@ -287,13 +435,6 @@ pub(crate) fn after_session_saves(app: &AppHandle, state: &AppState, id: &str, n
             }
         }
         if !settings.notify_save_summary {
-            return;
-        }
-        if settings
-            .save_root
-            .as_deref()
-            .is_none_or(|root| root.trim().is_empty())
-        {
             return;
         }
         let detail = match quark::ludusavi::latest_backup(&game, &settings) {
@@ -330,6 +471,7 @@ pub(crate) fn after_session(app: &AppHandle, state: &AppState, id: &str) {
         spawn_cloud_sync(
             app.clone(),
             id.to_string(),
+            job.game_name,
             job.record,
             job.save_path,
             job.timestamp,
@@ -348,6 +490,7 @@ pub(crate) fn sync_cloud_after_install(app: &AppHandle, id: &str) {
         spawn_cloud_sync(
             app.clone(),
             id.to_string(),
+            job.game_name,
             job.record,
             job.save_path,
             job.timestamp,
@@ -979,6 +1122,7 @@ pub async fn game_metadata_fetch(
         )
     };
     let game_id = id.clone();
+    let original = game.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
         let client = artwork::http();
         let mut found = false;
@@ -1046,18 +1190,23 @@ pub async fn game_metadata_fetch(
     .map_err(|error| error.to_string())??;
 
     let mut library = lock(&state.library);
-    let settings = library.settings.clone();
-    if let Some(current) = library.get_mut(&id) {
-        *current = result;
+    {
+        let current = library
+            .get_mut(&id)
+            .ok_or_else(|| "Jeu introuvable.".to_string())?;
+        merge_refreshed_game(current, &result, &original);
     }
     persist(&state, &mut library)?;
+    let settings = library.settings.clone();
     let game = library
         .get(&id)
+        .cloned()
         .ok_or_else(|| "Jeu introuvable.".to_string())?;
+    drop(library);
     let sessions = lock(&state.sessions);
     let run = sessions.get(&id);
     Ok(game_dto(
-        game,
+        &game,
         &settings,
         run.is_some(),
         run.map(|run| run.label.clone()),
@@ -1066,30 +1215,22 @@ pub async fn game_metadata_fetch(
 
 #[tauri::command]
 pub async fn cloud_sync(state: State<'_, AppState>, id: String) -> Result<CloudSyncDto, String> {
+    let (job, demo) = {
+        let library = lock(&state.library);
+        let job = cloud_job_in(&library, &id)
+            .ok_or_else(|| "Aucune installation de boutique vérifiée.".to_string())?;
+        (job, state.demo)
+    };
     let CloudJob {
         record,
+        game_name,
         save_path,
         timestamp,
         wine_prefix,
-    } = {
-        let library = lock(&state.library);
-        let record = provider_record(&library, &id)
-            .ok_or_else(|| "Aucune installation de boutique vérifiée.".to_string())?;
-        let game = library.get(&id);
-        let save_path = cloud_saves::save_path_for(game, &record);
-        let timestamp = library
-            .installation_for_provider(&id, &record.key)
-            .and_then(|installation| installation.save_sync_ts);
-        let wine_prefix = game.map(|game| game.wine_prefix_path(&library.settings));
-        CloudJob {
-            record,
-            save_path,
-            timestamp,
-            wine_prefix,
-        }
-    };
+    } = job;
+    let provider = record.key.provider;
     let record_for_job = record.clone();
-    let result = tauri::async_runtime::spawn_blocking(move || {
+    let outcome = tauri::async_runtime::spawn_blocking(move || {
         cloud_saves::sync(
             &record_for_job,
             save_path.as_deref(),
@@ -1099,20 +1240,36 @@ pub async fn cloud_sync(state: State<'_, AppState>, id: String) -> Result<CloudS
         )
     })
     .await
-    .map_err(|error| error.to_string())??;
-    {
-        let mut library = lock(&state.library);
-        if let Some(installation) = library.installation_for_provider_mut(&id, &record.key) {
-            installation.last_synced = Some(config::now_ts());
-            if let Some(timestamp) = result.timestamp {
-                installation.save_sync_ts = Some(timestamp);
-            }
+    .map_err(|error| error.to_string())
+    .and_then(|result| result);
+    let result = match outcome {
+        Ok(result) => result,
+        Err(error) => {
+            record_cloud_journal(
+                &id,
+                &game_name,
+                provider,
+                &error,
+                cloud_outcome(&error),
+                None,
+                demo,
+            );
+            return Err(error);
         }
-        persist(&state, &mut library)?;
-    }
+    };
+    let snapshot = adopt_cloud_snapshot(&id, result.snapshot.as_deref(), demo);
+    record_cloud_success(
+        &state,
+        &id,
+        &game_name,
+        &record,
+        &result,
+        snapshot.as_deref(),
+    )?;
     Ok(CloudSyncDto {
         message: result.message,
         timestamp: result.timestamp,
+        snapshot: snapshot.map(|path| path.display().to_string()),
     })
 }
 
@@ -1128,7 +1285,9 @@ pub struct CloudConflictDto {
 ///
 /// `local` force l'envoi de la copie locale, `cloud` force la descente du
 /// cloud, `both` garde la copie locale dans l'instantané puis applique le cloud.
-/// Aucun fichier local n'est écrasé sans cette copie de secours.
+/// Aucun fichier local n'est écrasé sans cette copie de secours. Pour Epic,
+/// le chemin de sauvegarde peut rester inconnu : epicdl calcule le dossier et
+/// crée lui-même sa sauvegarde interne avant d'écraser la copie locale.
 #[tauri::command]
 pub async fn cloud_conflict_resolve(
     state: State<'_, AppState>,
@@ -1140,58 +1299,188 @@ pub async fn cloud_conflict_resolve(
         "cloud" | "both" => cloud_saves::SyncDirection::ForceDownload,
         _ => return Err("Choix de conflit inconnu.".to_string()),
     };
+    let (job, demo) = {
+        let library = lock(&state.library);
+        let job = cloud_job_in(&library, &id)
+            .ok_or_else(|| "Aucune installation de boutique vérifiée.".to_string())?;
+        (job, state.demo)
+    };
     let CloudJob {
         record,
+        game_name,
         save_path,
         timestamp,
         wine_prefix,
-    } = {
-        let library = lock(&state.library);
-        let record = provider_record(&library, &id)
-            .ok_or_else(|| "Aucune installation de boutique vérifiée.".to_string())?;
-        let game = library.get(&id);
-        let save_path = cloud_saves::save_path_for(game, &record);
-        let timestamp = library
-            .installation_for_provider(&id, &record.key)
-            .and_then(|installation| installation.save_sync_ts);
-        let wine_prefix = game.map(|game| game.wine_prefix_path(&library.settings));
-        CloudJob {
-            record,
-            save_path,
-            timestamp,
-            wine_prefix,
+    } = job;
+    let provider = record.key.provider;
+    let record_for_job = record.clone();
+    let game_id = id.clone();
+    let outcome = tauri::async_runtime::spawn_blocking(
+        move || -> Result<(cloud_saves::SyncReport, Option<PathBuf>), String> {
+            let effective_path =
+                cloud_save_path(&record_for_job, save_path, wine_prefix.as_deref())?;
+            if effective_path.is_none() && provider != Provider::Epic {
+                return Err("Choisis d'abord un dossier de sauvegarde pour ce jeu.".to_string());
+            }
+            // Un dossier Epic résolu peut ne pas encore exister : il n'y a
+            // alors aucun fichier local à conserver avant la résolution.
+            let local_snapshot = match effective_path.as_deref() {
+                Some(path) if path.is_dir() || provider != Provider::Epic => {
+                    Some(cloud_saves::snapshot_save_folder(path, &game_id)?)
+                }
+                _ => None,
+            };
+            let report = cloud_saves::sync(
+                &record_for_job,
+                effective_path.as_deref(),
+                timestamp,
+                wine_prefix.as_deref(),
+                direction,
+            )?;
+            Ok((report, local_snapshot))
+        },
+    )
+    .await
+    .map_err(|error| error.to_string())
+    .and_then(|result| result);
+    let (result, local_snapshot) = match outcome {
+        Ok(pair) => pair,
+        Err(error) => {
+            record_cloud_journal(
+                &id,
+                &game_name,
+                provider,
+                &error,
+                cloud_outcome(&error),
+                None,
+                demo,
+            );
+            return Err(error);
         }
     };
-    let path = save_path
-        .clone()
-        .ok_or_else(|| "Choisis d'abord un dossier de sauvegarde pour ce jeu.".to_string())?;
-    let snapshot = cloud_saves::snapshot_save_folder(&path, &id)?;
-    let record_for_job = record.clone();
-    let result = tauri::async_runtime::spawn_blocking(move || {
-        cloud_saves::sync(
-            &record_for_job,
-            save_path.as_deref(),
-            timestamp,
-            wine_prefix.as_deref(),
-            direction,
+    let raw_snapshot = local_snapshot.or(result.snapshot.clone());
+    let snapshot = adopt_cloud_snapshot(&id, raw_snapshot.as_deref(), demo);
+    record_cloud_success(
+        &state,
+        &id,
+        &game_name,
+        &record,
+        &result,
+        snapshot.as_deref(),
+    )?;
+    Ok(CloudConflictDto {
+        snapshot: snapshot.map(|path| path.display().to_string()),
+        message: result.message,
+        timestamp: result.timestamp,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Journal cloud et instantanés restaurables
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+pub fn cloud_journal(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<Vec<cloud_saves::JournalEntry>, String> {
+    {
+        let library = lock(&state.library);
+        if library.get(&id).is_none() {
+            return Err("Jeu introuvable".to_string());
+        }
+    }
+    Ok(cloud_saves::journal_entries(Some(&id)))
+}
+
+#[tauri::command]
+pub fn cloud_snapshots(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<Vec<cloud_saves::SaveSnapshot>, String> {
+    {
+        let library = lock(&state.library);
+        if library.get(&id).is_none() {
+            return Err("Jeu introuvable".to_string());
+        }
+    }
+    Ok(cloud_saves::list_snapshots(&id))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloudSnapshotRestoreDto {
+    restored_from: String,
+    snapshot: Option<String>,
+    message: String,
+}
+
+/// Restaure un instantané local dans le dossier de sauvegarde du jeu. L'état
+/// local courant est d'abord copié dans un nouvel instantané de sécurité.
+#[tauri::command]
+pub async fn cloud_snapshot_restore(
+    state: State<'_, AppState>,
+    id: String,
+    snapshot_id: String,
+) -> Result<CloudSnapshotRestoreDto, String> {
+    let (job, game_name, demo) = {
+        let library = lock(&state.library);
+        let game_name = library
+            .get(&id)
+            .map(|game| game.name.clone())
+            .filter(|name| !name.trim().is_empty())
+            .ok_or_else(|| "Jeu introuvable".to_string())?;
+        let job = cloud_job_in(&library, &id)
+            .ok_or_else(|| "Aucune installation de boutique vérifiée.".to_string())?;
+        (job, game_name, state.demo)
+    };
+    let provider = job.record.key.provider;
+    let epic_target = if job.save_path.is_none() && provider == Provider::Epic {
+        let product_id = job.record.key.product_id.clone();
+        let wine_prefix = job.wine_prefix.clone();
+        let resolved = tauri::async_runtime::spawn_blocking(move || {
+            epic_bridge::save_target_path(&product_id, wine_prefix.as_deref())
+        })
+        .await
+        .map_err(|error| error.to_string())?;
+        Some(
+            resolved
+                .map_err(|error| format!("Dossier de sauvegarde Epic introuvable : {error}"))?,
         )
+    } else {
+        None
+    };
+    let path = restore_target_path(provider, job.save_path.clone(), epic_target)?;
+    let record_key = job.record.key.clone();
+    let game_id = id.clone();
+    let snapshot_for_job = snapshot_id.clone();
+    let safety = tauri::async_runtime::spawn_blocking(move || {
+        cloud_saves::restore_snapshot(&game_id, &snapshot_for_job, &path)
     })
     .await
     .map_err(|error| error.to_string())??;
+    let message = format!("Instantané restauré : {snapshot_id}");
+    record_cloud_journal(
+        &id,
+        &game_name,
+        provider,
+        &message,
+        "ok",
+        Some(&safety),
+        demo,
+    );
     {
         let mut library = lock(&state.library);
-        if let Some(installation) = library.installation_for_provider_mut(&id, &record.key) {
+        if let Some(installation) = library.installation_for_provider_mut(&id, &record_key) {
             installation.last_synced = Some(config::now_ts());
-            if let Some(timestamp) = result.timestamp {
-                installation.save_sync_ts = Some(timestamp);
-            }
+            installation.save_sync_ts = None;
         }
         persist(&state, &mut library)?;
     }
-    Ok(CloudConflictDto {
-        snapshot: Some(snapshot.display().to_string()),
-        message: result.message,
-        timestamp: result.timestamp,
+    Ok(CloudSnapshotRestoreDto {
+        restored_from: snapshot_id,
+        snapshot: Some(safety.display().to_string()),
+        message,
     })
 }
 
@@ -1366,6 +1655,7 @@ pub async fn artwork_fetch(
         .map(|query| query.trim().to_string())
         .filter(|query| !query.is_empty())
         .unwrap_or_else(|| game.name.clone());
+    let original = game.clone();
     let settings_for_job = settings.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
         let client = artwork::http();
@@ -1417,14 +1707,23 @@ pub async fn artwork_fetch(
     .map_err(|error| error.to_string())??;
     let (game, _warnings) = result;
     let mut library = lock(&state.library);
-    if let Some(current) = library.get_mut(&id) {
-        *current = game.clone();
+    {
+        let current = library
+            .get_mut(&id)
+            .ok_or_else(|| "Jeu introuvable.".to_string())?;
+        merge_refreshed_game(current, &game, &original);
     }
     persist(&state, &mut library)?;
+    let settings = library.settings.clone();
+    let merged = library
+        .get(&id)
+        .cloned()
+        .ok_or_else(|| "Jeu introuvable.".to_string())?;
+    drop(library);
     let sessions = lock(&state.sessions);
     let run = sessions.get(&id);
     Ok(game_dto(
-        &game,
+        &merged,
         &settings,
         run.is_some(),
         run.map(|run| run.label.clone()),
@@ -1476,6 +1775,46 @@ pub(crate) fn spawn_artwork_fill(app: AppHandle, ids: Vec<String>) {
     tauri::async_runtime::spawn_blocking(move || {
         fill_artwork_games(&app, ids, true);
     });
+}
+
+/// Fusionne dans la fiche courante uniquement les champs que la récupération
+/// a réellement changés par rapport à la fiche d'origine. Un champ modifié
+/// entre-temps par l'utilisateur (ou une autre commande) n'est jamais écrasé.
+pub(crate) fn merge_refreshed_game(
+    current: &mut config::Game,
+    fetched: &config::Game,
+    original: &config::Game,
+) {
+    macro_rules! merge_changed {
+        ($field:ident, $empty:expr) => {
+            if fetched.$field != original.$field
+                && (current.$field == original.$field || ($empty)(&current.$field))
+            {
+                current.$field = fetched.$field.clone();
+            }
+        };
+    }
+    merge_changed!(steam_app_id, Option::is_none);
+    merge_changed!(sgdb_id, Option::is_none);
+    merge_changed!(rawg_id, Option::is_none);
+    merge_changed!(igdb_id, Option::is_none);
+    merge_changed!(developer, |value: &String| value.trim().is_empty());
+    merge_changed!(genres, Vec::is_empty);
+    merge_changed!(released, |value: &String| value.trim().is_empty());
+    merge_changed!(description, |value: &String| value.trim().is_empty());
+    for kind in AssetKind::ALL {
+        if fetched.artwork.get(kind) == original.artwork.get(kind) {
+            continue;
+        }
+        let Some(path) = fetched.artwork.get(kind) else {
+            continue;
+        };
+        let untouched = current.artwork.get(kind) == original.artwork.get(kind)
+            || current.artwork.get(kind).is_none_or(|path| !path.is_file());
+        if untouched {
+            current.artwork.set(kind, path.clone());
+        }
+    }
 }
 
 /// Recopie dans la fiche courante les seuls champs que le remplissage peut
@@ -1625,6 +1964,26 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
+    #[test]
+    fn le_rafraichissement_garde_les_modifications_concurrentes() {
+        let original = config::Game::new("Portal 2", "");
+        let mut fetched = original.clone();
+        fetched.developer = "Valve".into();
+        fetched.genres = vec!["Puzzle".into()];
+        fetched.steam_app_id = Some(620);
+        let mut current = original.clone();
+        current.notes = "Mes notes".into();
+        current.favorite = true;
+        current.developer = "Saisi a la main".into();
+        merge_refreshed_game(&mut current, &fetched, &original);
+        assert_eq!(current.genres, vec!["Puzzle".to_string()]);
+        assert_eq!(current.steam_app_id, Some(620));
+        // Un champ modifié entre-temps par l'utilisateur n'est pas écrasé.
+        assert_eq!(current.developer, "Saisi a la main");
+        assert_eq!(current.notes, "Mes notes");
+        assert!(current.favorite);
+    }
+
     fn temp_dir(label: &str) -> PathBuf {
         let path =
             std::env::temp_dir().join(format!("quark-extras-{label}-{}", std::process::id()));
@@ -1712,5 +2071,35 @@ mod tests {
         assert!(!skip_epic_prelaunch(Provider::Epic, None, Some(&proton)));
 
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn la_restauration_epic_trouve_son_dossier_sans_choix_utilisateur() {
+        let epic = PathBuf::from("/saves/epic");
+        assert_eq!(
+            restore_target_path(Provider::Epic, None, Some(epic.clone())).unwrap(),
+            epic
+        );
+        assert!(restore_target_path(Provider::Epic, None, None)
+            .unwrap_err()
+            .contains("Epic"));
+        assert!(restore_target_path(Provider::Gog, None, None).is_err());
+        let chosen = PathBuf::from("/saves/chosen");
+        assert_eq!(
+            restore_target_path(Provider::Gog, Some(chosen.clone()), None).unwrap(),
+            chosen
+        );
+        let record = ProviderGame {
+            key: providers::model::ProviderGameKey {
+                provider: Provider::Epic,
+                product_id: "app".to_string(),
+            },
+            ..ProviderGame::default()
+        };
+        let custom = PathBuf::from("/saves/custom");
+        assert_eq!(
+            cloud_save_path(&record, Some(custom.clone()), None).unwrap(),
+            Some(custom)
+        );
     }
 }

@@ -2,6 +2,7 @@
 
 use serde::Serialize;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub fn directory() -> PathBuf {
@@ -22,10 +23,15 @@ pub fn game_dir(game: &str) -> PathBuf {
     directory().join(safe_name(game))
 }
 
-/// Liste les captures d'un jeu, de la plus récente à la plus ancienne. Un
-/// dossier absent est une galerie vide, pas une erreur.
-pub fn list(game: &str) -> Vec<Shot> {
-    let Ok(entries) = std::fs::read_dir(game_dir(game)) else {
+/// Dossier stable d'un jeu, identifié par son identifiant Quark et non par
+/// son nom : deux jeux homonymes (ou un jeu renommé) ne mélangent plus leurs
+/// captures.
+pub fn game_dir_for(game_id: &str) -> PathBuf {
+    directory().join(safe_name(game_id))
+}
+
+fn list_dir(dir: &Path) -> Vec<Shot> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
     let mut shots = entries
@@ -82,14 +88,141 @@ pub fn delete(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-pub fn path_for(game: &str) -> PathBuf {
+fn unique_shot_path(dir: PathBuf) -> PathBuf {
+    static NEXT_SHOT: AtomicU64 = AtomicU64::new(0);
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_millis())
         .unwrap_or(0);
-    directory()
-        .join(safe_name(game))
-        .join(format!("{stamp}.png"))
+    loop {
+        let nonce = NEXT_SHOT.fetch_add(1, Ordering::Relaxed);
+        let candidate = dir.join(format!("{stamp}-{nonce}.png"));
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+}
+
+/// Chemin d'une nouvelle capture pour un jeu désigné par son nom (ancien
+/// appel). Le nom de fichier reste unique : deux captures rapprochées ne
+/// s'écrasent jamais.
+pub fn path_for(game: &str) -> PathBuf {
+    unique_shot_path(game_dir(game))
+}
+
+/// Chemin d'une nouvelle capture rangée sous l'identifiant stable du jeu.
+pub fn path_for_game(game_id: &str) -> PathBuf {
+    unique_shot_path(game_dir_for(game_id))
+}
+
+/// Liste les captures d'un jeu par identifiant stable et migre au passage les
+/// anciennes captures rangées sous son nom.
+pub fn list_for_game(game_id: &str, legacy_name: Option<&str>) -> Vec<Shot> {
+    if let Some(name) = legacy_name {
+        let _ = migrate_legacy_game(game_id, name);
+    }
+    list_dir(&game_dir_for(game_id))
+}
+
+/// Déplace les captures d'un dossier de jeu nommé par son nom vers le dossier
+/// de son identifiant stable, sans jamais écraser une capture existante.
+pub fn migrate_legacy_game(game_id: &str, game_name: &str) -> usize {
+    migrate_legacy_in(&directory(), game_id, game_name)
+}
+
+fn migrate_legacy_in(root: &Path, game_id: &str, game_name: &str) -> usize {
+    let legacy_key = safe_name(game_name);
+    let stable_key = safe_name(game_id);
+    if legacy_key == stable_key {
+        return 0;
+    }
+    let source = root.join(&legacy_key);
+    let destination = root.join(&stable_key);
+    if !source.is_dir() {
+        return 0;
+    }
+    if std::fs::create_dir_all(&destination).is_err() {
+        return 0;
+    }
+    let Ok(entries) = std::fs::read_dir(&source) else {
+        return 0;
+    };
+    let mut names: Vec<_> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let kind = entry.file_type().ok()?;
+            if !kind.is_file() {
+                return None;
+            }
+            Some(entry.file_name())
+        })
+        .collect();
+    names.sort();
+    let mut moved = 0;
+    for name in names {
+        let from = source.join(&name);
+        let mut target = destination.join(&name);
+        if target.exists() {
+            let path_name = Path::new(&name);
+            let stem = path_name
+                .file_stem()
+                .map(|stem| stem.to_string_lossy().to_string())
+                .unwrap_or_else(|| "capture".to_string());
+            let extension = path_name
+                .extension()
+                .map(|extension| format!(".{}", extension.to_string_lossy()))
+                .unwrap_or_default();
+            let mut found = None;
+            for attempt in 2..=9999 {
+                let candidate = destination.join(format!("{stem}-{attempt}{extension}"));
+                if !candidate.exists() {
+                    found = Some(candidate);
+                    break;
+                }
+            }
+            let Some(candidate) = found else {
+                continue;
+            };
+            target = candidate;
+        }
+        if std::fs::rename(&from, &target).is_ok() {
+            moved += 1;
+        }
+    }
+    let empty = std::fs::read_dir(&source)
+        .map(|mut entries| entries.next().is_none())
+        .unwrap_or(false);
+    if empty {
+        let _ = std::fs::remove_dir(&source);
+    }
+    moved
+}
+
+/// Migration globale des captures rangées sous l'ancien nom du jeu vers leur
+/// identifiant stable, à partir de la configuration Quark (lecture seule du
+/// JSON, sans passer par le chargeur complet qui a des effets de bord).
+pub fn migrate_legacy_names() -> usize {
+    let Ok(text) = std::fs::read_to_string(quark::config::config_path()) else {
+        return 0;
+    };
+    let Ok(root) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return 0;
+    };
+    let Some(games) = root.get("games").and_then(serde_json::Value::as_array) else {
+        return 0;
+    };
+    let dir = directory();
+    let mut moved = 0;
+    for game in games {
+        let Some(id) = game.get("id").and_then(serde_json::Value::as_str) else {
+            continue;
+        };
+        let Some(name) = game.get("name").and_then(serde_json::Value::as_str) else {
+            continue;
+        };
+        moved += migrate_legacy_in(&dir, id, name);
+    }
+    moved
 }
 
 pub fn safe_name(name: &str) -> String {
@@ -265,6 +398,45 @@ mod tests {
         assert_eq!(safe_name("Hollow Knight"), "Hollow-Knight");
         assert_eq!(safe_name("  "), "jeu");
         assert_eq!(safe_name("A/B:C"), "A-B-C");
+    }
+
+    #[test]
+    fn les_noms_de_fichier_de_capture_sont_uniques() {
+        let dir = std::env::temp_dir().join(format!("quark-shot-unique-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let first = unique_shot_path(dir.clone());
+        std::fs::write(&first, b"a").unwrap();
+        let second = unique_shot_path(dir.clone());
+        assert_ne!(first, second);
+        assert!(!second.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn la_migration_des_captures_ne_perd_aucun_fichier() {
+        let root = std::env::temp_dir().join(format!("quark-shot-migrate-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("Ancien-Nom")).unwrap();
+        std::fs::create_dir_all(root.join("g-1")).unwrap();
+        std::fs::write(root.join("Ancien-Nom/100.png"), b"legacy").unwrap();
+        std::fs::write(root.join("Ancien-Nom/200.png"), b"legacy-2").unwrap();
+        std::fs::write(root.join("g-1/100.png"), b"deja-la").unwrap();
+        let moved = migrate_legacy_in(&root, "g-1", "Ancien Nom");
+        assert_eq!(moved, 2);
+        assert_eq!(
+            std::fs::read(root.join("g-1/100-2.png")).unwrap(),
+            b"legacy"
+        );
+        assert_eq!(
+            std::fs::read(root.join("g-1/200.png")).unwrap(),
+            b"legacy-2"
+        );
+        assert_eq!(std::fs::read(root.join("g-1/100.png")).unwrap(), b"deja-la");
+        assert!(!root.join("Ancien-Nom").exists());
+        // Une seconde migration ne change plus rien.
+        assert_eq!(migrate_legacy_in(&root, "g-1", "Ancien Nom"), 0);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

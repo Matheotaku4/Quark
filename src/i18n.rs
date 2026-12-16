@@ -280,21 +280,21 @@ fn dynamic_english(text: &str) -> String {
 pub fn release_summary() -> [&'static str; 6] {
     if !matches!(language(), UiLanguage::French) {
         [
-            "If `pulsesink` fails before the first frame, the trailer restarts once with `autoaudiosink`.",
-            "The audio fallback never overrides `QUARK_GST_AUDIO_SINK`, and it hides the volume slider when it cannot control the stream.",
-            "GOG adoption checks the primary executable and every game-category executable, including hidden tasks behind a launcher.",
-            "Optional manuals, configuration tools and URLTask entries no longer block adoption of a complete GOG folder.",
-            "Windows paths, double separators and case differences in manifests are still resolved.",
-            "Four real GOG manifests now cover multi-playTasks adoption in the tests.",
+            "Cloud sync keeps a journal per game and snapshots can be restored in one click, including Epic games without a custom save folder.",
+            "A global search finds settings from the settings page and from the command palette.",
+            "A startup health check lists configuration, folder, tool and Proton issues with guided repair actions.",
+            "Installed mods can check and apply updates from Thunderstore, GameBanana and Nexus Mods while keeping their enabled state.",
+            "New Steam games are imported automatically; the feature can be turned off in Settings, and a game removed from the library is not imported again.",
+            "The settings page now lets you clear saved API keys, cloud conflicts are detected before launch, and the interface text follows the selected language.",
         ]
     } else {
         [
-            "Si `pulsesink` échoue avant la première image, la bande-annonce redémarre une fois avec `autoaudiosink`.",
-            "Le secours audio ne remplace jamais `QUARK_GST_AUDIO_SINK` et masque le curseur de volume s'il ne peut pas régler le flux.",
-            "L'adoption GOG vérifie l'exécutable primaire et tous les exécutables de catégorie `game`, y compris les tâches cachées derrière un lanceur.",
-            "Les manuels, outils de configuration et `URLTask` optionnels n'empêchent plus d'adopter un dossier GOG complet.",
-            "Les chemins Windows, les doubles séparateurs et les différences de casse des manifestes restent reconnus.",
-            "Quatre manifestes GOG réels couvrent désormais l'adoption multi-playTasks dans les tests.",
+            "La synchronisation cloud tient un journal par jeu et les instantanés se restaurent en un clic, y compris pour les jeux Epic sans dossier de sauvegarde personnalisé.",
+            "Une recherche globale trouve les réglages depuis la page Réglages et depuis la palette de commandes.",
+            "Un bilan de santé au démarrage liste les problèmes de configuration, de dossiers, d'outils et de Proton, avec des actions de réparation guidée.",
+            "Les mods installés vérifient et appliquent leurs mises à jour Thunderstore, GameBanana et Nexus Mods en gardant leur état activé ou désactivé.",
+            "Les nouveaux jeux Steam sont importés automatiquement ; l'option se désactive dans les Réglages et un jeu retiré de la bibliothèque n'est pas réimporté.",
+            "La page Réglages permet d'effacer les clés API enregistrées, les conflits cloud sont détectés avant le lancement et les textes de l'interface suivent la langue choisie.",
         ]
     }
 }
@@ -460,11 +460,11 @@ mod tests {
     fn le_resume_de_version_suit_la_langue() {
         let _guard = language_lock();
         set_language(UiLanguage::French);
-        assert!(release_summary()[0].starts_with("Si `pulsesink` échoue"));
-        assert!(release_summary()[1].starts_with("Le secours audio"));
+        assert!(release_summary()[0].starts_with("La synchronisation cloud"));
+        assert!(release_summary()[1].starts_with("Une recherche globale"));
         set_language(UiLanguage::English);
-        assert!(release_summary()[0].starts_with("If `pulsesink` fails"));
-        assert!(release_summary()[1].starts_with("The audio fallback"));
+        assert!(release_summary()[0].starts_with("Cloud sync keeps a journal"));
+        assert!(release_summary()[1].starts_with("A global search finds settings"));
         assert!(release_title().starts_with("What's new"));
         set_language(UiLanguage::French);
     }

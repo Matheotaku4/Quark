@@ -18,7 +18,17 @@ function renderSavesPanel(g) {
     <div class="kv"><span>${esc(t("saves.root"))}</span><b class="path">${esc(root || t("saves.disabled"))}</b></div>
     <div class="kv"><span>Ludusavi</span><b>${esc(status)}</b></div>${saveSyncPathRow(g)}
     <div class="foot l"><button class="btn sec sm" id="sv-root-pick">${ic("folder")}${esc(t("saves.pickFolder"))}</button>${root ? `<button class="btn sec sm" id="sv-root-clear">${esc(t("saves.clear"))}</button>` : ""}<button class="btn sec sm" id="sv-cloud">${ic("refresh")}${esc(t("saves.cloud"))}</button></div>
-    <div id="sv-out" class="dim">${esc(t("saves.lastOperation"))}</div></div>`;
+    <div id="sv-out" class="dim">${esc(t("saves.lastOperation"))}</div>
+    <div id="sv-cloud-extras" class="svcloud" data-sv-game="${esc(g.id)}">
+      <div class="svcloud-block">
+        <div class="svcloud-head"><b>${esc(L("Journal cloud", "Cloud journal"))}</b><button class="btn sec sm" data-sv-cloud-refresh>${ic("refresh")}${esc(L("Actualiser", "Refresh"))}</button></div>
+        <div id="sv-cloud-journal" class="sv-journal"><div class="sv-emptynote dim">${esc(t("log.loading"))}</div></div>
+      </div>
+      <div class="svcloud-block">
+        <div class="svcloud-head"><b>${esc(L("Instantanés", "Snapshots"))}</b></div>
+        <div id="sv-cloud-snapshots" class="sv-journal"><div class="sv-emptynote dim">${esc(t("log.loading"))}</div></div>
+      </div>
+    </div></div>`;
 }
 
 function bindSavesPanel(g) {
@@ -76,11 +86,112 @@ function bindSavesPanel(g) {
     try {
       const result = await invoke("cloud_sync", { id: g.id });
       toast(result.message || t("saves.cloudDone"));
+      const out = $("#sv-out");
+      if (out) out.textContent = result.message || t("saves.cloudDone");
     } catch (error) {
       if (String(error).includes("conflit")) return cloudConflictModal(g.id, String(error));
       throw error;
+    } finally {
+      if (app.sel === g.id) await loadCloudExtras(g);
     }
   });
+  bindCloudExtras(g);
+}
+
+// ---------- journal cloud et instantanés ----------
+let svCloudSeq = 0;
+
+function svCloudJournalMarkup(entries) {
+  const labels = {
+    ok: L("Réussie", "Succeeded"),
+    conflict: L("Conflit", "Conflict"),
+    error: L("Échec", "Failed"),
+  };
+  if (!entries.length) return `<div class="sv-emptynote dim">${esc(L("Aucune synchronisation enregistrée pour ce jeu.", "No sync recorded for this game yet."))}</div>`;
+  const rows = entries
+    .slice()
+    .sort((a, b) => (Number(b.at) || 0) - (Number(a.at) || 0))
+    .slice(0, 10)
+    .map((entry) => {
+      const outcome = ["ok", "conflict", "error"].includes(entry.outcome) ? entry.outcome : "ok";
+      return `<div class="sv-journal-row" data-outcome="${esc(outcome)}">
+        <span class="sv-journal-when"><b>${esc(svDate(entry.at))}</b><small>${esc(String(entry.provider || "").toUpperCase())}</small></span>
+        <span class="sv-journal-body"><span>${esc(entry.message || "")}</span>${entry.snapshot ? `<small class="path">${esc(entry.snapshot)}</small>` : ""}</span>
+        <span class="sv-journal-outcome ${esc(outcome)}">${esc(labels[outcome])}</span>
+      </div>`;
+    })
+    .join("");
+  return rows;
+}
+
+function svCloudSnapshotsMarkup(snapshots) {
+  if (!snapshots.length) return `<div class="sv-emptynote dim">${esc(L("Aucun instantané local.", "No local snapshot yet."))}</div>`;
+  const filesLabel = (n) => L("{n} fichiers", "{n} files").replace("{n}", String(Number(n) || 0));
+  return snapshots
+    .slice()
+    .sort((a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0))
+    .map((snap) => `<div class="sv-snapshot-row">
+      <span class="svwhen"><b>${esc(svDate(snap.createdAt))}</b><small>${esc(filesLabel(snap.files))} · ${esc(svBytes(snap.bytes))}</small><small class="path">${esc(snap.path || "")}</small></span>
+      <span class="svacts"><button class="btn sec sm" data-sv-snapshot-restore="${esc(snap.id)}">${esc(L("Restaurer", "Restore"))}</button></span>
+    </div>`)
+    .join("");
+}
+
+async function loadCloudExtras(g) {
+  if (!g) return;
+  const container = $("#sv-cloud-extras");
+  if (!container || container.dataset.svGame !== g.id) return;
+  const seq = ++svCloudSeq;
+  const journalBox = $("#sv-cloud-journal", container);
+  const snapshotsBox = $("#sv-cloud-snapshots", container);
+  const stillCurrent = () => seq === svCloudSeq && container.isConnected && container.dataset.svGame === g.id;
+  const [journalResult, snapshotsResult] = await Promise.allSettled([
+    invoke("cloud_journal", { id: g.id }),
+    invoke("cloud_snapshots", { id: g.id }),
+  ]);
+  if (!stillCurrent()) return;
+  if (journalBox) {
+    journalBox.innerHTML = journalResult.status === "fulfilled"
+      ? svCloudJournalMarkup(Array.isArray(journalResult.value) ? journalResult.value : [])
+      : `<div class="sv-emptynote dim">${esc(L("Journal cloud indisponible.", "Cloud journal unavailable."))}</div>`;
+  }
+  if (snapshotsBox) {
+    snapshotsBox.innerHTML = snapshotsResult.status === "fulfilled"
+      ? svCloudSnapshotsMarkup(Array.isArray(snapshotsResult.value) ? snapshotsResult.value : [])
+      : `<div class="sv-emptynote dim">${esc(L("Instantanés indisponibles.", "Snapshots unavailable."))}</div>`;
+  }
+  $$("[data-sv-snapshot-restore]", container).forEach((button) => (button.onclick = () => run(async () => {
+    if (button.disabled) return;
+    if (!confirm(L("Remplacer la sauvegarde locale par cet instantané ? Un instantané de sécurité de l'état actuel est créé avant.", "Replace the local save with this snapshot? A safety snapshot of the current state is created first."))) return;
+    svSetBusy(container, true);
+    try {
+      const result = await invoke("cloud_snapshot_restore", { id: g.id, snapshotId: button.dataset.svSnapshotRestore });
+      const safety = result?.snapshot || "";
+      const message = result?.message || L("Instantané restauré.", "Snapshot restored.");
+      toast(safety ? `${message} · ${safety}` : message);
+    } catch (error) {
+      toast(String(error), true);
+    } finally {
+      svSetBusy(container, false);
+      if (container.isConnected && container.dataset.svGame === g.id) await loadCloudExtras(g);
+    }
+  })));
+}
+
+function bindCloudExtras(g) {
+  const container = $("#sv-cloud-extras");
+  if (!container) return;
+  const refresh = $("[data-sv-cloud-refresh]", container);
+  if (refresh) refresh.onclick = () => run(async () => {
+    if (refresh.disabled) return;
+    refresh.disabled = true;
+    try {
+      await loadCloudExtras(g);
+    } finally {
+      refresh.disabled = false;
+    }
+  });
+  loadCloudExtras(g);
 }
 
 // ---------- conflit de sauvegarde cloud ----------
@@ -97,10 +208,17 @@ function cloudConflictModal(id, message) {
   $$("[data-conflict]").forEach((button) => (button.onclick = () => run(async () => {
     button.disabled = true;
     $$("[data-conflict]").forEach((item) => (item.disabled = true));
-    const result = await invoke("cloud_conflict_resolve", { id, choice: button.dataset.conflict });
+    let result;
+    try {
+      result = await invoke("cloud_conflict_resolve", { id, choice: button.dataset.conflict });
+    } catch (error) {
+      $$("[data-conflict]").forEach((item) => (item.disabled = false));
+      throw error;
+    }
     closeModal();
     toast(result.snapshot ? L("Conflit résolu. Instantané : {path}", "Conflict resolved. Snapshot: {path}").replace("{path}", result.snapshot) : L("Conflit résolu.", "Conflict resolved."));
     if (app.sel === id) renderSheet();
+    else await loadCloudExtras(game(id) || { id });
   })));
 }
 
@@ -112,12 +230,15 @@ function svBytes(n) {
 }
 
 function svSetBusy(box, busy) {
-  $$("[data-sv-preview], [data-sv-restore]", box).forEach((button) => (button.disabled = busy));
+  $$("[data-sv-preview], [data-sv-export], [data-sv-restore], [data-sv-snapshot-restore], [data-sv-cloud-refresh]", box).forEach((button) => (button.disabled = busy));
 }
 
 function svDate(when) {
   if (!when) return "—";
-  const date = new Date(when);
+  // Les horodatages backend sont en secondes ; les anciennes sauvegardes
+  // Ludusavi utilisent une chaîne ISO. On accepte les deux.
+  const value = typeof when === "number" && when < 1e12 ? when * 1000 : when;
+  const date = new Date(value);
   return Number.isNaN(date.getTime()) ? when : date.toLocaleString(locale());
 }
 
@@ -180,5 +301,8 @@ function savesFirstRunModal() {
     await cfgSet({ save_root: path });
     closeModal();
     toast(t("toast.saved"));
+    if (app.view === "settings") renderSheetKeepScroll();
+    else if (app.open && game(app.sel)) renderSheet();
+    else renderAll();
   });
 }

@@ -1,90 +1,62 @@
-# Quark 3.3.2 — Metadata providers, custom CSS and local picks
+# Quark 3.4.0 — Cloud snapshots, health check and mod updates
 
 <!-- release-gallery:start -->
 <!-- release-gallery:end -->
 
-## Fixes in 3.3.2
+## New in this 3.4.0 update
 
-- **Epic cloud sync timeout:** the 45-second limit before launch now covers the
-  whole sync, conflict preview included, and cancels `epicdl` at the deadline
-  with a one-second grace period. Manual syncs keep a 10-minute cap.
-- **GOG playtime for private profiles:** Quark reads the account's
-  authenticated sessions first (`time_sum` in minutes), which work when the
-  public profile is hidden. The public profile page remains a fallback. The
-  playtime command is restored and an installed GOG or Epic game now shows
-  **Store playtime** on its page.
-- **Custom CSS:** a test locks custom CSS out of exported and imported
-  profiles. The wiki notes that rules can load HTTPS images.
-- **Verification sheets:** `docs/verification/` now covers 3.1.5, 3.2.0,
-  3.3.0, 3.3.1 and 3.3.2, with the manual checks still to run.
+- **Cloud sync journal and restorable snapshots:** the **Saves** tab of a game
+  lists the latest Epic/GOG sync results (the last 100 entries in
+  `cloud-sync-journal.json`) and the local snapshots under
+  `save-conflicts/<game>/`. **Restore** asks for confirmation, keeps a safety
+  snapshot of the current local save, then replaces the local save with the
+  chosen snapshot.
+- **Epic cloud saves without a custom save folder:** Quark asks `epicdl` where
+  the game keeps its saves. External backups are adopted into the snapshot
+  store, shown in the list and can be restored. Resolving a conflict creates a
+  local snapshot before syncing, and a download-only sync before launch
+  detects conflicts too.
+- **Settings search and palette:** a search field above the settings navigation
+  filters cards and jumps to the section with a match. Game settings have their
+  own search field, and `Ctrl+K` now finds settings tabs.
+- **Startup health check:** Quark checks the configuration and data folders, the
+  save folder, gogdl, Ludusavi, Proton runtimes and orphan prefixes without
+  sending data. A dismissable banner points to **Settings → About → Health
+  check**, with a rerun button and guided repair actions.
+- **Mod updates:** **Check for updates** in the **Mods** tab of a game asks
+  Thunderstore, GameBanana and Nexus for newer versions. **Update** or **Update
+  all** keeps a disabled mod disabled, removes obsolete files from the old
+  version without touching files shared with another mod, installs missing
+  Thunderstore dependencies and reports partial check errors.
+- **Steam auto-import can be turned off:** **Settings → Stores & tools →
+  Steam** has an **Automatically import new Steam games** switch, on by default
+  and effective without a restart. Import runs about 20 seconds after startup,
+  then every 10 minutes. A Steam game removed from the library is not imported
+  again automatically; the **Import** button still works.
 
-## Fixes in 3.3.1
+## Fixes in this 3.4.0 update
 
-- **Scheduled backups** now run when Quark starts in the notification area only.
-  A scheduled run and **Back up now** run one after the other, and a destination
-  inside a backed-up folder is skipped with a warning instead of copying itself.
-- **Orphan prefix check at startup** reads names and ages only, without
-  measuring folder sizes. Sizes stay in **Settings → Disk**, on demand.
-- **Orphan deletion** refuses a folder that does not look like a Wine prefix.
-- **Extended metadata** truncates long descriptions and limits image URLs.
-- **Recommendations** only suggest games you have already played.
-- **Docs:** the extension guide covers metadata providers, and the Settings
-  wiki page covers custom CSS, scheduled backups and orphan cleanup.
-
-## Metadata providers in extensions
-
-An extension can now declare **metadata providers** next to its search sites
-and themes. A provider uses the same `json` or `html` driver and states what it
-returns:
-
-- **image:** a cover or artwork URL (HTTPS only);
-- **description:** a short text about the game;
-- **rating:** a score or a label.
-
-The game page has a new **Extended metadata** section. It shows the images,
-descriptions and ratings from every active provider, with the provider and
-extension names, a link to the source, and a **Refresh** button. If no extension
-declares a provider, the section explains where to add one. The extension card
-in **Settings → Extensions** shows the provider count.
-
-The manifest format is documented in
-[`docs/extensions/README.md`](extensions/README.md). The selectors belong to the
-extension: Quark never runs code from a manifest.
-
-## Custom CSS
-
-**Settings → General** has a new **Custom CSS** card for advanced users. Paste
-up to 64 KB of CSS, then **Apply**. The rules load after Quark's own styles, so
-they can change colors, spacing or any visible element. **Reset** removes them.
-The CSS is stored in the local configuration and applied at startup.
-
-## Local recommendations
-
-The overview of a game now ends with **Players who liked X also played**. Quark
-scores the other games in the library from:
-
-- shared genres and tags;
-- the same developer;
-- sessions played in the same period.
-
-It shows up to four games. Everything stays local: no account, no network, no
-telemetry.
-
-## Orphan prefix cleanup
-
-Quark lists Proton prefixes that no game uses, with their size and age:
-
-- at startup, prefixes older than 30 days open a confirmation window with the
-  paths, sizes and total space to free;
-- **Settings → Disk** shows every orphan, marks the old ones, and offers
-  **Clean up old ones** or a single delete;
-- every deletion goes through a confirmation window. Nothing is removed
-  without it.
-
-The Disk tab also keeps its **Analyze** button usable after a scan, and the
-maintenance rows now have a readable layout.
-
-## Fixes
-
-- Disk tab maintenance rows no longer run the path, size and button together.
-- The **Analyze** button no longer stays disabled after the first scan.
+- **Epic snapshots and restore:** saving to an Epic game without a chosen folder
+  now lists and restores its snapshots. Restore refuses system folders and the
+  personal folder, and a snapshot source cannot contain the snapshot store.
+- **Cloud journal and backups:** journal and marker writes are protected by a
+  lock, marker writes are atomic, and a failed backup copy is cleaned up.
+- **Mod updates:** a failed check keeps the updates already found and shows the
+  errors. Updating a disabled mod writes into the disabled folder and no longer
+  overwrites a file shared with an active mod.
+- **Stores and profiles:** **Merge** profile import keeps local settings and
+  local environment variables. Disconnecting GOG also deletes
+  `gogdl-auth.json`. Store sync refreshes only the selected provider, keeps
+  other stores and local data and no longer blocks the interface. Store
+  uninstall keeps the game sheet and is refused while the game runs. Owned DLCs
+  are checked by default on the first install and the choice is remembered.
+- **Interface and settings:** the cloud sync button is available for an Epic
+  game without a chosen save folder, saved API keys can be cleared, and the
+  health check **Open folder** action works even when the configuration is
+  unreadable. Checkboxes are no longer handled twice, dialogs are keyboard
+  accessible, screenshots are stored by game id and extension themes refresh
+  at once.
+- **Security:** HTTP redirects are validated again, Recomp downloads require a
+  matching SHA-256, and Epic install merges keep their install path.
+- **Docs:** `docs/verification/` now covers 3.1.5, 3.2.0, 3.3.0, 3.3.1, 3.3.2
+  and 3.4.0.

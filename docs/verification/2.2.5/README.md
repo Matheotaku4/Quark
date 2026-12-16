@@ -3,25 +3,23 @@
 Interface gelée à la 2.1.1 : la bibliothèque garde la liste à gauche et la fiche
 à droite, la barre supérieure et les réglages ne changent pas de structure.
 
-## Captures
+## Captures (non versionnées)
 
-Les captures sont prises sur la même machine, en `1600×1000`, avec la fenêtre
-`1360×860`, le thème AMOLED et les données de démonstration (`--demo`).
+Les captures de vérification ont été prises sur la même machine, en `1600×1000`,
+avec la fenêtre `1360×860`, le thème AMOLED et les données de démonstration
+(`--demo`). Elles n'ont pas été versionnées dans le dépôt.
 
-| Écran | Avant (`main`, UI 2.1.1) | Après (2.2.5) |
-| --- | --- | --- |
-| Bibliothèque | `before/library.png` | `after/library.png` |
-| Réglages | `before/settings.png` | `after/settings.png` |
-| Réglages d'un jeu | — | `after/game-settings.png`, `after/game-settings-proton.png` |
+Écrans comparés avant (`main`, UI 2.1.1) et après (2.2.5) :
+
+- bibliothèque ;
+- réglages ;
+- réglages d'un jeu (après : onglet général et onglet Proton).
 
 ## Mesure
 
-```sh
-compare -metric AE -fuzz 1% before/library.png after/library.png null:
-# 0
-```
-
-La bibliothèque est identique au pixel près (tolérance de quantification PNG).
+La comparaison d'images a été faite avec `compare -metric AE -fuzz 1%` sur les
+captures locales de la bibliothèque : résultat `0`. La bibliothèque est donc
+identique au pixel près (tolérance de quantification PNG).
 La seule différence des réglages est le libellé de l'onglet
 « Nouveaux jeux » → « Valeurs par défaut », demandé par la fonctionnalité
 d'héritage. Les captures « après » de la fiche de jeu montrent uniquement les

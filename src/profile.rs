@@ -459,7 +459,8 @@ impl Profile {
             neutralized: 0,
         };
         if categories.settings {
-            let (settings, neutralized) = apply_settings(&mut library.settings, &self.settings)?;
+            let (settings, neutralized) =
+                apply_settings(&mut library.settings, &self.settings, mode)?;
             let (profiles, profiles_neutralized) = apply_profiles(
                 &mut library.settings.launch_profiles,
                 &self.launch_profiles,
@@ -538,22 +539,155 @@ fn find_game_index(games: &[Game], entry: &ProfileGame) -> Option<usize> {
     None
 }
 
+/// Vrai quand une valeur cible n'a jamais été personnalisée : elle est vide
+/// ou identique à la valeur par défaut de Quark.
+fn json_is_absent(current: &Value, default: &Value) -> bool {
+    if current == default {
+        return true;
+    }
+    match current {
+        Value::Null => true,
+        Value::String(text) => text.trim().is_empty(),
+        Value::Array(items) => items.is_empty(),
+        Value::Object(map) => map.is_empty(),
+        _ => false,
+    }
+}
+
+/// Complète uniquement les champs absents d'un objet (mode Fusionner).
+/// Renvoie vrai si au moins une valeur a été reprise du profil.
+fn merge_absent_value(current: &mut Value, default: &Value, incoming: &Value) -> bool {
+    if let (Value::Object(target), Value::Object(defaults), Value::Object(source)) =
+        (&mut *current, default, incoming)
+    {
+        let mut changed = false;
+        for (key, value) in source {
+            // Le script et le wrapper ne voyagent jamais depuis un profil.
+            if matches!(key.as_str(), "pre_launch_script" | "wrapper") {
+                continue;
+            }
+            let fallback = Value::Null;
+            let field_default = defaults.get(key).unwrap_or(&fallback);
+            match target.get_mut(key) {
+                Some(slot) => {
+                    if merge_absent_value(slot, field_default, value) {
+                        changed = true;
+                    }
+                }
+                None => {
+                    target.insert(key.clone(), value.clone());
+                    changed = true;
+                }
+            }
+        }
+        return changed;
+    }
+    if json_is_absent(current, default) && current != incoming {
+        *current = incoming.clone();
+        true
+    } else {
+        false
+    }
+}
+
 fn apply_settings(
     settings: &mut Settings,
     values: &Map<String, Value>,
+    mode: ImportMode,
 ) -> Result<(usize, usize), String> {
     let previous = settings.clone();
+    let defaults = serde_json::to_value(Settings::default()).map_err(|error| error.to_string())?;
     let mut current = serde_json::to_value(&*settings).map_err(|error| error.to_string())?;
     let Some(object) = current.as_object_mut() else {
         return Err("Réglages du profil invalides.".to_string());
     };
+    let incoming_env = match values.get("default_env") {
+        Some(value) => Some(
+            serde_json::from_value::<Vec<EnvVar>>(value.clone())
+                .map_err(|error| format!("Réglages du profil invalides : {error}"))?,
+        ),
+        None => None,
+    };
     let mut applied = 0;
     for key in PORTABLE_SETTINGS {
-        if let Some(value) = values.get(*key) {
-            object.insert((*key).to_string(), value.clone());
-            applied += 1;
+        let Some(value) = values.get(*key) else {
+            continue;
+        };
+        if *key == "default_env" {
+            if mode == ImportMode::Replace {
+                applied += 1;
+            }
+            continue;
+        }
+        match mode {
+            ImportMode::Replace => {
+                object.insert((*key).to_string(), value.clone());
+                applied += 1;
+            }
+            ImportMode::Merge => {
+                let default_value = defaults.get(*key).unwrap_or(&Value::Null);
+                if let Some(slot) = object.get_mut(*key) {
+                    if merge_absent_value(slot, default_value, value) {
+                        applied += 1;
+                    }
+                } else {
+                    object.insert((*key).to_string(), value.clone());
+                    applied += 1;
+                }
+            }
         }
     }
+
+    // Variables d'environnement : les variables locales (y compris celles que
+    // Quark juge dangereuses, car elles viennent de l'utilisateur) sont
+    // toujours conservées. Les variables dangereuses d'un profil sont ignorées.
+    let mut env: Vec<EnvVar> = match mode {
+        ImportMode::Replace => incoming_env
+            .as_deref()
+            .unwrap_or(&[])
+            .iter()
+            .filter(|var| !is_dangerous_env(&var.name))
+            .cloned()
+            .collect(),
+        ImportMode::Merge => previous.default_env.clone(),
+    };
+    if mode == ImportMode::Merge {
+        if let Some(incoming) = &incoming_env {
+            let mut added = false;
+            for var in incoming {
+                if is_dangerous_env(&var.name) {
+                    continue;
+                }
+                if !env
+                    .iter()
+                    .any(|local| local.name.eq_ignore_ascii_case(var.name.trim()))
+                {
+                    env.push(var.clone());
+                    added = true;
+                }
+            }
+            if added {
+                applied += 1;
+            }
+        }
+    } else {
+        // Remplace les variables saines, mais restaure les variables locales
+        // dangereuses qu'un profil ne doit ni imposer ni supprimer.
+        for local in &previous.default_env {
+            if is_dangerous_env(&local.name)
+                && !env
+                    .iter()
+                    .any(|var| var.name.eq_ignore_ascii_case(&local.name))
+            {
+                env.push(local.clone());
+            }
+        }
+    }
+    object.insert(
+        "default_env".to_string(),
+        serde_json::to_value(&env).map_err(|error| error.to_string())?,
+    );
+
     let mut next: Settings = serde_json::from_value(current)
         .map_err(|error| format!("Réglages du profil invalides : {error}"))?;
     // Les secrets ne sont pas sérialisés : la conversion les a vidés. Ils
@@ -566,7 +700,6 @@ fn apply_settings(
     // le script avant lancement et le wrapper restent ceux de cette machine.
     next.default_launch.pre_launch_script = previous.default_launch.pre_launch_script.clone();
     next.default_launch.wrapper = previous.default_launch.wrapper.clone();
-    next.default_env.retain(|var| !is_dangerous_env(&var.name));
     let neutralized = neutralized_settings(values);
     *settings = next;
     Ok((applied, neutralized))
@@ -1071,6 +1204,74 @@ mod tests {
             source.settings.launch_profiles[0].env
         );
         assert_eq!(profile.preview(&target).neutralized, 0);
+    }
+
+    #[test]
+    fn la_fusion_preserve_les_reglages_et_variables_locales() {
+        use crate::config::{StartPage, UiLanguage};
+
+        let mut source = Library::default();
+        source.settings.theme = "nord".to_string();
+        source.settings.ui_language = UiLanguage::English;
+        source.settings.home_genre = "RPG".to_string();
+        source.settings.default_args = "-profil".to_string();
+        source.settings.default_env = vec![
+            EnvVar {
+                name: "SAFE_VAR".to_string(),
+                value: "1".to_string(),
+            },
+            EnvVar {
+                name: "OTHER_VAR".to_string(),
+                value: "2".to_string(),
+            },
+            EnvVar {
+                name: "LD_PRELOAD".to_string(),
+                value: "/tmp/evil.so".to_string(),
+            },
+        ];
+        let profile = Profile::from_library(&source);
+
+        let mut target = Library::default();
+        target.settings.theme = "gruvbox_dark".to_string();
+        target.settings.default_args = "-local".to_string();
+        target.settings.start_page = StartPage::Library;
+        target.settings.default_env = vec![
+            EnvVar {
+                name: "LD_PRELOAD".to_string(),
+                value: "/tmp/local.so".to_string(),
+            },
+            EnvVar {
+                name: "SAFE_VAR".to_string(),
+                value: "local".to_string(),
+            },
+        ];
+        profile
+            .apply(&mut target, ImportMode::Merge, ImportCategories::default())
+            .unwrap();
+
+        // Les valeurs personnalisées localement ne sont jamais écrasées.
+        assert_eq!(target.settings.theme, "gruvbox_dark");
+        assert_eq!(target.settings.default_args, "-local");
+        assert_eq!(target.settings.start_page, StartPage::Library);
+        // Les champs laissés par défaut sont complétés par le profil.
+        assert!(matches!(target.settings.ui_language, UiLanguage::English));
+        assert_eq!(target.settings.home_genre, "RPG");
+        // Les variables locales restent, les nouvelles variables sûres sont
+        // ajoutées, et la variable dangereuse du profil est ignorée.
+        let env: Vec<(&str, &str)> = target
+            .settings
+            .default_env
+            .iter()
+            .map(|var| (var.name.as_str(), var.value.as_str()))
+            .collect();
+        assert_eq!(
+            env,
+            vec![
+                ("LD_PRELOAD", "/tmp/local.so"),
+                ("SAFE_VAR", "local"),
+                ("OTHER_VAR", "2"),
+            ]
+        );
     }
 
     #[test]

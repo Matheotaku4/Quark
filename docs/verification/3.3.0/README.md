@@ -27,9 +27,10 @@ Date : 2026-12-14.
 Fiche rétroactive : les commandes ont été exécutées lors de la sortie de cette
 version et n'ont pas été rejouées depuis.
 
-Captures validées : `50-orphan-modal-1440.png`, `51-overview-reco-1440.png`,
-`52-overview-meta-1440.png`, `53-custom-css-1440.png`, `54-extensions-1440.png`,
-`55-disk-1440.png`, `56-orphan-clean-modal-1440.png`.
+Vérifications d'interface effectuées dans le harnais navigateur simulé local
+(captures non versionnées) : fenêtre des préfixes orphelins, recommandations
+locales, métadonnées étendues, CSS personnalisé, onglet Extensions, onglet
+Disque et fenêtre de nettoyage des orphelins.
 
 ## Contrôles manuels restants
 

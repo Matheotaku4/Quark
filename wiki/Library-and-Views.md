@@ -25,8 +25,11 @@ keeps that state visible after switching pages.
 - The search field at the top of the library filters the current view.
 - `Ctrl+F`, `/` or `Ctrl+K` opens the global search from any tab. It covers
   local games, games owned in a connected store, pages, actions and settings
-  tasks. A store game opens in **My games**; a settings task opens the right
-  page.
+  tabs. A store game opens in **My games**; a settings entry opens the right
+  section.
+- **Settings** has its own search field above the navigation: it filters the
+  cards of the page and switches to the first section with a match. Game
+  settings have a search field too.
 - Search ignores accents and requires a real substring. A query cannot match by
   scattering its letters across unrelated fields.
 - `Escape` closes the search. The **Filters** button opens one panel for status,
@@ -91,10 +94,11 @@ screenshots in a horizontal filmstrip. Click a screenshot to show it full size,
 click the video to bring it back and start playback, and scroll the strip with
 the wheel, a drag or the previous/next arrows.
 
-**Screenshots** groups the images saved with F12 for this game, newest first,
-24 per page. Click one to view it full size, open it in the system image viewer
-or delete it after a confirmation. The page controls appear only when there is
-more than one page.
+**Screenshots** groups the captures of this game, newest first, 24 per page.
+The capture shortcut is set in **Settings → In game** and defaults to `F12`;
+captures are stored by game id instead of game name. Click one to view it full
+size, open it in the system image viewer or delete it after a confirmation. The
+page controls appear only when there is more than one page.
 
 Above 300 games, the library list renders only the visible rows. Scrolling,
 selection, filters and grouping keep working; the scroll bar still covers the
@@ -108,6 +112,23 @@ Steam Cloud remains managed by Steam.
 **Customize** replaces or removes the cover, hero, logo and icon from
 SteamGridDB, Steam, the store or a local file. The **Launch** tab holds the
 per-game runtime, prefix, arguments, environment and compatibility options.
+
+## Mods
+
+The **Mods** tab of a game page lists mods from Thunderstore, GameBanana and
+Nexus Mods for that game. **Install** puts the mod files in the game folder;
+Thunderstore dependencies are installed with it. Installed mods can be enabled,
+disabled or removed, and files shared by several mods are flagged.
+
+- **Check for updates** asks each source for the latest version of every
+  installed mod and shows the available updates.
+- **Update** applies one update; **Update all** applies every available update
+  in turn.
+- A disabled mod stays disabled after an update, and an enabled mod stays
+  enabled.
+- Files from the old version that are no longer part of the mod are removed,
+except files shared with another active mod.
+- Missing Thunderstore dependencies are installed during the update.
 
 ## Download sites
 
@@ -147,17 +168,19 @@ executable, prefix, cloud save folder and install state.
 `Ctrl+click` marks several games. The delete button opens a confirmation for the
 selection. Removing an entry does not delete the game files: it only removes the
 library entry. Prefixes, saves and installations stay on disk unless you
-explicitly remove them in the relevant tools.
+explicitly remove them in the relevant tools. A Steam game removed this way is
+not imported again by the automatic Steam import; the **Import** button in
+**Settings → Stores & tools → Steam** imports it again.
 
 ## Library shortcuts
 
 | Key | Action |
 | --- | --- |
 | `↑` / `↓` | Select the previous or next game |
-| `Enter` | Launch the selected game |
+| `Enter` | Launch the selected game when its game page is open |
 | `Ctrl+F` or `/` | Global search |
 | `Escape` | Clear search or close a panel |
-| `Ctrl+K` | Global search |
+| `Ctrl+K` | Global search, including settings tabs |
 | `Ctrl+Q` | Quit Quark |
 
 ## Going further

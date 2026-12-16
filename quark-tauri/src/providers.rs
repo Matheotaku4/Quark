@@ -14,9 +14,9 @@ use quark::providers::{
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -31,6 +31,9 @@ pub struct ProviderGameDto {
     install_exe: Option<String>,
     install_language: Option<String>,
     install_dlcs: Vec<String>,
+    /// Vrai quand un choix de DLC a déjà été enregistré (langue ou liste de
+    /// DLC), pour que l'interface ne décoche pas les DLC au premier lancement.
+    install_choices_saved: bool,
     cover_url: Option<String>,
     cover_cached: bool,
     quark_game_id: Option<String>,
@@ -120,17 +123,25 @@ pub struct ProviderCoverDto {
 /// Le temps de jeu et le dernier lancement viennent du `localconfig.vdf` de
 /// Steam. Les images manquantes sont téléchargées en arrière-plan, fiche par
 /// fiche, dès que l'AppID est connu.
-#[tauri::command]
-pub async fn steam_import_installed(
-    app: AppHandle,
-    state: State<'_, AppState>,
-) -> Result<SteamImportReport, String> {
-    let installed = tauri::async_runtime::spawn_blocking(quark::steamlib::installed)
-        .await
-        .map_err(|error| error.to_string())??;
-    let playtimes = tauri::async_runtime::spawn_blocking(quark::steamlib::playtimes)
-        .await
-        .map_err(|error| error.to_string())?;
+///
+/// En mode automatique (`auto = true`), les identifiants retirés manuellement
+/// par l'utilisateur (`steam_auto_import_ignored`) sont ignorés. En mode
+/// manuel, tous les jeux installés sont importés et les identifiants ignorés
+/// correspondants sont oubliés.
+fn steam_import_now(app: &AppHandle, auto: bool) -> Result<SteamImportReport, String> {
+    let state = app.state::<AppState>();
+    let installed = quark::steamlib::installed()?;
+    let playtimes = quark::steamlib::playtimes();
+    let ignored: HashSet<u32> = if auto {
+        lock(&state.library)
+            .settings
+            .steam_auto_import_ignored
+            .iter()
+            .copied()
+            .collect()
+    } else {
+        HashSet::new()
+    };
     let found = installed.len();
     let mut library = lock(&state.library);
     let settings = library.settings.clone();
@@ -139,6 +150,10 @@ pub async fn steam_import_installed(
     let mut skipped = 0;
     let mut fill_ids: Vec<String> = Vec::new();
     for candidate in &installed {
+        if auto && ignored.contains(&candidate.app_id) {
+            skipped += 1;
+            continue;
+        }
         let product_id = candidate.app_id.to_string();
         let install_path = candidate.dir.display().to_string();
         // Préfixe Proton écrit par Steam : Ludusavi y cherche les sauvegardes.
@@ -244,12 +259,26 @@ pub async fn steam_import_installed(
         library.games.push(game);
         added += 1;
     }
-    if added + updated > 0 {
+    let mut changed = added + updated > 0;
+    if !auto && !library.settings.steam_auto_import_ignored.is_empty() {
+        let installed_ids: HashSet<u32> =
+            installed.iter().map(|candidate| candidate.app_id).collect();
+        let before = library.settings.steam_auto_import_ignored.len();
+        library
+            .settings
+            .steam_auto_import_ignored
+            .retain(|app_id| !installed_ids.contains(app_id));
+        if library.settings.steam_auto_import_ignored.len() != before {
+            changed = true;
+        }
+    }
+    if changed {
         persist(&state, &mut library)?;
     }
+    let demo = state.demo;
     drop(library);
-    if !state.demo {
-        super::extras::spawn_artwork_fill(app, fill_ids);
+    if !demo {
+        super::extras::spawn_artwork_fill(app.clone(), fill_ids);
     }
     Ok(SteamImportReport {
         found,
@@ -257,6 +286,56 @@ pub async fn steam_import_installed(
         updated,
         skipped,
     })
+}
+
+#[tauri::command]
+pub async fn steam_import_installed(app: AppHandle) -> Result<SteamImportReport, String> {
+    tauri::async_runtime::spawn_blocking(move || steam_import_now(&app, false))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+/// Import automatique des nouveaux jeux Steam : vérifie le réglage à chaque
+/// tour pour qu'il puisse être activé ou désactivé sans redémarrer Quark.
+/// Un premier passage a lieu peu après le démarrage, puis toutes les dix
+/// minutes. Les identifiants retirés par l'utilisateur restent ignorés.
+pub fn spawn_steam_auto_import(app: AppHandle) {
+    std::thread::Builder::new()
+        .name("quark-steam-auto-import".to_string())
+        .spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(20));
+            loop {
+                let (enabled, quitting) = {
+                    let state = app.state::<AppState>();
+                    let enabled = !state.demo
+                        && !state.perf_probe
+                        && lock(&state.library).settings.steam_auto_import;
+                    (enabled, state.quitting.load(Ordering::Relaxed))
+                };
+                if quitting {
+                    return;
+                }
+                if enabled && !quark::steamlib::libraries().is_empty() {
+                    match steam_import_now(&app, true) {
+                        Ok(report) => {
+                            if report.added > 0 || report.updated > 0 {
+                                let _ = app.emit("quark://steam-imported", &report);
+                            }
+                        }
+                        Err(error) => {
+                            eprintln!("[quark] import Steam automatique ignoré : {error}");
+                        }
+                    }
+                }
+                for _ in 0..600 {
+                    std::thread::sleep(std::time::Duration::from_secs(1));
+                    if app.state::<AppState>().quitting.load(Ordering::Relaxed) {
+                        return;
+                    }
+                }
+            }
+        })
+        .ok();
 }
 
 fn provider_key(provider: &str, product_id: &str) -> Result<ProviderGameKey, String> {
@@ -313,6 +392,13 @@ fn provider_context() -> ProviderContext {
     }
 }
 
+/// Vrai quand un choix de DLC ou de langue a déjà été enregistré pour ce jeu
+/// de boutique. Les champs historiques existants suffisent : `install_language`
+/// et `install_dlcs` ne sont renseignés qu'après un premier choix.
+fn install_choices_saved(record: &ProviderGame) -> bool {
+    record.install_language.is_some() || !record.install_dlcs.is_empty()
+}
+
 fn provider_game_dto(record: &ProviderGame, ctx: &ProviderContext) -> ProviderGameDto {
     let cached = ctx.cover(&record.key);
     let cover = cached
@@ -355,6 +441,7 @@ fn provider_game_dto(record: &ProviderGame, ctx: &ProviderContext) -> ProviderGa
             .map(|path| path.display().to_string()),
         install_language: record.install_language.clone(),
         install_dlcs: record.install_dlcs.clone(),
+        install_choices_saved: install_choices_saved(record),
         cover_url: cover,
         cover_cached: cached.is_some(),
         quark_game_id: record.quark_game_id.clone(),
@@ -659,10 +746,60 @@ pub async fn provider_sync(
     let (merged, warning) = result?;
     {
         let mut library = lock(&state.library);
-        library.provider_library.games = merged;
+        // La synchronisation réseau s'est déroulée sans verrou : on ne
+        // remplace que les entrées de la boutique concernée et on réconcilie
+        // les champs locaux avec l'état courant de la bibliothèque.
+        let current = library.provider_library.games.clone();
+        library.provider_library.games = merge_provider_sync(provider, &current, merged);
         persist(&state, &mut library)?;
     }
     Ok(providers_dto(&state, warning))
+}
+
+/// Fusionne le résultat d'une synchronisation de boutique dans la
+/// bibliothèque courante : les autres boutiques et les modifications locales
+/// faites pendant l'appel réseau sont conservées.
+fn merge_provider_sync(
+    provider: Provider,
+    current: &[ProviderGame],
+    synced: Vec<ProviderGame>,
+) -> Vec<ProviderGame> {
+    let own_current: Vec<ProviderGame> = current
+        .iter()
+        .filter(|game| game.key.provider == provider)
+        .cloned()
+        .collect();
+    let own_synced: Vec<ProviderGame> = synced
+        .into_iter()
+        .filter(|game| game.key.provider == provider)
+        .collect();
+    let merged_own = match provider {
+        Provider::Gog => gog::merge_gog(&own_current, &own_synced),
+        Provider::Itch => itch::merge_itch(&own_current, &own_synced),
+        Provider::Epic => {
+            epic_bridge::merge_epic_with_verified_installs(&own_current, &own_synced, &[])
+        }
+        Provider::Steam => own_synced,
+    };
+    let mut next: Vec<ProviderGame> = current
+        .iter()
+        .filter(|game| game.key.provider != provider)
+        .cloned()
+        .collect();
+    let mut seen: HashSet<ProviderGameKey> = HashSet::new();
+    for game in merged_own {
+        if seen.insert(game.key.clone()) {
+            next.push(game);
+        }
+    }
+    // Une entrée ajoutée localement pendant la synchronisation n'est jamais
+    // perdue, même si la boutique ne la connaît pas encore.
+    for game in own_current {
+        if seen.insert(game.key.clone()) {
+            next.push(game);
+        }
+    }
+    next
 }
 
 #[tauri::command]
@@ -705,6 +842,9 @@ pub fn provider_disconnect(
         .map_err(|_| format!("Boutique inconnue : {provider}"))?;
     if provider == Provider::Steam {
         return Err("L'intégration Steam a été retirée.".to_string());
+    }
+    if provider == Provider::Gog {
+        gog::forget_auth()?;
     }
     credentials::update(&config::credentials_path(), |credentials| match provider {
         Provider::Steam => {}
@@ -1616,6 +1756,47 @@ pub fn provider_uninstall(
     product_id: String,
 ) -> Result<ProvidersDto, String> {
     let key = provider_key(&provider, &product_id)?;
+    // Refuse la désinstallation pendant une partie ou un téléchargement.
+    {
+        let linked_ids: Vec<String> = {
+            let library = lock(&state.library);
+            let mut ids: Vec<String> = Vec::new();
+            if let Some(id) = library
+                .provider_library
+                .games
+                .iter()
+                .find(|game| game.key == key)
+                .and_then(|game| game.quark_game_id.clone())
+            {
+                ids.push(id);
+            }
+            for game in &library.games {
+                if !ids.contains(&game.id)
+                    && game.installations.iter().any(|installation| {
+                        installation.provider == Some(key.provider)
+                            && installation.product_id.as_deref() == Some(key.product_id.as_str())
+                    })
+                {
+                    ids.push(game.id.clone());
+                }
+            }
+            ids
+        };
+        let running = {
+            let sessions = lock(&state.sessions);
+            linked_ids.iter().any(|id| sessions.contains_key(id))
+        } || {
+            let steam_runs = lock(&state.steam_runs);
+            linked_ids.iter().any(|id| steam_runs.contains_key(id))
+        };
+        if running {
+            return Err("Arrêtez le jeu avant de le désinstaller.".to_string());
+        }
+        let installs = lock(&state.installs);
+        if installs.contains_key(&install_job_key(&provider, &product_id)) {
+            return Err("Un téléchargement est en cours pour ce jeu.".to_string());
+        }
+    }
     let (record, settings, other_games) = {
         let library = lock(&state.library);
         let record = library
@@ -1707,23 +1888,87 @@ pub fn provider_uninstall(
     updated.install_exe = None;
     updated.quark_game_id = None;
     update_provider_record(&state, &key, updated)?;
-    // Une installation adoptée automatiquement reste sinon dans la
-    // bibliothèque après la suppression du dossier. On ne retire que la fiche
-    // réellement liée à cette installation de boutique.
-    if let Some(id) = linked_game {
+    // La fiche Quark liée garde toutes les données utilisateur (notes,
+    // statut, favori, étiquettes, temps de jeu, sessions). Seule l'édition de
+    // boutique est marquée absente ; les autres installations restent valables.
+    {
         let mut library = lock(&state.library);
-        let linked = library.get(&id).is_some_and(|game| {
-            game.installations.iter().any(|installation| {
-                installation.provider == Some(key.provider)
-                    && installation.product_id.as_deref() == Some(key.product_id.as_str())
-            })
-        });
-        if linked {
-            library.remove(&id);
+        let changed = unlink_provider_games(&mut library, &key, linked_game.as_deref());
+        if changed {
             let _ = persist(&state, &mut library);
         }
     }
     Ok(providers_dto(&state, None))
+}
+
+/// Marque comme absente l'édition de boutique `key` sur les fiches liées sans
+/// toucher aux données utilisateur ni aux autres éditions.
+fn unlink_provider_games(
+    library: &mut config::Library,
+    key: &ProviderGameKey,
+    linked_game: Option<&str>,
+) -> bool {
+    let ids: Vec<String> = library
+        .games
+        .iter()
+        .filter(|game| {
+            linked_game == Some(game.id.as_str())
+                || game.installations.iter().any(|installation| {
+                    installation.provider == Some(key.provider)
+                        && installation.product_id.as_deref() == Some(key.product_id.as_str())
+                })
+        })
+        .map(|game| game.id.clone())
+        .collect();
+    let mut changed = false;
+    for id in ids {
+        let Some(game) = library.get_mut(&id) else {
+            continue;
+        };
+        if unlink_provider_installation(game, key) {
+            changed = true;
+        }
+    }
+    changed
+}
+
+fn unlink_provider_installation(game: &mut Game, key: &ProviderGameKey) -> bool {
+    let mut changed = false;
+    for installation in &mut game.installations {
+        if installation.provider == Some(key.provider)
+            && installation.product_id.as_deref() == Some(key.product_id.as_str())
+            && (installation.installed
+                || installation.path.is_some()
+                || !installation.exe.is_empty())
+        {
+            installation.installed = false;
+            installation.path = None;
+            installation.exe.clear();
+            changed = true;
+        }
+    }
+    if !changed {
+        return false;
+    }
+    let active_still_installed = game.active_installation.as_deref().is_some_and(|id| {
+        game.installations
+            .iter()
+            .any(|installation| installation.id == id && installation.installed)
+    });
+    if !active_still_installed {
+        if let Some(next) = game
+            .installations
+            .iter()
+            .find(|installation| installation.installed)
+            .map(|installation| installation.id.clone())
+        {
+            game.activate_installation(&next);
+        } else {
+            game.exe.clear();
+            game.active_installation = game.installations.first().map(|entry| entry.id.clone());
+        }
+    }
+    true
 }
 
 fn link_existing_game(
@@ -1947,5 +2192,129 @@ mod tests {
             product_id: "1".into(),
         }];
         assert!(normalize_cover_keys(keys).is_err());
+    }
+
+    #[test]
+    fn le_choix_des_dlc_est_distingue_du_premier_lancement() {
+        let mut record = ProviderGame::default();
+        assert!(!install_choices_saved(&record));
+        record.install_language = Some("fr-FR".to_string());
+        assert!(install_choices_saved(&record));
+        let record = ProviderGame {
+            install_dlcs: vec!["dlc-1".to_string()],
+            ..Default::default()
+        };
+        assert!(install_choices_saved(&record));
+    }
+
+    #[test]
+    fn la_synchro_garde_les_autres_boutiques_et_les_champs_locaux() {
+        let epic = ProviderGame {
+            key: ProviderGameKey {
+                provider: Provider::Epic,
+                product_id: "epic-1".into(),
+            },
+            title: "Jeu Epic".into(),
+            ..ProviderGame::default()
+        };
+        let gog_key = ProviderGameKey {
+            provider: Provider::Gog,
+            product_id: "123".into(),
+        };
+        let gog_current = ProviderGame {
+            key: gog_key.clone(),
+            title: "Jeu GOG".into(),
+            quark_game_id: Some("quark-1".into()),
+            custom_save_paths: vec![PathBuf::from("/saves/gog")],
+            ..ProviderGame::default()
+        };
+        let gog_synced = ProviderGame {
+            key: gog_key.clone(),
+            title: "Jeu GOG".into(),
+            owned: true,
+            ..ProviderGame::default()
+        };
+        let merged = merge_provider_sync(
+            Provider::Gog,
+            &[epic.clone(), gog_current],
+            vec![epic.clone(), gog_synced],
+        );
+        assert!(merged.iter().any(|game| game.key == epic.key));
+        let gog = merged
+            .iter()
+            .find(|game| game.key == gog_key)
+            .expect("jeu GOG présent");
+        assert_eq!(gog.quark_game_id.as_deref(), Some("quark-1"));
+        assert_eq!(gog.custom_save_paths, vec![PathBuf::from("/saves/gog")]);
+    }
+
+    #[test]
+    fn desinstaller_garde_la_fiche_et_les_donnees_utilisateur() {
+        let key = ProviderGameKey {
+            provider: Provider::Gog,
+            product_id: "g1".into(),
+        };
+        let mut game = Game::new("Jeu GOG", "/games/g1/game.exe");
+        game.notes = "mes notes".into();
+        game.favorite = true;
+        game.playtime_secs = 3600;
+        game.status = config::GameStatus::Playing;
+        game.upsert_installation(Installation {
+            id: "gog:g1".into(),
+            provider: Some(Provider::Gog),
+            product_id: Some("g1".into()),
+            label: "GOG".into(),
+            path: Some("/games/g1".into()),
+            exe: "/games/g1/game.exe".into(),
+            installed: true,
+            ..Installation::default()
+        });
+        game.active_installation = Some("gog:g1".into());
+        let id = game.id.clone();
+        let mut library = config::Library {
+            games: vec![game],
+            ..config::Library::default()
+        };
+        assert!(unlink_provider_games(&mut library, &key, Some(&id)));
+        let game = library.get(&id).expect("la fiche reste présente");
+        assert_eq!(game.notes, "mes notes");
+        assert!(game.favorite);
+        assert_eq!(game.playtime_secs, 3600);
+        assert_eq!(game.status, config::GameStatus::Playing);
+        assert!(!game.installations[0].installed);
+        assert!(game.installations[0].path.is_none());
+        assert!(game.exe.is_empty());
+    }
+
+    #[test]
+    fn desinstaller_bascule_vers_une_autre_edition_installee() {
+        let key = ProviderGameKey {
+            provider: Provider::Gog,
+            product_id: "g1".into(),
+        };
+        let mut game = Game::new("Jeu GOG", "");
+        game.upsert_installation(Installation {
+            id: "local:jeu".into(),
+            provider: None,
+            label: "Locale".into(),
+            path: Some("/local".into()),
+            exe: "/local/game.exe".into(),
+            installed: true,
+            ..Installation::default()
+        });
+        game.upsert_installation(Installation {
+            id: "gog:g1".into(),
+            provider: Some(Provider::Gog),
+            product_id: Some("g1".into()),
+            label: "GOG".into(),
+            path: Some("/games/g1".into()),
+            exe: "/games/g1/game.exe".into(),
+            installed: true,
+            ..Installation::default()
+        });
+        game.active_installation = Some("gog:g1".into());
+        assert!(unlink_provider_installation(&mut game, &key));
+        assert_eq!(game.active_installation.as_deref(), Some("local:jeu"));
+        assert_eq!(game.exe, "/local/game.exe");
     }
 }
