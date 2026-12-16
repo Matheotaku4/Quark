@@ -18,6 +18,10 @@ Date : 2026-12-16.
 - **Mises à jour des mods.** `mod_updates` renvoie `{ updates, errors }` et
   l'interface signale une vérification partielle. Un mod désactivé est mis à
   jour dans `.quark-mods/disabled/<id>/` sans écraser un fichier partagé actif.
+- **Configuration epicdl.** La découverte de `config.json` est sérialisée dans
+  `epic_bridge` : deux appels simultanés sur une configuration neuve ne se
+  disputent plus le fichier temporaire. Vérifié par cinq exécutions complètes
+  de la suite cœur avec des dossiers XDG neufs.
 - **Boutiques, profils et interface.** Fusion Epic unifiée
   (`merge_epic_with_verified_installs`, chemin d'installation conservé),
   synchro qui rafraîchit seulement la boutique choisie, déconnexion GOG qui

@@ -58,7 +58,9 @@ Le projet suit [SemVer](https://semver.org/lang/fr/).
   traitées deux fois, les modales sont accessibles au clavier, les captures
   sont rangées par identifiant et les thèmes d'extension se rafraîchissent.
   Les redirections HTTP sont revalidées, les téléchargements Recomp exigent un
-  SHA-256 correspondant et la fusion Epic conserve le chemin d'installation.
+  SHA-256 correspondant, la fusion Epic conserve le chemin d'installation et
+  les lectures simultanées de la configuration Epic ne se disputent plus le
+  fichier temporaire.
 - **Documentation.** Fiches de vérification 3.1.5, 3.2.0, 3.3.0, 3.3.1, 3.3.2
   et 3.4.0 à jour.
 
