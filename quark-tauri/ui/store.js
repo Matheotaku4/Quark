@@ -166,12 +166,24 @@ async function recompInstall(id) {
   try {
     const game = await invoke("recomp_install", { id });
     app.data = await invoke("bootstrap_data");
-    r.installing = null; repaintStore(); renderAll();
-    toast(L("Portage installé et ajouté à la bibliothèque.", "Port installed and added to your library."));
-    if (game?.id) select(game.id);
+    setRunning(app.data.running);
+    r.installing = null;
+    if (game?.id && game(game.id)) {
+      rememberNav();
+      app.navLock = true;
+      app.view = "library";
+      app.open = true;
+      renderAll();
+      select(game.id);
+      app.navLock = false;
+      toast(L("Portage installé et ajouté à la bibliothèque.", "Port installed and added to your library."));
+    } else {
+      repaintStore(); renderAll();
+      toast(L("Portage installé et ajouté à la bibliothèque.", "Port installed and added to your library."));
+    }
   } catch (error) {
     r.installing = null; repaintStore();
-    toast(String(error));
+    toast(String(error), true);
   }
 }
 async function storeSearch() {

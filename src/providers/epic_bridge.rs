@@ -675,6 +675,17 @@ fn run_sync(
     result.map(CloudOutcome::from_report)
 }
 
+/// Dossier de sauvegarde local résolu par epicdl (dossier publié par Epic,
+/// jetons Wine remplacés dans le préfixe fourni). Utile quand l'utilisateur
+/// n'a pas choisi de dossier personnalisé.
+pub fn save_target_path(app_name: &str, wine_prefix: Option<&Path>) -> Result<PathBuf, String> {
+    let engine = engine()?;
+    let target = engine
+        .block_on(engine.provider().save_target(app_name, wine_prefix))
+        .map_err(friendly)?;
+    Ok(target.path)
+}
+
 /// Synchronisation cloud. `DownloadOnly` ne remonte jamais la copie locale :
 /// un essai à blanc décide d'abord si le cloud est réellement plus récent.
 /// Le délai est une échéance globale, partagée entre l'aperçu et la copie.
@@ -795,6 +806,8 @@ pub fn merge_epic_with_verified_installs(
                 InstallState::Installing | InstallState::Queued
             ) {
                 game.install_state = previous.install_state;
+                game.install_path = previous.install_path.clone();
+            } else if game.install_path.is_none() {
                 game.install_path = previous.install_path.clone();
             }
             let mut custom_paths = previous.custom_save_paths.clone();

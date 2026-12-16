@@ -3,6 +3,65 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [3.4.0] - 2026-12-16
+
+### Ajouté
+
+- **Journal cloud et instantanés restaurables.** L'onglet **Sauvegardes**
+  d'un jeu affiche les 100 derniers résultats de synchro Epic/GOG
+  (`cloud-sync-journal.json`) et les instantanés locaux
+  (`save-conflicts/<jeu>/`). **Restaurer** demande confirmation, crée d'abord un
+  instantané de sécurité, puis remplace la sauvegarde locale.
+- **Instantanés cloud Epic sans dossier choisi.** Le dossier de sauvegarde est
+  résolu via `epicdl`, les sauvegardes externes sont adoptées dans le magasin
+  d'instantanés, listées et restaurables. La résolution d'un conflit crée un
+  instantané local avant la synchro ; la synchro avant lancement détecte aussi
+  les conflits.
+- **Recherche de réglages et palette.** Un champ filtre les cartes des
+  Réglages et ouvre l'onglet qui contient le résultat ; les réglages d'un jeu
+  ont leur propre champ et `Ctrl+K` trouve aussi les onglets de réglages.
+- **Bilan de santé au démarrage.** Contrôle hors ligne de la configuration, des
+  dossiers, du dossier de sauvegarde, de gogdl, de Ludusavi, des runtimes
+  Proton et des préfixes orphelins, avec bandeau, relance et actions de
+  réparation guidée.
+- **Mises à jour des mods.** Vérification et application pour Thunderstore,
+  GameBanana et Nexus. Un mod désactivé reste désactivé, les fichiers
+  obsolètes sont retirés sans toucher aux fichiers partagés, les dépendances
+  Thunderstore manquantes sont installées et les erreurs partielles sont
+  signalées.
+- **Import automatique Steam désactivable.** Interrupteur dans **Réglages →
+  Boutiques & outils → Steam**, actif par défaut et pris en compte sans
+  redémarrage ; un jeu retiré de la bibliothèque n'est pas réimporté.
+
+### Corrigé
+
+- **Instantanés et restauration Epic.** Un jeu Epic sans dossier de sauvegarde
+  personnalisé liste et restaure ses instantanés. La restauration refuse les
+  dossiers système et personnel, et une source d'instantané ne peut pas
+  contenir le magasin.
+- **Journal cloud et sauvegardes.** Écritures du journal et des marqueurs
+  sérialisées, marqueurs écrits atomiquement, copie de sauvegarde partielle
+  nettoyée après un échec.
+- **Mises à jour des mods.** Une vérification partielle garde les mises à jour
+  trouvées et affiche les erreurs. Un mod désactivé est mis à jour dans sa
+  réserve sans écraser un fichier partagé actif.
+- **Boutiques et profils.** L'import de profil en mode **Fusionner** garde les
+  réglages et variables d'environnement locaux. Déconnecter GOG supprime aussi
+  `gogdl-auth.json`. La synchro ne rafraîchit que la boutique choisie, sans
+  bloquer l'interface ni remplacer les autres. La désinstallation garde la
+  fiche et est refusée pendant une partie. Les DLC possédés sont cochés par
+  défaut au premier achat et le choix est mémorisé. Les clés API peuvent être
+  effacées.
+- **Interface et sécurité.** Le bouton de synchro cloud reste actif pour un jeu
+  Epic sans dossier choisi, l'action **Ouvrir le dossier** du bilan de santé
+  fonctionne avec une configuration illisible, les cases à cocher ne sont plus
+  traitées deux fois, les modales sont accessibles au clavier, les captures
+  sont rangées par identifiant et les thèmes d'extension se rafraîchissent.
+  Les redirections HTTP sont revalidées, les téléchargements Recomp exigent un
+  SHA-256 correspondant et la fusion Epic conserve le chemin d'installation.
+- **Documentation.** Fiches de vérification 3.1.5, 3.2.0, 3.3.0, 3.3.1, 3.3.2
+  et 3.4.0 à jour.
+
 ## [3.3.2] - 2026-12-15
 
 ### Corrigé

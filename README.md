@@ -12,7 +12,7 @@ API key.
 
 <p align="center"><sub>Home: continue playing, browse the library, launch in one click.</sub></p>
 
-**Version 3.3.2** · **Linux x86_64** · **MIT licence**
+**Version 3.4.0** · **Linux x86_64** · **MIT licence**
 
 **Website:** [matheotaku4.github.io/Quark](https://matheotaku4.github.io/Quark/) ·
 **Documentation:** [GitHub Wiki](https://github.com/Matheotaku4/Quark/wiki) ·
@@ -35,8 +35,45 @@ Russian. Screenshots use English and Steam artwork.
 | **First launch:** language, theme and startup page | **Home:** continue playing and browse the library |
 | ![Welcome guide](docs/images/onboarding-en.png) | ![Quark home page](docs/images/home-en.png) |
 
-## What's new in 3.3.2
+## What's new in 3.4.0
 
+- **Cloud sync journal and restorable snapshots.** The **Saves** tab of a
+  game shows the latest Epic/GOG sync results and the local snapshots under
+  `save-conflicts/<game>/`. A snapshot can be restored in one click after
+  confirmation; Quark first keeps a safety snapshot of the current local save.
+  The journal keeps the last 100 entries in `cloud-sync-journal.json`.
+- **Epic cloud saves without a custom folder.** Epic conflicts and snapshots
+  work without a chosen save folder. Quark asks `epicdl` where the saves live,
+  lists the backups in the **Saves** tab and restores them. A download-only
+  sync before launch detects conflicts too.
+- **Settings search and palette.** A search field above the settings
+  navigation filters cards and jumps to the section that contains a match.
+  Game settings have their own search field, and the `Ctrl+K` palette now
+  finds settings tabs as well as games, pages and actions.
+- **Startup health check.** Quark checks the configuration and data folders,
+  the save folder, gogdl, Ludusavi, Proton runtimes and orphan prefixes without
+  sending any data. A dismissable banner points to **Settings → About → Health
+  check**, with a rerun button and guided repair actions.
+- **Mod updates.** The **Mods** tab of a game can check updates for
+  Thunderstore, GameBanana and Nexus mods, then update one mod or all of them.
+  A disabled mod stays disabled, obsolete files from the old version are
+  removed without touching files shared with another mod, and missing
+  Thunderstore dependencies are installed.
+- **Steam auto-import can be turned off.** **Settings → Stores & tools →
+  Steam** has an **Automatically import new Steam games** switch, on by
+  default and effective without a restart. The automatic import runs about
+  20 seconds after startup, then every 10 minutes. A Steam game removed from
+  the library is not imported again automatically; the **Import** button still
+  works.
+- **Fixes.** Profile import in **Merge** mode keeps local settings and local
+  environment variables. Disconnecting GOG also deletes the `gogdl-auth.json`
+  session. API keys can be cleared. Owned DLCs are checked by default on the
+  first store install and the choice is remembered. Store sync no longer
+  blocks the interface or replaces the whole provider library. Store
+  uninstall keeps the game sheet and is refused while the game runs. Partial
+  backups are cleaned up. Recomp downloads require a matching SHA-256. HTTP
+  redirects are validated again. Screenshots are stored by game id,
+  extension themes refresh at once, and dialogs are keyboard accessible.
 - **Epic cloud sync timeout.** The 45-second limit before launch now covers the
   whole sync, conflict preview included, and cancels `epicdl` at the deadline.
   Manual syncs keep a 10-minute cap.
@@ -47,7 +84,17 @@ Russian. Screenshots use English and Steam artwork.
 - **Custom CSS and profiles.** A test locks custom CSS out of imported and
   exported profiles; the wiki notes that rules can load HTTPS images.
 - **3.x verification sheets.** `docs/verification/` now lists the manual checks
-  for 3.1.5, 3.2.0, 3.3.0, 3.3.1 and 3.3.2.
+  for 3.1.5, 3.2.0, 3.3.0, 3.3.1, 3.3.2 and 3.4.0.
+
+## What's new in 3.3.2
+
+- **Epic cloud sync timeout.** The 45-second limit before launch covers the
+  whole sync, conflict preview included, and cancels `epicdl` at the deadline.
+- **GOG playtime on private profiles.** Quark reads authenticated account
+  sessions first, with the public profile as fallback, and shows **Store
+  playtime** on the page of an installed GOG or Epic game.
+- **Custom CSS and profiles.** Custom CSS stays out of exported and imported
+  profiles.
 
 ## What's new in 3.3.1
 
@@ -210,8 +257,12 @@ Russian. Screenshots use English and Steam artwork.
   columns, tags, filters and grouping by status, store, genre or year. Above
   300 games, the list renders only the visible rows.
 - Global search (`Ctrl+K` or `Ctrl+F`) across pages, actions, games, stores and
-  settings. Keyboard navigation, `Enter` to launch, `Esc` to close, `Ctrl+Q`
-  to quit.
+  settings tabs. The settings page has its own search field, and game settings
+  have a search field too. Keyboard navigation, `Enter` to launch, `Esc` to
+  close, `Ctrl+Q` to quit.
+- Startup **Health check** with a dismissable banner and a card in **Settings →
+  About**: configuration and data folders, save folder, gogdl, Ludusavi, Proton
+  runtimes and orphan prefixes, with guided repair actions. No data is sent.
 - Thirteen dark themes plus themes supplied by extensions, six interface
   languages, embedded Archivo font and Lucide icons.
 - HowLongToBeat times, ProtonDB rating and native-Linux badge on the game page.
@@ -220,9 +271,13 @@ Russian. Screenshots use English and Steam artwork.
 ### Stores, accounts and downloads
 
 - **Steam:** installed games can be imported from the local Steam libraries
-  (installed only) and are launched with `steam://launch/APPID`. The store page
-  reads the public catalogue for deals, recommendations and search, and Steam
-  metadata search fills a game sheet. No Steam account or Web API key is used.
+  (installed only) and are launched with `steam://launch/APPID`. Import runs
+  automatically about 20 seconds after startup then every 10 minutes; it can
+  be turned off in **Settings → Stores & tools → Steam** without a restart.
+  A game removed from the library stays out of automatic import, while the
+  **Import** button remains available. The store page reads the public
+  catalogue for deals, recommendations and search, and Steam metadata search
+  fills a game sheet. No Steam account or Web API key is used.
 - **Epic Games:** the built-in `epicdl` client handles sign-in, owned
   library, installation, launch, cloud saves, achievements and the EOS overlay.
   No Python and no external Epic tool are needed.
@@ -239,7 +294,12 @@ Russian. Screenshots use English and Steam artwork.
 - **Repair** checks an Epic or GOG install and downloads only the missing or
   corrupt files.
 - **Cloud conflicts** ask before a save is replaced: keep the local copy, take
-  the cloud copy, or keep both with a local snapshot.
+  the cloud copy, or keep both with a local snapshot. The game's **Saves** tab
+  lists the sync journal and restorable local snapshots.
+- **Store installs** offer owned DLCs checked by default on the first install;
+  the choice is remembered for updates and repairs. Store sync refreshes only
+  the selected provider and keeps other stores and local data. Store uninstall
+  keeps the game sheet and is refused while the game is running.
 - **`.exe` and `.msi` installers** run inside the game prefix, with a journal,
   cancellation and an executable picker. `.msi` needs `msiexec.exe` in the
   prefix.
@@ -255,8 +315,9 @@ Russian. Screenshots use English and Steam artwork.
 - Overview, Media, Screenshots, Achievements, News, History, Notes, Launch and
   Log tabs.
 - Inline trailer player, screenshot filmstrip and volume slider.
-- **Screenshots** collects the F12 captures of the game, 24 per page, with
-  open-in-viewer and delete actions.
+- **Screenshots** collects the captures of the game, 24 per page, with
+  open-in-viewer and delete actions. The capture shortcut is configurable and
+  defaults to `F12`. Captures are stored by game id.
 - Favorite, ProtonDB, customize, open install folder and remove actions.
 - Artwork from SteamGridDB, Steam, the store, IGDB, RAWG or a local file, with
   separate cover, hero, logo and icon.
@@ -265,7 +326,10 @@ Russian. Screenshots use English and Steam artwork.
 - A **Mods** tab detects GameBanana and Nexus identifiers. Thunderstore,
   GameBanana and Nexus archives install into the game folder, with dependencies
   for Thunderstore. Installed mods can be enabled, disabled or removed; files
-  shared by several mods are flagged.
+  shared by several mods are flagged. **Check for updates** finds newer
+  versions on Thunderstore, GameBanana and Nexus; **Update** or **Update all**
+  applies them, keeps the enabled or disabled state, removes obsolete files
+  and keeps files shared with another mod.
 
 ### Achievements and cloud saves
 
@@ -275,8 +339,12 @@ Russian. Screenshots use English and Steam artwork.
 - Epic overlay (EOS) can be installed in a game prefix.
 - Local achievement bridge for games that report unlocks over HTTP.
 - Epic and GOG cloud saves after installation and when a game exits, with a
-  manual synchronization button and last-result display.
-- Steam Cloud and Steam achievements stay inside the Steam client.
+  manual synchronization button and last-result display. The **Saves** tab of
+  a game shows a cloud sync journal and local snapshots that can be restored in
+  one click, with a safety snapshot first.
+- Epic cloud conflicts also work without a custom save folder, and a
+  download-only sync before launch detects conflicts. Steam Cloud and Steam
+  achievements stay inside the Steam client.
 
 ### Proton, umu and saves
 
@@ -299,14 +367,26 @@ Russian. Screenshots use English and Steam artwork.
 - Custom save folders per installation, plus GOG save-folder detection from an
   initialized prefix with a manual fallback. Symlinks, `$HOME` as a root and
   paths outside the game roots are refused.
+- Failed backup copies are cleaned up instead of being kept as valid. Profile
+  import in **Merge** mode keeps local settings and local environment
+  variables. Disconnecting GOG also deletes the `gogdl-auth.json` session.
 
 ### Settings and updates
 
 - Searchable full-page settings: General, In game, Game defaults, Artwork,
-  Saves, Stores & tools, Extensions, Statistics, Disk and About.
+  Saves, Stores & tools, Extensions, Statistics, Disk and About. The search
+  field filters cards and switches to the matching section; `Ctrl+K` also
+  finds settings tabs.
+- **Health check** in **Settings → About** with a startup banner when something
+  needs attention. Configuration and data folders, save folder, gogdl,
+  Ludusavi, Proton runtimes and orphan prefixes are checked, with repair
+  actions. API keys can be cleared with **Clear**, and extension themes refresh
+  without a restart.
 - **Debugging** is off by default. When enabled, errors show their technical
   detail and unexpected interface errors are kept in a copyable debug log.
-- Game defaults are inherited until a game overrides a field.
+- Game defaults are copied to a new game when it is added; later changes to a
+  global default do not modify existing games. A game field can be reset to
+  the default from its settings.
 - Statistics include total playtime, current week, streak, twelve-week bars,
   26-week heat map, most played games and the annual **Quark Wrapped** recap.
 - Disk analysis measures prefixes, artwork, logs, updates and game folders.
@@ -335,27 +415,27 @@ open pages in your browser.
 
 ### AppImage
 
-Download `quark-3.3.2-linux-x86_64.AppImage` and its `.sha256` file from the
+Download `quark-3.4.0-linux-x86_64.AppImage` and its `.sha256` file from the
 [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
 verify and run it:
 
 ```bash
-sha256sum -c quark-3.3.2-linux-x86_64.AppImage.sha256
-chmod +x quark-3.3.2-linux-x86_64.AppImage
-./quark-3.3.2-linux-x86_64.AppImage
+sha256sum -c quark-3.4.0-linux-x86_64.AppImage.sha256
+chmod +x quark-3.4.0-linux-x86_64.AppImage
+./quark-3.4.0-linux-x86_64.AppImage
 ```
 
 Quark updates the AppImage in place from its update dialog, then restarts.
 
 ### Debian package
 
-Download `quark-3.3.2-linux-x86_64.deb` and its `.sha256` file from the
+Download `quark-3.4.0-linux-x86_64.deb` and its `.sha256` file from the
 [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
 verify and install it:
 
 ```bash
-sha256sum -c quark-3.3.2-linux-x86_64.deb.sha256
-sudo apt install ./quark-3.3.2-linux-x86_64.deb
+sha256sum -c quark-3.4.0-linux-x86_64.deb.sha256
+sudo apt install ./quark-3.4.0-linux-x86_64.deb
 quark
 ```
 
@@ -364,12 +444,12 @@ the new `.deb`. The in-app update is disabled for a system package.
 
 ### Flatpak
 
-Download `quark-3.3.2-linux-x86_64.flatpak` and its `.sha256` file, then verify
+Download `quark-3.4.0-linux-x86_64.flatpak` and its `.sha256` file, then verify
 and install it:
 
 ```bash
-sha256sum -c quark-3.3.2-linux-x86_64.flatpak.sha256
-flatpak install --user ./quark-3.3.2-linux-x86_64.flatpak
+sha256sum -c quark-3.4.0-linux-x86_64.flatpak.sha256
+flatpak install --user ./quark-3.4.0-linux-x86_64.flatpak
 flatpak run io.github.matheotaku4.quark
 ```
 
@@ -380,13 +460,13 @@ through `flatpak update`; the in-app update is disabled. Settings live under
 
 ### Release archive
 
-Download `quark-3.3.2-linux-x86_64.tar.gz` and its `.sha256` file from the
+Download `quark-3.4.0-linux-x86_64.tar.gz` and its `.sha256` file from the
 [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
 verify and unpack it:
 
 ```bash
-sha256sum -c quark-3.3.2-linux-x86_64.tar.gz.sha256
-tar -xzf quark-3.3.2-linux-x86_64.tar.gz
+sha256sum -c quark-3.4.0-linux-x86_64.tar.gz.sha256
+tar -xzf quark-3.4.0-linux-x86_64.tar.gz
 ./quark/quark
 ```
 
@@ -454,8 +534,9 @@ language, startup page, theme and store games folder.
   itch.io uses a personal API key. Steam accounts are not connected. Passwords
   never pass through Quark.
 - **Settings** contains appearance, in-game options, defaults, artwork sources,
-  saves, stores and tools, statistics, disk usage and updates. Defaults are
-  inherited until a game overrides them.
+  saves, stores and tools, statistics, disk usage and updates. Global defaults
+  are copied into a game when it is added; later changes do not modify existing
+  games, and a field can be reset to the current default in game settings.
 
 ## Files and privacy
 
@@ -470,6 +551,8 @@ language, startup page, theme and store games folder.
 | `~/.local/share/quark/artwork/` | Cached artwork and achievement icons |
 | `~/.local/share/quark/prefixes/` | Automatic Proton prefixes |
 | `~/.local/share/quark/logs/<game>/` | Session logs, mode `0600` |
+| `~/.local/share/quark/cloud-sync-journal.json` | Last 100 cloud sync results |
+| `~/.local/share/quark/save-conflicts/<game>/` | Local cloud save snapshots |
 | `~/.config/quark/ludusavi/` | Generated Ludusavi configuration |
 | Save root chosen in settings | Central Ludusavi backups |
 | `~/.local/share/quark/updates/` | Temporary update archives |
@@ -503,9 +586,9 @@ minisign signature, from `docs/release-notes.md`.
 
 ## Known limitations
 
-- Steam library import, Steam account linking and Steam achievements were
-  removed. Steam store discovery and metadata search still work without an
-  account.
+- Steam account linking and Steam achievements stay inside the Steam client.
+  Quark imports installed Steam games locally, without an account or Web API
+  key; Steam store discovery and metadata search still work without an account.
 - GOG cloud saves need an explicit save folder; gogdl cannot infer it. Epic
   resolves its path from the game metadata and the Wine prefix.
 - Inline trailers need GStreamer and its HLS/H.264 plugins. Without them the

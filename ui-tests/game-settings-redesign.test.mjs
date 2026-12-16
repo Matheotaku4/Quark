@@ -41,13 +41,14 @@ test("la fermeture demande confirmation si des changements existent", () => {
   assert.match(gameSettings, /data-gs-action="discard"/);
 });
 
-test("la recherche de réglages a été retirée au profit des onglets", () => {
-  assert.doesNotMatch(gameSettings, /id="gs-search"/);
+test("la recherche de réglages est disponible dans la fiche de jeu et les réglages", () => {
+  assert.match(gameSettings, /id="gs-search"/);
   assert.doesNotMatch(gameSettings, /data-gs-panel="global"/);
   assert.doesNotMatch(gameSettings, /data-gs-panel="images"/);
   assert.match(gameSettings, /data-gs-panel="mangohud"/);
+  assert.match(settingsUi, /id="settings-search"/);
+  assert.match(settingsUi, /function settingsPaletteMatches\(/);
   assert.doesNotMatch(settingsUi, /id="sq"/);
-  assert.doesNotMatch(settingsUi, /Search settings/);
 });
 
 test("les menus Images et Réglages globaux suivent le thème des réglages de jeu", () => {

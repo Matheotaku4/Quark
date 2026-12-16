@@ -5,13 +5,20 @@ const acts = {
   play: () => {
     const g = game(app.sel); if (!g) return;
     if (app.running.has(g.id)) return acts.stop();
+    const launching = (app.launching ||= new Set());
+    if (launching.has(g.id)) return;
+    launching.add(g.id);
     return run(async () => {
-      setGame(await invoke("launch_game", { id: g.id }));
-      // Un jeu Steam est lancé par Steam : Quark ne peut pas suivre son PID
-      // et ne doit donc pas afficher un faux bouton Stop.
-      if (!g.launchViaSteam) app.running.set(g.id, { id: g.id, elapsed: 0, at: Date.now(), label: "" });
-      toast(t("toast.launched", { name: g.name }));
-      renderList(); renderSheet();
+      try {
+        setGame(await invoke("launch_game", { id: g.id }));
+        // Un jeu Steam est lancé par Steam : Quark ne peut pas suivre son PID
+        // et ne doit donc pas afficher un faux bouton Stop.
+        if (!g.launchViaSteam) app.running.set(g.id, { id: g.id, elapsed: 0, at: Date.now(), label: "" });
+        toast(t("toast.launched", { name: g.name }));
+        renderList(); renderSheet();
+      } finally {
+        launching.delete(g.id);
+      }
     });
   },
   // La manette et le mode Deck passent aussi par ici : un appui involontaire
@@ -26,9 +33,9 @@ const acts = {
       renderList(); renderSheet();
     });
   },
-  fav: () => run(async () => { const g = game(app.sel); setGame(await invoke("set_favorite", { id: g.id, favorite: !g.favorite })); renderList(); renderSheet(); }),
+  fav: () => run(async () => { const g = game(app.sel); if (!g) return; setGame(await invoke("set_favorite", { id: g.id, favorite: !g.favorite })); renderList(); renderSheet(); }),
   gsettings: () => gameSettingsModal(), customize: () => customizeModal(), log: () => logModal(), remove: () => removeModal(), add: () => addModal(),
-  settings: () => setView(app.view === "settings" ? "library" : "settings"), close: () => closeModal(), palette: () => palette(), updates: () => updatesModal(), deck: () => QuarkDeck.toggle(), transfers: () => transfersModal(),
+  settings: () => { if (app.view === "settings") setView("library"); else { app.settingsQuery = ""; setView("settings"); } }, close: () => closeModal(), palette: () => palette(), updates: () => updatesModal(), deck: () => QuarkDeck.toggle(), transfers: () => transfersModal(),
   back: () => goBack(),
   "shuffle-home": () => { app.homeRandom = null; renderSheet(); },
   proton: () => protonManagerModal(),
@@ -125,8 +132,13 @@ function showContextMenu(event, g) {
     app.marked.clear();
     renderMarks();
   }
-  app.sel = g.id; app.open = true; updateSelection();
+  const changed = app.sel !== g.id;
+  const gridClosed = document.body.classList.contains("grid") && !app.open;
+  app.sel = g.id; app.open = true;
+  if (changed) { app.tab = defaultDetailTab(game(g.id)); try { localStorage.setItem("quark.sel", g.id); } catch {} }
+  updateSelection();
   if (multi) renderBatch();
+  if ((changed || gridClosed) && app.view === "library") renderSheet();
   const item = (action, icn, label, color) => `<button data-ctx="${action}" style="--c:${color || "currentColor"}">${ic(icn)}<span>${esc(label)}</span></button>`;
   const providerUninstall = (g.provider === "epic" || g.provider === "gog") && g.providerProductId;
   const deleteItem = multi
@@ -152,15 +164,31 @@ function showContextMenu(event, g) {
 // ---------- palette (Ctrl+K) ----------
 function palette() {
   app.pal = { q: "", i: 0 };
-  $("#modal").innerHTML = `<div class="scrim" data-act="close-scrim"><div class="pal"><input id="pq" placeholder="${esc(t("x.palette"))}" autocomplete="off" spellcheck="false"><div class="res" id="pres"></div></div></div>`;
+  const root = $("#modal");
+  if (!root.firstChild) modalReturnFocus = document.activeElement && document.activeElement !== document.body ? document.activeElement : null;
+  modalCloseHook = null;
+  root.innerHTML = `<div class="scrim" data-act="close-scrim"><div class="pal" role="dialog" aria-modal="true"><input id="pq" placeholder="${esc(t("x.palette"))}" autocomplete="off" spellcheck="false"><div class="res" id="pres"></div></div></div>`;
   const input = $("#pq"); input.focus(); input.oninput = () => { app.pal = { q: input.value, i: 0 }; palList(); }; palList();
 }
 function palItems() {
   const q = norm(app.pal.q.trim());
   const games = app.data.games.filter((g) => !q || norm(g.name).includes(q)).sort((a, b) => (b.lastPlayed || 0) - (a.lastPlayed || 0)).slice(0, 8).map((g) => ({ label: g.name, hint: rel(g.lastPlayed), go: () => { app.view = "library"; renderAll(); select(g.id); }, play: g.id }));
-  const providerGames = (app.pv?.data?.games || []).filter((g) => !q || norm(g.title).includes(q)).slice(0, 6).map((g) => ({ label: g.title, hint: PV_LABEL[g.provider] || g.provider, icon: "grid", action: true, go: () => { app.pv.q = g.title; app.pv.provider = ""; app.view = "mygames"; renderAll(); } }));
-  const actions = [[t("add.title"), addModal, "plus"], [t("settings.title"), () => setView("settings"), "gear"], [t("pv.transfers"), () => setView("downloads"), "download"], [t("x.home"), () => setView("home"), "home"], [t("nav.library"), () => setView("library"), "grid"], ...(app.pal.q.trim().length >= 2 ? [[t("web.title"), () => webSearchModal(app.pal.q.trim()), "search"]] : [])].filter(([l]) => !q || norm(l).includes(q)).map(([label, go, icon]) => ({ label, hint: "", go, icon, action: true }));
-  return [...games, ...providerGames, ...actions];
+  const providerGames = (app.pv?.data?.games || []).filter((g) => !q || norm(g.title).includes(q)).slice(0, 6).map((g) => ({ label: g.title, hint: PV_LABEL[g.provider] || g.provider, icon: "grid", action: true, go: () => {
+    if (typeof pvLoadPrefs === "function") pvLoadPrefs();
+    app.pv.q = g.title;
+    app.pv.providers?.clear?.();
+    app.pv.state = "all";
+    app.pv.shown = typeof PV_PAGE === "number" ? PV_PAGE : 24;
+    clearTimeout(app.pv.searchT);
+    app.view = "mygames";
+    renderAll();
+    $("#sheet").scrollTop = 0;
+  } }));
+  const settingHits = q && typeof settingsPaletteMatches === "function"
+    ? (() => { try { return (settingsPaletteMatches(app.pal.q.trim()) || []).slice(0, 8).map((entry) => ({ label: L("Réglages · ", "Settings · ") + entry.label, hint: L("Ouvrir ce réglage", "Open this setting"), icon: "gear", action: true, go: () => { app.stab = entry.id; app.settingsQuery = ""; setView("settings"); } })); } catch { return []; } })()
+    : [];
+  const actions = [[t("add.title"), addModal, "plus"], [t("settings.title"), () => { app.settingsQuery = ""; setView("settings"); }, "gear"], [t("pv.transfers"), () => setView("downloads"), "download"], [t("x.home"), () => setView("home"), "home"], [t("nav.library"), () => setView("library"), "grid"], ...(app.pal.q.trim().length >= 2 ? [[t("web.title"), () => webSearchModal(app.pal.q.trim()), "search"]] : [])].filter(([l]) => !q || norm(l).includes(q)).map(([label, go, icon]) => ({ label, hint: "", go, icon, action: true }));
+  return [...games, ...providerGames, ...settingHits, ...actions];
 }
 function palList() {
   const items = palItems(); app.pal.items = items;
@@ -231,7 +259,8 @@ document.addEventListener("click", (e) => {
   }
   const inst = e.target.closest("[data-installation]");
   if (inst) { e.preventDefault(); return run(async () => { const g = await invoke("activate_installation", { id: app.sel, installationId: inst.dataset.installation }); setGame(g); renderAll(); toast(t("toast.saved")); }); }
-  const r = e.target.closest(".row, .tile"); if (r) {
+  const r = e.target.closest(".row, .tile") || e.target.closest("[data-go][data-id]");
+  if (r && r.dataset.id) {
     if (e.ctrlKey || e.metaKey) { app.marked.has(r.dataset.id) ? app.marked.delete(r.dataset.id) : app.marked.add(r.dataset.id); renderMarks(); return; }
     if (r.dataset.go) {
       rememberNav();
@@ -276,6 +305,7 @@ document.addEventListener("change", (e) => {
   else if (id.startsWith("f-")) { app.f = { status: $("#f-status").value, genre: $("#f-genre").value, tag: $("#f-tag").value, fav: $("#f-fav").checked }; renderList(); if (document.body.classList.contains("grid")) renderSheet(); }
 });
 document.addEventListener("keydown", (e) => {
+  if ($("#wrapped")) return;
   if (app.pal) {
     const n = app.pal.items.length;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); app.pal.i = (app.pal.i + (e.key === "ArrowDown" ? 1 : n - 1)) % Math.max(1, n); palList(); }
@@ -284,8 +314,9 @@ document.addEventListener("keydown", (e) => {
   }
   const ae = document.activeElement;
   // Un bouton focalisé capte Entrée : sans cela, valider un bouton lançait
-  // aussi le jeu sélectionné.
+  // aussi le jeu sélectionné. En grille, la fiche doit être ouverte.
   const typing = /INPUT|TEXTAREA|SELECT/.test(ae.tagName) || !!ae.closest?.("button,a,[role=button]"), lib = app.view === "library" && !$("#modal").firstChild;
+  const sheetClosed = document.body.classList.contains("grid") && !app.open;
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "q") { e.preventDefault(); run(() => invoke("quit_request")); }
   else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") { e.preventDefault(); palette(); }
   else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); palette(); }
@@ -294,7 +325,7 @@ document.addEventListener("keydown", (e) => {
   else if (e.key === "/" && !typing && lib) { e.preventDefault(); palette(); }
   else if (!typing && lib && !document.body.classList.contains("grid") && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
     e.preventDefault(); const l = filtered(), i = l.findIndex((g) => g.id === app.sel), n = l[Math.max(0, Math.min(l.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)))]; n && select(n.id);
-  } else if (!typing && lib && e.key === "Enter") { e.preventDefault(); acts.play(); }
+  } else if (!typing && lib && !sheetClosed && e.key === "Enter") { e.preventDefault(); acts.play(); }
 });
 
 function tick() {
@@ -339,6 +370,37 @@ function wireVisibility() {
     }
     if (!document.querySelector("#modal .scrim")) { renderList(); if (app.view === "library") renderSheet(); }
   });
+}
+
+// ---------- bilan de santé ----------
+function healthIssueSignature(report) {
+  return (report?.issues || []).filter((issue) => issue.severity === "critical" || issue.severity === "warning").map((issue) => issue.id || issue.code).sort().join(",");
+}
+function healthBannerDismissed(signature) {
+  try { return sessionStorage.getItem("quark.health.dismissed") === signature; } catch { return false; }
+}
+function renderHealthBanner() {
+  const existing = $("#health-banner");
+  const issues = app.health?.issues || [];
+  const important = issues.filter((issue) => issue.severity === "critical" || issue.severity === "warning");
+  if (!important.length || !app.data || app.data.perfProbe) { if (existing) existing.remove(); return; }
+  const signature = healthIssueSignature(app.health);
+  if (healthBannerDismissed(signature)) { if (existing) existing.remove(); return; }
+  let el = existing;
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "health-banner";
+    el.className = "health-banner";
+    el.setAttribute("role", "status");
+    const main = document.querySelector(".main");
+    if (main && main.parentNode) main.parentNode.insertBefore(el, main); else document.body.append(el);
+  }
+  const critical = important.filter((issue) => issue.severity === "critical").length;
+  el.innerHTML = `<div class="health-banner-in"><span class="health-banner-dot"></span><span class="health-banner-text">${esc(`${L("Bilan de santé : ", "Health check: ")}${important.length} ${L("point(s) à vérifier", "item(s) to review")}`)}${critical ? ` <small>${esc(`${L("dont ", "including ")}${critical} ${L("critique(s)", "critical")}`)}</small>` : ""}</span><button type="button" class="btn sec sm" data-health-view>${esc(L("Voir", "View"))}</button><button type="button" class="tb" data-health-dismiss aria-label="${esc(L("Masquer", "Dismiss"))}">×</button></div>`;
+  const view = el.querySelector("[data-health-view]");
+  if (view) view.onclick = () => { app.stab = "about"; app.settingsQuery = ""; setView("settings"); };
+  const dismiss = el.querySelector("[data-health-dismiss]");
+  if (dismiss) dismiss.onclick = () => { try { sessionStorage.setItem("quark.health.dismissed", signature); } catch {} el.remove(); };
 }
 
 /// Remplit les illustrations absentes. Au démarrage, le travail est silencieux
@@ -459,6 +521,12 @@ async function boot() {
   app.tab = defaultDetailTab(game(app.sel));
   renderAll();
   if (app.data.perfProbe) { runPerfProbe(); return; }
+  invoke("health_check").then((report) => {
+    if (!report) return;
+    app.health = report;
+    renderHealthBanner();
+    if (app.view === "settings" && app.stab === "about") renderSheetKeepScroll();
+  }).catch(() => {});
   providersLoad().catch(() => {});
   await QuarkDeck.init();
   // Une bibliothèque illisible n'est pas une première installation : le
@@ -528,6 +596,22 @@ async function boot() {
     games.forEach(setGame);
     renderList();
     if (app.view === "library" && games.some((g) => g.id === app.sel)) renderSheet();
+  });
+  await listen("quark://steam-imported", async (e) => {
+    const payload = e.payload || {};
+    const added = Number(payload.added) || 0;
+    const updated = Number(payload.updated) || 0;
+    if (!added && !updated) return;
+    try {
+      const previous = app.sel;
+      app.data = await invoke("bootstrap_data");
+      setRunning(app.data.running || []);
+      if (!app.sel || !game(app.sel)) app.sel = filtered()[0]?.id ?? app.data.games[0]?.id ?? null;
+      if (app.sel !== previous) app.tab = defaultDetailTab(game(app.sel));
+      renderAll();
+      if (added > 0) toast(`${L("Jeux Steam importés : ", "Steam games imported: ")}${added}`);
+    } catch {}
+    if (app.view === "home" || app.view === "mygames" || (app.view === "settings" && app.stab === "providers")) providersLoad(true).catch(() => {});
   });
   setInterval(tick, 1000);
   setInterval(() => { if (document.hidden) return; run(async () => { setRunning(await invoke("running_games")); if (app.view === "library") renderList(); }); }, 15000);

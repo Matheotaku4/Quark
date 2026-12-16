@@ -342,7 +342,7 @@ fn search_key(text: &str) -> String {
 }
 
 fn fetch_text(url: &str, accept: &str) -> Result<String, String> {
-    let request = crate::artwork::http()
+    let request = public_http()
         .get(url)
         .header(reqwest::header::ACCEPT, accept)
         .timeout(Duration::from_secs(22));
@@ -361,7 +361,7 @@ fn send_text(request: reqwest::blocking::RequestBuilder) -> Result<String, Strin
 }
 
 fn fetch_bytes(url: &str, accept: &str) -> Result<Vec<u8>, String> {
-    let response = crate::artwork::http()
+    let response = public_http()
         .get(url)
         .header(reqwest::header::ACCEPT, accept)
         .timeout(Duration::from_secs(22))
@@ -378,6 +378,44 @@ fn fetch_bytes(url: &str, accept: &str) -> Result<Vec<u8>, String> {
 
 fn decode_windows_1251(bytes: &[u8]) -> String {
     encoding_rs::WINDOWS_1251.decode(bytes).0.into_owned()
+}
+
+/// Client des recherches : chaque redirection est revalidée (HTTPS public
+/// uniquement) pour qu'un site ne puisse pas renvoyer vers le réseau local.
+fn public_http() -> reqwest::blocking::Client {
+    reqwest::blocking::Client::builder()
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            if attempt.previous().len() >= 5 {
+                attempt.stop()
+            } else if redirect_target_allowed(attempt.url().as_str()) {
+                attempt.follow()
+            } else {
+                attempt.stop()
+            }
+        }))
+        .build()
+        .unwrap_or_else(|_| crate::artwork::http())
+}
+
+fn redirect_target_allowed(url: &str) -> bool {
+    crate::net::validate_public_https(url, false).is_ok()
+}
+
+/// Remplace `{query}` dans un corps de requête sans injection : échappement
+/// JSON quand le type de contenu est JSON, encodage de formulaire sinon.
+fn render_request_body(body: &str, query: &str, content_type: Option<&str>) -> String {
+    let is_json = content_type.is_some_and(|value| value.to_ascii_lowercase().contains("json"));
+    let replacement = if is_json {
+        let quoted = serde_json::to_string(query).unwrap_or_default();
+        quoted
+            .strip_prefix('"')
+            .and_then(|value| value.strip_suffix('"'))
+            .unwrap_or_default()
+            .to_string()
+    } else {
+        urlencode(query)
+    };
+    body.replace("{query}", &replacement)
 }
 
 fn strip_tags(text: &str) -> String {
@@ -434,7 +472,7 @@ const ANKER_ORIGIN: &str = "https://ankergames.net";
 const ANKER_USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 fn anker_request(url: &str) -> reqwest::blocking::RequestBuilder {
-    crate::artwork::http()
+    public_http()
         .get(url)
         .header(reqwest::header::USER_AGENT, ANKER_USER_AGENT)
         .header(reqwest::header::ACCEPT, "application/json")
@@ -507,7 +545,7 @@ fn search_astral(query: &str) -> Result<Vec<SiteHit>, String> {
         }
     ])
     .to_string();
-    let response = crate::artwork::http()
+    let response = public_http()
         .post(target)
         .header("Next-Action", ASTRAL_SEARCH_ACTION)
         .header(reqwest::header::CONTENT_TYPE, "text/plain;charset=UTF-8")
@@ -665,7 +703,9 @@ fn search_json(driver: &JsonDriver, query: &str) -> Result<Vec<SiteHit>, String>
 
 pub(crate) fn request_text(request: &RequestSpec, query: &str) -> Result<String, String> {
     let url = request.url.replace("{query}", &urlencode(query));
-    let client = crate::artwork::http();
+    crate::net::validate_public_https(&url, false)
+        .map_err(|_| "adresse de recherche refusée".to_string())?;
+    let client = public_http();
     let mut builder = match request.method {
         HttpMethod::Get => client.get(&url),
         HttpMethod::Post => client.post(&url),
@@ -674,7 +714,12 @@ pub(crate) fn request_text(request: &RequestSpec, query: &str) -> Result<String,
         builder = builder.header(name, value);
     }
     if let Some(body) = &request.body {
-        builder = builder.body(body.replace("{query}", query));
+        let content_type = request
+            .headers
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
+            .map(|(_, value)| value.as_str());
+        builder = builder.body(render_request_body(body, query, content_type));
     }
     let response = builder
         .timeout(Duration::from_secs(22))
@@ -1429,6 +1474,29 @@ mod tests {
                 .len(),
             2
         );
+    }
+
+    #[test]
+    fn les_redirections_doivent_rester_publiques_et_en_https() {
+        assert!(redirect_target_allowed("https://example.org/resultats"));
+        assert!(!redirect_target_allowed("http://example.org/resultats"));
+        assert!(!redirect_target_allowed("https://127.0.0.1/admin"));
+        assert!(!redirect_target_allowed("https://192.168.1.10/route"));
+        assert!(!redirect_target_allowed("https://localhost:8080/"));
+    }
+
+    #[test]
+    fn le_corps_de_requete_encode_la_recherche_sans_injection() {
+        let form = render_request_body("q={query}", "a&b=c d", None);
+        assert_eq!(form, "q=a%26b%3Dc+d");
+        let json = render_request_body(
+            r#"{"q":"{query}"}"#,
+            "a\"b&c",
+            Some("application/json; charset=utf-8"),
+        );
+        assert_eq!(json, r#"{"q":"a\"b&c"}"#);
+        let parsed: Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed["q"].as_str(), Some("a\"b&c"));
     }
 
     #[test]

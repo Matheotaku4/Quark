@@ -15,20 +15,20 @@
     <div id="top-right"></div>
   </header>
   <div id="offline" class="offline" role="status" hidden><span class="offline-dot"></span><b class="offline-title"></b><span class="offline-hint"></span><button class="btn sec sm" data-offline-retry type="button"></button></div>
-  <div id="sysdeps-banner" class="offline sysdeps-banner" role="status" hidden><span class="offline-dot"></span><b class="offline-title"></b><span class="offline-hint"></span><button class="btn sec sm" id="sysdeps-open" type="button"></button><button class="tb" id="sysdeps-dismiss" type="button" aria-label="Fermer">×</button></div>
+  <div id="sysdeps-banner" class="offline sysdeps-banner" role="status" hidden><span class="offline-dot"></span><b class="offline-title"></b><span class="offline-hint"></span><button class="btn sec sm" id="sysdeps-open" type="button"></button><button class="tb" id="sysdeps-dismiss" type="button">×</button></div>
   <div class="main">
     <aside class="side">
-      <div class="side-resize" id="side-resize" title="Redimensionner"></div>
+      <div class="side-resize" id="side-resize"></div>
       <div class="side-top">
         <div class="sh"><h2 id="lib-title"></h2><span id="count"></span></div>
         <div class="srow">
           <label class="search"><svg class="ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></svg><input id="q" type="search" autocomplete="off" spellcheck="false"><kbd>/</kbd></label>
-          <details class="menu fl" id="fl-btn"><summary class="tb" aria-label="Filtres"><svg class="ic" viewBox="0 0 24 24"><path d="M4 5h16l-6 8v6l-4-2v-4z"/></svg></summary><div class="pop" id="fl-pop"></div></details>
+          <details class="menu fl" id="fl-btn"><summary class="tb"><svg class="ic" viewBox="0 0 24 24"><path d="M4 5h16l-6 8v6l-4-2v-4z"/></svg></summary><div class="pop" id="fl-pop"></div></details>
         </div>
       </div>
       <div class="batchbar" id="batchbar" hidden></div>
       <div class="list" id="list" tabindex="0"></div>
-      <footer class="side-foot"><select id="sort" aria-label="Trier"></select><select id="group" aria-label="Grouper"></select><span id="fl-label" hidden></span></footer>
+      <footer class="side-foot"><select id="sort"></select><select id="group"></select><span id="fl-label" hidden></span></footer>
     </aside>
     <main class="sheet" id="sheet" tabindex="-1"></main>
   </div>

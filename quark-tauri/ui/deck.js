@@ -261,6 +261,12 @@ const QuarkDeck = (() => {
       return;
     }
     if (modalOpen()) {
+      // Les réglages de jeu demandent confirmation avant de fermer.
+      if (typeof QuarkGameSettings !== "undefined" && typeof QuarkGameSettings.requestClose === "function" && $("#modal .gs-shell")) {
+        QuarkGameSettings.requestClose();
+        refocus();
+        return;
+      }
       closeModal();
       refocus();
       return;

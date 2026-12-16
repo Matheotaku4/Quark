@@ -98,30 +98,31 @@ pub fn get_settings_raw(state: State<'_, AppState>) -> Result<Value, String> {
     settings_value(&lock(&state.library).settings)
 }
 
+/// Prépare un patch de réglages : retire les marqueurs `_set` calculés par le
+/// backend et transforme une clé secrète `null` en chaîne vide (effacement).
+fn prepare_settings_patch(patch: &mut Value) {
+    if let Some(object) = patch.as_object_mut() {
+        for key in SECRET_KEYS {
+            object.remove(&format!("{key}_set"));
+            if object.get(key).is_some_and(Value::is_null) {
+                object.insert(key.to_string(), Value::String(String::new()));
+            }
+        }
+    }
+}
+
 #[tauri::command]
 pub fn patch_settings_raw(state: State<'_, AppState>, patch: Value) -> Result<Value, String> {
     let mut library = lock(&state.library);
     let previous = library.settings.clone();
     let mut patch = patch;
-    if let Some(object) = patch.as_object_mut() {
-        for key in SECRET_KEYS {
-            object.remove(&format!("{key}_set"));
-            if object.get(key).is_some_and(Value::is_string)
-                && object
-                    .get(key)
-                    .and_then(Value::as_str)
-                    .is_some_and(|value| value.trim().is_empty())
-            {
-                object.remove(key);
-            }
-        }
-    }
+    prepare_settings_patch(&mut patch);
     let mut current = settings_value(&library.settings)?;
     merge(&mut current, patch.clone());
     let mut next: Settings =
         serde_json::from_value(current).map_err(|error| format!("Réglage invalide : {error}"))?;
     for key in SECRET_KEYS {
-        if !patch.get(key).is_some_and(|value| !value.is_null()) {
+        if !patch.get(key).is_some() {
             match key {
                 "sgdb_api_key" => next.sgdb_api_key = previous.sgdb_api_key.clone(),
                 "rawg_api_key" => next.rawg_api_key = previous.rawg_api_key.clone(),
@@ -131,6 +132,18 @@ pub fn patch_settings_raw(state: State<'_, AppState>, patch: Value) -> Result<Va
                 "nexus_api_key" => next.nexus_api_key = previous.nexus_api_key.clone(),
                 _ => {}
             }
+        } else {
+            // Une valeur présente dans le patch remplace la clé ; vide, elle
+            // l'efface (la persistance retire alors l'entrée de credentials.json).
+            match key {
+                "sgdb_api_key" => next.sgdb_api_key = next.sgdb_api_key.trim().to_string(),
+                "rawg_api_key" => next.rawg_api_key = next.rawg_api_key.trim().to_string(),
+                "igdb_client_secret" => {
+                    next.igdb_client_secret = next.igdb_client_secret.trim().to_string()
+                }
+                "nexus_api_key" => next.nexus_api_key = next.nexus_api_key.trim().to_string(),
+                _ => {}
+            }
         }
     }
     if next.custom_css.len() > CUSTOM_CSS_MAX {
@@ -138,6 +151,9 @@ pub fn patch_settings_raw(state: State<'_, AppState>, patch: Value) -> Result<Va
     }
     library.settings = next;
     persist(&state, &mut library)?;
+    // La langue du moteur backend suit immédiatement le changement, comme au
+    // démarrage et au rechargement de la bibliothèque.
+    quark::i18n::set_language(library.settings.ui_language);
     // Le fichier XDG Autostart accompagne le réglage, sans toucher au reste.
     if !state.demo && patch.get("start_at_login").is_some() {
         if let Err(error) = autostart::sync(library.settings.start_at_login) {
@@ -312,6 +328,51 @@ pub async fn mod_uninstall(
     tauri::async_runtime::spawn_blocking(move || quark::mods::uninstall_mod(&game, &mod_id))
         .await
         .map_err(|error| error.to_string())?
+}
+
+/// Liste les mises à jour disponibles pour les mods installés d'un jeu, avec
+/// les erreurs par mod.
+#[tauri::command]
+pub async fn mod_updates(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<quark::mods::ModUpdateReport, String> {
+    let (game, nexus_key) = {
+        let library = lock(&state.library);
+        let game = library
+            .get(&id)
+            .ok_or_else(|| "Jeu introuvable".to_string())?
+            .clone();
+        (game, library.settings.nexus_api_key.clone())
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        quark::mods::check_updates_report(&game, &nexus_key)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// Applique la dernière version d'un mod installé en gardant son état
+/// (activé ou désactivé).
+#[tauri::command]
+pub async fn mod_update(
+    state: State<'_, AppState>,
+    id: String,
+    mod_id: String,
+) -> Result<quark::mods::InstalledMod, String> {
+    let (game, nexus_key) = {
+        let library = lock(&state.library);
+        let game = library
+            .get(&id)
+            .ok_or_else(|| "Jeu introuvable".to_string())?
+            .clone();
+        (game, library.settings.nexus_api_key.clone())
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        quark::mods::apply_update(&game, &mod_id, &nexus_key)
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 // ---------------------------------------------------------------------------
@@ -765,6 +826,7 @@ pub async fn fetch_hltb(title: String) -> Result<HltbDto, String> {
 #[serde(rename_all = "camelCase")]
 pub struct ProtonDbDto {
     tier: String,
+    tier_key: String,
     label: String,
     color: String,
     total: u32,
@@ -778,6 +840,7 @@ pub async fn fetch_protondb(app_id: u32) -> Result<ProtonDbDto, String> {
         let (r, g, b) = report.tier.color();
         Ok(ProtonDbDto {
             tier: report.tier.label().to_string(),
+            tier_key: report.tier.key().to_string(),
             label: report.label(),
             color: format!("#{r:02x}{g:02x}{b:02x}"),
             total: report.total,
@@ -1271,9 +1334,273 @@ pub fn open_url(target: String) -> Result<(), String> {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Bilan de santé au démarrage
+// ---------------------------------------------------------------------------
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HealthIssue {
+    id: String,
+    severity: String,
+    code: String,
+    detail: String,
+    fix: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HealthReport {
+    checked_at: i64,
+    issues: Vec<HealthIssue>,
+}
+
+fn health_issue(
+    id: &str,
+    severity: &str,
+    code: &str,
+    detail: impl Into<String>,
+    fix: Option<&str>,
+) -> HealthIssue {
+    HealthIssue {
+        id: id.to_string(),
+        severity: severity.to_string(),
+        code: code.to_string(),
+        detail: detail.into(),
+        fix: fix.map(str::to_string),
+    }
+}
+
+fn health_rank(severity: &str) -> u8 {
+    match severity {
+        "critical" => 0,
+        "warning" => 1,
+        _ => 2,
+    }
+}
+
+/// Sonde d'écriture légère : crée le dossier si besoin puis un fichier
+/// temporaire aussitôt supprimé. Ne laisse rien derrière elle.
+fn dir_writable(dir: &Path) -> bool {
+    if std::fs::create_dir_all(dir).is_err() {
+        return false;
+    }
+    let probe = dir.join(format!(
+        ".quark-health-{}-{}.tmp",
+        std::process::id(),
+        quark::config::new_id()
+    ));
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&probe)
+    {
+        Ok(_) => {
+            let _ = std::fs::remove_file(&probe);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+fn needs_proton(game: &Game) -> bool {
+    if game.umu {
+        return true;
+    }
+    match &game.proton {
+        ProtonMode::Native => false,
+        ProtonMode::Runtime(_) => true,
+        ProtonMode::Default => {
+            let exe_is_windows = |exe: &str| {
+                let exe = exe.trim();
+                !exe.is_empty() && proton::looks_windows(Path::new(exe))
+            };
+            exe_is_windows(&game.exe)
+                || game
+                    .installations
+                    .iter()
+                    .any(|installation| exe_is_windows(&installation.exe))
+        }
+    }
+}
+
+/// Contrôles rapides et hors ligne exécutés au démarrage. Chaque contrôle
+/// échoue sans bloquer les autres ; seuls les points critiques et les
+/// avertissements sont destinés à être affichés en évidence.
+#[tauri::command]
+pub fn health_check(state: State<'_, AppState>) -> Result<HealthReport, String> {
+    let (settings, load_error, asks_proton, orphan_count) = {
+        let library = lock(&state.library);
+        let asks_proton = library.games.iter().any(needs_proton);
+        let orphan_count = maintenance::orphan_ages(&library).len();
+        (
+            library.settings.clone(),
+            library.load_error.clone(),
+            asks_proton,
+            orphan_count,
+        )
+    };
+    let mut issues = Vec::new();
+    if let Some(message) = load_error.filter(|message| !message.trim().is_empty()) {
+        issues.push(health_issue(
+            "config-unreadable",
+            "critical",
+            "config_unreadable",
+            message,
+            Some("open-config"),
+        ));
+    }
+    let config_dir = quark::config::config_dir();
+    if !dir_writable(&config_dir) {
+        issues.push(health_issue(
+            "config-readonly",
+            "critical",
+            "config_readonly",
+            config_dir.display().to_string(),
+            Some("open-config"),
+        ));
+    }
+    let data_dir = quark::config::data_dir();
+    if !dir_writable(&data_dir) {
+        issues.push(health_issue(
+            "data-readonly",
+            "critical",
+            "data_readonly",
+            data_dir.display().to_string(),
+            Some("open-data"),
+        ));
+    }
+    let configured_root = settings
+        .save_root
+        .as_deref()
+        .map(str::trim)
+        .filter(|root| !root.is_empty());
+    match configured_root {
+        Some(root) => {
+            let expanded = PathBuf::from(quark::config::expand_tilde(root));
+            if !expanded.is_dir() {
+                issues.push(health_issue(
+                    "save-root-missing",
+                    "warning",
+                    "save_root_missing",
+                    expanded.display().to_string(),
+                    Some("pick-save-root"),
+                ));
+            }
+        }
+        None => issues.push(health_issue(
+            "save-root-unset",
+            "info",
+            "save_root_unset",
+            "",
+            Some("pick-save-root"),
+        )),
+    }
+    let gogdl = quark::providers::tools::ManagedToolId::Gogdl
+        .installed_path()
+        .is_file();
+    if !gogdl {
+        issues.push(health_issue(
+            "gogdl-missing",
+            "info",
+            "gogdl_missing",
+            "",
+            Some("install-gogdl"),
+        ));
+    }
+    let ludusavi = quark::providers::tools::ManagedToolId::Ludusavi
+        .installed_path()
+        .is_file();
+    if !ludusavi {
+        let severity = if configured_root.is_some() {
+            "warning"
+        } else {
+            "info"
+        };
+        issues.push(health_issue(
+            "ludusavi-missing",
+            severity,
+            "ludusavi_missing",
+            "",
+            Some("install-ludusavi"),
+        ));
+    }
+    let runtime_keys: Vec<String> = proton::detect_runtimes()
+        .into_iter()
+        .filter(|runtime| runtime.has_proton_script)
+        .map(|runtime| runtime.key)
+        .collect();
+    if let Some(default_proton) = settings
+        .default_proton
+        .as_deref()
+        .map(str::trim)
+        .filter(|key| !key.is_empty())
+    {
+        if !runtime_keys.iter().any(|key| key == default_proton) {
+            issues.push(health_issue(
+                "proton-missing",
+                "warning",
+                "proton_missing",
+                default_proton,
+                Some("open-proton"),
+            ));
+        }
+    }
+    if runtime_keys.is_empty() && asks_proton {
+        issues.push(health_issue(
+            "no-proton",
+            "warning",
+            "no_proton",
+            "",
+            Some("open-proton"),
+        ));
+    }
+    if orphan_count > 0 {
+        issues.push(health_issue(
+            "orphan-prefixes",
+            "info",
+            "orphan_prefixes",
+            orphan_count.to_string(),
+            Some("open-disk"),
+        ));
+    }
+    issues.sort_by_key(|issue| health_rank(&issue.severity));
+    Ok(HealthReport {
+        checked_at: quark::config::now_ts(),
+        issues,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn un_patch_de_cle_api_vide_demande_l_effacement() {
+        let mut patch = serde_json::json!({
+            "sgdb_api_key": "",
+            "rawg_api_key": null,
+            "nexus_api_key": "  cle  ",
+            "sgdb_api_key_set": false
+        });
+        prepare_settings_patch(&mut patch);
+        assert_eq!(patch["sgdb_api_key"], Value::String(String::new()));
+        assert_eq!(patch["rawg_api_key"], Value::String(String::new()));
+        assert_eq!(patch["nexus_api_key"], "  cle  ");
+        assert!(patch.get("sgdb_api_key_set").is_none());
+    }
+
+    #[test]
+    fn le_bilan_de_sante_trie_par_gravite() {
+        let mut issues = [
+            health_issue("info", "info", "orphan_prefixes", "1", None),
+            health_issue("critical", "critical", "config_readonly", "/tmp", None),
+            health_issue("warning", "warning", "no_proton", "", None),
+        ];
+        issues.sort_by_key(|issue| health_rank(&issue.severity));
+        let severities: Vec<&str> = issues.iter().map(|issue| issue.severity.as_str()).collect();
+        assert_eq!(severities, ["critical", "warning", "info"]);
+    }
 
     fn temp_dir(label: &str) -> PathBuf {
         let path = std::env::temp_dir().join(format!(
@@ -1856,6 +2183,7 @@ pub async fn game_link_steam(
             .clone();
         (game, library.settings.clone())
     };
+    let original = game.clone();
     let (game, warnings) = blocking(move || {
         let client = artwork::http();
         let mut game = game;
@@ -1870,16 +2198,17 @@ pub async fn game_link_steam(
         );
     }
     let mut library = lock(&state.library);
-    let settings = library.settings.clone();
     {
         let slot = library
             .get_mut(&id)
             .ok_or_else(|| "Jeu introuvable.".to_string())?;
-        *slot = game;
+        super::extras::merge_refreshed_game(slot, &game, &original);
     }
     persist(&state, &mut library)?;
+    let settings = library.settings.clone();
     let game = library
         .get(&id)
+        .cloned()
         .ok_or_else(|| "Jeu introuvable.".to_string())?;
-    Ok(game_dto(game, &settings, false, None))
+    Ok(game_dto(&game, &settings, false, None))
 }

@@ -29,6 +29,7 @@ function renderBigPicture() {
 
   if (!hero) {
     return `<div class="bp"><div class="bp-scroll">
+      ${header}
       <section class="bp-hero empty"><div class="bp-hero-in"><span class="bp-kicker">${esc(t("library.title"))}</span><h1>${esc(t("empty.title"))}</h1><p>${esc(t("empty.subtitle"))}</p>
         <div class="bp-actions"><button type="button" class="bp-play" data-act="add">${ic("plus")}${esc(t("empty.add"))}</button></div></div></section>
       <div class="bp-tiles">${bpNavTiles()}</div>

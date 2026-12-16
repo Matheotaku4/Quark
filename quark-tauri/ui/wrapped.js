@@ -82,17 +82,26 @@ function bindWrapped(count) {
 function closeWrapped() {
   const root = $("#wrapped");
   if (root) root.remove();
-  document.removeEventListener("keydown", wrappedKeys);
-  app.wrapped.keybound = false;
+  document.removeEventListener("keydown", wrappedKeys, true);
+  if (app.wrapped) app.wrapped.keybound = false;
 }
 
 function wrappedKeys(event) {
   if (!app.wrapped?.data) return;
-  if (event.key === "Escape") return closeWrapped();
+  if (event.key === "Escape") {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    closeWrapped();
+    return;
+  }
   if (event.key === "ArrowRight") {
+    event.preventDefault();
+    event.stopImmediatePropagation();
     app.wrapped.index += 1;
     renderWrapped();
   } else if (event.key === "ArrowLeft") {
+    event.preventDefault();
+    event.stopImmediatePropagation();
     app.wrapped.index = Math.max(0, app.wrapped.index - 1);
     renderWrapped();
   }
@@ -105,7 +114,7 @@ async function openWrapped(year = null) {
   app.wrapped.index = 0;
   renderWrapped();
   if (!app.wrapped.keybound) {
-    document.addEventListener("keydown", wrappedKeys);
+    document.addEventListener("keydown", wrappedKeys, true);
     app.wrapped.keybound = true;
   }
 }

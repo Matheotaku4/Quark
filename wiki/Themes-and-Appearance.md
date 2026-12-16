@@ -70,7 +70,8 @@ Extension themes appear in the same **General → Theme** grid with an
 names such as `catppuccin_mocha` are still read correctly.
 
 If the selected extension is removed, Quark falls back to the first available
-theme instead of leaving the interface unstyled.
+theme instead of leaving the interface unstyled. Adding, refreshing or removing
+an extension updates its themes at once, without restarting Quark.
 
 ![General settings in English](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/settings-en.png)
 

@@ -521,6 +521,14 @@ struct GameBananaCategory {
     name: String,
 }
 
+#[derive(Default, Deserialize)]
+struct GameBananaProfile {
+    #[serde(default, rename = "_sVersion")]
+    version: String,
+    #[serde(default, rename = "_aSubmitter")]
+    submitter: GameBananaSubmitter,
+}
+
 pub fn parse_gamebanana_match(text: &str, game_name: &str) -> Option<String> {
     let parsed: GameBananaMatch = serde_json::from_str(text).ok()?;
     let wanted = normalize_name(game_name);
@@ -692,34 +700,38 @@ pub fn parse_nexus_games(text: &str, game_name: &str) -> Option<String> {
         .filter(|domain| !domain.is_empty())
 }
 
+fn nexus_mod_to_item(item: NexusMod, domain: &str) -> ModItem {
+    ModItem {
+        source: "nexus".to_string(),
+        source_label: "Nexus Mods".to_string(),
+        name: item.name,
+        author: item.author,
+        summary: item.summary,
+        image: (!item.picture_url.trim().is_empty()).then_some(item.picture_url),
+        url: format!("https://www.nexusmods.com/{domain}/mods/{}", item.mod_id),
+        version: item.version,
+        downloads: item.mod_downloads,
+        updated: if item.updated_time.is_empty() {
+            item.created_time
+        } else {
+            item.updated_time
+        },
+        category: item.mod_category,
+        score: item.endorsement_count,
+        download_url: None,
+        dependencies: Vec::new(),
+        installed: false,
+        install_path: None,
+    }
+}
+
 pub fn parse_nexus_mods(text: &str, domain: &str) -> Result<Vec<ModItem>, String> {
     let mods: Vec<NexusMod> =
         serde_json::from_str(text).map_err(|error| format!("mods Nexus invalides : {error}"))?;
     Ok(mods
         .into_iter()
         .filter(|item| item.mod_id > 0)
-        .map(|item| ModItem {
-            source: "nexus".to_string(),
-            source_label: "Nexus Mods".to_string(),
-            name: item.name,
-            author: item.author,
-            summary: item.summary,
-            image: (!item.picture_url.trim().is_empty()).then_some(item.picture_url),
-            url: format!("https://www.nexusmods.com/{domain}/mods/{}", item.mod_id),
-            version: item.version,
-            downloads: item.mod_downloads,
-            updated: if item.updated_time.is_empty() {
-                item.created_time
-            } else {
-                item.updated_time
-            },
-            category: item.mod_category,
-            score: item.endorsement_count,
-            download_url: None,
-            dependencies: Vec::new(),
-            installed: false,
-            install_path: None,
-        })
+        .map(|item| nexus_mod_to_item(item, domain))
         .collect())
 }
 
@@ -1027,6 +1039,28 @@ fn default_enabled() -> bool {
 #[serde(default, rename_all = "camelCase")]
 pub struct InstallReport {
     pub installed: Vec<InstalledMod>,
+    pub errors: Vec<String>,
+}
+
+/// Mise à jour disponible pour un mod suivi par Quark.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ModUpdate {
+    pub id: String,
+    pub name: String,
+    pub source: String,
+    pub current_version: String,
+    pub latest_version: String,
+    pub enabled: bool,
+}
+
+/// Résultat d'une vérification de mises à jour : les mises à jour trouvées
+/// et les erreurs par mod, pour ne pas annoncer « tout est à jour » quand
+/// une partie des vérifications a échoué.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ModUpdateReport {
+    pub updates: Vec<ModUpdate>,
     pub errors: Vec<String>,
 }
 
@@ -1368,10 +1402,11 @@ fn top_level_dirs(path: &Path) -> Vec<String> {
         .collect()
 }
 
-/// Déplace le contenu extrait vers le dossier du jeu. Les archives qui
-/// contiennent déjà `BepInEx` ou `plugins` sont copiées telles quelles ; des
-/// DLL seules vont dans `BepInEx/plugins/<mod>`.
-fn merge_into_game(root: &Path, extracted: &Path, id: &str) -> Result<Vec<String>, String> {
+/// Déplace le contenu extrait vers un dossier racine (le jeu ou la réserve
+/// d'un mod désactivé). Les archives qui contiennent déjà `BepInEx` ou
+/// `plugins` sont copiées telles quelles ; des DLL seules vont dans
+/// `BepInEx/plugins/<mod>`.
+fn merge_into_tree(destination: &Path, extracted: &Path, id: &str) -> Result<Vec<String>, String> {
     let known_layout = |dir: &str| {
         matches!(
             dir,
@@ -1403,7 +1438,7 @@ fn merge_into_game(root: &Path, extracted: &Path, id: &str) -> Result<Vec<String
         PathBuf::from("BepInEx").join("plugins").join(id)
     };
     let mut files = Vec::new();
-    copy_tree(root, &content, &target_rel, &mut files)?;
+    copy_tree(destination, &content, &target_rel, &mut files)?;
     Ok(files)
 }
 
@@ -1436,6 +1471,131 @@ fn write_manifest(root: &Path, installed: &InstalledMod) -> Result<(), String> {
     Ok(())
 }
 
+fn dedupe_files(files: Vec<String>) -> Vec<String> {
+    let mut seen = HashSet::new();
+    files
+        .into_iter()
+        .filter(|file| seen.insert(file.clone()))
+        .collect()
+}
+
+/// Fichiers fournis par les autres mods actifs : ils ne doivent jamais être
+/// retirés ni écrasés par la mise à jour d'un autre mod.
+fn active_files_except(root: &Path, id: &str) -> HashSet<String> {
+    installed_mods(root)
+        .into_iter()
+        .filter(|entry| entry.id != id && entry.enabled)
+        .flat_map(|entry| entry.files)
+        .map(|file| file.replace('\\', "/"))
+        .collect()
+}
+
+/// Retire les fichiers de l'ancienne version absents de la nouvelle, sans
+/// jamais toucher à un fichier encore fourni par un autre mod actif.
+fn remove_obsolete_files(
+    root: &Path,
+    id: &str,
+    previous: &[String],
+    new_files: &[String],
+) -> Result<(), String> {
+    let shared = active_files_except(root, id);
+    let new_set: HashSet<String> = new_files
+        .iter()
+        .map(|file| file.replace('\\', "/"))
+        .collect();
+    let stash = disabled_dir(root, id);
+    for file in previous {
+        let normalized = file.replace('\\', "/");
+        if new_set.contains(&normalized) {
+            continue;
+        }
+        let Some(rel) = crate::unpack::safe_relative(Path::new(&normalized)) else {
+            continue;
+        };
+        if rel.as_os_str().is_empty() || is_reserved(&rel) {
+            continue;
+        }
+        crate::unpack::ensure_no_symlink_ancestors(root, &rel)?;
+        let live = root.join(&rel);
+        if !shared.contains(&normalized) && live.is_file() {
+            let _ = std::fs::remove_file(&live);
+            remove_empty_parents(root, &live);
+        }
+        let stored = stash.join(&rel);
+        if stored.is_file() {
+            let _ = std::fs::remove_file(&stored);
+        }
+    }
+    Ok(())
+}
+
+/// Retire du dossier du jeu les fichiers restants d'un mod désactivé, sans
+/// toucher aux fichiers partagés avec un mod actif.
+fn clear_disabled_live_files(root: &Path, id: &str, files: &[String]) -> Result<(), String> {
+    let shared = active_files_except(root, id);
+    for file in files {
+        let normalized = file.replace('\\', "/");
+        if shared.contains(&normalized) {
+            continue;
+        }
+        let Some(rel) = crate::unpack::safe_relative(Path::new(&normalized)) else {
+            continue;
+        };
+        if rel.as_os_str().is_empty() || is_reserved(&rel) {
+            continue;
+        }
+        crate::unpack::ensure_no_symlink_ancestors(root, &rel)?;
+        let live = root.join(&rel);
+        if live.is_file() {
+            let _ = std::fs::remove_file(&live);
+            remove_empty_parents(root, &live);
+        }
+    }
+    Ok(())
+}
+
+/// Copie le contenu déjà extrait dans le jeu, remplace l'ancienne version et
+/// conserve l'état activé/désactivé du mod lorsqu'il était déjà installé.
+fn install_extracted(
+    game: &Game,
+    item: &ModItem,
+    extracted: &Path,
+    previous: Option<&InstalledMod>,
+) -> Result<InstalledMod, String> {
+    let root = mods_root(game)?;
+    let id = safe_mod_id(&item.name);
+    let was_enabled = previous.is_none_or(|entry| entry.enabled);
+    // Un mod désactivé reste hors du dossier du jeu : sa nouvelle version va
+    // directement dans sa réserve, sans écraser un fichier partagé actif.
+    let new_files = if was_enabled {
+        merge_into_tree(&root, extracted, &id)?
+    } else {
+        merge_into_tree(&disabled_dir(&root, &id), extracted, &id)?
+    };
+    if new_files.is_empty() {
+        return Err("Archive de mod vide.".to_string());
+    }
+    if let Some(previous) = previous {
+        remove_obsolete_files(&root, &id, &previous.files, &new_files)?;
+        if !was_enabled {
+            clear_disabled_live_files(&root, &id, &previous.files)?;
+        }
+    }
+    let installed = InstalledMod {
+        id: id.clone(),
+        name: item.name.clone(),
+        author: item.author.clone(),
+        version: item.version.clone(),
+        source: item.source.clone(),
+        page_url: item.url.clone(),
+        installed_at: now_ts(),
+        files: dedupe_files(new_files),
+        enabled: was_enabled,
+    };
+    write_manifest(&root, &installed)?;
+    Ok(installed)
+}
+
 /// Décompresse une archive déjà téléchargée, la copie dans le jeu et écrit le
 /// manifeste. Toutes les sources passent par ce même chemin.
 fn install_archive(game: &Game, item: &ModItem, archive: &Path) -> Result<InstalledMod, String> {
@@ -1466,40 +1626,7 @@ fn install_archive(game: &Game, item: &ModItem, archive: &Path) -> Result<Instal
     let extracted = staging.join("extracted");
     let result = (|| -> Result<InstalledMod, String> {
         crate::unpack::unpack(archive, &extracted)?;
-        if previous.as_ref().is_some_and(|previous| !previous.enabled) {
-            set_mod_enabled(game, &id, true)?;
-        }
-        let mut files = merge_into_game(&root, &extracted, &id)?;
-        if files.is_empty() {
-            return Err("Archive de mod vide.".to_string());
-        }
-        if let Some(previous) = &previous {
-            for file in &previous.files {
-                let Some(rel) = crate::unpack::safe_relative(Path::new(file)) else {
-                    continue;
-                };
-                if rel.as_os_str().is_empty() {
-                    continue;
-                }
-                let file = rel.to_string_lossy().replace('\\', "/");
-                if !files.contains(&file) {
-                    files.push(file);
-                }
-            }
-        }
-        let installed = InstalledMod {
-            id: id.clone(),
-            name: item.name.clone(),
-            author: item.author.clone(),
-            version: item.version.clone(),
-            source: item.source.clone(),
-            page_url: item.url.clone(),
-            installed_at: now_ts(),
-            files,
-            enabled: true,
-        };
-        write_manifest(&root, &installed)?;
-        Ok(installed)
+        install_extracted(game, item, &extracted, previous.as_ref())
     })();
     let _ = std::fs::remove_dir_all(&staging);
     result
@@ -1596,14 +1723,11 @@ pub fn set_mod_enabled(game: &Game, id: &str, enabled: bool) -> Result<Installed
     if installed.enabled == enabled {
         return Ok(installed);
     }
-    let shared: HashSet<String> = installed_mods(&root)
-        .into_iter()
-        .filter(|entry| entry.id != id && entry.enabled)
-        .flat_map(|entry| entry.files)
-        .collect();
+    let shared = active_files_except(&root, &id);
     let stash = disabled_dir(&root, &id);
     for file in &installed.files {
-        let Some(rel) = crate::unpack::safe_relative(Path::new(file)) else {
+        let normalized = file.replace('\\', "/");
+        let Some(rel) = crate::unpack::safe_relative(Path::new(&normalized)) else {
             continue;
         };
         if rel.as_os_str().is_empty() || is_reserved(&rel) {
@@ -1613,10 +1737,10 @@ pub fn set_mod_enabled(game: &Game, id: &str, enabled: bool) -> Result<Installed
         let live = root.join(&rel);
         let stored = stash.join(&rel);
         if enabled {
-            if stored.is_file() && !(live.is_file() && shared.contains(file)) {
+            if stored.is_file() && !(live.is_file() && shared.contains(&normalized)) {
                 move_file(&stored, &live)?;
             }
-        } else if live.is_file() && !shared.contains(file) {
+        } else if live.is_file() && !shared.contains(&normalized) {
             move_file(&live, &stored)?;
             remove_empty_parents(&root, &live);
         }
@@ -1660,6 +1784,504 @@ pub fn install_mod(game: &Game, item: &ModItem, nexus_key: &str) -> Result<Insta
     }
 }
 
+fn mod_client() -> Result<Client, String> {
+    Client::builder()
+        .user_agent(crate::artwork::user_agent())
+        .timeout(Duration::from_secs(25))
+        .build()
+        .map_err(|error| error.to_string())
+}
+
+fn normalize_version_number(value: &str) -> String {
+    let trimmed = value.trim_start_matches('0');
+    if trimmed.is_empty() {
+        "0".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum VersionToken {
+    Number(String),
+    Word(String),
+}
+
+fn version_tokens(raw: &str) -> Vec<VersionToken> {
+    let lower = raw.trim().to_lowercase();
+    let main = lower.split('+').next().unwrap_or("").trim();
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    let mut digit: Option<bool> = None;
+    let flush = |current: &mut String, digit: Option<bool>, tokens: &mut Vec<VersionToken>| {
+        if current.is_empty() {
+            return;
+        }
+        if digit == Some(true) {
+            tokens.push(VersionToken::Number(normalize_version_number(current)));
+        } else {
+            tokens.push(VersionToken::Word(current.clone()));
+        }
+        current.clear();
+    };
+    for ch in main.chars() {
+        if ch.is_ascii_alphanumeric() {
+            let is_digit = ch.is_ascii_digit();
+            if digit.is_some_and(|kind| kind != is_digit) {
+                flush(&mut current, digit, &mut tokens);
+            }
+            digit = Some(is_digit);
+            current.push(ch);
+        } else {
+            flush(&mut current, digit, &mut tokens);
+            digit = None;
+        }
+    }
+    flush(&mut current, digit, &mut tokens);
+    if tokens.len() > 1
+        && matches!(&tokens[0], VersionToken::Word(word) if word == "v")
+        && matches!(tokens.get(1), Some(VersionToken::Number(_)))
+    {
+        tokens.remove(0);
+    }
+    tokens
+}
+
+/// Indique si `latest` est une version plus récente que `current`.
+pub fn version_is_newer(latest: &str, current: &str) -> bool {
+    use std::cmp::Ordering;
+    let latest = latest.trim();
+    let current = current.trim();
+    if latest.is_empty() {
+        return false;
+    }
+    if current.is_empty() {
+        return true;
+    }
+    if latest.eq_ignore_ascii_case(current) {
+        return false;
+    }
+    let left = version_tokens(latest);
+    let right = version_tokens(current);
+    if left.is_empty() || right.is_empty() {
+        return true;
+    }
+    let compare_numbers = |a: &str, b: &str| a.len().cmp(&b.len()).then_with(|| a.cmp(b));
+    for index in 0..left.len().max(right.len()) {
+        let ordering = match (left.get(index), right.get(index)) {
+            (Some(VersionToken::Number(a)), Some(VersionToken::Number(b))) => compare_numbers(a, b),
+            (Some(VersionToken::Word(a)), Some(VersionToken::Word(b))) => a.cmp(b),
+            (Some(VersionToken::Number(_)), Some(VersionToken::Word(_))) => Ordering::Greater,
+            (Some(VersionToken::Word(_)), Some(VersionToken::Number(_))) => Ordering::Less,
+            (Some(VersionToken::Number(a)), None) => {
+                if a == "0" {
+                    Ordering::Equal
+                } else {
+                    Ordering::Greater
+                }
+            }
+            // Un suffixe alphabétique (1.2.3-beta) est plus ancien que la
+            // version finale qui ne le porte pas.
+            (Some(VersionToken::Word(_)), None) => Ordering::Less,
+            (None, Some(VersionToken::Number(b))) => {
+                if b == "0" {
+                    Ordering::Equal
+                } else {
+                    Ordering::Less
+                }
+            }
+            (None, Some(VersionToken::Word(_))) => Ordering::Greater,
+            (None, None) => Ordering::Equal,
+        };
+        if ordering != Ordering::Equal {
+            return ordering == Ordering::Greater;
+        }
+    }
+    false
+}
+
+fn numeric_url_id(url: &str) -> Option<String> {
+    let last = url.trim_end_matches('/').rsplit('/').next()?.trim();
+    (!last.is_empty() && last.chars().all(|ch| ch.is_ascii_digit())).then(|| last.to_string())
+}
+
+fn thunderstore_full_name(installed: &InstalledMod) -> Option<String> {
+    let name = installed.name.trim();
+    if let Some((namespace, package)) = name.split_once('-')
+        && !namespace.is_empty()
+        && !package.is_empty()
+    {
+        return Some(name.to_string());
+    }
+    let parts: Vec<&str> = installed
+        .page_url
+        .trim_end_matches('/')
+        .split('/')
+        .collect();
+    let position = parts.iter().position(|part| *part == "p")?;
+    if parts.len() >= position + 3 {
+        let namespace = parts[position + 1];
+        let package = parts[position + 2];
+        if !namespace.is_empty() && !package.is_empty() {
+            return Some(format!("{namespace}-{package}"));
+        }
+    }
+    None
+}
+
+/// Récupère le dernier paquet Thunderstore à partir du nom complet
+/// `Namespace-Package` (sans numéro de version).
+fn fetch_latest_thunderstore(full_name: &str) -> Result<ModItem, String> {
+    let (namespace, name) = full_name
+        .trim()
+        .split_once('-')
+        .ok_or_else(|| "Nom de paquet Thunderstore invalide.".to_string())?;
+    if namespace.is_empty() || name.is_empty() {
+        return Err("Nom de paquet Thunderstore invalide.".to_string());
+    }
+    let response = crate::artwork::http()
+        .get(format!(
+            "https://thunderstore.io/api/experimental/package/{namespace}/{name}/"
+        ))
+        .send()
+        .map_err(|error| format!("Thunderstore injoignable : {error}"))?;
+    if !response.status().is_success() {
+        return Err(format!(
+            "Thunderstore a répondu {}",
+            response.status().as_u16()
+        ));
+    }
+    let text = crate::net::text(response, crate::net::MAX_JSON, "paquet Thunderstore")?;
+    parse_thunderstore_package(&text)
+}
+
+fn fetch_gamebanana_profile(
+    client: &Client,
+    id: &str,
+    installed: &InstalledMod,
+) -> Result<ModItem, String> {
+    let response = client
+        .get(format!(
+            "https://gamebanana.com/apiv11/Mod/{id}/ProfilePage"
+        ))
+        .send()
+        .map_err(|error| format!("GameBanana injoignable : {error}"))?;
+    if !response.status().is_success() {
+        return Err(format!(
+            "GameBanana a répondu {}",
+            response.status().as_u16()
+        ));
+    }
+    let profile: GameBananaProfile =
+        crate::net::json(response, crate::net::MAX_JSON, "mod GameBanana")?;
+    let version = profile.version.trim().to_string();
+    if version.is_empty() {
+        return Err("Version GameBanana introuvable.".to_string());
+    }
+    Ok(ModItem {
+        source: "gamebanana".to_string(),
+        source_label: "GameBanana".to_string(),
+        name: installed.name.clone(),
+        author: if profile.submitter.name.trim().is_empty() {
+            installed.author.clone()
+        } else {
+            profile.submitter.name
+        },
+        summary: String::new(),
+        image: None,
+        url: format!("https://gamebanana.com/mods/{id}"),
+        version,
+        downloads: 0,
+        updated: String::new(),
+        category: String::new(),
+        score: 0,
+        download_url: None,
+        dependencies: Vec::new(),
+        installed: true,
+        install_path: None,
+    })
+}
+
+fn nexus_domain_from_url(url: &str) -> Option<String> {
+    let rest = url.split("nexusmods.com/").nth(1)?;
+    let domain = rest.split('/').next()?.trim();
+    (!domain.is_empty()
+        && domain
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_'))
+    .then(|| domain.to_string())
+}
+
+fn fetch_nexus_mod(
+    client: &Client,
+    game: &Game,
+    installed: &InstalledMod,
+    key: &str,
+) -> Result<ModItem, String> {
+    if key.trim().is_empty() {
+        return Err(
+            "Une clé API Nexus Mods est requise pour vérifier les mises à jour.".to_string(),
+        );
+    }
+    let id = numeric_url_id(&installed.page_url)
+        .ok_or_else(|| "Identifiant Nexus Mods introuvable.".to_string())?;
+    let domain = nexus_domain_from_url(&installed.page_url)
+        .or_else(|| {
+            let value = game.mod_sources.nexus.trim();
+            (!value.is_empty()).then(|| value.to_string())
+        })
+        .filter(|value| {
+            !value.is_empty()
+                && value
+                    .chars()
+                    .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
+        })
+        .ok_or_else(|| "Domaine Nexus Mods introuvable.".to_string())?;
+    let response = client
+        .get(format!(
+            "https://api.nexusmods.com/v1/games/{domain}/mods/{id}.json"
+        ))
+        .header("apikey", key)
+        .send()
+        .map_err(|error| format!("Nexus Mods injoignable : {error}"))?;
+    if response.status().as_u16() == 403 {
+        return Err("Nexus Mods : clé API refusée.".to_string());
+    }
+    if !response.status().is_success() {
+        return Err(format!(
+            "Nexus Mods a répondu {}",
+            response.status().as_u16()
+        ));
+    }
+    let raw: NexusMod = crate::net::json(response, crate::net::MAX_JSON, "mod Nexus")?;
+    if raw.version.trim().is_empty() {
+        return Err("Version Nexus Mods introuvable.".to_string());
+    }
+    let mut item = nexus_mod_to_item(raw, &domain);
+    item.url = format!("https://www.nexusmods.com/{domain}/mods/{id}");
+    if safe_mod_id(&item.name) != installed.id {
+        item.name = installed.name.clone();
+    }
+    Ok(item)
+}
+
+fn find_matching_item(items: &[ModItem], installed: &InstalledMod) -> Option<ModItem> {
+    let wanted_id = numeric_url_id(&installed.page_url);
+    let by_url = wanted_id.as_deref().and_then(|wanted| {
+        items.iter().find(|item| {
+            item.source == installed.source && numeric_url_id(&item.url).as_deref() == Some(wanted)
+        })
+    });
+    let found = by_url.or_else(|| {
+        items
+            .iter()
+            .find(|item| item.source == installed.source && safe_mod_id(&item.name) == installed.id)
+    })?;
+    let mut item = found.clone();
+    if safe_mod_id(&item.name) != installed.id {
+        item.name = installed.name.clone();
+    }
+    Some(item)
+}
+
+fn fetch_gamebanana_latest(
+    client: &Client,
+    game: &Game,
+    installed: &InstalledMod,
+) -> Result<ModItem, String> {
+    if let Some(id) = numeric_url_id(&installed.page_url) {
+        return fetch_gamebanana_profile(client, &id, installed);
+    }
+    let items = gamebanana_items(client, game)?;
+    find_matching_item(&items, installed)
+        .ok_or_else(|| "Mod introuvable sur GameBanana.".to_string())
+}
+
+fn fetch_nexus_latest(
+    client: &Client,
+    game: &Game,
+    installed: &InstalledMod,
+    key: &str,
+) -> Result<ModItem, String> {
+    if key.trim().is_empty() {
+        return Err(
+            "Une clé API Nexus Mods est requise pour vérifier les mises à jour.".to_string(),
+        );
+    }
+    if numeric_url_id(&installed.page_url).is_some() {
+        return fetch_nexus_mod(client, game, installed, key);
+    }
+    let items = nexus_items(client, game, key)?;
+    find_matching_item(&items, installed)
+        .ok_or_else(|| "Mod introuvable sur Nexus Mods.".to_string())
+}
+
+fn latest_item_for(
+    client: &Client,
+    game: &Game,
+    installed: &InstalledMod,
+    nexus_key: &str,
+) -> Result<ModItem, String> {
+    match installed.source.as_str() {
+        "thunderstore" => {
+            let full_name = thunderstore_full_name(installed)
+                .ok_or_else(|| "Nom de paquet Thunderstore introuvable.".to_string())?;
+            fetch_latest_thunderstore(&full_name)
+        }
+        "gamebanana" => fetch_gamebanana_latest(client, game, installed),
+        "nexus" => fetch_nexus_latest(client, game, installed, nexus_key),
+        other => Err(format!("Source de mod inconnue : {other}")),
+    }
+}
+
+fn collect_mod_updates(
+    installed: &[InstalledMod],
+    mut latest: impl FnMut(&InstalledMod) -> Result<ModItem, String>,
+) -> ModUpdateReport {
+    let mut report = ModUpdateReport::default();
+    for entry in installed {
+        match latest(entry) {
+            Ok(mut item) => {
+                if safe_mod_id(&item.name) != entry.id {
+                    item.name = entry.name.clone();
+                }
+                if version_is_newer(&item.version, &entry.version) {
+                    report.updates.push(ModUpdate {
+                        id: entry.id.clone(),
+                        name: entry.name.clone(),
+                        source: entry.source.clone(),
+                        current_version: entry.version.clone(),
+                        latest_version: item.version.clone(),
+                        enabled: entry.enabled,
+                    });
+                }
+            }
+            Err(error) => report.errors.push(format!("{} : {error}", entry.name)),
+        }
+    }
+    report
+        .updates
+        .sort_by_key(|update| update.name.to_lowercase());
+    report
+}
+
+/// Vérifie les mises à jour disponibles pour les mods installés d'un jeu,
+/// avec les erreurs par mod pour que l'interface ne masque pas un échec
+/// partiel derrière un faux « tout est à jour ».
+pub fn check_updates_report(game: &Game, nexus_key: &str) -> Result<ModUpdateReport, String> {
+    let root = mods_root(game)?;
+    let installed = installed_mods(&root);
+    if installed.is_empty() {
+        return Ok(ModUpdateReport::default());
+    }
+    let client = mod_client()?;
+    Ok(collect_mod_updates(&installed, |entry| {
+        latest_item_for(&client, game, entry, nexus_key)
+    }))
+}
+
+/// Version simple de `check_updates_report` : renvoie seulement les mises à
+/// jour, ou une erreur si aucune vérification n'a abouti.
+pub fn check_updates(game: &Game, nexus_key: &str) -> Result<Vec<ModUpdate>, String> {
+    let report = check_updates_report(game, nexus_key)?;
+    if report.updates.is_empty() && !report.errors.is_empty() {
+        return Err(report.errors.join(" · "));
+    }
+    Ok(report.updates)
+}
+
+fn install_thunderstore_dependencies(game: &Game, item: &ModItem) {
+    let root = match mods_root(game) {
+        Ok(root) => root,
+        Err(error) => {
+            eprintln!("[quark] dépendances de mod ignorées : {error}");
+            return;
+        }
+    };
+    let mut queue: Vec<ModItem> = Vec::new();
+    for dependency in &item.dependencies {
+        match fetch_thunderstore_package(dependency) {
+            Ok(package) => queue.push(package),
+            Err(error) => eprintln!("[quark] dépendance {dependency} ignorée : {error}"),
+        }
+    }
+    let mut seen = HashSet::new();
+    seen.insert(safe_mod_id(&item.name));
+    while let Some(current) = queue.pop() {
+        let id = safe_mod_id(&current.name);
+        if !seen.insert(id.clone()) {
+            continue;
+        }
+        if installed_mods(&root)
+            .iter()
+            .any(|entry| entry.id == id && entry.source == current.source)
+        {
+            continue;
+        }
+        match install_one(game, &current) {
+            Ok(_) => {
+                for dependency in &current.dependencies {
+                    match fetch_thunderstore_package(dependency) {
+                        Ok(package) => queue.push(package),
+                        Err(error) => {
+                            eprintln!("[quark] dépendance {dependency} ignorée : {error}")
+                        }
+                    }
+                }
+            }
+            Err(error) => eprintln!(
+                "[quark] dépendance {} non installée : {error}",
+                current.name
+            ),
+        }
+    }
+}
+
+/// Applique la mise à jour d'un mod installé vers sa dernière version, en
+/// conservant son état activé ou désactivé.
+pub fn apply_update(game: &Game, mod_id: &str, nexus_key: &str) -> Result<InstalledMod, String> {
+    let root = mods_root(game)?;
+    let id = safe_mod_id(mod_id);
+    let text = std::fs::read_to_string(manifest_path(&root, &id))
+        .map_err(|_| "Ce mod n'est pas installé par Quark.".to_string())?;
+    let installed: InstalledMod =
+        serde_json::from_str(&text).map_err(|_| "Manifeste de mod illisible.".to_string())?;
+    let client = mod_client()?;
+    let mut item = latest_item_for(&client, game, &installed, nexus_key)?;
+    if safe_mod_id(&item.name) != installed.id {
+        item.name = installed.name.clone();
+    }
+    if !version_is_newer(&item.version, &installed.version) {
+        return Err("Ce mod est déjà à jour.".to_string());
+    }
+    match installed.source.as_str() {
+        "thunderstore" => {
+            let updated = install_one(game, &item)?;
+            install_thunderstore_dependencies(game, &item);
+            Ok(updated)
+        }
+        "gamebanana" => {
+            let archive = download_gamebanana(game, &item)?;
+            let result = install_archive(game, &item, &archive);
+            if let Some(parent) = archive.parent() {
+                let _ = std::fs::remove_dir_all(parent);
+            }
+            result
+        }
+        "nexus" => {
+            let archive = nexus_download_for(game, &item, nexus_key)?;
+            let result = install_archive(game, &item, &archive);
+            if let Some(parent) = archive.parent() {
+                let _ = std::fs::remove_dir_all(parent);
+            }
+            result
+        }
+        other => Err(format!(
+            "Mise à jour indisponible pour la source « {other} »."
+        )),
+    }
+}
+
 /// Retire les fichiers listés dans le manifeste du mod, actif ou désactivé.
 pub fn uninstall_mod(game: &Game, id: &str) -> Result<usize, String> {
     let root = mods_root(game)?;
@@ -1669,15 +2291,12 @@ pub fn uninstall_mod(game: &Game, id: &str) -> Result<usize, String> {
         .map_err(|_| "Ce mod n'est pas installé par Quark.".to_string())?;
     let installed: InstalledMod =
         serde_json::from_str(&text).map_err(|_| "Manifeste de mod illisible.".to_string())?;
-    let shared: HashSet<String> = installed_mods(&root)
-        .into_iter()
-        .filter(|entry| entry.id != id && entry.enabled)
-        .flat_map(|entry| entry.files)
-        .collect();
+    let shared = active_files_except(&root, &id);
     let stash = disabled_dir(&root, &id);
     let mut removed = 0;
     for file in &installed.files {
-        let Some(rel) = crate::unpack::safe_relative(Path::new(file)) else {
+        let normalized = file.replace('\\', "/");
+        let Some(rel) = crate::unpack::safe_relative(Path::new(&normalized)) else {
             continue;
         };
         if rel.as_os_str().is_empty() || is_reserved(&rel) {
@@ -1685,7 +2304,7 @@ pub fn uninstall_mod(game: &Game, id: &str) -> Result<usize, String> {
         }
         crate::unpack::ensure_no_symlink_ancestors(&root, &rel)?;
         let target = root.join(&rel);
-        if !shared.contains(file) && std::fs::remove_file(&target).is_ok() {
+        if !shared.contains(&normalized) && std::fs::remove_file(&target).is_ok() {
             removed += 1;
             remove_empty_parents(&root, &target);
         }
@@ -1884,7 +2503,7 @@ mod tests {
         let staging = scratch("staging");
         std::fs::create_dir_all(staging.join("BepInEx/plugins")).unwrap();
         std::fs::write(staging.join("BepInEx/plugins/a.dll"), b"MZ").unwrap();
-        let files = merge_into_game(&root, &staging, "test-mod").unwrap();
+        let files = merge_into_tree(&root, &staging, "test-mod").unwrap();
         assert_eq!(files, vec!["BepInEx/plugins/a.dll"]);
         assert_eq!(
             std::fs::read(root.join("BepInEx/plugins/a.dll")).unwrap(),
@@ -1976,7 +2595,7 @@ mod tests {
         let root = scratch("root2");
         let staging = scratch("staging2");
         std::fs::write(staging.join("Mod.dll"), b"MZ").unwrap();
-        let files = merge_into_game(&root, &staging, "mon-mod").unwrap();
+        let files = merge_into_tree(&root, &staging, "mon-mod").unwrap();
         assert_eq!(files, vec!["BepInEx/plugins/mon-mod/Mod.dll"]);
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&staging);
@@ -2028,7 +2647,7 @@ mod tests {
         std::fs::create_dir_all(staging.join(".quark-mods")).unwrap();
         std::fs::write(staging.join("BepInEx/mod.dll"), b"MZ").unwrap();
         std::fs::write(staging.join(".quark-mods/evil.json"), b"{}").unwrap();
-        let files = merge_into_game(&root, &staging, "mod").unwrap();
+        let files = merge_into_tree(&root, &staging, "mod").unwrap();
         assert_eq!(files, vec!["BepInEx/mod.dll"]);
         assert!(!root.join(".quark-mods/evil.json").exists());
         let _ = std::fs::remove_dir_all(&root);
@@ -2050,5 +2669,307 @@ mod tests {
         );
         assert_eq!(items[0].downloads, 5);
         assert_eq!(items[0].score, 3);
+    }
+
+    #[test]
+    fn la_comparaison_de_versions_gere_les_numeros_et_les_suffixes() {
+        assert!(version_is_newer("1.10.0", "1.9.0"));
+        assert!(version_is_newer("2.0", "1.99.99"));
+        assert!(version_is_newer("v1.2.1", "1.2.0"));
+        assert!(version_is_newer("1.2.3", "1.2.3-beta"));
+        assert!(version_is_newer("1.2.3-rc2", "1.2.3-rc1"));
+        assert!(version_is_newer("1.2.1", "1.2"));
+        assert!(version_is_newer("1.0.0", ""));
+        assert!(!version_is_newer("1.2.3", "1.2.3"));
+        assert!(!version_is_newer("1.2.3", "1.2.3.0"));
+        assert!(!version_is_newer("1.2.3-beta", "1.2.3"));
+        assert!(!version_is_newer("1.2", "1.2.0"));
+        assert!(!version_is_newer("1.2.0", "1.2.1"));
+        assert!(!version_is_newer("1.2.3+build2", "1.2.3+build1"));
+        assert!(!version_is_newer("", "1.0.0"));
+    }
+
+    #[test]
+    fn les_noms_de_paquettes_et_identifiants_d_url_sont_extraits() {
+        let thunderstore = InstalledMod {
+            name: "Owner-Mod".into(),
+            ..InstalledMod::default()
+        };
+        assert_eq!(
+            thunderstore_full_name(&thunderstore).as_deref(),
+            Some("Owner-Mod")
+        );
+        let page_only = InstalledMod {
+            name: "Sans Tirets".into(),
+            page_url: "https://thunderstore.io/c/test/p/Owner/Mod/".into(),
+            ..InstalledMod::default()
+        };
+        assert_eq!(
+            thunderstore_full_name(&page_only).as_deref(),
+            Some("Owner-Mod")
+        );
+        assert_eq!(
+            numeric_url_id("https://gamebanana.com/mods/123").as_deref(),
+            Some("123")
+        );
+        assert_eq!(
+            numeric_url_id("https://www.nexusmods.com/skyrimspecialedition/mods/42").as_deref(),
+            Some("42")
+        );
+        assert_eq!(numeric_url_id("https://example.com/page"), None);
+    }
+
+    #[test]
+    fn une_mise_a_jour_remplace_les_fichiers_et_garde_l_etat() {
+        let root = scratch("update-root");
+        let old_dir = scratch("update-old");
+        let new_dir = scratch("update-new");
+        let final_dir = scratch("update-final");
+        let exe = root.join("game");
+        std::fs::write(&exe, b"").unwrap();
+        let game = Game::new("Update", exe.display().to_string());
+
+        std::fs::create_dir_all(old_dir.join("BepInEx/plugins")).unwrap();
+        std::fs::write(old_dir.join("BepInEx/plugins/old.dll"), b"old").unwrap();
+        std::fs::write(old_dir.join("BepInEx/plugins/keep.dll"), b"v1").unwrap();
+        let item_old = ModItem {
+            source: "thunderstore".into(),
+            name: "Owner-Mod".into(),
+            author: "Owner".into(),
+            url: "https://thunderstore.io/c/test/p/Owner/Mod/".into(),
+            version: "1.0.0".into(),
+            ..ModItem::default()
+        };
+        let first = install_extracted(&game, &item_old, &old_dir, None).unwrap();
+        assert!(first.enabled);
+        assert!(root.join("BepInEx/plugins/old.dll").is_file());
+
+        let disabled = set_mod_enabled(&game, &first.id, false).unwrap();
+        assert!(!disabled.enabled);
+        assert!(
+            root.join(".quark-mods/disabled/owner-mod/BepInEx/plugins/old.dll")
+                .is_file()
+        );
+
+        std::fs::create_dir_all(new_dir.join("BepInEx/plugins")).unwrap();
+        std::fs::write(new_dir.join("BepInEx/plugins/keep.dll"), b"v2").unwrap();
+        std::fs::write(new_dir.join("BepInEx/plugins/new.dll"), b"new").unwrap();
+        let item_new = ModItem {
+            version: "1.1.0".into(),
+            ..item_old.clone()
+        };
+        let updated = install_extracted(&game, &item_new, &new_dir, Some(&disabled)).unwrap();
+        assert!(!updated.enabled);
+        assert_eq!(updated.version, "1.1.0");
+        let mut files = updated.files.clone();
+        files.sort();
+        assert_eq!(
+            files,
+            vec![
+                "BepInEx/plugins/keep.dll".to_string(),
+                "BepInEx/plugins/new.dll".to_string()
+            ]
+        );
+        assert!(!root.join("BepInEx/plugins/old.dll").exists());
+        assert!(
+            !root
+                .join(".quark-mods/disabled/owner-mod/BepInEx/plugins/old.dll")
+                .exists()
+        );
+        assert!(!root.join("BepInEx/plugins/new.dll").exists());
+        assert!(
+            root.join(".quark-mods/disabled/owner-mod/BepInEx/plugins/new.dll")
+                .is_file()
+        );
+        assert_eq!(
+            std::fs::read(root.join(".quark-mods/disabled/owner-mod/BepInEx/plugins/keep.dll"))
+                .unwrap(),
+            b"v2"
+        );
+        let manifest = installed_mods(&root)
+            .into_iter()
+            .find(|entry| entry.id == "owner-mod")
+            .unwrap();
+        assert!(!manifest.enabled);
+        assert_eq!(manifest.version, "1.1.0");
+
+        let enabled = set_mod_enabled(&game, "owner-mod", true).unwrap();
+        assert!(enabled.enabled);
+        assert!(root.join("BepInEx/plugins/new.dll").is_file());
+        assert_eq!(
+            std::fs::read(root.join("BepInEx/plugins/keep.dll")).unwrap(),
+            b"v2"
+        );
+        assert!(!root.join("BepInEx/plugins/old.dll").exists());
+
+        std::fs::create_dir_all(final_dir.join("BepInEx/plugins")).unwrap();
+        std::fs::write(final_dir.join("BepInEx/plugins/keep.dll"), b"v3").unwrap();
+        let item_final = ModItem {
+            version: "1.2.0".into(),
+            ..item_old.clone()
+        };
+        let final_mod = install_extracted(&game, &item_final, &final_dir, Some(&enabled)).unwrap();
+        assert!(final_mod.enabled);
+        assert_eq!(final_mod.files, vec!["BepInEx/plugins/keep.dll"]);
+        assert!(!root.join("BepInEx/plugins/new.dll").exists());
+        assert_eq!(
+            std::fs::read(root.join("BepInEx/plugins/keep.dll")).unwrap(),
+            b"v3"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&old_dir);
+        let _ = std::fs::remove_dir_all(&new_dir);
+        let _ = std::fs::remove_dir_all(&final_dir);
+    }
+
+    #[test]
+    fn un_fichier_obsolete_partage_avec_un_autre_mod_reste_en_place() {
+        let root = scratch("update-shared");
+        std::fs::create_dir_all(root.join("BepInEx/plugins")).unwrap();
+        std::fs::write(root.join("BepInEx/plugins/shared.dll"), b"MZ").unwrap();
+        std::fs::write(root.join("BepInEx/plugins/old.dll"), b"old").unwrap();
+        for (id, files) in [
+            (
+                "mod-a",
+                vec![
+                    "BepInEx/plugins/shared.dll".to_string(),
+                    "BepInEx/plugins/old.dll".to_string(),
+                ],
+            ),
+            ("mod-b", vec!["BepInEx/plugins/shared.dll".to_string()]),
+        ] {
+            write_manifest(
+                &root,
+                &InstalledMod {
+                    id: id.into(),
+                    name: id.into(),
+                    source: "thunderstore".into(),
+                    files,
+                    enabled: true,
+                    ..InstalledMod::default()
+                },
+            )
+            .unwrap();
+        }
+        remove_obsolete_files(
+            &root,
+            "mod-a",
+            &[
+                "BepInEx/plugins/shared.dll".to_string(),
+                "BepInEx/plugins/old.dll".to_string(),
+            ],
+            &[],
+        )
+        .unwrap();
+        assert!(root.join("BepInEx/plugins/shared.dll").is_file());
+        assert!(!root.join("BepInEx/plugins/old.dll").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn verifier_les_mises_a_jour_garde_les_erreurs_partielles() {
+        let installed = vec![
+            InstalledMod {
+                id: "mod-a".into(),
+                name: "Mod A".into(),
+                version: "1.0.0".into(),
+                source: "thunderstore".into(),
+                enabled: true,
+                ..InstalledMod::default()
+            },
+            InstalledMod {
+                id: "mod-b".into(),
+                name: "Mod B".into(),
+                version: "1.0.0".into(),
+                source: "nexus".into(),
+                enabled: false,
+                ..InstalledMod::default()
+            },
+        ];
+        let report = collect_mod_updates(&installed, |entry| match entry.id.as_str() {
+            "mod-a" => Ok(ModItem {
+                source: "thunderstore".into(),
+                name: "Mod A".into(),
+                version: "1.1.0".into(),
+                ..ModItem::default()
+            }),
+            _ => Err("clé API absente".into()),
+        });
+        assert_eq!(report.updates.len(), 1);
+        assert_eq!(report.updates[0].latest_version, "1.1.0");
+        assert_eq!(report.errors.len(), 1);
+        assert!(report.errors[0].contains("Mod B"));
+    }
+
+    #[test]
+    fn mettre_a_jour_un_mod_desactive_ne_touche_pas_un_fichier_partage() {
+        let root = scratch("update-disabled-shared");
+        let new_dir = scratch("update-disabled-new");
+        let exe = root.join("game");
+        std::fs::write(&exe, b"").unwrap();
+        let game = Game::new("Update", exe.display().to_string());
+        std::fs::create_dir_all(root.join("BepInEx/plugins")).unwrap();
+        std::fs::write(root.join("BepInEx/plugins/shared.dll"), b"actif-b").unwrap();
+        write_manifest(
+            &root,
+            &InstalledMod {
+                id: "mod-b".into(),
+                name: "Mod B".into(),
+                source: "thunderstore".into(),
+                files: vec!["BepInEx/plugins/shared.dll".into()],
+                enabled: true,
+                ..InstalledMod::default()
+            },
+        )
+        .unwrap();
+        let id = "owner-moda";
+        write_manifest(
+            &root,
+            &InstalledMod {
+                id: id.into(),
+                name: "Owner-ModA".into(),
+                version: "1.0.0".into(),
+                source: "thunderstore".into(),
+                files: vec!["BepInEx/plugins/shared.dll".into()],
+                enabled: false,
+                ..InstalledMod::default()
+            },
+        )
+        .unwrap();
+        let stash_plugin = root
+            .join(".quark-mods/disabled")
+            .join(id)
+            .join("BepInEx/plugins");
+        std::fs::create_dir_all(&stash_plugin).unwrap();
+        std::fs::write(stash_plugin.join("shared.dll"), b"a-v1").unwrap();
+        std::fs::create_dir_all(new_dir.join("BepInEx/plugins")).unwrap();
+        std::fs::write(new_dir.join("BepInEx/plugins/shared.dll"), b"a-v2").unwrap();
+        let previous = installed_mods(&root)
+            .into_iter()
+            .find(|entry| entry.id == id)
+            .unwrap();
+        let item = ModItem {
+            source: "thunderstore".into(),
+            name: "Owner-ModA".into(),
+            author: "Owner".into(),
+            url: "https://thunderstore.io/c/test/p/Owner/ModA/".into(),
+            version: "1.1.0".into(),
+            ..ModItem::default()
+        };
+        let updated = install_extracted(&game, &item, &new_dir, Some(&previous)).unwrap();
+        assert!(!updated.enabled);
+        assert_eq!(updated.version, "1.1.0");
+        // Le fichier du mod actif B n'est pas écrasé par la nouvelle version
+        // du mod A désactivé ; celle-ci reste dans la réserve de A.
+        assert_eq!(
+            std::fs::read(root.join("BepInEx/plugins/shared.dll")).unwrap(),
+            b"actif-b"
+        );
+        assert_eq!(
+            std::fs::read(stash_plugin.join("shared.dll")).unwrap(),
+            b"a-v2"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&new_dir);
     }
 }

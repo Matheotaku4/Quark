@@ -424,7 +424,8 @@ pub fn parse_release_assets(text: &str, repo: &str) -> Result<Vec<ReleaseAsset>,
         let sha256 = asset
             .digest
             .and_then(|digest| digest.strip_prefix("sha256:").map(str::to_string))
-            .filter(|digest| digest.len() == 64);
+            .filter(|digest| digest.len() == 64 && digest.chars().all(|ch| ch.is_ascii_hexdigit()))
+            .map(|digest| digest.to_ascii_lowercase());
         assets.push(ReleaseAsset {
             name: asset.name,
             url: asset.browser_download_url,
@@ -537,8 +538,12 @@ fn download(
 }
 
 fn expected_digest(app: &RecompApp, asset: &ReleaseAsset) -> Option<String> {
-    if asset.sha256.is_some() {
-        return asset.sha256.clone();
+    if let Some(digest) = asset.sha256.as_deref() {
+        let digest = digest.trim();
+        if digest.len() == 64 && digest.chars().all(|ch| ch.is_ascii_hexdigit()) {
+            return Some(digest.to_ascii_lowercase());
+        }
+        return None;
     }
     let file = app.files.get("linux")?;
     if let Some(name) = file.name.as_deref()
@@ -547,9 +552,24 @@ fn expected_digest(app: &RecompApp, asset: &ReleaseAsset) -> Option<String> {
         return None;
     }
     file.sha256
-        .clone()
-        .filter(|digest| digest.len() == 64)
+        .as_deref()
+        .map(str::trim)
+        .filter(|digest| digest.len() == 64 && digest.chars().all(|ch| ch.is_ascii_hexdigit()))
         .map(|digest| digest.to_ascii_lowercase())
+}
+
+/// Contrôle l'empreinte SHA-256 d'une archive téléchargée. Une empreinte
+/// absente est un refus : aucune release sans vérification n'est installée.
+fn verify_archive_digest(path: &Path, expected: Option<&str>) -> Result<(), String> {
+    let expected = expected
+        .map(str::trim)
+        .filter(|digest| !digest.is_empty())
+        .ok_or_else(|| "empreinte SHA-256 absente pour la release RecompLauncher".to_string())?;
+    let actual = file_sha256(path)?;
+    if !actual.eq_ignore_ascii_case(expected) {
+        return Err("somme SHA-256 de la release RecompLauncher invalide".to_string());
+    }
+    Ok(())
 }
 
 fn is_linux_binary(path: &Path, name: &str) -> bool {
@@ -666,12 +686,7 @@ pub fn install(app: &RecompApp, dest_root: &Path) -> Result<InstallOutcome, Stri
     let client = crate::artwork::http();
     let result = (|| -> Result<InstallOutcome, String> {
         download(&client, asset, &archive)?;
-        if let Some(expected) = expected_digest(app, asset) {
-            let actual = file_sha256(&archive)?;
-            if actual != expected {
-                return Err("somme SHA-256 de la release RecompLauncher invalide".to_string());
-            }
-        }
+        verify_archive_digest(&archive, expected_digest(app, asset).as_deref())?;
         std::fs::create_dir_all(&install_dir)
             .map_err(|_| "dossier d'installation RecompLauncher inaccessible".to_string())?;
         crate::unpack::unpack(&archive, &install_dir)?;
@@ -780,6 +795,30 @@ mod tests {
         let assets = fetch_release(&app).unwrap();
         let picked = pick_asset(&assets, app.assets.get("linux").map(String::as_str)).unwrap();
         assert!(picked.name.to_ascii_lowercase().contains("linux"));
+    }
+
+    #[test]
+    fn l_empreinte_sha256_est_obligatoire_et_controlee() {
+        let path = std::env::temp_dir().join(format!(
+            "quark-recomp-digest-{}-{}",
+            std::process::id(),
+            now_ts()
+        ));
+        std::fs::write(&path, b"abc").unwrap();
+        let good = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        assert!(verify_archive_digest(&path, Some(good)).is_ok());
+        assert!(verify_archive_digest(&path, Some(&good.to_ascii_uppercase())).is_ok());
+        assert!(verify_archive_digest(&path, Some(&"0".repeat(64))).is_err());
+        let missing = verify_archive_digest(&path, None).unwrap_err();
+        assert!(missing.contains("absente"), "{missing}");
+
+        // Une empreinte mal formée dans la release ne vaut pas empreinte.
+        let text = r#"{"assets":[{"name":"Game-linux.AppImage","browser_download_url":"https://github.com/a/b/releases/download/v1/Game-linux.AppImage","size":3,"digest":"sha256:zzzz"}]}"#;
+        let assets = parse_release_assets(text, "a/b").unwrap();
+        assert!(assets[0].sha256.is_none());
+        let app = RecompApp::default();
+        assert!(expected_digest(&app, &assets[0]).is_none());
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]

@@ -127,6 +127,53 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|poison| poison.into_inner())
 }
 
+/// Libère la réservation `removing` sur tous les chemins de sortie, y compris
+/// les erreurs et les retours anticipés.
+struct RemovingGuard<'a> {
+    removing: &'a Mutex<HashSet<String>>,
+    ids: Vec<String>,
+}
+
+impl Drop for RemovingGuard<'_> {
+    fn drop(&mut self) {
+        let mut removing = lock(self.removing);
+        for id in &self.ids {
+            removing.remove(id);
+        }
+    }
+}
+
+/// Retient les identifiants Steam des jeux retirés manuellement pour que
+/// l'import automatique ne les réajoute pas au prochain passage.
+fn remember_ignored_steam_apps(library: &mut Library, removed: &[Game]) -> bool {
+    let mut changed = false;
+    for game in removed {
+        let mut ids: Vec<u32> = Vec::new();
+        if let Some(id) = game.steam_app_id {
+            ids.push(id);
+        }
+        for installation in &game.installations {
+            if installation.provider != Some(core_providers::Provider::Steam) {
+                continue;
+            }
+            if let Some(id) = installation
+                .product_id
+                .as_deref()
+                .and_then(|value| value.parse::<u32>().ok())
+            {
+                ids.push(id);
+            }
+        }
+        for id in ids {
+            if !library.settings.steam_auto_import_ignored.contains(&id) {
+                library.settings.steam_auto_import_ignored.push(id);
+                changed = true;
+            }
+        }
+    }
+    changed
+}
+
 fn tray_available() -> bool {
     std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some()
 }
@@ -632,6 +679,48 @@ mod cli_tests {
     fn un_jeu_non_epic_ne_reclame_aucun_parametre() {
         let game = Game::new("Local", "/bin/sleep");
         assert_eq!(epic_launch_parameters(&game), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn retirer_un_jeu_steam_le_marque_ignore_sans_toucher_aux_autres() {
+        let mut library = Library::default();
+        let mut steam_game = Game::new("Steam Game", "");
+        steam_game.steam_app_id = Some(440);
+        let mut store_game = Game::new("Store Game", "");
+        store_game.upsert_installation(config::Installation {
+            provider: Some(core_providers::Provider::Steam),
+            product_id: Some("620".to_string()),
+            ..config::Installation::default()
+        });
+        assert!(remember_ignored_steam_apps(
+            &mut library,
+            &[steam_game.clone(), store_game]
+        ));
+        assert_eq!(library.settings.steam_auto_import_ignored, vec![440, 620]);
+        assert!(!remember_ignored_steam_apps(
+            &mut library,
+            std::slice::from_ref(&steam_game)
+        ));
+        let local = Game::new("Local", "/bin/true");
+        assert!(!remember_ignored_steam_apps(
+            &mut library,
+            std::slice::from_ref(&local)
+        ));
+        assert_eq!(library.settings.steam_auto_import_ignored, vec![440, 620]);
+    }
+
+    #[test]
+    fn la_reservation_de_suppression_est_liberee_a_la_sortie() {
+        let removing = Mutex::new(HashSet::from(["a".to_string()]));
+        {
+            let _guard = RemovingGuard {
+                removing: &removing,
+                ids: vec!["a".to_string(), "b".to_string()],
+            };
+            assert!(lock(&removing).contains("a"));
+        }
+        assert!(!lock(&removing).contains("a"));
+        assert!(!lock(&removing).contains("b"));
     }
 }
 
@@ -2090,18 +2179,37 @@ async fn recomp_install(
 fn remove_games(state: State<'_, AppState>, ids: Vec<String>) -> Result<usize, String> {
     // Un lancement et une suppression prennent les verrous dans le même ordre :
     // réservation, bibliothèque, sessions. La réservation empêche un lancement
-    // en préparation d'insérer sa session après la suppression.
-    let mut removing = lock(&state.removing);
-    for id in &ids {
-        removing.insert(id.clone());
-    }
+    // en préparation d'insérer sa session après la suppression, et libère les
+    // identifiants à la fin de l'opération (même en cas d'erreur).
+    let (targets, inserted) = {
+        let mut removing = lock(&state.removing);
+        let mut targets = Vec::new();
+        let mut inserted = Vec::new();
+        for id in ids {
+            if removing.insert(id.clone()) {
+                inserted.push(id.clone());
+                targets.push(id);
+            }
+        }
+        (targets, inserted)
+    };
+    let _removing = RemovingGuard {
+        removing: &state.removing,
+        ids: inserted,
+    };
     let mut library = lock(&state.library);
     let sessions = lock(&state.sessions);
     let before = library.games.len();
-    library
-        .games
-        .retain(|game| !ids.contains(&game.id) || sessions.contains_key(&game.id));
+    let mut removed_games = Vec::new();
+    library.games.retain(|game| {
+        let keep = !targets.contains(&game.id) || sessions.contains_key(&game.id);
+        if !keep {
+            removed_games.push(game.clone());
+        }
+        keep
+    });
     let removed = before - library.games.len();
+    remember_ignored_steam_apps(&mut library, &removed_games);
     persist(&state, &mut library)?;
     Ok(removed)
 }
@@ -2143,11 +2251,17 @@ fn remove_game(
     delete_folder: Option<bool>,
     folder: Option<String>,
 ) -> Result<(), String> {
-    let mut removing = lock(&state.removing);
-    if removing.contains(&id) {
-        return Err("Ce jeu est déjà en cours de suppression.".to_string());
-    }
-    removing.insert(id.clone());
+    let _removing = {
+        let mut removing = lock(&state.removing);
+        if removing.contains(&id) {
+            return Err("Ce jeu est déjà en cours de suppression.".to_string());
+        }
+        removing.insert(id.clone());
+        RemovingGuard {
+            removing: &state.removing,
+            ids: vec![id.clone()],
+        }
+    };
     if lock(&state.sessions).contains_key(&id) {
         return Err("Arrêtez le jeu avant de le retirer.".to_string());
     }
@@ -2215,7 +2329,11 @@ fn remove_game(
         )?;
     }
     let mut library = lock(&state.library);
+    let removed_game = library.get(&id).cloned();
     library.games.retain(|game| game.id != id);
+    if let Some(game) = removed_game {
+        remember_ignored_steam_apps(&mut library, std::slice::from_ref(&game));
+    }
     persist(&state, &mut library)
 }
 
@@ -2446,7 +2564,10 @@ fn capture_active_session(app: &AppHandle) {
                 .unwrap_or((None, "jeu".to_string()))
         }
     };
-    let path = screenshot::path_for(&name);
+    let path = match &id {
+        Some(game_id) if !game_id.trim().is_empty() => screenshot::path_for_game(game_id),
+        _ => screenshot::path_for(&name),
+    };
     match screenshot::capture(&path) {
         Ok(()) => {
             screenshot::play_shutter();
@@ -2490,7 +2611,7 @@ fn game_screenshots(state: State<'_, AppState>, id: String) -> Result<Vec<Screen
             .map(|game| game.name.clone())
             .ok_or_else(|| "Jeu introuvable".to_string())?
     };
-    Ok(screenshot::list(&name)
+    Ok(screenshot::list_for_game(&id, Some(&name))
         .into_iter()
         .filter_map(|shot| {
             let path = PathBuf::from(&shot.path);
@@ -4039,6 +4160,8 @@ fn main() {
             features::mod_download,
             features::mod_uninstall,
             features::mod_toggle,
+            features::mod_updates,
+            features::mod_update,
             features::ludusavi_backup,
             features::ludusavi_backups,
             features::ludusavi_preview,
@@ -4111,6 +4234,9 @@ fn main() {
             extras::rawg_search,
             extras::cloud_sync,
             extras::cloud_conflict_resolve,
+            extras::cloud_journal,
+            extras::cloud_snapshots,
+            extras::cloud_snapshot_restore,
             extras::save_detect,
             extras::save_set_path,
             extras::save_clear_path,
@@ -4127,6 +4253,7 @@ fn main() {
             profiles::import_migration_bundle,
             features::doctor_report,
             features::save_doctor_report,
+            features::health_check,
         ])
         .setup(move |app| {
             let tray_only = app.state::<AppState>().tray_only;
@@ -4140,6 +4267,9 @@ fn main() {
             }
             update::cleanup_stale();
             update::cleanup_archives(&config::data_dir().join("updates"));
+            if !app.state::<AppState>().demo {
+                screenshot::migrate_legacy_names();
+            }
             let _ = INSTANCE_APP.set(app.handle().clone());
             let icon = tauri::image::Image::new_owned(
                 include_bytes!("../icons/icon.rgba").to_vec(),
@@ -4175,6 +4305,12 @@ fn main() {
             // Les sauvegardes planifiées tournent aussi quand Quark démarre
             // seulement dans la zone de notification.
             spawn_scheduled_backups(app.handle().clone());
+            {
+                let state = app.state::<AppState>();
+                if !state.demo && !state.perf_probe {
+                    providers::spawn_steam_auto_import(app.handle().clone());
+                }
+            }
             Ok(())
         })
         .build(tauri::generate_context!())

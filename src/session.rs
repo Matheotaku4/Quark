@@ -253,6 +253,13 @@ fn finish_script(
     }];
     let mut output = Vec::new();
     for handle in [out, err].into_iter().flatten() {
+        // Après un dépassement de délai, ne jamais attendre les lecteurs de
+        // tubes : un processus descendant peut encore les retenir et le
+        // lancement du jeu ne doit pas rester bloqué. Les threads se terminent
+        // seuls quand les tubes se ferment.
+        if timed_out {
+            continue;
+        }
         if let Ok(bytes) = handle.join() {
             output.extend_from_slice(&bytes);
         }
@@ -1022,6 +1029,29 @@ mod tests {
                 "ligne non bornée : {line}"
             );
         }
+    }
+
+    #[test]
+    fn un_script_en_delai_ne_bloque_pas_sur_ses_lecteurs() {
+        let reader = || {
+            std::thread::spawn(|| {
+                std::thread::sleep(Duration::from_secs(3));
+                Vec::new()
+            })
+        };
+        let started = Instant::now();
+        let lines = finish_script(
+            None,
+            true,
+            Duration::from_secs(1),
+            Some(reader()),
+            Some(reader()),
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "finish_script a attendu les lecteurs après timeout"
+        );
+        assert!(lines[0].contains("interrompu après 1 s"), "{lines:?}");
     }
 
     #[test]

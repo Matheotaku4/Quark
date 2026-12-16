@@ -201,9 +201,24 @@ fn safe_component(value: &str) -> String {
 }
 
 /// Copie récursive sans suivre les liens symboliques ni les fichiers spéciaux.
+/// En cas d'échec, la destination partielle est supprimée pour qu'une copie
+/// incomplète ne soit jamais présentée comme une sauvegarde valide.
 fn copy_tree(source: &Path, target: &Path) -> Result<(usize, u64), String> {
     let mut files = 0;
     let mut bytes = 0;
+    let result = copy_tree_into(source, target, &mut files, &mut bytes);
+    if result.is_err() {
+        let _ = std::fs::remove_dir_all(target);
+    }
+    result.map(|()| (files, bytes))
+}
+
+fn copy_tree_into(
+    source: &Path,
+    target: &Path,
+    files: &mut usize,
+    bytes: &mut u64,
+) -> Result<(), String> {
     std::fs::create_dir_all(target)
         .map_err(|error| format!("création du dossier impossible : {error}"))?;
     let entries =
@@ -217,18 +232,17 @@ fn copy_tree(source: &Path, target: &Path) -> Result<(usize, u64), String> {
         }
         let path = entry.path();
         if kind.is_dir() {
-            let (sub_files, sub_bytes) = copy_tree(&path, &target.join(entry.file_name()))?;
-            files += sub_files;
-            bytes += sub_bytes;
+            let destination = target.join(entry.file_name());
+            copy_tree_into(&path, &destination, files, bytes)?;
         } else if kind.is_file() {
             let destination = target.join(entry.file_name());
             std::fs::copy(&path, &destination)
                 .map_err(|error| format!("copie impossible : {error}"))?;
-            files += 1;
-            bytes += entry.metadata().map(|meta| meta.len()).unwrap_or(0);
+            *files += 1;
+            *bytes += entry.metadata().map(|meta| meta.len()).unwrap_or(0);
         }
     }
-    Ok((files, bytes))
+    Ok(())
 }
 
 fn archive_prefix(prefix: &Path, target: &Path) -> Result<u64, String> {
@@ -358,6 +372,7 @@ pub fn execute(settings: &Settings, games: &[Game], now: i64) -> Result<BackupRe
                             let _ = std::fs::remove_dir_all(&target);
                         }
                         Err(error) => {
+                            let _ = std::fs::remove_dir_all(&target);
                             report.warnings.push(format!("{} : {error}", game.name));
                         }
                     }
@@ -584,6 +599,25 @@ mod tests {
         let report = execute(&settings, &[game], 1_700_000_000).unwrap();
         assert_eq!(report.games, 1);
         assert_eq!(report.files, 1);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn une_copie_de_sauvegarde_partielle_est_nettoyee() {
+        let root = temp_root("partial");
+        let source = root.join("source");
+        std::fs::create_dir_all(source.join("sous")).unwrap();
+        std::fs::write(source.join("fichier.sav"), b"donnees").unwrap();
+        std::fs::write(source.join("sous/slot2.sav"), b"donnees").unwrap();
+        // Le sous-dossier cible est un fichier : la copie échoue au milieu.
+        let target = root.join("target");
+        std::fs::create_dir_all(&target).unwrap();
+        std::fs::write(target.join("sous"), b"obstacle").unwrap();
+        assert!(copy_tree(&source, &target).is_err());
+        assert!(
+            !target.exists(),
+            "la cible partielle doit être supprimée après un échec"
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 

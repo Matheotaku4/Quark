@@ -1,6 +1,9 @@
 "use strict";
 // Mes jeux : bibliothèques Epic / GOG / itch.io, comptes et outils.
 
+// Secours pour les tests isolés qui n'exécutent pas core.js (L y est global).
+if (typeof L !== "function") globalThis.L = (fr, en) => (app?.lang === "fr" ? fr : en);
+
 Object.assign(app, {
   pv: {
     data: null,
@@ -73,35 +76,45 @@ function pvLayout() {
 }
 
 async function providersLoad(force) {
-  if (app.pv.loading || (app.pv.data && !force)) return app.pv.data;
+  if (app.pv.loading) {
+    if (!force) return app.pv.data;
+    try { await app.pv.pending; } catch {}
+  }
+  if (app.pv.data && !force) return app.pv.data;
   app.pv.loading = true;
   if (app.view === "mygames") repaintMyGamesResults();
-  try {
-    app.pv.data = await invoke("providers_data");
-    app.pv.overlay = await invoke("epic_overlay_status").catch(() => null);
-    app.pv.error = null;
-    app.pv.shown = PV_PAGE;
-    app.homeRandom = null;
-    pvLoadPrefs();
-    if (!app.pv.queueResumed) {
-      app.pv.queueResumed = true;
-      QuarkQueue.resumeAfterRestart();
+  const job = (async () => {
+    try {
+      app.pv.data = await invoke("providers_data");
+      app.pv.overlay = await invoke("epic_overlay_status").catch(() => null);
+      app.pv.error = null;
+      app.pv.shown = PV_PAGE;
+      app.homeRandom = null;
+      pvLoadPrefs();
+      if (!app.pv.queueResumed) {
+        app.pv.queueResumed = true;
+        QuarkQueue.resumeAfterRestart();
+      }
+      if (!app.pv.updatesChecked && app.pv.data?.accounts.some((account) => account.connected)) {
+        app.pv.updatesChecked = true;
+        setTimeout(async () => {
+          try {
+            const updates = await invoke("provider_check_updates");
+            app.pv.updates = new Map(updates.map((item) => [`${item.provider}:${item.productId}`, item]));
+            if (app.view === "mygames") repaintMyGamesResults();
+          } catch {}
+        }, 5000);
+      }
+    } catch (e) {
+      app.pv.error = String(e);
+      app.pv.data ||= { games: [], accounts: [], tools: [], error: String(e) };
+    } finally {
+      app.pv.loading = false;
+      app.pv.pending = null;
     }
-    if (!app.pv.updatesChecked && app.pv.data?.accounts.some((account) => account.connected)) {
-      app.pv.updatesChecked = true;
-      setTimeout(async () => {
-        try {
-          const updates = await invoke("provider_check_updates");
-          app.pv.updates = new Map(updates.map((item) => [`${item.provider}:${item.productId}`, item]));
-          if (app.view === "mygames") repaintMyGamesResults();
-        } catch {}
-      }, 5000);
-    }
-  } catch (e) {
-    app.pv.error = String(e);
-    app.pv.data ||= { games: [], accounts: [], tools: [], error: String(e) };
-  }
-  app.pv.loading = false;
+  })();
+  app.pv.pending = job;
+  await job;
   if (app.view === "mygames") {
     if ($("#pv-results")) repaintMyGamesResults();
     else renderSheetKeepScroll();
@@ -488,23 +501,45 @@ function overlayRow() {
 
 function providersSettings() {
   const data = app.pv.data;
-  const tr = (fr, en) => (app.lang === "fr" ? fr : en);
   if (!data) return `<div class="card"><h3>${esc(t("pv.accounts"))}</h3><p class="dim">${esc(t("pv.loading"))}</p></div>`;
   const accounts = Array.isArray(data.accounts) ? data.accounts : [];
   const tools = Array.isArray(data.tools) ? data.tools : [];
+  const autoImport = !app.cfg || app.cfg.steam_auto_import !== false;
   return `<div class="card"><h3>${esc(t("pv.accounts"))}</h3><p class="hint">${esc(t("pv.accountsHint"))}</p><div class="accounts col">${accounts.map(accountBadge).join("")}</div></div>
     <div class="card"><h3>${esc(t("pv.sync"))}</h3><p class="hint">${esc(t("pv.syncHint"))}</p><div class="chips">${["epic", "gog", "itch"].map((p) => `<button class="chipbtn" data-pv="sync" data-provider="${p}">${ic("refresh")}${esc(PV_LABEL[p])}</button>`).join("")}</div></div>
     <div class="card"><h3>${esc(t("pv.tools"))}</h3><p class="hint">${esc(t("pv.toolsHint"))}</p><div class="tools">${tools.map(toolRow).join("")}${overlayRow()}</div></div>
-    <div class="card"><h3>Steam</h3><p class="hint">${esc(t("pv.importSteamHint"))}</p><p class="hint">${esc(t("pv.steamLaunchHint"))}</p><div class="foot l"><button class="btn" data-pv="steam-import">${ic("down")}${esc(t("pv.importSteam"))}</button></div></div>
-    <div class="card"><h3>Mods</h3><p class="hint">${esc(tr("Thunderstore et GameBanana fonctionnent sans compte. Nexus Mods demande une clé API personnelle, stockée dans la configuration locale.", "Thunderstore and GameBanana work without an account. Nexus Mods needs a personal API key, stored in the local configuration."))}</p><div class="fl2"><span>${esc(tr("Clé API Nexus Mods (facultative)", "Nexus Mods API key (optional)"))}<small>${esc(tr("Nécessaire uniquement pour l'onglet Mods via Nexus.", "Only needed for the Mods tab through Nexus."))}</small></span><input type="password" autocomplete="off" spellcheck="false" data-k="nexus_api_key" value="" placeholder="${app.cfg.nexus_api_key_set ? esc(t("secret.configured")) : ""}"></div><button class="btn sec sm" data-nexus-key>Nexus API</button></div>`;
+    <div class="card"><h3>Steam</h3><p class="hint">${esc(t("pv.importSteamHint"))}</p><p class="hint">${esc(t("pv.steamLaunchHint"))}</p><div class="sw" data-s="steam import automatique auto import"><span>${esc(L("Importer automatiquement les nouveaux jeux Steam", "Automatically import new Steam games"))}<small>${esc(L("Désactive-le pour importer seulement avec le bouton Importer. Un jeu retiré de la bibliothèque n'est pas réimporté automatiquement.", "Turn it off to import only with the Import button. A game removed from the library is not imported again automatically."))}</small></span><input type="checkbox" data-k="steam_auto_import" ${autoImport ? "checked" : ""}></div><div class="foot l"><button class="btn" data-pv="steam-import">${ic("down")}${esc(t("pv.importSteam"))}</button></div></div>
+    <div class="card"><h3>Mods</h3><p class="hint">${esc(L("Thunderstore et GameBanana fonctionnent sans compte. Nexus Mods demande une clé API personnelle, stockée dans la configuration locale.", "Thunderstore and GameBanana work without an account. Nexus Mods needs a personal API key, stored in the local configuration."))}</p><div class="fl2"><span>${esc(L("Clé API Nexus Mods (facultative)", "Nexus Mods API key (optional)"))}<small>${esc(L("Nécessaire uniquement pour l'onglet Mods via Nexus.", "Only needed for the Mods tab through Nexus."))}</small></span><input type="password" autocomplete="off" spellcheck="false" data-k="nexus_api_key" value="" placeholder="${app.cfg.nexus_api_key_set ? esc(t("secret.configured")) : ""}"></div><button class="btn sec sm" data-nexus-key>Nexus API</button></div>`;
 }
 
 async function providerAction(action, data) {
   const p = data.provider || data.pvprov || "";
   if (action === "reload") return providersLoad(true);
   if (action === "accounts") { app.stab = "providers"; app.view = "settings"; renderAll(); providersLoad().catch(() => {}); return; }
-  if (action === "sync-all") return run(async () => { for (const k of ["epic", "gog", "itch"]) { const a = app.pv.data?.accounts.find((x) => x.id === k); if (a?.connected) await invoke("provider_sync", { provider: k }).catch(() => null); } await providersLoad(true); toast(t("pv.synced")); });
-  if (action === "sync") return run(async () => { app.pv.loading = true; renderSheet(); await invoke("provider_sync", { provider: p }); await providersLoad(true); toast(t("pv.synced")); });
+  if (action === "sync-all") return run(async () => {
+    app.pv.syncing = "all";
+    try {
+      for (const k of ["epic", "gog", "itch"]) { const a = app.pv.data?.accounts.find((x) => x.id === k); if (a?.connected) await invoke("provider_sync", { provider: k }).catch(() => null); }
+      await providersLoad(true);
+      toast(t("pv.synced"));
+    } finally {
+      app.pv.syncing = "";
+      if (app.view === "mygames") repaintMyGamesResults(); else if (app.view === "settings" && app.stab === "providers") renderSheetKeepScroll();
+    }
+  });
+  if (action === "sync") return run(async () => {
+    app.pv.syncing = p;
+    $$('[data-pv="sync"][data-provider]').forEach((button) => { if (!p || button.dataset.provider === p) button.disabled = true; });
+    try {
+      await invoke("provider_sync", { provider: p });
+      await providersLoad(true);
+      toast(t("pv.synced"));
+    } finally {
+      app.pv.syncing = "";
+      $$('[data-pv="sync"][data-provider]').forEach((button) => { button.disabled = false; });
+      if (app.view === "mygames") repaintMyGamesResults(); else if (app.view === "settings" && app.stab === "providers") renderSheetKeepScroll();
+    }
+  });
   if (action === "connect") return providerLogin(p);
   if (action === "disconnect") return confirmProviderDisconnect(p);
   if (action === "tool") return run(async () => { toast(t("pv.toolInstalling")); await invoke("provider_tool_install", { tool: data.tool }); await providersLoad(true); toast(t("pv.toolDone")); });
@@ -598,7 +633,10 @@ async function installProviderModal(provider, productId, update = false) {
   let language = rec.installLanguage || "";
   // Nouveau jeu : tous les DLC possédés sont cochés. Mise à jour ou
   // réinstallation : le choix enregistré est repris, même s'il est vide.
-  let selected = Array.isArray(rec.installDlcs) ? new Set(rec.installDlcs) : null;
+  // Une ancienne réponse sans `installChoicesSaved` garde l'ancien critère.
+  const choicesSaved = rec.installChoicesSaved === true
+    || (rec.installChoicesSaved === undefined && Array.isArray(rec.installDlcs) && rec.installDlcs.length > 0);
+  let selected = choicesSaved && Array.isArray(rec.installDlcs) ? new Set(rec.installDlcs) : null;
   const label = update ? L("Mettre à jour", "Update") : t("pv.install");
   modal(`<h2>${esc(label + " · " + rec.title)}</h2>
     <div id="pv-install-info" class="dim">${esc(t("log.loading"))}</div>
@@ -643,7 +681,7 @@ async function installProviderModal(provider, productId, update = false) {
       steamAppId: steamPick,
       update: !!update,
       language: language || null,
-      dlcs: [...(selected || [])],
+      dlcs: selected ? [...selected] : [],
     });
     toast(L("Ajouté à la file de téléchargements.", "Added to the download queue."));
   };
@@ -893,7 +931,7 @@ function paintQueueModal() {
     if (button.dataset.q === "pause") QuarkQueue.pause(key);
     else if (button.dataset.q === "resume") QuarkQueue.resume(key);
     else if (button.dataset.q === "cancel") QuarkQueue.cancel(key);
-    else if (button.dataset.q === "dismiss") QuarkQueue.clearDone();
+    else if (button.dataset.q === "dismiss") QuarkQueue.dismiss(key);
     else if (button.dataset.q === "up") QuarkQueue.bump(key, 1);
     else if (button.dataset.q === "down") QuarkQueue.bump(key, -1);
     paintQueueModal();

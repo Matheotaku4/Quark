@@ -5,7 +5,10 @@ const swk = (k, label, hint) => `<div class="sw" data-s="${esc(label + " " + (hi
 const selk = (k, label, opts, hint, extra = "") => `<div class="sw" data-s="${esc(label + " " + (hint || ""))}"><span>${esc(label)}${hint ? `<small>${esc(hint)}</small>` : ""}</span><select data-k="${k}" ${extra}>${opts.map(([v, l]) => `<option value="${esc(v)}" ${String(getPath(app.cfg, k) ?? "") === String(v) ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></div>`;
 const rangek = (k, label, min, max, step, hint) => `<div class="sw" data-s="${esc(label + " " + (hint || ""))}"><span>${esc(label)}${hint ? `<small>${esc(hint)}</small>` : ""}</span><span class="rg"><input type="range" data-k="${k}" min="${min}" max="${max}" step="${step}" value="${getPath(app.cfg, k) ?? min}"><output>${getPath(app.cfg, k) ?? min}</output></span></div>`;
 const textk = (k, label, hint, ph = "", nullable = true, wide = true) => `<div class="fl2" data-s="${esc(label + " " + (hint || ""))}"><span>${esc(label)}${hint ? `<small>${esc(hint)}</small>` : ""}</span><input type="text" data-k="${k}" ${/gamescope_(width|height|fps)/.test(k) ? "data-num" : ""} ${nullable ? "data-nullable" : ""} value="${esc(getPath(app.cfg, k) ?? "")}" placeholder="${esc(ph)}"></div>`;
-const secretk = (k, label, hint) => `<div class="fl2" data-s="${esc(label + " " + (hint || ""))}"><span>${esc(label)}${hint ? `<small>${esc(hint)}</small>` : ""}</span><input type="password" autocomplete="off" spellcheck="false" data-k="${k}" value="" placeholder="${getPath(app.cfg, k + "_set") ? esc(t("secret.configured")) : ""}"></div>`;
+const secretk = (k, label, hint) => {
+  const set = !!getPath(app.cfg, k + "_set");
+  return `<div class="fl2" data-s="${esc(label + " " + (hint || ""))}"><span>${esc(label)}${hint ? `<small>${esc(hint)}</small>` : ""}</span><div class="row2 secret-row"><input type="password" autocomplete="off" spellcheck="false" data-k="${k}" value="" placeholder="${set ? esc(t("secret.configured")) : ""}"><button type="button" class="btn sec sm" data-secret-clear="${k}" ${set ? "" : "hidden"}>${esc(L("Effacer", "Clear"))}</button></div></div>`;
+};
 const card = (title, ...rows) => `<div class="card"><h3>${esc(title)}</h3>${rows.join("")}</div>`;
 const STEAM_LANGS = [["english", "English"], ["french", "Français"], ["german", "Deutsch"], ["spanish", "Español"], ["portuguese", "Português"], ["italian", "Italiano"], ["russian", "Русский"], ["japanese", "日本語"], ["korean", "한국어"], ["schinese", "简体中文"], ["polish", "Polski"], ["turkish", "Türkçe"]];
 
@@ -148,6 +151,7 @@ function tabsDef() {
     about: () => [card(t("settings.about"), `<div class="kv"><span>${esc(t("settings.version"))}</span><b>${esc(app.data.version)}</b></div>${app.data.memoryMb ? `<div class="kv"><span>${esc(t("settings.memory"))}</span><b>${app.data.memoryMb} MB</b></div>` : ""}<div class="kv"><span>${esc(t("settings.configPath"))}</span><b class="path">${esc(app.data.configPath)}</b></div><div class="kv"><span>${esc(t("settings.dataDir"))}</span><b class="path">${esc(app.data.dataDir)}</b></div>${app.data.demo ? `<div class="kv"><span>${esc(t("settings.demo"))}</span><b>✓</b></div>` : ""}`,
       swk("auto_update", L("Vérifier les mises à jour au démarrage", "Check for updates at startup")),
       `<div class="foot l"><button class="btn sec sm" id="ab-upd">${esc(t("x.updates"))}</button><button class="btn sec sm" data-open="${esc(app.data.configPath)}">${esc(t("settings.openFolder"))}</button><button class="btn sec sm" id="ab-reload">${esc(t("settings.reload"))}</button><button class="btn sec sm" id="ab-guide">${esc(L("Revoir le guide", "Review the guide"))}</button><button class="btn sec sm" data-open="https://github.com/Matheotaku4/Quark">GitHub</button></div>`),
+      healthCard(),
       card(L("Dépendances système", "System dependencies"), `<div id="sysdeps-box"><div class="dim">${esc(t("log.loading"))}</div></div><div class="foot l"><button class="btn sec sm" id="sysdep-refresh">${ic("refresh")}${esc(L("Vérifier à nouveau", "Check again"))}</button></div>`),
       card(L("Diagnostic", "Diagnostics"), `<p class="hint">${esc(L("Version, session, pilote graphique, outils et état des fournisseurs. Aucun secret n'est inclus.", "Version, session, graphics driver, tools and provider status. No secret is included."))}</p><pre class="logbox diagbox" id="doctor-out">${esc(L("Aucun rapport généré.", "No report generated."))}</pre><div class="foot l"><button class="btn" id="doctor-quick">${ic("down")}${esc(L("Exporter en un clic", "Export in one click"))}</button><button class="btn sec sm" id="doctor-run">${ic("file-text")}${esc(L("Générer le rapport", "Generate report"))}</button><button class="btn sec sm" id="doctor-copy" disabled>${esc(L("Copier", "Copy"))}</button><button class="btn sec sm" id="doctor-save" disabled>${esc(L("Enregistrer", "Save"))}</button></div>`)],
   };
@@ -321,12 +325,323 @@ async function profileImportModal() {
   });
 }
 
+// ---------- bilan de santé ----------
+function healthSeverityLabel(severity) {
+  if (severity === "critical") return L("Critique", "Critical");
+  if (severity === "warning") return L("À vérifier", "Needs attention");
+  return L("Information", "Information");
+}
+
+function healthIssueCopy(code) {
+  switch (code) {
+    case "config_unreadable":
+      return { title: L("Configuration illisible", "Configuration unreadable"), body: L("Quark n'a pas pu lire sa configuration. Tes données ne sont pas modifiées.", "Quark could not read its configuration. Your data has not been changed.") };
+    case "config_readonly":
+      return { title: L("Dossier de configuration non inscriptible", "Configuration folder is not writable"), body: L("Quark ne peut pas enregistrer ses réglages. Vérifie les droits du dossier.", "Quark cannot save its settings. Check the folder permissions.") };
+    case "data_readonly":
+      return { title: L("Dossier de données non inscriptible", "Data folder is not writable"), body: L("Quark ne peut pas écrire ses sauvegardes et caches. Vérifie les droits du dossier.", "Quark cannot write its saves and caches. Check the folder permissions.") };
+    case "save_root_missing":
+      return { title: L("Dossier de sauvegarde introuvable", "Save folder not found"), body: L("Le dossier configuré pour Ludusavi n'existe pas ou n'est pas un dossier.", "The folder configured for Ludusavi does not exist or is not a folder.") };
+    case "save_root_unset":
+      return { title: L("Dossier de sauvegarde non configuré", "Save folder not set"), body: L("Choisis un dossier pour activer les sauvegardes Ludusavi et les sauvegardes planifiées.", "Choose a folder to enable Ludusavi backups and scheduled backups.") };
+    case "gogdl_missing":
+      return { title: L("gogdl n'est pas installé", "gogdl is not installed"), body: L("gogdl est nécessaire pour les jeux GOG.", "gogdl is needed for GOG games.") };
+    case "ludusavi_missing":
+      return { title: L("Ludusavi n'est pas installé", "Ludusavi is not installed"), body: L("Ludusavi gère les sauvegardes locales de tes jeux.", "Ludusavi manages local backups of your games.") };
+    case "proton_missing":
+      return { title: L("Runtime Proton introuvable", "Proton runtime not found"), body: L("Le runtime Proton choisi par défaut n'est plus détecté. Choisis-en un autre ou réinstalle-le.", "The default Proton runtime is no longer detected. Pick another one or install it again.") };
+    case "no_proton":
+      return { title: L("Aucun runtime Proton détecté", "No Proton runtime detected"), body: L("Des jeux nécessitent Proton. Installe un runtime depuis le gestionnaire Proton.", "Some games need Proton. Install a runtime from the Proton manager.") };
+    case "orphan_prefixes":
+      return { title: L("Préfixes orphelins", "Orphan prefixes"), body: L("Des dossiers de préfixes ne sont utilisés par aucun jeu et peuvent être nettoyés.", "Some prefix folders are not used by any game and can be cleaned up.") };
+    default:
+      return { title: L("Point à vérifier", "Item to review"), body: L("Le bilan de santé a signalé ce point.", "The health check reported this item.") };
+  }
+}
+
+function healthFixLabel(fix) {
+  switch (fix) {
+    case "open-config":
+    case "open-data": return L("Ouvrir le dossier", "Open folder");
+    case "pick-save-root": return L("Choisir un dossier", "Choose a folder");
+    case "install-gogdl": return L("Installer gogdl", "Install gogdl");
+    case "install-ludusavi": return L("Installer Ludusavi", "Install Ludusavi");
+    case "open-proton": return L("Ouvrir Proton", "Open Proton");
+    case "open-disk": return L("Voir le disque", "Open disk usage");
+    default: return "";
+  }
+}
+
+function healthCard() {
+  const report = app.health;
+  const issues = Array.isArray(report?.issues) ? report.issues : [];
+  let body;
+  if (!report) {
+    body = `<div class="dim">${esc(t("log.loading"))}</div>`;
+  } else if (report.error || report.unavailable) {
+    body = `<p class="weberr">${esc(L("Le bilan de santé n'est pas disponible.", "Health check is unavailable."))}</p>${report.error ? `<p class="hint">${esc(report.error)}</p>` : ""}`;
+  } else if (!issues.length) {
+    body = `<p class="health-ok">${ic("check")}<span>${esc(L("Aucun problème détecté.", "No issues found."))}</span></p>`;
+  } else {
+    body = `<div class="health-list">${issues.map((issue) => {
+      const copy = healthIssueCopy(issue.code);
+      const fix = issue.fix ? healthFixLabel(issue.fix) : "";
+      return `<div class="health-issue ${esc(issue.severity || "info")}">
+        <div class="health-issue-main"><span class="health-tag">${esc(healthSeverityLabel(issue.severity))}</span><b>${esc(copy.title)}</b><p>${esc(copy.body)}</p>${issue.detail ? `<code class="path">${esc(issue.detail)}</code>` : ""}</div>
+        ${fix ? `<button type="button" class="btn sec sm" data-health-fix="${esc(issue.fix)}" data-health-detail="${esc(issue.detail || "")}">${esc(fix)}</button>` : ""}
+      </div>`;
+    }).join("")}</div>`;
+  }
+  return `<div class="card health-card" id="health-card"><h3>${esc(L("Bilan de santé", "Health check"))}</h3><p class="hint">${esc(L("Contrôle rapide de la configuration, des dossiers, des outils et des runtimes Proton. Aucune donnée n'est envoyée.", "Quick check of configuration, folders, tools and Proton runtimes. No data is sent."))}</p><div class="health-body" id="health-body">${body}</div><div class="foot l"><button type="button" class="btn sec sm" data-health-refresh>${ic("refresh")}${esc(L("Relancer le contrôle", "Run check again"))}</button></div></div>`;
+}
+
+async function loadHealth(rerender = true) {
+  let report;
+  try {
+    report = await invoke("health_check");
+  } catch (error) {
+    report = { checkedAt: 0, issues: [], error: String(error) };
+  }
+  if (!report || typeof report !== "object") report = { checkedAt: 0, issues: [], unavailable: true };
+  if (!Array.isArray(report.issues)) report.issues = [];
+  app.health = report;
+  if (typeof renderHealthBanner === "function") {
+    try { renderHealthBanner(); } catch {}
+  }
+  if (rerender && app.view === "settings" && app.stab === "about") renderSheetKeepScroll();
+  return report;
+}
+
+function bindHealthActions(root) {
+  $$("[data-health-refresh]", root).forEach((button) => (button.onclick = () => run(async () => {
+    button.disabled = true;
+    try {
+      await loadHealth(false);
+      renderSheetKeepScroll();
+    } finally {
+      button.disabled = false;
+    }
+  })));
+  $$("[data-health-fix]", root).forEach((button) => (button.onclick = () => run(async () => {
+    const fix = button.dataset.healthFix || "";
+    const detail = button.dataset.healthDetail || "";
+    if (fix === "open-config" || fix === "open-data") {
+      const target = (fix === "open-config" ? app.data?.configPath : app.data?.dataDir) || detail || "";
+      if (target) await invoke("open_url", { target });
+      return;
+    }
+    if (fix === "pick-save-root") {
+      const path = await invoke("pick_folder");
+      if (!path) return;
+      await cfgSet({ save_root: path });
+      await loadHealth(false);
+      renderSheetKeepScroll();
+      toast(t("toast.saved"));
+      return;
+    }
+    if (fix === "install-gogdl" || fix === "install-ludusavi") {
+      const tool = fix === "install-gogdl" ? "gogdl" : "ludusavi";
+      button.disabled = true;
+      toast(t("pv.toolInstalling"));
+      try {
+        await invoke("provider_tool_install", { tool });
+        if (typeof providersLoad === "function") await providersLoad(true).catch(() => {});
+        await loadHealth(false);
+        renderSheetKeepScroll();
+        toast(t("pv.toolDone"));
+      } finally {
+        button.disabled = false;
+      }
+      return;
+    }
+    if (fix === "open-proton") {
+      if (typeof protonManagerModal === "function") protonManagerModal();
+      return;
+    }
+    if (fix === "open-disk") {
+      app.stab = "disk";
+      renderSheetKeepScroll();
+      const dg = $("#disk-go");
+      if (dg) dg.click();
+    }
+  })));
+}
+
+// ---------- recherche globale des réglages ----------
+const SETTINGS_KEYWORDS = {
+  appearance: "langue language thème theme apparence appearance css personnalisé custom démarrage startup page accueil home bibliothèque library vue view grille grid liste list deck manette gamepad console big picture proton mise à jour update notification tray zone de notification connexion login auto log debug journal fiche jeu game page onglets tabs carrousel carousel",
+  ingame: "capture screenshot capture d'écran raccourci shortcut f12 notification notifications installation sauvegarde ludusavi session cloud sync synchronisation epic gog",
+  defaults: "valeurs par défaut defaults préfixe prefix proton dossier folder installation args arguments runtime anticheat onglets tabs lancement launch gamemode mangohud prime gamescope fsr hdr vrr script environnement env variables umu proton_log",
+  artworks: "illustration artwork image cover jaquette steamgriddb sgdb rawg igdb clé api key nexus langue métadonnées metadata pays country cache dossier folder",
+  saves: "sauvegarde sauvegardes saves ludusavi dossier root restaurer restore migration profil profile export import diagnostic sauvegarde planifiée scheduled backup auto_backup auto backup",
+  providers: "boutique boutiques stores outils tools epic gog itch steam import automatique auto import jeux steam nexus mods compte accounts sync synchronisation gogdl ludusavi clé api key",
+  extensions: "extension extensions thème theme search recherche fournisseur provider url",
+  stats: "statistique statistiques stats temps de jeu playtime heatmap wrapped",
+  disk: "disque disk espace stockage space nettoyage clean orphelin orphan prefix préfixe cache espace disque analyze analyser maintenance",
+  about: "à propos about version santé health bilan diagnostic dépendances dependencies système system mise à jour update vérifier check github mémoire memory config données data limites licence",
+};
+
+function settingsTabNeedle(defs, id, needle) {
+  try {
+    const holder = document.createElement("div");
+    holder.innerHTML = defs[id]().join("");
+    const cards = $$(".card", holder);
+    if (!cards.length) return norm(holder.textContent || "").includes(needle);
+    return cards.some((card) => {
+      const rows = $$("[data-s]", card);
+      if (rows.some((row) => norm(`${row.dataset.s || ""} ${row.textContent || ""}`).includes(needle))) return true;
+      return norm(`${card.textContent || ""} ${rows.map((row) => row.dataset.s || "").join(" ")}`).includes(needle);
+    });
+  } catch {
+    return false;
+  }
+}
+
+function settingsTabHits(defs, needle) {
+  const hits = new Set();
+  if (!needle) return hits;
+  for (const [id] of STABS) if (settingsTabNeedle(defs, id, needle)) hits.add(id);
+  return hits;
+}
+
+function applySettingsSearch(restoreFocus = false) {
+  const sheet = $("#sheet");
+  if (!sheet) return;
+  const query = String(app.settingsQuery || "");
+  const needle = norm(query.trim());
+  const input = $("#settings-search", sheet);
+  const clear = $("[data-settings-clear]", sheet);
+  if (clear) clear.hidden = !query;
+  const body = $(".sbody", sheet);
+  const empty = $("#settings-empty", sheet);
+  if (!body) return;
+  const cards = $$(".card", body);
+  if (!needle) {
+    cards.forEach((card) => {
+      card.hidden = false;
+      $$("[data-s]", card).forEach((row) => { row.hidden = false; });
+    });
+    if (empty) empty.hidden = true;
+    $$("[data-stab]", sheet).forEach((button) => button.classList.remove("hit"));
+    return;
+  }
+  const defs = tabsDef();
+  const hits = settingsTabHits(defs, needle);
+  let visible = 0;
+  cards.forEach((card) => {
+    const rows = $$("[data-s]", card);
+    const rowHits = rows.map((row) => norm(`${row.dataset.s || ""} ${row.textContent || ""}`).includes(needle));
+    const anyRow = rowHits.some(Boolean);
+    const text = norm(`${card.textContent || ""} ${rows.map((row) => row.dataset.s || "").join(" ")}`);
+    const hit = anyRow || text.includes(needle);
+    card.hidden = !hit;
+    if (!hit) {
+      rows.forEach((row) => { row.hidden = false; });
+      return;
+    }
+    if (anyRow) {
+      rows.forEach((row, index) => { row.hidden = !rowHits[index]; });
+      visible += rowHits.filter(Boolean).length;
+    } else {
+      rows.forEach((row) => { row.hidden = false; });
+      visible += 1;
+    }
+  });
+  if (!cards.length && norm(body.textContent || "").includes(needle)) visible = 1;
+  if (!visible && hits.size) {
+    const first = STABS.find(([id]) => hits.has(id))?.[0];
+    if (first && first !== app.stab) {
+      const wasFocused = document.activeElement === input;
+      const cursor = wasFocused && input ? input.selectionStart : null;
+      app.stab = first;
+      renderSheet();
+      const fresh = $("#settings-search");
+      if (fresh) {
+        fresh.value = query;
+        if (restoreFocus || wasFocused) {
+          fresh.focus();
+          const end = cursor == null ? fresh.value.length : Math.min(cursor, fresh.value.length);
+          try { fresh.setSelectionRange(end, end); } catch {}
+        }
+      }
+      return;
+    }
+  }
+  if (empty) empty.hidden = visible > 0;
+  $$("[data-stab]", sheet).forEach((button) => button.classList.toggle("hit", hits.has(button.dataset.stab)));
+}
+
+function bindSettingsSearch(root) {
+  const input = $("#settings-search", root);
+  const clear = $("[data-settings-clear]", root);
+  if (input) {
+    input.value = app.settingsQuery || "";
+    input.oninput = () => { app.settingsQuery = input.value; applySettingsSearch(true); };
+    input.onkeydown = (event) => {
+      if (event.key === "Escape" && input.value) {
+        event.preventDefault();
+        event.stopPropagation();
+        input.value = "";
+        app.settingsQuery = "";
+        applySettingsSearch(true);
+      } else if (event.key === "Enter") {
+        event.preventDefault();
+      }
+    };
+  }
+  if (clear) {
+    clear.onclick = () => {
+      app.settingsQuery = "";
+      if (input) input.value = "";
+      applySettingsSearch(true);
+      if (input) input.focus();
+    };
+  }
+  $$("[data-stab]", root).forEach((button) => {
+    button.onclick = () => { if (app.settingsQuery) app.settingsQuery = ""; };
+  });
+  applySettingsSearch(false);
+}
+
+let settingsPaletteCache = null;
+let settingsPaletteCacheKey = "";
+function settingsPaletteIndex() {
+  const key = `${app.lang || "fr"}|${(app.data?.themes || []).map((theme) => theme.id).join(",")}|${(app.data?.extensions || []).length}`;
+  if (settingsPaletteCache && settingsPaletteCacheKey === key) return settingsPaletteCache;
+  let defs = null;
+  try { defs = tabsDef(); } catch {}
+  const index = STABS.map(([id, fr, en]) => {
+    let text = "";
+    if (defs) {
+      try {
+        text = defs[id]().join("").replace(/<[^>]*>/g, " ").replace(/&[a-z#0-9]+;/gi, " ");
+      } catch {}
+    }
+    return { id, label: L(fr, en), hay: norm(`${fr} ${en} ${SETTINGS_KEYWORDS[id] || ""} ${text}`) };
+  });
+  settingsPaletteCache = index;
+  settingsPaletteCacheKey = key;
+  return index;
+}
+
+function settingsPaletteMatches(query) {
+  const tokens = norm(String(query || "").trim()).split(/\s+/).filter(Boolean);
+  if (!tokens.length) return [];
+  let index;
+  try { index = settingsPaletteIndex(); } catch { index = []; }
+  return index.filter((entry) => tokens.every((token) => entry.hay.includes(token))).map(({ id, label }) => ({ id, label }));
+}
+
 function renderSettings() {
+  app.settingsQuery ||= "";
   const defs = tabsDef();
   const body = defs[app.stab]().join("");
   const current = STABS.find((x) => x[0] === app.stab) || STABS[0];
+  const needle = norm(String(app.settingsQuery || "").trim());
+  const hits = needle ? settingsTabHits(defs, needle) : new Set();
   return `<div class="settings"><nav class="snav" aria-label="${esc(L("Sections des réglages", "Settings sections"))}">
-    ${STABS.map(([id, fr, en, icon]) => `<button data-stab="${id}" class="${app.stab === id ? "on" : ""}">${ic(icon)}<span>${esc(L(fr, en))}</span></button>`).join("")}</nav><div class="sbody"><h2>${ic(current[3])}<span>${esc(L(current[1], current[2]))}</span></h2>${body}</div></div>`;
+    <div class="ssearch"><span class="ssearch-ic">${ic("search")}</span><input id="settings-search" class="ssearch-input" type="search" autocomplete="off" spellcheck="false" placeholder="${esc(L("Rechercher un réglage…", "Search settings…"))}" aria-label="${esc(L("Rechercher un réglage", "Search settings"))}" value="${esc(app.settingsQuery)}"><button type="button" class="ssearch-clear" data-settings-clear ${app.settingsQuery ? "" : "hidden"} aria-label="${esc(L("Effacer la recherche", "Clear search"))}">×</button></div>
+    ${STABS.map(([id, fr, en, icon]) => `<button data-stab="${id}" class="${app.stab === id ? "on" : ""}${hits.has(id) ? " hit" : ""}">${ic(icon)}<span>${esc(L(fr, en))}</span></button>`).join("")}</nav><div class="sbody"><h2>${ic(current[3])}<span>${esc(L(current[1], current[2]))}</span></h2>${body}<div class="s-empty" id="settings-empty" hidden>${esc(L("Aucun réglage ne correspond.", "No setting matches."))}</div></div></div>`;
 }
 function nexusKeyModal() {
   modal(`<h2>Nexus Mods</h2><p class="desc">${esc(t("mods.nexusHint"))}</p>
@@ -350,6 +665,27 @@ function nexusKeyModal() {
 
 function bindSettings() {
   const root = $("#sheet");
+  app.settingsQuery ||= "";
+  bindSettingsSearch(root);
+  $$("[data-secret-clear]", root).forEach((button) => (button.onclick = () => run(async () => {
+    const key = button.dataset.secretClear;
+    if (!key) return;
+    button.disabled = true;
+    try {
+      await cfgSet({ [key]: "" });
+      clearCaches();
+      if (key === "nexus_api_key") app.mods = { id: null, loading: false, report: null, error: null };
+      renderSheetKeepScroll();
+      toast(L("Clé effacée.", "Key cleared."));
+    } finally {
+      button.disabled = false;
+    }
+  })));
+  const healthBox = $("#health-card", root);
+  if (healthBox) {
+    bindHealthActions(root);
+    if (!app.health) loadHealth(true);
+  }
   const cssInput = $("#custom-css-input");
   if (cssInput) {
     const count = $("#custom-css-count");
@@ -367,7 +703,14 @@ function bindSettings() {
   }
   bindModel(root, app.cfg, (k) => {
     const top = k.split(".")[0], patch = { [top]: app.cfg[top] };
-    run(() => cfgSet(patch)).then(() => { if (k === "sgdb_api_key" || k === "rawg_api_key" || k === "igdb_client_id" || k === "igdb_client_secret" || k === "nexus_api_key") clearCaches(); if (k === "nexus_api_key") app.mods = { id: null, loading: false, report: null, error: null }; if (k === "tray_icon" || k === "ui_language" || k === "start_at_login") invoke("tray_visibility", { visible: !!app.cfg.tray_icon || !!app.cfg.start_at_login }).catch(() => toast(t("x.trayUnavailable"), true)); if (k === "deck_mode") { QuarkDeck.mode(app.cfg.deck_mode); renderTop(); } else if (k === "console_mode") { if (app.cfg.console_mode) app.view = "bigpicture"; QuarkDeck.applyMode(); renderAll(); } else if (k === "ui_language" || k === "ui_compact" || k === "game_actions") { renderAllKeepScroll(); } else if (k === "view") renderTop(); });
+    run(() => cfgSet(patch)).then(() => {
+      const secret = k === "sgdb_api_key" || k === "rawg_api_key" || k === "igdb_client_secret" || k === "nexus_api_key";
+      if (secret || k === "igdb_client_id") clearCaches();
+      if (k === "nexus_api_key") app.mods = { id: null, loading: false, report: null, error: null };
+      if (secret) renderSheetKeepScroll();
+      if (k === "tray_icon" || k === "ui_language" || k === "start_at_login") invoke("tray_visibility", { visible: !!app.cfg.tray_icon || !!app.cfg.start_at_login }).catch(() => toast(t("x.trayUnavailable"), true));
+      if (k === "deck_mode") { QuarkDeck.mode(app.cfg.deck_mode); renderTop(); } else if (k === "console_mode") { if (app.cfg.console_mode) app.view = "bigpicture"; QuarkDeck.applyMode(); renderAll(); } else if (k === "ui_language" || k === "ui_compact" || k === "game_actions") { renderAllKeepScroll(); } else if (k === "view") renderTop();
+    });
   });
   $$('[data-k="screenshot_key"]', root).forEach((el) =>
     el.addEventListener("change", () => run(async () => {
@@ -484,6 +827,9 @@ function bindSettings() {
     const data = await invoke("bootstrap_data");
     app.data.extensions = data.extensions || [];
     app.data.searchSites = data.searchSites || [];
+    if (Array.isArray(data.themes)) app.data.themes = data.themes;
+    if (Array.isArray(data.languages)) app.data.languages = data.languages;
+    applySettings();
   };
   const extAdd = $("#ext-add");
   extAdd && (extAdd.onclick = () => run(async () => {

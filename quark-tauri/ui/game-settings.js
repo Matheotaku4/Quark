@@ -387,7 +387,7 @@ const QuarkGameSettings = (() => {
         <button type="button" class="btn sec sm" data-gs-action="saves-detect">${ic("search")}${esc(t("saves.detect"))}</button>
         <button type="button" class="btn sec sm" data-gs-action="saves-pick">${ic("folder")}${esc(t("saves.pickFolder"))}</button>
         ${path ? `<button type="button" class="btn sec sm" data-gs-action="saves-clear">${esc(t("saves.clearPath"))}</button>` : ""}
-        <button type="button" class="btn" data-gs-action="saves-cloud" ${path ? "" : "disabled"}>${ic("refresh")}${esc(t("saves.cloud"))}</button>
+        <button type="button" class="btn" data-gs-action="saves-cloud" ${provider === "gog" && !path ? "disabled" : ""}>${ic("refresh")}${esc(t("saves.cloud"))}</button>
       </div>
       ${saveCandidates()}${saveConflict()}`);
   }
@@ -488,6 +488,7 @@ const QuarkGameSettings = (() => {
           <div><h2 id="gs-title">${esc(s.raw.name || "")}</h2><p>${esc(L("Configuration et réglages du jeu", "Game Configuration & Settings"))}</p></div>
         </div>
         <div class="gs-head-tools">
+          <label class="gs-search">${ic("search")}<input type="search" id="gs-search" placeholder="${esc(L("Rechercher un réglage…", "Search settings…"))}" aria-label="${esc(L("Rechercher un réglage", "Search settings"))}" autocomplete="off" spellcheck="false"></label>
           <button type="button" class="gs-close" data-gs-action="close" aria-label="${esc(L("Fermer", "Close"))}">${ic("x")}</button>
         </div>
       </header>
@@ -683,14 +684,28 @@ const QuarkGameSettings = (() => {
       const panel = $(`[data-gs-panel="${key}"]`);
       if (!panel) continue;
       let count = 0;
+      for (const box of $$(".gs-card", panel)) {
+        const items = $$("[data-gs-item]", box);
+        if (!items.length) {
+          const hit = !needle || norm(box.textContent || "").includes(needle);
+          box.hidden = !hit;
+          if (hit) count++;
+          continue;
+        }
+        let visibleItems = 0;
+        items.forEach((item) => {
+          const hit = !needle || norm(`${item.dataset.gsSearch || ""} ${item.textContent || ""}`).includes(needle);
+          item.hidden = !hit;
+          if (hit) visibleItems++;
+        });
+        box.hidden = visibleItems === 0;
+        count += visibleItems;
+      }
       $$("[data-gs-item]", panel).forEach((item) => {
-        const hit = !needle || norm(`${item.dataset.gsSearch || ""} ${item.textContent}`).includes(needle);
+        if (item.closest(".gs-card")) return;
+        const hit = !needle || norm(`${item.dataset.gsSearch || ""} ${item.textContent || ""}`).includes(needle);
         item.hidden = !hit;
         if (hit) count++;
-      });
-      $$(".gs-card", panel).forEach((box) => {
-        const items = $$("[data-gs-item]", box);
-        box.hidden = items.length > 0 && !items.some((item) => !item.hidden);
       });
       button.classList.toggle("gs-nav-empty", !!needle && count === 0);
       if (count && !first) first = key;
@@ -699,7 +714,8 @@ const QuarkGameSettings = (() => {
     if (empty) empty.hidden = !needle || !!first;
     if (needle && first) {
       const current = $(`[data-gs-panel="${s.tab}"]`);
-      const visible = current && $$("[data-gs-item]", current).some((item) => !item.hidden);
+      const visible = !!current && ($$("[data-gs-item]", current).some((item) => !item.hidden)
+        || $$(".gs-card", current).some((box) => !box.hidden));
       if (!visible) showTab(first);
     }
   }
@@ -1201,6 +1217,19 @@ const QuarkGameSettings = (() => {
   document.addEventListener("click", onClick);
   document.addEventListener("keydown", (event) => {
     if (!s || !$("#modal .gs-shell")) return;
+    const active = document.activeElement;
+    if (event.key === "Escape" && active?.id === "gs-search" && active.value) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      active.value = "";
+      filter("");
+      return;
+    }
+    if (event.key === "Enter" && active?.id === "gs-search") {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      return;
+    }
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopImmediatePropagation();

@@ -47,14 +47,14 @@ fn api_get(
         .map_err(|_| "itch.io injoignable".to_string())?;
     let status = response.status();
     if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
-        let detail = response.text().unwrap_or_default();
+        let detail = net::text(response, net::MAX_JSON, "réponse itch.io").unwrap_or_default();
         let detail = api_error(&detail).unwrap_or_else(|| "clé refusée".to_string());
         return Err(format!(
             "itch.io a refusé la clé API ({detail}) : vérifie-la dans Paramètres → Boutiques & outils"
         ));
     }
     if !status.is_success() {
-        let detail = response.text().unwrap_or_default();
+        let detail = net::text(response, net::MAX_JSON, "réponse itch.io").unwrap_or_default();
         let detail = api_error(&detail).unwrap_or_else(|| status.to_string());
         return Err(format!("itch.io a répondu {detail}"));
     }

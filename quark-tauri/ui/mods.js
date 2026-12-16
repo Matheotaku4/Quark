@@ -1,6 +1,6 @@
 const MOD_COLORS = { thunderstore: "#4fc3f7", gamebanana: "#ffd54f", nexus: "#e57373" };
 const MOD_PAGE_SIZE = 20;
-app.mods = { id: null, loading: false, report: null, error: null, installing: null };
+app.mods = { id: null, loading: false, report: null, error: null, installing: null, updates: null, updateErrors: [], checkingUpdates: false, updating: null };
 const modsUi = { source: "all", q: { all: "" }, page: { all: 1 } };
 let modsSearchTimer = null;
 
@@ -11,6 +11,12 @@ function modsReset() {
   modsUi.q = {};
   modsUi.page = {};
   clearTimeout(modsSearchTimer);
+  if (app.mods) {
+    app.mods.updates = null;
+    app.mods.updateErrors = [];
+    app.mods.checkingUpdates = false;
+    app.mods.updating = null;
+  }
 }
 
 function modsQuery(source) {
@@ -53,6 +59,9 @@ function modsFiltered(report) {
 
 function modsInstalled(report) {
   const installed = report.installed || [];
+  const updates = Array.isArray(app.mods?.updates) ? app.mods.updates : [];
+  const updateFor = new Map(updates.map((update) => [update.id, update]));
+  const busy = Boolean(app.mods?.checkingUpdates || app.mods?.updating);
   const owners = new Map();
   for (const mod of installed) {
     if (mod.enabled === false) continue;
@@ -63,12 +72,24 @@ function modsInstalled(report) {
   }
   const rows = installed.map((mod) => {
     const conflicts = (mod.files || []).filter((file) => (owners.get(file.toLowerCase()) || 0) > 1).length;
+    const update = updateFor.get(mod.id);
+    const updateMarkup = update
+      ? `<span class="instmod-update"><span class="mod-update-badge">${esc(L("Mise à jour {v} disponible", "Update {v} available").replace("{v}", update.latestVersion || ""))}</span><button class="btn sm mod-update-btn" data-mods-update="${esc(mod.id)}" ${app.mods?.updating ? "disabled" : ""}>${ic("down")}${esc(L("Mettre à jour", "Update"))}</button></span>`
+      : "";
     return `<div class="instmod">      <div><b>${esc(mod.name)}</b><small>${esc([mod.author, mod.version && `v${mod.version}`, mod.source].filter(Boolean).join(" · "))}</small></div>
       <span class="instmod-state ${mod.enabled === false ? "off" : "on"}">${esc(t(mod.enabled === false ? "mods.disabled" : "mods.enabled"))}</span>
       ${conflicts ? `<span class="instmod-conflict" title="${esc(t("mods.conflictHint"))}">${esc(t("mods.conflict"))} · ${conflicts}</span>` : ""}
+      ${updateMarkup}
       <span class="instmod-actions"><button class="btn sec sm" data-mods-toggle="${esc(mod.id)}" data-enabled="${mod.enabled === false}">${esc(t(mod.enabled === false ? "mods.enable" : "mods.disable"))}</button><button class="btn sec sm" data-mods-remove="${esc(mod.id)}">${ic("trash")}${esc(t("mods.uninstall"))}</button></span></div>`;
   }).join("");
-  return `<section class="modsinstalled"><div class="modshead"><div><b>${esc(t("mods.installedTitle"))}</b><small>${esc(t("mods.installedHint"))}</small></div><span class="dim">${installed.length}</span></div>${rows || `<div class="dim">${esc(t("mods.noInstalled"))}</div>`}</section>`;
+  const updateErrors = Array.isArray(app.mods?.updateErrors) ? app.mods.updateErrors : [];
+  const updateErrorsBox = updateErrors.length
+    ? `<div class="moderr">${updateErrors.map((error) => `<span>${esc(error)}</span>`).join("")}</div>`
+    : "";
+  const tools = installed.length
+    ? `<div class="modshead-actions">${updates.length ? `<button class="btn sec sm mods-update-all" data-mods-update-all ${busy ? "disabled" : ""}>${ic("down")}${esc(L("Tout mettre à jour", "Update all"))}</button>` : ""}<button class="btn sec sm mods-check-updates" data-mods-check-updates ${busy ? "disabled" : ""}>${ic("refresh")}${esc(app.mods?.checkingUpdates ? L("Vérification…", "Checking…") : L("Vérifier les mises à jour", "Check for updates"))}</button><span class="dim">${installed.length}</span></div>`
+    : `<span class="dim">${installed.length}</span>`;
+  return `<section class="modsinstalled"><div class="modshead"><div><b>${esc(t("mods.installedTitle"))}</b><small>${esc(t("mods.installedHint"))}</small></div>${tools}</div>${updateErrorsBox}${rows || `<div class="dim">${esc(t("mods.noInstalled"))}</div>`}</section>`;
 }
 
 function modsBody(g, report) {
@@ -141,6 +162,75 @@ function bindMods(g, report) {
     await loadMods(g, true);
     toast(t("mods.uninstalled"));
   })));
+  $$("[data-mods-check-updates]").forEach((button) => (button.onclick = () => run(async () => {
+    if (button.disabled || app.mods.checkingUpdates || app.mods.updating) return;
+    app.mods.checkingUpdates = true;
+    app.mods.updateErrors = [];
+    if (app.mods.report) paintMods(g, app.mods.report);
+    let updates = [];
+    let errors = [];
+    try {
+      const result = await invoke("mod_updates", { id: g.id });
+      if (Array.isArray(result)) {
+        updates = result;
+      } else {
+        updates = Array.isArray(result?.updates) ? result.updates : [];
+        errors = Array.isArray(result?.errors) ? result.errors : [];
+      }
+    } catch (error) {
+      if (app.mods.id === g.id) app.mods.checkingUpdates = false;
+      if (app.mods.report) paintMods(g, app.mods.report);
+      toast(String(error), true);
+      return;
+    }
+    if (app.mods.id !== g.id) return;
+    app.mods.checkingUpdates = false;
+    app.mods.updates = updates;
+    app.mods.updateErrors = errors;
+    if (app.mods.report) paintMods(g, app.mods.report);
+    toast(updates.length
+      ? L("Mises à jour disponibles : {n}", "Updates available: {n}").replace("{n}", updates.length)
+      : errors.length
+        ? L("Vérification partielle : {n} erreur(s)", "Partial check: {n} error(s)").replace("{n}", errors.length)
+        : L("Tous les mods sont à jour.", "All mods are up to date."), !updates.length && errors.length > 0);
+  })));
+  $$("[data-mods-update]").forEach((button) => (button.onclick = () => run(async () => {
+    if (button.disabled || app.mods.updating) return;
+    await applyModUpdates(g, [button.dataset.modsUpdate]);
+  })));
+  $$("[data-mods-update-all]").forEach((button) => (button.onclick = () => run(async () => {
+    if (button.disabled || app.mods.updating) return;
+    const ids = (app.mods.updates || []).map((update) => update.id);
+    if (ids.length) await applyModUpdates(g, ids);
+  })));
+}
+
+async function applyModUpdates(g, ids) {
+  if (!Array.isArray(ids) || !ids.length || app.mods.updating || app.mods.id !== g.id) return;
+  app.mods.updating = ids.length === 1 ? ids[0] : "*";
+  if (app.mods.report) paintMods(g, app.mods.report);
+  const successes = [];
+  const failures = [];
+  for (const modId of ids) {
+    if (app.mods.id !== g.id) break;
+    try {
+      await invoke("mod_update", { id: g.id, modId });
+      successes.push(modId);
+      app.mods.updates = (app.mods.updates || []).filter((update) => update.id !== modId);
+    } catch (error) {
+      failures.push(String(error));
+    }
+  }
+  app.mods.updating = null;
+  if (app.mods.id !== g.id) return;
+  if (ids.length === 1) {
+    if (successes.length) toast(L("Mod mis à jour.", "Mod updated."));
+    else if (failures.length) toast(failures[0], true);
+  } else {
+    if (successes.length) toast(L("Mods mis à jour : {n}", "Mods updated: {n}").replace("{n}", successes.length));
+    if (failures.length) toast(L("Mises à jour en échec : {n}", "Updates failed: {n}").replace("{n}", failures.length), true);
+  }
+  await loadMods(g, true);
 }
 
 function renderMods(g) {
@@ -160,15 +250,29 @@ async function loadMods(g, refresh = false) {
   if (!g) return;
   if (!refresh && app.mods.id === g.id && app.mods.loading) return;
   if (refresh && app.mods.loading) return;
-  app.mods = { id: g.id, loading: true, report: app.mods.id === g.id ? app.mods.report : null, error: null, installing: app.mods.installing };
+  const prev = app.mods || {};
+  const same = prev.id === g.id;
+  app.mods = {
+    id: g.id,
+    loading: true,
+    report: same ? prev.report : null,
+    error: null,
+    installing: prev.installing ?? null,
+    updates: same ? (prev.updates ?? null) : null,
+    updateErrors: same ? (prev.updateErrors ?? []) : [],
+    checkingUpdates: false,
+    updating: same ? (prev.updating ?? null) : null,
+  };
   try {
     const report = await invoke("game_mods", { id: g.id, refresh });
     if (app.mods.id !== g.id) return;
-    app.mods = { id: g.id, loading: false, report, error: null, installing: app.mods.installing };
+    const installedIds = new Set((report?.installed || []).map((mod) => mod.id));
+    const updates = Array.isArray(app.mods.updates) ? app.mods.updates.filter((update) => installedIds.has(update.id)) : app.mods.updates;
+    app.mods = { ...app.mods, loading: false, report, error: null, updates, checkingUpdates: false };
     paintMods(g, report);
   } catch (error) {
     if (app.mods.id !== g.id) return;
-    app.mods = { id: g.id, loading: false, report: null, error: String(error), installing: app.mods.installing };
+    app.mods = { ...app.mods, loading: false, report: null, error: String(error), checkingUpdates: false };
     const box = $("#tabc");
     if (box && app.sel === g.id && app.tab === "mods") box.innerHTML = `<div class="none">${esc(bt(error))}</div>`;
   }
