@@ -56,6 +56,8 @@
   unreadable. Checkboxes are no longer handled twice, dialogs are keyboard
   accessible, screenshots are stored by game id and extension themes refresh
   at once.
+- **Epic startup:** concurrent Epic configuration reads no longer race on a
+  fresh install.
 - **Security:** HTTP redirects are validated again, Recomp downloads require a
   matching SHA-256, and Epic install merges keep their install path.
 - **Docs:** `docs/verification/` now covers 3.1.5, 3.2.0, 3.3.0, 3.3.1, 3.3.2

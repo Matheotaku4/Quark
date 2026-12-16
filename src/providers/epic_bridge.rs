@@ -44,7 +44,7 @@ impl EpicRuntime {
             .map_err(|_| "moteur Epic indisponible".to_string())?;
         let provider = runtime
             .block_on(async {
-                let config = Config::discover()?;
+                let config = discover_epic_config()?;
                 let provider = EpicProvider::new(config).await?;
                 // Migration invisible depuis Quark 2.x/Legendary : la session
                 // déjà écrite par Quark sert de source, sans nouvelle connexion.
@@ -64,6 +64,15 @@ impl EpicRuntime {
     fn block_on<F: std::future::Future>(&self, future: F) -> F::Output {
         self.runtime.block_on(future)
     }
+}
+
+/// `epicdl::Config::discover()` écrit `config.json` via un fichier temporaire
+/// commun au processus. Deux appels simultanés sur une configuration neuve
+/// peuvent se disputer ce fichier : on sérialise la découverte.
+fn discover_epic_config() -> Result<Config, epicdl::Error> {
+    static DISCOVER: Mutex<()> = Mutex::new(());
+    let _guard = DISCOVER.lock().unwrap_or_else(|error| error.into_inner());
+    Config::discover()
 }
 
 fn engine() -> Result<&'static EpicRuntime, String> {
@@ -751,7 +760,7 @@ pub fn preview_saves(
 }
 
 pub fn overlay_status(prefix: Option<&Path>) -> Result<epicdl::overlay::OverlayStatus, String> {
-    let config = Config::discover().map_err(friendly)?;
+    let config = discover_epic_config().map_err(friendly)?;
     Ok(epicdl::overlay::status(&config, prefix))
 }
 
