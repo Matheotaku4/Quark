@@ -36,6 +36,14 @@ function prepareUiShot(data) {
 }
 
 const listLayout = () => { app.cfg.view = "list"; applySettings(); };
+/// Affiche de remplacement locale pour la boutique : aucune image réseau pendant
+/// une capture, donc aucun écart si le CDN Steam change ou répond mal.
+function uiShotPoster(item) {
+  const hue = (Number(item.appId) * 47) % 360;
+  const letter = esc(((item.name || "?").trim().charAt(0) || "?").toUpperCase());
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 460 215"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="hsl(${hue} 55% 38%)"/><stop offset="1" stop-color="hsl(${(hue + 60) % 360} 60% 22%)"/></linearGradient></defs><rect width="460" height="215" fill="url(#g)"/><text x="50%" y="62%" text-anchor="middle" font-family="sans-serif" font-weight="700" font-size="84" fill="rgba(255,255,255,0.35)">${letter}</text></svg>`;
+  return `data:image/svg+xml,${encodeURIComponent(svg)}`;
+}
 const settleOverview = async (demoGame) => {
   if (demoGame) await Promise.allSettled([loadRecommendations(demoGame), loadExtendedMetadata(demoGame)]);
 };
@@ -74,8 +82,14 @@ const UI_SHOT_SCENARIOS = {
     setView("mygames");
   },
   "store": async () => {
+    const page = await invoke("store_load");
+    if (page) {
+      const paint = (list) => (list || []).map((item) => ({ ...item, artworkUrl: uiShotPoster(item) }));
+      page.sections = (page.sections || []).map((section) => ({ ...section, items: paint(section.items) }));
+      page.recommendations = paint(page.recommendations);
+    }
     app.store.tab = "steam";
-    app.store.page = await invoke("store_load");
+    app.store.page = page;
     app.store.started = true;
     setView("store");
   },
