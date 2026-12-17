@@ -61,7 +61,7 @@ fi
 
 width="${UI_SHOT_WIDTH:-1360}"
 height="${UI_SHOT_HEIGHT:-860}"
-refs="ui-tests/reference/ui"
+refs="${UI_SHOT_REFS:-ui-tests/reference/ui}"
 out="${UI_SHOT_OUT:-artifacts/ui-shots}"
 helper="tools/ui-shot-image.mjs"
 max_diff="${UI_SHOT_MAX_DIFF:-0}"
@@ -134,7 +134,10 @@ export NO_AT_BRIDGE=1
 export TZ=UTC
 export LANG=C.UTF-8
 export LC_ALL=C.UTF-8
-unset QUARK_DEMO_ART QUARK_DEMO_ONBOARDING || true
+unset QUARK_DEMO_ART QUARK_DEMO_ONBOARDING QUARK_DEMO_LANG || true
+if [[ -n "${UI_SHOT_DEMO_LANG:-}" ]]; then
+  export QUARK_DEMO_LANG="$UI_SHOT_DEMO_LANG"
+fi
 
 runner=()
 if command -v dbus-run-session >/dev/null 2>&1; then

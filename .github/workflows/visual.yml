@@ -50,12 +50,23 @@ jobs:
           if [[ "$UI_SHOT_UPDATE" == "true" ]]; then args+=(--update); fi
           ./tools/ui-screenshots.sh "${args[@]}"
 
+      - name: Captures anglaises pour Flathub
+        run: ./tools/flathub-screenshots.sh --binary quark-tauri/target/debug/quark-tauri
+
       - name: Captures et écarts
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ui-shots
           path: artifacts/ui-shots
+          if-no-files-found: ignore
+
+      - name: Captures anglaises
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: store-screenshots
+          path: assets/screenshots/en
           if-no-files-found: ignore
 
       - name: Références mises à jour
