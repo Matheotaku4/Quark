@@ -27,7 +27,7 @@ optdepends=(
   'gamemode: GameMode (gamemoderun)'
   'mangohud: MangoHud overlay'
   'umu-launcher: umu-launcher runtime'
-  'ludusavi: save backups'
+  'ludusavi: save backups (AUR)'
   'gst-plugins-good: inline trailers (HLS demuxer)'
   'gst-libav: inline trailers (H.264 decoder)'
   'libpulse: trailer volume slider (pactl)'

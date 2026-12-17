@@ -4060,15 +4060,28 @@ fn main() {
         std::process::exit(2);
     }
     let mut ui_shot: Option<String> = None;
+    let mut ui_shot_invalid = false;
     let mut args_iter = args.iter();
     while let Some(arg) = args_iter.next() {
         if arg == "--ui-shot" {
-            ui_shot = args_iter.next().cloned();
+            match args_iter.next() {
+                Some(name) if !name.trim().is_empty() && !name.starts_with("--") => {
+                    ui_shot = Some(name.clone());
+                }
+                _ => ui_shot_invalid = true,
+            }
         } else if let Some(name) = arg.strip_prefix("--ui-shot=") {
-            ui_shot = Some(name.to_string());
+            if name.trim().is_empty() {
+                ui_shot_invalid = true;
+            } else {
+                ui_shot = Some(name.to_string());
+            }
         }
     }
-    let ui_shot = ui_shot.filter(|name| !name.trim().is_empty());
+    if ui_shot_invalid {
+        eprintln!("--ui-shot demande un nom d'écran (voir tools/ui-screenshots.sh).");
+        std::process::exit(2);
+    }
     let tray_only = args.iter().any(|arg| arg == "--tray");
     let demo = args
         .iter()

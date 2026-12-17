@@ -37,7 +37,7 @@ SCREENS=(library library-grid game-history home mygames settings-appearance sett
 
 width="${UI_SHOT_WIDTH:-1360}"
 height="${UI_SHOT_HEIGHT:-860}"
-refs="${UI_SHOT_REFS:-ui-tests/reference/ui}"
+refs="ui-tests/reference/ui"
 out="${UI_SHOT_OUT:-artifacts/ui-shots}"
 helper="tools/ui-shot-image.mjs"
 max_diff="${UI_SHOT_MAX_DIFF:-0}"
@@ -71,16 +71,7 @@ if [[ -z "$display" ]]; then
   exit 2
 fi
 xvfb_log="$(mktemp)"
-xvfb_env=()
-if [[ -n "${UI_SHOT_XVFB_PRELOAD:-}" ]]; then
-  xvfb_env=(env LD_PRELOAD="$UI_SHOT_XVFB_PRELOAD" XKBCOMP_REAL="${XKBCOMP_REAL:-/usr/bin/xkbcomp}")
-fi
-xvfb_args=(-screen 0 "${width}x${height}x24" -nolisten tcp)
-if [[ -n "${UI_SHOT_XVFB_ARGS:-}" ]]; then
-  read -r -a extra_xvfb <<< "${UI_SHOT_XVFB_ARGS}"
-  xvfb_args+=("${extra_xvfb[@]}")
-fi
-"${xvfb_env[@]}" Xvfb "$display" "${xvfb_args[@]}" >"$xvfb_log" 2>&1 &
+Xvfb "$display" -screen 0 "${width}x${height}x24" -nolisten tcp >"$xvfb_log" 2>&1 &
 xvfb_pid=$!
 app_pid=""
 home_dir=""
@@ -115,7 +106,7 @@ export LC_ALL=C.UTF-8
 unset QUARK_DEMO_ART QUARK_DEMO_ONBOARDING || true
 
 runner=()
-if command -v dbus-run-session >/dev/null 2>&1 && [[ -z "${UI_SHOT_NO_DBUS:-}" ]]; then
+if command -v dbus-run-session >/dev/null 2>&1; then
   runner=(dbus-run-session --)
 fi
 
@@ -159,6 +150,7 @@ for screen in "${SCREENS[@]}"; do
       failures=$((failures + 1))
     else
       node "$helper" xwd2png "$raw" "$png"
+      rm -f "$raw" "$out/$screen.xwd.err"
       if [[ $update -eq 1 ]]; then
         cp "$png" "$refs/$screen.png"
         echo "$screen : référence mise à jour"
