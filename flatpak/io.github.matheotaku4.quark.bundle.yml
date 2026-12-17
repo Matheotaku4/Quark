@@ -12,7 +12,8 @@ sdk: org.gnome.Sdk
 command: quark
 # flatpak-builder 1.2.2 (Ubuntu 22.04) appelle l'ancien `appstream-compose`,
 # retiré du SDK GNOME 47 et suivants. Le bundle garde son fichier metainfo,
-# mais la composition AppStream est sautée : Quark n'est pas publié sur Flathub.
+# mais la composition AppStream est sautée ; la fiche Flathub est gérée par la
+# recette source.
 appstream-compose: false
 
 finish-args:
@@ -27,7 +28,6 @@ finish-args:
   - --socket=pulseaudio
   - --talk-name=org.freedesktop.Notifications
   - --talk-name=org.kde.StatusNotifierWatcher
-  - --talk-name=org.freedesktop.Flatpak
 
 modules:
   - name: quark

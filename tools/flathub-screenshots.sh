@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Captures anglaises de la fiche Flathub : écrans sans texte de démo français.
 # Usage : tools/flathub-screenshots.sh [--only <écran>] [--binary <chemin>]
-# Écrit assets/screenshots/en/<écran>.png (ou l'artefact CI store-screenshots).
+# Écrit assets/screenshots/en/<écran>.png (1000x680, coins arrondis, ombre).
+# Requiert Pillow (python3-pil ou pip install pillow).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -18,7 +19,7 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     --only)
-      if [[ $# -lt 2 || -z "$2" ]]; then
+      if [[ $# -lt 2 || -z "$2" || "$2" == -* ]]; then
         echo "--only demande un nom d'écran." >&2
         exit 2
       fi
@@ -26,7 +27,7 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     -h|--help)
-      sed -n '2,4p' "$0"
+      sed -n '2,5p' "$0"
       exit 0
       ;;
     *)
@@ -36,15 +37,29 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+if ! python3 -c 'import PIL' >/dev/null 2>&1; then
+  echo "Pillow manquant : installer python3-pil ou lancer pip install pillow." >&2
+  exit 2
+fi
+
 # La bibliothèque de démo garde ses descriptions en français : on ne capture que
 # les écrans où l'interface anglaise est seule visible.
 screens=(home bigpicture store settings-appearance settings-defaults)
+raw="artifacts/store-shots/raw"
 out="assets/screenshots/en"
-mkdir -p "$out"
+mkdir -p "$raw" "$out"
+selected=()
 for screen in "${screens[@]}"; do
   if [[ -n "$only" && "$screen" != "$only" ]]; then continue; fi
   UI_SHOT_DEMO_LANG=English \
-  UI_SHOT_REFS="$out" \
+  UI_SHOT_REFS="$raw" \
   UI_SHOT_OUT="artifacts/store-shots" \
     ./tools/ui-screenshots.sh --update --only "$screen" --binary "$binary"
+  selected+=("$screen")
 done
+if [[ ${#selected[@]} -eq 0 ]]; then
+  echo "Écran inconnu : $only (connus : ${screens[*]})" >&2
+  exit 2
+fi
+
+python3 tools/store-screenshots.py "$raw" "$out" "${selected[@]}"

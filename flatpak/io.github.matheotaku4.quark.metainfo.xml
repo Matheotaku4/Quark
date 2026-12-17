@@ -47,23 +47,23 @@
   </branding>
   <screenshots>
     <screenshot type="default">
-      <image type="source">https://raw.githubusercontent.com/Matheotaku4/Quark/4e2c318f946ccee037cea668b03cf7ba2bca6b7e/assets/screenshots/en/home.png</image>
+      <image type="source">https://raw.githubusercontent.com/Matheotaku4/Quark/0fc58b160ca4f671077e80e1c9d408106ddace00/assets/screenshots/en/home.png</image>
       <caption>Home screen with recently played games</caption>
     </screenshot>
     <screenshot>
-      <image type="source">https://raw.githubusercontent.com/Matheotaku4/Quark/4e2c318f946ccee037cea668b03cf7ba2bca6b7e/assets/screenshots/en/bigpicture.png</image>
+      <image type="source">https://raw.githubusercontent.com/Matheotaku4/Quark/0fc58b160ca4f671077e80e1c9d408106ddace00/assets/screenshots/en/bigpicture.png</image>
       <caption>Big Picture mode with gamepad navigation</caption>
     </screenshot>
     <screenshot>
-      <image type="source">https://raw.githubusercontent.com/Matheotaku4/Quark/4e2c318f946ccee037cea668b03cf7ba2bca6b7e/assets/screenshots/en/store.png</image>
+      <image type="source">https://raw.githubusercontent.com/Matheotaku4/Quark/0fc58b160ca4f671077e80e1c9d408106ddace00/assets/screenshots/en/store.png</image>
       <caption>Steam store browser</caption>
     </screenshot>
     <screenshot>
-      <image type="source">https://raw.githubusercontent.com/Matheotaku4/Quark/4e2c318f946ccee037cea668b03cf7ba2bca6b7e/assets/screenshots/en/settings-appearance.png</image>
+      <image type="source">https://raw.githubusercontent.com/Matheotaku4/Quark/0fc58b160ca4f671077e80e1c9d408106ddace00/assets/screenshots/en/settings-appearance.png</image>
       <caption>Themes and appearance settings</caption>
     </screenshot>
     <screenshot>
-      <image type="source">https://raw.githubusercontent.com/Matheotaku4/Quark/4e2c318f946ccee037cea668b03cf7ba2bca6b7e/assets/screenshots/en/settings-defaults.png</image>
+      <image type="source">https://raw.githubusercontent.com/Matheotaku4/Quark/0fc58b160ca4f671077e80e1c9d408106ddace00/assets/screenshots/en/settings-defaults.png</image>
       <caption>Default launch and configuration options</caption>
     </screenshot>
   </screenshots>

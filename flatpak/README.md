@@ -20,7 +20,10 @@ soumise**. La soumission reste à faire par le mainteneur.
 
 Les captures anglaises sont dans `assets/screenshots/en/`. Elles sont produites
 par le workflow `visual` (step « Captures anglaises pour Flathub », artefact
-`store-screenshots`) via `tools/flathub-screenshots.sh`.
+`store-screenshots`) via `tools/flathub-screenshots.sh` : capture Xvfb en anglais
+puis mise en forme par `tools/store-screenshots.py` (1000x680, coins arrondis et
+ombre portée, conformément aux règles Flathub). Cette mise en forme demande
+Pillow (`python3-pil` ou `pip install pillow`).
 
 ## Vérifications locales
 
@@ -81,6 +84,12 @@ Ne pas recopier le metainfo, le desktop ni l'icône dans le dépôt Flathub :
 Flathub exige des métadonnées intégrées en amont. La PR de soumission ne
 contient que le manifeste, `cargo-sources.json` et `flathub.json`, à la racine.
 
+Les pins actuels pointent sur des commits de la branche de PR #52
+(`feat/ui-guard-and-aur`), pas encore fusionnée dans `main`. Avant d'ouvrir la
+PR Flathub, fusionner #52 dans `main`, puis ré-épingler les URLs des captures et
+le commit source sur des commits de `main` (ou vérifier que les hash restent
+accessibles) et relancer `./tools/check-flatpak.sh`.
+
 1. Forker `flathub/flathub` sans cocher « Copy the master branch only ».
 2. Créer une branche depuis `new-pr` : `git checkout -b quark new-pr`.
 3. Copier `flatpak/io.github.matheotaku4.quark.yml` en
@@ -95,9 +104,9 @@ contient que le manifeste, `cargo-sources.json` et `flathub.json`, à la racine.
    - `--share=network` : boutiques, métadonnées, mises à jour, sauvegardes cloud ;
    - `--share=ipc`, `--socket=wayland`, `--socket=fallback-x11`,
      `--socket=pulseaudio` : interface Tauri et audio ;
-   - `--talk-name=org.freedesktop.Notifications`,
-     `org.kde.StatusNotifierWatcher`, `org.freedesktop.Flatpak` : notifications,
-     icône de zone de notification et portail Flatpak.
+   - `--talk-name=org.freedesktop.Notifications` et
+     `org.kde.StatusNotifierWatcher` : notifications et icône de zone de
+     notification.
 
 Après fusion, l'application est publiée sur Flathub. Mettre alors à jour le
 README et le wiki pour proposer `flatpak install flathub

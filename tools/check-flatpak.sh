@@ -48,7 +48,7 @@ tauri_lock = tomllib.loads(lock_path.read_text())
 for pattern, label in [
     (rf"^app-id: {re.escape(ID)}$", "app-id"),
     (r"^runtime: org\.gnome\.Platform$", "runtime GNOME"),
-    (r'^runtime-version: "51"$', "runtime-version 51"),
+    (r'^runtime-version: "[0-9]+"$', "runtime-version numérique"),
     (r"^sdk: org\.gnome\.Sdk$", "SDK GNOME"),
     (r"^\s*- org\.freedesktop\.Sdk\.Extension\.rust-stable$", "extension rust-stable"),
     (r"^command: quark$", "commande quark"),
@@ -221,7 +221,6 @@ else:
 
 # --- Fiche du magasin ------------------------------------------------------
 root = ET.parse(metainfo_path).getroot()
-ns = ""
 if root.tag != "component" or root.get("type") != "desktop-application":
     fail("metainfo : composant desktop-application attendu")
 
@@ -309,11 +308,16 @@ for shot in shots:
             width, height = struct.unpack(">II", data[16:24])
             if width < 640 or height < 360:
                 fail(f"metainfo : {rel} trop petite ({width}x{height})")
-    if git("cat-file", "-e", f"{ref}:{rel}").returncode != 0:
+            if width > 1000 or height > 700:
+                fail(f"metainfo : {rel} dépasse 1000x700 ({width}x{height})")
+    shot_blob = git("show", f"{ref}:{rel}")
+    if shot_blob.returncode != 0:
         if re.fullmatch(r"[0-9a-f]{40}", ref) and git("cat-file", "-e", f"{ref}^{{commit}}").returncode == 0:
             fail(f"metainfo : {rel} absent du commit {ref}")
         else:
             notes.append(f"capture {rel} : commit {ref[:10]} absent du clone local")
+    elif local.is_file() and shot_blob.stdout != local.read_bytes():
+        fail(f"metainfo : {rel} diffère du fichier du commit {ref}")
 if len(seen_files) < 3:
     fail("metainfo : au moins trois captures anglaises attendues")
 

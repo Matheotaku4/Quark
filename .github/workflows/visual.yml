@@ -50,6 +50,13 @@ jobs:
           if [[ "$UI_SHOT_UPDATE" == "true" ]]; then args+=(--update); fi
           ./tools/ui-screenshots.sh "${args[@]}"
 
+      - name: Pillow pour les captures Flathub
+        run: |
+          python3 -m pip install --user 'pillow>=10,<13' || {
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends python3-pil
+          }
+
       - name: Captures anglaises pour Flathub
         run: ./tools/flathub-screenshots.sh --binary quark-tauri/target/debug/quark-tauri
 
