@@ -114,6 +114,8 @@ struct AppState {
     deck_demo: bool,
     /// Mesure le budget de performance puis quitte : aucune donnée réelle.
     perf_probe: bool,
+    /// Capture de référence de l'interface : ouvre un écran de démo puis attend.
+    ui_shot: Option<String>,
     /// Démarrage à la connexion : l'icône seulement, sans WebView.
     tray_only: bool,
     demo_root: Option<PathBuf>,
@@ -1015,6 +1017,8 @@ struct Bootstrap {
     demo: bool,
     deck: bool,
     perf_probe: bool,
+    ui_shot: Option<String>,
+    ui_shot_now: Option<i64>,
     load_error: Option<String>,
     extensions: Vec<quark::extensions::ExtensionStatus>,
     search_sites: Vec<SearchSiteDto>,
@@ -1330,6 +1334,8 @@ fn bootstrap(state: &AppState) -> Bootstrap {
         demo: state.demo,
         deck: state.deck_demo,
         perf_probe: state.perf_probe,
+        ui_shot: state.ui_shot.clone(),
+        ui_shot_now: state.ui_shot.as_ref().map(|_| UI_SHOT_NOW),
         load_error,
         extensions,
         search_sites,
@@ -1367,6 +1373,22 @@ fn parse_status(value: &str) -> Option<GameStatus> {
 #[tauri::command]
 fn bootstrap_data(state: State<'_, AppState>) -> Bootstrap {
     bootstrap(&state)
+}
+
+/// Signale au script de capture que l'écran est stable et peut être photographié.
+#[tauri::command]
+fn ui_shot_ready() {
+    use std::io::Write;
+    println!("UI_SHOT_READY");
+    let _ = std::io::stdout().flush();
+}
+
+/// Signale une erreur de scénario de capture pour que le script échoue vite.
+#[tauri::command]
+fn ui_shot_error(message: String) {
+    use std::io::Write;
+    println!("UI_SHOT_ERROR {message}");
+    let _ = std::io::stdout().flush();
 }
 
 #[tauri::command]
@@ -2959,6 +2981,10 @@ fn serve_asset(state: &AppState, request: tauri::http::Request<Vec<u8>>) -> Resp
 // Démonstration (captures, revue de l'interface)
 // ---------------------------------------------------------------------------
 
+/// Instant figé des captures de référence (16 décembre 2026, 12:00 UTC) : les
+/// dates relatives et les graphiques ne dépendent pas du jour d'exécution.
+const UI_SHOT_NOW: i64 = 1_797_422_400;
+
 struct DemoSpec {
     name: &'static str,
     developer: &'static str,
@@ -3281,7 +3307,7 @@ fn demo_steam_art(name: &str) -> Option<(PathBuf, PathBuf)> {
     (cover.is_file() && hero.is_file()).then_some((cover, hero))
 }
 
-fn demo_library(root: &Path, with_games: bool) -> Library {
+fn demo_library(root: &Path, with_games: bool, now: i64) -> Library {
     let mut library = Library::default();
     library.settings.onboarding_done = std::env::var_os("QUARK_DEMO_ONBOARDING").is_none();
     library.settings.last_seen_version = env!("CARGO_PKG_VERSION").to_string();
@@ -3299,7 +3325,6 @@ fn demo_library(root: &Path, with_games: bool) -> Library {
     }
     let _ = std::fs::remove_dir_all(root);
     let _ = std::fs::create_dir_all(root);
-    let now = config::now_ts();
     let provider_cycle = [
         quark::providers::model::Provider::Steam,
         quark::providers::model::Provider::Epic,
@@ -3383,7 +3408,7 @@ fn demo_library(root: &Path, with_games: bool) -> Library {
 /// fiche réaliste sans toucher à la configuration de l'utilisateur.
 fn perf_library(root: &Path) -> Library {
     const PERF_GAMES: usize = 600;
-    let mut library = demo_library(root, true);
+    let mut library = demo_library(root, true, config::now_ts());
     let originals = library.games.clone();
     let mut games = Vec::with_capacity(PERF_GAMES);
     for index in 0..PERF_GAMES {
@@ -4018,7 +4043,9 @@ fn main() {
         println!("       quark list");
         println!("       quark launch <jeu>");
         println!("       quark --doctor");
-        println!("Options : --help, --version, --doctor, --demo, --demo-empty, --deck, --tray");
+        println!(
+            "Options : --help, --version, --doctor, --demo, --demo-empty, --deck, --tray, --ui-shot <écran>"
+        );
         return;
     }
     if let Some(code) = cli_main(&args) {
@@ -4032,25 +4059,48 @@ fn main() {
         eprintln!("La mesure de performance demande un affichage (DISPLAY ou WAYLAND_DISPLAY).");
         std::process::exit(2);
     }
+    let mut ui_shot: Option<String> = None;
+    let mut args_iter = args.iter();
+    while let Some(arg) = args_iter.next() {
+        if arg == "--ui-shot" {
+            ui_shot = args_iter.next().cloned();
+        } else if let Some(name) = arg.strip_prefix("--ui-shot=") {
+            ui_shot = Some(name.to_string());
+        }
+    }
+    let ui_shot = ui_shot.filter(|name| !name.trim().is_empty());
     let tray_only = args.iter().any(|arg| arg == "--tray");
     let demo = args
         .iter()
         .any(|arg| arg == "--demo" || arg == "--demo-empty")
-        || perf_probe;
+        || perf_probe
+        || ui_shot.is_some();
     // Une démonstration doit démarrer même quand Quark tourne déjà : elle
     // n'utilise ni la même configuration ni la même instance.
     if !demo && !claim_single_instance() {
         return;
     }
-    let empty = args.iter().any(|arg| arg == "--demo-empty");
+    let empty =
+        args.iter().any(|arg| arg == "--demo-empty") || ui_shot.as_deref() == Some("empty-library");
     let demo_root = if perf_probe {
         Some(std::env::temp_dir().join("quark-tauri-perf"))
+    } else if ui_shot.is_some() {
+        Some(std::env::temp_dir().join("quark-tauri-ui-shot"))
     } else {
         demo.then(|| std::env::temp_dir().join("quark-tauri-demo"))
     };
     let mut library = match &demo_root {
         Some(root) if perf_probe => perf_library(root),
-        Some(root) => demo_library(root, !empty),
+        Some(root) if ui_shot.is_some() => {
+            let mut library = demo_library(root, !empty, UI_SHOT_NOW);
+            // Captures locales et reproductibles : ni extension, ni mise à jour.
+            library.settings.extension_sources.clear();
+            library.settings.auto_update = false;
+            library.settings.proton_auto_update = false;
+            library.settings.tray_icon = false;
+            library
+        }
+        Some(root) => demo_library(root, !empty, config::now_ts()),
         None => Library::load(),
     };
     // Steam garde le temps de jeu dans localconfig.vdf. Il est recopié au
@@ -4062,7 +4112,7 @@ fn main() {
     configure_wayland_rendering();
     quark::i18n::set_language(library.settings.ui_language);
     let tray_visible = Arc::new(AtomicBool::new(
-        (library.settings.tray_icon || tray_only) && !perf_probe,
+        (library.settings.tray_icon || tray_only) && !perf_probe && ui_shot.is_none(),
     ));
     let state = AppState {
         library: Mutex::new(library),
@@ -4074,6 +4124,7 @@ fn main() {
         demo,
         deck_demo: args.iter().any(|arg| arg == "--deck"),
         perf_probe,
+        ui_shot,
         tray_only,
         demo_root,
         quitting: AtomicBool::new(false),
@@ -4146,6 +4197,8 @@ fn main() {
             screenshot_open,
             perf_idle,
             perf_report,
+            ui_shot_ready,
+            ui_shot_error,
             gamepad::deck_status,
             win_set_fullscreen,
             features::get_settings_raw,
@@ -4294,7 +4347,7 @@ fn main() {
                 let _ = autostart::sync(settings.start_at_login);
             }
             let _ = register_shortcuts(app.handle(), &settings);
-            if !tray_only {
+            if !tray_only && app.state::<AppState>().ui_shot.is_none() {
                 spawn_extension_refresh(app.handle().clone(), settings.extension_sources.clone());
                 if settings.proton_auto_update {
                     proton_manager::spawn_auto_update(app.handle().clone());
