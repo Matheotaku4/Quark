@@ -15,12 +15,21 @@ concurrency:
   group: flatpak-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Recette Flatpak
+        run: ./tools/check-flatpak.sh
 
       - name: Outils Flatpak
         run: |
@@ -29,13 +38,9 @@ jobs:
           flatpak --version
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 
-      - name: Builder, runtimes et linter Flathub
+      - name: Builder et linter Flathub
         run: |
-          flatpak install --user --noninteractive -y flathub \
-            org.gnome.Platform//51 \
-            org.gnome.Sdk//51 \
-            org.freedesktop.Sdk.Extension.rust-stable//26.08 \
-            org.flatpak.Builder
+          flatpak install --user --noninteractive -y flathub org.flatpak.Builder
 
       - name: Lint du manifeste
         run: |
@@ -53,6 +58,7 @@ jobs:
             --force-clean \
             --user \
             --disable-rofiles-fuse \
+            --install-deps-from=flathub \
             --mirror-screenshots-url=https://dl.flathub.org/media \
             --compose-url-policy=full \
             --repo="$GITHUB_WORKSPACE/repo" \

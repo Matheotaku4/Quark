@@ -37,26 +37,25 @@ le desktop, l'icône, les captures et le commit source épinglé. Il lance aussi
 `desktop-file-validate` et `appstreamcli validate --no-net --strict` s'ils sont
 dans le `PATH`. Sans PyYAML, il fait les contrôles textuels du manifeste.
 
-Le workflow GitHub Actions `flatpak` (`.github/workflows/flatpak.yml`) construit
-la recette sur un runner Ubuntu équipé de Flatpak, avec `flatpak-builder` fourni
-par `org.flatpak.Builder`, puis lance `flatpak-builder-lint` sur le manifeste, le
-metainfo, le dossier de build et le dépôt OSTree. Il tourne sur les pull requests
-et les pushes vers `main` et `release/**`.
+Le workflow GitHub Actions `flatpak` (`.github/workflows/flatpak.yml`) lance
+`./tools/check-flatpak.sh`, construit la recette sur un runner Ubuntu équipé de
+Flatpak, avec `flatpak-builder` fourni par `org.flatpak.Builder`, puis lance
+`flatpak-builder-lint` sur le manifeste, le metainfo, le dossier de build et le
+dépôt OSTree. Il tourne sur les pull requests et les pushes vers `main` et
+`release/**`.
 
 Les mêmes contrôles en local, avec Flatpak et `org.flatpak.Builder` installés :
 
 ```bash
 flatpak remote-add --user --if-not-exists flathub \
   https://dl.flathub.org/repo/flathub.flatpakrepo
-flatpak install --user -y flathub \
-  org.gnome.Platform//51 org.gnome.Sdk//51 \
-  org.freedesktop.Sdk.Extension.rust-stable//26.08 org.flatpak.Builder
+flatpak install --user -y flathub org.flatpak.Builder
 flatpak run --command=flatpak-builder-lint org.flatpak.Builder \
   manifest flatpak/io.github.matheotaku4.quark.yml
 flatpak run --command=flatpak-builder-lint org.flatpak.Builder \
   appstream flatpak/io.github.matheotaku4.quark.metainfo.xml
 dbus-run-session -- flatpak run org.flatpak.Builder \
-  --force-clean --user --disable-rofiles-fuse \
+  --force-clean --user --disable-rofiles-fuse --install-deps-from=flathub \
   --mirror-screenshots-url=https://dl.flathub.org/media \
   --compose-url-policy=full --repo=repo builddir \
   flatpak/io.github.matheotaku4.quark.yml

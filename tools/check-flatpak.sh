@@ -362,8 +362,22 @@ flatpak_workflow = Path(".github/workflows/flatpak.yml")
 if not flatpak_workflow.is_file():
     fail("workflow .github/workflows/flatpak.yml manquant")
 else:
-    workflow = flatpak_workflow.read_text()
-    for needle in (f"flatpak/{ID}.yml", "org.flatpak.Builder", "flatpak-builder-lint", "--repo="):
+    active_lines = []
+    for line in flatpak_workflow.read_text().splitlines():
+        stripped = line.lstrip()
+        if stripped.startswith("#"):
+            continue
+        active_lines.append(line.split(" #", 1)[0])
+    workflow = "\n".join(active_lines)
+    for needle in (
+        f"flatpak/{ID}.yml",
+        "org.flatpak.Builder",
+        "flatpak-builder-lint",
+        "tools/check-flatpak.sh",
+        "--install-deps-from=flathub",
+        "--mirror-screenshots-url=https://dl.flathub.org/media",
+        "--repo=",
+    ):
         if needle not in workflow:
             fail(f"flatpak.yml : {needle} manquant")
 
