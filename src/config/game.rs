@@ -4,8 +4,10 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 use super::paths::{expand_tilde, new_id, prefix_root};
-use super::settings::*;
-use super::types::*;
+use super::settings::{LaunchOptions, Settings};
+use super::types::{
+    AnticheatMode, Artwork, DetailTab, EnvVar, GameStatus, PlaySession, ProtonMode, all_detail_tabs,
+};
 use super::{normalized_search, now_ts};
 
 /// Une édition installée d'un jeu. Une fiche Quark peut réunir plusieurs

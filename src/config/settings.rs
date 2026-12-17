@@ -4,9 +4,13 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 use super::game::Game;
-use super::new_id;
-use super::paths::{expand_tilde, home_dir};
-use super::types::*;
+use super::paths::{expand_tilde, home_dir, new_id};
+use super::types::{
+    AnticheatMode, BackupFrequency, BackupScope, DeckMode, DetailTab, EnvVar, GameActionPlacement,
+    GameStatus, GroupBy, HomeSort, LibrarySort, ProtonMode, StartPage, UiLanguage, ViewMode,
+    all_detail_tabs, default_auto_backup_keep, default_theme, default_true, deserialize_group_by,
+    deserialize_library_sort, deserialize_start_page, deserialize_theme_id,
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]

@@ -6,9 +6,12 @@ use std::path::PathBuf;
 
 use super::game::{Game, Installation};
 use super::now_ts;
-use super::paths::*;
-use super::settings::*;
-use super::types::*;
+use super::paths::{config_dir, config_path, credentials_path, new_id, prefix_root};
+use super::settings::Settings;
+use super::types::{
+    DetailTab, GameGroup, GameStatus, GroupBy, HomeSort, LibrarySort, all_detail_tabs,
+    detect_ui_language,
+};
 
 impl Library {
     /// Jeux récemment lancés, pour le sous-menu du tray : les entrées sans
