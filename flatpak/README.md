@@ -55,8 +55,8 @@ flatpak run --command=flatpak-builder-lint org.flatpak.Builder \
   manifest flatpak/io.github.matheotaku4.quark.yml
 flatpak run --command=flatpak-builder-lint org.flatpak.Builder \
   appstream flatpak/io.github.matheotaku4.quark.metainfo.xml
-flatpak run org.flatpak.Builder \
-  --force-clean --user \
+dbus-run-session -- flatpak run org.flatpak.Builder \
+  --force-clean --user --disable-rofiles-fuse \
   --mirror-screenshots-url=https://dl.flathub.org/media \
   --compose-url-policy=full --repo=repo builddir \
   flatpak/io.github.matheotaku4.quark.yml

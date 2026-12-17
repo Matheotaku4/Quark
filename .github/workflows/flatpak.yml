@@ -25,7 +25,7 @@ jobs:
       - name: Outils Flatpak
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends flatpak
+          sudo apt-get install -y --no-install-recommends flatpak dbus
           flatpak --version
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 
@@ -49,9 +49,10 @@ jobs:
 
       - name: Build avec flatpak-builder
         run: |
-          flatpak run org.flatpak.Builder \
+          dbus-run-session -- flatpak run org.flatpak.Builder \
             --force-clean \
             --user \
+            --disable-rofiles-fuse \
             --mirror-screenshots-url=https://dl.flathub.org/media \
             --compose-url-policy=full \
             --repo="$GITHUB_WORKSPACE/repo" \
