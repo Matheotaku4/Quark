@@ -358,6 +358,14 @@ if not Path("LICENSE").is_file():
 workflow = Path(".github/workflows/release.yml").read_text()
 if f"flatpak/{ID}.bundle.yml" not in workflow:
     fail("release.yml : le bundle GitHub doit utiliser le manifeste .bundle.yml")
+flatpak_workflow = Path(".github/workflows/flatpak.yml")
+if not flatpak_workflow.is_file():
+    fail("workflow .github/workflows/flatpak.yml manquant")
+else:
+    workflow = flatpak_workflow.read_text()
+    for needle in (f"flatpak/{ID}.yml", "org.flatpak.Builder", "flatpak-builder-lint", "--repo="):
+        if needle not in workflow:
+            fail(f"flatpak.yml : {needle} manquant")
 
 if notes:
     for note in notes:

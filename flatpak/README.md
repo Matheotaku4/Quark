@@ -37,22 +37,35 @@ le desktop, l'icône, les captures et le commit source épinglé. Il lance aussi
 `desktop-file-validate` et `appstreamcli validate --no-net --strict` s'ils sont
 dans le `PATH`. Sans PyYAML, il fait les contrôles textuels du manifeste.
 
-Validateurs supplémentaires (non installés dans l'environnement de préparation) :
+Le workflow GitHub Actions `flatpak` (`.github/workflows/flatpak.yml`) construit
+la recette sur un runner Ubuntu équipé de Flatpak, avec `flatpak-builder` fourni
+par `org.flatpak.Builder`, puis lance `flatpak-builder-lint` sur le manifeste, le
+metainfo, le dossier de build et le dépôt OSTree. Il tourne sur les pull requests
+et les pushes vers `main` et `release/**`.
+
+Les mêmes contrôles en local, avec Flatpak et `org.flatpak.Builder` installés :
 
 ```bash
-# Dans le bac à sable Flatpak de Flathub, ou avec flatpak-builder-lint installé
-flatpak run --command=flatpak-builder-lint org.flatpak.Builder manifest \
+flatpak remote-add --user --if-not-exists flathub \
+  https://dl.flathub.org/repo/flathub.flatpakrepo
+flatpak install --user -y flathub org.flatpak.Builder
+flatpak run --command=flatpak-builder-lint org.flatpak.Builder \
+  manifest flatpak/io.github.matheotaku4.quark.yml
+flatpak run --command=flatpak-builder-lint org.flatpak.Builder \
+  appstream flatpak/io.github.matheotaku4.quark.metainfo.xml
+flatpak run org.flatpak.Builder \
+  --force-clean --user --install-deps-from=flathub \
+  --mirror-screenshots-url=https://dl.flathub.org/media \
+  --compose-url-policy=full --repo=repo builddir \
   flatpak/io.github.matheotaku4.quark.yml
-
-# Build et essai local dans un environnement Flatpak
-flatpak-builder --user --install --force-clean build-dir \
-  flatpak/io.github.matheotaku4.quark.yml
-flatpak run io.github.matheotaku4.quark
+flatpak run --command=flatpak-builder-lint org.flatpak.Builder \
+  builddir builddir
+flatpak run --command=flatpak-builder-lint org.flatpak.Builder repo repo
 ```
 
 `flatpak-builder-lint` n'est pas disponible nativement sur toutes les
 distributions. Sur une machine sans Flatpak, utiliser le bac à sable
-`org.flatpak.Builder` ou la CI Flathub.
+`org.flatpak.Builder` ou le workflow `flatpak` de la CI.
 
 ## Mise à jour à chaque release
 
