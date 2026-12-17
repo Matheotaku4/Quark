@@ -12,6 +12,12 @@ if [[ -z "$core" || "$core" != "$tauri" || "$core" != "$conf" || "$core" != "$lo
   echo "Versions divergentes : Cargo=$core tauri=$tauri conf=$conf lock=$lock lock-tauri-core=$lock_tauri_core lock-tauri=$lock_tauri" >&2
   exit 1
 fi
+pkgver="$(sed -n 's/^pkgver=//p' packaging/aur/quark-bin/PKGBUILD)"
+srcinfo_ver="$(sed -n 's/^[[:space:]]*pkgver = //p' packaging/aur/quark-bin/.SRCINFO)"
+if [[ "$core" != "$pkgver" || "$core" != "$srcinfo_ver" ]] || ! grep -q "quark-${core}-linux-x86_64.tar.gz::" packaging/aur/quark-bin/.SRCINFO; then
+  echo "Version AUR divergente : paquet=$core pkgver=$pkgver srcinfo=$srcinfo_ver" >&2
+  exit 1
+fi
 for file in README.md site/index.html; do
   stale="$(grep -oE 'quark-[0-9]+\.[0-9]+\.[0-9]+-linux' "$file" | sed 's/^quark-//; s/-linux$//' | grep -vx "$core" || true)"
   if [[ -n "$stale" ]]; then

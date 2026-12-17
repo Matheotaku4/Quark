@@ -2,13 +2,19 @@ name: visual
 
 # Captures de référence de l'interface figée : chaque écran clé est rendu dans
 # un affichage X virtuel puis comparé à ui-tests/reference/ui/.
-# Après une modification visuelle approuvée : ./tools/ui-screenshots.sh --update.
+# Pour régénérer les références : lancer ce workflow manuellement avec update
+# coché, télécharger l'artefact ui-references et committer les PNG.
 on:
   push:
     branches: ["main", "release/**"]
   pull_request:
     branches: ["main", "release/**"]
   workflow_dispatch:
+    inputs:
+      update:
+        description: "Régénérer ui-tests/reference/ui (artefact ui-references)"
+        type: boolean
+        default: false
 
 concurrency:
   group: visual-${{ github.ref }}
@@ -37,7 +43,12 @@ jobs:
         run: cargo build --locked --manifest-path quark-tauri/Cargo.toml
 
       - name: Captures de référence
-        run: ./tools/ui-screenshots.sh --binary quark-tauri/target/debug/quark-tauri
+        env:
+          UI_SHOT_UPDATE: ${{ inputs.update }}
+        run: |
+          args=(--binary quark-tauri/target/debug/quark-tauri)
+          if [[ "$UI_SHOT_UPDATE" == "true" ]]; then args+=(--update); fi
+          ./tools/ui-screenshots.sh "${args[@]}"
 
       - name: Captures et écarts
         if: always()
@@ -46,3 +57,10 @@ jobs:
           name: ui-shots
           path: artifacts/ui-shots
           if-no-files-found: ignore
+
+      - name: Références mises à jour
+        if: ${{ inputs.update }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ui-references
+          path: ui-tests/reference/ui

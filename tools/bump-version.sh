@@ -19,4 +19,6 @@ perl -0pi -e 's/(\[\[package\]\]\nname = "quark"\nversion = ")[^"]+"/${1}'"$vers
 perl -0pi -e 's/(\[\[package\]\]\nname = "quark"\nversion = ")[^"]+"/${1}'"$version"'"/' quark-tauri/Cargo.lock
 perl -0pi -e 's/(\[\[package\]\]\nname = "quark-tauri"\nversion = ")[^"]+"/${1}'"$version"'"/' quark-tauri/Cargo.lock
 OLD="$old" NEW="$version" perl -0pi -e 's/\Q$ENV{OLD}\E/$ENV{NEW}/g' README.md site/index.html
+perl -0pi -e 's/^pkgver=.*$/pkgver='"$version"'/m; s/^pkgrel=.*$/pkgrel=1/m' packaging/aur/quark-bin/PKGBUILD
+OLD="$old" NEW="$version" perl -0pi -e 's/^pkgver = .*$/pkgver = $ENV{NEW}/m; s/^pkgrel = .*$/pkgrel = 1/m; s/quark-\Q$ENV{OLD}\E-linux-x86_64\.tar\.gz/quark-$ENV{NEW}-linux-x86_64.tar.gz/g; s/\/v\Q$ENV{OLD}\E\//\/v$ENV{NEW}\//g' packaging/aur/quark-bin/.SRCINFO
 echo "Quark $version"

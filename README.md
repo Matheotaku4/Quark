@@ -293,19 +293,6 @@ quark
 The package installs `/usr/bin/quark` and its desktop entry. To update, install
 the new `.deb`. The in-app update is disabled for a system package.
 
-### Arch Linux (AUR)
-
-The `quark-bin` package wraps the release archive for Arch Linux (x86_64):
-
-```bash
-paru -S quark-bin
-# ou : yay -S quark-bin
-```
-
-It installs `/usr/bin/quark`, the desktop entry, the icon and the licence. Update
-with your AUR helper (`paru -Syu`); the in-app update is disabled for a system
-package. The PKGBUILD is kept in `packaging/aur/quark-bin/`.
-
 ### Flatpak
 
 Download `quark-3.4.0-linux-x86_64.flatpak` and its `.sha256` file, then verify

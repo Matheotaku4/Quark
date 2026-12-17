@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Captures de référence de l'interface figée (écrans clés) et comparaison.
-# Usage : tools/ui-screenshots.sh [--update] [--only <écran>] [binaire]
+# Usage : tools/ui-screenshots.sh [--update] [--only <écran>] [--binary <chemin>] [binaire]
 # Sans --update, compare chaque capture à ui-tests/reference/ui/<écran>.png et
 # échoue au moindre écart (seuils : UI_SHOT_MAX_DIFF, UI_SHOT_CHANNEL_TOLERANCE).
 # La tolérance par canal absorbe le bruit du filtre SVG feTurbulence et le
@@ -15,9 +15,24 @@ only=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --update) update=1; shift ;;
-    --only) only="${2:-}"; shift 2 ;;
-    --binary) binary="${2:-}"; shift 2 ;;
-    -h|--help) sed -n '2,5p' "$0"; exit 0 ;;
+    --only)
+      if [[ $# -lt 2 || -z "$2" || "$2" == -* ]]; then
+        echo "--only demande un nom d'écran." >&2
+        exit 2
+      fi
+      only="$2"
+      shift 2
+      ;;
+    --binary)
+      if [[ $# -lt 2 || -z "$2" ]]; then
+        echo "--binary demande un chemin." >&2
+        exit 2
+      fi
+      binary="$2"
+      shift 2
+      ;;
+    -h|--help) sed -n '2,8p' "$0"; exit 0 ;;
+    -*) echo "Option inconnue : $1" >&2; exit 2 ;;
     *) binary="$1"; shift ;;
   esac
 done
@@ -33,7 +48,16 @@ for tool in Xvfb xwd node; do
 done
 
 # La liste fait foi : ui-tests/frozen-ui.test.mjs exige une référence par écran.
-SCREENS=(library library-grid game-history home mygames settings-appearance settings-defaults add-dialog bigpicture empty-library)
+screens_file="ui-tests/ui-screens.txt"
+SCREENS=()
+while IFS= read -r screen || [[ -n "$screen" ]]; do
+  if [[ -z "$screen" || "$screen" == \#* ]]; then continue; fi
+  SCREENS+=("$screen")
+done < "$screens_file"
+if [[ ${#SCREENS[@]} -eq 0 ]]; then
+  echo "Liste d'écrans vide : $screens_file" >&2
+  exit 2
+fi
 
 width="${UI_SHOT_WIDTH:-1360}"
 height="${UI_SHOT_HEIGHT:-860}"
@@ -75,8 +99,15 @@ Xvfb "$display" -screen 0 "${width}x${height}x24" -nolisten tcp >"$xvfb_log" 2>&
 xvfb_pid=$!
 app_pid=""
 home_dir=""
+stop_app() {
+  if [[ -n "${app_pid:-}" ]]; then
+    kill "$app_pid" 2>/dev/null || true
+    wait "$app_pid" 2>/dev/null || true
+    app_pid=""
+  fi
+}
 cleanup() {
-  if [[ -n "${app_pid:-}" ]]; then kill "$app_pid" 2>/dev/null || true; fi
+  stop_app
   kill "$xvfb_pid" 2>/dev/null || true
   rm -f "$xvfb_log"
   if [[ -n "${home_dir:-}" ]]; then rm -rf "$home_dir"; fi
@@ -169,11 +200,7 @@ for screen in "${SCREENS[@]}"; do
       fi
     fi
   fi
-  if [[ -n "${app_pid:-}" ]]; then
-    kill "$app_pid" 2>/dev/null || true
-    wait "$app_pid" 2>/dev/null || true
-    app_pid=""
-  fi
+  stop_app
   rm -rf "$home_dir"
   home_dir=""
 done

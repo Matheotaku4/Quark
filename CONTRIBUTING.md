@@ -41,15 +41,18 @@ translated with `crate::i18n::tr` for Rust or `t("…")` for the browser bundle.
 Every new browser key must be added to French, English, Spanish, German,
 Portuguese and Russian.
 
-Reference captures of the key screens are stored in `ui-tests/reference/ui/`.
-`tools/ui-screenshots.sh` renders the demo library on a virtual X display
-(`--ui-shot <screen>`), captures each screen and compares it pixel by pixel;
-the `visual` workflow runs the same check on every pull request.
-`ui-tests/frozen-ui.test.mjs` also checks the list-left, game-page-right order
-and that every captured screen has a 1360x860 reference. When an approved
-change alters a screen on purpose, regenerate the references with
-`./tools/ui-screenshots.sh --update --only <screen>` and commit the PNG files
-with the change.
+Reference captures of the key screens are listed in `ui-tests/ui-screens.txt`,
+rendered by `quark-tauri/ui/ui-shot.js` (`--ui-shot <screen>`) and stored in
+`ui-tests/reference/ui/`. `tools/ui-screenshots.sh` renders the demo library on
+a virtual X display, captures each screen and compares it pixel by pixel; the
+`visual` workflow runs the same check on every pull request.
+`ui-tests/frozen-ui.test.mjs` also checks the list-left, game-page-right order,
+the screen manifest and that every captured screen has a 1360x860 reference.
+References are generated on the ubuntu-22.04 GitHub runners: run the `visual`
+workflow manually with `update` checked, download the `ui-references` artifact
+and commit the PNG files with the change. `./tools/ui-screenshots.sh --update`
+also works locally, but another WebKit or font stack may exceed the comparison
+tolerance.
 
 ## Release
 
