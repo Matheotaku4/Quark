@@ -293,6 +293,19 @@ quark
 The package installs `/usr/bin/quark` and its desktop entry. To update, install
 the new `.deb`. The in-app update is disabled for a system package.
 
+### Arch Linux (AUR)
+
+The `quark-bin` package wraps the release archive for Arch Linux (x86_64):
+
+```bash
+paru -S quark-bin
+# ou : yay -S quark-bin
+```
+
+It installs `/usr/bin/quark`, the desktop entry, the icon and the licence. Update
+with your AUR helper (`paru -Syu`); the in-app update is disabled for a system
+package. The PKGBUILD is kept in `packaging/aur/quark-bin/`.
+
 ### Flatpak
 
 Download `quark-3.4.0-linux-x86_64.flatpak` and its `.sha256` file, then verify
@@ -423,6 +436,12 @@ cargo test --locked
 # Budget de performance (600 jeux, affichage X virtuel)
 cargo build --release --manifest-path quark-tauri/Cargo.toml --locked
 ./tools/perf-budget.sh quark-tauri/target/release/quark-tauri
+
+# Captures de référence de l'interface (références dans ui-tests/reference/ui/)
+cargo build --locked --manifest-path quark-tauri/Cargo.toml
+./tools/ui-screenshots.sh --binary quark-tauri/target/debug/quark-tauri
+# Après une modification visuelle approuvée :
+# ./tools/ui-screenshots.sh --update --only <écran>
 
 cd quark-tauri
 cargo fmt --check

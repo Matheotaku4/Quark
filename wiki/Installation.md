@@ -66,6 +66,20 @@ update-desktop-database ~/.local/share/applications 2>/dev/null || true
 `Exec=quark`. Otherwise replace that line with the absolute path to the binary
 in `quark.desktop`.
 
+## Arch Linux (AUR)
+
+The `quark-bin` package installs the prebuilt release for Arch Linux (x86_64)
+with its desktop entry, icon and licence:
+
+```bash
+paru -S quark-bin
+# or: yay -S quark-bin
+```
+
+Update it with your AUR helper (`paru -Syu`); the in-app update is disabled for
+a system package. The PKGBUILD is kept in `packaging/aur/quark-bin/` in the
+repository.
+
 ## Update from an older release
 
 Quark keeps the existing `config.json` format and adds fields with default

@@ -35,7 +35,7 @@ test("chaque écran figé possède sa capture de référence en 1360x860", () =>
     .sort();
   assert.deepEqual(
     references,
-    screens.slice().sort().map((name) => `${name}.png`),
+    screens.map((name) => `${name}.png`).sort(),
     "les références doivent correspondre exactement à la liste SCREENS",
   );
   for (const name of screens) {

@@ -23,6 +23,10 @@ cargo test --manifest-path quark-tauri/Cargo.toml --locked
 ./tools/check-version.sh
 for f in quark-tauri/ui/*.js; do node --check "$f"; done
 node --test ui-tests/*.test.mjs
+
+# Captures de référence de l'interface (Xvfb, xwd, Node)
+cargo build --locked --manifest-path quark-tauri/Cargo.toml
+./tools/ui-screenshots.sh --binary quark-tauri/target/debug/quark-tauri
 ```
 
 CI runs the same commands on pushes and pull requests to `main` and
@@ -36,6 +40,16 @@ maintainer approves otherwise. UI strings live in French in the source and are
 translated with `crate::i18n::tr` for Rust or `t("…")` for the browser bundle.
 Every new browser key must be added to French, English, Spanish, German,
 Portuguese and Russian.
+
+Reference captures of the key screens are stored in `ui-tests/reference/ui/`.
+`tools/ui-screenshots.sh` renders the demo library on a virtual X display
+(`--ui-shot <screen>`), captures each screen and compares it pixel by pixel;
+the `visual` workflow runs the same check on every pull request.
+`ui-tests/frozen-ui.test.mjs` also checks the list-left, game-page-right order
+and that every captured screen has a 1360x860 reference. When an approved
+change alters a screen on purpose, regenerate the references with
+`./tools/ui-screenshots.sh --update --only <screen>` and commit the PNG files
+with the change.
 
 ## Release
 
