@@ -21,4 +21,6 @@ perl -0pi -e 's/(\[\[package\]\]\nname = "quark-tauri"\nversion = ")[^"]+"/${1}'
 OLD="$old" NEW="$version" perl -0pi -e 's/\Q$ENV{OLD}\E/$ENV{NEW}/g' README.md site/index.html
 perl -0pi -e 's/^pkgver=.*$/pkgver='"$version"'/m; s/^pkgrel=.*$/pkgrel=1/m' packaging/aur/quark-bin/PKGBUILD
 OLD="$old" NEW="$version" perl -0pi -e 's/^pkgver = .*$/pkgver = $ENV{NEW}/m; s/^pkgrel = .*$/pkgrel = 1/m; s/quark-\Q$ENV{OLD}\E-linux-x86_64\.tar\.gz/quark-$ENV{NEW}-linux-x86_64.tar.gz/g; s/\/v\Q$ENV{OLD}\E\//\/v$ENV{NEW}\//g' packaging/aur/quark-bin/.SRCINFO
+today="$(date -u +%F)"
+NEW="$version" TODAY="$today" perl -0pi -e 's/(<release version=")[^"]+("[^>]*date=")[^"]+(")/${1}$ENV{NEW}${2}$ENV{TODAY}${3}/' flatpak/io.github.matheotaku4.quark.metainfo.xml
 echo "Quark $version"

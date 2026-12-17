@@ -8,8 +8,9 @@ conf="$(sed -n 's/^[[:space:]]*"version": "\([^"]*\)".*/\1/p' quark-tauri/tauri.
 lock="$(grep -A2 '^name = "quark"$' Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p' | head -1)"
 lock_tauri_core="$(grep -A2 '^name = "quark"$' quark-tauri/Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p' | head -1)"
 lock_tauri="$(grep -A2 '^name = "quark-tauri"$' quark-tauri/Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p' | head -1)"
-if [[ -z "$core" || "$core" != "$tauri" || "$core" != "$conf" || "$core" != "$lock" || "$core" != "$lock_tauri_core" || "$core" != "$lock_tauri" ]]; then
-  echo "Versions divergentes : Cargo=$core tauri=$tauri conf=$conf lock=$lock lock-tauri-core=$lock_tauri_core lock-tauri=$lock_tauri" >&2
+meta_ver="$(sed -n 's/.*<release version="\([^"]*\)".*/\1/p' flatpak/io.github.matheotaku4.quark.metainfo.xml | head -1)"
+if [[ -z "$core" || "$core" != "$tauri" || "$core" != "$conf" || "$core" != "$lock" || "$core" != "$lock_tauri_core" || "$core" != "$lock_tauri" || "$core" != "$meta_ver" ]]; then
+  echo "Versions divergentes : Cargo=$core tauri=$tauri conf=$conf lock=$lock lock-tauri-core=$lock_tauri_core lock-tauri=$lock_tauri metainfo=$meta_ver" >&2
   exit 1
 fi
 pkgver="$(sed -n 's/^pkgver=//p' packaging/aur/quark-bin/PKGBUILD)"

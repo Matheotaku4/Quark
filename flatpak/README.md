@@ -1,0 +1,105 @@
+# Flatpak et Flathub
+
+État : recette prête et vérifiée localement, **aucune demande Flathub n'a été
+soumise**. La soumission reste à faire par le mainteneur.
+
+## Fichiers
+
+- `io.github.matheotaku4.quark.yml` : recette Flathub, compilation complète
+  depuis la source avec GNOME 51 et l'extension Rust stable.
+- `cargo-sources.json` : dépendances Cargo du binaire Tauri, générées depuis
+  `quark-tauri/Cargo.lock` pour un build hors ligne.
+- `flathub.json` : architectures publiées (`x86_64` seulement pour l'instant).
+- `io.github.matheotaku4.quark.metainfo.xml` : fiche du magasin (description,
+  captures anglaises, notes de version 3.4.0).
+- `io.github.matheotaku4.quark.desktop` et `assets/quark.png` : lanceur et icône
+  installés par la recette.
+- `io.github.matheotaku4.quark.bundle.yml` : ancien manifeste du bundle GitHub
+  (binaire précompilé), utilisé par `.github/workflows/release.yml`. Il ne sert
+  pas à Flathub.
+
+Les captures anglaises sont dans `assets/screenshots/en/`. Elles sont produites
+par le workflow `visual` (step « Captures anglaises pour Flathub », artefact
+`store-screenshots`) via `tools/flathub-screenshots.sh`.
+
+## Vérifications locales
+
+```bash
+./tools/check-flatpak.sh
+```
+
+Le script vérifie le manifeste, la cohérence de `cargo-sources.json` avec
+`quark-tauri/Cargo.lock` (crates.io, sha256, paquet git epicdl), le metainfo,
+le desktop, l'icône, les captures et le commit source épinglé. Il lance aussi
+`desktop-file-validate` et `appstreamcli validate --no-net --strict` s'ils sont
+dans le `PATH`. Sans PyYAML, il fait les contrôles textuels du manifeste.
+
+Validateurs supplémentaires (non installés dans l'environnement de préparation) :
+
+```bash
+# Dans le bac à sable Flatpak de Flathub, ou avec flatpak-builder-lint installé
+flatpak run --command=flatpak-builder-lint org.flatpak.Builder manifest \
+  flatpak/io.github.matheotaku4.quark.yml
+
+# Build et essai local dans un environnement Flatpak
+flatpak-builder --user --install --force-clean build-dir \
+  flatpak/io.github.matheotaku4.quark.yml
+flatpak run io.github.matheotaku4.quark
+```
+
+`flatpak-builder-lint` n'est pas disponible nativement sur toutes les
+distributions. Sur une machine sans Flatpak, utiliser le bac à sable
+`org.flatpak.Builder` ou la CI Flathub.
+
+## Mise à jour à chaque release
+
+1. `./tools/bump-version.sh X.Y.Z` met à jour Cargo, Tauri, les lockfiles, l'AUR,
+   le README, le site et la première release du metainfo (version et date).
+   Compléter les notes de version dans le metainfo.
+2. Si `quark-tauri/Cargo.lock` a changé, régénérer les sources Cargo :
+
+   ```bash
+   PATH=/tmp/flatpak-venv/bin:$PATH ./tools/update-flathub-sources.sh
+   ```
+
+   Le script télécharge `flatpak-cargo-generator.py` à un commit fixé
+   (dépôt `flatpak/flatpak-builder-tools`) et demande `aiohttp`, `PyYAML` et
+   `tomlkit`.
+3. Si l'interface a changé, récupérer l'artefact `store-screenshots` du
+   workflow `visual`, remplacer les PNG de `assets/screenshots/en/`, committer
+   les captures (commit C), puis mettre les URLs du metainfo sur le hash de C.
+4. Committer les métadonnées finales (commit B), puis remplacer `commit:` dans
+   le manifeste par le hash complet de B (commit P). Pousser B et P ensemble
+   pour que la CI ne tourne que sur P, et lancer `./tools/check-flatpak.sh`.
+
+Le commit source du manifeste doit contenir le metainfo et le desktop finaux,
+ainsi que le `Cargo.lock` utilisé pour `cargo-sources.json`.
+
+## Soumission Flathub (à faire par le mainteneur)
+
+Ne pas recopier le metainfo, le desktop ni l'icône dans le dépôt Flathub :
+Flathub exige des métadonnées intégrées en amont. La PR de soumission ne
+contient que le manifeste, `cargo-sources.json` et `flathub.json`, à la racine.
+
+1. Forker `flathub/flathub` sans cocher « Copy the master branch only ».
+2. Créer une branche depuis `new-pr` : `git checkout -b quark new-pr`.
+3. Copier `flatpak/io.github.matheotaku4.quark.yml` en
+   `io.github.matheotaku4.quark.yml`, `flatpak/cargo-sources.json` et
+   `flatpak/flathub.json` à la racine. Committer et pousser.
+4. Ouvrir la PR contre la branche de base `new-pr`, titre
+   `Add io.github.matheotaku4.quark`, sans retirer le modèle de PR.
+5. Dans la description, justifier les permissions :
+   - `--filesystem=host` : jeux, préfixes Wine et bibliothèques Steam hors du
+     dossier personnel (disques externes) ;
+   - `--device=all` : manettes et accès GPU pour les jeux lancés ;
+   - `--share=network` : boutiques, métadonnées, mises à jour, sauvegardes cloud ;
+   - `--share=ipc`, `--socket=wayland`, `--socket=fallback-x11`,
+     `--socket=pulseaudio` : interface Tauri et audio ;
+   - `--talk-name=org.freedesktop.Notifications`,
+     `org.kde.StatusNotifierWatcher`, `org.freedesktop.Flatpak` : notifications,
+     icône de zone de notification et portail Flatpak.
+
+Après fusion, l'application est publiée sur Flathub. Mettre alors à jour le
+README et le wiki pour proposer `flatpak install flathub
+io.github.matheotaku4.quark` ; ces instructions ne doivent pas être annoncées
+avant la publication.

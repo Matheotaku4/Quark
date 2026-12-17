@@ -1,25 +1,19 @@
-# Manifeste Flatpak de Quark.
-#
-# Le binaire est compilé par le workflow de release, puis copié dans ce dossier
-# avec son icône avant `flatpak-builder`. Aucune compilation Rust ne se fait
-# dans le bac à sable.
+# Recette Flathub de Quark : compilation complète depuis la source, hors ligne.
+# Le bundle GitHub utilise flatpak/io.github.matheotaku4.quark.bundle.yml.
 app-id: io.github.matheotaku4.quark
-# GNOME 47 est EOL depuis octobre 2025. La branche 50 reste maintenue et
-# fournit encore webkit2gtk-4.1, requis par Tauri 2.
 runtime: org.gnome.Platform
-runtime-version: "50"
+runtime-version: "51"
 sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
 command: quark
-# flatpak-builder 1.2.2 (Ubuntu 22.04) appelle l'ancien `appstream-compose`,
-# retiré du SDK GNOME 47 et suivants. Le bundle garde son fichier metainfo,
-# mais la composition AppStream est sautée : Quark n'est pas publié sur Flathub.
-appstream-compose: false
-
 finish-args:
-  # Un lanceur doit voir les jeux installés ailleurs que dans le dossier
-  # personnel, ainsi que les périphériques graphiques et les manettes.
+  # Quark lit les bibliothèques, les préfixes Wine et les jeux installés sur
+  # l'hôte, y compris hors du dossier personnel (disques externes).
   - --filesystem=host
+  # Manettes (événements d'entrée) et accès GPU pour les jeux.
   - --device=all
+  # Boutiques, métadonnées, mises à jour et synchronisation cloud.
   - --share=network
   - --share=ipc
   - --socket=wayland
@@ -28,21 +22,26 @@ finish-args:
   - --talk-name=org.freedesktop.Notifications
   - --talk-name=org.kde.StatusNotifierWatcher
   - --talk-name=org.freedesktop.Flatpak
-
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
 modules:
   - name: quark
     buildsystem: simple
+    build-options:
+      env:
+        # Le dépôt cargo-sources.json écrit le vendor et sa configuration dans
+        # /run/build/quark/cargo, le dossier de build de ce module.
+        CARGO_HOME: /run/build/quark/cargo
+        CARGO_NET_OFFLINE: "true"
     build-commands:
-      - install -Dm755 quark /app/bin/quark
-      - install -Dm644 io.github.matheotaku4.quark.desktop /app/share/applications/io.github.matheotaku4.quark.desktop
-      - install -Dm644 io.github.matheotaku4.quark.png /app/share/icons/hicolor/512x512/apps/io.github.matheotaku4.quark.png
-      - install -Dm644 io.github.matheotaku4.quark.metainfo.xml /app/share/metainfo/io.github.matheotaku4.quark.metainfo.xml
+      - cargo build --release --locked --offline --manifest-path quark-tauri/Cargo.toml
+      - install -Dm755 quark-tauri/target/release/quark-tauri ${FLATPAK_DEST}/bin/quark
+      - install -Dm644 flatpak/io.github.matheotaku4.quark.desktop ${FLATPAK_DEST}/share/applications/io.github.matheotaku4.quark.desktop
+      - install -Dm644 assets/quark.png ${FLATPAK_DEST}/share/icons/hicolor/512x512/apps/io.github.matheotaku4.quark.png
+      - install -Dm644 flatpak/io.github.matheotaku4.quark.metainfo.xml ${FLATPAK_DEST}/share/metainfo/io.github.matheotaku4.quark.metainfo.xml
+      - install -Dm644 LICENSE ${FLATPAK_DEST}/share/licenses/io.github.matheotaku4.quark/LICENSE
     sources:
-      - type: file
-        path: quark
-      - type: file
-        path: io.github.matheotaku4.quark.desktop
-      - type: file
-        path: io.github.matheotaku4.quark.png
-      - type: file
-        path: io.github.matheotaku4.quark.metainfo.xml
+      - type: git
+        url: https://github.com/Matheotaku4/Quark.git
+        commit: 4e2c318f946ccee037cea668b03cf7ba2bca6b7e
+      - cargo-sources.json
