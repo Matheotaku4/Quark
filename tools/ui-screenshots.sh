@@ -3,6 +3,9 @@
 # Usage : tools/ui-screenshots.sh [--update] [--only <écran>] [binaire]
 # Sans --update, compare chaque capture à ui-tests/reference/ui/<écran>.png et
 # échoue au moindre écart (seuils : UI_SHOT_MAX_DIFF, UI_SHOT_CHANNEL_TOLERANCE).
+# La tolérance par canal absorbe le bruit du filtre SVG feTurbulence et le
+# lissage des icônes, qui varient de quelques niveaux entre deux machines
+# (écart maximal observé : 19 sur 255).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -38,7 +41,7 @@ refs="${UI_SHOT_REFS:-ui-tests/reference/ui}"
 out="${UI_SHOT_OUT:-artifacts/ui-shots}"
 helper="tools/ui-shot-image.mjs"
 max_diff="${UI_SHOT_MAX_DIFF:-0}"
-tolerance="${UI_SHOT_CHANNEL_TOLERANCE:-0}"
+tolerance="${UI_SHOT_CHANNEL_TOLERANCE:-32}"
 mkdir -p "$out" "$refs"
 refs="$(cd "$refs" && pwd)"
 out="$(cd "$out" && pwd)"
