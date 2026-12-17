@@ -29,9 +29,13 @@ jobs:
           flatpak --version
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 
-      - name: Builder et linter Flathub
+      - name: Builder, runtimes et linter Flathub
         run: |
-          flatpak install --user --noninteractive -y flathub org.flatpak.Builder
+          flatpak install --user --noninteractive -y flathub \
+            org.gnome.Platform//51 \
+            org.gnome.Sdk//51 \
+            org.freedesktop.Sdk.Extension.rust-stable//26.08 \
+            org.flatpak.Builder
 
       - name: Lint du manifeste
         run: |
@@ -48,7 +52,6 @@ jobs:
           flatpak run org.flatpak.Builder \
             --force-clean \
             --user \
-            --install-deps-from=flathub \
             --mirror-screenshots-url=https://dl.flathub.org/media \
             --compose-url-policy=full \
             --repo="$GITHUB_WORKSPACE/repo" \

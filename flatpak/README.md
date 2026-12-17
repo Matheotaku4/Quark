@@ -48,13 +48,15 @@ Les mêmes contrôles en local, avec Flatpak et `org.flatpak.Builder` installés
 ```bash
 flatpak remote-add --user --if-not-exists flathub \
   https://dl.flathub.org/repo/flathub.flatpakrepo
-flatpak install --user -y flathub org.flatpak.Builder
+flatpak install --user -y flathub \
+  org.gnome.Platform//51 org.gnome.Sdk//51 \
+  org.freedesktop.Sdk.Extension.rust-stable//26.08 org.flatpak.Builder
 flatpak run --command=flatpak-builder-lint org.flatpak.Builder \
   manifest flatpak/io.github.matheotaku4.quark.yml
 flatpak run --command=flatpak-builder-lint org.flatpak.Builder \
   appstream flatpak/io.github.matheotaku4.quark.metainfo.xml
 flatpak run org.flatpak.Builder \
-  --force-clean --user --install-deps-from=flathub \
+  --force-clean --user \
   --mirror-screenshots-url=https://dl.flathub.org/media \
   --compose-url-policy=full --repo=repo builddir \
   flatpak/io.github.matheotaku4.quark.yml
