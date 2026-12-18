@@ -25,6 +25,9 @@ Date : 2026-12-18.
 | `node --test ui-tests/*.test.mjs` | 111 verts |
 | `tools/check-version.sh` | `Version alignée : 3.4.1` |
 | `tools/check-flatpak.sh` | OK (contrôles Python natifs) |
+| CI GitHub Actions sur `9280d42` | Rust, flatpak, visual et perf verts |
+| Workflow `release` sur `v3.4.1` | vert ; release publiée avec archive, AppImage, `.deb`, Flatpak et leurs sommes et signatures |
+| `tools/update-aur-checksums.sh 3.4.1` | sommes du paquet AUR mises à jour depuis la release |
 
 Les validateurs `desktop-file-validate`, `appstreamcli`, `flatpak-builder-lint`
 et PyYAML ne sont pas installés dans l'environnement de rédaction ; la CI
