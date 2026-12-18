@@ -17,7 +17,7 @@ Quark 3.4.1 keeps the 3.4.0 features and prepares the next packages.
 - **Documentation:** the README version history and the Flatpak guide are
   cleaned up. The README no longer repeats 3.3.2 items in the 3.4.0 section.
 - **Translations:** unused interface keys are removed from the six language
-  catalogues.
+  catalogues, and the **What's new** dialog now describes 3.4.1.
 - **Quality:** reference screenshots now have an automated visual guard, the
   Rust code is split into modules by role with the same commands, and the idle
   memory budget test matches the CI baseline.

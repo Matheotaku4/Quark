@@ -143,3 +143,17 @@ test("les instantanés cloud Epic et les erreurs partielles de mods sont couvert
   assert.match(modsUi, /updateErrors/);
   assert.ok(gameSettings.includes('provider === "gog" && !path ? "disabled" : ""'));
 });
+
+test("la fenêtre Nouveautés annonce la version courante dans les six langues", () => {
+  const version = read("Cargo.toml").match(/^version = "([^"]+)"/m)[1];
+  const extra = read("quark-tauri/ui/i18n-extra.js");
+  const ru = read("quark-tauri/ui/i18n-ru.js");
+  const bodies = [
+    ...extra.matchAll(/"whatsnew\.body": "([^"]+)"/g),
+    ...ru.matchAll(/"whatsnew\.body": "([^"]+)"/g),
+  ].map((match) => match[1]);
+  assert.equal(bodies.length, 6);
+  for (const body of bodies) {
+    assert.ok(body.includes(`Quark ${version}`), body);
+  }
+});
