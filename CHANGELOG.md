@@ -3,6 +3,34 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [3.4.1] - 2026-12-18
+
+### Ajouté
+
+- **Recette Flatpak source.** Dépôt prêt pour Flathub : manifeste de
+  compilation depuis la source avec GNOME 51 et Rust stable, sources Cargo hors
+  ligne, fiche du magasin avec cinq captures anglaises ré-épinglées, contrôle
+  local `tools/check-flatpak.sh` et workflow GitHub Actions `flatpak` (build et
+  quatre lints). Aucune demande Flathub n'est soumise.
+- **Paquet AUR.** Recette `quark-bin` prête dans `packaging/aur/quark-bin/`,
+  avec `.SRCINFO`, sommes SHA-256 et outil de mise à jour. Le paquet n'est pas
+  publié sur l'AUR.
+- **Garde-fou visuel.** Captures de référence de l'interface et workflow
+  `visual` pour comparer les écrans clés ; budget de performance ajusté à
+  450 Mo de mémoire au repos pour correspondre à la base CI.
+
+### Modifié
+
+- **Code Rust.** `quark-tauri/src/main.rs` et `src/config.rs` sont découpés en
+  modules par rôle, sans renommer les commandes publiques.
+- **Documentation.** README nettoyé (plus de doublons de la 3.3.2 dans la
+  section 3.4.0) et guide Flatpak mis à jour.
+
+### Supprimé
+
+- **Clés de traduction inutilisées.** `x.soon` et `x.soonBody` sont retirées
+  des six catalogues.
+
 ## [3.4.0] - 2026-12-16
 
 ### Ajouté

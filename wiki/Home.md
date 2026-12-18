@@ -24,6 +24,15 @@ repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
 | **First launch** | **Home** |
 | ![Welcome guide](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/onboarding-en.png) | ![Quark home](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/home-en.png) |
 
+## What's new in 3.4.1
+
+- **Packaging preparation.** The repository includes a source-based Flatpak
+  recipe ready for Flathub and a recipe for the AUR package `quark-bin`.
+  Neither package is published yet.
+- **Documentation and quality.** The documentation is cleaned up, unused
+  translation keys are removed, and reference screenshots have an automated
+  visual guard.
+
 ## What's new in 3.4.0
 
 - **Cloud journal and snapshots.** The **Saves** tab of a game lists the latest

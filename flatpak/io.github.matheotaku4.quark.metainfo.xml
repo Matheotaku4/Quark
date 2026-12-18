@@ -68,6 +68,17 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="3.4.1" date="2026-12-18">
+      <url type="details">https://github.com/Matheotaku4/Quark/releases/tag/v3.4.1</url>
+      <description>
+        <p>Quark 3.4.1 is a packaging, documentation and maintenance update.</p>
+        <ul>
+          <li>Prepare a source-based Flatpak recipe and an AUR package recipe.</li>
+          <li>Clean up the documentation and remove unused translation keys.</li>
+          <li>Add an automated visual guard for the reference screenshots.</li>
+        </ul>
+      </description>
+    </release>
     <release version="3.4.0" date="2026-12-16">
       <url type="details">https://github.com/Matheotaku4/Quark/releases/tag/v3.4.0</url>
       <description>
