@@ -11,8 +11,9 @@ Date : 2026-12-18.
 - **Traductions.** Les clés inutilisées `x.soon` et `x.soonBody` sont retirées
   des six catalogues.
 - **Outils.** `tools/bump-version.sh` garde les notes des anciennes versions du
-  README et `tools/bump-version.sh` comme `tools/update-aur-checksums.sh`
-  mettent à jour `pkgver` et `pkgrel` dans `.SRCINFO` malgré la tabulation.
+  README. `tools/bump-version.sh` et `tools/update-aur-checksums.sh` mettent à
+  jour `pkgver` et `pkgrel` dans `.SRCINFO` malgré la tabulation.
+- **Fenêtre Nouveautés.** Le texte des six langues annonce la 3.4.1.
 - **Flatpak.** Le manifeste pointe sur le commit B qui contient le metainfo
   final ; `./tools/check-flatpak.sh` passe.
 

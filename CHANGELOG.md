@@ -26,6 +26,11 @@ Le projet suit [SemVer](https://semver.org/lang/fr/).
 - **Documentation.** README nettoyé (plus de doublons de la 3.3.2 dans la
   section 3.4.0) et guide Flatpak mis à jour.
 
+### Corrigé
+
+- **Fenêtre Nouveautés.** Le texte des six langues annonce la 3.4.1 au lieu de
+  la 3.4.0.
+
 ### Supprimé
 
 - **Clés de traduction inutilisées.** `x.soon` et `x.soonBody` sont retirées
