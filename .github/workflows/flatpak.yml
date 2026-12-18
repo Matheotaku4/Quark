@@ -1,0 +1,76 @@
+name: flatpak
+
+# Vérifie la recette Flathub sur un runner équipé de Flatpak :
+# construction complète depuis la source avec flatpak-builder (via
+# org.flatpak.Builder) et contrôles flatpak-builder-lint du manifeste, du
+# metainfo, du dossier de build et du dépôt OSTree.
+on:
+  push:
+    branches: [ "main", "release/**" ]
+  pull_request:
+    branches: [ "main", "release/**" ]
+  workflow_dispatch:
+
+concurrency:
+  group: flatpak-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Recette Flatpak
+        run: ./tools/check-flatpak.sh
+
+      - name: Outils Flatpak
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends flatpak dbus
+          flatpak --version
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+
+      - name: Builder et linter Flathub
+        run: |
+          flatpak install --user --noninteractive -y flathub org.flatpak.Builder
+
+      - name: Lint du manifeste
+        run: |
+          flatpak run --command=flatpak-builder-lint org.flatpak.Builder \
+            manifest "$GITHUB_WORKSPACE/flatpak/io.github.matheotaku4.quark.yml"
+
+      - name: Lint du metainfo
+        run: |
+          flatpak run --command=flatpak-builder-lint org.flatpak.Builder \
+            appstream "$GITHUB_WORKSPACE/flatpak/io.github.matheotaku4.quark.metainfo.xml"
+
+      - name: Build avec flatpak-builder
+        run: |
+          dbus-run-session -- flatpak run org.flatpak.Builder \
+            --force-clean \
+            --user \
+            --disable-rofiles-fuse \
+            --install-deps-from=flathub \
+            --mirror-screenshots-url=https://dl.flathub.org/media \
+            --compose-url-policy=full \
+            --repo="$GITHUB_WORKSPACE/repo" \
+            "$GITHUB_WORKSPACE/builddir" \
+            "$GITHUB_WORKSPACE/flatpak/io.github.matheotaku4.quark.yml"
+
+      - name: Lint du dossier de build
+        run: |
+          flatpak run --command=flatpak-builder-lint org.flatpak.Builder \
+            builddir "$GITHUB_WORKSPACE/builddir"
+
+      - name: Lint du dépôt OSTree
+        run: |
+          flatpak run --command=flatpak-builder-lint org.flatpak.Builder \
+            repo "$GITHUB_WORKSPACE/repo"

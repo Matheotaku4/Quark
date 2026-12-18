@@ -5,6 +5,9 @@
   <summary>Lightweight game launcher for Linux</summary>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT</project_license>
+  <developer id="io.github.matheotaku4">
+    <name>Matheotaku4</name>
+  </developer>
   <description>
     <p>
       Quark gathers local games and your Epic Games, GOG and itch.io libraries
@@ -15,15 +18,68 @@
       Quark has no server and sends no telemetry. Store credentials stay in a
       local private file.
     </p>
+    <ul>
+      <li>Launch Steam, Epic Games, GOG and itch.io games from one library.</li>
+      <li>Follow play time, notes, screenshots and achievements for each game.</li>
+      <li>Back up saves with Ludusavi and sync cloud saves.</li>
+      <li>Manage Proton runtimes, Wine prefixes, mods and game artwork.</li>
+      <li>Play with a gamepad in Big Picture mode, including on Steam Deck.</li>
+    </ul>
+    <p>
+      The interface is available in English, French, Spanish, German,
+      Portuguese and Russian.
+    </p>
   </description>
   <launchable type="desktop-id">io.github.matheotaku4.quark.desktop</launchable>
   <url type="homepage">https://github.com/Matheotaku4/Quark</url>
   <url type="bugtracker">https://github.com/Matheotaku4/Quark/issues</url>
-  <developer id="io.github.matheotaku4">
-    <name>Matheotaku4</name>
-  </developer>
+  <url type="vcs-browser">https://github.com/Matheotaku4/Quark</url>
+  <url type="help">https://github.com/Matheotaku4/Quark/wiki</url>
   <content_rating type="oars-1.1"/>
+  <supports>
+    <control>keyboard</control>
+    <control>pointing</control>
+    <control>gamepad</control>
+  </supports>
+  <branding>
+    <color type="primary" scheme_preference="light">#2f9bff</color>
+    <color type="primary" scheme_preference="dark">#1b6ac4</color>
+  </branding>
+  <screenshots>
+    <screenshot type="default">
+      <image type="source">https://raw.githubusercontent.com/Matheotaku4/Quark/0fc58b160ca4f671077e80e1c9d408106ddace00/assets/screenshots/en/home.png</image>
+      <caption>Home screen with recently played games</caption>
+    </screenshot>
+    <screenshot>
+      <image type="source">https://raw.githubusercontent.com/Matheotaku4/Quark/0fc58b160ca4f671077e80e1c9d408106ddace00/assets/screenshots/en/bigpicture.png</image>
+      <caption>Big Picture mode with gamepad navigation</caption>
+    </screenshot>
+    <screenshot>
+      <image type="source">https://raw.githubusercontent.com/Matheotaku4/Quark/0fc58b160ca4f671077e80e1c9d408106ddace00/assets/screenshots/en/store.png</image>
+      <caption>Steam store browser</caption>
+    </screenshot>
+    <screenshot>
+      <image type="source">https://raw.githubusercontent.com/Matheotaku4/Quark/0fc58b160ca4f671077e80e1c9d408106ddace00/assets/screenshots/en/settings-appearance.png</image>
+      <caption>Themes and appearance settings</caption>
+    </screenshot>
+    <screenshot>
+      <image type="source">https://raw.githubusercontent.com/Matheotaku4/Quark/0fc58b160ca4f671077e80e1c9d408106ddace00/assets/screenshots/en/settings-defaults.png</image>
+      <caption>Default launch and configuration options</caption>
+    </screenshot>
+  </screenshots>
   <releases>
-    <release version="3.1.1" date="2026-12-13"/>
+    <release version="3.4.0" date="2026-12-16">
+      <url type="details">https://github.com/Matheotaku4/Quark/releases/tag/v3.4.0</url>
+      <description>
+        <p>Quark 3.4.0 adds cloud saves, a health check and mod updates.</p>
+        <ul>
+          <li>Restore cloud save snapshots and browse the sync journal.</li>
+          <li>Find settings with search and the Ctrl+K palette.</li>
+          <li>Check configuration, runtimes and prefixes at startup.</li>
+          <li>Check and apply mod updates from Thunderstore, GameBanana and Nexus.</li>
+          <li>Turn off automatic Steam import without restarting Quark.</li>
+        </ul>
+      </description>
+    </release>
   </releases>
 </component>

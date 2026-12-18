@@ -1,0 +1,825 @@
+//! Bibliothèque : chargement, sauvegarde, migrations et filtres.
+
+use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+use std::path::PathBuf;
+
+use super::game::{Game, Installation};
+use super::now_ts;
+use super::paths::{config_dir, config_path, credentials_path, new_id, prefix_root};
+use super::settings::Settings;
+use super::types::{
+    DetailTab, GameGroup, GameStatus, GroupBy, HomeSort, LibrarySort, all_detail_tabs,
+    detect_ui_language,
+};
+
+impl Library {
+    /// Jeux récemment lancés, pour le sous-menu du tray : les entrées sans
+    /// exécutable ou dont toutes les éditions sont absentes ne sont pas
+    /// proposées.
+    pub fn recent_games(&self, limit: usize) -> Vec<&Game> {
+        let mut recent: Vec<&Game> = self
+            .games
+            .iter()
+            .filter(|game| game.last_played.is_some())
+            .filter(|game| !game.exe_missing())
+            .filter(|game| {
+                game.installations.is_empty()
+                    || game
+                        .installations
+                        .iter()
+                        .any(|installation| installation.installed)
+            })
+            .collect();
+        recent.sort_by(|a, b| {
+            b.last_played
+                .cmp(&a.last_played)
+                .then_with(|| a.name.cmp(&b.name))
+        });
+        recent.truncate(limit);
+        recent
+    }
+}
+
+/// Un enregistrement de boutique n'est « installé » que si son dossier est
+/// encore là : une désinstallation faite hors de Quark ne doit pas laisser une
+/// pastille « installé » sur une fiche vide.
+fn provider_record_installed(record: &crate::providers::ProviderGame) -> bool {
+    record
+        .install_path
+        .as_ref()
+        .is_none_or(|path| path.is_dir())
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Library {
+    pub games: Vec<Game>,
+    pub settings: Settings,
+    /// Installations des boutiques externes, séparées des fiches Quark.
+    pub provider_library: crate::providers::ProviderLibrary,
+    /// Erreur de chargement : la bibliothèque reste alors en lecture seule
+    /// pour ne jamais écraser un fichier illisible ou inaccessible.
+    #[serde(skip)]
+    pub load_error: Option<String>,
+}
+
+/// Nom de secours unique : une nouvelle corruption ne doit jamais écraser la
+/// copie de la précédente.
+fn unique_corrupt_path(base: &str) -> PathBuf {
+    let dir = config_dir();
+    let stamp = now_ts();
+    for attempt in 0..100 {
+        let name = if attempt == 0 {
+            format!("{base}.corrompu-{stamp}")
+        } else {
+            format!("{base}.corrompu-{stamp}-{attempt}")
+        };
+        let path = dir.join(name);
+        if !path.exists() {
+            return path;
+        }
+    }
+    dir.join(format!("{base}.corrompu-{stamp}-{}", std::process::id()))
+}
+
+/// Recopie les clés API des réglages vers `credentials.json`. Une clé vidée
+/// dans les réglages est retirée des identifiants au lieu d'y rester latente.
+pub(super) fn sync_credentials(
+    credentials: &mut crate::providers::credentials::Credentials,
+    settings: &Settings,
+) -> bool {
+    let mut changed = false;
+    for (value, stored) in [
+        (&settings.sgdb_api_key, &mut credentials.sgdb_api_key),
+        (&settings.rawg_api_key, &mut credentials.rawg_api_key),
+        (
+            &settings.igdb_client_secret,
+            &mut credentials.igdb_client_secret,
+        ),
+        (&settings.nexus_api_key, &mut credentials.nexus_api_key),
+    ] {
+        let value = value.trim();
+        if value.is_empty() {
+            changed |= stored.take().is_some();
+        } else if stored.as_deref() != Some(value) {
+            *stored = Some(value.to_string());
+            changed = true;
+        }
+    }
+    changed
+}
+
+impl Library {
+    /// Jeux visibles selon les filtres de l'accueil (genre, tag, statut).
+    pub fn filtered_ids(&self, sort: HomeSort) -> Vec<String> {
+        let settings = &self.settings;
+        self.home_ids(sort)
+            .into_iter()
+            .filter(|id| {
+                self.get(id).is_some_and(|game| {
+                    self.matches(
+                        game,
+                        &settings.home_genre,
+                        &settings.home_tag,
+                        settings.home_status,
+                    )
+                })
+            })
+            .collect()
+    }
+
+    pub fn load() -> Self {
+        let path = config_path();
+        let text = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                let mut library = Self::default();
+                library.settings.ui_language = detect_ui_language();
+                library.migrate_secrets();
+                return library;
+            }
+            Err(error) => {
+                let message = format!(
+                    "Bibliothèque illisible ({}) : {error}. Aucune sauvegarde ne sera faite pour ne pas écraser le fichier.",
+                    path.display()
+                );
+                eprintln!("[quark] {message}");
+                return Self {
+                    load_error: Some(message),
+                    ..Self::default()
+                };
+            }
+        };
+        match serde_json::from_str::<Library>(&text) {
+            Ok(mut lib) => {
+                let legacy_fields = [
+                    "saved_views",
+                    "saved_views_seeded",
+                    "steam_api_key",
+                    "steam_id64",
+                ]
+                .iter()
+                .any(|field| text.contains(&format!("\"{field}\"")));
+                lib.migrate_defaults();
+                lib.migrate_screenshot_tab();
+                lib.migrate_secrets();
+                if legacy_fields {
+                    // Réécrit tout de suite `config.json` sans les champs
+                    // retirés, au lieu d'attendre une modification quelconque.
+                    let _ = lib.save();
+                }
+                lib
+            }
+            Err(error) => {
+                let backup = unique_corrupt_path("config.json");
+                let _ = std::fs::copy(&path, &backup);
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ =
+                        std::fs::set_permissions(&backup, std::fs::Permissions::from_mode(0o600));
+                }
+                let message = format!(
+                    "Bibliothèque illisible ({}) : {error}. Copie conservée dans {}. Aucune sauvegarde ne sera faite pour ne pas écraser le fichier.",
+                    path.display(),
+                    backup.display()
+                );
+                eprintln!("[quark] {message}");
+                Self {
+                    load_error: Some(message),
+                    ..Self::default()
+                }
+            }
+        }
+    }
+
+    /// Ajoute l'onglet Captures aux configurations 2.8 qui utilisaient encore
+    /// la liste complète des onglets. La migration n'a lieu qu'une fois.
+    pub(super) fn migrate_screenshot_tab(&mut self) {
+        if self.settings.screenshots_tab_added {
+            return;
+        }
+        let old: Vec<DetailTab> = DetailTab::ALL
+            .into_iter()
+            .filter(|tab| *tab != DetailTab::Screenshots)
+            .collect();
+        if self.settings.default_tabs == old {
+            self.settings.default_tabs = all_detail_tabs();
+        }
+        for game in &mut self.games {
+            if game.tabs == old {
+                game.tabs = all_detail_tabs();
+            }
+        }
+        self.settings.screenshots_tab_added = true;
+    }
+
+    /// Déplace les anciens secrets de `config.json` vers `credentials.json`
+    /// (0600) puis recharge les secrets depuis ce fichier. Le fichier de
+    /// configuration ne les contient plus : ils sont ignorés à la sérialisation.
+    fn migrate_secrets(&mut self) {
+        let path = credentials_path();
+        let mut credentials = crate::providers::credentials::load(&path).unwrap_or_default();
+        let mut changed = false;
+        for (setting, stored) in [
+            (
+                &mut self.settings.sgdb_api_key,
+                &mut credentials.sgdb_api_key,
+            ),
+            (
+                &mut self.settings.rawg_api_key,
+                &mut credentials.rawg_api_key,
+            ),
+            (
+                &mut self.settings.igdb_client_secret,
+                &mut credentials.igdb_client_secret,
+            ),
+            (
+                &mut self.settings.nexus_api_key,
+                &mut credentials.nexus_api_key,
+            ),
+        ] {
+            let value = setting.trim().to_string();
+            if !value.is_empty() {
+                *stored = Some(value);
+                setting.clear();
+                changed = true;
+            }
+        }
+        if changed && crate::providers::credentials::save_atomic(&path, &credentials).is_err() {
+            eprintln!("[quark] impossible d'enregistrer les secrets dans credentials.json");
+        }
+        self.settings.sgdb_api_key = credentials.sgdb_api_key.unwrap_or_default();
+        self.settings.rawg_api_key = credentials.rawg_api_key.unwrap_or_default();
+        self.settings.igdb_client_secret = credentials.igdb_client_secret.unwrap_or_default();
+        self.settings.nexus_api_key = credentials.nexus_api_key.unwrap_or_default();
+    }
+
+    fn sync_secrets(&self) {
+        let path = credentials_path();
+        let mut credentials = crate::providers::credentials::load(&path).unwrap_or_default();
+        if sync_credentials(&mut credentials, &self.settings) {
+            let _ = crate::providers::credentials::save_atomic(&path, &credentials);
+        }
+    }
+
+    /// Écrit la configuration de façon durable : fichier temporaire, `fsync`,
+    /// puis renommage atomique. Un chargement en erreur rend la sauvegarde
+    /// impossible tant que l'utilisateur n'a pas réparé le fichier.
+    pub fn save(&mut self) -> Result<(), String> {
+        if let Some(error) = &self.load_error {
+            return Err(error.clone());
+        }
+        self.migrate_installations();
+        self.sync_secrets();
+        std::fs::create_dir_all(config_dir()).map_err(|e| e.to_string())?;
+        let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
+        let tmp = config_dir().join(format!(
+            "config.json.tmp-{}-{}-{}",
+            std::process::id(),
+            now_ts(),
+            new_id()
+        ));
+        let result = (|| -> Result<(), String> {
+            use std::io::Write as _;
+            let mut options = std::fs::OpenOptions::new();
+            options.create_new(true).write(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
+            let mut file = options.open(&tmp).map_err(|e| e.to_string())?;
+            file.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
+            file.sync_all().map_err(|e| e.to_string())?;
+            std::fs::rename(&tmp, config_path()).map_err(|e| e.to_string())?;
+            if let Ok(directory) = std::fs::File::open(config_dir()) {
+                let _ = directory.sync_all();
+            }
+            Ok(())
+        })();
+        if result.is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        result
+    }
+
+    /// Ancienne version : `settings.env` était appliqué à tous les lancements.
+    /// Les variables sont désormais recopiées dans chaque jeu, donc on les
+    /// verse une seule fois dans ceux qui n'en ont pas encore : le lancement
+    /// des jeux existants ne change pas.
+    pub fn migrate_defaults(&mut self) {
+        self.settings.migrate_save_root();
+        self.migrate_installations();
+        // 2.2.3 a brièvement installé une extension officielle par défaut.
+        // On la retire une fois pour que 2.2.4 parte d'une recherche vide.
+        const LEGACY_DEFAULT_SOURCE: &str = "https://raw.githubusercontent.com/Matheotaku4/Quark-sites-extension/main/quark-sites.json";
+        if !self.settings.extension_defaults_cleared {
+            self.settings
+                .extension_sources
+                .retain(|source| source != LEGACY_DEFAULT_SOURCE);
+            self.settings.extension_defaults_cleared = true;
+        }
+        // Toute configuration chargée depuis le disque appartient à un
+        // utilisateur existant : la mise à jour ne lui impose pas le parcours
+        // de bienvenue. Un fichier absent reste une installation neuve.
+        self.settings.onboarding_done = true;
+        // Le préfixe par défaut était appliqué à la volée à tous les jeux qui
+        // n'en avaient pas : changer le réglage déplaçait donc leurs saves.
+        // On le recopie une seule fois dans ces jeux ; ensuite le réglage ne
+        // concerne plus que les nouveaux jeux.
+        if !self.settings.prefix_defaults_migrated {
+            if let Some(prefix) = self
+                .settings
+                .default_prefix
+                .clone()
+                .filter(|prefix| !prefix.trim().is_empty())
+            {
+                for game in &mut self.games {
+                    let has_installation_prefix = game
+                        .active_installation()
+                        .and_then(|installation| installation.prefix.as_deref())
+                        .is_some_and(|prefix| !prefix.trim().is_empty());
+                    let has_game_prefix = game
+                        .prefix
+                        .as_deref()
+                        .is_some_and(|prefix| !prefix.trim().is_empty());
+                    if !has_game_prefix && !has_installation_prefix {
+                        game.prefix = Some(prefix.clone());
+                    }
+                }
+            }
+            self.settings.prefix_defaults_migrated = true;
+        }
+        // Anciennes installations : rattache une fiche fournisseur à la racine
+        // par défaut quand son chemin y est clairement contenu, pour que la
+        // désinstallation puisse vérifier la racine. Indépendant de
+        // `defaults_migrated`, déjà vrai dans les configurations récentes.
+        let root = self.settings.install_root();
+        for game in &mut self.provider_library.games {
+            if game.install_root.is_none()
+                && game
+                    .install_path
+                    .as_ref()
+                    .is_some_and(|path| path.starts_with(&root))
+            {
+                game.install_root = Some(root.clone());
+            }
+        }
+        if !self.settings.defaults_migrated {
+            if !self.settings.default_env.is_empty() {
+                for game in &mut self.games {
+                    if game.env.is_empty() {
+                        game.env = self.settings.default_env.clone();
+                    }
+                }
+            }
+            self.settings.defaults_migrated = true;
+        }
+        self.migrate_inheritance();
+    }
+
+    /// Passe les réglages de jeu au modèle d'héritage global → jeu.
+    ///
+    /// Une sauvegarde est écrite avant la première migration. Les valeurs qui
+    /// étaient égales au défaut global deviennent « héritées » ; les autres
+    /// restent personnalisées. Un jeu sans clé héritée garde exactement son
+    /// lancement précédent.
+    fn migrate_inheritance(&mut self) {
+        const CURRENT_SCHEMA: u32 = 2;
+        if self.settings.schema_version >= CURRENT_SCHEMA {
+            return;
+        }
+        let path = config_path();
+        if path.is_file() {
+            let backup = config_dir().join(format!(
+                "config.json.bak-{}-{}",
+                env!("CARGO_PKG_VERSION"),
+                now_ts()
+            ));
+            if let Err(error) = std::fs::copy(&path, &backup) {
+                eprintln!(
+                    "[quark] sauvegarde de configuration impossible ({}) : {error}",
+                    backup.display()
+                );
+            }
+        }
+        let settings = self.settings.clone();
+        for game in &mut self.games {
+            game.refresh_inherited(&settings);
+        }
+        self.settings.schema_version = CURRENT_SCHEMA;
+    }
+
+    /// Relie les fiches de boutique aux installations de la bibliothèque
+    /// unifiée. Idempotent : appelé au chargement et avant chaque sauvegarde.
+    pub fn migrate_installations(&mut self) {
+        for game in &mut self.games {
+            game.normalize_installations();
+            // Les versions précédentes ont pu enregistrer un préfixe
+            // `<jeu>-epic` encore vide alors que le dossier historique existe.
+            // On l'oublie pour retrouver les sauvegardes ; un préfixe déjà
+            // initialisé ou choisi à la main n'est jamais touché.
+            let legacy = prefix_root().join(&game.id);
+            if !legacy.join("drive_c").is_dir() {
+                continue;
+            }
+            for installation in &mut game.installations {
+                let auto = prefix_root().join(format!("{}-{}", game.id, installation.slug()));
+                if installation
+                    .prefix
+                    .as_deref()
+                    .is_some_and(|prefix| std::path::Path::new(prefix) == auto.as_path())
+                    && !auto.join("drive_c").is_dir()
+                {
+                    installation.prefix = None;
+                }
+            }
+            if let Some(active) = game.active_installation().cloned() {
+                let auto = prefix_root().join(format!("{}-{}", game.id, active.slug()));
+                if game
+                    .prefix
+                    .as_deref()
+                    .is_some_and(|prefix| std::path::Path::new(prefix) == auto.as_path())
+                    && !auto.join("drive_c").is_dir()
+                {
+                    game.prefix = None;
+                }
+            }
+        }
+        let records: Vec<crate::providers::ProviderGame> = self.provider_library.games.clone();
+        for record in records {
+            let Some(game_id) = record.quark_game_id.clone() else {
+                continue;
+            };
+            let Some(game) = self.get_mut(&game_id) else {
+                continue;
+            };
+            let installed = record.install_state == crate::providers::InstallState::Installed
+                && provider_record_installed(&record);
+            let installation = Installation {
+                id: format!(
+                    "{}:{}",
+                    match record.key.provider {
+                        crate::providers::Provider::Steam => "steam",
+                        crate::providers::Provider::Epic => "epic",
+                        crate::providers::Provider::Gog => "gog",
+                        crate::providers::Provider::Itch => "itch",
+                    },
+                    record.key.product_id
+                ),
+                provider: Some(record.key.provider),
+                product_id: Some(record.key.product_id.clone()),
+                label: record.title.clone(),
+                path: record
+                    .install_path
+                    .as_ref()
+                    .map(|path| path.display().to_string()),
+                exe: record
+                    .install_exe
+                    .as_ref()
+                    .map(|path| path.display().to_string())
+                    .unwrap_or_default(),
+                prefix: None,
+                save_path: record
+                    .custom_save_paths
+                    .first()
+                    .map(|path| path.display().to_string()),
+                save_sync_ts: None,
+                last_synced: record.last_synced,
+                installed,
+            };
+            game.upsert_installation(installation);
+            if game.exe.trim().is_empty() && !game.installations.is_empty() {
+                let active = game
+                    .active_installation()
+                    .map(|installation| (installation.exe.clone(), installation.prefix.clone()));
+                if let Some((exe, prefix)) = active {
+                    game.exe = exe;
+                    game.prefix = prefix;
+                }
+            }
+        }
+    }
+
+    /// Installation correspondant à une fiche de boutique, si elle existe.
+    pub fn installation_for_provider(
+        &self,
+        game_id: &str,
+        key: &crate::providers::ProviderGameKey,
+    ) -> Option<&Installation> {
+        self.get(game_id)?
+            .installations
+            .iter()
+            .find(|installation| {
+                installation.provider == Some(key.provider)
+                    && installation.product_id.as_deref() == Some(key.product_id.as_str())
+            })
+    }
+
+    /// Sélectionne l'édition d'une boutique après adoption ou installation.
+    pub fn activate_provider_installation(
+        &mut self,
+        game_id: &str,
+        key: &crate::providers::ProviderGameKey,
+    ) -> bool {
+        let Some(game) = self.get_mut(game_id) else {
+            return false;
+        };
+        let Some(id) = game
+            .installations
+            .iter()
+            .find(|installation| {
+                installation.provider == Some(key.provider)
+                    && installation.product_id.as_deref() == Some(key.product_id.as_str())
+            })
+            .map(|installation| installation.id.clone())
+        else {
+            return false;
+        };
+        game.activate_installation(&id)
+    }
+
+    pub fn installation_for_provider_mut(
+        &mut self,
+        game_id: &str,
+        key: &crate::providers::ProviderGameKey,
+    ) -> Option<&mut Installation> {
+        self.get_mut(game_id)?
+            .installations
+            .iter_mut()
+            .find(|installation| {
+                installation.provider == Some(key.provider)
+                    && installation.product_id.as_deref() == Some(key.product_id.as_str())
+            })
+    }
+
+    pub fn get(&self, id: &str) -> Option<&Game> {
+        self.games.iter().find(|g| g.id == id)
+    }
+
+    pub fn get_mut(&mut self, id: &str) -> Option<&mut Game> {
+        self.games.iter_mut().find(|g| g.id == id)
+    }
+
+    pub fn remove(&mut self, id: &str) {
+        self.games.retain(|g| g.id != id);
+    }
+
+    /// Jeux triés comme dans Steam : ordre alphabétique insensible à la casse.
+    pub fn sorted_ids(&self) -> Vec<String> {
+        self.sorted_ids_by(LibrarySort::Name)
+    }
+
+    /// Jeux triés selon la vue choisie. Contrairement à `home_ids`, cet ordre
+    /// sert aussi à la liste et à la grille de la bibliothèque.
+    pub fn sorted_ids_by(&self, sort: LibrarySort) -> Vec<String> {
+        let mut games: Vec<&Game> = self.games.iter().collect();
+        match sort {
+            LibrarySort::Name => games.sort_by_key(|game| game.name.to_lowercase()),
+            LibrarySort::Recent => games.sort_by_key(|game| {
+                (
+                    std::cmp::Reverse(game.last_played.unwrap_or(0)),
+                    std::cmp::Reverse(game.added_at),
+                )
+            }),
+            LibrarySort::Added => games.sort_by_key(|game| std::cmp::Reverse(game.added_at)),
+            LibrarySort::Playtime => {
+                games.sort_by_key(|game| std::cmp::Reverse(game.playtime_secs))
+            }
+            LibrarySort::Favorites => games
+                .sort_by_key(|game| (std::cmp::Reverse(game.favorite), game.name.to_lowercase())),
+        }
+        games.into_iter().map(|game| game.id.clone()).collect()
+    }
+
+    /// Répartit des identifiants déjà triés en groupes affichables.
+    pub fn grouped_ids(&self, ids: &[String], group_by: GroupBy) -> Vec<GameGroup> {
+        if group_by == GroupBy::None {
+            return vec![GameGroup {
+                key: "all".to_string(),
+                label: String::new(),
+                color: None,
+                ids: ids.to_vec(),
+                rank: 0,
+            }];
+        }
+        let mut groups: Vec<GameGroup> = Vec::new();
+        for id in ids {
+            let Some(game) = self.get(id) else {
+                continue;
+            };
+            let (key, label, color, rank) = match group_by {
+                GroupBy::None => unreachable!(),
+                GroupBy::Status => {
+                    let rank = GameStatus::COLUMNS
+                        .iter()
+                        .position(|status| *status == game.status)
+                        .unwrap_or(GameStatus::COLUMNS.len()) as i32;
+                    (
+                        format!("status-{}", game.status.label()),
+                        game.status.column_label().to_string(),
+                        (game.status != GameStatus::None).then(|| game.status.color()),
+                        rank,
+                    )
+                }
+                GroupBy::Store => {
+                    let (label, color, rank) = store_group(game);
+                    (format!("store-{label}"), label.to_string(), color, rank)
+                }
+                GroupBy::Genre => {
+                    let label = game
+                        .genres
+                        .iter()
+                        .map(|genre| genre.trim())
+                        .find(|genre| !genre.is_empty())
+                        .unwrap_or("Sans genre");
+                    let rank = if label == "Sans genre" { 1 } else { 0 };
+                    (format!("genre-{label}"), label.to_string(), None, rank)
+                }
+                GroupBy::Year => {
+                    let year = game
+                        .released
+                        .trim()
+                        .get(0..4)
+                        .and_then(|text| text.parse::<i32>().ok())
+                        .filter(|year| (1900..=2100).contains(year));
+                    match year {
+                        Some(year) => (format!("year-{year}"), year.to_string(), None, -year),
+                        None => (
+                            "year-unknown".to_string(),
+                            "Année inconnue".to_string(),
+                            None,
+                            i32::MAX,
+                        ),
+                    }
+                }
+            };
+            if let Some(group) = groups.iter_mut().find(|group| group.key == key) {
+                group.ids.push(id.clone());
+            } else {
+                groups.push(GameGroup {
+                    key,
+                    label,
+                    color,
+                    ids: vec![id.clone()],
+                    rank,
+                });
+            }
+        }
+        groups.sort_by(|a, b| {
+            a.rank
+                .cmp(&b.rank)
+                .then_with(|| a.label.to_lowercase().cmp(&b.label.to_lowercase()))
+        });
+        groups
+    }
+
+    /// Jeux du carrousel : les dernières sessions, de la plus récente à la
+    /// plus ancienne. Un jeu jamais lancé n'y a pas sa place.
+    pub fn recent_ids(&self, limit: usize) -> Vec<String> {
+        let mut games: Vec<&Game> = self
+            .games
+            .iter()
+            .filter(|game| game.last_played.is_some())
+            .collect();
+        games.sort_by(|a, b| {
+            let (Some(a_time), Some(b_time)) = (a.last_played, b.last_played) else {
+                return std::cmp::Ordering::Equal;
+            };
+            b_time
+                .cmp(&a_time)
+                .then_with(|| b.playtime_secs.cmp(&a.playtime_secs))
+        });
+        games
+            .into_iter()
+            .take(limit)
+            .map(|g| g.id.clone())
+            .collect()
+    }
+
+    /// Tags personnels de la bibliothèque, avec leur nombre de jeux.
+    pub fn all_tags(&self) -> Vec<(String, usize)> {
+        let mut tags: Vec<(String, usize)> = Vec::new();
+        for game in &self.games {
+            for tag in &game.tags {
+                let tag = tag.trim();
+                if tag.is_empty() {
+                    continue;
+                }
+                match tags
+                    .iter_mut()
+                    .find(|(name, _)| name.eq_ignore_ascii_case(tag))
+                {
+                    Some((_, count)) => *count += 1,
+                    None => tags.push((tag.to_string(), 1)),
+                }
+            }
+        }
+        tags.sort_by_key(|a| a.0.to_lowercase());
+        tags
+    }
+
+    /// Genres Steam pr\u{e9}sents dans la biblioth\u{e8}que, avec leur nombre de jeux.
+    pub fn all_genres(&self) -> Vec<(String, usize)> {
+        let mut genres: Vec<(String, usize)> = Vec::new();
+        for game in &self.games {
+            for genre in &game.genres {
+                let genre = genre.trim();
+                if genre.is_empty() {
+                    continue;
+                }
+                match genres
+                    .iter_mut()
+                    .find(|(name, _)| name.eq_ignore_ascii_case(genre))
+                {
+                    Some((_, count)) => *count += 1,
+                    None => genres.push((genre.to_string(), 1)),
+                }
+            }
+        }
+        genres.sort_by_key(|a| a.0.to_lowercase());
+        genres
+    }
+
+    /// Vrai si le jeu passe les filtres de genre, de tag et de statut.
+    pub fn matches(&self, game: &Game, genre: &str, tag: &str, status: GameStatus) -> bool {
+        let genre = genre.trim();
+        let tag = tag.trim();
+        if status != GameStatus::None && game.status != status {
+            return false;
+        }
+        if !genre.is_empty() && !game.genres.iter().any(|g| g.eq_ignore_ascii_case(genre)) {
+            return false;
+        }
+        if !tag.is_empty() && !game.tags.iter().any(|t| t.eq_ignore_ascii_case(tag)) {
+            return false;
+        }
+        true
+    }
+
+    /// Toute la bibliothèque, triée selon le choix de la page d'accueil.
+    pub fn home_ids(&self, sort: HomeSort) -> Vec<String> {
+        let mut games: Vec<&Game> = self.games.iter().collect();
+        match sort {
+            HomeSort::Recent => games.sort_by_key(|game| {
+                (
+                    std::cmp::Reverse(game.last_played.unwrap_or(0)),
+                    std::cmp::Reverse(game.added_at),
+                )
+            }),
+            HomeSort::Added => games.sort_by_key(|game| std::cmp::Reverse(game.added_at)),
+            HomeSort::Playtime => games.sort_by_key(|game| std::cmp::Reverse(game.playtime_secs)),
+            HomeSort::Favorites => games.sort_by_key(|game| {
+                (
+                    std::cmp::Reverse(game.favorite),
+                    std::cmp::Reverse(game.last_played.unwrap_or(0)),
+                    std::cmp::Reverse(game.added_at),
+                )
+            }),
+        }
+        games.into_iter().map(|g| g.id.clone()).collect()
+    }
+
+    /// Identifiants des jeux favoris, dans l'ordre de la dernière session.
+    pub fn favorite_ids(&self) -> Vec<String> {
+        let mut games: Vec<&Game> = self.games.iter().filter(|game| game.favorite).collect();
+        games.sort_by(|a, b| {
+            b.last_played
+                .unwrap_or(0)
+                .cmp(&a.last_played.unwrap_or(0))
+                .then_with(|| b.added_at.cmp(&a.added_at))
+        });
+        games.into_iter().map(|g| g.id.clone()).collect()
+    }
+}
+
+/// Groupe « boutique » d'un jeu : une édition locale, une seule boutique, ou
+/// « Plusieurs » quand le même jeu possède des éditions d'origines différentes.
+fn store_group(game: &Game) -> (&'static str, Option<(u8, u8, u8)>, i32) {
+    let mut sources = HashSet::new();
+    for installation in &game.installations {
+        sources.insert(installation.source_label());
+    }
+    let label = match sources.len() {
+        0 => "Locale",
+        1 => sources.into_iter().next().unwrap_or("Locale"),
+        _ => "Plusieurs",
+    };
+    let color = match label {
+        "Steam" => Some((0x1B, 0x6B, 0x93)),
+        "Epic Games" => Some((0x8A, 0x8F, 0x98)),
+        "GOG" => Some((0x8B, 0x5C, 0xF6)),
+        "Plusieurs" => Some((0xB8, 0x8A, 0x3E)),
+        _ => Some((0x6A, 0x70, 0x76)),
+    };
+    let rank = match label {
+        "Locale" => 0,
+        "Steam" => 1,
+        "Epic Games" => 2,
+        "GOG" => 3,
+        _ => 4,
+    };
+    (label, color, rank)
+}

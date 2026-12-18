@@ -162,7 +162,7 @@ jobs:
           cp "$binary" flatpak/quark
           cp assets/quark.png flatpak/io.github.matheotaku4.quark.png
           flatpak-builder --user --disable-rofiles-fuse --force-clean \
-            --repo=flatpak/repo flatpak/build-dir flatpak/io.github.matheotaku4.quark.yml
+            --repo=flatpak/repo flatpak/build-dir flatpak/io.github.matheotaku4.quark.bundle.yml
           flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo \
             flatpak/repo "quark-${{ steps.version.outputs.value }}-linux-x86_64.flatpak" \
             io.github.matheotaku4.quark

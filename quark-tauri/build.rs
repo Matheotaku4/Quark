@@ -84,6 +84,8 @@ fn main() {
             "patch_settings_raw",
             "perf_idle",
             "perf_report",
+            "ui_shot_ready",
+            "ui_shot_error",
             "pick_artwork",
             "pick_executable",
             "pick_folder",

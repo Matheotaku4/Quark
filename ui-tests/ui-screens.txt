@@ -1,0 +1,11 @@
+library
+library-grid
+game-history
+home
+mygames
+store
+settings-appearance
+settings-defaults
+add-dialog
+bigpicture
+empty-library
