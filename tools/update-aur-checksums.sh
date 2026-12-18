@@ -23,8 +23,8 @@ VERSION="$version" TAR_SHA="$tar_sha" LIC_SHA="$lic_sha" perl -0pi -e '
   s/(sha256sums=\(\n  \x27)[0-9a-f]{64}(\x27\n  \x27)[0-9a-f]{64}(\x27\n\))/${1}$ENV{TAR_SHA}${2}$ENV{LIC_SHA}${3}/;
 ' "$dir/PKGBUILD"
 VERSION="$version" TAR_SHA="$tar_sha" LIC_SHA="$lic_sha" perl -0pi -e '
-  s/^pkgver = .*$/pkgver = $ENV{VERSION}/m;
-  s/^pkgrel = .*$/pkgrel = 1/m;
+  s/^(\s*)pkgver = .*$/${1}pkgver = $ENV{VERSION}/m;
+  s/^(\s*)pkgrel = .*$/${1}pkgrel = 1/m;
   s/quark-[0-9]+\.[0-9]+\.[0-9]+-linux-x86_64\.tar\.gz/quark-$ENV{VERSION}-linux-x86_64.tar.gz/g;
   s/\/v[0-9]+\.[0-9]+\.[0-9]+\//\/v$ENV{VERSION}\//g;
   s/(sha256sums = )[0-9a-f]{64}(\n\tsha256sums = )[0-9a-f]{64}/$1$ENV{TAR_SHA}$2$ENV{LIC_SHA}/;

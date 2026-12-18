@@ -12,7 +12,7 @@ API key.
 
 <p align="center"><sub>Home: continue playing, browse the library, launch in one click.</sub></p>
 
-**Version 3.4.0** · **Linux x86_64** · **MIT licence**
+**Version 3.4.1** · **Linux x86_64** · **MIT licence**
 
 **Website:** [matheotaku4.github.io/Quark](https://matheotaku4.github.io/Quark/) ·
 **Documentation:** [GitHub Wiki](https://github.com/Matheotaku4/Quark/wiki) ·
@@ -34,6 +34,17 @@ Russian. Screenshots use English and Steam artwork.
 | ![Multi-site search grouped by extension site](docs/images/site-search-en.png) | ![General settings with theme choices](docs/images/settings-en.png) |
 | **First launch:** language, theme and startup page | **Home:** continue playing and browse the library |
 | ![Welcome guide](docs/images/onboarding-en.png) | ![Quark home page](docs/images/home-en.png) |
+
+## What's new in 3.4.1
+
+- **Packaging preparation.** The repository includes a source-based Flatpak
+  recipe ready for Flathub and a recipe for the AUR package `quark-bin`.
+  Neither package is published yet.
+- **Documentation and translations.** The README and Flatpak guide are cleaned
+  up, and unused translation keys are removed.
+- **Quality.** Reference screenshots now have an automated visual guard, and
+  the idle memory budget test matches the CI baseline. The Rust code is split
+  into modules by role, with the same commands.
 
 ## What's new in 3.4.0
 
@@ -74,28 +85,8 @@ Russian. Screenshots use English and Steam artwork.
   backups are cleaned up. Recomp downloads require a matching SHA-256. HTTP
   redirects are validated again. Screenshots are stored by game id,
   extension themes refresh at once, and dialogs are keyboard accessible.
-- **Epic cloud sync timeout.** The 45-second limit before launch now covers the
-  whole sync, conflict preview included, and cancels `epicdl` at the deadline.
-  Manual syncs keep a 10-minute cap.
-- **GOG playtime on private profiles.** Quark reads the account's authenticated
-  sessions first, which work when the public profile is hidden, with the public
-  profile page as fallback. An installed GOG or Epic game shows **Store
-  playtime** on its page.
-- **Custom CSS and profiles.** A test locks custom CSS out of imported and
-  exported profiles; the wiki notes that rules can load HTTPS images.
 - **3.x verification sheets.** `docs/verification/` now lists the manual checks
   for 3.1.5, 3.2.0, 3.3.0, 3.3.1, 3.3.2 and 3.4.0.
-
-## What's new in 3.3.2
-
-- **Epic cloud sync timeout.** The 45-second limit before launch covers the
-  whole sync, conflict preview included, and cancels `epicdl` at the deadline.
-- **GOG playtime on private profiles.** Quark reads authenticated account
-  sessions first, with the public profile as fallback, and shows **Store
-  playtime** on the page of an installed GOG or Epic game.
-- **Custom CSS and profiles.** Custom CSS stays out of exported and imported
-  profiles.
-  
 
 ## Features
 
@@ -266,27 +257,27 @@ open pages in your browser.
 
 ### AppImage
 
-Download `quark-3.4.0-linux-x86_64.AppImage` and its `.sha256` file from the
+Download `quark-3.4.1-linux-x86_64.AppImage` and its `.sha256` file from the
 [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
 verify and run it:
 
 ```bash
-sha256sum -c quark-3.4.0-linux-x86_64.AppImage.sha256
-chmod +x quark-3.4.0-linux-x86_64.AppImage
-./quark-3.4.0-linux-x86_64.AppImage
+sha256sum -c quark-3.4.1-linux-x86_64.AppImage.sha256
+chmod +x quark-3.4.1-linux-x86_64.AppImage
+./quark-3.4.1-linux-x86_64.AppImage
 ```
 
 Quark updates the AppImage in place from its update dialog, then restarts.
 
 ### Debian package
 
-Download `quark-3.4.0-linux-x86_64.deb` and its `.sha256` file from the
+Download `quark-3.4.1-linux-x86_64.deb` and its `.sha256` file from the
 [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
 verify and install it:
 
 ```bash
-sha256sum -c quark-3.4.0-linux-x86_64.deb.sha256
-sudo apt install ./quark-3.4.0-linux-x86_64.deb
+sha256sum -c quark-3.4.1-linux-x86_64.deb.sha256
+sudo apt install ./quark-3.4.1-linux-x86_64.deb
 quark
 ```
 
@@ -295,12 +286,12 @@ the new `.deb`. The in-app update is disabled for a system package.
 
 ### Flatpak
 
-Download `quark-3.4.0-linux-x86_64.flatpak` and its `.sha256` file, then verify
+Download `quark-3.4.1-linux-x86_64.flatpak` and its `.sha256` file, then verify
 and install it:
 
 ```bash
-sha256sum -c quark-3.4.0-linux-x86_64.flatpak.sha256
-flatpak install --user ./quark-3.4.0-linux-x86_64.flatpak
+sha256sum -c quark-3.4.1-linux-x86_64.flatpak.sha256
+flatpak install --user ./quark-3.4.1-linux-x86_64.flatpak
 flatpak run io.github.matheotaku4.quark
 ```
 
@@ -311,13 +302,13 @@ through `flatpak update`; the in-app update is disabled. Settings live under
 
 ### Release archive
 
-Download `quark-3.4.0-linux-x86_64.tar.gz` and its `.sha256` file from the
+Download `quark-3.4.1-linux-x86_64.tar.gz` and its `.sha256` file from the
 [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
 verify and unpack it:
 
 ```bash
-sha256sum -c quark-3.4.0-linux-x86_64.tar.gz.sha256
-tar -xzf quark-3.4.0-linux-x86_64.tar.gz
+sha256sum -c quark-3.4.1-linux-x86_64.tar.gz.sha256
+tar -xzf quark-3.4.1-linux-x86_64.tar.gz
 ./quark/quark
 ```
 

@@ -11,7 +11,7 @@ soumise**. La soumission reste à faire par le mainteneur.
   `quark-tauri/Cargo.lock` pour un build hors ligne.
 - `flathub.json` : architectures publiées (`x86_64` seulement pour l'instant).
 - `io.github.matheotaku4.quark.metainfo.xml` : fiche du magasin (description,
-  captures anglaises, notes de version 3.4.0).
+  captures anglaises, notes de version 3.4.1).
 - `io.github.matheotaku4.quark.desktop` et `assets/quark.png` : lanceur et icône
   installés par la recette.
 - `io.github.matheotaku4.quark.bundle.yml` : ancien manifeste du bundle GitHub
@@ -98,11 +98,10 @@ Ne pas recopier le metainfo, le desktop ni l'icône dans le dépôt Flathub :
 Flathub exige des métadonnées intégrées en amont. La PR de soumission ne
 contient que le manifeste, `cargo-sources.json` et `flathub.json`, à la racine.
 
-Les pins actuels pointent sur des commits de la branche de PR #52
-(`feat/ui-guard-and-aur`), pas encore fusionnée dans `main`. Avant d'ouvrir la
-PR Flathub, fusionner #52 dans `main`, puis ré-épingler les URLs des captures et
-le commit source sur des commits de `main` (ou vérifier que les hash restent
-accessibles) et relancer `./tools/check-flatpak.sh`.
+Les URLs des captures et le commit source sont épinglés sur des commits de
+`main`, et `./tools/check-flatpak.sh` passe. Après toute modification du
+metainfo, du desktop ou du code, refaire les commits B et P décrits ci-dessus,
+puis relancer `./tools/check-flatpak.sh`.
 
 1. Forker `flathub/flathub` sans cocher « Copy the master branch only ».
 2. Créer une branche depuis `new-pr` : `git checkout -b quark new-pr`.

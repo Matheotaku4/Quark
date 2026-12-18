@@ -395,8 +395,6 @@ I18N.ru = Object.assign(I18N.ru || {}, {
     "x.updates": "Обновления",
     "x.view": "Вид",
     "x.add": "Добавить игру",
-    "x.soon": "Вскоре",
-    "x.soonBody": "Этот экран появится в следующей партии порта.",
     "x.sessions": "Сеансы",
     "x.allStatuses": "Все статусы",
     "x.allGenres": "Все жанры",
