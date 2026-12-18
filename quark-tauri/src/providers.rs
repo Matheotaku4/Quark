@@ -1687,7 +1687,7 @@ pub async fn provider_install(
                 );
             }
             if settings.notify_install_done {
-                super::notify_desktop(
+                super::window::notify_desktop(
                     &app,
                     &quark::i18n::tr(if repair {
                         "Réparation terminée"

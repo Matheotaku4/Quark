@@ -1,0 +1,56 @@
+# Maintainer: Matheo <matheobeucler1@gmail.com>
+
+pkgname=quark-bin
+pkgver=3.4.0
+pkgrel=1
+pkgdesc="Lightweight game launcher for Linux with Epic Games, GOG and itch.io support"
+arch=('x86_64')
+url="https://github.com/Matheotaku4/Quark"
+license=('MIT')
+depends=(
+  'cairo'
+  'dbus'
+  'gcc-libs'
+  'gdk-pixbuf2'
+  'glib2'
+  'glibc'
+  'gtk3'
+  'hicolor-icon-theme'
+  'libcap'
+  'libsoup3'
+  'systemd-libs'
+  'wayland'
+  'webkit2gtk-4.1'
+)
+optdepends=(
+  'gamescope: gamescope compositor (resolution, FSR, HDR, VRR)'
+  'gamemode: GameMode (gamemoderun)'
+  'mangohud: MangoHud overlay'
+  'umu-launcher: umu-launcher runtime'
+  'ludusavi: save backups (AUR)'
+  'gst-plugins-good: inline trailers (HLS demuxer)'
+  'gst-libav: inline trailers (H.264 decoder)'
+  'libpulse: trailer volume slider (pactl)'
+)
+provides=('quark')
+conflicts=('quark' 'quark-git')
+source=(
+  "quark-${pkgver}-linux-x86_64.tar.gz::${url}/releases/download/v${pkgver}/quark-${pkgver}-linux-x86_64.tar.gz"
+  "LICENSE::https://raw.githubusercontent.com/Matheotaku4/Quark/v${pkgver}/LICENSE"
+)
+sha256sums=(
+  '1a4192238b7e6d0cdee64eb80e2282a62edbf67bcb73c28b3625e24615ceaa7f'
+  'a6efc91b3311f091838d344baac14cfb9ee46d46f17ac622f190f757e2e3a88b'
+)
+
+check() {
+  "$srcdir/quark/quark" --version | grep -qx "Quark $pkgver"
+}
+
+package() {
+  install -Dm755 "$srcdir/quark/quark" "$pkgdir/usr/bin/quark"
+  install -Dm644 "$srcdir/quark/quark.desktop" "$pkgdir/usr/share/applications/quark.desktop"
+  install -Dm644 "$srcdir/quark/quark.png" "$pkgdir/usr/share/icons/hicolor/512x512/apps/quark.png"
+  install -Dm644 "$srcdir/quark/README.md" "$pkgdir/usr/share/doc/$pkgname/README.md"
+  install -Dm644 "$srcdir/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

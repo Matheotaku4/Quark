@@ -91,7 +91,7 @@ test("la recherche de réglages est cherchable dans les réglages et la palette"
 });
 
 test("l'import automatique Steam est désactivable et oublie les jeux retirés", () => {
-  const config = read("src/config.rs");
+  const config = read("src/config/settings.rs");
   const providers = read("quark-tauri/src/providers.rs");
   const main = read("quark-tauri/src/main.rs");
   const app = read("quark-tauri/ui/app.js");

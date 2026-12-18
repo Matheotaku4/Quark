@@ -510,6 +510,7 @@ async function boot() {
   wireSideResize();
   wireVisibility();
   app.data = await invoke("bootstrap_data");
+  if (app.data.uiShot) prepareUiShot(app.data);
   Object.assign(app.cfg, await invoke("get_settings_raw"));
   setRunning(app.data.running);
   applySettings();
@@ -521,6 +522,7 @@ async function boot() {
   app.tab = defaultDetailTab(game(app.sel));
   renderAll();
   if (app.data.perfProbe) { runPerfProbe(); return; }
+  if (app.data.uiShot) { runUiShot(app.data.uiShot); return; }
   invoke("health_check").then((report) => {
     if (!report) return;
     app.health = report;

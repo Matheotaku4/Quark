@@ -458,7 +458,7 @@ pub(crate) fn after_session_saves(app: &AppHandle, state: &AppState, id: &str, n
             ),
             Err(error) => format!("{} · {error}", game.name),
         };
-        super::notify_desktop(&app, &quark::i18n::tr("Sauvegarde prête"), &detail);
+        super::window::notify_desktop(&app, &quark::i18n::tr("Sauvegarde prête"), &detail);
     });
 }
 

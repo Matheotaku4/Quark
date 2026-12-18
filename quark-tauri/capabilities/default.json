@@ -44,6 +44,8 @@
     "allow-screenshot-open",
     "allow-perf-idle",
     "allow-perf-report",
+    "allow-ui-shot-ready",
+    "allow-ui-shot-error",
     "allow-game-link-rawg",
     "allow-game-resolve-igdb",
     "allow-game-metadata-fetch",

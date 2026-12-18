@@ -1,0 +1,84 @@
+name: visual
+
+# Captures de référence de l'interface figée : chaque écran clé est rendu dans
+# un affichage X virtuel puis comparé à ui-tests/reference/ui/.
+# Pour régénérer les références : lancer ce workflow manuellement avec update
+# coché, télécharger l'artefact ui-references et committer les PNG.
+on:
+  push:
+    branches: ["main", "release/**"]
+  pull_request:
+    branches: ["main", "release/**"]
+  workflow_dispatch:
+    inputs:
+      update:
+        description: "Régénérer ui-tests/reference/ui (artefact ui-references)"
+        type: boolean
+        default: false
+
+concurrency:
+  group: visual-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  captures:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+
+      - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
+
+      - name: Dépendances système Tauri et captures
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config libwebkit2gtk-4.1-dev libgtk-3-dev \
+            librsvg2-dev libssl-dev libayatana-appindicator3-dev libudev-dev \
+            libsodium-dev cmake libgl1-mesa-dri xvfb xauth x11-apps xkb-data dbus-x11
+
+      - name: Compilation
+        run: cargo build --locked --manifest-path quark-tauri/Cargo.toml
+
+      - name: Captures de référence
+        env:
+          UI_SHOT_UPDATE: ${{ inputs.update }}
+        run: |
+          args=(--binary quark-tauri/target/debug/quark-tauri)
+          if [[ "$UI_SHOT_UPDATE" == "true" ]]; then args+=(--update); fi
+          ./tools/ui-screenshots.sh "${args[@]}"
+
+      - name: Pillow pour les captures Flathub
+        run: |
+          python3 -m pip install --user 'pillow>=10,<13' || {
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends python3-pil
+          }
+
+      - name: Captures anglaises pour Flathub
+        run: ./tools/flathub-screenshots.sh --binary quark-tauri/target/debug/quark-tauri
+
+      - name: Captures et écarts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ui-shots
+          path: artifacts/ui-shots
+          if-no-files-found: ignore
+
+      - name: Captures anglaises
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: store-screenshots
+          path: assets/screenshots/en
+          if-no-files-found: ignore
+
+      - name: Références mises à jour
+        if: ${{ inputs.update }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ui-references
+          path: ui-tests/reference/ui

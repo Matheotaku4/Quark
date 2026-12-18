@@ -424,6 +424,12 @@ cargo test --locked
 cargo build --release --manifest-path quark-tauri/Cargo.toml --locked
 ./tools/perf-budget.sh quark-tauri/target/release/quark-tauri
 
+# Captures de référence de l'interface (références dans ui-tests/reference/ui/)
+cargo build --locked --manifest-path quark-tauri/Cargo.toml
+./tools/ui-screenshots.sh --binary quark-tauri/target/debug/quark-tauri
+# Après une modification visuelle approuvée :
+# ./tools/ui-screenshots.sh --update --only <écran>
+
 cd quark-tauri
 cargo fmt --check
 cargo clippy --all-targets --locked -- -D warnings
