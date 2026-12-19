@@ -1,25 +1,20 @@
-# Quark 3.4.1 — Packaging, documentation and maintenance
+# Quark 3.4.2 — AstralGames search fix
 
 <!-- release-gallery:start -->
 <!-- release-gallery:end -->
 
-## What's new in 3.4.1
+## What's new in 3.4.2
 
-Quark 3.4.1 keeps the 3.4.0 features and prepares the next packages.
+Quark 3.4.2 fixes AstralGames site search, which returned no result after the
+site changed its search action.
 
-- **Flatpak preparation:** the repository includes a source-based Flatpak
-  recipe ready for Flathub, with AppStream metadata, five re-pinned English
-  screenshots and a local and CI check script. Quark is not published on
-  Flathub yet.
-- **AUR preparation:** the repository includes a `quark-bin` AUR recipe,
-  checksums tooling and installation notes. The package is not published on
-  the AUR yet.
-- **Documentation:** the README version history and the Flatpak guide are
-  cleaned up. The README no longer repeats 3.3.2 items in the 3.4.0 section.
-- **Translations:** unused interface keys are removed from the six language
-  catalogues, and the **What's new** dialog now describes 3.4.1.
-- **Quality:** reference screenshots now have an automated visual guard, the
-  Rust code is split into modules by role with the same commands, and the idle
-  memory budget test matches the CI baseline.
+- **Automatic search action discovery:** Quark reads the current Next.js action
+  ID from the AstralGames JavaScript files, caches it, and retries once after a
+  site deployment instead of depending on a fixed ID.
+- **Browser-like requests:** AstralGames requests now send a browser
+  User-Agent, Accept-Language, Origin and Referer headers, because the site is
+  behind Cloudflare. The existing timeout and URL validation are unchanged.
+- **Same result format:** AstralGames results keep their title, link, detail
+  and cover fields.
 
-No user-facing behaviour change is expected in this maintenance release.
+No other user-facing behaviour changes in this release.

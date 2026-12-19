@@ -24,6 +24,12 @@ repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
 | **First launch** | **Home** |
 | ![Welcome guide](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/onboarding-en.png) | ![Quark home](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/home-en.png) |
 
+## What's new in 3.4.2
+
+- **AstralGames search fixed.** Quark reads the current search action from the
+  site's JavaScript files, caches it, sends browser headers and retries once
+  after a site deployment.
+
 ## What's new in 3.4.1
 
 - **Packaging preparation.** The repository includes a source-based Flatpak

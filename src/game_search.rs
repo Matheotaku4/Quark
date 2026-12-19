@@ -12,6 +12,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 /// Un site déclaré par une extension.
@@ -525,13 +526,230 @@ fn parse_anker(text: &str) -> Result<Vec<SiteHit>, String> {
 }
 
 // ---------------------------------------------------------------------------
-// AstralGames (résultats rendus par le lecteur Jina)
+// AstralGames (résultats rendus par Next.js)
 // ---------------------------------------------------------------------------
 
-const ASTRAL_SEARCH_ACTION: &str = "602df744916efa21adc18a657f93057bc489bb7f6e";
+const ASTRAL_ORIGIN: &str = "https://astralgames.net";
+const ASTRAL_SEARCH_URL: &str = "https://astralgames.net/search";
+// Cloudflare protège le site : les requêtes prennent les en-têtes d'un
+// navigateur, comme pour AnkerGames.
+const ASTRAL_USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+const ASTRAL_ACCEPT_LANGUAGE: &str = "en-US,en;q=0.9";
+// L'identifiant de l'action serveur change à chaque déploiement du site. Il est
+// relu dans les chunks JavaScript de la page de recherche, puis gardé en cache.
+// Cette valeur ne sert que de repli si la lecture échoue.
+const ASTRAL_SEARCH_ACTION_FALLBACK: &str = "60e8fdb341dbe49acaed72c181bc2b9b1b94a70d03";
+const ASTRAL_CHUNK_LIMIT: usize = 48;
+static ASTRAL_ACTION: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+
+fn astral_action_cache() -> &'static Mutex<Option<String>> {
+    ASTRAL_ACTION.get_or_init(|| Mutex::new(None))
+}
+
+fn astral_cached_action() -> Option<String> {
+    astral_action_cache()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .clone()
+}
+
+fn astral_cache_action(action: &str) {
+    *astral_action_cache()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner()) = Some(action.to_string());
+}
+
+fn astral_clear_action() {
+    *astral_action_cache()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner()) = None;
+}
+
+/// Ajoute les en-têtes d'un navigateur et le délai d'attente commun aux
+/// requêtes AstralGames.
+fn astral_request(
+    request: reqwest::blocking::RequestBuilder,
+    accept: &str,
+    query: &str,
+) -> reqwest::blocking::RequestBuilder {
+    request
+        .header(reqwest::header::USER_AGENT, ASTRAL_USER_AGENT)
+        .header(reqwest::header::ACCEPT, accept)
+        .header(reqwest::header::ACCEPT_LANGUAGE, ASTRAL_ACCEPT_LANGUAGE)
+        .header(reqwest::header::ORIGIN, ASTRAL_ORIGIN)
+        .header(
+            reqwest::header::REFERER,
+            format!("{ASTRAL_ORIGIN}/search?q={}", urlencode(query)),
+        )
+        .header(
+            "sec-ch-ua",
+            "\"Chromium\";v=\"131\", \"Google Chrome\";v=\"131\", \"Not_A Brand\";v=\"24\"",
+        )
+        .header("sec-ch-ua-mobile", "?0")
+        .header("sec-ch-ua-platform", "\"Linux\"")
+        .timeout(Duration::from_secs(22))
+}
+
+fn astral_get(url: &str, accept: &str, query: &str) -> Result<String, String> {
+    let response = astral_request(public_http().get(url), accept, query)
+        .send()
+        .map_err(|_| "AstralGames injoignable".to_string())?;
+    if !response.status().is_success() {
+        return Err(format!(
+            "AstralGames a refusé la recherche (HTTP {})",
+            response.status().as_u16()
+        ));
+    }
+    crate::net::text(response, crate::net::MAX_HTML, "AstralGames")
+}
+
+/// Envoie la recherche Next.js. `Ok(None)` signale une action expirée : le site
+/// a répondu 404 ou n'a renvoyé aucun jeu.
+fn astral_post(
+    target: &reqwest::Url,
+    action: &str,
+    body: &str,
+    query: &str,
+) -> Result<Option<Vec<SiteHit>>, String> {
+    let request = public_http()
+        .post(target.clone())
+        .header("Next-Action", action)
+        .header(reqwest::header::CONTENT_TYPE, "text/plain;charset=UTF-8")
+        .header("Sec-Fetch-Site", "same-origin")
+        .header("Sec-Fetch-Mode", "cors")
+        .header("Sec-Fetch-Dest", "empty")
+        .body(body.to_string());
+    let response = astral_request(request, "text/x-component", query)
+        .send()
+        .map_err(|_| "AstralGames injoignable".to_string())?;
+    let status = response.status();
+    if status == reqwest::StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    if !status.is_success() {
+        return Err(format!(
+            "AstralGames a refusé la recherche (HTTP {})",
+            status.as_u16()
+        ));
+    }
+    let text = crate::net::text(response, crate::net::MAX_HTML, "AstralGames")?;
+    let hits = parse_astral_rsc(&text);
+    Ok((!hits.is_empty()).then_some(hits))
+}
+
+/// Lit l'identifiant dans `createServerReference("<id>", ..., "searchGames")`.
+fn parse_astral_action(text: &str) -> Option<String> {
+    const CALL: &str = "createServerReference";
+    let mut search_start = 0;
+    while let Some(offset) = text[search_start..].find(CALL) {
+        let start = search_start + offset;
+        let after = &text[start + CALL.len()..];
+        let mut limit = after.len().min(400);
+        while limit > 0 && !after.is_char_boundary(limit) {
+            limit -= 1;
+        }
+        if let Some(next) = after[..limit].find(CALL) {
+            limit = next;
+        }
+        let window = &after[..limit];
+        if window.contains("searchGames") {
+            let candidate = window.split(['"', '\'']).nth(1).unwrap_or_default();
+            if (32..=64).contains(&candidate.len())
+                && candidate.bytes().all(|byte| byte.is_ascii_hexdigit())
+            {
+                return Some(candidate.to_string());
+            }
+        }
+        search_start = start + CALL.len();
+    }
+    None
+}
+
+/// Chemins des scripts Next.js cités par la page de recherche, chunk de
+/// recherche en tête.
+fn parse_astral_chunks(html: &str) -> Vec<String> {
+    let base = reqwest::Url::parse(ASTRAL_ORIGIN).expect("adresse fixe");
+    let mut urls = Vec::new();
+    let mut seen = HashSet::new();
+    let mut rest = html;
+    while let Some(position) = rest.find("/_next/static/") {
+        let candidate = &rest[position..];
+        let end = candidate
+            .find(|character: char| {
+                matches!(
+                    character,
+                    '"' | '\''
+                        | ')'
+                        | '('
+                        | '<'
+                        | '>'
+                        | ' '
+                        | '\n'
+                        | '\r'
+                        | '\t'
+                        | '\\'
+                        | ','
+                        | ';'
+                )
+            })
+            .unwrap_or(candidate.len());
+        let raw = &candidate[..end];
+        rest = &candidate[end.max(1)..];
+        let path = raw.split(['?', '#']).next().unwrap_or(raw);
+        if !path.ends_with(".js") || path.len() > 300 {
+            continue;
+        }
+        let Ok(url) = base.join(path) else {
+            continue;
+        };
+        if url.scheme() != "https"
+            || url.host_str() != Some("astralgames.net")
+            || url.as_str().len() > 2048
+        {
+            continue;
+        }
+        if seen.insert(url.to_string()) {
+            urls.push(url.to_string());
+        }
+    }
+    urls.sort_by_key(|url| !url.to_ascii_lowercase().contains("search"));
+    urls.truncate(ASTRAL_CHUNK_LIMIT);
+    urls
+}
+
+/// Relit l'identifiant courant dans la page de recherche et ses scripts.
+fn discover_astral_action(query: &str) -> Option<String> {
+    let page_url = format!("{ASTRAL_SEARCH_URL}?q={}", urlencode(query));
+    crate::net::validate_public_https(&page_url, false).ok()?;
+    let html = astral_get(
+        &page_url,
+        "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        query,
+    )
+    .ok()?;
+    if let Some(action) = parse_astral_action(&html) {
+        return Some(action);
+    }
+    for script_url in parse_astral_chunks(&html) {
+        if crate::net::validate_public_https(&script_url, false).is_err() {
+            continue;
+        }
+        let Ok(script) = astral_get(
+            &script_url,
+            "application/javascript,text/javascript,*/*;q=0.1",
+            query,
+        ) else {
+            continue;
+        };
+        if let Some(action) = parse_astral_action(&script) {
+            return Some(action);
+        }
+    }
+    None
+}
 
 fn search_astral(query: &str) -> Result<Vec<SiteHit>, String> {
-    let mut target = reqwest::Url::parse("https://astralgames.net/search")
+    let mut target = reqwest::Url::parse(ASTRAL_SEARCH_URL)
         .map_err(|_| "adresse AstralGames invalide".to_string())?;
     target.query_pairs_mut().append_pair("q", query);
     let body = serde_json::json!([
@@ -545,24 +763,28 @@ fn search_astral(query: &str) -> Result<Vec<SiteHit>, String> {
         }
     ])
     .to_string();
-    let response = public_http()
-        .post(target)
-        .header("Next-Action", ASTRAL_SEARCH_ACTION)
-        .header(reqwest::header::CONTENT_TYPE, "text/plain;charset=UTF-8")
-        .header(reqwest::header::ACCEPT, "text/x-component")
-        .body(body)
-        .timeout(Duration::from_secs(22))
-        .send()
-        .map_err(|_| "AstralGames injoignable".to_string())?;
-    if !response.status().is_success() {
-        return Err("AstralGames a refusé la recherche (action expirée)".to_string());
+    let first_action = astral_cached_action()
+        .or_else(|| discover_astral_action(query))
+        .unwrap_or_else(|| ASTRAL_SEARCH_ACTION_FALLBACK.to_string());
+    match astral_post(&target, &first_action, &body, query) {
+        Ok(Some(hits)) => {
+            astral_cache_action(&first_action);
+            return Ok(hits);
+        }
+        Ok(None) => astral_clear_action(),
+        Err(error) => return Err(error),
     }
-    let text = crate::net::text(response, crate::net::MAX_HTML, "AstralGames")?;
-    let hits = parse_astral_rsc(&text);
-    if hits.is_empty() {
-        return Err("AstralGames a refusé la recherche (action expirée)".to_string());
+    // L'action a expiré : on relit les chunks et on réessaie une seule fois
+    // avec l'identifiant trouvé.
+    let retry_action =
+        discover_astral_action(query).unwrap_or_else(|| ASTRAL_SEARCH_ACTION_FALLBACK.to_string());
+    if retry_action != first_action
+        && let Ok(Some(hits)) = astral_post(&target, &retry_action, &body, query)
+    {
+        astral_cache_action(&retry_action);
+        return Ok(hits);
     }
-    Ok(hits)
+    Err("AstralGames a refusé la recherche (action expirée)".to_string())
 }
 
 fn parse_astral_rsc(text: &str) -> Vec<SiteHit> {
@@ -1497,6 +1719,86 @@ mod tests {
         assert_eq!(json, r#"{"q":"a\"b&c"}"#);
         let parsed: Value = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed["q"].as_str(), Some("a\"b&c"));
+    }
+
+    #[test]
+    fn astral_relit_l_action_dans_les_chunks() {
+        // Ordre réel du chunk : une autre action précède celle de searchGames.
+        let chunk = r#"...,54622,e=>{"use strict";var a=e.i(95187);let t=(0,a.createServerReference)("4018a532cd291d2d0b469019bbf9d20bd8c8bf6e6e",a.callServer,void 0,a.findSourceMapURL,"searchCollections");e.s(["searchCollections",0,t])},937183,e=>{"use strict";var a=e.i(95187);let t=(0,a.createServerReference)("60e8fdb341dbe49acaed72c181bc2b9b1b94a70d03",a.callServer,void 0,a.findSourceMapURL,"searchGames");e.s(["searchGames",0,t])},374363,e=>{"use strict"}"#;
+        assert_eq!(
+            parse_astral_action(chunk).as_deref(),
+            Some("60e8fdb341dbe49acaed72c181bc2b9b1b94a70d03")
+        );
+        let reverse = r#"t=(0,a.createServerReference)("60e8fdb341dbe49acaed72c181bc2b9b1b94a70d03",a.callServer,void 0,a.findSourceMapURL,"searchGames");let u=(0,a.createServerReference)("4018a532cd291d2d0b469019bbf9d20bd8c8bf6e6e",a.callServer,void 0,a.findSourceMapURL,"searchCollections")"#;
+        assert_eq!(
+            parse_astral_action(reverse).as_deref(),
+            Some("60e8fdb341dbe49acaed72c181bc2b9b1b94a70d03")
+        );
+        let old = r#"t=(0,a.createServerReference)("602df744916efa21adc18a657f93057bc489bb7f6e",a.callServer,void 0,a.findSourceMapURL,"searchGames")"#;
+        assert_eq!(
+            parse_astral_action(old).as_deref(),
+            Some("602df744916efa21adc18a657f93057bc489bb7f6e")
+        );
+        assert_eq!(
+            parse_astral_action(
+                r#"t=(0,a.createServerReference)("4018a532cd291d2d0b469019bbf9d20bd8c8bf6e6e",a.callServer,void 0,a.findSourceMapURL,"searchCollections")"#
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn astral_lit_les_chunks_de_la_page_de_recherche() {
+        let html = r#"<script src="/_next/static/chunks/07q-wby6olnhm.js"></script>
+          <script src="/_next/static/chunks/36z_gr8lta-w_.js"></script>
+          <link href="/_next/static/chunks/00q-x7pjnid1f.css" rel="stylesheet">
+          <script src="/_next/static/chunks/search-page.js?dpl=1"></script>"#;
+        let chunks = parse_astral_chunks(html);
+        assert_eq!(chunks.len(), 3);
+        assert_eq!(
+            chunks[0],
+            "https://astralgames.net/_next/static/chunks/search-page.js"
+        );
+        assert!(chunks.iter().all(|url| url.ends_with(".js")));
+        assert!(
+            chunks
+                .iter()
+                .all(|url| url.starts_with("https://astralgames.net/_next/static/chunks/"))
+        );
+    }
+
+    #[test]
+    fn astral_envoie_les_entetes_d_un_navigateur() {
+        let target = reqwest::Url::parse("https://astralgames.net/search?q=balatro").unwrap();
+        let request = astral_request(
+            public_http().post(target).header("Next-Action", "abc"),
+            "text/x-component",
+            "balatro",
+        )
+        .build()
+        .expect("requête AstralGames");
+        assert_eq!(
+            request.headers()[reqwest::header::ORIGIN],
+            "https://astralgames.net"
+        );
+        assert_eq!(
+            request.headers()[reqwest::header::REFERER],
+            "https://astralgames.net/search?q=balatro"
+        );
+        assert_eq!(
+            request.headers()[reqwest::header::ACCEPT_LANGUAGE],
+            "en-US,en;q=0.9"
+        );
+        assert_eq!(
+            request.headers()[reqwest::header::ACCEPT],
+            "text/x-component"
+        );
+        assert!(
+            request.headers()[reqwest::header::USER_AGENT]
+                .to_str()
+                .unwrap()
+                .starts_with("Mozilla/5.0")
+        );
     }
 
     #[test]
