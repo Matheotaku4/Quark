@@ -1,5 +1,3 @@
-# Recette Flathub de Quark : compilation complète depuis la source, hors ligne.
-# Le bundle GitHub utilise flatpak/io.github.matheotaku4.quark.bundle.yml.
 app-id: io.github.matheotaku4.quark
 runtime: org.gnome.Platform
 runtime-version: "51"
@@ -8,12 +6,8 @@ sdk-extensions:
   - org.freedesktop.Sdk.Extension.rust-stable
 command: quark
 finish-args:
-  # Quark lit les bibliothèques, les préfixes Wine et les jeux installés sur
-  # l'hôte, y compris hors du dossier personnel (disques externes).
   - --filesystem=host
-  # Manettes (événements d'entrée) et accès GPU pour les jeux.
   - --device=all
-  # Boutiques, métadonnées, mises à jour et synchronisation cloud.
   - --share=network
   - --share=ipc
   - --socket=wayland
@@ -28,8 +22,6 @@ modules:
     buildsystem: simple
     build-options:
       env:
-        # Le dépôt cargo-sources.json écrit le vendor et sa configuration dans
-        # /run/build/quark/cargo, le dossier de build de ce module.
         CARGO_HOME: /run/build/quark/cargo
         CARGO_NET_OFFLINE: "true"
     build-commands:
