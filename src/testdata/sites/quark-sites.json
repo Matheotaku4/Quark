@@ -1,0 +1,449 @@
+{
+  "schemaVersion": 1,
+  "id": "quark-sites",
+  "name": "Sites Quark",
+  "version": "2.0.0",
+  "description": "Huit sites de recherche pour Quark, entièrement décrits par des drivers génériques (json, html et flow).",
+  "homepage": "https://github.com/Matheotaku4/Quark",
+  "sites": [
+    {
+      "id": "gamebounty",
+      "label": "GameBounty",
+      "host": "gamebounty.st",
+      "searchUrl": "https://gamebounty.st/search?q={query}",
+      "driver": "json",
+      "request": {
+        "method": "GET",
+        "url": "https://gamebounty.st/api/v1/search?q={query}",
+        "headers": {
+          "Accept": "application/json",
+          "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        }
+      },
+      "list": "data.results",
+      "title": "title",
+      "url": "https://gamebounty.st/{slug}",
+      "detail": [
+        "{size_human}",
+        "{version}"
+      ],
+      "cover": [
+        "library_capsule",
+        "banner"
+      ],
+      "limit": 8,
+      "dedupe": true
+    },
+    {
+      "id": "ankergames",
+      "label": "AnkerGames",
+      "host": "ankergames.net",
+      "searchUrl": "https://ankergames.net/search?q={query}",
+      "driver": "flow",
+      "limit": 8,
+      "steps": [
+        {
+          "type": "request",
+          "method": "GET",
+          "url": "https://ankergames.net/api/v1/games?search={queryUrl}&limit=8",
+          "headers": {
+            "Accept": "application/json",
+            "Origin": "https://ankergames.net",
+            "Referer": "https://ankergames.net/search",
+            "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+          },
+          "save": "response",
+          "optional": true
+        },
+        {
+          "type": "extract",
+          "input": "response",
+          "pattern": "\"data\"\\s*:\\s*\\[\\s*\\]",
+          "save": "empty",
+          "optional": true
+        },
+        {
+          "type": "if",
+          "present": "empty",
+          "then": [
+            {
+              "type": "request",
+              "method": "GET",
+              "url": "https://ankergames.net/api/v1/games?search={queryWordUrl}&limit=8",
+              "headers": {
+                "Accept": "application/json",
+                "Origin": "https://ankergames.net",
+                "Referer": "https://ankergames.net/search",
+                "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+              },
+              "save": "response",
+              "optional": true
+            }
+          ]
+        }
+      ],
+      "parse": {
+        "source": "response",
+        "format": "json",
+        "list": "data",
+        "title": "title",
+        "url": "https://ankergames.net/game/{slug}",
+        "detail": [
+          "{size_gb} Go",
+          "{version.label}"
+        ],
+        "cover": [
+          "cover",
+          "poster"
+        ],
+        "limit": 8,
+        "dedupe": true
+      }
+    },
+    {
+      "id": "astralgames",
+      "label": "AstralGames",
+      "host": "astralgames.net",
+      "searchUrl": "https://astralgames.net/search?q={query}",
+      "driver": "flow",
+      "limit": 12,
+      "cache": [
+        "action"
+      ],
+      "steps": [
+        {
+          "type": "repeat",
+          "times": 2,
+          "until": {
+            "present": "valid"
+          },
+          "steps": [
+            {
+              "type": "if",
+              "missing": "action",
+              "then": [
+                {
+                  "type": "request",
+                  "method": "GET",
+                  "url": "https://astralgames.net/search?q={queryUrl}",
+                  "headers": {
+                    "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+                    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                    "Accept-Language": "en-US,en;q=0.9",
+                    "Origin": "https://astralgames.net",
+                    "Referer": "https://astralgames.net/search?q={queryUrl}",
+                    "sec-ch-ua": "\"Chromium\";v=\"131\", \"Google Chrome\";v=\"131\", \"Not_A Brand\";v=\"24\"",
+                    "sec-ch-ua-mobile": "?0",
+                    "sec-ch-ua-platform": "\"Linux\""
+                  },
+                  "save": "page",
+                  "optional": true
+                },
+                {
+                  "type": "extract",
+                  "input": "page",
+                  "pattern": "createServerReference\\)\\(\"([0-9a-f]{32,64})\"[^)]*\"searchGames\"",
+                  "group": 1,
+                  "save": "action",
+                  "optional": true
+                },
+                {
+                  "type": "if",
+                  "missing": "action",
+                  "then": [
+                    {
+                      "type": "find_urls",
+                      "input": "page",
+                      "pattern": "/_next/static/[A-Za-z0-9_./-]+\\.js",
+                      "base": "https://astralgames.net",
+                      "host": "astralgames.net",
+                      "prefer": "search",
+                      "limit": 48,
+                      "save": "chunks"
+                    },
+                    {
+                      "type": "foreach",
+                      "input": "chunks",
+                      "bind": "chunk",
+                      "stop": "action",
+                      "steps": [
+                        {
+                          "type": "request",
+                          "method": "GET",
+                          "url": "{chunk}",
+                          "headers": {
+                            "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+                            "Accept": "application/javascript,text/javascript,*/*;q=0.1",
+                            "Accept-Language": "en-US,en;q=0.9",
+                            "Origin": "https://astralgames.net",
+                            "Referer": "https://astralgames.net/search?q={queryUrl}",
+                            "sec-ch-ua": "\"Chromium\";v=\"131\", \"Google Chrome\";v=\"131\", \"Not_A Brand\";v=\"24\"",
+                            "sec-ch-ua-mobile": "?0",
+                            "sec-ch-ua-platform": "\"Linux\""
+                          },
+                          "save": "script",
+                          "optional": true
+                        },
+                        {
+                          "type": "extract",
+                          "input": "script",
+                          "pattern": "createServerReference\\)\\(\"([0-9a-f]{32,64})\"[^)]*\"searchGames\"",
+                          "group": 1,
+                          "save": "action",
+                          "optional": true
+                        }
+                      ]
+                    },
+                    {
+                      "type": "if",
+                      "missing": "action",
+                      "then": [
+                        {
+                          "type": "set",
+                          "var": "action",
+                          "value": "60e8fdb341dbe49acaed72c181bc2b9b1b94a70d03"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "unset",
+              "var": "valid"
+            },
+            {
+              "type": "request",
+              "method": "POST",
+              "url": "https://astralgames.net/search?q={queryUrl}",
+              "headers": {
+                "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+                "Accept": "text/x-component",
+                "Accept-Language": "en-US,en;q=0.9",
+                "Origin": "https://astralgames.net",
+                "Referer": "https://astralgames.net/search?q={queryUrl}",
+                "Next-Action": "{action}",
+                "Content-Type": "text/plain;charset=UTF-8",
+                "Sec-Fetch-Site": "same-origin",
+                "Sec-Fetch-Mode": "cors",
+                "Sec-Fetch-Dest": "empty",
+                "sec-ch-ua": "\"Chromium\";v=\"131\", \"Google Chrome\";v=\"131\", \"Not_A Brand\";v=\"24\"",
+                "sec-ch-ua-mobile": "?0",
+                "sec-ch-ua-platform": "\"Linux\""
+              },
+              "body": "[\"{queryJson}\",{\"page\":1,\"limit\":12,\"sortBy\":\"relevance\",\"timeframe\":\"all\",\"tier\":null}]",
+              "save": "response",
+              "allowStatus": [
+                404
+              ]
+            },
+            {
+              "type": "extract",
+              "input": "response",
+              "pattern": "\"games\"\\s*:\\s*\\[",
+              "save": "valid",
+              "optional": true
+            },
+            {
+              "type": "if",
+              "missing": "valid",
+              "then": [
+                {
+                  "type": "unset",
+                  "var": "action"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "if",
+          "missing": "valid",
+          "then": [
+            {
+              "type": "fail",
+              "message": "AstralGames a refusé la recherche (action expirée)"
+            }
+          ]
+        }
+      ],
+      "parse": {
+        "source": "response",
+        "format": "json",
+        "lines": {
+          "prefix": "1:"
+        },
+        "list": "games",
+        "title": "name",
+        "url": "https://astralgames.net/game/{slug}",
+        "detail": [
+          "{file_size}",
+          "Build {build_id}"
+        ],
+        "cover": [
+          "image"
+        ],
+        "limit": 12,
+        "dedupe": true
+      }
+    },
+    {
+      "id": "kryoto",
+      "label": "Kryoto",
+      "host": "kryo.to",
+      "searchUrl": "https://kryo.to/catalog?q={query}",
+      "driver": "json",
+      "request": {
+        "method": "GET",
+        "url": "https://kryo.to/api/games/search?q={query}",
+        "headers": {
+          "Accept": "application/json"
+        }
+      },
+      "list": "results",
+      "title": "title",
+      "url": "https://kryo.to/game/{slug}",
+      "detail": [
+        "{developer}",
+        "{year}"
+      ],
+      "cover": [
+        "cover_vertical",
+        "cover"
+      ],
+      "limit": 8,
+      "dedupe": true
+    },
+    {
+      "id": "onlinefix",
+      "label": "Online-Fix",
+      "host": "online-fix.me",
+      "searchUrl": "https://online-fix.me/index.php?do=search&subaction=search&story={query}",
+      "driver": "html",
+      "request": {
+        "method": "GET",
+        "url": "https://online-fix.me/index.php?do=search&subaction=search&story={query}",
+        "headers": {
+          "Accept": "text/html"
+        },
+        "encoding": "windows-1251"
+      },
+      "items": "div.article.clr",
+      "title": {
+        "selector": "h2.title"
+      },
+      "url": {
+        "selector": "a.big-link",
+        "attr": "href"
+      },
+      "cover": {
+        "selector": "img",
+        "attr": "data-src"
+      },
+      "limit": 8,
+      "dedupe": true
+    },
+    {
+      "id": "scenecat",
+      "label": "scene.cat",
+      "host": "scene.cat",
+      "searchUrl": "https://scene.cat/?q={query}",
+      "driver": "html",
+      "request": {
+        "method": "GET",
+        "url": "https://scene.cat/?q={query}",
+        "headers": {
+          "Accept": "text/html"
+        },
+        "blocked": [
+          {
+            "contains": "Just a moment",
+            "message": "scene.cat demande une vérification dans un navigateur"
+          },
+          {
+            "contains": "cf_chl_opt",
+            "message": "scene.cat demande une vérification dans un navigateur"
+          }
+        ]
+      },
+      "items": "div.release-row",
+      "title": {
+        "selector": ".release-name",
+        "attr": "title"
+      },
+      "url": {
+        "selector": "div.release-row",
+        "attr": "id",
+        "stripPrefix": "release-",
+        "template": "https://scene.cat/release/{value}"
+      },
+      "detail": [
+        {
+          "selector": ".text-zinc-400.font-normal"
+        },
+        {
+          "selector": "[data-size]",
+          "attr": "data-size",
+          "format": "bytes"
+        }
+      ],
+      "cover": {
+        "selector": ".metadata-cover img",
+        "attr": "src"
+      },
+      "limit": 8,
+      "dedupe": true
+    },
+    {
+      "id": "arkona",
+      "label": "Arkona",
+      "host": "arkona.dev",
+      "searchUrl": "https://arkona.dev/?q={query}",
+      "driver": "json",
+      "request": {
+        "method": "GET",
+        "url": "https://arkona.dev/api/v1/releases?q={query}&limit=20",
+        "headers": {
+          "Accept": "application/json"
+        }
+      },
+      "list": "releases",
+      "title": "name",
+      "url": "https://arkona.dev/release/{name}",
+      "detail": [
+        "{source}",
+        "{group}"
+      ],
+      "cover": [
+        "cover_url"
+      ],
+      "limit": 20,
+      "dedupe": true
+    },
+    {
+      "id": "zeigames",
+      "label": "ZeiGames",
+      "host": "zeigames.com",
+      "searchUrl": "https://zeigames.com/search/?q={query}",
+      "driver": "html",
+      "request": {
+        "method": "GET",
+        "url": "https://zeigames.com/search/?q={query}",
+        "headers": {
+          "Accept": "text/html"
+        }
+      },
+      "items": "a[data-linktype=\"link\"]",
+      "title": {
+        "selector": "a"
+      },
+      "url": {
+        "selector": "a",
+        "attr": "href"
+      },
+      "limit": 20,
+      "dedupe": true
+    }
+  ]
+}

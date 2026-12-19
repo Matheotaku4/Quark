@@ -9,8 +9,8 @@ Do not modify the Quark source code. Do not add executable code to the
 extension. The extension is data only.
 
 The manifest may describe any public HTTPS site, including sites Quark has
-never seen. Use the generic `json` or `html` driver and describe how to read
-the site yourself. A manifest can also declare metadata providers (images,
+never seen. Use the generic `json`, `html` or `flow` driver and describe how to
+read the site yourself. A manifest can also declare metadata providers (images,
 descriptions or ratings) instead of, or in addition to, search sites.
 
 ## Preconditions
@@ -36,8 +36,8 @@ git init -b main
 ## Step 2 — Write the manifest
 
 Create `/tmp/quark-search-extension/quark-extension.json`. Replace the example
-site with the site the user asked for. If the site is unknown to Quark, keep
-the generic `html` or `json` driver.
+site with the site the user asked for. Always use a generic `json`, `html` or
+`flow` driver.
 
 ```json
 {
@@ -66,12 +66,17 @@ the generic `html` or `json` driver.
 }
 ```
 
-The generic drivers are the only ones you need for a new site:
+The generic drivers are the only ones that exist:
 
 - `json` for an API: provide `request`, `list`, `title`, `url`, and optionally
-  `detail`, `cover`, `limit`.
+  `detail`, `cover`, `limit`, `dedupe`.
 - `html` for a page: provide `request`, `items`, `title`, `url`, and optionally
-  `detail`, `cover`, `limit`.
+  `detail`, `cover`, `limit`, `dedupe`. Add `"format": "bytes"` to a field to
+  display a byte count.
+- `flow` for a multi-step search (token in a page/script, retry, fallback):
+  provide `steps` and `parse` with `"format": "json"` or `"format": "html"`.
+  Steps are `request`, `extract`, `find_urls`, `foreach`, `if`, `repeat`, `set`,
+  `unset` and `fail`. Use `cache` for variables kept between searches.
 
 Full field examples are in [`README.md`](README.md).
 
@@ -139,8 +144,8 @@ for site in sites:
         errors.append(f"searchUrl must use HTTPS for {sid}")
     if parsed.hostname in {"localhost", "127.0.0.1", "::1"}:
         errors.append(f"private host for {sid}")
-    if site.get("driver") not in {"json", "html"}:
-        errors.append(f"driver must be json or html for {sid}")
+    if site.get("driver") not in {"json", "html", "flow"}:
+        errors.append(f"driver must be json, html or flow for {sid}")
 if errors:
     print("\n".join(errors))
     sys.exit(1)
@@ -210,8 +215,13 @@ Quark test: site visible, search works
 - A manifest is rejected entirely if one site is invalid.
 - Two installed extensions cannot share the same `id`.
 - The manifest is capped at 256 KiB.
-- Headers allowed in a `request`: `Accept`, `Accept-Language`, `Content-Type`,
-  `User-Agent`, `Referer`, `Origin`, `Next-Action`, `X-Requested-With`.
+- Headers allowed in a `request`: `Accept`, `Accept-Language`, `Cache-Control`,
+  `Content-Type`, `Next-Action`, `Origin`, `Pragma`, `Referer`, `Sec-CH-UA`,
+  `Sec-CH-UA-Mobile`, `Sec-CH-UA-Platform`, `Sec-Fetch-Dest`, `Sec-Fetch-Mode`,
+  `Sec-Fetch-Site`, `User-Agent`, `X-Requested-With`.
+- A `flow` has at most 64 steps, 6 nesting levels, 8 cached variables and
+  `regex` patterns of at most 512 characters. Each `request` step uses the same
+  HTTPS-public and header rules as `json` and `html`.
 - Cookies, `Authorization` and arbitrary headers are rejected.
 - Do not point a request at `localhost`, a private IP, or a non-HTTPS URL.
 - Do not add JavaScript, shell scripts, binaries or install hooks to the

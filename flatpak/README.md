@@ -11,7 +11,7 @@ soumise**. La soumission reste à faire par le mainteneur.
   `quark-tauri/Cargo.lock` pour un build hors ligne.
 - `flathub.json` : architectures publiées (`x86_64` seulement pour l'instant).
 - `io.github.matheotaku4.quark.metainfo.xml` : fiche du magasin (description,
-  captures anglaises, notes de version 3.4.2).
+  captures anglaises, notes de version 3.5.0).
 - `io.github.matheotaku4.quark.desktop` et `assets/quark.png` : lanceur et icône
   installés par la recette.
 - `io.github.matheotaku4.quark.bundle.yml` : ancien manifeste du bundle GitHub

@@ -40,9 +40,25 @@ const listLayout = () => { app.cfg.view = "list"; applySettings(); };
 /// une capture, donc aucun écart si le CDN Steam change ou répond mal.
 function uiShotPoster(item) {
   const hue = (Number(item.appId) * 47) % 360;
-  const letter = esc(((item.name || "?").trim().charAt(0) || "?").toUpperCase());
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 460 215"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="hsl(${hue} 55% 38%)"/><stop offset="1" stop-color="hsl(${(hue + 60) % 360} 60% 22%)"/></linearGradient></defs><rect width="460" height="215" fill="url(#g)"/><text x="50%" y="62%" text-anchor="middle" font-family="sans-serif" font-weight="700" font-size="84" fill="rgba(255,255,255,0.35)">${letter}</text></svg>`;
-  return `data:image/svg+xml,${encodeURIComponent(svg)}`;
+  const letter = ((item.name || "?").trim().charAt(0) || "?").toUpperCase();
+  // Canvas plutôt qu'un SVG en image : le texte SVG dépend des polices du
+  // système et WebKitGTK 2.52 ne le dessine plus dans les images de fond.
+  // Le canevas utilise la police Archivo embarquée, identique partout.
+  const canvas = document.createElement("canvas");
+  canvas.width = 460;
+  canvas.height = 215;
+  const ctx = canvas.getContext("2d");
+  const gradient = ctx.createLinearGradient(0, 0, 460, 215);
+  gradient.addColorStop(0, `hsl(${hue} 55% 38%)`);
+  gradient.addColorStop(1, `hsl(${(hue + 60) % 360} 60% 22%)`);
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, 460, 215);
+  ctx.font = "700 84px Archivo, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "alphabetic";
+  ctx.fillStyle = "rgba(255,255,255,0.35)";
+  ctx.fillText(letter, 230, 133);
+  return canvas.toDataURL("image/png");
 }
 const settleOverview = async (demoGame) => {
   if (demoGame) await Promise.allSettled([loadRecommendations(demoGame), loadExtendedMetadata(demoGame)]);
@@ -82,6 +98,9 @@ const UI_SHOT_SCENARIOS = {
     setView("mygames");
   },
   "store": async () => {
+    // Attend la police embarquée pour que les affiches de démonstration
+    // soient identiques sur toutes les machines.
+    try { await document.fonts.load("700 84px Archivo"); } catch (_) {}
     const page = await invoke("store_load");
     if (page) {
       const paint = (list) => (list || []).map((item) => ({ ...item, artworkUrl: uiShotPoster(item) }));

@@ -9,10 +9,17 @@ function sorted(values) {
   return [...values].sort();
 }
 
+function sourceFiles(directory) {
+  return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+    if (entry.isDirectory()) return sourceFiles(new URL(`${entry.name}/`, directory));
+    return entry.name.endsWith(".rs") ? [new URL(entry.name, directory)] : [];
+  });
+}
+
 function commandNames() {
   const names = new Set();
-  for (const file of readdirSync(sourceDir).filter((name) => name.endsWith(".rs"))) {
-    const source = readFileSync(new URL(file, sourceDir), "utf8");
+  for (const file of sourceFiles(sourceDir)) {
+    const source = readFileSync(file, "utf8");
     const pattern = /#\[tauri::command\]\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+([A-Za-z0-9_]+)/g;
     for (const match of source.matchAll(pattern)) names.add(match[1]);
   }

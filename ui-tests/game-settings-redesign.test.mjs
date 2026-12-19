@@ -1,12 +1,22 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync, statSync } from "node:fs";
 
 const root = new URL("../", import.meta.url);
 const gameSettings = readFileSync(new URL("quark-tauri/ui/game-settings.js", root), "utf8");
 const dialogs = readFileSync(new URL("quark-tauri/ui/dialogs.js", root), "utf8");
 const settingsUi = readFileSync(new URL("quark-tauri/ui/settings.js", root), "utf8");
-const features = readFileSync(new URL("quark-tauri/src/features.rs", root), "utf8");
+function readSource(relative) {
+  const url = new URL(relative, root);
+  if (statSync(url).isFile()) return readFileSync(url, "utf8");
+  const directory = new URL(`${relative.replace(/\/$/, "")}/`, root);
+  return readdirSync(directory)
+    .filter((name) => name.endsWith(".rs"))
+    .sort()
+    .map((name) => readFileSync(new URL(name, directory), "utf8"))
+    .join("\n");
+}
+const features = readSource("quark-tauri/src/features");
 
 test("les backends Wine sont sélectionnables par jeu", () => {
   assert.match(gameSettings, /launch\.wine_sync\.esync/);

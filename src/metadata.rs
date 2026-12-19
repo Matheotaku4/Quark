@@ -251,12 +251,18 @@ mod tests {
         .unwrap();
         assert!(validate_provider(&provider).is_err());
 
-        let unknown: Result<ProviderDefinition, _> = serde_json::from_value(serde_json::json!({
-            "id": "x", "name": "X", "kind": "image", "driver": "ankergames"
-        }));
-        // Le lecteur existe mais n'est pas accepté pour un fournisseur.
-        let unknown = unknown.unwrap();
-        assert!(validate_provider(&unknown).is_err());
+        let flow = serde_json::from_value::<ProviderDefinition>(serde_json::json!({
+            "id": "x", "name": "X", "kind": "image", "driver": "flow",
+            "steps": [{"type": "request", "url": "https://example.org/search?q={query}", "save": "page"}],
+            "parse": {"format": "json", "source": "page", "list": "items", "title": "name", "url": "https://example.org/{slug}"}
+        }))
+        .unwrap();
+        // Le lecteur flow existe pour les sites mais n'est pas accepté pour un fournisseur.
+        assert!(
+            validate_provider(&flow)
+                .unwrap_err()
+                .contains("json ou html")
+        );
     }
 
     #[test]

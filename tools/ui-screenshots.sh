@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# Captures de référence de l'interface figée (écrans clés) et comparaison.
+# Captures de référence de l'interface figée (écrans clés) et comparaison portable.
 # Usage : tools/ui-screenshots.sh [--update] [--only <écran>] [--binary <chemin>] [binaire]
-# Sans --update, compare chaque capture à ui-tests/reference/ui/<écran>.png et
-# échoue au moindre écart (seuils : UI_SHOT_MAX_DIFF, UI_SHOT_CHANNEL_TOLERANCE).
-# La tolérance par canal absorbe le bruit du filtre SVG feTurbulence et le
-# lissage des icônes, qui varient de quelques niveaux entre deux machines
-# (écart maximal observé : 19 sur 255).
+# Sans --update, compare chaque capture à ui-tests/reference/ui/<écran>.png par
+# blocs de 24 px (moyenne RGB par bloc) : les petits écarts de lissage des polices
+# et des icônes entre machines disparaissent, un déplacement ou une couleur
+# changent les blocs concernés. Réglages : UI_SHOT_BLOCK, UI_SHOT_BLOCK_TOLERANCE,
+# UI_SHOT_MAX_BLOCKS, UI_SHOT_MAX_MEAN_DELTA. UI_SHOT_ENGINE=pixel rétablit la
+# comparaison pixel par pixel (UI_SHOT_MAX_DIFF, UI_SHOT_CHANNEL_TOLERANCE).
+# Avec --update, remplace les références (à committer après contrôle visuel).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -31,7 +33,7 @@ while [[ $# -gt 0 ]]; do
       binary="$2"
       shift 2
       ;;
-    -h|--help) sed -n '2,8p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
     -*) echo "Option inconnue : $1" >&2; exit 2 ;;
     *) binary="$1"; shift ;;
   esac
@@ -64,8 +66,17 @@ height="${UI_SHOT_HEIGHT:-860}"
 refs="${UI_SHOT_REFS:-ui-tests/reference/ui}"
 out="${UI_SHOT_OUT:-artifacts/ui-shots}"
 helper="tools/ui-shot-image.mjs"
+engine="${UI_SHOT_ENGINE:-portable}"
+if [[ "$engine" != "portable" && "$engine" != "pixel" ]]; then
+  echo "Moteur de comparaison inconnu : $engine (portable ou pixel)." >&2
+  exit 2
+fi
 max_diff="${UI_SHOT_MAX_DIFF:-0}"
 tolerance="${UI_SHOT_CHANNEL_TOLERANCE:-32}"
+block="${UI_SHOT_BLOCK:-24}"
+block_tolerance="${UI_SHOT_BLOCK_TOLERANCE:-24}"
+max_blocks="${UI_SHOT_MAX_BLOCKS:-0}"
+max_mean_delta="${UI_SHOT_MAX_MEAN_DELTA:-1.5}"
 mkdir -p "$out" "$refs"
 refs="$(cd "$refs" && pwd)"
 out="$(cd "$out" && pwd)"
@@ -194,7 +205,12 @@ for screen in "${SCREENS[@]}"; do
       else
         diff="$out/$screen.diff.png"
         rm -f "$diff"
-        if result="$(node "$helper" compare "$refs/$screen.png" "$png" "$diff" "$max_diff" "$tolerance" 2>&1)"; then
+        if [[ "$engine" == "portable" ]]; then
+          compare=(node "$helper" compare-portable "$refs/$screen.png" "$png" "$diff" "$block" "$block_tolerance" "$max_blocks" "$max_mean_delta")
+        else
+          compare=(node "$helper" compare "$refs/$screen.png" "$png" "$diff" "$max_diff" "$tolerance")
+        fi
+        if result="$("${compare[@]}" 2>&1)"; then
           echo "$screen : identique ($result)"
         else
           echo "$screen : écart — $result" >&2

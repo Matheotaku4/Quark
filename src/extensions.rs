@@ -536,7 +536,7 @@ pub fn refresh_source(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game_search::{JsonDriver, RequestSpec, SiteDriver};
+    use crate::game_search::{JsonDriver, RelevanceSpec, RequestSpec, SiteDriver};
     use std::collections::BTreeMap;
 
     fn builtin_site(id: &str) -> SiteDefinition {
@@ -545,7 +545,24 @@ mod tests {
             label: "GameBounty".to_string(),
             host: "gamebounty.st".to_string(),
             search_url: "https://gamebounty.st/search?q={query}".to_string(),
-            driver: SiteDriver::GameBounty,
+            driver: SiteDriver::Json(Box::new(JsonDriver {
+                request: RequestSpec {
+                    method: Default::default(),
+                    url: "https://gamebounty.st/api/v1/search?q={query}".to_string(),
+                    headers: BTreeMap::new(),
+                    body: None,
+                    encoding: Default::default(),
+                    blocked: Vec::new(),
+                },
+                list: "data.results".to_string(),
+                title: "title".to_string(),
+                url: "https://gamebounty.st/{slug}".to_string(),
+                detail: Vec::new(),
+                cover: Vec::new(),
+                limit: 8,
+                dedupe: true,
+            })),
+            relevance: RelevanceSpec::default(),
         }
     }
 
@@ -581,7 +598,7 @@ mod tests {
         let body = serde_json::to_vec(&manifest(vec![builtin_site("gamebounty")])).unwrap();
         let parsed = parse_manifest(&body).expect("manifeste valide");
         assert_eq!(parsed.sites.len(), 1);
-        assert_eq!(parsed.sites[0].driver, SiteDriver::GameBounty);
+        assert_eq!(parsed.sites[0].driver, builtin_site("gamebounty").driver);
     }
 
     #[test]
@@ -646,27 +663,14 @@ mod tests {
 
     #[test]
     fn un_driver_json_valide_est_accepte() {
-        let site = SiteDefinition {
-            id: "example".to_string(),
-            label: "Example".to_string(),
-            host: "example.com".to_string(),
-            search_url: "https://example.com/search?q={query}".to_string(),
-            driver: SiteDriver::Json(JsonDriver {
-                request: RequestSpec {
-                    method: Default::default(),
-                    url: "https://example.com/api?q={query}".to_string(),
-                    headers: BTreeMap::new(),
-                    body: None,
-                    encoding: Default::default(),
-                },
-                list: "data.results".to_string(),
-                title: "title".to_string(),
-                url: "https://example.com/game/{slug}".to_string(),
-                detail: Vec::new(),
-                cover: Vec::new(),
-                limit: 8,
-            }),
-        };
+        let mut site = builtin_site("example");
+        site.label = "Example".to_string();
+        site.host = "example.com".to_string();
+        site.search_url = "https://example.com/search?q={query}".to_string();
+        if let SiteDriver::Json(driver) = &mut site.driver {
+            driver.request.url = "https://example.com/api?q={query}".to_string();
+            driver.url = "https://example.com/game/{slug}".to_string();
+        }
         validate_manifest(&manifest(vec![site])).expect("driver json valide");
     }
     fn temp_dir(label: &str) -> std::path::PathBuf {
@@ -819,5 +823,32 @@ mod tests {
         let manifest = parse_manifest(bytes).expect("site generique accepte");
         assert_eq!(manifest.sites[0].id, "unknown-site");
         assert!(matches!(manifest.sites[0].driver, SiteDriver::Html(_)));
+    }
+
+    #[test]
+    fn un_site_avec_un_flux_valide_est_accepte() {
+        let bytes = br#"{
+            "schemaVersion": 1,
+            "id": "flow-sites",
+            "name": "Flow sites",
+            "version": "1.0.0",
+            "sites": [{
+                "id": "multi-etapes",
+                "label": "Multi etapes",
+                "host": "example.com",
+                "searchUrl": "https://example.com/search?q={query}",
+                "driver": "flow",
+                "steps": [
+                    {"type": "request", "url": "https://example.com/search?q={queryUrl}", "save": "page"},
+                    {"type": "extract", "input": "page", "pattern": "token=([a-z]+)", "group": 1, "save": "token", "optional": true}
+                ],
+                "parse": {
+                    "format": "json", "source": "page", "list": "items",
+                    "title": "name", "url": "https://example.com/{slug}"
+                }
+            }]
+        }"#;
+        let manifest = parse_manifest(bytes).expect("flux generique accepte");
+        assert!(matches!(manifest.sites[0].driver, SiteDriver::Flow(_)));
     }
 }

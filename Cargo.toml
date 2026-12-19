@@ -1,6 +1,6 @@
 [package]
 name = "quark"
-version = "3.4.2"
+version = "3.5.0"
 edition = "2024"
 rust-version = "1.89"
 license = "MIT"
@@ -34,3 +34,5 @@ minisign-verify = "0.3"
 # Notes de version GitHub : HTML déjà rendu, assaini avant l'interface.
 ammonia = "4"
 scraper = "0.29"
+# Motifs des drivers d'extension (actions de recherche, liens de scripts).
+regex = "1"

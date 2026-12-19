@@ -3,6 +3,58 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [3.5.0] - 2026-12-19
+
+### Ajouté
+
+- **Recherche de sites déclarative.** Trois drivers génériques remplacent les
+  drivers intégrés : `json` (chemins de champs et `lines.prefix`), `html`
+  (sélecteurs de liens, titres, détails et couvertures) et `flow` (étapes
+  déclaratives `request`, `extract`, `find_urls`, `foreach`, `if`, `repeat`,
+  `set`, `unset`, `fail`, cache mémoire par site et hôte, plafonds 64 étapes,
+  profondeur 6, regex 512 et 8 entrées de cache).
+- **Options génériques.** 16 en-têtes autorisés (dont `sec-ch-ua*`,
+  `sec-fetch-*`, `cache-control`, `pragma`), `blocked`, `dedupe` (activé par
+  défaut), `format: "bytes"`, `relevance {mode, aliases}`, `allowStatus` et
+  `optional`.
+- **Recette 3.4.2.** `docs/verification/3.4.2/README.md` documente les contrôles
+  de la release publiée (sommes, signatures, `--version`, lancement `--demo`)
+  et les contrôles manuels restants (comptes Epic/GOG, conflit cloud, succès et
+  temps de jeu GOG, session graphique réelle).
+
+### Modifié
+
+- **Extension officielle 2.0.0.** Le manifeste, le README et le site de
+  l'extension décrivent les drivers génériques et exigent Quark 3.5.0 ;
+  l'extension 1.2.0 reste dans l'historique Git pour Quark 3.4.x.
+- **Captures portables.** La comparaison des captures utilise des blocs de
+  24 px (moyenne RGB, tolérance 24, zéro bloc autorisé, écart moyen ≤ 1,5) ;
+  `UI_SHOT_ENGINE=pixel` conserve l'ancienne comparaison exacte. Les affiches de
+  démo sont dessinées sur un canvas avec la police Archivo embarquée et la
+  référence `store.png` est régénérée. Les 11 écrans passent à 0 bloc au-delà de
+  24 (écart maximal 17,6, moyenne maximale 0,80).
+- **Modules découpés.** `src/mods.rs` devient `src/mods/` (10 fichiers),
+  `src/game_search.rs` devient `src/game_search/` (6 fichiers), et
+  `quark-tauri/src/providers.rs`, `features.rs` et `extras.rs` deviennent des
+  répertoires de sous-modules thématiques. L'API publique et les commandes
+  Tauri sont inchangées.
+- **Documentation.** Le README reçoit un sommaire et perd les anciennes sections
+  « What's new » ; la page d'accueil du wiki est allégée de la même manière,
+  `wiki/Library-and-Views.md`, `docs/extensions/*` et `flatpak/README.md` sont
+  mis à jour.
+
+### Supprimé
+
+- **Drivers de sites intégrés.** AstralGames, AnkerGames, GameBounty, Kryoto,
+  Online-Fix, scene.cat et ZeiGames ne sont plus codés dans le lanceur ; leur
+  logique vit dans l'extension officielle.
+
+### Corrigé
+
+- **Affiches de démo.** Les lettres des affiches ne dépendent plus du rendu SVG
+  texte de WebKitGTK (lettres absentes sous WebKitGTK 2.52 avec le nouveau
+  canvas Archivo).
+
 ## [3.4.2] - 2026-12-19
 
 ### Corrigé
