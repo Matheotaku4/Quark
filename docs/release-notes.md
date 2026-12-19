@@ -1,20 +1,35 @@
-# Quark 3.4.2 — AstralGames search fix
+# Quark 3.5.0 — Site search moved into the extension
 
 <!-- release-gallery:start -->
 <!-- release-gallery:end -->
 
-## What's new in 3.4.2
+## What's new in 3.5.0
 
-Quark 3.4.2 fixes AstralGames site search, which returned no result after the
-site changed its search action.
+Quark 3.5.0 moves all site search logic out of the launcher and into the search
+extension. Quark now understands three generic declarative drivers (`json`,
+`html` and `flow`) and no longer ships built-in site drivers. A site fix can
+ship as a manifest update without a new Quark release.
 
-- **Automatic search action discovery:** Quark reads the current Next.js action
-  ID from the AstralGames JavaScript files, caches it, and retries once after a
-  site deployment instead of depending on a fixed ID.
-- **Browser-like requests:** AstralGames requests now send a browser
-  User-Agent, Accept-Language, Origin and Referer headers, because the site is
-  behind Cloudflare. The existing timeout and URL validation are unchanged.
-- **Same result format:** AstralGames results keep their title, link, detail
-  and cover fields.
+- **Generic site drivers:** `json`, `html` and a declarative `flow` driver
+  cover JSON APIs, HTML pages, WordPress REST APIs and multi-step sites. The
+  official extension manifest is now version 2.0.0 and requires Quark 3.5.0.
+- **More driver options:** 16 allowed browser headers, blocked-result filters,
+  deduplication, byte-size parsing, relevance mode and aliases, accepted HTTP
+  statuses and optional steps.
+- **No site search without an extension:** Quark installs no search extension
+  by default. Add an HTTPS manifest URL in **Settings → Extensions**; the same
+  tab refreshes or removes it. Extensions that relied on the removed built-in
+  site drivers must use the generic drivers.
+- **Portable visual check:** reference screenshots are compared by 24 px block
+  averages instead of exact pixels, so different WebKitGTK and font versions
+  do not break the visual guard. Demo posters are drawn with the embedded
+  Archivo font on a canvas for consistent rendering. Set
+  `UI_SHOT_ENGINE=pixel` to use the old comparison.
 
-No other user-facing behaviour changes in this release.
+## Under the hood
+
+- **Modules split:** `src/mods.rs`, `src/game_search.rs` and the Tauri
+  `providers`, `features` and `extras` modules are split into thematic
+  submodules without changing public commands.
+- **Documentation:** the README has a table of contents and old "What's new"
+  sections were removed.

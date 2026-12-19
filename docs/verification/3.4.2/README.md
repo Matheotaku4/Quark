@@ -56,13 +56,51 @@ conditions.
 | Workflow `release` sur `v3.4.2` | vert ; release publiée avec 12 assets (archive, AppImage, `.deb`, Flatpak, sommes et signatures), sommes sha256 vérifiées |
 | `tools/update-aur-checksums.sh 3.4.2` | sommes du paquet AUR mises à jour depuis la release (archive `524b152d…`) |
 
+## Contrôle de la release publiée (2026-12-19)
+
+Release GitHub `v3.4.2` (publiée le 2026-12-19 à 17:30 UTC, non brouillon,
+non pré-release) : 12 assets téléchargés depuis GitHub.
+
+| Contrôle | Résultat |
+| --- | --- |
+| `sha256sum -c *.sha256` | 4/4 OK (archive, AppImage, `.deb`, Flatpak) |
+| Signature minisign (outil 0.12 au commit `b85e15d`, clé `assets/minisign.pub`) | 4/4 OK |
+| Archive `.tar.gz` extraite, `quark --version` | `Quark 3.4.2` |
+| `.deb` : `Package: quark`, `Version: 3.4.2`, `Architecture: amd64` ; binaire extrait `--version` | `Quark 3.4.2` |
+| AppImage (`chmod +x`, `APPIMAGE_EXTRACT_AND_RUN=1 --version`) | `Quark 3.4.2` |
+| Lancement de l'archive avec `--demo` sous Xvfb 1360x860 | processus vivant, fenêtre `Quark` 1360x860 créée, capture rendue (interface complète) |
+| Flatpak | signature et somme vérifiées ; bundle non installé ni lancé (Flatpak absent de la VM) |
+
+Note : dans l'environnement de vérification sans Wine/PulseAudio, le bandeau
+« Dépendances système manquantes » s'affiche ; c'est attendu hors machine
+équipée. Le test `--demo` a servi le WebKitGTK du sysroot local (2.52.6), avec
+un lien local pour le chemin des processus WebKit.
+
 ## Contrôles manuels restants
 
-1. Vérifier la recherche AstralGames dans l'interface Quark sur une connexion
-   grand public, hors VM bloquée par Cloudflare.
-2. Vérifier GameBounty (User-Agent requis) et Online-Fix depuis une connexion
-   non bloquée par Cloudflare.
-3. Comparer les captures UI sur la pile du runner CI ; les références n'ont pas
-   été modifiées.
-4. Installer et vérifier la release publiée (archive, AppImage, `.deb`, Flatpak
-   et signatures) sur une machine réelle.
+### Sur ma machine (comptes et sessions réelles)
+
+1. **Comptes Epic et GOG.** Dans **Réglages → Boutiques & outils**, connecter un
+   compte Epic et un compte GOG, vérifier que la bibliothèque se remplit,
+   installer un jeu de chaque boutique, lancer le jeu, puis déconnecter chaque
+   compte et vérifier qu'aucune session (`gogdl-auth.json`) ne reste.
+2. **Sauvegardes cloud, conflit réel.** Synchroniser un jeu sur deux machines,
+   modifier la sauvegarde locale sur l'une et la sauvegarde cloud sur l'autre,
+   lancer la synchro et vérifier le choix proposé, la création des instantanés
+   et la restauration depuis l'onglet **Sauvegardes**.
+3. **Succès GOG.** Ouvrir un jeu GOG qui a des succès, vérifier la liste et le
+   déblocage après une action en jeu.
+4. **Temps de jeu boutique GOG.** Ouvrir la fiche d'un jeu GOG installé et
+   vérifier la ligne **Temps de jeu boutique** avec un profil public, puis avec
+   un profil privé (la lecture doit répondre dans les deux cas).
+5. **Jeu GOG imbriqué.** Installer et lancer un jeu GOG dont le dossier publié
+   est imbriqué (par exemple `Pack/Jeu`).
+6. **Session graphique réelle.** Lancer Quark dans une vraie session
+   X11/Wayland, vérifier l'affichage, les polices et les actions de la fenêtre.
+7. **Recherche de sites dans l'interface.** Avec l'extension officielle à jour
+   (manifeste 2.0.0 sur Quark 3.5.0), vérifier AstralGames, AnkerGames,
+   GameBounty et Online-Fix depuis une connexion grand public, hors VM bloquée
+   par Cloudflare ; vérifier aussi le message de vérification de scene.cat.
+8. **Release publiée.** Installer l'AppImage, le `.deb` ou le Flatpak sur une
+   machine réelle et vérifier le lancement, la mise à jour et les signatures
+   minisign avec `minisign -V -p assets/minisign.pub -m <fichier>`.

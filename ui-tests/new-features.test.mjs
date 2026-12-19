@@ -1,9 +1,19 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync, statSync } from "node:fs";
 
 const root = new URL("../", import.meta.url);
 const read = (path) => readFileSync(new URL(path, root), "utf8");
+const readSource = (path) => {
+  const url = new URL(path, root);
+  if (statSync(url).isFile()) return readFileSync(url, "utf8");
+  const directory = new URL(`${path.replace(/\/$/, "")}/`, root);
+  return readdirSync(directory)
+    .filter((name) => name.endsWith(".rs"))
+    .sort()
+    .map((name) => readFileSync(new URL(name, directory), "utf8"))
+    .join("\n");
+};
 
 const NEW_COMMANDS = [
   "health_check",
@@ -27,10 +37,10 @@ test("les nouvelles commandes sont enregistrées dans Tauri et autorisées", () 
 });
 
 test("le backend expose la santé, le journal cloud et les mises à jour de mods", () => {
-  const features = read("quark-tauri/src/features.rs");
-  const extras = read("quark-tauri/src/extras.rs");
+  const features = readSource("quark-tauri/src/features");
+  const extras = readSource("quark-tauri/src/extras");
   const cloud = read("src/providers/cloud_saves.rs");
-  const mods = read("src/mods.rs");
+  const mods = readSource("src/mods");
   assert.match(features, /pub fn health_check\(/);
   assert.match(features, /pub async fn mod_updates\(/);
   assert.match(features, /pub async fn mod_update\(/);
@@ -92,7 +102,7 @@ test("la recherche de réglages est cherchable dans les réglages et la palette"
 
 test("l'import automatique Steam est désactivable et oublie les jeux retirés", () => {
   const config = read("src/config/settings.rs");
-  const providers = read("quark-tauri/src/providers.rs");
+  const providers = readSource("quark-tauri/src/providers");
   const main = read("quark-tauri/src/main.rs");
   const app = read("quark-tauri/ui/app.js");
   assert.match(config, /pub steam_auto_import: bool/);
@@ -126,10 +136,10 @@ test("les correctifs d'interface clés sont présents", () => {
 
 test("les instantanés cloud Epic et les erreurs partielles de mods sont couverts", () => {
   const cloud = read("src/providers/cloud_saves.rs");
-  const extras = read("quark-tauri/src/extras.rs");
+  const extras = readSource("quark-tauri/src/extras");
   const bridge = read("src/providers/epic_bridge.rs");
-  const mods = read("src/mods.rs");
-  const features = read("quark-tauri/src/features.rs");
+  const mods = readSource("src/mods");
+  const features = readSource("quark-tauri/src/features");
   const modsUi = read("quark-tauri/ui/mods.js");
   const gameSettings = read("quark-tauri/ui/game-settings.js");
   assert.match(cloud, /pub fn import_snapshot\(/);

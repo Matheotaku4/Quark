@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { comparePng, crc32, decodePng, encodePng, parseXwd } from "../tools/ui-shot-image.mjs";
+import { comparePortablePng, comparePng, crc32, decodePng, encodePng, parseXwd } from "../tools/ui-shot-image.mjs";
 
 function xwdFixture(width, height, pixels) {
   const header = Buffer.alloc(100);
@@ -50,4 +50,47 @@ test("la comparaison signale les pixels différents et respecte les tolérances"
   const identical = comparePng(reference, reference);
   assert.equal(identical.ok, true);
   assert.equal(identical.diffPixels, 0);
+});
+
+test("la comparaison portable ignore le lissage mais voit un déplacement", () => {
+  const width = 48;
+  const height = 48;
+  const base = Buffer.alloc(width * height * 3, 12);
+  for (let y = 10; y < 38; y++) {
+    for (let x = 10; x < 38; x++) {
+      const at = (y * width + x) * 3;
+      base[at] = 200;
+      base[at + 1] = 190;
+      base[at + 2] = 180;
+    }
+  }
+  const reference = encodePng(width, height, base);
+  // Bruit de lissage sur quelques pixels : la moyenne des blocs ne bouge pas.
+  const noisy = Buffer.from(base);
+  for (const index of [0, 3, 6, 9, 12]) noisy[index] = 40;
+  const tolerant = comparePortablePng(reference, encodePng(width, height, noisy));
+  assert.equal(tolerant.ok, true);
+  assert.equal(tolerant.blocksChanged, 0);
+  // Élément décalé de 12 px : les blocs changent de moyenne.
+  const shifted = Buffer.alloc(width * height * 3, 12);
+  for (let y = 22; y < 48; y++) {
+    for (let x = 22; x < 48; x++) {
+      const at = (y * width + x) * 3;
+      shifted[at] = 200;
+      shifted[at + 1] = 190;
+      shifted[at + 2] = 180;
+    }
+  }
+  const moved = comparePortablePng(reference, encodePng(width, height, shifted));
+  assert.equal(moved.ok, false);
+  assert.ok(moved.blocksChanged > 0);
+  assert.ok(moved.diff);
+  // Un fond légèrement éclairci sur toute l'image dépasse la moyenne autorisée.
+  const brighter = Buffer.from(base).map((value) => Math.min(255, value + 10));
+  const global = comparePortablePng(reference, encodePng(width, height, brighter));
+  assert.equal(global.ok, false);
+  assert.equal(global.reason, "mean");
+  const identical = comparePortablePng(reference, reference);
+  assert.equal(identical.ok, true);
+  assert.equal(identical.blocksChanged, 0);
 });

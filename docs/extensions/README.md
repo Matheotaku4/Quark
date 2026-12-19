@@ -6,7 +6,9 @@ vide tant que l'utilisateur n'a pas ajouté un manifeste dans
 
 Une extension est un simple fichier JSON hébergé en HTTPS. Elle ne contient
 aucun code exécutable : Quark lit le manifeste, affiche ses sites et ouvre les
-résultats dans le navigateur.
+résultats dans le navigateur. Toute la recherche d'un site est décrite dans le
+manifeste : un correctif de site se fait donc par une simple actualisation de
+l'extension, sans mise à jour du launcher.
 
 ## Ajouter une extension
 
@@ -18,10 +20,10 @@ résultats dans le navigateur.
 
 ## Sites inconnus de Quark
 
-Une extension peut déclarer n'importe quel site public. Si Quark ne connaît pas
-le site, utilise le driver générique `json` ou `html` : l'extension décrit
-elle-même la requête et les sélecteurs à lire. Aucun identifiant de site n'est
-imposé par le launcher.
+Une extension peut déclarer n'importe quel site public. Tous les sites passent par
+l'un des trois drivers génériques `json`, `html` ou `flow` : l'extension décrit
+elle-même les requêtes, les sélecteurs et les étapes à exécuter. Aucun
+identifiant de site n'est imposé par le launcher.
 
 ## Format du manifeste
 
@@ -66,7 +68,7 @@ Exemple avec le driver HTML générique :
 | `homepage` | non | URL HTTPS publique |
 | `sites` | non* | 1 à 64 sites, identifiants uniques |
 | `searchUrl` | oui | HTTPS public, contient `{query}` |
-| `driver` | oui | `json` ou `html` pour un site arbitraire |
+| `driver` | oui | `json`, `html` ou `flow` pour un site arbitraire |
 | `providers` | non* | 1 à 16 fournisseurs de métadonnées, identifiants uniques |
 
 \* Le manifeste doit contenir au moins un site, un thème ou un fournisseur.
@@ -99,15 +101,104 @@ accolades sont remplacées par le champ correspondant.
 
 ### Driver HTML
 
-Chaque champ accepte `selector`, `attr`, `template`, `stripPrefix` et
-`stripSuffix`. Sans `attr`, le texte de l'élément est lu. Les URL relatives sont
-résolues par rapport à l'adresse de la requête.
+Chaque champ accepte `selector`, `attr`, `template`, `stripPrefix`, `stripSuffix`
+et `format`. Sans `attr`, le texte de l'élément est lu. Les URL relatives sont
+résolues par rapport à l'adresse de la requête. `format: "bytes"` convertit un
+nombre d'octets en Ko/Mo/Go localisés ; `format: "text"` est le défaut.
+
+### Champs communs aux drivers
+
+- `request.headers` : 16 en-têtes de navigateur autorisés (voir Sécurité).
+- `request.encoding` : `utf-8` (défaut) ou `windows-1251`.
+- `request.blocked` : motifs de page de vérification, par exemple
+  `{"contains": "Just a moment", "message": "Le site demande une vérification"}`.
+  Si le texte contient le motif, la recherche s'arrête avec ce message.
+- `limit` : 1 à 20 résultats.
+- `dedupe` (`json`, `html`, `flow`) : supprime les doublons d'adresse, `true` par
+  défaut.
+- `relevance` : filtre de pertinence appliqué aux titres.
+  `{"mode": "all"}` (défaut), `"any"` ou `"off"`, et `aliases` pour rapprocher
+  deux mots : `{"aliases": {"3": ["iii"]}}`.
+
+### Driver `flow`
+
+Pour un site qui demande plusieurs appels (jeton à relire dans la page ou dans
+les scripts, relance après expiration, repli de requête). Le flux est une suite
+d'étapes déclaratives ; aucun code n'est exécuté.
+
+```json
+{
+  "id": "example-flow",
+  "label": "Example Flow",
+  "host": "example.com",
+  "searchUrl": "https://example.com/search?q={query}",
+  "driver": "flow",
+  "cache": ["token"],
+  "steps": [
+    {
+      "type": "request",
+      "url": "https://example.com/search?q={queryUrl}",
+      "save": "page"
+    },
+    {
+      "type": "extract",
+      "input": "page",
+      "pattern": "token=([a-z0-9]+)",
+      "group": 1,
+      "save": "token",
+      "optional": true
+    },
+    {
+      "type": "request",
+      "method": "POST",
+      "url": "https://example.com/api/search",
+      "headers": { "Content-Type": "application/json" },
+      "body": "{\"q\":\"{queryJson}\",\"token\":\"{token}\"}",
+      "save": "response"
+    },
+    {
+      "type": "if",
+      "equals": { "var": "token", "value": "" },
+      "then": [{ "type": "fail", "message": "Jeton absent" }]
+    }
+  ],
+  "parse": {
+    "source": "response",
+    "format": "json",
+    "list": "results",
+    "title": "name",
+    "url": "https://example.com/game/{slug}",
+    "limit": 8
+  }
+}
+```
+
+Variables disponibles : `{query}`, `{queryUrl}`, `{queryJson}`, `{queryWord}`
+(premier mot), `{queryWordUrl}`, `{queryWordJson}`, et chaque variable enregistrée
+par `save` ou `set`. Les variables listées dans `cache` sont conservées en
+mémoire d'une recherche à l'autre ; `unset` les oublie.
+
+| Étape | Rôle |
+| --- | --- |
+| `request` | Requête HTTP (`method`, `url`, `headers`, `body`, `encoding`, `blocked`, `save`, `allowStatus`, `optional`) |
+| `extract` | Lit un motif `regex` dans une variable (`input`, `pattern`, `group`, `save`, `optional`) |
+| `find_urls` | Relève des liens dans une variable (`input`, `pattern`, `base`, `host`, `prefer`, `limit`, `save`) |
+| `foreach` | Répète un bloc sur chaque ligne d'une variable (`input`, `bind`, `steps`, `stop`) |
+| `if` | Exécute `then` ou `otherwise` selon `missing`, `present`, `equals` ou `notEquals` |
+| `repeat` | Répète un bloc `times` fois (1 à 4) ou jusqu'à `until` |
+| `set` / `unset` | Écrit ou oublie une variable |
+| `fail` | Arrête la recherche avec un message court |
+
+`parse` accepte `format: "json"` (avec `lines: {"prefix": "1:"}` pour les
+réponses en lignes JSON, par exemple Next.js) ou `format: "html"` (avec `base`
+optionnel). Un flux est limité à 64 étapes, 6 niveaux d'imbrication et des
+motifs `regex` de 512 caractères au plus.
 
 ## Fournisseurs de métadonnées
 
 Un fournisseur ajoute des images, des descriptions ou des notes à la fiche
-d'un jeu. Il utilise les mêmes lecteurs `json` et `html` qu'un site, mais
-indique son `kind` :
+d'un jeu. Il utilise les mêmes lecteurs `json` et `html` qu'un site (le driver
+`flow` est réservé aux sites), mais indique son `kind` :
 
 - `image` : le champ `cover` doit donner une URL HTTPS d'image ;
 - `description` : le texte vient de `detail`, puis du `title` ;
@@ -148,8 +239,13 @@ manifeste n'est exécuté.
 - Un seul site invalide rejette tout le manifeste.
 - 256 Kio maximum, 64 sites, 16 fournisseurs et 8 résultats par requête au
   maximum.
-- En-têtes autorisés : `Accept`, `Accept-Language`, `Content-Type`,
-  `User-Agent`, `Referer`, `Origin`, `Next-Action`, `X-Requested-With`.
+- En-têtes autorisés : `Accept`, `Accept-Language`, `Cache-Control`,
+  `Content-Type`, `Next-Action`, `Origin`, `Pragma`, `Referer`, `Sec-CH-UA`,
+  `Sec-CH-UA-Mobile`, `Sec-CH-UA-Platform`, `Sec-Fetch-Dest`, `Sec-Fetch-Mode`,
+  `Sec-Fetch-Site`, `User-Agent`, `X-Requested-With`.
+- Chaque redirection est revalidée : HTTPS et hôte public uniquement.
+- Les réponses sont limitées à 8 Mo (HTML) ou 4 Mo (JSON) et ne sont jamais
+  renvoyées dans un message d'erreur.
 
 ## Dépannage
 
@@ -160,7 +256,7 @@ manifeste n'est exécuté.
 | `HTTPS obligatoire` | adresse en `http://` |
 | `hôte local ou privé interdit` | `localhost`, `127.0.0.1`, `192.168.x.x` |
 | `site en double` | deux sites avec le même `id` |
-| `driver inconnu` | driver absent de `json` ou `html` |
+| `driver inconnu` | driver absent de `json`, `html` ou `flow` |
 | aucun résultat | extension absente de **Réglages → Extensions**, ou cache vide |
 
 Le guide destiné à un agent IA est dans

@@ -219,12 +219,127 @@ export function comparePng(referenceBuffer, actualBuffer, options = {}) {
   };
 }
 
+/// Compare deux PNG avec une métrique portable : chaque bloc de `block`
+/// pixels est réduit à sa couleur moyenne, puis les moyennes sont comparées.
+/// Les écarts de lissage des polices et des icônes disparaissent presque
+/// entièrement, alors qu'un déplacement, une couleur ou un élément manquant
+/// change la moyenne des blocs concernés.
+export function comparePortablePng(referenceBuffer, actualBuffer, options = {}) {
+  const {
+    block = 24,
+    blockTolerance = 24,
+    maxBlocks = 0,
+    maxMeanDelta = 1.5,
+  } = options;
+  const reference = decodePng(referenceBuffer);
+  const actual = decodePng(actualBuffer);
+  if (reference.width !== actual.width || reference.height !== actual.height) {
+    return {
+      ok: false,
+      reason: "dimensions",
+      blocksChanged: -1,
+      totalBlocks: 0,
+      referenceWidth: reference.width,
+      referenceHeight: reference.height,
+      actualWidth: actual.width,
+      actualHeight: actual.height,
+      diff: null,
+    };
+  }
+  const width = actual.width;
+  const height = actual.height;
+  const diff = Buffer.alloc(width * height * 3);
+  let blocks = 0;
+  let blocksChanged = 0;
+  let maxBlockDelta = 0;
+  let sumDelta = 0;
+  for (let by = 0; by < height; by += block) {
+    for (let bx = 0; bx < width; bx += block) {
+      const blockWidth = Math.min(block, width - bx);
+      const blockHeight = Math.min(block, height - by);
+      let dr = 0;
+      let dg = 0;
+      let db = 0;
+      for (let y = by; y < by + blockHeight; y++) {
+        for (let x = bx; x < bx + blockWidth; x++) {
+          const at = (y * width + x) * 3;
+          dr += reference.data[at] - actual.data[at];
+          dg += reference.data[at + 1] - actual.data[at + 1];
+          db += reference.data[at + 2] - actual.data[at + 2];
+        }
+      }
+      const pixels = blockWidth * blockHeight;
+      const delta = Math.max(Math.abs(dr / pixels), Math.abs(dg / pixels), Math.abs(db / pixels));
+      const changed = delta > blockTolerance;
+      blocks++;
+      if (changed) blocksChanged++;
+      if (delta > maxBlockDelta) maxBlockDelta = delta;
+      sumDelta += delta;
+      for (let y = by; y < by + blockHeight; y++) {
+        for (let x = bx; x < bx + blockWidth; x++) {
+          const at = (y * width + x) * 3;
+          if (changed) {
+            diff[at] = 255;
+            diff[at + 1] = 40;
+            diff[at + 2] = 40;
+          } else {
+            const gray = Math.round(
+              (0.299 * actual.data[at] + 0.587 * actual.data[at + 1] + 0.114 * actual.data[at + 2]) * 0.35,
+            );
+            diff[at] = gray;
+            diff[at + 1] = gray;
+            diff[at + 2] = gray;
+          }
+        }
+      }
+    }
+  }
+  const meanDelta = blocks ? sumDelta / blocks : 0;
+  const ok = blocksChanged <= maxBlocks && meanDelta <= maxMeanDelta;
+  return {
+    ok,
+    reason: ok ? "identical" : blocksChanged > maxBlocks ? "blocks" : "mean",
+    blocksChanged,
+    totalBlocks: blocks,
+    maxBlockDelta,
+    meanDelta,
+    block,
+    blockTolerance,
+    maxBlocks,
+    maxMeanDelta,
+    width,
+    height,
+    diff,
+  };
+}
+
 function main(argv) {
   const [command, ...args] = argv;
   if (command === "xwd2png" && args.length === 2) {
     const image = parseXwd(readFileSync(args[0]));
     writeFileSync(args[1], encodePng(image.width, image.height, image.data));
     return 0;
+  }
+  if (command === "compare-portable" && args.length >= 3) {
+    const [referencePath, actualPath, diffPath, blockRaw, toleranceRaw, maxBlocksRaw, maxMeanRaw] = args;
+    const options = {
+      block: Number(blockRaw || 24),
+      blockTolerance: Number(toleranceRaw || 24),
+      maxBlocks: Number(maxBlocksRaw || 0),
+      maxMeanDelta: Number(maxMeanRaw || 1.5),
+    };
+    const result = comparePortablePng(readFileSync(referencePath), readFileSync(actualPath), options);
+    if (result.reason === "dimensions") {
+      console.error(
+        `dimensions différentes : référence ${result.referenceWidth}x${result.referenceHeight}, capture ${result.actualWidth}x${result.actualHeight}`,
+      );
+      return 1;
+    }
+    if (!result.ok && result.diff) writeFileSync(diffPath, encodePng(result.width, result.height, result.diff));
+    console.log(
+      `${result.blocksChanged} bloc(s) sur ${result.totalBlocks} au-delà de ${result.blockTolerance} (écart maximal ${result.maxBlockDelta.toFixed(1)}, moyenne ${result.meanDelta.toFixed(2)}, bloc ${result.block}px, moyenne autorisée ${result.maxMeanDelta}, blocs autorisés ${result.maxBlocks})`,
+    );
+    return result.ok ? 0 : 1;
   }
   if (command === "compare" && args.length >= 3) {
     const [referencePath, actualPath, diffPath, maxDiffRaw, toleranceRaw] = args;
@@ -244,6 +359,7 @@ function main(argv) {
   }
   console.error("Usage : ui-shot-image.mjs xwd2png <entrée.xwd> <sortie.png>");
   console.error("        ui-shot-image.mjs compare <référence.png> <capture.png> <différence.png> [pixels autorisés] [tolérance canal]");
+  console.error("        ui-shot-image.mjs compare-portable <référence.png> <capture.png> <différence.png> [bloc px] [tolérance bloc] [blocs autorisés] [moyenne autorisée]");
   return 2;
 }
 

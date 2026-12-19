@@ -68,6 +68,17 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="3.5.0" date="2026-12-19">
+      <url type="details">https://github.com/Matheotaku4/Quark/releases/tag/v3.5.0</url>
+      <description>
+        <p>Quark 3.5.0 moves site search out of the launcher and into extensions.</p>
+        <ul>
+          <li>Describe any site with the generic json, html or flow driver.</li>
+          <li>Ship site fixes with the official 2.0.0 extension, without a Quark update.</li>
+          <li>Compare reference screenshots portably across WebKitGTK versions.</li>
+        </ul>
+      </description>
+    </release>
     <release version="3.4.2" date="2026-12-19">
       <url type="details">https://github.com/Matheotaku4/Quark/releases/tag/v3.4.2</url>
       <description>

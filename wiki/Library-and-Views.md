@@ -138,7 +138,7 @@ Quark installs no search extension by default. The screenshot shows the
 multi-site dialog with the results of two extension sites. Add an HTTPS
 manifest URL in **Settings → Extensions**; the same tab refreshes or removes
 it. A manifest can describe any public site, including sites Quark does not
-know, with a generic JSON or HTML driver. Store cards open the same dialog with
+know, with a generic JSON, HTML or flow driver. Store cards open the same dialog with
 the game name already filled in. Without an extension, the dialog explains how
 to add one.
 

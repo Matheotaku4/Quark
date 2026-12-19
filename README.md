@@ -12,7 +12,7 @@ API key.
 
 <p align="center"><sub>Home: continue playing, browse the library, launch in one click.</sub></p>
 
-**Version 3.4.2** · **Linux x86_64** · **MIT licence**
+**Version 3.5.0** · **Linux x86_64** · **MIT licence**
 
 **Website:** [matheotaku4.github.io/Quark](https://matheotaku4.github.io/Quark/) ·
 **Documentation:** [GitHub Wiki](https://github.com/Matheotaku4/Quark/wiki) ·
@@ -35,64 +35,29 @@ Russian. Screenshots use English and Steam artwork.
 | **First launch:** language, theme and startup page | **Home:** continue playing and browse the library |
 | ![Welcome guide](docs/images/onboarding-en.png) | ![Quark home page](docs/images/home-en.png) |
 
-## What's new in 3.4.2
+## Contents
 
-- **AstralGames search fixed.** Quark reads the current search action from the
-  site's JavaScript files, caches it, sends browser headers and retries once
-  after a site deployment. AstralGames results are shown again.
-
-## What's new in 3.4.1
-
-- **Packaging preparation.** The repository includes a source-based Flatpak
-  recipe ready for Flathub and a recipe for the AUR package `quark-bin`.
-  Neither package is published yet.
-- **Documentation and translations.** The README and Flatpak guide are cleaned
-  up, and unused translation keys are removed.
-- **Quality.** Reference screenshots now have an automated visual guard, and
-  the idle memory budget test matches the CI baseline. The Rust code is split
-  into modules by role, with the same commands.
-
-## What's new in 3.4.0
-
-- **Cloud sync journal and restorable snapshots.** The **Saves** tab of a
-  game shows the latest Epic/GOG sync results and the local snapshots under
-  `save-conflicts/<game>/`. A snapshot can be restored in one click after
-  confirmation; Quark first keeps a safety snapshot of the current local save.
-  The journal keeps the last 100 entries in `cloud-sync-journal.json`.
-- **Epic cloud saves without a custom folder.** Epic conflicts and snapshots
-  work without a chosen save folder. Quark asks `epicdl` where the saves live,
-  lists the backups in the **Saves** tab and restores them. A download-only
-  sync before launch detects conflicts too.
-- **Settings search and palette.** A search field above the settings
-  navigation filters cards and jumps to the section that contains a match.
-  Game settings have their own search field, and the `Ctrl+K` palette now
-  finds settings tabs as well as games, pages and actions.
-- **Startup health check.** Quark checks the configuration and data folders,
-  the save folder, gogdl, Ludusavi, Proton runtimes and orphan prefixes without
-  sending any data. A dismissable banner points to **Settings → About → Health
-  check**, with a rerun button and guided repair actions.
-- **Mod updates.** The **Mods** tab of a game can check updates for
-  Thunderstore, GameBanana and Nexus mods, then update one mod or all of them.
-  A disabled mod stays disabled, obsolete files from the old version are
-  removed without touching files shared with another mod, and missing
-  Thunderstore dependencies are installed.
-- **Steam auto-import can be turned off.** **Settings → Stores & tools →
-  Steam** has an **Automatically import new Steam games** switch, on by
-  default and effective without a restart. The automatic import runs about
-  20 seconds after startup, then every 10 minutes. A Steam game removed from
-  the library is not imported again automatically; the **Import** button still
-  works.
-- **Fixes.** Profile import in **Merge** mode keeps local settings and local
-  environment variables. Disconnecting GOG also deletes the `gogdl-auth.json`
-  session. API keys can be cleared. Owned DLCs are checked by default on the
-  first store install and the choice is remembered. Store sync no longer
-  blocks the interface or replaces the whole provider library. Store
-  uninstall keeps the game sheet and is refused while the game runs. Partial
-  backups are cleaned up. Recomp downloads require a matching SHA-256. HTTP
-  redirects are validated again. Screenshots are stored by game id,
-  extension themes refresh at once, and dialogs are keyboard accessible.
-- **3.x verification sheets.** `docs/verification/` now lists the manual checks
-  for 3.1.5, 3.2.0, 3.3.0, 3.3.1, 3.3.2 and 3.4.0.
+- [Preview](#preview)
+- [Features](#features)
+  - [Library and interface](#library-and-interface)
+  - [Stores, accounts and downloads](#stores-accounts-and-downloads)
+  - [Game page, media and metadata](#game-page-media-and-metadata)
+  - [Achievements and cloud saves](#achievements-and-cloud-saves)
+  - [Proton, umu and saves](#proton-umu-and-saves)
+  - [Settings and updates](#settings-and-updates)
+- [What Quark will never do](#what-quark-will-never-do)
+- [Installation](#installation)
+  - [AppImage](#appimage)
+  - [Debian package](#debian-package)
+  - [Flatpak](#flatpak)
+  - [Release archive](#release-archive)
+  - [Build from source](#build-from-source)
+- [First launch](#first-launch)
+- [Using Quark](#using-quark)
+- [Files and privacy](#files-and-privacy)
+- [Development](#development)
+- [Known limitations](#known-limitations)
+- [Licence](#licence)
 
 ## Features
 
@@ -114,7 +79,9 @@ Russian. Screenshots use English and Steam artwork.
 - Thirteen dark themes plus themes supplied by extensions, six interface
   languages, embedded Archivo font and Lucide icons.
 - HowLongToBeat times, ProtonDB rating and native-Linux badge on the game page.
-- Opt-in site search extensions: results open in the browser, never in Quark.
+- Opt-in site search extensions: every site is described by a declarative
+  `json`, `html` or `flow` driver, so a site fix ships with the extension
+  without a Quark update. Results open in the browser, never in Quark.
 
 ### Stores, accounts and downloads
 
@@ -263,27 +230,27 @@ open pages in your browser.
 
 ### AppImage
 
-Download `quark-3.4.2-linux-x86_64.AppImage` and its `.sha256` file from the
+Download `quark-3.5.0-linux-x86_64.AppImage` and its `.sha256` file from the
 [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
 verify and run it:
 
 ```bash
-sha256sum -c quark-3.4.2-linux-x86_64.AppImage.sha256
-chmod +x quark-3.4.2-linux-x86_64.AppImage
-./quark-3.4.2-linux-x86_64.AppImage
+sha256sum -c quark-3.5.0-linux-x86_64.AppImage.sha256
+chmod +x quark-3.5.0-linux-x86_64.AppImage
+./quark-3.5.0-linux-x86_64.AppImage
 ```
 
 Quark updates the AppImage in place from its update dialog, then restarts.
 
 ### Debian package
 
-Download `quark-3.4.2-linux-x86_64.deb` and its `.sha256` file from the
+Download `quark-3.5.0-linux-x86_64.deb` and its `.sha256` file from the
 [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
 verify and install it:
 
 ```bash
-sha256sum -c quark-3.4.2-linux-x86_64.deb.sha256
-sudo apt install ./quark-3.4.2-linux-x86_64.deb
+sha256sum -c quark-3.5.0-linux-x86_64.deb.sha256
+sudo apt install ./quark-3.5.0-linux-x86_64.deb
 quark
 ```
 
@@ -292,12 +259,12 @@ the new `.deb`. The in-app update is disabled for a system package.
 
 ### Flatpak
 
-Download `quark-3.4.2-linux-x86_64.flatpak` and its `.sha256` file, then verify
+Download `quark-3.5.0-linux-x86_64.flatpak` and its `.sha256` file, then verify
 and install it:
 
 ```bash
-sha256sum -c quark-3.4.2-linux-x86_64.flatpak.sha256
-flatpak install --user ./quark-3.4.2-linux-x86_64.flatpak
+sha256sum -c quark-3.5.0-linux-x86_64.flatpak.sha256
+flatpak install --user ./quark-3.5.0-linux-x86_64.flatpak
 flatpak run io.github.matheotaku4.quark
 ```
 
@@ -308,13 +275,13 @@ through `flatpak update`; the in-app update is disabled. Settings live under
 
 ### Release archive
 
-Download `quark-3.4.2-linux-x86_64.tar.gz` and its `.sha256` file from the
+Download `quark-3.5.0-linux-x86_64.tar.gz` and its `.sha256` file from the
 [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
 verify and unpack it:
 
 ```bash
-sha256sum -c quark-3.4.2-linux-x86_64.tar.gz.sha256
-tar -xzf quark-3.4.2-linux-x86_64.tar.gz
+sha256sum -c quark-3.5.0-linux-x86_64.tar.gz.sha256
+tar -xzf quark-3.5.0-linux-x86_64.tar.gz
 ./quark/quark
 ```
 
@@ -422,6 +389,7 @@ cargo build --release --manifest-path quark-tauri/Cargo.toml --locked
 ./tools/perf-budget.sh quark-tauri/target/release/quark-tauri
 
 # Captures de référence de l'interface (références dans ui-tests/reference/ui/)
+# Comparaison portable par blocs de 24 px ; UI_SHOT_ENGINE=pixel pour l'ancienne.
 cargo build --locked --manifest-path quark-tauri/Cargo.toml
 ./tools/ui-screenshots.sh --binary quark-tauri/target/debug/quark-tauri
 # Après une modification visuelle approuvée :
