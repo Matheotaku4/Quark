@@ -68,6 +68,16 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="3.4.2" date="2026-12-19">
+      <url type="details">https://github.com/Matheotaku4/Quark/releases/tag/v3.4.2</url>
+      <description>
+        <p>Quark 3.4.2 fixes AstralGames site search.</p>
+        <ul>
+          <li>Read the current AstralGames search action from the site's JavaScript files and cache it.</li>
+          <li>Retry once after a site update and send browser headers.</li>
+        </ul>
+      </description>
+    </release>
     <release version="3.4.1" date="2026-12-18">
       <url type="details">https://github.com/Matheotaku4/Quark/releases/tag/v3.4.1</url>
       <description>

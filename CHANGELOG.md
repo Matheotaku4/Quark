@@ -3,6 +3,16 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [3.4.2] - 2026-12-19
+
+### Corrigé
+
+- **Recherche AstralGames.** Le driver relit l'identifiant de l'action Next.js
+  dans les chunks JavaScript de la page de recherche, le garde en cache et
+  réessaie une fois sur 404. Les requêtes portent des en-têtes de navigateur
+  (User-Agent, Accept-Language, Origin, Referer) et gardent le timeout et la
+  validation d'URL existants. Le format des résultats ne change pas.
+
 ## [3.4.1] - 2026-12-18
 
 ### Ajouté
