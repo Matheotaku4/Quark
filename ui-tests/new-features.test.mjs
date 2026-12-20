@@ -50,9 +50,11 @@ test("le backend expose la santé, le journal cloud et les mises à jour de mods
   for (const name of ["journal_entries", "append_journal", "list_snapshots", "restore_snapshot"]) {
     assert.match(cloud, new RegExp(`pub fn ${name}\\(`), `cloud_saves.rs : ${name}`);
   }
-  for (const name of ["check_updates", "apply_update", "version_is_newer"]) {
+  for (const name of ["check_updates_report", "apply_update"]) {
     assert.match(mods, new RegExp(`pub fn ${name}\\(`), `mods.rs : ${name}`);
   }
+  assert.doesNotMatch(mods, /pub fn check_updates\(/, "les détails de mods restent internes");
+  assert.doesNotMatch(mods, /pub fn installed_mods\(/, "les détails de mods restent internes");
 });
 
 test("l'interface appelle la santé, le journal cloud et les mises à jour de mods", () => {

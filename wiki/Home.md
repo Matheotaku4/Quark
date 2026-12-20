@@ -24,10 +24,17 @@ repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
 | **First launch** | **Home** |
 | ![Welcome guide](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/onboarding-en.png) | ![Quark home](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/home-en.png) |
 
-## What's new in 3.5.1
+## What's new in 3.6.0
 
-- **Matching prefix dialog.** The prefix button in game settings now opens the
-  same system dialog as the executable picker.
+- **Saved library views.** Save the current search, filters, sort and grouping
+  as a named view from the Filters menu, then apply or delete it.
+- **Duplicate entries.** **Settings → Disk** lists entries that share an
+  executable or a Steam AppID. Merging is suggested, never automatic, and keeps
+  every file on disk.
+- **Per-site extension controls.** Disable or test one site without removing
+  its extension, and import a local JSON manifest with **Import a file**.
+- **Bounded search flows.** Each search is limited in steps, HTTP requests and
+  loop items, with a bounded per-extension cache and clearer network errors.
 
 ## Where to start
 

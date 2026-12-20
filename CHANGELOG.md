@@ -3,6 +3,40 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [3.6.0] - 2026-12-20
+
+### Ajouté
+
+- **Vues enregistrées de la bibliothèque.** Le menu Filtres permet
+  d'enregistrer une vue nommée avec la recherche, les filtres, le tri et le
+  regroupement courants, de l'appliquer ou de la supprimer.
+- **Détection des doublons.** Réglages → Disque signale les fiches qui partagent
+  un exécutable ou un AppID Steam. La fusion est toujours proposée, jamais
+  automatique : elle garde une fiche, reprend installations, tags, notes,
+  favoris, temps de jeu, sessions et métadonnées, et ne supprime aucun fichier.
+- **Contrôle par site d'extension.** Chaque site d'une extension peut être
+  désactivé sans retirer l'extension. Le bouton **Tester** interroge le site et
+  affiche la cause d'un échec (DNS/TLS, HTTP, délai, réponse vide, sélecteur
+  introuvable).
+- **Import local d'extension.** Un manifeste JSON peut être importé depuis un
+  fichier local (`file://`), puis actualisé en relisant le fichier. Il passe par
+  la même validation qu'une source distante.
+
+### Modifié
+
+- **Flux plus sûrs.** Chaque recherche est bornée à 256 étapes exécutées,
+  32 requêtes HTTP et 64 éléments de `foreach` ; le cache mémoire est limité à
+  64 entrées de 4 Ko et séparé par extension.
+- **Erreurs réseau plus claires.** Les échecs de requête distinguent le délai
+  dépassé, la connexion impossible (DNS ou TLS), les autres erreurs et une
+  réponse vide. Le code HTTP est mutualisé entre les drivers et les flux.
+- **API des mods resserrée.** Seules les fonctions utilisées par l'interface
+  restent publiques dans `src/mods/` ; le reste devient interne au crate.
+- **Tests.** Les tests d'extension utilisent une fixture générique (« Exemple »)
+  au lieu de l'ancien site intégré, et des tests couvrent les budgets de flux,
+  l'isolation du cache, les sites désactivés, l'import local, les doublons, la
+  fusion et les vues enregistrées.
+
 ## [3.5.1] - 2026-12-20
 
 ### Corrigé

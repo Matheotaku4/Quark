@@ -243,6 +243,17 @@ pub struct ExtensionStatus {
     pub fetched_at: i64,
     pub stale: bool,
     pub error: Option<String>,
+    /// Sites de l'extension, avec leur état activé ou désactivé.
+    pub sites: Vec<ExtensionSiteStatus>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtensionSiteStatus {
+    pub uid: String,
+    pub id: String,
+    pub label: String,
+    pub enabled: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -319,14 +330,71 @@ pub fn save_cache_to(path: &Path, cache: &ExtensionCache) -> Result<(), String> 
     })
 }
 
+const LOCAL_SOURCE_PREFIX: &str = "file://";
+
+fn is_local_source(url: &str) -> bool {
+    url.starts_with(LOCAL_SOURCE_PREFIX)
+}
+
+/// Chemin d'un manifeste importé depuis un fichier local.
+fn local_source_path(url: &str) -> Result<PathBuf, String> {
+    let raw = url
+        .strip_prefix(LOCAL_SOURCE_PREFIX)
+        .ok_or_else(|| "adresse de l'extension invalide".to_string())?;
+    if raw.is_empty() || raw.len() > 2048 {
+        return Err("adresse de l'extension invalide".to_string());
+    }
+    let path = PathBuf::from(raw);
+    if !path.is_absolute() {
+        return Err("adresse de l'extension invalide".to_string());
+    }
+    Ok(path)
+}
+
+fn read_local_manifest(path: &Path) -> Result<ExtensionManifest, String> {
+    let metadata =
+        std::fs::metadata(path).map_err(|_| "manifeste local introuvable".to_string())?;
+    if !metadata.is_file() {
+        return Err("manifeste local introuvable".to_string());
+    }
+    if metadata.len() > MAX_MANIFEST_BYTES {
+        return Err("manifeste trop volumineux".to_string());
+    }
+    let bytes = std::fs::read(path).map_err(|_| "manifeste local illisible".to_string())?;
+    parse_manifest(&bytes)
+}
+
+/// Ajoute un manifeste lu depuis un fichier local. La source est mémorisée
+/// sous la forme `file://<chemin absolu>` : l'actualisation relit le fichier.
+pub fn add_local_file(
+    cache: &mut ExtensionCache,
+    sources: &mut Vec<String>,
+    path: &Path,
+) -> Result<ExtensionStatus, String> {
+    let path = path
+        .canonicalize()
+        .map_err(|_| "manifeste local introuvable".to_string())?;
+    let text = path.to_string_lossy();
+    if text.len() > 2000 {
+        return Err("chemin du manifeste trop long".to_string());
+    }
+    let url = format!("{LOCAL_SOURCE_PREFIX}{text}");
+    let manifest = read_local_manifest(&path)?;
+    add_manifest(cache, sources, &url, manifest)
+}
+
 pub fn add_manifest(
     cache: &mut ExtensionCache,
     sources: &mut Vec<String>,
     url: &str,
     manifest: ExtensionManifest,
 ) -> Result<ExtensionStatus, String> {
-    crate::net::validate_public_https(url, false)
-        .map_err(|error| format!("adresse de l'extension : {error}"))?;
+    if is_local_source(url) {
+        local_source_path(url)?;
+    } else {
+        crate::net::validate_public_https(url, false)
+            .map_err(|error| format!("adresse de l'extension : {error}"))?;
+    }
     validate_manifest(&manifest)?;
     if let Some(other) = cache
         .entries
@@ -353,7 +421,7 @@ pub fn add_manifest(
         .iter()
         .find(|entry| entry.url == url)
         .expect("entrée ajoutée");
-    Ok(status_from_entry(entry))
+    Ok(status_from_entry(entry, &[]))
 }
 
 pub fn remove_source(cache: &mut ExtensionCache, sources: &mut Vec<String>, url: &str) -> bool {
@@ -364,7 +432,11 @@ pub fn remove_source(cache: &mut ExtensionCache, sources: &mut Vec<String>, url:
     sources.len() != before || cache.entries.len() != before_cache
 }
 
-pub fn statuses(cache: &ExtensionCache, sources: &[String]) -> Vec<ExtensionStatus> {
+pub fn statuses(
+    cache: &ExtensionCache,
+    sources: &[String],
+    disabled: &[String],
+) -> Vec<ExtensionStatus> {
     sources
         .iter()
         .map(|url| {
@@ -372,7 +444,7 @@ pub fn statuses(cache: &ExtensionCache, sources: &[String]) -> Vec<ExtensionStat
                 .entries
                 .iter()
                 .find(|entry| entry.url == *url)
-                .map(status_from_entry)
+                .map(|entry| status_from_entry(entry, disabled))
                 .unwrap_or_else(|| ExtensionStatus {
                     url: url.clone(),
                     id: String::new(),
@@ -384,12 +456,17 @@ pub fn statuses(cache: &ExtensionCache, sources: &[String]) -> Vec<ExtensionStat
                     fetched_at: 0,
                     stale: true,
                     error: Some("extension non téléchargée".to_string()),
+                    sites: Vec::new(),
                 })
         })
         .collect()
 }
 
-pub fn active_sites(cache: &ExtensionCache, sources: &[String]) -> Vec<ExtensionSite> {
+pub fn active_sites(
+    cache: &ExtensionCache,
+    sources: &[String],
+    disabled: &[String],
+) -> Vec<ExtensionSite> {
     let mut seen = HashSet::new();
     let mut sites = Vec::new();
     for source in sources {
@@ -400,8 +477,12 @@ pub fn active_sites(cache: &ExtensionCache, sources: &[String]) -> Vec<Extension
             continue;
         }
         for site in &entry.manifest.sites {
+            let uid = format!("{}/{}", entry.manifest.id, site.id);
+            if disabled.contains(&uid) {
+                continue;
+            }
             sites.push(ExtensionSite {
-                uid: format!("{}/{}", entry.manifest.id, site.id),
+                uid,
                 extension_id: entry.manifest.id.clone(),
                 extension_name: entry.manifest.name.clone(),
                 site: site.clone(),
@@ -455,7 +536,21 @@ pub fn active_providers(cache: &ExtensionCache, sources: &[String]) -> Vec<Exten
     providers
 }
 
-fn status_from_entry(entry: &CachedExtension) -> ExtensionStatus {
+fn status_from_entry(entry: &CachedExtension, disabled: &[String]) -> ExtensionStatus {
+    let sites = entry
+        .manifest
+        .sites
+        .iter()
+        .map(|site| {
+            let uid = format!("{}/{}", entry.manifest.id, site.id);
+            ExtensionSiteStatus {
+                enabled: !disabled.contains(&uid),
+                uid,
+                id: site.id.clone(),
+                label: site.label.clone(),
+            }
+        })
+        .collect();
     ExtensionStatus {
         url: entry.url.clone(),
         id: entry.manifest.id.clone(),
@@ -467,6 +562,7 @@ fn status_from_entry(entry: &CachedExtension) -> ExtensionStatus {
         fetched_at: entry.fetched_at,
         stale: now_ts() - entry.fetched_at > STALE_AFTER_SECS,
         error: None,
+        sites,
     }
 }
 
@@ -479,6 +575,9 @@ fn now_ts() -> i64 {
 
 /// Télécharge et valide un manifeste. Aucun cookie, aucun en-tête sensible.
 pub fn fetch_manifest(url: &str) -> Result<ExtensionManifest, String> {
+    if is_local_source(url) {
+        return read_local_manifest(&local_source_path(url)?);
+    }
     crate::net::validate_public_https(url, false)
         .map_err(|error| format!("adresse de l'extension : {error}"))?;
     let client = reqwest::blocking::Client::builder()
@@ -520,6 +619,9 @@ pub fn add_source(
     sources: &mut Vec<String>,
     url: &str,
 ) -> Result<ExtensionStatus, String> {
+    if is_local_source(url) {
+        return Err("Utilise « Importer un fichier » pour un manifeste local.".to_string());
+    }
     let manifest = fetch_manifest(url)?;
     add_manifest(cache, sources, url, manifest)
 }
@@ -539,16 +641,16 @@ mod tests {
     use crate::game_search::{JsonDriver, RelevanceSpec, RequestSpec, SiteDriver};
     use std::collections::BTreeMap;
 
-    fn builtin_site(id: &str) -> SiteDefinition {
+    fn test_site(id: &str) -> SiteDefinition {
         SiteDefinition {
             id: id.to_string(),
-            label: "GameBounty".to_string(),
-            host: "gamebounty.st".to_string(),
-            search_url: "https://gamebounty.st/search?q={query}".to_string(),
+            label: "Exemple".to_string(),
+            host: "example.com".to_string(),
+            search_url: "https://example.com/search?q={query}".to_string(),
             driver: SiteDriver::Json(Box::new(JsonDriver {
                 request: RequestSpec {
                     method: Default::default(),
-                    url: "https://gamebounty.st/api/v1/search?q={query}".to_string(),
+                    url: "https://example.com/api/v1/search?q={query}".to_string(),
                     headers: BTreeMap::new(),
                     body: None,
                     encoding: Default::default(),
@@ -556,7 +658,7 @@ mod tests {
                 },
                 list: "data.results".to_string(),
                 title: "title".to_string(),
-                url: "https://gamebounty.st/{slug}".to_string(),
+                url: "https://example.com/{slug}".to_string(),
                 detail: Vec::new(),
                 cover: Vec::new(),
                 limit: 8,
@@ -595,23 +697,23 @@ mod tests {
 
     #[test]
     fn un_manifeste_valide_est_accepte() {
-        let body = serde_json::to_vec(&manifest(vec![builtin_site("gamebounty")])).unwrap();
+        let body = serde_json::to_vec(&manifest(vec![test_site("exemple")])).unwrap();
         let parsed = parse_manifest(&body).expect("manifeste valide");
         assert_eq!(parsed.sites.len(), 1);
-        assert_eq!(parsed.sites[0].driver, builtin_site("gamebounty").driver);
+        assert_eq!(parsed.sites[0].driver, test_site("exemple").driver);
     }
 
     #[test]
     fn un_manifeste_avec_un_doublon_de_site_est_refuse() {
-        let body = serde_json::to_vec(&manifest(vec![builtin_site("same"), builtin_site("same")]))
-            .unwrap();
+        let body =
+            serde_json::to_vec(&manifest(vec![test_site("same"), test_site("same")])).unwrap();
         assert!(parse_manifest(&body).unwrap_err().contains("double"));
     }
 
     #[test]
     fn une_source_non_https_est_refusee() {
-        let mut site = builtin_site("gamebounty");
-        site.search_url = "http://gamebounty.st/search?q={query}".to_string();
+        let mut site = test_site("example");
+        site.search_url = "http://example.com/search?q={query}".to_string();
         assert!(
             validate_manifest(&manifest(vec![site]))
                 .unwrap_err()
@@ -622,7 +724,7 @@ mod tests {
     #[test]
     fn un_hote_prive_est_refuse() {
         for host in ["127.0.0.1", "localhost", "192.168.1.4", "[::1]"] {
-            let mut site = builtin_site("gamebounty");
+            let mut site = test_site("exemple");
             site.search_url = format!("https://{host}/search?q={{query}}");
             assert!(
                 validate_manifest(&manifest(vec![site]))
@@ -634,7 +736,7 @@ mod tests {
 
     #[test]
     fn un_identifiant_invalide_est_refuse() {
-        let mut site = builtin_site("Bad Id!");
+        let mut site = test_site("Bad Id!");
         site.id = "Bad Id!".to_string();
         assert!(
             validate_manifest(&manifest(vec![site]))
@@ -663,7 +765,7 @@ mod tests {
 
     #[test]
     fn un_driver_json_valide_est_accepte() {
-        let mut site = builtin_site("example");
+        let mut site = test_site("example");
         site.label = "Example".to_string();
         site.host = "example.com".to_string();
         site.search_url = "https://example.com/search?q={query}".to_string();
@@ -687,7 +789,7 @@ mod tests {
     }
 
     fn manifest_named(id: &str, site_id: &str) -> ExtensionManifest {
-        let mut value = manifest(vec![builtin_site(site_id)]);
+        let mut value = manifest(vec![test_site(site_id)]);
         value.id = id.to_string();
         value
     }
@@ -705,7 +807,7 @@ mod tests {
             &mut cache,
             &mut sources,
             SOURCE_A,
-            manifest_named("quark-a", "gamebounty"),
+            manifest_named("quark-a", "exemple"),
         )
         .unwrap();
         save_cache_to(&path, &cache).unwrap();
@@ -732,19 +834,19 @@ mod tests {
             &mut cache,
             &mut sources,
             SOURCE_A,
-            manifest_named("quark-a", "gamebounty"),
+            manifest_named("quark-a", "exemple"),
         )
         .unwrap();
         add_manifest(
             &mut cache,
             &mut sources,
             SOURCE_B,
-            manifest_named("quark-b", "gamebounty"),
+            manifest_named("quark-b", "exemple"),
         )
         .unwrap();
-        let sites = active_sites(&cache, &[SOURCE_B.to_string()]);
+        let sites = active_sites(&cache, &[SOURCE_B.to_string()], &[]);
         assert_eq!(sites.len(), 1);
-        assert_eq!(sites[0].uid, "quark-b/gamebounty");
+        assert_eq!(sites[0].uid, "quark-b/exemple");
     }
 
     #[test]
@@ -755,14 +857,14 @@ mod tests {
             &mut cache,
             &mut sources,
             SOURCE_A,
-            manifest_named("same", "gamebounty"),
+            manifest_named("same", "exemple"),
         )
         .unwrap();
         let error = add_manifest(
             &mut cache,
             &mut sources,
             SOURCE_B,
-            manifest_named("same", "gamebounty"),
+            manifest_named("same", "exemple"),
         )
         .unwrap_err();
         assert!(error.contains("déjà fournie"));
@@ -776,11 +878,11 @@ mod tests {
             &mut cache,
             &mut sources,
             SOURCE_A,
-            manifest_named("quark-a", "gamebounty"),
+            manifest_named("quark-a", "exemple"),
         )
         .unwrap();
         cache.entries[0].fetched_at = now_ts() - STALE_AFTER_SECS - 1;
-        let status = &statuses(&cache, &sources)[0];
+        let status = &statuses(&cache, &sources, &[])[0];
         assert!(status.stale);
         assert_eq!(status.site_count, 1);
     }
@@ -793,7 +895,7 @@ mod tests {
             &mut cache,
             &mut sources,
             SOURCE_A,
-            manifest_named("quark-a", "gamebounty"),
+            manifest_named("quark-a", "exemple"),
         )
         .unwrap();
         assert!(remove_source(&mut cache, &mut sources, SOURCE_A));
@@ -823,6 +925,88 @@ mod tests {
         let manifest = parse_manifest(bytes).expect("site generique accepte");
         assert_eq!(manifest.sites[0].id, "unknown-site");
         assert!(matches!(manifest.sites[0].driver, SiteDriver::Html(_)));
+    }
+
+    #[test]
+    fn un_site_desactive_est_exclu_et_signale() {
+        let mut cache = ExtensionCache::default();
+        let mut sources = Vec::new();
+        add_manifest(
+            &mut cache,
+            &mut sources,
+            SOURCE_A,
+            manifest_named("quark-a", "exemple"),
+        )
+        .unwrap();
+        let disabled = vec!["quark-a/exemple".to_string()];
+        assert!(active_sites(&cache, &sources, &disabled).is_empty());
+        let status = statuses(&cache, &sources, &disabled).remove(0);
+        assert_eq!(status.sites.len(), 1);
+        assert!(!status.sites[0].enabled);
+        assert_eq!(status.sites[0].uid, "quark-a/exemple");
+    }
+
+    #[test]
+    fn un_manifeste_local_s_importe_et_se_rafraichit() {
+        let root = temp_dir("local");
+        let path = root.join("manifest.json");
+        let mut value = serde_json::to_value(manifest_named("quark-local", "example")).unwrap();
+        value["version"] = serde_json::json!("1.0.0");
+        std::fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
+        let mut cache = ExtensionCache::default();
+        let mut sources = Vec::new();
+        let status = add_local_file(&mut cache, &mut sources, &path).unwrap();
+        assert!(status.url.starts_with("file://"));
+        assert!(sources[0].starts_with("file://"));
+        assert_eq!(status.version, "1.0.0");
+        value["version"] = serde_json::json!("2.0.0");
+        std::fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
+        let url = sources[0].clone();
+        let refreshed = refresh_source(&mut cache, &mut sources, &url).unwrap();
+        assert_eq!(refreshed.version, "2.0.0");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn un_manifeste_local_ne_passe_pas_par_le_champ_https() {
+        let mut cache = ExtensionCache::default();
+        let mut sources = Vec::new();
+        let error = add_source(&mut cache, &mut sources, "file:///tmp/extension.json").unwrap_err();
+        assert!(
+            error.contains("Importer un fichier"),
+            "message inattendu : {error}"
+        );
+        assert!(cache.entries.is_empty());
+        assert!(sources.is_empty());
+    }
+
+    #[test]
+    fn une_actualisation_garde_les_sites_desactives_signales() {
+        let mut cache = ExtensionCache::default();
+        let mut sources = Vec::new();
+        let url = "https://example.com/quark-extension.json";
+        let manifest = manifest(vec![test_site("exemple")]);
+        add_manifest(&mut cache, &mut sources, url, manifest.clone()).unwrap();
+        let disabled = vec!["quark-sites/exemple".to_string()];
+        add_manifest(&mut cache, &mut sources, url, manifest).unwrap();
+        let urls = vec![url.to_string()];
+        let status = statuses(&cache, &urls, &disabled)
+            .into_iter()
+            .next()
+            .unwrap();
+        assert_eq!(status.sites.len(), 1);
+        assert_eq!(status.sites[0].uid, "quark-sites/exemple");
+        assert!(!status.sites[0].enabled);
+    }
+
+    #[test]
+    fn un_manifeste_local_absent_est_refuse() {
+        let mut cache = ExtensionCache::default();
+        let mut sources = Vec::new();
+        let path = std::env::temp_dir().join("quark-extension-absente-0000.json");
+        let error = add_local_file(&mut cache, &mut sources, &path).unwrap_err();
+        assert!(error.contains("introuvable"), "message inattendu : {error}");
+        assert!(sources.is_empty());
     }
 
     #[test]

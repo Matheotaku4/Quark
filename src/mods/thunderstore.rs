@@ -40,7 +40,7 @@ pub(super) struct ThunderstoreVersion {
     dependencies: Vec<String>,
 }
 
-pub fn parse_thunderstore_chunk(text: &str) -> Result<Vec<ModItem>, String> {
+pub(crate) fn parse_thunderstore_chunk(text: &str) -> Result<Vec<ModItem>, String> {
     let packages: Vec<ThunderstorePackage> = serde_json::from_str(text)
         .map_err(|error| format!("paquets Thunderstore invalides : {error}"))?;
     Ok(packages
@@ -162,7 +162,7 @@ pub(super) fn fetch_latest_thunderstore(full_name: &str) -> Result<ModItem, Stri
     parse_thunderstore_package(&text)
 }
 /// Récupère la dernière version d'un paquet Thunderstore par son nom complet.
-pub fn fetch_thunderstore_package(full_name: &str) -> Result<ModItem, String> {
+pub(crate) fn fetch_thunderstore_package(full_name: &str) -> Result<ModItem, String> {
     let (package, _version) = full_name
         .rsplit_once('-')
         .ok_or_else(|| "Nom de paquet Thunderstore invalide.".to_string())?;
@@ -206,7 +206,7 @@ pub(super) struct ThunderstorePackageDetail {
     latest: Option<ThunderstoreVersion>,
 }
 
-pub fn parse_thunderstore_package(text: &str) -> Result<ModItem, String> {
+pub(crate) fn parse_thunderstore_package(text: &str) -> Result<ModItem, String> {
     let package: ThunderstorePackageDetail = serde_json::from_str(text)
         .map_err(|error| format!("paquet Thunderstore invalide : {error}"))?;
     let version = package

@@ -1120,12 +1120,19 @@ fn bootstrap(state: &AppState) -> Bootstrap {
         .collect();
     drop(library);
     let extension_cache = quark::extensions::load_cache(&settings.extension_sources);
-    let extensions = quark::extensions::statuses(&extension_cache, &settings.extension_sources);
-    let search_sites =
-        quark::extensions::active_sites(&extension_cache, &settings.extension_sources)
-            .iter()
-            .map(SearchSiteDto::from)
-            .collect();
+    let extensions = quark::extensions::statuses(
+        &extension_cache,
+        &settings.extension_sources,
+        &settings.disabled_sites,
+    );
+    let search_sites = quark::extensions::active_sites(
+        &extension_cache,
+        &settings.extension_sources,
+        &settings.disabled_sites,
+    )
+    .iter()
+    .map(SearchSiteDto::from)
+    .collect();
     Bootstrap {
         games,
         settings: settings_dto(&settings),
@@ -1668,6 +1675,11 @@ fn main() {
             features::extensions_add,
             features::extensions_remove,
             features::extensions_refresh,
+            features::extensions_site_enabled,
+            features::extensions_test_site,
+            features::extensions_import_file,
+            features::duplicate_games,
+            features::merge_games,
             features::artwork_candidates,
             features::artwork_choose,
             features::steam_search,

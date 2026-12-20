@@ -194,6 +194,16 @@ pub(crate) fn validate_driver(driver: &SiteDriver) -> Result<(), String> {
 /// Interroge un site déclaré par une extension.
 /// Une erreur ne contient jamais le corps de la réponse.
 pub fn search(site: &SiteDefinition, query: &str) -> Result<Vec<SiteHit>, String> {
+    search_in("", site, query)
+}
+
+/// Interroge un site pour une extension donnée : le cache du driver `flow`
+/// reste propre à cette extension.
+pub fn search_in(
+    extension_id: &str,
+    site: &SiteDefinition,
+    query: &str,
+) -> Result<Vec<SiteHit>, String> {
     let query = query.trim();
     if query.len() < 2 {
         return Ok(Vec::new());
@@ -201,7 +211,7 @@ pub fn search(site: &SiteDefinition, query: &str) -> Result<Vec<SiteHit>, String
     let hits = match &site.driver {
         SiteDriver::Json(driver) => json::search_json(driver, query)?,
         SiteDriver::Html(driver) => html::search_html(driver, query)?,
-        SiteDriver::Flow(driver) => flow::search_flow(driver, site, query)?,
+        SiteDriver::Flow(driver) => flow::search_flow(driver, site, query, extension_id)?,
     };
     Ok(filter_relevant(hits, query, &site.relevance)
         .into_iter()

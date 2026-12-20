@@ -49,6 +49,14 @@ pub struct SiteSearchDto {
     errors: Vec<SiteErrorDto>,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SiteTestDto {
+    ok: bool,
+    hits: usize,
+    message: String,
+}
+
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ArtworkCandidateDto {
@@ -121,19 +129,49 @@ pub async fn extensions_add(
     state: State<'_, AppState>,
     url: String,
 ) -> Result<Vec<extensions::ExtensionStatus>, String> {
-    let (sources, path) = extension_snapshot(&state);
+    let (sources, disabled, path) = extension_snapshot(&state);
     let url = url.trim().to_string();
     let (sources, statuses) = blocking(move || {
         let mut cache = extensions::load_cache_from(&path);
         let mut sources = sources;
         extensions::add_source(&mut cache, &mut sources, &url)?;
         extensions::save_cache_to(&path, &cache)?;
-        let statuses = extensions::statuses(&cache, &sources);
+        let statuses = extensions::statuses(&cache, &sources, &disabled);
         Ok((sources, statuses))
     })
     .await?;
     persist_extension_sources(&state, sources)?;
     Ok(statuses)
+}
+
+/// Importe un manifeste depuis un fichier JSON local. Annuler renvoie `None`.
+#[tauri::command]
+pub async fn extensions_import_file(
+    state: State<'_, AppState>,
+) -> Result<Option<Vec<extensions::ExtensionStatus>>, String> {
+    let path = tauri::async_runtime::spawn_blocking(|| {
+        rfd::FileDialog::new()
+            .set_title("Choisir un manifeste d'extension")
+            .add_filter("Manifeste JSON", &["json"])
+            .pick_file()
+    })
+    .await
+    .map_err(|error| error.to_string())?;
+    let Some(path) = path else {
+        return Ok(None);
+    };
+    let (sources, disabled, cache_path) = extension_snapshot(&state);
+    let (sources, statuses) = blocking(move || {
+        let mut cache = extensions::load_cache_from(&cache_path);
+        let mut sources = sources;
+        extensions::add_local_file(&mut cache, &mut sources, &path)?;
+        extensions::save_cache_to(&cache_path, &cache)?;
+        let statuses = extensions::statuses(&cache, &sources, &disabled);
+        Ok((sources, statuses))
+    })
+    .await?;
+    persist_extension_sources(&state, sources)?;
+    Ok(Some(statuses))
 }
 
 #[tauri::command]
@@ -143,11 +181,32 @@ pub fn extensions_remove(
 ) -> Result<Vec<extensions::ExtensionStatus>, String> {
     let path = extensions::cache_path();
     let mut cache = extensions::load_cache_from(&path);
-    let mut sources = lock(&state.library).settings.extension_sources.clone();
-    extensions::remove_source(&mut cache, &mut sources, url.trim());
+    let (mut sources, disabled) = {
+        let library = lock(&state.library);
+        (
+            library.settings.extension_sources.clone(),
+            library.settings.disabled_sites.clone(),
+        )
+    };
+    let url = url.trim();
+    let removed_id = cache
+        .entries
+        .iter()
+        .find(|entry| entry.url == url)
+        .map(|entry| entry.manifest.id.clone());
+    extensions::remove_source(&mut cache, &mut sources, url);
     extensions::save_cache_to(&path, &cache)?;
-    let statuses = extensions::statuses(&cache, &sources);
-    persist_extension_sources(&state, sources)?;
+    let statuses = extensions::statuses(&cache, &sources, &disabled);
+    let mut library = lock(&state.library);
+    library.settings.extension_sources = sources;
+    if let Some(id) = removed_id {
+        let prefix = format!("{id}/");
+        library
+            .settings
+            .disabled_sites
+            .retain(|item| !item.starts_with(&prefix));
+    }
+    persist(&state, &mut library)?;
     Ok(statuses)
 }
 
@@ -156,7 +215,7 @@ pub async fn extensions_refresh(
     state: State<'_, AppState>,
     url: Option<String>,
 ) -> Result<Vec<extensions::ExtensionStatus>, String> {
-    let (sources, path) = extension_snapshot(&state);
+    let (sources, disabled, path) = extension_snapshot(&state);
     let target = url
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty());
@@ -169,28 +228,28 @@ pub async fn extensions_refresh(
         };
         let mut statuses = Vec::new();
         for url in urls {
-            match extensions::refresh_source(&mut cache, &mut sources, &url) {
-                Ok(status) => statuses.push(status),
-                Err(error) => {
-                    let mut status = extensions::statuses(&cache, std::slice::from_ref(&url))
-                        .into_iter()
-                        .next()
-                        .unwrap_or_else(|| extensions::ExtensionStatus {
-                            url: url.clone(),
-                            id: String::new(),
-                            name: String::new(),
-                            version: String::new(),
-                            site_count: 0,
-                            theme_count: 0,
-                            provider_count: 0,
-                            fetched_at: 0,
-                            stale: true,
-                            error: None,
-                        });
-                    status.error = Some(error);
-                    statuses.push(status);
-                }
+            let refreshed = extensions::refresh_source(&mut cache, &mut sources, &url);
+            let error = refreshed.err();
+            let mut status = extensions::statuses(&cache, std::slice::from_ref(&url), &disabled)
+                .into_iter()
+                .next()
+                .unwrap_or_else(|| extensions::ExtensionStatus {
+                    url: url.clone(),
+                    id: String::new(),
+                    name: String::new(),
+                    version: String::new(),
+                    site_count: 0,
+                    theme_count: 0,
+                    provider_count: 0,
+                    fetched_at: 0,
+                    stale: true,
+                    error: None,
+                    sites: Vec::new(),
+                });
+            if let Some(error) = error {
+                status.error = Some(error);
             }
+            statuses.push(status);
         }
         extensions::save_cache_to(&path, &cache)?;
         Ok((sources, statuses))
@@ -200,9 +259,83 @@ pub async fn extensions_refresh(
     Ok(statuses)
 }
 
-fn extension_snapshot(state: &AppState) -> (Vec<String>, PathBuf) {
+/// Active ou désactive un site sans retirer son extension.
+#[tauri::command]
+pub fn extensions_site_enabled(
+    state: State<'_, AppState>,
+    uid: String,
+    enabled: bool,
+) -> Result<Vec<extensions::ExtensionStatus>, String> {
+    let uid = uid.trim().to_string();
+    if uid.is_empty() || uid.len() > 128 {
+        return Err("Site introuvable.".to_string());
+    }
+    let mut library = lock(&state.library);
+    let sources = library.settings.extension_sources.clone();
+    let cache = extensions::load_cache(&sources);
+    let known = extensions::active_sites(&cache, &sources, &[])
+        .iter()
+        .any(|site| site.uid == uid);
+    if !known {
+        return Err("Site introuvable.".to_string());
+    }
+    let mut disabled = library.settings.disabled_sites.clone();
+    if enabled {
+        disabled.retain(|item| item != &uid);
+    } else if !disabled.contains(&uid) {
+        disabled.push(uid);
+        disabled.sort();
+    }
+    library.settings.disabled_sites = disabled;
+    persist(&state, &mut library)?;
+    let disabled = library.settings.disabled_sites.clone();
+    Ok(extensions::statuses(&cache, &sources, &disabled))
+}
+
+/// Interroge un site avec une requête courte et renvoie la cause d'un échec.
+#[tauri::command]
+pub async fn extensions_test_site(
+    state: State<'_, AppState>,
+    uid: String,
+) -> Result<SiteTestDto, String> {
+    let uid = uid.trim().to_string();
+    let sites = {
+        let library = lock(&state.library);
+        let sources = library.settings.extension_sources.clone();
+        let cache = extensions::load_cache(&sources);
+        extensions::active_sites(&cache, &sources, &[])
+    };
+    let site = sites
+        .into_iter()
+        .find(|site| site.uid == uid)
+        .ok_or_else(|| "Site introuvable.".to_string())?;
+    blocking(
+        move || match quark::game_search::search_in(&site.extension_id, &site.site, "test") {
+            Ok(hits) if hits.is_empty() => Ok(SiteTestDto {
+                ok: false,
+                hits: 0,
+                message: "aucun résultat : sélecteur introuvable ou site sans résultat".to_string(),
+            }),
+            Ok(hits) => Ok(SiteTestDto {
+                ok: true,
+                hits: hits.len(),
+                message: String::new(),
+            }),
+            Err(message) => Ok(SiteTestDto {
+                ok: false,
+                hits: 0,
+                message,
+            }),
+        },
+    )
+    .await
+}
+
+fn extension_snapshot(state: &AppState) -> (Vec<String>, Vec<String>, PathBuf) {
+    let library = lock(&state.library);
     (
-        lock(&state.library).settings.extension_sources.clone(),
+        library.settings.extension_sources.clone(),
+        library.settings.disabled_sites.clone(),
         extensions::cache_path(),
     )
 }
@@ -218,7 +351,13 @@ pub async fn site_search(
     state: State<'_, AppState>,
     query: String,
 ) -> Result<SiteSearchDto, String> {
-    let sources = lock(&state.library).settings.extension_sources.clone();
+    let (sources, disabled) = {
+        let library = lock(&state.library);
+        (
+            library.settings.extension_sources.clone(),
+            library.settings.disabled_sites.clone(),
+        )
+    };
     blocking(move || {
         let query = query.trim().to_string();
         if query.len() < 2 {
@@ -228,7 +367,7 @@ pub async fn site_search(
             });
         }
         let cache = extensions::load_cache(&sources);
-        let sites = extensions::active_sites(&cache, &sources);
+        let sites = extensions::active_sites(&cache, &sources, &disabled);
         let mut per_site = Vec::new();
         std::thread::scope(|scope| {
             let mut handles = Vec::new();
@@ -236,7 +375,9 @@ pub async fn site_search(
                 let query = query.clone();
                 handles.push((
                     site,
-                    scope.spawn(move || quark::game_search::search(&site.site, &query)),
+                    scope.spawn(move || {
+                        quark::game_search::search_in(&site.extension_id, &site.site, &query)
+                    }),
                 ));
             }
             for (site, handle) in handles {

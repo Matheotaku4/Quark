@@ -90,7 +90,7 @@ pub(super) fn known_thunderstore(name: &str) -> Option<String> {
     known_sources(name).map(|(thunderstore, _)| thunderstore.to_string())
 }
 
-pub fn thunderstore_slug(name: &str) -> String {
+pub(crate) fn thunderstore_slug(name: &str) -> String {
     let mut slug = String::new();
     let mut separator = false;
     for ch in name.chars().flat_map(char::to_lowercase) {
@@ -107,7 +107,8 @@ pub fn thunderstore_slug(name: &str) -> String {
     slug
 }
 
-pub fn pick_gamebanana_id(sources: &ModSources, _name: &str) -> String {
+#[cfg(test)]
+pub(crate) fn pick_gamebanana_id(sources: &ModSources, _name: &str) -> String {
     sources.gamebanana.trim().to_string()
 }
 
@@ -123,7 +124,7 @@ pub fn resolve_sources_for(game: &Game, nexus_key: &str) -> ModSources {
     resolve_sources(&client, game, nexus_key)
 }
 
-pub fn resolve_sources(client: &Client, game: &Game, nexus_key: &str) -> ModSources {
+pub(crate) fn resolve_sources(client: &Client, game: &Game, nexus_key: &str) -> ModSources {
     let mut sources = game.mod_sources.clone();
     if sources.thunderstore.trim().is_empty() {
         sources.thunderstore =

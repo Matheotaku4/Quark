@@ -320,7 +320,7 @@ pub(super) fn install_one(game: &Game, item: &ModItem) -> Result<InstalledMod, S
 }
 
 /// Installe un mod Thunderstore et ses dépendances directes, sans doublon.
-pub fn install_thunderstore(game: &Game, item: &ModItem) -> Result<InstallReport, String> {
+pub(crate) fn install_thunderstore(game: &Game, item: &ModItem) -> Result<InstallReport, String> {
     if item.source != "thunderstore" {
         return Err("Seuls les mods Thunderstore ont un téléchargement direct.".to_string());
     }
@@ -490,6 +490,7 @@ pub fn uninstall_mod(game: &Game, id: &str) -> Result<usize, String> {
 }
 
 /// Ancien nom conservé pour les appels existants.
-pub fn uninstall_thunderstore(game: &Game, id: &str) -> Result<usize, String> {
+#[cfg(test)]
+pub(crate) fn uninstall_thunderstore(game: &Game, id: &str) -> Result<usize, String> {
     uninstall_mod(game, id)
 }

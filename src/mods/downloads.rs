@@ -72,7 +72,7 @@ pub(super) fn staging_dir(id: &str) -> PathBuf {
 }
 
 /// Liste les mods installés par Quark dans le dossier du jeu.
-pub fn installed_mods(root: &Path) -> Vec<InstalledMod> {
+pub(crate) fn installed_mods(root: &Path) -> Vec<InstalledMod> {
     let Ok(entries) = std::fs::read_dir(manifest_dir(root)) else {
         return Vec::new();
     };
@@ -105,7 +105,7 @@ pub fn mark_installed(report: &mut Report, root: &Path) {
     report.installed = installed;
 }
 
-pub fn mod_download_dir(game: &Game) -> Result<PathBuf, String> {
+pub(crate) fn mod_download_dir(game: &Game) -> Result<PathBuf, String> {
     let dir = mods_root(game)?.join("mods").join("Quark");
     std::fs::create_dir_all(&dir).map_err(|_| "dossier de mods non créé".to_string())?;
     Ok(dir)
@@ -162,7 +162,7 @@ pub fn nexus_download_for(game: &Game, item: &ModItem, key: &str) -> Result<Path
     nexus_download(&client, game, item, key)
 }
 
-pub fn nexus_download(
+pub(crate) fn nexus_download(
     client: &Client,
     game: &Game,
     item: &ModItem,

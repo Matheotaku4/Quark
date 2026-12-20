@@ -68,6 +68,17 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="3.6.0" date="2026-12-20">
+      <url type="details">https://github.com/Matheotaku4/Quark/releases/tag/v3.6.0</url>
+      <description>
+        <p>Quark 3.6.0 adds saved views, duplicate detection and per-site extension controls.</p>
+        <ul>
+          <li>Save, apply and delete named library views from the Filters menu.</li>
+          <li>Detect duplicate entries and merge them without deleting files.</li>
+          <li>Disable, test and import extension sites, with bounded search flows.</li>
+        </ul>
+      </description>
+    </release>
     <release version="3.5.1" date="2026-12-20">
       <url type="details">https://github.com/Matheotaku4/Quark/releases/tag/v3.5.1</url>
       <description>
