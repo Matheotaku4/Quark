@@ -17,6 +17,7 @@ function readSource(relative) {
     .join("\n");
 }
 const features = readSource("quark-tauri/src/features");
+const tauriSrc = readSource("quark-tauri/src");
 
 test("les backends Wine sont sélectionnables par jeu", () => {
   assert.match(gameSettings, /launch\.wine_sync\.esync/);
@@ -29,10 +30,12 @@ test("les backends Wine sont sélectionnables par jeu", () => {
 test("la fiche charge, sauvegarde et choisit un préfixe via Tauri", () => {
   assert.match(gameSettings, /invoke\("load_game_settings"/);
   assert.match(gameSettings, /invoke\("save_game_settings"/);
-  assert.match(gameSettings, /invoke\("pick_prefix_folder"/);
+  assert.match(gameSettings, /invoke\("pick_folder"/);
+  assert.doesNotMatch(gameSettings, /pick_prefix_folder/);
+  assert.doesNotMatch(features, /pick_prefix_folder/);
   assert.match(features, /pub async fn load_game_settings/);
   assert.match(features, /pub fn save_game_settings/);
-  assert.match(features, /pub async fn pick_prefix_folder/);
+  assert.match(tauriSrc, /pub async fn pick_folder/);
 });
 
 test("les valeurs héritées restent réinitialisables", () => {

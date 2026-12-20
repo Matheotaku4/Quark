@@ -68,6 +68,16 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="3.5.1" date="2026-12-20">
+      <url type="details">https://github.com/Matheotaku4/Quark/releases/tag/v3.5.1</url>
+      <description>
+        <p>Quark 3.5.1 aligns the prefix picker with the executable picker.</p>
+        <ul>
+          <li>Use the same system dialog for the Wine/Proton prefix and the game executable.</li>
+          <li>Remove the unused Tauri dialog plugin.</li>
+        </ul>
+      </description>
+    </release>
     <release version="3.5.0" date="2026-12-19">
       <url type="details">https://github.com/Matheotaku4/Quark/releases/tag/v3.5.0</url>
       <description>

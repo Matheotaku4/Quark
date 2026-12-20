@@ -24,12 +24,10 @@ repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
 | **First launch** | **Home** |
 | ![Welcome guide](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/onboarding-en.png) | ![Quark home](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/home-en.png) |
 
-## What's new in 3.5.0
+## What's new in 3.5.1
 
-- **Site search moved to extensions.** Quark understands three generic
-  declarative drivers (`json`, `html`, `flow`) and no longer ships built-in
-  site drivers. The official 2.0.0 extension can fix a site without a new
-  Quark release. Add an HTTPS manifest URL in **Settings → Extensions**.
+- **Matching prefix dialog.** The prefix button in game settings now opens the
+  same system dialog as the executable picker.
 
 ## Where to start
 
