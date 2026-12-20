@@ -961,7 +961,7 @@ const QuarkGameSettings = (() => {
         return;
       case "pick-prefix":
         return run(async () => {
-          const picked = await invoke("pick_prefix_folder");
+          const picked = await invoke("pick_folder");
           if (!picked || !s) return;
           s.raw.prefix = picked;
           const input = $("#gs-prefix");

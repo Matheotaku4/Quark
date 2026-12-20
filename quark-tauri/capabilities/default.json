@@ -77,8 +77,6 @@
     "allow-save-detect",
     "allow-save-set-path",
     "allow-save-clear-path",
-    "allow-pick-prefix-folder",
-    "dialog:default",
     "allow-import-migration-bundle",
     "allow-import-profile",
     "allow-install-update",

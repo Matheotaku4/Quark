@@ -3,6 +3,23 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [3.5.1] - 2026-12-20
+
+### Corrigé
+
+- **Sélecteur du préfixe.** Dans les réglages d'un jeu, le bouton de choix du
+  préfixe ouvre maintenant le même dialogue système que celui du choix de
+  l'exécutable (`rfd`). Annuler ne change rien et « Automatique » vide toujours
+  le champ. La commande `pick_prefix_folder` est retirée : `pick_folder` sert
+  aux deux usages.
+
+### Modifié
+
+- **Dépendances.** Le plugin `tauri-plugin-dialog`, utilisé uniquement par
+  l'ancien sélecteur de préfixe, est retiré de `quark-tauri/Cargo.toml`,
+  `main.rs`, `build.rs` et des capacités. `quark-tauri/Cargo.lock` et
+  `flatpak/cargo-sources.json` sont régénérés.
+
 ## [3.5.0] - 2026-12-19
 
 ### Ajouté

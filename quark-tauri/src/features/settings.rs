@@ -5,8 +5,7 @@ use super::*;
 use crate::{autostart, game_dto, lock, persist, AppState, GameDto};
 use quark::config::{Game, ProtonMode, Settings};
 use serde_json::Value;
-use tauri::{AppHandle, State};
-use tauri_plugin_dialog::DialogExt;
+use tauri::State;
 
 fn merge(target: &mut Value, patch: Value) {
     match (target, patch) {
@@ -272,19 +271,4 @@ pub fn save_game_settings(
     let game = patch_game_value(&state, &id, settings)?;
     let raw = game_raw_value(&state, &id)?;
     Ok(serde_json::json!({ "game": game, "settings": raw }))
-}
-
-/// Sélecteur de dossier natif Tauri pour le préfixe Wine/Proton.
-#[tauri::command]
-pub async fn pick_prefix_folder(app: AppHandle) -> Result<Option<String>, String> {
-    let (tx, rx) = std::sync::mpsc::channel();
-    app.dialog().file().pick_folder(move |path| {
-        let _ = tx.send(path);
-    });
-    let picked = tauri::async_runtime::spawn_blocking(move || rx.recv().ok().flatten())
-        .await
-        .map_err(|error| error.to_string())?;
-    Ok(picked
-        .and_then(|path| path.into_path().ok())
-        .map(|path| path.display().to_string()))
 }

@@ -71,7 +71,6 @@ fn main() {
             "save_detect",
             "save_set_path",
             "save_clear_path",
-            "pick_prefix_folder",
             "open_folder",
             "open_url",
             "patch_game_raw",
