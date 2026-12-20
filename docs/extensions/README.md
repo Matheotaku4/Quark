@@ -237,8 +237,8 @@ manifeste n'est exécuté.
 - HTTPS obligatoire, hôte public uniquement.
 - Aucun cookie, aucun `Authorization`, aucun code exécuté.
 - Un seul site invalide rejette tout le manifeste.
-- 256 Kio maximum, 64 sites, 16 fournisseurs et 8 résultats par requête au
-  maximum.
+- 256 Kio maximum, 64 sites, 16 fournisseurs et 20 résultats par requête au
+  maximum (`limit` est borné à 20).
 - En-têtes autorisés : `Accept`, `Accept-Language`, `Cache-Control`,
   `Content-Type`, `Next-Action`, `Origin`, `Pragma`, `Referer`, `Sec-CH-UA`,
   `Sec-CH-UA-Mobile`, `Sec-CH-UA-Platform`, `Sec-Fetch-Dest`, `Sec-Fetch-Mode`,
@@ -252,11 +252,10 @@ manifeste n'est exécuté.
 | Symptôme | Cause probable |
 | --- | --- |
 | `HTTP 404` | mauvaise branche, fichier renommé ou dépôt privé |
-| `manifeste illisible` | JSON invalide |
+| `manifeste illisible` | JSON invalide ou driver absent de `json`, `html` ou `flow` (y compris un ancien driver intégré) |
 | `HTTPS obligatoire` | adresse en `http://` |
 | `hôte local ou privé interdit` | `localhost`, `127.0.0.1`, `192.168.x.x` |
 | `site en double` | deux sites avec le même `id` |
-| `driver inconnu` | driver absent de `json`, `html` ou `flow` |
 | aucun résultat | extension absente de **Réglages → Extensions**, ou cache vide |
 
 Le guide destiné à un agent IA est dans

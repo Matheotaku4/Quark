@@ -31,7 +31,7 @@ et préparation de la release 3.5.0.
 | --- | --- |
 | `cargo fmt --check` et fmt Tauri | OK |
 | Clippy cœur et Tauri (`--all-targets --locked -- -D warnings`) | OK |
-| `cargo test --locked` | 605 réussis, 5 ignorés ; 2 tests de flux réussis |
+| `cargo test --locked` | 605 tests unitaires réussis, 5 ignorés ; 2 tests d'intégration (`tests/critical_flows.rs`) réussis |
 | `cargo test --manifest-path quark-tauri/Cargo.toml --locked` | 45 + 1 réussis |
 | `for f in quark-tauri/ui/*.js; do node --check "$f"; done` | OK |
 | `node --test ui-tests/*.test.mjs` | 113 verts |
@@ -49,6 +49,7 @@ plus utilisée par défaut ; le moteur `UI_SHOT_ENGINE=pixel` reste disponible.
 | Contrôle | Résultat |
 | --- | --- |
 | CI GitHub Actions sur `c3a505d` | Rust, flatpak, visual, perf, pages et wiki verts |
+| CI GitHub Actions sur `6e8b43c` (commit post-release) | Rust, flatpak, visual et perf verts |
 | `tools/check-flatpak.sh` (manifeste épinglé sur `4136cc1`) | OK : manifeste, sources Cargo, metainfo, desktop et icône cohérents ; `desktop-file-validate`, `appstreamcli` et `flatpak-builder-lint` absents localement (couverts par la CI flatpak verte) |
 | Workflow `release` sur `v3.5.0` (run `50557026624`) | vert : jobs `test` et `build` réussis |
 | Release GitHub `v3.5.0` | publiée le 2026-12-20 à 00:22 UTC, non brouillon, non pré-release, 12 assets |
@@ -65,3 +66,14 @@ plus utilisée par défaut ; le moteur `UI_SHOT_ENGINE=pixel` reste disponible.
 Le commit final épinglé pour Flatpak est `4136cc1` et le tag `v3.5.0` pointe
 sur `c3a505d`. Les contrôles manuels de comptes et de session graphique réelle
 restent ceux de `docs/verification/3.4.2/README.md`.
+
+## Suites
+
+- Le driver `flow` reste borné par les limites statiques du manifeste (64
+  étapes, 6 niveaux, regex 512, 8 entrées de cache). Un budget d'exécution
+  dynamique (étapes exécutées, requêtes HTTP, éléments de `foreach`) et un
+  plafond de taille du cache sont recommandés par l'audit pour une prochaine
+  version.
+- Les sites derrière Cloudflare (AstralGames, GameBounty, Online-Fix) ne sont
+  pas vérifiables en HTTP direct depuis la VM ; les contrôles correspondants
+  restent dans `docs/verification/3.4.2/README.md`.
