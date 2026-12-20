@@ -1,5 +1,6 @@
 use super::flow::{
-    FlowHttpRequest, FlowHttpResponse, FlowTransport, clear_flow_cache, search_flow_with,
+    FlowHttpRequest, FlowHttpResponse, FlowTransport, clear_flow_cache, peek_cache,
+    search_flow_with, search_flow_with_scope,
 };
 use super::html::{FieldFormat, FieldSpec, HtmlDriver};
 use super::http::{HttpMethod, ResponseEncoding, render_request_body};
@@ -718,6 +719,134 @@ fn un_flux_invalide_est_refuse() {
         "parse": {"format": "html", "items": "div[", "title": {"selector": "h2"}, "url": {"selector": "a"}}
     });
     assert!(validate(bad_parse).is_err());
+}
+
+fn test_site() -> SiteDefinition {
+    SiteDefinition {
+        id: "example".to_string(),
+        label: "Example".to_string(),
+        host: "example.com".to_string(),
+        search_url: "https://example.com/search?q={query}".to_string(),
+        driver: SiteDriver::Json(Box::new(json_driver())),
+        relevance: RelevanceSpec::default(),
+    }
+}
+
+fn flow_driver(value: Value) -> FlowDriver {
+    serde_json::from_value(value).expect("structure du flux")
+}
+
+#[test]
+fn un_flux_avec_trop_d_elements_est_borne() {
+    let driver = flow_driver(json!({
+        "steps": [
+            {"type": "request", "url": "https://example.com/start", "save": "list"},
+            {"type": "foreach", "input": "list", "bind": "item", "steps": [
+                {"type": "set", "var": "last", "value": "{item}"}
+            ]}
+        ],
+        "parse": {"format": "json", "source": "last", "list": "data", "title": "title",
+                   "url": "https://example.com/{slug}"}
+    }));
+    let lines: Vec<String> = (0..70)
+        .map(|index| format!("https://example.com/item{index}"))
+        .collect();
+    let mock = MockTransport::new().reply("https://example.com/start", 200, &lines.join("\n"));
+    clear_flow_cache();
+    let error = search_flow_with(&driver, &test_site(), "test", &mock).unwrap_err();
+    assert!(error.contains("coûteux"), "message inattendu : {error}");
+}
+
+#[test]
+fn un_flux_avec_trop_d_etapes_est_borne() {
+    let mut steps = Vec::new();
+    for index in 0..5 {
+        steps.push(json!({"type": "set", "var": format!("v{index}"), "value": "x"}));
+    }
+    let driver = flow_driver(json!({
+        "steps": [
+            {"type": "request", "url": "https://example.com/start", "save": "list"},
+            {"type": "foreach", "input": "list", "bind": "item", "steps": steps}
+        ],
+        "parse": {"format": "json", "source": "list", "list": "data", "title": "title",
+                   "url": "https://example.com/{slug}"}
+    }));
+    let lines: Vec<String> = (0..60)
+        .map(|index| format!("https://example.com/item{index}"))
+        .collect();
+    let mock = MockTransport::new().reply("https://example.com/start", 200, &lines.join("\n"));
+    clear_flow_cache();
+    let error = search_flow_with(&driver, &test_site(), "test", &mock).unwrap_err();
+    assert!(error.contains("coûteux"), "message inattendu : {error}");
+    assert_eq!(
+        mock.calls.borrow().len(),
+        1,
+        "une seule requête avant la limite"
+    );
+}
+
+#[test]
+fn un_flux_avec_trop_de_requetes_est_borne() {
+    let mut inner = Vec::new();
+    for index in 0..8 {
+        inner.push(
+            json!({"type": "request", "url": format!("https://example.com/r{index}"),
+                           "save": format!("r{index}"), "optional": true}),
+        );
+    }
+    let driver = flow_driver(json!({
+        "steps": [{"type": "repeat", "times": 8, "steps": inner}],
+        "parse": {"format": "json", "source": "r0", "list": "data", "title": "title",
+                   "url": "https://example.com/{slug}"}
+    }));
+    let mock = MockTransport::new();
+    clear_flow_cache();
+    let error = search_flow_with(&driver, &test_site(), "test", &mock).unwrap_err();
+    assert!(error.contains("coûteux"), "message inattendu : {error}");
+    assert!(mock.calls.borrow().len() <= 32);
+}
+
+#[test]
+fn un_flux_avec_une_reponse_vide_est_signale() {
+    let driver = flow_driver(json!({
+        "steps": [{"type": "request", "url": "https://example.com/api?q={query}", "save": "response"}],
+        "parse": {"format": "json", "source": "response", "list": "data", "title": "title",
+                   "url": "https://example.com/{slug}"}
+    }));
+    let mock = MockTransport::new().reply("https://example.com/api?q=test", 200, "");
+    clear_flow_cache();
+    let error = search_flow_with(&driver, &test_site(), "test", &mock).unwrap_err();
+    assert!(
+        error.contains("réponse vide"),
+        "message inattendu : {error}"
+    );
+}
+
+#[test]
+fn le_cache_du_flux_est_propre_a_chaque_extension() {
+    clear_flow_cache();
+    let driver = flow_driver(json!({
+        "steps": [
+            {"type": "request", "url": "https://example.com/api?q={query}", "save": "response"},
+            {"type": "extract", "input": "response", "pattern": "\"token\":\"([a-z0-9]+)\"",
+             "group": 1, "save": "token"}
+        ],
+        "cache": ["token"],
+        "parse": {"format": "json", "source": "response", "list": "data", "title": "title",
+                   "url": "https://example.com/{slug}"}
+    }));
+    let mock = MockTransport::new().reply(
+        "https://example.com/api?q=test",
+        200,
+        r#"{"data":[],"token":"abc123"}"#,
+    );
+    let site = test_site();
+    search_flow_with_scope(&driver, &site, "test", "ext-a", &mock).unwrap();
+    assert_eq!(
+        peek_cache("ext-a", &site, "token").as_deref(),
+        Some("abc123")
+    );
+    assert_eq!(peek_cache("ext-b", &site, "token"), None);
 }
 
 #[test]

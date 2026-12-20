@@ -44,6 +44,10 @@ keeps that state visible after switching pages.
 and personal tag. Filters combine, stay open while selecting and show their
 count on the button. **Clear all** restores the full library.
 
+**Saved views**: the Filters panel saves the current search, filters, sort and
+grouping under a name. Pick a view to apply it, save again to update it, or
+delete it. Views contain only those choices; no game data is stored in them.
+
 List **grouping**:
 
 - by **status**;
@@ -61,8 +65,7 @@ order of games inside a group.
 bar can set a status, mark favorites, clear the selection or remove all marked
 games. A right click inside the selection keeps it and offers **Remove
 selection**; the game folders stay on disk. A right click outside the selection
-returns to the single game under the pointer. Saved views are not part of this
-version: search, filters, sort and grouping are applied directly in the library.
+returns to the single game under the pointer.
 
 ## Home
 

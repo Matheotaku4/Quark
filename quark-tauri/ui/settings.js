@@ -147,7 +147,7 @@ function tabsDef() {
     providers: () => [providersSettings()],
     extensions: () => [extensionsSettings()],
     stats: () => [renderStats()],
-    disk: () => [card(L("Espace disque", "Disk usage"), `<button class="btn sm" id="disk-go">${esc(L("Analyser", "Analyze"))}</button><div id="disk"></div>`), `<div id="maint"></div>`],
+    disk: () => [card(L("Espace disque", "Disk usage"), `<button class="btn sm" id="disk-go">${esc(L("Analyser", "Analyze"))}</button><div id="disk"></div>`), `<div id="maint"></div>`, `<div id="dups"></div>`],
     about: () => [card(t("settings.about"), `<div class="kv"><span>${esc(t("settings.version"))}</span><b>${esc(app.data.version)}</b></div>${app.data.memoryMb ? `<div class="kv"><span>${esc(t("settings.memory"))}</span><b>${app.data.memoryMb} MB</b></div>` : ""}<div class="kv"><span>${esc(t("settings.configPath"))}</span><b class="path">${esc(app.data.configPath)}</b></div><div class="kv"><span>${esc(t("settings.dataDir"))}</span><b class="path">${esc(app.data.dataDir)}</b></div>${app.data.demo ? `<div class="kv"><span>${esc(t("settings.demo"))}</span><b>✓</b></div>` : ""}`,
       swk("auto_update", L("Vérifier les mises à jour au démarrage", "Check for updates at startup")),
       `<div class="foot l"><button class="btn sec sm" id="ab-upd">${esc(t("x.updates"))}</button><button class="btn sec sm" data-open="${esc(app.data.configPath)}">${esc(t("settings.openFolder"))}</button><button class="btn sec sm" id="ab-reload">${esc(t("settings.reload"))}</button><button class="btn sec sm" id="ab-guide">${esc(L("Revoir le guide", "Review the guide"))}</button><button class="btn sec sm" data-open="https://github.com/Matheotaku4/Quark">GitHub</button></div>`),
@@ -175,10 +175,12 @@ function extensionsSettings() {
       <div class="exturl">${esc(ext.url)}</div>
       <div class="extmeta">${esc(updated)}${ext.stale ? ` · <b>${esc(t("ext.stale"))}</b>` : ""}</div>
       ${ext.error ? `<p class="weberr">${esc(ext.error)}</p>` : ""}
+      ${(ext.sites || []).length ? `<div class="extsites">${ext.sites.map((site) => `<div class="extsite"><label class="ck"><input type="checkbox" data-ext-site="${esc(site.uid)}" ${site.enabled ? "checked" : ""}><span>${esc(site.label || site.id)}</span></label><button class="btn sec sm" data-ext-test="${esc(site.uid)}" ${site.enabled ? "" : "disabled"}>${ic("search")}${esc(t("ext.test"))}</button><span class="exttest" data-ext-test-out="${esc(site.uid)}"></span></div>`).join("")}</div>` : ""}
     </div>`;
   }).join("");
   return card(t("settings.extensions"), `<p class="hint">${esc(t("ext.hint"))}</p>
     <div class="row2"><input type="text" id="ext-url" placeholder="${esc(t("ext.urlPlaceholder"))}" spellcheck="false" autocomplete="off"><button class="btn" id="ext-add">${ic("plus")}${esc(t("ext.add"))}</button></div>
+    <div class="foot l"><button class="btn sec sm" id="ext-import">${ic("folder")}${esc(t("ext.import"))}</button></div>
     <p class="hint">${esc(t("ext.template"))}</p>
     <div class="extlist">${cards || `<div class="extempty">${esc(t("ext.empty"))}</div>`}</div>`);
 }
@@ -276,6 +278,18 @@ function renderMaintenance(m) {
     <h4>${esc(t("maint.orphans"))}</h4>${oldRow}${m.prefixes.map(prefix).join("") || `<div class="dim">${esc(t("maint.noOrphans"))}</div>`}
     <h4>${esc(t("maint.missing"))}</h4>${m.missing.map(missing).join("") || `<div class="dim">${esc(t("maint.noMissing"))}</div>`}
     <h4>${esc(t("maint.caches"))}</h4>${m.caches.map(cache).join("") || `<div class="dim">${esc(t("maint.noCaches"))}</div>`}</div>`;
+}
+
+function renderDuplicates(groups) {
+  const rows = (groups || []).map((group, index) => {
+    const reason = group.reason === "steam" ? t("maint.dupSteam") : t("maint.dupExe");
+    const names = group.games.map((game) => esc(game.name)).join(" · ");
+    const options = group.games.map((game) => `<option value="${esc(game.id)}">${esc(game.name)}</option>`).join("");
+    return `<div class="maintrow"><div><b>${names}</b><small>${esc(reason)} · ${esc(group.label)}</small><label class="dupswap">${esc(t("maint.keep"))}<select data-dup-keep="${index}">${options}</select></label></div><button class="btn sec sm" data-dup-merge="${index}">${ic("arrow-right")}${esc(t("maint.merge"))}</button></div>`;
+  }).join("");
+  return `<div class="card"><h3>${esc(t("maint.duplicates"))}</h3>
+    <p class="hint">${esc(t("maint.duplicatesHint"))}</p>
+    ${rows || `<div class="dim">${esc(t("maint.noDuplicates"))}</div>`}</div>`;
 }
 
 const PF_CATS = [
@@ -831,6 +845,33 @@ function bindSettings() {
     if (Array.isArray(data.languages)) app.data.languages = data.languages;
     applySettings();
   };
+  const loadDuplicates = async () => {
+    const box = $("#dups"); if (!box) return;
+    const groups = await invoke("duplicate_games");
+    box.innerHTML = renderDuplicates(groups);
+    $$("[data-dup-merge]", box).forEach((button) => (button.onclick = () => run(async () => {
+      const group = groups[Number(button.dataset.dupMerge)];
+      if (!group || group.games.length < 2) return;
+      const select = Array.from(box.querySelectorAll("[data-dup-keep]")).find((el) => el.dataset.dupKeep === button.dataset.dupMerge);
+      const keepId = select?.value || group.games[0].id;
+      const keepName = group.games.find((game) => game.id === keepId)?.name || keepId;
+      const others = group.games.filter((game) => game.id !== keepId);
+      if (!others.length) return;
+      const question = t("maint.mergeConfirm", { remove: others.map((game) => game.name).join(", "), keep: keepName });
+      if (!confirm(question)) return;
+      button.disabled = true;
+      try {
+        for (const other of others) await invoke("merge_games", { keepId, removeId: other.id });
+      } finally { button.disabled = false; }
+      app.data = await invoke("reload_library");
+      app.cfg = Object.assign({}, await invoke("get_settings_raw"));
+      setRunning(app.data.running);
+      applySettings();
+      renderAll();
+      toast(t("maint.merged"));
+    })));
+  };
+  if ($("#dups")) run(loadDuplicates);
   const extAdd = $("#ext-add");
   extAdd && (extAdd.onclick = () => run(async () => {
     const url = $("#ext-url").value.trim();
@@ -859,6 +900,36 @@ function bindSettings() {
     renderSheetKeepScroll();
     toast(t("ext.removed"));
   })));
+  $$("[data-ext-site]", root).forEach((box) => (box.onchange = () => run(async () => {
+    app.data.extensions = await invoke("extensions_site_enabled", { uid: box.dataset.extSite, enabled: box.checked });
+    await refreshExtensionData();
+    renderSheetKeepScroll();
+  })));
+  $$("[data-ext-test]", root).forEach((button) => (button.onclick = () => run(async () => {
+    const out = Array.from(root.querySelectorAll("[data-ext-test-out]")).find((el) => el.dataset.extTestOut === button.dataset.extTest);
+    button.disabled = true;
+    if (out) { out.textContent = t("ext.testing"); out.classList.remove("bad"); }
+    try {
+      const result = await invoke("extensions_test_site", { uid: button.dataset.extTest });
+      if (out) {
+        out.textContent = result.ok ? t("ext.testOk", { n: result.hits }) : result.message;
+        out.classList.toggle("bad", !result.ok);
+      }
+      if (result.ok) toast(t("ext.testOk", { n: result.hits })); else toast(result.message, true);
+    } finally { button.disabled = false; }
+  })));
+  const extImport = $("#ext-import");
+  extImport && (extImport.onclick = () => run(async () => {
+    extImport.disabled = true;
+    try {
+      const statuses = await invoke("extensions_import_file");
+      if (!statuses) return;
+      app.data.extensions = statuses;
+      await refreshExtensionData();
+      renderSheetKeepScroll();
+      toast(t("ext.imported"));
+    } finally { extImport.disabled = false; }
+  }));
   const doctorQuick = $("#doctor-quick"); doctorQuick && (doctorQuick.onclick = () => run(async () => {
     doctorQuick.disabled = true;
     try {

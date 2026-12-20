@@ -19,22 +19,10 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 pub use catalog::for_game;
-pub use downloads::{
-    download_gamebanana, installed_mods, mark_installed, mod_download_dir, mods_root,
-    nexus_download, nexus_download_for,
-};
-pub use gamebanana::{
-    GameBananaFile, parse_gamebanana_files, parse_gamebanana_match, parse_gamebanana_mods,
-};
-pub use install::{
-    install_mod, install_thunderstore, set_mod_enabled, uninstall_mod, uninstall_thunderstore,
-};
-pub use nexus::{parse_nexus_games, parse_nexus_mods};
-pub use sources::{pick_gamebanana_id, resolve_sources, resolve_sources_for, thunderstore_slug};
-pub use thunderstore::{
-    fetch_thunderstore_package, parse_thunderstore_chunk, parse_thunderstore_package,
-};
-pub use updates::{apply_update, check_updates, check_updates_report, version_is_newer};
+pub use downloads::{download_gamebanana, mark_installed, mods_root, nexus_download_for};
+pub use install::{install_mod, set_mod_enabled, uninstall_mod};
+pub use sources::resolve_sources_for;
+pub use updates::{apply_update, check_updates_report};
 
 const CACHE_TTL_SECS: i64 = 6 * 60 * 60;
 const THUNDERSTORE_CHUNKS: usize = 2;
@@ -97,7 +85,7 @@ struct Cache {
     errors: Vec<String>,
 }
 
-pub fn cache_path(game_id: &str) -> PathBuf {
+pub(crate) fn cache_path(game_id: &str) -> PathBuf {
     let safe: String = game_id
         .chars()
         .filter(|ch| ch.is_ascii_alphanumeric() || *ch == '-' || *ch == '_')

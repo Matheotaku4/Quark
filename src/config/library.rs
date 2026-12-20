@@ -1,8 +1,8 @@
 //! Bibliothèque : chargement, sauvegarde, migrations et filtres.
 
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
-use std::path::PathBuf;
+use std::collections::{BTreeMap, HashSet};
+use std::path::{Path, PathBuf};
 
 use super::game::{Game, Installation};
 use super::now_ts;
@@ -13,7 +13,227 @@ use super::types::{
     detect_ui_language,
 };
 
+/// Groupe de fiches qui désignent le même jeu : même exécutable ou même
+/// AppID Steam. Aucune fusion n'est faite automatiquement.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DuplicateGroup {
+    /// `exe` (même exécutable) ou `steam` (même AppID).
+    pub reason: String,
+    /// Critère commun : chemin normalisé ou AppID.
+    pub label: String,
+    pub game_ids: Vec<String>,
+}
+
+fn exe_key(path: &str) -> Option<String> {
+    let path = path.trim();
+    if path.is_empty() {
+        return None;
+    }
+    let normalized = Path::new(path)
+        .canonicalize()
+        .ok()
+        .map(|path| path.display().to_string())
+        .unwrap_or_else(|| path.trim_end_matches('/').to_string());
+    Some(normalized)
+}
+
+fn same_exe(left: &str, right: &str) -> bool {
+    match (exe_key(left), exe_key(right)) {
+        (Some(left), Some(right)) => left == right,
+        _ => false,
+    }
+}
+
+/// Cherche les fiches qui partagent un exécutable (principale ou édition) ou
+/// un AppID Steam. Le résultat est ordonné et sans doublon de groupe.
+pub fn find_duplicates(games: &[Game]) -> Vec<DuplicateGroup> {
+    let mut exe_groups: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut steam_groups: BTreeMap<u32, Vec<String>> = BTreeMap::new();
+    for game in games {
+        let mut keys = HashSet::new();
+        for exe in std::iter::once(&game.exe).chain(game.installations.iter().map(|i| &i.exe)) {
+            if let Some(key) = exe_key(exe) {
+                keys.insert(key);
+            }
+        }
+        for key in keys {
+            exe_groups.entry(key).or_default().push(game.id.clone());
+        }
+        if let Some(app_id) = game.steam_app_id {
+            steam_groups
+                .entry(app_id)
+                .or_default()
+                .push(game.id.clone());
+        }
+    }
+    let mut seen: HashSet<Vec<String>> = HashSet::new();
+    let mut groups = Vec::new();
+    for (key, mut ids) in exe_groups {
+        ids.sort();
+        ids.dedup();
+        if ids.len() > 1 && seen.insert(ids.clone()) {
+            groups.push(DuplicateGroup {
+                reason: "exe".to_string(),
+                label: key,
+                game_ids: ids,
+            });
+        }
+    }
+    for (app_id, mut ids) in steam_groups {
+        ids.sort();
+        ids.dedup();
+        if ids.len() > 1 && seen.insert(ids.clone()) {
+            groups.push(DuplicateGroup {
+                reason: "steam".to_string(),
+                label: app_id.to_string(),
+                game_ids: ids,
+            });
+        }
+    }
+    groups
+}
+
 impl Library {
+    /// Fusionne `remove_id` dans `keep_id` sans supprimer de fichiers sur le
+    /// disque. Les installations, sessions, tags, notes, favoris, temps de jeu
+    /// et métadonnées manquantes sont repris ; les réglages de lancement de la
+    /// fiche conservée restent prioritaires.
+    pub fn merge_game(&mut self, keep_id: &str, remove_id: &str) -> Result<(), String> {
+        if keep_id == remove_id {
+            return Err("Choisis deux fiches différentes.".to_string());
+        }
+        let remove_index = self
+            .games
+            .iter()
+            .position(|game| game.id == remove_id)
+            .ok_or_else(|| "Jeu à fusionner introuvable.".to_string())?;
+        let keep_index = self
+            .games
+            .iter()
+            .position(|game| game.id == keep_id)
+            .ok_or_else(|| "Jeu conservé introuvable.".to_string())?;
+        let mut removed = self.games.remove(remove_index);
+        removed.normalize_installations();
+        let keep_index = if remove_index < keep_index {
+            keep_index - 1
+        } else {
+            keep_index
+        };
+        let keep = &mut self.games[keep_index];
+        keep.normalize_installations();
+        // Deux fiches issues du même import partagent parfois les mêmes
+        // sessions : ne pas compter deux fois ce temps de jeu.
+        let shared_secs: u64 = removed
+            .sessions
+            .iter()
+            .filter(|session| {
+                keep.sessions.iter().any(|existing| {
+                    existing.start == session.start && existing.secs == session.secs
+                })
+            })
+            .map(|session| session.secs)
+            .sum();
+        for installation in &removed.installations {
+            let exists = keep
+                .installations
+                .iter()
+                .any(|item| item.id == installation.id || same_exe(&item.exe, &installation.exe));
+            if !exists {
+                keep.installations.push(installation.clone());
+            }
+        }
+        if keep.exe.trim().is_empty() {
+            keep.exe = removed.exe.clone();
+        }
+        keep.normalize_installations();
+        for tag in &removed.tags {
+            let tag = tag.trim();
+            if !tag.is_empty() && !keep.tags.iter().any(|item| item.eq_ignore_ascii_case(tag)) {
+                keep.tags.push(tag.to_string());
+            }
+        }
+        let keep_notes = keep.notes.trim().to_string();
+        let removed_notes = removed.notes.trim().to_string();
+        if !removed_notes.is_empty() && removed_notes != keep_notes {
+            keep.notes = if keep_notes.is_empty() {
+                removed_notes
+            } else {
+                format!("{keep_notes}\n\n{removed_notes}")
+            };
+        }
+        keep.favorite |= removed.favorite;
+        if keep.status == GameStatus::None {
+            keep.status = removed.status;
+        }
+        keep.last_played = match (keep.last_played, removed.last_played) {
+            (Some(left), Some(right)) => Some(left.max(right)),
+            (left, right) => left.or(right),
+        };
+        if removed.added_at > 0 && (keep.added_at == 0 || removed.added_at < keep.added_at) {
+            keep.added_at = removed.added_at;
+        }
+        if keep.steam_app_id.is_none() {
+            keep.steam_app_id = removed.steam_app_id;
+        }
+        if keep.rawg_id.is_none() {
+            keep.rawg_id = removed.rawg_id;
+        }
+        if keep.igdb_id.is_none() {
+            keep.igdb_id = removed.igdb_id;
+        }
+        if keep.sgdb_id.is_none() {
+            keep.sgdb_id = removed.sgdb_id;
+        }
+        if keep.developer.trim().is_empty() {
+            keep.developer = removed.developer.clone();
+        }
+        if keep.released.trim().is_empty() {
+            keep.released = removed.released.clone();
+        }
+        if keep.description.trim().is_empty() {
+            keep.description = removed.description.clone();
+        }
+        for genre in &removed.genres {
+            let genre = genre.trim();
+            if !genre.is_empty()
+                && !keep
+                    .genres
+                    .iter()
+                    .any(|item| item.eq_ignore_ascii_case(genre))
+            {
+                keep.genres.push(genre.to_string());
+            }
+        }
+        if keep.artwork.cover.is_none() {
+            keep.artwork.cover = removed.artwork.cover.clone();
+        }
+        if keep.artwork.hero.is_none() {
+            keep.artwork.hero = removed.artwork.hero.clone();
+        }
+        if keep.artwork.logo.is_none() {
+            keep.artwork.logo = removed.artwork.logo.clone();
+        }
+        if keep.artwork.icon.is_none() {
+            keep.artwork.icon = removed.artwork.icon.clone();
+        }
+        let fresh_sessions: Vec<_> = removed
+            .sessions
+            .into_iter()
+            .filter(|session| {
+                !keep.sessions.iter().any(|existing| {
+                    existing.start == session.start && existing.secs == session.secs
+                })
+            })
+            .collect();
+        keep.sessions.extend(fresh_sessions);
+        keep.sessions.sort_by_key(|session| session.start);
+        keep.playtime_secs = keep
+            .playtime_secs
+            .saturating_add(removed.playtime_secs.saturating_sub(shared_secs));
+        Ok(())
+    }
+
     /// Jeux récemment lancés, pour le sous-menu du tray : les entrées sans
     /// exécutable ou dont toutes les éditions sont absentes ne sont pas
     /// proposées.
@@ -822,4 +1042,146 @@ fn store_group(game: &Game) -> (&'static str, Option<(u8, u8, u8)>, i32) {
         _ => 4,
     };
     (label, color, rank)
+}
+
+#[cfg(test)]
+mod duplicate_tests {
+    use super::*;
+    use crate::config::settings::SavedView;
+    use crate::config::types::PlaySession;
+
+    fn game(id: &str, exe: &str) -> Game {
+        let mut game = Game::new("Jeu", exe);
+        game.id = id.to_string();
+        game
+    }
+
+    #[test]
+    fn les_doublons_sont_detectes_par_executable_et_appid() {
+        let mut first = game("a", "/games/shared/game.exe");
+        let second = game("b", "/games/shared/game.exe");
+        let mut third = game("c", "/games/other/game.exe");
+        first.steam_app_id = Some(42);
+        third.steam_app_id = Some(42);
+        let groups = find_duplicates(&[first, second, third]);
+        assert!(groups.iter().any(|group| {
+            group.reason == "exe" && group.game_ids == vec!["a".to_string(), "b".to_string()]
+        }));
+        assert!(groups.iter().any(|group| {
+            group.reason == "steam"
+                && group.label == "42"
+                && group.game_ids == vec!["a".to_string(), "c".to_string()]
+        }));
+    }
+
+    #[test]
+    fn des_jeux_distincts_ne_forment_aucun_doublon() {
+        let groups = find_duplicates(&[
+            game("a", "/games/a/game.exe"),
+            game("b", "/games/b/game.exe"),
+        ]);
+        assert!(groups.is_empty());
+    }
+
+    #[test]
+    fn une_fusion_reprend_installations_et_donnees() {
+        let mut library = Library::default();
+        let mut keep = game("keep", "/games/keep/game.exe");
+        keep.playtime_secs = 100;
+        keep.tags = vec!["coop".to_string()];
+        keep.notes = "Note A".to_string();
+        let mut remove = game("remove", "/games/remove/game.exe");
+        remove.playtime_secs = 50;
+        remove.tags = vec!["coop".to_string(), "détente".to_string()];
+        remove.notes = "Note B".to_string();
+        remove.favorite = true;
+        remove.steam_app_id = Some(77);
+        remove.sessions = vec![PlaySession {
+            start: 20,
+            secs: 50,
+        }];
+        remove.installations = vec![Installation {
+            id: "local:remove".to_string(),
+            exe: "/games/remove/game.exe".to_string(),
+            ..Installation::default()
+        }];
+        library.games = vec![keep, remove];
+        library.merge_game("keep", "remove").unwrap();
+        assert_eq!(library.games.len(), 1);
+        let merged = &library.games[0];
+        assert_eq!(merged.id, "keep");
+        assert_eq!(merged.playtime_secs, 150);
+        assert!(merged.favorite);
+        assert_eq!(merged.steam_app_id, Some(77));
+        assert!(merged.tags.contains(&"détente".to_string()));
+        assert_eq!(merged.tags.iter().filter(|tag| *tag == "coop").count(), 1);
+        assert!(merged.notes.contains("Note A"));
+        assert!(merged.notes.contains("Note B"));
+        assert!(
+            merged
+                .installations
+                .iter()
+                .any(|item| item.exe == "/games/remove/game.exe")
+        );
+        assert_eq!(merged.sessions.len(), 1);
+    }
+
+    #[test]
+    fn une_fusion_ne_compte_pas_deux_fois_les_memes_sessions() {
+        let mut library = Library::default();
+        let mut keep = game("keep", "/games/shared/game.exe");
+        keep.playtime_secs = 50;
+        keep.sessions = vec![PlaySession {
+            start: 10,
+            secs: 50,
+        }];
+        let mut remove = game("remove", "/games/shared/game.exe");
+        remove.playtime_secs = 50;
+        remove.sessions = vec![PlaySession {
+            start: 10,
+            secs: 50,
+        }];
+        library.games = vec![keep, remove];
+        library.merge_game("keep", "remove").unwrap();
+        let merged = &library.games[0];
+        assert_eq!(merged.playtime_secs, 50);
+        assert_eq!(merged.sessions.len(), 1);
+    }
+
+    #[test]
+    fn une_fusion_refuse_une_fiche_inconnue() {
+        let mut library = Library {
+            games: vec![game("keep", "/games/keep/game.exe")],
+            ..Library::default()
+        };
+        assert!(library.merge_game("keep", "absent").is_err());
+        assert!(library.merge_game("keep", "keep").is_err());
+        assert_eq!(library.games.len(), 1);
+    }
+
+    #[test]
+    fn les_vues_et_sites_desactives_se_serialisent() {
+        let settings = Settings {
+            disabled_sites: vec!["quark-a/site-a".to_string()],
+            library_views: vec![SavedView {
+                id: "v1".to_string(),
+                name: "Coop".to_string(),
+                query: "".to_string(),
+                status: "playing".to_string(),
+                genre: "".to_string(),
+                tag: "coop".to_string(),
+                fav: true,
+                sort: "recent".to_string(),
+                group_by: "status".to_string(),
+            }],
+            ..Settings::default()
+        };
+        let json = serde_json::to_string(&settings).unwrap();
+        let back: Settings = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.disabled_sites, settings.disabled_sites);
+        assert_eq!(back.library_views, settings.library_views);
+        let empty: Settings = serde_json::from_str("{\"library_views\":[]}").unwrap();
+        assert!(empty.library_views.is_empty());
+        assert!(empty.disabled_sites.is_empty());
+    }
 }

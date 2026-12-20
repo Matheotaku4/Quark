@@ -46,6 +46,72 @@ pub struct CheckDto {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct DuplicateGameDto {
+    id: String,
+    name: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DuplicateGroupDto {
+    reason: String,
+    label: String,
+    games: Vec<DuplicateGameDto>,
+}
+
+/// Paires de fiches qui semblent désigner le même jeu. Aucune fusion n'est
+/// faite automatiquement : l'utilisateur choisit.
+#[tauri::command]
+pub fn duplicate_games(state: State<'_, AppState>) -> Vec<DuplicateGroupDto> {
+    let library = lock(&state.library);
+    quark::config::find_duplicates(&library.games)
+        .into_iter()
+        .map(|group| DuplicateGroupDto {
+            reason: group.reason,
+            label: group.label,
+            games: group
+                .game_ids
+                .iter()
+                .filter_map(|id| {
+                    library.get(id).map(|game| DuplicateGameDto {
+                        id: game.id.clone(),
+                        name: game.name.clone(),
+                    })
+                })
+                .collect(),
+        })
+        .filter(|group| group.games.len() > 1)
+        .collect()
+}
+
+/// Fusionne la fiche `remove_id` dans `keep_id`. Les fichiers sur le disque
+/// ne sont jamais supprimés.
+#[tauri::command]
+pub fn merge_games(
+    state: State<'_, AppState>,
+    keep_id: String,
+    remove_id: String,
+) -> Result<crate::GameDto, String> {
+    let keep_id = keep_id.trim().to_string();
+    let remove_id = remove_id.trim().to_string();
+    {
+        let sessions = lock(&state.sessions);
+        if sessions.contains_key(&keep_id) || sessions.contains_key(&remove_id) {
+            return Err("Ferme le jeu avant de fusionner sa fiche.".to_string());
+        }
+    }
+    let mut library = lock(&state.library);
+    library.merge_game(&keep_id, &remove_id)?;
+    persist(&state, &mut library)?;
+    let settings = library.settings.clone();
+    let game = library
+        .get(&keep_id)
+        .ok_or_else(|| "Jeu conservé introuvable.".to_string())?;
+    Ok(crate::game_dto(game, &settings, false, None))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct MaintenanceDto {
     prefixes: Vec<PrefixDto>,
     missing: Vec<MissingGameDto>,

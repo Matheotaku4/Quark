@@ -155,7 +155,11 @@ See [Stores and saves](Stores-and-Saves).
 
 - Paste a public HTTPS manifest URL to enable multi-site search.
 - Each extension lists its sites; **Refresh** fetches it again and **Remove**
-  deletes it.
+  deletes it. A site can be disabled on its own without removing the
+  extension. **Test** queries the site and shows the cause of a failure (DNS or
+  TLS, HTTP, timeout, empty response or selector not found).
+- **Import a file** adds a manifest from a local JSON file (`file:///path`);
+  **Refresh** reads the file again.
 - Extensions can also add themes and metadata providers (images, descriptions
   or ratings). Provider results appear in **Extended metadata** on the game
   page. Adding, refreshing or removing an extension refreshes its themes at
@@ -193,6 +197,11 @@ The measurement can take time on a large library. **Orphan prefixes** lists the
 prefixes no game uses, with their size and age. Prefixes older than 30 days
 open a confirmation window at startup; **Clean up old ones** and the per-prefix
 button also ask for confirmation. Nothing is deleted without it.
+
+**Duplicate entries** lists games that share an executable or a Steam AppID.
+Quark never merges them on its own: the merge button asks for confirmation,
+keeps the first entry, carries over installations, tags, notes, favorites,
+playtime, sessions and metadata, and never deletes a file on disk.
 
 ## About
 

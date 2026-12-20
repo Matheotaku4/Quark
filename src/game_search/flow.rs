@@ -13,9 +13,18 @@ use super::{SiteDefinition, SiteHit, default_limit, default_response, default_tr
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::{Mutex, OnceLock};
-use std::time::Duration;
+
+/// Budget d'exécution d'une recherche : les limites statiques du manifeste
+/// (64 étapes, 6 niveaux, 4 répétitions) permettent encore des boucles
+/// coûteuses. Le budget les borne à l'exécution.
+const MAX_FLOW_STEPS_RUN: usize = 256;
+const MAX_FLOW_REQUESTS: usize = 32;
+const MAX_FLOW_ITEMS: usize = 64;
+/// Plafond du cache mémoire : 64 entrées, chacune de 4 Ko au plus.
+const MAX_CACHE_ENTRIES: usize = 64;
+const MAX_CACHE_VALUE: usize = 4096;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -483,16 +492,37 @@ fn validate_steps(steps: &[FlowStep], depth: usize, count: &mut usize) -> Result
 // Cache mémoire des variables (jeton de recherche, par exemple)
 // ---------------------------------------------------------------------------
 
-static FLOW_CACHE: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+struct FlowCache {
+    entries: HashMap<String, String>,
+    /// Ordre d'insertion pour évincer la plus ancienne entrée.
+    order: VecDeque<String>,
+}
 
-fn flow_cache() -> &'static Mutex<HashMap<String, String>> {
-    FLOW_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+impl FlowCache {
+    fn new() -> Self {
+        Self {
+            entries: HashMap::new(),
+            order: VecDeque::new(),
+        }
+    }
+
+    fn remove(&mut self, key: &str) {
+        self.entries.remove(key);
+        self.order.retain(|item| item != key);
+    }
+}
+
+static FLOW_CACHE: OnceLock<Mutex<FlowCache>> = OnceLock::new();
+
+fn flow_cache() -> &'static Mutex<FlowCache> {
+    FLOW_CACHE.get_or_init(|| Mutex::new(FlowCache::new()))
 }
 
 fn cache_read(key: &str) -> Option<String> {
     flow_cache()
         .lock()
         .unwrap_or_else(|error| error.into_inner())
+        .entries
         .get(key)
         .filter(|value| !value.is_empty())
         .cloned()
@@ -502,11 +532,22 @@ fn cache_write(key: &str, value: &str) {
     let mut cache = flow_cache()
         .lock()
         .unwrap_or_else(|error| error.into_inner());
-    if value.is_empty() {
+    // Une valeur vide efface l'entrée ; une valeur trop longue n'est jamais
+    // gardée en mémoire.
+    if value.is_empty() || value.len() > MAX_CACHE_VALUE {
         cache.remove(key);
-    } else {
-        cache.insert(key.to_string(), value.to_string());
+        return;
     }
+    if !cache.entries.contains_key(key) {
+        while cache.entries.len() >= MAX_CACHE_ENTRIES {
+            let Some(oldest) = cache.order.pop_front() else {
+                break;
+            };
+            cache.entries.remove(&oldest);
+        }
+        cache.order.push_back(key.to_string());
+    }
+    cache.entries.insert(key.to_string(), value.to_string());
 }
 
 fn cache_remove(key: &str) {
@@ -518,10 +559,33 @@ fn cache_remove(key: &str) {
 
 #[cfg(test)]
 pub(crate) fn clear_flow_cache() {
+    let mut cache = flow_cache()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    cache.entries.clear();
+    cache.order.clear();
+}
+
+#[cfg(test)]
+pub(crate) fn flow_cache_len() -> usize {
     flow_cache()
         .lock()
         .unwrap_or_else(|error| error.into_inner())
-        .clear();
+        .entries
+        .len()
+}
+
+#[cfg(test)]
+pub(crate) fn peek_cache(extension_id: &str, site: &SiteDefinition, name: &str) -> Option<String> {
+    cache_read(&format!("{}{name}", cache_prefix(extension_id, site)))
+}
+
+fn cache_prefix(extension_id: &str, site: &SiteDefinition) -> String {
+    format!(
+        "{extension_id}:{}@{}:",
+        site.id,
+        site.host.to_ascii_lowercase()
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -534,7 +598,7 @@ struct FlowEnv {
 }
 
 impl FlowEnv {
-    fn new(site: &SiteDefinition, query: &str) -> Self {
+    fn new(extension_id: &str, site: &SiteDefinition, query: &str) -> Self {
         let word = query
             .split(|character: char| !character.is_alphanumeric())
             .find(|token| !token.is_empty())
@@ -547,7 +611,7 @@ impl FlowEnv {
         vars.insert("queryWordUrl".to_string(), super::urlencode(word));
         vars.insert("queryWordJson".to_string(), json_escape(word));
         Self {
-            cache_prefix: format!("{}@{}:", site.id, site.host.to_ascii_lowercase()),
+            cache_prefix: cache_prefix(extension_id, site),
             vars,
         }
     }
@@ -644,34 +708,48 @@ struct RealTransport;
 
 impl FlowTransport for RealTransport {
     fn send(&self, request: &FlowHttpRequest) -> Result<FlowHttpResponse, String> {
-        let client = http::public_http();
-        let mut builder = match request.method {
-            HttpMethod::Get => client.get(&request.url),
-            HttpMethod::Post => client.post(&request.url),
-        };
-        for (name, value) in &request.headers {
-            builder = builder.header(name, value);
+        let (status, text) = http::send_once(
+            request.method,
+            &request.url,
+            &request.headers,
+            request.body.as_deref(),
+            request.encoding,
+        )?;
+        Ok(FlowHttpResponse { status, text })
+    }
+}
+
+/// Compteurs d'exécution d'un flux, remis à zéro à chaque recherche.
+#[derive(Default)]
+struct FlowBudget {
+    steps: usize,
+    requests: usize,
+    items: usize,
+}
+
+impl FlowBudget {
+    fn step(&mut self) -> Result<(), String> {
+        self.steps += 1;
+        if self.steps > MAX_FLOW_STEPS_RUN {
+            return Err("flux trop coûteux".to_string());
         }
-        if let Some(body) = &request.body {
-            builder = builder.body(body.clone());
+        Ok(())
+    }
+
+    fn request(&mut self) -> Result<(), String> {
+        self.requests += 1;
+        if self.requests > MAX_FLOW_REQUESTS {
+            return Err("flux trop coûteux".to_string());
         }
-        let response = builder
-            .timeout(Duration::from_secs(22))
-            .send()
-            .map_err(|_| "site injoignable".to_string())?;
-        let status = response.status();
-        if !status.is_success() {
-            return Ok(FlowHttpResponse {
-                status: status.as_u16(),
-                text: String::new(),
-            });
+        Ok(())
+    }
+
+    fn item(&mut self) -> Result<(), String> {
+        self.items += 1;
+        if self.items > MAX_FLOW_ITEMS {
+            return Err("flux trop coûteux".to_string());
         }
-        let bytes = crate::net::bytes(response, crate::net::MAX_HTML, "réponse du site")?;
-        let text = http::decode_bytes(&bytes, request.encoding);
-        Ok(FlowHttpResponse {
-            status: status.as_u16(),
-            text,
-        })
+        Ok(())
     }
 }
 
@@ -679,20 +757,34 @@ pub(crate) fn search_flow(
     driver: &FlowDriver,
     site: &SiteDefinition,
     query: &str,
+    extension_id: &str,
 ) -> Result<Vec<SiteHit>, String> {
     let transport = RealTransport;
-    search_flow_with(driver, site, query, &transport)
+    search_flow_with_scope(driver, site, query, extension_id, &transport)
 }
 
+#[cfg(test)]
 pub(crate) fn search_flow_with(
     driver: &FlowDriver,
     site: &SiteDefinition,
     query: &str,
     transport: &dyn FlowTransport,
 ) -> Result<Vec<SiteHit>, String> {
-    let mut env = FlowEnv::new(site, query);
+    search_flow_with_scope(driver, site, query, "test", transport)
+}
+
+/// Exécute un flux avec une portée de cache propre à l'extension.
+pub(crate) fn search_flow_with_scope(
+    driver: &FlowDriver,
+    site: &SiteDefinition,
+    query: &str,
+    extension_id: &str,
+    transport: &dyn FlowTransport,
+) -> Result<Vec<SiteHit>, String> {
+    let mut env = FlowEnv::new(extension_id, site, query);
     env.load_cache(&driver.cache);
-    run_steps(&driver.steps, &mut env, transport)?;
+    let mut budget = FlowBudget::default();
+    run_steps(&driver.steps, &mut env, transport, &mut budget)?;
     let source = env.raw(&driver.parse.source).to_string();
     if source.is_empty() {
         return Err("réponse du site inattendue".to_string());
@@ -706,23 +798,25 @@ fn run_steps(
     steps: &[FlowStep],
     env: &mut FlowEnv,
     transport: &dyn FlowTransport,
+    budget: &mut FlowBudget,
 ) -> Result<(), String> {
     for step in steps {
+        budget.step()?;
         match step {
-            FlowStep::Request(step) => run_request(step, env, transport)?,
+            FlowStep::Request(step) => run_request(step, env, transport, budget)?,
             FlowStep::Extract(step) => run_extract(step, env)?,
             FlowStep::FindUrls(step) => run_find_urls(step, env)?,
-            FlowStep::Foreach(step) => run_foreach(step, env, transport)?,
+            FlowStep::Foreach(step) => run_foreach(step, env, transport, budget)?,
             FlowStep::If(step) => {
                 if step.condition.holds(env) {
-                    run_steps(&step.then, env, transport)?;
+                    run_steps(&step.then, env, transport, budget)?;
                 } else if !step.otherwise.is_empty() {
-                    run_steps(&step.otherwise, env, transport)?;
+                    run_steps(&step.otherwise, env, transport, budget)?;
                 }
             }
             FlowStep::Repeat(step) => {
                 for _ in 0..step.times {
-                    run_steps(&step.steps, env, transport)?;
+                    run_steps(&step.steps, env, transport, budget)?;
                     if step.until.as_ref().is_some_and(|until| until.holds(env)) {
                         break;
                     }
@@ -746,7 +840,9 @@ fn run_request(
     step: &FlowRequest,
     env: &mut FlowEnv,
     transport: &dyn FlowTransport,
+    budget: &mut FlowBudget,
 ) -> Result<(), String> {
+    budget.request()?;
     let url = render_template(&step.url, env);
     crate::net::validate_public_https(&url, false)
         .map_err(|_| "adresse de recherche refusée".to_string())?;
@@ -791,6 +887,13 @@ fn run_request(
         ));
     }
     http::check_blocked(&response.text, &step.blocked)?;
+    if response.text.trim().is_empty() {
+        env.unset(&step.save);
+        if step.optional {
+            return Ok(());
+        }
+        return Err("le site a renvoyé une réponse vide".to_string());
+    }
     env.set(&step.save, response.text);
     Ok(())
 }
@@ -873,6 +976,7 @@ fn run_foreach(
     step: &FlowForeach,
     env: &mut FlowEnv,
     transport: &dyn FlowTransport,
+    budget: &mut FlowBudget,
 ) -> Result<(), String> {
     let items: Vec<String> = env
         .raw(&step.input)
@@ -882,8 +986,9 @@ fn run_foreach(
         .map(str::to_string)
         .collect();
     for item in items {
+        budget.item()?;
         env.set(&step.bind, item);
-        run_steps(&step.steps, env, transport)?;
+        run_steps(&step.steps, env, transport, budget)?;
         if step.stop.as_ref().is_some_and(|stop| env.has(stop)) {
             break;
         }
@@ -945,5 +1050,30 @@ fn parse_flow(
             };
             html::parse_html_mapping(&mapping, source_text, &base)
         }
+    }
+}
+
+#[cfg(test)]
+mod cache_tests {
+    use super::*;
+
+    #[test]
+    fn le_cache_borne_les_entrees_et_les_valeurs() {
+        clear_flow_cache();
+        for index in 0..(MAX_CACHE_ENTRIES + 4) {
+            cache_write(&format!("cap-{index}"), "valeur");
+        }
+        assert!(flow_cache_len() <= MAX_CACHE_ENTRIES);
+        assert!(
+            cache_read("cap-0").is_none(),
+            "la plus ancienne entrée est évincée"
+        );
+        let dernier = format!("cap-{}", MAX_CACHE_ENTRIES + 3);
+        assert_eq!(cache_read(&dernier).as_deref(), Some("valeur"));
+        cache_write("cap-big", &"x".repeat(MAX_CACHE_VALUE + 1));
+        assert!(
+            cache_read("cap-big").is_none(),
+            "une valeur trop longue n'est pas gardée"
+        );
     }
 }

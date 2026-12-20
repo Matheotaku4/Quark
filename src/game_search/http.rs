@@ -181,39 +181,76 @@ pub(crate) fn render_request_body(body: &str, query: &str, content_type: Option<
     body.replace("{query}", &replacement)
 }
 
+/// Envoie une requête publique et renvoie le statut et le texte décodé.
+///
+/// Un statut hors 2xx est renvoyé sans erreur avec un texte vide : le driver
+/// `flow` peut choisir de le traiter (statuts autorisés, étape optionnelle).
+/// Le message d'erreur distingue le délai, la connexion (DNS ou TLS) et le
+/// reste pour que l'interface puisse expliquer la cause.
+pub(crate) fn send_once(
+    method: HttpMethod,
+    url: &str,
+    headers: &BTreeMap<String, String>,
+    body: Option<&str>,
+    encoding: ResponseEncoding,
+) -> Result<(u16, String), String> {
+    let client = public_http();
+    let mut builder = match method {
+        HttpMethod::Get => client.get(url),
+        HttpMethod::Post => client.post(url),
+    };
+    for (name, value) in headers {
+        builder = builder.header(name, value);
+    }
+    if let Some(body) = body {
+        builder = builder.body(body.to_string());
+    }
+    let response = builder
+        .timeout(Duration::from_secs(22))
+        .send()
+        .map_err(|error| {
+            if error.is_timeout() {
+                "le site n'a pas répondu à temps".to_string()
+            } else if error.is_connect() {
+                "connexion au site impossible (DNS ou TLS)".to_string()
+            } else {
+                "site injoignable".to_string()
+            }
+        })?;
+    let status = response.status();
+    if !status.is_success() {
+        return Ok((status.as_u16(), String::new()));
+    }
+    let bytes = crate::net::bytes(response, crate::net::MAX_HTML, "réponse du site")?;
+    Ok((status.as_u16(), decode_bytes(&bytes, encoding)))
+}
+
 /// Exécute une requête `json` ou `html` et renvoie le texte décodé.
 pub(crate) fn request_text(request: &RequestSpec, query: &str) -> Result<String, String> {
     let url = request.url.replace("{query}", &urlencode(query));
     crate::net::validate_public_https(&url, false)
         .map_err(|_| "adresse de recherche refusée".to_string())?;
-    let client = public_http();
-    let mut builder = match request.method {
-        HttpMethod::Get => client.get(&url),
-        HttpMethod::Post => client.post(&url),
-    };
-    for (name, value) in &request.headers {
-        builder = builder.header(name, value);
-    }
-    if let Some(body) = &request.body {
+    let body = request.body.as_ref().map(|body| {
         let content_type = request
             .headers
             .iter()
             .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
             .map(|(_, value)| value.as_str());
-        builder = builder.body(render_request_body(body, query, content_type));
+        render_request_body(body, query, content_type)
+    });
+    let (status, text) = send_once(
+        request.method,
+        &url,
+        &request.headers,
+        body.as_deref(),
+        request.encoding,
+    )?;
+    if !(200..300).contains(&status) {
+        return Err(format!("le site a refusé la recherche (HTTP {status})"));
     }
-    let response = builder
-        .timeout(Duration::from_secs(22))
-        .send()
-        .map_err(|_| "site injoignable".to_string())?;
-    if !response.status().is_success() {
-        return Err(format!(
-            "le site a refusé la recherche (HTTP {})",
-            response.status().as_u16()
-        ));
+    if text.trim().is_empty() {
+        return Err("le site a renvoyé une réponse vide".to_string());
     }
-    let bytes = crate::net::bytes(response, crate::net::MAX_HTML, "réponse du site")?;
-    let text = decode_bytes(&bytes, request.encoding);
     check_blocked(&text, &request.blocked)?;
     Ok(text)
 }

@@ -77,7 +77,7 @@ pub(super) fn version_tokens(raw: &str) -> Vec<VersionToken> {
 }
 
 /// Indique si `latest` est une version plus récente que `current`.
-pub fn version_is_newer(latest: &str, current: &str) -> bool {
+pub(crate) fn version_is_newer(latest: &str, current: &str) -> bool {
     use std::cmp::Ordering;
     let latest = latest.trim();
     let current = current.trim();
@@ -246,16 +246,6 @@ pub fn check_updates_report(game: &Game, nexus_key: &str) -> Result<ModUpdateRep
     Ok(collect_mod_updates(&installed, |entry| {
         latest_item_for(&client, game, entry, nexus_key)
     }))
-}
-
-/// Version simple de `check_updates_report` : renvoie seulement les mises à
-/// jour, ou une erreur si aucune vérification n'a abouti.
-pub fn check_updates(game: &Game, nexus_key: &str) -> Result<Vec<ModUpdate>, String> {
-    let report = check_updates_report(game, nexus_key)?;
-    if report.updates.is_empty() && !report.errors.is_empty() {
-        return Err(report.errors.join(" · "));
-    }
-    Ok(report.updates)
 }
 
 pub(super) fn install_thunderstore_dependencies(game: &Game, item: &ModItem) {

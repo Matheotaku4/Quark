@@ -18,7 +18,7 @@ pub(super) struct GameBananaGame {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct GameBananaFile {
+pub(crate) struct GameBananaFile {
     pub name: String,
     pub url: String,
     pub size: u64,
@@ -36,7 +36,7 @@ pub(super) struct RawGameBananaFile {
     archived: bool,
 }
 
-pub fn parse_gamebanana_files(text: &str) -> Result<Vec<GameBananaFile>, String> {
+pub(crate) fn parse_gamebanana_files(text: &str) -> Result<Vec<GameBananaFile>, String> {
     let files: Vec<RawGameBananaFile> = serde_json::from_str(text)
         .map_err(|error| format!("fichiers GameBanana illisibles : {error}"))?;
     Ok(files
@@ -118,7 +118,7 @@ pub(super) struct GameBananaProfile {
     submitter: GameBananaSubmitter,
 }
 
-pub fn parse_gamebanana_match(text: &str, game_name: &str) -> Option<String> {
+pub(crate) fn parse_gamebanana_match(text: &str, game_name: &str) -> Option<String> {
     let parsed: GameBananaMatch = serde_json::from_str(text).ok()?;
     let wanted = normalize_name(game_name);
     let related = |record: &&GameBananaGame| {
@@ -133,7 +133,7 @@ pub fn parse_gamebanana_match(text: &str, game_name: &str) -> Option<String> {
         .map(|record| record.id.to_string())
 }
 
-pub fn parse_gamebanana_mods(text: &str) -> Result<Vec<ModItem>, String> {
+pub(crate) fn parse_gamebanana_mods(text: &str) -> Result<Vec<ModItem>, String> {
     let parsed: GameBananaSubfeed = serde_json::from_str(text)
         .map_err(|error| format!("mods GameBanana invalides : {error}"))?;
     Ok(parsed

@@ -63,7 +63,7 @@ pub(super) struct NexusMod {
     mod_category: String,
 }
 
-pub fn parse_nexus_games(text: &str, game_name: &str) -> Option<String> {
+pub(crate) fn parse_nexus_games(text: &str, game_name: &str) -> Option<String> {
     let games: Vec<NexusGame> = serde_json::from_str(text).ok()?;
     let wanted = normalize_name(game_name);
     games
@@ -103,7 +103,7 @@ pub(super) fn nexus_mod_to_item(item: NexusMod, domain: &str) -> ModItem {
     }
 }
 
-pub fn parse_nexus_mods(text: &str, domain: &str) -> Result<Vec<ModItem>, String> {
+pub(crate) fn parse_nexus_mods(text: &str, domain: &str) -> Result<Vec<ModItem>, String> {
     let mods: Vec<NexusMod> =
         serde_json::from_str(text).map_err(|error| format!("mods Nexus invalides : {error}"))?;
     Ok(mods

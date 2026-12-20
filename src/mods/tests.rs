@@ -1,5 +1,7 @@
+use super::downloads::{installed_mods, mod_download_dir, nexus_download};
 use super::gamebanana::*;
 use super::install::*;
+use super::nexus::*;
 use super::sources::*;
 use super::thunderstore::*;
 use super::updates::*;

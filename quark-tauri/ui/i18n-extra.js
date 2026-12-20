@@ -41,7 +41,7 @@ const EXTRA_I18N = {
     "onboarding.language": "Langue", "onboarding.theme": "Thème", "onboarding.start": "Page d'ouverture", "onboarding.install": "Dossier des jeux de boutique",
     "onboarding.autoUpdate": "Vérifier les mises à jour",
     "onboarding.finish": "Commencer", "onboarding.skip": "Plus tard",
-    "whatsnew.title": "Nouveautés", "whatsnew.body": "Quark 3.5.1 aligne le choix du préfixe sur celui de l'exécutable : le bouton du préfixe ouvre désormais le même dialogue système que celui de l'exécutable.",
+    "whatsnew.title": "Nouveautés", "whatsnew.body": "Quark 3.6.0 ajoute les vues enregistrées, la détection des doublons, le test et la désactivation par site d'extension, et borne les flux de recherche.",
     "batch.selected": "{n} sélectionné(s)", "batch.remove": "Retirer la sélection", "batch.removeBody": "Retirer {n} jeu(x) de la bibliothèque ? Les fichiers ne sont pas supprimés.", "remove.batchNote": "Les dossiers des jeux ne sont pas supprimés.",
     "batch.clear": "Tout désélectionner",
     "settings.providers": "Boutiques & outils",
@@ -90,7 +90,7 @@ const EXTRA_I18N = {
     "onboarding.language": "Language", "onboarding.theme": "Theme", "onboarding.start": "Startup page", "onboarding.install": "Store games folder",
     "onboarding.autoUpdate": "Check for updates",
     "onboarding.finish": "Get started", "onboarding.skip": "Later",
-    "whatsnew.title": "What's new", "whatsnew.body": "Quark 3.5.1 aligns the prefix picker with the executable picker: the prefix button now opens the same system dialog as the executable button.",
+    "whatsnew.title": "What's new", "whatsnew.body": "Quark 3.6.0 adds saved library views, duplicate detection, per-site extension testing and disabling, and bounds search flows.",
     "batch.selected": "{n} selected", "batch.remove": "Remove selection", "batch.removeBody": "Remove {n} game(s) from the library? Files are not deleted.", "remove.batchNote": "Game folders are not deleted.",
     "batch.clear": "Clear selection",
     "settings.providers": "Stores & tools",
@@ -139,7 +139,7 @@ const EXTRA_I18N = {
     "onboarding.language": "Idioma", "onboarding.theme": "Tema", "onboarding.start": "Página inicial", "onboarding.install": "Carpeta de juegos de tienda",
     "onboarding.autoUpdate": "Buscar actualizaciones",
     "onboarding.finish": "Empezar", "onboarding.skip": "Más tarde",
-    "whatsnew.title": "Novedades", "whatsnew.body": "Quark 3.5.1 alinea el selector del prefijo con el del ejecutable: el botón del prefijo abre ahora el mismo diálogo del sistema que el del ejecutable.",
+    "whatsnew.title": "Novedades", "whatsnew.body": "Quark 3.6.0 añade vistas guardadas, detección de duplicados, prueba y desactivación por sitio de extensión, y limita los flujos de búsqueda.",
     "batch.selected": "{n} seleccionado(s)", "batch.remove": "Quitar selección", "batch.removeBody": "¿Quitar {n} juego(s) de la biblioteca? Los archivos no se eliminan.", "remove.batchNote": "Las carpetas de los juegos no se eliminan.",
     "batch.clear": "Deseleccionar todo",
     "settings.providers": "Tiendas y herramientas",
@@ -189,7 +189,7 @@ const EXTRA_I18N = {
     "onboarding.language": "Sprache", "onboarding.theme": "Design", "onboarding.start": "Startseite", "onboarding.install": "Ordner für Store-Spiele",
     "onboarding.autoUpdate": "Nach Updates suchen",
     "onboarding.finish": "Loslegen", "onboarding.skip": "Später",
-    "whatsnew.title": "Neuigkeiten", "whatsnew.body": "Quark 3.5.1 gleicht die Präfixauswahl an die Auswahl der ausführbaren Datei an: Die Präfix-Schaltfläche öffnet jetzt denselben Systemdialog wie die Schaltfläche für die ausführbare Datei.",
+    "whatsnew.title": "Neuigkeiten", "whatsnew.body": "Quark 3.6.0 fügt gespeicherte Ansichten, Duplikaterkennung, Test und Deaktivierung einzelner Erweiterungsseiten sowie begrenzte Suchabläufe hinzu.",
     "batch.selected": "{n} ausgewählt", "batch.remove": "Auswahl entfernen", "batch.removeBody": "{n} Spiel(e) aus der Bibliothek entfernen? Dateien werden nicht gelöscht.", "remove.batchNote": "Die Spielordner werden nicht gelöscht.",
     "batch.clear": "Auswahl aufheben",
     "settings.providers": "Stores & Werkzeuge",
@@ -239,7 +239,7 @@ const EXTRA_I18N = {
     "onboarding.language": "Idioma", "onboarding.theme": "Tema", "onboarding.start": "Página inicial", "onboarding.install": "Pasta dos jogos de loja",
     "onboarding.autoUpdate": "Verificar atualizações",
     "onboarding.finish": "Começar", "onboarding.skip": "Depois",
-    "whatsnew.title": "Novidades", "whatsnew.body": "O Quark 3.5.1 alinha a escolha do prefixo com a do executável: o botão do prefixo abre agora o mesmo diálogo do sistema que o botão do executável.",
+    "whatsnew.title": "Novidades", "whatsnew.body": "O Quark 3.6.0 adiciona vistas guardadas, deteção de duplicados, teste e desativação por site de extensão e limita os fluxos de pesquisa.",
     "batch.selected": "{n} selecionado(s)", "batch.remove": "Remover seleção", "batch.removeBody": "Remover {n} jogo(s) da biblioteca? Os arquivos não são excluídos.", "remove.batchNote": "As pastas dos jogos não são apagadas.",
     "batch.clear": "Limpar seleção",
     "settings.providers": "Lojas e ferramentas",
@@ -462,6 +462,11 @@ Object.assign(I18N.fr, {
   "ext.refreshed": "Extension actualisée.",
   "ext.removed": "Extension retirée.",
   "ext.removeConfirm": "Retirer cette extension et masquer ses sites ?",
+  "ext.test": "Tester",
+  "ext.testing": "Test en cours…",
+  "ext.testOk": "Réponse OK : {n} résultat(s)",
+  "ext.import": "Importer un fichier",
+  "ext.imported": "Manifeste importé.",
 });
 Object.assign(I18N.en, {
   "settings.extensions": "Extensions",
@@ -483,6 +488,11 @@ Object.assign(I18N.en, {
   "ext.refreshed": "Extension refreshed.",
   "ext.removed": "Extension removed.",
   "ext.removeConfirm": "Remove this extension and hide its sites?",
+  "ext.test": "Test",
+  "ext.testing": "Testing…",
+  "ext.testOk": "Response OK: {n} result(s)",
+  "ext.import": "Import a file",
+  "ext.imported": "Manifest imported.",
 });
 Object.assign(I18N.es, {
   "settings.extensions": "Extensiones",
@@ -504,6 +514,11 @@ Object.assign(I18N.es, {
   "ext.refreshed": "Extensión actualizada.",
   "ext.removed": "Extensión eliminada.",
   "ext.removeConfirm": "¿Quitar esta extensión y ocultar sus sitios?",
+  "ext.test": "Probar",
+  "ext.testing": "Probando…",
+  "ext.testOk": "Respuesta correcta: {n} resultado(s)",
+  "ext.import": "Importar un archivo",
+  "ext.imported": "Manifiesto importado.",
 });
 Object.assign(I18N.de, {
   "settings.extensions": "Erweiterungen",
@@ -525,6 +540,11 @@ Object.assign(I18N.de, {
   "ext.refreshed": "Erweiterung aktualisiert.",
   "ext.removed": "Erweiterung entfernt.",
   "ext.removeConfirm": "Diese Erweiterung entfernen und ihre Seiten ausblenden?",
+  "ext.test": "Testen",
+  "ext.testing": "Wird getestet…",
+  "ext.testOk": "Antwort OK: {n} Ergebnis(se)",
+  "ext.import": "Datei importieren",
+  "ext.imported": "Manifest importiert.",
 });
 Object.assign(I18N.pt, {
   "settings.extensions": "Extensões",
@@ -546,6 +566,11 @@ Object.assign(I18N.pt, {
   "ext.refreshed": "Extensão atualizada.",
   "ext.removed": "Extensão removida.",
   "ext.removeConfirm": "Remover esta extensão e ocultar os seus sites?",
+  "ext.test": "Testar",
+  "ext.testing": "A testar…",
+  "ext.testOk": "Resposta OK: {n} resultado(s)",
+  "ext.import": "Importar um ficheiro",
+  "ext.imported": "Manifesto importado.",
 });
 
 Object.assign(I18N.fr, { "steam.title": "Associer une fiche Steam", "steam.hint": "Choisissez la fiche qui correspond au jeu : elle remplit l'AppID, les métadonnées et les illustrations manquantes.", "steam.placeholder": "Nom du jeu sur Steam", "steam.search": "Chercher sur Steam", "steam.none": "Aucune fiche trouvée.", "steam.linked": "Fiche Steam associée" });
@@ -620,12 +645,12 @@ Object.assign(I18N.de, { "igdb.search": "Auf IGDB suchen", "igdb.linked": "IGDB-
 Object.assign(I18N.pt, { "igdb.search": "Procurar na IGDB", "igdb.linked": "Ficha da IGDB associada.", "igdb.clientId": "Client ID da IGDB", "igdb.clientIdHint": "Identificador da aplicação Twitch/IGDB.", "igdb.clientSecret": "Segredo da IGDB", "igdb.clientSecretHint": "Guardado localmente, nunca apresentado nem registado." });
 Object.assign(I18N.ru, { "igdb.search": "Искать в IGDB", "igdb.linked": "Страница IGDB связана.", "igdb.clientId": "Client ID IGDB", "igdb.clientIdHint": "Идентификатор приложения Twitch/IGDB.", "igdb.clientSecret": "Секрет IGDB", "igdb.clientSecretHint": "Хранится локально и никогда не показывается в журналах." });
 
-Object.assign(I18N.fr, { "maint.title": "Entretien", "maint.orphans": "Préfixes orphelins", "maint.noOrphans": "Aucun préfixe orphelin.", "maint.deletePrefix": "Supprimer", "maint.confirmPrefix": "Supprimer ce préfixe et tout son contenu ?", "maint.missing": "Jeux à vérifier", "maint.noMissing": "Aucun jeu problématique.", "maint.verify": "Vérifier", "maint.caches": "Caches de shaders", "maint.noCaches": "Aucun cache de shaders.", "maint.clearCache": "Vider", "maint.confirmCache": "Vider ce cache de shaders ?", "maint.cleared": "Cache vidé.", "maint.removed": "Préfixe supprimé.", "maint.checkOk": "OK", "maint.checkWarning": "Attention", "maint.checkFail": "Échec", "maint.checkExe": "Exécutable", "maint.checkInstall": "Installation", "maint.checkPath": "Chemin", "maint.checkPrefix": "Préfixe", "maint.checkCache": "Cache" });
-Object.assign(I18N.en, { "maint.title": "Maintenance", "maint.orphans": "Orphan prefixes", "maint.noOrphans": "No orphan prefixes.", "maint.deletePrefix": "Delete", "maint.confirmPrefix": "Delete this prefix and all its contents?", "maint.missing": "Games to check", "maint.noMissing": "No problematic games.", "maint.verify": "Check", "maint.caches": "Shader caches", "maint.noCaches": "No shader caches.", "maint.clearCache": "Clear", "maint.confirmCache": "Clear this shader cache?", "maint.cleared": "Cache cleared.", "maint.removed": "Prefix deleted.", "maint.checkOk": "OK", "maint.checkWarning": "Warning", "maint.checkFail": "Fail", "maint.checkExe": "Executable", "maint.checkInstall": "Installation", "maint.checkPath": "Path", "maint.checkPrefix": "Prefix", "maint.checkCache": "Cache" });
-Object.assign(I18N.es, { "maint.title": "Mantenimiento", "maint.orphans": "Prefijos huérfanos", "maint.noOrphans": "No hay prefijos huérfanos.", "maint.deletePrefix": "Eliminar", "maint.confirmPrefix": "¿Eliminar este prefijo y todo su contenido?", "maint.missing": "Juegos a comprobar", "maint.noMissing": "No hay juegos problemáticos.", "maint.verify": "Comprobar", "maint.caches": "Cachés de shaders", "maint.noCaches": "No hay cachés de shaders.", "maint.clearCache": "Vaciar", "maint.confirmCache": "¿Vaciar esta caché de shaders?", "maint.cleared": "Caché vaciada.", "maint.removed": "Prefijo eliminado.", "maint.checkOk": "OK", "maint.checkWarning": "Atención", "maint.checkFail": "Fallo", "maint.checkExe": "Ejecutable", "maint.checkInstall": "Instalación", "maint.checkPath": "Ruta", "maint.checkPrefix": "Prefijo", "maint.checkCache": "Caché" });
-Object.assign(I18N.de, { "maint.title": "Wartung", "maint.orphans": "Verwaiste Präfixe", "maint.noOrphans": "Keine verwaisten Präfixe.", "maint.deletePrefix": "Löschen", "maint.confirmPrefix": "Dieses Präfix mit allen Inhalten löschen?", "maint.missing": "Zu prüfende Spiele", "maint.noMissing": "Keine problematischen Spiele.", "maint.verify": "Prüfen", "maint.caches": "Shader-Caches", "maint.noCaches": "Keine Shader-Caches.", "maint.clearCache": "Leeren", "maint.confirmCache": "Diesen Shader-Cache leeren?", "maint.cleared": "Cache geleert.", "maint.removed": "Präfix gelöscht.", "maint.checkOk": "OK", "maint.checkWarning": "Achtung", "maint.checkFail": "Fehler", "maint.checkExe": "Executable", "maint.checkInstall": "Installation", "maint.checkPath": "Pfad", "maint.checkPrefix": "Präfix", "maint.checkCache": "Cache" });
-Object.assign(I18N.pt, { "maint.title": "Manutenção", "maint.orphans": "Prefixos órfãos", "maint.noOrphans": "Nenhum prefixo órfão.", "maint.deletePrefix": "Eliminar", "maint.confirmPrefix": "Eliminar este prefixo e todo o seu conteúdo?", "maint.missing": "Jogos a verificar", "maint.noMissing": "Nenhum jogo problemático.", "maint.verify": "Verificar", "maint.caches": "Caches de shaders", "maint.noCaches": "Nenhum cache de shaders.", "maint.clearCache": "Limpar", "maint.confirmCache": "Limpar este cache de shaders?", "maint.cleared": "Cache limpo.", "maint.removed": "Prefixo eliminado.", "maint.checkOk": "OK", "maint.checkWarning": "Atenção", "maint.checkFail": "Falha", "maint.checkExe": "Executável", "maint.checkInstall": "Instalação", "maint.checkPath": "Caminho", "maint.checkPrefix": "Prefixo", "maint.checkCache": "Cache" });
-Object.assign(I18N.ru, { "maint.title": "Обслуживание", "maint.orphans": "Осиротевшие префиксы", "maint.noOrphans": "Осиротевших префиксов нет.", "maint.deletePrefix": "Удалить", "maint.confirmPrefix": "Удалить этот префикс со всем содержимым?", "maint.missing": "Игры для проверки", "maint.noMissing": "Проблемных игр нет.", "maint.verify": "Проверить", "maint.caches": "Кэши шейдеров", "maint.noCaches": "Кэшей шейдеров нет.", "maint.clearCache": "Очистить", "maint.confirmCache": "Очистить этот кэш шейдеров?", "maint.cleared": "Кэш очищен.", "maint.removed": "Префикс удалён.", "maint.checkOk": "OK", "maint.checkWarning": "Внимание", "maint.checkFail": "Ошибка", "maint.checkExe": "Исполняемый файл", "maint.checkInstall": "Установка", "maint.checkPath": "Путь", "maint.checkPrefix": "Префикс", "maint.checkCache": "Кэш" });
+Object.assign(I18N.fr, { "maint.title": "Entretien", "maint.orphans": "Préfixes orphelins", "maint.noOrphans": "Aucun préfixe orphelin.", "maint.deletePrefix": "Supprimer", "maint.confirmPrefix": "Supprimer ce préfixe et tout son contenu ?", "maint.missing": "Jeux à vérifier", "maint.noMissing": "Aucun jeu problématique.", "maint.verify": "Vérifier", "maint.caches": "Caches de shaders", "maint.noCaches": "Aucun cache de shaders.", "maint.clearCache": "Vider", "maint.confirmCache": "Vider ce cache de shaders ?", "maint.cleared": "Cache vidé.", "maint.removed": "Préfixe supprimé.", "maint.duplicates": "Fiches en double", "maint.duplicatesHint": "Même exécutable ou même AppID Steam. La fusion garde une fiche, reprend installations et données, et ne supprime aucun fichier.", "maint.noDuplicates": "Aucune fiche en double détectée.", "maint.dupExe": "Même exécutable", "maint.dupSteam": "Même AppID Steam", "maint.merge": "Fusionner", "maint.merged": "Fiches fusionnées.", "maint.mergeConfirm": "Fusionner « {remove} » dans « {keep} » ? Les fichiers sur le disque ne sont pas modifiés.", "maint.keep": "Conserver", "maint.checkOk": "OK", "maint.checkWarning": "Attention", "maint.checkFail": "Échec", "maint.checkExe": "Exécutable", "maint.checkInstall": "Installation", "maint.checkPath": "Chemin", "maint.checkPrefix": "Préfixe", "maint.checkCache": "Cache" });
+Object.assign(I18N.en, { "maint.title": "Maintenance", "maint.orphans": "Orphan prefixes", "maint.noOrphans": "No orphan prefixes.", "maint.deletePrefix": "Delete", "maint.confirmPrefix": "Delete this prefix and all its contents?", "maint.missing": "Games to check", "maint.noMissing": "No problematic games.", "maint.verify": "Check", "maint.caches": "Shader caches", "maint.noCaches": "No shader caches.", "maint.clearCache": "Clear", "maint.confirmCache": "Clear this shader cache?", "maint.cleared": "Cache cleared.", "maint.removed": "Prefix deleted.", "maint.duplicates": "Duplicate entries", "maint.duplicatesHint": "Same executable or same Steam AppID. Merging keeps one entry, takes over installations and data, and deletes no files.", "maint.noDuplicates": "No duplicate entries found.", "maint.dupExe": "Same executable", "maint.dupSteam": "Same Steam AppID", "maint.merge": "Merge", "maint.merged": "Entries merged.", "maint.mergeConfirm": "Merge \"{remove}\" into \"{keep}\"? Files on disk are not changed.", "maint.keep": "Keep", "maint.checkOk": "OK", "maint.checkWarning": "Warning", "maint.checkFail": "Fail", "maint.checkExe": "Executable", "maint.checkInstall": "Installation", "maint.checkPath": "Path", "maint.checkPrefix": "Prefix", "maint.checkCache": "Cache" });
+Object.assign(I18N.es, { "maint.title": "Mantenimiento", "maint.orphans": "Prefijos huérfanos", "maint.noOrphans": "No hay prefijos huérfanos.", "maint.deletePrefix": "Eliminar", "maint.confirmPrefix": "¿Eliminar este prefijo y todo su contenido?", "maint.missing": "Juegos a comprobar", "maint.noMissing": "No hay juegos problemáticos.", "maint.verify": "Comprobar", "maint.caches": "Cachés de shaders", "maint.noCaches": "No hay cachés de shaders.", "maint.clearCache": "Vaciar", "maint.confirmCache": "¿Vaciar esta caché de shaders?", "maint.cleared": "Caché vaciada.", "maint.removed": "Prefijo eliminado.", "maint.duplicates": "Fichas duplicadas", "maint.duplicatesHint": "Mismo ejecutable o mismo AppID de Steam. La fusión conserva una ficha, recoge instalaciones y datos y no borra ningún archivo.", "maint.noDuplicates": "No se detectaron fichas duplicadas.", "maint.dupExe": "Mismo ejecutable", "maint.dupSteam": "Mismo AppID de Steam", "maint.merge": "Fusionar", "maint.merged": "Fichas fusionadas.", "maint.mergeConfirm": "¿Fusionar «{remove}» en «{keep}»? No se modifican los archivos del disco.", "maint.keep": "Conservar", "maint.checkOk": "OK", "maint.checkWarning": "Atención", "maint.checkFail": "Fallo", "maint.checkExe": "Ejecutable", "maint.checkInstall": "Instalación", "maint.checkPath": "Ruta", "maint.checkPrefix": "Prefijo", "maint.checkCache": "Caché" });
+Object.assign(I18N.de, { "maint.title": "Wartung", "maint.orphans": "Verwaiste Präfixe", "maint.noOrphans": "Keine verwaisten Präfixe.", "maint.deletePrefix": "Löschen", "maint.confirmPrefix": "Dieses Präfix mit allen Inhalten löschen?", "maint.missing": "Zu prüfende Spiele", "maint.noMissing": "Keine problematischen Spiele.", "maint.verify": "Prüfen", "maint.caches": "Shader-Caches", "maint.noCaches": "Keine Shader-Caches.", "maint.clearCache": "Leeren", "maint.confirmCache": "Diesen Shader-Cache leeren?", "maint.cleared": "Cache geleert.", "maint.removed": "Präfix gelöscht.", "maint.duplicates": "Doppelte Einträge", "maint.duplicatesHint": "Gleiche ausführbare Datei oder gleiche Steam-AppID. Beim Zusammenführen bleibt ein Eintrag, Installationen und Daten werden übernommen, es werden keine Dateien gelöscht.", "maint.noDuplicates": "Keine doppelten Einträge gefunden.", "maint.dupExe": "Gleiche ausführbare Datei", "maint.dupSteam": "Gleiche Steam-AppID", "maint.merge": "Zusammenführen", "maint.merged": "Einträge zusammengeführt.", "maint.mergeConfirm": "„{remove}“ in „{keep}“ zusammenführen? Dateien auf der Festplatte werden nicht geändert.", "maint.keep": "Behalten", "maint.checkOk": "OK", "maint.checkWarning": "Achtung", "maint.checkFail": "Fehler", "maint.checkExe": "Executable", "maint.checkInstall": "Installation", "maint.checkPath": "Pfad", "maint.checkPrefix": "Präfix", "maint.checkCache": "Cache" });
+Object.assign(I18N.pt, { "maint.title": "Manutenção", "maint.orphans": "Prefixos órfãos", "maint.noOrphans": "Nenhum prefixo órfão.", "maint.deletePrefix": "Eliminar", "maint.confirmPrefix": "Eliminar este prefixo e todo o seu conteúdo?", "maint.missing": "Jogos a verificar", "maint.noMissing": "Nenhum jogo problemático.", "maint.verify": "Verificar", "maint.caches": "Caches de shaders", "maint.noCaches": "Nenhum cache de shaders.", "maint.clearCache": "Limpar", "maint.confirmCache": "Limpar este cache de shaders?", "maint.cleared": "Cache limpo.", "maint.removed": "Prefixo eliminado.", "maint.duplicates": "Fichas duplicadas", "maint.duplicatesHint": "Mesmo executável ou mesmo AppID da Steam. A fusão mantém uma ficha, reúne instalações e dados e não apaga nenhum ficheiro.", "maint.noDuplicates": "Nenhuma ficha duplicada encontrada.", "maint.dupExe": "Mesmo executável", "maint.dupSteam": "Mesmo AppID da Steam", "maint.merge": "Fundir", "maint.merged": "Fichas fundidas.", "maint.mergeConfirm": "Fundir «{remove}» em «{keep}»? Os ficheiros no disco não são alterados.", "maint.keep": "Manter", "maint.checkOk": "OK", "maint.checkWarning": "Atenção", "maint.checkFail": "Falha", "maint.checkExe": "Executável", "maint.checkInstall": "Instalação", "maint.checkPath": "Caminho", "maint.checkPrefix": "Prefixo", "maint.checkCache": "Cache" });
+Object.assign(I18N.ru, { "maint.title": "Обслуживание", "maint.orphans": "Осиротевшие префиксы", "maint.noOrphans": "Осиротевших префиксов нет.", "maint.deletePrefix": "Удалить", "maint.confirmPrefix": "Удалить этот префикс со всем содержимым?", "maint.missing": "Игры для проверки", "maint.noMissing": "Проблемных игр нет.", "maint.verify": "Проверить", "maint.caches": "Кэши шейдеров", "maint.noCaches": "Кэшей шейдеров нет.", "maint.clearCache": "Очистить", "maint.confirmCache": "Очистить этот кэш шейдеров?", "maint.cleared": "Кэш очищен.", "maint.removed": "Префикс удалён.", "maint.duplicates": "Дублирующиеся записи", "maint.duplicatesHint": "Одинаковый исполняемый файл или Steam AppID. При объединении остаётся одна запись, установки и данные переносятся, файлы не удаляются.", "maint.noDuplicates": "Дублирующихся записей не найдено.", "maint.dupExe": "Одинаковый исполняемый файл", "maint.dupSteam": "Одинаковый Steam AppID", "maint.merge": "Объединить", "maint.merged": "Записи объединены.", "maint.mergeConfirm": "Объединить «{remove}» с «{keep}»? Файлы на диске не изменяются.", "maint.keep": "Оставить", "maint.checkOk": "OK", "maint.checkWarning": "Внимание", "maint.checkFail": "Ошибка", "maint.checkExe": "Исполняемый файл", "maint.checkInstall": "Установка", "maint.checkPath": "Путь", "maint.checkPrefix": "Префикс", "maint.checkCache": "Кэш" });
 
 // 2.3.0 : jeux récents dans le tray.
 Object.assign(I18N.fr, { "tray.recent": "Jeux récents", "tray.noRecent": "Aucun jeu récent." });
@@ -1057,6 +1082,36 @@ Object.assign(I18N.pt, {
   "gs.savesUnavailable": "O Ludusavi está ausente. Instala-o em Definições → Lojas e ferramentas.", "gs.savesConflict": "As cópias local e na nuvem mudaram. Escolhe a cópia a manter.",
   "debug.title": "Debugging", "debug.enable": "Mensagens de erro detalhadas", "debug.hint": "Mostra o detalhe técnico dos erros e os erros inesperados da interface. Desativado por padrão.",
   "debug.log": "Registo de depuração", "debug.copy": "Copiar", "debug.clear": "Limpar", "debug.empty": "Nenhum erro registado.", "debug.copied": "Registo copiado."
+});
+Object.assign(I18N.fr, {
+  "views.label": "Vues enregistrées", "views.none": "Aucune vue", "views.namePlaceholder": "Nom de la vue",
+  "views.save": "Enregistrer", "views.delete": "Supprimer", "views.nameRequired": "Donne un nom à la vue.",
+  "views.nameTooLong": "Nom de vue trop long (40 caractères maximum).", "views.saved": "Vue enregistrée.", "views.deleted": "Vue supprimée."
+});
+Object.assign(I18N.en, {
+  "views.label": "Saved views", "views.none": "No view", "views.namePlaceholder": "View name",
+  "views.save": "Save", "views.delete": "Delete", "views.nameRequired": "Give the view a name.",
+  "views.nameTooLong": "View name too long (40 characters maximum).", "views.saved": "View saved.", "views.deleted": "View deleted."
+});
+Object.assign(I18N.es, {
+  "views.label": "Vistas guardadas", "views.none": "Ninguna vista", "views.namePlaceholder": "Nombre de la vista",
+  "views.save": "Guardar", "views.delete": "Eliminar", "views.nameRequired": "Dale un nombre a la vista.",
+  "views.nameTooLong": "Nombre de vista demasiado largo (40 caracteres como máximo).", "views.saved": "Vista guardada.", "views.deleted": "Vista eliminada."
+});
+Object.assign(I18N.de, {
+  "views.label": "Gespeicherte Ansichten", "views.none": "Keine Ansicht", "views.namePlaceholder": "Name der Ansicht",
+  "views.save": "Speichern", "views.delete": "Löschen", "views.nameRequired": "Gib der Ansicht einen Namen.",
+  "views.nameTooLong": "Name der Ansicht zu lang (höchstens 40 Zeichen).", "views.saved": "Ansicht gespeichert.", "views.deleted": "Ansicht gelöscht."
+});
+Object.assign(I18N.pt, {
+  "views.label": "Vistas guardadas", "views.none": "Nenhuma vista", "views.namePlaceholder": "Nome da vista",
+  "views.save": "Guardar", "views.delete": "Eliminar", "views.nameRequired": "Dá um nome à vista.",
+  "views.nameTooLong": "Nome da vista demasiado longo (40 caracteres no máximo).", "views.saved": "Vista guardada.", "views.deleted": "Vista eliminada."
+});
+Object.assign(I18N.ru, {
+  "views.label": "Сохранённые виды", "views.none": "Без вида", "views.namePlaceholder": "Название вида",
+  "views.save": "Сохранить", "views.delete": "Удалить", "views.nameRequired": "Укажите название вида.",
+  "views.nameTooLong": "Слишком длинное название (не более 40 символов).", "views.saved": "Вид сохранён.", "views.deleted": "Вид удалён."
 });
 Object.assign(I18N.ru, {
   "st.trending": "В тренде", "gs.savesTab": "Сохранения",

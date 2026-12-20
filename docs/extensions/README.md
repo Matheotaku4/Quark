@@ -16,7 +16,20 @@ l'extension, sans mise à jour du launcher.
 2. Ouvre le fichier brut (par exemple l'URL `raw.githubusercontent.com`).
 3. Dans **Réglages → Extensions**, colle l'URL et clique sur **Ajouter**.
 4. Les sites de l'extension apparaissent dans la recherche multi-sites. Le même
-   onglet permet de l'actualiser ou de la retirer.
+   onglet permet de l'actualiser, de la retirer, de désactiver un site ou de
+   tester un site (la cause d'un échec est affichée : DNS/TLS, HTTP, délai,
+   réponse vide ou sélecteur introuvable ; une requête de test sans résultat
+   signale un sélecteur possiblement introuvable).
+
+Un manifeste peut aussi être importé depuis un fichier JSON local avec
+**Importer un fichier**. La source est alors conservée sous la forme
+`file:///chemin/absolu` : elle n'est lisible que sur cette machine et
+l'actualisation relit le fichier. Les mêmes règles de validation s'appliquent.
+Le champ d'URL HTTPS refuse `file://` : un fichier local passe uniquement par
+**Importer un fichier**.
+
+Un site décoché reste déclaré dans l'extension mais n'est plus interrogé par la
+recherche multi-sites ; il peut être réactivé à tout moment.
 
 ## Sites inconnus de Quark
 
@@ -176,7 +189,9 @@ d'étapes déclaratives ; aucun code n'est exécuté.
 Variables disponibles : `{query}`, `{queryUrl}`, `{queryJson}`, `{queryWord}`
 (premier mot), `{queryWordUrl}`, `{queryWordJson}`, et chaque variable enregistrée
 par `save` ou `set`. Les variables listées dans `cache` sont conservées en
-mémoire d'une recherche à l'autre ; `unset` les oublie.
+mémoire d'une recherche à l'autre, séparément pour chaque extension ;
+`unset` les oublie. Le cache mémoire est borné à 64 entrées de 4 Ko au plus
+chacune.
 
 | Étape | Rôle |
 | --- | --- |
@@ -191,8 +206,10 @@ mémoire d'une recherche à l'autre ; `unset` les oublie.
 
 `parse` accepte `format: "json"` (avec `lines: {"prefix": "1:"}` pour les
 réponses en lignes JSON, par exemple Next.js) ou `format: "html"` (avec `base`
-optionnel). Un flux est limité à 64 étapes, 6 niveaux d'imbrication et des
-motifs `regex` de 512 caractères au plus.
+optionnel). Un flux est limité par recherche à 256 étapes exécutées, 32 requêtes
+HTTP et 64 éléments de `foreach`, avec 6 niveaux d'imbrication et des motifs
+`regex` de 512 caractères au plus. Au-delà, la recherche échoue proprement avec
+« flux trop coûteux ».
 
 ## Fournisseurs de métadonnées
 
@@ -234,7 +251,8 @@ manifeste n'est exécuté.
 
 ## Sécurité
 
-- HTTPS obligatoire, hôte public uniquement.
+- HTTPS obligatoire pour les sources distantes, hôte public uniquement ; un
+  fichier local importé passe par la même validation.
 - Aucun cookie, aucun `Authorization`, aucun code exécuté.
 - Un seul site invalide rejette tout le manifeste.
 - 256 Kio maximum, 64 sites, 16 fournisseurs et 20 résultats par requête au
