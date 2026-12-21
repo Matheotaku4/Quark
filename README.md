@@ -12,7 +12,7 @@ API key.
 
 <p align="center"><sub>Home: continue playing, browse the library, launch in one click.</sub></p>
 
-**Version 3.6.1** · **Linux x86_64** · **MIT licence**
+**Version 3.6.2** · **Linux x86_64** · **MIT licence**
 
 **Website:** [matheotaku4.github.io/Quark](https://matheotaku4.github.io/Quark/) ·
 **Documentation:** [GitHub Wiki](https://github.com/Matheotaku4/Quark/wiki) ·
@@ -195,8 +195,8 @@ Russian. Screenshots use English and Steam artwork.
 
 ### Settings and updates
 
-- Searchable full-page settings: General, In game, Game defaults, Artwork,
-  Saves, Stores & tools, Extensions, Statistics, Disk and About. The search
+- Searchable full-page settings: General, Game defaults, Artwork, Saves,
+  Stores & tools, Extensions, Statistics, Disk and About. The search
   field filters cards and switches to the matching section; `Ctrl+K` also
   finds settings tabs.
 - **Health check** in **Settings → About** with a startup banner when something
@@ -208,7 +208,8 @@ Russian. Screenshots use English and Steam artwork.
   detail and unexpected interface errors are kept in a copyable debug log.
 - Game defaults are copied to a new game when it is added; later changes to a
   global default do not modify existing games. A game field can be reset to
-  the default from its settings.
+  the default from its settings. The page also holds the screenshot shortcut,
+  desktop notifications and cloud save synchronization.
 - Statistics include total playtime, current week, streak, twelve-week bars,
   26-week heat map, most played games and the annual **Quark Wrapped** recap.
 - Disk analysis measures prefixes, artwork, logs, updates and game folders.
@@ -237,27 +238,27 @@ open pages in your browser.
 
 ### AppImage
 
-Download `quark-3.6.1-linux-x86_64.AppImage` and its `.sha256` file from the
+Download `quark-3.6.2-linux-x86_64.AppImage` and its `.sha256` file from the
 [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
 verify and run it:
 
 ```bash
-sha256sum -c quark-3.6.1-linux-x86_64.AppImage.sha256
-chmod +x quark-3.6.1-linux-x86_64.AppImage
-./quark-3.6.1-linux-x86_64.AppImage
+sha256sum -c quark-3.6.2-linux-x86_64.AppImage.sha256
+chmod +x quark-3.6.2-linux-x86_64.AppImage
+./quark-3.6.2-linux-x86_64.AppImage
 ```
 
 Quark updates the AppImage in place from its update dialog, then restarts.
 
 ### Debian package
 
-Download `quark-3.6.1-linux-x86_64.deb` and its `.sha256` file from the
+Download `quark-3.6.2-linux-x86_64.deb` and its `.sha256` file from the
 [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
 verify and install it:
 
 ```bash
-sha256sum -c quark-3.6.1-linux-x86_64.deb.sha256
-sudo apt install ./quark-3.6.1-linux-x86_64.deb
+sha256sum -c quark-3.6.2-linux-x86_64.deb.sha256
+sudo apt install ./quark-3.6.2-linux-x86_64.deb
 quark
 ```
 
@@ -266,12 +267,12 @@ the new `.deb`. The in-app update is disabled for a system package.
 
 ### Flatpak
 
-Download `quark-3.6.1-linux-x86_64.flatpak` and its `.sha256` file, then verify
+Download `quark-3.6.2-linux-x86_64.flatpak` and its `.sha256` file, then verify
 and install it:
 
 ```bash
-sha256sum -c quark-3.6.1-linux-x86_64.flatpak.sha256
-flatpak install --user ./quark-3.6.1-linux-x86_64.flatpak
+sha256sum -c quark-3.6.2-linux-x86_64.flatpak.sha256
+flatpak install --user ./quark-3.6.2-linux-x86_64.flatpak
 flatpak run io.github.matheotaku4.quark
 ```
 
@@ -282,13 +283,13 @@ through `flatpak update`; the in-app update is disabled. Settings live under
 
 ### Release archive
 
-Download `quark-3.6.1-linux-x86_64.tar.gz` and its `.sha256` file from the
+Download `quark-3.6.2-linux-x86_64.tar.gz` and its `.sha256` file from the
 [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
 verify and unpack it:
 
 ```bash
-sha256sum -c quark-3.6.1-linux-x86_64.tar.gz.sha256
-tar -xzf quark-3.6.1-linux-x86_64.tar.gz
+sha256sum -c quark-3.6.2-linux-x86_64.tar.gz.sha256
+tar -xzf quark-3.6.2-linux-x86_64.tar.gz
 ./quark/quark
 ```
 
@@ -356,8 +357,9 @@ language, startup page, theme and store games folder.
 - **Accounts:** Epic uses the built-in `epicdl` client; GOG uses gogdl;
   itch.io uses a personal API key. Steam accounts are not connected. Passwords
   never pass through Quark.
-- **Settings** contains appearance, in-game options, defaults, artwork sources,
-  saves, stores and tools, statistics, disk usage and updates. Global defaults
+- **Settings** contains appearance, game defaults (with screenshots,
+  notifications and cloud saves), artwork sources, saves, stores and tools,
+  statistics, disk usage and updates. Global defaults
   are copied into a game when it is added; later changes do not modify existing
   games, and a field can be reset to the current default in game settings.
 

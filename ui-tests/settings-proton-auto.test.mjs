@@ -10,7 +10,7 @@ const ui = join(dirname(fileURLToPath(import.meta.url)), "..", "quark-tauri", "u
 test("le réglage Proton est dans l'onglet Général", () => {
   const source = readFileSync(join(ui, "settings.js"), "utf8");
   const start = source.indexOf("appearance: () => [");
-  const end = source.indexOf("ingame: () => [");
+  const end = source.indexOf("artworks: () => [");
   assert.ok(start > 0 && end > start);
   const general = source.slice(start, end);
   assert.match(general, /proton_auto_update/);

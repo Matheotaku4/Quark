@@ -202,7 +202,6 @@ const L10N = {
   "Off": ["Desactivado", "Aus", "Desativado", "Выкл."],
   "On": ["Activado", "An", "Ativado", "Вкл."],
   "Performance & Optimization": ["Rendimiento y optimización", "Leistung & Optimierung", "Desempenho e otimização", "Производительность и оптимизация"],
-  "Performance & Tools": ["Rendimiento y herramientas", "Leistung & Werkzeuge", "Desempenho e ferramentas", "Производительность и инструменты"],
   "Prefix Path": ["Ruta del prefijo", "Präfixpfad", "Caminho do prefixo", "Путь к префиксу"],
   "Proton Version": ["Versión de Proton", "Proton-Version", "Versão do Proton", "Версия Proton"],
   "Quick Presets": ["Ajustes rápidos", "Schnellpresets", "Predefinições rápidas", "Быстрые пресеты"],

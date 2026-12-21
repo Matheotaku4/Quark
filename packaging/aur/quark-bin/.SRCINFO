@@ -1,6 +1,6 @@
 pkgbase = quark-bin
 	pkgdesc = Lightweight game launcher for Linux with Epic Games, GOG and itch.io support
-	pkgver = 3.6.1
+	pkgver = 3.6.2
 	pkgrel = 1
 	url = https://github.com/Matheotaku4/Quark
 	arch = x86_64
@@ -29,8 +29,8 @@ pkgbase = quark-bin
 	provides = quark
 	conflicts = quark
 	conflicts = quark-git
-	source = quark-3.6.1-linux-x86_64.tar.gz::https://github.com/Matheotaku4/Quark/releases/download/v3.6.1/quark-3.6.1-linux-x86_64.tar.gz
-	source = LICENSE::https://raw.githubusercontent.com/Matheotaku4/Quark/v3.6.1/LICENSE
+	source = quark-3.6.2-linux-x86_64.tar.gz::https://github.com/Matheotaku4/Quark/releases/download/v3.6.2/quark-3.6.2-linux-x86_64.tar.gz
+	source = LICENSE::https://raw.githubusercontent.com/Matheotaku4/Quark/v3.6.2/LICENSE
 	sha256sums = 223c25c4511fbfbff41811014c6806dfd2cb7daaec45595ef02aaff078efce0b
 	sha256sums = a6efc91b3311f091838d344baac14cfb9ee46d46f17ac622f190f757e2e3a88b
 

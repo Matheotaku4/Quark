@@ -98,7 +98,7 @@ click the video to bring it back and start playback, and scroll the strip with
 the wheel, a drag or the previous/next arrows.
 
 **Screenshots** groups the captures of this game, newest first, 24 per page.
-The capture shortcut is set in **Settings → In game** and defaults to `F12`;
+The capture shortcut is set in **Settings → Game defaults** and defaults to `F12`;
 captures are stored by game id instead of game name. Click one to view it full
 size, open it in the system image viewer or delete it after a confirmation. The
 page controls appear only when there is more than one page.

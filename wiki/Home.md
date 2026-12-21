@@ -24,15 +24,15 @@ repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
 | **First launch** | **Home** |
 | ![Welcome guide](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/onboarding-en.png) | ![Quark home](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/home-en.png) |
 
-## What's new in 3.6.1
+## What's new in 3.6.2
 
-- **Saved views removed.** The Filters menu keeps the status, genre, tag and
-  favorite filters. Configurations from 3.6.0 still load; the saved views field
-  is ignored.
-- **Aligned Filters button.** The funnel icon next to the library search field
-  now shares its height and center, including in Deck mode.
-- **Add button moved.** The **+** button now sits at the bottom of the library,
-  between **Sort** and **Group by**, instead of the top bar.
+- **Settings pages merged.** Screenshots, notifications and cloud saves leave
+  the **In game** page and now live in **Game defaults**. The separate page is
+  gone.
+- **Game settings tabs merged.** **Performance & Tools** (GameMode, PRIME,
+  PROTON_LOG and Wine sync) is now inside the **Compatibility** tab.
+- **From 3.6.1.** Saved views are removed, the Filters button is aligned with
+  library search and **+** sits between **Sort** and **Group by**.
 - **From 3.6.0.** Duplicate detection with confirmation before merging,
   per-site extension disabling, testing and local import, plus bounded search
   flows with clearer network errors remain available.

@@ -108,12 +108,6 @@ function tabsDef() {
       card(L("Zone de notification", "Notification area"), swk("tray_icon", L("Garder Quark dans la zone de notification", "Keep Quark in the tray"), L("Quark reste accessible dans la zone de notification.", "Keep Quark available from the notification area.")),
         swk("start_at_login", L("Ouvrir Quark à la connexion", "Open Quark at login"), L("Ouvre l'icône seule, sans fenêtre ni WebView. La fenêtre apparaît au clic.", "Opens the tray icon only, without a window or WebView. The window appears on click."))),
     ],
-    ingame: () => [
-      card(L("Captures d'écran", "Screenshots"), textk("screenshot_key", L("Raccourci de capture", "Screenshot shortcut"), L("Uniquement pendant une partie.", "Only while playing."), "F12", false)),
-
-      card("Notifications", swk("notify_install_done", L("Fin d'une installation", "Installation finished")), swk("notify_save_done", L("Sauvegarde Ludusavi terminée", "Ludusavi backup done")), swk("notify_session_done", L("Fin d'une session de jeu", "Game session ended")), swk("notify_save_summary", t("settings.saveSummary"), t("settings.saveSummaryHint"))),
-      card(L("Sauvegardes cloud", "Cloud saves"), swk("cloud_saves", L("Synchronisation Epic/GOG", "Epic/GOG sync"), L("Après l'installation et à la sortie du jeu.", "After install and on exit."))),
-    ],
     defaults: () => [
       card(L("Valeurs par défaut des jeux", "Game defaults"), `<p class="hint">${esc(L("Les jeux qui suivent ces valeurs les reprennent quand tu les changes. Un jeu peut les personnaliser depuis sa fiche.", "Games that follow these values use them when you change them. A game can customize them from its settings."))}</p>`,
         textk("default_prefix", L("Préfixe Proton", "Proton prefix"), L("Vide = préfixe automatique par jeu.", "Empty = automatic prefix per game."), "~/.local/share/quark/prefixes/<jeu>"),
@@ -125,6 +119,9 @@ function tabsDef() {
         textk("default_launch.gamescope_width", "gamescope · L", "", "0", false), textk("default_launch.gamescope_height", "gamescope · H", "", "0", false), textk("default_launch.wrapper", t("launch.wrapper"), "", "", false), textk("default_launch.pre_launch_script", L("Script avant lancement", "Pre-launch script"), L("Exécuté avant le jeu, par exemple setxkbmap fr.", "Runs before the game, for example setxkbmap fr."), "setxkbmap fr"), swk("default_proton_log", "PROTON_LOG"), swk("default_umu", "umu")),
       card(t("launch.env"), `<div class="envs" id="denv">${(c.default_env || []).map((e, i) => `<div class="row2"><input type="text" data-de="name" data-i="${i}" value="${esc(e.name)}" placeholder="NAME"><input type="text" data-de="value" data-i="${i}" value="${esc(e.value)}" placeholder="value"><button class="ib sm" data-dedel="${i}">${ic("x")}</button></div>`).join("") || `<div class="dim">${esc(t("x.noEnv"))}</div>`}</div><button class="btn sec sm" id="denv-add">${ic("plus")}${esc(t("x.addVar"))}</button>`),
       card(L("Runtimes détectés", "Detected runtimes"), `<div class="chips">${(app.runtimes || []).map((r) => `<span>${esc(r.name)}</span>`).join("") || `<span class="dim">—</span>`}</div><button class="btn sec sm" id="rt-redo">${ic("refresh")}${esc(L("Détecter à nouveau", "Detect again"))}</button>`),
+      card(L("Captures d'écran", "Screenshots"), textk("screenshot_key", L("Raccourci de capture", "Screenshot shortcut"), L("Uniquement pendant une partie.", "Only while playing."), "F12", false)),
+      card("Notifications", swk("notify_install_done", L("Fin d'une installation", "Installation finished")), swk("notify_save_done", L("Sauvegarde Ludusavi terminée", "Ludusavi backup done")), swk("notify_session_done", L("Fin d'une session de jeu", "Game session ended")), swk("notify_save_summary", t("settings.saveSummary"), t("settings.saveSummaryHint"))),
+      card(L("Sauvegardes cloud", "Cloud saves"), swk("cloud_saves", L("Synchronisation Epic/GOG", "Epic/GOG sync"), L("Après l'installation et à la sortie du jeu.", "After install and on exit."))),
     ],
     artworks: () => [card(L("Sources d'illustrations", "Artwork sources"), secretk("sgdb_api_key", L("Clé SteamGridDB (facultative)", "SteamGridDB key (optional)"), L("Stockée dans la configuration locale.", "Stored in the local configuration.")),
       secretk("rawg_api_key", t("rawg.key"), t("rawg.keyHint")), `<a class="btn sec sm" data-open="https://rawg.io/apidocs">RAWG API</a>`,
@@ -156,7 +153,7 @@ function tabsDef() {
       card(L("Diagnostic", "Diagnostics"), `<p class="hint">${esc(L("Version, session, pilote graphique, outils et état des fournisseurs. Aucun secret n'est inclus.", "Version, session, graphics driver, tools and provider status. No secret is included."))}</p><pre class="logbox diagbox" id="doctor-out">${esc(L("Aucun rapport généré.", "No report generated."))}</pre><div class="foot l"><button class="btn" id="doctor-quick">${ic("down")}${esc(L("Exporter en un clic", "Export in one click"))}</button><button class="btn sec sm" id="doctor-run">${ic("file-text")}${esc(L("Générer le rapport", "Generate report"))}</button><button class="btn sec sm" id="doctor-copy" disabled>${esc(L("Copier", "Copy"))}</button><button class="btn sec sm" id="doctor-save" disabled>${esc(L("Enregistrer", "Save"))}</button></div>`)],
   };
 }
-const STABS = [["appearance", "Général", "General", "settings"], ["ingame", "En jeu", "In game", "activity"], ["defaults", "Valeurs par défaut", "Game defaults", "gamepad"], ["artworks", "Illustrations", "Artwork", "image"], ["saves", "Sauvegardes", "Saves", "database"], ["providers", "Boutiques & outils", "Stores & tools", "grid"], ["extensions", "Extensions", "Extensions", "plus"], ["stats", "Statistiques", "Statistics", "gauge"], ["disk", "Disque", "Disk", "trash"], ["about", "À propos", "About", "circle-help"]];
+const STABS = [["appearance", "Général", "General", "settings"], ["defaults", "Valeurs par défaut", "Game defaults", "gamepad"], ["artworks", "Illustrations", "Artwork", "image"], ["saves", "Sauvegardes", "Saves", "database"], ["providers", "Boutiques & outils", "Stores & tools", "grid"], ["extensions", "Extensions", "Extensions", "plus"], ["stats", "Statistiques", "Statistics", "gauge"], ["disk", "Disque", "Disk", "trash"], ["about", "À propos", "About", "circle-help"]];
 
 function extensionDate(ts) {
   if (!ts) return "";
@@ -484,8 +481,7 @@ function bindHealthActions(root) {
 // ---------- recherche globale des réglages ----------
 const SETTINGS_KEYWORDS = {
   appearance: "langue language thème theme apparence appearance css personnalisé custom démarrage startup page accueil home bibliothèque library vue view grille grid liste list deck manette gamepad console big picture proton mise à jour update notification tray zone de notification connexion login auto log debug journal fiche jeu game page onglets tabs carrousel carousel",
-  ingame: "capture screenshot capture d'écran raccourci shortcut f12 notification notifications installation sauvegarde ludusavi session cloud sync synchronisation epic gog",
-  defaults: "valeurs par défaut defaults préfixe prefix proton dossier folder installation args arguments runtime anticheat onglets tabs lancement launch gamemode mangohud prime gamescope fsr hdr vrr script environnement env variables umu proton_log",
+  defaults: "valeurs par défaut defaults préfixe prefix proton dossier folder installation args arguments runtime anticheat onglets tabs lancement launch gamemode mangohud prime gamescope fsr hdr vrr script environnement env variables umu proton_log capture screenshot capture d'écran raccourci shortcut f12 notification notifications installation sauvegarde ludusavi session cloud sync synchronisation epic gog",
   artworks: "illustration artwork image cover jaquette steamgriddb sgdb rawg igdb clé api key nexus langue métadonnées metadata pays country cache dossier folder",
   saves: "sauvegarde sauvegardes saves ludusavi dossier root restaurer restore migration profil profile export import diagnostic sauvegarde planifiée scheduled backup auto_backup auto backup",
   providers: "boutique boutiques stores outils tools epic gog itch steam import automatique auto import jeux steam nexus mods compte accounts sync synchronisation gogdl ludusavi clé api key",
