@@ -1,20 +1,20 @@
-# Quark 3.6.1 — Cleaner library controls
+# Quark 3.6.2 — Simpler settings
 
 <!-- release-gallery:start -->
 <!-- release-gallery:end -->
 
-## What's new in 3.6.1
+## What's new in 3.6.2
 
-Quark 3.6.1 removes saved views and tidies the library controls.
+Quark 3.6.2 merges settings pages and game settings tabs so related options sit
+together.
 
-- **Saved views removed:** the Filters menu now holds only the status, genre,
-  tag and favorite filters. Configurations from 3.6.0 that still contain saved
-  views keep loading; the field is ignored.
-- **Aligned Filters button:** the funnel icon next to the search field now
-  shares its height and center, including in Deck mode.
-- **Add button moved:** the **+** button for adding a game now sits in the
-  bottom bar of the library, between **Sort** and **Group by**, instead of the
-  top bar.
+- **In game settings moved:** screenshots, desktop notifications and cloud
+  saves leave the **In game** page and now live in **Game defaults**. The
+  separate **In game** page is removed from the settings sidebar.
+- **Performance & Tools grouped into Compatibility:** in a game's settings
+  dialog, GameMode, PRIME, PROTON_LOG and Wine sync now appear in the
+  **Compatibility** tab, under Compatibility & Environment. The separate
+  **Performance & Tools** tab is removed.
 
-Duplicate detection, per-site extension controls and bounded search flows from
-3.6.0 are unchanged.
+The library controls from 3.6.1 and the duplicate detection, per-site extension
+controls and bounded search flows from 3.6.0 are unchanged.

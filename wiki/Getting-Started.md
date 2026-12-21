@@ -88,12 +88,11 @@ use the **Launch** tab.
 
 ## A useful first launch
 
-1. Open **Settings → Game defaults** and choose the default Proton runtime and the
-   installation folder proposed for Epic/GOG.
-2. Open **Settings → In game** to check the screenshot shortcut.
-3. Install Ludusavi from **Settings → Stores & tools** and choose a central
+1. Open **Settings → Game defaults**: choose the default Proton runtime and the
+   installation folder proposed for Epic/GOG, and check the screenshot shortcut.
+2. Install Ludusavi from **Settings → Stores & tools** and choose a central
    save folder in **Settings → Saves** if you want automatic backups.
-4. Add at least one game and launch it. The first Proton prefix can take several
+3. Add at least one game and launch it. The first Proton prefix can take several
    tens of seconds to be created; this is normal.
 5. If the game starts but shows a black screen, read
    [Proton, Wine and options](Proton-Wine-and-Launch-Options) before deleting the
@@ -108,10 +107,10 @@ beginning:
 - **Extensions**: opt-in manifests for multi-site search.
 - **Game defaults**: global values copied into a game when it is added. Changing
   a default later does not modify existing games; a game can reset a field to
-  the current default from its settings dialog.
+  the current default from its settings dialog. This page also holds
+  screenshots, notifications and cloud saves.
 - **Stores & tools**: accounts, synchronization, gogdl and Ludusavi.
-- **Saves**: the central Ludusavi folder, backup status and cloud saves.
-- **In game**: screenshots, achievements and cloud saves.
+- **Saves**: the central Ludusavi folder and backup status.
 
 ## What next?
 

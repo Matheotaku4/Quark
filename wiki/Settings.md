@@ -31,22 +31,6 @@ automatically; there is no **Apply** button.
 
 Details and screenshots: [Themes and appearance](Themes-and-Appearance).
 
-## In game
-
-- **Screenshots**: choose the global shortcut used to capture the active game.
-- **Achievements**: show locked or compact rows, with progress and rarity.
-- **Desktop notifications**: end of an installation, a Ludusavi backup or a
-  game session. Each can be disabled independently; nothing is sent while the
-  Quark window is focused.
-- **Cloud saves**: Epic/GOG synchronization after installation, before launch
-  (download only, 45 seconds) and on exit.
-- **Epic overlay (EOS)**: download and enable the EOS overlay in the game prefix
-  when available.
-
-The screenshot shortcut is configurable; the default is `F12`. The captures
-appear in the game's **Screenshots** tab and are stored by game id. See
-[Library and views](Library-and-Views).
-
 ## Game defaults
 
 These are the global defaults. When a game is added, it receives a copy of the
@@ -66,6 +50,14 @@ that match the current default are marked **Hérité**.
 - **Environment variables**: format `NAME=value`. A new game receives a copy of
   this list; editing it later does not change existing games. A game can reset
   its own list to the current default from its settings dialog.
+- **Screenshots**: choose the global shortcut used to capture the active game;
+  the default is `F12`. The captures appear in the game's **Screenshots** tab
+  and are stored by game id. See [Library and views](Library-and-Views).
+- **Desktop notifications**: end of an installation, a Ludusavi backup or a
+  game session. Each can be disabled independently; nothing is sent while the
+  Quark window is focused.
+- **Cloud saves**: Epic/GOG synchronization after installation, before launch
+  (download only, 45 seconds) and on exit.
 
 Detected runtimes and their count are shown on this page, with **Detect again**.
 Only builds installed from the Proton manager are listed. Open it with the
@@ -100,7 +92,7 @@ local file.
   the GOG or Epic cloud folder, with detection and conflict choices.
 - **Restore**: choose a game, load its backups, preview the files and restore
   the selected one after confirmation.
-- **Cloud saves**: Epic/GOG synchronization is enabled on the **In game** page.
+- **Cloud saves**: Epic/GOG synchronization is enabled on the **Game defaults** page.
   The cloud card of a store game also shows a local sync journal and local
   snapshots that can be restored in one click, with a safety snapshot first.
 

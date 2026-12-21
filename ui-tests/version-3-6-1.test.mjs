@@ -43,13 +43,7 @@ test("l'icône Filtres est alignée et la barre du bas garde ses libellés lisib
   assert.match(css, /body\.deck \.fl>\.tb\{[^}]*44px/);
 });
 
-test("les notes de version 3.6.1 sont traduites dans les six langues", () => {
-  const extra = read("quark-tauri/ui/i18n-extra.js");
-  const ru = read("quark-tauri/ui/i18n-ru.js");
-  const count = (source, needle) => source.split(needle).length - 1;
-  assert.equal(count(extra, "Quark 3.6.1"), 5);
-  assert.equal(count(ru, "Quark 3.6.1"), 1);
-  assert.doesNotMatch(extra, /Quark 3\.6\.0 (ajoute|adds|añade|fügt|adiciona)/);
+test("aucune clé de vues ne reste dans les traductions", () => {
   for (const file of readdirSync(new URL("../quark-tauri/ui/", import.meta.url))) {
     if (!file.startsWith("i18n") || !file.endsWith(".js")) continue;
     const source = read(`quark-tauri/ui/${file}`);

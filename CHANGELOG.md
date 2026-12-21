@@ -3,6 +3,23 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [3.6.2] - 2026-12-21
+
+### Modifié
+
+- **Réglages « En jeu » réunis dans « Valeurs par défaut ».** La page
+  **En jeu** disparaît : captures d'écran, notifications et sauvegardes cloud
+  rejoignent **Valeurs par défaut** (Game defaults). La recherche des réglages
+  et la palette retrouvent ces options dans la même page.
+- **Performances et outils dans Compatibilité.** Dans les réglages d'un jeu,
+  l'onglet **Performances et outils** est retiré : GameMode, PRIME, PROTON_LOG
+  et la synchronisation Wine sont affichés dans l'onglet **Compatibilité**,
+  sous le bloc Compatibilité et environnement.
+- **Documentation et traductions.** README, wiki, notes de version, metainfo,
+  site et les six langues de la fenêtre Nouveautés sont à jour ; un test
+  vérifie les deux regroupements et les captures des réglages sont mises à
+  jour.
+
 ## [3.6.1] - 2026-12-21
 
 ### Retiré

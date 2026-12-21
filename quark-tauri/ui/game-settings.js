@@ -9,7 +9,6 @@ const QuarkGameSettings = (() => {
   const tabs = () => [
     ["compatibility", "wine", L("Compatibilité", "Compatibility")],
     ["graphics", "scaling", L("Graphiques et gamescope", "Graphics & Gamescope")],
-    ["performance", "gauge", L("Performances et outils", "Performance & Tools")],
     ["mangohud", "activity", "MangoHud"],
     ["launch", "play", L("Lancement et scripts", "Launch & Scripts")],
     ["saves", "database", t("gs.savesTab")],
@@ -495,9 +494,8 @@ const QuarkGameSettings = (() => {
       <div class="gs-main">
         ${SettingsSidebar()}
         <div class="gs-content" id="gs-content">
-          <section class="gs-panel" data-gs-panel="compatibility">${CompatibilityCard()}</section>
+          <section class="gs-panel" data-gs-panel="compatibility">${CompatibilityCard()}${PerformanceCard()}</section>
           <section class="gs-panel" data-gs-panel="graphics" hidden>${GamescopeCard()}</section>
-          <section class="gs-panel" data-gs-panel="performance" hidden>${PerformanceCard()}</section>
           <section class="gs-panel" data-gs-panel="mangohud" hidden>${MangoHudCard()}</section>
           <section class="gs-panel" data-gs-panel="launch" hidden>${LaunchCommandsCard()}</section>
           <section class="gs-panel" data-gs-panel="saves" hidden>${SavesPanel()}</section>
