@@ -32,21 +32,21 @@ keeps that state visible after switching pages.
   settings have a search field too.
 - Search ignores accents and requires a real substring. A query cannot match by
   scattering its letters across unrelated fields.
-- `Escape` closes the search. The **Filters** button opens one panel for status,
+- `Escape` closes the search. The funnel **Filters** button sits next to the
+  search field and shares its height and center; it opens one panel for status,
   Steam genre and personal tags. The number of active filters appears on the
   button, and **Clear all** removes them at once.
 
 ## Sort, filter, group
+
+The bottom bar of the library holds **Sort**, the **+** button that adds a game
+and **Group by**, in that order.
 
 **Sort**: name, last session, date added or playtime.
 
 **Filters**: status (`To play`, `Playing`, `Completed`, `Dropped`), Steam genre
 and personal tag. Filters combine, stay open while selecting and show their
 count on the button. **Clear all** restores the full library.
-
-**Saved views**: the Filters panel saves the current search, filters, sort and
-grouping under a name. Pick a view to apply it, save again to update it, or
-delete it. Views contain only those choices; no game data is stored in them.
 
 List **grouping**:
 

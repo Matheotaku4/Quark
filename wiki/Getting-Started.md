@@ -31,7 +31,8 @@ is stored in `last_seen_version`.
 
 ## Add a game
 
-The **+** button in the top bar opens the add form.
+The **+** button in the bottom bar of the library, between **Sort** and
+**Group by**, opens the add form.
 
 ### Local game
 

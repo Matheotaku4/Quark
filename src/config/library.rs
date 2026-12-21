@@ -1047,7 +1047,6 @@ fn store_group(game: &Game) -> (&'static str, Option<(u8, u8, u8)>, i32) {
 #[cfg(test)]
 mod duplicate_tests {
     use super::*;
-    use crate::config::settings::SavedView;
     use crate::config::types::PlaySession;
 
     fn game(id: &str, exe: &str) -> Game {
@@ -1160,28 +1159,20 @@ mod duplicate_tests {
     }
 
     #[test]
-    fn les_vues_et_sites_desactives_se_serialisent() {
+    fn les_sites_desactives_se_serialisent() {
         let settings = Settings {
             disabled_sites: vec!["quark-a/site-a".to_string()],
-            library_views: vec![SavedView {
-                id: "v1".to_string(),
-                name: "Coop".to_string(),
-                query: "".to_string(),
-                status: "playing".to_string(),
-                genre: "".to_string(),
-                tag: "coop".to_string(),
-                fav: true,
-                sort: "recent".to_string(),
-                group_by: "status".to_string(),
-            }],
             ..Settings::default()
         };
         let json = serde_json::to_string(&settings).unwrap();
         let back: Settings = serde_json::from_str(&json).unwrap();
         assert_eq!(back.disabled_sites, settings.disabled_sites);
-        assert_eq!(back.library_views, settings.library_views);
-        let empty: Settings = serde_json::from_str("{\"library_views\":[]}").unwrap();
-        assert!(empty.library_views.is_empty());
+        let empty: Settings = serde_json::from_str("{}").unwrap();
         assert!(empty.disabled_sites.is_empty());
+        // Une configuration 3.6.0 qui contient encore des vues reste lisible.
+        let legacy: Settings =
+            serde_json::from_str("{\"library_views\":[{\"id\":\"v1\",\"name\":\"Coop\"}]}")
+                .unwrap();
+        assert!(legacy.disabled_sites.is_empty());
     }
 }

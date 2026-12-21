@@ -199,9 +199,9 @@ open a confirmation window at startup; **Clean up old ones** and the per-prefix
 button also ask for confirmation. Nothing is deleted without it.
 
 **Duplicate entries** lists games that share an executable or a Steam AppID.
-Quark never merges them on its own: the merge button asks for confirmation,
-keeps the first entry, carries over installations, tags, notes, favorites,
-playtime, sessions and metadata, and never deletes a file on disk.
+Quark never merges them on its own: you choose the entry to keep, the merge
+button asks for confirmation, carries over installations, tags, notes,
+favorites, playtime, sessions and metadata, and never deletes a file on disk.
 
 ## About
 

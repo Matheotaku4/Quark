@@ -68,6 +68,17 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="3.6.1" date="2026-12-21">
+      <url type="details">https://github.com/Matheotaku4/Quark/releases/tag/v3.6.1</url>
+      <description>
+        <p>Quark 3.6.1 removes saved views and tidies the library controls.</p>
+        <ul>
+          <li>Remove saved views from the Filters menu; old configurations still load.</li>
+          <li>Align the Filters button with the search field, including in Deck mode.</li>
+          <li>Move the + button between Sort and Group by in the library bottom bar.</li>
+        </ul>
+      </description>
+    </release>
     <release version="3.6.0" date="2026-12-20">
       <url type="details">https://github.com/Matheotaku4/Quark/releases/tag/v3.6.0</url>
       <description>

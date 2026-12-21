@@ -3,6 +3,26 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [3.6.1] - 2026-12-21
+
+### Retiré
+
+- **Vues enregistrées.** Le sélecteur de vues et l'enregistrement des vues de
+  la bibliothèque sont retirés : le menu Filtres ne garde que les filtres, et
+  `library_views` quitte les réglages. Les configurations 3.6.0 qui contiennent
+  encore ce champ restent lisibles.
+
+### Modifié
+
+- **Icône Filtres alignée.** Le bouton Filtres partage la hauteur et l'axe du
+  champ de recherche de la bibliothèque, en mode normal comme en mode Deck.
+- **Bouton + déplacé.** Le bouton qui ajoute un jeu quitte la barre du haut et
+  se place dans la barre du bas de la bibliothèque, entre le tri et le
+  regroupement.
+- **Documentation et tests.** README, wiki, notes de version et traductions
+  sont à jour ; des tests vérifient l'ordre de la barre du bas, l'alignement
+  du bouton Filtres et l'absence des vues enregistrées.
+
 ## [3.6.0] - 2026-12-20
 
 ### Ajouté

@@ -12,22 +12,6 @@ use super::types::{
     deserialize_library_sort, deserialize_start_page, deserialize_theme_id,
 };
 
-/// Vue enregistrée de la bibliothèque : filtres nommés, recherche, tri et
-/// regroupement. Aucune donnée de jeu n'y est stockée.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(default, rename_all = "camelCase")]
-pub struct SavedView {
-    pub id: String,
-    pub name: String,
-    pub query: String,
-    pub status: String,
-    pub genre: String,
-    pub tag: String,
-    pub fav: bool,
-    pub sort: String,
-    pub group_by: String,
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -230,9 +214,6 @@ pub struct Settings {
     /// Sites d'extension désactivés (identifiant `extension/site`). Un site
     /// désactivé reste dans l'extension mais n'est pas interrogé.
     pub disabled_sites: Vec<String>,
-    /// Vues enregistrées de la bibliothèque (filtres nommés).
-    #[serde(default)]
-    pub library_views: Vec<SavedView>,
 }
 
 impl Default for Settings {
@@ -310,7 +291,6 @@ impl Default for Settings {
             extension_sources: Vec::new(),
             extension_defaults_cleared: false,
             disabled_sites: Vec::new(),
-            library_views: Vec::new(),
         }
     }
 }

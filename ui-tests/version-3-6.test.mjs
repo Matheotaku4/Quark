@@ -33,20 +33,13 @@ test("les sites d'extension se désactivent, se testent et s'importent", () => {
   assert.match(core, /fn statuses\([\s\S]{0,160}disabled: &\[String\]/);
 });
 
-test("les vues enregistrées et les doublons sont câblés", () => {
-  const library = read("quark-tauri/ui/library.js");
+test("les doublons sont câblés", () => {
   const settings = read("quark-tauri/ui/settings.js");
   const config = read("src/config/settings.rs");
-  assert.match(library, /id="view-select"/);
-  assert.match(library, /id="view-name"/);
-  assert.match(library, /id="view-save"/);
-  assert.match(library, /id="view-delete"/);
-  assert.match(library, /library_views/);
   assert.match(settings, /id="dups"/);
   assert.match(settings, /data-dup-keep=/);
   assert.match(settings, /data-dup-merge=/);
   assert.match(settings, /renderDuplicates/);
-  assert.match(config, /pub library_views: Vec<SavedView>/);
   assert.match(config, /pub disabled_sites: Vec<String>/);
 });
 
@@ -54,7 +47,7 @@ test("les traductions 3.6 couvrent les six langues", () => {
   const extra = read("quark-tauri/ui/i18n-extra.js");
   const ru = read("quark-tauri/ui/i18n-ru.js");
   const count = (source, needle) => source.split(needle).length - 1;
-  for (const key of ["views.label", "views.saved", "maint.duplicates", "maint.mergeConfirm", "maint.dupExe", "maint.keep"]) {
+  for (const key of ["maint.duplicates", "maint.mergeConfirm", "maint.dupExe", "maint.keep"]) {
     assert.equal(count(extra, `"${key}"`), 6, `i18n-extra.js : ${key}`);
   }
   for (const key of ["ext.test", "ext.import", "ext.imported"]) {
