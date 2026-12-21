@@ -18,7 +18,7 @@ function renderTop() {
   $("#top-tabs").innerHTML = NAV.map(([k, l]) => `<button data-view="${k}" class="${app.view === k ? "on" : ""}">${esc(t(l))}${k === "downloads" && activeDownloads ? '<i class="pip"></i>' : ""}</button>`).join("");
   const grid = app.cfg.view === "grid", upd = app.upd && app.upd.newer;
   $("#top-right").innerHTML = `<button class="tb" data-act="proton" title="${esc(t("proton.title"))}">${ic("wine")}</button><button class="tb" data-act="toggle-view" title="${esc(t("x.view"))}">${ic(grid ? "list" : "grid")}</button>
-    <button class="tb" data-act="add" title="${esc(t("x.add"))}">${ic("plus")}</button><button class="tb" data-act="palette" title="${esc(t("x.search"))}">${ic("search")}</button>
+    <button class="tb" data-act="palette" title="${esc(t("x.search"))}">${ic("search")}</button>
     <button class="tb" data-act="updates" title="${esc(t("x.updates"))}">${ic("down")}${upd ? '<i class="pip"></i>' : ""}</button>
     ${QuarkDeck.available() ? `<button class="tb${QuarkDeck.active() ? " on" : ""}" data-act="deck" title="${esc(t("deck.mode"))}">${ic("gamepad")}</button>` : ""}
     <button class="tb ${app.view === "settings" ? "on" : ""}" data-act="settings" title="${esc(t("settings.title"))}">${ic("gear")}</button><span class="vsep"></span>
@@ -169,70 +169,19 @@ function renderList() {
   $("#fl-btn").classList.toggle("on", !!(app.f.status || app.f.genre || app.f.tag || app.f.fav));
   renderBatch();
 }
-function savedViews() {
-  return Array.isArray(app.cfg?.library_views) ? app.cfg.library_views : [];
-}
-
-function applyView(view) {
-  app.viewId = view ? view.id : "";
-  app.f = { status: view?.status || "", genre: view?.genre || "", tag: view?.tag || "", fav: !!view?.fav };
-  app.query = view?.query || "";
-  const q = $("#q"); if (q) q.value = app.query;
-  const patch = {};
-  if (view?.sort && view.sort !== app.cfg.library_sort) patch.library_sort = view.sort;
-  if (view?.groupBy && view.groupBy !== app.cfg.group_by) patch.group_by = view.groupBy;
-  return Object.keys(patch).length ? cfgSet(patch) : Promise.resolve();
-}
-
 function renderSide() {
   $("#q").placeholder = t("search.library");
   const genres = [...new Set(app.data.games.flatMap((g) => g.genres))].sort(), tags = [...new Set(app.data.games.flatMap((g) => g.tags))].sort();
-  const views = savedViews();
-  const viewOptions = `<option value="">${esc(t("views.none"))}</option>` + views.map((v) => `<option value="${esc(v.id)}" ${app.viewId === v.id ? "selected" : ""}>${esc(v.name)}</option>`).join("");
-  $("#fl-pop").innerHTML = `<div class="viewbox"><label>${esc(t("views.label"))}</label><select id="view-select">${viewOptions}</select>
-      <div class="vrow"><input type="text" id="view-name" maxlength="40" spellcheck="false" autocomplete="off" placeholder="${esc(t("views.namePlaceholder"))}"><button class="btn sm" id="view-save">${esc(t("views.save"))}</button></div>
-      <div class="foot l"><button class="btn sec sm" id="view-delete" ${views.some((v) => v.id === app.viewId) ? "" : "disabled"}>${esc(t("views.delete"))}</button></div></div>
-    <label>${esc(t("status.label"))}</label>${sel("f-status", [["", t("x.allStatuses")], ...ST_ORDER.map((s) => [s, t("status." + s)])], app.f.status)}
+  $("#fl-pop").innerHTML = `<label>${esc(t("status.label"))}</label>${sel("f-status", [["", t("x.allStatuses")], ...ST_ORDER.map((s) => [s, t("status." + s)])], app.f.status)}
     <label>${esc(t("overview.genres"))}</label>${sel("f-genre", [["", t("x.allGenres")], ...genres.map((x) => [x, x])], app.f.genre)}
     <label>${esc(t("overview.tags"))}</label>${sel("f-tag", [["", t("x.allTags")], ...tags.map((x) => [x, x])], app.f.tag)}
     ${sw("f-fav", t("x.favOnly"), "", app.f.fav)}<button class="btn sec sm" data-act="reset-filters">${esc(t("x.reset"))}</button>`;
-  const nameInput = $("#view-name");
-  const activeView = views.find((v) => v.id === app.viewId);
-  if (nameInput && activeView) nameInput.value = activeView.name;
-  const viewSelect = $("#view-select");
-  if (viewSelect) viewSelect.onchange = () => run(async () => {
-    const view = views.find((v) => v.id === viewSelect.value) || null;
-    await applyView(view);
-    renderSide(); renderList(); if (document.body.classList.contains("grid")) renderSheet();
-  });
-  const viewSave = $("#view-save");
-  if (viewSave) viewSave.onclick = () => run(async () => {
-    const input = $("#view-name");
-    const name = (input?.value || "").trim();
-    if (!name) { toast(t("views.nameRequired"), true); input?.focus(); return; }
-    if (name.length > 40) { toast(t("views.nameTooLong"), true); return; }
-    const list = savedViews().slice();
-    const target = list.find((v) => v.name.toLowerCase() === name.toLowerCase()) || list.find((v) => v.id === app.viewId);
-    const view = { id: target?.id || `v-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`, name,
-      query: app.query.trim(), status: app.f.status || "", genre: app.f.genre || "", tag: app.f.tag || "", fav: !!app.f.fav,
-      sort: app.cfg.library_sort || "name", groupBy: app.cfg.group_by || "status" };
-    if (target) list[list.indexOf(target)] = view; else list.push(view);
-    await cfgSet({ library_views: list });
-    app.viewId = view.id;
-    renderSide();
-    toast(t("views.saved"));
-  });
-  const viewDelete = $("#view-delete");
-  if (viewDelete) viewDelete.onclick = () => run(async () => {
-    if (!app.viewId) return;
-    await cfgSet({ library_views: savedViews().filter((v) => v.id !== app.viewId) });
-    app.viewId = "";
-    renderSide();
-    toast(t("views.deleted"));
-  });
   $("#fl-label").textContent = t("x.filters");
   $("#sort").innerHTML = ["recent", "name", "playtime", "added", "favorites"].map((k) => `<option value="${k}" ${app.cfg.library_sort === k ? "selected" : ""}>${esc(k === "favorites" ? t("detail.favorite") : t("sort." + k))}</option>`).join("");
-  $("#group").innerHTML = ["status", "store", "genre", "year", "none"].map((k) => `<option value="${k}" ${app.cfg.group_by === k ? "selected" : ""}>${esc(t("x.groupBy"))} · ${esc(({ status: t("status.label"), store: t("overview.source"), genre: t("overview.genres"), year: t("overview.released"), none: "—" })[k])}</option>`).join("");
+  $("#group").innerHTML = ["status", "store", "genre", "year", "none"].map((k) => {
+    const label = ({ status: t("status.label"), store: t("overview.source"), genre: t("overview.genres"), year: t("overview.released"), none: "—" })[k];
+    return `<option value="${k}" ${app.cfg.group_by === k ? "selected" : ""}>${esc(label)} · ${esc(t("x.groupBy"))}</option>`;
+  }).join("");
 }
 
 // ---------- grille ----------

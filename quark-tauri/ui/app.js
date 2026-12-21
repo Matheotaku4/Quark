@@ -41,7 +41,7 @@ const acts = {
   proton: () => protonManagerModal(),
   "toggle-view": () => run(async () => { rememberNav(); await cfgSet({ view: app.cfg.view === "grid" ? "list" : "grid" }); app.open = false; app.view = "library"; renderAll(); }),
   "news-refresh": () => { const g = game(app.sel); g && loadNews(g, true); },
-  "reset-filters": () => { app.viewId = ""; app.f = { status: "", genre: "", tag: "", fav: false }; renderSide(); renderList(); renderSheet(); },
+  "reset-filters": () => { app.f = { status: "", genre: "", tag: "", fav: false }; renderSide(); renderList(); renderSheet(); },
   "open-folder": () => run(() => invoke("open_folder", { id: app.sel })),
   "remove-marked": () => batchRemoveModal(), "batch-remove": () => batchRemoveModal(), "batch-status": () => batchStatusModal(), "batch-fav": () => batchFavorite(),
   "batch-clear": () => { app.marked.clear(); renderMarks(); },

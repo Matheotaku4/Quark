@@ -12,7 +12,7 @@ API key.
 
 <p align="center"><sub>Home: continue playing, browse the library, launch in one click.</sub></p>
 
-**Version 3.6.0** · **Linux x86_64** · **MIT licence**
+**Version 3.6.1** · **Linux x86_64** · **MIT licence**
 
 **Website:** [matheotaku4.github.io/Quark](https://matheotaku4.github.io/Quark/) ·
 **Documentation:** [GitHub Wiki](https://github.com/Matheotaku4/Quark/wiki) ·
@@ -67,8 +67,10 @@ Russian. Screenshots use English and Steam artwork.
   notes, tags, status, favorite flag, playtime, sessions and statistics.
 - Local games, Epic Games, GOG and itch.io in the same library, plus a Steam store discovery page and Steam metadata search.
 - Grid or list view, adjustable panels, compact mode, home carousel, status
-  columns, tags, filters and grouping by status, store, genre or year. Above
-  300 games, the list renders only the visible rows.
+  columns, tags, filters and grouping by status, store, genre or year. The
+  search field and the **Filters** button next to it sit above the list;
+  **Sort**, **+** and **Group by** share the bottom bar. Above 300 games, the
+  list renders only the visible rows.
 - Global search (`Ctrl+K` or `Ctrl+F`) across pages, actions, games, stores and
   settings tabs. The settings page has its own search field, and game settings
   have a search field too. Keyboard navigation, `Enter` to launch, `Esc` to
@@ -81,7 +83,10 @@ Russian. Screenshots use English and Steam artwork.
 - HowLongToBeat times, ProtonDB rating and native-Linux badge on the game page.
 - Opt-in site search extensions: every site is described by a declarative
   `json`, `html` or `flow` driver, so a site fix ships with the extension
-  without a Quark update. Results open in the browser, never in Quark.
+  without a Quark update. Each site can be disabled or tested on its own, a
+  local JSON manifest can be imported from a file, and search flows are bounded
+  in steps, requests and cache size with clear network errors. Results open in
+  the browser, never in Quark.
 
 ### Stores, accounts and downloads
 
@@ -119,7 +124,9 @@ Russian. Screenshots use English and Steam artwork.
   cancellation and an executable picker. `.msi` needs `msiexec.exe` in the
   prefix.
 - **Maintenance** lists orphan prefixes, games to check and shader caches, with
-  per-game checks and deletion confined to folders Quark manages.
+  per-game checks and deletion confined to folders Quark manages. **Duplicate
+  entries** lists games that share an executable or a Steam AppID; merging asks
+  for confirmation, keeps the entry you choose and never deletes files.
 - **Recent games in the tray:** right-click offers up to five recent games;
   left-click still only shows or hides Quark.
 - Managed tools are downloaded from official GitHub releases and verified with
@@ -230,27 +237,27 @@ open pages in your browser.
 
 ### AppImage
 
-Download `quark-3.6.0-linux-x86_64.AppImage` and its `.sha256` file from the
+Download `quark-3.6.1-linux-x86_64.AppImage` and its `.sha256` file from the
 [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
 verify and run it:
 
 ```bash
-sha256sum -c quark-3.6.0-linux-x86_64.AppImage.sha256
-chmod +x quark-3.6.0-linux-x86_64.AppImage
-./quark-3.6.0-linux-x86_64.AppImage
+sha256sum -c quark-3.6.1-linux-x86_64.AppImage.sha256
+chmod +x quark-3.6.1-linux-x86_64.AppImage
+./quark-3.6.1-linux-x86_64.AppImage
 ```
 
 Quark updates the AppImage in place from its update dialog, then restarts.
 
 ### Debian package
 
-Download `quark-3.6.0-linux-x86_64.deb` and its `.sha256` file from the
+Download `quark-3.6.1-linux-x86_64.deb` and its `.sha256` file from the
 [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
 verify and install it:
 
 ```bash
-sha256sum -c quark-3.6.0-linux-x86_64.deb.sha256
-sudo apt install ./quark-3.6.0-linux-x86_64.deb
+sha256sum -c quark-3.6.1-linux-x86_64.deb.sha256
+sudo apt install ./quark-3.6.1-linux-x86_64.deb
 quark
 ```
 
@@ -259,12 +266,12 @@ the new `.deb`. The in-app update is disabled for a system package.
 
 ### Flatpak
 
-Download `quark-3.6.0-linux-x86_64.flatpak` and its `.sha256` file, then verify
+Download `quark-3.6.1-linux-x86_64.flatpak` and its `.sha256` file, then verify
 and install it:
 
 ```bash
-sha256sum -c quark-3.6.0-linux-x86_64.flatpak.sha256
-flatpak install --user ./quark-3.6.0-linux-x86_64.flatpak
+sha256sum -c quark-3.6.1-linux-x86_64.flatpak.sha256
+flatpak install --user ./quark-3.6.1-linux-x86_64.flatpak
 flatpak run io.github.matheotaku4.quark
 ```
 
@@ -275,13 +282,13 @@ through `flatpak update`; the in-app update is disabled. Settings live under
 
 ### Release archive
 
-Download `quark-3.6.0-linux-x86_64.tar.gz` and its `.sha256` file from the
+Download `quark-3.6.1-linux-x86_64.tar.gz` and its `.sha256` file from the
 [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
 verify and unpack it:
 
 ```bash
-sha256sum -c quark-3.6.0-linux-x86_64.tar.gz.sha256
-tar -xzf quark-3.6.0-linux-x86_64.tar.gz
+sha256sum -c quark-3.6.1-linux-x86_64.tar.gz.sha256
+tar -xzf quark-3.6.1-linux-x86_64.tar.gz
 ./quark/quark
 ```
 
@@ -326,7 +333,8 @@ language, startup page, theme and store games folder.
    Ludusavi when you need them.
 2. Connect Epic or GOG with the browser code. Epic credentials stay in a
    private local file and are never sent to a Quark server.
-3. Add a game with **+**, or browse **Stores** and **My games**.
+3. Add a game with **+** between **Sort** and **Group by** in the library, or
+   browse **Stores** and **My games**.
 4. Pick a Proton runtime in **Settings → Game defaults** if the automatic
    choice is not what you want. Each game can override it.
 

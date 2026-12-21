@@ -63,8 +63,8 @@ kbd{font:500 11px Archivo;color:var(--text-faint);border:1px solid var(--border)
 .dot{width:7px;height:7px;border-radius:50%;flex:none}
 .live .dot{background:#4cd07d!important;animation:pulse 1.6s infinite}@keyframes pulse{0%{box-shadow:0 0 0 0 #4cd07d88}100%{box-shadow:0 0 0 8px #4cd07d00}}
 .none{padding:28px 14px;color:var(--text-faint);text-align:center;line-height:1.7}
-.side-foot{display:flex;gap:6px;padding:8px 10px;border-top:1px solid var(--border)}
-select{font-size:12.5px;color:var(--text-dim);background:var(--surface);border-radius:8px;padding:6px 8px;min-width:0}.side-foot select{flex:1}select option{background:var(--surface)}
+.side-foot{display:flex;gap:3px;align-items:center;padding:8px 6px;border-top:1px solid var(--border)}.side-foot .tb{width:30px;height:30px;flex:none;border-radius:8px}
+select{font-size:12.5px;color:var(--text-dim);background:var(--surface);border-radius:8px;padding:6px 8px;min-width:0}.side-foot select{flex:1 1 0;min-width:0;font-size:11.5px;padding:6px 4px}#sort{flex:0 1 84px}select option{background:var(--surface)}
 /* ---------- grille ---------- */
 .sheet{overflow:auto;position:relative;scroll-behavior:auto;overscroll-behavior:contain;scrollbar-gutter:stable;scrollbar-width:thin;scrollbar-color:var(--border) transparent}
 body.modal-open .sheet{overflow:hidden}
@@ -127,7 +127,7 @@ details.news small{color:var(--text-faint)}details.news b{display:block;font:700
 .modal.viewer .lightbox{min-height:0;max-height:calc(94vh - 70px)}
 .modal.viewer .lightbox img{max-height:calc(94vh - 90px)}
 .modal h2{font:700 20px Archivo;margin-bottom:16px}.modal .desc{color:var(--text-dim);line-height:1.6}
-.fl{display:block;margin-top:12px}.fl>span{display:block;font-size:12px;color:var(--text-faint);margin-bottom:5px}
+.fl{display:block;margin-top:12px}.fl.menu{margin-top:0}.fl>span{display:block;font-size:12px;color:var(--text-faint);margin-bottom:5px}
 input[type=text],input[type=search],textarea{width:100%;background:var(--surface);border-radius:10px;padding:9px 12px;user-select:text;border:1px solid transparent}input:focus,textarea:focus{border-color:var(--border)}
 textarea{min-height:84px;resize:vertical;line-height:1.5}
 .row2{display:flex;gap:8px;align-items:center}.row2>*{flex:1;min-width:0}.row2>button{flex:none}.row2 .fl{margin-top:12px}
@@ -303,6 +303,8 @@ body.deck .side{background:color-mix(in srgb,var(--panel) 96%,transparent)}
 body.deck .side-top{padding:20px 18px 10px}
 body.deck .sh h2{font-size:24px}
 body.deck .search{height:44px;font-size:15px}
+body.deck .fl>.tb{width:44px;height:44px}
+body.deck .side-foot .tb{width:36px;height:36px}
 body.deck .list{padding:6px 10px 16px}
 body.deck .row{height:60px;grid-template-columns:46px 1fr 10px;padding:0 12px;border-radius:13px}
 body.deck .ico{width:46px;height:46px;border-radius:11px}
@@ -310,6 +312,7 @@ body.deck .meta b{font-size:15px}
 body.deck .meta small{font-size:12.5px}
 body.deck .side-foot{padding:10px 12px}
 body.deck .side-foot select{font-size:13px;padding:8px}
+body.deck #sort{flex:0 1 110px}
 body.deck .gridwrap{padding:30px 38px}
 body.deck .gridwrap .grid{grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:28px 22px}
 body.deck .tile .cover{border-radius:16px}
@@ -974,7 +977,7 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px soli
   .modsinstalled .modshead{gap:8px}
 }
 
-/* 3.6.0 : sites d'extension et vues enregistrées */
+/* 3.6.0 : sites d'extension */
 .extsites{display:grid;gap:6px;margin-top:10px;padding-top:10px;border-top:1px solid var(--border)}
 .extsite{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .extsite .ck{flex:1;min-width:0;margin:0}
@@ -982,6 +985,3 @@ input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px soli
 .exttest.bad{color:var(--danger)}
 .dupswap{display:flex;align-items:center;gap:6px;margin-top:4px;color:var(--text-faint);font-size:12px}
 .dupswap select{max-width:220px}
-.viewbox{display:grid;gap:6px;padding-bottom:10px;margin-bottom:10px;border-bottom:1px solid var(--border)}
-.viewbox .vrow{display:flex;gap:6px}
-.viewbox .vrow input{flex:1;min-width:0}

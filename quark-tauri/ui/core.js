@@ -310,12 +310,12 @@ function applySettings() {
   root.setProperty("--sidew", `${Math.round(c.sidebar_width || 300)}px`);
   document.body.classList.toggle("compact", !!c.ui_compact);
   app.lang = LANGS[c.ui_language] || "fr"; document.documentElement.lang = app.lang;
-  const labels = [["#sysdeps-dismiss", t("x.close")], ["#side-resize", L("Redimensionner", "Resize")], ["#fl-btn summary", L("Filtres", "Filters")], ["#sort", t("sort.label")], ["#group", L("Grouper", "Group")]];
+  const labels = [["#sysdeps-dismiss", t("x.close")], ["#side-resize", L("Redimensionner", "Resize")], ["#add-game", t("x.add")], ["#fl-btn summary", L("Filtres", "Filters")], ["#sort", t("sort.label")], ["#group", L("Grouper", "Group")]];
   for (const [selector, text] of labels) {
     const element = document.querySelector(selector);
     if (!element) continue;
     element.setAttribute("aria-label", text);
-    if (selector === "#side-resize") element.setAttribute("title", text);
+    if (selector === "#side-resize" || selector === "#add-game") element.setAttribute("title", text);
   }
   let customCss = document.getElementById("custom-css");
   if (!customCss) { customCss = document.createElement("style"); customCss.id = "custom-css"; document.head.append(customCss); }

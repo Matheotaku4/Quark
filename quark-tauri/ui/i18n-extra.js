@@ -1,6 +1,6 @@
 "use strict";
 // Libellés ajoutés par le portage complet (boutiques, succès, sauvegardes,
-// onboarding, vues enregistrées). Séparés pour garder i18n.js lisible.
+// onboarding). Séparés pour garder i18n.js lisible.
 
 const EXTRA_I18N = {
   fr: {
@@ -41,7 +41,7 @@ const EXTRA_I18N = {
     "onboarding.language": "Langue", "onboarding.theme": "Thème", "onboarding.start": "Page d'ouverture", "onboarding.install": "Dossier des jeux de boutique",
     "onboarding.autoUpdate": "Vérifier les mises à jour",
     "onboarding.finish": "Commencer", "onboarding.skip": "Plus tard",
-    "whatsnew.title": "Nouveautés", "whatsnew.body": "Quark 3.6.0 ajoute les vues enregistrées, la détection des doublons, le test et la désactivation par site d'extension, et borne les flux de recherche.",
+    "whatsnew.title": "Nouveautés", "whatsnew.body": "Quark 3.6.1 retire les vues enregistrées, aligne le bouton Filtres avec la recherche et place le bouton + entre le tri et le regroupement.",
     "batch.selected": "{n} sélectionné(s)", "batch.remove": "Retirer la sélection", "batch.removeBody": "Retirer {n} jeu(x) de la bibliothèque ? Les fichiers ne sont pas supprimés.", "remove.batchNote": "Les dossiers des jeux ne sont pas supprimés.",
     "batch.clear": "Tout désélectionner",
     "settings.providers": "Boutiques & outils",
@@ -90,7 +90,7 @@ const EXTRA_I18N = {
     "onboarding.language": "Language", "onboarding.theme": "Theme", "onboarding.start": "Startup page", "onboarding.install": "Store games folder",
     "onboarding.autoUpdate": "Check for updates",
     "onboarding.finish": "Get started", "onboarding.skip": "Later",
-    "whatsnew.title": "What's new", "whatsnew.body": "Quark 3.6.0 adds saved library views, duplicate detection, per-site extension testing and disabling, and bounds search flows.",
+    "whatsnew.title": "What's new", "whatsnew.body": "Quark 3.6.1 removes saved views, aligns the Filters button with the search field and places the + button between Sort and Group by.",
     "batch.selected": "{n} selected", "batch.remove": "Remove selection", "batch.removeBody": "Remove {n} game(s) from the library? Files are not deleted.", "remove.batchNote": "Game folders are not deleted.",
     "batch.clear": "Clear selection",
     "settings.providers": "Stores & tools",
@@ -139,7 +139,7 @@ const EXTRA_I18N = {
     "onboarding.language": "Idioma", "onboarding.theme": "Tema", "onboarding.start": "Página inicial", "onboarding.install": "Carpeta de juegos de tienda",
     "onboarding.autoUpdate": "Buscar actualizaciones",
     "onboarding.finish": "Empezar", "onboarding.skip": "Más tarde",
-    "whatsnew.title": "Novedades", "whatsnew.body": "Quark 3.6.0 añade vistas guardadas, detección de duplicados, prueba y desactivación por sitio de extensión, y limita los flujos de búsqueda.",
+    "whatsnew.title": "Novedades", "whatsnew.body": "Quark 3.6.1 elimina las vistas guardadas, alinea el botón Filtros con la búsqueda y coloca el botón + entre el orden y la agrupación.",
     "batch.selected": "{n} seleccionado(s)", "batch.remove": "Quitar selección", "batch.removeBody": "¿Quitar {n} juego(s) de la biblioteca? Los archivos no se eliminan.", "remove.batchNote": "Las carpetas de los juegos no se eliminan.",
     "batch.clear": "Deseleccionar todo",
     "settings.providers": "Tiendas y herramientas",
@@ -189,7 +189,7 @@ const EXTRA_I18N = {
     "onboarding.language": "Sprache", "onboarding.theme": "Design", "onboarding.start": "Startseite", "onboarding.install": "Ordner für Store-Spiele",
     "onboarding.autoUpdate": "Nach Updates suchen",
     "onboarding.finish": "Loslegen", "onboarding.skip": "Später",
-    "whatsnew.title": "Neuigkeiten", "whatsnew.body": "Quark 3.6.0 fügt gespeicherte Ansichten, Duplikaterkennung, Test und Deaktivierung einzelner Erweiterungsseiten sowie begrenzte Suchabläufe hinzu.",
+    "whatsnew.title": "Neuigkeiten", "whatsnew.body": "Quark 3.6.1 entfernt gespeicherte Ansichten, richtet die Schaltfläche Filter an der Suche aus und setzt die +-Schaltfläche zwischen Sortierung und Gruppierung.",
     "batch.selected": "{n} ausgewählt", "batch.remove": "Auswahl entfernen", "batch.removeBody": "{n} Spiel(e) aus der Bibliothek entfernen? Dateien werden nicht gelöscht.", "remove.batchNote": "Die Spielordner werden nicht gelöscht.",
     "batch.clear": "Auswahl aufheben",
     "settings.providers": "Stores & Werkzeuge",
@@ -239,7 +239,7 @@ const EXTRA_I18N = {
     "onboarding.language": "Idioma", "onboarding.theme": "Tema", "onboarding.start": "Página inicial", "onboarding.install": "Pasta dos jogos de loja",
     "onboarding.autoUpdate": "Verificar atualizações",
     "onboarding.finish": "Começar", "onboarding.skip": "Depois",
-    "whatsnew.title": "Novidades", "whatsnew.body": "O Quark 3.6.0 adiciona vistas guardadas, deteção de duplicados, teste e desativação por site de extensão e limita os fluxos de pesquisa.",
+    "whatsnew.title": "Novidades", "whatsnew.body": "O Quark 3.6.1 remove as vistas guardadas, alinha o botão Filtros com a pesquisa e coloca o botão + entre a ordenação e o agrupamento.",
     "batch.selected": "{n} selecionado(s)", "batch.remove": "Remover seleção", "batch.removeBody": "Remover {n} jogo(s) da biblioteca? Os arquivos não são excluídos.", "remove.batchNote": "As pastas dos jogos não são apagadas.",
     "batch.clear": "Limpar seleção",
     "settings.providers": "Lojas e ferramentas",
@@ -1082,36 +1082,6 @@ Object.assign(I18N.pt, {
   "gs.savesUnavailable": "O Ludusavi está ausente. Instala-o em Definições → Lojas e ferramentas.", "gs.savesConflict": "As cópias local e na nuvem mudaram. Escolhe a cópia a manter.",
   "debug.title": "Debugging", "debug.enable": "Mensagens de erro detalhadas", "debug.hint": "Mostra o detalhe técnico dos erros e os erros inesperados da interface. Desativado por padrão.",
   "debug.log": "Registo de depuração", "debug.copy": "Copiar", "debug.clear": "Limpar", "debug.empty": "Nenhum erro registado.", "debug.copied": "Registo copiado."
-});
-Object.assign(I18N.fr, {
-  "views.label": "Vues enregistrées", "views.none": "Aucune vue", "views.namePlaceholder": "Nom de la vue",
-  "views.save": "Enregistrer", "views.delete": "Supprimer", "views.nameRequired": "Donne un nom à la vue.",
-  "views.nameTooLong": "Nom de vue trop long (40 caractères maximum).", "views.saved": "Vue enregistrée.", "views.deleted": "Vue supprimée."
-});
-Object.assign(I18N.en, {
-  "views.label": "Saved views", "views.none": "No view", "views.namePlaceholder": "View name",
-  "views.save": "Save", "views.delete": "Delete", "views.nameRequired": "Give the view a name.",
-  "views.nameTooLong": "View name too long (40 characters maximum).", "views.saved": "View saved.", "views.deleted": "View deleted."
-});
-Object.assign(I18N.es, {
-  "views.label": "Vistas guardadas", "views.none": "Ninguna vista", "views.namePlaceholder": "Nombre de la vista",
-  "views.save": "Guardar", "views.delete": "Eliminar", "views.nameRequired": "Dale un nombre a la vista.",
-  "views.nameTooLong": "Nombre de vista demasiado largo (40 caracteres como máximo).", "views.saved": "Vista guardada.", "views.deleted": "Vista eliminada."
-});
-Object.assign(I18N.de, {
-  "views.label": "Gespeicherte Ansichten", "views.none": "Keine Ansicht", "views.namePlaceholder": "Name der Ansicht",
-  "views.save": "Speichern", "views.delete": "Löschen", "views.nameRequired": "Gib der Ansicht einen Namen.",
-  "views.nameTooLong": "Name der Ansicht zu lang (höchstens 40 Zeichen).", "views.saved": "Ansicht gespeichert.", "views.deleted": "Ansicht gelöscht."
-});
-Object.assign(I18N.pt, {
-  "views.label": "Vistas guardadas", "views.none": "Nenhuma vista", "views.namePlaceholder": "Nome da vista",
-  "views.save": "Guardar", "views.delete": "Eliminar", "views.nameRequired": "Dá um nome à vista.",
-  "views.nameTooLong": "Nome da vista demasiado longo (40 caracteres no máximo).", "views.saved": "Vista guardada.", "views.deleted": "Vista eliminada."
-});
-Object.assign(I18N.ru, {
-  "views.label": "Сохранённые виды", "views.none": "Без вида", "views.namePlaceholder": "Название вида",
-  "views.save": "Сохранить", "views.delete": "Удалить", "views.nameRequired": "Укажите название вида.",
-  "views.nameTooLong": "Слишком длинное название (не более 40 символов).", "views.saved": "Вид сохранён.", "views.deleted": "Вид удалён."
 });
 Object.assign(I18N.ru, {
   "st.trending": "В тренде", "gs.savesTab": "Сохранения",
