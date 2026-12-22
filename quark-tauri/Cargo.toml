@@ -1,6 +1,6 @@
 [package]
 name = "quark-tauri"
-version = "3.6.2"
+version = "3.6.3"
 edition = "2021"
 description = "Interface Tauri moderne de Quark"
 publish = false

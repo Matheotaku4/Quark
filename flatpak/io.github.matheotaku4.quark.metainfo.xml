@@ -68,6 +68,16 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="3.6.3" date="2026-12-22">
+      <url type="details">https://github.com/Matheotaku4/Quark/releases/tag/v3.6.3</url>
+      <description>
+        <p>Quark 3.6.3 adds an end-to-end test of GOG cloud saves and a game settings screenshot.</p>
+        <ul>
+          <li>Test GOG cloud saves end to end with the real gogdl binary and a local fake server.</li>
+          <li>Add a reference capture of the game settings dialog on the Compatibility tab.</li>
+        </ul>
+      </description>
+    </release>
     <release version="3.6.2" date="2026-12-21">
       <url type="details">https://github.com/Matheotaku4/Quark/releases/tag/v3.6.2</url>
       <description>

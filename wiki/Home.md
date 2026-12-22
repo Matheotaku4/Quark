@@ -24,15 +24,18 @@ repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
 | **First launch** | **Home** |
 | ![Welcome guide](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/onboarding-en.png) | ![Quark home](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/home-en.png) |
 
-## What's new in 3.6.2
+## What's new in 3.6.3
 
-- **Settings pages merged.** Screenshots, notifications and cloud saves leave
-  the **In game** page and now live in **Game defaults**. The separate page is
-  gone.
-- **Game settings tabs merged.** **Performance & Tools** (GameMode, PRIME,
-  PROTON_LOG and Wine sync) is now inside the **Compatibility** tab.
-- **From 3.6.1.** Saved views are removed, the Filters button is aligned with
-  library search and **+** sits between **Sort** and **Group by**.
+- **GOG cloud end-to-end test.** The real `gogdl` binary (gogdl-quarked 0.1.1)
+  runs against a local fake GOG server: first download, upload, conflict,
+  download-only before launch, timeout and expired session.
+- **Game settings capture.** A reference screenshot covers the game settings
+  dialog on the **Compatibility** tab (Proton, performance and tools).
+- **Safer test endpoints.** gogdl-quarked 0.1.1 limits
+  `GOGDL_QUARKED_TEST_ENDPOINTS` to loopback HTTP and refuses non-local
+  addresses and redirects.
+- **From 3.6.2.** In game settings live in **Game defaults** and **Performance
+  & Tools** is inside **Compatibility**.
 - **From 3.6.0.** Duplicate detection with confirmation before merging,
   per-site extension disabling, testing and local import, plus bounded search
   flows with clearer network errors remain available.

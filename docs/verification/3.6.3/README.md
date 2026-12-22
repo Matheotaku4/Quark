@@ -68,7 +68,7 @@ avec le build release local.
 | `tools/ui-screenshots.sh --update --only game-settings` (Xvfb) | référence mise à jour ; image contrôlée visuellement (modale de réglages, section Compatibilité) |
 | `tools/ui-screenshots.sh` (Xvfb) | 12/12 identiques, 0 bloc d'écart |
 | `tools/check-flatpak.sh` | OK ; `desktop-file-validate`, `appstreamcli` et `flatpak-builder-lint` absents localement |
-| `./tools/check-version.sh` | `Version alignée : 3.6.2` avant le bump de version 3.6.3, puis `Version alignée : 3.6.3` |
+| `./tools/check-version.sh` | `Version alignée : 3.6.3` après le bump de version (`Version alignée : 3.6.2` avant) |
 
 Les captures Xvfb locales utilisent le sysroot de travail ; la CI `visual`
 garde la comparaison de référence sur les runners GitHub.
