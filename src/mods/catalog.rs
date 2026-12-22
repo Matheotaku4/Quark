@@ -4,7 +4,6 @@ use super::sources::known_thunderstore;
 use super::thunderstore::thunderstore_items;
 use super::{CACHE_TTL_SECS, Cache, Report, SourceStatus, cache_path, source_key};
 use crate::config::{Game, now_ts};
-use reqwest::blocking::Client;
 use std::path::Path;
 use std::time::Duration;
 
@@ -50,20 +49,7 @@ pub(super) fn status(
 }
 
 pub(super) fn fetch_all(game: &Game, nexus_key: &str) -> Report {
-    let client = match Client::builder()
-        .user_agent(crate::artwork::user_agent())
-        .timeout(Duration::from_secs(25))
-        .build()
-    {
-        Ok(client) => client,
-        Err(error) => {
-            return Report {
-                fetched_at: now_ts(),
-                errors: vec![error.to_string()],
-                ..Report::default()
-            };
-        }
-    };
+    let client = crate::net::public_client(Duration::from_secs(25), &crate::artwork::user_agent());
     let mut report = Report {
         fetched_at: now_ts(),
         ..Report::default()

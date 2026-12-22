@@ -25,6 +25,8 @@ function autoBackupCard() {
     textk("auto_backup_dir", L("Dossier de destination", "Destination folder"), L("Vide = dossier de données de Quark (auto-backups).", "Empty = Quark data folder (auto-backups)."), "~/.local/share/quark/auto-backups"),
     `<div class="foot l"><button class="btn sec sm" id="abk-pick">${ic("folder")}${esc(t("saves.pickFolder"))}</button>${dir ? `<button class="btn sec sm" id="abk-clear">${esc(t("saves.clear"))}</button>` : ""}</div>`,
     selk("auto_backup_keep", L("Copies conservées", "Copies kept"), keepOpts, "", "data-num"),
+    selk("snapshot_keep", L("Instantanés de sauvegarde conservés par jeu", "Save snapshots kept per game"), [[5, "5"], [10, "10"], [20, "20"], [50, "50"], [100, "100"]], L("Les instantanés créés avant une restauration sont toujours conservés.", "Snapshots created before a restore are always kept."), "data-num"),
+    selk("snapshot_max_age_days", L("Ancienneté maximale des instantanés", "Maximum snapshot age"), [[7, L("7 jours", "7 days")], [30, L("30 jours", "30 days")], [90, L("90 jours", "90 days")], [365, L("1 an", "1 year")], [0, L("Sans limite", "No limit")]], L("Le plus récent instantané vérifié est toujours gardé.", "The newest verified snapshot is always kept."), "data-num"),
     `<div class="kv"><span>${esc(L("Dernière sauvegarde planifiée", "Last scheduled backup"))}</span><b>${esc(last)}</b></div>`,
     `<div class="foot l"><button class="btn" id="abk-run">${ic("database")}${esc(L("Sauvegarder maintenant", "Back up now"))}</button></div>`);
 }

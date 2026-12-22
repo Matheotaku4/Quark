@@ -64,18 +64,28 @@ fn append_log(path: &Path, label: &str, bytes: &[u8]) {
     }
 }
 
+/// Initialiser un préfixe (`wineboot` / umu) ne doit jamais rester bloqué :
+/// deux minutes suffisent largement, puis le groupe est arrêté.
+const WINEBOOT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+
 fn run_logged(mut command: std::process::Command, log: &Path, label: &str) -> Result<(), String> {
-    command.stdin(std::process::Stdio::null());
-    let output = command
-        .output()
+    let output = crate::process::run_with_timeout(&mut command, WINEBOOT_TIMEOUT, 4 * 1024 * 1024)
         .map_err(|error| format!("{label} : {error}"))?;
     append_log(log, &format!("{label} stdout"), &output.stdout);
     append_log(log, &format!("{label} stderr"), &output.stderr);
-    if output.status.success() {
+    if output.timed_out {
+        return Err(format!(
+            "{label} a dépassé le délai de 120 secondes ; processus arrêté, voir {}",
+            log.display()
+        ));
+    }
+    let Some(status) = output.status else {
+        return Err(format!("{label} s'est arrêté sans code de sortie"));
+    };
+    if status.success() {
         Ok(())
     } else {
-        let code = output
-            .status
+        let code = status
             .code()
             .map(|code| code.to_string())
             .unwrap_or_else(|| "signal".to_string());

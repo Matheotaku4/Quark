@@ -390,29 +390,62 @@ fn set_progress(
     }
 }
 
-fn download(
-    api_key: &str,
-    key: &DownloadKey,
-    upload: &Upload,
-    destination: &Path,
-    progress: &Arc<Mutex<InstallProgress>>,
+/// Plafond d'un téléchargement itch.io : les gros jeux passent, un serveur
+/// hostile ou un flux sans fin est arrêté dès le dépassement. La limite réelle
+/// est appliquée octet par octet, même sans `Content-Length`.
+pub const MAX_ITCH_DOWNLOAD: u64 = 20 * 1024 * 1024 * 1024;
+
+/// Crée un fichier temporaire exclusif et imprévisible : deux installations
+/// simultanées du même upload ne partagent jamais le même `.part`.
+fn create_temp_part(destination: &Path, upload_id: u64) -> Result<(PathBuf, File), String> {
+    use ring::rand::{SecureRandom, SystemRandom};
+    let random = SystemRandom::new();
+    for _ in 0..16 {
+        let mut bytes = [0u8; 8];
+        random
+            .fill(&mut bytes)
+            .map_err(|_| "impossible de créer le fichier itch.io temporaire".to_string())?;
+        let token: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+        let path = destination.join(format!(
+            ".quark-itch-{upload_id}-{}-{token}.part",
+            std::process::id()
+        ));
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        match options.open(&path) {
+            Ok(file) => return Ok((path, file)),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(_) => {
+                return Err("impossible de créer le fichier itch.io temporaire".to_string());
+            }
+        }
+    }
+    Err("impossible de créer le fichier itch.io temporaire".to_string())
+}
+
+/// Copie un flux téléchargé en comptant les octets réellement reçus. Refuse
+/// le dépassement de `limit`, l'annulation et toute taille finale différente
+/// de la taille annoncée : un téléchargement tronqué n'est jamais valide.
+fn stream_to_file(
+    reader: &mut impl Read,
+    file: &mut File,
+    limit: u64,
+    expected: Option<u64>,
     cancel: &AtomicBool,
-) -> Result<PathBuf, String> {
-    let response = api_get(
-        api_key,
-        &format!("/uploads/{}/download", upload.id),
-        &[("download_key_id", key.id.to_string())],
-    )?;
-    let total = response.content_length().or(upload.size);
-    let mut reader = response;
-    let temp = destination.join(format!(".quark-itch-{}.part", upload.id));
-    let mut file = File::create(&temp)
-        .map_err(|_| "impossible de créer le fichier itch.io temporaire".to_string())?;
+    progress: &mut impl FnMut(u64),
+) -> Result<u64, String> {
+    if expected.is_some_and(|size| size > limit) {
+        return Err("téléchargement itch.io trop volumineux".to_string());
+    }
     let mut written = 0u64;
     let mut buffer = [0u8; 64 * 1024];
     loop {
         if cancel.load(Ordering::Relaxed) {
-            let _ = std::fs::remove_file(&temp);
             return Err("installation itch.io annulée".to_string());
         }
         let read = reader
@@ -421,16 +454,82 @@ fn download(
         if read == 0 {
             break;
         }
+        written = written
+            .checked_add(read as u64)
+            .ok_or_else(|| "téléchargement itch.io trop volumineux".to_string())?;
+        if written > limit {
+            return Err("téléchargement itch.io trop volumineux".to_string());
+        }
         file.write_all(&buffer[..read])
             .map_err(|_| "écriture du téléchargement itch.io impossible".to_string())?;
-        written += read as u64;
-        let percent = total
-            .filter(|total| *total > 0)
-            .map(|total| (written as f32 / total as f32 * 100.0).clamp(0.0, 100.0));
-        set_progress(progress, "Téléchargement", percent, Some(written), total);
+        progress(written);
     }
-    file.sync_all()
-        .map_err(|_| "écriture du téléchargement itch.io impossible".to_string())?;
+    if let Some(expected) = expected
+        && written != expected
+    {
+        return Err(format!(
+            "téléchargement itch.io incomplet ({written} octets reçus sur {expected})"
+        ));
+    }
+    Ok(written)
+}
+
+fn download(
+    api_key: &str,
+    key: &DownloadKey,
+    upload: &Upload,
+    destination: &Path,
+    progress: &Arc<Mutex<InstallProgress>>,
+    cancel: &AtomicBool,
+) -> Result<PathBuf, String> {
+    let mut response = api_get(
+        api_key,
+        &format!("/uploads/{}/download", upload.id),
+        &[("download_key_id", key.id.to_string())],
+    )?;
+    net::validate_public_https(response.url().as_str(), false)?;
+    if !response.status().is_success() {
+        return Err(format!(
+            "itch.io a refusé le téléchargement (HTTP {})",
+            response.status().as_u16()
+        ));
+    }
+    let announced = response.content_length();
+    let expected = announced.or(upload.size);
+    if announced.is_some_and(|size| size > MAX_ITCH_DOWNLOAD)
+        || upload.size.is_some_and(|size| size > MAX_ITCH_DOWNLOAD)
+        || announced
+            .zip(upload.size)
+            .is_some_and(|(header, api)| header != api)
+    {
+        return Err("téléchargement itch.io trop volumineux ou taille incohérente".to_string());
+    }
+    let total = expected;
+    let (temp, mut file) = create_temp_part(destination, upload.id)?;
+    let result = (|| -> Result<(), String> {
+        let mut on_progress = |written: u64| {
+            let percent = total
+                .filter(|total| *total > 0)
+                .map(|total| (written as f32 / total as f32 * 100.0).clamp(0.0, 100.0));
+            set_progress(progress, "Téléchargement", percent, Some(written), total);
+        };
+        stream_to_file(
+            &mut response,
+            &mut file,
+            MAX_ITCH_DOWNLOAD,
+            expected,
+            cancel,
+            &mut on_progress,
+        )?;
+        file.sync_all()
+            .map_err(|_| "écriture du téléchargement itch.io impossible".to_string())?;
+        Ok(())
+    })();
+    if let Err(error) = result {
+        drop(file);
+        let _ = std::fs::remove_file(&temp);
+        return Err(error);
+    }
     Ok(temp)
 }
 
@@ -577,18 +676,24 @@ fn safe_folder(name: &str, game_id: &str) -> String {
     folder
 }
 
-fn unique_folder(destination: &Path, folder: &str) -> PathBuf {
-    let candidate = destination.join(folder);
-    if !candidate.exists() {
-        return candidate;
-    }
-    for suffix in 2..1000 {
-        let candidate = destination.join(format!("{folder} ({suffix})"));
-        if !candidate.exists() {
-            return candidate;
+/// Crée le dossier d'installation sans écraser une installation existante :
+/// `create_dir` est atomique, deux installations simultanées obtiennent deux
+/// dossiers distincts.
+fn create_unique_folder(destination: &Path, folder: &str) -> Result<PathBuf, String> {
+    for attempt in 1..=1000 {
+        let name = if attempt == 1 {
+            folder.to_string()
+        } else {
+            format!("{folder} ({attempt})")
+        };
+        let candidate = destination.join(name);
+        match std::fs::create_dir(&candidate) {
+            Ok(()) => return Ok(candidate),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(_) => return Err("dossier d'installation itch.io non créable".to_string()),
         }
     }
-    destination.join(format!("{folder} (nouveau)"))
+    Err("dossier d'installation itch.io non créable".to_string())
 }
 
 /// Exécutable le plus probable : un `.exe` à faible profondeur, sinon un
@@ -666,9 +771,8 @@ pub fn install(
     })?;
     std::fs::create_dir_all(destination)
         .map_err(|_| "dossier de destination itch.io invalide".to_string())?;
-    let install_path = unique_folder(destination, &safe_folder(&game.title, &game.key.product_id));
-    std::fs::create_dir_all(&install_path)
-        .map_err(|_| "dossier d'installation itch.io non créable".to_string())?;
+    let install_path =
+        create_unique_folder(destination, &safe_folder(&game.title, &game.key.product_id))?;
     set_progress(&progress, "Téléchargement", Some(0.0), Some(0), upload.size);
     let archive = match download(api_key, &key, upload, destination, &progress, &cancel) {
         Ok(path) => path,
@@ -819,7 +923,17 @@ mod tests {
     fn un_nom_de_dossier_ne_peut_pas_sortir_de_la_destination() {
         assert_eq!(safe_folder("../Mon Jeu", "42"), "_Mon Jeu");
         assert_eq!(safe_folder("", "42"), "itch-42");
-        assert!(unique_folder(Path::new("/tmp"), "quark-itch-test").is_absolute());
+        let root = std::env::temp_dir().join(format!(
+            "quark-itch-folder-{}-{}",
+            std::process::id(),
+            crate::config::now_ts()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let first = create_unique_folder(&root, "quark-itch-test").unwrap();
+        let second = create_unique_folder(&root, "quark-itch-test").unwrap();
+        assert_ne!(first, second);
+        assert!(first.is_absolute());
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
@@ -927,5 +1041,88 @@ mod tests {
     fn les_erreurs_itch_ne_contiennent_pas_de_cle() {
         let body = r#"{"errors":["authentication required"]}"#;
         assert_eq!(api_error(body).as_deref(), Some("authentication required"));
+    }
+
+    fn temp_file(name: &str) -> (PathBuf, File) {
+        let root = std::env::temp_dir().join(format!(
+            "quark-itch-stream-{}-{}-{}",
+            name,
+            std::process::id(),
+            crate::config::now_ts()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("sortie.part");
+        let file = File::create(&path).unwrap();
+        (root, file)
+    }
+
+    #[test]
+    fn un_flux_sans_taille_est_arrete_des_que_la_limite_est_depassee() {
+        let (root, mut file) = temp_file("limite");
+        let mut reader = std::io::repeat(b'x').take(1024);
+        let cancel = AtomicBool::new(false);
+        let mut progress = |_| {};
+        let error =
+            stream_to_file(&mut reader, &mut file, 128, None, &cancel, &mut progress).unwrap_err();
+        assert!(error.contains("trop volumineux"), "{error}");
+        drop(file);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn un_telechargement_tronque_ou_annule_n_est_jamais_valide() {
+        let (root, mut file) = temp_file("tronque");
+        let mut reader = &b"court"[..];
+        let cancel = AtomicBool::new(false);
+        let mut progress = |_| {};
+        let error = stream_to_file(
+            &mut reader,
+            &mut file,
+            100,
+            Some(50),
+            &cancel,
+            &mut progress,
+        )
+        .unwrap_err();
+        assert!(error.contains("incomplet"), "{error}");
+        // Une taille annoncée trop grande est refusée avant toute lecture.
+        let mut reader = &b"court"[..];
+        let error = stream_to_file(&mut reader, &mut file, 10, Some(50), &cancel, &mut progress)
+            .unwrap_err();
+        assert!(error.contains("trop volumineux"), "{error}");
+        // Annulation en cours de lecture.
+        let cancel = AtomicBool::new(true);
+        let mut reader = &b"court"[..];
+        let error =
+            stream_to_file(&mut reader, &mut file, 100, None, &cancel, &mut progress).unwrap_err();
+        assert!(error.contains("annulée"), "{error}");
+        drop(file);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn deux_telechargements_simultanes_ont_des_fichiers_temporaires_distincts() {
+        let root = std::env::temp_dir().join(format!(
+            "quark-itch-parts-{}-{}",
+            std::process::id(),
+            crate::config::now_ts()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let mut paths = std::collections::HashSet::new();
+        let mut handles = Vec::new();
+        for _ in 0..8 {
+            let root = root.clone();
+            handles.push(std::thread::spawn(move || {
+                let (path, _file) = create_temp_part(&root, 42).unwrap();
+                path
+            }));
+        }
+        for handle in handles {
+            assert!(paths.insert(handle.join().unwrap()));
+        }
+        assert_eq!(paths.len(), 8);
+        let _ = std::fs::remove_dir_all(root);
     }
 }

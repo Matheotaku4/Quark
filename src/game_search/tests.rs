@@ -253,12 +253,12 @@ fn le_champ_bytes_formate_la_taille() {
 
 #[test]
 fn les_redirections_doivent_rester_publiques_et_en_https() {
-    use super::http::redirect_target_allowed;
-    assert!(redirect_target_allowed("https://example.org/resultats"));
-    assert!(!redirect_target_allowed("http://example.org/resultats"));
-    assert!(!redirect_target_allowed("https://127.0.0.1/admin"));
-    assert!(!redirect_target_allowed("https://192.168.1.10/route"));
-    assert!(!redirect_target_allowed("https://localhost:8080/"));
+    let allowed = |url: &str| crate::net::validate_public_https(url, false).is_ok();
+    assert!(allowed("https://example.org/resultats"));
+    assert!(!allowed("http://example.org/resultats"));
+    assert!(!allowed("https://127.0.0.1/admin"));
+    assert!(!allowed("https://192.168.1.10/route"));
+    assert!(!allowed("https://localhost:8080/"));
 }
 
 #[test]

@@ -206,6 +206,9 @@ pub fn run_pre_launch_script_with_timeout(game: &Game, timeout: Duration) -> Vec
             while shutdown.elapsed() < Duration::from_secs(2) {
                 match child.try_wait() {
                     Ok(Some(status)) => {
+                        // Le script principal est sorti, mais ses descendants
+                        // peuvent encore tourner : arrêter tout le groupe.
+                        signal_group(pid, libc::SIGKILL);
                         return finish_script(Some(status), timed_out, timeout, out, err);
                     }
                     Ok(None) => {}
@@ -216,6 +219,9 @@ pub fn run_pre_launch_script_with_timeout(game: &Game, timeout: Duration) -> Vec
             if child.try_wait().ok().flatten().is_none() {
                 signal_group(pid, libc::SIGKILL);
             }
+            // Même si le script vient de sortir, nettoyer les descendants qui
+            // gardent les tubes ouverts.
+            signal_group(pid, libc::SIGKILL);
             break None;
         }
         std::thread::sleep(Duration::from_millis(50));
@@ -515,7 +521,7 @@ pub fn run_logged_with(
     resolved: &Resolved,
     on_spawn: impl FnOnce(i32),
 ) -> Result<std::process::ExitStatus, String> {
-    let (_log, mut file) = open_log(game_id, "installer.log")?;
+    let (log, mut file) = open_log(game_id, "installer.log")?;
     let _ = writeln!(
         file,
         "[quark] installateur du {}",
@@ -580,9 +586,29 @@ pub fn run_logged_with(
         .stderr
         .take()
         .map(|err| copy_log_signalled(err, sink, err_tx));
-    let status = child
-        .wait()
-        .map_err(|error| format!("installateur : {error}"))?;
+    // Un installateur ne doit pas bloquer indéfiniment : deux heures est une
+    // limite large pour un gros jeu, puis le groupe est arrêté proprement.
+    const INSTALL_TIMEOUT: Duration = Duration::from_secs(2 * 60 * 60);
+    let started = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if started.elapsed() >= INSTALL_TIMEOUT => {
+                crate::process::terminate_group(child.id() as i32, Duration::from_millis(500));
+                let _ = child.wait();
+                return Err(format!(
+                    "l'installateur a dépassé le délai de deux heures et a été arrêté ; journal : {}",
+                    log.display()
+                ));
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+            Err(error) => {
+                crate::process::terminate_group(child.id() as i32, Duration::from_millis(200));
+                let _ = child.wait();
+                return Err(format!("installateur : {error}"));
+            }
+        }
+    };
     // Un descendant (wineserver, service d'installation) peut garder les tubes
     // ouverts : on accorde une courte grâce puis on n'attend plus les lecteurs.
     let deadline = Instant::now() + Duration::from_millis(300);

@@ -843,6 +843,14 @@ pub enum ProtonMode {
 
 impl ProtonMode {}
 
+pub(super) fn default_snapshot_keep() -> u32 {
+    20
+}
+
+pub(super) fn default_snapshot_max_age_days() -> u32 {
+    30
+}
+
 pub(super) fn default_auto_backup_keep() -> u32 {
     3
 }

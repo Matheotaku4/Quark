@@ -93,10 +93,152 @@ fn unique_snapshot_dir(parent: &Path) -> Result<PathBuf, String> {
     Err("création de l'instantané impossible".to_string())
 }
 
+/// Métadonnées d'intégrité d'un instantané. Elles vivent hors du dossier de
+/// l'instantané pour ne jamais être restaurées dans les sauvegardes du jeu.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct SnapshotMeta {
+    version: u32,
+    created_at: i64,
+    reason: String,
+    protected: bool,
+    files: u64,
+    bytes: u64,
+    digest: String,
+}
+
+fn snapshot_meta_dir(data_dir: &Path, game_id: &str) -> Result<PathBuf, String> {
+    Ok(snapshot_root_in(data_dir, game_id)?.join(".meta"))
+}
+
+fn snapshot_meta_path(data_dir: &Path, game_id: &str, id: &str) -> Result<PathBuf, String> {
+    Ok(snapshot_meta_dir(data_dir, game_id)?.join(format!("{id}.json")))
+}
+
+/// Calcule l'empreinte d'un dossier d'instantané : chemins triés, tailles et
+/// contenu. Les liens symboliques sont ignorés.
+fn snapshot_digest(root: &Path) -> Result<(u64, u64, String), String> {
+    fn walk(
+        root: &Path,
+        current: &Path,
+        entries: &mut Vec<(String, std::path::PathBuf)>,
+    ) -> Result<(), String> {
+        let read = std::fs::read_dir(current)
+            .map_err(|_| "instantané de sauvegarde illisible".to_string())?;
+        for entry in read.flatten() {
+            let kind = entry
+                .file_type()
+                .map_err(|_| "instantané de sauvegarde illisible".to_string())?;
+            if kind.is_symlink() {
+                continue;
+            }
+            let path = entry.path();
+            if kind.is_dir() {
+                walk(root, &path, entries)?;
+            } else if kind.is_file() {
+                let relative = path
+                    .strip_prefix(root)
+                    .map_err(|_| "instantané de sauvegarde illisible".to_string())?;
+                entries.push((relative.to_string_lossy().replace('\\', "/"), path));
+            }
+        }
+        Ok(())
+    }
+    let mut entries = Vec::new();
+    walk(root, root, &mut entries)?;
+    entries.sort_by(|left, right| left.0.cmp(&right.0));
+    let mut context = ring::digest::Context::new(&ring::digest::SHA256);
+    context.update(b"quark-snapshot-v1\0");
+    let mut bytes = 0u64;
+    for (relative, path) in &entries {
+        let mut file = std::fs::File::open(path)
+            .map_err(|_| "instantané de sauvegarde illisible".to_string())?;
+        let size = file
+            .metadata()
+            .map_err(|_| "instantané de sauvegarde illisible".to_string())?
+            .len();
+        bytes = bytes
+            .checked_add(size)
+            .ok_or_else(|| "instantané de sauvegarde trop volumineux".to_string())?;
+        context.update(relative.as_bytes());
+        context.update(&[0]);
+        context.update(&size.to_le_bytes());
+        let mut buffer = [0u8; 64 * 1024];
+        loop {
+            let read = std::io::Read::read(&mut file, &mut buffer)
+                .map_err(|_| "instantané de sauvegarde illisible".to_string())?;
+            if read == 0 {
+                break;
+            }
+            context.update(&buffer[..read]);
+        }
+    }
+    Ok((
+        entries.len() as u64,
+        bytes,
+        context
+            .finish()
+            .as_ref()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect(),
+    ))
+}
+
+fn write_snapshot_meta(
+    data_dir: &Path,
+    game_id: &str,
+    id: &str,
+    meta: &SnapshotMeta,
+) -> Result<(), String> {
+    let path = snapshot_meta_path(data_dir, game_id, id)?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| "métadonnées d'instantané sans dossier".to_string())?;
+    std::fs::create_dir_all(parent)
+        .map_err(|_| "métadonnées d'instantané non créées".to_string())?;
+    let bytes = serde_json::to_vec_pretty(meta)
+        .map_err(|_| "métadonnées d'instantané non encodées".to_string())?;
+    let temp = parent.join(format!(".{id}.{}.tmp", crate::config::new_id()));
+    if std::fs::write(&temp, bytes).is_err() || std::fs::rename(&temp, &path).is_err() {
+        let _ = std::fs::remove_file(&temp);
+        return Err("métadonnées d'instantané non écrites".to_string());
+    }
+    Ok(())
+}
+
+fn read_snapshot_meta(data_dir: &Path, game_id: &str, id: &str) -> Option<SnapshotMeta> {
+    let path = snapshot_meta_path(data_dir, game_id, id).ok()?;
+    let bytes = std::fs::read(path).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+fn verify_snapshot_meta(
+    data_dir: &Path,
+    game_id: &str,
+    id: &str,
+    path: &Path,
+) -> Option<SnapshotMeta> {
+    let meta = read_snapshot_meta(data_dir, game_id, id)?;
+    let (files, bytes, digest) = snapshot_digest(path).ok()?;
+    (meta.version == 1 && meta.files == files && meta.bytes == bytes && meta.digest == digest)
+        .then_some(meta)
+}
+
 fn snapshot_save_folder_in(
     data_dir: &Path,
     save_path: &Path,
     game_id: &str,
+) -> Result<PathBuf, String> {
+    snapshot_save_folder_in_with(data_dir, save_path, game_id, "sync", false, None)
+}
+
+fn snapshot_save_folder_in_with(
+    data_dir: &Path,
+    save_path: &Path,
+    game_id: &str,
+    reason: &str,
+    protected: bool,
+    exclude: Option<&str>,
 ) -> Result<PathBuf, String> {
     if !save_path.is_absolute() || !save_path.is_dir() {
         return Err("dossier de sauvegarde local introuvable".to_string());
@@ -109,6 +251,33 @@ fn snapshot_save_folder_in(
         let _ = std::fs::remove_dir_all(&root);
         return Err(error);
     }
+    let id = root
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default()
+        .to_string();
+    let result = (|| -> Result<(), String> {
+        let (files, bytes, digest) = snapshot_digest(&root)?;
+        write_snapshot_meta(
+            data_dir,
+            game_id,
+            &id,
+            &SnapshotMeta {
+                version: 1,
+                created_at: crate::config::now_ts(),
+                reason: reason.to_string(),
+                protected,
+                files,
+                bytes,
+                digest,
+            },
+        )
+    })();
+    if let Err(error) = result {
+        let _ = std::fs::remove_dir_all(&root);
+        return Err(error);
+    }
+    let _ = prune_snapshots_with_defaults_keeping(data_dir, game_id, exclude);
     Ok(root)
 }
 
@@ -162,6 +331,33 @@ fn import_snapshot_in(data_dir: &Path, game_id: &str, source: &Path) -> Result<P
         let _ = std::fs::remove_dir_all(&destination);
         return Err(error);
     }
+    let id = destination
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default()
+        .to_string();
+    let result = (|| -> Result<(), String> {
+        let (files, bytes, digest) = snapshot_digest(&destination)?;
+        write_snapshot_meta(
+            data_dir,
+            game_id,
+            &id,
+            &SnapshotMeta {
+                version: 1,
+                created_at: crate::config::now_ts(),
+                reason: "import".to_string(),
+                protected: true,
+                files,
+                bytes,
+                digest,
+            },
+        )
+    })();
+    if let Err(error) = result {
+        let _ = std::fs::remove_dir_all(&destination);
+        return Err(error);
+    }
+    let _ = prune_snapshots_with_defaults(data_dir, game_id);
     Ok(destination)
 }
 
@@ -331,10 +527,25 @@ pub fn wine_prefix_env_path(prefix: &Path) -> PathBuf {
 
 /// Dernière synchro Epic réussie : c'est la base qui permet de distinguer un
 /// vrai conflit (les deux côtés ont changé) d'une simple avance du cloud.
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct SyncMarker {
     local: Option<i64>,
     cloud_manifest: Option<String>,
+    /// Empreinte du contenu local : détecte une modification même si une
+    /// horloge a été changée ou remise en arrière.
+    #[serde(default)]
+    local_manifest: Option<String>,
+    /// Vrai pendant une synchro : un marqueur encore `pending` au prochain
+    /// appel signale une synchronisation interrompue.
+    #[serde(default)]
+    pending: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum MarkerState {
+    Missing,
+    Corrupt,
+    Valid(SyncMarker),
 }
 
 fn sync_marker_path(product_id: &str) -> PathBuf {
@@ -353,26 +564,106 @@ fn sync_marker_path(product_id: &str) -> PathBuf {
         .join(format!("{safe}.json"))
 }
 
+fn read_marker_state(path: &Path) -> MarkerState {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return MarkerState::Missing,
+        Err(_) => return MarkerState::Corrupt,
+    };
+    match serde_json::from_slice::<SyncMarker>(&bytes) {
+        Ok(marker) => MarkerState::Valid(marker),
+        Err(_) => MarkerState::Corrupt,
+    }
+}
+
+#[cfg(test)]
 fn read_marker(path: &Path) -> Option<SyncMarker> {
-    let bytes = std::fs::read(path).ok()?;
-    serde_json::from_slice(&bytes).ok()
+    match read_marker_state(path) {
+        MarkerState::Valid(marker) => Some(marker),
+        _ => None,
+    }
+}
+
+/// Empreinte SHA-256 du contenu d'un dossier de sauvegarde (chemins triés,
+/// tailles et octets). Les liens symboliques sont ignorés.
+fn local_manifest(path: &Path) -> Option<String> {
+    if !path.is_dir() {
+        return None;
+    }
+    fn walk(root: &Path, current: &Path, entries: &mut Vec<(String, std::path::PathBuf)>) {
+        let Ok(read) = std::fs::read_dir(current) else {
+            return;
+        };
+        for entry in read.flatten() {
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_symlink() {
+                continue;
+            }
+            let path = entry.path();
+            if kind.is_dir() {
+                walk(root, &path, entries);
+            } else if kind.is_file()
+                && let Ok(relative) = path.strip_prefix(root)
+            {
+                entries.push((relative.to_string_lossy().replace('\\', "/"), path));
+            }
+        }
+    }
+    let mut entries = Vec::new();
+    walk(path, path, &mut entries);
+    entries.sort_by(|left, right| left.0.cmp(&right.0));
+    let mut context = ring::digest::Context::new(&ring::digest::SHA256);
+    context.update(b"quark-save-manifest-v1\0");
+    for (relative, file) in entries {
+        context.update(relative.as_bytes());
+        context.update(&[0]);
+        let Ok(mut file) = std::fs::File::open(&file) else {
+            return None;
+        };
+        let mut buffer = [0u8; 64 * 1024];
+        loop {
+            let read = std::io::Read::read(&mut file, &mut buffer).ok()?;
+            if read == 0 {
+                break;
+            }
+            context.update(&buffer[..read]);
+        }
+        context.update(&[0xff]);
+    }
+    Some(
+        context
+            .finish()
+            .as_ref()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect(),
+    )
 }
 
 /// Sérialise les écritures du journal cloud et des marqueurs de synchro :
 /// deux synchros de fond peuvent se terminer en même temps.
 static SYNC_FILE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+#[cfg(test)]
 fn write_marker(path: &Path, local: Option<i64>, cloud_manifest: Option<&str>) {
+    let _ = write_marker_full(
+        path,
+        &SyncMarker {
+            local,
+            cloud_manifest: cloud_manifest.map(str::to_string),
+            ..SyncMarker::default()
+        },
+    );
+}
+
+fn write_marker_full(path: &Path, marker: &SyncMarker) -> Result<(), String> {
     let Some(parent) = path.parent() else {
-        return;
+        return Err("marqueur de synchro sans dossier".to_string());
     };
-    let marker = SyncMarker {
-        local,
-        cloud_manifest: cloud_manifest.map(str::to_string),
-    };
-    let Ok(bytes) = serde_json::to_vec_pretty(&marker) else {
-        return;
-    };
+    let bytes = serde_json::to_vec_pretty(marker)
+        .map_err(|_| "marqueur de synchro non encodé".to_string())?;
     let _guard = SYNC_FILE_LOCK
         .lock()
         .unwrap_or_else(|poison| poison.into_inner());
@@ -386,20 +677,71 @@ fn write_marker(path: &Path, local: Option<i64>, cloud_manifest: Option<&str>) {
     ));
     if std::fs::write(&tmp, &bytes).is_err() || std::fs::rename(&tmp, path).is_err() {
         let _ = std::fs::remove_file(&tmp);
+        return Err("marqueur de synchro non écrit".to_string());
     }
+    Ok(())
 }
 
 /// Vrai quand la copie locale et le cloud ont tous les deux changé depuis la
 /// dernière synchro. Un côté inchangé n'est pas un conflit : la synchro
 /// automatique peut le résoudre sans risque.
+#[cfg(test)]
 fn is_conflict(previous: &SyncMarker, local: Option<i64>, cloud_manifest: Option<&str>) -> bool {
-    let local_changed = match (local, previous.local) {
-        (Some(local), Some(previous)) => (local - previous).abs() > 2,
-        (Some(_), None) => true,
-        (None, _) => false,
+    is_conflict_full(previous, local, cloud_manifest, None)
+}
+
+/// Version complète : l'empreinte du contenu local prime sur l'horodatage
+/// (une horloge déréglée ne doit ni masquer ni inventer un conflit), et une
+/// disparition d'un côté compte comme un changement.
+fn is_conflict_full(
+    previous: &SyncMarker,
+    local: Option<i64>,
+    cloud_manifest: Option<&str>,
+    current_local_manifest: Option<&str>,
+) -> bool {
+    let local_changed = match (current_local_manifest, previous.local_manifest.as_deref()) {
+        (Some(current), Some(previous)) => current != previous,
+        _ => match (local, previous.local) {
+            (Some(local), Some(previous)) => (local - previous).abs() > 2,
+            (Some(_), None) => true,
+            (None, Some(_)) => true,
+            (None, None) => false,
+        },
     };
-    let cloud_changed = cloud_manifest != previous.cloud_manifest.as_deref();
+    let cloud_changed = match (cloud_manifest, previous.cloud_manifest.as_deref()) {
+        (Some(current), Some(previous)) => current != previous,
+        (Some(_), None) => true,
+        (None, Some(_)) => true,
+        (None, None) => false,
+    };
     local_changed && cloud_changed
+}
+
+/// Sans marqueur fiable (absent, corrompu ou synchro interrompue), refuse un
+/// écrasement automatique dès que les deux côtés existent et diffèrent.
+fn needs_explicit_resolution(
+    state: &MarkerState,
+    local_timestamp: Option<i64>,
+    cloud_manifest: Option<&str>,
+    action: &str,
+) -> bool {
+    let reliable = matches!(state, MarkerState::Valid(marker) if !marker.pending);
+    if reliable {
+        return false;
+    }
+    local_timestamp.is_some() && cloud_manifest.is_some() && action != "none"
+}
+
+fn conflict_message(state: &MarkerState) -> String {
+    match state {
+        MarkerState::Valid(marker) if marker.pending => {
+            "conflit de sauvegarde Epic : la synchronisation précédente a été interrompue ; choisis local, cloud ou les deux".to_string()
+        }
+        MarkerState::Corrupt => {
+            "conflit de sauvegarde Epic : le marqueur de synchronisation est illisible ; choisis local, cloud ou les deux".to_string()
+        }
+        _ => "conflit de sauvegarde Epic : aucun marqueur fiable ; choisis local, cloud ou les deux".to_string(),
+    }
 }
 
 fn cloud_message(action: &str) -> String {
@@ -427,39 +769,105 @@ fn sync_epic(
     }
     let product_id = &record.key.product_id;
     let marker_path = sync_marker_path(product_id);
-    if checks_epic_conflict(direction)
-        && let Some(previous) = read_marker(&marker_path)
-    {
-        let preview =
+    let marker_state = read_marker_state(&marker_path);
+    let baseline = match &marker_state {
+        MarkerState::Valid(marker) => marker.clone(),
+        _ => SyncMarker::default(),
+    };
+    if checks_epic_conflict(direction) {
+        let mut preview =
             epic_bridge::preview_saves(product_id, save_path, wine_prefix, deadline.remaining()?)?;
-        if is_conflict(
-            &previous,
-            preview.local_timestamp,
-            preview.cloud_manifest.as_deref(),
-        ) {
-            return Err(
-                "conflit de sauvegarde Epic : choisis local, cloud ou les deux".to_string(),
-            );
+        // L'essai à blanc ne renvoie pas le nom du manifeste cloud : on
+        // l'interroge pour comparer réellement les deux côtés au marqueur.
+        if preview.cloud_manifest.is_none() && preview.local_timestamp.is_some() {
+            preview.cloud_manifest =
+                epic_bridge::latest_cloud_manifest(product_id, deadline.remaining()?)?;
+        }
+        let current_local = local_manifest(&preview.local_path);
+        match &marker_state {
+            MarkerState::Valid(previous) if !previous.pending => {
+                if is_conflict_full(
+                    previous,
+                    preview.local_timestamp,
+                    preview.cloud_manifest.as_deref(),
+                    current_local.as_deref(),
+                ) {
+                    return Err(conflict_message(&marker_state));
+                }
+            }
+            _ => {
+                if needs_explicit_resolution(
+                    &marker_state,
+                    preview.local_timestamp,
+                    preview.cloud_manifest.as_deref(),
+                    &preview.action,
+                ) {
+                    return Err(conflict_message(&marker_state));
+                }
+                // Première synchro ou marqueur illisible sans divergence : le
+                // nouvel état de référence est l'état actuel des deux côtés.
+                if baseline.cloud_manifest.is_none() && baseline.local.is_none() {
+                    write_marker_full(
+                        &marker_path,
+                        &SyncMarker {
+                            local: preview.local_timestamp,
+                            cloud_manifest: preview.cloud_manifest.clone(),
+                            local_manifest: current_local.clone(),
+                            pending: false,
+                        },
+                    )?;
+                }
+            }
         }
     }
+    // Marqueur « en cours » avant toute écriture : une coupure laisse une
+    // trace que le prochain appel traitera avec prudence.
+    write_marker_full(
+        &marker_path,
+        &SyncMarker {
+            pending: true,
+            ..baseline.clone()
+        },
+    )
+    .map_err(|error| format!("{error} : synchronisation annulée avant toute écriture"))?;
     let cloud_direction = match direction {
         SyncDirection::Both => CloudDirection::Both,
         SyncDirection::DownloadOnly => CloudDirection::DownloadOnly,
         SyncDirection::UploadOnly => CloudDirection::UploadOnly,
         SyncDirection::ForceDownload => CloudDirection::ForceDownload,
     };
-    let outcome = epic_bridge::sync_saves(
+    let outcome = match epic_bridge::sync_saves(
         product_id,
         save_path,
         wine_prefix,
         cloud_direction,
         deadline.remaining()?,
-    )?;
-    write_marker(
+    ) {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            // Une erreur avant écriture ne doit pas bloquer la prochaine
+            // synchro : on remet le marqueur précédent, sauf s'il était déjà
+            // en cours (coupure réelle).
+            if matches!(&marker_state, MarkerState::Valid(marker) if !marker.pending) {
+                let _ = write_marker_full(&marker_path, &baseline);
+            }
+            return Err(error);
+        }
+    };
+    let local_fp = local_manifest(&outcome.local_path).or_else(|| baseline.local_manifest.clone());
+    if let Err(error) = write_marker_full(
         &marker_path,
-        outcome.local_timestamp,
-        outcome.cloud_manifest.as_deref(),
-    );
+        &SyncMarker {
+            local: outcome.local_timestamp.or(baseline.local),
+            cloud_manifest: outcome.cloud_manifest.clone().or(baseline.cloud_manifest),
+            local_manifest: local_fp,
+            pending: false,
+        },
+    ) {
+        return Err(format!(
+            "synchronisation terminée mais marqueur non enregistré ({error}) : une résolution explicite sera demandée à la prochaine synchro"
+        ));
+    }
     Ok(SyncReport {
         message: cloud_message(&outcome.action),
         timestamp: Some(crate::config::now_ts()),
@@ -918,6 +1326,12 @@ pub struct SaveSnapshot {
     pub created_at: i64,
     pub files: u64,
     pub bytes: u64,
+    /// L'empreinte enregistrée à la création correspond au contenu actuel.
+    #[serde(default)]
+    pub verified: bool,
+    /// Instantané protégé (créé avant une restauration) : jamais purgé.
+    #[serde(default)]
+    pub protected: bool,
 }
 
 fn valid_snapshot_id(id: &str) -> bool {
@@ -987,7 +1401,9 @@ fn list_snapshots_in(data_dir: &Path, game_id: &str) -> Vec<SaveSnapshot> {
             }
             let path = entry.path();
             let (files, bytes) = dir_stats(&path);
+            let meta = verify_snapshot_meta(data_dir, game_id, &id, &path);
             let created_at = snapshot_timestamp(&id)
+                .or_else(|| meta.as_ref().map(|meta| meta.created_at))
                 .or_else(|| {
                     entry
                         .metadata()
@@ -999,12 +1415,17 @@ fn list_snapshots_in(data_dir: &Path, game_id: &str) -> Vec<SaveSnapshot> {
                         .map(|duration| duration.as_secs() as i64)
                 })
                 .unwrap_or(0);
+            let protected = meta
+                .as_ref()
+                .is_some_and(|meta| meta.protected || meta.reason == "pre-restore");
             Some(SaveSnapshot {
                 id,
                 path: path.display().to_string(),
                 created_at,
                 files,
                 bytes,
+                verified: meta.is_some(),
+                protected,
             })
         })
         .collect();
@@ -1015,6 +1436,239 @@ fn list_snapshots_in(data_dir: &Path, game_id: &str) -> Vec<SaveSnapshot> {
             .then_with(|| right.id.cmp(&left.id))
     });
     snapshots
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct RetentionMove {
+    id: String,
+    trash: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct RetentionPlan {
+    entries: Vec<RetentionMove>,
+}
+
+fn valid_trash_name(name: &str) -> bool {
+    name.starts_with(".trash-")
+        && name.len() <= 140
+        && name[1..]
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
+}
+
+fn retention_plan_path(root: &Path) -> PathBuf {
+    root.join(".retention-plan.json")
+}
+
+fn retention_done_path(root: &Path) -> PathBuf {
+    root.join(".retention-done.json")
+}
+
+/// Termine ou annule une purge interrompue. Un plan encore présent signifie
+/// que la purge n'a pas été validée : les dossiers déplacés sont remis à leur
+/// place. Un plan validé (`.done`) signifie que les déplacements étaient
+/// complets : les dossiers en corbeille peuvent être supprimés.
+fn recover_retention(root: &Path) {
+    let plan_path = retention_plan_path(root);
+    let done_path = retention_done_path(root);
+    let mut unresolved = false;
+    if plan_path.exists() {
+        let plan = std::fs::read(&plan_path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<RetentionPlan>(&bytes).ok());
+        let Some(plan) = plan else {
+            // Plan illisible : ne rien supprimer, les corbeilles restent
+            // intactes pour une récupération manuelle.
+            return;
+        };
+        let mut restored_all = true;
+        for entry in plan.entries {
+            if !valid_snapshot_id(&entry.id) || !valid_trash_name(&entry.trash) {
+                restored_all = false;
+                continue;
+            }
+            let original = root.join(&entry.id);
+            let trash = root.join(&entry.trash);
+            if trash.is_dir() {
+                if original.exists() || std::fs::rename(&trash, &original).is_err() {
+                    restored_all = false;
+                }
+            } else if !original.exists() {
+                restored_all = false;
+            }
+        }
+        if restored_all {
+            let _ = std::fs::remove_file(&plan_path);
+        } else {
+            unresolved = true;
+        }
+    }
+    if done_path.exists() {
+        let plan = std::fs::read(&done_path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<RetentionPlan>(&bytes).ok());
+        let Some(plan) = plan else {
+            return;
+        };
+        let mut removed_all = true;
+        for entry in plan.entries {
+            if !valid_trash_name(&entry.trash) {
+                removed_all = false;
+                continue;
+            }
+            let trash = root.join(&entry.trash);
+            if trash.exists() && std::fs::remove_dir_all(&trash).is_err() {
+                removed_all = false;
+            }
+        }
+        if removed_all {
+            let _ = std::fs::remove_file(&done_path);
+        } else {
+            unresolved = true;
+        }
+    }
+    if unresolved || plan_path.exists() || done_path.exists() {
+        return;
+    }
+    // Corbeilles orphelines d'une purge déjà validée, uniquement quand aucun
+    // plan ni journal de validation n'attend une récupération.
+    if let Ok(entries) = std::fs::read_dir(root) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with(".trash-") && entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                let _ = std::fs::remove_dir_all(entry.path());
+            }
+        }
+    }
+}
+
+/// Applique la rétention : nombre maximal d'instantanés ordinaires et
+/// ancienneté maximale. Ne supprime jamais un instantané protégé, non vérifié
+/// (contenu altéré ou ancien sans métadonnées) ni le dernier instantané
+/// vérifié. Les déplacements sont transactionnels : une erreur avant validation
+/// remet tous les dossiers en place.
+#[cfg(test)]
+fn prune_snapshots_in(
+    data_dir: &Path,
+    game_id: &str,
+    keep: u32,
+    max_age_days: u32,
+    now: i64,
+) -> Result<usize, String> {
+    prune_snapshots_in_keeping(data_dir, game_id, keep, max_age_days, now, None)
+}
+
+fn prune_snapshots_in_keeping(
+    data_dir: &Path,
+    game_id: &str,
+    keep: u32,
+    max_age_days: u32,
+    now: i64,
+    exclude: Option<&str>,
+) -> Result<usize, String> {
+    let root = snapshot_root_in(data_dir, game_id)?;
+    if !root.is_dir() {
+        return Ok(0);
+    }
+    recover_retention(&root);
+    let keep = keep.clamp(1, 500) as usize;
+    let max_age_secs = i64::from(max_age_days.min(3650)) * 86_400;
+    let snapshots = list_snapshots_in(data_dir, game_id);
+    let mut regular_seen = 0usize;
+    let mut moves = Vec::new();
+    let nonce = crate::config::new_id();
+    for snapshot in &snapshots {
+        if !snapshot.verified || snapshot.protected || exclude == Some(snapshot.id.as_str()) {
+            continue;
+        }
+        // Re-vérifie juste avant de décider : un contenu altéré entre le
+        // listing et la purge n'est jamais supprimé.
+        let path = root.join(&snapshot.id);
+        if verify_snapshot_meta(data_dir, game_id, &snapshot.id, &path).is_none() {
+            continue;
+        }
+        regular_seen += 1;
+        if regular_seen == 1 {
+            // Dernier instantané vérifié : toujours conservé.
+            continue;
+        }
+        let too_many = regular_seen > keep;
+        let too_old = max_age_secs > 0 && now.saturating_sub(snapshot.created_at) > max_age_secs;
+        if too_many || too_old {
+            moves.push(RetentionMove {
+                id: snapshot.id.clone(),
+                trash: format!(".trash-{}-{nonce}", snapshot.id),
+            });
+        }
+    }
+    if moves.is_empty() {
+        return Ok(0);
+    }
+    let plan = RetentionPlan { entries: moves };
+    let bytes =
+        serde_json::to_vec_pretty(&plan).map_err(|_| "plan de rétention non encodé".to_string())?;
+    let plan_path = retention_plan_path(&root);
+    let temp = root.join(format!(".retention-{nonce}.tmp"));
+    if std::fs::write(&temp, bytes).is_err() || std::fs::rename(&temp, &plan_path).is_err() {
+        let _ = std::fs::remove_file(&temp);
+        return Err("plan de rétention non écrit".to_string());
+    }
+    let mut moved: Vec<RetentionMove> = Vec::new();
+    for entry in &plan.entries {
+        match std::fs::rename(root.join(&entry.id), root.join(&entry.trash)) {
+            Ok(()) => moved.push(entry.clone()),
+            Err(_) => {
+                for previous in moved.iter().rev() {
+                    let _ = std::fs::rename(root.join(&previous.trash), root.join(&previous.id));
+                }
+                let _ = std::fs::remove_file(&plan_path);
+                return Err("purge des instantanés annulée : déplacement impossible".to_string());
+            }
+        }
+    }
+    let done_path = retention_done_path(&root);
+    if std::fs::rename(&plan_path, &done_path).is_err() {
+        for entry in moved.iter().rev() {
+            let _ = std::fs::rename(root.join(&entry.trash), root.join(&entry.id));
+        }
+        let _ = std::fs::remove_file(&plan_path);
+        return Err("purge des instantanés annulée : validation impossible".to_string());
+    }
+    let mut removed = 0usize;
+    for entry in &plan.entries {
+        let trash = root.join(&entry.trash);
+        if std::fs::remove_dir_all(&trash).is_ok() {
+            removed += 1;
+        } else {
+            eprintln!(
+                "[quark] instantané en corbeille non supprimé ({})",
+                trash.display()
+            );
+        }
+    }
+    let _ = std::fs::remove_file(&done_path);
+    Ok(removed)
+}
+
+fn prune_snapshots_with_defaults(data_dir: &Path, game_id: &str) -> Result<usize, String> {
+    prune_snapshots_with_defaults_keeping(data_dir, game_id, None)
+}
+
+fn prune_snapshots_with_defaults_keeping(
+    data_dir: &Path,
+    game_id: &str,
+    exclude: Option<&str>,
+) -> Result<usize, String> {
+    let settings = crate::config::Library::load().settings;
+    prune_snapshots_in_keeping(
+        data_dir,
+        game_id,
+        settings.snapshot_keep,
+        settings.snapshot_max_age_days,
+        crate::config::now_ts(),
+        exclude,
+    )
 }
 
 fn validate_restore_target(save_path: &Path) -> Result<PathBuf, String> {
@@ -1078,19 +1732,47 @@ fn restore_snapshot_in(
     if metadata.file_type().is_symlink() || !metadata.is_dir() {
         return Err("instantané de sauvegarde introuvable".to_string());
     }
+    if let Ok(meta_path) = snapshot_meta_path(data_dir, game_id, snapshot_id)
+        && meta_path.exists()
+        && verify_snapshot_meta(data_dir, game_id, snapshot_id, &source).is_none()
+    {
+        return Err(
+            "intégrité de l'instantané altérée : restauration annulée, aucun fichier modifié"
+                .to_string(),
+        );
+    }
     let parent = target
         .parent()
         .ok_or_else(|| "dossier de sauvegarde local invalide".to_string())?;
-    std::fs::create_dir_all(&target)
-        .map_err(|_| "dossier de sauvegarde local inaccessible".to_string())?;
-    let safety = snapshot_save_folder_in(data_dir, &target, game_id)?;
     let nonce = crate::config::new_id();
     let stage = parent.join(format!(".quark-restore-{}-{nonce}", std::process::id()));
     std::fs::create_dir(&stage)
         .map_err(|_| "préparation de la restauration impossible".to_string())?;
+    // Copie d'abord l'instantané source dans le dossier de préparation : la
+    // restauration ne peut pas perdre la source pendant la création de
+    // l'instantané de sécurité, et un source illisible ne modifie rien.
+    if let Err(error) = copy_directory(&source, &stage) {
+        let _ = std::fs::remove_dir_all(&stage);
+        return Err(error);
+    }
+    std::fs::create_dir_all(&target)
+        .map_err(|_| "dossier de sauvegarde local inaccessible".to_string())?;
+    let safety = match snapshot_save_folder_in_with(
+        data_dir,
+        &target,
+        game_id,
+        "pre-restore",
+        true,
+        Some(snapshot_id),
+    ) {
+        Ok(safety) => safety,
+        Err(error) => {
+            let _ = std::fs::remove_dir_all(&stage);
+            return Err(error);
+        }
+    };
     let backup = parent.join(format!(".quark-restore-old-{}-{nonce}", std::process::id()));
     let result = (|| -> Result<(), String> {
-        copy_directory(&source, &stage)?;
         // Le dossier cible est remplacé par un renommage, pas vidé fichier par
         // fichier : un échec laisse l'ancien dossier intact.
         std::fs::rename(&target, &backup)
@@ -1208,6 +1890,7 @@ mod tests {
         let previous = SyncMarker {
             local: Some(100),
             cloud_manifest: Some("cloud-1".to_string()),
+            ..SyncMarker::default()
         };
         assert!(!is_conflict(&previous, Some(100), Some("cloud-1")));
         assert!(!is_conflict(&previous, Some(200), Some("cloud-1")));
@@ -1218,6 +1901,406 @@ mod tests {
             !is_conflict(&SyncMarker::default(), Some(200), None),
             "première synchro"
         );
+    }
+
+    #[test]
+    fn la_detection_epic_couvre_horloges_suppressions_et_marqueur_absent() {
+        let previous = SyncMarker {
+            local: Some(1_700_000_000),
+            cloud_manifest: Some("cloud-1".to_string()),
+            local_manifest: Some("fp-1".to_string()),
+            pending: false,
+        };
+        // Local plus récent seul : pas de conflit, la synchro peut téléverser.
+        assert!(!is_conflict_full(
+            &previous,
+            Some(1_700_000_500),
+            Some("cloud-1"),
+            Some("fp-1")
+        ));
+        // Cloud plus récent seul : pas de conflit, la synchro peut télécharger.
+        assert!(!is_conflict_full(
+            &previous,
+            Some(1_700_000_000),
+            Some("cloud-2"),
+            Some("fp-1")
+        ));
+        // Les deux côtés ont changé indépendamment.
+        assert!(is_conflict_full(
+            &previous,
+            Some(1_700_000_500),
+            Some("cloud-2"),
+            Some("fp-2")
+        ));
+        // Horloge locale identique (ou inversée) mais contenu modifié :
+        // l'empreinte détecte le changement sans se fier au temps.
+        assert!(is_conflict_full(
+            &previous,
+            Some(1_700_000_000),
+            Some("cloud-2"),
+            Some("fp-2")
+        ));
+        assert!(is_conflict_full(
+            &previous,
+            Some(1_600_000_000),
+            Some("cloud-2"),
+            Some("fp-2")
+        ));
+        // Fichier local supprimé pendant que le cloud change : conflit.
+        assert!(is_conflict_full(&previous, None, Some("cloud-2"), None));
+        // Fichier local supprimé, cloud inchangé : le cloud peut restaurer.
+        assert!(!is_conflict_full(&previous, None, Some("cloud-1"), None));
+        // Fichier cloud supprimé pendant que le local change : conflit.
+        assert!(is_conflict_full(
+            &previous,
+            Some(1_700_000_500),
+            None,
+            Some("fp-2")
+        ));
+        // Fichier cloud supprimé, local inchangé : le local peut repeupler.
+        assert!(!is_conflict_full(
+            &previous,
+            Some(1_700_000_000),
+            None,
+            Some("fp-1")
+        ));
+    }
+
+    #[test]
+    fn un_marqueur_absent_corrompu_ou_interrompu_exige_un_choix_explicite() {
+        assert!(needs_explicit_resolution(
+            &MarkerState::Missing,
+            Some(1_700_000_000),
+            Some("cloud-1"),
+            "upload"
+        ));
+        assert!(needs_explicit_resolution(
+            &MarkerState::Corrupt,
+            Some(1_700_000_000),
+            Some("cloud-1"),
+            "download"
+        ));
+        let pending = MarkerState::Valid(SyncMarker {
+            local: Some(1_700_000_000),
+            cloud_manifest: Some("cloud-1".to_string()),
+            local_manifest: Some("fp-1".to_string()),
+            pending: true,
+        });
+        assert!(needs_explicit_resolution(
+            &pending,
+            Some(1_700_000_100),
+            Some("cloud-1"),
+            "download"
+        ));
+        // Rien à écraser : aucune confirmation inutile.
+        assert!(!needs_explicit_resolution(
+            &MarkerState::Missing,
+            Some(1_700_000_000),
+            Some("cloud-1"),
+            "none"
+        ));
+        assert!(!needs_explicit_resolution(
+            &MarkerState::Missing,
+            None,
+            Some("cloud-1"),
+            "download"
+        ));
+        let reliable = MarkerState::Valid(SyncMarker {
+            pending: false,
+            ..SyncMarker::default()
+        });
+        assert!(!needs_explicit_resolution(
+            &reliable,
+            Some(1_700_000_000),
+            Some("cloud-1"),
+            "upload"
+        ));
+        assert!(conflict_message(&pending).contains("interrompue"));
+        assert!(conflict_message(&MarkerState::Corrupt).contains("illisible"));
+        assert!(conflict_message(&MarkerState::Missing).contains("marqueur"));
+    }
+
+    #[test]
+    fn l_empreinte_locale_change_avec_le_contenu_et_le_marqueur_survit_a_une_coupure() {
+        let base = std::env::temp_dir().join(format!(
+            "quark-epic-fingerprint-{}-{}",
+            std::process::id(),
+            crate::config::new_id()
+        ));
+        let saves = base.join("saves");
+        std::fs::create_dir_all(&saves).unwrap();
+        std::fs::write(saves.join("slot.sav"), b"etat-1").unwrap();
+        let first = local_manifest(&saves).unwrap();
+        // Même horodatage (ou horloge figée) mais contenu différent.
+        std::fs::write(saves.join("slot.sav"), b"etat-2").unwrap();
+        let second = local_manifest(&saves).unwrap();
+        assert_ne!(first, second);
+        assert_eq!(local_manifest(&base.join("absent")), None);
+        let path = base.join("marker.json");
+        assert_eq!(read_marker_state(&path), MarkerState::Missing);
+        // Marqueur laissé « en cours » par une coupure.
+        write_marker_full(
+            &path,
+            &SyncMarker {
+                local: Some(10),
+                cloud_manifest: Some("cloud".into()),
+                local_manifest: Some(second.clone()),
+                pending: true,
+            },
+        )
+        .unwrap();
+        match read_marker_state(&path) {
+            MarkerState::Valid(marker) => assert!(marker.pending),
+            other => panic!("marqueur attendu valide, obtenu {other:?}"),
+        }
+        std::fs::write(&path, b"{ pas du json").unwrap();
+        assert_eq!(read_marker_state(&path), MarkerState::Corrupt);
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    fn test_snapshot(
+        data: &Path,
+        game: &str,
+        id: &str,
+        content: &[u8],
+        created_at: i64,
+        protected: bool,
+    ) -> PathBuf {
+        let root = snapshot_root_in(data, game).unwrap();
+        let dir = root.join(id);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("slot.sav"), content).unwrap();
+        let (files, bytes, digest) = snapshot_digest(&dir).unwrap();
+        write_snapshot_meta(
+            data,
+            game,
+            id,
+            &SnapshotMeta {
+                version: 1,
+                created_at,
+                reason: if protected {
+                    "pre-restore".into()
+                } else {
+                    "sync".into()
+                },
+                protected,
+                files,
+                bytes,
+                digest,
+            },
+        )
+        .unwrap();
+        dir
+    }
+
+    #[test]
+    fn la_retention_garde_recents_proteges_et_non_verifies() {
+        let base = std::env::temp_dir().join(format!(
+            "quark-retention-{}-{}",
+            std::process::id(),
+            crate::config::new_id()
+        ));
+        let data = base.join("data");
+        for id in ["1000", "1001", "1002", "1003", "1004", "1005"] {
+            test_snapshot(
+                &data,
+                "jeu",
+                id,
+                id.as_bytes(),
+                id.parse().unwrap(),
+                id == "1002",
+            );
+        }
+        let root = snapshot_root_in(&data, "jeu").unwrap();
+        // 1001 est un ancien instantané sans métadonnées (non vérifiable).
+        std::fs::remove_file(snapshot_meta_path(&data, "jeu", "1001").unwrap()).unwrap();
+        // 1003 est altéré après création : l'intégrité échoue.
+        std::fs::write(root.join("1003/slot.sav"), b"corrompu").unwrap();
+        let listed = list_snapshots_in(&data, "jeu");
+        let by_id = |id: &str| listed.iter().find(|entry| entry.id == id).unwrap();
+        assert!(by_id("1005").verified);
+        assert!(!by_id("1001").verified);
+        assert!(!by_id("1003").verified);
+        assert!(by_id("1002").protected);
+        assert_eq!(by_id("1005").bytes, 4);
+        assert_eq!(by_id("1005").files, 1);
+        let removed = prune_snapshots_in(&data, "jeu", 2, 0, 2_000).unwrap();
+        assert_eq!(
+            removed, 1,
+            "seul l'instantané ordinaire au-delà du nombre conservé part"
+        );
+        assert!(!root.join("1000").exists());
+        for kept in ["1001", "1002", "1003", "1004", "1005"] {
+            assert!(root.join(kept).is_dir(), "{kept} doit être conservé");
+        }
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn la_retention_par_age_garde_toujours_le_dernier_verifie() {
+        let base = std::env::temp_dir().join(format!(
+            "quark-retention-age-{}-{}",
+            std::process::id(),
+            crate::config::new_id()
+        ));
+        let data = base.join("data");
+        let now = 10_000_000i64;
+        let day = 86_400i64;
+        test_snapshot(&data, "jeu", &now.to_string(), b"recent", now, false);
+        test_snapshot(
+            &data,
+            "jeu",
+            &(now - 40 * day).to_string(),
+            b"vieux",
+            now - 40 * day,
+            false,
+        );
+        test_snapshot(
+            &data,
+            "jeu",
+            &(now - 80 * day).to_string(),
+            b"tres-vieux",
+            now - 80 * day,
+            false,
+        );
+        test_snapshot(
+            &data,
+            "jeu",
+            &(now - 90 * day).to_string(),
+            b"protege",
+            now - 90 * day,
+            true,
+        );
+        let root = snapshot_root_in(&data, "jeu").unwrap();
+        let removed = prune_snapshots_in(&data, "jeu", 10, 30, now).unwrap();
+        assert_eq!(removed, 2);
+        assert!(root.join(now.to_string()).is_dir());
+        assert!(root.join((now - 90 * day).to_string()).is_dir());
+        assert!(!root.join((now - 40 * day).to_string()).exists());
+        // Un seul instantané vérifié, même très vieux : jamais supprimé.
+        let base2 = base.join("seul");
+        test_snapshot(&base2, "jeu", "50", b"seul", 50, false);
+        assert_eq!(prune_snapshots_in(&base2, "jeu", 1, 1, now).unwrap(), 0);
+        assert!(snapshot_root_in(&base2, "jeu").unwrap().join("50").is_dir());
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn une_purge_interrompue_est_annulee_ou_terminee() {
+        let base = std::env::temp_dir().join(format!(
+            "quark-retention-crash-{}-{}",
+            std::process::id(),
+            crate::config::new_id()
+        ));
+        let data = base.join("data");
+        test_snapshot(&data, "jeu", "100", b"un", 100, false);
+        test_snapshot(&data, "jeu", "200", b"deux", 200, false);
+        let root = snapshot_root_in(&data, "jeu").unwrap();
+        // Plan écrit et déplacement effectué, mais pas de validation : au
+        // redémarrage, l'instantané est remis à sa place.
+        let plan = RetentionPlan {
+            entries: vec![RetentionMove {
+                id: "100".into(),
+                trash: ".trash-100-test".into(),
+            }],
+        };
+        std::fs::rename(root.join("100"), root.join(".trash-100-test")).unwrap();
+        std::fs::write(
+            retention_plan_path(&root),
+            serde_json::to_vec(&plan).unwrap(),
+        )
+        .unwrap();
+        recover_retention(&root);
+        assert!(root.join("100/slot.sav").is_file());
+        assert!(!root.join(".trash-100-test").exists());
+        assert!(!retention_plan_path(&root).exists());
+        // Plan validé (renommé en .done) : la corbeille peut être supprimée.
+        std::fs::rename(root.join("100"), root.join(".trash-100-test")).unwrap();
+        std::fs::write(
+            retention_done_path(&root),
+            serde_json::to_vec(&plan).unwrap(),
+        )
+        .unwrap();
+        recover_retention(&root);
+        assert!(!root.join("100").exists());
+        assert!(!root.join(".trash-100-test").exists());
+        assert!(root.join("200/slot.sav").is_file());
+        assert!(!retention_done_path(&root).exists());
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn un_plan_de_retention_corrompu_ne_supprime_aucune_corbeille() {
+        let base = std::env::temp_dir().join(format!(
+            "quark-retention-corrupt-{}-{}",
+            std::process::id(),
+            crate::config::new_id()
+        ));
+        let data = base.join("data");
+        test_snapshot(&data, "jeu", "100", b"precieux", 100, false);
+        let root = snapshot_root_in(&data, "jeu").unwrap();
+        let trash = root.join(".trash-100-xyz");
+        std::fs::rename(root.join("100"), &trash).unwrap();
+        std::fs::write(retention_plan_path(&root), b"{ plan corrompu").unwrap();
+        recover_retention(&root);
+        assert!(
+            trash.join("slot.sav").is_file(),
+            "la corbeille doit rester intacte"
+        );
+        assert!(retention_plan_path(&root).exists());
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn restaurer_un_ancien_instantané_ne_le_supprime_pas_et_refuse_un_contenu_altere() {
+        let base = std::env::temp_dir().join(format!(
+            "quark-restore-retention-{}-{}",
+            std::process::id(),
+            crate::config::new_id()
+        ));
+        let data = base.join("data");
+        let saves = base.join("saves");
+        std::fs::create_dir_all(&saves).unwrap();
+        std::fs::write(saves.join("slot.sav"), b"actuel").unwrap();
+        let now = crate::config::now_ts();
+        let old_id = (now - 100 * 86_400).to_string();
+        let recent_id = now.to_string();
+        test_snapshot(&data, "jeu", &old_id, b"ancien", now - 100 * 86_400, false);
+        test_snapshot(&data, "jeu", &recent_id, b"recent", now, false);
+        let root = snapshot_root_in(&data, "jeu").unwrap();
+        restore_snapshot_in(&data, "jeu", &old_id, &saves).unwrap();
+        assert_eq!(std::fs::read(saves.join("slot.sav")).unwrap(), b"ancien");
+        assert!(
+            root.join(&old_id).is_dir(),
+            "l'instantané restauré ne doit pas être purgé pendant l'opération"
+        );
+        // Un instantané dont les métadonnées ne correspondent plus au contenu
+        // est refusé avant toute modification de la cible.
+        let corrupt_id = (now - 200 * 86_400).to_string();
+        test_snapshot(&data, "jeu", &corrupt_id, b"bon", now - 200 * 86_400, false);
+        std::fs::write(root.join(&corrupt_id).join("slot.sav"), b"corrompu").unwrap();
+        std::fs::write(saves.join("slot.sav"), b"avant-refus").unwrap();
+        let error = restore_snapshot_in(&data, "jeu", &corrupt_id, &saves).unwrap_err();
+        assert!(error.contains("intégrité"), "{error}");
+        assert_eq!(
+            std::fs::read(saves.join("slot.sav")).unwrap(),
+            b"avant-refus"
+        );
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn une_erreur_d_ecriture_du_marqueur_est_signalee() {
+        let base = std::env::temp_dir().join(format!(
+            "quark-marker-error-{}-{}",
+            std::process::id(),
+            crate::config::new_id()
+        ));
+        let path = base.join("marker.json");
+        std::fs::create_dir_all(&path).unwrap();
+        let error = write_marker_full(&path, &SyncMarker::default()).unwrap_err();
+        assert!(error.contains("marqueur"), "{error}");
+        let _ = std::fs::remove_dir_all(base);
     }
 
     #[test]

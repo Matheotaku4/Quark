@@ -60,6 +60,7 @@
     "allow-mod-install",
     "allow-mod-download",
     "allow-mod-uninstall",
+    "allow-mod-uninstall-modified",
     "allow-mod-toggle",
     "allow-mod-updates",
     "allow-mod-update",

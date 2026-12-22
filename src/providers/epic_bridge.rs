@@ -608,6 +608,7 @@ pub fn launch_parameters(
 #[derive(Debug, Clone, Default)]
 pub struct CloudOutcome {
     pub action: String,
+    pub local_path: PathBuf,
     pub local_timestamp: Option<i64>,
     pub cloud_timestamp: Option<i64>,
     pub cloud_manifest: Option<String>,
@@ -621,6 +622,7 @@ impl CloudOutcome {
     fn from_report(report: SaveSyncReport) -> Self {
         Self {
             action: report.action,
+            local_path: report.local_path,
             local_timestamp: report.local_timestamp,
             cloud_timestamp: report.cloud_timestamp,
             cloud_manifest: report.cloud_manifest,
@@ -781,6 +783,31 @@ pub fn sync_saves(
             deadline.remaining()?,
         ),
     }
+}
+
+/// Nom du manifeste cloud le plus récent (ou `None` s'il n'y a aucune
+/// sauvegarde cloud). L'essai à blanc d'epicdl ne renvoie pas ce nom : cette
+/// interrogation permet de comparer le cloud au marqueur de la dernière synchro.
+pub fn latest_cloud_manifest(app_name: &str, timeout: Duration) -> Result<Option<String>, String> {
+    let engine = engine()?;
+    let listing = engine.block_on(async {
+        let result =
+            tokio::time::timeout(timeout, engine.provider().api().cloud_saves(app_name, true))
+                .await;
+        match result {
+            Ok(Ok(listing)) => Ok(listing),
+            Ok(Err(error)) => Err(friendly(error)),
+            Err(_) => Err(SYNC_TIMEOUT_ERROR.to_string()),
+        }
+    })?;
+    Ok(listing
+        .files
+        .keys()
+        .filter(|key| {
+            key.contains("/manifests/") && key.to_ascii_lowercase().ends_with(".manifest")
+        })
+        .max()
+        .cloned())
 }
 
 /// Essai à blanc utilisé pour détecter un vrai conflit avant toute écriture.

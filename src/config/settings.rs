@@ -8,7 +8,8 @@ use super::paths::{expand_tilde, home_dir, new_id};
 use super::types::{
     AnticheatMode, BackupFrequency, BackupScope, DeckMode, DetailTab, EnvVar, GameActionPlacement,
     GameStatus, GroupBy, HomeSort, LibrarySort, ProtonMode, StartPage, UiLanguage, ViewMode,
-    all_detail_tabs, default_auto_backup_keep, default_theme, default_true, deserialize_group_by,
+    all_detail_tabs, default_auto_backup_keep, default_snapshot_keep,
+    default_snapshot_max_age_days, default_theme, default_true, deserialize_group_by,
     deserialize_library_sort, deserialize_start_page, deserialize_theme_id,
 };
 
@@ -169,6 +170,14 @@ pub struct Settings {
     /// Synchronise les sauvegardes cloud Epic/GOG après installation et à la
     /// fermeture du jeu.
     pub cloud_saves: bool,
+    /// Nombre d'instantanés de sauvegarde ordinaires conservés par jeu (1 à
+    /// 500). Les instantanés protégés (avant restauration) ne comptent pas.
+    #[serde(default = "default_snapshot_keep")]
+    pub snapshot_keep: u32,
+    /// Ancienneté maximale des instantanés ordinaires en jours (0 = pas de
+    /// limite d'âge). Le plus récent instantané vérifié est toujours gardé.
+    #[serde(default = "default_snapshot_max_age_days")]
+    pub snapshot_max_age_days: u32,
     /// Importe automatiquement les nouveaux jeux Steam installés au démarrage
     /// et périodiquement. Désactivable dans Boutiques & outils.
     #[serde(default = "default_true")]
@@ -275,6 +284,8 @@ impl Default for Settings {
             notify_session_done: true,
             notify_save_summary: false,
             cloud_saves: true,
+            snapshot_keep: default_snapshot_keep(),
+            snapshot_max_age_days: default_snapshot_max_age_days(),
             steam_auto_import: true,
             steam_auto_import_ignored: Vec::new(),
             debug_logging: false,

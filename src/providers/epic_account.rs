@@ -60,10 +60,8 @@ pub fn login_with_code(code: &str) -> Result<Session, String> {
     if code.is_empty() || code.len() > 4096 || code.chars().any(char::is_whitespace) {
         return Err("code d'autorisation Epic invalide".to_string());
     }
-    let client = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(30))
-        .build()
-        .map_err(|_| "client HTTP Epic indisponible".to_string())?;
+    let client =
+        crate::net::public_client(Duration::from_secs(30), "Quark/1.5 (Epic direct login)");
     let response = client
         .post(TOKEN_URL)
         .basic_auth(CLIENT_ID, Some(CLIENT_SECRET))

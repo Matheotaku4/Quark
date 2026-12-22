@@ -356,6 +356,11 @@ fn inspect_version(path: &Path, expected_tag: &str) -> Result<(), String> {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
     let mut child = command
         .spawn()
         .map_err(|_| "l'outil validé ne démarre pas".to_string())?;
@@ -387,7 +392,10 @@ fn inspect_version(path: &Path, expected_tag: &str) -> Result<(), String> {
             break status;
         }
         if started.elapsed() >= VERSION_TIMEOUT {
-            let _ = child.kill();
+            crate::process::terminate_group(
+                child.id() as i32,
+                std::time::Duration::from_millis(200),
+            );
             let _ = child.wait();
             return Err("l'outil dépasse le délai de vérification de version".to_string());
         }

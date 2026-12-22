@@ -225,11 +225,7 @@ fn snapshot(cache: Cache, stale: bool, error: Option<String>) -> Snapshot {
 }
 
 fn fetch() -> Result<Cache, String> {
-    let client = reqwest::blocking::Client::builder()
-        .user_agent(crate::artwork::user_agent())
-        .timeout(Duration::from_secs(45))
-        .build()
-        .map_err(|error| error.to_string())?;
+    let client = crate::net::public_client(Duration::from_secs(45), &crate::artwork::user_agent());
     let response = client
         .get(CATALOG_URL)
         .send()

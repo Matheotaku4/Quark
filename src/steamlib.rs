@@ -552,17 +552,24 @@ pub fn launch(app_id: u32) -> Result<(), String> {
     let candidates: [(&str, &[&str]); 3] = [("xdg-open", &[]), ("gio", &["open"]), ("steam", &[])];
     let mut last_error = String::new();
     for (program, args) in candidates {
-        match std::process::Command::new(program)
-            .args(args)
-            .arg(&uri)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-        {
-            Ok(status) if status.success() => return Ok(()),
-            Ok(status) => {
-                last_error = format!("{program} : code {}", status.code().unwrap_or(-1));
+        let mut command = std::process::Command::new(program);
+        command.args(args).arg(&uri);
+        match crate::process::run_with_timeout(
+            &mut command,
+            std::time::Duration::from_secs(15),
+            4096,
+        ) {
+            Ok(output)
+                if !output.timed_out && output.status.is_some_and(|status| status.success()) =>
+            {
+                return Ok(());
+            }
+            Ok(output) if output.timed_out => {
+                last_error = format!("{program} : délai dépassé");
+            }
+            Ok(output) => {
+                let code = output.status.and_then(|status| status.code()).unwrap_or(-1);
+                last_error = format!("{program} : code {code}");
             }
             Err(error) => last_error = format!("{program} : {error}"),
         }

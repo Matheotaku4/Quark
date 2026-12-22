@@ -66,6 +66,10 @@ opens its actions.
   remembers the saved choice for updates and repairs.
 - Up to three Epic/GOG downloads can run at once. Each shows progress, speed,
   time remaining and a **Cancel** button.
+- itch.io downloads are capped at 20 GiB on the announced size and on bytes
+  actually received, including responses without `Content-Length`. Truncated,
+  cancelled or oversized transfers are rejected and their temporary file is
+  removed; an existing installation is never replaced by an incomplete one.
 - The download icon in the top bar lists every transfer.
 - A cancelled installation must not be considered complete: check its state in
   **My games** before launching.
@@ -145,6 +149,17 @@ next comparison. Before a launch Quark adds `--skip-upload`.
   replaces the local save with the chosen snapshot. Restoring needs a local
   save folder chosen for the game (for Epic without one, use **Saves → Choose…**
   first); the journal still shows the internal `epicdl` backup path.
+- **Conflict detection**: Epic sync compares the last synced local content
+  fingerprint with the current local files and the cloud manifest. Changes on
+  both sides, a deleted file, an interrupted sync, or a missing or damaged
+  marker with different content keep both versions and require an explicit
+  choice; nothing is overwritten silently.
+- **Snapshot retention**: the panel shows total disk space used and marks
+  protected snapshots (before a restore, or imported) and unverified ones.
+  Retention is configured in **Settings → Saves** (maximum count and age). The
+  newest verified snapshot is always kept; protected, imported, damaged and
+  unverified snapshots are never pruned automatically. Cleanup is transactional
+  and restores snapshots if it is interrupted.
 
 A local game still gets the Ludusavi card. The cloud card explains that a GOG or
 Epic installation is required.

@@ -14,11 +14,10 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 pub(super) fn mod_client() -> Result<Client, String> {
-    Client::builder()
-        .user_agent(crate::artwork::user_agent())
-        .timeout(Duration::from_secs(25))
-        .build()
-        .map_err(|error| error.to_string())
+    Ok(crate::net::public_client(
+        Duration::from_secs(25),
+        &crate::artwork::user_agent(),
+    ))
 }
 
 pub(super) fn normalize_version_number(value: &str) -> String {
@@ -299,6 +298,7 @@ pub(super) fn install_thunderstore_dependencies(game: &Game, item: &ModItem) {
 /// conservant son état activé ou désactivé.
 pub fn apply_update(game: &Game, mod_id: &str, nexus_key: &str) -> Result<InstalledMod, String> {
     let root = mods_root(game)?;
+    super::recover_pending_root(&root)?;
     let id = safe_mod_id(mod_id);
     let text = std::fs::read_to_string(manifest_path(&root, &id))
         .map_err(|_| "Ce mod n'est pas installé par Quark.".to_string())?;
