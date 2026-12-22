@@ -6,6 +6,7 @@ mygames
 store
 settings-appearance
 settings-defaults
+game-settings
 add-dialog
 bigpicture
 empty-library
