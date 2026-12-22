@@ -23,6 +23,13 @@ tested with `cargo test`. The Tauri crate exposes the core through
    starts the process and registers the session.
 5. `stop_game` ends the process, records playtime and runs session cleanup.
 
+For tests only, `GOGDL_QUARKED_TEST_ENDPOINTS` points `gogdl` to a JSON file of
+loopback HTTP endpoint overrides (`http://127.0.0.1:<port>`,
+`http://localhost:<port>` or `http://[::1]:<port>`); any other address is
+refused before a request, and redirects to non-local hosts are refused. Quark's
+end-to-end GOG cloud test (`tests/gog_cloud_e2e.rs`) uses it with a local fake
+server.
+
 ## Settings inheritance
 
 Global defaults are copied into a game when it is added (`default_args`,
