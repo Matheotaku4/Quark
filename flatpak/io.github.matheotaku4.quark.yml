@@ -34,5 +34,5 @@ modules:
     sources:
       - type: git
         url: https://github.com/Matheotaku4/Quark.git
-        commit: 00c7a4e1a74a898249c7675ba3d9d094d2224ad5
+        commit: 62d030bd46815f1beddc046b5782a34ee8f439ac
       - cargo-sources.json
