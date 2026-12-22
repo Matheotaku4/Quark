@@ -44,10 +44,10 @@ reportés sont documentés.
 | --- | --- |
 | `cargo fmt --all --check` | vert |
 | `cargo clippy --all-targets --locked -- -D warnings` (cœur) | vert |
-| `cargo test --locked` (cœur) | 635 unitaires + 2 `critical_flows` + 6 `gog_cloud_e2e`, 0 échec, 5 ignorés (dont test réseau réel) |
+| `cargo test --locked` (cœur) | 636 unitaires + 2 `critical_flows` + 6 `gog_cloud_e2e`, 0 échec, 5 ignorés (dont test réseau réel) |
 | `cargo fmt --manifest-path quark-tauri/Cargo.toml --check` | vert |
 | `cargo clippy --manifest-path quark-tauri/Cargo.toml --all-targets --locked -- -D warnings` | vert |
-| `cargo test --locked --manifest-path quark-tauri/Cargo.toml` | 47 unitaires + 1 test de sécurité, 0 échec |
+| `cargo test --locked --manifest-path quark-tauri/Cargo.toml` | 48 unitaires + 1 test de sécurité, 0 échec |
 | `QUARK_TEST_GOGDL=.quark-toolchain/release-v0.1.1/gogdl-quarked-linux-x86_64 cargo test --locked gog_cloud` | 6/6 verts avec le vrai binaire gogdl (SHA-256 vérifié) |
 | `cargo deny check` | vert (advisories, bans, licences, sources) |
 | `./tools/check-version.sh` | vert (`Version alignée : 3.7.0`) |
@@ -99,3 +99,26 @@ physique ; ils restent ceux de `docs/verification/3.4.2/README.md` et
 | AppImage (`APPIMAGE_EXTRACT_AND_RUN=1 --version`) | `Quark 3.7.0` |
 | Flatpak | version vérifiée par l'étape `flatpak run io.github.matheotaku4.quark --version` du workflow `release` ; localement : SHA-256 et signature minisign valides, pas de runtime Flatpak installé |
 | AUR `quark-bin` | sommes mises à jour depuis l'archive publiée (`e1da6afc10ef9c6c07bfe077906248c02aeb0870b7d750a3f5345b58d622a90a`) ; paquet non publié sur l'AUR |
+| CI sur `4a83d23` (commit de mise à jour AUR/vérification) | Rust, flatpak, visual et perf verts au moment du contrôle |
+
+## Suivi sur `main` après l'audit final
+
+L'audit final demandé après la publication a relevé trois écarts corrigés
+ensuite sur `main`, sans modification du tag `v3.7.0` ni des artefacts publiés :
+
+- `read_limited` utilise un tampon partagé plafonné à 64 Kio (plus de copies
+  accumulées dans un canal non borné), avec test « script trop bavard » existant.
+- `gog_pre_snapshot` renvoie une erreur si l'instantané échoue ; les synchros
+  manuelle, de fond et avant lancement sont annulées, avec test Tauri
+  `un_instantane_gog_impossible_bloque_la_synchro`.
+- `sync_prelaunch` n'attend le verrou de sauvegarde qu'une seconde au plus et
+  garde le délai total de 45 s, avec test
+  `la_synchro_avant_lancement_n_attend_pas_un_verrou_occupe`.
+
+Contrôles après ces correctifs : `cargo fmt --all --check`, clippy cœur et Tauri
+avec `-D warnings`, `cargo test --locked` (636 unitaires + 2 `critical_flows` +
+6 `gog_cloud_e2e`), `QUARK_TEST_GOGDL=… cargo test --locked gog_cloud` (6/6),
+`cargo test --locked --manifest-path quark-tauri/Cargo.toml` (48 unitaires + 1
+sécurité), `node --test ui-tests/*.test.mjs` (126/126), `check-version.sh` et
+`check-flatpak.sh` : tous verts. Ces correctifs ne sont pas dans les binaires
+`v3.7.0` publiés.

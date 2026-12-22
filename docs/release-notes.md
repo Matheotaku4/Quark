@@ -1,4 +1,4 @@
-# Quark 3.7.0 — Stabilisation : fiabilité des sauvegardes, récupération et sécurité
+# Quark 3.7.0 — Stabilisation: safer saves, recovery and security
 
 <!-- release-gallery:start -->
 <!-- release-gallery:end -->
@@ -15,14 +15,17 @@ configurations, profiles, extension caches and save folders remain compatible.
 - **Atomic cloud snapshot restore.** Restoring a snapshot now prepares a full
   copy in a temporary folder, renames the current save folder to a backup,
   renames the prepared copy into place, and rolls back if the second rename
-  fails. The backup and staging folders are removed after success; no
-  `.quark-restore-*` folder is left behind.
+  fails. The backup and staging folders are removed after success; if removing
+  the backup fails, the failure is logged and the copy is kept. No
+  `.quark-restore-*` folder remains after a normal successful restore.
 - **Serialised save operations.** Cloud syncs and snapshot restores share one
   operation lock, so a restore can no longer race a sync writing to the same
   save folder.
 - **GOG snapshots before download.** Every GOG sync that can download
   (manual sync, background sync, sync after install and pre-launch sync) takes
-  a local snapshot first and reports it in the cloud journal and sync DTO.
+  a local snapshot first and reports it in the cloud journal and sync DTO. A
+  post-release fix on `main` (after the `v3.7.0` tag) cancels the sync when
+  the snapshot cannot be created.
 - **Interrupted installs recovered at startup.** On launch, store installs left
   in `Installing`, `Queued`, `Updating` or `Repairing` state are checked: a
   complete folder becomes `Installed`, an incomplete one becomes
@@ -77,7 +80,8 @@ configurations, profiles, extension caches and save folders remain compatible.
   Metadata provider cover URLs are validated with the same rules.
 - **No environment secrets in profiles.** Exported `default_env` and launch
   profile entries whose names contain `TOKEN`, `SECRET`, `PASSWORD`, `PASSWD`,
-  `API_KEY`, `APIKEY`, `CREDENTIAL`, `PRIVATE_KEY` or `AUTH` are filtered out.
+  `API_KEY`, `APIKEY`, `CREDENTIAL` or `PRIVATE_KEY`, and names equal to `AUTH`,
+  starting with `AUTH_` or ending with `_AUTH`, are filtered out.
   Profile import already restores local secrets and rejects dangerous
   variables.
 - **GOG target validation.** Save paths passed to `gogdl` must be absolute,

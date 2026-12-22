@@ -223,7 +223,39 @@ pub fn sync(
 /// dossier de sauvegarde ne doivent pas s'entrecroiser.
 static SYNC_OPERATION_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-pub fn sync_with(
+/// Attente du verrou de sauvegarde. `None` attend sans limite ; `Some(délai)`
+/// abandonne avec un message lisible pour ne pas bloquer un lancement.
+fn acquire_sync_lock(
+    limit: Option<Duration>,
+) -> Result<std::sync::MutexGuard<'static, ()>, String> {
+    match limit {
+        None => Ok(SYNC_OPERATION_LOCK
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())),
+        Some(limit) => {
+            let started = std::time::Instant::now();
+            loop {
+                match SYNC_OPERATION_LOCK.try_lock() {
+                    Ok(guard) => return Ok(guard),
+                    Err(std::sync::TryLockError::Poisoned(poison)) => {
+                        return Ok(poison.into_inner());
+                    }
+                    Err(std::sync::TryLockError::WouldBlock) => {
+                        if started.elapsed() >= limit {
+                            return Err(
+                                "une autre synchronisation de sauvegarde est déjà en cours"
+                                    .to_string(),
+                            );
+                        }
+                        std::thread::sleep(Duration::from_millis(25));
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn sync_provider(
     record: &ProviderGame,
     save_path: Option<&Path>,
     timestamp: Option<i64>,
@@ -231,9 +263,6 @@ pub fn sync_with(
     direction: SyncDirection,
     timeout: Duration,
 ) -> Result<SyncReport, String> {
-    let _operation = SYNC_OPERATION_LOCK
-        .lock()
-        .unwrap_or_else(|poison| poison.into_inner());
     match record.key.provider {
         Provider::Epic => sync_epic(record, save_path, wine_prefix, direction, timeout),
         Provider::Gog => sync_gog(record, save_path, timestamp, direction, timeout),
@@ -242,6 +271,49 @@ pub fn sync_with(
         }
         Provider::Itch => Err("itch.io ne fournit pas de sauvegarde cloud".to_string()),
     }
+}
+
+pub fn sync_with(
+    record: &ProviderGame,
+    save_path: Option<&Path>,
+    timestamp: Option<i64>,
+    wine_prefix: Option<&Path>,
+    direction: SyncDirection,
+    timeout: Duration,
+) -> Result<SyncReport, String> {
+    let _operation = acquire_sync_lock(None)?;
+    sync_provider(
+        record,
+        save_path,
+        timestamp,
+        wine_prefix,
+        direction,
+        timeout,
+    )
+}
+
+/// Synchro descendante avant lancement : le verrou n'est attendu qu'une seconde
+/// au plus, puis le délai total reste celui de l'appelant.
+pub fn sync_prelaunch(
+    record: &ProviderGame,
+    save_path: Option<&Path>,
+    timestamp: Option<i64>,
+    wine_prefix: Option<&Path>,
+    timeout: Duration,
+) -> Result<SyncReport, String> {
+    let started = std::time::Instant::now();
+    let _operation = acquire_sync_lock(Some(Duration::from_secs(1)))?;
+    let remaining = timeout
+        .saturating_sub(started.elapsed())
+        .max(Duration::from_millis(1));
+    sync_provider(
+        record,
+        save_path,
+        timestamp,
+        wine_prefix,
+        SyncDirection::DownloadOnly,
+        remaining,
+    )
 }
 
 /// Dossier à mettre dans `WINEPREFIX` : celui qui contient `user.reg`, ou le
@@ -1527,6 +1599,23 @@ mod tests {
         assert!(restored.is_dir());
         assert_eq!(std::fs::read(saves.join("slot.sav")).unwrap(), b"avant");
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn la_synchro_avant_lancement_n_attend_pas_un_verrou_occupe() {
+        let record = provider_record(Provider::Gog, "Jeu", "123");
+        let guard = SYNC_OPERATION_LOCK
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let started = std::time::Instant::now();
+        let error = sync_prelaunch(&record, None, None, None, PRELAUNCH_TIMEOUT).unwrap_err();
+        assert!(error.contains("déjà en cours"), "{error}");
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "la synchro avant lancement a attendu trop longtemps : {:?}",
+            started.elapsed()
+        );
+        drop(guard);
     }
 
     #[test]

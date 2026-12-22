@@ -202,8 +202,8 @@ pub fn run_pre_launch_script_with_timeout(game: &Game, timeout: Duration) -> Vec
         if started.elapsed() >= timeout {
             timed_out = true;
             signal_group(pid, libc::SIGTERM);
-            let grace = Instant::now();
-            while grace.elapsed() < Duration::from_secs(2) {
+            let shutdown = Instant::now();
+            while shutdown.elapsed() < Duration::from_secs(2) {
                 match child.try_wait() {
                     Ok(Some(status)) => {
                         return finish_script(Some(status), timed_out, timeout, out, err);
@@ -234,8 +234,8 @@ fn finish_script(
     status: Option<std::process::ExitStatus>,
     timed_out: bool,
     timeout: Duration,
-    out: Option<std::sync::mpsc::Receiver<Vec<u8>>>,
-    err: Option<std::sync::mpsc::Receiver<Vec<u8>>>,
+    out: Option<ScriptOutput>,
+    err: Option<ScriptOutput>,
 ) -> Vec<String> {
     let mut lines = vec![if timed_out {
         format!(
@@ -262,12 +262,8 @@ fn finish_script(
         // script : on récupère la dernière sortie disponible sans attendre sa
         // fin, puis on laisse le lecteur se terminer seul.
         let grace = Duration::from_millis(300);
-        if let Some(rx) = out {
-            stdout = drain_script_output(&rx, grace);
-        }
-        if let Some(rx) = err {
-            stderr = drain_script_output(&rx, grace);
-        }
+        stdout = drain_script_output(out, grace);
+        stderr = drain_script_output(err, grace);
     }
     let mut output = stdout;
     output.extend_from_slice(&stderr);
@@ -285,46 +281,54 @@ fn finish_script(
     lines
 }
 
+/// Sortie bornée d'un script : un tampon partagé de 64 Kio au plus et un
+/// signal de fin. Aucune copie n'est accumulée pendant la lecture, même pour
+/// un script très bavard.
+struct ScriptOutput {
+    bytes: Arc<Mutex<Vec<u8>>>,
+    done: std::sync::mpsc::Receiver<()>,
+}
+
 /// Lit un flux sans jamais bloquer l'enfant : tout est consommé, seuls les
-/// premiers octets sont conservés. Chaque lecture publie une copie de ce qui
-/// est déjà disponible pour qu'une sortie partielle reste lisible même si un
-/// descendant garde le tube ouvert.
-fn read_limited(mut pipe: impl Read + Send + 'static) -> std::sync::mpsc::Receiver<Vec<u8>> {
-    let (tx, rx) = std::sync::mpsc::channel();
+/// premiers octets sont conservés.
+fn read_limited(mut pipe: impl Read + Send + 'static) -> ScriptOutput {
+    let bytes = Arc::new(Mutex::new(Vec::new()));
+    let shared = bytes.clone();
+    let (done, finished) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let mut kept = Vec::new();
         let mut buffer = [0u8; 8192];
         loop {
             match pipe.read(&mut buffer) {
                 Ok(0) => break,
                 Ok(read) => {
-                    if kept.len() < PRE_LAUNCH_OUTPUT_LIMIT {
+                    if let Ok(mut kept) = shared.lock()
+                        && kept.len() < PRE_LAUNCH_OUTPUT_LIMIT
+                    {
                         let room = PRE_LAUNCH_OUTPUT_LIMIT - kept.len();
                         kept.extend_from_slice(&buffer[..read.min(room)]);
                     }
-                    let _ = tx.send(kept.clone());
                 }
                 Err(_) => break,
             }
         }
+        let _ = done.send(());
     });
-    rx
+    ScriptOutput {
+        bytes,
+        done: finished,
+    }
 }
 
-fn drain_script_output(rx: &std::sync::mpsc::Receiver<Vec<u8>>, grace: Duration) -> Vec<u8> {
-    let deadline = Instant::now() + grace;
-    let mut latest = Vec::new();
-    loop {
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
-            break;
-        }
-        match rx.recv_timeout(remaining) {
-            Ok(bytes) => latest = bytes,
-            Err(_) => break,
-        }
-    }
-    latest
+fn drain_script_output(output: Option<ScriptOutput>, grace: Duration) -> Vec<u8> {
+    let Some(output) = output else {
+        return Vec::new();
+    };
+    let _ = output.done.recv_timeout(grace);
+    output
+        .bytes
+        .lock()
+        .map(|kept| kept.clone())
+        .unwrap_or_default()
 }
 
 fn signal_group(pid: i32, signal: i32) {
@@ -1097,15 +1101,19 @@ mod tests {
 
     #[test]
     fn un_script_en_delai_ne_bloque_pas_sur_ses_lecteurs() {
-        let (_out_tx, out_rx) = std::sync::mpsc::channel();
-        let (_err_tx, err_rx) = std::sync::mpsc::channel();
+        let (_out_tx, out_done) = std::sync::mpsc::channel();
+        let (_err_tx, err_done) = std::sync::mpsc::channel();
+        let stream = |done| ScriptOutput {
+            bytes: Arc::new(Mutex::new(Vec::new())),
+            done,
+        };
         let started = Instant::now();
         let lines = finish_script(
             None,
             true,
             Duration::from_secs(1),
-            Some(out_rx),
-            Some(err_rx),
+            Some(stream(out_done)),
+            Some(stream(err_done)),
         );
         assert!(
             started.elapsed() < Duration::from_secs(1),
