@@ -31,7 +31,8 @@ nouvelle fonction visible.
   `QUARK_TEST_GOGDL=… cargo test --locked gog_cloud`. `CONTRIBUTING.md`
   documente la commande et l'origine du binaire ; `ARCHITECTURE.md` rappelle
   que `GOGDL_QUARKED_TEST_ENDPOINTS` est réservée aux tests et limitée à la
-  boucle locale.
+  boucle locale. Les six langues de la fenêtre Nouveautés annoncent la
+  version 3.6.3.
 
 ## Couverture du cloud GOG
 

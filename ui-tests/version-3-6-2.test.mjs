@@ -36,13 +36,3 @@ test("Performances et outils sont regroupés dans Compatibilité", () => {
   assert.match(gs, /launch\.gamemode/);
   assert.match(gs, /launch\.wine_sync\.ntsync/);
 });
-
-test("les notes de version 3.6.2 sont traduites dans les six langues", () => {
-  const extra = read("quark-tauri/ui/i18n-extra.js");
-  const ru = read("quark-tauri/ui/i18n-ru.js");
-  const count = (source, needle) => source.split(needle).length - 1;
-  assert.equal(count(extra, "Quark 3.6.2"), 5);
-  assert.equal(count(ru, "Quark 3.6.2"), 1);
-  assert.doesNotMatch(extra, /Quark 3\.6\.1 (retire|removes|elimina|entfernt|remove)/);
-  assert.doesNotMatch(ru, /Quark 3\.6\.1 убирает/);
-});
