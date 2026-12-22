@@ -64,7 +64,7 @@ protections. Search results open in your browser.
 - **[`deny.toml`](deny.toml)**: advisories, allowed licences and allowed
   sources for Cargo dependencies.
 - **[`docs/unsafe-audit.md`](docs/unsafe-audit.md)**: inventory and invariants
-  of `unsafe` blocks (document dated 2.5.0).
+  of every `unsafe` block.
 - **[`ui-tests/`](ui-tests/)**: Node tests for the browser UI
   (`node --test ui-tests/*.test.mjs`) with reference captures in
   `ui-tests/reference/ui/`.
@@ -86,8 +86,9 @@ protections. Search results open in your browser.
 **Status.** The README, wiki and release notes describe the current **3.6.x**
 releases; the latest is **3.6.2**. Some files under `docs/` are older records
 kept for history: `docs/roadmap-2.3.md`, `docs/comparison-irori-heronite.md`
-(Quark 2.4.0), `docs/superpowers/` (2.x plans and specs), `docs/unsafe-audit.md`
-(inventory dated 2.5.0) and older notes in `docs/verification/`.
+(Quark 2.4.0) and `docs/superpowers/` (2.x plans and specs).
+`docs/verification/` keeps one verification record per release, from 2.2.5 to
+3.6.2.
 
 **Third-party scope.** Quark hosts no game content. Store catalogues, artwork,
 metadata, mod archives and site search results come from third-party services
