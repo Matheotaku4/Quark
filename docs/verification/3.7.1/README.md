@@ -57,11 +57,11 @@ et ses constats ont été traités avant le commit de version.
 | `cargo deny check` | vert (advisories, bans, licences, sources) |
 | `./tools/check-version.sh` | vert (`Version alignée : 3.7.1`) |
 | `node --test ui-tests/*.test.mjs` | 129 réussis, 0 échec |
-| `./tools/check-flatpak.sh` | à compléter après épinglage du manifeste |
-| Build de production Tauri | à compléter |
-| CI GitHub Actions sur le commit épinglé et tagué | à compléter après publication |
-| Release GitHub `v3.7.1` et artefacts | à compléter après publication |
-| AUR `quark-bin` | sommes à mettre à jour après publication de l'archive |
+| `./tools/check-flatpak.sh` | vert après épinglage sur `c8e92b1` (manifeste, sources Cargo, metainfo, desktop, icône cohérents ; `desktop-file-validate`, `appstreamcli` et `flatpak-builder-lint` absents localement, vérifiés par le workflow CI `flatpak`) |
+| Build de production Tauri (`cargo build --release --locked --manifest-path quark-tauri/Cargo.toml`) | vert en 4 min 41 s ; binaire `--version` → `Quark 3.7.1` |
+| CI GitHub Actions sur `7968851` (commit épinglé et tagué) | Rust (msrv, build, test), flatpak, visual, perf, wiki et pages : tous verts ; le job `build` de Rust a exécuté le vrai gogdl |
+| Release GitHub `v3.7.1` et artefacts | publiée, 12 assets, vérifiés ci-dessous |
+| AUR `quark-bin` | sommes mises à jour depuis l'archive publiée (`adacd7005963f6bedc5fa393d40e0d90041d18fe87b2fa9faff05eac7edc73c0`) ; paquet non publié sur l'AUR |
 
 ## Scénarios de résistance couverts par les tests
 
@@ -103,5 +103,15 @@ physique.
 
 ## Contrôles après publication
 
-À compléter après le commit, le tag, la CI, le build de production et la
-release `v3.7.1`.
+| Contrôle | Résultat |
+| --- | --- |
+| Workflow `release` sur `v3.7.1` | run `51184630458` vert : jobs `test` et `build` réussis (compilation, AppImage, `.deb`, Flatpak, signatures, publication), https://github.com/Matheotaku4/Quark/actions/runs/51184630458 |
+| Release GitHub `v3.7.1` | publiée le 2026-12-22 à 22:39:54 UTC, non brouillon, non pré-release, 12 assets, https://github.com/Matheotaku4/Quark/releases/tag/v3.7.1 |
+| `sha256sum -c *.sha256` | 4/4 OK (archive, AppImage, `.deb`, Flatpak) |
+| Signatures minisign (vérifiées avec `quark::update::verify_signature` et `assets/minisign.pub`) | 4/4 OK |
+| Archive `.tar.gz` extraite, `quark --version` | `Quark 3.7.1` |
+| `.deb` : `Package: quark`, `Version: 3.7.1`, `Architecture: amd64` ; binaire extrait `--version` | `Quark 3.7.1` |
+| AppImage (`APPIMAGE_EXTRACT_AND_RUN=1 --version`) | `Quark 3.7.1` |
+| Flatpak | version vérifiée par l'étape `flatpak run io.github.matheotaku4.quark --version` du workflow `release` ; localement : SHA-256 et signature minisign valides, pas de runtime Flatpak installé |
+| AUR `quark-bin` | `pkgver=3.7.1`, sommes de l'archive publiée et de `LICENSE` mises à jour par `tools/update-aur-checksums.sh 3.7.1` ; `tools/check-version.sh` vert ; paquet non publié sur l'AUR |
+| CI sur `7968851` après publication | Rust, flatpak, visual, perf, wiki et pages verts ; release verte |
