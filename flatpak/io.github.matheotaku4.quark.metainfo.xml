@@ -68,6 +68,18 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="3.7.0" date="2026-12-22">
+      <url type="details">https://github.com/Matheotaku4/Quark/releases/tag/v3.7.0</url>
+      <description>
+        <p>Quark 3.7.0 is a stabilisation release focused on data safety, recovery and security.</p>
+        <ul>
+          <li>Make cloud save restores atomic and serialise sync and restore operations.</li>
+          <li>Snapshot GOG saves before downloads and recover interrupted installs at startup.</li>
+          <li>Harden download URLs, CSP, profiles, credentials, registry and manifest writes.</li>
+          <li>Add regression tests for saves, migrations, updates, processes and security.</li>
+        </ul>
+      </description>
+    </release>
     <release version="3.6.3" date="2026-12-22">
       <url type="details">https://github.com/Matheotaku4/Quark/releases/tag/v3.6.3</url>
       <description>

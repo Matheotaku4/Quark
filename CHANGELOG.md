@@ -3,6 +3,96 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [3.7.0] - 2026-12-22
+
+Version de stabilisation : aucune nouvelle fonctionnalité visible, priorité à
+la préservation des sauvegardes, à la récupération et à la sécurité.
+
+### Corrigé
+
+- **Restauration d'instantané atomique.** Le dossier cible est échangé par
+  renommage avec un dossier préparé, avec remise en état si le remplacement
+  échoue ; le dossier temporaire est nettoyé et aucun résidu `.quark-restore-*`
+  ne reste après une restauration réussie.
+- **Synchros et restaurations sérialisées.** Un verrou commun empêche une
+  synchro et une restauration d'écrire le même dossier de sauvegarde en même
+  temps.
+- **Instantané GOG avant téléchargement.** GOG crée désormais un instantané
+  local avant toute synchro pouvant télécharger (manuelle, de fond, après
+  installation et avant lancement), avec journal et DTO.
+- **Installations interrompues.** `recover_interrupted_installs` est appelé au
+  démarrage de l'application : un jeu resté « Installation… » après un crash
+  redevient installé s'il est complet, sinon téléchargeable.
+- **Secrets API.** `save()` propage maintenant une erreur si `credentials.json`
+  ne peut pas être écrit ; une migration ne vide les champs en mémoire qu'après
+  une écriture réussie et un fichier corrompu n'est plus écrasé.
+- **Script avant lancement.** La sortie est récupérée sans attendre un
+  descendant qui garde les tubes ouverts, et le groupe résiduel est arrêté ;
+  les scripts et l'installateur ne bloquent plus le lancement.
+- **PID Ludusavi obsolète.** L'ancien `game.pid` est supprimé avant chaque
+  lancement enveloppé pour ne jamais viser un ancien groupe de processus.
+- **Migrations.** La migration `save_root` est idempotente ; la sauvegarde avant
+  migration d'héritage porte un nom unique, des droits `0600` et la migration
+  n'est pas validée si la copie échoue.
+- **Profils.** Somme des sessions saturante, lecture bornée refusant les
+  périphériques, écriture atomique et privée du profil et du paquet, export
+  filtrant les variables d'environnement sensibles (`TOKEN`, `SECRET`,
+  `PASSWORD`, `API_KEY`, `AUTH`, `CREDENTIAL`).
+- **Mise à jour.** L'hôte de téléchargement exige HTTPS sans identifiants ni
+  port personnalisé ; le rollback renomme la sauvegarde directement sans
+  supprimer d'abord la cible ; la vérification `--version` est bornée à 10 s.
+- **Métadonnées et caches.** Registre Epic illisible refusé au lieu d'être
+  remplacé, écriture sérialisée avec temporaire unique et `fsync` ; manifeste
+  `goggame-<id>.info` atomique ; cache d'extensions avec temporaire unique ;
+  `patch_game_raw` refuse de changer l'identifiant du jeu.
+- **Divers.** `open_url` récolte `xdg-open` ; CSP avec `object-src 'none'`,
+  `base-uri 'self'`, `frame-ancestors 'none'` et `form-action 'none'`.
+
+### Sécurité
+
+- **Validation des URL publiques.** Normalisation du point final, refus des noms
+  à un seul label et des suffixes locaux (`.local`, `.lan`, `.internal`,
+  `.home`, `.home.arpa`), refus des plages IPv4/IPv6 multicast, réservées et de
+  documentation ; validation des URL de couverture des fournisseurs.
+- **Profils sans secrets.** Les variables d'environnement sensibles ne sont
+  plus exportées, même si l'utilisateur les avait saisies dans Quark.
+- **Cible GOG.** Chemin absolu, canonique et hors cibles sensibles avant
+  d'appeler `gogdl`.
+- **CSP et permissions.** CSP plus stricte, toujours sans script inline.
+
+### Stabilité
+
+- **Écritures atomiques.** Instantanés restaurés, profils, paquet de migration,
+  manifeste GOG, registre Epic et cache d'extensions.
+- **Processus enfants.** Arrêt du groupe résiduel et drainage borné des tubes
+  pour l'installateur, les scripts avant lancement et les commandes
+  fournisseur ; vérification de version tuée après 10 s.
+- **Bordures mémoire.** Lecture des profils limitée à un fichier régulier de
+  taille plafonnée ; sommes de sessions sans débordement.
+
+### Compatibilité
+
+- Les formats de configuration, de bibliothèque, de profil, d'instantané et
+  de cache existants restent lisibles ; aucune migration destructive n'est
+  ajoutée. Le champ hérité `save_backup_dir` est vidé après reprise.
+- Les migrations et l'export de profil 3.6.x se réimportent sans perte de
+  statut, de temps de jeu ou de réglages.
+
+### Performances
+
+- Aucune optimisation de performance dédiée dans cette version. Les garde-fous
+  ajoutés (bornes de lecture, drainage des tubes, délai de vérification) ne
+  modifient pas le chemin nominal.
+
+### Tests
+
+- Nouveaux tests de régression : restauration sans résidu, verrou de synchro,
+  cible GOG, instantané GOG, récupération d'installation, migration des secrets,
+  idempotence de `save_root`, débordement et écriture privée des profils,
+  variables sensibles, hôte de mise à jour, délai de version, registre Epic,
+  PID obsolète, descendants retenant les tubes, couverture locale, cache
+  d'extensions, manifeste GOG et identifiant de jeu.
+
 ## [3.6.3] - 2026-12-22
 
 ### Tests

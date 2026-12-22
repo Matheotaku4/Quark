@@ -183,6 +183,13 @@ fn touched_inheritance_keys(patch: &Value) -> Vec<String> {
     keys
 }
 
+fn ensure_patch_id(id: &str, next: &Game) -> Result<(), String> {
+    if next.id != id {
+        return Err("L'identifiant du jeu ne peut pas être modifié.".to_string());
+    }
+    Ok(())
+}
+
 fn patch_game_value(state: &AppState, id: &str, patch: Value) -> Result<GameDto, String> {
     let mut library = lock(&state.library);
     let settings = library.settings.clone();
@@ -196,6 +203,7 @@ fn patch_game_value(state: &AppState, id: &str, patch: Value) -> Result<GameDto,
     merge(&mut current, patch);
     let mut next: Game =
         serde_json::from_value(current).map_err(|error| format!("Réglage invalide : {error}"))?;
+    ensure_patch_id(id, &next)?;
     next.refresh_inherited_touched(&settings, &touched);
     next.normalize_installations();
     *library
@@ -271,4 +279,18 @@ pub fn save_game_settings(
     let game = patch_game_value(&state, &id, settings)?;
     let raw = game_raw_value(&state, &id)?;
     Ok(serde_json::json!({ "game": game, "settings": raw }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn l_identifiant_d_un_jeu_ne_peut_pas_etre_modifie() {
+        let mut game = Game::new("Jeu", "/bin/true");
+        game.id = "cible".to_string();
+        assert!(ensure_patch_id("cible", &game).is_ok());
+        game.id = "autre".to_string();
+        assert!(ensure_patch_id("cible", &game).is_err());
+    }
 }

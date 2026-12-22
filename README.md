@@ -11,7 +11,7 @@ libraries in one place, launches Windows games through Proton or umu-launcher,
 and imports installed Steam games from local Steam libraries without a Steam
 account or Web API key.
 
-**Version 3.6.3** · **Linux x86_64** · **MIT licence** ·
+**Version 3.7.0** · **Linux x86_64** · **MIT licence** ·
 [Website](https://matheotaku4.github.io/Quark/) ·
 [Wiki](https://github.com/Matheotaku4/Quark/wiki)
 
@@ -26,8 +26,8 @@ Flatpak listing). Screenshots use English and Steam artwork.*
 
 | Format | How |
 | --- | --- |
-| **Flatpak** | Download `quark-3.6.3-linux-x86_64.flatpak` and its `.sha256` from the [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then run `flatpak install --user ./quark-3.6.3-linux-x86_64.flatpak` and `flatpak run io.github.matheotaku4.quark`. Updates go through `flatpak update`. |
-| **Binary** | `quark-3.6.3-linux-x86_64.tar.gz`, `.AppImage` or `.deb`, each with `.sha256` and `.minisig` files. Verify with `sha256sum -c` and `minisign -Vm <file> -p minisign.pub` (the public key is [`assets/minisign.pub`](assets/minisign.pub); commands in [wiki/Installation.md](wiki/Installation.md)), then run the binary or install the package. In-app updates cover the archive and the AppImage. |
+| **Flatpak** | Download `quark-3.7.0-linux-x86_64.flatpak` and its `.sha256` from the [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then run `flatpak install --user ./quark-3.7.0-linux-x86_64.flatpak` and `flatpak run io.github.matheotaku4.quark`. Updates go through `flatpak update`. |
+| **Binary** | `quark-3.7.0-linux-x86_64.tar.gz`, `.AppImage` or `.deb`, each with `.sha256` and `.minisig` files. Verify with `sha256sum -c` and `minisign -Vm <file> -p minisign.pub` (the public key is [`assets/minisign.pub`](assets/minisign.pub); commands in [wiki/Installation.md](wiki/Installation.md)), then run the binary or install the package. In-app updates cover the archive and the AppImage. |
 | **AUR (`quark-bin`)** | Arch recipe in [`packaging/aur/quark-bin/`](packaging/aur/quark-bin/PKGBUILD): run `makepkg -si` in that folder. The package is not published on the AUR yet. |
 
 Quark needs Linux x86_64, WebKitGTK 4.1, GTK 3 and X11 or Wayland. It needs no
@@ -37,18 +37,21 @@ the `.deb` if a game does not start inside the sandbox.
 Full commands for every format, updates, build from source and uninstall:
 [wiki/Installation.md](wiki/Installation.md).
 
-## What's new in 3.6.3
+## What's new in 3.7.0
 
-- **GOG cloud end-to-end test.** The real `gogdl` binary (gogdl-quarked 0.1.1)
-  runs against a local fake GOG server: first download, upload, conflict,
-  download-only before launch, timeout and expired session.
-- **Game settings capture.** A reference screenshot covers the game settings
-  dialog on the **Compatibility** tab (Proton, performance and tools).
-- **Safer test endpoints.** gogdl-quarked 0.1.1 limits
-  `GOGDL_QUARKED_TEST_ENDPOINTS` to loopback HTTP and refuses non-local
-  addresses and redirects.
-- **From 3.6.2.** In game settings live in **Game defaults** and **Performance
-  & Tools** is inside **Compatibility**.
+- **Safer saves.** Cloud snapshot restores swap folders atomically, syncs and
+  restores are serialised, and GOG creates a local snapshot before any download
+  (manual, background, after install and before launch).
+- **Recovery.** Interrupted store installs are recovered at startup, stale
+  Ludusavi PID files are cleared before launch, and pre-launch scripts no
+  longer hang on descendants that keep their pipes open.
+- **Security and data integrity.** Public URL and cover validation, CSP
+  restrictions, stricter update host checks, bounded profile reads with atomic
+  private writes, secret-free profile exports, credentials errors surfaced,
+  and atomic GOG/Epic metadata writes.
+- **Compatibility.** Existing configurations, profiles, extensions and saves
+  keep their formats; the legacy save folder migration is now idempotent and
+  guarded by a unique private backup.
 
 ## Key features
 
@@ -92,17 +95,17 @@ protections. Search results open in your browser.
 | --- | --- |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | The two Rust crates, data flow, settings inheritance and files. |
 | [wiki/Home.md](wiki/Home.md) | User guide: installation, library, stores, Proton and Wine options, themes, achievements, settings, troubleshooting. |
-| [CHANGELOG.md](CHANGELOG.md) | Release history from 2.x to 3.6.3, in French. |
+| [CHANGELOG.md](CHANGELOG.md) | Release history from 2.x to 3.7.0, in French. |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Build commands, checks, UI rules and release steps. |
 | [SECURITY.md](SECURITY.md) | Vulnerability reporting, security measures and scope, in French. |
 | [docs/release-notes.md](docs/release-notes.md) | Notes of the current release, in English. |
 
-**Status.** The README, wiki and release notes describe the current **3.6.x**
-releases; the latest is **3.6.3**. Some files under `docs/` are older records
+**Status.** The README, wiki and release notes describe the current **3.7.x**
+releases; the latest is **3.7.0**. Some files under `docs/` are older records
 kept for history: `docs/roadmap-2.3.md`, `docs/comparison-irori-heronite.md`
 (Quark 2.4.0) and `docs/superpowers/` (2.x plans and specs).
 `docs/verification/` keeps one verification record per release, from 2.2.5 to
-3.6.3.
+3.7.0.
 
 **Third-party scope.** Quark hosts no game content. Store catalogues, artwork,
 metadata, mod archives and site search results come from third-party services

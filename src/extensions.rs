@@ -322,8 +322,15 @@ pub fn save_cache_to(path: &Path, cache: &ExtensionCache) -> Result<(), String> 
         std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
     }
     let text = serde_json::to_string_pretty(cache).map_err(|error| error.to_string())?;
-    let tmp = path.with_extension(format!("tmp-{}", std::process::id()));
-    std::fs::write(&tmp, text).map_err(|error| error.to_string())?;
+    let tmp = path.with_extension(format!(
+        "tmp-{}-{}",
+        std::process::id(),
+        crate::config::new_id()
+    ));
+    if let Err(error) = std::fs::write(&tmp, text) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(error.to_string());
+    }
     std::fs::rename(&tmp, path).map_err(|error| {
         let _ = std::fs::remove_file(&tmp);
         error.to_string()
@@ -811,6 +818,12 @@ mod tests {
         )
         .unwrap();
         save_cache_to(&path, &cache).unwrap();
+        let files: Vec<String> = std::fs::read_dir(&root)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().to_string())
+            .collect();
+        assert_eq!(files, vec!["extensions.json".to_string()]);
         let loaded = load_cache_from(&path);
         assert_eq!(loaded.entries.len(), 1);
         assert_eq!(loaded.entries[0].manifest.id, "quark-a");

@@ -439,8 +439,22 @@ impl Library {
     /// (0600) puis recharge les secrets depuis ce fichier. Le fichier de
     /// configuration ne les contient plus : ils sont ignorés à la sérialisation.
     fn migrate_secrets(&mut self) {
-        let path = credentials_path();
-        let mut credentials = crate::providers::credentials::load(&path).unwrap_or_default();
+        self.migrate_secrets_at(&credentials_path());
+    }
+
+    /// Déplace les secrets hérités vers `credentials.json` sans jamais vider
+    /// les champs en mémoire avant une écriture réussie.
+    pub(super) fn migrate_secrets_at(&mut self, path: &std::path::Path) {
+        let mut credentials = match crate::providers::credentials::load(path) {
+            Ok(credentials) => credentials,
+            Err(_) => {
+                eprintln!(
+                    "[quark] identifiants illisibles dans {} : secrets conservés en mémoire",
+                    path.display()
+                );
+                return;
+            }
+        };
         let mut changed = false;
         for (setting, stored) in [
             (
@@ -463,25 +477,54 @@ impl Library {
             let value = setting.trim().to_string();
             if !value.is_empty() {
                 *stored = Some(value);
-                setting.clear();
                 changed = true;
             }
         }
-        if changed && crate::providers::credentials::save_atomic(&path, &credentials).is_err() {
-            eprintln!("[quark] impossible d'enregistrer les secrets dans credentials.json");
+        if changed {
+            match crate::providers::credentials::save_atomic(path, &credentials) {
+                Ok(()) => {
+                    self.settings.sgdb_api_key.clear();
+                    self.settings.rawg_api_key.clear();
+                    self.settings.igdb_client_secret.clear();
+                    self.settings.nexus_api_key.clear();
+                }
+                Err(_) => {
+                    eprintln!(
+                        "[quark] impossible d'enregistrer les secrets dans {} : ils restent en mémoire",
+                        path.display()
+                    );
+                }
+            }
         }
-        self.settings.sgdb_api_key = credentials.sgdb_api_key.unwrap_or_default();
-        self.settings.rawg_api_key = credentials.rawg_api_key.unwrap_or_default();
-        self.settings.igdb_client_secret = credentials.igdb_client_secret.unwrap_or_default();
-        self.settings.nexus_api_key = credentials.nexus_api_key.unwrap_or_default();
+        for (setting, stored) in [
+            (&mut self.settings.sgdb_api_key, &credentials.sgdb_api_key),
+            (&mut self.settings.rawg_api_key, &credentials.rawg_api_key),
+            (
+                &mut self.settings.igdb_client_secret,
+                &credentials.igdb_client_secret,
+            ),
+            (&mut self.settings.nexus_api_key, &credentials.nexus_api_key),
+        ] {
+            if setting.trim().is_empty()
+                && let Some(value) = stored
+            {
+                *setting = value.clone();
+            }
+        }
     }
 
-    fn sync_secrets(&self) {
-        let path = credentials_path();
-        let mut credentials = crate::providers::credentials::load(&path).unwrap_or_default();
+    fn sync_secrets(&self) -> Result<(), String> {
+        self.sync_secrets_at(&credentials_path())
+    }
+
+    pub(super) fn sync_secrets_at(&self, path: &std::path::Path) -> Result<(), String> {
+        let mut credentials = crate::providers::credentials::load(path)
+            .map_err(|error| format!("identifiants locaux illisibles : {error}"))?;
         if sync_credentials(&mut credentials, &self.settings) {
-            let _ = crate::providers::credentials::save_atomic(&path, &credentials);
+            crate::providers::credentials::save_atomic(path, &credentials)
+                .map_err(|error| format!("identifiants locaux non enregistrables : {error}"))?;
         }
+        Ok(())
     }
 
     /// Écrit la configuration de façon durable : fichier temporaire, `fsync`,
@@ -492,7 +535,7 @@ impl Library {
             return Err(error.clone());
         }
         self.migrate_installations();
-        self.sync_secrets();
+        self.sync_secrets()?;
         std::fs::create_dir_all(config_dir()).map_err(|e| e.to_string())?;
         let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
         let tmp = config_dir().join(format!(
@@ -614,15 +657,24 @@ impl Library {
         let path = config_path();
         if path.is_file() {
             let backup = config_dir().join(format!(
-                "config.json.bak-{}-{}",
+                "config.json.bak-{}-{}-{}",
                 env!("CARGO_PKG_VERSION"),
-                now_ts()
+                now_ts(),
+                crate::config::new_id()
             ));
             if let Err(error) = std::fs::copy(&path, &backup) {
+                // Sans sauvegarde de sécurité, la migration attends : elle sera
+                // retentee au prochain chargement sans rien modifier.
                 eprintln!(
                     "[quark] sauvegarde de configuration impossible ({}) : {error}",
                     backup.display()
                 );
+                return;
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(&backup, std::fs::Permissions::from_mode(0o600));
             }
         }
         let settings = self.settings.clone();

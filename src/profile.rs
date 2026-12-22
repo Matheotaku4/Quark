@@ -12,6 +12,7 @@ use crate::providers::Provider;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::HashSet;
+use std::io::{Read as _, Write as _};
 
 pub const PROFILE_FORMAT: &str = "quark-profile";
 pub const PROFILE_VERSION: u32 = 2;
@@ -243,17 +244,104 @@ fn neutralized_profile(profile: &LaunchProfile) -> usize {
             .count()
 }
 
+fn is_sensitive_env_name(name: &str) -> bool {
+    let upper = name.trim().to_ascii_uppercase();
+    [
+        "TOKEN",
+        "SECRET",
+        "PASSWORD",
+        "PASSWD",
+        "API_KEY",
+        "APIKEY",
+        "CREDENTIAL",
+        "PRIVATE_KEY",
+    ]
+    .iter()
+    .any(|marker| upper.contains(marker))
+        || upper == "AUTH"
+        || upper.ends_with("_AUTH")
+        || upper.starts_with("AUTH_")
+}
+
 fn portable_settings(settings: &Settings) -> Map<String, Value> {
     let Ok(Value::Object(all)) = serde_json::to_value(settings) else {
         return Map::new();
     };
-    PORTABLE_SETTINGS
+    let mut map: Map<String, Value> = PORTABLE_SETTINGS
         .iter()
         .filter_map(|key| {
             all.get(*key)
                 .map(|value| ((*key).to_string(), value.clone()))
         })
-        .collect()
+        .collect();
+    if let Some(Value::Array(values)) = map.get_mut("default_env") {
+        values.retain(|item| {
+            !item
+                .get("name")
+                .and_then(Value::as_str)
+                .is_some_and(is_sensitive_env_name)
+        });
+    }
+    map
+}
+
+fn read_bounded(path: &std::path::Path, max: usize, too_large: &str) -> Result<Vec<u8>, String> {
+    let file = std::fs::File::open(path).map_err(|error| error.to_string())?;
+    let metadata = file.metadata().map_err(|error| error.to_string())?;
+    if !metadata.is_file() {
+        return Err("Fichier invalide.".to_string());
+    }
+    if metadata.len() > max as u64 {
+        return Err(too_large.to_string());
+    }
+    let mut limited = file.take(max as u64 + 1);
+    let mut bytes = Vec::new();
+    limited
+        .read_to_end(&mut bytes)
+        .map_err(|error| error.to_string())?;
+    if bytes.len() > max {
+        return Err(too_large.to_string());
+    }
+    Ok(bytes)
+}
+
+fn open_private_temp(
+    path: &std::path::Path,
+) -> Result<(std::path::PathBuf, std::fs::File), String> {
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| std::path::Path::new("."));
+    let tmp = parent.join(format!(
+        ".{}.{}-{}.tmp",
+        path.file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("quark-profile"),
+        std::process::id(),
+        crate::config::new_id()
+    ));
+    let mut options = std::fs::OpenOptions::new();
+    options.create_new(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    let file = options.open(&tmp).map_err(|error| error.to_string())?;
+    Ok((tmp, file))
+}
+
+fn replace_private(path: &std::path::Path, tmp: &std::path::Path) -> Result<(), String> {
+    std::fs::rename(tmp, path).map_err(|error| {
+        let _ = std::fs::remove_file(tmp);
+        error.to_string()
+    })?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    }
+    Ok(())
 }
 
 fn profile_game(game: &Game) -> ProfileGame {
@@ -278,13 +366,19 @@ fn profile_game(game: &Game) -> ProfileGame {
 
 impl Profile {
     pub fn from_library(library: &Library) -> Self {
+        let mut launch_profiles = library.settings.launch_profiles.clone();
+        for profile in &mut launch_profiles {
+            profile
+                .env
+                .retain(|variable| !is_sensitive_env_name(&variable.name));
+        }
         Self {
             format: PROFILE_FORMAT.to_string(),
             version: PROFILE_VERSION,
             app_version: env!("CARGO_PKG_VERSION").to_string(),
             exported_at: now_ts(),
             settings: portable_settings(&library.settings),
-            launch_profiles: library.settings.launch_profiles.clone(),
+            launch_profiles,
             games: library.games.iter().map(profile_game).collect(),
         }
     }
@@ -317,66 +411,69 @@ impl Profile {
     }
 
     pub fn load(path: &std::path::Path) -> Result<Self, String> {
-        let metadata = std::fs::metadata(path).map_err(|error| error.to_string())?;
-        if metadata.len() > PROFILE_MAX_BYTES as u64 {
-            return Err("Profil trop volumineux.".to_string());
-        }
-        let text = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
+        let bytes = read_bounded(path, PROFILE_MAX_BYTES, "Profil trop volumineux.")?;
+        let text = String::from_utf8(bytes).map_err(|_| "Profil illisible.".to_string())?;
         Self::parse(&text)
     }
 
     pub fn write(&self, path: &std::path::Path) -> Result<(), String> {
         let text = self.to_json()?;
-        std::fs::write(path, text).map_err(|error| error.to_string())?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+        let (tmp, mut file) = open_private_temp(path)?;
+        let result = (|| -> Result<(), String> {
+            file.write_all(text.as_bytes())
+                .and_then(|()| file.sync_all())
+                .map_err(|error| error.to_string())?;
+            drop(file);
+            replace_private(path, &tmp)
+        })();
+        if result.is_err() {
+            let _ = std::fs::remove_file(&tmp);
         }
-        Ok(())
+        result
     }
 
     /// Écrit une archive de migration en un seul fichier : profil portable,
     /// rapport de diagnostic expurgé et notice d'import.
     pub fn write_bundle(&self, library: &Library, path: &std::path::Path) -> Result<(), String> {
-        use std::io::Write as _;
-
         let profile = self.to_json()?;
         let diagnostic = crate::diagnostics::DoctorReport::from_library(library).to_json()?;
         let notice = format!(
             "Quark {}\n\nCe paquet contient :\n- quark-profile.quarkprofile : reglages et donnees personnelles, sans aucun secret.\n- quark-diagnostic.json : rapport expurge (version, systeme, outils).\n\nPour migrer : Settings > Sauvegardes > Importer une migration.\n",
             env!("CARGO_PKG_VERSION")
         );
-        let file = std::fs::File::create(path).map_err(|error| error.to_string())?;
-        let mut zip = zip::ZipWriter::new(file);
-        let options = zip::write::SimpleFileOptions::default()
-            .compression_method(zip::CompressionMethod::Deflated);
-        for (name, body) in [
-            ("quark-profile.quarkprofile", profile.as_bytes()),
-            ("quark-diagnostic.json", diagnostic.as_bytes()),
-            ("README.txt", notice.as_bytes()),
-        ] {
-            zip.start_file(name, options)
-                .map_err(|error| error.to_string())?;
-            zip.write_all(body).map_err(|error| error.to_string())?;
+        let (tmp, file) = open_private_temp(path)?;
+        let result = (|| -> Result<(), String> {
+            let mut zip = zip::ZipWriter::new(file);
+            let options = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated);
+            for (name, body) in [
+                ("quark-profile.quarkprofile", profile.as_bytes()),
+                ("quark-diagnostic.json", diagnostic.as_bytes()),
+                ("README.txt", notice.as_bytes()),
+            ] {
+                zip.start_file(name, options)
+                    .map_err(|error| error.to_string())?;
+                zip.write_all(body).map_err(|error| error.to_string())?;
+            }
+            let file = zip.finish().map_err(|error| error.to_string())?;
+            file.sync_all().map_err(|error| error.to_string())?;
+            drop(file);
+            replace_private(path, &tmp)
+        })();
+        if result.is_err() {
+            let _ = std::fs::remove_file(&tmp);
         }
-        zip.finish().map_err(|error| error.to_string())?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
-        }
-        Ok(())
+        result
     }
 
     /// Lit un profil ou une archive de migration. Une archive doit contenir
     /// exactement un `*.quarkprofile` en JSON ; le diagnostic n'est pas réappliqué.
     pub fn load_bundle(path: &std::path::Path) -> Result<Self, String> {
-        let metadata = std::fs::metadata(path).map_err(|error| error.to_string())?;
-        if metadata.len() > BUNDLE_MAX_BYTES as u64 {
-            return Err("Paquet de migration trop volumineux.".to_string());
-        }
-        let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
+        let bytes = read_bounded(
+            path,
+            BUNDLE_MAX_BYTES,
+            "Paquet de migration trop volumineux.",
+        )?;
         if bytes.starts_with(b"PK\x03\x04") {
             use std::io::Read as _;
             let archive = std::io::Cursor::new(bytes);
@@ -785,7 +882,10 @@ fn apply_game(
             ImportMode::Replace => {
                 game.sessions = entry.sessions.clone();
                 game.sessions.sort_by_key(|session| session.start);
-                let total: u64 = game.sessions.iter().map(|session| session.secs).sum();
+                let total: u64 = game
+                    .sessions
+                    .iter()
+                    .fold(0u64, |total, session| total.saturating_add(session.secs));
                 game.playtime_secs = entry.playtime_secs.max(total);
                 game.last_played = entry.last_played;
             }
@@ -801,7 +901,10 @@ fn apply_game(
                     }
                 }
                 game.sessions.sort_by_key(|session| session.start);
-                let total: u64 = game.sessions.iter().map(|session| session.secs).sum();
+                let total: u64 = game
+                    .sessions
+                    .iter()
+                    .fold(0u64, |total, session| total.saturating_add(session.secs));
                 game.playtime_secs = game.playtime_secs.max(total).max(entry.playtime_secs);
                 game.last_played = match (game.last_played, entry.last_played) {
                     (Some(left), Some(right)) => Some(left.max(right)),
@@ -854,14 +957,46 @@ mod tests {
         library.settings.rawg_api_key = "rawg-secret".to_string();
         library.settings.igdb_client_secret = "igdb-secret".to_string();
         library.settings.nexus_api_key = "nexus-secret".to_string();
+        library.settings.default_env.push(EnvVar {
+            name: "GITHUB_TOKEN".to_string(),
+            value: "ghp-secret-env".to_string(),
+        });
+        library.settings.default_env.push(EnvVar {
+            name: "SAFE_VAR".to_string(),
+            value: "ok".to_string(),
+        });
+        let mut launch = LaunchProfile {
+            name: "Profil".to_string(),
+            ..Default::default()
+        };
+        launch.env.push(EnvVar {
+            name: "OPENAI_API_KEY".to_string(),
+            value: "sk-secret-env".to_string(),
+        });
+        launch.env.push(EnvVar {
+            name: "SAFE_VAR".to_string(),
+            value: "oui".to_string(),
+        });
+        library.settings.launch_profiles.push(launch);
         library
             .games
             .push(game_with_secret("Hades", "/games/hades"));
 
         let text = Profile::from_library(&library).to_json().unwrap();
-        for secret in ["sgdb-secret", "rawg-secret", "igdb-secret", "nexus-secret"] {
+        for secret in [
+            "sgdb-secret",
+            "rawg-secret",
+            "igdb-secret",
+            "nexus-secret",
+            "ghp-secret-env",
+            "sk-secret-env",
+        ] {
             assert!(!text.contains(secret), "{secret}");
         }
+        for name in ["GITHUB_TOKEN", "OPENAI_API_KEY"] {
+            assert!(!text.contains(name), "{name}");
+        }
+        assert!(text.contains("SAFE_VAR"));
         for key in [
             "sgdb_api_key",
             "rawg_api_key",
@@ -1272,6 +1407,69 @@ mod tests {
                 ("OTHER_VAR", "2"),
             ]
         );
+    }
+
+    #[test]
+    fn l_import_des_sessions_ne_deborde_pas() {
+        let mut source = Library::default();
+        let mut game = game_with_secret("Hades", "/games/hades");
+        game.sessions = vec![
+            PlaySession {
+                start: 1,
+                secs: u64::MAX,
+            },
+            PlaySession { start: 2, secs: 10 },
+        ];
+        game.playtime_secs = u64::MAX;
+        source.games.push(game);
+        let profile = Profile::from_library(&source);
+        let mut target = Library::default();
+        let mut other = game_with_secret("Hades", "/games/hades");
+        other.id = "autre".to_string();
+        target.games.push(other);
+        profile
+            .apply(
+                &mut target,
+                ImportMode::Replace,
+                ImportCategories::default(),
+            )
+            .unwrap();
+        assert_eq!(target.games[0].playtime_secs, u64::MAX);
+    }
+
+    #[test]
+    fn l_ecriture_du_profil_est_atomique_et_privee() {
+        let dir = std::env::temp_dir().join(format!(
+            "quark-profile-write-{}-{}",
+            std::process::id(),
+            now_ts()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("profil.quarkprofile");
+        let profile = Profile::from_library(&Library::default());
+        profile.write(&path).unwrap();
+        profile.write(&path).unwrap();
+        let names: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().to_string())
+            .collect();
+        assert_eq!(names, vec!["profil.quarkprofile".to_string()]);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        assert!(Profile::load(&path).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn un_profil_n_est_pas_lu_depuis_un_peripherique() {
+        assert!(Profile::load(std::path::Path::new("/dev/zero")).is_err());
     }
 
     #[test]

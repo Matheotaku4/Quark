@@ -1510,6 +1510,16 @@ fn main() {
     if demo_root.is_none() && steamlib::sync_playtime(&mut library) {
         let _ = library.save();
     }
+    if demo_root.is_none() {
+        let recovered = quark::providers::operations::recover_interrupted_installs(
+            &mut library.provider_library.games,
+        );
+        if recovered > 0 {
+            if let Err(error) = library.save() {
+                eprintln!("Récupération des installations interrompues non enregistrée : {error}");
+            }
+        }
+    }
     #[cfg(target_os = "linux")]
     window::configure_wayland_rendering();
     quark::i18n::set_language(library.settings.ui_language);

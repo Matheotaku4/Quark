@@ -296,10 +296,13 @@ impl Default for Settings {
 }
 
 impl Settings {
-    /// Reprend une seule fois l'ancien dossier de sauvegarde.
+    /// Reprend une seule fois l'ancien dossier de sauvegarde. Le champ hérité
+    /// est vidé après reprise pour qu'un dossier effacé ne revienne pas.
     pub fn migrate_save_root(&mut self) {
         if self.save_root.is_none() {
-            self.save_root = self.save_backup_dir.clone();
+            self.save_root = self.save_backup_dir.take();
+        } else {
+            self.save_backup_dir = None;
         }
     }
     /// Dossier parent proposé pour les installations Epic/GOG.

@@ -1530,7 +1530,19 @@ pub fn write_install_manifest(
     );
     let path = dir.join(format!("goggame-{product_id}.info"));
     let text = serde_json::to_string_pretty(&serde_json::Value::Object(root)).ok()?;
-    std::fs::write(&path, text).ok()?;
+    let tmp = dir.join(format!(
+        ".goggame-{product_id}.{}-{}.tmp",
+        std::process::id(),
+        crate::config::new_id()
+    ));
+    if std::fs::write(&tmp, text).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return None;
+    }
+    if std::fs::rename(&tmp, &path).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return None;
+    }
     Some(path)
 }
 
@@ -2424,6 +2436,13 @@ mod tests {
         );
         assert!(is_complete_install(&game, "123"));
         assert_eq!(installed_build_id(&game, "123").as_deref(), Some("42"));
+        let leftovers: Vec<String> = std::fs::read_dir(&game)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().to_string())
+            .filter(|name| name.starts_with(".goggame") && name.ends_with(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
         let _ = std::fs::remove_dir_all(&root);
     }
 

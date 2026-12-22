@@ -24,21 +24,23 @@ repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
 | **First launch** | **Home** |
 | ![Welcome guide](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/onboarding-en.png) | ![Quark home](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/home-en.png) |
 
-## What's new in 3.6.3
+## What's new in 3.7.0
 
-- **GOG cloud end-to-end test.** The real `gogdl` binary (gogdl-quarked 0.1.1)
-  runs against a local fake GOG server: first download, upload, conflict,
-  download-only before launch, timeout and expired session.
-- **Game settings capture.** A reference screenshot covers the game settings
-  dialog on the **Compatibility** tab (Proton, performance and tools).
-- **Safer test endpoints.** gogdl-quarked 0.1.1 limits
-  `GOGDL_QUARKED_TEST_ENDPOINTS` to loopback HTTP and refuses non-local
-  addresses and redirects.
-- **From 3.6.2.** In game settings live in **Game defaults** and **Performance
-  & Tools** is inside **Compatibility**.
-- **From 3.6.0.** Duplicate detection with confirmation before merging,
-  per-site extension disabling, testing and local import, plus bounded search
-  flows with clearer network errors remain available.
+- **Safer cloud saves.** Snapshot restores are atomic, sync and restore
+  operations are serialised, and GOG keeps a local snapshot before every
+  download (manual, background, after install and before launch).
+- **Install recovery.** Store installs left in an intermediate state by a crash
+  are recovered at startup; stale wrapper PID files are cleared before launch.
+- **Security and robustness.** Public URLs, covers, update hosts and profiles
+  are validated and bounded, profiles never export environment secrets, writes
+  for profiles, GOG manifests and the Epic registry are atomic, and CSP
+  directives are stricter.
+- **No regression in existing data.** Configuration, profile, extension and
+  save formats stay compatible; the legacy save folder migration is idempotent.
+- **From 3.6.x.** GOG cloud end-to-end tests, the game settings capture,
+  settings merged into **Game defaults** and **Compatibility**, duplicate
+  detection, per-site extension controls and bounded search flows remain
+  available.
 
 ## Where to start
 

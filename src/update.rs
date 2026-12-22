@@ -10,6 +10,7 @@ use reqwest::blocking::Client;
 use serde::Deserialize;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 /// Dépôt dont on suit les releases.
 pub const REPO: &str = "Matheotaku4/Quark";
@@ -147,10 +148,14 @@ impl Release {
 
 pub fn allowed_download_host(url: &str) -> bool {
     reqwest::Url::parse(url).is_ok_and(|url| {
-        matches!(
-            url.host_str(),
-            Some("github.com" | "objects.githubusercontent.com")
-        )
+        url.scheme() == "https"
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.port_or_known_default() == Some(443)
+            && matches!(
+                url.host_str(),
+                Some("github.com" | "objects.githubusercontent.com")
+            )
     })
 }
 
@@ -524,19 +529,74 @@ fn write_executable(path: &Path, bytes: &[u8]) -> Result<(), String> {
 /// Le tag GitHub et la version compilée dans le binaire doivent coïncider :
 /// cela évite d'installer une archive d'une autre release ou un faux asset.
 fn verify_binary_version(path: &Path, expected: &str) -> Result<(), String> {
-    let output = std::process::Command::new(path)
+    verify_binary_version_with_timeout(path, expected, Duration::from_secs(10))
+}
+
+fn verify_binary_version_with_timeout(
+    path: &Path,
+    expected: &str,
+    timeout: Duration,
+) -> Result<(), String> {
+    use std::io::Write as _;
+
+    let temp = std::env::temp_dir().join(format!(
+        ".quark-version-check-{}-{}.log",
+        std::process::id(),
+        crate::config::new_id()
+    ));
+    let mut file = std::fs::File::create(&temp)
+        .map_err(|err| format!("le nouveau binaire ne peut pas être vérifié : {err}"))?;
+    let _ = file.flush();
+    let stdout = file.try_clone().ok();
+    let mut child = std::process::Command::new(path)
         .arg("--version")
         .env("QUARK_NO_AUTO_UPDATE", "1")
         .env("APPIMAGE_EXTRACT_AND_RUN", "1")
-        .output()
-        .map_err(|err| format!("le nouveau binaire ne démarre pas : {err}"))?;
-    let first = String::from_utf8_lossy(&output.stdout)
+        .stdin(std::process::Stdio::null())
+        .stdout(
+            stdout
+                .map(std::process::Stdio::from)
+                .unwrap_or_else(std::process::Stdio::null),
+        )
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|err| {
+            let _ = std::fs::remove_file(&temp);
+            format!("le nouveau binaire ne démarre pas : {err}")
+        })?;
+    let started = std::time::Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {
+                if started.elapsed() >= timeout {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = std::fs::remove_file(&temp);
+                    return Err(
+                        "le nouveau binaire ne répond pas dans le délai autorisé".to_string()
+                    );
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(err) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = std::fs::remove_file(&temp);
+                return Err(format!("impossible de vérifier le nouveau binaire : {err}"));
+            }
+        }
+    };
+    drop(file);
+    let text = std::fs::read_to_string(&temp).unwrap_or_default();
+    let _ = std::fs::remove_file(&temp);
+    let first = text
         .lines()
         .find(|line| !line.trim().is_empty())
         .unwrap_or_default()
         .trim()
         .to_string();
-    if output.status.success() && first == format!("Quark {expected}") {
+    if status.success() && first == format!("Quark {expected}") {
         Ok(())
     } else {
         Err(format!(
@@ -592,7 +652,8 @@ pub fn relaunch(target: &Path) -> Result<(), String> {
 }
 
 pub fn rollback(installed: &InstalledUpdate) -> Result<(), String> {
-    let _ = std::fs::remove_file(&installed.target);
+    // `rename` remplace la cible atomiquement : un échec laisse toujours un
+    // binaire complet à sa place.
     std::fs::rename(&installed.backup, &installed.target)
         .map_err(|err| format!("restauration de l'ancien binaire impossible : {err}"))
 }
@@ -1002,6 +1063,41 @@ mod tests {
         assert!(allowed_download_host(
             "https://objects.githubusercontent.com/abc"
         ));
+        for rejected in [
+            "http://github.com/Matheotaku4/Quark/releases/download/v2.2.0/quark.tar.gz",
+            "https://user:pass@github.com/Matheotaku4/Quark/releases/download/v2.2.0/quark.tar.gz",
+            "https://github.com:8443/Matheotaku4/Quark/releases/download/v2.2.0/quark.tar.gz",
+        ] {
+            assert!(!allowed_download_host(rejected), "{rejected}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn un_binaire_qui_ne_repond_pas_est_arrete() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!(
+            "quark-version-timeout-{}-{}",
+            std::process::id(),
+            crate::config::new_id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("binaire");
+        std::fs::write(&script, "#!/bin/sh\nsleep 5\necho 'Quark 9.9.9'\n").unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let started = std::time::Instant::now();
+        let error = verify_binary_version_with_timeout(
+            &script,
+            "3.7.0",
+            std::time::Duration::from_millis(100),
+        )
+        .unwrap_err();
+        assert!(error.contains("délai"), "{error}");
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(2),
+            "la vérification a attendu trop longtemps"
+        );
+        let _ = std::fs::remove_dir_all(dir);
     }
     #[test]
     fn les_anciennes_archives_de_mise_a_jour_sont_supprimees() {

@@ -219,6 +219,10 @@ pub fn sync(
     )
 }
 
+/// Sérialise les synchros et les restaurations : deux opérations sur le même
+/// dossier de sauvegarde ne doivent pas s'entrecroiser.
+static SYNC_OPERATION_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 pub fn sync_with(
     record: &ProviderGame,
     save_path: Option<&Path>,
@@ -227,6 +231,9 @@ pub fn sync_with(
     direction: SyncDirection,
     timeout: Duration,
 ) -> Result<SyncReport, String> {
+    let _operation = SYNC_OPERATION_LOCK
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
     match record.key.provider {
         Provider::Epic => sync_epic(record, save_path, wine_prefix, direction, timeout),
         Provider::Gog => sync_gog(record, save_path, timestamp, direction, timeout),
@@ -420,6 +427,25 @@ fn gog_sync_args(
     args
 }
 
+/// Vérifie le dossier GOG avant de le confier à `gogdl` : chemin absolu,
+/// dossier réel et hors cibles sensibles (racine, dossier personnel, secrets).
+fn validate_gog_target(path: &Path) -> Result<PathBuf, String> {
+    if !path.is_absolute() {
+        return Err("dossier de sauvegarde GOG invalide".to_string());
+    }
+    if !path.exists() {
+        std::fs::create_dir_all(path)
+            .map_err(|_| "Le dossier de sauvegarde GOG ne peut pas être créé".to_string())?;
+    }
+    let canonical = std::fs::canonicalize(path)
+        .map_err(|_| "dossier de sauvegarde GOG introuvable".to_string())?;
+    if !canonical.is_dir() {
+        return Err("le dossier de sauvegarde GOG n'est pas un dossier".to_string());
+    }
+    ensure_safe_target(&canonical)?;
+    Ok(canonical)
+}
+
 fn sync_gog(
     record: &ProviderGame,
     save_path: Option<&Path>,
@@ -429,10 +455,7 @@ fn sync_gog(
 ) -> Result<SyncReport, String> {
     let path = save_path
         .ok_or_else(|| "Choisis d'abord un dossier de sauvegarde pour ce jeu GOG".to_string())?;
-    if !path.exists() {
-        std::fs::create_dir_all(path)
-            .map_err(|_| "Le dossier de sauvegarde GOG ne peut pas être créé".to_string())?;
-    }
+    let path = validate_gog_target(path)?;
     let adapter = super::gog::GogAdapter::new(super::gog::auth_config_path());
     if !adapter.executable.is_file() {
         return Err("gogdl n'est pas installé".to_string());
@@ -440,7 +463,7 @@ fn sync_gog(
     if !super::gog::GogAdapter::is_logged_in() {
         return Err("Session GOG absente : connecte la boutique dans Paramètres".to_string());
     }
-    run_gog_sync(&adapter, record, path, timestamp, direction, timeout)
+    run_gog_sync(&adapter, record, &path, timestamp, direction, timeout)
 }
 
 /// Partie testable de la synchro GOG : un adaptateur fourni (gogdl réel ou
@@ -969,6 +992,9 @@ fn restore_snapshot_in(
     snapshot_id: &str,
     save_path: &Path,
 ) -> Result<PathBuf, String> {
+    let _operation = SYNC_OPERATION_LOCK
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
     if !valid_snapshot_id(snapshot_id) {
         return Err("instantané de sauvegarde invalide".to_string());
     }
@@ -986,50 +1012,27 @@ fn restore_snapshot_in(
     std::fs::create_dir_all(&target)
         .map_err(|_| "dossier de sauvegarde local inaccessible".to_string())?;
     let safety = snapshot_save_folder_in(data_dir, &target, game_id)?;
-    let stage = parent.join(format!(
-        ".quark-restore-{}-{}",
-        std::process::id(),
-        crate::config::new_id()
-    ));
+    let nonce = crate::config::new_id();
+    let stage = parent.join(format!(".quark-restore-{}-{nonce}", std::process::id()));
     std::fs::create_dir(&stage)
         .map_err(|_| "préparation de la restauration impossible".to_string())?;
+    let backup = parent.join(format!(".quark-restore-old-{}-{nonce}", std::process::id()));
     let result = (|| -> Result<(), String> {
         copy_directory(&source, &stage)?;
-        for entry in std::fs::read_dir(&target)
-            .map_err(|_| "lecture du dossier de sauvegarde impossible".to_string())?
-        {
-            let entry =
-                entry.map_err(|_| "lecture du dossier de sauvegarde impossible".to_string())?;
-            let path = entry.path();
-            let kind = entry
-                .file_type()
-                .map_err(|_| "type de fichier de sauvegarde illisible".to_string())?;
-            if kind.is_dir() {
-                std::fs::remove_dir_all(&path)
-                    .map_err(|_| "nettoyage du dossier de sauvegarde impossible".to_string())?;
-            } else {
-                std::fs::remove_file(&path)
-                    .map_err(|_| "nettoyage du dossier de sauvegarde impossible".to_string())?;
-            }
+        // Le dossier cible est remplacé par un renommage, pas vidé fichier par
+        // fichier : un échec laisse l'ancien dossier intact.
+        std::fs::rename(&target, &backup)
+            .map_err(|_| "préparation de la restauration impossible".to_string())?;
+        if std::fs::rename(&stage, &target).is_err() {
+            // Remise en état immédiate : la cible redevient l'ancien dossier.
+            let _ = std::fs::rename(&backup, &target);
+            return Err("remplacement du dossier de sauvegarde impossible".to_string());
         }
-        for entry in std::fs::read_dir(&stage)
-            .map_err(|_| "préparation de la restauration impossible".to_string())?
-        {
-            let entry =
-                entry.map_err(|_| "préparation de la restauration impossible".to_string())?;
-            let destination = target.join(entry.file_name());
-            if std::fs::rename(entry.path(), &destination).is_ok() {
-                continue;
-            }
-            let kind = entry
-                .file_type()
-                .map_err(|_| "type de fichier de sauvegarde illisible".to_string())?;
-            if kind.is_dir() {
-                copy_directory(&entry.path(), &destination)?;
-            } else if kind.is_file() {
-                std::fs::copy(entry.path(), &destination)
-                    .map_err(|_| "copie de l'instantané impossible".to_string())?;
-            }
+        if let Err(error) = std::fs::remove_dir_all(&backup) {
+            eprintln!(
+                "[quark] ancien dossier de sauvegarde non supprimé ({}) : {error}",
+                backup.display()
+            );
         }
         Ok(())
     })();
@@ -1476,7 +1479,71 @@ mod tests {
         assert!(restore_snapshot_in(&data, "g-1", "../..", &saves).is_err());
         assert!(restore_snapshot_in(&data, "g-1", "absent", &saves).is_err());
         assert_eq!(std::fs::read(saves.join("slot1.sav")).unwrap(), b"etat-1");
+        let leftovers: Vec<String> = std::fs::read_dir(&base)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().to_string())
+            .filter(|name| name.starts_with(".quark-restore"))
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn une_restauration_attend_la_fin_d_une_synchro() {
+        let base = std::env::temp_dir().join(format!(
+            "quark-cloud-lock-{}-{}",
+            std::process::id(),
+            crate::config::new_id()
+        ));
+        let data = base.join("data");
+        let saves = base.join("saves");
+        std::fs::create_dir_all(&saves).unwrap();
+        std::fs::write(saves.join("slot.sav"), b"avant").unwrap();
+        let snapshot = snapshot_save_folder_in(&data, &saves, "g-lock").unwrap();
+        std::fs::write(saves.join("slot.sav"), b"apres").unwrap();
+        let id = snapshot.file_name().unwrap().to_string_lossy().to_string();
+        let guard = SYNC_OPERATION_LOCK
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let data_job = data.clone();
+        let saves_job = saves.clone();
+        let id_job = id.clone();
+        std::thread::spawn(move || {
+            let result = restore_snapshot_in(&data_job, "g-lock", &id_job, &saves_job);
+            let _ = tx.send(result);
+        });
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert!(
+            rx.try_recv().is_err(),
+            "la restauration a ignoré le verrou de synchro"
+        );
+        drop(guard);
+        let restored = rx
+            .recv_timeout(std::time::Duration::from_secs(3))
+            .expect("restauration bloquée")
+            .unwrap();
+        assert!(restored.is_dir());
+        assert_eq!(std::fs::read(saves.join("slot.sav")).unwrap(), b"avant");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn la_cible_gog_refuse_les_dossiers_sensibles() {
+        let dir = std::env::temp_dir().join(format!(
+            "quark-gog-target-{}-{}",
+            std::process::id(),
+            crate::config::new_id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(validate_gog_target(Path::new("relatif")).is_err());
+        assert!(validate_gog_target(Path::new("/")).is_err());
+        assert_eq!(
+            validate_gog_target(&dir).unwrap(),
+            std::fs::canonicalize(&dir).unwrap()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
