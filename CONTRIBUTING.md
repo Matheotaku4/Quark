@@ -32,6 +32,22 @@ cargo build --locked --manifest-path quark-tauri/Cargo.toml
 CI runs the same commands on pushes and pull requests to `main` and
 `release/**`.
 
+### End-to-end GOG cloud test
+
+The GOG cloud save test runs the real `gogdl` binary against a local fake GOG
+server. It is skipped when `QUARK_TEST_GOGDL` is not set:
+
+```bash
+QUARK_TEST_GOGDL=/chemin/gogdl cargo test --locked gog_cloud
+```
+
+Take the binary from the latest
+[gogdl-quarked release](https://github.com/Matheotaku4/gogdl-quarked/releases)
+(`gogdl-quarked-linux-x86_64`) or build it locally with
+`cargo build --release --locked` in a gogdl-quarked checkout. The test writes a
+fake session and points `GOGDL_QUARKED_TEST_ENDPOINTS` (reserved for tests,
+loopback HTTP only) at its fake server; it never uses a real GOG account.
+
 ## UI work
 
 The interface is frozen to its established layout: a library list on the left and a
