@@ -54,8 +54,8 @@ reportés sont documentés.
 | `node --check quark-tauri/ui/*.js` | vert |
 | `node --test ui-tests/*.test.mjs` | 126 réussis, 0 échec |
 | Build de production Tauri (`cargo build --release --locked --manifest-path quark-tauri/Cargo.toml`) | vert en 10 min 49 s ; binaire `quark-tauri --version` → `Quark 3.7.0` |
-| `./tools/check-flatpak.sh` | à relancer après épinglage du commit source |
-| CI GitHub Actions (`rust.yml`, `flatpak.yml`, `visual.yml`) | à vérifier après poussée |
+| `./tools/check-flatpak.sh` | vert après épinglage sur `6f7dc22` (manifeste, sources Cargo, metainfo, desktop, icône cohérents ; `desktop-file-validate`, `appstreamcli` et `flatpak-builder-lint` absents localement, vérifiés par le workflow CI `flatpak`) |
+| CI GitHub Actions sur `251f8d9` (commit épinglé et tagué) | Rust (msrv, build), flatpak, visual, perf, wiki et pages : tous verts ; le job `build` de Rust a exécuté le vrai gogdl |
 
 ## Scénarios de sauvegarde
 
@@ -88,4 +88,14 @@ physique ; ils restent ceux de `docs/verification/3.4.2/README.md` et
 
 ## Contrôles après publication
 
-À compléter après la publication de la release `v3.7.0` et de la CI.
+| Contrôle | Résultat |
+| --- | --- |
+| Workflow `release` sur `v3.7.0` | run `51047472200` vert : jobs `test` et `build` réussis (compilation, AppImage, `.deb`, Flatpak, signatures, publication) |
+| Release GitHub `v3.7.0` | publiée le 2026-12-22 à 12:01:55 UTC, non brouillon, non pré-release, 12 assets, https://github.com/Matheotaku4/Quark/releases/tag/v3.7.0 |
+| `sha256sum -c *.sha256` | 4/4 OK (archive, AppImage, `.deb`, Flatpak) |
+| Signatures minisign (vérifiées avec `quark::update::verify_signature` et `assets/minisign.pub`) | 4/4 OK |
+| Archive `.tar.gz` extraite, `quark --version` | `Quark 3.7.0` |
+| `.deb` : `Package: quark`, `Version: 3.7.0`, `Architecture: amd64` ; binaire extrait `--version` | `Quark 3.7.0` |
+| AppImage (`APPIMAGE_EXTRACT_AND_RUN=1 --version`) | `Quark 3.7.0` |
+| Flatpak | version vérifiée par l'étape `flatpak run io.github.matheotaku4.quark --version` du workflow `release` ; localement : SHA-256 et signature minisign valides, pas de runtime Flatpak installé |
+| AUR `quark-bin` | sommes mises à jour depuis l'archive publiée (`e1da6afc10ef9c6c07bfe077906248c02aeb0870b7d750a3f5345b58d622a90a`) ; paquet non publié sur l'AUR |
