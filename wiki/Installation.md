@@ -24,11 +24,28 @@
 
 Quark needs no Quark account and sends no telemetry.
 
+## Verify a download
+
+Each release asset has a `.sha256` checksum file and a `.minisig` minisign
+signature next to it on the
+[latest release](https://github.com/Matheotaku4/Quark/releases/latest). Quark's
+minisign public key is
+[`assets/minisign.pub`](https://raw.githubusercontent.com/Matheotaku4/Quark/main/assets/minisign.pub).
+Download the asset with its two files, then verify them before using it:
+
+```bash
+sha256sum -c quark-<version>-linux-x86_64.<format>.sha256
+curl -fsSLO https://raw.githubusercontent.com/Matheotaku4/Quark/main/assets/minisign.pub
+minisign -Vm quark-<version>-linux-x86_64.<format> -p minisign.pub
+```
+
+`<format>` is `AppImage`, `deb`, `flatpak` or `tar.gz`.
+
 ## AppImage
 
 Download `quark-<version>-linux-x86_64.AppImage` and its `.sha256` file from the
-[latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
-verify and run it:
+[latest release](https://github.com/Matheotaku4/Quark/releases/latest), verify
+and run it:
 
 ```bash
 sha256sum -c quark-<version>-linux-x86_64.AppImage.sha256
@@ -37,6 +54,58 @@ chmod +x quark-<version>-linux-x86_64.AppImage
 ```
 
 Quark updates the AppImage in place from its update dialog, then restarts.
+
+## Debian package
+
+Download `quark-<version>-linux-x86_64.deb` and its `.sha256` file from the
+[latest release](https://github.com/Matheotaku4/Quark/releases/latest), verify
+and install it:
+
+```bash
+sha256sum -c quark-<version>-linux-x86_64.deb.sha256
+sudo apt install ./quark-<version>-linux-x86_64.deb
+quark
+```
+
+The package installs `/usr/bin/quark`, its desktop entry and its dependencies.
+To update, install the new `.deb`. The in-app update is disabled for a system
+package.
+
+## Flatpak
+
+Download `quark-<version>-linux-x86_64.flatpak` and its `.sha256` file, verify
+and install the bundle:
+
+```bash
+sha256sum -c quark-<version>-linux-x86_64.flatpak.sha256
+flatpak install --user ./quark-<version>-linux-x86_64.flatpak
+flatpak run io.github.matheotaku4.quark
+```
+
+Flatpak downloads the GNOME runtime from Flathub when needed. The bundle is
+new: if a game does not start with it, use the AppImage or the `.deb`. Updates
+go through `flatpak update`; the in-app update is disabled. Settings live under
+`~/.var/app/io.github.matheotaku4.quark/`.
+
+The Flathub source recipe is in `flatpak/`; no Flathub submission has been
+made yet.
+
+## AUR (`quark-bin`)
+
+`packaging/aur/quark-bin/` holds the `quark-bin` recipe for Arch Linux
+(x86_64). The package is **not published on the AUR yet**. Build and install it
+locally from the repository (with `base-devel`):
+
+```bash
+git clone https://github.com/Matheotaku4/Quark.git
+cd Quark/packaging/aur/quark-bin
+makepkg -si
+quark --version
+```
+
+The recipe installs the release archive with its desktop entry, icon, README
+and licence. Once the package is published on the AUR, `paru -S quark-bin` or
+`yay -S quark-bin` will install it.
 
 ## Release archive
 
@@ -74,15 +143,18 @@ welcome guide on existing installations.
 
 ### Automatic update
 
-1. Start any 2.x release.
-2. Open **Settings → About**.
-3. Click **Check for updates**, or leave **Install updates on startup** enabled.
-4. Quark downloads the archive, verifies its SHA-256, replaces the binary and
-   restarts.
+Automatic updates cover the release archive and the AppImage. They are
+disabled for the `.deb` and the Flatpak, which are updated by the system or by
+`flatpak update`.
+
+1. Open **Settings → About**.
+2. Click **Check for updates**, or leave **Install updates on startup** enabled.
+3. Quark downloads the archive, verifies its SHA-256 and minisign signature,
+   replaces the binary and restarts.
 
 Replacement is refused cleanly when the binary is a development build, when the
 folder is read-only, or when a game launched by Quark is still running. The old
-executable is kept until the next successful start.
+executable is kept as a rollback copy until the next successful start.
 
 ### Manual update
 
@@ -124,13 +196,8 @@ sudo apt-get install build-essential pkg-config libwebkit2gtk-4.1-dev \
   libgtk-3-dev librsvg2-dev libssl-dev libayatana-appindicator3-dev
 ```
 
-Before publishing:
-
-```bash
-cargo fmt --all --check
-cargo clippy --all-targets --locked -- -D warnings
-cargo test --locked
-```
+The full check list (format, Clippy, Rust and UI tests, reference captures) is
+in [`CONTRIBUTING.md`](https://github.com/Matheotaku4/Quark/blob/main/CONTRIBUTING.md).
 
 ## Uninstall
 
@@ -149,10 +216,12 @@ does not contain a game's saves.
 
 ## Updates and integrity
 
-- Every published archive comes with a `.sha256` file.
-- Managed tools (gogdl, Ludusavi) are also verified against their published
-  checksum before running.
-- An update that does not match the expected tag is refused.
+- Every published archive comes with a `.sha256` file and a `.minisig`
+  minisign signature.
+- Quark checks the signature before installing an in-app update, and an update
+  that does not match the expected tag is refused.
+- Managed tools (gogdl, Ludusavi) are downloaded from official GitHub releases
+  and verified against their published checksum before running.
 - The release notes for the current release are in
   [`docs/release-notes.md`](https://github.com/Matheotaku4/Quark/blob/main/docs/release-notes.md).
 

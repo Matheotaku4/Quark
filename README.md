@@ -1,439 +1,101 @@
 # Quark
 
-**A lightweight game launcher for Linux.** Quark gathers local games and your
-Epic Games, GOG and itch.io libraries in one place, then launches Windows games
-through Proton or umu-launcher. Installed Steam games can be imported from the
-local Steam libraries and stay launched by Steam, without an account or a Web
-API key.
+[![CI](https://img.shields.io/github/actions/workflow/status/Matheotaku4/Quark/rust.yml?branch=main&label=CI)](https://github.com/Matheotaku4/Quark/actions/workflows/rust.yml)
+[![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue.svg)](LICENSE)
+[![Platform: Linux x86_64](https://img.shields.io/badge/platform-Linux%20x86__64-lightgrey.svg)](#install)
+[![Release](https://img.shields.io/github/v/release/Matheotaku4/Quark)](https://github.com/Matheotaku4/Quark/releases/latest)
 
-<p align="center">
-  <img src="docs/images/home-en.png" alt="Quark home page with a recently played game and the library rail" width="100%">
-</p>
+**A lightweight game launcher for Linux**, written in Rust with a Tauri 2
+interface. Quark gathers local games and your Epic Games, GOG and itch.io
+libraries in one place, launches Windows games through Proton or umu-launcher,
+and imports installed Steam games from local Steam libraries without a Steam
+account or Web API key.
 
-<p align="center"><sub>Home: continue playing, browse the library, launch in one click.</sub></p>
+**Version 3.6.2** · **Linux x86_64** · **MIT licence** ·
+[Website](https://matheotaku4.github.io/Quark/) ·
+[Wiki](https://github.com/Matheotaku4/Quark/wiki)
 
-**Version 3.6.2** · **Linux x86_64** · **MIT licence**
+![Quark home page with a recently played game and the library rail](docs/images/home-en.png)
 
-**Website:** [matheotaku4.github.io/Quark](https://matheotaku4.github.io/Quark/) ·
-**Documentation:** [GitHub Wiki](https://github.com/Matheotaku4/Quark/wiki) ·
-[Getting started](https://github.com/Matheotaku4/Quark/wiki/Getting-Started) ·
-[Proton and Wine options](https://github.com/Matheotaku4/Quark/wiki/Proton-Wine-and-Launch-Options) ·
-[Troubleshooting](https://github.com/Matheotaku4/Quark/wiki/Troubleshooting)
+*Home: continue playing, browse the library, launch in one click. More captures
+in [`docs/images/`](docs/images/) (English and French) and
+[`assets/screenshots/en/`](assets/screenshots/en/) (store captures for the
+Flatpak listing). Screenshots use English and Steam artwork.*
 
-The interface is available in French, English, Spanish, German, Portuguese and
-Russian. Screenshots use English and Steam artwork.
+## Install
 
-## Preview
-
-| Library | Game page |
+| Format | How |
 | --- | --- |
-| ![Library grid with Steam covers](docs/images/library-en.png) | ![Game page for Baldur's Gate 3](docs/images/game-en.png) |
-| **Store:** featured game, trending games and search | **My games:** owned and installed games by store |
-| ![Steam store with a featured deal](docs/images/store-en.png) | ![Store games on the My games page](docs/images/my-games-en.png) |
-| **Site search:** results grouped by extension site | **Settings:** language, theme and startup page |
-| ![Multi-site search grouped by extension site](docs/images/site-search-en.png) | ![General settings with theme choices](docs/images/settings-en.png) |
-| **First launch:** language, theme and startup page | **Home:** continue playing and browse the library |
-| ![Welcome guide](docs/images/onboarding-en.png) | ![Quark home page](docs/images/home-en.png) |
+| **Flatpak** | Download `quark-3.6.2-linux-x86_64.flatpak` and its `.sha256` from the [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then run `flatpak install --user ./quark-3.6.2-linux-x86_64.flatpak` and `flatpak run io.github.matheotaku4.quark`. Updates go through `flatpak update`. |
+| **Binary** | `quark-3.6.2-linux-x86_64.tar.gz`, `.AppImage` or `.deb`, each with `.sha256` and `.minisig` files. Verify with `sha256sum -c` and `minisign -Vm <file> -p minisign.pub` (the public key is [`assets/minisign.pub`](assets/minisign.pub); commands in [wiki/Installation.md](wiki/Installation.md)), then run the binary or install the package. In-app updates cover the archive and the AppImage. |
+| **AUR (`quark-bin`)** | Arch recipe in [`packaging/aur/quark-bin/`](packaging/aur/quark-bin/PKGBUILD): run `makepkg -si` in that folder. The package is not published on the AUR yet. |
 
-## Contents
+Quark needs Linux x86_64, WebKitGTK 4.1, GTK 3 and X11 or Wayland. It needs no
+Python and sends no telemetry. The Flatpak bundle is new: use the AppImage or
+the `.deb` if a game does not start inside the sandbox.
 
-- [Preview](#preview)
-- [Features](#features)
-  - [Library and interface](#library-and-interface)
-  - [Stores, accounts and downloads](#stores-accounts-and-downloads)
-  - [Game page, media and metadata](#game-page-media-and-metadata)
-  - [Achievements and cloud saves](#achievements-and-cloud-saves)
-  - [Proton, umu and saves](#proton-umu-and-saves)
-  - [Settings and updates](#settings-and-updates)
-- [What Quark will never do](#what-quark-will-never-do)
-- [Installation](#installation)
-  - [AppImage](#appimage)
-  - [Debian package](#debian-package)
-  - [Flatpak](#flatpak)
-  - [Release archive](#release-archive)
-  - [Build from source](#build-from-source)
-- [First launch](#first-launch)
-- [Using Quark](#using-quark)
-- [Files and privacy](#files-and-privacy)
-- [Development](#development)
-- [Known limitations](#known-limitations)
-- [Licence](#licence)
+Full commands for every format, updates, build from source and uninstall:
+[wiki/Installation.md](wiki/Installation.md).
 
-## Features
+## Key features
 
-### Library and interface
-
-- One shared entry per game, with several installations, covers, metadata,
-  notes, tags, status, favorite flag, playtime, sessions and statistics.
-- Local games, Epic Games, GOG and itch.io in the same library, plus a Steam store discovery page and Steam metadata search.
-- Grid or list view, adjustable panels, compact mode, home carousel, status
-  columns, tags, filters and grouping by status, store, genre or year. The
-  search field and the **Filters** button next to it sit above the list;
-  **Sort**, **+** and **Group by** share the bottom bar. Above 300 games, the
-  list renders only the visible rows.
-- Global search (`Ctrl+K` or `Ctrl+F`) across pages, actions, games, stores and
-  settings tabs. The settings page has its own search field, and game settings
-  have a search field too. Keyboard navigation, `Enter` to launch, `Esc` to
-  close, `Ctrl+Q` to quit.
-- Startup **Health check** with a dismissable banner and a card in **Settings →
-  About**: configuration and data folders, save folder, gogdl, Ludusavi, Proton
-  runtimes and orphan prefixes, with guided repair actions. No data is sent.
-- Thirteen dark themes plus themes supplied by extensions, six interface
-  languages, embedded Archivo font and Lucide icons.
-- HowLongToBeat times, ProtonDB rating and native-Linux badge on the game page.
-- Opt-in site search extensions: every site is described by a declarative
-  `json`, `html` or `flow` driver, so a site fix ships with the extension
-  without a Quark update. Each site can be disabled or tested on its own, a
-  local JSON manifest can be imported from a file, and search flows are bounded
-  in steps, requests and cache size with clear network errors. Results open in
-  the browser, never in Quark.
-
-### Stores, accounts and downloads
-
-- **Steam:** installed games can be imported from the local Steam libraries
-  (installed only) and are launched with `steam://launch/APPID`. Import runs
-  automatically about 20 seconds after startup then every 10 minutes; it can
-  be turned off in **Settings → Stores & tools → Steam** without a restart.
-  A game removed from the library stays out of automatic import, while the
-  **Import** button remains available. The store page reads the public
-  catalogue for deals, recommendations and search, and Steam metadata search
-  fills a game sheet. No Steam account or Web API key is used.
-- **Epic Games:** the built-in `epicdl` client handles sign-in, owned
-  library, installation, launch, cloud saves, achievements and the EOS overlay.
-  No Python and no external Epic tool are needed.
-- **GOG:** gogdl handles sign-in, library, installation, language, DLC and
-  saves.
-- **itch.io:** a personal API key lists owned keys; Quark downloads and extracts
-  the chosen Windows archive without executing it.
-- **Stores** page with a featured deal, trending games, recommendations, top
-  sellers, specials, new releases and upcoming titles. Free games are hidden
-  and prices are regional.
-- **My games** with one tab per store, cover or list view, search, install
-  sheet, a persistent download queue with progress, speed, ETA, pause, resume,
-  priority and cancel, plus a global transfer list.
-- **Repair** checks an Epic or GOG install and downloads only the missing or
-  corrupt files.
-- **Cloud conflicts** ask before a save is replaced: keep the local copy, take
-  the cloud copy, or keep both with a local snapshot. The game's **Saves** tab
-  lists the sync journal and restorable local snapshots.
-- **Store installs** offer owned DLCs checked by default on the first install;
-  the choice is remembered for updates and repairs. Store sync refreshes only
-  the selected provider and keeps other stores and local data. Store uninstall
-  keeps the game sheet and is refused while the game is running.
-- **`.exe` and `.msi` installers** run inside the game prefix, with a journal,
-  cancellation and an executable picker. `.msi` needs `msiexec.exe` in the
-  prefix.
-- **Maintenance** lists orphan prefixes, games to check and shader caches, with
-  per-game checks and deletion confined to folders Quark manages. **Duplicate
-  entries** lists games that share an executable or a Steam AppID; merging asks
-  for confirmation, keeps the entry you choose and never deletes files.
-- **Recent games in the tray:** right-click offers up to five recent games;
-  left-click still only shows or hides Quark.
-- Managed tools are downloaded from official GitHub releases and verified with
-  their published SHA-256 before use.
-
-### Game page, media and metadata
-
-- Overview, Media, Screenshots, Achievements, News, History, Notes, Launch and
-  Log tabs.
-- Inline trailer player, screenshot filmstrip and volume slider.
-- **Screenshots** collects the captures of the game, 24 per page, with
-  open-in-viewer and delete actions. The capture shortcut is configurable and
-  defaults to `F12`. Captures are stored by game id.
-- Favorite, ProtonDB, customize, open install folder and remove actions.
-- Artwork from SteamGridDB, Steam, the store, IGDB, RAWG or a local file, with
-  separate cover, hero, logo and icon.
-- SteamGridDB, RAWG and IGDB keys are optional and stored locally. RAWG and IGDB
-  identifiers are resolved from the title, with manual override.
-- A **Mods** tab detects GameBanana and Nexus identifiers. Thunderstore,
-  GameBanana and Nexus archives install into the game folder, with dependencies
-  for Thunderstore. Installed mods can be enabled, disabled or removed; files
-  shared by several mods are flagged. **Check for updates** finds newer
-  versions on Thunderstore, GameBanana and Nexus; **Update** or **Update all**
-  applies them, keeps the enabled or disabled state, removes obsolete files
-  and keeps files shared with another mod.
-
-### Achievements and cloud saves
-
-- Epic and GOG achievements with icons, rarity and session unlocks.
-- Local `achievements/achievements.ini` files, with icons and locked images, for
-  games without a store source.
-- Epic overlay (EOS) can be installed in a game prefix.
-- Local achievement bridge for games that report unlocks over HTTP.
-- Epic and GOG cloud saves after installation and when a game exits, with a
-  manual synchronization button and last-result display. The **Saves** tab of
-  a game shows a cloud sync journal and local snapshots that can be restored in
-  one click, with a safety snapshot first.
-- Epic cloud conflicts also work without a custom save folder, and a
-  download-only sync before launch detects conflicts. Steam Cloud and Steam
-  achievements stay inside the Steam client.
-
-### Proton, umu and saves
-
-- Proton manager for Proton, Proton Experimental, CachyOS latest and GE-Proton
-  latest. Only builds installed from the wine-glass button are offered, with a
-  global default and per-game override. A Winetricks section runs common or
-  custom verbs on a game prefix.
-- GameMode, MangoHud, gamescope (resolution, FSR, HDR, VRR, frame limit and
-  Deck/40 Hz/90 Hz presets), PRIME offload, free wrapper command, a pre-launch
-  script with `setxkbmap us`/`fr` presets,
-  `PROTON_LOG`, environment variables, umu-launcher, BattlEye and
-  EasyAntiCheat runtimes.
-- A central Ludusavi save folder chosen in **Settings → Saves**. Quark writes
-  the per-game Ludusavi configuration and launches through `ludusavi wrap`, so
-  saves are backed up before and after each session. The **Saves** tab in game
-  settings backs up now, lists the backups of that game, previews a restore,
-  exports a copy and manages the GOG or Epic cloud folder.
-- A fallback backup if the wrapper exits with an error, and a ten-second grace
-  period when Quark closes so the wrapper can finish.
-- Custom save folders per installation, plus GOG save-folder detection from an
-  initialized prefix with a manual fallback. Symlinks, `$HOME` as a root and
-  paths outside the game roots are refused.
-- Failed backup copies are cleaned up instead of being kept as valid. Profile
-  import in **Merge** mode keeps local settings and local environment
-  variables. Disconnecting GOG also deletes the `gogdl-auth.json` session.
-
-### Settings and updates
-
-- Searchable full-page settings: General, Game defaults, Artwork, Saves,
-  Stores & tools, Extensions, Statistics, Disk and About. The search
-  field filters cards and switches to the matching section; `Ctrl+K` also
-  finds settings tabs.
-- **Health check** in **Settings → About** with a startup banner when something
-  needs attention. Configuration and data folders, save folder, gogdl,
-  Ludusavi, Proton runtimes and orphan prefixes are checked, with repair
-  actions. API keys can be cleared with **Clear**, and extension themes refresh
-  without a restart.
-- **Debugging** is off by default. When enabled, errors show their technical
-  detail and unexpected interface errors are kept in a copyable debug log.
-- Game defaults are copied to a new game when it is added; later changes to a
-  global default do not modify existing games. A game field can be reset to
-  the default from its settings. The page also holds the screenshot shortcut,
-  desktop notifications and cloud save synchronization.
-- Statistics include total playtime, current week, streak, twelve-week bars,
-  26-week heat map, most played games and the annual **Quark Wrapped** recap.
-- Disk analysis measures prefixes, artwork, logs, updates and game folders.
-- Automatic updates verify the SHA-256 and the new binary, replace the binary
-  or the running AppImage in place, keep a rollback copy and relaunch Quark.
-  Old update archives and AppImages are cleaned up.
-- Start Quark at login with the tray icon only (`--tray`), without creating the
-  window or its WebView.
-- Command line: `--doctor`, `launch`, `list`, `--demo`, `--demo-empty`,
-  `--deck`, `--tray`, `--version` and `--help`.
-
-Quark is not a store. It never buys anything, and it never downloads or
-extracts games from third-party download sites. Store and site search results
-open pages in your browser.
-
-## What Quark will never do
-
-- **No DRM removal, cracking or piracy help.** It does not bypass store
-  protections, activation or licence checks.
-- **No direct game downloads.** Games come from the stores you already own or
-  from files you add yourself.
-- **No bypassing store protections.** Store clients, tokens and entitlements are
-  used as published, never circumvented.
-
-## Installation
-
-### AppImage
-
-Download `quark-3.6.2-linux-x86_64.AppImage` and its `.sha256` file from the
-[latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
-verify and run it:
-
-```bash
-sha256sum -c quark-3.6.2-linux-x86_64.AppImage.sha256
-chmod +x quark-3.6.2-linux-x86_64.AppImage
-./quark-3.6.2-linux-x86_64.AppImage
-```
-
-Quark updates the AppImage in place from its update dialog, then restarts.
-
-### Debian package
-
-Download `quark-3.6.2-linux-x86_64.deb` and its `.sha256` file from the
-[latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
-verify and install it:
-
-```bash
-sha256sum -c quark-3.6.2-linux-x86_64.deb.sha256
-sudo apt install ./quark-3.6.2-linux-x86_64.deb
-quark
-```
-
-The package installs `/usr/bin/quark` and its desktop entry. To update, install
-the new `.deb`. The in-app update is disabled for a system package.
-
-### Flatpak
-
-Download `quark-3.6.2-linux-x86_64.flatpak` and its `.sha256` file, then verify
-and install it:
-
-```bash
-sha256sum -c quark-3.6.2-linux-x86_64.flatpak.sha256
-flatpak install --user ./quark-3.6.2-linux-x86_64.flatpak
-flatpak run io.github.matheotaku4.quark
-```
-
-Flatpak downloads the GNOME runtime from Flathub when needed. The bundle is new:
-if a game does not start with it, use the AppImage or the `.deb`. Updates go
-through `flatpak update`; the in-app update is disabled. Settings live under
-`~/.var/app/io.github.matheotaku4.quark/`.
-
-### Release archive
-
-Download `quark-3.6.2-linux-x86_64.tar.gz` and its `.sha256` file from the
-[latest release](https://github.com/Matheotaku4/Quark/releases/latest), then
-verify and unpack it:
-
-```bash
-sha256sum -c quark-3.6.2-linux-x86_64.tar.gz.sha256
-tar -xzf quark-3.6.2-linux-x86_64.tar.gz
-./quark/quark
-```
-
-To add Quark to the applications menu:
-
-```bash
-install -Dm755 quark/quark ~/.local/bin/quark
-install -Dm644 quark/quark.desktop ~/.local/share/applications/quark.desktop
-install -Dm644 quark/quark.png ~/.local/share/icons/hicolor/512x512/apps/quark.png
-update-desktop-database ~/.local/share/applications 2>/dev/null || true
-```
-
-Quark needs WebKitGTK 4.1, GTK 3 and X11 or Wayland. The tray icon uses
-StatusNotifierItem: KDE, Cinnamon and Xfce support it natively; GNOME needs the
-AppIndicator extension. gogdl is a native binary and Epic needs no Python.
-Inline trailers need
-GStreamer with HLS/H.264 plugins; the volume slider also needs `pactl` and a
-PulseAudio or PipeWire server.
-
-### Build from source
-
-```bash
-git clone https://github.com/Matheotaku4/Quark.git
-cd Quark/quark-tauri
-cargo build --release --locked
-./target/release/quark-tauri
-```
-
-On Debian/Ubuntu:
-
-```bash
-sudo apt-get install build-essential pkg-config libwebkit2gtk-4.1-dev \
-  libgtk-3-dev librsvg2-dev libssl-dev libayatana-appindicator3-dev
-```
-
-## First launch
-
-The welcome panel is not blocking and can be reopened later. It sets the
-language, startup page, theme and store games folder.
-
-1. Epic is built in. Open **Settings → Stores & tools** to install gogdl or
-   Ludusavi when you need them.
-2. Connect Epic or GOG with the browser code. Epic credentials stay in a
-   private local file and are never sent to a Quark server.
-3. Add a game with **+** between **Sort** and **Group by** in the library, or
-   browse **Stores** and **My games**.
-4. Pick a Proton runtime in **Settings → Game defaults** if the automatic
-   choice is not what you want. Each game can override it.
-
-## Using Quark
-
-- **Home** shows a full-width carousel of recent games, the library covers and
-  a random “Discover in My games” rail. The startup page can be Home, Library,
-  Store or My games.
-- **Library** offers grid or list, filters, grouping, batch selection and
-  right-click actions. Missing executables are highlighted.
-- **Game page** shows the hero, badges, Play button and tabs. Customize replaces
-  or removes artwork. History shows sessions and the last twelve weeks.
-- **Stores** is a Steam discovery page; installed Steam games are imported from
-  **Settings → Stores & tools**. **My games** lists owned or installed Epic, GOG
-  and itch.io titles and opens the install sheet.
-- **One game, several installations:** the first launch migrates the old
-  single-executable format. Selecting an edition changes the executable and
-  prefix used by Play without touching the other edition.
-- **Accounts:** Epic uses the built-in `epicdl` client; GOG uses gogdl;
-  itch.io uses a personal API key. Steam accounts are not connected. Passwords
-  never pass through Quark.
-- **Settings** contains appearance, game defaults (with screenshots,
-  notifications and cloud saves), artwork sources, saves, stores and tools,
-  statistics, disk usage and updates. Global defaults
-  are copied into a game when it is added; later changes do not modify existing
-  games, and a field can be reset to the current default in game settings.
-
-## Files and privacy
-
-| Path | Contents |
+| Area | Highlights |
 | --- | --- |
-| `~/.config/quark/config.json` | Settings, library, installations and play history |
-| `~/.config/quark/credentials.json` | Optional itch.io API key and provider sessions |
-| `~/.config/quark/legendary/user.json` | Epic session kept for migration to `epicdl` |
-| `~/.config/epicdl/session.json` | `epicdl` session, mode `0600` |
-| `~/.local/share/epicdl/installed.json` | `epicdl` install registry |
-| `~/.local/share/quark/gogdl-auth.json` | GOG tokens written by gogdl |
-| `~/.local/share/quark/artwork/` | Cached artwork and achievement icons |
-| `~/.local/share/quark/prefixes/` | Automatic Proton prefixes |
-| `~/.local/share/quark/logs/<game>/` | Session logs, mode `0600` |
-| `~/.local/share/quark/cloud-sync-journal.json` | Last 100 cloud sync results |
-| `~/.local/share/quark/save-conflicts/<game>/` | Local cloud save snapshots |
-| `~/.config/quark/ludusavi/` | Generated Ludusavi configuration |
-| Save root chosen in settings | Central Ludusavi backups |
-| `~/.local/share/quark/updates/` | Temporary update archives |
+| **Libraries** | Local games and Epic Games, GOG and itch.io in one library. Installed Steam games are imported from local Steam libraries and stay launched by Steam. One entry per game with covers, notes, tags, status, favorite flag, playtime and statistics. |
+| **Compatibility** | Proton manager (Proton, Proton Experimental, CachyOS latest, GE-Proton latest) with a global default and a per-game override, Wine prefixes, Winetricks, GameMode, MangoHud, gamescope, PRIME offload, umu-launcher, anti-cheat runtimes and launch profiles. |
+| **Saves** | Ludusavi backups before and after each session in a central folder, restore with a safety snapshot, export and scheduled backups. Epic and GOG cloud saves with conflict resolution, sync journal and local snapshots. |
+| **Mods & metadata** | Mods from Thunderstore, GameBanana and Nexus Mods: install, enable, disable and update. Artwork from SteamGridDB, Steam, IGDB and RAWG. ProtonDB rating and HowLongToBeat times on the game page. |
+| **Interface** | 13 dark themes and extension themes, declarative site-search extensions, gamepad and Big Picture mode, six languages (de, en, es, fr, pt, ru), `Ctrl+K` search and a startup health check. |
+| **Security & updates** | Strict Tauri content policy and command allowlist, credentials kept locally with mode `0600`, no telemetry, minisign-signed releases verified before each in-app update. |
 
-Library writes are atomic and retried. A corrupt `config.json` is copied aside
-and the library becomes read-only instead of being overwritten. Session logs
-never contain environment values, full command lines or the achievement token.
-Quark has no server and sends no telemetry.
+Quark is not a store: it never buys anything, never downloads games from
+third-party download sites, and never removes DRM or bypasses store
+protections. Search results open in your browser.
 
-## Development
+## Quality & security
 
-```bash
-cargo fmt --all --check
-cargo clippy --all-targets --locked -- -D warnings
-cargo test --locked
+- **CI workflows** (`.github/workflows/`): `rust.yml` (MSRV, rustfmt, Clippy,
+  Rust and UI tests, `cargo deny`), `flatpak.yml` (source build and Flatpak
+  lints), `release.yml` (signed release assets), `fuzz.yml` (nightly fuzzers),
+  `perf.yml` (performance budget) and `visual.yml` (reference screenshot
+  comparison).
+- **[`fuzz/`](fuzz/)**: four cargo-fuzz targets for untrusted inputs (artwork
+  images, tar members, update ELF files, archive paths).
+- **[`deny.toml`](deny.toml)**: advisories, allowed licences and allowed
+  sources for Cargo dependencies.
+- **[`docs/unsafe-audit.md`](docs/unsafe-audit.md)**: inventory and invariants
+  of `unsafe` blocks (document dated 2.5.0).
+- **[`ui-tests/`](ui-tests/)**: Node tests for the browser UI
+  (`node --test ui-tests/*.test.mjs`) with reference captures in
+  `ui-tests/reference/ui/`.
+- **Security policy**: `SECURITY.md` covers private vulnerability reporting
+  through GitHub Security Advisories, supported versions and scope. Quark does
+  not sandbox games.
 
-# Budget de performance (600 jeux, affichage X virtuel)
-cargo build --release --manifest-path quark-tauri/Cargo.toml --locked
-./tools/perf-budget.sh quark-tauri/target/release/quark-tauri
+## Documentation & status
 
-# Captures de référence de l'interface (références dans ui-tests/reference/ui/)
-# Comparaison portable par blocs de 24 px ; UI_SHOT_ENGINE=pixel pour l'ancienne.
-cargo build --locked --manifest-path quark-tauri/Cargo.toml
-./tools/ui-screenshots.sh --binary quark-tauri/target/debug/quark-tauri
-# Après une modification visuelle approuvée :
-# ./tools/ui-screenshots.sh --update --only <écran>
+| Document | Contents |
+| --- | --- |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | The two Rust crates, data flow, settings inheritance and files. |
+| [wiki/Home.md](wiki/Home.md) | User guide: installation, library, stores, Proton and Wine options, themes, achievements, settings, troubleshooting. |
+| [CHANGELOG.md](CHANGELOG.md) | Release history from 2.x to 3.6.2, in French. |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Build commands, checks, UI rules and release steps. |
+| [SECURITY.md](SECURITY.md) | Vulnerability reporting, security measures and scope, in French. |
+| [docs/release-notes.md](docs/release-notes.md) | Notes of the current release, in English. |
 
-cd quark-tauri
-cargo fmt --check
-cargo clippy --all-targets --locked -- -D warnings
-cargo test --locked
-cargo build --release --locked
-```
+**Status.** The README, wiki and release notes describe the current **3.6.x**
+releases; the latest is **3.6.2**. Some files under `docs/` are older records
+kept for history: `docs/roadmap-2.3.md`, `docs/comparison-irori-heronite.md`
+(Quark 2.4.0), `docs/superpowers/` (2.x plans and specs), `docs/unsafe-audit.md`
+(inventory dated 2.5.0) and older notes in `docs/verification/`.
 
-The release workflow builds the Tauri binary on Ubuntu 22.04 and publishes the
-archive, the AppImage, the `.deb` and the Flatpak, each with its SHA-256 and
-minisign signature, from `docs/release-notes.md`.
-
-## Known limitations
-
-- Steam account linking and Steam achievements stay inside the Steam client.
-  Quark imports installed Steam games locally, without an account or Web API
-  key; Steam store discovery and metadata search still work without an account.
-- GOG cloud saves need an explicit save folder; gogdl cannot infer it. Epic
-  resolves its path from the game metadata and the Wine prefix.
-- Inline trailers need GStreamer and its HLS/H.264 plugins. Without them the
-  Media tab shows the thumbnail and a link to the Steam page.
-- Repair works for Epic and GOG installs that have a manifest. Epic installs
-  adopted from Quark 2.x may need a new download before a full verify.
-- The Flatpak is new. Host tools and some Proton setups may not work inside the
-  sandbox; use the AppImage or the `.deb` when a game does not start. Inline
-  trailers also need the GStreamer HLS/H.264 plugins inside the runtime.
-- Nexus Mods direct downloads need a Premium account; a free account still opens
-  the mod page for a manual download.
-- Winetricks is a separate system package. Quark does not download it, and a
-  prefix must exist before a verb can run.
+**Third-party scope.** Quark hosts no game content. Store catalogues, artwork,
+metadata, mod archives and site search results come from third-party services
+(Steam, SteamGridDB, IGDB, RAWG, ProtonDB, HowLongToBeat, Epic Games, GOG,
+itch.io, Thunderstore, GameBanana, Nexus Mods and extension sites) and follow
+their own terms. `gogdl` and `epicdl` are separate open-source projects. Games,
+mods, installers and downloaded files run with the rights of the user. The
+bundled Archivo font (SIL OFL) and Lucide icons (ISC) keep their own licences.
 
 ## Licence
 
