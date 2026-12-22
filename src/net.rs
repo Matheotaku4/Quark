@@ -6,7 +6,94 @@
 //! lecture, puis refusent tout dépassement.
 
 use std::io::Read;
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs};
+use std::sync::Arc;
+use std::time::Duration;
+
+/// Résolveur DNS qui refuse toute adresse locale, privée ou réservée. La
+/// résolution utilisée pour ouvrir la connexion est la même que celle qui est
+/// filtrée : un rebinding DNS entre la validation et la connexion ne peut pas
+/// atteindre le réseau local.
+pub struct PublicResolver;
+
+impl reqwest::dns::Resolve for PublicResolver {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let host = name.as_str().to_string();
+        Box::pin(async move {
+            let resolved = tokio::task::spawn_blocking(move || resolve_public_host(&host))
+                .await
+                .map_err(|_| std::io::Error::other("résolution DNS interrompue"))?;
+            match resolved {
+                Ok(addresses) => Ok(Box::new(addresses.into_iter()) as reqwest::dns::Addrs),
+                Err(message) => Err(std::io::Error::other(message).into()),
+            }
+        })
+    }
+}
+
+/// Résout un nom et refuse le résultat si une seule adresse n'est pas
+/// publique. Un mélange public/privé est traité comme une tentative de
+/// rebinding, pas comme une liste à filtrer partiellement.
+pub fn resolve_public_host(host: &str) -> Result<Vec<SocketAddr>, String> {
+    if !is_public_host(host) {
+        return Err("hôte local ou privé interdit".to_string());
+    }
+    let addrs = (host, 0u16)
+        .to_socket_addrs()
+        .map_err(|_| "résolution DNS impossible".to_string())?;
+    filter_public_addrs(addrs)
+}
+
+fn filter_public_addrs(
+    addrs: impl IntoIterator<Item = SocketAddr>,
+) -> Result<Vec<SocketAddr>, String> {
+    let mut public = Vec::new();
+    for address in addrs {
+        if !is_public_ip(address.ip()) {
+            return Err("le domaine résout vers une adresse locale ou privée".to_string());
+        }
+        public.push(address);
+    }
+    if public.is_empty() {
+        return Err("résolution DNS vide".to_string());
+    }
+    Ok(public)
+}
+
+/// Politique de redirection : chaque saut doit rester en HTTPS public et le
+/// nombre de sauts est borné.
+pub fn public_redirect_policy(limit: usize) -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(move |attempt| {
+        if attempt.previous().len() >= limit {
+            return attempt.error("trop de redirections");
+        }
+        if validate_public_https(attempt.url().as_str(), false).is_err() {
+            return attempt.error("redirection vers un hôte interdit");
+        }
+        attempt.follow()
+    })
+}
+
+/// Client HTTP pour les ressources publiques : HTTPS public uniquement,
+/// redirections contrôlées et résolution DNS filtrée.
+pub fn public_client(timeout: Duration, user_agent: &str) -> reqwest::blocking::Client {
+    reqwest::blocking::Client::builder()
+        .user_agent(user_agent)
+        .timeout(timeout)
+        .dns_resolver(Arc::new(PublicResolver))
+        .redirect(public_redirect_policy(5))
+        .build()
+        .unwrap_or_else(|_| {
+            // Repli fermé : jamais de client sans contrôle des redirections.
+            reqwest::blocking::Client::builder()
+                .user_agent(user_agent)
+                .timeout(timeout)
+                .dns_resolver(Arc::new(PublicResolver))
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .expect("client HTTP public")
+        })
+}
 
 pub const MAX_JSON: u64 = 4 * 1024 * 1024;
 pub const MAX_HTML: u64 = 8 * 1024 * 1024;
@@ -70,6 +157,9 @@ pub fn validate_public_https(url: &str, allow_placeholders: bool) -> Result<(), 
     if !parsed.username().is_empty() || parsed.password().is_some() {
         return Err("identifiants interdits dans l'adresse".to_string());
     }
+    if parsed.port() == Some(0) {
+        return Err("port invalide".to_string());
+    }
     let host = parsed
         .host_str()
         .ok_or_else(|| "hôte manquant".to_string())?;
@@ -98,6 +188,23 @@ fn is_documentation_v6(address: std::net::Ipv6Addr) -> bool {
     segments[0] == 0x2001 && segments[1] == 0x0db8
 }
 
+fn is_public_ip(address: IpAddr) -> bool {
+    match address {
+        IpAddr::V4(address) => is_public_v4(address),
+        IpAddr::V6(address) => {
+            if let Some(mapped) = address.to_ipv4_mapped() {
+                return is_public_v4(mapped);
+            }
+            !(address.is_loopback()
+                || address.is_unspecified()
+                || address.is_unique_local()
+                || address.is_unicast_link_local()
+                || address.is_multicast()
+                || is_documentation_v6(address))
+        }
+    }
+}
+
 fn is_public_host(host: &str) -> bool {
     let host = host
         .trim()
@@ -109,20 +216,7 @@ fn is_public_host(host: &str) -> bool {
         return false;
     }
     if let Ok(address) = host.parse::<IpAddr>() {
-        return match address {
-            IpAddr::V4(address) => is_public_v4(address),
-            IpAddr::V6(address) => {
-                if let Some(mapped) = address.to_ipv4_mapped() {
-                    return is_public_v4(mapped);
-                }
-                !(address.is_loopback()
-                    || address.is_unspecified()
-                    || address.is_unique_local()
-                    || address.is_unicast_link_local()
-                    || address.is_multicast()
-                    || is_documentation_v6(address))
-            }
-        };
+        return is_public_ip(address);
     }
     // Un nom sans point désigne une machine du réseau local (par exemple
     // `nas`) ; les suffixes `.local`, `.lan` et `.internal` sont réservés aux
@@ -146,7 +240,8 @@ fn is_public_host(host: &str) -> bool {
 
 fn is_public_v4(address: Ipv4Addr) -> bool {
     let octets = address.octets();
-    !(address.is_private()
+    !(octets[0] == 0
+        || address.is_private()
         || address.is_loopback()
         || address.is_link_local()
         || address.is_unspecified()
@@ -190,6 +285,8 @@ mod tests {
             "box.home.arpa",
             "224.0.0.1",
             "240.0.0.1",
+            "0.1.2.3",
+            "0.0.0.0",
             "192.0.0.8",
             "198.18.0.1",
             "ff02::1",
@@ -201,5 +298,64 @@ mod tests {
         for host in ["example.org", "cdn.example.org", "sub.domain.co.uk"] {
             assert!(is_public_host(host), "{host} devrait être accepté");
         }
+    }
+
+    #[test]
+    fn une_resolution_melangeant_public_et_prive_est_refusee() {
+        let public = SocketAddr::from(([93, 184, 216, 34], 443));
+        let private = SocketAddr::from(([192, 168, 1, 10], 443));
+        assert_eq!(
+            filter_public_addrs([public]).unwrap(),
+            vec![public],
+            "une adresse publique reste acceptée"
+        );
+        // Rebinding : la deuxième résolution ajoute une adresse privée.
+        assert!(filter_public_addrs([public, private]).is_err());
+        assert!(filter_public_addrs([SocketAddr::from(([127, 0, 0, 1], 443))]).is_err());
+        assert!(filter_public_addrs([SocketAddr::from(([169, 254, 169, 254], 80))]).is_err());
+        assert!(
+            filter_public_addrs([SocketAddr::from((
+                [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
+                443
+            ))])
+            .is_err()
+        );
+        assert!(
+            filter_public_addrs([SocketAddr::from((
+                [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 127, 0, 0, 1],
+                443
+            ))])
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn les_redirections_et_adresses_malformees_sont_controlees() {
+        assert!(validate_public_https("https://example.org/a", false).is_ok());
+        for bad in [
+            "http://example.org/a",
+            "https://127.0.0.1/a",
+            "https://[::1]/a",
+            "https://localhost/a",
+            "https://user:pass@example.org/a",
+            "https://exa mple.org/a",
+            "https://example.org:0/a",
+            "pas une url",
+        ] {
+            assert!(validate_public_https(bad, false).is_err(), "{bad}");
+        }
+        assert!(
+            validate_public_https("https://example.org/{\u{0e0e}}", true).is_ok(),
+            "les modèles d'extension restent acceptés"
+        );
+        assert!(validate_public_https("https://192.168.0.1/x", false).is_err());
+        assert!(validate_public_https("http://example.org/x", false).is_err());
+    }
+
+    #[test]
+    fn le_resolveur_refuse_les_noms_locaux_avant_toute_connexion() {
+        assert!(resolve_public_host("localhost").is_err());
+        assert!(resolve_public_host("nas").is_err());
+        assert!(resolve_public_host("127.0.0.1").is_err());
     }
 }

@@ -127,13 +127,22 @@ function svCloudJournalMarkup(entries) {
 function svCloudSnapshotsMarkup(snapshots) {
   if (!snapshots.length) return `<div class="sv-emptynote dim">${esc(L("Aucun instantané local.", "No local snapshot yet."))}</div>`;
   const filesLabel = (n) => L("{n} fichiers", "{n} files").replace("{n}", String(Number(n) || 0));
-  return snapshots
+  const total = snapshots.reduce((sum, snap) => sum + (Number(snap.bytes) || 0), 0);
+  const header = `<div class="sv-snapshot-row"><span class="svwhen"><b>${esc(L("Espace utilisé", "Space used"))}</b><small>${esc(svBytes(total))}</small></span></div>`;
+  return header + snapshots
     .slice()
     .sort((a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0))
-    .map((snap) => `<div class="sv-snapshot-row">
-      <span class="svwhen"><b>${esc(svDate(snap.createdAt))}</b><small>${esc(filesLabel(snap.files))} · ${esc(svBytes(snap.bytes))}</small><small class="path">${esc(snap.path || "")}</small></span>
+    .map((snap) => {
+      const tag = snap.protected
+        ? `<small>${esc(L("Protégé", "Protected"))}</small>`
+        : snap.verified === false
+          ? `<small>${esc(L("Non vérifié", "Unverified"))}</small>`
+          : "";
+      return `<div class="sv-snapshot-row">
+      <span class="svwhen"><b>${esc(svDate(snap.createdAt))}</b><small>${esc(filesLabel(snap.files))} · ${esc(svBytes(snap.bytes))}</small>${tag}<small class="path">${esc(snap.path || "")}</small></span>
       <span class="svacts"><button class="btn sec sm" data-sv-snapshot-restore="${esc(snap.id)}">${esc(L("Restaurer", "Restore"))}</button></span>
-    </div>`)
+    </div>`;
+    })
     .join("");
 }
 

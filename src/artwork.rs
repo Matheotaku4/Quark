@@ -22,11 +22,7 @@ pub fn user_agent() -> String {
 }
 
 pub fn http() -> Client {
-    Client::builder()
-        .user_agent(user_agent())
-        .timeout(Duration::from_secs(25))
-        .build()
-        .unwrap_or_else(|_| Client::new())
+    crate::net::public_client(Duration::from_secs(25), &user_agent())
 }
 
 /// Dimensions d'une image PNG ou JPEG, lues dans l'en-tête (aucun décodage).

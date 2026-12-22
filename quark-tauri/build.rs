@@ -48,6 +48,7 @@ fn main() {
             "mod_install",
             "mod_download",
             "mod_uninstall",
+            "mod_uninstall_modified",
             "mod_toggle",
             "mod_update",
             "mod_updates",

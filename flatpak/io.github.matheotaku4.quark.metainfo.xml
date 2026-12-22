@@ -68,6 +68,17 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="3.7.1" date="2026-12-22">
+      <url type="details">https://github.com/Matheotaku4/Quark/releases/tag/v3.7.1</url>
+      <description>
+        <p>Quark 3.7.1 is a corrective and security release: safer mod uninstall and updates, bounded itch.io downloads, process timeouts, stronger Epic conflict detection, snapshot retention and hardened network requests.</p>
+        <ul>
+          <li>Modified mod files are preserved on uninstall and kept recoverable.</li>
+          <li>Epic sync detects conflicting changes even with a missing or damaged marker.</li>
+          <li>Local save snapshots use configurable retention and show disk usage.</li>
+        </ul>
+      </description>
+    </release>
     <release version="3.7.0" date="2026-12-22">
       <url type="details">https://github.com/Matheotaku4/Quark/releases/tag/v3.7.0</url>
       <description>

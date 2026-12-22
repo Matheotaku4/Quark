@@ -548,7 +548,8 @@ fn verify_binary_version_with_timeout(
         .map_err(|err| format!("le nouveau binaire ne peut pas être vérifié : {err}"))?;
     let _ = file.flush();
     let stdout = file.try_clone().ok();
-    let mut child = std::process::Command::new(path)
+    let mut verify_command = std::process::Command::new(path);
+    verify_command
         .arg("--version")
         .env("QUARK_NO_AUTO_UPDATE", "1")
         .env("APPIMAGE_EXTRACT_AND_RUN", "1")
@@ -558,19 +559,26 @@ fn verify_binary_version_with_timeout(
                 .map(std::process::Stdio::from)
                 .unwrap_or_else(std::process::Stdio::null),
         )
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .map_err(|err| {
-            let _ = std::fs::remove_file(&temp);
-            format!("le nouveau binaire ne démarre pas : {err}")
-        })?;
+        .stderr(std::process::Stdio::null());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        verify_command.process_group(0);
+    }
+    let mut child = verify_command.spawn().map_err(|err| {
+        let _ = std::fs::remove_file(&temp);
+        format!("le nouveau binaire ne démarre pas : {err}")
+    })?;
     let started = std::time::Instant::now();
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) => {
                 if started.elapsed() >= timeout {
-                    let _ = child.kill();
+                    crate::process::terminate_group(
+                        child.id() as i32,
+                        std::time::Duration::from_millis(200),
+                    );
                     let _ = child.wait();
                     let _ = std::fs::remove_file(&temp);
                     return Err(

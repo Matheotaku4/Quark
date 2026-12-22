@@ -1626,6 +1626,7 @@ fn main() {
             features::mod_install,
             features::mod_download,
             features::mod_uninstall,
+            features::mod_uninstall_modified,
             features::mod_toggle,
             features::mod_updates,
             features::mod_update,

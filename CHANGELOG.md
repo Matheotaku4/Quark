@@ -3,6 +3,67 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [3.7.1] - 2026-12-22
+
+Version corrective et de sécurité : protection des fichiers lors des mods,
+limites de téléchargement, délais des processus externes, conflits Epic,
+instantanés et réseau.
+
+### Corrigé
+
+- **Désinstallation des mods.** Le manifeste enregistre le SHA-256, la présence
+  d'un fichier d'origine et une copie de cet original. La désinstallation ne
+  supprime que les fichiers encore identiques au manifeste, restaure les
+  originaux remplacés, conserve les fichiers modifiés ou remplacés par un lien
+  symbolique, garde une copie de récupération et ne touche pas aux fichiers
+  partagés avec un autre mod actif. L'interface demande une confirmation
+  explicite lorsque des fichiers modifiés ou ambigus sont détectés.
+- **Installation et mise à jour des mods.** Écritures préparées puis atomiques,
+  journal et restauration après arrêt brutal, refus des conflits de fichiers
+  partagés entre mods actifs, sauvegarde des originaux par mod. Les anciens
+  manifestes sont mis en quarantaine dans `.quark-mods/recovery/` sans
+  suppression de fichiers.
+- **Téléchargements itch.io.** Plafond de 20 Gio sur la taille annoncée et sur
+  les octets réellement reçus, comptage sans `Content-Length`, refus des
+  réponses tronquées, annulées ou trop grandes, nettoyage des temporaires
+  uniques et privés, création atomique du dossier et préservation d'une
+  installation existante en cas d'échec.
+- **Timeouts des processus externes.** Ludusavi (15 min pour sauvegarde et
+  restauration, 60 s pour liste et aperçu), installateur (2 h), SteamCMD
+  (30 min), Wine/Proton, vérifications de version et lancement Steam : arrêt du
+  groupe de processus (SIGTERM puis SIGKILL), sortie bornée et erreur lisible.
+- **Conflits Epic.** Aperçu systématique du manifeste cloud comparé à l'empreinte
+  locale de la dernière synchro et aux fichiers actuels ; divergence des deux
+  côtés, fichier supprimé, marqueur en attente, corrompu ou absent avec contenu
+  différent : les deux versions sont conservées et une résolution explicite est
+  demandée. Le marqueur n'est validé qu'après le transfert.
+- **Rétention des instantanés.** Réglages `snapshot_keep` (20 par défaut) et
+  `snapshot_max_age_days` (30 jours par défaut, 0 = sans limite). La purge ne
+  supprime que les instantanés vérifiés ordinaires, garde toujours le dernier
+  vérifié, ne touche jamais aux instantanés protégés (avant restauration ou
+  importés), altérés ou anciens sans métadonnées, et utilise un plan et une
+  corbeille renommée pour restaurer en cas d'interruption. L'espace disque
+  utilisé est affiché, avec les mentions protégé et non vérifié.
+- **Exports Ludusavi.** Noms temporaires aléatoires créés exclusivement en
+  `0600`, publication sans écrasement (suffixes numérotés), nettoyage en cas
+  d'erreur.
+- **Réseau et DNS rebinding.** Résolveur public filtrant loopback, privé,
+  link-local, multicast, documentation et adresses malformées, refus des
+  réponses mixtes public/privé, contrôle des redirections, HTTPS obligatoire,
+  identifiants et port zéro refusés.
+
+### Tests
+
+- Tests Rust ajoutés pour les mods (les douze scénarios de l'audit), itch.io,
+  les timeouts, le réseau, les conflits Epic, la rétention des instantanés et
+  les exports Ludusavi concurrents. Tests JavaScript pour les réglages, les
+  instantanés, la confirmation des mods et les notes 3.7.1.
+
+### Compatibilité
+
+- Configuration, profils, manifestes de mods et dossiers de sauvegarde 3.7.0
+  restent compatibles ; les deux nouveaux réglages ont des valeurs par défaut.
+
 ## [3.7.0] - 2026-12-22
 
 Version de stabilisation : aucune nouvelle fonctionnalité visible, priorité à

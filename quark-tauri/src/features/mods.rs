@@ -36,6 +36,7 @@ pub async fn game_mods(
         persist(&state, &mut library)?;
     }
     if let Ok(root) = quark::mods::mods_root(&game) {
+        let _ = quark::mods::recover_pending_root(&root);
         quark::mods::mark_installed(&mut report, &root);
     }
     Ok(report)
@@ -104,6 +105,26 @@ pub async fn mod_download(
         "nexus" => quark::mods::nexus_download_for(&game, &item, &nexus_key)
             .map(|path| path.display().to_string()),
         _ => Err("Téléchargement indisponible pour cette source.".to_string()),
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn mod_uninstall_modified(
+    state: State<'_, AppState>,
+    id: String,
+    mod_id: String,
+) -> Result<usize, String> {
+    let game = {
+        let library = lock(&state.library);
+        library
+            .get(&id)
+            .ok_or_else(|| "Jeu introuvable".to_string())?
+            .clone()
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        quark::mods::uninstall_modified_count(&game, &mod_id)
     })
     .await
     .map_err(|error| error.to_string())?

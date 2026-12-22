@@ -126,22 +126,7 @@ pub(crate) fn urlencode(value: &str) -> String {
 /// Client des recherches : chaque redirection est revalidée (HTTPS public
 /// uniquement) pour qu'un site ne puisse pas renvoyer vers le réseau local.
 pub(crate) fn public_http() -> reqwest::blocking::Client {
-    reqwest::blocking::Client::builder()
-        .redirect(reqwest::redirect::Policy::custom(|attempt| {
-            if attempt.previous().len() >= 5 {
-                attempt.stop()
-            } else if redirect_target_allowed(attempt.url().as_str()) {
-                attempt.follow()
-            } else {
-                attempt.stop()
-            }
-        }))
-        .build()
-        .unwrap_or_else(|_| crate::artwork::http())
-}
-
-pub(crate) fn redirect_target_allowed(url: &str) -> bool {
-    crate::net::validate_public_https(url, false).is_ok()
+    crate::net::public_client(Duration::from_secs(25), &crate::artwork::user_agent())
 }
 
 pub(crate) fn decode_windows_1251(bytes: &[u8]) -> String {

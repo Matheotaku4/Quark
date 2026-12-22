@@ -6,6 +6,14 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+/// Délais des opérations Ludusavi : une sauvegarde ou restauration de gros
+/// jeu peut être longue, mais jamais infinie.
+const LUDUSAVI_BACKUP_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+const LUDUSAVI_RESTORE_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+const LUDUSAVI_META_TIMEOUT: Duration = Duration::from_secs(60);
+const PROCESS_OUTPUT_LIMIT: usize = 4 * 1024 * 1024;
 
 pub struct WrapSpec {
     pub executable: PathBuf,
@@ -254,20 +262,31 @@ pub fn backup_game(game: &Game, settings: &Settings) -> Result<(), String> {
 }
 
 fn run_backup(executable: &Path, config_dir: &Path, name: &str) -> Result<(), String> {
-    let output = Command::new(executable)
-        .args(backup_command_args(config_dir, name))
-        .stdin(std::process::Stdio::null())
-        .output()
-        .map_err(|error| format!("Ludusavi : {error}"))?;
+    let mut command = Command::new(executable);
+    command.args(backup_command_args(config_dir, name));
+    let output = crate::process::run_with_timeout(
+        &mut command,
+        LUDUSAVI_BACKUP_TIMEOUT,
+        PROCESS_OUTPUT_LIMIT,
+    )
+    .map_err(|error| format!("Ludusavi : {error}"))?;
     write_backup_log(&output.stdout, &output.stderr);
-    if output.status.success() {
+    if output.timed_out {
+        return Err(
+            "Ludusavi a dépassé le délai de 15 minutes ; la sauvegarde a été arrêtée".to_string(),
+        );
+    }
+    let Some(status) = output.status else {
+        return Err("Ludusavi s'est arrêté sans code de sortie".to_string());
+    };
+    if status.success() {
         return Ok(());
     }
     let stderr = String::from_utf8_lossy(&output.stderr);
     let stdout = String::from_utf8_lossy(&output.stdout);
     match error_detail(&stdout, &stderr) {
-        Some(detail) => Err(format!("Ludusavi a échoué ({}) : {detail}", output.status)),
-        None => Err(format!("Ludusavi a échoué ({})", output.status)),
+        Some(detail) => Err(format!("Ludusavi a échoué ({status}) : {detail}")),
+        None => Err(format!("Ludusavi a échoué ({status})")),
     }
 }
 
@@ -473,25 +492,37 @@ fn backup_size(base: Option<&Path>, id: &str) -> u64 {
     }
 }
 
-fn run_command(executable: &Path, args: &[String]) -> Result<std::process::Output, String> {
-    let output = Command::new(executable)
-        .args(args)
-        .stdin(std::process::Stdio::null())
-        .output()
+fn run_command(
+    executable: &Path,
+    args: &[String],
+    timeout: Duration,
+) -> Result<crate::process::TimedOutput, String> {
+    let mut command = Command::new(executable);
+    command.args(args);
+    let output = crate::process::run_with_timeout(&mut command, timeout, PROCESS_OUTPUT_LIMIT)
         .map_err(|error| format!("Ludusavi : {error}"))?;
     write_backup_log(&output.stdout, &output.stderr);
-    if output.status.success() {
+    if output.timed_out {
+        return Err(format!(
+            "Ludusavi a dépassé le délai de {} secondes ; le processus a été arrêté",
+            timeout.as_secs()
+        ));
+    }
+    let Some(status) = output.status else {
+        return Err("Ludusavi s'est arrêté sans code de sortie".to_string());
+    };
+    if status.success() {
         return Ok(output);
     }
     let stderr = String::from_utf8_lossy(&output.stderr);
     let stdout = String::from_utf8_lossy(&output.stdout);
     match error_detail(&stdout, &stderr) {
-        Some(detail) => Err(format!("Ludusavi a échoué ({}) : {detail}", output.status)),
-        None => Err(format!("Ludusavi a échoué ({})", output.status)),
+        Some(detail) => Err(format!("Ludusavi a échoué ({status}) : {detail}")),
+        None => Err(format!("Ludusavi a échoué ({status})")),
     }
 }
 
-fn output_text(output: &std::process::Output) -> String {
+fn output_text(output: &crate::process::TimedOutput) -> String {
     let mut text = String::from_utf8_lossy(&output.stdout).to_string();
     let stderr = String::from_utf8_lossy(&output.stderr);
     if !stderr.trim().is_empty() {
@@ -516,7 +547,11 @@ pub fn list_backups(game: &Game, settings: &Settings) -> Result<Vec<BackupEntry>
     }
     let config = config_dir();
     write_config(&config, &root, game, settings)?;
-    let output = run_command(&executable, &backups_args(&config, &root, &game.name))?;
+    let output = run_command(
+        &executable,
+        &backups_args(&config, &root, &game.name),
+        LUDUSAVI_META_TIMEOUT,
+    )?;
     let value: Value = serde_json::from_slice(&output.stdout)
         .map_err(|error| format!("liste de sauvegardes illisible : {error}"))?;
     let base = find_backup_path(&value);
@@ -551,7 +586,7 @@ pub fn restore_preview(
     let config = config_dir();
     write_config(&config, &root, game, settings)?;
     let args = restore_args(&config, &root, &game.name, Some(backup_id), true);
-    let output = run_command(&executable, &args)?;
+    let output = run_command(&executable, &args, LUDUSAVI_META_TIMEOUT)?;
     Ok(truncate_chars(&output_text(&output), 4000))
 }
 
@@ -583,7 +618,7 @@ pub fn restore_game(game: &Game, settings: &Settings, backup_id: &str) -> Result
         ));
     }
     let args = restore_args(&config, &root, &game.name, Some(backup_id), false);
-    let output = run_command(&executable, &args)?;
+    let output = run_command(&executable, &args, LUDUSAVI_RESTORE_TIMEOUT)?;
     Ok(truncate_chars(&output_text(&output), 800))
 }
 
@@ -659,7 +694,11 @@ pub fn export_backup(
     }
     let config = config_dir();
     write_config(&config, &root, game, settings)?;
-    let output = run_command(&executable, &backups_args(&config, &root, &game.name))?;
+    let output = run_command(
+        &executable,
+        &backups_args(&config, &root, &game.name),
+        LUDUSAVI_META_TIMEOUT,
+    )?;
     let value: Value = serde_json::from_slice(&output.stdout)
         .map_err(|error| format!("liste de sauvegardes illisible : {error}"))?;
     let base = find_backup_path(&value);
@@ -672,32 +711,119 @@ pub fn export_backup(
         .filter(|extension| extension.chars().all(|c| c.is_ascii_alphanumeric()))
         .unwrap_or("zip");
     let stem = format!("{}-{}", safe_stem(&game.name), safe_stem(id));
-    let target = destination.join(format!("{stem}.{extension}"));
-    let temp = destination.join(format!(".{stem}.{}.tmp", std::process::id()));
-    let _ = std::fs::remove_file(&temp);
+    export_source(&source, is_dir, &stem, extension, destination)
+}
+
+/// Crée un fichier temporaire exclusif et imprévisible dans le dossier de
+/// destination. `create_new` empêche deux exports simultanés de se partager
+/// un fichier ; le mode 0600 le rend privé jusqu'à la publication.
+fn create_unique_temp(destination: &Path, stem: &str) -> Result<(PathBuf, std::fs::File), String> {
+    use ring::rand::{SecureRandom, SystemRandom};
+    let random = SystemRandom::new();
+    for _ in 0..16 {
+        let mut bytes = [0u8; 8];
+        random
+            .fill(&mut bytes)
+            .map_err(|_| "export impossible : aléa indisponible".to_string())?;
+        let token: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+        let name = format!(".{stem}.{}-{token}.tmp", std::process::id());
+        let path = destination.join(name);
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        match options.open(&path) {
+            Ok(file) => return Ok((path, file)),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(format!("export impossible : {error}")),
+        }
+    }
+    Err("export impossible : nom temporaire non disponible".to_string())
+}
+
+/// Publie le fichier temporaire sans jamais écraser un export existant.
+/// `hard_link` échoue si la cible existe ; on essaie alors un suffixe numéroté.
+fn publish_export(
+    temp: &Path,
+    destination: &Path,
+    stem: &str,
+    extension: &str,
+) -> Result<PathBuf, String> {
+    for attempt in 1..=100 {
+        let name = if attempt == 1 {
+            format!("{stem}.{extension}")
+        } else {
+            format!("{stem} ({attempt}).{extension}")
+        };
+        let target = destination.join(name);
+        match std::fs::hard_link(temp, &target) {
+            Ok(()) => {
+                let _ = std::fs::remove_file(temp);
+                return Ok(target);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => {
+                let _ = std::fs::remove_file(temp);
+                return Err(format!("export impossible : {error}"));
+            }
+        }
+    }
+    let _ = std::fs::remove_file(temp);
+    Err("export impossible : trop d'exports du même nom".to_string())
+}
+
+/// Écrit la sauvegarde dans un temporaire exclusif puis la publie sous un nom
+/// qui ne remplace jamais un export existant. En cas d'erreur, le temporaire
+/// est supprimé.
+fn export_source(
+    source: &Path,
+    is_dir: bool,
+    stem: &str,
+    extension: &str,
+    destination: &Path,
+) -> Result<PathBuf, String> {
+    let (temp, mut file) = create_unique_temp(destination, stem)?;
     let result = if is_dir {
-        zip_folder(&source, &temp)
+        zip_folder_file(source, file)
     } else {
-        std::fs::copy(&source, &temp)
-            .map(|_| ())
-            .map_err(|error| format!("copie de la sauvegarde impossible : {error}"))
+        (|| -> Result<(), String> {
+            let mut input = std::fs::File::open(source)
+                .map_err(|error| format!("lecture de la sauvegarde impossible : {error}"))?;
+            std::io::copy(&mut input, &mut file)
+                .map_err(|error| format!("copie de la sauvegarde impossible : {error}"))?;
+            file.sync_all()
+                .map_err(|error| format!("écriture de la sauvegarde impossible : {error}"))?;
+            Ok(())
+        })()
     };
     if let Err(error) = result {
         let _ = std::fs::remove_file(&temp);
         return Err(error);
     }
-    if std::fs::rename(&temp, &target).is_err() {
-        let _ = std::fs::remove_file(&temp);
-        return Err("export impossible : fichier de destination non remplaçable".to_string());
-    }
-    Ok(target)
+    publish_export(&temp, destination, stem, extension)
 }
 
 /// Compresse un dossier récursivement. Les liens symboliques sont ignorés :
 /// un export ne doit pas suivre un lien vers l'extérieur de la sauvegarde.
+#[cfg(test)]
 fn zip_folder(source: &Path, target: &Path) -> Result<(), String> {
-    let file =
-        std::fs::File::create(target).map_err(|error| format!("export impossible : {error}"))?;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let file = options
+        .open(target)
+        .map_err(|error| format!("export impossible : {error}"))?;
+    zip_folder_file(source, file)
+}
+
+fn zip_folder_file(source: &Path, file: std::fs::File) -> Result<(), String> {
     let mut zip = zip::ZipWriter::new(file);
     let options = zip::write::SimpleFileOptions::default()
         .compression_method(zip::CompressionMethod::Deflated)
@@ -844,6 +970,96 @@ mod tests {
         let mut text = String::new();
         std::io::Read::read_to_string(&mut zip.by_index(0).unwrap(), &mut text).unwrap();
         assert_eq!(text, "progression");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn deux_exports_simultanes_ne_collisionnent_pas_et_ne_remplacent_pas_l_existant() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = test_dir("ludusavi-export-concurrent");
+        let source = root.join("source");
+        std::fs::create_dir_all(source.join("slot")).unwrap();
+        std::fs::write(source.join("slot/save.dat"), b"progression").unwrap();
+        let destination = root.join("exports");
+        std::fs::create_dir_all(&destination).unwrap();
+        let already = destination.join("Jeu-sauvegarde.zip");
+        std::fs::write(&already, b"export-existant").unwrap();
+        let handles: Vec<_> = (0..6)
+            .map(|index| {
+                let source = source.clone();
+                let destination = destination.clone();
+                std::thread::spawn(move || {
+                    export_source(&source, true, "Jeu-sauvegarde", "zip", &destination)
+                        .unwrap_or_else(|error| panic!("export {index} : {error}"))
+                })
+            })
+            .collect();
+        let mut paths = std::collections::HashSet::new();
+        for handle in handles {
+            let path = handle.join().unwrap();
+            assert!(path.is_file());
+            assert!(
+                paths.insert(path.clone()),
+                "export en double : {}",
+                path.display()
+            );
+            assert_ne!(
+                path, already,
+                "un export existant ne doit jamais être remplacé"
+            );
+            #[cfg(unix)]
+            assert_eq!(
+                std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+            let file = std::fs::File::open(&path).unwrap();
+            let zip = zip::ZipArchive::new(file).unwrap();
+            assert_eq!(zip.len(), 1);
+        }
+        assert_eq!(paths.len(), 6);
+        assert_eq!(std::fs::read(&already).unwrap(), b"export-existant");
+        let leftovers: Vec<_> = std::fs::read_dir(&destination)
+            .unwrap()
+            .flatten()
+            .filter(|entry| entry.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "temporaires restants : {leftovers:?}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn un_export_en_erreur_nettoie_son_temporaire() {
+        let root = test_dir("ludusavi-export-fail");
+        let destination = root.join("exports");
+        std::fs::create_dir_all(&destination).unwrap();
+        let missing = root.join("absent.dat");
+        let error = export_source(&missing, false, "Jeu", "dat", &destination).unwrap_err();
+        assert!(error.contains("lecture"), "{error}");
+        assert_eq!(std::fs::read_dir(&destination).unwrap().count(), 0);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn une_commande_ludusavi_bloquee_est_arretee_au_delai() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = test_dir("ludusavi-timeout");
+        let executable = root.join("ludusavi");
+        std::fs::write(
+            &executable,
+            "#!/bin/sh\ntrap '' TERM\necho debut\nsleep 30\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let started = std::time::Instant::now();
+        let error =
+            run_command(&executable, &["backups".into()], Duration::from_millis(250)).unwrap_err();
+        assert!(error.contains("dépassé le délai"), "{error}");
+        assert!(
+            started.elapsed() < Duration::from_secs(4),
+            "arrêt trop lent : {:?}",
+            started.elapsed()
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 

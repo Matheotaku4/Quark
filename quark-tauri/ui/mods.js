@@ -150,17 +150,27 @@ function bindMods(g, report) {
     await loadMods(g, true);
     toast(t("toast.saved"));
   })));
-  $$("[data-mods-remove]").forEach((button) => (button.onclick = () => run(async () => {
-    if (!confirm(t("mods.uninstallConfirm"))) return;
-    await invoke("mod_uninstall", { id: g.id, modId: button.dataset.modsRemove });
+  const confirmAndUninstall = async (modId) => {
+    let modified = 0;
+    try {
+      modified = Number(await invoke("mod_uninstall_modified", { id: g.id, modId })) || 0;
+    } catch {
+      modified = 0;
+    }
+    const message = modified > 0
+      ? t("mods.uninstallModifiedConfirm").replace("{n}", String(modified))
+      : t("mods.uninstallConfirm");
+    if (!confirm(message)) return false;
+    await invoke("mod_uninstall", { id: g.id, modId });
     await loadMods(g, true);
-    toast(t("mods.uninstalled"));
+    toast(t(modified > 0 ? "mods.uninstalledPreserved" : "mods.uninstalled"));
+    return true;
+  };
+  $$("[data-mods-remove]").forEach((button) => (button.onclick = () => run(async () => {
+    await confirmAndUninstall(button.dataset.modsRemove);
   })));
   $$("[data-mods-uninstall]").forEach((button) => (button.onclick = () => run(async () => {
-    if (!confirm(t("mods.uninstallConfirm"))) return;
-    await invoke("mod_uninstall", { id: g.id, modId: button.dataset.modsUninstall });
-    await loadMods(g, true);
-    toast(t("mods.uninstalled"));
+    await confirmAndUninstall(button.dataset.modsUninstall);
   })));
   $$("[data-mods-check-updates]").forEach((button) => (button.onclick = () => run(async () => {
     if (button.disabled || app.mods.checkingUpdates || app.mods.updating) return;

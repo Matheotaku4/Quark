@@ -20,7 +20,10 @@ use std::path::PathBuf;
 
 pub use catalog::for_game;
 pub use downloads::{download_gamebanana, mark_installed, mods_root, nexus_download_for};
-pub use install::{install_mod, set_mod_enabled, uninstall_mod};
+pub use install::{
+    install_mod, recover_pending, recover_pending_root, set_mod_enabled, uninstall_mod,
+    uninstall_modified_count,
+};
 pub use sources::resolve_sources_for;
 pub use updates::{apply_update, check_updates_report};
 
@@ -159,10 +162,31 @@ pub struct InstalledMod {
     pub page_url: String,
     pub installed_at: i64,
     pub files: Vec<String>,
+    /// Propriété et empreinte de chaque fichier installé (3.7.1+). Les
+    /// manifestes antérieurs à 3.7.1 n'ont pas ce champ : leurs fichiers sont
+    /// traités avec prudence (mise en quarantaine récupérable).
+    #[serde(default)]
+    pub file_entries: Vec<ModFileEntry>,
     /// Un mod désactivé garde ses fichiers sous `.quark-mods/disabled/`.
     /// Les manifestes écrits avant 2.6.0 n'ont pas ce champ : ils sont actifs.
     #[serde(default = "default_enabled")]
     pub enabled: bool,
+}
+
+/// Un fichier du mod et l'état nécessaire à sa désinstallation sans perte.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ModFileEntry {
+    /// Chemin relatif au dossier du jeu, séparateurs `/`.
+    pub path: String,
+    /// SHA-256 du fichier écrit par le mod : une empreinte différente signale
+    /// une modification manuelle à préserver.
+    pub sha256: String,
+    /// Un fichier de l'utilisateur existait avant l'installation et sa copie
+    /// d'origine est conservée dans `.quark-mods/originals/<mod>/`.
+    pub had_original: bool,
+    /// SHA-256 de la copie d'origine, pour vérifier sa restauration.
+    pub original_sha256: Option<String>,
 }
 
 fn default_enabled() -> bool {

@@ -119,11 +119,7 @@ pub fn download_gamebanana(game: &Game, item: &ModItem) -> Result<PathBuf, Strin
         .next()
         .filter(|part| part.chars().all(|ch| ch.is_ascii_digit()))
         .ok_or_else(|| "identifiant GameBanana introuvable".to_string())?;
-    let client = Client::builder()
-        .user_agent(crate::artwork::user_agent())
-        .timeout(Duration::from_secs(25))
-        .build()
-        .map_err(|error| error.to_string())?;
+    let client = crate::net::public_client(Duration::from_secs(25), &crate::artwork::user_agent());
     let response = client
         .get(format!("https://gamebanana.com/apiv11/Mod/{id}/Files"))
         .send()
@@ -154,11 +150,7 @@ pub fn download_gamebanana(game: &Game, item: &ModItem) -> Result<PathBuf, Strin
 }
 
 pub fn nexus_download_for(game: &Game, item: &ModItem, key: &str) -> Result<PathBuf, String> {
-    let client = Client::builder()
-        .user_agent(crate::artwork::user_agent())
-        .timeout(Duration::from_secs(25))
-        .build()
-        .map_err(|error| error.to_string())?;
+    let client = crate::net::public_client(Duration::from_secs(25), &crate::artwork::user_agent());
     nexus_download(&client, game, item, key)
 }
 
@@ -253,22 +245,7 @@ pub(crate) fn nexus_download(
 
 pub(super) fn download_to(url: &str, path: &Path) -> Result<(), String> {
     crate::net::validate_public_https(url, false)?;
-    let client = Client::builder()
-        .user_agent(crate::artwork::user_agent())
-        .timeout(Duration::from_secs(25))
-        // Chaque saut est validé avant d'être suivi : une redirection vers le
-        // réseau local ne doit jamais être contactée.
-        .redirect(reqwest::redirect::Policy::custom(|attempt| {
-            if attempt.previous().len() >= 5 {
-                return attempt.error("trop de redirections");
-            }
-            if crate::net::validate_public_https(attempt.url().as_str(), false).is_err() {
-                return attempt.error("redirection vers un hôte interdit");
-            }
-            attempt.follow()
-        }))
-        .build()
-        .map_err(|error| format!("téléchargement du mod impossible : {error}"))?;
+    let client = crate::net::public_client(Duration::from_secs(25), &crate::artwork::user_agent());
     let response = client
         .get(url)
         .send()

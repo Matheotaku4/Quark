@@ -123,6 +123,16 @@ Nexus Mods for that game. **Install** puts the mod files in the game folder;
 Thunderstore dependencies are installed with it. Installed mods can be enabled,
 disabled or removed, and files shared by several mods are flagged.
 
+Quark records the hash of every installed mod file and backs up any original
+file it replaces. Uninstall removes only files that still match the mod
+manifest, restores replaced originals, preserves files you edited or replaced
+with a symbolic link, and keeps a recovery copy under `.quark-mods/recovery/`.
+Files shared with another active mod are left untouched, and a shared-file
+conflict is refused at install time. If uninstall finds modified or ambiguous
+files, Quark asks for confirmation and keeps them. Installs and updates are
+journaled so an interruption is rolled back or completed on the next start;
+legacy manifests are quarantined without deleting files.
+
 Nexus Mods direct downloads need a Premium account; with a free account, the
 Nexus mod page still opens for a manual download.
 

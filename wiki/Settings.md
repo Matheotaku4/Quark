@@ -95,6 +95,11 @@ local file.
 - **Cloud saves**: Epic/GOG synchronization is enabled on the **Game defaults** page.
   The cloud card of a store game also shows a local sync journal and local
   snapshots that can be restored in one click, with a safety snapshot first.
+- **Snapshot retention**: **Save snapshots kept per game** (default 20) and
+  **Maximum snapshot age** (default 30 days, **No limit** available). The newest
+  verified snapshot, snapshots created before a restore and imported snapshots
+  are always kept; damaged or unverified snapshots are never deleted
+  automatically.
 
 See [Stores and saves](Stores-and-Saves).
 

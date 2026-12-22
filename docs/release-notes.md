@@ -1,127 +1,97 @@
-# Quark 3.7.0 — Stabilisation: safer saves, recovery and security
+# Quark 3.7.1 — Safer mods, saves and downloads
 
 <!-- release-gallery:start -->
 <!-- release-gallery:end -->
 
-## What's new in 3.7.0
+## What's new in 3.7.1
 
-Quark 3.7.0 is a stabilisation release with no visible feature changes. It
-focuses on protecting user saves, recovering cleanly from crashes and
-interruptions, and hardening inputs, files and processes. All existing
-configurations, profiles, extension caches and save folders remain compatible.
+Quark 3.7.1 is a corrective and security release. It protects files when mods
+are removed or updated, adds real limits and timeouts to downloads and external
+tools, detects more Epic save conflicts, adds configurable snapshot retention
+and hardens outgoing network requests. Existing 3.7.0 settings, profiles, mod
+manifests and save folders remain compatible.
 
 ## Bug fixes
 
-- **Atomic cloud snapshot restore.** Restoring a snapshot now prepares a full
-  copy in a temporary folder, renames the current save folder to a backup,
-  renames the prepared copy into place, and rolls back if the second rename
-  fails. The backup and staging folders are removed after success; if removing
-  the backup fails, the failure is logged and the copy is kept. No
-  `.quark-restore-*` folder remains after a normal successful restore.
-- **Serialised save operations.** Cloud syncs and snapshot restores share one
-  operation lock, so a restore can no longer race a sync writing to the same
-  save folder.
-- **GOG snapshots before download.** Every GOG sync that can download
-  (manual sync, background sync, sync after install and pre-launch sync) takes
-  a local snapshot first and reports it in the cloud journal and sync DTO. A
-  post-release fix on `main` (after the `v3.7.0` tag) cancels the sync when
-  the snapshot cannot be created.
-- **Interrupted installs recovered at startup.** On launch, store installs left
-  in `Installing`, `Queued`, `Updating` or `Repairing` state are checked: a
-  complete folder becomes `Installed`, an incomplete one becomes
-  `NotInstalled` and its path is cleared. The corrected state is saved.
-- **API secrets are never silently dropped.** If `credentials.json` cannot be
-  written, the library save now returns an error. The legacy settings migration
-  only clears in-memory key fields after a successful write, and a corrupted
-  credentials file is never overwritten by an empty default.
-- **Stale Ludusavi PID file cleared.** The wrapper PID file is removed before
-  each wrapped launch so signals never target an old process group.
-- **No more hangs on inherited pipes.** Pre-launch scripts publish output as
-  it arrives and stop their residual process group after exit; log copying for
-  the installer and provider commands drains with a bounded grace period and
-  the provider runner kills residual descendants that keep stdout/stderr open.
-- **Idempotent save folder migration.** The legacy `save_backup_dir` field is
-  moved into `save_root` and cleared, so removing the central folder no longer
-  brings the old path back. The configuration backup before an inheritance
-  migration gets a unique name, mode `0600`, and aborts the migration if the
-  copy fails.
-- **Profile exports and imports.** Session sums use saturating arithmetic,
-  profile and bundle reads accept only regular files within their size limits,
-  profile and bundle writes are atomic with mode `0600`, and `patch_game_raw`
-  rejects an attempt to change a game's identifier.
-- **Update checks.** Download URLs require HTTPS, no userinfo and the default
-  port; rollback renames the backup directly onto the target; `--version`
-  verification is bounded to 10 seconds and kills a stuck binary.
-- **Atomic metadata and caches.** A corrupt Epic registry is refused instead of
-  being reset and rewritten, and the registry is written under a lock with a
-  unique temporary file and `fsync`. GOG `goggame-<id>.info` manifests use a
-  temporary file and rename. The extension cache uses a unique temporary name.
-- **Child reaping.** `open_url` reaps `xdg-open` in the background instead of
-  leaving a zombie.
+- **Mod uninstall never deletes unverified files.** Each install records the
+  SHA-256 of every file, whether an original file existed and a backup of that
+  original. Uninstall removes a file only when its content still matches the
+  manifest, restores the original when it was replaced, keeps manually modified
+  files and symbolically linked files in place, and stores a recovery copy of
+  the replaced original. Files shared with another active mod are left alone.
+- **Mod installs and updates are atomic and journaled.** Planned writes are
+  prepared before touching the game folder, conflicts on shared files are
+  refused, originals are backed up per mod, and an interrupted install or
+  update is rolled back or completed on the next start. Legacy manifests are
+  moved to a quarantine folder without deleting files. The interface asks for
+  confirmation when uninstall finds modified or ambiguous files and reports
+  that they are kept.
+- **itch.io downloads are bounded.** Announced and received sizes are checked
+  against a 20 GiB limit, responses without `Content-Length` are counted byte
+  by byte, truncated, cancelled or oversized transfers are rejected and their
+  temporary file is removed, and temporary names are unique and private.
+  Existing installations are never overwritten by an incomplete download.
+- **External processes have timeouts.** Ludusavi operations (15 minutes for
+  backups and restores, 60 seconds for list and preview) and the installer
+  (two hours) now have limits; SteamCMD (30 minutes), Wine components, Proton
+  tools, scripts and version checks already had limits and now terminate the
+  whole process group, first politely then firmly, with bounded output capture
+  and a readable error.
+- **Epic conflicts no longer depend on one marker.** Sync previews the cloud
+  manifest and compares it with the last synced local content fingerprint and
+  the current local files. Divergence on both sides, a deleted file, a pending
+  or damaged marker and a missing marker with differing content all preserve
+  both versions and require an explicit choice. The marker is written only
+  after a successful transfer.
+- **Snapshots have configurable retention.** Settings expose the maximum
+  number of snapshots per game (default 20) and maximum age (default 30 days,
+  "No limit" available). Cleanup deletes only verified regular snapshots,
+  always keeps the newest verified snapshot, never removes protected snapshots
+  (before a restore or imported), leaves damaged or legacy snapshots untouched,
+  and uses a plan plus rename-to-trash transaction that restores snapshots if
+  interrupted. The save panel shows total disk space used and marks protected
+  and unverified snapshots.
+- **Ludusavi exports are private and never clobber existing files.** Temporary
+  names use random values and exclusive creation with mode `0600`; completed
+  exports are published without overwriting (numbered suffixes) and temporary
+  files are removed on error.
+- **Outgoing HTTP is protected against DNS rebinding.** Public requests use a
+  resolver that rejects loopback, private, link-local, multicast, documentation
+  and malformed addresses, rejects mixed public/private answers, validates
+  redirect targets against the same rules, and refuses plain HTTP, credentials
+  in URLs and invalid ports. Local-only features keep their existing paths.
 
-## Stability improvements
+## Compatibility and migration
 
-- **Bounded subprocess handling.** Provider commands, the installer and
-  pre-launch scripts no longer wait forever on a descendant that inherited
-  their pipes.
-- **Atomic private writes.** Profiles, migration bundles, GOG manifests, the
-  Epic registry and extension caches are written to unique temporary files and
-  renamed into place, with `sync_all` where durability matters.
-- **Bounded profile reads.** Reading a profile refuses devices and non-regular
-  files, and reads at most one byte beyond the allowed size.
-- **Bounded version probe.** A broken or hung updated binary can no longer
-  block the update flow.
+- New settings `snapshot_keep` and `snapshot_max_age_days` are optional in
+  existing configuration files and default to 20 and 30 days.
+- Mod manifests gain optional file metadata; manifests written by 3.7.0 are
+  recognized as legacy and quarantined with recovery copies instead of being
+  used to delete files.
+- Snapshot metadata is stored beside snapshots; snapshots without metadata are
+  listed as unverified and are never pruned automatically.
+- No dependency was added for these fixes.
 
-## Security improvements
+## Tests and verification
 
-- **Hardened public URLs.** Host validation trims trailing dots, rejects
-  single-label names, `.localhost`, `.local`, `.lan`, `.internal`, `.home`,
-  `.home.arpa`, and IPv4/IPv6 multicast, reserved and documentation ranges.
-  Metadata provider cover URLs are validated with the same rules.
-- **No environment secrets in profiles.** Exported `default_env` and launch
-  profile entries whose names contain `TOKEN`, `SECRET`, `PASSWORD`, `PASSWD`,
-  `API_KEY`, `APIKEY`, `CREDENTIAL` or `PRIVATE_KEY`, and names equal to `AUTH`,
-  starting with `AUTH_` or ending with `_AUTH`, are filtered out.
-  Profile import already restores local secrets and rejects dangerous
-  variables.
-- **GOG target validation.** Save paths passed to `gogdl` must be absolute,
-  resolve to a real directory and stay outside root, home and secret folders.
-- **Stricter update hosts.** Only `https://github.com` and
-  `https://objects.githubusercontent.com` on port 443 without credentials are
-  accepted for update downloads.
-- **Stricter CSP.** Added `object-src 'none'`, `base-uri 'self'`,
-  `frame-ancestors 'none'` and `form-action 'none'` while keeping
-  `script-src 'self'` and no inline scripts.
-- **Refused game id change.** Raw game patches cannot move a game to another
-  identifier.
+- Rust unit tests cover mod ownership, shared files, concurrent installs and
+  updates, crash recovery, symlinks and path traversal; itch.io limits and
+  truncated streams; timeouts and process groups; network address filtering,
+  redirects and rebinding; Epic conflict scenarios; snapshot retention,
+  corruption and interrupted cleanup; Ludusavi concurrent exports.
+- JavaScript tests cover the new settings, snapshot display and uninstall
+  confirmation. The full suite, Clippy, Rustfmt, production build, package
+  checks and CI results are recorded in `docs/verification/3.7.1/README.md`.
+- The audit and residual risks are listed in `docs/audit-3.7.1.md`.
 
-## Compatibility improvements
+## Limitations
 
-- **Existing data preserved.** Configuration, library, profile, snapshot,
-  extension and cache formats remain compatible with 3.6.x; no destructive
-  migration was introduced.
-- **Save folder migration idempotence.** `save_root` migration is deterministic
-  and no longer reactivates a deleted legacy folder.
-- **Inheritance migration safety.** Old configuration is backed up with
-  restrictive permissions before changes, and migration waits if the backup
-  cannot be written.
-- **No visible UI or command changes.** The interface, Tauri commands and
-  permissions keep the same names and behaviour.
-
-## Performance improvements
-
-No dedicated performance optimisation is included in 3.7.0. The new safety
-bounds (profile size limits, pipe drainage grace periods, 10-second version
-probe) do not change the normal path, and startup recovery only inspects
-installations in a transient state.
-
-## Known residual risks
-
-See `docs/audit-3.7.0.md` for the full audit and residual risks that were
-deferred: mod overwrite/uninstall of unmanaged files and concurrent mod
-operations, itch.io `.part` cleanup and size caps, mod extraction limits,
-Ludusavi and MSI `wineboot` timeouts, Epic conflict marker tolerance, Ludusavi
-export temporary names/overwrite, snapshot retention purge, and DNS rebinding
-beyond syntactic URL validation.
-
-See `docs/verification/3.7.0/README.md` for the verification record.
+- Tests ran in a Linux x86_64 container (Ubuntu 24.04); other distributions,
+  SteamOS/Deck hardware, real Wayland/X11 sessions and real Epic/GOG/itch.io
+  accounts were not exercised.
+- The 20 GiB itch.io limit covers single downloads; it is not configurable in
+  the interface.
+- Mod conflict refusal applies to files provided by two active Quark mods;
+  changes made outside Quark are preserved but cannot be merged automatically.
+- Snapshot retention only applies to Quark's local cloud-conflict snapshots,
+  not to backups stored by Ludusavi in the save root.

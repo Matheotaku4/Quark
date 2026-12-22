@@ -8,7 +8,7 @@ use crate::config;
 use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -563,25 +563,33 @@ fn install_valve(
         match ensure_steamcmd(progress) {
             Ok(program) => {
                 set_progress(progress, "Téléchargement via SteamCMD", Some(10.0));
-                let status = Command::new(program)
-                    .args([
-                        "+force_install_dir",
-                        &stage.display().to_string(),
-                        "+login",
-                        "anonymous",
-                        "+app_update",
-                        app_id,
-                        "validate",
-                        "+quit",
-                    ])
-                    .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .status();
-                match status {
-                    Ok(status) if status.success() && stage.join("proton").is_file() => {
+                let mut command = Command::new(program);
+                command.args([
+                    "+force_install_dir",
+                    &stage.display().to_string(),
+                    "+login",
+                    "anonymous",
+                    "+app_update",
+                    app_id,
+                    "validate",
+                    "+quit",
+                ]);
+                match crate::process::run_with_timeout(
+                    &mut command,
+                    Duration::from_secs(30 * 60),
+                    64 * 1024,
+                ) {
+                    Ok(output)
+                        if !output.timed_out
+                            && output.status.is_some_and(|status| status.success())
+                            && stage.join("proton").is_file() =>
+                    {
                         write_metadata(stage, None, "SteamCMD", Some(LINKS_VERSION))?;
                         return Ok(());
+                    }
+                    Ok(output) if output.timed_out => {
+                        steamcmd_error =
+                            Some("SteamCMD a dépassé le délai de 30 minutes".to_string());
                     }
                     Ok(_) => {
                         steamcmd_error =
@@ -724,11 +732,10 @@ fn github_client() -> Result<reqwest::blocking::Client, String> {
 }
 
 fn github_client_with_timeout(timeout: Duration) -> Result<reqwest::blocking::Client, String> {
-    reqwest::blocking::Client::builder()
-        .user_agent(crate::artwork::user_agent())
-        .timeout(timeout)
-        .build()
-        .map_err(|_| "client HTTP Proton indisponible".to_string())
+    Ok(crate::net::public_client(
+        timeout,
+        &crate::artwork::user_agent(),
+    ))
 }
 
 fn fetch_github(repo: &str) -> Result<GithubRelease, String> {

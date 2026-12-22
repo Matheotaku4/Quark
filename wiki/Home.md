@@ -24,23 +24,27 @@ repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
 | **First launch** | **Home** |
 | ![Welcome guide](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/onboarding-en.png) | ![Quark home](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/home-en.png) |
 
-## What's new in 3.7.0
+## What's new in 3.7.1
 
-- **Safer cloud saves.** Snapshot restores are atomic, sync and restore
-  operations are serialised, and GOG keeps a local snapshot before every
-  download (manual, background, after install and before launch).
-- **Install recovery.** Store installs left in an intermediate state by a crash
-  are recovered at startup; stale wrapper PID files are cleared before launch.
-- **Security and robustness.** Public URLs, covers, update hosts and profiles
-  are validated and bounded, profiles never export environment secrets, writes
-  for profiles, GOG manifests and the Epic registry are atomic, and CSP
-  directives are stricter.
-- **No regression in existing data.** Configuration, profile, extension and
-  save formats stay compatible; the legacy save folder migration is idempotent.
-- **From 3.6.x.** GOG cloud end-to-end tests, the game settings capture,
-  settings merged into **Game defaults** and **Compatibility**, duplicate
-  detection, per-site extension controls and bounded search flows remain
-  available.
+- **Safer mods.** Uninstall removes only unchanged mod files, restores replaced
+  originals, preserves manually modified files with a recovery copy and asks
+  for confirmation when files are ambiguous; installs and updates are atomic
+  and journaled.
+- **Bounded downloads.** itch.io downloads are capped at 20 GiB on announced
+  and received bytes, use unique private temporary files and reject truncated
+  or oversized responses.
+- **Process timeouts.** Ludusavi, Wine, Proton, SteamCMD, the installer and
+  tool version checks are stopped cleanly (process group, SIGTERM then SIGKILL)
+  when they exceed their time limit.
+- **Safer cloud saves.** Epic sync detects conflicts from local and cloud
+  manifests even with a missing or damaged marker. Snapshots have configurable
+  count and age retention, integrity checks and disk usage display; protected,
+  imported and unverified snapshots are kept.
+- **Hardened network.** Public requests check resolved addresses against
+  loopback, private, link-local and documentation ranges, control redirects,
+  and reject malformed or credentialed URLs.
+- **Compatible with 3.7.0.** Existing settings, mod manifests, profiles and
+  saves keep working; new settings have defaults.
 
 ## Where to start
 

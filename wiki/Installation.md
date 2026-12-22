@@ -24,6 +24,14 @@
 
 Quark needs no Quark account and sends no telemetry.
 
+## Downloads and external tools
+
+Store downloads and Quark's external tools run with limits: itch.io transfers
+are capped at 20 GiB, and Ludusavi, Wine, Proton, SteamCMD, the installer,
+pre-launch scripts and version checks stop with a clear error after their time
+limit instead of waiting forever. Save exports use private temporary files and
+never replace an existing export.
+
 ## Verify a download
 
 Each release asset has a `.sha256` checksum file and a `.minisig` minisign
