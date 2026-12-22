@@ -417,6 +417,18 @@ fn run_inner(
             }
         }
     };
+    // Le chef est terminé : tout descendant qui garde encore les tubes est un
+    // processus résiduel du fournisseur. On arrête le groupe pour libérer les
+    // tubes et rendre la sortie déjà produite sans attendre le délai global.
+    #[cfg(unix)]
+    {
+        let pid = child.id() as i32;
+        if pid > 0 {
+            unsafe {
+                libc::kill(-pid, libc::SIGKILL);
+            }
+        }
+    }
     let remaining = timeout
         .saturating_sub(started.elapsed())
         .max(Duration::from_millis(1));
@@ -589,6 +601,19 @@ mod tests {
         thread::sleep(Duration::from_millis(30));
         signal.store(true, Ordering::SeqCst);
         assert!(thread.join().unwrap().unwrap_err().contains("annul"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn runner_ne_bloque_pas_sur_un_descendant_qui_garde_les_tubes() {
+        let command = cmd(&["-c", "sleep 5 & echo fini"]);
+        let started = Instant::now();
+        let output = run(command, Duration::from_secs(5), None).unwrap();
+        assert!(output.stdout.contains("fini"), "{}", output.stdout);
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "le descendant a retenu les tubes trop longtemps"
+        );
     }
 
     #[test]

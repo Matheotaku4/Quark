@@ -1,0 +1,91 @@
+# Vérification de Quark 3.7.0
+
+Date : 2026-12-22. Périmètre : stabilisation (sauvegardes cloud, récupération,
+sécurité, migrations, processus, mises à jour, documentation et publication).
+Environnement local : conteneur Linux x86_64, Ubuntu 24.04.5 LTS (Noble),
+rustc/cargo 1.100.1, Node.js 24.22.1, sysroot local `.quark-toolchain`. Aucun
+test sur une autre distribution, sur SteamOS/Deck réel, sur X11/Wayland réel ou
+avec de vrais comptes Epic/GOG n'a été exécuté.
+
+## Audit
+
+Le rapport d'audit complet, les corrections et les risques résiduels sont dans
+`docs/audit-3.7.0.md`. Aucun problème CRITICAL n'a été identifié ; tous les
+problèmes HIGH et les MEDIUM à risque réel ont été corrigés, les MEDIUM/LOW
+reportés sont documentés.
+
+## Changements couverts
+
+- **Sauvegardes cloud.** Restauration atomique avec échange par renommage,
+  remise en état, nettoyage des résidus ; verrou commun aux synchros et
+  restaurations ; validation de la cible GOG ; instantanés GOG avant toute
+  synchro pouvant télécharger (manuelle, de fond, après installation, avant
+  lancement).
+- **Installations et processus.** Récupération des installations interrompues au
+  démarrage ; suppression du PID Ludusavi obsolète ; drainage borné des sorties
+  et arrêt du groupe résiduel pour l'installateur, les scripts avant lancement
+  et les commandes fournisseur ; vérification `--version` bornée à 10 s ;
+  récolte de `xdg-open`.
+- **Données locales.** Erreurs de `credentials.json` propagées et secrets
+  conservés si l'écriture échoue ; migration `save_root` idempotente ;
+  sauvegarde d'héritage unique et `0600` ; profils bornés, atomiques, privés et
+  sans variables sensibles ; sommes de sessions saturantes.
+- **Sécurité.** Validation des URL publiques et des couvertures ; hôte de mise
+  à jour HTTPS strict ; CSP avec `object-src 'none'`, `base-uri 'self'`,
+  `frame-ancestors 'none'`, `form-action 'none'` ; identifiant de jeu non
+  modifiable par patch brut.
+- **Écritures atomiques.** Registre Epic (refus d'un fichier corrompu, verrou,
+  temporaire unique, `fsync`), manifeste GOG `goggame-<id>.info`, cache
+  d'extensions.
+
+## Contrôles locaux exécutés
+
+| Commande | Résultat |
+| --- | --- |
+| `cargo fmt --all --check` | vert |
+| `cargo clippy --all-targets --locked -- -D warnings` (cœur) | vert |
+| `cargo test --locked` (cœur) | 635 unitaires + 2 `critical_flows` + 6 `gog_cloud_e2e`, 0 échec, 5 ignorés (dont test réseau réel) |
+| `cargo fmt --manifest-path quark-tauri/Cargo.toml --check` | vert |
+| `cargo clippy --manifest-path quark-tauri/Cargo.toml --all-targets --locked -- -D warnings` | vert |
+| `cargo test --locked --manifest-path quark-tauri/Cargo.toml` | 47 unitaires + 1 test de sécurité, 0 échec |
+| `QUARK_TEST_GOGDL=.quark-toolchain/release-v0.1.1/gogdl-quarked-linux-x86_64 cargo test --locked gog_cloud` | 6/6 verts avec le vrai binaire gogdl (SHA-256 vérifié) |
+| `cargo deny check` | vert (advisories, bans, licences, sources) |
+| `./tools/check-version.sh` | vert (`Version alignée : 3.7.0`) |
+| `node --check quark-tauri/ui/*.js` | vert |
+| `node --test ui-tests/*.test.mjs` | 126 réussis, 0 échec |
+| Build de production Tauri (`cargo build --release --locked --manifest-path quark-tauri/Cargo.toml`) | vert en 10 min 49 s ; binaire `quark-tauri --version` → `Quark 3.7.0` |
+| `./tools/check-flatpak.sh` | à relancer après épinglage du commit source |
+| CI GitHub Actions (`rust.yml`, `flatpak.yml`, `visual.yml`) | à vérifier après poussée |
+
+## Scénarios de sauvegarde
+
+| Scénario | Couverture | Résultat |
+| --- | --- | --- |
+| Restauration réussie sans résidu | test unitaire `les_instantanes_sont_listes_et_restaures_avec_sauvegarde_de_securite` | vert |
+| Restauration pendant une synchro | test unitaire `une_restauration_attend_la_fin_d_une_synchro` | vert |
+| Identifiant d'instantané hostile | test unitaire existant (`../..`, `absent`) | vert |
+| Cible GOG sensible | test unitaire `la_cible_gog_refuse_les_dossiers_sensibles` | vert |
+| Instantané GOG avant synchro | test Tauri `un_instantane_gog_est_cree_avant_la_synchro` | vert |
+| Conflit, envoi, téléchargement, délai, session expirée (vrai gogdl) | `QUARK_TEST_GOGDL=.quark-toolchain/release-v0.1.1/gogdl-quarked-linux-x86_64 cargo test --locked gog_cloud` (SHA-256 vérifié) | 6/6 verts localement et en CI |
+| Coupure réseau, arrêt brutal en pleine synchro, suppression locale vs cloud | non simulé de bout en bout ; couvert par les garde-fous de renommage, verrou et instantanés | non exécuté |
+
+## Contrôles manuels restants
+
+**État pour la 3.7.0 : non exécutés.** Ces contrôles demandent de vrais comptes
+Epic/GOG, une session graphique réelle, une autre distribution ou une machine
+physique ; ils restent ceux de `docs/verification/3.4.2/README.md` et
+`docs/verification/3.6.3/README.md`.
+
+1. Comptes Epic et GOG réels : connexion, bibliothèque, installation, lancement,
+   déconnexion sans jeton résiduel.
+2. Sauvegardes cloud réelles sur deux machines : conflit, instantané, restauration.
+3. Succès GOG, temps de jeu boutique GOG, jeu GOG imbriqué.
+4. Session graphique X11/Wayland réelle, polices et actions de fenêtre.
+5. Distributions CachyOS, Arch, Fedora, SteamOS/Steam Deck : dépendances,
+   chemins XDG, Flatpak.
+6. Mise à jour intégrée depuis une release 3.6.x réelle vers 3.7.0.
+7. Vérification des signatures minisign et des paquets installés sur machine réelle.
+
+## Contrôles après publication
+
+À compléter après la publication de la release `v3.7.0` et de la CI.

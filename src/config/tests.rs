@@ -1265,6 +1265,40 @@ fn un_ancien_dossier_de_sauvegarde_devient_le_dossier_central() {
         serde_json::from_str(r#"{"save_backup_dir":"/tmp/quark-saves"}"#).unwrap();
     settings.migrate_save_root();
     assert_eq!(settings.save_root.as_deref(), Some("/tmp/quark-saves"));
+    // Le champ hérité est vidé : effacer le dossier central ne le fait pas revenir.
+    assert!(settings.save_backup_dir.is_none());
+    settings.save_root = None;
+    settings.migrate_save_root();
+    assert!(settings.save_root.is_none());
+}
+
+#[test]
+fn les_secrets_restent_en_memoire_si_credentials_est_illisible() {
+    let dir = std::env::temp_dir().join(format!(
+        "quark-secrets-migration-{}-{}",
+        std::process::id(),
+        crate::config::new_id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut library = Library::default();
+    library.settings.sgdb_api_key = "sgdb-secret".to_string();
+    // Un dossier à la place du fichier : la lecture échoue et rien ne doit être vidé.
+    let unusable = dir.join("credentials.json");
+    std::fs::create_dir_all(&unusable).unwrap();
+    library.migrate_secrets_at(&unusable);
+    assert_eq!(library.settings.sgdb_api_key, "sgdb-secret");
+
+    let path = dir.join("valide.json");
+    library.migrate_secrets_at(&path);
+    let stored = crate::providers::credentials::load(&path).unwrap();
+    assert_eq!(stored.sgdb_api_key.as_deref(), Some("sgdb-secret"));
+    assert_eq!(library.settings.sgdb_api_key, "sgdb-secret");
+
+    // Un fichier corrompu n'est jamais écrasé par une sauvegarde de réglages.
+    std::fs::write(&path, "{").unwrap();
+    assert!(library.sync_secrets_at(&path).is_err());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "{");
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]

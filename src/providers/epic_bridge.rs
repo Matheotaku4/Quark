@@ -448,36 +448,76 @@ impl LegacyInstall {
     }
 }
 
-fn registry_value(path: &Path) -> serde_json::Value {
-    std::fs::read(path)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-        .filter(|value| value.get("games").is_some_and(|games| games.is_object()))
-        .unwrap_or_else(|| json!({ "format_version": 1, "games": {} }))
+fn registry_value(path: &Path) -> Result<serde_json::Value, String> {
+    match std::fs::read(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Ok(json!({ "format_version": 1, "games": {} }))
+        }
+        Err(_) => Err("registre Epic illisible".to_string()),
+        Ok(bytes) => {
+            let value: serde_json::Value = serde_json::from_slice(&bytes)
+                .map_err(|_| "registre Epic illisible".to_string())?;
+            if value.get("games").is_some_and(|games| games.is_object()) {
+                Ok(value)
+            } else {
+                Err("registre Epic illisible".to_string())
+            }
+        }
+    }
 }
 
+static REGISTRY_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn write_registry(path: &Path, value: &serde_json::Value) -> Result<(), String> {
+    use std::io::Write as _;
+    let _guard = REGISTRY_LOCK
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner());
     let parent = path
         .parent()
         .ok_or_else(|| "dossier du registre Epic introuvable".to_string())?;
     std::fs::create_dir_all(parent)
         .map_err(|_| "dossier du registre Epic inaccessible".to_string())?;
-    let temp = parent.join(format!(".installed-{}.tmp", std::process::id()));
+    let temp = parent.join(format!(
+        ".installed-{}-{}.tmp",
+        std::process::id(),
+        crate::config::new_id()
+    ));
     let bytes =
         serde_json::to_vec_pretty(value).map_err(|_| "registre Epic illisible".to_string())?;
-    std::fs::write(&temp, bytes).map_err(|_| "registre Epic non enregistrable".to_string())?;
+    let mut options = std::fs::OpenOptions::new();
+    options.create_new(true).write(true);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(0o600));
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
     }
-    std::fs::rename(&temp, path).map_err(|_| "registre Epic non enregistrable".to_string())
+    let result = (|| -> Result<(), String> {
+        let mut file = options
+            .open(&temp)
+            .map_err(|_| "registre Epic non enregistrable".to_string())?;
+        file.write_all(&bytes)
+            .and_then(|()| file.sync_all())
+            .map_err(|_| "registre Epic non enregistrable".to_string())?;
+        drop(file);
+        std::fs::rename(&temp, path).map_err(|_| "registre Epic non enregistrable".to_string())?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+        }
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    result
 }
 
 fn seed_one(engine: &EpicRuntime, legacy: &LegacyInstall) -> Result<(), String> {
     let paths = engine.provider().api().config().paths.clone();
     let registry_path = paths.registry();
-    let mut registry = registry_value(&registry_path);
+    let mut registry = registry_value(&registry_path)?;
     if registry["games"]
         .get(&legacy.app_name)
         .is_some_and(|entry| entry.is_object())
@@ -956,6 +996,27 @@ mod tests {
             elapsed < Duration::from_secs(2),
             "arrêt borné : {elapsed:?}"
         );
+    }
+
+    #[test]
+    fn un_registre_epic_corrompu_est_refuse_et_conserve() {
+        let dir = std::env::temp_dir().join(format!(
+            "quark-epic-registry-{}-{}",
+            std::process::id(),
+            crate::config::new_id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let missing = dir.join("absent.json");
+        assert!(registry_value(&missing).unwrap()["games"].is_object());
+        let path = dir.join("installed.json");
+        std::fs::write(&path, "{\"games\":[]}").unwrap();
+        assert!(registry_value(&path).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{\"games\":[]}");
+        assert!(write_registry(&path, &json!({"format_version": 1, "games": {}})).is_ok());
+        assert!(registry_value(&path).unwrap()["games"].is_object());
+        let entries = std::fs::read_dir(&dir).unwrap().count();
+        assert_eq!(entries, 1, "un fichier temporaire est resté");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

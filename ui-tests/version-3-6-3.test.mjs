@@ -4,12 +4,8 @@ import { readFileSync } from "node:fs";
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 
-test("les notes de version 3.6.3 sont traduites dans les six langues", () => {
-  const extra = read("quark-tauri/ui/i18n-extra.js");
-  const ru = read("quark-tauri/ui/i18n-ru.js");
-  const count = (source, needle) => source.split(needle).length - 1;
-  assert.equal(count(extra, "Quark 3.6.3"), 5);
-  assert.equal(count(ru, "Quark 3.6.3"), 1);
-  assert.doesNotMatch(extra, /Quark 3\.6\.2 (réunit|moves|reúne|führt|reúne)/);
-  assert.doesNotMatch(ru, /Quark 3\.6\.2 переносит/);
+test("la fiche de vérification 3.6.3 reste publiée", () => {
+  const record = read("docs/verification/3.6.3/README.md");
+  assert.match(record, /Quark 3\.6\.3/);
+  assert.match(record, /gogdl-quarked 0\.1\.1/);
 });

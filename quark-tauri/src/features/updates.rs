@@ -97,10 +97,17 @@ pub fn open_url(target: String) -> Result<(), String> {
             path,
             &[home, "/media".into(), "/mnt".into(), "/run/media".into()],
         )?;
-        std::process::Command::new("xdg-open")
+        let mut child = std::process::Command::new("xdg-open")
             .arg(&target)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
             .spawn()
-            .map(|_| ())
-            .map_err(|error| format!("xdg-open : {error}"))
+            .map_err(|error| format!("xdg-open : {error}"))?;
+        // Ne pas laisser de zombie : le processus est récolté en arrière-plan.
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+        Ok(())
     }
 }

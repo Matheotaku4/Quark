@@ -222,6 +222,10 @@ pub fn run_pre_launch_script_with_timeout(game: &Game, timeout: Duration) -> Vec
     };
     if timed_out {
         let _ = child.wait();
+    } else {
+        // Le script est terminé : arrêter ses éventuels descendants pour
+        // libérer les tubes sans attendre qu'ils se ferment.
+        signal_group(pid, libc::SIGKILL);
     }
     finish_script(status, timed_out, timeout, out, err)
 }
@@ -230,8 +234,8 @@ fn finish_script(
     status: Option<std::process::ExitStatus>,
     timed_out: bool,
     timeout: Duration,
-    out: Option<std::thread::JoinHandle<Vec<u8>>>,
-    err: Option<std::thread::JoinHandle<Vec<u8>>>,
+    out: Option<std::sync::mpsc::Receiver<Vec<u8>>>,
+    err: Option<std::sync::mpsc::Receiver<Vec<u8>>>,
 ) -> Vec<String> {
     let mut lines = vec![if timed_out {
         format!(
@@ -251,19 +255,22 @@ fn finish_script(
             None => "Script avant lancement interrompu.".to_string(),
         }
     }];
-    let mut output = Vec::new();
-    for handle in [out, err].into_iter().flatten() {
-        // Après un dépassement de délai, ne jamais attendre les lecteurs de
-        // tubes : un processus descendant peut encore les retenir et le
-        // lancement du jeu ne doit pas rester bloqué. Les threads se terminent
-        // seuls quand les tubes se ferment.
-        if timed_out {
-            continue;
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    if !timed_out {
+        // Un descendant peut garder les tubes ouverts après la sortie du
+        // script : on récupère la dernière sortie disponible sans attendre sa
+        // fin, puis on laisse le lecteur se terminer seul.
+        let grace = Duration::from_millis(300);
+        if let Some(rx) = out {
+            stdout = drain_script_output(&rx, grace);
         }
-        if let Ok(bytes) = handle.join() {
-            output.extend_from_slice(&bytes);
+        if let Some(rx) = err {
+            stderr = drain_script_output(&rx, grace);
         }
     }
+    let mut output = stdout;
+    output.extend_from_slice(&stderr);
     let text = String::from_utf8_lossy(&output);
     lines.extend(
         text.lines()
@@ -279,8 +286,11 @@ fn finish_script(
 }
 
 /// Lit un flux sans jamais bloquer l'enfant : tout est consommé, seuls les
-/// premiers octets sont conservés.
-fn read_limited(mut pipe: impl Read + Send + 'static) -> std::thread::JoinHandle<Vec<u8>> {
+/// premiers octets sont conservés. Chaque lecture publie une copie de ce qui
+/// est déjà disponible pour qu'une sortie partielle reste lisible même si un
+/// descendant garde le tube ouvert.
+fn read_limited(mut pipe: impl Read + Send + 'static) -> std::sync::mpsc::Receiver<Vec<u8>> {
+    let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let mut kept = Vec::new();
         let mut buffer = [0u8; 8192];
@@ -292,12 +302,29 @@ fn read_limited(mut pipe: impl Read + Send + 'static) -> std::thread::JoinHandle
                         let room = PRE_LAUNCH_OUTPUT_LIMIT - kept.len();
                         kept.extend_from_slice(&buffer[..read.min(room)]);
                     }
+                    let _ = tx.send(kept.clone());
                 }
                 Err(_) => break,
             }
         }
-        kept
-    })
+    });
+    rx
+}
+
+fn drain_script_output(rx: &std::sync::mpsc::Receiver<Vec<u8>>, grace: Duration) -> Vec<u8> {
+    let deadline = Instant::now() + grace;
+    let mut latest = Vec::new();
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        match rx.recv_timeout(remaining) {
+            Ok(bytes) => latest = bytes,
+            Err(_) => break,
+        }
+    }
+    latest
 }
 
 fn signal_group(pid: i32, signal: i32) {
@@ -306,6 +333,14 @@ fn signal_group(pid: i32, signal: i32) {
         unsafe {
             libc::kill(-pid, signal);
         }
+    }
+}
+
+/// Un ancien `game.pid` ne doit jamais être relu comme le PID du jeu qui vient
+/// d'être lancé : le lancer de Ludusavi le réécrit avec le vrai PID.
+fn remove_stale_pid_file(wrap: &Option<WrapSpec>) {
+    if let Some(spec) = wrap {
+        let _ = std::fs::remove_file(&spec.pid_file);
     }
 }
 
@@ -397,6 +432,7 @@ pub fn start_with_wrap(
         }
     }
 
+    remove_stale_pid_file(&wrap);
     let mut child = cmd.spawn().map_err(|err| match err.kind() {
         std::io::ErrorKind::NotFound => format!(
             "« {} » introuvable : le programme n'est pas installé ou pas dans le PATH",
@@ -530,17 +566,26 @@ pub fn run_logged_with(
         file,
         remaining: MAX_LOG_BYTES,
     }));
-    let stdout = child.stdout.take().map(|out| copy_log(out, sink.clone()));
-    let stderr = child.stderr.take().map(|err| copy_log(err, sink));
+    let (out_tx, out_rx) = std::sync::mpsc::channel();
+    let (err_tx, err_rx) = std::sync::mpsc::channel();
+    let stdout = child
+        .stdout
+        .take()
+        .map(|out| copy_log_signalled(out, sink.clone(), out_tx));
+    let stderr = child
+        .stderr
+        .take()
+        .map(|err| copy_log_signalled(err, sink, err_tx));
     let status = child
         .wait()
         .map_err(|error| format!("installateur : {error}"))?;
-    if let Some(handle) = stdout {
-        let _ = handle.join();
-    }
-    if let Some(handle) = stderr {
-        let _ = handle.join();
-    }
+    // Un descendant (wineserver, service d'installation) peut garder les tubes
+    // ouverts : on accorde une courte grâce puis on n'attend plus les lecteurs.
+    let deadline = Instant::now() + Duration::from_millis(300);
+    let _ = out_rx.recv_timeout(deadline.saturating_duration_since(Instant::now()));
+    let _ = err_rx.recv_timeout(deadline.saturating_duration_since(Instant::now()));
+    drop(stdout);
+    drop(stderr);
     Ok(status)
 }
 
@@ -553,8 +598,24 @@ struct LogSink {
 /// flux est toujours vidé, même après la limite, pour que le jeu ne se bloque
 /// pas sur un pipe plein.
 fn copy_log(
+    source: impl Read + Send + 'static,
+    sink: Arc<Mutex<LogSink>>,
+) -> std::thread::JoinHandle<()> {
+    copy_log_inner(source, sink, None)
+}
+
+fn copy_log_signalled(
+    source: impl Read + Send + 'static,
+    sink: Arc<Mutex<LogSink>>,
+    done: std::sync::mpsc::Sender<()>,
+) -> std::thread::JoinHandle<()> {
+    copy_log_inner(source, sink, Some(done))
+}
+
+fn copy_log_inner(
     mut source: impl Read + Send + 'static,
     sink: Arc<Mutex<LogSink>>,
+    done: Option<std::sync::mpsc::Sender<()>>,
 ) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
         let mut buffer = [0u8; 8192];
@@ -591,6 +652,9 @@ fn copy_log(
                 let _ = sink.file.flush();
                 truncated = true;
             }
+        }
+        if let Some(done) = done {
+            let _ = done.send(());
         }
     })
 }
@@ -1033,25 +1097,55 @@ mod tests {
 
     #[test]
     fn un_script_en_delai_ne_bloque_pas_sur_ses_lecteurs() {
-        let reader = || {
-            std::thread::spawn(|| {
-                std::thread::sleep(Duration::from_secs(3));
-                Vec::new()
-            })
-        };
+        let (_out_tx, out_rx) = std::sync::mpsc::channel();
+        let (_err_tx, err_rx) = std::sync::mpsc::channel();
         let started = Instant::now();
         let lines = finish_script(
             None,
             true,
             Duration::from_secs(1),
-            Some(reader()),
-            Some(reader()),
+            Some(out_rx),
+            Some(err_rx),
         );
         assert!(
             started.elapsed() < Duration::from_secs(1),
             "finish_script a attendu les lecteurs après timeout"
         );
         assert!(lines[0].contains("interrompu après 1 s"), "{lines:?}");
+    }
+
+    #[test]
+    fn un_ancien_fichier_pid_est_efface_avant_le_lancement() {
+        let dir = std::env::temp_dir().join(format!(
+            "quark-stale-pid-{}-{}",
+            std::process::id(),
+            config::now_ts()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pid_file = dir.join("game.pid");
+        std::fs::write(&pid_file, "424242").unwrap();
+        remove_stale_pid_file(&Some(WrapSpec {
+            executable: PathBuf::from("/bin/true"),
+            config_dir: dir.clone(),
+            title: "Jeu".to_string(),
+            pid_file: pid_file.clone(),
+        }));
+        assert!(!pid_file.exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn un_script_avec_descendant_ne_bloque_pas_et_garde_sa_sortie() {
+        let mut game = Game::new("Jeu", "/tmp/jeu.exe");
+        game.launch.pre_launch_script = "sleep 5 & echo fini".to_string();
+        let started = Instant::now();
+        let lines = run_pre_launch_script(&game);
+        assert!(lines.iter().any(|line| line.contains("fini")), "{lines:?}");
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "le descendant a retenu les tubes"
+        );
     }
 
     #[test]

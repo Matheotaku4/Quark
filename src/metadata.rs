@@ -176,7 +176,12 @@ fn select_hits(kind: ProviderKind, hits: Vec<SiteHit>, limit: usize) -> Vec<Prov
     for hit in hits {
         let value = match kind {
             ProviderKind::Image => match hit.cover {
-                Some(url) if url.starts_with("https://") && url.len() <= 2048 => url,
+                Some(url)
+                    if url.len() <= 2048
+                        && crate::net::validate_public_https(&url, false).is_ok() =>
+                {
+                    url
+                }
                 _ => continue,
             },
             ProviderKind::Description => {
@@ -302,6 +307,29 @@ mod tests {
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].value, "https://cdn.example.org/b.jpg");
         assert_eq!(out[0].link, "https://example.org/b");
+    }
+
+    #[test]
+    fn les_couvertures_locales_ou_reservees_sont_ecartees() {
+        let covers = [
+            "https://127.0.0.1/x.jpg",
+            "https://localhost/x.jpg",
+            "https://10.0.0.1/x.jpg",
+            "https://[::1]/x.jpg",
+            "https://192.168.1.2/x.jpg",
+            "http://cdn.example.org/x.jpg",
+        ];
+        let hits: Vec<SiteHit> = covers
+            .iter()
+            .map(|cover| SiteHit {
+                title: "Jeu".into(),
+                url: "https://example.org/a".into(),
+                detail: String::new(),
+                cover: Some((*cover).into()),
+            })
+            .collect();
+        let out = select_hits(ProviderKind::Image, hits, 4);
+        assert!(out.is_empty(), "{out:?}");
     }
 
     #[test]
