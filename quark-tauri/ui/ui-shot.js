@@ -122,6 +122,15 @@ const UI_SHOT_SCENARIOS = {
     app.settingsQuery = "";
     setView("settings");
   },
+  "game-settings": async (demoGame) => {
+    listLayout();
+    app.view = "library";
+    app.open = true;
+    app.tab = "overview";
+    renderAll();
+    await settleOverview(demoGame);
+    await gameSettingsModal();
+  },
   "add-dialog": async (demoGame) => {
     listLayout();
     app.view = "library";
