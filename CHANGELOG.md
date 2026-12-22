@@ -13,13 +13,15 @@ la préservation des sauvegardes, à la récupération et à la sécurité.
 - **Restauration d'instantané atomique.** Le dossier cible est échangé par
   renommage avec un dossier préparé, avec remise en état si le remplacement
   échoue ; le dossier temporaire est nettoyé et aucun résidu `.quark-restore-*`
-  ne reste après une restauration réussie.
+  ne reste après une restauration réussie (si la suppression de la sauvegarde
+  échoue, elle est journalisée et la copie est conservée).
 - **Synchros et restaurations sérialisées.** Un verrou commun empêche une
   synchro et une restauration d'écrire le même dossier de sauvegarde en même
   temps.
 - **Instantané GOG avant téléchargement.** GOG crée désormais un instantané
   local avant toute synchro pouvant télécharger (manuelle, de fond, après
-  installation et avant lancement), avec journal et DTO.
+  installation et avant lancement), avec journal et DTO. Un échec d'instantané
+  annule la synchro depuis le correctif post-publication sur `main`.
 - **Installations interrompues.** `recover_interrupted_installs` est appelé au
   démarrage de l'application : un jeu resté « Installation… » après un crash
   redevient installé s'il est complet, sinon téléchargeable.
@@ -27,8 +29,9 @@ la préservation des sauvegardes, à la récupération et à la sécurité.
   ne peut pas être écrit ; une migration ne vide les champs en mémoire qu'après
   une écriture réussie et un fichier corrompu n'est plus écrasé.
 - **Script avant lancement.** La sortie est récupérée sans attendre un
-  descendant qui garde les tubes ouverts, et le groupe résiduel est arrêté ;
-  les scripts et l'installateur ne bloquent plus le lancement.
+  descendant qui garde les tubes ouverts et le groupe résiduel des scripts est
+  arrêté ; l'installateur n'attend ses lecteurs que 300 ms avant de les
+  détacher. Aucun des deux ne bloque plus le lancement.
 - **PID Ludusavi obsolète.** L'ancien `game.pid` est supprimé avant chaque
   lancement enveloppé pour ne jamais viser un ancien groupe de processus.
 - **Migrations.** La migration `save_root` est idempotente ; la sauvegarde avant
@@ -83,6 +86,14 @@ la préservation des sauvegardes, à la récupération et à la sécurité.
 - Aucune optimisation de performance dédiée dans cette version. Les garde-fous
   ajoutés (bornes de lecture, drainage des tubes, délai de vérification) ne
   modifient pas le chemin nominal.
+
+### Correctifs post-publication (branche `main`, absents du tag `v3.7.0`)
+
+- `read_limited` utilise un tampon partagé plafonné à 64 Kio au lieu d'envoyer
+  une copie complète à chaque lecture (mémoire bornée pour un script bavard).
+- Un échec d'instantané GOG annule la synchro.
+- La synchro avant lancement attend le verrou de sauvegarde une seconde au plus
+  et garde un délai total de 45 s.
 
 ### Tests
 

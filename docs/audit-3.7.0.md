@@ -19,13 +19,13 @@ contournement de signature n'a ete trouve.
 | --- | --- | --- | --- |
 | H1 | Restauration d'instantané non atomique : le dossier cible est vidé fichier par fichier avant la copie, sans remise en état en cas d'échec ou d'arrêt brutal. | `src/providers/cloud_saves.rs` | **corrigé** : échange par renommage du dossier cible et du dossier préparé, remise en état si le second renommage échoue ; test de restauration sans résidu et refus d'identifiant hostile. |
 | H2 | Aucun verrou autour des synchros et restaurations : deux synchros du même jeu ou une restauration pendant une synchro peuvent écrire le même dossier. | `src/providers/cloud_saves.rs` | **corrigé** : verrou d'opération commun à `sync_with` et `restore_snapshot`, test de blocage. |
-| H3 | GOG : le téléchargement automatique remplace les sauvegardes locales sans instantané préalable (contrairement à Epic). | `quark-tauri/src/extras/cloud.rs`, `src/providers/cloud_saves.rs` | **corrigé** : instantané local avant toute synchro GOG pouvant télécharger (manuelle, de fond, après installation, avant lancement). |
+| H3 | GOG : le téléchargement automatique remplace les sauvegardes locales sans instantané préalable (contrairement à Epic). | `quark-tauri/src/extras/cloud.rs`, `src/providers/cloud_saves.rs` | **corrigé** : instantané local avant toute synchro GOG pouvant télécharger (manuelle, de fond, après installation, avant lancement) ; un échec d'instantané annule désormais la synchro (correctif post-publication sur `main`). |
 | H4 | Chemin de sauvegarde GOG non validé avant écriture : un chemin relatif, `/` ou le dossier personnel peut être transmis à `gogdl`. | `src/providers/cloud_saves.rs` | **corrigé** : chemin absolu, canonique et hors cibles sensibles, test de refus. |
 | H5 | `recover_interrupted_installs` n'est jamais appelé : après un crash, un jeu reste « Installation… » pour toujours. | `src/providers/operations.rs`, `quark-tauri/src/main.rs` | **corrigé** : récupération au démarrage de l'application (avant création de l'état Tauri) et sauvegarde si l'état change ; tests existants de récupération d'un dossier incomplet et d'un dossier complet conservés. |
-| H6 | Les clés API stockées peuvent disparaître si `credentials.json` ne peut pas être écrit : les champs en mémoire sont vidés et les erreurs d'écriture sont ignorées. | `src/config/library.rs` | **corrigé** : `save()` propage l'erreur des identifiants ; une migration n'efface une clé qu'après écriture réussie, test d'échec d'écriture. |
-| H7 | Validation d'URL publique purement syntaxique : `localhost.`, noms à un seul label (`nas`), `.local`/`.lan`, plages multicast/réservées, et URL de couverture de fournisseur non validées. | `src/net.rs`, `src/metadata.rs` | **corrigé** : normalisation du point final, refus des noms locaux et à label unique, plages IPv4/IPv6 non publiques, validation des couvertures. La résolution DNS reste vérifiée par `reqwest` ; le rebinding DNS reste un risque résiduel documenté. |
+| H6 | Les clés API stockées peuvent disparaître si `credentials.json` ne peut pas être écrit : les champs en mémoire sont vidés et les erreurs d'écriture sont ignorées. | `src/config/library.rs` | **corrigé** : `save()` propage l'erreur des identifiants ; une migration n'efface une clé qu'après écriture réussie ; test d'un fichier illisible/corrompu et de conservation des secrets en mémoire. |
+| H7 | Validation d'URL publique purement syntaxique : `localhost.`, noms à un seul label (`nas`), `.local`/`.lan`, plages multicast/réservées, et URL de couverture de fournisseur non validées. | `src/net.rs`, `src/metadata.rs` | **corrigé** : normalisation du point final, refus des noms locaux et à label unique, plages IPv4/IPv6 non publiques, validation des couvertures. La résolution DNS n'est pas épinglée : le rebinding DNS reste un risque résiduel documenté. |
 | H8 | PID de jeu enveloppé Ludusavi obsolète : `game.pid` n'est pas supprimé avant relance, les signaux peuvent viser un ancien groupe. | `src/session.rs` | **corrigé** : suppression du fichier PID avant lancement, test de suppression d'un PID obsolète. |
-| H9 | Script avant lancement et installateur bloqués par un descendant qui garde stdout/stderr ouvert après la sortie du chef. | `src/session.rs`, `src/providers/runner.rs` | **corrigé** : drainage borné des tubes puis arrêt du groupe résiduel, tests de descendant bloquant. |
+| H9 | Script avant lancement et installateur bloqués par un descendant qui garde stdout/stderr ouvert après la sortie du chef. | `src/session.rs`, `src/providers/runner.rs` | **corrigé** : drainage borné des tubes, arrêt du groupe résiduel pour les scripts et le runner fournisseur, attente limitée à 300 ms pour l'installateur (qui détache ses lecteurs sans tuer le groupe), tests de descendant bloquant. |
 
 ## Risques MEDIUM
 
@@ -51,9 +51,20 @@ contournement de signature n'a ete trouve.
 | # | Probleme | Fichiers | Correction |
 | --- | --- | --- | --- |
 | L1 | Export Ludusavi : nom temporaire non unique, écrasement implicite. | `src/ludusavi.rs` | **reporté** (comportement d'export inchangé pour ne pas casser les flux existants). |
-| L2 | Instantanés `save-conflicts` sans rétention. | `src/providers/cloud_saves.rs` | **reporté** : purge à ajouter avec réglage utilisateur. |
+| L2 | Instantanés `save-conflicts` sans rétention ; la création d'un instantané à chaque synchro GOG (manuelle, de fond, après installation, avant lancement) augmente la fréquence et l'espace utilisé. | `src/providers/cloud_saves.rs` | **reporté** : purge à ajouter avec réglage utilisateur. |
 | L3 | `open_url` lance `xdg-open` sans récolter l'enfant. | `quark-tauri/src/features/updates.rs` | **corrigé** : récolte de l'enfant. |
 | L4 | CSP sans `base-uri`, `object-src` ni `frame-src` explicites. | `quark-tauri/tauri.conf.json` | **corrigé** : directives `'none'` ajoutées, test de sécurité. |
+
+## Correctifs postérieurs au tag `v3.7.0` (branche `main`)
+
+L'audit final après publication a relevé trois écarts, corrigés sur `main`
+mais absents des artefacts publiés `v3.7.0` :
+
+- `read_limited` n'accumule plus de copies de 64 Kio par lecture : le tampon
+  est partagé et plafonné, avec un simple signal de fin.
+- Un instantané GOG impossible annule la synchro au lieu d'être ignoré.
+- La synchro avant lancement n'attend le verrou de sauvegarde qu'une seconde
+  au plus et son délai total reste de 45 s.
 
 ## Vérifications effectuées
 

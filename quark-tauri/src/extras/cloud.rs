@@ -178,17 +178,22 @@ fn record_cloud_success(
 }
 
 /// Instantané local d'un dossier GOG avant une synchro qui peut télécharger.
+/// Un dossier existant sans instantané valide bloque la synchro : aucune copie
+/// locale ne doit être remplacée sans sauvegarde préalable.
 fn gog_pre_snapshot(
     provider: Provider,
     save_path: Option<&Path>,
     game_id: &str,
-) -> Option<PathBuf> {
+) -> Result<Option<PathBuf>, String> {
     if provider != Provider::Gog {
-        return None;
+        return Ok(None);
     }
-    save_path
-        .filter(|path| path.is_absolute() && path.is_dir())
-        .and_then(|path| cloud_saves::snapshot_save_folder(path, game_id).ok())
+    let Some(path) = save_path.filter(|path| path.is_absolute() && path.is_dir()) else {
+        return Ok(None);
+    };
+    cloud_saves::snapshot_save_folder(path, game_id)
+        .map(Some)
+        .map_err(|error| format!("instantané de sauvegarde GOG impossible : {error}"))
 }
 
 fn spawn_cloud_sync(
@@ -210,7 +215,25 @@ fn spawn_cloud_sync(
         // GOG écrit directement dans le dossier local : sans instantané
         // préalable, une copie locale plus récente serait perdue.
         let local_snapshot =
-            gog_pre_snapshot(record.key.provider, save_path.as_deref(), &snapshot_id);
+            match gog_pre_snapshot(record.key.provider, save_path.as_deref(), &snapshot_id) {
+                Ok(snapshot) => snapshot,
+                Err(error) => {
+                    let _ = app.emit(
+                        "quark://notice",
+                        serde_json::json!({ "message": error, "error": true }),
+                    );
+                    record_cloud_journal(
+                        &id,
+                        &game_name,
+                        record.key.provider,
+                        &error,
+                        cloud_outcome(&error),
+                        None,
+                        demo,
+                    );
+                    return;
+                }
+            };
         let result = match cloud_saves::sync(
             &record,
             save_path.as_deref(),
@@ -328,13 +351,28 @@ pub(crate) fn prelaunch_sync_core(library: &config::Library, id: &str) -> Option
                 .to_string(),
         );
     }
-    let snapshot = gog_pre_snapshot(job.record.key.provider, job.save_path.as_deref(), id);
-    match cloud_saves::sync_with(
+    let snapshot = match gog_pre_snapshot(job.record.key.provider, job.save_path.as_deref(), id) {
+        Ok(snapshot) => snapshot,
+        Err(error) => {
+            record_cloud_journal(
+                id,
+                &job.game_name,
+                job.record.key.provider,
+                &error,
+                cloud_outcome(&error),
+                None,
+                false,
+            );
+            return Some(format!(
+                "Synchronisation cloud avant lancement impossible : {error}"
+            ));
+        }
+    };
+    match cloud_saves::sync_prelaunch(
         &job.record,
         job.save_path.as_deref(),
         job.timestamp,
         job.wine_prefix.as_deref(),
-        cloud_saves::SyncDirection::DownloadOnly,
         cloud_saves::PRELAUNCH_TIMEOUT,
     ) {
         Ok(_) => {
@@ -350,6 +388,21 @@ pub(crate) fn prelaunch_sync_core(library: &config::Library, id: &str) -> Option
                 );
             }
             None
+        }
+        Err(error) if error.contains("déjà en cours") => {
+            record_cloud_journal(
+                id,
+                &job.game_name,
+                job.record.key.provider,
+                &error,
+                cloud_outcome(&error),
+                snapshot.as_deref(),
+                false,
+            );
+            Some(
+                "Synchronisation cloud avant lancement ignorée : une autre synchronisation est déjà en cours"
+                    .to_string(),
+            )
         }
         Err(error) if error.contains("délai") => {
             record_cloud_journal(
@@ -505,7 +558,10 @@ pub async fn cloud_sync(state: State<'_, AppState>, id: String) -> Result<CloudS
     let record_for_job = record.clone();
     let snapshot_id = id.clone();
     let outcome = tauri::async_runtime::spawn_blocking(move || {
-        let local_snapshot = gog_pre_snapshot(provider, save_path.as_deref(), &snapshot_id);
+        let local_snapshot = match gog_pre_snapshot(provider, save_path.as_deref(), &snapshot_id) {
+            Ok(snapshot) => snapshot,
+            Err(error) => return (Err(error), None),
+        };
         let result = cloud_saves::sync(
             &record_for_job,
             save_path.as_deref(),
@@ -781,12 +837,38 @@ mod tests {
         std::fs::create_dir_all(&saves).unwrap();
         std::fs::write(saves.join("slot.sav"), b"local").unwrap();
         let game_id = format!("test-gog-snapshot-{}", std::process::id());
-        let snapshot = gog_pre_snapshot(Provider::Gog, Some(&saves), &game_id).unwrap();
+        let snapshot = gog_pre_snapshot(Provider::Gog, Some(&saves), &game_id)
+            .unwrap()
+            .unwrap();
         assert!(snapshot.is_dir());
         assert_eq!(std::fs::read(snapshot.join("slot.sav")).unwrap(), b"local");
-        assert!(gog_pre_snapshot(Provider::Epic, Some(&saves), &game_id).is_none());
-        assert!(gog_pre_snapshot(Provider::Gog, Some(Path::new("relatif")), &game_id).is_none());
+        assert!(gog_pre_snapshot(Provider::Epic, Some(&saves), &game_id)
+            .unwrap()
+            .is_none());
+        assert!(
+            gog_pre_snapshot(Provider::Gog, Some(Path::new("relatif")), &game_id)
+                .unwrap()
+                .is_none()
+        );
         let _ = std::fs::remove_dir_all(snapshot.parent().unwrap());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn un_instantane_gog_impossible_bloque_la_synchro() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp_dir("gog-snapshot-fail");
+        let saves = dir.join("saves");
+        let locked = saves.join("verrouille");
+        std::fs::create_dir_all(&locked).unwrap();
+        std::fs::write(locked.join("slot.sav"), b"local").unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let game_id = format!("test-gog-snapshot-fail-{}", std::process::id());
+        let result = gog_pre_snapshot(Provider::Gog, Some(&saves), &game_id);
+        let _ = std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755));
+        let error = result.unwrap_err();
+        assert!(error.contains("instantané"), "{error}");
         let _ = std::fs::remove_dir_all(dir);
     }
 
