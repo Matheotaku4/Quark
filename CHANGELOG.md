@@ -25,7 +25,8 @@ Le projet suit [SemVer](https://semver.org/lang/fr/).
   les scénarios a à f du cloud GOG, les contrôles locaux et les contrôles
   manuels restants. `CONTRIBUTING.md` documente le test et l'origine du
   binaire ; `ARCHITECTURE.md` précise que `GOGDL_QUARKED_TEST_ENDPOINTS` est
-  réservée aux tests et limitée à la boucle locale.
+  réservée aux tests et limitée à la boucle locale ; les six langues de la
+  fenêtre Nouveautés annoncent la version 3.6.3.
 
 ### Dépendances
 
