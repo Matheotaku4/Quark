@@ -41,6 +41,18 @@ jobs:
       run: cargo build --locked --verbose
     - name: Run tests
       run: cargo test --locked --verbose
+    - name: Cloud GOG (vrai gogdl)
+      run: |
+        set -euo pipefail
+        dir="$RUNNER_TEMP/gogdl-quarked"
+        mkdir -p "$dir"
+        curl -fsSL -o "$dir/gogdl-quarked-linux-x86_64" \
+          https://github.com/Matheotaku4/gogdl-quarked/releases/latest/download/gogdl-quarked-linux-x86_64
+        curl -fsSL -o "$dir/gogdl-quarked-linux-x86_64.sha256" \
+          https://github.com/Matheotaku4/gogdl-quarked/releases/latest/download/gogdl-quarked-linux-x86_64.sha256
+        (cd "$dir" && sha256sum -c gogdl-quarked-linux-x86_64.sha256)
+        chmod +x "$dir/gogdl-quarked-linux-x86_64"
+        QUARK_TEST_GOGDL="$dir/gogdl-quarked-linux-x86_64" cargo test --locked gog_cloud
     - name: Interface
       run: |
         for file in quark-tauri/ui/*.js; do node --check "$file"; done
