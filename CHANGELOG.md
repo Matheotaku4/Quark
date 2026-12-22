@@ -3,6 +3,37 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [3.6.3] - 2026-12-22
+
+### Tests
+
+- **Cloud GOG de bout en bout.** `tests/gog_cloud_e2e.rs` lance le vrai binaire
+  `gogdl` (gogdl-quarked 0.1.1) contre un faux serveur GOG local, sans nouvelle
+  dépendance, et couvre le premier téléchargement, l'envoi, le conflit, le
+  téléchargement seul avant lancement, le délai dépassé et la session expirée.
+  Le test est activé par `QUARK_TEST_GOGDL`.
+- **Réglages d'un jeu.** Une capture de référence `game-settings` (1360×860)
+  montre la modale de réglages du jeu de démonstration sur l'onglet
+  **Compatibilité** (Proton, performances et outils).
+
+### Modifié
+
+- **CI.** Le workflow `rust.yml` télécharge la dernière release de
+  gogdl-quarked, vérifie son SHA-256 et lance
+  `QUARK_TEST_GOGDL=… cargo test --locked gog_cloud`.
+- **Fiche de vérification 3.6.3.** `docs/verification/3.6.3/README.md` couvre
+  les scénarios a à f du cloud GOG, les contrôles locaux et les contrôles
+  manuels restants. `CONTRIBUTING.md` documente le test et l'origine du
+  binaire ; `ARCHITECTURE.md` précise que `GOGDL_QUARKED_TEST_ENDPOINTS` est
+  réservée aux tests et limitée à la boucle locale.
+
+### Dépendances
+
+- **gogdl-quarked 0.1.1.** `GOGDL_QUARKED_TEST_ENDPOINTS` n'accepte que les
+  adresses HTTP de boucle locale (`127.0.0.1`, `localhost`, `[::1]`) et refuse
+  toute autre adresse avant toute requête, ainsi que les redirections non
+  locales.
+
 ## [3.6.2] - 2026-12-21
 
 ### Modifié
