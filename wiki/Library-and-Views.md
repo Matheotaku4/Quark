@@ -123,6 +123,9 @@ Nexus Mods for that game. **Install** puts the mod files in the game folder;
 Thunderstore dependencies are installed with it. Installed mods can be enabled,
 disabled or removed, and files shared by several mods are flagged.
 
+Nexus Mods direct downloads need a Premium account; with a free account, the
+Nexus mod page still opens for a manual download.
+
 - **Check for updates** asks each source for the latest version of every
   installed mod and shows the available updates.
 - **Update** applies one update; **Update all** applies every available update
