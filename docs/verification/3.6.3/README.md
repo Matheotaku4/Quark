@@ -106,6 +106,25 @@ pas couverts par les tests automatiques et restent ceux de
    machine réelle et vérifier le lancement, la mise à jour et les signatures
    minisign avec `minisign -V -p assets/minisign.pub -m <fichier>`.
 
+## Contrôles après publication
+
+| Contrôle | Résultat |
+| --- | --- |
+| CI GitHub Actions sur `e8f2caf` (commit épinglé et tagué) | Rust, msrv, build (dont Audit des dépendances), visual, flatpak et perf verts ; l'étape « Cloud GOG (vrai gogdl) » a exécuté les 6 tests avec le binaire publié ; visual : `game-settings` identique (0 bloc) |
+| Workflow `release` sur `v3.6.3` | run `51028873556` vert : jobs `test` et `build` réussis |
+| Release GitHub `v3.6.3` | publiée le 2026-12-22 à 10:21 UTC, non brouillon, non pré-release, 12 assets, https://github.com/Matheotaku4/Quark/releases/tag/v3.6.3 |
+| `sha256sum -c *.sha256` | 4/4 OK (archive, AppImage, `.deb`, Flatpak) |
+| Signatures minisign (vérifiées avec `quark::update::verify_signature` et `assets/minisign.pub`) | 4/4 OK |
+| Archive `.tar.gz` extraite, `quark --version` | `Quark 3.6.3` |
+| `.deb` : `Package: quark`, `Version: 3.6.3`, `Architecture: amd64` ; binaire extrait `--version` | `Quark 3.6.3` |
+| AppImage (`APPIMAGE_EXTRACT_AND_RUN=1 --version`) | `Quark 3.6.3` |
+| Flatpak | somme et signature vérifiées ; le workflow `release` l'installe et contrôle `flatpak run --version` (job vert) ; bundle non installé localement (Flatpak absent) |
+| `tools/update-aur-checksums.sh 3.6.3` | sommes AUR mises à jour depuis la release (archive `3545ef00…`, licence `a6efc91b…`) |
+
+Le manifeste Flatpak est épinglé sur `820af89ae217bcf69663142e21db7d4552d23d4b`
+(commit de contenu final 3.6.3) et le tag `v3.6.3` pointe sur
+`e8f2cafd1eaf5bf91c0df36374535b7315ffe402`.
+
 ## Suites
 
 - Les contrôles manuels de comptes et de session graphique réelle restent ceux
