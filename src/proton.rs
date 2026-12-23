@@ -719,6 +719,44 @@ fn resolve_with_extra(
         extras.push("MangoHud".to_string());
     }
 
+    // Overlay FPS Quark : actif par défaut, il ajoute un petit compteur FPS
+    // (MangoHud `fps_only`) et journalise la session pour les FPS moyens. Les
+    // options MangoHud propres au jeu gardent la main sur l'affichage ; des
+    // variables MANGOHUD* saisies par l'utilisateur ne sont jamais écrasées.
+    if settings.fps_overlay.enabled {
+        let user_mangohud = game.env.iter().any(|var| {
+            var.is_valid()
+                && matches!(
+                    var.name.trim().to_ascii_uppercase().as_str(),
+                    "MANGOHUD" | "MANGOHUD_CONFIG"
+                )
+        });
+        if game.launch.mangohud {
+            // La configuration de Quark est poussée après celles du jeu : la
+            // dernière variable l'emporte. On n'ajoute le journal qu'à cette
+            // configuration Quark, jamais à une variable de l'utilisateur.
+            if game.launch.mangohud_options.config().is_some() {
+                if let Some(entry) = env
+                    .iter_mut()
+                    .rev()
+                    .find(|(name, _)| name == "MANGOHUD_CONFIG")
+                    && let Some(merged) = crate::fps::append_logging(&entry.1, &game.id)
+                {
+                    entry.1 = merged;
+                }
+            } else if !user_mangohud && let Some(keys) = crate::fps::log_keys_for_game(&game.id) {
+                env.push(("MANGOHUD_CONFIG".to_string(), keys));
+            }
+        } else if !user_mangohud {
+            env.push(("MANGOHUD".to_string(), "1".to_string()));
+            env.push((
+                "MANGOHUD_CONFIG".to_string(),
+                crate::fps::overlay_config(&settings.fps_overlay, &game.id),
+            ));
+            extras.push("Overlay FPS".to_string());
+        }
+    }
+
     if game.proton_log {
         env.push(("PROTON_LOG".to_string(), "1".to_string()));
         env.push((
@@ -1124,12 +1162,12 @@ mod tests {
         assert_eq!(resolu.spec.args, expected);
         assert_eq!(
             resolu.extras,
-            ["gamescope 2560×1440 FSR HDR VRR", "GameMode"]
+            ["gamescope 2560×1440 FSR HDR VRR", "GameMode", "Overlay FPS"]
         );
         assert!(resolu.warnings.is_empty());
         assert_eq!(
             resolu.label(),
-            "Linux (natif) · gamescope 2560×1440 FSR HDR VRR · GameMode"
+            "Linux (natif) · gamescope 2560×1440 FSR HDR VRR · GameMode · Overlay FPS"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1191,13 +1229,9 @@ mod tests {
         game.launch.gamescope = true;
         game.launch.gamemode = true;
 
-        let resolu = resolve_with(
-            &game,
-            &Settings::default(),
-            &[],
-            outils(false, false, false),
-        )
-        .unwrap();
+        let mut settings = Settings::default();
+        settings.fps_overlay.enabled = false;
+        let resolu = resolve_with(&game, &settings, &[], outils(false, false, false)).unwrap();
         // Le jeu démarre quand même : aucune option n'est appliquée.
         assert_eq!(resolu.spec.program, game.exe_path());
         assert!(resolu.extras.is_empty());
@@ -1291,6 +1325,113 @@ mod tests {
         );
         assert!(resolu.extras.contains(&"PRIME".to_string()));
         assert!(resolu.extras.contains(&"MangoHud".to_string()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn l_overlay_fps_est_actif_par_defaut_et_journalise_la_session() {
+        let dir = dossier("overlay-fps");
+        let game = jeu_binaire(&dir);
+        let resolu = resolve_with(&game, &Settings::default(), &[], Tools::default()).unwrap();
+        assert_eq!(valeur(&resolu.spec.env, "MANGOHUD").as_deref(), Some("1"));
+        let config = valeur(&resolu.spec.env, "MANGOHUD_CONFIG").unwrap_or_default();
+        assert!(config.starts_with("fps_only,"), "{config}");
+        assert!(config.contains("font_size=16"), "{config}");
+        assert!(config.contains("toggle_hud=F8"), "{config}");
+        assert!(config.contains("autostart_log=1"), "{config}");
+        assert!(!config.contains("gpu_stats"), "{config}");
+        assert!(resolu.extras.contains(&"Overlay FPS".to_string()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn l_overlay_fps_desactive_ne_touche_pas_a_mangohud() {
+        let dir = dossier("overlay-off");
+        let mut game = jeu_binaire(&dir);
+        let mut settings = Settings::default();
+        settings.fps_overlay.enabled = false;
+        let resolu = resolve_with(&game, &settings, &[], Tools::default()).unwrap();
+        assert!(valeur(&resolu.spec.env, "MANGOHUD").is_none());
+        assert!(valeur(&resolu.spec.env, "MANGOHUD_CONFIG").is_none());
+        game.launch.mangohud = true;
+        let resolu = resolve_with(&game, &settings, &[], Tools::default()).unwrap();
+        let config = valeur(&resolu.spec.env, "MANGOHUD_CONFIG").unwrap_or_default();
+        assert!(config.contains("gpu_stats"), "{config}");
+        assert!(!config.contains("output_folder"), "{config}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn les_variables_mangohud_de_l_utilisateur_gardent_la_main() {
+        let dir = dossier("overlay-env");
+        let mut game = jeu_binaire(&dir);
+        game.env = vec![EnvVar::new("MANGOHUD", "0")];
+        let resolu = resolve_with(&game, &Settings::default(), &[], Tools::default()).unwrap();
+        let entries: Vec<_> = resolu
+            .spec
+            .env
+            .iter()
+            .filter(|(name, _)| name == "MANGOHUD" || name == "MANGOHUD_CONFIG")
+            .collect();
+        assert_eq!(entries.len(), 1, "{entries:?}");
+        assert_eq!(entries[0].1, "0");
+        assert!(!resolu.extras.contains(&"Overlay FPS".to_string()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn les_options_mangohud_du_jeu_recoivent_seulement_le_journal() {
+        let dir = dossier("overlay-hud-jeu");
+        let mut game = jeu_binaire(&dir);
+        game.launch.mangohud = true;
+        let resolu = resolve_with(&game, &Settings::default(), &[], Tools::default()).unwrap();
+        let config = valeur(&resolu.spec.env, "MANGOHUD_CONFIG").unwrap_or_default();
+        assert!(config.contains("gpu_stats"), "{config}");
+        assert!(!config.contains("fps_only"), "{config}");
+        assert!(config.contains("output_folder="), "{config}");
+        assert!(config.contains("log_interval=1000"), "{config}");
+        assert!(!resolu.extras.contains(&"Overlay FPS".to_string()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn les_options_mangohud_du_jeu_gardent_la_configuration_utilisateur() {
+        let dir = dossier("overlay-hud-precedence");
+        let mut game = jeu_binaire(&dir);
+        game.launch.mangohud = true;
+        game.env = vec![EnvVar::new("MANGOHUD_CONFIG", "fps_only=1")];
+        let resolu = resolve_with(&game, &Settings::default(), &[], Tools::default()).unwrap();
+        let configs: Vec<&str> = resolu
+            .spec
+            .env
+            .iter()
+            .filter(|(name, _)| name == "MANGOHUD_CONFIG")
+            .map(|(_, value)| value.as_str())
+            .collect();
+        // La variable du joueur reste intacte ; la dernière configuration,
+        // celle de Quark, gagne et contient le journal.
+        assert_eq!(configs.len(), 2, "{configs:?}");
+        assert_eq!(configs[0], "fps_only=1");
+        assert!(configs[1].contains("gpu_stats"), "{}", configs[1]);
+        assert!(configs[1].contains("output_folder="), "{}", configs[1]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn une_variable_mangohud_config_seule_desactive_l_overlay() {
+        let dir = dossier("overlay-env-config");
+        let mut game = jeu_binaire(&dir);
+        game.env = vec![EnvVar::new("MANGOHUD_CONFIG", "fps_only=1")];
+        let resolu = resolve_with(&game, &Settings::default(), &[], Tools::default()).unwrap();
+        assert!(valeur(&resolu.spec.env, "MANGOHUD").is_none());
+        let entries: Vec<_> = resolu
+            .spec
+            .env
+            .iter()
+            .filter(|(name, _)| name == "MANGOHUD_CONFIG")
+            .collect();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].1, "fps_only=1");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1394,7 +1535,7 @@ mod tests {
             valeur(&resolu.spec.env, "PROTONPATH"),
             Some(root.join("GE-Proton9-20").display().to_string())
         );
-        assert_eq!(resolu.label(), "umu · GE-Proton9-20");
+        assert_eq!(resolu.label(), "umu · GE-Proton9-20 · Overlay FPS");
 
         // GAMEID vide : umu reçoit « 0 » plutôt qu'une variable absente.
         game.umu_game_id.clear();
@@ -1432,7 +1573,7 @@ mod tests {
         assert_eq!(resolu.spec.program, PathBuf::from("umu-run"));
         assert!(valeur(&resolu.spec.env, "PROTONPATH").is_none());
         assert!(resolu.runtime.is_none());
-        assert_eq!(resolu.label(), "umu · Proton auto");
+        assert_eq!(resolu.label(), "umu · Proton auto · Overlay FPS");
 
         // Runtime explicite absent : umu reste lancé avec son Proton par défaut.
         game.proton = ProtonMode::Runtime("GE-Proton9-20".to_string());

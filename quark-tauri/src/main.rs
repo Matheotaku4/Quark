@@ -238,12 +238,13 @@ fn cli_record_session(id: &str, started: i64, pid: i32) -> Result<(), String> {
     let mut library = Library::load();
     let settings = library.settings.clone();
     let secs = (config::now_ts() - started).max(1) as u64;
+    let fps_avg = quark::fps::finish_session(id);
     let name = library
         .get(id)
         .map(|game| game.name.clone())
         .unwrap_or_else(|| "Quark".to_string());
     if let Some(game) = library.get_mut(id) {
-        game.record_session(started, secs);
+        game.record_session_with_fps(started, secs, fps_avg);
     }
     library.save()?;
     if settings.notify_session_done {
@@ -661,6 +662,7 @@ struct GameDto {
     logo_scale: u8,
     notes: String,
     playtime_secs: u64,
+    fps_avg: Option<f64>,
     last_played: Option<i64>,
     added_at: i64,
     steam_app_id: Option<u32>,
@@ -982,6 +984,7 @@ fn game_dto(
         logo_scale: quark::config::clamp_logo_scale(game.logo_scale),
         notes: game.notes.clone(),
         playtime_secs: game.playtime_secs,
+        fps_avg: game.average_fps(),
         last_played: game.last_played,
         added_at: game.added_at,
         steam_app_id: game.steam_app_id,

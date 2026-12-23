@@ -177,11 +177,37 @@ function renderSide() {
     <label>${esc(t("overview.tags"))}</label>${sel("f-tag", [["", t("x.allTags")], ...tags.map((x) => [x, x])], app.f.tag)}
     ${sw("f-fav", t("x.favOnly"), "", app.f.fav)}<button class="btn sec sm" data-act="reset-filters">${esc(t("x.reset"))}</button>`;
   $("#fl-label").textContent = t("x.filters");
-  $("#sort").innerHTML = ["recent", "name", "playtime", "added", "favorites"].map((k) => `<option value="${k}" ${app.cfg.library_sort === k ? "selected" : ""}>${esc(k === "favorites" ? t("detail.favorite") : t("sort." + k))}</option>`).join("");
-  $("#group").innerHTML = ["status", "store", "genre", "year", "none"].map((k) => {
+  renderPicks();
+}
+
+// Sélecteurs « Trier par » / « Regrouper par » : même largeur, même taille,
+// et sélection au clic ou en maintenant le clic puis en relâchant sur l'option.
+const PICK_DEFS = {
+  library_sort: () => ["recent", "name", "playtime", "added", "favorites"].map((k) => [k, k === "favorites" ? t("detail.favorite") : t("sort." + k)]),
+  group_by: () => ["status", "store", "genre", "year", "none"].map((k) => {
     const label = ({ status: t("status.label"), store: t("overview.source"), genre: t("overview.genres"), year: t("overview.released"), none: "—" })[k];
-    return `<option value="${k}" ${app.cfg.group_by === k ? "selected" : ""}>${esc(label)} · ${esc(t("x.groupBy"))}</option>`;
-  }).join("");
+    return [k, `${label} · ${t("x.groupBy")}`];
+  }),
+};
+function paintPick(button, value) {
+  const key = button?.dataset.pick, options = PICK_DEFS[key]?.(); if (!options) return;
+  const selected = options.find(([v]) => String(v) === String(value)) || options[0];
+  const label = $(".qpick-val", button); if (label) label.textContent = selected[1];
+  const box = button.closest(".qpick"); if (!box) return;
+  $$(".qpick-opt", box).forEach((option) => { const on = String(option.dataset.pickValue) === String(selected[0]); option.classList.toggle("on", on); option.setAttribute("aria-selected", String(on)); });
+}
+function renderPicks() {
+  closePick();
+  for (const key of Object.keys(PICK_DEFS)) {
+    const button = $(`[data-pick="${key}"]`); if (!button) continue;
+    const box = button.closest(".qpick"), menu = $(".qpick-menu", box); if (!box || !menu) continue;
+    const options = PICK_DEFS[key](), current = String(app.cfg[key] ?? options[0][0]);
+    const selected = options.find(([v]) => String(v) === current) || options[0];
+    const arrow = $(".qpick-arrow", button); if (arrow) arrow.innerHTML = ic("caret");
+    menu.setAttribute("aria-label", button.getAttribute("aria-label") || "");
+    paintPick(button, selected[0]);
+    menu.innerHTML = options.map(([v, l]) => `<button type="button" class="qpick-opt${String(v) === String(selected[0]) ? " on" : ""}" id="${button.id}-opt-${esc(v)}" role="option" tabindex="-1" aria-selected="${String(v) === String(selected[0])}" data-pick-value="${esc(v)}"><span>${esc(l)}</span>${String(v) === String(selected[0]) ? ic("check") : ""}</button>`).join("");
+  }
 }
 
 // ---------- grille ----------
@@ -275,7 +301,7 @@ function storePlaytimeRow(g) {
 function renderOverview(g) {
   const live = app.running.has(g.id), row2 = (l, v) => (v ? `<div class="kv"><span>${esc(l)}</span><b>${v}</b></div>` : "");
   $("#ov").innerHTML = `<h3>${esc(t("x.overview"))}</h3>${row2(t("overview.playtime"), hm(g.playtimeSecs + (live ? elapsed(g.id) : 0)))}<div id="store-playtime" style="display:contents">${storePlaytimeRow(g)}</div>${row2(t("overview.lastPlayed"), esc(live ? t("detail.playingNow") : rel(g.lastPlayed)))}
-    ${row2(t("x.sessions"), g.sessions.length)}${row2(t("overview.genres"), esc(g.genres.join(" · ")))}${row2(t("overview.developer"), esc(g.developer))}${row2(t("overview.released"), esc(g.released))}${row2(t("overview.source"), esc(srcLabel(g)))}
+    ${row2(t("x.sessions"), g.sessions.length)}${row2(t("overview.fpsAvg"), g.fpsAvg ? `${esc(new Intl.NumberFormat(locale(), { maximumFractionDigits: 1 }).format(g.fpsAvg))} FPS` : "")}${row2(t("overview.genres"), esc(g.genres.join(" · ")))}${row2(t("overview.developer"), esc(g.developer))}${row2(t("overview.released"), esc(g.released))}${row2(t("overview.source"), esc(srcLabel(g)))}
     ${g.installations.length > 1 ? `<div class="hr"></div><h3>${esc(t("installs.title"))}</h3>${g.installations.map((i) => `<button class="instrow${i.active ? " on" : ""}" data-installation="${esc(i.id)}"><b>${esc(i.label)}</b><small>${esc(i.path || i.exe)}</small></button>`).join("")}` : ""}
     <div class="hr"></div><div id="hltb"><h3 class="blue">HowLongToBeat</h3><div class="dim">…</div></div>`;
 }

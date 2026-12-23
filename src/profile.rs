@@ -1417,8 +1417,13 @@ mod tests {
             PlaySession {
                 start: 1,
                 secs: u64::MAX,
+                fps_avg: None,
             },
-            PlaySession { start: 2, secs: 10 },
+            PlaySession {
+                start: 2,
+                secs: 10,
+                fps_avg: None,
+            },
         ];
         game.playtime_secs = u64::MAX;
         source.games.push(game);

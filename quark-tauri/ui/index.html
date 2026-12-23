@@ -28,7 +28,7 @@
       </div>
       <div class="batchbar" id="batchbar" hidden></div>
       <div class="list" id="list" tabindex="0"></div>
-      <footer class="side-foot"><select id="sort"></select><button class="tb" id="add-game" data-act="add" type="button"><svg class="ic" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></svg></button><select id="group"></select><span id="fl-label" hidden></span></footer>
+      <footer class="side-foot"><div class="qpick"><button class="qpick-btn" id="sort" type="button" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-controls="sort-menu" data-pick="library_sort"><span class="qpick-val"></span><span class="qpick-arrow"></span></button><div class="qpick-menu" id="sort-menu" role="listbox"></div></div><button class="tb" id="add-game" data-act="add" type="button"><svg class="ic" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></svg></button><div class="qpick"><button class="qpick-btn" id="group" type="button" role="combobox" aria-haspopup="listbox" aria-expanded="false" aria-controls="group-menu" data-pick="group_by"><span class="qpick-val"></span><span class="qpick-arrow"></span></button><div class="qpick-menu" id="group-menu" role="listbox"></div></div><span id="fl-label" hidden></span></footer>
     </aside>
     <main class="sheet" id="sheet" tabindex="-1"></main>
   </div>

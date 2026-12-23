@@ -1150,6 +1150,7 @@ mod duplicate_tests {
         remove.sessions = vec![PlaySession {
             start: 20,
             secs: 50,
+            fps_avg: None,
         }];
         remove.installations = vec![Installation {
             id: "local:remove".to_string(),
@@ -1185,12 +1186,14 @@ mod duplicate_tests {
         keep.sessions = vec![PlaySession {
             start: 10,
             secs: 50,
+            fps_avg: None,
         }];
         let mut remove = game("remove", "/games/shared/game.exe");
         remove.playtime_secs = 50;
         remove.sessions = vec![PlaySession {
             start: 10,
             secs: 50,
+            fps_avg: None,
         }];
         library.games = vec![keep, remove];
         library.merge_game("keep", "remove").unwrap();

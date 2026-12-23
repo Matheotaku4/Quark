@@ -30,16 +30,16 @@ test("le bouton + est entre le tri et le regroupement dans la barre du bas", () 
   assert.match(core, /selector === "#side-resize" \|\| selector === "#add-game"/);
   const topRight = library.slice(library.indexOf('$("#top-right").innerHTML'));
   assert.doesNotMatch(topRight.slice(0, topRight.indexOf("document.body.dataset.view")), /data-act="add"/);
-  assert.match(library, /esc\(label\)} · \$\{esc\(t\("x\.groupBy"\)\)\}/);
+  assert.match(library, /`\$\{label\} · \$\{t\("x\.groupBy"\)\}`/);
 });
 
 test("l'icône Filtres est alignée et la barre du bas garde ses libellés lisibles", () => {
   const css = read("quark-tauri/ui/styles.css");
   assert.match(css, /\.fl\.menu\{margin-top:0\}/);
   assert.match(css, /\.side-foot\{[^}]*align-items:center/);
-  assert.match(css, /\.side-foot \.tb\{[^}]*flex:none/);
-  assert.match(css, /\.side-foot select\{[^}]*font-size:11\.5px/);
-  assert.match(css, /#sort\{flex:0 1 84px\}/);
+  assert.match(css, /\.side-foot \.tb\{[^}]*justify-self:center/);
+  assert.match(css, /\.qpick-btn\{[^}]*font-size:11\.5px/);
+  assert.match(css, /\.side-foot\{[^}]*grid-template-columns:minmax\(0,1fr\) 30px minmax\(0,1fr\)/);
   assert.match(css, /body\.deck \.fl>\.tb\{[^}]*44px/);
 });
 

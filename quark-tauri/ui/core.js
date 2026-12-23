@@ -310,7 +310,7 @@ function applySettings() {
   root.setProperty("--sidew", `${Math.round(c.sidebar_width || 300)}px`);
   document.body.classList.toggle("compact", !!c.ui_compact);
   app.lang = LANGS[c.ui_language] || "fr"; document.documentElement.lang = app.lang;
-  const labels = [["#sysdeps-dismiss", t("x.close")], ["#side-resize", L("Redimensionner", "Resize")], ["#add-game", t("x.add")], ["#fl-btn summary", L("Filtres", "Filters")], ["#sort", t("sort.label")], ["#group", L("Grouper", "Group")]];
+  const labels = [["#sysdeps-dismiss", t("x.close")], ["#side-resize", L("Redimensionner", "Resize")], ["#add-game", t("x.add")], ["#fl-btn summary", L("Filtres", "Filters")], ["#sort", t("sort.by")], ["#group", t("group.by")]];
   for (const [selector, text] of labels) {
     const element = document.querySelector(selector);
     if (!element) continue;
@@ -333,4 +333,120 @@ window.addEventListener("online", () => {
 });
 document.addEventListener("click", (event) => {
   if (event.target.closest("[data-offline-retry]")) retryNetwork();
+});
+
+// ---------- sélecteurs de la barre du bas (maintenir, glisser, relâcher) ----------
+// Un appui ouvre le menu ; tant que le doigt ou le bouton reste enfoncé, le
+// survol met l'option en surbrillance et le relâcher sur l'option la choisit.
+// Un clic simple laisse le menu ouvert : un second clic choisit l'option.
+const pickDrag = { el: null, button: null, index: -1, id: null, startX: 0, startY: 0, moved: false };
+let pickSwallowAt = 0;
+
+function highlightPick() {
+  if (!pickDrag.el) return;
+  let active = "";
+  $$(".qpick-opt", pickDrag.el).forEach((option, index) => {
+    const hot = index === pickDrag.index;
+    option.classList.toggle("hot", hot);
+    if (hot) active = option.id;
+  });
+  if (active) pickDrag.button?.setAttribute("aria-activedescendant", active);
+  else pickDrag.button?.removeAttribute("aria-activedescendant");
+}
+function openPick(button) {
+  const box = button?.closest(".qpick"); if (!box) return;
+  closePick();
+  pickDrag.el = box; pickDrag.button = button;
+  const options = $$(".qpick-opt", box);
+  pickDrag.index = Math.max(0, options.findIndex((option) => option.classList.contains("on")));
+  box.classList.add("open");
+  button.setAttribute("aria-expanded", "true");
+  highlightPick();
+}
+function closePick() {
+  if (pickDrag.el) {
+    pickDrag.el.classList.remove("open");
+    $$(".qpick-opt.hot", pickDrag.el).forEach((option) => option.classList.remove("hot"));
+    pickDrag.button?.setAttribute("aria-expanded", "false");
+    pickDrag.button?.removeAttribute("aria-activedescendant");
+  }
+  pickDrag.el = null; pickDrag.button = null; pickDrag.index = -1; pickDrag.id = null; pickDrag.moved = false;
+}
+function pickOptionAt(x, y) {
+  const hit = document.elementFromPoint(x, y)?.closest?.(".qpick-opt");
+  return hit && pickDrag.el?.contains(hit) ? hit : null;
+}
+async function commitPick(button, value) {
+  const key = button?.dataset.pick, previous = app.cfg[key];
+  closePick();
+  if (!key || String(previous) === String(value)) return;
+  app.cfg[key] = value; paintPick(button, value);
+  try {
+    await cfgSet({ [key]: value });
+  } catch (error) {
+    app.cfg[key] = previous; renderPicks(); toast(String(error), true); return;
+  }
+  renderPicks();
+  renderList();
+  try { button.focus({ preventScroll: true }); } catch { /* bouton retiré */ }
+}
+document.addEventListener("pointerdown", (event) => {
+  if (event.pointerType === "mouse" && event.button !== 0) return;
+  const option = event.target.closest?.(".qpick-opt");
+  if (option && pickDrag.el?.contains(option)) return;
+  const button = event.target.closest?.(".qpick-btn");
+  if (!button) { if (pickDrag.el && !event.target.closest?.(".qpick")) closePick(); return; }
+  if (pickDrag.el && pickDrag.button === button) { closePick(); return; }
+  event.preventDefault();
+  try { button.focus({ preventScroll: true }); } catch { button.focus(); }
+  openPick(button);
+  pickDrag.id = event.pointerId; pickDrag.startX = event.clientX; pickDrag.startY = event.clientY; pickDrag.moved = false;
+});
+document.addEventListener("pointermove", (event) => {
+  if (!pickDrag.el || pickDrag.id !== event.pointerId) return;
+  if (Math.hypot(event.clientX - pickDrag.startX, event.clientY - pickDrag.startY) > 6) pickDrag.moved = true;
+  const option = pickOptionAt(event.clientX, event.clientY); if (!option) return;
+  pickDrag.index = $$(".qpick-opt", pickDrag.el).indexOf(option);
+  highlightPick();
+});
+document.addEventListener("pointerup", (event) => {
+  if (!pickDrag.el || pickDrag.id !== event.pointerId) return;
+  const button = pickDrag.button, moved = pickDrag.moved;
+  pickDrag.id = null;
+  const option = pickOptionAt(event.clientX, event.clientY);
+  if (option) { commitPick(button, option.dataset.pickValue); return; }
+  if (moved) closePick();
+});
+document.addEventListener("pointercancel", () => { if (pickDrag.el) closePick(); });
+document.addEventListener("click", (event) => {
+  const option = event.target.closest?.(".qpick-opt");
+  if (option) {
+    const box = option.closest(".qpick");
+    if (box?.classList.contains("open")) { event.preventDefault(); commitPick($(".qpick-btn", box), option.dataset.pickValue); }
+    return;
+  }
+  const button = event.target.closest?.(".qpick-btn");
+  if (!button || event.detail !== 0) return;
+  if (pickSwallowAt && performance.now() - pickSwallowAt < 500) { pickSwallowAt = 0; return; }
+  if (pickDrag.el && pickDrag.button === button) closePick(); else openPick(button);
+});
+document.addEventListener("keydown", (event) => {
+  if (!pickDrag.el) return;
+  const button = pickDrag.button;
+  if (event.target !== button && !pickDrag.el.contains(event.target)) return;
+  const options = $$(".qpick-opt", pickDrag.el); if (!options.length) return;
+  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    event.preventDefault();
+    pickDrag.index = (pickDrag.index + (event.key === "ArrowDown" ? 1 : -1) + options.length) % options.length;
+    highlightPick();
+  } else if (event.key === "Home" || event.key === "End") {
+    event.preventDefault(); pickDrag.index = event.key === "Home" ? 0 : options.length - 1; highlightPick();
+  } else if (event.key === "Enter" || event.key === " ") {
+    event.preventDefault();
+    if (event.key === " ") pickSwallowAt = performance.now();
+    const option = options[pickDrag.index]; if (option) commitPick(button, option.dataset.pickValue);
+  } else if (event.key === "Escape" || event.key === "Tab") {
+    if (event.key === "Escape") event.preventDefault();
+    closePick();
+  }
 });

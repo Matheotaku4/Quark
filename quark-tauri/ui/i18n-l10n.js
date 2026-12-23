@@ -235,6 +235,8 @@ const L10N = {
   "GPU name": ["Nombre de GPU", "GPU-Name", "Nome da GPU", "Название GPU"],
   "Vulkan driver": ["Controlador Vulkan", "Vulkan-Treiber", "Controlador Vulkan", "Драйвер Vulkan"],
   "Top left": ["Arriba a la izquierda", "Oben links", "Canto superior esquerdo", "Сверху слева"],
+  "Middle left": ["Centro izquierda", "Mitte links", "Centro esquerdo", "Посередине слева"],
+  "Middle right": ["Centro derecha", "Mitte rechts", "Centro direito", "Посередине справа"],
   "Top center": ["Arriba al centro", "Oben mittig", "Canto superior central", "Сверху по центру"],
   "Bottom left": ["Abajo a la izquierda", "Unten links", "Canto inferior esquerdo", "Снизу слева"],
   "Bottom center": ["Abajo al centro", "Unten mittig", "Canto inferior central", "Снизу по центру"],
@@ -256,6 +258,13 @@ const L10N = {
   "Toggle key": ["Tecla de alternancia", "Umschalttaste", "Tecla de alternância", "Клавиша переключения"],
   "Displayed FPS limit": ["Límite de FPS mostrado", "Angezeigtes FPS-Limit", "Limite de FPS apresentado", "Показывать лимит FPS"],
   "FPS color": ["Color de FPS", "FPS-Farbe", "Cor dos FPS", "Цвет FPS"],
+  "FPS overlay": ["Superposición de FPS", "FPS-Overlay", "Sobreposição de FPS", "Оверлей FPS"],
+  "Show FPS overlay": ["Mostrar superposición de FPS", "FPS-Overlay anzeigen", "Mostrar sobreposição de FPS", "Показывать оверлей FPS"],
+  "Small FPS counter, the size of Steam's, in games launched by Quark. MangoHud must be installed.": ["Pequeño contador de FPS, del tamaño del de Steam, en los juegos lanzados por Quark. MangoHud debe estar instalado.", "Kleiner FPS-Zähler in Steam-Größe in Spielen, die Quark startet. MangoHud muss installiert sein.", "Pequeno contador de FPS, do tamanho do da Steam, nos jogos lançados pelo Quark. O MangoHud tem de estar instalado.", "Небольшой счётчик FPS размера оверлея Steam в играх, запускаемых Quark. Пакет MangoHud должен быть установлен."],
+  "Shows or hides the counter while playing (F8 by default).": ["Muestra u oculta el contador durante la partida (F8 por defecto).", "Zeigt den Zähler während des Spiels an oder blendet ihn aus (standardmäßig F8).", "Mostra ou oculta o contador durante a partida (F8 por padrão).", "Показывает или скрывает счётчик во время игры (по умолчанию F8)."],
+  "16 px = Steam counter size.": ["16 px = tamaño del contador de Steam.", "16 px = Größe des Steam-Zählers.", "16 px = tamanho do contador da Steam.", "16 px = размер счётчика Steam."],
+  "Hex format, for example #00ff00.": ["Formato hexadecimal, por ejemplo #00ff00.", "Hexadezimalformat, zum Beispiel #00ff00.", "Formato hexadecimal, por exemplo #00ff00.", "Шестнадцатеричный формат, например #00ff00."],
+  "0% = no background, like Steam.": ["0 % = sin fondo, como Steam.", "0 % = kein Hintergrund, wie bei Steam.", "0 % = sem fundo, como a Steam.", "0 % = без фона, как в Steam."],
   "MangoHud defaults": ["Valores por defecto de MangoHud", "MangoHud-Standardwerte", "Valores predefinidos do MangoHud", "Значения MangoHud по умолчанию"],
   "Change": ["Cambiar", "Ändern", "Alterar", "Изменить"],
   "Downloads": ["Descargas", "Downloads", "Transferências", "Загрузки"],
@@ -464,5 +473,4 @@ Object.assign(L10N, {
 Object.assign(L10N, {
   "Resize": ["Redimensionar", "Größe ändern", "Redimensionar", "Изменить размер"],
   "Filters": ["Filtros", "Filter", "Filtros", "Фильтры"],
-  "Group": ["Agrupar", "Gruppieren", "Agrupar", "Группировать"],
 });

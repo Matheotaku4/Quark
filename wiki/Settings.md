@@ -47,6 +47,15 @@ that match the current default are marked **Hérité**.
 - **Anti-cheat**: BattlEye and EasyAntiCheat, two independent options.
 - **Launch options**: GameMode, MangoHud, gamescope, PRIME, wrapper,
   pre-launch script, PROTON_LOG, umu.
+- **FPS overlay**: enabled by default for games launched by Quark when the
+  `mangohud` package is installed. It uses MangoHud's implicit Vulkan layer
+  (Proton/umu and native Vulkan games; native OpenGL and wined3d need the
+  `mangohud` wrapper). The counter is FPS-only, 16 px (Steam's counter size),
+  green, without background, top-left, and toggles with F8.
+  Change the toggle key (`F8`, `Shift_L+F8`…), position (eight anchors), font
+  size (8–72 px), hex color and background opacity (0–100 %). Per-game MangoHud
+  options keep their HUD and manual `MANGOHUD` / `MANGOHUD_CONFIG` variables are
+  never overwritten. FPS averages appear in each game's **Overview**.
 - **Environment variables**: format `NAME=value`. A new game receives a copy of
   this list; editing it later does not change existing games. A game can reset
   its own list to the current default from its settings dialog.

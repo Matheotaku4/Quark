@@ -394,6 +394,7 @@ mod tests {
         PlaySession {
             start: now_ts() + day_offset * 86_400,
             secs,
+            fps_avg: None,
         }
     }
 
@@ -453,10 +454,12 @@ mod tests {
             PlaySession {
                 start: now,
                 secs: 3600,
+                fps_avg: None,
             },
             PlaySession {
                 start: now,
                 secs: 1800,
+                fps_avg: None,
             },
         ];
         let mut celeste = Game {
@@ -468,6 +471,7 @@ mod tests {
         celeste.sessions = vec![PlaySession {
             start: now,
             secs: 7200,
+            fps_avg: None,
         }];
         let lib = Library {
             games: vec![hades, celeste],
