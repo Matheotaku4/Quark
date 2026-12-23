@@ -69,9 +69,10 @@ avant le commit de version, sans nouvel audit.
 | `./tools/check-version.sh` | vert (`Version alignée : 3.7.2`) |
 | `node --test ui-tests/*.test.mjs` | 136 réussis, 0 échec |
 | `./tools/ui-screenshots.sh` (12 écrans) | 12/12 identiques aux références ; 6 références régénérées après contrôle visuel (library, game-history, game-settings, add-dialog, empty-library, settings-defaults), `library-grid` inchangé |
-| `./tools/check-flatpak.sh` | à compléter après épinglage du manifeste sur le commit de préparation |
+| `./tools/check-flatpak.sh` | vert après épinglage du manifeste sur `c0d09dd` et mise à jour de `ammonia` dans `cargo-sources.json` ; `desktop-file-validate`, `appstreamcli` et `flatpak-builder-lint` absents localement, vérifiés par le workflow CI `flatpak` |
 | Build de production Tauri (`cargo build --release --locked --manifest-path quark-tauri/Cargo.toml`) | vert en 3 min 44 s ; binaire `--version` → `Quark 3.7.2` |
-| CI GitHub Actions et release GitHub | à compléter après publication |
+| CI GitHub Actions sur `9c13586` (commit épinglé et tagué) | Rust (msrv, build, test, deny), flatpak, visual et perf verts (runs `51448444706`, `51448444715`, `51448444864`, `51448444976`) ; wiki et pages verts sur `c0d09dd` (commit de préparation, runs `51448224085`, `51448224078`) |
+| Release GitHub et workflows post-tag | à compléter après publication |
 
 ## Scénarios couverts par les tests
 
@@ -115,4 +116,14 @@ une session graphique réelle, une autre distribution ou une machine physique.
 
 ## Contrôles après publication
 
-À compléter après le tag `v3.7.2` et la publication de la release.
+| Contrôle | Résultat |
+| --- | --- |
+| Workflow `release` sur `v3.7.2` | run `51450399616` vert : jobs `test` et `build` réussis (compilation, AppImage, `.deb`, Flatpak, signatures, publication), https://github.com/Matheotaku4/Quark/actions/runs/51450399616 |
+| Release GitHub `v3.7.2` | publiée le 2026-12-23 à 22:32:16 UTC, non brouillon, non pré-release, 12 assets, https://github.com/Matheotaku4/Quark/releases/tag/v3.7.2 |
+| `sha256sum -c *.sha256` | 4/4 OK (archive, AppImage, `.deb`, Flatpak) |
+| Signatures minisign (vérifiées avec `quark::update::verify_signature` et `assets/minisign.pub`) | 4/4 OK |
+| Archive `.tar.gz` extraite, `quark --version` | `Quark 3.7.2` |
+| `.deb` : `Package: quark`, `Version: 3.7.2`, `Architecture: amd64` ; binaire extrait `--version` | `Quark 3.7.2` |
+| AppImage (`APPIMAGE_EXTRACT_AND_RUN=1 --version`) | `Quark 3.7.2` |
+| Flatpak | version vérifiée par l'étape `flatpak run io.github.matheotaku4.quark --version` du workflow `release` (`Quark 3.7.2`) ; localement : SHA-256 et signature minisign valides, pas de runtime Flatpak installé |
+| AUR `quark-bin` | `pkgver=3.7.2`, sommes de l'archive publiée (`78f54e0ae0d7bd82469727e7dd73722b9d1c81a3d825adb0898fab30724f2c72`) et de `LICENSE` mises à jour par `tools/update-aur-checksums.sh 3.7.2` ; `tools/check-version.sh` vert ; paquet non publié sur l'AUR |
