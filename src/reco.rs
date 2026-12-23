@@ -157,16 +157,19 @@ mod tests {
         a.sessions.push(PlaySession {
             start: 1_700_000_000,
             secs: 3600,
+            fps_avg: None,
         });
         let mut b = game("b", "Beta", &["Aventure"], &[]);
         b.sessions.push(PlaySession {
             start: 1_700_200_000,
             secs: 3600,
+            fps_avg: None,
         });
         let mut c = game("c", "Gamma", &["Aventure"], &[]);
         c.sessions.push(PlaySession {
             start: 1_500_000_000,
             secs: 3600,
+            fps_avg: None,
         });
         lib.games = vec![a, b, c];
         let out = recommend(&lib, "a", 4);

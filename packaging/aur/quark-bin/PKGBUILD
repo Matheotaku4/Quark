@@ -1,7 +1,7 @@
 # Maintainer: Matheo <matheobeucler1@gmail.com>
 
 pkgname=quark-bin
-pkgver=3.7.1
+pkgver=3.7.2
 pkgrel=1
 pkgdesc="Lightweight game launcher for Linux with Epic Games, GOG and itch.io support"
 arch=('x86_64')

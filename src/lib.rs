@@ -12,6 +12,7 @@ pub mod config;
 pub mod diagnostics;
 pub mod disk;
 pub mod extensions;
+pub mod fps;
 pub mod game_search;
 pub mod gog_saves;
 pub mod howlongtobeat;

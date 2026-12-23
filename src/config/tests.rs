@@ -684,6 +684,9 @@ fn les_nouveaux_reglages_sont_compatibles_avec_les_anciennes_configurations() {
     assert_eq!(missing.settings.start_page, StartPage::Home);
     assert_eq!(missing.settings.group_by, GroupBy::Status);
     assert_eq!(missing.settings.library_sort, LibrarySort::Name);
+    assert!(missing.settings.fps_overlay.enabled);
+    assert_eq!(missing.settings.fps_overlay.font_size, 16);
+    assert_eq!(missing.settings.fps_overlay.toggle_key, "F8");
 
     // Une valeur inconnue écrite à la main ne doit pas rendre toute la
     // bibliothèque illisible : chaque nouveau réglage retombe sur son défaut.

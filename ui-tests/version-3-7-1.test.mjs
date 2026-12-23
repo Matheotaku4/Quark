@@ -4,14 +4,11 @@ import { readFileSync } from "node:fs";
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 
-test("les notes de version 3.7.1 sont traduites dans les six langues", () => {
+test("les notes de version 3.7.1 restent dans l'historique", () => {
+  const changelog = read("CHANGELOG.md");
+  assert.match(changelog, /## \[?3\.7\.1\]?/);
   const extra = read("quark-tauri/ui/i18n-extra.js");
-  const ru = read("quark-tauri/ui/i18n-ru.js");
-  const count = (source, needle) => source.split(needle).length - 1;
-  assert.equal(count(extra, "Quark 3.7.1"), 5);
-  assert.equal(count(ru, "Quark 3.7.1"), 1);
   assert.doesNotMatch(extra, /Quark 3\.7\.0 (est une|is a|es una|ist eine|é uma)/);
-  assert.doesNotMatch(ru, /Quark 3\.7\.0 — версия/);
 });
 
 test("les réglages de rétention des instantanés sont exposés", () => {

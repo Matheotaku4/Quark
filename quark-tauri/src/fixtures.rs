@@ -388,6 +388,7 @@ pub(crate) fn demo_library(root: &Path, with_games: bool, now: i64) -> Library {
                 game.sessions.push(PlaySession {
                     start: now - (spec.days_ago + index as i64 * 2) * 86_400,
                     secs: part.max(60),
+                    fps_avg: Some(45.0 + ((index * 7 + spec.name.len() as u64) % 60) as f32),
                 });
             }
         }

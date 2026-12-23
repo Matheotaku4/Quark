@@ -755,12 +755,15 @@ impl GameStatus {
 
 /// Une session de jeu termin\u{e9}e : son d\u{e9}but et sa dur\u{e9}e. C'est ce qui
 /// permet les statistiques (heures par semaine, calendrier, s\u{e9}rie de jours).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlaySession {
     /// D\u{e9}but de la session (epoch Unix).
     pub start: i64,
     /// Dur\u{e9}e en secondes.
     pub secs: u64,
+    /// Moyenne des FPS relev\u{e9}e par l'overlay pendant la session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fps_avg: Option<f32>,
 }
 
 /// Runtime anti-triche fourni par Steam (BattlEye / EasyAntiCheat).

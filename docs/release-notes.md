@@ -1,97 +1,80 @@
-# Quark 3.7.1 — Safer mods, saves and downloads
+# Quark 3.7.2 — FPS overlay, average FPS and library pickers
 
 <!-- release-gallery:start -->
 <!-- release-gallery:end -->
 
-## What's new in 3.7.1
+## What's new in 3.7.2
 
-Quark 3.7.1 is a corrective and security release. It protects files when mods
-are removed or updated, adds real limits and timeouts to downloads and external
-tools, detects more Epic save conflicts, adds configurable snapshot retention
-and hardens outgoing network requests. Existing 3.7.0 settings, profiles, mod
-manifests and save folders remain compatible.
+Quark 3.7.2 adds a customizable FPS overlay, shows the average FPS of each
+game in its Overview and makes the library footer easier to use: the add
+button is centered and Sort by / Group by have the same size and support
+press-hold-release selection.
 
-## Bug fixes
+## Highlights
 
-- **Mod uninstall never deletes unverified files.** Each install records the
-  SHA-256 of every file, whether an original file existed and a backup of that
-  original. Uninstall removes a file only when its content still matches the
-  manifest, restores the original when it was replaced, keeps manually modified
-  files and symbolically linked files in place, and stores a recovery copy of
-  the replaced original. Files shared with another active mod are left alone.
-- **Mod installs and updates are atomic and journaled.** Planned writes are
-  prepared before touching the game folder, conflicts on shared files are
-  refused, originals are backed up per mod, and an interrupted install or
-  update is rolled back or completed on the next start. Legacy manifests are
-  moved to a quarantine folder without deleting files. The interface asks for
-  confirmation when uninstall finds modified or ambiguous files and reports
-  that they are kept.
-- **itch.io downloads are bounded.** Announced and received sizes are checked
-  against a 20 GiB limit, responses without `Content-Length` are counted byte
-  by byte, truncated, cancelled or oversized transfers are rejected and their
-  temporary file is removed, and temporary names are unique and private.
-  Existing installations are never overwritten by an incomplete download.
-- **External processes have timeouts.** Ludusavi operations (15 minutes for
-  backups and restores, 60 seconds for list and preview) and the installer
-  (two hours) now have limits; SteamCMD (30 minutes), Wine components, Proton
-  tools, scripts and version checks already had limits and now terminate the
-  whole process group, first politely then firmly, with bounded output capture
-  and a readable error.
-- **Epic conflicts no longer depend on one marker.** Sync previews the cloud
-  manifest and compares it with the last synced local content fingerprint and
-  the current local files. Divergence on both sides, a deleted file, a pending
-  or damaged marker and a missing marker with differing content all preserve
-  both versions and require an explicit choice. The marker is written only
-  after a successful transfer.
-- **Snapshots have configurable retention.** Settings expose the maximum
-  number of snapshots per game (default 20) and maximum age (default 30 days,
-  "No limit" available). Cleanup deletes only verified regular snapshots,
-  always keeps the newest verified snapshot, never removes protected snapshots
-  (before a restore or imported), leaves damaged or legacy snapshots untouched,
-  and uses a plan plus rename-to-trash transaction that restores snapshots if
-  interrupted. The save panel shows total disk space used and marks protected
-  and unverified snapshots.
-- **Ludusavi exports are private and never clobber existing files.** Temporary
-  names use random values and exclusive creation with mode `0600`; completed
-  exports are published without overwriting (numbered suffixes) and temporary
-  files are removed on error.
-- **Outgoing HTTP is protected against DNS rebinding.** Public requests use a
-  resolver that rejects loopback, private, link-local, multicast, documentation
-  and malformed addresses, rejects mixed public/private answers, validates
-  redirect targets against the same rules, and refuses plain HTTP, credentials
-  in URLs and invalid ports. Local-only features keep their existing paths.
+- **Customizable FPS overlay.** Enabled by default for games launched by Quark
+  through MangoHud's implicit Vulkan layer (Windows games through Proton or umu,
+  and native Vulkan games), it shows a small FPS-only MangoHud counter at the
+  size of Steam's counter
+  (16 px, green, no background, top-left) and toggles with F8. Settings → Game
+  defaults → FPS overlay lets you change the toggle key (for example
+  `Shift_L+F8`), the position (eight anchors), the font size (8–72 px), the
+  color and the background opacity. Per-game MangoHud options keep control of
+  the HUD; their session is still logged for average FPS. `MANGOHUD` or
+  `MANGOHUD_CONFIG` variables set by hand for a game are never overwritten.
+  The `mangohud` package must be installed.
+- **Average FPS in Overview.** At the end of a session, Quark reads the
+  temporary MangoHud CSV log, stores the session average in the game's history
+  and deletes the raw logs. The game's Overview shows **Average FPS** when at
+  least one session has a measurement; the value is weighted by session
+  length and rounded to one decimal.
+- **Equal library pickers.** The footer is a three-column grid: Sort by on the
+  left, + centered, Group by on the right, both pickers with the same width and
+  height. A click opens the list; keeping the press and releasing on an option
+  selects it, and a simple click on an option also works. Arrow keys, Enter,
+  Space and Escape are supported.
+- **Translations.** New labels and release notes are translated in the six
+  interface languages (French, English, Spanish, German, Portuguese, Russian).
 
-## Compatibility and migration
+## Compatibility
 
-- New settings `snapshot_keep` and `snapshot_max_age_days` are optional in
-  existing configuration files and default to 20 and 30 days.
-- Mod manifests gain optional file metadata; manifests written by 3.7.0 are
-  recognized as legacy and quarantined with recovery copies instead of being
-  used to delete files.
-- Snapshot metadata is stored beside snapshots; snapshots without metadata are
-  listed as unverified and are never pruned automatically.
-- No dependency was added for these fixes.
+- Existing configurations load unchanged; `fps_overlay` defaults to enabled,
+  F8, 16 px, green, no background and top-left.
+- `PlaySession.fps_avg` is optional and omitted when empty, so older libraries
+  and profiles remain readable and new files stay readable by 3.7.1.
+- Games played before 3.7.2 have no FPS average until a new session is
+  recorded.
+- The `ammonia` dependency is updated from 4.2.6 to 4.2.7
+  (RUSTSEC-2026-0716). Quark's release-note sanitizer already restricted tags
+  and did not allow `math` or `set`; the update keeps the dependency security
+  audit clean.
 
 ## Tests and verification
 
-- Rust unit tests cover mod ownership, shared files, concurrent installs and
-  updates, crash recovery, symlinks and path traversal; itch.io limits and
-  truncated streams; timeouts and process groups; network address filtering,
-  redirects and rebinding; Epic conflict scenarios; snapshot retention,
-  corruption and interrupted cleanup; Ludusavi concurrent exports.
-- JavaScript tests cover the new settings, snapshot display and uninstall
-  confirmation. The full suite, Clippy, Rustfmt, production build, package
-  checks and CI results are recorded in `docs/verification/3.7.1/README.md`.
-- The audit and residual risks are listed in `docs/audit-3.7.1.md`.
+- Rust unit tests cover overlay validation and defaults, MangoHud environment
+  injection, per-game and user-environment precedence, CSV parsing (main log,
+  summary fallback, multiple logs, invalid rows), log cleanup and weighted
+  session averages.
+- JavaScript tests cover the overlay settings card, the Overview entry, the
+  footer grid, picker interaction, keyboard support and translations. Full
+  results, Clippy, Rustfmt, production build and CI are recorded in
+  `docs/verification/3.7.2/README.md`.
+- The audit and residual risks are listed in `docs/audit-3.7.2.md`.
 
 ## Limitations
 
+- The overlay needs the MangoHud package installed and uses its implicit
+  Vulkan layer (`MANGOHUD=1`), which covers Windows games through Proton/umu
+  and native Vulkan games. Native OpenGL and wined3d games need the `mangohud`
+  wrapper, which Quark does not add by itself. Games launched directly by
+  Steam are not modified by Quark and keep their own Steam overlay.
+- FPS average is recorded when Quark ends the session normally (game exit,
+  Quit finalizing running sessions, or `quark launch`). After a crash the
+  interrupted average is lost and temporary logs are deleted the next time
+  that game starts. A session shorter than the logging start delay produces
+  no measurement.
+- MangoHud writes one line per second while the game runs, so the average is a
+  sampled average, not a per-frame average.
 - Tests ran in a Linux x86_64 container (Ubuntu 24.04); other distributions,
-  SteamOS/Deck hardware, real Wayland/X11 sessions and real Epic/GOG/itch.io
-  accounts were not exercised.
-- The 20 GiB itch.io limit covers single downloads; it is not configurable in
-  the interface.
-- Mod conflict refusal applies to files provided by two active Quark mods;
-  changes made outside Quark are preserved but cannot be merged automatically.
-- Snapshot retention only applies to Quark's local cloud-conflict snapshots,
-  not to backups stored by Ludusavi in the save root.
+  SteamOS/Deck hardware, real Wayland/X11 sessions and real games were not
+  exercised.

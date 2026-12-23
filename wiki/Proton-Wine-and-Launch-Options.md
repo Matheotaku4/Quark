@@ -114,7 +114,7 @@ registry and sometimes saves do not follow. Back up before moving a prefix.
 | Option | What Quark runs | Effect |
 | --- | --- | --- |
 | **GameMode** | `gamemoderun <command>` | Asks the GameMode daemon to apply its performance profile. |
-| **MangoHud** | `MANGOHUD=1` | Enables the MangoHud Vulkan/OpenGL layer; the package must be installed. |
+| **MangoHud** | `MANGOHUD=1` | Enables the MangoHud implicit Vulkan layer; the package must be installed. Native OpenGL and wined3d games need the `mangohud` wrapper instead. |
 | **gamescope** | `gamescope -W <width> -H <height> -f [ -F fsr ] [--hdr-enabled] [--adaptive-sync] [--framerate-limit N] -- <command>` | Game compositor, resizing, FSR, HDR, VRR and frame limit. |
 | **gamescope resolution** | width × height | Window/compositor size. |
 | **gamescope FSR** | `-F fsr` | Enables gamescope FSR upscaling. |
@@ -130,6 +130,28 @@ registry and sometimes saves do not follow. Back up before moving a prefix.
 shows measurements. **gamescope** forces fullscreen with `-f`; for a window, do
 not use the checkbox and use a custom gamescope wrapper.
 
+### FPS overlay
+
+The global **FPS overlay** (Settings → Game defaults → FPS overlay) is enabled
+by default. It relies on MangoHud's implicit Vulkan layer, so it covers Windows
+games through Proton/umu and native Vulkan games; native OpenGL and wined3d
+games need the `mangohud` wrapper, which Quark does not add automatically. For
+games launched by Quark it adds `MANGOHUD=1` and a dedicated
+`MANGOHUD_CONFIG` with `fps_only`, `position`, `font_size` (16 by default),
+`text_color`, `background_alpha`, `text_outline`, `toggle_hud=F8` and logging
+keys (`output_folder`, `autostart_log=1`, `log_interval=1000`). MangoHud
+writes a temporary CSV log in `~/.local/share/quark/fps-logs/<game>/`; when
+the session ends Quark stores the average FPS on the session, deletes the raw
+logs and shows **Average FPS** in the game's Overview.
+
+- If the game has its own **MangoHud** checkbox or launch-profile options, they
+  keep control of the HUD; only the logging keys are appended so average FPS
+  is still recorded.
+- If the game has a manual `MANGOHUD` or `MANGOHUD_CONFIG` variable, the
+  overlay is not injected for that game.
+- The `mangohud` package must be installed. Games launched directly by Steam
+  are not modified by Quark.
+
 ## Variables Quark sets automatically
 
 You normally do not need to add these. If you also put them in your variables,
@@ -143,7 +165,7 @@ the values Quark requires are appended after yours and win.
 | `GAMEID` | umu | umu identifier; `0` when empty. |
 | `PROTONPATH` | umu with pinned runtime | Chosen Proton folder. |
 | `PROTON_LOG` / `PROTON_LOG_DIR` | PROTON_LOG checkbox | Proton log in the Quark logs. |
-| `MANGOHUD` | MangoHud checkbox | Enables MangoHud. |
+| `MANGOHUD` | MangoHud checkbox or FPS overlay | Enables MangoHud; the FPS overlay adds it by default unless the game sets `MANGOHUD*` itself. |
 | `PROTON_BATTLEYE_RUNTIME` | BattlEye anti-cheat | BattlEye runtime folder. |
 | `PROTON_EAC_RUNTIME` | EasyAntiCheat anti-cheat | EAC runtime folder. |
 | `__NV_PRIME_RENDER_OFFLOAD`, `__GLX_VENDOR_LIBRARY_NAME`, `__VK_LAYER_NV_optimus`, `DRI_PRIME` | PRIME checkbox | NVIDIA and AMD offload. |
@@ -167,7 +189,7 @@ are case-sensitive. Do not wrap values in quotes inside Quark fields.
 | `PROTON_USE_WINED3D` | `1` | Replaces DXVK with wined3d (OpenGL). Fallback compatibility, usually slower. |
 | `WINE_FULLSCREEN_FSR` | `1` | Enables Wine's FSR upscaling for compatible fullscreen games. |
 | `WINE_FULLSCREEN_FSR_STRENGTH` | `2` | FSR sharpness from 0 (max) to 5 (min). |
-| `MANGOHUD_CONFIG` | `fps_only=1` | MangoHud options when `MANGOHUD=1` is active. |
+| `MANGOHUD_CONFIG` | `fps_only` | MangoHud options when `MANGOHUD=1` is active. Quark's overlay also adds `position`, `font_size`, `text_color`, `background_alpha`, `toggle_hud` and logging keys. |
 | `mesa_glthread` | `true` | Enables Mesa OpenGL threading for OpenGL/wined3d games. |
 | `__GL_SHADER_DISK_CACHE` | `1` | NVIDIA shader cache on disk. |
 | `__GL_SHADER_DISK_CACHE_SKIP_CLEANUP` | `1` | Avoids cleaning the NVIDIA cache; useful for games with long shader compilation. |

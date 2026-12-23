@@ -92,6 +92,7 @@ async function loadSystemDeps() {
 
 function tabsDef() {
   const c = app.cfg, runtimes = [["", L("Automatique", "Automatic")], ...(app.runtimes || []).map((r) => [r.key, r.name])];
+  const overlayPositions = [["top-left", L("Haut gauche", "Top left")], ["top-center", L("Haut centre", "Top center")], ["top-right", L("Haut droite", "Top right")], ["middle-left", L("Milieu gauche", "Middle left")], ["middle-right", L("Milieu droite", "Middle right")], ["bottom-left", L("Bas gauche", "Bottom left")], ["bottom-center", L("Bas centre", "Bottom center")], ["bottom-right", L("Bas droite", "Bottom right")]];
   return {
     appearance: () => [
       card(L("Langue et thème", "Language and theme"), selk("ui_language", L("Langue de l'interface", "Interface language"), app.data.languages.map((l) => [l.id, l.label])),
@@ -121,6 +122,13 @@ function tabsDef() {
         textk("default_launch.gamescope_width", "gamescope · L", "", "0", false), textk("default_launch.gamescope_height", "gamescope · H", "", "0", false), textk("default_launch.wrapper", t("launch.wrapper"), "", "", false), textk("default_launch.pre_launch_script", L("Script avant lancement", "Pre-launch script"), L("Exécuté avant le jeu, par exemple setxkbmap fr.", "Runs before the game, for example setxkbmap fr."), "setxkbmap fr"), swk("default_proton_log", "PROTON_LOG"), swk("default_umu", "umu")),
       card(t("launch.env"), `<div class="envs" id="denv">${(c.default_env || []).map((e, i) => `<div class="row2"><input type="text" data-de="name" data-i="${i}" value="${esc(e.name)}" placeholder="NAME"><input type="text" data-de="value" data-i="${i}" value="${esc(e.value)}" placeholder="value"><button class="ib sm" data-dedel="${i}">${ic("x")}</button></div>`).join("") || `<div class="dim">${esc(t("x.noEnv"))}</div>`}</div><button class="btn sec sm" id="denv-add">${ic("plus")}${esc(t("x.addVar"))}</button>`),
       card(L("Runtimes détectés", "Detected runtimes"), `<div class="chips">${(app.runtimes || []).map((r) => `<span>${esc(r.name)}</span>`).join("") || `<span class="dim">—</span>`}</div><button class="btn sec sm" id="rt-redo">${ic("refresh")}${esc(L("Détecter à nouveau", "Detect again"))}</button>`),
+      card(L("Overlay FPS", "FPS overlay"),
+        swk("fps_overlay.enabled", L("Afficher l'overlay FPS", "Show FPS overlay"), L("Petit compteur de FPS, de la taille de celui de Steam, dans les jeux lancés par Quark. MangoHud doit être installé.", "Small FPS counter, the size of Steam's, in games launched by Quark. MangoHud must be installed.")),
+        textk("fps_overlay.toggle_key", L("Touche d'affichage", "Toggle key"), L("Affiche ou masque le compteur pendant la partie (F8 par défaut).", "Shows or hides the counter while playing (F8 by default)."), "F8", false),
+        selk("fps_overlay.position", L("Position", "Position"), overlayPositions),
+        rangek("fps_overlay.font_size", L("Taille de police", "Font size"), 8, 72, 1, L("16 px = taille du compteur Steam.", "16 px = Steam counter size.")),
+        textk("fps_overlay.color", L("Couleur des FPS", "FPS color"), L("Format hexadécimal, par exemple #00ff00.", "Hex format, for example #00ff00."), "#00ff00", false),
+        rangek("fps_overlay.background_alpha", L("Opacité du fond (%)", "Background opacity (%)"), 0, 100, 5, L("0 % = sans fond, comme Steam.", "0% = no background, like Steam."))),
       card(L("Captures d'écran", "Screenshots"), textk("screenshot_key", L("Raccourci de capture", "Screenshot shortcut"), L("Uniquement pendant une partie.", "Only while playing."), "F12", false)),
       card("Notifications", swk("notify_install_done", L("Fin d'une installation", "Installation finished")), swk("notify_save_done", L("Sauvegarde Ludusavi terminée", "Ludusavi backup done")), swk("notify_session_done", L("Fin d'une session de jeu", "Game session ended")), swk("notify_save_summary", t("settings.saveSummary"), t("settings.saveSummaryHint"))),
       card(L("Sauvegardes cloud", "Cloud saves"), swk("cloud_saves", L("Synchronisation Epic/GOG", "Epic/GOG sync"), L("Après l'installation et à la sortie du jeu.", "After install and on exit."))),
@@ -483,7 +491,7 @@ function bindHealthActions(root) {
 // ---------- recherche globale des réglages ----------
 const SETTINGS_KEYWORDS = {
   appearance: "langue language thème theme apparence appearance css personnalisé custom démarrage startup page accueil home bibliothèque library vue view grille grid liste list deck manette gamepad console big picture proton mise à jour update notification tray zone de notification connexion login auto log debug journal fiche jeu game page onglets tabs carrousel carousel",
-  defaults: "valeurs par défaut defaults préfixe prefix proton dossier folder installation args arguments runtime anticheat onglets tabs lancement launch gamemode mangohud prime gamescope fsr hdr vrr script environnement env variables umu proton_log capture screenshot capture d'écran raccourci shortcut f12 notification notifications installation sauvegarde ludusavi session cloud sync synchronisation epic gog",
+  defaults: "valeurs par défaut defaults préfixe prefix proton dossier folder installation args arguments runtime anticheat onglets tabs lancement launch gamemode mangohud prime gamescope fsr hdr vrr script environnement env variables umu proton_log capture screenshot capture d'écran raccourci shortcut f12 notification notifications installation sauvegarde ludusavi session cloud sync synchronisation epic gog overlay fps compteur counter moyenne average f8 touche key couleur color taille font position fond background opacité opacity",
   artworks: "illustration artwork image cover jaquette steamgriddb sgdb rawg igdb clé api key nexus langue métadonnées metadata pays country cache dossier folder",
   saves: "sauvegarde sauvegardes saves ludusavi dossier root restaurer restore migration profil profile export import diagnostic sauvegarde planifiée scheduled backup auto_backup auto backup",
   providers: "boutique boutiques stores outils tools epic gog itch steam import automatique auto import jeux steam nexus mods compte accounts sync synchronisation gogdl ludusavi clé api key",

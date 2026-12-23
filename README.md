@@ -11,7 +11,7 @@ libraries in one place, launches Windows games through Proton or umu-launcher,
 and imports installed Steam games from local Steam libraries without a Steam
 account or Web API key.
 
-**Version 3.7.1** · **Linux x86_64** · **MIT licence** ·
+**Version 3.7.2** · **Linux x86_64** · **MIT licence** ·
 [Website](https://matheotaku4.github.io/Quark/) ·
 [Wiki](https://github.com/Matheotaku4/Quark/wiki)
 
@@ -26,8 +26,8 @@ Flatpak listing). Screenshots use English and Steam artwork.*
 
 | Format | How |
 | --- | --- |
-| **Flatpak** | Download `quark-3.7.1-linux-x86_64.flatpak` and its `.sha256` from the [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then run `flatpak install --user ./quark-3.7.1-linux-x86_64.flatpak` and `flatpak run io.github.matheotaku4.quark`. Updates go through `flatpak update`. |
-| **Binary** | `quark-3.7.1-linux-x86_64.tar.gz`, `.AppImage` or `.deb`, each with `.sha256` and `.minisig` files. Verify with `sha256sum -c` and `minisign -Vm <file> -p minisign.pub` (the public key is [`assets/minisign.pub`](assets/minisign.pub); commands in [wiki/Installation.md](wiki/Installation.md)), then run the binary or install the package. In-app updates cover the archive and the AppImage. |
+| **Flatpak** | Download `quark-3.7.2-linux-x86_64.flatpak` and its `.sha256` from the [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then run `flatpak install --user ./quark-3.7.2-linux-x86_64.flatpak` and `flatpak run io.github.matheotaku4.quark`. Updates go through `flatpak update`. |
+| **Binary** | `quark-3.7.2-linux-x86_64.tar.gz`, `.AppImage` or `.deb`, each with `.sha256` and `.minisig` files. Verify with `sha256sum -c` and `minisign -Vm <file> -p minisign.pub` (the public key is [`assets/minisign.pub`](assets/minisign.pub); commands in [wiki/Installation.md](wiki/Installation.md)), then run the binary or install the package. In-app updates cover the archive and the AppImage. |
 | **AUR (`quark-bin`)** | Arch recipe in [`packaging/aur/quark-bin/`](packaging/aur/quark-bin/PKGBUILD): run `makepkg -si` in that folder. The package is not published on the AUR yet. |
 
 Quark needs Linux x86_64, WebKitGTK 4.1, GTK 3 and X11 or Wayland. It needs no
@@ -37,28 +37,24 @@ the `.deb` if a game does not start inside the sandbox.
 Full commands for every format, updates, build from source and uninstall:
 [wiki/Installation.md](wiki/Installation.md).
 
-## What's new in 3.7.1
+## What's new in 3.7.2
 
-- **Safer mods.** Uninstall removes only files that still match the mod
-  manifest, restores replaced originals, keeps modified files and recovery
-  copies, and asks for confirmation when files are ambiguous. Installs and
-  updates use atomic writes, a journal and strict shared-file conflict rules.
-- **Bounded downloads.** itch.io downloads enforce a 20 GiB cap on announced
-  and actual bytes, use unique private temporary files, reject truncated or
-  oversized responses and never replace an existing installation on failure.
-- **Process timeouts.** Ludusavi, Wine, Proton, SteamCMD, the installer,
-  pre-launch scripts and tool version checks have time limits with group
-  termination (SIGTERM then SIGKILL) and bounded log capture.
-- **Safer saves.** Epic sync compares local and cloud manifests even when the
-  sync marker is missing or damaged, preserves both sides and asks for an
-  explicit choice. Local snapshots gain configurable count and age retention,
-  integrity verification and disk usage display; protected and unverified
-  snapshots are never pruned automatically.
-- **Hardened network.** Public HTTP clients resolve names once, reject private,
-  loopback and mixed answers (DNS rebinding), validate redirects and limit
-  URL schemes.
-- **Compatibility.** Existing configurations, profiles, mod manifests and save
-  formats remain compatible; new settings have defaults.
+- **Customizable FPS overlay.** A small FPS-only MangoHud counter, enabled by
+  default for games launched by Quark through MangoHud's implicit Vulkan layer
+  (Proton/umu and native Vulkan games; native OpenGL and wined3d need the
+  `mangohud` wrapper), the size of Steam's counter (16 px, green, no
+  background, top-left) and toggled with F8. Toggle key, position, size, color
+  and background opacity are configurable in Settings; per-game MangoHud
+  options and manual `MANGOHUD*` variables are respected.
+- **Average FPS in Overview.** Each session's FPS average is computed from the
+  MangoHud log when the game exits, raw logs are removed, and the game's
+  Overview shows the weighted average of its sessions.
+- **Library footer.** The add button is centered and Sort by / Group by now
+  have the same size. Pick an option with a click, or hold the press and
+  release on the option; arrow keys, Enter and Escape also work.
+- **Compatibility.** Existing configurations, profiles and save data remain
+  compatible; `fps_avg` is optional and the overlay needs the `mangohud`
+  package installed.
 
 ## Key features
 
@@ -102,17 +98,17 @@ protections. Search results open in your browser.
 | --- | --- |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | The two Rust crates, data flow, settings inheritance and files. |
 | [wiki/Home.md](wiki/Home.md) | User guide: installation, library, stores, Proton and Wine options, themes, achievements, settings, troubleshooting. |
-| [CHANGELOG.md](CHANGELOG.md) | Release history from 2.x to 3.7.1, in French. |
+| [CHANGELOG.md](CHANGELOG.md) | Release history from 2.x to 3.7.2, in French. |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Build commands, checks, UI rules and release steps. |
 | [SECURITY.md](SECURITY.md) | Vulnerability reporting, security measures and scope, in French. |
 | [docs/release-notes.md](docs/release-notes.md) | Notes of the current release, in English. |
 
 **Status.** The README, wiki and release notes describe the current **3.7.x**
-releases; the latest is **3.7.1**. Some files under `docs/` are older records
+releases; the latest is **3.7.2**. Some files under `docs/` are older records
 kept for history: `docs/roadmap-2.3.md`, `docs/comparison-irori-heronite.md`
 (Quark 2.4.0) and `docs/superpowers/` (2.x plans and specs).
 `docs/verification/` keeps one verification record per release, from 2.2.5 to
-3.7.1.
+3.7.2.
 
 **Third-party scope.** Quark hosts no game content. Store catalogues, artwork,
 metadata, mod archives and site search results come from third-party services

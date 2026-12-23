@@ -129,6 +129,10 @@ pub struct Settings {
     pub screenshots_tab_added: bool,
     /// Touche de capture d'écran globale (F12 par défaut).
     pub screenshot_key: String,
+    /// Overlay FPS global (MangoHud) : compteur discret activé par défaut,
+    /// de la taille de celui de Steam, basculé par F8.
+    #[serde(default)]
+    pub fps_overlay: FpsOverlayOptions,
     /// Notifie la fin d'une installation Epic/GOG.
     pub notify_install_done: bool,
     /// Notifie la fin d'une sauvegarde Ludusavi.
@@ -269,6 +273,7 @@ impl Default for Settings {
             start_at_login: false,
             screenshots_tab_added: false,
             screenshot_key: "F12".to_string(),
+            fps_overlay: FpsOverlayOptions::default(),
             notify_install_done: true,
             notify_save_done: true,
             save_backup_dir: None,
@@ -491,6 +496,111 @@ impl<'de> Deserialize<'de> for WineSync {
                 ntsync,
             },
         })
+    }
+}
+
+/// Overlay FPS de Quark, affiché par MangoHud dans chaque jeu lancé par
+/// Quark (sauf si le jeu a ses propres options MangoHud ou des variables
+/// `MANGOHUD*` personnalisées). Les valeurs par défaut reprennent la taille
+/// du compteur FPS de Steam (16 px) et la touche F8.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FpsOverlayOptions {
+    pub enabled: bool,
+    /// Touche XKB qui affiche ou masque le compteur (`F8`, `Shift_L+F8`…).
+    pub toggle_key: String,
+    /// Coin de l'écran (`top-left`, `bottom-right`…).
+    pub position: String,
+    /// Taille du texte en pixels (8 à 72).
+    pub font_size: u32,
+    /// Couleur hexadécimale `#RRGGBB`.
+    pub color: String,
+    /// Opacité du fond, de 0 à 100 % (0 = sans fond, comme Steam).
+    pub background_alpha: u32,
+}
+
+impl Default for FpsOverlayOptions {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            toggle_key: "F8".to_string(),
+            position: "top-left".to_string(),
+            font_size: 16,
+            color: "#00ff00".to_string(),
+            background_alpha: 0,
+        }
+    }
+}
+
+impl FpsOverlayOptions {
+    pub const POSITIONS: [&'static str; 8] = [
+        "top-left",
+        "top-center",
+        "top-right",
+        "middle-left",
+        "middle-right",
+        "bottom-left",
+        "bottom-center",
+        "bottom-right",
+    ];
+
+    /// Touche validée pour MangoHud : noms XKB simples ou combinaisons
+    /// (`Shift_L+F8`). Une valeur invalide retombe sur F8.
+    pub fn toggle_key(&self) -> String {
+        let key = self.toggle_key.trim();
+        let valid = !key.is_empty()
+            && key.len() <= 32
+            && key
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '+' | '-' | '_'))
+            && !key.starts_with('+')
+            && !key.ends_with('+')
+            && !key.contains("++");
+        if valid {
+            key.to_string()
+        } else {
+            "F8".to_string()
+        }
+    }
+
+    pub fn position(&self) -> &'static str {
+        let value = self.position.trim();
+        Self::POSITIONS
+            .iter()
+            .copied()
+            .find(|known| value.eq_ignore_ascii_case(known))
+            .unwrap_or("top-left")
+    }
+
+    pub fn font_size(&self) -> u32 {
+        self.font_size.clamp(8, 72)
+    }
+
+    /// Couleur hexadécimale sans `#`, comme l'attend MangoHud.
+    pub fn color(&self) -> String {
+        let raw = self.color.trim().trim_start_matches('#');
+        if raw.len() == 6 && raw.chars().all(|ch| ch.is_ascii_hexdigit()) {
+            raw.to_ascii_uppercase()
+        } else {
+            "00FF00".to_string()
+        }
+    }
+
+    pub fn background_alpha(&self) -> f32 {
+        self.background_alpha.min(100) as f32 / 100.0
+    }
+
+    /// Configuration MangoHud du compteur : uniquement les FPS, sans les
+    /// autres mesures d'un HUD complet.
+    pub fn mangohud_config(&self) -> String {
+        format!(
+            "fps_only,position={},font_size={},text_color={},background_alpha={:.2},text_outline,text_outline_color=000000,toggle_hud={}",
+            self.position(),
+            self.font_size(),
+            self.color(),
+            self.background_alpha(),
+            self.toggle_key()
+        )
     }
 }
 

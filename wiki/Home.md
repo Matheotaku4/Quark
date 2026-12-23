@@ -24,27 +24,25 @@ repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
 | **First launch** | **Home** |
 | ![Welcome guide](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/onboarding-en.png) | ![Quark home](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/home-en.png) |
 
-## What's new in 3.7.1
+## What's new in 3.7.2
 
-- **Safer mods.** Uninstall removes only unchanged mod files, restores replaced
-  originals, preserves manually modified files with a recovery copy and asks
-  for confirmation when files are ambiguous; installs and updates are atomic
-  and journaled.
-- **Bounded downloads.** itch.io downloads are capped at 20 GiB on announced
-  and received bytes, use unique private temporary files and reject truncated
-  or oversized responses.
-- **Process timeouts.** Ludusavi, Wine, Proton, SteamCMD, the installer and
-  tool version checks are stopped cleanly (process group, SIGTERM then SIGKILL)
-  when they exceed their time limit.
-- **Safer cloud saves.** Epic sync detects conflicts from local and cloud
-  manifests even with a missing or damaged marker. Snapshots have configurable
-  count and age retention, integrity checks and disk usage display; protected,
-  imported and unverified snapshots are kept.
-- **Hardened network.** Public requests check resolved addresses against
-  loopback, private, link-local and documentation ranges, control redirects,
-  and reject malformed or credentialed URLs.
-- **Compatible with 3.7.0.** Existing settings, mod manifests, profiles and
-  saves keep working; new settings have defaults.
+- **Customizable FPS overlay.** A small FPS-only MangoHud counter is enabled by
+  default for games launched by Quark through MangoHud's implicit Vulkan layer
+  (Proton/umu and native Vulkan games; native OpenGL and wined3d need the
+  `mangohud` wrapper). It matches Steam's counter size (16 px, green, no
+  background, top-left) and toggles with F8. Toggle key, position, font size,
+  color and background opacity are set in **Settings → Game defaults → FPS
+  overlay**. Per-game MangoHud options keep their HUD, and manual `MANGOHUD*`
+  variables are never overwritten.
+- **Average FPS in Overview.** Each session's MangoHud log is summarized when
+  the game exits and deleted. The game's Overview shows **Average FPS**, the
+  duration-weighted average of its measured sessions.
+- **Library footer.** **Sort by** and **Group by** now have the same size with
+  the **+** button centered between them. Click to open a list, or hold the
+  press and release on an option to select it; arrow keys, Enter, Space and
+  Escape also work.
+- **Compatible with 3.7.2.** Existing settings, sessions, profiles and saves
+  keep working; `fps_overlay` and `fps_avg` are optional in saved data.
 
 ## Where to start
 
@@ -71,7 +69,8 @@ repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
   Quark; only the tokens written by those tools stay on the machine.
 - **Proton without command lines.** Per-game runtime, prefix, GameMode,
   MangoHud, gamescope, PRIME, a free wrapper command, environment variables,
-  anti-cheat runtimes and umu-launcher.
+  anti-cheat runtimes and umu-launcher, plus an optional FPS-only overlay
+  toggled with F8 and averaged per game in Overview.
 - **Achievements.** Epic and GOG achievements share the same view on the game
   page, with icons, rarity and session unlocks.
 - **Saves.** Epic/GOG cloud synchronization and Ludusavi backups around every

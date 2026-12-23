@@ -300,12 +300,10 @@ $("#q").addEventListener("input", (e) => {
 });
 document.addEventListener("change", (e) => {
   const id = e.target.id; if (!id) return;
-  if (id === "sort") run(() => cfgSet({ library_sort: e.target.value })).then(renderList);
-  else if (id === "group") run(() => cfgSet({ group_by: e.target.value })).then(renderList);
-  else if (id.startsWith("f-")) { app.f = { status: $("#f-status").value, genre: $("#f-genre").value, tag: $("#f-tag").value, fav: $("#f-fav").checked }; renderList(); if (document.body.classList.contains("grid")) renderSheet(); }
+  if (id.startsWith("f-")) { app.f = { status: $("#f-status").value, genre: $("#f-genre").value, tag: $("#f-tag").value, fav: $("#f-fav").checked }; renderList(); if (document.body.classList.contains("grid")) renderSheet(); }
 });
 document.addEventListener("keydown", (e) => {
-  if ($("#wrapped")) return;
+  if (e.defaultPrevented || $("#wrapped")) return;
   if (app.pal) {
     const n = app.pal.items.length;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); app.pal.i = (app.pal.i + (e.key === "ArrowDown" ? 1 : n - 1)) % Math.max(1, n); palList(); }

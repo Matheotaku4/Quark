@@ -3,6 +3,68 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [3.7.2] - 2026-12-23
+
+Version de fonctionnalités : overlay FPS personnalisable, FPS moyens par jeu
+dans l'Aperçu et barre de bibliothèque repensée.
+
+### Ajouté
+
+- **Overlay FPS personnalisable.** Un compteur MangoHud `fps_only` est affiché
+  dans les jeux lancés par Quark via la couche Vulkan implicite de MangoHud
+  (jeux Windows avec Proton/umu et jeux Vulkan natifs ; OpenGL natif et
+  wined3d nécessitent le wrapper `mangohud`) : activé par défaut, de la
+  taille du compteur de Steam (16 px, vert, sans fond, en haut à gauche) et
+  basculé par F8. Les
+  réglages **Paramètres → Valeurs par défaut → Overlay FPS** permettent de
+  changer la touche (`F8`, `Shift_L+F8`…), la position (huit ancres), la taille
+  du texte (8 à 72 px), la couleur hexadécimale et l'opacité du fond (0 à
+  100 %). Les options MangoHud propres au jeu gardent la main sur le HUD ; des
+  variables `MANGOHUD` ou `MANGOHUD_CONFIG` saisies à la main ne sont jamais
+  écrasées. Le paquet `mangohud` doit être installé.
+- **FPS moyens dans l'Aperçu.** Pendant chaque session, MangoHud journalise
+  les mesures dans un dossier temporaire par jeu ; à la fin de la session,
+  Quark calcule la moyenne (`1000 / moyenne(frametime)`, repli sur le résumé
+  MangoHud), l'enregistre dans `PlaySession.fps_avg`, puis supprime les
+  journaux bruts. La fiche du jeu affiche **FPS moyens**, moyenne pondérée par
+  la durée de toutes les sessions qui ont un relevé.
+- **Sélecteurs de la bibliothèque.** Le pied de la colonne est une grille de
+  trois colonnes : **Trier par**, le bouton **+** centré, puis **Regrouper
+  par**, les deux sélecteurs ayant exactement la même largeur et la même
+  hauteur. Un clic ouvre la liste ; maintenir le clic puis relâcher sur une
+  option la choisit, et un clic simple sur l'option fonctionne aussi. Les
+  flèches, Entrée, Espace et Échap sont pris en charge. Libellés et notes de
+  version traduits dans les six langues.
+
+### Sécurité
+
+- **Assainissement HTML.** La dépendance `ammonia` passe de 4.2.6 à 4.2.7
+  (RUSTSEC-2026-0716, balises `math`/`set`). L'assainisseur des notes de
+  version de Quark n'autorisait déjà ni `math` ni `set` ; la mise à jour
+  supprime l'alerte de l'audit des dépendances.
+
+### Compatibilité
+
+- Les configurations existantes se chargent sans changement : `fps_overlay`
+  a des valeurs par défaut (activé, F8, 16 px, vert, sans fond, haut gauche).
+- `PlaySession.fps_avg` est optionnel et omis quand il est vide : les
+  bibliothèques et profils existants restent lisibles, et les nouveaux fichiers
+  restent lisibles par 3.7.1.
+- Les moyennes ne portent que sur les nouvelles sessions ; les anciennes
+  sessions n'ont pas de relevé. La moyenne est enregistrée à la fin normale
+  d'une session ; après un arrêt brutal, les journaux temporaires sont
+  supprimés au lancement suivant sans moyenne.
+
+### Tests
+
+- Tests Rust pour les valeurs par défaut et la validation de l'overlay,
+  l'injection MangoHud, la priorité des options par jeu et des variables
+  utilisateur, la lecture des journaux CSV (journal principal, résumé, journaux
+  multiples, lignes invalides), le nettoyage et la moyenne pondérée.
+- Tests JavaScript pour la carte de réglages, l'entrée de l'Aperçu, la grille
+  du pied de page, la sélection clic maintenu + relâcher, le clavier et les
+  traductions.
+
 ## [3.7.1] - 2026-12-22
 
 Version corrective et de sécurité : protection des fichiers lors des mods,

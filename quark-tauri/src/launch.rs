@@ -269,6 +269,11 @@ pub(crate) fn prepare_launch(
     let ludusavi = prepare_ludusavi(&game, &settings);
     diagnostics.extend(ludusavi.diagnostics);
     notices.extend(ludusavi.notices);
+    // Dossier de journal FPS vidé avant la partie : la moyenne de fin de
+    // session ne contiendra que les mesures de cette session.
+    if settings.fps_overlay.enabled {
+        let _ = quark::fps::prepare_log_dir(&game.id);
+    }
     Ok(LaunchPlan {
         game,
         resolved,
@@ -669,9 +674,10 @@ pub(crate) fn spawn_monitor(app: AppHandle) {
                 }
             }
             for (id, started, secs, fallback, code) in ended {
+                let fps_avg = quark::fps::finish_session(&id);
                 let mut library = lock(&state.library);
                 if let Some(game) = library.get_mut(&id) {
-                    game.record_session(started, secs);
+                    game.record_session_with_fps(started, secs, fps_avg);
                 }
                 if !state.demo {
                     let _ = library.save();
@@ -813,7 +819,7 @@ pub(crate) fn finalize_sessions(app: &AppHandle) {
         let started = run
             .first_seen_ts
             .unwrap_or_else(|| config::now_ts() - secs as i64);
-        ended.push((id, started, secs));
+        ended.push((id, started, secs, None));
     }
     let running: Vec<_> = lock(&state.sessions).drain().collect();
     for (id, mut run) in running {
@@ -837,19 +843,21 @@ pub(crate) fn finalize_sessions(app: &AppHandle) {
             }
         }
         let _ = run.session.child.wait();
+        let fps_avg = quark::fps::finish_session(&id);
         ended.push((
             id,
             run.started_ts,
             run.session.started.elapsed().as_secs().max(1),
+            fps_avg,
         ));
     }
     if ended.is_empty() {
         return;
     }
     let mut library = lock(&state.library);
-    for (id, started, secs) in ended {
+    for (id, started, secs, fps_avg) in ended {
         if let Some(game) = library.get_mut(&id) {
-            game.record_session(started, secs);
+            game.record_session_with_fps(started, secs, fps_avg);
         }
     }
     if !state.demo {

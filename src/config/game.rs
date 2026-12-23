@@ -630,7 +630,17 @@ impl Game {
     /// finale met simplement la durée à jour au lieu de la compter deux fois. Si
     /// Quark est tué en cours de partie, le temps déjà joué est donc conservé.
     pub fn record_session(&mut self, start: i64, secs: u64) {
+        self.record_session_with_fps(start, secs, None);
+    }
+
+    /// Comme [`Self::record_session`], en enregistrant la moyenne des FPS de
+    /// la session quand l'overlay en a relevé une. Un point de contrôle
+    /// intermédiaire ne remplace pas une moyenne déjà connue.
+    pub fn record_session_with_fps(&mut self, start: i64, secs: u64, fps_avg: Option<f32>) {
         let secs = secs.max(1);
+        let fps_avg = fps_avg
+            .filter(|value| value.is_finite() && *value > 0.0)
+            .map(|value| (value * 10.0).round() / 10.0);
         match self
             .sessions
             .iter_mut()
@@ -639,15 +649,41 @@ impl Game {
             Some(existing) => {
                 self.playtime_secs = self.playtime_secs.saturating_sub(existing.secs) + secs;
                 existing.secs = secs;
+                if fps_avg.is_some() {
+                    existing.fps_avg = fps_avg;
+                }
             }
             None => {
-                self.sessions.push(PlaySession { start, secs });
+                self.sessions.push(PlaySession {
+                    start,
+                    secs,
+                    fps_avg,
+                });
                 self.playtime_secs += secs;
             }
         }
         self.last_played = Some(start + secs as i64);
         // Le statut reste un choix manuel : lancer ou jouer un jeu « à jouer »
         // ne doit pas le faire passer tout seul « en cours ».
+    }
+
+    /// Moyenne des FPS de toutes les sessions qui en ont une, pondérée par la
+    /// durée de chaque session. `None` si aucune session n'a de relevé.
+    pub fn average_fps(&self) -> Option<f64> {
+        let mut total_secs = 0u64;
+        let mut weighted = 0.0f64;
+        for session in &self.sessions {
+            let Some(average) = session
+                .fps_avg
+                .filter(|value| value.is_finite() && *value > 0.0)
+            else {
+                continue;
+            };
+            let secs = session.secs.max(1);
+            weighted += average as f64 * secs as f64;
+            total_secs = total_secs.saturating_add(secs);
+        }
+        (total_secs > 0).then(|| ((weighted / total_secs as f64) * 10.0).round() / 10.0)
     }
 
     pub fn last_played_label(&self) -> String {

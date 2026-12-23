@@ -39,10 +39,13 @@ keeps that state visible after switching pages.
 
 ## Sort, filter, group
 
-The bottom bar of the library holds **Sort**, the **+** button that adds a game
-and **Group by**, in that order.
+The bottom bar of the library holds **Sort by**, the centered **+** button that
+adds a game and **Group by**, in that order. Both selectors have the same
+width and height. Click a selector to open its list, or keep the press and
+release on an option to select it; arrow keys, Enter, Space and Escape also
+work.
 
-**Sort**: name, last session, date added or playtime.
+**Sort**: name, last session, date added, playtime or favorites.
 
 **Filters**: status (`To play`, `Playing`, `Completed`, `Dropped`), Steam genre
 and personal tag. Filters combine, stay open while selecting and show their
