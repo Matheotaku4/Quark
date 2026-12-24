@@ -6,7 +6,7 @@
 //! Quark : une seule session Epic, des octets réels pour l'avancement et une
 //! annulation coopérative. Le pont garde une API synchrone pour le cœur de
 //! Quark ; chaque appel s'exécute sur un petit runtime Tokio dédié, jamais sur
-//! le runtime asynchrone de Tauri.
+//! le runtime asynchrone de l'application.
 
 use crate::providers::model::{
     CapabilityState, GameCapabilities, InstallState, Provider, ProviderGame, ProviderGameKey,

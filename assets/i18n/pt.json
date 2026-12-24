@@ -18,8 +18,6 @@
   "Favoris d'abord": "Favoritos primeiro",
   "Genre": "Gênero",
   "Grille": "Grade",
-  "Installation terminée": "Instalação concluída",
-  "Réparation terminée": "Reparação concluída",
   "Jamais lancé": "Nunca lançado",
   "Jeu": "Jogo",
   "Journaux de session": "Registros de sessão",
@@ -29,7 +27,6 @@
   "Mes jeux": "Meus jogos",
   "Nom": "Nome",
   "Paramètres": "Configurações",
-  "Partie terminée": "Sessão concluída",
   "Plus joués": "Mais jogado",
   "Préfixe Proton": "Prefixo de próton",
   "Préparation…": "Preparando…",
@@ -50,8 +47,5 @@
   "{} / {} au total": "{} / {} no total",
   "{} jeux avec des images": "{} jogos com imagens",
   "À jouer": "Para jogar",
-  "Sauvegarde prête": "Save pronto",
-  "Aucune sauvegarde trouvée": "Nenhum save encontrado",
-  "date inconnue": "data desconhecida",
   "à l'instant": "agora mesmo"
 }

@@ -1,0 +1,476 @@
+//! Quark — application de bureau native.
+//!
+//! Aucune boîte à outils d'interface : le rendu, les widgets, la mise en page,
+//! le texte et le fenêtrage X11 vivent dans ce crate. Le cœur métier reste le
+//! crate `quark`.
+
+mod app;
+mod backend;
+mod fixtures;
+mod gfx;
+mod i18n;
+mod icons;
+mod images;
+mod text;
+mod theme;
+mod ui;
+mod views;
+mod x11;
+
+use app::{App, GameTab, PaletteState, PickPurpose, PickTarget, SettingsTab, View};
+use backend::Jobs;
+use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver};
+use std::time::{Duration, Instant};
+use ui::Ui;
+use x11::X11Window;
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+fn print_help() {
+    println!(
+        "Quark {VERSION} — bibliothèque et lanceur de jeux (interface native)\n\
+         \n\
+         UTILISATION :\n\
+         \x20   quark-native [OPTIONS]\n\
+         \n\
+         OPTIONS :\n\
+         \x20   --demo               Démarre avec une bibliothèque de démonstration (aucune écriture)\n\
+         \x20   --demo-empty         Démarre en démo avec une bibliothèque vide\n\
+         \x20   --render <VUE> <PNG>  Rend une vue hors écran dans un fichier PNG\n\
+         \x20   --width <N>          Largeur du rendu hors écran (défaut : 1440)\n\
+         \x20   --height <N>         Hauteur du rendu hors écran (défaut : 900)\n\
+         \x20   -V, --version        Affiche la version\n\
+         \x20   -h, --help           Affiche cette aide\n\
+         \n\
+         VUES POUR --render :\n\
+         \x20   home, store, mygames, mygames-grid, library, library-grid, downloads, settings, settings-defaults,\n\
+         \x20   settings-ingame, settings-saves, settings-stores, settings-stats,\n\
+         \x20   settings-disk, settings-about, detail, detail-activity, detail-notes,\n\
+         \x20   detail-launch, detail-log, detail-news, detail-saves, wrapped, palette,\n\
+         \x20   add, edit, picker\n\
+         \n\
+         VARIABLES :\n\
+         \x20   QUARK_DEMO_LANG     Langue de la démo (fr, en, es, de, pt, ru)\n\
+         \x20   QUARK_DEMO_THEME    Thème de la démo (amoled, graphite, dracula, nord…)\n\
+         \x20   DISPLAY              Affichage X11 pour le mode fenêtré"
+    );
+}
+
+fn parse_size(value: &str, name: &str) -> Result<u32, String> {
+    let parsed: u32 = value
+        .parse()
+        .map_err(|_| format!("valeur invalide pour {name} : {value}"))?;
+    if !(640..=7680).contains(&parsed) {
+        return Err(format!("{name} doit être compris entre 640 et 7680"));
+    }
+    Ok(parsed)
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut demo = false;
+    let mut empty_demo = false;
+    let mut render: Option<(String, String)> = None;
+    let mut width: u32 = 1440;
+    let mut height: u32 = 900;
+    let mut index = 0;
+
+    while index < args.len() {
+        match args[index].as_str() {
+            "-h" | "--help" => {
+                print_help();
+                return;
+            }
+            "-V" | "--version" => {
+                println!("quark-native {VERSION}");
+                return;
+            }
+            "--demo" => {
+                demo = true;
+                index += 1;
+            }
+            "--demo-empty" => {
+                demo = true;
+                empty_demo = true;
+                index += 1;
+            }
+            "--width" => {
+                let Some(value) = args.get(index + 1) else {
+                    eprintln!("--width attend une valeur");
+                    std::process::exit(2);
+                };
+                match parse_size(value, "--width") {
+                    Ok(parsed) => width = parsed,
+                    Err(error) => {
+                        eprintln!("{error}");
+                        std::process::exit(2);
+                    }
+                }
+                index += 2;
+            }
+            "--height" => {
+                let Some(value) = args.get(index + 1) else {
+                    eprintln!("--height attend une valeur");
+                    std::process::exit(2);
+                };
+                match parse_size(value, "--height") {
+                    Ok(parsed) => height = parsed,
+                    Err(error) => {
+                        eprintln!("{error}");
+                        std::process::exit(2);
+                    }
+                }
+                index += 2;
+            }
+            "--render" => {
+                let (Some(view), Some(output)) = (args.get(index + 1), args.get(index + 2)) else {
+                    eprintln!("--render attend <VUE> <FICHIER.png>");
+                    std::process::exit(2);
+                };
+                render = Some((view.clone(), output.clone()));
+                index += 3;
+            }
+            other => {
+                eprintln!("option inconnue : {other} (voir --help)");
+                std::process::exit(2);
+            }
+        }
+    }
+
+    if let Some((view, output)) = render {
+        if let Err(error) = run_render(&view, &output, width, height) {
+            eprintln!("rendu impossible : {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
+
+    if let Err(error) = run_windowed(demo, empty_demo) {
+        eprintln!("Quark n'a pas pu démarrer : {error}");
+        std::process::exit(1);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Mode fenêtré
+// ---------------------------------------------------------------------------
+
+static NEXT_WAKE_FD: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+
+fn create_waker() -> Result<(i32, images::Waker), String> {
+    let fd = unsafe { libc::eventfd(0, libc::EFD_NONBLOCK | libc::EFD_CLOEXEC) };
+    if fd < 0 {
+        return Err(format!("eventfd : {}", std::io::Error::last_os_error()));
+    }
+    NEXT_WAKE_FD.store(fd, std::sync::atomic::Ordering::SeqCst);
+    let waker: images::Waker = Arc::new(|| {
+        let fd = NEXT_WAKE_FD.load(std::sync::atomic::Ordering::SeqCst);
+        if fd >= 0 {
+            let value: u64 = 1;
+            unsafe {
+                libc::write(fd, (&value as *const u64).cast(), 8);
+            }
+        }
+    });
+    Ok((fd, waker))
+}
+
+fn run_windowed(demo: bool, empty_demo: bool) -> Result<(), String> {
+    let (wake_fd, waker) = create_waker()?;
+    let (tx, rx) = mpsc::channel();
+    let jobs = Jobs::new(tx, waker.clone(), demo);
+
+    let mut window = X11Window::open()?;
+    let mut app = App::new(demo, empty_demo, jobs);
+    let mut ui = Ui::new(
+        app.theme(),
+        u32::from(window.width),
+        u32::from(window.height),
+        Some(waker),
+    );
+
+    let x_fd = window.x_fd();
+    let mut dirty = true;
+    let mut next_deadline: Option<Instant> = None;
+
+    'main: loop {
+        // 1. Événements X11 disponibles.
+        while let Some(event) = window.poll_event() {
+            if window.process_event(event, &mut ui) {
+                dirty = true;
+            }
+            if window.close_requested {
+                break 'main;
+            }
+        }
+
+        // 2. Événements des tâches de fond.
+        while let Ok(event) = rx.try_recv() {
+            app.handle_event(event);
+            dirty = true;
+        }
+
+        // 3. Échéance (infobulle, carrousel, roue de chargement…).
+        if let Some(deadline) = next_deadline
+            && Instant::now() >= deadline
+        {
+            dirty = true;
+        }
+
+        // 4. Rendu et affichage.
+        if dirty {
+            // Une entrée peut modifier l'état en fin d'image (raccourci global,
+            // action de la palette) : une seconde image est alors nécessaire.
+            let had_input = ui.has_pending_events();
+            let commands = views::draw(
+                &mut ui,
+                &mut app,
+                u32::from(window.width),
+                u32::from(window.height),
+            );
+            for command in commands {
+                match command {
+                    views::WindowCommand::Minimize => window.minimize(),
+                    views::WindowCommand::ToggleMaximize => window.toggle_maximize(),
+                    views::WindowCommand::Close => window.request_close(),
+                }
+            }
+            if window.close_requested {
+                break 'main;
+            }
+            let pixels = ui.canvas.x11_pixels();
+            window.present(&pixels)?;
+            window.apply_cursor(ui.cursor());
+
+            let now = Instant::now();
+            next_deadline = match (ui.next_deadline(), app.next_deadline()) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            };
+            if ui.animating() {
+                let soon = now + Duration::from_millis(33);
+                next_deadline = Some(next_deadline.map_or(soon, |deadline| deadline.min(soon)));
+            }
+            dirty = had_input;
+        }
+
+        // 5. Attente : entrées X11, réveil des tâches de fond, ou échéance.
+        let now = Instant::now();
+        let timeout_ms: i32 = match next_deadline {
+            Some(deadline) => {
+                let delta = deadline.saturating_duration_since(now);
+                (delta.as_millis().min(250)) as i32
+            }
+            None => 250,
+        };
+        let mut fds = [
+            libc::pollfd {
+                fd: x_fd,
+                events: libc::POLLIN,
+                revents: 0,
+            },
+            libc::pollfd {
+                fd: wake_fd,
+                events: libc::POLLIN,
+                revents: 0,
+            },
+        ];
+        let ready = unsafe { libc::poll(fds.as_mut_ptr(), 2, timeout_ms) };
+        if ready < 0 {
+            let error = std::io::Error::last_os_error();
+            if error.kind() == std::io::ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(format!("poll : {error}"));
+        }
+        if fds[1].revents & libc::POLLIN != 0 {
+            let mut buffer = [0u8; 8];
+            unsafe {
+                libc::read(wake_fd, buffer.as_mut_ptr().cast(), 8);
+            }
+            dirty = true;
+        }
+        if fds[0].revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR) != 0 {
+            // Les événements seront lus en tête de boucle. Si la connexion
+            // est fermée, poll_event ne renvoie rien : on vérifie l'état.
+            if fds[0].revents & (libc::POLLHUP | libc::POLLERR) != 0 {
+                break 'main;
+            }
+        }
+    }
+
+    app.flush_all();
+    // Le descripteur de réveil reste ouvert jusqu'à la fin du processus : des
+    // threads de fond peuvent encore le signaler pendant la sortie.
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Mode rendu hors écran
+// ---------------------------------------------------------------------------
+
+fn wait_events(app: &mut App, rx: &Receiver<backend::BackendEvent>, duration: Duration) {
+    let deadline = Instant::now() + duration;
+    loop {
+        while let Ok(event) = rx.try_recv() {
+            app.handle_event(event);
+        }
+        if Instant::now() >= deadline {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(8));
+    }
+}
+
+fn run_render(view: &str, output: &str, width: u32, height: u32) -> Result<(), String> {
+    let (tx, rx) = mpsc::channel();
+    let jobs = Jobs::new(tx, Arc::new(|| {}), true);
+    let mut app = App::new(true, false, jobs);
+
+    let first_game = app
+        .library
+        .games
+        .first()
+        .map(|game| game.id.clone())
+        .unwrap_or_else(|| "demo-0".to_string());
+
+    match view {
+        "home" => app.navigate(View::Home),
+        "store" => {
+            app.navigate(View::Store);
+            app.ensure_store();
+            wait_events(&mut app, &rx, Duration::from_millis(350));
+        }
+        "mygames" => app.navigate(View::MyGames),
+        "mygames-grid" => {
+            app.navigate(View::MyGames);
+            app.library.settings.my_games_list = false;
+        }
+        "library" => app.navigate(View::Library),
+        "library-grid" => {
+            app.navigate(View::Library);
+            app.library.settings.view = quark::config::ViewMode::Grid;
+        }
+        "downloads" => {
+            app.navigate(View::Downloads);
+            app.ensure_proton();
+            wait_events(&mut app, &rx, Duration::from_millis(350));
+        }
+        "settings" => {
+            app.navigate(View::Settings);
+            app.set_settings_tab(SettingsTab::General);
+        }
+        "settings-defaults" => {
+            app.navigate(View::Settings);
+            app.set_settings_tab(SettingsTab::Defaults);
+        }
+        "settings-ingame" => {
+            app.navigate(View::Settings);
+            app.set_settings_tab(SettingsTab::InGame);
+        }
+        "settings-saves" => {
+            app.navigate(View::Settings);
+            app.set_settings_tab(SettingsTab::Saves);
+        }
+        "settings-stores" => {
+            app.navigate(View::Settings);
+            app.set_settings_tab(SettingsTab::Stores);
+            wait_events(&mut app, &rx, Duration::from_millis(450));
+        }
+        "settings-stats" => {
+            app.navigate(View::Settings);
+            app.set_settings_tab(SettingsTab::Stats);
+        }
+        "settings-disk" => {
+            app.navigate(View::Settings);
+            app.set_settings_tab(SettingsTab::Disk);
+            wait_events(&mut app, &rx, Duration::from_millis(500));
+        }
+        "settings-about" => {
+            app.navigate(View::Settings);
+            app.set_settings_tab(SettingsTab::About);
+            wait_events(&mut app, &rx, Duration::from_millis(600));
+        }
+        "detail" | "detail-overview" => {
+            app.open_detail(&first_game);
+        }
+        "detail-activity" => {
+            app.open_detail(&first_game);
+            if let Some(detail) = app.detail.as_mut() {
+                detail.tab = GameTab::Activity;
+            }
+        }
+        "detail-notes" => {
+            app.open_detail(&first_game);
+            if let Some(detail) = app.detail.as_mut() {
+                detail.tab = GameTab::Notes;
+            }
+        }
+        "detail-launch" => {
+            app.open_detail(&first_game);
+            if let Some(detail) = app.detail.as_mut() {
+                detail.tab = GameTab::Launch;
+            }
+        }
+        "detail-log" => {
+            app.open_detail(&first_game);
+            if let Some(detail) = app.detail.as_mut() {
+                detail.tab = GameTab::Log;
+            }
+            wait_events(&mut app, &rx, Duration::from_millis(150));
+        }
+        "detail-news" => {
+            app.open_detail(&first_game);
+            if let Some(detail) = app.detail.as_mut() {
+                detail.tab = GameTab::News;
+            }
+            wait_events(&mut app, &rx, Duration::from_millis(150));
+        }
+        "detail-saves" => {
+            app.open_detail(&first_game);
+            if let Some(detail) = app.detail.as_mut() {
+                detail.tab = GameTab::Saves;
+            }
+            wait_events(&mut app, &rx, Duration::from_millis(150));
+        }
+        "wrapped" => app.open_wrapped(),
+        "palette" => {
+            app.palette = Some(PaletteState {
+                query: String::new(),
+                selected: 0,
+                focus_pending: true,
+            });
+        }
+        "add" => app.open_add_modal(),
+        "edit" => app.open_edit_modal(&first_game),
+        "picker" => app.open_pick_file(
+            PickPurpose::Exe(PickTarget::EditExe),
+            Some(quark::config::home_dir()),
+        ),
+        other => {
+            return Err(format!(
+                "vue inconnue : {other} (voir --help pour la liste)"
+            ));
+        }
+    }
+
+    // Laisse les tâches de fond déjà lancées par la vue aboutir.
+    wait_events(&mut app, &rx, Duration::from_millis(40));
+
+    let mut ui = Ui::new(app.theme(), width, height, None);
+    // Deux passes : la première consomme les demandes de focus, la seconde
+    // dessine l'état stable (curseur de champ, surbrillance…).
+    let _ = views::draw(&mut ui, &mut app, width, height);
+    while let Ok(event) = rx.try_recv() {
+        app.handle_event(event);
+    }
+    let _ = views::draw(&mut ui, &mut app, width, height);
+
+    let path = std::path::Path::new(output);
+    ui.canvas
+        .save_png(path)
+        .map_err(|error| format!("écriture de {output} : {error}"))?;
+    println!("Capture écrite : {output} ({width}×{height}, vue {view})");
+    Ok(())
+}

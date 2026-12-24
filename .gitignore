@@ -3,7 +3,7 @@
 # Archives oubliées à la racine (ex. achievements.zip en 3.0.x)
 /*.zip
 
-# Rendus de controle de l'interface (quark --ui)
+# Rendus de controle de l'interface
 artifacts/
 
 # Sysroot local de compilation (paquets extraits, jamais poussé)
@@ -20,15 +20,5 @@ __pycache__/
 /.openhands/
 /.agents_tmp/
 
-# Compilation et schémas générés de l’interface Tauri
-/quark-tauri/target/
-/quark-tauri/gen/
-/quark-tauri/permissions/
-
-# Artefacts Flatpak générés par le workflow de release
-/.flatpak-builder/
-/flatpak/build-dir/
-/flatpak/.flatpak-builder/
-/flatpak/repo/
-/flatpak/quark
-/flatpak/io.github.matheotaku4.quark.png
+# Compilation de l'application native
+/quark-native/target/

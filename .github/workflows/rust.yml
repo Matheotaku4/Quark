@@ -18,24 +18,8 @@ jobs:
     - name: MSRV du cœur
       run: cargo check --locked
 
-  msrv-tauri:
-    runs-on: ubuntu-latest
-    steps:
-    - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-    - uses: dtolnay/rust-toolchain@1.90.0
-    - name: Dépendances système Tauri
-      run: |
-        sudo apt-get update
-        sudo apt-get install -y --no-install-recommends \
-          libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libssl-dev \
-          libayatana-appindicator3-dev libudev-dev
-    - name: MSRV de l'interface Tauri
-      run: cargo check --locked --manifest-path quark-tauri/Cargo.toml
-
   build:
-
     runs-on: ubuntu-latest
-
     steps:
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       with:
@@ -45,15 +29,7 @@ jobs:
         components: clippy, rustfmt
     - name: Versions alignées
       run: ./tools/check-version.sh
-    - name: Recette Flatpak
-      run: ./tools/check-flatpak.sh
-    - name: Dépendances système Tauri
-      run: |
-        sudo apt-get update
-        sudo apt-get install -y --no-install-recommends \
-          libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libssl-dev \
-          libayatana-appindicator3-dev libudev-dev
-    - name: Contrôles Rust et interface
+    - name: Contrôles Rust du cœur et de l'app native
       run: ./tools/ci-rust-checks.sh
     - name: Cloud GOG (vrai gogdl)
       run: |
@@ -71,3 +47,7 @@ jobs:
       run: |
         cargo install cargo-deny --locked
         cargo deny check
+    - name: Audit des dépendances de l'app native
+      run: |
+        cd quark-native
+        cargo deny --config ../deny.toml check

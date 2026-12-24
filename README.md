@@ -2,117 +2,97 @@
 
 [![CI](https://img.shields.io/github/actions/workflow/status/Matheotaku4/Quark/rust.yml?branch=main&label=CI)](https://github.com/Matheotaku4/Quark/actions/workflows/rust.yml)
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue.svg)](LICENSE)
-[![Platform: Linux x86_64](https://img.shields.io/badge/platform-Linux%20x86__64-lightgrey.svg)](#install)
-[![Release](https://img.shields.io/github/v/release/Matheotaku4/Quark)](https://github.com/Matheotaku4/Quark/releases/latest)
+[![Platform: Linux x86_64](https://img.shields.io/badge/platform-Linux%20x86__64-lightgrey.svg)](#build-and-run)
 
-**A lightweight game launcher for Linux**, written in Rust with a Tauri 2
+**A lightweight game launcher for Linux**, written in Rust with a native
 interface. Quark gathers local games and your Epic Games, GOG and itch.io
 libraries in one place, launches Windows games through Proton or umu-launcher,
 and imports installed Steam games from local Steam libraries without a Steam
 account or Web API key.
 
-**Version 3.7.4** · **Linux x86_64** · **MIT licence** ·
-[Website](https://matheotaku4.github.io/Quark/) ·
-[Wiki](https://github.com/Matheotaku4/Quark/wiki)
+The desktop application lives in [`quark-native/`](quark-native/). It uses no UI
+toolkit: no Tauri, no WebKit, no GTK, no egui and no webview. The windowing
+(X11), the immediate-mode widget toolkit, the vector icons, the text layout and
+the software renderer are written in the crate itself.
 
-![Quark home page with a recently played game and the library rail](docs/images/home-en.png)
+**Version 3.7.4** · **Linux x86_64** · **MIT licence** · **X11**
 
-*Home: continue playing, browse the library, launch in one click. More captures
-in [`docs/images/`](docs/images/) (English and French) and
-[`assets/screenshots/en/`](assets/screenshots/en/) (store captures for the
-Flatpak listing). Screenshots use English and Steam artwork.*
+## Build and run
 
-## Install
+Quark needs Rust 1.89 or newer (edition 2024), a C compiler for the `ring`
+dependency and an X11 session. No WebKitGTK, GTK or X11 development headers are
+needed at build time.
 
-| Format | How |
+```bash
+cd quark-native
+cargo build --release --locked
+./target/release/quark-native
+```
+
+Install the binary where you like (`~/.local/bin/quark-native` for example) and
+run it from your desktop session.
+
+| Command | Effect |
 | --- | --- |
-| **Flatpak** | Download `quark-3.7.4-linux-x86_64.flatpak` and its `.sha256` from the [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then run `flatpak install --user ./quark-3.7.4-linux-x86_64.flatpak` and `flatpak run io.github.matheotaku4.quark`. Updates go through `flatpak update`. |
-| **Binary** | `quark-3.7.4-linux-x86_64.tar.gz`, `.AppImage` or `.deb`, each with `.sha256` and `.minisig` files. Verify with `sha256sum -c` and `minisign -Vm <file> -p minisign.pub` (the public key is [`assets/minisign.pub`](assets/minisign.pub); commands in [wiki/Installation.md](wiki/Installation.md)), then run the binary or install the package. In-app updates cover the archive and the AppImage. |
-| **AUR (`quark-bin`)** | Arch recipe in [`packaging/aur/quark-bin/`](packaging/aur/quark-bin/PKGBUILD): run `makepkg -si` in that folder. The package is not published on the AUR yet. |
+| `quark-native` | Normal start with your library from `~/.config/quark/config.json`. |
+| `quark-native --demo` | Offline demo library, screenshots-friendly. Launching is disabled and nothing is saved. |
+| `quark-native --demo-empty` | Empty demo library. |
+| `quark-native --render <view> <png> [--width W] [--height H]` | Render a view offscreen to a PNG without an X server. |
+| `quark-native --version`, `--help` | Version and usage. |
 
-Quark needs Linux x86_64, WebKitGTK 4.1, GTK 3 and X11 or Wayland. It needs no
-Python and sends no telemetry. The Flatpak bundle is new: use the AppImage or
-the `.deb` if a game does not start inside the sandbox.
-
-Full commands for every format, updates, build from source and uninstall:
-[wiki/Installation.md](wiki/Installation.md).
-
-## What's new in 3.7.4
-
-- **FPS overlay without the red dot.** A wide MangoHud window and per-position
-  offsets keep the session logging dot off-screen. Session logging stays on, so
-  average FPS remains available in the game Overview.
-- **New In game tab.** Overlay FPS, Screenshots, Notifications and Cloud saves
-  move from Game defaults to their own tab in global settings, with settings
-  search support.
-- **No overlay background.** The FPS overlay background opacity option was
-  removed so the counter stays transparent like Steam's.
-- **Compatibility.** Existing configurations remain readable; the removed
-  overlay background field is ignored.
-
-## Key features
+## Features
 
 | Area | Highlights |
 | --- | --- |
 | **Libraries** | Local games and Epic Games, GOG and itch.io in one library. Installed Steam games are imported from local Steam libraries and stay launched by Steam. One entry per game with covers, notes, tags, status, favorite flag, playtime and statistics. |
-| **Compatibility** | Proton manager (Proton, Proton Experimental, CachyOS latest, GE-Proton latest) with a global default and a per-game override, Wine prefixes, Winetricks, GameMode, MangoHud, gamescope, PRIME offload, umu-launcher, anti-cheat runtimes and launch profiles. |
-| **Saves** | Ludusavi backups before and after each session in a central folder, restore with a safety snapshot, export and scheduled backups. Epic and GOG cloud saves with conflict resolution, sync journal and local snapshots. |
-| **Mods & metadata** | Mods from Thunderstore, GameBanana and Nexus Mods: install, enable, disable and update. Artwork from SteamGridDB, Steam, IGDB and RAWG. ProtonDB rating and HowLongToBeat times on the game page. |
-| **Interface** | 13 dark themes and extension themes, declarative site-search extensions, gamepad and Big Picture mode, six languages (de, en, es, fr, pt, ru), `Ctrl+K` search and a startup health check. |
-| **Security & updates** | Strict Tauri content policy and command allowlist, credentials kept locally with mode `0600`, no telemetry, minisign-signed releases verified before each in-app update. |
+| **Views** | Home with hero carousel and continue-playing rail, library in list or grid, My games by store, store discovery and search, downloads and Proton builds, game detail with overview, activity, notes, launch options, log, news and saves, Quark Wrapped. |
+| **Launch** | Native or Proton modes with a global default and a per-game override, Wine prefixes, GameMode, MangoHud, gamescope, umu-launcher, launch arguments, wrapper and pre-launch script, executable and prefix pickers. |
+| **Game management** | Add, edit, remove games, executable verification, playtime sessions, favorites, sorting and filters. |
+| **Settings** | 13 themes, six languages (de, en, es, fr, pt, ru), default launch values, in-game FPS settings, save options, store tools, statistics with heatmap, disk usage, about and updates. |
+| **Interface** | Custom-drawn window with client-side decorations, draggable top bar, window-manager resize (minimum 1024x680), minimize/maximize/close, `Ctrl+K` command palette, keyboard shortcuts (arrows, Enter, Escape, Ctrl+1..6, Ctrl+F, Ctrl+N, F5), mouse navigation, toasts, demo mode. |
+| **Privacy** | Credentials stay local, no telemetry. |
+
+The configuration file format and data locations are unchanged:
+`~/.config/quark/config.json` for settings and library, `~/.local/share/quark/`
+for local data. The core crate `quark` (`src/`) still exposes parsers, launch
+planning, stores and helpers to the native application.
+
+Scope of the native rewrite: cloud save sync execution, RAWG/IGDB metadata,
+screenshots, recompilation, achievements, mods, extensions, profiles, tray,
+autostart, auto-update download, gamepad/Deck mode, Steam cloud and
+install/uninstall of provider games from the store are not part of
+`quark-native` yet. Their core logic and configuration fields remain in the
+core crate and existing configuration files stay readable.
+
+## Quality
+
+- **CI** (`.github/workflows/`): `rust.yml` (rustfmt, Clippy `-D warnings`, unit
+  tests of the core and native crates, GOG cloud end-to-end test, `cargo deny`)
+  and `visual.yml` (native offscreen captures of key screens uploaded as
+  artifacts).
+- **Tests**: `cargo test` in `quark-native` covers rendering primitives, layout
+  and text, the widget toolkit (focus, selectors, scrolling, overlays), locale
+  catalogs, fixtures, backend jobs and store filtering. The core crate keeps its
+  own test suite.
+- **Dependencies**: low-level crates only (`x11rb`, `tiny-skia`, `fontdue`,
+  `image`, `reqwest`, `serde`, `libc`). See [`deny.toml`](deny.toml).
+- **Unsafe code**: limited to `eventfd`, `poll` and `close` in the event loop,
+  documented in [`docs/unsafe-audit.md`](docs/unsafe-audit.md).
+- **Captures**: `./tools/visual-captures.sh` renders the demo screens to
+  `artifacts/ui-shots/` with the release binary.
+
+## Documentation
+
+| Document | Contents |
+| --- | --- |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | The core crate, the native crate, rendering, event loop, data flow and files. |
+| [quark-native/README.md](quark-native/README.md) | Native application guide: commands, modules, assets and checks. |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Build, checks, locale keys, captures and commit conventions. |
+| [CHANGELOG.md](CHANGELOG.md) | Release history in French. |
+| [docs/release-notes.md](docs/release-notes.md) | Release notes archive. |
+| [SECURITY.md](SECURITY.md) | Vulnerability reporting and scope. |
+| [wiki/](wiki/Home.md) | User guide. |
 
 Quark is not a store: it never buys anything, never downloads games from
 third-party download sites, and never removes DRM or bypasses store
 protections. Search results open in your browser.
-
-## Quality & security
-
-- **CI workflows** (`.github/workflows/`): `rust.yml` (MSRV Rust 1.89 for the
-  core and 1.90 for the Tauri interface, rustfmt, Clippy, Rust and UI tests,
-  GOG cloud end-to-end test, `cargo deny`), `flatpak.yml`
-  (source build and Flatpak
-  lints), `release.yml` (signed release assets), `fuzz.yml` (nightly fuzzers),
-  `perf.yml` (performance budget) and `visual.yml` (reference screenshot
-  comparison).
-- **[`fuzz/`](fuzz/)**: four cargo-fuzz targets for untrusted inputs (artwork
-  images, tar members, update ELF files, archive paths).
-- **[`deny.toml`](deny.toml)**: advisories, allowed licences and allowed
-  sources for Cargo dependencies.
-- **[`docs/unsafe-audit.md`](docs/unsafe-audit.md)**: inventory and invariants
-  of every `unsafe` block.
-- **[`ui-tests/`](ui-tests/)**: Node tests for the browser UI
-  (`node --test ui-tests/*.test.mjs`) with reference captures in
-  `ui-tests/reference/ui/`.
-- **Security policy**: `SECURITY.md` covers private vulnerability reporting
-  through GitHub Security Advisories, supported versions and scope. Quark does
-  not sandbox games.
-
-## Documentation & status
-
-| Document | Contents |
-| --- | --- |
-| [ARCHITECTURE.md](ARCHITECTURE.md) | The two Rust crates, data flow, settings inheritance and files. |
-| [wiki/Home.md](wiki/Home.md) | User guide: installation, library, stores, Proton and Wine options, themes, achievements, settings, troubleshooting. |
-| [CHANGELOG.md](CHANGELOG.md) | Release history from 2.x to 3.7.4, in French. |
-| [CONTRIBUTING.md](CONTRIBUTING.md) | Build commands, checks, UI rules and release steps. |
-| [SECURITY.md](SECURITY.md) | Vulnerability reporting, security measures and scope, in French. |
-| [docs/release-notes.md](docs/release-notes.md) | Notes of the current release, in English. |
-
-**Status.** The README, wiki and release notes describe the current **3.7.x**
-releases; the latest is **3.7.4**. Some files under `docs/` are older records
-kept for history: `docs/roadmap-2.3.md`, `docs/comparison-irori-heronite.md`
-(Quark 2.4.0) and `docs/superpowers/` (2.x plans and specs).
-`docs/verification/` keeps one verification record per release, from 2.2.5 to
-3.7.4.
-
-**Third-party scope.** Quark hosts no game content. Store catalogues, artwork,
-metadata, mod archives and site search results come from third-party services
-(Steam, SteamGridDB, IGDB, RAWG, ProtonDB, HowLongToBeat, Epic Games, GOG,
-itch.io, Thunderstore, GameBanana, Nexus Mods and extension sites) and follow
-their own terms. `gogdl` and `epicdl` are separate open-source projects. Games,
-mods, installers and downloaded files run with the rights of the user. The
-bundled Archivo font (SIL OFL) and Lucide icons (ISC) keep their own licences.
-
-## Licence
-
-MIT. See [`LICENSE`](LICENSE).

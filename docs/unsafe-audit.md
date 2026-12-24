@@ -2,8 +2,8 @@
 
 Inventaire au 22 décembre 2026 (Quark 3.6.2). Chaque bloc est justifié par une
 opération système bornée ; aucun ne déréférence un pointeur fourni par le
-réseau ou par un fichier. Périmètre : crate cœur `quark` (`src/`) et crate
-Tauri (`quark-tauri/src/`).
+réseau ou par un fichier. Périmètre : crate cœur `quark` (`src/`) et application native
+`quark-native` (`quark-native/src/`).
 
 ## Crate cœur
 
@@ -59,35 +59,28 @@ reçoit `SIGTERM` (`stop_app`) ou `SIGKILL` (`kill_app`) directement, jamais un
 groupe. Les erreurs sont ignorées. Seuls les processus du jeu sont visés : ni
 le client Steam ni les autres jeux ne portent cet identifiant.
 
-## Crate Tauri
+## Application native (`quark-native`)
 
-### `quark-tauri/src/window.rs` — `release_free_memory` et `configure_wayland_rendering`
+Tout `unsafe` de l'application native est dans `quark-native/src/main.rs`, dans
+la boucle d'événements fenêtrée. Aucun autre module n'utilise `unsafe`.
 
-- `release_free_memory`, sous `#[cfg(target_os = "linux")]`, appelle
-  `libc::malloc_trim(0)` après la destruction de la WebView. L'appel ne prend
-  aucun pointeur et rend seulement les pages libres de l'allocateur au
-  système.
-- `configure_wayland_rendering`, sous `#[cfg(target_os = "linux")]`, écrit
-  `WEBKIT_DISABLE_DMABUF_RENDERER` et
-  `WEBKIT_DISABLE_COMPOSITING_MODE` avec `std::env::set_var`, uniquement si la
-  variable est absente. L'appel a lieu au démarrage, avant GTK, WebKitGTK et
-  Tauri. Le thread d'écoute de l'instance unique (`claim_single_instance`)
-  peut déjà tourner, mais il ne lit ni ne modifie ces variables.
+### `quark-native/src/main.rs` — réveil `eventfd`
 
-### `quark-tauri/src/screenshot.rs` — `capture_x11`
-
-Les appels Xlib passent par `x11_dl`. `XOpenDisplay` est vérifié avant usage,
-`XGetImage` aussi. Les dimensions sont contrôlées avant la boucle, qui lit
-`XGetPixel` dans les bornes de l'image retournée. `XCloseDisplay` ferme la
-connexion sur tous les chemins, y compris les retours d'erreur ;
-`XDestroyImage` libère l'image quand elle existe. Aucun pointeur ne vient du
-réseau ou d'un fichier.
-
-### `quark-tauri/src/main.rs` — `process_tree_rss_mb`
-
-`libc::sysconf(_SC_PAGESIZE)` ne prend aucun pointeur. La valeur est bornée à
-4096 octets au minimum pour calculer la mémoire des processus à partir de
-`/proc`.
+- `create_waker` ouvre un descripteur avec `libc::eventfd(0, EFD_NONBLOCK |
+  EFD_CLOEXEC)`, vérifie `fd >= 0` et le publie dans une variable atomique. Le
+  `Waker` partagé entre les threads de fond écrit une valeur `u64` de 1 via
+  `libc::write(fd, &value, 8)` sur ce descripteur non bloquant ; un échec
+  (réveil déjà en attente) est sans conséquence. Le descripteur est un entier
+  du noyau, jamais un pointeur.
+- La boucle principale appelle `libc::poll` sur deux `pollfd` construits sur la
+  pile : la connexion X11 et le `eventfd`, avec un délai borné. Le résultat est
+  vérifié ; `EINTR` relance l'itération. Les champs `revents` sont lus après
+  l'appel.
+- Quand `POLLIN` est présent sur le `eventfd`, `libc::read` lit 8 octets dans un
+  tampon `[u8; 8]` de la pile pour vider le compteur, puis la boucle redessine.
+- Le descripteur n'est pas fermé explicitement : il reste valide jusqu'à la fin
+  du processus, car des threads de fond peuvent encore le signaler pendant la
+  sortie.
 
 ## Règle
 

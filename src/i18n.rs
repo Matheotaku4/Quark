@@ -648,7 +648,6 @@ mod tests {
         let _guard = language_lock();
         let mut files = Vec::new();
         rust_files(std::path::Path::new("src"), &mut files);
-        rust_files(std::path::Path::new("quark-tauri/src"), &mut files);
         assert!(!files.is_empty(), "aucun fichier Rust trouvé");
 
         let mut found = std::collections::BTreeSet::new();

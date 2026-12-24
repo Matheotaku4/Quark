@@ -18,8 +18,6 @@
   "Favoris d'abord": "Favoriten zuerst",
   "Genre": "Genre",
   "Grille": "Raster",
-  "Installation terminée": "Installation abgeschlossen",
-  "Réparation terminée": "Reparatur abgeschlossen",
   "Jamais lancé": "Nie gestartet",
   "Jeu": "Spiel",
   "Journaux de session": "Sitzungsprotokolle",
@@ -29,7 +27,6 @@
   "Mes jeux": "Meine Spiele",
   "Nom": "Name",
   "Paramètres": "Einstellungen",
-  "Partie terminée": "Sitzung beendet",
   "Plus joués": "Die meisten gespielt",
   "Préfixe Proton": "Protonenpräfix",
   "Préparation…": "Vorbereiten…",
@@ -50,8 +47,5 @@
   "{} / {} au total": "{} / {} insgesamt",
   "{} jeux avec des images": "{} Spiele mit Bildern",
   "À jouer": "Zum Spielen",
-  "Sauvegarde prête": "Spielstand bereit",
-  "Aucune sauvegarde trouvée": "Kein Spielstand gefunden",
-  "date inconnue": "unbekanntes Datum",
   "à l'instant": "soeben"
 }

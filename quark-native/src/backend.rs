@@ -1,0 +1,1112 @@
+//! Tâches de fond : catalogue, boutiques, Proton, sessions, sauvegardes.
+//!
+//! Chaque tâche s'exécute dans un fil et renvoie un [`BackendEvent`] au fil
+//! d'interface, qui est réveillé par un descripteur d'événement (voir
+//! `x11.rs`). Aucun verrou n'est tenu pendant les appels réseau.
+
+use crate::fixtures;
+use crate::images::Waker;
+use quark::config::{self, Game, Library, Settings};
+use quark::news::NewsItem;
+use quark::proton::{self, ProtonRuntime};
+use quark::providers::{
+    self, credentials, epic_bridge, gog, itch,
+    model::{InstallState, Provider, ProviderGame, ProviderGameKey},
+};
+use quark::steam_store::{self, StoreItem, StoreSnapshot};
+use quark::{
+    diagnostics, disk, fps, ludusavi, maintenance, news, proton_manager, session, steamlib, update,
+};
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::sync::mpsc::Sender;
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+pub type SessionHandle = Arc<Mutex<session::Session>>;
+
+pub enum BackendEvent {
+    StoreLoaded {
+        snapshot: StoreSnapshot,
+        refresh_error: Option<String>,
+    },
+    StoreSearch {
+        query: String,
+        result: Result<Vec<StoreItem>, String>,
+    },
+    ProtonStatus(Vec<proton_manager::ChannelStatus>),
+    ProtonProgress(proton_manager::InstallProgress),
+    ProtonDone {
+        channel: String,
+        result: Result<(), String>,
+    },
+    ProtonRemoved {
+        channel: String,
+        result: Result<(), String>,
+    },
+    ProtonRepaired {
+        channel: String,
+        result: Result<String, String>,
+    },
+    ProviderSynced {
+        provider: Provider,
+        result: Result<Vec<ProviderGame>, String>,
+    },
+    News {
+        game_id: String,
+        result: Result<Vec<NewsItem>, String>,
+    },
+    Verified {
+        game_id: String,
+        checks: Vec<maintenance::Check>,
+    },
+    DiskScan(disk::DiskReport),
+    Doctor(diagnostics::DoctorReport),
+    UpdateChecked(Result<update::Release, String>),
+    Backups {
+        game_id: String,
+        result: Result<Vec<ludusavi::BackupEntry>, String>,
+    },
+    BackupDone {
+        game_id: String,
+        message: String,
+        error: bool,
+        backups: Option<Vec<ludusavi::BackupEntry>>,
+    },
+    SteamLaunched {
+        game_id: String,
+        label: String,
+        started_ts: i64,
+        app_id: u32,
+    },
+    SessionLaunched {
+        game_id: String,
+        label: String,
+        started_ts: i64,
+        handle: SessionHandle,
+    },
+    LaunchFailed {
+        game_id: String,
+        message: String,
+    },
+    SessionTick {
+        game_id: String,
+        secs: u64,
+        stopping: bool,
+    },
+    SessionEnded {
+        game_id: String,
+        secs: u64,
+        fps_avg: Option<f32>,
+        code: Option<i32>,
+    },
+    Toast {
+        message: String,
+        error: bool,
+    },
+}
+
+#[derive(Clone)]
+pub struct Jobs {
+    tx: Sender<BackendEvent>,
+    waker: Waker,
+    pub demo: bool,
+}
+
+pub fn http_client() -> reqwest::blocking::Client {
+    reqwest::blocking::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .connect_timeout(Duration::from_secs(8))
+        .user_agent(concat!("Quark/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .unwrap_or_else(|_| reqwest::blocking::Client::new())
+}
+
+impl Jobs {
+    pub fn new(tx: Sender<BackendEvent>, waker: Waker, demo: bool) -> Self {
+        Self { tx, waker, demo }
+    }
+
+    pub fn send(&self, event: BackendEvent) {
+        if self.tx.send(event).is_ok() {
+            (self.waker)();
+        }
+    }
+
+    fn spawn<F: FnOnce(Jobs) + Send + 'static>(&self, work: F) {
+        let jobs = self.clone();
+        let _ = thread::Builder::new()
+            .name("quark-job".to_string())
+            .spawn(move || work(jobs));
+    }
+
+    // -----------------------------------------------------------------------
+    // Boutique Steam
+    // -----------------------------------------------------------------------
+
+    /// Charge le cache puis actualise le catalogue en arrière-plan.
+    pub fn store_load(&self) {
+        let demo = self.demo;
+        self.spawn(move |jobs| {
+            let now = config::now_ts();
+            let mut cached: Option<StoreSnapshot> = if demo {
+                None
+            } else {
+                steam_store::load_cache(&steam_store::cache_path())
+                    .ok()
+                    .flatten()
+            };
+            if demo {
+                jobs.send(BackendEvent::StoreLoaded {
+                    snapshot: fixtures::demo_store(now),
+                    refresh_error: None,
+                });
+                return;
+            }
+            let stale = cached
+                .as_ref()
+                .is_none_or(|snapshot| snapshot.is_stale(now));
+            if let Some(snapshot) = cached.take() {
+                jobs.send(BackendEvent::StoreLoaded {
+                    snapshot,
+                    refresh_error: None,
+                });
+            }
+            if stale {
+                jobs.store_refresh_inner();
+            }
+        });
+    }
+
+    pub fn store_refresh(&self) {
+        if self.demo {
+            self.send(BackendEvent::StoreLoaded {
+                snapshot: fixtures::demo_store(config::now_ts()),
+                refresh_error: None,
+            });
+            return;
+        }
+        self.spawn(|jobs| jobs.store_refresh_inner());
+    }
+
+    fn store_refresh_inner(&self) {
+        let client = http_client();
+        let language = "french";
+        let result = steam_store::fetch_all(&client, language, "fr");
+        match result {
+            Ok(fetch) => {
+                let _ = steam_store::save_cache_atomic(&steam_store::cache_path(), &fetch.snapshot);
+                self.send(BackendEvent::StoreLoaded {
+                    snapshot: fetch.snapshot,
+                    refresh_error: fetch.popular_error,
+                });
+            }
+            Err(error) => {
+                let current = steam_store::load_cache(&steam_store::cache_path())
+                    .ok()
+                    .flatten()
+                    .unwrap_or_default();
+                self.send(BackendEvent::StoreLoaded {
+                    snapshot: current,
+                    refresh_error: Some(error),
+                });
+            }
+        }
+    }
+
+    pub fn store_search(&self, query: String) {
+        let demo = self.demo;
+        self.spawn(move |jobs| {
+            let trimmed = query.trim().to_string();
+            if trimmed.is_empty() {
+                return;
+            }
+            if demo {
+                let needle = trimmed.to_lowercase();
+                let snapshot = fixtures::demo_store(config::now_ts());
+                let mut seen = HashSet::new();
+                let mut items = Vec::new();
+                for section in snapshot.sections {
+                    for item in section.items {
+                        if item.name.to_lowercase().contains(&needle) && seen.insert(item.app_id) {
+                            items.push(item);
+                        }
+                    }
+                }
+                jobs.send(BackendEvent::StoreSearch {
+                    query: trimmed,
+                    result: Ok(items),
+                });
+                return;
+            }
+            let client = http_client();
+            let result = steam_store::search(&client, &trimmed, "french", "fr");
+            jobs.send(BackendEvent::StoreSearch {
+                query: trimmed,
+                result,
+            });
+        });
+    }
+
+    // -----------------------------------------------------------------------
+    // Proton
+    // -----------------------------------------------------------------------
+
+    pub fn proton_status(&self) {
+        self.spawn(|jobs| {
+            let status = proton_manager::status();
+            jobs.send(BackendEvent::ProtonStatus(status));
+        });
+    }
+
+    pub fn proton_install(&self, channel: String) {
+        self.spawn(move |jobs| {
+            let channel_for_progress = channel.clone();
+            let progress = Arc::new(Mutex::new(proton_manager::InstallProgress {
+                channel: channel_for_progress.clone(),
+                stage: "Préparation".to_string(),
+                percent: Some(0.0),
+                done: false,
+                error: None,
+            }));
+            let worker_progress = Arc::clone(&progress);
+            let worker_channel = channel.clone();
+            let worker = thread::spawn(move || {
+                let result = proton_manager::install(&worker_channel, worker_progress.clone());
+                {
+                    let mut state = worker_progress.lock().unwrap();
+                    state.done = true;
+                    if let Err(error) = &result {
+                        state.error = Some(error.clone());
+                    }
+                }
+                result
+            });
+            loop {
+                {
+                    let state = progress.lock().unwrap().clone();
+                    jobs.send(BackendEvent::ProtonProgress(state));
+                }
+                if worker.is_finished() {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(180));
+            }
+            let result = worker
+                .join()
+                .unwrap_or_else(|_| Err("installation interrompue".to_string()));
+            {
+                let mut state = progress.lock().unwrap();
+                state.done = true;
+                if let Some(percent) = state.percent.as_mut() {
+                    *percent = 100.0;
+                }
+                if let Err(error) = &result {
+                    state.error = Some(error.clone());
+                }
+            }
+            jobs.send(BackendEvent::ProtonProgress(
+                progress.lock().unwrap().clone(),
+            ));
+            jobs.send(BackendEvent::ProtonDone { channel, result });
+        });
+    }
+
+    pub fn proton_remove(&self, channel: String) {
+        self.spawn(move |jobs| {
+            let result = proton_manager::remove(&channel);
+            jobs.send(BackendEvent::ProtonRemoved { channel, result });
+        });
+    }
+
+    pub fn proton_repair(&self, channel: String) {
+        self.spawn(move |jobs| {
+            let result =
+                proton_manager::repair(&channel).map(|count| format!("{count} lien(s) réparé(s)."));
+            jobs.send(BackendEvent::ProtonRepaired { channel, result });
+        });
+    }
+
+    // -----------------------------------------------------------------------
+    // Boutiques
+    // -----------------------------------------------------------------------
+
+    /// Synchronise une boutique à partir de l'état courant de la bibliothèque.
+    pub fn provider_sync_with(
+        &self,
+        provider: Provider,
+        existing: Vec<ProviderGame>,
+        credentials: credentials::Credentials,
+    ) {
+        self.spawn(move |jobs| {
+            let own: Vec<ProviderGame> = existing
+                .into_iter()
+                .filter(|game| game.key.provider == provider)
+                .collect();
+            let result = sync_provider(provider, &own, &credentials);
+            jobs.send(BackendEvent::ProviderSynced { provider, result });
+        });
+    }
+
+    // -----------------------------------------------------------------------
+    // Fiche de jeu : actualités, vérification, sauvegardes
+    // -----------------------------------------------------------------------
+
+    pub fn news(&self, game_id: String, app_id: u32) {
+        self.spawn(move |jobs| {
+            let client = http_client();
+            let result = news::fetch(&client, app_id, news::COUNT);
+            jobs.send(BackendEvent::News { game_id, result });
+        });
+    }
+
+    pub fn verify(&self, game_id: String, game: Game, settings: Settings) {
+        self.spawn(move |jobs| {
+            let checks = maintenance::verify_game(&game, &settings);
+            jobs.send(BackendEvent::Verified { game_id, checks });
+        });
+    }
+
+    pub fn list_backups(&self, game_id: String, game: Game, settings: Settings) {
+        self.spawn(move |jobs| {
+            let result = ludusavi::list_backups(&game, &settings);
+            jobs.send(BackendEvent::Backups { game_id, result });
+        });
+    }
+
+    pub fn backup_now(&self, game_id: String, game: Game, settings: Settings) {
+        self.spawn(move |jobs| {
+            let (message, error) = match ludusavi::backup_game(&game, &settings) {
+                Ok(()) => (format!("{} : sauvegarde terminée.", game.name), false),
+                Err(error) => (format!("Sauvegarde impossible : {error}"), true),
+            };
+            let backups = ludusavi::list_backups(&game, &settings).ok();
+            jobs.send(BackendEvent::BackupDone {
+                game_id,
+                message,
+                error,
+                backups,
+            });
+        });
+    }
+
+    pub fn restore_backup(
+        &self,
+        game_id: String,
+        game: Game,
+        settings: Settings,
+        backup_id: String,
+    ) {
+        self.spawn(move |jobs| {
+            let (message, error) = match ludusavi::restore_game(&game, &settings, &backup_id) {
+                Ok(message) => (message, false),
+                Err(error) => (format!("Restauration impossible : {error}"), true),
+            };
+            let backups = ludusavi::list_backups(&game, &settings).ok();
+            jobs.send(BackendEvent::BackupDone {
+                game_id,
+                message,
+                error,
+                backups,
+            });
+        });
+    }
+
+    pub fn scan_disk(&self, library: Library) {
+        self.spawn(move |jobs| {
+            let report = disk::scan(&library);
+            jobs.send(BackendEvent::DiskScan(report));
+        });
+    }
+
+    pub fn doctor(&self, library: Library) {
+        self.spawn(move |jobs| {
+            let report = diagnostics::DoctorReport::from_library(&library);
+            jobs.send(BackendEvent::Doctor(report));
+        });
+    }
+
+    pub fn check_update(&self) {
+        self.spawn(|jobs| {
+            let client = http_client();
+            let result = update::latest(&client);
+            jobs.send(BackendEvent::UpdateChecked(result));
+        });
+    }
+
+    // -----------------------------------------------------------------------
+    // Lancement et suivi des sessions
+    // -----------------------------------------------------------------------
+
+    pub fn launch(&self, game_id: String, game: Game, settings: Settings, library: Library) {
+        if self.demo {
+            self.send(BackendEvent::LaunchFailed {
+                game_id,
+                message: "Le lancement est désactivé en mode démonstration.".to_string(),
+            });
+            return;
+        }
+        self.spawn(move |jobs| {
+            let runtimes = proton::detect_runtimes();
+            let plan = prepare_launch(game, settings, library, runtimes);
+            let plan = match plan {
+                Ok(plan) => plan,
+                Err(message) => {
+                    jobs.send(BackendEvent::LaunchFailed { game_id, message });
+                    return;
+                }
+            };
+            for (message, error) in plan.notices {
+                jobs.send(BackendEvent::Toast { message, error });
+            }
+            let started =
+                session::start_with_wrap(&plan.game, &plan.resolved, &plan.diagnostics, plan.wrap);
+            let session = match started {
+                Ok(session) => session,
+                Err(message) => {
+                    jobs.send(BackendEvent::LaunchFailed { game_id, message });
+                    return;
+                }
+            };
+            let label = plan.resolved.label();
+            let started_ts = session.started_ts;
+            let handle: SessionHandle = Arc::new(Mutex::new(session));
+            jobs.send(BackendEvent::SessionLaunched {
+                game_id: game_id.clone(),
+                label,
+                started_ts,
+                handle: Arc::clone(&handle),
+            });
+            monitor_session(jobs, game_id, handle);
+        });
+    }
+
+    /// Lance un jeu installé par Steam via `steam://launch/<appid>` et suit le
+    /// processus par son AppID pour compter la session.
+    pub fn launch_steam(&self, game_id: String, app_id: u32) {
+        if self.demo {
+            self.send(BackendEvent::LaunchFailed {
+                game_id,
+                message: "Le lancement est désactivé en mode démonstration.".to_string(),
+            });
+            return;
+        }
+        self.spawn(move |jobs| {
+            if let Err(message) = steamlib::launch(app_id) {
+                jobs.send(BackendEvent::LaunchFailed { game_id, message });
+                return;
+            }
+            let started_ts = config::now_ts();
+            jobs.send(BackendEvent::SteamLaunched {
+                game_id: game_id.clone(),
+                label: "Steam".to_string(),
+                started_ts,
+                app_id,
+            });
+            let launch_instant = Instant::now();
+            let mut first_seen: Option<Instant> = None;
+            let mut last_seen: Option<Instant> = None;
+            let mut next_check = Instant::now();
+            loop {
+                thread::sleep(Duration::from_millis(500));
+                let now = Instant::now();
+                if now >= next_check {
+                    next_check = now + Duration::from_secs(3);
+                    if steamlib::app_running(app_id) {
+                        first_seen.get_or_insert(now);
+                        last_seen = Some(now);
+                    }
+                }
+                let gone = last_seen.is_some_and(|last| last.elapsed() >= Duration::from_secs(15));
+                let never_started = first_seen.is_none()
+                    && now.duration_since(launch_instant) >= Duration::from_secs(120);
+                if gone || never_started {
+                    let secs = match (first_seen, last_seen) {
+                        (Some(first), Some(last)) => {
+                            last.saturating_duration_since(first).as_secs().max(1)
+                        }
+                        _ => 0,
+                    };
+                    if secs > 0 {
+                        jobs.send(BackendEvent::SessionEnded {
+                            game_id,
+                            secs,
+                            fps_avg: None,
+                            code: None,
+                        });
+                    } else {
+                        jobs.send(BackendEvent::SessionEnded {
+                            game_id,
+                            secs: 1,
+                            fps_avg: None,
+                            code: Some(-1),
+                        });
+                    }
+                    return;
+                }
+            }
+        });
+    }
+}
+
+fn monitor_session(jobs: Jobs, game_id: String, handle: SessionHandle) {
+    let mut last_secs = 0u64;
+    let mut last_stopping = false;
+    let mut heartbeat = Instant::now();
+    loop {
+        thread::sleep(Duration::from_millis(250));
+        let (ended, secs, stopping) = {
+            let mut session = handle.lock().unwrap();
+            if session.should_escalate() {
+                session::force_kill(&session);
+                session.escalated();
+            }
+            if let Ok(Some(status)) = session.child.try_wait() {
+                session.wrapper_status = Some(status);
+            }
+            let exited = session.wrapper_status.is_some();
+            let secs = session.started.elapsed().as_secs();
+            let stopping = session.stopping.is_some();
+            let ended = (exited && !session.group_alive()) || session.should_abandon();
+            (ended, secs, stopping)
+        };
+        if ended {
+            break;
+        }
+        if secs != last_secs || stopping != last_stopping {
+            last_secs = secs;
+            last_stopping = stopping;
+            jobs.send(BackendEvent::SessionTick {
+                game_id: game_id.clone(),
+                secs,
+                stopping,
+            });
+        }
+        if heartbeat.elapsed() >= Duration::from_secs(5) {
+            heartbeat = Instant::now();
+            let session = handle.lock().unwrap();
+            let active = session::ActiveSession {
+                version: 1,
+                game_id: game_id.clone(),
+                started_ts: session.started_ts,
+                updated_ts: config::now_ts(),
+                pid: session.pid,
+                wrapper_start: session.wrapper_start,
+                game_pid: session.game_pid,
+                game_start: session.game_start,
+                wrapped: session.wrapped,
+            };
+            let _ = session::write_active_session(&game_id, &active);
+        }
+    }
+    let (code, secs) = {
+        let session = handle.lock().unwrap();
+        (
+            session
+                .wrapper_status
+                .as_ref()
+                .and_then(std::process::ExitStatus::code),
+            session.started.elapsed().as_secs().max(1),
+        )
+    };
+    session::clear_active_session(&game_id);
+    let fps_avg = fps::finish_session(&game_id);
+    jobs.send(BackendEvent::SessionEnded {
+        game_id,
+        secs,
+        fps_avg,
+        code,
+    });
+}
+
+pub fn stop_session(handle: &SessionHandle) {
+    let mut session = handle.lock().unwrap();
+    if session.stopping.is_none() {
+        session::stop(&mut session);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Préparation du lancement
+// ---------------------------------------------------------------------------
+
+struct LaunchPlan {
+    game: Game,
+    resolved: proton::Resolved,
+    diagnostics: Vec<String>,
+    wrap: Option<ludusavi::WrapSpec>,
+    notices: Vec<(String, bool)>,
+}
+
+fn prepare_ludusavi(
+    game: &Game,
+    settings: &Settings,
+    notices: &mut Vec<(String, bool)>,
+) -> (Option<ludusavi::WrapSpec>, Vec<String>) {
+    let mut diagnostics = Vec::new();
+    let Some(save_root) = settings
+        .save_root
+        .as_deref()
+        .map(str::trim)
+        .filter(|root| !root.is_empty())
+        .map(|root| PathBuf::from(config::expand_tilde(root)))
+    else {
+        return (None, diagnostics);
+    };
+    let Some(executable) = ludusavi::installed() else {
+        notices.push((
+            "Ludusavi est absent : les sauvegardes ne seront pas gérées.".to_string(),
+            true,
+        ));
+        return (None, diagnostics);
+    };
+    let _ = std::fs::create_dir_all(&save_root);
+    let config_dir = ludusavi::config_dir();
+    if ludusavi::manifest_missing(&config_dir) {
+        diagnostics.push(
+            "Manifeste Ludusavi absent : pas de sauvegarde automatique tant qu'il n'est pas téléchargé."
+                .to_string(),
+        );
+    }
+    if let Err(error) = ludusavi::write_config(&config_dir, &save_root, game, settings) {
+        let line = format!("Ludusavi · configuration impossible : {error}");
+        diagnostics.push(line);
+        notices.push((format!("Configuration Ludusavi impossible : {error}"), true));
+        return (None, diagnostics);
+    }
+    (
+        Some(ludusavi::WrapSpec {
+            executable,
+            config_dir,
+            title: game.name.clone(),
+            pid_file: config::log_dir(&game.id).join("game.pid"),
+        }),
+        diagnostics,
+    )
+}
+
+fn epic_launch_parameters(game: &Game) -> Result<Vec<String>, String> {
+    let Some(installation) = game.active_installation() else {
+        return Ok(Vec::new());
+    };
+    if installation.provider != Some(Provider::Epic) {
+        return Ok(Vec::new());
+    }
+    let Some(app_name) = installation
+        .product_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+    else {
+        return Ok(Vec::new());
+    };
+    let legacy = installation
+        .path
+        .as_deref()
+        .filter(|path| !path.is_empty())
+        .map(|path| {
+            let path = PathBuf::from(path);
+            let executable = game.exe_path();
+            epic_bridge::LegacyInstall {
+                app_name: app_name.to_string(),
+                title: game.name.clone(),
+                install_path: path.clone(),
+                install_root: None,
+                install_exe: executable
+                    .is_absolute()
+                    .then_some(executable)
+                    .filter(|exe| exe.starts_with(&path)),
+                save_path: installation
+                    .save_path
+                    .as_deref()
+                    .filter(|value| !value.trim().is_empty())
+                    .map(|value| PathBuf::from(config::expand_tilde(value))),
+            }
+        });
+    let parameters = epic_bridge::launch_parameters(app_name, legacy.as_ref())?;
+    Ok(parameters
+        .game_parameters
+        .into_iter()
+        .chain(parameters.egl_parameters)
+        .collect())
+}
+
+fn prepare_launch(
+    game: Game,
+    settings: Settings,
+    library: Library,
+    runtimes: Vec<ProtonRuntime>,
+) -> Result<LaunchPlan, String> {
+    let mut game = game.effective(&settings);
+    game.normalize_installations();
+    if game.exe_missing() {
+        return Err(format!(
+            "{} : exécutable introuvable ({}).",
+            game.name,
+            if game.exe.trim().is_empty() {
+                "aucun chemin défini".to_string()
+            } else {
+                game.exe.clone()
+            }
+        ));
+    }
+    let mut diagnostics = Vec::new();
+    let mut notices = Vec::new();
+    let (store_parameters, epic_line) = match epic_launch_parameters(&game) {
+        Ok(parameters) => (parameters, None),
+        Err(error) => (
+            Vec::new(),
+            Some(format!(
+                "Paramètres Epic indisponibles : {}",
+                session::mask_epic_credentials(&error)
+            )),
+        ),
+    };
+    if let Some(line) = epic_line {
+        diagnostics.push(line);
+    }
+    let resolved = proton::resolve_with_parameters(&game, &settings, &runtimes, &store_parameters)?;
+    for warning in &resolved.warnings {
+        notices.push((warning.clone(), false));
+    }
+    let prefix = resolved
+        .prefix
+        .clone()
+        .unwrap_or_else(|| game.wine_prefix_path(&settings));
+    if let Some(prefix) = &resolved.prefix {
+        std::fs::create_dir_all(prefix).map_err(|error| format!("Préfixe Proton : {error}"))?;
+    }
+    diagnostics.extend(providers::connection_diagnostics(None, Some(&prefix)));
+    diagnostics.extend(session::run_pre_launch_script(&game));
+    let (wrap, ludusavi_lines) = prepare_ludusavi(&game, &settings, &mut notices);
+    diagnostics.extend(ludusavi_lines);
+    if settings.fps_overlay.enabled {
+        let _ = fps::prepare_log_dir(&game.id);
+    }
+    let _ = library;
+    Ok(LaunchPlan {
+        game,
+        resolved,
+        diagnostics,
+        wrap,
+        notices,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Synchronisation des boutiques
+// ---------------------------------------------------------------------------
+
+fn has_provider_cache(existing: &[ProviderGame], provider: Provider) -> bool {
+    existing.iter().any(|game| game.key.provider == provider)
+}
+
+pub fn sync_provider(
+    provider: Provider,
+    existing: &[ProviderGame],
+    credentials: &credentials::Credentials,
+) -> Result<Vec<ProviderGame>, String> {
+    let now = config::now_ts();
+    match provider {
+        Provider::Steam => {
+            Err("Les jeux Steam installés s'importent depuis la bibliothèque locale.".to_string())
+        }
+        Provider::Epic => {
+            if !epic_bridge::is_logged_in() {
+                return Err(
+                    "Compte Epic non connecté : connecte-le dans Paramètres → Boutiques & outils."
+                        .to_string(),
+                );
+            }
+            let owned = epic_bridge::sync_owned(now)?;
+            if owned.is_empty() && has_provider_cache(existing, Provider::Epic) {
+                return Ok(existing.to_vec());
+            }
+            let legacy: Vec<epic_bridge::LegacyInstall> = existing
+                .iter()
+                .filter_map(epic_bridge::LegacyInstall::from_game)
+                .collect();
+            epic_bridge::seed_installed(&legacy);
+            let installed = match epic_bridge::sync_installed(now) {
+                Ok(installed) => installed,
+                Err(_) => existing
+                    .iter()
+                    .filter(|game| {
+                        game.install_path.is_some()
+                            || !matches!(
+                                game.install_state,
+                                InstallState::Unknown | InstallState::NotInstalled
+                            )
+                    })
+                    .cloned()
+                    .collect(),
+            };
+            Ok(epic_bridge::merge_epic_with_verified_installs(
+                existing, &owned, &installed,
+            ))
+        }
+        Provider::Gog => {
+            let adapter = gog::GogAdapter::new(gog::auth_config_path());
+            let owned = adapter.sync_library(now)?;
+            if owned.is_empty() && has_provider_cache(existing, Provider::Gog) {
+                return Ok(existing.to_vec());
+            }
+            Ok(gog::merge_gog(existing, &owned))
+        }
+        Provider::Itch => {
+            let key = credentials
+                .itch_api_key
+                .as_deref()
+                .ok_or_else(|| "Ajoute une clé API itch.io dans Boutiques & outils.".to_string())?;
+            let owned = itch::library(key, now)?;
+            if owned.is_empty() {
+                return Ok(existing.to_vec());
+            }
+            Ok(itch::merge_itch(existing, &owned))
+        }
+    }
+}
+
+/// Fusionne le résultat d'une synchronisation sans perdre les autres boutiques
+/// ni les champs locaux modifiés pendant l'appel réseau.
+pub fn merge_provider_sync(
+    provider: Provider,
+    current: &[ProviderGame],
+    synced: Vec<ProviderGame>,
+) -> Vec<ProviderGame> {
+    let own_current: Vec<ProviderGame> = current
+        .iter()
+        .filter(|game| game.key.provider == provider)
+        .cloned()
+        .collect();
+    let own_synced: Vec<ProviderGame> = synced
+        .into_iter()
+        .filter(|game| game.key.provider == provider)
+        .collect();
+    let merged_own = match provider {
+        Provider::Gog => gog::merge_gog(&own_current, &own_synced),
+        Provider::Itch => itch::merge_itch(&own_current, &own_synced),
+        Provider::Epic => {
+            epic_bridge::merge_epic_with_verified_installs(&own_current, &own_synced, &[])
+        }
+        Provider::Steam => own_synced,
+    };
+    let mut next: Vec<ProviderGame> = current
+        .iter()
+        .filter(|game| game.key.provider != provider)
+        .cloned()
+        .collect();
+    let mut seen: HashSet<ProviderGameKey> = HashSet::new();
+    for game in merged_own {
+        if seen.insert(game.key.clone()) {
+            next.push(game);
+        }
+    }
+    for game in own_current {
+        if seen.insert(game.key.clone()) {
+            next.push(game);
+        }
+    }
+    next
+}
+
+// ---------------------------------------------------------------------------
+// Import Steam local
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Default)]
+pub struct SteamImportReport {
+    pub added: usize,
+    pub updated: usize,
+}
+
+/// Importe les jeux Steam installés dans la bibliothèque Quark et dans
+/// « Mes jeux », à partir des manifestes locaux uniquement.
+pub fn import_steam_installed(library: &mut Library) -> Result<SteamImportReport, String> {
+    let installed = steamlib::installed()?;
+    let playtimes = steamlib::playtimes();
+    let settings = library.settings.clone();
+    let mut report = SteamImportReport {
+        ..Default::default()
+    };
+    for candidate in &installed {
+        let product_id = candidate.app_id.to_string();
+        let install_path = candidate.dir.display().to_string();
+        let prefix = steamlib::compatdata_dir(&candidate.dir, candidate.app_id)
+            .map(|path| path.display().to_string());
+        let stats = playtimes.get(&candidate.app_id);
+        let existing = library.games.iter().position(|game| {
+            game.steam_app_id == Some(candidate.app_id)
+                || game.installations.iter().any(|installation| {
+                    installation.provider == Some(Provider::Steam)
+                        && installation.product_id.as_deref() == Some(product_id.as_str())
+                })
+        });
+        let game_id = if let Some(index) = existing {
+            let game = &mut library.games[index];
+            if let Some(stats) = stats {
+                let _ = steamlib::apply_playtime(game, stats);
+            }
+            game.steam_app_id = Some(candidate.app_id);
+            game.upsert_installation(quark::config::Installation {
+                id: format!("steam:{}", candidate.app_id),
+                provider: Some(Provider::Steam),
+                product_id: Some(product_id.clone()),
+                label: "Steam".to_string(),
+                path: Some(install_path.clone()),
+                prefix: prefix.clone(),
+                installed: true,
+                ..Default::default()
+            });
+            game.active_installation = Some(format!("steam:{}", candidate.app_id));
+            game.refresh_inherited(&settings);
+            report.updated += 1;
+            game.id.clone()
+        } else {
+            let mut game = Game::new(candidate.name.clone(), "");
+            game.steam_app_id = Some(candidate.app_id);
+            if let Some(stats) = stats {
+                let _ = steamlib::apply_playtime(&mut game, stats);
+            }
+            game.upsert_installation(quark::config::Installation {
+                id: format!("steam:{}", candidate.app_id),
+                provider: Some(Provider::Steam),
+                product_id: Some(product_id.clone()),
+                label: "Steam".to_string(),
+                path: Some(install_path.clone()),
+                prefix: prefix.clone(),
+                installed: true,
+                ..Default::default()
+            });
+            game.active_installation = Some(format!("steam:{}", candidate.app_id));
+            game.refresh_inherited(&settings);
+            let id = game.id.clone();
+            library.games.push(game);
+            report.added += 1;
+            id
+        };
+        let key = ProviderGameKey {
+            provider: Provider::Steam,
+            product_id: product_id.clone(),
+        };
+        let record = library
+            .provider_library
+            .games
+            .iter_mut()
+            .find(|game| game.key == key);
+        match record {
+            Some(record) => {
+                record.title = candidate.name.clone();
+                record.quark_game_id = Some(game_id);
+                record.install_root = Some(candidate.dir.clone());
+                record.install_path = Some(candidate.dir.clone());
+                record.install_state = InstallState::Installed;
+                record.owned = true;
+                record.last_synced = Some(config::now_ts());
+            }
+            None => {
+                library.provider_library.games.push(ProviderGame {
+                    key,
+                    title: candidate.name.clone(),
+                    owned: true,
+                    install_root: Some(candidate.dir.clone()),
+                    install_path: Some(candidate.dir.clone()),
+                    install_state: InstallState::Installed,
+                    quark_game_id: Some(game_id),
+                    capabilities: Default::default(),
+                    last_synced: Some(config::now_ts()),
+                    ..Default::default()
+                });
+            }
+        }
+    }
+    Ok(report)
+}
+
+// ---------------------------------------------------------------------------
+// Aide aux statistiques
+// ---------------------------------------------------------------------------
+
+pub fn provider_label(provider: Provider) -> &'static str {
+    match provider {
+        Provider::Steam => "Steam",
+        Provider::Epic => "Epic Games",
+        Provider::Gog => "GOG",
+        Provider::Itch => "itch.io",
+    }
+}
+
+pub fn provider_slug(provider: Provider) -> &'static str {
+    match provider {
+        Provider::Steam => "steam",
+        Provider::Epic => "epic",
+        Provider::Gog => "gog",
+        Provider::Itch => "itch",
+    }
+}
+
+pub fn provider_from_slug(slug: &str) -> Option<Provider> {
+    match slug {
+        "steam" => Some(Provider::Steam),
+        "epic" => Some(Provider::Epic),
+        "gog" => Some(Provider::Gog),
+        "itch" => Some(Provider::Itch),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn game(provider: Provider, id: &str, title: &str) -> ProviderGame {
+        ProviderGame {
+            key: ProviderGameKey {
+                provider,
+                product_id: id.into(),
+            },
+            title: title.into(),
+            ..ProviderGame::default()
+        }
+    }
+
+    #[test]
+    fn la_fusion_garde_les_autres_boutiques_et_les_champs_locaux() {
+        let epic = game(Provider::Epic, "epic-1", "Jeu Epic");
+        let gog_current = ProviderGame {
+            quark_game_id: Some("quark-1".into()),
+            custom_save_paths: vec![PathBuf::from("/saves/gog")],
+            ..game(Provider::Gog, "123", "Jeu GOG")
+        };
+        let gog_synced = ProviderGame {
+            owned: true,
+            ..game(Provider::Gog, "123", "Jeu GOG")
+        };
+        let merged = merge_provider_sync(
+            Provider::Gog,
+            &[epic.clone(), gog_current],
+            vec![epic.clone(), gog_synced],
+        );
+        assert!(merged.iter().any(|item| item.key == epic.key));
+        let gog = merged
+            .iter()
+            .find(|item| item.key.provider == Provider::Gog)
+            .expect("jeu GOG");
+        assert_eq!(gog.quark_game_id.as_deref(), Some("quark-1"));
+        assert_eq!(gog.custom_save_paths, vec![PathBuf::from("/saves/gog")]);
+    }
+
+    #[test]
+    fn les_identifiants_de_boutique_sont_stables() {
+        for provider in [
+            Provider::Steam,
+            Provider::Epic,
+            Provider::Gog,
+            Provider::Itch,
+        ] {
+            assert_eq!(provider_from_slug(provider_slug(provider)), Some(provider));
+        }
+        assert_eq!(provider_from_slug("inconnu"), None);
+    }
+}
