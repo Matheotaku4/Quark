@@ -86,9 +86,11 @@ QUARK_DEMO_THEME=dracula ./target/release/quark-native --render library /tmp/lib
 
 `./tools/visual-captures.sh` renders the full set into `artifacts/ui-shots/`;
 the `visual` workflow uploads the same captures as artifacts.
-`./tools/readme-screenshots.sh` selects ten of these views, re-encodes them
-without loss and writes the README gallery to `docs/screenshots/`. For
-interactions, run the app in a virtual X server
+`./tools/readme-screenshots.sh` selects twelve of these views, re-encodes them
+as 256-colour PNGs and writes the README gallery to `docs/screenshots/`. It downloads
+the demo Steam artwork with `tools/fetch-demo-art.sh` into `artifacts/steam/`
+(read by the app through `QUARK_DEMO_ART`) so the captures show real covers,
+banners and logos. For interactions, run the app in a virtual X server
 (`xvfb-run -s "-screen 0 1400x920x24"`) and use `xdotool`.
 
 ## Commit and release conventions

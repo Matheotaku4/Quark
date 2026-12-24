@@ -12,6 +12,11 @@ if [[ ! -x "$binary" ]]; then
 fi
 mkdir -p "$out"
 
+# Visuels Steam réels pour la démo s'ils sont présents (tools/fetch-demo-art.sh).
+if [[ -z "${QUARK_DEMO_ART:-}" && -d artifacts/steam ]]; then
+  export QUARK_DEMO_ART="$PWD/artifacts/steam"
+fi
+
 views=(
   home library library-grid mygames mygames-grid store detail detail-activity
   detail-launch detail-notes detail-log detail-news detail-saves detail-ach

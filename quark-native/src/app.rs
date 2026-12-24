@@ -3244,6 +3244,12 @@ pub fn game_hero_source(game: &Game) -> Option<String> {
         .map(|path| path.display().to_string())
 }
 
+pub fn game_logo_source(game: &Game) -> Option<String> {
+    game.artwork
+        .get(AssetKind::Logo)
+        .map(|path| path.display().to_string())
+}
+
 pub fn game_cover_source(game: &Game) -> Option<String> {
     game.artwork
         .get(AssetKind::Cover)

@@ -1,7 +1,7 @@
 //! Page d'accueil : bannière plein cadre et carrousels de jaquettes, comme la
 //! version Tauri.
 
-use super::{cover_art, game_accent, icon, tracked_text};
+use super::{cover_art, game_accent, hero_logo, icon, tracked_text};
 use crate::app::{App, human_secs, relative_time};
 use crate::gfx::{Color, Rect};
 use crate::i18n::{tf, tr};
@@ -125,16 +125,19 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
     let max_text_w = (hero.w * 0.62).max(320.0);
     let title_size = 46.0_f32;
     let title_y = hero.bottom() - 172.0;
+    let meta_y = title_y + 60.0;
+    if !hero_logo(ui, hero, text_x, hero.y + 10.0, meta_y, hero_game) {
+        ui.text_ellipsis(
+            Rect::new(text_x, title_y, max_text_w, title_size * 1.2),
+            0.0,
+            &hero_name,
+            title_size,
+            Weight::Bold,
+            Color::WHITE,
+        );
+    }
     ui.text_ellipsis(
-        Rect::new(text_x, title_y, max_text_w, title_size * 1.2),
-        0.0,
-        &hero_name,
-        title_size,
-        Weight::Bold,
-        Color::WHITE,
-    );
-    ui.text_ellipsis(
-        Rect::new(text_x, title_y + 60.0, max_text_w, 22.0),
+        Rect::new(text_x, meta_y, max_text_w, 22.0),
         0.0,
         &hero_meta,
         14.0,

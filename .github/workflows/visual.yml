@@ -30,6 +30,9 @@ jobs:
       - name: Compilation de l'application native
         run: cargo build --release --locked --manifest-path quark-native/Cargo.toml
 
+      - name: Visuels Steam de démonstration
+        run: ./tools/fetch-demo-art.sh artifacts/steam || echo "::warning::Visuels Steam indisponibles, captures procédurales."
+
       - name: Captures des écrans
         run: ./tools/visual-captures.sh quark-native/target/release/quark-native artifacts/ui-shots
 

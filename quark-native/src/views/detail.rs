@@ -194,26 +194,28 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
         bx += button_size + button_gap;
     }
 
-    // Titre, sous-titre puis bouton Jouer.
+    // Logo du jeu (ou titre en texte), sous-titre puis bouton Jouer.
     let left = hero.x + PAD;
     let title_y = hero.bottom() - 172.0;
     let title_size = 46.0_f32;
     let title = game.name.clone();
-    ui.text_ellipsis(
-        Rect::new(
-            left,
-            title_y,
-            (hero.w - PAD * 2.0).max(200.0),
-            title_size * 1.2,
-        ),
-        0.0,
-        &title,
-        title_size,
-        Weight::Bold,
-        Color::WHITE,
-    );
-
     let meta_y = title_y + 58.0;
+    if !super::hero_logo(ui, hero, left, back.bottom() + 12.0, meta_y, &game) {
+        ui.text_ellipsis(
+            Rect::new(
+                left,
+                title_y,
+                (hero.w - PAD * 2.0).max(200.0),
+                title_size * 1.2,
+            ),
+            0.0,
+            &title,
+            title_size,
+            Weight::Bold,
+            Color::WHITE,
+        );
+    }
+
     let running = app
         .running
         .get(&game_id)
@@ -726,7 +728,9 @@ fn tab_overview(ui: &mut Ui, app: &mut App, game: &Game, snap: &DetailSnap, area
         0.0
     };
     let art_h = 232.0;
-    let content_h = 78.0 + 16.0 + about_h + 22.0 + 28.0 + art_h + verify_h + 24.0 + 20.0;
+    let logo_card_h = 140.0;
+    let content_h =
+        78.0 + 16.0 + about_h + 22.0 + 28.0 + art_h + gap + logo_card_h + verify_h + 24.0 + 20.0;
     let top = ui.begin_scroll("detail.overview", area, content_h, &mut app.scroll_detail);
     let mut y = top;
 
@@ -958,7 +962,77 @@ fn tab_overview(ui: &mut Ui, app: &mut App, game: &Game, snap: &DetailSnap, area
     {
         app.clear_artwork(&game.id, AssetKind::Hero);
     }
-    let _ = gap;
+
+    // Logo (affiché dans les héros de l'accueil et de la fiche).
+    let logo_card = Rect::new(x, y + art_h + art_gap, width, logo_card_h);
+    card(ui, logo_card, 14.0);
+    let logo_thumb = Rect::new(
+        logo_card.x + 16.0,
+        logo_card.y + 16.0,
+        220.0,
+        logo_card_h - 32.0,
+    );
+    ui.canvas.fill_round_rect(logo_thumb, 10.0, theme.surface);
+    let logo_source = crate::app::game_logo_source(game);
+    if let Some(source) = logo_source.as_deref() {
+        let clip = push_clip_round(ui, logo_thumb, 10.0);
+        ui.logo(logo_thumb.inset(12.0), Some(source));
+        restore_clip(ui, clip);
+    } else {
+        ui.text_mid(logo_thumb, "—", 16.0, Weight::Medium, theme.text_faint);
+    }
+    let logo_text_x = logo_thumb.right() + 16.0;
+    ui.text(
+        tr("art.logo"),
+        logo_text_x,
+        logo_card.y + 20.0,
+        14.0,
+        Weight::Bold,
+        theme.text,
+    );
+    let logo_state = if logo_source.is_some() {
+        tr("detail.artworkPresent")
+    } else {
+        tr("detail.artworkGenerated")
+    };
+    let logo_state = logo_state.to_string();
+    let logo_text_w = (logo_card.right() - 16.0 - logo_text_x).max(80.0);
+    ui.text_ellipsis(
+        Rect::new(logo_text_x, logo_card.y + 44.0, logo_text_w, 18.0),
+        0.0,
+        &logo_state,
+        11.5,
+        Weight::Regular,
+        theme.text_dim,
+    );
+    let choose_w = (logo_text_w * 0.56).max(110.0);
+    if ui.button(
+        "detail.logo.choose",
+        Rect::new(logo_text_x, logo_card.y + 82.0, choose_w, 34.0),
+        if logo_source.is_some() {
+            tr("detail.changeLogo")
+        } else {
+            tr("detail.artworkPick")
+        },
+        ButtonStyle::Secondary,
+    ) {
+        app.open_artwork_picker(&game.id, AssetKind::Logo);
+    }
+    if logo_source.is_some()
+        && ui.button(
+            "detail.logo.clear",
+            Rect::new(
+                logo_text_x + choose_w + 8.0,
+                logo_card.y + 82.0,
+                (logo_text_w - choose_w - 8.0).max(90.0),
+                34.0,
+            ),
+            tr("detail.artworkClear"),
+            ButtonStyle::Ghost,
+        )
+    {
+        app.clear_artwork(&game.id, AssetKind::Logo);
+    }
     ui.end_scroll(area, content_h, app.scroll_detail);
 }
 

@@ -460,6 +460,24 @@ pub fn draw_art(
     }
 }
 
+/// Dessine une image (logo) en entier, sans recadrage, alignée en bas à gauche
+/// dans `rect`. Renvoie faux tant que l'image n'est pas disponible pour que
+/// l'appelant garde son titre en texte.
+pub fn draw_fit(images: &mut Images, canvas: &mut Canvas, rect: Rect, source: &str) -> bool {
+    let Some(pixmap) = images.image_for(source) else {
+        return false;
+    };
+    let iw = pixmap.width() as f32;
+    let ih = pixmap.height() as f32;
+    if iw <= 0.0 || ih <= 0.0 || rect.w <= 1.0 || rect.h <= 1.0 {
+        return false;
+    }
+    let scale = (rect.w / iw).min(rect.h / ih);
+    let target = Rect::new(rect.x, rect.bottom() - ih * scale, iw * scale, ih * scale);
+    canvas.draw_image(target, &pixmap, 0.0, 1.0);
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

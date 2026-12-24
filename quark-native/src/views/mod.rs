@@ -72,6 +72,31 @@ pub fn cover_art(ui: &mut Ui, rect: Rect, radius: f32, game: &Game, variant: Art
     ui.art(rect, radius, source.as_deref(), &game.name, variant);
 }
 
+/// Dessine le logo du jeu au-dessus de la ligne meta du héros, sans recadrage
+/// et clippé au héros. `top` borne le haut disponible (par exemple sous le
+/// bouton Retour). Renvoie faux si aucun logo n'est disponible : le titre
+/// texte sert alors de repli.
+pub fn hero_logo(ui: &mut Ui, hero: Rect, left: f32, top: f32, meta_y: f32, game: &Game) -> bool {
+    let Some(source) = crate::app::game_logo_source(game) else {
+        return false;
+    };
+    let scale = f32::from(quark::config::clamp_logo_scale(game.logo_scale)) / 100.0;
+    let bottom = meta_y - 10.0;
+    let available_h = bottom - top;
+    if available_h < 24.0 {
+        return false;
+    }
+    let logo_h = (130.0 * scale).min(available_h);
+    let pad = (left - hero.x).max(0.0);
+    let usable_w = (hero.w - pad * 2.0).max(120.0);
+    let logo_w = (usable_w * 0.6 * scale).clamp(160.0_f32.min(usable_w), usable_w);
+    let rect = Rect::new(left, bottom - logo_h, logo_w, logo_h);
+    let clip = push_clip_round(ui, hero, 0.0);
+    let drawn = ui.logo(rect, Some(&source));
+    restore_clip(ui, clip);
+    drawn
+}
+
 pub fn pill(ui: &mut Ui, x: f32, y: f32, text: &str, color: Color) -> f32 {
     ui.badge(x, y, text, color, color.alpha(36))
 }
