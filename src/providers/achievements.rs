@@ -227,6 +227,7 @@ fn download_icon(url: &str, folder: &Path, key: &str) -> Option<PathBuf> {
         return None;
     }
     let response = crate::artwork::http()
+        .ok()?
         .get(url)
         .timeout(std::time::Duration::from_secs(15))
         .send()
@@ -235,7 +236,7 @@ fn download_icon(url: &str, folder: &Path, key: &str) -> Option<PathBuf> {
         return None;
     }
     let bytes = crate::net::bytes(response, 4 * 1024 * 1024, "icône de succès").ok()?;
-    let image = image::load_from_memory(&bytes).ok()?.to_rgba8();
+    let image = crate::artwork::decode_bounded(&bytes).ok()?.to_rgba8();
     let (width, height) = (image.width().max(1), image.height().max(1));
     let scale = (96.0 / width.max(height) as f32).min(1.0);
     let (width, height) = (

@@ -43,7 +43,7 @@ pub(super) fn fill_igdb_metadata(game: &mut quark::config::Game, details: &igdb:
 
 fn igdb_cover(id: &str, cover: Option<&str>) -> Option<std::path::PathBuf> {
     let url = cover.filter(|url| !url.trim().is_empty())?;
-    let client = artwork::http();
+    let client = artwork::http().ok()?;
     match artwork::download_asset(&client, id, AssetKind::Cover, url) {
         Ok(path) => Some(path),
         Err(error) => {
@@ -74,7 +74,7 @@ pub(super) fn fill_rawg_metadata(
 
 fn rawg_cover(id: &str, background: Option<&str>) -> Option<std::path::PathBuf> {
     let url = background.filter(|url| !url.trim().is_empty())?;
-    let client = artwork::http();
+    let client = artwork::http().ok()?;
     match artwork::download_asset(&client, id, AssetKind::Cover, url) {
         Ok(path) => Some(path),
         Err(error) => {
@@ -104,7 +104,7 @@ pub async fn rawg_search(
         return Ok(Vec::new());
     }
     let hits =
-        tauri::async_runtime::spawn_blocking(move || rawg::search(&artwork::http(), &key, &query))
+        tauri::async_runtime::spawn_blocking(move || rawg::search(&artwork::http()?, &key, &query))
             .await
             .map_err(|error| error.to_string())??;
     Ok(hits
@@ -126,7 +126,7 @@ pub async fn game_link_rawg(
 ) -> Result<GameDto, String> {
     let key = lock(&state.library).settings.rawg_api_key.clone();
     let fetched =
-        tauri::async_runtime::spawn_blocking(move || rawg::game(&artwork::http(), &key, rawg_id))
+        tauri::async_runtime::spawn_blocking(move || rawg::game(&artwork::http()?, &key, rawg_id))
             .await
             .map_err(|error| error.to_string())??;
     let needs_cover = lock(&state.library)
@@ -172,7 +172,7 @@ pub async fn game_resolve_igdb(state: State<'_, AppState>, id: String) -> Result
         return Err("Ajoute un Client ID et un secret IGDB dans les paramètres.".to_string());
     }
     let found = tauri::async_runtime::spawn_blocking(move || {
-        igdb::resolve(&artwork::http(), &settings, &name)
+        igdb::resolve(&artwork::http()?, &settings, &name)
     })
     .await
     .map_err(|error| error.to_string())??;
@@ -260,7 +260,9 @@ pub async fn resolve_game_ids(state: State<'_, AppState>, id: String) -> Result<
     };
     let resolved = tauri::async_runtime::spawn_blocking(move || {
         let mut game = game;
-        resolve_ids_for_game(&artwork::http(), &settings, &mut game);
+        if let Ok(client) = artwork::http() {
+            resolve_ids_for_game(&client, &settings, &mut game);
+        }
         game
     })
     .await
@@ -322,7 +324,9 @@ pub async fn resolve_missing_ids(state: State<'_, AppState>) -> Result<Vec<GameD
     }
 
     let updated = tauri::async_runtime::spawn_blocking(move || {
-        let client = artwork::http();
+        let Ok(client) = artwork::http() else {
+            return Vec::new();
+        };
         let mut updated = Vec::new();
         for mut game in games {
             if resolve_ids_for_game(&client, &settings, &mut game) {
@@ -392,7 +396,7 @@ pub async fn game_metadata_fetch(
     let game_id = id.clone();
     let original = game.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
-        let client = artwork::http();
+        let client = artwork::http()?;
         let mut found = false;
         if igdb::configured(&settings) {
             let igdb_id = match game.igdb_id {

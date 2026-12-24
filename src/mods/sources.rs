@@ -114,7 +114,11 @@ pub(crate) fn pick_gamebanana_id(sources: &ModSources, _name: &str) -> String {
 
 /// Complète les identifiants de mods manquants sans bloquer l'onglet.
 pub fn resolve_sources_for(game: &Game, nexus_key: &str) -> ModSources {
-    let client = crate::net::public_client(Duration::from_secs(25), &crate::artwork::user_agent());
+    let Ok(client) =
+        crate::net::public_client(Duration::from_secs(25), &crate::artwork::user_agent())
+    else {
+        return game.mod_sources.clone();
+    };
     resolve_sources(&client, game, nexus_key)
 }
 

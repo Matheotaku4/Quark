@@ -59,7 +59,7 @@ pub async fn game_media(state: State<'_, AppState>, id: String) -> Result<MediaD
         )
     };
     let result = tauri::async_runtime::spawn_blocking(move || -> Result<MediaFetch, String> {
-        let client = artwork::http();
+        let client = artwork::http()?;
         if let Some(app_id) = steam_app_id {
             if let Ok(steam) = media::fetch(&client, app_id, &settings.language, &settings.country) {
                 if !steam.trailers.is_empty() || !steam.screenshots.is_empty() {

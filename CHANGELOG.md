@@ -3,6 +3,122 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [3.7.3] - 2026-12-24
+
+Version de maintenance : fiabilité des sauvegardes, des archives, des mises à
+jour et des sessions, sécurité des entrées, efficacité de l'interface et
+contrôles de maintenance partagés. Aucun gain de vitesse n'est annoncé : les
+mesures reproductibles servent de référence avant/après.
+
+### Fiabilité
+
+- **Sauvegardes cloud et instantanés.** Verrouillage par ressource pour
+  sérialiser synchronisations et restaurations ; les erreurs d'un fournisseur
+  sont conservées et affichées sans vider le cache local ; les instantanés
+  sont préparés dans un dossier de staging ignoré par le listing, leurs
+  métadonnées durables sont écrites puis le dossier est renommé atomiquement
+  vers son identifiant définitif ; une restauration refuse tout instantané non
+  vérifié ou altéré, vérifie la copie préparée et l'ancien état est restauré
+  en cas d'échec. Les restes d'une création interrompue sont nettoyés, les
+  marqueurs de purge et de restauration interrompus sont repris ou annulés
+  sans suppression hasardeuse, et le bouton Restaurer reste désactivé pour un
+  instantané non vérifié.
+- **Extraction d'archives et mods.** Extraction dans un dossier de staging,
+  contrôle des chemins et des tailles, publication atomique avec rollback,
+  annulation coopérative et nettoyage en cas d'archive corrompue ; les liens
+  symboliques nécessaires à Proton sont conservés sans permettre d'écrire
+  hors de la destination.
+- **Mises à jour.** Téléchargement dans des fichiers temporaires exclusifs
+  (`create_new`, droits `0600`) aux noms uniques ; signature, somme, archive et
+  version sont entièrement validées avant de toucher au binaire installé. Un
+  échec de relance restaure l'ancien binaire, les archives, signatures et
+  temporaires sont nettoyés, et une seule sauvegarde est conservée.
+- **Configuration et bibliothèque.** Lecture et écriture plafonnées à 64 Mio ;
+  avant toute migration, une copie de secours privée (`0600`) est vérifiée
+  octet par octet. Si elle échoue, la migration est entièrement annulée, y
+  compris les migrations d'onglet, de secrets et la réécriture des champs
+  hérités ; une sauvegarde ultérieure d'un ancien schéma refait d'abord une
+  copie vérifiée. Écritures atomiques avec `fsync` du fichier et du dossier ;
+  les champs
+  inconnus sont préservés là où c'est prévu ; une configuration illisible ou
+  tronquée passe en lecture seule et affiche un message clair sans divulguer
+  les secrets.
+- **Processus, sessions et Steam.** Identité des processus vérifiée sous Linux
+  par PID et heure de démarrage `/proc`, marqueurs et battement de cœur pour
+  distinguer une session active d'une session interrompue ; un démarrage ne
+  récupère ni ne supprime jamais le marqueur d'une session encore vivante, et
+  un groupe dont le chef a une autre heure de démarrage est traité comme un
+  PID réutilisé ; réservation du lancement Steam pour éviter les doubles
+  lancements.
+- **Fournisseurs et interface.** Une réponse vide ou une erreur réseau
+  n'efface plus la bibliothèque en cache et produit un avertissement
+  structuré ; les succès partiels Epic sont signalés. Les listes et
+  bibliothèques de boutiques restent cohérentes avec leurs installations.
+
+### Sécurité
+
+- **Images et ressources bornées.** Un décodeur partagé limite les images à
+  8192 px de côté, 64 Mio alloués et 64 Mio de fichier ; il est utilisé pour
+  les jaquettes, réalisations, imports et toute image distante avant
+  enregistrement ; les dimensions supérieures à 8192 px sont aussi refusées
+  par le filtre d'artwork. Le protocole d'assets Tauri plafonne les fichiers à
+  64 Mio et refuse les dossiers.
+- **Entrées et erreurs.** La construction du client HTTP renvoie désormais une
+  erreur au lieu de paniquer ; les `unwrap()` et `expect()` dangereux du code
+  de production sont supprimés ou remplacés par une propagation d'erreur. Des
+  tests locaux vérifient les réponses lentes, coupées, tronquées, trop
+  volumineuses ou invalides, les permissions refusées, les fichiers sources
+  absents et la non-divulgation de secrets factices dans les erreurs et
+  journaux.
+- **Extensions et thèmes.** Les extensions restent déclaratives : aucun code,
+  script ou HTML arbitraire n'est exécuté ; les thèmes ne fournissent que des
+  couleurs hexadécimales validées, appliquées comme variables CSS, et les
+  noms sont échappés à l'affichage.
+
+### Efficacité et mémoire
+
+- **Cache de l'interface.** Nouveau cache `QuarkCache` limité à 32 entrées par cache nommé,
+  durée de vie de 10 minutes, éviction LRU et invalidation aux changements de
+  bibliothèque (limite appliquée à chaque cache nommé) ; le rafraîchissement
+  périodique de 15 s ne redessine plus
+  l'interface que si l'état des jeux en cours change.
+- **Référence de performance.** `examples/bench_quark.rs` mesure chargement,
+  recherche, tri, sérialisation, persistance, instantanés, validation,
+  empreinte, extraction et lecture de succès sur une bibliothèque synthétique
+  reproductible, sans seuils machines.
+
+### Qualité, build et documentation
+
+- **MSRV vérifiée.** Le cœur est déclaré et vérifié avec Rust 1.89 ; les
+  dépendances Tauri 2.12 verrouillées exigent Rust 1.90, déclaré et vérifié
+  dans `quark-tauri/Cargo.toml`. La CI teste les deux versions.
+- **Contrôles partagés.** `tools/ci-rust-checks.sh` centralise formatage,
+  Clippy, tests Rust et interface pour `rust.yml` et `release.yml`, et ajoute
+  `--all-features` au Clippy du cœur.
+- **Architecture.** Les gros modules n'ont pas été découpés pendant cette
+  version de maintenance : la décision et les tailles sont documentées dans
+  `docs/verification/3.7.3/README.md`.
+- **Stabilité des tests.** Les tests qui partagent le cache global des flux de
+  recherche sont sérialisés par un verrou de test ; le test de cache ne peut
+  plus être vidé par un test voisin pendant son exécution.
+
+### Compatibilité
+
+- Les configurations, profils, bibliothèques et sauvegardes existants restent
+  lisibles ; les temporaires orphelins des versions précédentes sont nettoyés
+  au lancement ou lors de l'opération suivante.
+- Les versions minimales de compilation sont désormais Rust 1.89 pour le cœur
+  et Rust 1.90 pour l'interface Tauri.
+
+### Tests
+
+- 736 tests unitaires du cœur (5 ignorés), 2 tests `critical_flows`, 6 tests
+  `gog_cloud_e2e` avec le vrai binaire gogdl, 57 tests unitaires Tauri et
+  1 test de sécurité Tauri.
+- 143 tests JavaScript, dont le cache borné et les traductions ; Clippy,
+  Rustfmt, `cargo deny`, `check-version.sh` et `check-flatpak.sh` verts.
+  Résultats détaillés et limites dans `docs/verification/3.7.3/README.md`.
+
 ## [3.7.2] - 2026-12-23
 
 Version de fonctionnalités : overlay FPS personnalisable, FPS moyens par jeu

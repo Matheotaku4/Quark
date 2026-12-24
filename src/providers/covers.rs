@@ -128,7 +128,7 @@ fn download_as(url: &str, path: &Path, wide: bool) -> Result<PathBuf, String> {
     if !(url.starts_with("https://") || url.starts_with("http://")) {
         return Err("image de boutique sans adresse valide".to_string());
     }
-    let response = crate::artwork::http()
+    let response = crate::artwork::http()?
         .get(url)
         .timeout(Duration::from_secs(30))
         .send()
@@ -140,8 +140,8 @@ fn download_as(url: &str, path: &Path, wide: bool) -> Result<PathBuf, String> {
         ));
     }
     let bytes = crate::net::bytes(response, 12 * 1024 * 1024, "image de boutique")?;
-    let image =
-        image::load_from_memory(&bytes).map_err(|_| "image de boutique illisible".to_string())?;
+    let image = crate::artwork::decode_bounded(&bytes)
+        .map_err(|_| "image de boutique illisible".to_string())?;
     if image.width() < 96 || image.height() < 96 {
         return Err("image de boutique trop petite".to_string());
     }
@@ -298,7 +298,7 @@ pub fn steam_hero_url(app_id: &str) -> Option<String> {
 /// Cherche le jeu sur le catalogue Steam et renvoie la jaquette du meilleur
 /// titre. Aucune image n'est inventée si la recherche ne correspond pas.
 fn steam_fallback(title: &str) -> Option<(String, u32)> {
-    let client = crate::artwork::http();
+    let client = crate::artwork::http().ok()?;
     let items = crate::steam_store::search(&client, title, "english", "US").ok()?;
     let wanted = normalize(title);
     if wanted.is_empty() {

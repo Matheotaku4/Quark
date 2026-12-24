@@ -374,37 +374,45 @@ pub(crate) async fn start_game(
             emit_launch_failed(app, id, &game.name, "precheck", &message);
             return Err(message);
         }
+        // Réserve la session AVANT de demander le lancement à Steam : deux
+        // clics rapprochés ne peuvent pas ouvrir deux fois le même jeu.
+        let now = Instant::now();
+        {
+            let mut runs = lock(&state.steam_runs);
+            if runs.contains_key(id) {
+                return Err("Ce jeu est déjà en cours.".to_string());
+            }
+            runs.insert(
+                id.to_string(),
+                SteamRun {
+                    app_id,
+                    name: game.name.clone(),
+                    label: "Steam".to_string(),
+                    started: now,
+                    first_seen: None,
+                    first_seen_ts: None,
+                    last_seen: None,
+                    next_check: now,
+                    checkpoint: now,
+                    stopping: None,
+                    kill_sent: false,
+                },
+            );
+        }
         if let Err(error) = steamlib::launch(app_id) {
+            // Libère la réservation pour permettre un nouvel essai.
+            lock(&state.steam_runs).remove(id);
             emit_launch_failed(app, id, &game.name, "steam", &error);
             return Err(error);
         }
-        let now = Instant::now();
-        let mut runs = lock(&state.steam_runs);
-        if runs.contains_key(id) {
-            return Err("Ce jeu est déjà en cours.".to_string());
-        }
-        runs.insert(
-            id.to_string(),
-            SteamRun {
-                app_id,
-                name: game.name.clone(),
-                label: "Steam".to_string(),
-                started: now,
-                first_seen: None,
-                first_seen_ts: None,
-                last_seen: None,
-                next_check: now,
-                checkpoint: now,
-                stopping: None,
-                kill_sent: false,
-            },
-        );
-        drop(runs);
         let _ = app.emit(
             "quark://session-started",
             serde_json::json!({ "id": id, "label": "Steam" }),
         );
         return game_view(state, id);
+    }
+    if session::active_session_running(id) {
+        return Err("Ce jeu est déjà en cours.".to_string());
     }
     let pre_notices = match prelaunch_checks(&game, &settings) {
         Ok(notices) => notices,
@@ -467,11 +475,14 @@ pub(crate) async fn start_game(
         }
     };
     let label = resolved.label();
+    // Même horodatage que le marqueur de session et les points de contrôle :
+    // la récupération après fermeture brutale met à jour la même entrée.
+    let started_ts = session.started_ts;
     sessions.insert(
         id.to_string(),
         Running {
             session,
-            started_ts: config::now_ts(),
+            started_ts,
             label: label.clone(),
             name: game.name.clone(),
             checkpoint: std::time::Instant::now(),
@@ -520,9 +531,13 @@ pub fn stop_game(
     let run = runs
         .get_mut(&id)
         .ok_or_else(|| "Ce jeu n'est pas en cours.".to_string())?;
-    steamlib::stop_app(run.app_id)?;
     if run.stopping.is_none() {
+        steamlib::stop_app(run.app_id)?;
         run.stopping = Some(Instant::now());
+    } else {
+        // Arrêt déjà demandé : l'opération reste idempotente même si le jeu
+        // vient de disparaître entre deux appels.
+        let _ = steamlib::stop_app(run.app_id);
     }
     let dto = RunningDto {
         id: id.clone(),
@@ -544,11 +559,69 @@ struct EndedSteamRun {
     timed_out: bool,
 }
 
+/// Réécrit le marqueur de session active de chaque partie en cours (jeux
+/// locaux et jeux Steam suivis). Le marqueur porte l'identité des processus
+/// pour que la récupération au démarrage ne confonde jamais un PID réutilisé.
+fn write_session_heartbeats(state: &AppState) {
+    let now_ts = config::now_ts();
+    let mut markers: Vec<(String, session::ActiveSession)> = Vec::new();
+    {
+        let sessions = lock(&state.sessions);
+        for (id, run) in sessions.iter() {
+            markers.push((
+                id.clone(),
+                session::ActiveSession {
+                    version: 1,
+                    game_id: id.clone(),
+                    started_ts: run.started_ts,
+                    updated_ts: now_ts,
+                    pid: run.session.pid,
+                    wrapper_start: run.session.wrapper_start,
+                    game_pid: run.session.game_pid,
+                    game_start: run.session.game_start,
+                    wrapped: run.session.wrapped,
+                },
+            ));
+        }
+    }
+    {
+        let runs = lock(&state.steam_runs);
+        for (id, run) in runs.iter() {
+            if let Some(started_ts) = run.first_seen_ts {
+                markers.push((
+                    id.clone(),
+                    session::ActiveSession {
+                        version: 1,
+                        game_id: id.clone(),
+                        started_ts,
+                        updated_ts: now_ts,
+                        pid: 0,
+                        wrapper_start: None,
+                        game_pid: None,
+                        game_start: None,
+                        wrapped: false,
+                    },
+                ));
+            }
+        }
+    }
+    for (id, active) in markers {
+        if let Err(error) = session::write_active_session(&id, &active) {
+            eprintln!("[quark] marqueur de session non mis à jour ({id}) : {error}");
+        }
+    }
+}
+
 pub(crate) fn spawn_monitor(app: AppHandle) {
     std::thread::spawn(move || {
+        let mut last_heartbeat = Instant::now();
         loop {
             std::thread::sleep(Duration::from_millis(1000));
             let state = app.state::<AppState>();
+            if last_heartbeat.elapsed() >= session::ACTIVE_SESSION_HEARTBEAT {
+                last_heartbeat = Instant::now();
+                write_session_heartbeats(&state);
+            }
             let mut ended = Vec::new();
             let mut checkpoints: Vec<(String, i64, u64)> = Vec::new();
             let mut steam_ended: Vec<EndedSteamRun> = Vec::new();
@@ -579,6 +652,7 @@ pub(crate) fn spawn_monitor(app: AppHandle) {
                 }
                 for id in remove {
                     if let Some(run) = sessions.remove(&id) {
+                        session::clear_active_session(&id);
                         let fallback = run.session.wrapped
                             && run
                                 .session
@@ -643,6 +717,7 @@ pub(crate) fn spawn_monitor(app: AppHandle) {
                 }
                 for id in remove {
                     if let Some(run) = runs.remove(&id) {
+                        session::clear_active_session(&id);
                         let secs = match (run.first_seen, run.last_seen) {
                             (Some(first), Some(last)) => {
                                 last.saturating_duration_since(first).as_secs().max(1)
@@ -809,6 +884,7 @@ pub(crate) fn finalize_sessions(app: &AppHandle) {
     // lancement. Un arrêt de Quark ne doit pas tuer une partie Steam.
     let steam_runs: Vec<_> = lock(&state.steam_runs).drain().collect();
     for (id, run) in steam_runs {
+        session::clear_active_session(&id);
         let secs = run
             .first_seen
             .map(|first| first.elapsed().as_secs().max(1))
@@ -823,6 +899,7 @@ pub(crate) fn finalize_sessions(app: &AppHandle) {
     }
     let running: Vec<_> = lock(&state.sessions).drain().collect();
     for (id, mut run) in running {
+        session::clear_active_session(&id);
         // Quitter Quark ne doit pas laisser le jeu orphelin : on ferme le
         // préfixe et le groupe, puis on laisse un court délai au jeu pour
         // sortir avant le SIGKILL.

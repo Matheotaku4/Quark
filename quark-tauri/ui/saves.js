@@ -140,7 +140,7 @@ function svCloudSnapshotsMarkup(snapshots) {
           : "";
       return `<div class="sv-snapshot-row">
       <span class="svwhen"><b>${esc(svDate(snap.createdAt))}</b><small>${esc(filesLabel(snap.files))} · ${esc(svBytes(snap.bytes))}</small>${tag}<small class="path">${esc(snap.path || "")}</small></span>
-      <span class="svacts"><button class="btn sec sm" data-sv-snapshot-restore="${esc(snap.id)}">${esc(L("Restaurer", "Restore"))}</button></span>
+      <span class="svacts"><button class="btn sec sm" data-sv-snapshot-restore="${esc(snap.id)}" ${snap.verified === false ? "disabled" : ""}>${esc(L("Restaurer", "Restore"))}</button></span>
     </div>`;
     })
     .join("");

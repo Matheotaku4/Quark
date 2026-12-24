@@ -171,7 +171,7 @@ input[type=checkbox]{accent-color:var(--accent);width:15px;height:15px}
 .store{padding:26px 40px 60px;max-width:1440px}
 .sbar{display:flex;gap:10px}.sbar input{flex:1;height:42px}.sbar .btn{height:42px}
 .slead{margin:12px 0 0;color:var(--text-faint);font-size:13px}
-.sline{margin-top:12px;color:var(--text-faint);font-size:13px}.sline.err{color:var(--danger)}
+.sline{margin-top:12px;color:var(--text-faint);font-size:13px}.sline.err{color:var(--danger)}.sline.warn{color:#e7b416}
 .schips{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0 4px}.schips button{padding:6px 15px;border-radius:99px;color:var(--text-dim);box-shadow:inset 0 0 0 1px var(--border);font-size:13px}.schips button:hover{color:var(--text);background:var(--surface)}
 .sfeature{margin-top:20px}
 .shero{position:relative;height:340px;border-radius:18px;overflow:hidden;background:center/cover var(--surface);display:flex;align-items:flex-end;box-shadow:inset 0 0 0 1px var(--border)}

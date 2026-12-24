@@ -41,6 +41,11 @@ const html = QuarkHTML.html;
 const raw = QuarkHTML.raw;
 const cssColor = QuarkHTML.cssColor;
 const norm = (s) => String(s).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+const cacheStore = QuarkCache.create(() => app.cache);
+const cacheGet = (name, key) => cacheStore.get(name, key);
+const cachePut = (name, key, value, ttl) => cacheStore.put(name, key, value, ttl);
+const cacheHas = (name, key) => cacheStore.has(name, key);
+const cacheDelete = (name, key) => cacheStore.remove(name, key);
 const clearCaches = () => { app.cache = {}; };
 const locale = () => LOCALES[app.lang] || "fr-FR";
 function t(key, vars) {
@@ -129,7 +134,13 @@ const bytes = (n) => {
 };
 
 function setGame(g) { const i = app.data.games.findIndex((x) => x.id === g.id); i >= 0 ? (app.data.games[i] = g) : app.data.games.push(g); }
-function setRunning(list) { app.running = new Map(list.map((r) => [r.id, { ...r, at: Date.now() }])); }
+const runningSignature = (map) => Array.from(map.values()).map((r) => `${r.id}:${r.label ?? ""}:${r.stopping ? 1 : 0}`).sort().join("|");
+function setRunning(list) {
+  const previous = app.running instanceof Map ? runningSignature(app.running) : "";
+  const next = new Map(list.map((r) => [r.id, { ...r, at: Date.now() }]));
+  app.running = next;
+  return runningSignature(next) !== previous;
+}
 const BACKEND_I18N = {
   "Les succès sont disponibles pour les jeux de boutique installés.": "ach.storeOnly",
   "Ce jeu n'a pas d'AppID Steam.": "x.noSteamId",

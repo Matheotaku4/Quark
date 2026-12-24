@@ -49,11 +49,18 @@ pub(super) fn status(
 }
 
 pub(super) fn fetch_all(game: &Game, nexus_key: &str) -> Report {
-    let client = crate::net::public_client(Duration::from_secs(25), &crate::artwork::user_agent());
     let mut report = Report {
         fetched_at: now_ts(),
         ..Report::default()
     };
+    let client =
+        match crate::net::public_client(Duration::from_secs(25), &crate::artwork::user_agent()) {
+            Ok(client) => client,
+            Err(error) => {
+                report.errors.push(error);
+                return report;
+            }
+        };
 
     let community = if game.mod_sources.thunderstore.trim().is_empty() {
         known_thunderstore(&game.name)

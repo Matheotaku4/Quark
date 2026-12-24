@@ -148,7 +148,7 @@ pub async fn provider_tool_install(
         _ => return Err(format!("Outil inconnu : {tool}")),
     };
     let result = tauri::async_runtime::spawn_blocking(move || {
-        let client = quark::artwork::http();
+        let client = quark::artwork::http()?;
         let release = tools::latest_release(&client, managed)?;
         let asset = release.asset(managed)?;
         let dir = config::data_dir().join("tools");

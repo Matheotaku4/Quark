@@ -115,7 +115,8 @@ pub(crate) fn validate_request(request: &RequestSpec) -> Result<(), String> {
 }
 
 pub(crate) fn urlencode(value: &str) -> String {
-    let mut url = reqwest::Url::parse("https://example.invalid/").expect("adresse fixe");
+    // Invariant démontré : cette URL constante est une adresse absolue valide.
+    let mut url = reqwest::Url::parse("https://example.invalid/").expect("adresse fixe valide");
     url.query_pairs_mut().append_pair("q", value);
     url.query()
         .and_then(|query| query.strip_prefix("q="))
@@ -125,7 +126,7 @@ pub(crate) fn urlencode(value: &str) -> String {
 
 /// Client des recherches : chaque redirection est revalidée (HTTPS public
 /// uniquement) pour qu'un site ne puisse pas renvoyer vers le réseau local.
-pub(crate) fn public_http() -> reqwest::blocking::Client {
+pub(crate) fn public_http() -> Result<reqwest::blocking::Client, String> {
     crate::net::public_client(Duration::from_secs(25), &crate::artwork::user_agent())
 }
 
@@ -179,7 +180,7 @@ pub(crate) fn send_once(
     body: Option<&str>,
     encoding: ResponseEncoding,
 ) -> Result<(u16, String), String> {
-    let client = public_http();
+    let client = public_http()?;
     let mut builder = match method {
         HttpMethod::Get => client.get(url),
         HttpMethod::Post => client.post(url),

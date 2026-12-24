@@ -203,7 +203,7 @@ pub struct NewsDto {
 #[tauri::command]
 pub async fn fetch_news(app_id: u32, count: Option<usize>) -> Result<Vec<NewsDto>, String> {
     blocking(move || {
-        let items = news::fetch(&artwork::http(), app_id, count.unwrap_or(8))?;
+        let items = news::fetch(&artwork::http()?, app_id, count.unwrap_or(8))?;
         Ok(items
             .into_iter()
             .map(|item| NewsDto {
@@ -232,7 +232,7 @@ pub struct HltbDto {
 #[tauri::command]
 pub async fn fetch_hltb(title: String) -> Result<HltbDto, String> {
     blocking(move || {
-        let report = howlongtobeat::fetch(&artwork::http(), &title)?;
+        let report = howlongtobeat::fetch(&artwork::http()?, &title)?;
         Ok(HltbDto {
             url: report.url(),
             main: report.main,
@@ -257,7 +257,7 @@ pub struct ProtonDbDto {
 #[tauri::command]
 pub async fn fetch_protondb(app_id: u32) -> Result<ProtonDbDto, String> {
     blocking(move || {
-        let report = protondb::fetch(&artwork::http(), app_id)?;
+        let report = protondb::fetch(&artwork::http()?, app_id)?;
         let (r, g, b) = report.tier.color();
         Ok(ProtonDbDto {
             tier: report.tier.label().to_string(),

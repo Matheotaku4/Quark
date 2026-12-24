@@ -38,25 +38,8 @@ jobs:
       - name: Versions alignées
         run: ./tools/check-version.sh
 
-      - name: Format
-        run: |
-          cargo fmt --all --check
-          cargo fmt --manifest-path quark-tauri/Cargo.toml --check
-
-      - name: Clippy
-        run: |
-          cargo clippy --all-targets --locked -- -D warnings
-          cargo clippy --manifest-path quark-tauri/Cargo.toml --all-targets --locked -- -D warnings
-
-      - name: Tests
-        run: |
-          cargo test --locked
-          cargo test --manifest-path quark-tauri/Cargo.toml --locked
-
-      - name: Interface
-        run: |
-          for file in quark-tauri/ui/*.js; do node --check "$file"; done
-          node --test ui-tests/*.test.mjs
+      - name: Contrôles Rust et interface
+        run: ./tools/ci-rust-checks.sh
 
   build:
     needs: test

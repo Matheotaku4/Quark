@@ -284,23 +284,111 @@ pub struct Library {
     pub load_error: Option<String>,
 }
 
+/// Taille maximale acceptée pour `config.json`. Au-delà, le fichier est refusé
+/// sans être chargé en mémoire ni écrasé.
+pub const MAX_CONFIG_BYTES: u64 = 64 * 1024 * 1024;
+
+const CURRENT_SCHEMA: u32 = 2;
+
 /// Nom de secours unique : une nouvelle corruption ne doit jamais écraser la
 /// copie de la précédente.
-fn unique_corrupt_path(base: &str) -> PathBuf {
-    let dir = config_dir();
-    let stamp = now_ts();
-    for attempt in 0..100 {
-        let name = if attempt == 0 {
-            format!("{base}.corrompu-{stamp}")
+fn unique_backup_path(dir: &Path, base: &str) -> PathBuf {
+    for attempt in 1..=100 {
+        let name = if attempt == 1 {
+            base.to_string()
         } else {
-            format!("{base}.corrompu-{stamp}-{attempt}")
+            format!("{base}-{attempt}")
         };
         let path = dir.join(name);
         if !path.exists() {
             return path;
         }
     }
-    dir.join(format!("{base}.corrompu-{stamp}-{}", std::process::id()))
+    dir.join(format!("{base}-{}", std::process::id()))
+}
+
+fn files_equal(left: &Path, right: &Path) -> Result<bool, String> {
+    use std::io::Read as _;
+    let left_len = std::fs::metadata(left)
+        .map_err(|error| format!("métadonnées illisibles : {error}"))?
+        .len();
+    let right_len = std::fs::metadata(right)
+        .map_err(|error| format!("métadonnées illisibles : {error}"))?
+        .len();
+    if left_len != right_len {
+        return Ok(false);
+    }
+    let mut left_file =
+        std::fs::File::open(left).map_err(|error| format!("ouverture impossible : {error}"))?;
+    let mut right_file =
+        std::fs::File::open(right).map_err(|error| format!("ouverture impossible : {error}"))?;
+    let mut left_buf = [0u8; 16 * 1024];
+    let mut right_buf = [0u8; 16 * 1024];
+    loop {
+        let read_left = left_file
+            .read(&mut left_buf)
+            .map_err(|error| format!("lecture impossible : {error}"))?;
+        let read_right = right_file
+            .read(&mut right_buf)
+            .map_err(|error| format!("lecture impossible : {error}"))?;
+        if read_left != read_right {
+            return Ok(false);
+        }
+        if read_left == 0 {
+            return Ok(true);
+        }
+        if left_buf[..read_left] != right_buf[..read_right] {
+            return Ok(false);
+        }
+    }
+}
+
+/// Copie `source` dans un fichier temporaire exclusif, vérifie que la copie
+/// est identique octet pour octet, puis la publie sous un nom unique. Toute
+/// copie partielle, altérée ou non publiée est supprimée et signalée.
+fn backup_verified(source: &Path, dir: &Path, base: &str) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(dir)
+        .map_err(|error| format!("dossier de sauvegarde non créé : {error}"))?;
+    let destination = unique_backup_path(dir, base);
+    let temp = dir.join(format!(
+        ".backup-{}-{}.tmp",
+        std::process::id(),
+        crate::config::new_id()
+    ));
+    let result = (|| -> Result<(), String> {
+        let copied =
+            std::fs::copy(source, &temp).map_err(|error| format!("copie impossible : {error}"))?;
+        let source_len = std::fs::metadata(source)
+            .map_err(|error| format!("taille source illisible : {error}"))?
+            .len();
+        if copied != source_len {
+            return Err(format!(
+                "copie incomplète ({copied} octets sur {source_len})"
+            ));
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(0o600))
+                .map_err(|error| format!("droits de la sauvegarde non appliqués : {error}"))?;
+        }
+        if !files_equal(source, &temp)? {
+            return Err("copie altérée : contenu différent de l'original".to_string());
+        }
+        std::fs::rename(&temp, &destination)
+            .map_err(|error| format!("publication impossible : {error}"))?;
+        if let Ok(directory) = std::fs::File::open(dir) {
+            directory
+                .sync_all()
+                .map_err(|error| format!("synchronisation du dossier impossible : {error}"))?;
+        }
+        Ok(())
+    })();
+    if let Err(error) = result {
+        let _ = std::fs::remove_file(&temp);
+        return Err(error);
+    }
+    Ok(destination)
 }
 
 /// Recopie les clés API des réglages vers `credentials.json`. Une clé vidée
@@ -350,29 +438,62 @@ impl Library {
     }
 
     pub fn load() -> Self {
-        let path = config_path();
-        let text = match std::fs::read_to_string(&path) {
-            Ok(text) => text,
+        Self::load_from(&config_path(), &config_dir(), &credentials_path())
+    }
+
+    fn load_error_library(message: String) -> Self {
+        eprintln!("[quark] {message}");
+        Self {
+            load_error: Some(message),
+            ..Self::default()
+        }
+    }
+
+    /// Charge la configuration depuis `path`. Un fichier illisible, trop
+    /// volumineux ou invalide n'est jamais remplacé : la bibliothèque reste en
+    /// lecture seule et une copie vérifiée de l'original est conservée dans
+    /// `backup_dir` quand elle est possible.
+    pub(super) fn load_from(path: &Path, backup_dir: &Path, credentials_path: &Path) -> Self {
+        let metadata = match std::fs::metadata(path) {
+            Ok(metadata) => metadata,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 let mut library = Self::default();
                 library.settings.ui_language = detect_ui_language();
-                library.migrate_secrets();
+                library.migrate_secrets_at(credentials_path);
                 return library;
             }
             Err(error) => {
-                let message = format!(
+                return Self::load_error_library(format!(
                     "Bibliothèque illisible ({}) : {error}. Aucune sauvegarde ne sera faite pour ne pas écraser le fichier.",
                     path.display()
-                );
-                eprintln!("[quark] {message}");
-                return Self {
-                    load_error: Some(message),
-                    ..Self::default()
-                };
+                ));
             }
         };
-        match serde_json::from_str::<Library>(&text) {
+        if !metadata.is_file() {
+            return Self::load_error_library(format!(
+                "Bibliothèque illisible ({}) : le chemin n'est pas un fichier. Aucune sauvegarde ne sera faite pour ne pas écraser le fichier.",
+                path.display()
+            ));
+        }
+        if metadata.len() > MAX_CONFIG_BYTES {
+            return Self::load_error_library(format!(
+                "Bibliothèque trop volumineuse ({} octets, maximum {MAX_CONFIG_BYTES}) : {}. Le fichier original est conservé intact et aucune sauvegarde ne sera faite pour ne pas l'écraser.",
+                metadata.len(),
+                path.display()
+            ));
+        }
+        let bytes = match std::fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                return Self::load_error_library(format!(
+                    "Bibliothèque illisible ({}) : {error}. Aucune sauvegarde ne sera faite pour ne pas écraser le fichier.",
+                    path.display()
+                ));
+            }
+        };
+        match serde_json::from_slice::<Library>(&bytes) {
             Ok(mut lib) => {
+                let text = String::from_utf8_lossy(&bytes);
                 let legacy_fields = [
                     "saved_views",
                     "saved_views_seeded",
@@ -381,35 +502,35 @@ impl Library {
                 ]
                 .iter()
                 .any(|field| text.contains(&format!("\"{field}\"")));
-                lib.migrate_defaults();
-                lib.migrate_screenshot_tab();
-                lib.migrate_secrets();
-                if legacy_fields {
-                    // Réécrit tout de suite `config.json` sans les champs
-                    // retirés, au lieu d'attendre une modification quelconque.
-                    let _ = lib.save();
+                let migrated = lib.migrate_defaults_at(path, backup_dir);
+                if migrated {
+                    lib.migrate_screenshot_tab();
+                    lib.migrate_secrets_at(credentials_path);
+                    if legacy_fields {
+                        // Réécrit tout de suite `config.json` sans les champs
+                        // retirés, au lieu d'attendre une modification
+                        // quelconque. La sauvegarde de migration vérifiée
+                        // existe déjà.
+                        let _ = lib.save_to(path, credentials_path);
+                    }
                 }
                 lib
             }
             Err(error) => {
-                let backup = unique_corrupt_path("config.json");
-                let _ = std::fs::copy(&path, &backup);
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt;
-                    let _ =
-                        std::fs::set_permissions(&backup, std::fs::Permissions::from_mode(0o600));
-                }
-                let message = format!(
-                    "Bibliothèque illisible ({}) : {error}. Copie conservée dans {}. Aucune sauvegarde ne sera faite pour ne pas écraser le fichier.",
-                    path.display(),
-                    backup.display()
-                );
-                eprintln!("[quark] {message}");
-                Self {
-                    load_error: Some(message),
-                    ..Self::default()
-                }
+                let backup_note = match backup_verified(
+                    path,
+                    backup_dir,
+                    &format!("config.json.corrompu-{}", now_ts()),
+                ) {
+                    Ok(backup) => format!("Copie conservée dans {}.", backup.display()),
+                    Err(backup_error) => format!(
+                        "Copie de secours impossible ({backup_error}) : le fichier original est conservé intact."
+                    ),
+                };
+                Self::load_error_library(format!(
+                    "Bibliothèque illisible ({}) : {error}. {backup_note} Aucune sauvegarde ne sera faite pour ne pas écraser le fichier.",
+                    path.display()
+                ))
             }
         }
     }
@@ -433,13 +554,6 @@ impl Library {
             }
         }
         self.settings.screenshots_tab_added = true;
-    }
-
-    /// Déplace les anciens secrets de `config.json` vers `credentials.json`
-    /// (0600) puis recharge les secrets depuis ce fichier. Le fichier de
-    /// configuration ne les contient plus : ils sont ignorés à la sérialisation.
-    fn migrate_secrets(&mut self) {
-        self.migrate_secrets_at(&credentials_path());
     }
 
     /// Déplace les secrets hérités vers `credentials.json` sans jamais vider
@@ -513,10 +627,6 @@ impl Library {
         }
     }
 
-    fn sync_secrets(&self) -> Result<(), String> {
-        self.sync_secrets_at(&credentials_path())
-    }
-
     pub(super) fn sync_secrets_at(&self, path: &std::path::Path) -> Result<(), String> {
         let mut credentials = crate::providers::credentials::load(path)
             .map_err(|error| format!("identifiants locaux illisibles : {error}"))?;
@@ -531,15 +641,51 @@ impl Library {
     /// puis renommage atomique. Un chargement en erreur rend la sauvegarde
     /// impossible tant que l'utilisateur n'a pas réparé le fichier.
     pub fn save(&mut self) -> Result<(), String> {
+        self.save_to(&config_path(), &credentials_path())
+    }
+
+    pub(super) fn save_to(&mut self, path: &Path, credentials_path: &Path) -> Result<(), String> {
         if let Some(error) = &self.load_error {
             return Err(error.clone());
         }
+        let dir = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        // Une configuration encore dans un ancien schéma ne peut être écrite
+        // qu'après une copie de migration vérifiée : même si le chargement a
+        // reporté la migration (dossier de sauvegarde bloqué), une sauvegarde
+        // ultérieure ne doit jamais écraser l'original sans copie.
+        if self.settings.schema_version < CURRENT_SCHEMA && path.is_file() {
+            let base = format!(
+                "config.json.bak-{}-{}-{}",
+                env!("CARGO_PKG_VERSION"),
+                now_ts(),
+                new_id()
+            );
+            backup_verified(path, dir, &base).map_err(|error| {
+                format!(
+                    "sauvegarde de configuration impossible : copie de migration non vérifiée ({error})"
+                )
+            })?;
+        }
         self.migrate_installations();
-        self.sync_secrets()?;
-        std::fs::create_dir_all(config_dir()).map_err(|e| e.to_string())?;
+        self.sync_secrets_at(credentials_path)?;
         let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
-        let tmp = config_dir().join(format!(
-            "config.json.tmp-{}-{}-{}",
+        if text.len() as u64 > MAX_CONFIG_BYTES {
+            return Err(format!(
+                "configuration trop volumineuse ({} octets, maximum {MAX_CONFIG_BYTES}) : sauvegarde refusée pour ne pas créer un fichier illisible",
+                text.len()
+            ));
+        }
+        let file_name = path
+            .file_name()
+            .ok_or_else(|| "nom du fichier de configuration introuvable".to_string())?
+            .to_string_lossy()
+            .to_string();
+        let tmp = dir.join(format!(
+            ".{file_name}.tmp-{}-{}-{}",
             std::process::id(),
             now_ts(),
             new_id()
@@ -556,9 +702,12 @@ impl Library {
             let mut file = options.open(&tmp).map_err(|e| e.to_string())?;
             file.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
             file.sync_all().map_err(|e| e.to_string())?;
-            std::fs::rename(&tmp, config_path()).map_err(|e| e.to_string())?;
-            if let Ok(directory) = std::fs::File::open(config_dir()) {
-                let _ = directory.sync_all();
+            drop(file);
+            std::fs::rename(&tmp, path).map_err(|e| e.to_string())?;
+            if let Ok(directory) = std::fs::File::open(dir) {
+                directory.sync_all().map_err(|e| {
+                    format!("synchronisation du dossier de configuration impossible : {e}")
+                })?;
             }
             Ok(())
         })();
@@ -573,6 +722,29 @@ impl Library {
     /// verse une seule fois dans ceux qui n'en ont pas encore : le lancement
     /// des jeux existants ne change pas.
     pub fn migrate_defaults(&mut self) {
+        let _ = self.migrate_defaults_at(&config_path(), &config_dir());
+    }
+
+    /// Retourne `false` quand la sauvegarde vérifiée est impossible : aucune
+    /// mutation n'a alors eu lieu et les migrations suivantes doivent attendre.
+    pub(super) fn migrate_defaults_at(&mut self, config_file: &Path, backup_dir: &Path) -> bool {
+        // La sauvegarde de l'ancienne configuration est faite et vérifiée
+        // avant toute mutation. Si elle échoue, la migration entière attend
+        // le prochain chargement : rien n'est modifié à moitié.
+        if self.settings.schema_version < CURRENT_SCHEMA && config_file.is_file() {
+            let base = format!(
+                "config.json.bak-{}-{}-{}",
+                env!("CARGO_PKG_VERSION"),
+                now_ts(),
+                crate::config::new_id()
+            );
+            if let Err(error) = backup_verified(config_file, backup_dir, &base) {
+                eprintln!(
+                    "[quark] sauvegarde de configuration impossible ({error}) : migration reportée sans modification"
+                );
+                return false;
+            }
+        }
         self.settings.migrate_save_root();
         self.migrate_installations();
         // 2.2.3 a brièvement installé une extension officielle par défaut.
@@ -641,41 +813,15 @@ impl Library {
             self.settings.defaults_migrated = true;
         }
         self.migrate_inheritance();
+        true
     }
 
-    /// Passe les réglages de jeu au modèle d'héritage global → jeu.
-    ///
-    /// Une sauvegarde est écrite avant la première migration. Les valeurs qui
-    /// étaient égales au défaut global deviennent « héritées » ; les autres
-    /// restent personnalisées. Un jeu sans clé héritée garde exactement son
-    /// lancement précédent.
+    /// Passe les réglages de jeu au modèle d'héritage global → jeu. La
+    /// sauvegarde vérifiée est faite par `migrate_defaults_at` avant toute
+    /// mutation : ici on ne fait que basculer les drapeaux d'héritage.
     fn migrate_inheritance(&mut self) {
-        const CURRENT_SCHEMA: u32 = 2;
         if self.settings.schema_version >= CURRENT_SCHEMA {
             return;
-        }
-        let path = config_path();
-        if path.is_file() {
-            let backup = config_dir().join(format!(
-                "config.json.bak-{}-{}-{}",
-                env!("CARGO_PKG_VERSION"),
-                now_ts(),
-                crate::config::new_id()
-            ));
-            if let Err(error) = std::fs::copy(&path, &backup) {
-                // Sans sauvegarde de sécurité, la migration attends : elle sera
-                // retentee au prochain chargement sans rien modifier.
-                eprintln!(
-                    "[quark] sauvegarde de configuration impossible ({}) : {error}",
-                    backup.display()
-                );
-                return;
-            }
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                let _ = std::fs::set_permissions(&backup, std::fs::Permissions::from_mode(0o600));
-            }
         }
         let settings = self.settings.clone();
         for game in &mut self.games {
@@ -883,7 +1029,8 @@ impl Library {
                 continue;
             };
             let (key, label, color, rank) = match group_by {
-                GroupBy::None => unreachable!(),
+                // `GroupBy::None` est déjà traité par le retour anticipé ci-dessus.
+                GroupBy::None => continue,
                 GroupBy::Status => {
                     let rank = GameStatus::COLUMNS
                         .iter()

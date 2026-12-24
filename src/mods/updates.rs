@@ -14,10 +14,7 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 pub(super) fn mod_client() -> Result<Client, String> {
-    Ok(crate::net::public_client(
-        Duration::from_secs(25),
-        &crate::artwork::user_agent(),
-    ))
+    crate::net::public_client(Duration::from_secs(25), &crate::artwork::user_agent())
 }
 
 pub(super) fn normalize_version_number(value: &str) -> String {

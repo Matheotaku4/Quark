@@ -30,7 +30,7 @@ pub async fn artwork_fetch(
     let original = game.clone();
     let settings_for_job = settings.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
-        let client = artwork::http();
+        let client = artwork::http()?;
         let outcome = artwork::search(&client, &query, &settings_for_job);
         let mut hit = artwork::best_hit(&outcome, &query)
             .unwrap_or_else(|| artwork::SearchHit::from_game(&game));
@@ -245,7 +245,10 @@ fn fill_artwork_games(app: &AppHandle, ids: Vec<String>, emit: bool) -> Vec<Game
             continue;
         }
         let before = game.artwork.clone();
-        let client = artwork::http();
+        let Ok(client) = artwork::http() else {
+            eprintln!("[quark] client HTTP indisponible pour les illustrations");
+            break;
+        };
         if let Some(app_id) = game.steam_app_id {
             artwork::link_steam(&client, &mut game, app_id, &settings);
         }

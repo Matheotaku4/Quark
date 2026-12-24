@@ -21,7 +21,7 @@ pub fn user_agent() -> String {
     )
 }
 
-pub fn http() -> Client {
+pub fn http() -> Result<Client, String> {
     crate::net::public_client(Duration::from_secs(25), &user_agent())
 }
 
@@ -112,19 +112,27 @@ fn webp_size(bytes: &[u8]) -> Option<(u32, u32)> {
     }
 }
 
-/// Plafond du repli par décodage : au-delà, l'image est refusée sans allouer.
-const MAX_DECODED_SIDE: u32 = 8192;
-const MAX_DECODED_BYTES: u64 = 64 * 1024 * 1024;
+/// Plafonds de décodage : au-delà, l'image est refusée sans allouer de
+/// tampon RGBA géant. Une image 8192×8192 en RGBA dépasse déjà 256 Mio, donc
+/// la limite d'allocation est le garde-fou principal.
+pub const MAX_DECODED_SIDE: u32 = 8192;
+pub const MAX_DECODED_BYTES: u64 = 64 * 1024 * 1024;
+/// Taille maximale d'un fichier image local importé.
+pub const MAX_LOCAL_IMAGE_BYTES: u64 = 64 * 1024 * 1024;
 
-/// Dimensions réelles d'une image : lecture de l'en-tête, puis décodage borné
-/// quand le format n'y est pas reconnu.
-pub fn dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
-    if let Some(size) = image_size(bytes).or_else(|| webp_size(bytes)) {
-        return Some(size);
+/// Décode une image avec des limites strictes de dimensions et de mémoire.
+/// Tous les chemins qui décodent un fichier local ou distant passent par ici
+/// pour qu'un fichier compressé piégeux ne puisse pas faire exploser la RAM.
+pub fn decode_bounded(bytes: &[u8]) -> Result<image::DynamicImage, String> {
+    if bytes.len() as u64 > MAX_LOCAL_IMAGE_BYTES {
+        return Err(format!(
+            "image trop volumineuse ({} octets, maximum {MAX_LOCAL_IMAGE_BYTES})",
+            bytes.len()
+        ));
     }
     let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
-        .ok()?;
+        .map_err(|error| format!("image illisible : {error}"))?;
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(MAX_DECODED_SIDE);
     limits.max_image_height = Some(MAX_DECODED_SIDE);
@@ -132,6 +140,16 @@ pub fn dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     reader.limits(limits);
     reader
         .decode()
+        .map_err(|error| format!("image illisible : {error}"))
+}
+
+/// Dimensions réelles d'une image : lecture de l'en-tête, puis décodage borné
+/// quand le format n'y est pas reconnu.
+pub fn dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    if let Some(size) = image_size(bytes).or_else(|| webp_size(bytes)) {
+        return Some(size);
+    }
+    decode_bounded(bytes)
         .ok()
         .map(|image| (image.width(), image.height()))
 }
@@ -144,7 +162,7 @@ fn fits(kind: AssetKind, size: Option<(u32, u32)>) -> bool {
     // Une icône SteamGridDB peut être fournie en 16×16 : le seuil des autres
     // types la rejetterait.
     let minimum = if kind == AssetKind::Icon { 16 } else { 32 };
-    if w < minimum || h < minimum {
+    if w < minimum || h < minimum || w > MAX_DECODED_SIDE || h > MAX_DECODED_SIDE {
         return false;
     }
     let ratio = h as f32 / w as f32;
@@ -1194,6 +1212,10 @@ fn download_image(client: &Client, url: &str) -> Result<(Vec<u8>, &'static str),
     if bytes.len() < 64 {
         return Err("fichier vide".to_string());
     }
+    // Décode avec les mêmes limites que les fichiers locaux : une image
+    // distante n'est enregistrée que si elle est lisible et bornée en
+    // dimensions et en mémoire, avant que WebKit ne la décode à son tour.
+    decode_bounded(&bytes)?;
     Ok((bytes, ext))
 }
 
@@ -1201,8 +1223,18 @@ fn download_image(client: &Client, url: &str) -> Result<(Vec<u8>, &'static str),
 /// décodée (donc validée) puis réécrite en PNG, ce qui évite les fichiers
 /// concurrents et les extensions trompeuses.
 pub fn import_file(source: &Path, dir: &Path, kind: AssetKind) -> Result<PathBuf, String> {
+    let metadata = std::fs::metadata(source).map_err(|e| format!("lecture impossible : {e}"))?;
+    if !metadata.is_file() {
+        return Err("le chemin choisi n'est pas un fichier".to_string());
+    }
+    if metadata.len() > MAX_LOCAL_IMAGE_BYTES {
+        return Err(format!(
+            "image trop volumineuse ({} octets, maximum {MAX_LOCAL_IMAGE_BYTES})",
+            metadata.len()
+        ));
+    }
     let bytes = std::fs::read(source).map_err(|e| format!("lecture impossible : {e}"))?;
-    let decoded = image::load_from_memory(&bytes).map_err(|e| format!("image illisible : {e}"))?;
+    let decoded = decode_bounded(&bytes)?;
     if decoded.width() < 32 || decoded.height() < 32 {
         return Err(format!(
             "image trop petite ({}×{})",
@@ -1346,6 +1378,13 @@ mod icon_tests {
         assert!(fits(AssetKind::Cover, Some((600, 900))));
         assert!(!fits(AssetKind::Cover, Some((900, 600))));
         assert!(fits(AssetKind::Hero, Some((1920, 620))));
+        assert!(fits(AssetKind::Hero, Some((MAX_DECODED_SIDE, 4096))));
+        assert!(!fits(AssetKind::Hero, Some((MAX_DECODED_SIDE + 1, 4096))));
+        assert!(
+            !fits(AssetKind::Hero, Some((12000, 9000))),
+            "une image distante trop grande n'est jamais enregistrée"
+        );
+        assert!(!fits(AssetKind::Icon, Some((8193, 16))));
     }
 
     #[test]
@@ -1423,5 +1462,74 @@ mod icon_tests {
         assert_eq!(*calls.lock().unwrap(), 2);
         let again = probe_cached(&cache, &urls, |_| panic!("cache non utilisé"));
         assert_eq!(again.len(), 1);
+    }
+    #[test]
+    fn le_decodage_des_images_est_borne() {
+        // Image valide minuscule : décodage accepté.
+        let small = image::RgbaImage::from_pixel(4, 4, image::Rgba([10, 20, 30, 255]));
+        let mut small_png = Vec::new();
+        image::DynamicImage::ImageRgba8(small)
+            .write_to(
+                &mut std::io::Cursor::new(&mut small_png),
+                image::ImageFormat::Png,
+            )
+            .unwrap();
+        let decoded = decode_bounded(&small_png).unwrap();
+        assert_eq!((decoded.width(), decoded.height()), (4, 4));
+
+        // Image plus large que la limite : refusée avant allocation massive.
+        let wide = image::RgbaImage::new(MAX_DECODED_SIDE + 1, 1);
+        let mut wide_png = Vec::new();
+        image::DynamicImage::ImageRgba8(wide)
+            .write_to(
+                &mut std::io::Cursor::new(&mut wide_png),
+                image::ImageFormat::Png,
+            )
+            .unwrap();
+        let error = decode_bounded(&wide_png).unwrap_err();
+        assert!(error.contains("illisible"), "{error}");
+
+        // Contenu invalide : erreur gérée, pas de panique.
+        assert!(decode_bounded(b"pas une image").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn un_fichier_image_trop_volumineux_est_refuse_avant_lecture() {
+        let base = std::env::temp_dir().join(format!(
+            "quark-artwork-trop-gros-{}-{}",
+            std::process::id(),
+            crate::config::new_id()
+        ));
+        std::fs::create_dir_all(&base).unwrap();
+        let source = base.join("huge.png");
+        let file = std::fs::File::create(&source).unwrap();
+        file.set_len(MAX_LOCAL_IMAGE_BYTES + 1).unwrap();
+        drop(file);
+        let error = import_file(&source, &base.join("out"), AssetKind::Cover).unwrap_err();
+        assert!(error.contains("trop volumineuse"), "{error}");
+        assert!(!base.join("out/cover.png").exists());
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn un_fichier_source_absent_ou_un_dossier_est_refuse_proprement() {
+        let base = std::env::temp_dir().join(format!(
+            "quark-artwork-source-{}-{}",
+            std::process::id(),
+            crate::config::new_id()
+        ));
+        std::fs::create_dir_all(&base).unwrap();
+        let error = import_file(
+            &base.join("absent.png"),
+            &base.join("out"),
+            AssetKind::Cover,
+        )
+        .unwrap_err();
+        assert!(error.contains("lecture impossible"), "{error}");
+        let error = import_file(&base, &base.join("out"), AssetKind::Cover).unwrap_err();
+        assert!(error.contains("pas un fichier"), "{error}");
+        assert!(!base.join("out").exists());
+        let _ = std::fs::remove_dir_all(base);
     }
 }

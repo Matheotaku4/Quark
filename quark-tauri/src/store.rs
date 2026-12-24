@@ -176,7 +176,7 @@ pub async fn store_refresh(state: State<'_, AppState>) -> Result<StorePageDto, S
         )
     };
     tauri::async_runtime::spawn_blocking(move || {
-        let fetch = steam_store::fetch_all(&artwork::http(), &language, &country)?;
+        let fetch = steam_store::fetch_all(&artwork::http()?, &language, &country)?;
         let _ = steam_store::save_cache_atomic(&steam_store::cache_path(), &fetch.snapshot);
         Ok(page_dto(fetch.snapshot, &games, fetch.popular_error))
     })
@@ -197,7 +197,7 @@ pub async fn store_search(
         )
     };
     tauri::async_runtime::spawn_blocking(move || {
-        steam_store::search(&artwork::http(), query.trim(), &language, &country)
+        steam_store::search(&artwork::http()?, query.trim(), &language, &country)
             .map(|items| items.into_iter().map(item_dto).collect())
     })
     .await

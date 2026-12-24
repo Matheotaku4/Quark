@@ -24,25 +24,24 @@ repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
 | **First launch** | **Home** |
 | ![Welcome guide](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/onboarding-en.png) | ![Quark home](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/home-en.png) |
 
-## What's new in 3.7.2
+## What's new in 3.7.3
 
-- **Customizable FPS overlay.** A small FPS-only MangoHud counter is enabled by
-  default for games launched by Quark through MangoHud's implicit Vulkan layer
-  (Proton/umu and native Vulkan games; native OpenGL and wined3d need the
-  `mangohud` wrapper). It matches Steam's counter size (16 px, green, no
-  background, top-left) and toggles with F8. Toggle key, position, font size,
-  color and background opacity are set in **Settings → Game defaults → FPS
-  overlay**. Per-game MangoHud options keep their HUD, and manual `MANGOHUD*`
-  variables are never overwritten.
-- **Average FPS in Overview.** Each session's MangoHud log is summarized when
-  the game exits and deleted. The game's Overview shows **Average FPS**, the
-  duration-weighted average of its measured sessions.
-- **Library footer.** **Sort by** and **Group by** now have the same size with
-  the **+** button centered between them. Click to open a list, or hold the
-  press and release on an option to select it; arrow keys, Enter, Space and
-  Escape also work.
-- **Compatible with 3.7.2.** Existing settings, sessions, profiles and saves
-  keep working; `fps_overlay` and `fps_avg` are optional in saved data.
+- **Reliable saves and updates.** Cloud save operations are locked per
+  resource, snapshots and archives are staged and published atomically, and
+  updates are fully validated before the binary is replaced. Failed operations
+  roll back and clean up temporary files.
+- **Safe configuration.** Configuration is capped at 64 MiB and migrated only
+  after a private backup is verified byte for byte, including legacy fields and
+  secrets. Unreadable files switch to read-only with a clear banner.
+- **Session recovery.** PID identity checks with `/proc` start time, markers
+  and a heartbeat recover interrupted sessions without double counting, keep
+  live sessions intact and avoid killing an unrelated process.
+- **Bounded resources.** Image decoding is limited by dimensions, memory and
+  file size for local and remote images; asset responses cap at 64 MiB; each
+  named interface cache keeps at most 32 entries.
+- **Compatible with 3.7.3.** Existing settings, sessions, profiles and saves
+  keep working. The core builds with Rust 1.89; the Tauri interface needs
+  Rust 1.90.
 
 ## Where to start
 

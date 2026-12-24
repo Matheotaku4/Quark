@@ -12,7 +12,7 @@
 use super::epic_bridge::{self, CloudDirection};
 use super::model::{Provider, ProviderGame};
 use super::runner;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
 const CLOUD_TIMEOUT: Duration = Duration::from_secs(10 * 60);
@@ -69,13 +69,36 @@ fn snapshot_root_in(data_dir: &Path, game_id: &str) -> Result<PathBuf, String> {
 
 /// Copie le dossier de sauvegarde local dans un instantané horodaté avant de
 /// résoudre un conflit cloud. Le dossier d'origine n'est jamais modifié.
+/// Empreinte (nombre de fichiers, octets, SHA-256) d'un dossier de sauvegarde.
+/// Une erreur de lecture est propagée : aucun digest partiel n'est retourné.
+pub fn snapshot_digest_of(root: &Path) -> Result<(u64, u64, String), String> {
+    snapshot_digest(root)
+}
+
 pub fn snapshot_save_folder(save_path: &Path, game_id: &str) -> Result<PathBuf, String> {
     snapshot_save_folder_in(&crate::config::data_dir(), save_path, game_id)
 }
 
-/// Réserve un dossier d'instantané neuf : deux instantanés dans la même
-/// seconde ne doivent pas se mélanger.
-fn unique_snapshot_dir(parent: &Path) -> Result<PathBuf, String> {
+/// Crée un dossier de préparation ignoré par le listing : l'instantané
+/// définitif n'apparaît qu'après copie complète et métadonnées durables.
+fn snapshot_stage_dir(parent: &Path) -> Result<PathBuf, String> {
+    for _ in 0..100 {
+        let candidate = parent.join(format!(
+            ".staging-{}-{}",
+            std::process::id(),
+            crate::config::new_id()
+        ));
+        match std::fs::create_dir(&candidate) {
+            Ok(()) => return Ok(candidate),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(_) => return Err("préparation de l'instantané impossible".to_string()),
+        }
+    }
+    Err("préparation de l'instantané impossible".to_string())
+}
+
+/// Choisit un identifiant daté libre sans créer le dossier définitif.
+fn next_snapshot_id(data_dir: &Path, game_id: &str, parent: &Path) -> Result<String, String> {
     let stamp = crate::config::now_ts().to_string();
     for attempt in 1..=100 {
         let name = if attempt == 1 {
@@ -83,14 +106,111 @@ fn unique_snapshot_dir(parent: &Path) -> Result<PathBuf, String> {
         } else {
             format!("{stamp}-{attempt}")
         };
-        let candidate = parent.join(name);
-        match std::fs::create_dir(&candidate) {
-            Ok(()) => return Ok(candidate),
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(_) => return Err("création de l'instantané impossible".to_string()),
+        let meta = snapshot_meta_path(data_dir, game_id, &name)?;
+        if !parent.join(&name).exists() && !meta.exists() {
+            return Ok(name);
         }
     }
     Err("création de l'instantané impossible".to_string())
+}
+
+/// Nettoie les restes d'une création interrompue : dossiers de préparation et
+/// métadonnées orphelines quand aucune purge ni corbeille n'attend une
+/// récupération. Un instantané sans dossier et sans corbeille n'a jamais été
+/// publié ; son retrait ne perd aucune sauvegarde.
+fn cleanup_snapshot_leftovers(data_dir: &Path, game_id: &str, parent: &Path) {
+    let Ok(entries) = std::fs::read_dir(parent) else {
+        return;
+    };
+    let mut published = std::collections::HashSet::new();
+    let mut trash_pending = false;
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        let kind = match entry.file_type() {
+            Ok(kind) => kind,
+            Err(_) => continue,
+        };
+        if name.starts_with(".staging-") {
+            if kind.is_dir() {
+                let _ = std::fs::remove_dir_all(entry.path());
+            } else if kind.is_file() || kind.is_symlink() {
+                let _ = std::fs::remove_file(entry.path());
+            }
+            continue;
+        }
+        if name.starts_with(".trash-") {
+            trash_pending = true;
+            continue;
+        }
+        if kind.is_dir() && valid_snapshot_id(&name) {
+            published.insert(name);
+        }
+    }
+    let Ok(meta_dir) = snapshot_meta_dir(data_dir, game_id) else {
+        return;
+    };
+    let Ok(meta_entries) = std::fs::read_dir(&meta_dir) else {
+        return;
+    };
+    let retention_pending = trash_pending
+        || retention_plan_path(parent).exists()
+        || retention_done_path(parent).exists();
+    for entry in meta_entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        let path = entry.path();
+        if name.starts_with('.') && name.ends_with(".tmp") {
+            let _ = std::fs::remove_file(path);
+            continue;
+        }
+        if retention_pending {
+            continue;
+        }
+        let Some(id) = name.strip_suffix(".json") else {
+            continue;
+        };
+        if valid_snapshot_id(id) && !published.contains(id) {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+fn sync_directory(path: &Path) {
+    if let Ok(directory) = std::fs::File::open(path) {
+        let _ = directory.sync_all();
+    }
+}
+
+/// Publie un instantané préparé : empreinte, métadonnées durables puis
+/// renommage atomique du dossier de préparation vers son identifiant définitif.
+fn publish_staged_snapshot(
+    data_dir: &Path,
+    game_id: &str,
+    parent: &Path,
+    stage: &Path,
+    reason: &str,
+    protected: bool,
+) -> Result<PathBuf, String> {
+    let (files, bytes, digest) = snapshot_digest(stage)?;
+    let id = next_snapshot_id(data_dir, game_id, parent)?;
+    let meta = SnapshotMeta {
+        version: 1,
+        created_at: crate::config::now_ts(),
+        reason: reason.to_string(),
+        protected,
+        files,
+        bytes,
+        digest,
+    };
+    write_snapshot_meta(data_dir, game_id, &id, &meta)?;
+    let destination = parent.join(&id);
+    if std::fs::rename(stage, &destination).is_err() {
+        if let Ok(meta_path) = snapshot_meta_path(data_dir, game_id, &id) {
+            let _ = std::fs::remove_file(meta_path);
+        }
+        return Err("publication de l'instantané impossible".to_string());
+    }
+    sync_directory(parent);
+    Ok(destination)
 }
 
 /// Métadonnées d'intégrité d'un instantané. Elles vivent hors du dossier de
@@ -114,17 +234,65 @@ fn snapshot_meta_path(data_dir: &Path, game_id: &str, id: &str) -> Result<PathBu
     Ok(snapshot_meta_dir(data_dir, game_id)?.join(format!("{id}.json")))
 }
 
+/// Lecture d'un dossier avec un point d'injection réservé aux tests : une
+/// erreur de parcours ne dépend ainsi ni des permissions ni du système.
+fn read_dir_checked(path: &Path) -> std::io::Result<std::fs::ReadDir> {
+    #[cfg(test)]
+    {
+        let simulated = fail_read_dir_path().is_some_and(|failing| failing == path);
+        if simulated {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "lecture refusée (simulation de test)",
+            ));
+        }
+    }
+    std::fs::read_dir(path)
+}
+
+#[cfg(test)]
+thread_local! {
+    static FAIL_READ_DIR: std::cell::RefCell<Option<PathBuf>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn fail_read_dir_path() -> Option<PathBuf> {
+    FAIL_READ_DIR.with(|slot| slot.borrow().clone())
+}
+
+/// Fait échouer `read_dir_checked` pour ce dossier sur le thread courant,
+/// jusqu'au retrait du garde : aucun test voisin n'est affecté.
+#[cfg(test)]
+struct ReadDirFailureGuard;
+
+#[cfg(test)]
+impl Drop for ReadDirFailureGuard {
+    fn drop(&mut self) {
+        FAIL_READ_DIR.with(|slot| *slot.borrow_mut() = None);
+    }
+}
+
+#[cfg(test)]
+fn fail_read_dir(path: &Path) -> ReadDirFailureGuard {
+    FAIL_READ_DIR.with(|slot| *slot.borrow_mut() = Some(path.to_path_buf()));
+    ReadDirFailureGuard
+}
+
 /// Calcule l'empreinte d'un dossier d'instantané : chemins triés, tailles et
-/// contenu. Les liens symboliques sont ignorés.
+/// contenu. Les liens symboliques sont ignorés. Une erreur de parcours ou de
+/// lecture échoue l'opération : aucun digest n'est produit sur un inventaire
+/// incomplet.
 fn snapshot_digest(root: &Path) -> Result<(u64, u64, String), String> {
     fn walk(
         root: &Path,
         current: &Path,
         entries: &mut Vec<(String, std::path::PathBuf)>,
     ) -> Result<(), String> {
-        let read = std::fs::read_dir(current)
+        let read = read_dir_checked(current)
             .map_err(|_| "instantané de sauvegarde illisible".to_string())?;
-        for entry in read.flatten() {
+        for entry in read {
+            let entry = entry.map_err(|_| "instantané de sauvegarde illisible".to_string())?;
             let kind = entry
                 .file_type()
                 .map_err(|_| "instantané de sauvegarde illisible".to_string())?;
@@ -196,14 +364,39 @@ fn write_snapshot_meta(
         .ok_or_else(|| "métadonnées d'instantané sans dossier".to_string())?;
     std::fs::create_dir_all(parent)
         .map_err(|_| "métadonnées d'instantané non créées".to_string())?;
+    use std::io::Write as _;
     let bytes = serde_json::to_vec_pretty(meta)
         .map_err(|_| "métadonnées d'instantané non encodées".to_string())?;
     let temp = parent.join(format!(".{id}.{}.tmp", crate::config::new_id()));
-    if std::fs::write(&temp, bytes).is_err() || std::fs::rename(&temp, &path).is_err() {
+    let result = (|| -> Result<(), String> {
+        let mut options = std::fs::OpenOptions::new();
+        options.create_new(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options
+            .open(&temp)
+            .map_err(|_| "métadonnées d'instantané non écrites".to_string())?;
+        file.write_all(&bytes)
+            .map_err(|_| "métadonnées d'instantané non écrites".to_string())?;
+        file.sync_all()
+            .map_err(|_| "métadonnées d'instantané non écrites".to_string())?;
+        drop(file);
+        std::fs::rename(&temp, &path)
+            .map_err(|_| "métadonnées d'instantané non publiées".to_string())?;
+        if let Ok(directory) = std::fs::File::open(parent) {
+            directory
+                .sync_all()
+                .map_err(|_| "métadonnées d'instantané non synchronisées".to_string())?;
+        }
+        Ok(())
+    })();
+    if result.is_err() {
         let _ = std::fs::remove_file(&temp);
-        return Err("métadonnées d'instantané non écrites".to_string());
     }
-    Ok(())
+    result
 }
 
 fn read_snapshot_meta(data_dir: &Path, game_id: &str, id: &str) -> Option<SnapshotMeta> {
@@ -243,40 +436,41 @@ fn snapshot_save_folder_in_with(
     if !save_path.is_absolute() || !save_path.is_dir() {
         return Err("dossier de sauvegarde local introuvable".to_string());
     }
+    let keys = vec![path_lock_key(save_path), store_lock_key(data_dir, game_id)?];
+    let _guard = acquire_resource_locks(&keys, Some(LOCK_WAIT))?;
+    snapshot_save_folder_in_with_locked(data_dir, save_path, game_id, reason, protected, exclude)
+}
+
+/// Variante sans acquisition de verrou : l'appelant tient déjà le dossier de
+/// sauvegarde et le magasin d'instantanés du jeu.
+fn snapshot_save_folder_in_with_locked(
+    data_dir: &Path,
+    save_path: &Path,
+    game_id: &str,
+    reason: &str,
+    protected: bool,
+    exclude: Option<&str>,
+) -> Result<PathBuf, String> {
+    if !save_path.is_absolute() || !save_path.is_dir() {
+        return Err("dossier de sauvegarde local introuvable".to_string());
+    }
     let parent = snapshot_root_in(data_dir, game_id)?;
     std::fs::create_dir_all(&parent)
         .map_err(|_| "création de l'instantané impossible".to_string())?;
-    let root = unique_snapshot_dir(&parent)?;
-    if let Err(error) = copy_directory(save_path, &root) {
-        let _ = std::fs::remove_dir_all(&root);
+    cleanup_snapshot_leftovers(data_dir, game_id, &parent);
+    let stage = snapshot_stage_dir(&parent)?;
+    if let Err(error) = copy_directory(save_path, &stage) {
+        let _ = std::fs::remove_dir_all(&stage);
         return Err(error);
     }
-    let id = root
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or_default()
-        .to_string();
-    let result = (|| -> Result<(), String> {
-        let (files, bytes, digest) = snapshot_digest(&root)?;
-        write_snapshot_meta(
-            data_dir,
-            game_id,
-            &id,
-            &SnapshotMeta {
-                version: 1,
-                created_at: crate::config::now_ts(),
-                reason: reason.to_string(),
-                protected,
-                files,
-                bytes,
-                digest,
-            },
-        )
-    })();
-    if let Err(error) = result {
-        let _ = std::fs::remove_dir_all(&root);
-        return Err(error);
-    }
+    let root = match publish_staged_snapshot(data_dir, game_id, &parent, &stage, reason, protected)
+    {
+        Ok(root) => root,
+        Err(error) => {
+            let _ = std::fs::remove_dir_all(&stage);
+            return Err(error);
+        }
+    };
     let _ = prune_snapshots_with_defaults_keeping(data_dir, game_id, exclude);
     Ok(root)
 }
@@ -324,45 +518,30 @@ fn import_snapshot_in(data_dir: &Path, game_id: &str, source: &Path) -> Result<P
             return Err("instantané source invalide".to_string());
         }
     }
+    let keys = vec![store_lock_key(data_dir, game_id)?];
+    let _guard = acquire_resource_locks(&keys, Some(LOCK_WAIT))?;
     std::fs::create_dir_all(&parent)
         .map_err(|_| "création de l'instantané impossible".to_string())?;
-    let destination = unique_snapshot_dir(&parent)?;
-    if let Err(error) = copy_directory(&canonical, &destination) {
-        let _ = std::fs::remove_dir_all(&destination);
+    cleanup_snapshot_leftovers(data_dir, game_id, &parent);
+    let stage = snapshot_stage_dir(&parent)?;
+    if let Err(error) = copy_directory(&canonical, &stage) {
+        let _ = std::fs::remove_dir_all(&stage);
         return Err(error);
     }
-    let id = destination
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or_default()
-        .to_string();
-    let result = (|| -> Result<(), String> {
-        let (files, bytes, digest) = snapshot_digest(&destination)?;
-        write_snapshot_meta(
-            data_dir,
-            game_id,
-            &id,
-            &SnapshotMeta {
-                version: 1,
-                created_at: crate::config::now_ts(),
-                reason: "import".to_string(),
-                protected: true,
-                files,
-                bytes,
-                digest,
-            },
-        )
-    })();
-    if let Err(error) = result {
-        let _ = std::fs::remove_dir_all(&destination);
-        return Err(error);
-    }
+    let destination =
+        match publish_staged_snapshot(data_dir, game_id, &parent, &stage, "import", true) {
+            Ok(destination) => destination,
+            Err(error) => {
+                let _ = std::fs::remove_dir_all(&stage);
+                return Err(error);
+            }
+        };
     let _ = prune_snapshots_with_defaults(data_dir, game_id);
     Ok(destination)
 }
 
 fn copy_directory(source: &Path, destination: &Path) -> Result<(), String> {
-    for entry in std::fs::read_dir(source)
+    for entry in read_dir_checked(source)
         .map_err(|_| "lecture du dossier de sauvegarde impossible".to_string())?
     {
         let entry = entry.map_err(|_| "lecture du dossier de sauvegarde impossible".to_string())?;
@@ -415,40 +594,181 @@ pub fn sync(
     )
 }
 
-/// Sérialise les synchros et les restaurations : deux opérations sur le même
-/// dossier de sauvegarde ne doivent pas s'entrecroiser.
-static SYNC_OPERATION_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// Durée maximale d'attente d'une opération (autre qu'avant lancement) sur un
+/// verrou de sauvegarde.
+const LOCK_WAIT: Duration = CLOUD_TIMEOUT;
+/// Attente courte avant un lancement : la partie ne doit pas être retardée.
+const PRELAUNCH_LOCK_WAIT: Duration = Duration::from_secs(1);
 
-/// Attente du verrou de sauvegarde. `None` attend sans limite ; `Some(délai)`
-/// abandonne avec un message lisible pour ne pas bloquer un lancement.
-fn acquire_sync_lock(
-    limit: Option<Duration>,
-) -> Result<std::sync::MutexGuard<'static, ()>, String> {
-    match limit {
-        None => Ok(SYNC_OPERATION_LOCK
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())),
-        Some(limit) => {
-            let started = std::time::Instant::now();
-            loop {
-                match SYNC_OPERATION_LOCK.try_lock() {
-                    Ok(guard) => return Ok(guard),
-                    Err(std::sync::TryLockError::Poisoned(poison)) => {
-                        return Ok(poison.into_inner());
-                    }
-                    Err(std::sync::TryLockError::WouldBlock) => {
-                        if started.elapsed() >= limit {
-                            return Err(
-                                "une autre synchronisation de sauvegarde est déjà en cours"
-                                    .to_string(),
-                            );
-                        }
-                        std::thread::sleep(Duration::from_millis(25));
-                    }
-                }
+/// Ressource verrouillée : un dossier de sauvegarde normalisé, ou le verrou
+/// global de repli quand le chemin réel n'est pas connu (Epic sans dossier
+/// résolu, chemin relatif). Le repli global reste sûr : il exclut tout.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum LockKey {
+    Global,
+    Path(PathBuf),
+}
+
+impl LockKey {
+    fn overlaps(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Global, _) | (_, Self::Global) => true,
+            (Self::Path(left), Self::Path(right)) => {
+                left.starts_with(right) || right.starts_with(left)
             }
         }
     }
+}
+
+#[derive(Debug)]
+struct ResourceGuard {
+    keys: Vec<LockKey>,
+}
+
+impl Drop for ResourceGuard {
+    fn drop(&mut self) {
+        let (mutex, condvar) = resource_locks();
+        let mut active = mutex.lock().unwrap_or_else(|poison| poison.into_inner());
+        active.retain(|held| !self.keys.contains(held));
+        condvar.notify_all();
+    }
+}
+
+static RESOURCE_LOCKS: std::sync::OnceLock<(std::sync::Mutex<Vec<LockKey>>, std::sync::Condvar)> =
+    std::sync::OnceLock::new();
+
+fn resource_locks() -> &'static (std::sync::Mutex<Vec<LockKey>>, std::sync::Condvar) {
+    RESOURCE_LOCKS.get_or_init(|| (std::sync::Mutex::new(Vec::new()), std::sync::Condvar::new()))
+}
+
+/// Normalise un chemin sans exiger qu'il existe : chemin lexical absolu, puis
+/// résolution du plus long préfixe existant (pour suivre les liens
+/// symboliques) et ajout du reste. Un chemin relatif est refusé.
+fn normalize_lock_path(path: &Path) -> Result<PathBuf, String> {
+    if !path.is_absolute() {
+        return Err("chemin de verrouillage non absolu".to_string());
+    }
+    let mut lexical = PathBuf::from("/");
+    for component in path.components() {
+        match component {
+            Component::RootDir => lexical = PathBuf::from("/"),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                lexical.pop();
+            }
+            Component::Normal(part) => lexical.push(part),
+            Component::Prefix(_) => {
+                return Err("chemin de verrouillage invalide".to_string());
+            }
+        }
+    }
+    let mut probe = lexical.as_path();
+    let mut suffix: Vec<std::ffi::OsString> = Vec::new();
+    loop {
+        if let Ok(mut resolved) = std::fs::canonicalize(probe) {
+            for part in suffix.iter().rev() {
+                resolved.push(part);
+            }
+            return Ok(resolved);
+        }
+        let Some(name) = probe.file_name() else {
+            return Err("chemin de verrouillage invalide".to_string());
+        };
+        suffix.push(name.to_os_string());
+        let Some(parent) = probe.parent() else {
+            return Err("chemin de verrouillage invalide".to_string());
+        };
+        if parent == probe {
+            return Err("chemin de verrouillage invalide".to_string());
+        }
+        probe = parent;
+    }
+}
+
+fn path_lock_key(path: &Path) -> LockKey {
+    normalize_lock_path(path)
+        .map(LockKey::Path)
+        .unwrap_or(LockKey::Global)
+}
+
+fn store_lock_key(data_dir: &Path, game_id: &str) -> Result<LockKey, String> {
+    Ok(path_lock_key(&snapshot_root_in(data_dir, game_id)?))
+}
+
+fn lock_key_order(key: &LockKey) -> (u8, &str) {
+    match key {
+        LockKey::Global => (0, ""),
+        LockKey::Path(path) => (1, path.to_str().unwrap_or_default()),
+    }
+}
+
+/// Acquiert atomiquement tous les verrous demandés : aucun n'est posé tant
+/// qu'un seul est occupé (par une clé qui chevauche, préfixe compris).
+/// `Some(délai)` abandonne avec un message lisible ; `None` attend sans limite.
+fn acquire_resource_locks(
+    keys: &[LockKey],
+    limit: Option<Duration>,
+) -> Result<ResourceGuard, String> {
+    let mut keys: Vec<LockKey> = keys.to_vec();
+    keys.sort_by(|left, right| lock_key_order(left).cmp(&lock_key_order(right)));
+    keys.dedup();
+    if keys.is_empty() {
+        return Ok(ResourceGuard { keys });
+    }
+    let (mutex, condvar) = resource_locks();
+    let deadline = limit.map(|limit| std::time::Instant::now() + limit);
+    let mut active = mutex.lock().unwrap_or_else(|poison| poison.into_inner());
+    loop {
+        if keys
+            .iter()
+            .all(|key| active.iter().all(|held| !key.overlaps(held)))
+        {
+            active.extend(keys.iter().cloned());
+            return Ok(ResourceGuard { keys });
+        }
+        match deadline {
+            Some(deadline) => {
+                let now = std::time::Instant::now();
+                if now >= deadline {
+                    return Err(
+                        "une autre synchronisation de sauvegarde est déjà en cours".to_string()
+                    );
+                }
+                let (guard, _) = condvar
+                    .wait_timeout(active, deadline.saturating_duration_since(now))
+                    .unwrap_or_else(|poison| poison.into_inner());
+                active = guard;
+            }
+            None => {
+                active = condvar
+                    .wait(active)
+                    .unwrap_or_else(|poison| poison.into_inner());
+            }
+        }
+    }
+}
+
+/// Clés d'une synchro : le dossier de sauvegarde réel (résolu pour Epic
+/// quand c'est possible) et, pour Epic, le marqueur de synchronisation du jeu.
+/// Sans chemin résolu, la clé globale protège au moins tout le reste.
+fn sync_lock_keys(
+    record: &ProviderGame,
+    save_path: Option<&Path>,
+    wine_prefix: Option<&Path>,
+) -> Vec<LockKey> {
+    let mut keys = Vec::new();
+    let mut path = save_path.map(Path::to_path_buf);
+    if path.is_none() && record.key.provider == Provider::Epic && epic_bridge::session_present() {
+        path = epic_bridge::save_target_path(&record.key.product_id, wine_prefix).ok();
+    }
+    keys.push(match path.as_deref() {
+        Some(path) => path_lock_key(path),
+        None => LockKey::Global,
+    });
+    if record.key.provider == Provider::Epic {
+        keys.push(path_lock_key(&sync_marker_path(&record.key.product_id)));
+    }
+    keys
 }
 
 fn sync_provider(
@@ -477,14 +797,19 @@ pub fn sync_with(
     direction: SyncDirection,
     timeout: Duration,
 ) -> Result<SyncReport, String> {
-    let _operation = acquire_sync_lock(None)?;
+    let started = std::time::Instant::now();
+    let keys = sync_lock_keys(record, save_path, wine_prefix);
+    let _operation = acquire_resource_locks(&keys, Some(timeout))?;
+    let remaining = timeout
+        .saturating_sub(started.elapsed())
+        .max(Duration::from_millis(1));
     sync_provider(
         record,
         save_path,
         timestamp,
         wine_prefix,
         direction,
-        timeout,
+        remaining,
     )
 }
 
@@ -498,7 +823,8 @@ pub fn sync_prelaunch(
     timeout: Duration,
 ) -> Result<SyncReport, String> {
     let started = std::time::Instant::now();
-    let _operation = acquire_sync_lock(Some(Duration::from_secs(1)))?;
+    let keys = sync_lock_keys(record, save_path, wine_prefix);
+    let _operation = acquire_resource_locks(&keys, Some(PRELAUNCH_LOCK_WAIT))?;
     let remaining = timeout
         .saturating_sub(started.elapsed())
         .max(Duration::from_millis(1));
@@ -585,46 +911,54 @@ fn read_marker(path: &Path) -> Option<SyncMarker> {
 }
 
 /// Empreinte SHA-256 du contenu d'un dossier de sauvegarde (chemins triés,
-/// tailles et octets). Les liens symboliques sont ignorés.
-fn local_manifest(path: &Path) -> Option<String> {
+/// tailles et octets). Les liens symboliques sont ignorés. Une erreur de
+/// parcours ou de lecture est propagée : une empreinte partielle ferait croire
+/// à tort que le contenu local n'a pas changé.
+fn local_manifest(path: &Path) -> Result<Option<String>, String> {
     if !path.is_dir() {
-        return None;
+        return Ok(None);
     }
-    fn walk(root: &Path, current: &Path, entries: &mut Vec<(String, std::path::PathBuf)>) {
-        let Ok(read) = std::fs::read_dir(current) else {
-            return;
-        };
-        for entry in read.flatten() {
-            let Ok(kind) = entry.file_type() else {
-                continue;
-            };
+    fn walk(
+        root: &Path,
+        current: &Path,
+        entries: &mut Vec<(String, std::path::PathBuf)>,
+    ) -> Result<(), String> {
+        let read = read_dir_checked(current)
+            .map_err(|_| "lecture du dossier de sauvegarde impossible".to_string())?;
+        for entry in read {
+            let entry =
+                entry.map_err(|_| "lecture du dossier de sauvegarde impossible".to_string())?;
+            let kind = entry
+                .file_type()
+                .map_err(|_| "type de fichier de sauvegarde illisible".to_string())?;
             if kind.is_symlink() {
                 continue;
             }
             let path = entry.path();
             if kind.is_dir() {
-                walk(root, &path, entries);
+                walk(root, &path, entries)?;
             } else if kind.is_file()
                 && let Ok(relative) = path.strip_prefix(root)
             {
                 entries.push((relative.to_string_lossy().replace('\\', "/"), path));
             }
         }
+        Ok(())
     }
     let mut entries = Vec::new();
-    walk(path, path, &mut entries);
+    walk(path, path, &mut entries)?;
     entries.sort_by(|left, right| left.0.cmp(&right.0));
     let mut context = ring::digest::Context::new(&ring::digest::SHA256);
     context.update(b"quark-save-manifest-v1\0");
     for (relative, file) in entries {
         context.update(relative.as_bytes());
         context.update(&[0]);
-        let Ok(mut file) = std::fs::File::open(&file) else {
-            return None;
-        };
+        let mut file = std::fs::File::open(&file)
+            .map_err(|_| "fichier de sauvegarde illisible".to_string())?;
         let mut buffer = [0u8; 64 * 1024];
         loop {
-            let read = std::io::Read::read(&mut file, &mut buffer).ok()?;
+            let read = std::io::Read::read(&mut file, &mut buffer)
+                .map_err(|_| "fichier de sauvegarde illisible".to_string())?;
             if read == 0 {
                 break;
             }
@@ -632,14 +966,14 @@ fn local_manifest(path: &Path) -> Option<String> {
         }
         context.update(&[0xff]);
     }
-    Some(
+    Ok(Some(
         context
             .finish()
             .as_ref()
             .iter()
             .map(|byte| format!("{byte:02x}"))
             .collect(),
-    )
+    ))
 }
 
 /// Sérialise les écritures du journal cloud et des marqueurs de synchro :
@@ -783,7 +1117,9 @@ fn sync_epic(
             preview.cloud_manifest =
                 epic_bridge::latest_cloud_manifest(product_id, deadline.remaining()?)?;
         }
-        let current_local = local_manifest(&preview.local_path);
+        let current_local = local_manifest(&preview.local_path).map_err(|error| {
+            format!("sauvegarde locale illisible ({error}) : synchronisation annulée")
+        })?;
         match &marker_state {
             MarkerState::Valid(previous) if !previous.pending => {
                 if is_conflict_full(
@@ -854,7 +1190,15 @@ fn sync_epic(
             return Err(error);
         }
     };
-    let local_fp = local_manifest(&outcome.local_path).or_else(|| baseline.local_manifest.clone());
+    let local_fp = match local_manifest(&outcome.local_path) {
+        Ok(Some(fingerprint)) => Some(fingerprint),
+        Ok(None) => baseline.local_manifest.clone(),
+        Err(error) => {
+            return Err(format!(
+                "synchronisation terminée mais empreinte locale illisible ({error}) : une résolution explicite sera demandée à la prochaine synchro"
+            ));
+        }
+    };
     if let Err(error) = write_marker_full(
         &marker_path,
         &SyncMarker {
@@ -1351,29 +1695,26 @@ fn snapshot_timestamp(id: &str) -> Option<i64> {
     }
 }
 
-fn dir_stats(path: &Path) -> (u64, u64) {
+fn dir_stats(path: &Path) -> Result<(u64, u64), ()> {
     let mut files = 0;
     let mut bytes = 0;
-    let Ok(entries) = std::fs::read_dir(path) else {
-        return (0, 0);
-    };
-    for entry in entries.flatten() {
-        let Ok(kind) = entry.file_type() else {
-            continue;
-        };
+    let entries = read_dir_checked(path).map_err(|_| ())?;
+    for entry in entries {
+        let entry = entry.map_err(|_| ())?;
+        let kind = entry.file_type().map_err(|_| ())?;
         if kind.is_symlink() {
             continue;
         }
         if kind.is_dir() {
-            let (count, size) = dir_stats(&entry.path());
+            let (count, size) = dir_stats(&entry.path())?;
             files += count;
             bytes += size;
         } else if kind.is_file() {
             files += 1;
-            bytes += entry.metadata().map(|meta| meta.len()).unwrap_or(0);
+            bytes += entry.metadata().map_err(|_| ())?.len();
         }
     }
-    (files, bytes)
+    Ok((files, bytes))
 }
 
 /// Liste les instantanés d'un jeu, les plus récents d'abord.
@@ -1382,9 +1723,21 @@ pub fn list_snapshots(game_id: &str) -> Vec<SaveSnapshot> {
 }
 
 fn list_snapshots_in(data_dir: &Path, game_id: &str) -> Vec<SaveSnapshot> {
+    let Ok(key) = store_lock_key(data_dir, game_id) else {
+        return Vec::new();
+    };
+    let Ok(_guard) = acquire_resource_locks(&[key], Some(LOCK_WAIT)) else {
+        return Vec::new();
+    };
+    list_snapshots_in_unlocked(data_dir, game_id)
+}
+
+/// Variante sans verrou : l'appelant tient le magasin d'instantanés du jeu.
+fn list_snapshots_in_unlocked(data_dir: &Path, game_id: &str) -> Vec<SaveSnapshot> {
     let Ok(root) = snapshot_root_in(data_dir, game_id) else {
         return Vec::new();
     };
+    cleanup_snapshot_leftovers(data_dir, game_id, &root);
     let Ok(entries) = std::fs::read_dir(&root) else {
         return Vec::new();
     };
@@ -1400,7 +1753,10 @@ fn list_snapshots_in(data_dir: &Path, game_id: &str) -> Vec<SaveSnapshot> {
                 return None;
             }
             let path = entry.path();
-            let (files, bytes) = dir_stats(&path);
+            // Un dossier illisible n'est de toute façon pas vérifiable :
+            // `verify_snapshot_meta` échoue aussi sur la même erreur et
+            // l'entrée reste visible avec `verified = false`.
+            let (files, bytes) = dir_stats(&path).unwrap_or((0, 0));
             let meta = verify_snapshot_meta(data_dir, game_id, &id, &path);
             let created_at = snapshot_timestamp(&id)
                 .or_else(|| meta.as_ref().map(|meta| meta.created_at))
@@ -1556,6 +1912,8 @@ fn prune_snapshots_in(
     max_age_days: u32,
     now: i64,
 ) -> Result<usize, String> {
+    let key = store_lock_key(data_dir, game_id)?;
+    let _guard = acquire_resource_locks(&[key], Some(LOCK_WAIT))?;
     prune_snapshots_in_keeping(data_dir, game_id, keep, max_age_days, now, None)
 }
 
@@ -1574,7 +1932,7 @@ fn prune_snapshots_in_keeping(
     recover_retention(&root);
     let keep = keep.clamp(1, 500) as usize;
     let max_age_secs = i64::from(max_age_days.min(3650)) * 86_400;
-    let snapshots = list_snapshots_in(data_dir, game_id);
+    let snapshots = list_snapshots_in_unlocked(data_dir, game_id);
     let mut regular_seen = 0usize;
     let mut moves = Vec::new();
     let nonce = crate::config::new_id();
@@ -1718,29 +2076,28 @@ fn restore_snapshot_in(
     snapshot_id: &str,
     save_path: &Path,
 ) -> Result<PathBuf, String> {
-    let _operation = SYNC_OPERATION_LOCK
-        .lock()
-        .unwrap_or_else(|poison| poison.into_inner());
     if !valid_snapshot_id(snapshot_id) {
         return Err("instantané de sauvegarde invalide".to_string());
     }
     let target = validate_restore_target(save_path)?;
     let root = snapshot_root_in(data_dir, game_id)?;
+    let keys = vec![path_lock_key(&target), store_lock_key(data_dir, game_id)?];
+    let _operation = acquire_resource_locks(&keys, Some(LOCK_WAIT))?;
     let source = root.join(snapshot_id);
     let metadata = std::fs::symlink_metadata(&source)
         .map_err(|_| "instantané de sauvegarde introuvable".to_string())?;
     if metadata.file_type().is_symlink() || !metadata.is_dir() {
         return Err("instantané de sauvegarde introuvable".to_string());
     }
-    if let Ok(meta_path) = snapshot_meta_path(data_dir, game_id, snapshot_id)
-        && meta_path.exists()
-        && verify_snapshot_meta(data_dir, game_id, snapshot_id, &source).is_none()
-    {
-        return Err(
-            "intégrité de l'instantané altérée : restauration annulée, aucun fichier modifié"
-                .to_string(),
-        );
-    }
+    let Some(meta) = verify_snapshot_meta(data_dir, game_id, snapshot_id, &source) else {
+        let reason =
+            if snapshot_meta_path(data_dir, game_id, snapshot_id).is_ok_and(|path| path.exists()) {
+                "intégrité de l'instantané altérée : restauration annulée, aucun fichier modifié"
+            } else {
+                "instantané non vérifié : restauration annulée, aucun fichier modifié"
+            };
+        return Err(reason.to_string());
+    };
     let parent = target
         .parent()
         .ok_or_else(|| "dossier de sauvegarde local invalide".to_string())?;
@@ -1755,9 +2112,16 @@ fn restore_snapshot_in(
         let _ = std::fs::remove_dir_all(&stage);
         return Err(error);
     }
+    if snapshot_digest(&stage).ok() != Some((meta.files, meta.bytes, meta.digest.clone())) {
+        let _ = std::fs::remove_dir_all(&stage);
+        return Err(
+            "intégrité de l'instantané altérée : restauration annulée, aucun fichier modifié"
+                .to_string(),
+        );
+    }
     std::fs::create_dir_all(&target)
         .map_err(|_| "dossier de sauvegarde local inaccessible".to_string())?;
-    let safety = match snapshot_save_folder_in_with(
+    let safety = match snapshot_save_folder_in_with_locked(
         data_dir,
         &target,
         game_id,
@@ -2035,7 +2399,7 @@ mod tests {
         std::fs::write(saves.join("slot.sav"), b"etat-2").unwrap();
         let second = local_manifest(&saves).unwrap();
         assert_ne!(first, second);
-        assert_eq!(local_manifest(&base.join("absent")), None);
+        assert_eq!(local_manifest(&base.join("absent")).unwrap(), None);
         let path = base.join("marker.json");
         assert_eq!(read_marker_state(&path), MarkerState::Missing);
         // Marqueur laissé « en cours » par une coupure.
@@ -2044,7 +2408,7 @@ mod tests {
             &SyncMarker {
                 local: Some(10),
                 cloud_manifest: Some("cloud".into()),
-                local_manifest: Some(second.clone()),
+                local_manifest: second.clone(),
                 pending: true,
             },
         )
@@ -2310,6 +2674,66 @@ mod tests {
         std::fs::write(root.join("user.reg"), b"").unwrap();
         assert_eq!(wine_prefix_env_path(&root), root);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn un_instantane_est_publie_apres_preparation_et_les_restes_sont_nettoyes() {
+        let base = std::env::temp_dir().join(format!(
+            "quark-snapshot-staging-{}-{}",
+            std::process::id(),
+            crate::config::new_id()
+        ));
+        let data = base.join("data");
+        let saves = base.join("saves");
+        std::fs::create_dir_all(&saves).unwrap();
+        std::fs::write(saves.join("slot.sav"), b"propre").unwrap();
+        let root = snapshot_root_in(&data, "jeu").unwrap();
+        std::fs::create_dir_all(root.join(".staging-999-interrompu")).unwrap();
+        std::fs::write(root.join(".staging-999-interrompu/slot.sav"), b"partiel").unwrap();
+        let meta_dir = snapshot_meta_dir(&data, "jeu").unwrap();
+        std::fs::create_dir_all(&meta_dir).unwrap();
+        std::fs::write(meta_dir.join("999.json"), b"{}").unwrap();
+        std::fs::write(meta_dir.join(".orphelin.tmp"), b"{}").unwrap();
+
+        let snapshot = snapshot_save_folder_in(&data, &saves, "jeu").unwrap();
+        let id = snapshot.file_name().unwrap().to_string_lossy().to_string();
+        assert!(valid_snapshot_id(&id));
+        assert!(verify_snapshot_meta(&data, "jeu", &id, &snapshot).is_some());
+        assert_eq!(std::fs::read(snapshot.join("slot.sav")).unwrap(), b"propre");
+        assert!(!root.join(".staging-999-interrompu").exists());
+        assert!(!meta_dir.join("999.json").exists());
+        assert!(!meta_dir.join(".orphelin.tmp").exists());
+        let listed = list_snapshots_in(&data, "jeu");
+        assert_eq!(listed.len(), 1);
+        assert!(listed[0].verified);
+        assert!(
+            !std::fs::read_dir(&root)
+                .unwrap()
+                .flatten()
+                .any(|entry| entry.file_name().to_string_lossy().starts_with(".staging-"))
+        );
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn un_instantane_non_verifie_est_refuse_a_la_restauration() {
+        let base = std::env::temp_dir().join(format!(
+            "quark-restore-unverified-{}-{}",
+            std::process::id(),
+            crate::config::new_id()
+        ));
+        let data = base.join("data");
+        let saves = base.join("saves");
+        std::fs::create_dir_all(&saves).unwrap();
+        std::fs::write(saves.join("slot.sav"), b"actuel").unwrap();
+        let manual = snapshot_root_in(&data, "jeu").unwrap().join("12345");
+        std::fs::create_dir_all(&manual).unwrap();
+        std::fs::write(manual.join("slot.sav"), b"ancien").unwrap();
+        let error = restore_snapshot_in(&data, "jeu", "12345", &saves).unwrap_err();
+        assert!(error.contains("non vérifié"), "{error}");
+        assert_eq!(std::fs::read(saves.join("slot.sav")).unwrap(), b"actuel");
+        assert!(!data.join("save-conflicts/jeu/.trash-12345").exists());
+        let _ = std::fs::remove_dir_all(base);
     }
 
     #[test]
@@ -2658,9 +3082,9 @@ mod tests {
         let snapshot = snapshot_save_folder_in(&data, &saves, "g-lock").unwrap();
         std::fs::write(saves.join("slot.sav"), b"apres").unwrap();
         let id = snapshot.file_name().unwrap().to_string_lossy().to_string();
-        let guard = SYNC_OPERATION_LOCK
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
+        let record = provider_record(Provider::Gog, "Jeu", "123");
+        let keys = sync_lock_keys(&record, Some(&saves), None);
+        let guard = acquire_resource_locks(&keys, None).unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
         let data_job = data.clone();
         let saves_job = saves.clone();
@@ -2687,9 +3111,9 @@ mod tests {
     #[test]
     fn la_synchro_avant_lancement_n_attend_pas_un_verrou_occupe() {
         let record = provider_record(Provider::Gog, "Jeu", "123");
-        let guard = SYNC_OPERATION_LOCK
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
+        let keys = sync_lock_keys(&record, None, None);
+        assert_eq!(keys, vec![LockKey::Global]);
+        let guard = acquire_resource_locks(&keys, None).unwrap();
         let started = std::time::Instant::now();
         let error = sync_prelaunch(&record, None, None, None, PRELAUNCH_TIMEOUT).unwrap_err();
         assert!(error.contains("déjà en cours"), "{error}");
@@ -2699,6 +3123,253 @@ mod tests {
             started.elapsed()
         );
         drop(guard);
+    }
+
+    #[test]
+    fn une_erreur_de_parcours_annule_l_instantane_et_l_empreinte() {
+        let base = std::env::temp_dir().join(format!(
+            "quark-cloud-readdir-{}-{}",
+            std::process::id(),
+            crate::config::new_id()
+        ));
+        let data = base.join("data");
+        let saves = base.join("saves");
+        let locked = saves.join("sous");
+        std::fs::create_dir_all(&locked).unwrap();
+        std::fs::write(saves.join("slot.sav"), b"local").unwrap();
+        std::fs::write(locked.join("autre.sav"), b"deux").unwrap();
+        assert!(local_manifest(&saves).unwrap().is_some());
+        {
+            let _failure = fail_read_dir(&locked);
+            assert!(
+                snapshot_digest(&saves).is_err(),
+                "un dossier illisible doit faire échouer l'empreinte"
+            );
+            assert!(dir_stats(&saves).is_err());
+            assert!(local_manifest(&saves).is_err());
+            let error = snapshot_save_folder_in(&data, &saves, "jeu").unwrap_err();
+            assert!(
+                error.contains("illisible") || error.contains("impossible"),
+                "{error}"
+            );
+            let root = snapshot_root_in(&data, "jeu").unwrap();
+            let leftovers: Vec<String> = std::fs::read_dir(&root)
+                .map(|entries| {
+                    entries
+                        .flatten()
+                        .map(|entry| entry.file_name().to_string_lossy().to_string())
+                        .collect()
+                })
+                .unwrap_or_default();
+            assert!(
+                leftovers.is_empty(),
+                "instantané partiel laissé : {leftovers:?}"
+            );
+        }
+        // Hors panne simulée, une erreur passagère ne condamne pas le dossier.
+        assert!(snapshot_save_folder_in(&data, &saves, "jeu").is_ok());
+        assert!(local_manifest(&saves).unwrap().is_some());
+        let keys = [path_lock_key(&saves), store_lock_key(&data, "jeu").unwrap()];
+        let guard = acquire_resource_locks(&keys, Some(Duration::from_millis(100)))
+            .expect("l'échec doit libérer ses verrous");
+        drop(guard);
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn un_verrou_de_dossier_n_immobilise_pas_un_autre_dossier() {
+        let base = std::env::temp_dir().join(format!(
+            "quark-cloud-lock-indep-{}-{}",
+            std::process::id(),
+            crate::config::new_id()
+        ));
+        let first = base.join("jeu-a");
+        let second = base.join("jeu-b");
+        std::fs::create_dir_all(&first).unwrap();
+        std::fs::create_dir_all(&second).unwrap();
+        let guard = acquire_resource_locks(&[path_lock_key(&first)], None).unwrap();
+        let key = path_lock_key(&second);
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let acquired = acquire_resource_locks(&[key], Some(Duration::from_secs(1)));
+            let _ = tx.send(acquired.is_ok());
+        });
+        assert!(
+            rx.recv_timeout(Duration::from_secs(1)).expect("bloqué"),
+            "un dossier indépendant ne doit pas attendre"
+        );
+        drop(guard);
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn le_meme_dossier_et_ses_sous_dossiers_sont_exclusifs() {
+        let base = std::env::temp_dir().join(format!(
+            "quark-cloud-lock-same-{}-{}",
+            std::process::id(),
+            crate::config::new_id()
+        ));
+        let saves = base.join("saves");
+        let nested = saves.join("sous").join("encore");
+        std::fs::create_dir_all(&nested).unwrap();
+        let guard = acquire_resource_locks(&[path_lock_key(&saves)], None).unwrap();
+        for other in [
+            saves.clone(),
+            nested.clone(),
+            saves.join("sous").join("..").join("sous"),
+        ] {
+            let error =
+                acquire_resource_locks(&[path_lock_key(&other)], Some(Duration::from_millis(50)))
+                    .expect_err("le chevauchement doit être refusé");
+            assert!(error.contains("déjà en cours"), "{error}");
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let job = saves.clone();
+        std::thread::spawn(move || {
+            let acquired = acquire_resource_locks(&[path_lock_key(&job)], None);
+            let _ = tx.send(acquired.is_ok());
+        });
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(
+            rx.try_recv().is_err(),
+            "un même dossier ne doit pas être verrouillé deux fois"
+        );
+        drop(guard);
+        assert!(rx.recv_timeout(Duration::from_secs(2)).expect("bloqué"));
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn deux_jeux_partageant_un_dossier_sont_exclusifs_meme_par_lien() {
+        let base = std::env::temp_dir().join(format!(
+            "quark-cloud-lock-share-{}-{}",
+            std::process::id(),
+            crate::config::new_id()
+        ));
+        let saves = base.join("saves");
+        std::fs::create_dir_all(&saves).unwrap();
+        let link = base.join("lien-saves");
+        std::os::unix::fs::symlink(&saves, &link).unwrap();
+        let first = provider_record(Provider::Gog, "Jeu A", "1");
+        let second = provider_record(Provider::Gog, "Jeu B", "2");
+        let keys_first = sync_lock_keys(&first, Some(&saves), None);
+        let keys_second = sync_lock_keys(&second, Some(&link), None);
+        assert_eq!(keys_first, keys_second, "le lien doit viser le même verrou");
+        let guard = acquire_resource_locks(&keys_first, None).unwrap();
+        let error = acquire_resource_locks(&keys_second, Some(Duration::from_millis(50)))
+            .expect_err("deux jeux sur le même dossier doivent s'exclure");
+        assert!(error.contains("déjà en cours"), "{error}");
+        drop(guard);
+        let acquired = acquire_resource_locks(&keys_second, Some(Duration::from_millis(50)));
+        assert!(acquired.is_ok());
+        drop(acquired);
+        // Un chemin relatif retombe sur le verrou global sûr.
+        let ephemeral = provider_record(Provider::Gog, "Jeu C", "3");
+        assert_eq!(
+            sync_lock_keys(&ephemeral, Some(Path::new("relatif")), None),
+            vec![LockKey::Global]
+        );
+        // Epic verrouille aussi son marqueur de synchronisation.
+        let epic = provider_record(Provider::Epic, "Epic", "hollow-knight");
+        let epic_keys = sync_lock_keys(&epic, Some(&saves), None);
+        assert_eq!(epic_keys.len(), 2);
+        assert_eq!(epic_keys[0], path_lock_key(&saves));
+        assert!(epic_keys[1] != epic_keys[0]);
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn l_import_d_instantane_attend_le_magasin_du_jeu() {
+        let base = std::env::temp_dir().join(format!(
+            "quark-cloud-lock-import-{}-{}",
+            std::process::id(),
+            crate::config::new_id()
+        ));
+        let data = base.join("data");
+        let external = base.join("externe");
+        std::fs::create_dir_all(&external).unwrap();
+        std::fs::write(external.join("slot.sav"), b"import").unwrap();
+        let key = store_lock_key(&data, "jeu").unwrap();
+        let guard = acquire_resource_locks(&[key], None).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let data_job = data.clone();
+        let external_job = external.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(import_snapshot_in(&data_job, "jeu", &external_job).is_ok());
+        });
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(rx.try_recv().is_err(), "l'import a ignoré le magasin");
+        drop(guard);
+        assert!(
+            rx.recv_timeout(Duration::from_secs(3))
+                .expect("import bloqué")
+        );
+        let listed = list_snapshots_in(&data, "jeu");
+        assert_eq!(listed.len(), 1);
+        assert!(listed[0].verified);
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn des_operations_concurrentes_sur_deux_jeux_aboutissent_sans_interblocage() {
+        let base = std::env::temp_dir().join(format!(
+            "quark-cloud-parallel-{}-{}",
+            std::process::id(),
+            crate::config::new_id()
+        ));
+        let data = base.join("data");
+        let shared = base.join("saves-partagees");
+        let solo = base.join("saves-solo");
+        std::fs::create_dir_all(&shared).unwrap();
+        std::fs::create_dir_all(&solo).unwrap();
+        std::fs::write(shared.join("slot.sav"), b"partage").unwrap();
+        std::fs::write(solo.join("slot.sav"), b"solo").unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut handles = Vec::new();
+        for (game, path) in [
+            ("jeu-a", shared.clone()),
+            ("jeu-b", shared.clone()),
+            ("jeu-c", solo.clone()),
+            ("jeu-d", solo.clone()),
+        ] {
+            let tx = tx.clone();
+            let data = data.clone();
+            handles.push(std::thread::spawn(move || {
+                let mut outcome = Ok(());
+                for _ in 0..4 {
+                    let result = (|| -> Result<(), String> {
+                        let snapshot = snapshot_save_folder_in(&data, &path, game)?;
+                        let id = snapshot
+                            .file_name()
+                            .and_then(|name| name.to_str())
+                            .ok_or_else(|| "identifiant d'instantané absent".to_string())?
+                            .to_string();
+                        restore_snapshot_in(&data, game, &id, &path)?;
+                        let _ = list_snapshots_in(&data, game);
+                        Ok(())
+                    })();
+                    if result.is_err() {
+                        outcome = result;
+                        break;
+                    }
+                }
+                let _ = tx.send((game, outcome));
+            }));
+        }
+        drop(tx);
+        for _ in 0..4 {
+            let (game, outcome) = rx
+                .recv_timeout(Duration::from_secs(20))
+                .expect("interblocage entre opérations concurrentes");
+            assert!(outcome.is_ok(), "{game}: {outcome:?}");
+        }
+        for handle in handles {
+            handle.join().unwrap();
+        }
+        assert_eq!(std::fs::read(shared.join("slot.sav")).unwrap(), b"partage");
+        assert_eq!(std::fs::read(solo.join("slot.sav")).unwrap(), b"solo");
+        let _ = std::fs::remove_dir_all(base);
     }
 
     #[test]

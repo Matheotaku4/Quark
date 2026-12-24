@@ -20,7 +20,7 @@
   launches.
 - For the notification icon: a StatusNotifierItem host. KDE, Cinnamon and Xfce
   support it natively; GNOME needs the AppIndicator extension.
-- To build: stable Rust, `pkg-config`, the X11/Wayland headers and OpenGL.
+- To build: Rust 1.90 or newer for the Tauri interface (the core library needs Rust 1.89), `pkg-config`, the X11/Wayland headers and OpenGL.
 
 Quark needs no Quark account and sends no telemetry.
 

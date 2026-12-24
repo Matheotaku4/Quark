@@ -112,6 +112,7 @@ test("les nouveaux libellés et la note de version sont traduits dans les six la
     assert.equal(count(i18n, `"${key}":`), 5, key);
     assert.equal(count(ru, `"${key}":`), 1, key);
   }
-  assert.equal(count(extra, "\"whatsnew.body\": \"Quark 3.7.2"), 5);
-  assert.equal(count(ru, "\"whatsnew.body\": \"Quark 3.7.2"), 1);
+  const version = read("Cargo.toml").match(/^version = "([^"]+)"/m)[1];
+  assert.equal(count(extra, `"whatsnew.body": "Quark ${version}`), 5);
+  assert.equal(count(ru, `"whatsnew.body": "Quark ${version}`), 1);
 });

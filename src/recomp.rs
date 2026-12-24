@@ -225,7 +225,7 @@ fn snapshot(cache: Cache, stale: bool, error: Option<String>) -> Snapshot {
 }
 
 fn fetch() -> Result<Cache, String> {
-    let client = crate::net::public_client(Duration::from_secs(45), &crate::artwork::user_agent());
+    let client = crate::net::public_client(Duration::from_secs(45), &crate::artwork::user_agent())?;
     let response = client
         .get(CATALOG_URL)
         .send()
@@ -437,7 +437,7 @@ pub fn fetch_release(app: &RecompApp) -> Result<Vec<ReleaseAsset>, String> {
     let (owner, repo) =
         github_repo(app).ok_or_else(|| "Ce portage n'est pas publié sur GitHub.".to_string())?;
     let full = format!("{owner}/{repo}");
-    let response = crate::artwork::http()
+    let response = crate::artwork::http()?
         .get(format!(
             "https://api.github.com/repos/{full}/releases/latest"
         ))
@@ -679,7 +679,7 @@ pub fn install(app: &RecompApp, dest_root: &Path) -> Result<InstallOutcome, Stri
     std::fs::create_dir_all(&temp_dir)
         .map_err(|_| "dossier de téléchargement RecompLauncher inaccessible".to_string())?;
     let archive = temp_dir.join(safe_file_name(&asset.name));
-    let client = crate::artwork::http();
+    let client = crate::artwork::http()?;
     let result = (|| -> Result<InstallOutcome, String> {
         download(&client, asset, &archive)?;
         verify_archive_digest(&archive, expected_digest(app, asset).as_deref())?;
