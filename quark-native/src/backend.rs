@@ -19,8 +19,8 @@ use quark::providers::{
 };
 use quark::steam_store::{self, StoreItem, StoreSnapshot};
 use quark::{
-    achievements_file, diagnostics, disk, fps, ludusavi, maintenance, mods as qmods, news,
-    proton_manager, session, steamlib, update,
+    achievements_file, artwork, diagnostics, disk, extensions, fps, ludusavi, maintenance,
+    mods as qmods, news, proton_manager, session, steamlib, update,
 };
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -78,6 +78,7 @@ pub enum BackendEvent {
         message: String,
         error: bool,
         backups: Option<Vec<ludusavi::BackupEntry>>,
+        created: bool,
     },
     SteamLaunched {
         game_id: String,
@@ -144,6 +145,18 @@ pub enum BackendEvent {
     ToolInstalled {
         tool: provider_tools::ManagedToolId,
         result: Result<(), String>,
+    },
+    UpdateInstalling,
+    UpdateInstalled(Result<(), String>),
+    ExtensionsUpdated {
+        sources: Vec<String>,
+        cache: extensions::ExtensionCache,
+        message: Option<String>,
+        error: Option<String>,
+    },
+    ModUpdates {
+        game_id: String,
+        result: Result<qmods::ModUpdateReport, String>,
     },
 }
 
@@ -435,6 +448,7 @@ impl Jobs {
                 message,
                 error,
                 backups,
+                created: true,
             });
         });
     }
@@ -457,6 +471,7 @@ impl Jobs {
                 message,
                 error,
                 backups,
+                created: false,
             });
         });
     }
@@ -735,12 +750,167 @@ impl Jobs {
         });
     }
 
+    /// Télécharge et installe la dernière version de Quark, puis la relance.
+    pub fn install_update(&self) {
+        if self.demo {
+            self.send(BackendEvent::UpdateInstalled(Err(
+                tr("toast.demoDisabled").to_string()
+            )));
+            return;
+        }
+        self.send(BackendEvent::UpdateInstalling);
+        self.spawn(|jobs| {
+            let result = install_update_sync();
+            jobs.send(BackendEvent::UpdateInstalled(result));
+        });
+    }
+
+    /// Ajoute une source d'extension après validation de son manifeste.
+    pub fn extension_add(&self, url: String, sources: Vec<String>) {
+        if self.demo {
+            self.send(BackendEvent::ExtensionsUpdated {
+                sources: sources.clone(),
+                cache: extensions::load_cache(&sources),
+                message: None,
+                error: Some(tr("toast.demoDisabled").to_string()),
+            });
+            return;
+        }
+        self.spawn(move |jobs| {
+            let mut sources = sources;
+            let mut cache = extensions::load_cache(&sources);
+            let (message, error) = match extensions::add_source(&mut cache, &mut sources, &url) {
+                Ok(_) => (Some(tr("ext.added").to_string()), None),
+                Err(error) => (None, Some(error)),
+            };
+            save_extensions_cache(&cache);
+            jobs.send(BackendEvent::ExtensionsUpdated {
+                sources,
+                cache,
+                message,
+                error,
+            });
+        });
+    }
+
+    /// Retélécharge les manifestes des sources et met le cache à jour.
+    pub fn extensions_refresh(&self, sources: Vec<String>) {
+        if self.demo {
+            self.send(BackendEvent::ExtensionsUpdated {
+                sources: sources.clone(),
+                cache: extensions::load_cache(&sources),
+                message: None,
+                error: Some(tr("toast.demoDisabled").to_string()),
+            });
+            return;
+        }
+        self.spawn(move |jobs| {
+            let mut sources = sources;
+            let mut cache = extensions::load_cache(&sources);
+            let mut error = None;
+            for url in sources.clone() {
+                if let Err(failure) = extensions::refresh_source(&mut cache, &mut sources, &url) {
+                    error = Some(failure);
+                }
+            }
+            save_extensions_cache(&cache);
+            let message = if error.is_none() {
+                Some(tr("ext.refreshed").to_string())
+            } else {
+                None
+            };
+            jobs.send(BackendEvent::ExtensionsUpdated {
+                sources,
+                cache,
+                message,
+                error,
+            });
+        });
+    }
+
+    /// Vérifie les mises à jour des mods installés d'un jeu.
+    pub fn check_mod_updates(&self, game_id: String, game: Game, nexus_key: String) {
+        if self.demo {
+            self.send(BackendEvent::ModUpdates {
+                game_id,
+                result: Ok(qmods::ModUpdateReport::default()),
+            });
+            return;
+        }
+        self.spawn(move |jobs| {
+            let result = qmods::check_updates_report(&game, &nexus_key);
+            jobs.send(BackendEvent::ModUpdates { game_id, result });
+        });
+    }
+
+    /// Applique la mise à jour d'un mod puis renvoie le rapport des mods.
+    pub fn update_mod(&self, game_id: String, game: Game, nexus_key: String, mod_id: String) {
+        self.spawn(move |jobs| {
+            let (message, error) = match qmods::apply_update(&game, &mod_id, &nexus_key) {
+                Ok(installed) => (tf("mods.updatedOne", &[("name", &installed.name)]), false),
+                Err(error) => (error, true),
+            };
+            let report = mods_snapshot(&game, &nexus_key);
+            jobs.send(BackendEvent::ModDone {
+                game_id,
+                message,
+                error,
+                report,
+            });
+        });
+    }
+
     pub fn capture_shot(&self, game_id: String) {
         self.spawn(move |jobs| {
             let result = shots::take(&game_id);
             jobs.send(BackendEvent::ShotDone { game_id, result });
         });
     }
+}
+
+fn save_extensions_cache(cache: &extensions::ExtensionCache) {
+    let path = extensions::cache_path();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = extensions::save_cache_to(&path, cache);
+}
+
+/// Télécharge, vérifie et applique la dernière release de Quark.
+fn install_update_sync() -> Result<(), String> {
+    if update::running_flatpak() {
+        return Err("Les mises à jour passent par Flatpak : utilise `flatpak update`.".to_string());
+    }
+    if update::running_system_package() {
+        return Err(
+            "Cette installation vient d'un paquet système : utilise ton gestionnaire de paquets ou installe la nouvelle release."
+                .to_string(),
+        );
+    }
+    if !update::automatic_update_allowed() {
+        return Err("La mise à jour intégrée est désactivée pour cette exécution.".to_string());
+    }
+    let client = artwork::http()?;
+    let release = update::latest(&client)?;
+    if !update::is_newer(&release.tag_name, update::current_version()) {
+        return Err(tr("update.upToDate").to_string());
+    }
+    let asset = release.package_for_current().ok_or_else(|| {
+        if update::running_appimage().is_some() {
+            "La release ne publie pas d'AppImage Linux.".to_string()
+        } else {
+            "La release ne publie pas d'archive Linux.".to_string()
+        }
+    })?;
+    let target = update::update_target()?;
+    let directory = config::data_dir().join("updates");
+    let staged = update::stage(&client, &release, asset, &directory, &target)?;
+    let installed = update::apply(&staged)?;
+    if let Err(error) = update::relaunch(&target) {
+        let _ = update::rollback(&installed);
+        return Err(error);
+    }
+    Ok(())
 }
 
 fn load_achievements(

@@ -451,16 +451,6 @@ impl WlState {
         let height = f32::from(self.height);
         match button {
             0x110 => {
-                // La capsule de recherche de la barre supérieure ouvre la
-                // palette : le clic est transmis à l'interface, sans déplacer
-                // la fenêtre.
-                if palette_capsule_at(x, y, width) {
-                    self.pending_events.push(InputEvent::MouseMove(x, y));
-                    self.pending_events
-                        .push(InputEvent::MouseDown(MouseButton::Left));
-                    self.left_forwarded = true;
-                    return;
-                }
                 // Bord de fenêtre : redimensionnement interactif. Le bord
                 // supérieur est testé avant la zone de déplacement.
                 if !self.maximized
@@ -471,8 +461,17 @@ impl WlState {
                     return;
                 }
                 // Reste de la barre de titre : déplacement, double-clic pour
-                // agrandir ou restaurer.
-                if y < TOPBAR_H && x >= 140.0 && x <= width - 124.0 {
+                // agrandir ou restaurer. Les onglets, les icônes et les boutons
+                // de fenêtre reçoivent le clic.
+                let drag_zone = crate::views::topbar_drag_at(x, y, width);
+                if !drag_zone && y < TOPBAR_H {
+                    self.pending_events.push(InputEvent::MouseMove(x, y));
+                    self.pending_events
+                        .push(InputEvent::MouseDown(MouseButton::Left));
+                    self.left_forwarded = true;
+                    return;
+                }
+                if drag_zone {
                     let now = Instant::now();
                     let double = self.last_topbar_click.is_some_and(|(at, cx, cy)| {
                         now.duration_since(at) < Duration::from_millis(350)
@@ -509,15 +508,6 @@ impl WlState {
                 .push(InputEvent::MouseUp(MouseButton::Left));
         }
     }
-}
-
-/// Zone de la capsule de recherche de la barre supérieure. Reprend la même
-/// formule que `views::draw_topbar` pour que le clic soit transmis à
-/// l'interface au lieu de déplacer la fenêtre.
-fn palette_capsule_at(x: f32, y: f32, width: f32) -> bool {
-    let button_w = (width - 560.0).clamp(170.0, 300.0);
-    let left = width - 112.0 - button_w - 16.0;
-    left > 260.0 && x >= left && x <= left + button_w && (8.0..=38.0).contains(&y)
 }
 
 fn edge_at(x: f32, y: f32, width: f32, height: f32) -> Option<xdg_toplevel::ResizeEdge> {

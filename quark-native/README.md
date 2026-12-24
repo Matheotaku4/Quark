@@ -79,6 +79,8 @@ Environment: `QUARK_DEMO_LANG` (`fr`, `en`, `es`, `de`, `pt`, `ru`),
 | `src/x11.rs` | X11 window, pointer, keymap and window management. |
 | `src/keys.rs` | Shared keysym translation (special keys, dead keys, Cyrillic, keypad, AZERTY digits). |
 | `src/shots.rs` | Per-game screenshot folder, listing, capture (compositor tools, X11 root image). |
+| `src/autostart.rs` | XDG autostart entry (`~/.config/autostart/quark-native.desktop`): quoting, sync, tests. |
+| `src/notify.rs` | Desktop notifications through `notify-send` (session end, save backup). |
 | `src/gfx.rs` | CPU canvas backed by `tiny-skia`, BGRX output for both backends. |
 | `src/text.rs` | Fonts, measuring, wrapping, ellipsis, alignment. |
 | `src/icons.rs` | Vector icons. |
@@ -116,18 +118,24 @@ these folders.
 
 ## Scope
 
-Implemented: library management (local, Epic, GOG, itch.io, Steam import),
-launch planning and sessions (native, Proton, umu-launcher, GameMode, MangoHud,
-gamescope, wrappers), store browsing and search, store account connect and
-disconnect, managed tool install (gogdl, Ludusavi), Proton build management,
-game detail tabs (overview, activity, notes, launch preview, log, news, saves
-status, achievements, screenshots, mods), mod install/toggle/uninstall, Nexus
-API key, settings (all tabs), themes, six languages, Wayland and X11 backends,
-command palette, file picker, add/edit modals, Quark Wrapped, demo and offscreen
-rendering.
+Implemented: Tauri-style shell (top bar tabs, icon actions, window buttons),
+home with hero and rails, library in list mode (list panel + game tab) or grid
+mode with tile slider, library management (local, Epic, GOG, itch.io, Steam
+import), launch planning and sessions (native, Proton, umu-launcher, GameMode,
+MangoHud, gamescope, wrappers), store browsing and search, store account
+connect and disconnect, managed tool install (gogdl, Ludusavi), Proton build
+management, game detail tabs (overview, activity, notes, launch preview, log,
+news, saves status, achievements, screenshots, mods), mod install, toggle,
+uninstall, update check and update, per-game mod source overrides, Nexus API
+key, settings (general, defaults, in-game, artwork keys, saves, stores,
+extensions, stats, disk, about), autostart entry, desktop notifications,
+profile export/import, update check, startup update check and in-app install,
+themes, six languages, Wayland and X11 backends, command palette, file picker,
+add/edit modals, Quark Wrapped, demo and offscreen rendering.
 
 Not ported from the old Tauri interface: cloud save sync execution,
-RAWG/IGDB/SGDB metadata and illustration search, recompilation, extensions,
-profiles, tray and desktop notifications, autostart, auto-update download,
-gamepad/Deck mode, Steam cloud, mod updates and provider install/uninstall from
-the store. Existing config fields for these features are preserved untouched.
+RAWG/IGDB/SGDB metadata and illustration search, recompilation, tray icon area,
+gamepad/Deck mode, Steam cloud, named launch profiles in Settings (export and
+import are available), local extension manifest import and provider
+install/uninstall from the store. Existing config fields for these features are
+preserved untouched.

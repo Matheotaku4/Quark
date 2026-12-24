@@ -1,51 +1,85 @@
-//! Bibliothèque : recherche, filtres, tri, vue grille ou liste.
+//! Bibliothèque : liste scindée (panneau 300 px et fiche du jeu) ou grille de
+//! jaquettes, comme la version Tauri.
 
-use super::{PAD, cover_art, icon, pill, push_clip_round, restore_clip, status_color};
-use crate::app::{App, LibraryFilter, LibrarySort, human_secs, relative_time};
+use super::{cover_art, game_accent, icon, tracked_text};
+use crate::app::{App, LibraryFilter, LibrarySort, clock_secs, human_secs, relative_time};
 use crate::gfx::{Color, Rect};
 use crate::i18n::tr;
 use crate::icons::Icon;
 use crate::images::ArtVariant;
 use crate::text::Weight;
 use crate::ui::{ButtonStyle, FieldStyle, Ui};
-use quark::config::{GameStatus, ViewMode};
+use quark::config::{Game, GameStatus, ViewMode};
+
+const SIDE_W: f32 = 300.0;
+const ROW_H: f32 = 54.0;
+const GROUP_H: f32 = 36.0;
 
 pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
-    let theme = ui.theme.clone();
-    let x = area.x + PAD;
-    let width = (area.w - PAD * 2.0).max(200.0);
-    let top = area.y + 24.0;
+    if app.library.settings.view == ViewMode::Grid {
+        if app.detail.is_some() {
+            super::detail::draw(ui, app, area);
+        } else {
+            draw_grid(ui, app, area);
+        }
+    } else {
+        draw_split(ui, app, area);
+    }
+}
 
-    ui.text(tr("library.title"), x, top, 27.0, Weight::Bold, theme.text);
-    let count_label = super::plural_games(ui, app.library.games.len());
-    ui.text(
-        &count_label,
-        x,
-        top + 35.0,
-        12.5,
-        Weight::Regular,
-        theme.text_dim,
+fn filtered(app: &App) -> Vec<Game> {
+    app.filtered_games().into_iter().cloned().collect()
+}
+
+// ---------------------------------------------------------------------------
+// Vue liste : panneau latéral + fiche
+// ---------------------------------------------------------------------------
+
+fn draw_split(ui: &mut Ui, app: &mut App, area: Rect) {
+    let theme = ui.theme.clone();
+    let side_w = SIDE_W.min(area.w * 0.45).max(240.0);
+    let side = Rect::new(area.x, area.y, side_w, area.h);
+    ui.canvas.fill_rect(side, theme.panel);
+    ui.canvas.line(
+        side.right() - 0.5,
+        side.y,
+        side.right() - 0.5,
+        side.bottom(),
+        1.0,
+        theme.border,
     );
 
-    // Bouton Ajouter.
-    let add_rect = Rect::new(x + width - 138.0, top + 2.0, 138.0, 38.0);
-    if ui.button_icon(
-        "library.add",
-        add_rect,
-        Icon::Plus,
-        tr("library.add"),
-        ButtonStyle::Primary,
-    ) {
-        app.open_add_modal();
-    }
+    let games = filtered(app);
+    let x = side.x + 14.0;
+    let width = side.w - 28.0;
 
-    // Barre d'outils.
-    let tool_y = top + 66.0;
+    // En-tête : titre et nombre de jeux affichés.
+    ui.text(
+        tr("library.title"),
+        x,
+        side.y + 16.0,
+        20.0,
+        Weight::Bold,
+        theme.text,
+    );
+    let count = super::plural_games(ui, games.len());
+    let count_w = ui.measure(&count, 12.0, Weight::Regular);
+    ui.text(
+        &count,
+        x + width - count_w,
+        side.y + 24.0,
+        12.0,
+        Weight::Regular,
+        theme.text_faint,
+    );
+
+    // Recherche.
+    let search_y = side.y + 56.0;
     if app.lib_focus_pending {
         ui.focus("lib.search");
         app.lib_focus_pending = false;
     }
-    let search = Rect::new(x, tool_y, (width * 0.34).clamp(200.0, 340.0), 38.0);
+    let search = Rect::new(x, search_y, width, 36.0);
     let response = ui.field_styled(
         "lib.search",
         search,
@@ -61,8 +95,9 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
         app.scroll_library = 0.0;
     }
 
-    let filter_x = search.right() + 10.0;
-    let filter_rect = Rect::new(filter_x, tool_y, 158.0, 38.0);
+    // Filtre de statut et tri, sur une ligne compacte.
+    let tools_y = search_y + 42.0;
+    let half = ((width - 6.0) * 0.5).max(80.0);
     let filter_options: Vec<(String, String)> = LibraryFilter::ALL
         .iter()
         .enumerate()
@@ -73,15 +108,17 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
         .position(|filter| *filter == app.lib_filter)
         .unwrap_or(0)
         .to_string();
-    if let Some(choice) = ui.select("lib.filter", filter_rect, &filter_current, &filter_options)
-        && let Ok(index) = choice.parse::<usize>()
+    if let Some(choice) = ui.select(
+        "lib.filter",
+        Rect::new(x, tools_y, half, 34.0),
+        &filter_current,
+        &filter_options,
+    ) && let Ok(index) = choice.parse::<usize>()
         && let Some(filter) = LibraryFilter::ALL.get(index)
     {
         app.lib_filter = *filter;
         app.scroll_library = 0.0;
     }
-
-    let sort_rect = Rect::new(filter_rect.right() + 10.0, tool_y, 172.0, 38.0);
     let sort_options: Vec<(String, String)> = LibrarySort::ALL
         .iter()
         .enumerate()
@@ -92,81 +129,41 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
         .position(|sort| *sort == app.lib_sort)
         .unwrap_or(0)
         .to_string();
-    if let Some(choice) = ui.select("lib.sort", sort_rect, &sort_current, &sort_options)
-        && let Ok(index) = choice.parse::<usize>()
+    if let Some(choice) = ui.select(
+        "lib.sort",
+        Rect::new(x + half + 6.0, tools_y, width - half - 6.0, 34.0),
+        &sort_current,
+        &sort_options,
+    ) && let Ok(index) = choice.parse::<usize>()
         && let Some(sort) = LibrarySort::ALL.get(index)
     {
         app.lib_sort = *sort;
         app.scroll_library = 0.0;
     }
 
-    // Bascule grille / liste.
-    let grid_mode = app.library.settings.view == ViewMode::Grid;
-    let toggle_x = (x + width - 78.0).max(sort_rect.right() + 10.0);
-    let grid_btn = Rect::new(toggle_x, tool_y, 38.0, 38.0);
-    let list_btn = Rect::new(toggle_x + 42.0, tool_y, 38.0, 38.0);
-    for (id, rect, icon_kind, active, label, mode) in [
-        (
-            "lib.view.grid",
-            grid_btn,
-            Icon::Grid,
-            grid_mode,
-            tr("library.gridView"),
-            ViewMode::Grid,
-        ),
-        (
-            "lib.view.list",
-            list_btn,
-            Icon::List,
-            !grid_mode,
-            tr("library.listView"),
-            ViewMode::List,
-        ),
-    ] {
-        let hovered = ui.hovered(rect);
-        let bg = if active {
-            theme.accent
-        } else if hovered {
-            theme.surface_hover
-        } else {
-            theme.surface
-        };
-        ui.canvas.fill_round_rect(rect, 10.0, bg);
-        if !active {
-            ui.canvas
-                .stroke_round_rect(rect.inset(0.5), 10.0, 1.0, theme.border);
-        }
-        icon(
-            ui,
-            Rect::new(rect.x + 10.0, rect.y + 10.0, 18.0, 18.0),
-            icon_kind,
-            if active {
-                theme.text_on_accent()
-            } else {
-                theme.text_dim
-            },
-        );
-        if ui.click_region(id, rect) && app.library.settings.view != mode {
-            app.library.settings.view = mode;
-            app.mark_dirty();
-        }
-        ui.tooltip(id, rect, label);
-    }
+    // Pied du panneau (dessiné après la liste pour rester au-dessus).
+    let footer = Rect::new(side.x, side.bottom() - 48.0, side.w, 48.0);
 
-    let ids: Vec<String> = app
-        .filtered_games()
-        .into_iter()
-        .map(|game| game.id.clone())
+    // Liste groupée par statut.
+    let list_area = Rect::new(
+        side.x,
+        tools_y + 44.0,
+        side.w,
+        (footer.y - tools_y - 44.0 - 4.0).max(60.0),
+    );
+    let groups: Vec<(GameStatus, Vec<&Game>)> = GameStatus::COLUMNS
+        .iter()
+        .filter_map(|status| {
+            let items: Vec<&Game> = games.iter().filter(|game| game.status == *status).collect();
+            if items.is_empty() {
+                None
+            } else {
+                Some((*status, items))
+            }
+        })
         .collect();
 
-    let scroll_area = Rect::new(
-        area.x + PAD,
-        tool_y + 52.0,
-        area.w - PAD * 2.0,
-        (area.bottom() - tool_y - 52.0 - 16.0).max(80.0),
-    );
-
-    if ids.is_empty() {
+    if games.is_empty() {
         let any_games = !app.library.games.is_empty();
         let body = if any_games {
             tr("library.emptyFilter")
@@ -180,7 +177,12 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
         };
         if super::empty_state(
             ui,
-            scroll_area,
+            Rect::new(
+                list_area.x + 8.0,
+                list_area.y,
+                list_area.w - 16.0,
+                list_area.h,
+            ),
             if any_games {
                 Icon::Filter
             } else {
@@ -201,346 +203,380 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
                 app.open_add_modal();
             }
         }
-        return;
-    }
-
-    let gap = 18.0_f32;
-    let inner_w = scroll_area.w - 10.0;
-    let mut open: Option<String> = None;
-    let mut toggle_fav: Option<String> = None;
-    let mut play: Option<String> = None;
-
-    if grid_mode {
-        let cols = app.library_grid_columns(inner_w);
-        let tile_w = ((inner_w - gap * (cols as f32 - 1.0)) / cols as f32).max(90.0);
-        let cover_h = (tile_w * 1.42).round();
-        let card_h = cover_h + 50.0;
-        let rows = ids.len().div_ceil(cols);
-        let content_h = rows as f32 * (card_h + gap) + 4.0;
-        let top_scrolled =
-            ui.begin_scroll("lib.grid", scroll_area, content_h, &mut app.scroll_library);
-        for (index, id) in ids.iter().enumerate() {
-            let Some(game) = app.library.get(id) else {
-                continue;
-            };
-            let row = index / cols;
-            let col = index % cols;
-            let rect = Rect::new(
-                x + col as f32 * (tile_w + gap),
-                top_scrolled + row as f32 * (card_h + gap),
-                tile_w,
-                cover_h,
-            );
-            if rect.bottom() < scroll_area.y - 4.0 || rect.y > scroll_area.bottom() + 4.0 {
-                continue;
-            }
-            let hovered = ui.hovered(rect);
-            let clip_marker = push_clip_round(ui, rect, 14.0);
-            cover_art(ui, rect, 0.0, game, ArtVariant::Cover);
-            if hovered {
-                ui.canvas.fill_rect(rect, Color::rgba(0, 0, 0, 40));
-            }
-            ui.canvas.fill_round_rect_linear(
-                rect,
-                0.0,
-                (rect.x, rect.bottom()),
-                (rect.x, rect.bottom() - 96.0),
-                &[
-                    (0.0, Color::rgba(0, 0, 0, 185)),
-                    (1.0, Color::rgba(0, 0, 0, 0)),
-                ],
-            );
-            restore_clip(ui, clip_marker);
-            if hovered {
-                ui.canvas.stroke_round_rect(rect, 14.0, 1.5, theme.accent);
-            }
-            // Statut et temps de jeu en bas de la jaquette.
-            let mut badge_x = rect.x + 10.0;
-            let badge_y = rect.bottom() - 30.0;
-            if app.running.contains_key(id) {
-                let color = if app.running.get(id).is_some_and(|run| run.stopping) {
-                    theme.warning
-                } else {
-                    theme.success
-                };
-                badge_x += pill(ui, badge_x, badge_y, tr("detail.playingNow"), color) + 6.0;
-            } else if game.status != GameStatus::None {
-                badge_x += pill(
-                    ui,
-                    badge_x,
-                    badge_y,
-                    &game.status.label(),
-                    status_color(&theme, game.status),
-                ) + 6.0;
-            }
-            if game.playtime_secs > 0 {
-                let label = human_secs(game.playtime_secs);
-                let w = ui.measure(&label, 11.0, Weight::Medium) + 16.0;
-                if badge_x + w <= rect.right() - 8.0 {
-                    ui.badge(
-                        badge_x,
-                        badge_y,
-                        &label,
-                        Color::WHITE,
-                        Color::rgba(0, 0, 0, 150),
-                    );
-                }
-            }
-            // Favori.
-            let star_rect = Rect::new(rect.right() - 36.0, rect.y + 8.0, 28.0, 28.0);
-            let star_hovered = ui.hovered(star_rect);
-            ui.canvas.fill_circle(
-                star_rect.center_x(),
-                star_rect.center_y(),
-                14.0,
-                Color::rgba(0, 0, 0, if star_hovered { 190 } else { 120 }),
-            );
+    } else {
+        let content_h: f32 = groups
+            .iter()
+            .map(|(_, items)| GROUP_H + items.len() as f32 * ROW_H)
+            .sum::<f32>()
+            + 12.0;
+        let top = ui.begin_scroll(
+            "library.list",
+            list_area,
+            content_h,
+            &mut app.scroll_library,
+        );
+        let mut y = top;
+        let selected_id = app.detail.as_ref().map(|detail| detail.game_id.clone());
+        let mut opened: Option<String> = None;
+        for (status, items) in &groups {
+            // Titre de groupe : chevron, pastille colorée, libellé espacé, nombre.
+            let header = Rect::new(side.x + 8.0, y, side.w - 16.0, GROUP_H);
             icon(
                 ui,
-                Rect::new(star_rect.x + 6.0, star_rect.y + 6.0, 16.0, 16.0),
-                if game.favorite {
-                    Icon::Star
-                } else {
-                    Icon::StarOutline
-                },
-                if game.favorite {
-                    theme.warning
-                } else {
-                    Color::WHITE
-                },
+                Rect::new(header.x + 8.0, header.y + 12.0, 13.0, 13.0),
+                Icon::ChevronDown,
+                theme.text_faint,
             );
-            let star_clicked = ui.click_region(&format!("lib.star.{id}"), star_rect);
-            let open_clicked = if star_clicked {
-                false
-            } else {
-                ui.click_region(&format!("lib.card.{id}"), rect)
-            };
-            if star_clicked {
-                toggle_fav = Some(id.clone());
-            } else if open_clicked {
-                open = Some(id.clone());
+            let color = super::status_color(&theme, *status);
+            if *status != GameStatus::None {
+                ui.canvas
+                    .fill_circle(header.x + 33.0, header.y + 18.5, 3.5, color);
             }
-            // Titre et sous-titre sous la jaquette.
-            let name = game.name.clone();
-            ui.text_ellipsis(
-                Rect::new(rect.x + 2.0, rect.bottom() + 8.0, tile_w - 4.0, 20.0),
-                0.0,
-                &name,
-                13.5,
+            let label = status.column_label().to_uppercase();
+            let label_x = if *status == GameStatus::None {
+                header.x + 27.0
+            } else {
+                header.x + 42.0
+            };
+            tracked_text(
+                ui,
+                &label,
+                label_x,
+                header.y + 12.0,
+                10.5,
                 Weight::Bold,
-                if hovered {
-                    theme.accent_hover
-                } else {
-                    theme.text
-                },
+                theme.text_faint,
+                1.4,
             );
-            let sub = if game.playtime_secs > 0 {
-                game.last_played
-                    .map(|ts| format!("{} · {}", human_secs(game.playtime_secs), relative_time(ts)))
-                    .unwrap_or_else(|| human_secs(game.playtime_secs))
-            } else {
-                tr("detail.never").to_string()
-            };
-            ui.text_ellipsis(
-                Rect::new(rect.x + 2.0, rect.bottom() + 28.0, tile_w - 4.0, 18.0),
-                0.0,
-                &sub,
-                11.5,
-                Weight::Regular,
-                theme.text_dim,
+            let count_label = items.len().to_string();
+            let count_w = ui.measure(&count_label, 11.0, Weight::Medium);
+            ui.text(
+                &count_label,
+                header.right() - 10.0 - count_w,
+                header.y + 11.0,
+                11.0,
+                Weight::Medium,
+                theme.text_faint,
             );
-        }
-        ui.end_scroll(scroll_area, content_h, app.scroll_library);
-    } else {
-        let row_h = 70.0_f32;
-        let row_gap = 8.0_f32;
-        let content_h = ids.len() as f32 * (row_h + row_gap) + 4.0;
-        let top_scrolled =
-            ui.begin_scroll("lib.list", scroll_area, content_h, &mut app.scroll_library);
-        for (index, id) in ids.iter().enumerate() {
-            let Some(game) = app.library.get(id) else {
-                continue;
-            };
-            let rect = Rect::new(
-                x,
-                top_scrolled + index as f32 * (row_h + row_gap),
-                inner_w,
-                row_h,
-            );
-            if rect.bottom() < scroll_area.y || rect.y > scroll_area.bottom() {
-                continue;
-            }
-            let hovered = ui.hovered(rect);
-            ui.canvas.fill_round_rect(
-                rect,
-                14.0,
-                if hovered { theme.surface } else { theme.panel },
-            );
-            ui.canvas
-                .stroke_round_rect(rect.inset(0.5), 14.0, 1.0, theme.border);
-            let cover = Rect::new(rect.x + 12.0, rect.y + 9.0, 44.0, 52.0);
-            cover_art(ui, cover, 8.0, game, ArtVariant::Cover);
-            let name = game.name.clone();
-            ui.text_ellipsis(
-                Rect::new(
-                    rect.x + 70.0,
-                    rect.y + 12.0,
-                    320.0_f32.min(rect.w * 0.32),
-                    22.0,
-                ),
-                0.0,
-                &name,
-                14.5,
-                Weight::Bold,
-                if hovered {
-                    theme.accent_hover
-                } else {
-                    theme.text
-                },
-            );
-            let sub = if game.developer.trim().is_empty() {
-                game.genres.join(" · ")
-            } else {
-                game.developer.clone()
-            };
-            ui.text_ellipsis(
-                Rect::new(
-                    rect.x + 70.0,
-                    rect.y + 36.0,
-                    320.0_f32.min(rect.w * 0.32),
-                    18.0,
-                ),
-                0.0,
-                &sub,
-                11.5,
-                Weight::Regular,
-                theme.text_dim,
-            );
+            y += GROUP_H;
 
-            let mut meta_x = rect.x + 70.0 + 336.0_f32.min(rect.w * 0.34);
-            if game.status != GameStatus::None {
-                meta_x += pill(
-                    ui,
-                    meta_x,
-                    rect.y + 24.0,
-                    &game.status.label(),
-                    status_color(&theme, game.status),
-                ) + 8.0;
-            }
-            if app.running.contains_key(id) {
-                pill(
-                    ui,
-                    meta_x,
-                    rect.y + 24.0,
-                    tr("detail.playingNow"),
-                    theme.success,
-                );
-            }
+            for game in items {
+                let rect = Rect::new(side.x + 8.0, y, side.w - 16.0, ROW_H);
+                let selected = selected_id.as_deref() == Some(game.id.as_str());
+                let hovered = ui.hovered(rect);
+                if selected {
+                    ui.canvas.fill_round_rect(rect, 11.0, theme.row_selected);
+                    ui.canvas.fill_round_rect(
+                        Rect::new(rect.x, rect.y + 13.0, 3.0, ROW_H - 26.0),
+                        1.5,
+                        game_accent(game),
+                    );
+                } else if hovered {
+                    ui.canvas.fill_round_rect(rect, 11.0, theme.surface);
+                }
+                let ico = Rect::new(rect.x + 12.0, rect.y + (ROW_H - 36.0) * 0.5, 36.0, 36.0);
+                cover_art(ui, ico, 9.0, game, ArtVariant::Cover);
 
-            // Colonnes à droite : temps de jeu, dernière partie, favori, jouer.
-            let play_rect = Rect::new(rect.right() - 46.0, rect.y + 17.0, 36.0, 36.0);
-            let star_rect = Rect::new(play_rect.x - 38.0, rect.y + 19.0, 32.0, 32.0);
-            let time_right = star_rect.x - 12.0;
-            let last_label = game
-                .last_played
-                .map(relative_time)
-                .unwrap_or_else(|| tr("detail.never").to_string());
-            if time_right - rect.x > 360.0 {
-                ui.text_right(
-                    Rect::new(time_right - 150.0, rect.y + 14.0, 150.0, 20.0),
+                let text_x = ico.right() + 11.0;
+                let live = app.running.get(&game.id);
+                let trailer_w = if live.is_some() || game.favorite {
+                    14.0
+                } else {
+                    0.0
+                };
+                let text_w = (rect.right() - 10.0 - text_x - trailer_w).max(60.0);
+                let name = game.name.clone();
+                ui.text_ellipsis(
+                    Rect::new(text_x, rect.y + 9.0, text_w, 20.0),
                     0.0,
-                    &human_secs(game.playtime_secs),
-                    12.5,
+                    &name,
+                    14.0,
                     Weight::Medium,
                     theme.text,
                 );
-                ui.text_right(
-                    Rect::new(time_right - 190.0, rect.y + 36.0, 190.0, 18.0),
+                let sub = if let Some(info) = live {
+                    clock_secs(info.secs)
+                } else if let Some(ts) = game.last_played {
+                    format!("{} · {}", relative_time(ts), human_secs(game.playtime_secs))
+                } else {
+                    tr("detail.never").to_string()
+                };
+                ui.text_ellipsis(
+                    Rect::new(
+                        text_x,
+                        rect.y + 30.0,
+                        (rect.right() - 10.0 - text_x).max(60.0),
+                        17.0,
+                    ),
                     0.0,
-                    &last_label,
-                    11.0,
+                    &sub,
+                    12.0,
                     Weight::Regular,
-                    theme.text_faint,
+                    if live.is_some() {
+                        theme.success
+                    } else {
+                        theme.text_faint
+                    },
                 );
-            }
-            let star_hovered = ui.hovered(star_rect);
-            icon(
-                ui,
-                Rect::new(star_rect.x + 7.0, star_rect.y + 7.0, 18.0, 18.0),
-                if game.favorite {
-                    Icon::Star
-                } else {
-                    Icon::StarOutline
-                },
-                if game.favorite {
-                    theme.warning
-                } else if star_hovered {
-                    theme.text
-                } else {
-                    theme.text_faint
-                },
-            );
-            let star_clicked = ui.click_region(&format!("lib.row.star.{id}"), star_rect);
-            let play_hovered = ui.hovered(play_rect);
-            ui.canvas.fill_circle(
-                play_rect.center_x(),
-                play_rect.center_y(),
-                18.0,
-                if play_hovered {
-                    theme.accent_hover
-                } else {
-                    theme.accent
-                },
-            );
-            icon(
-                ui,
-                Rect::new(play_rect.x + 10.0, play_rect.y + 10.0, 16.0, 16.0),
-                if app.running.contains_key(id) {
-                    Icon::Stop
-                } else {
-                    Icon::Play
-                },
-                theme.text_on_accent(),
-            );
-            let play_clicked = ui.click_region(&format!("lib.row.play.{id}"), play_rect);
-            let row_clicked = ui.click_region(&format!("lib.row.{id}"), rect);
-            if star_clicked {
-                toggle_fav = Some(id.clone());
-            } else if play_clicked {
-                play = Some(id.clone());
-            } else if row_clicked {
-                open = Some(id.clone());
+                if live.is_some() {
+                    ui.canvas
+                        .fill_circle(rect.right() - 15.0, rect.center_y(), 3.5, theme.success);
+                } else if game.favorite {
+                    icon(
+                        ui,
+                        Rect::new(rect.right() - 24.0, rect.center_y() - 8.0, 16.0, 16.0),
+                        Icon::Star,
+                        Color::rgb(255, 201, 77),
+                    );
+                }
+                if ui.click_region(&format!("library.row.{}", game.id), rect) {
+                    opened = Some(game.id.clone());
+                }
+                y += ROW_H;
             }
         }
-        ui.end_scroll(scroll_area, content_h, app.scroll_library);
+        ui.end_scroll(list_area, content_h, app.scroll_library);
+        if let Some(id) = opened {
+            app.open_detail(&id);
+        }
     }
 
-    if let Some(id) = toggle_fav {
-        app.toggle_favorite(&id);
+    // Pied du panneau : ajouter un jeu.
+    ui.canvas.fill_rect(footer, theme.panel);
+    ui.canvas.line(
+        footer.x + 8.0,
+        footer.y + 0.5,
+        footer.right() - 8.0,
+        footer.y + 0.5,
+        1.0,
+        theme.border,
+    );
+    if ui.button_icon(
+        "library.add",
+        Rect::new(
+            footer.x + 14.0,
+            footer.y + 8.0,
+            (footer.w - 28.0).min(120.0),
+            32.0,
+        ),
+        Icon::Plus,
+        tr("library.add"),
+        ButtonStyle::Secondary,
+    ) {
+        app.open_add_modal();
     }
-    if let Some(id) = play {
-        if app.running.contains_key(&id) {
-            if let Some(info) = app.running.get(&id)
-                && !info.stopping
-            {
-                let name = app
-                    .library
-                    .get(&id)
-                    .map(|game| game.name.clone())
-                    .unwrap_or_default();
-                app.request_confirm(crate::app::ConfirmState {
-                    title: tr("detail.stop").to_string(),
-                    body: crate::i18n::tf("detail.stopBody", &[("name", &name)]),
-                    confirm_label: tr("detail.stop").to_string(),
-                    danger: true,
-                    action: crate::app::ConfirmAction::StopGame(id.clone()),
-                });
-            }
+
+    // Panneau de droite : la fiche du jeu ou une invitation à en choisir un.
+    let right = Rect::new(
+        side.right(),
+        area.y,
+        (area.right() - side.right()).max(100.0),
+        area.h,
+    );
+    if app.detail.is_some() {
+        super::detail::draw(ui, app, right);
+    } else {
+        let empty_library = app.library.games.is_empty();
+        let action = if empty_library {
+            Some((tr("empty.add"), "library.empty.add"))
         } else {
-            app.play_game(&id);
+            None
+        };
+        if super::empty_state(
+            ui,
+            right,
+            Icon::Library,
+            if empty_library {
+                tr("home.emptyTitle")
+            } else {
+                tr("empty.title")
+            },
+            if empty_library {
+                tr("home.emptyBody")
+            } else {
+                tr("empty.subtitle")
+            },
+            action,
+        ) && empty_library
+        {
+            app.open_add_modal();
         }
     }
-    if let Some(id) = open {
+}
+
+// ---------------------------------------------------------------------------
+// Vue grille
+// ---------------------------------------------------------------------------
+
+fn draw_grid(ui: &mut Ui, app: &mut App, area: Rect) {
+    let theme = ui.theme.clone();
+    let pad_x = 34.0;
+    let x = area.x + pad_x;
+    let width = (area.w - pad_x * 2.0).max(200.0);
+
+    // Barre de largeur des vignettes, alignée à droite comme la version Tauri.
+    let bar_y = area.y + 22.0;
+    let label = tr("settings.tileWidth");
+    let label_w = ui.measure(label, 12.0, Weight::Regular);
+    let slider_w = 190.0;
+    let value_w = 52.0;
+    let total_w = label_w + 10.0 + slider_w + 10.0 + value_w;
+    let sx = area.x + area.w - pad_x - total_w;
+    ui.text_left(
+        Rect::new(sx, bar_y - 2.0, label_w + 6.0, 26.0),
+        0.0,
+        label,
+        12.0,
+        Weight::Regular,
+        theme.text_dim,
+    );
+    let mut wanted = app.library.settings.grid_tile_width.clamp(120.0, 320.0);
+    let slider_rect = Rect::new(sx + label_w + 10.0, bar_y - 6.0, slider_w, 34.0);
+    let mut changed = ui.slider(
+        "lib.tileWidth",
+        slider_rect,
+        &mut wanted,
+        120.0,
+        320.0,
+        10.0,
+    );
+    if changed {
+        app.library.settings.grid_tile_width = wanted.round();
+        changed = true;
+    }
+    let value_label = format!("{}px", wanted.round() as i32);
+    ui.text_left(
+        Rect::new(slider_rect.right() + 10.0, bar_y - 2.0, value_w, 26.0),
+        0.0,
+        &value_label,
+        12.0,
+        Weight::Medium,
+        theme.text,
+    );
+    if changed {
+        app.mark_dirty();
+    }
+
+    let games = filtered(app);
+    let grid_area = Rect::new(
+        area.x,
+        area.y + 62.0,
+        area.w,
+        (area.bottom() - area.y - 62.0).max(80.0),
+    );
+    if games.is_empty() {
+        let any_games = !app.library.games.is_empty();
+        let body = if any_games {
+            tr("library.emptyFilter")
+        } else {
+            tr("home.emptyBody")
+        };
+        let action = if any_games {
+            Some((tr("common.reset"), "lib.empty.reset"))
+        } else {
+            Some((tr("empty.add"), "lib.empty.add"))
+        };
+        if super::empty_state(
+            ui,
+            grid_area,
+            Icon::Library,
+            if any_games {
+                tr("library.emptyTitle")
+            } else {
+                tr("home.emptyTitle")
+            },
+            body,
+            action,
+        ) {
+            if any_games {
+                app.lib_query.clear();
+                app.lib_filter = LibraryFilter::All;
+                app.scroll_library = 0.0;
+            } else {
+                app.open_add_modal();
+            }
+        }
+        return;
+    }
+
+    let gap_x = 18.0;
+    let gap_y = 22.0;
+    let columns = app.library_grid_columns(width).max(1);
+    let cell_w = ((width - gap_x * (columns as f32 - 1.0)) / columns as f32).max(80.0);
+    let cover_h = cell_w * 1.5;
+    let meta_h = 56.0;
+    let rows = games.len().div_ceil(columns);
+    let content_h = rows as f32 * (cover_h + meta_h + gap_y) + 10.0;
+
+    let top = ui.begin_scroll(
+        "library.grid",
+        grid_area,
+        content_h,
+        &mut app.scroll_library,
+    );
+    let mut opened: Option<String> = None;
+    for (index, game) in games.iter().enumerate() {
+        let row = index / columns;
+        let col = index % columns;
+        let cover = Rect::new(
+            x + col as f32 * (cell_w + gap_x),
+            top + row as f32 * (cover_h + meta_h + gap_y),
+            cell_w,
+            cover_h,
+        );
+        let hovered = ui.hovered(cover);
+        if hovered {
+            ui.canvas.fill_round_rect(
+                cover.offset(0.0, 6.0).inset_xy(-2.0, -2.0),
+                14.0,
+                Color::rgba(0, 0, 0, 110),
+            );
+        }
+        cover_art(ui, cover, 12.0, game, ArtVariant::Tile);
+        if app.running.contains_key(&game.id) {
+            ui.canvas
+                .stroke_round_rect(cover.inset(1.0), 12.0, 2.0, theme.success);
+        }
+        if game.favorite {
+            icon(
+                ui,
+                Rect::new(cover.right() - 24.0, cover.y + 8.0, 16.0, 16.0),
+                Icon::Star,
+                Color::rgb(255, 201, 77),
+            );
+        }
+        let name = game.name.clone();
+        ui.text_ellipsis(
+            Rect::new(cover.x + 2.0, cover.bottom() + 8.0, cell_w - 4.0, 20.0),
+            0.0,
+            &name,
+            14.0,
+            Weight::Medium,
+            theme.text,
+        );
+        let sub = if let Some(info) = app.running.get(&game.id) {
+            clock_secs(info.secs)
+        } else {
+            human_secs(game.playtime_secs)
+        };
+        ui.text_ellipsis(
+            Rect::new(cover.x + 2.0, cover.bottom() + 29.0, cell_w - 4.0, 17.0),
+            0.0,
+            &sub,
+            12.0,
+            Weight::Regular,
+            if app.running.contains_key(&game.id) {
+                theme.success
+            } else {
+                theme.text_faint
+            },
+        );
+        if ui.click_region(&format!("library.tile.{}", game.id), cover) {
+            opened = Some(game.id.clone());
+        }
+    }
+    ui.end_scroll(grid_area, content_h, app.scroll_library);
+    if let Some(id) = opened {
         app.open_detail(&id);
     }
 }

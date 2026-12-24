@@ -1,7 +1,7 @@
 //! Paramètres : apparence, valeurs par défaut, en jeu, sauvegardes, boutiques,
 //! statistiques, disque et à propos.
 
-use super::{PAD, card, icon, page_header, pill, section_title};
+use super::{card, icon, pill, section_title, tracked_text};
 use crate::app::{App, SettingsTab, UpdateState, copy_text, human_secs, open_external};
 use crate::gfx::{Color, Rect};
 use crate::i18n::{code, from_code, languages, tf, tr};
@@ -18,94 +18,116 @@ const CTL_W: f32 = 280.0;
 
 pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
     let theme = ui.theme.clone();
-    let x = area.x + PAD;
-    let width = (area.w - PAD * 2.0).max(200.0);
-    let top = area.y + 24.0;
     if app.settings_tab == SettingsTab::Stores {
         app.ensure_proton();
     }
-    page_header(
-        ui,
-        x,
-        top,
-        width,
-        tr("settings.title"),
-        tr("settings.subtitle"),
-    );
 
-    // Onglets verticaux.
-    let list_x = x;
-    let list_y = top + 66.0;
-    let list_w = 196.0;
-    let mut ty = list_y;
+    // Navigation latérale : recherche puis onglets, sans icône, comme Tauri.
+    let list_x = area.x + 20.0;
+    let list_w = 212.0;
+    let search_y = area.y + 22.0;
+    ui.field(
+        "settings.search",
+        Rect::new(list_x, search_y, list_w, 38.0),
+        &mut app.settings_search,
+        tr("settings.searchPlaceholder"),
+    );
+    let query = app.settings_search.trim().to_lowercase();
+    let mut ty = search_y + 52.0;
+    let mut any_tab = false;
     for tab in SettingsTab::ALL {
+        let label = tab.label();
+        if !query.is_empty() && !label.to_lowercase().contains(&query) {
+            continue;
+        }
+        any_tab = true;
         let rect = Rect::new(list_x, ty, list_w, 38.0);
         let active = tab == app.settings_tab;
         let hovered = ui.hovered(rect);
         if active {
             ui.canvas.fill_round_rect(rect, 10.0, theme.row_selected);
-            ui.canvas.fill_round_rect(
-                Rect::new(rect.x, rect.y + 9.0, 3.0, rect.h - 18.0),
-                1.5,
-                theme.accent,
-            );
         } else if hovered {
             ui.canvas.fill_round_rect(rect, 10.0, theme.surface);
         }
-        icon(
-            ui,
-            Rect::new(rect.x + 12.0, rect.y + 10.0, 18.0, 18.0),
-            tab_icon(tab),
-            if active {
-                theme.accent
-            } else {
-                theme.text_faint
-            },
-        );
         ui.text_left(
-            Rect::new(rect.x + 40.0, rect.y, rect.w - 48.0, rect.h),
+            Rect::new(rect.x + 12.0, rect.y, rect.w - 20.0, rect.h),
             0.0,
-            tab.label(),
+            label,
             13.0,
             if active { Weight::Bold } else { Weight::Medium },
             if active { theme.text } else { theme.text_dim },
         );
-        if ui.click_region(&format!("settings.tab.click.{}", tab.label()), rect) {
+        if ui.click_region(&format!("settings.tab.click.{label}"), rect) {
             app.set_settings_tab(tab);
         }
         ty += 42.0;
     }
+    if !any_tab {
+        ui.text_left(
+            Rect::new(list_x + 12.0, ty, list_w - 24.0, 24.0),
+            0.0,
+            tr("settings.searchEmpty"),
+            12.0,
+            Weight::Regular,
+            theme.text_faint,
+        );
+    }
 
-    let content = Rect::new(
-        list_x + list_w + 22.0,
-        list_y - 6.0,
-        (x + width - (list_x + list_w + 22.0)).max(200.0),
-        (area.bottom() - list_y - 10.0).max(120.0),
+    // Contenu : titre de l'onglet puis corps.
+    let content_x = list_x + list_w + 26.0;
+    let content_w = (area.right() - 24.0 - content_x).max(200.0);
+    ui.text(
+        app.settings_tab.label(),
+        content_x,
+        area.y + 22.0,
+        22.0,
+        Weight::Bold,
+        theme.text,
+    );
+    let body = Rect::new(
+        content_x,
+        area.y + 22.0 + 46.0,
+        content_w,
+        (area.bottom() - area.y - 22.0 - 46.0 - 8.0).max(100.0),
     );
 
     match app.settings_tab {
-        SettingsTab::General => tab_general(ui, app, content),
-        SettingsTab::Defaults => tab_defaults(ui, app, content),
-        SettingsTab::InGame => tab_ingame(ui, app, content),
-        SettingsTab::Saves => tab_saves(ui, app, content),
-        SettingsTab::Stores => tab_stores(ui, app, content),
-        SettingsTab::Stats => tab_stats(ui, app, content),
-        SettingsTab::Disk => tab_disk(ui, app, content),
-        SettingsTab::About => tab_about(ui, app, content),
+        SettingsTab::General
+        | SettingsTab::Defaults
+        | SettingsTab::InGame
+        | SettingsTab::Artwork => {
+            card(ui, body, 16.0);
+            let inner = Rect::new(body.x + 18.0, body.y + 12.0, body.w - 36.0, body.h - 22.0);
+            match app.settings_tab {
+                SettingsTab::General => tab_general(ui, app, inner),
+                SettingsTab::Defaults => tab_defaults(ui, app, inner),
+                SettingsTab::InGame => tab_ingame(ui, app, inner),
+                SettingsTab::Artwork => tab_artwork(ui, app, inner),
+                _ => {}
+            }
+        }
+        SettingsTab::Saves => tab_saves(ui, app, body),
+        SettingsTab::Stores => tab_stores(ui, app, body),
+        SettingsTab::Extensions => tab_extensions(ui, app, body),
+        SettingsTab::Stats => tab_stats(ui, app, body),
+        SettingsTab::Disk => tab_disk(ui, app, body),
+        SettingsTab::About => tab_about(ui, app, body),
     }
 }
 
-fn tab_icon(tab: SettingsTab) -> Icon {
-    match tab {
-        SettingsTab::General => Icon::Palette,
-        SettingsTab::Defaults => Icon::Sliders,
-        SettingsTab::InGame => Icon::Monitor,
-        SettingsTab::Saves => Icon::Save,
-        SettingsTab::Stores => Icon::Store,
-        SettingsTab::Stats => Icon::Chart,
-        SettingsTab::Disk => Icon::Disk,
-        SettingsTab::About => Icon::Info,
-    }
+fn group_caption(ui: &mut Ui, x: f32, y: f32, label: &str) {
+    let theme = ui.theme.clone();
+    let upper = label.to_uppercase();
+    tracked_text(
+        ui,
+        &upper,
+        x,
+        y + 4.0,
+        10.5,
+        Weight::Bold,
+        theme.text_faint,
+        0.9,
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -256,15 +278,43 @@ fn tab_general(ui: &mut Ui, app: &mut App, area: Rect) {
     let x = area.x;
     let width = area.w - 10.0;
     let themes = theme_ids();
-    let cols = 4usize;
-    let gap = 12.0;
-    let card_w = ((width - gap * (cols as f32 - 1.0)) / cols as f32).max(120.0);
-    let card_h = 78.0;
+    let cols = 6usize;
+    let gap = 10.0;
+    let chip_w = ((width - gap * (cols as f32 - 1.0)) / cols as f32).max(96.0);
+    let chip_h = 58.0;
     let theme_rows = themes.len().div_ceil(cols);
     let lang_h = row_h(ui, tr("settings.languageHint"), width);
     let start_h = row_h(ui, tr("settings.startPageHint"), width);
-    let content_h =
-        30.0 + theme_rows as f32 * (card_h + 10.0) + 18.0 + lang_h + start_h + 58.0 + 64.0 + 22.0;
+    let login_h = row_h(ui, tr("settings.startLoginHint"), width);
+    let session_h = row_h(ui, tr("settings.notifySessionHint"), width);
+    let save_h = row_h(ui, tr("settings.notifySaveDoneHint"), width);
+    let debug_h = row_h(ui, tr("settings.debugHint"), width);
+    let cloud_h = row_h(ui, tr("settings.cloudSavesHint"), width);
+    let profiles_h = 132.0;
+    let content_h = 14.0
+        + 22.0
+        + lang_h
+        + 10.0
+        + theme_rows as f32 * (chip_h + 8.0)
+        + 18.0
+        + 22.0
+        + start_h
+        + 58.0
+        + 64.0
+        + 18.0
+        + 22.0
+        + 68.0
+        + 18.0
+        + 22.0
+        + login_h
+        + session_h
+        + save_h
+        + debug_h
+        + cloud_h
+        + 18.0
+        + 22.0
+        + profiles_h
+        + 16.0;
     let top = ui.begin_scroll(
         "settings.general",
         area,
@@ -273,102 +323,9 @@ fn tab_general(ui: &mut Ui, app: &mut App, area: Rect) {
     );
     let mut y = top;
 
-    ui.text(tr("settings.theme"), x, y, 15.0, Weight::Bold, theme.text);
-    y += 28.0;
-    let mut chosen_theme: Option<String> = None;
-    for (index, (id, label)) in themes.iter().enumerate() {
-        let row = index / cols;
-        let col = index % cols;
-        let rect = Rect::new(
-            x + col as f32 * (card_w + gap),
-            y + row as f32 * (card_h + 10.0),
-            card_w,
-            card_h,
-        );
-        let preview = crate::theme::Theme::from_id(id);
-        let active = app.library.settings.theme == *id;
-        let hovered = ui.hovered(rect);
-        ui.canvas.fill_round_rect(
-            rect,
-            12.0,
-            if active {
-                theme.row_selected
-            } else if hovered {
-                theme.surface
-            } else {
-                theme.panel
-            },
-        );
-        ui.canvas.stroke_round_rect(
-            rect.inset(0.5),
-            12.0,
-            if active { 1.6 } else { 1.0 },
-            if active { theme.accent } else { theme.border },
-        );
-        // Miniature : fond, panneau, accent.
-        let swatch = Rect::new(rect.x + 10.0, rect.y + 12.0, 50.0, 54.0);
-        ui.canvas.fill_round_rect(swatch, 8.0, preview.bg);
-        ui.canvas.fill_round_rect(
-            Rect::new(swatch.x + 4.0, swatch.y + 6.0, 12.0, 42.0),
-            4.0,
-            preview.panel,
-        );
-        ui.canvas.fill_round_rect(
-            Rect::new(swatch.x + 20.0, swatch.y + 9.0, 8.0, 8.0),
-            4.0,
-            preview.accent,
-        );
-        ui.canvas.fill_round_rect(
-            Rect::new(swatch.x + 20.0, swatch.y + 21.0, 23.0, 4.0),
-            2.0,
-            preview.text_dim,
-        );
-        ui.canvas.fill_round_rect(
-            Rect::new(swatch.x + 20.0, swatch.y + 29.0, 17.0, 4.0),
-            2.0,
-            preview.text_faint,
-        );
-        ui.canvas
-            .stroke_round_rect(swatch, 8.0, 1.0, preview.border);
-        let label_x = swatch.right() + 10.0;
-        ui.text_ellipsis(
-            Rect::new(label_x, rect.y + 22.0, rect.w - 74.0, 20.0),
-            0.0,
-            label,
-            12.5,
-            Weight::Bold,
-            theme.text,
-        );
-        let state = if active {
-            tr("settings.themeActive")
-        } else {
-            tr("settings.themeChoose")
-        };
-        ui.text_ellipsis(
-            Rect::new(label_x, rect.y + 42.0, rect.w - 74.0, 18.0),
-            0.0,
-            state,
-            10.5,
-            Weight::Regular,
-            if active {
-                theme.accent_hover
-            } else {
-                theme.text_faint
-            },
-        );
-        if active {
-            let check = Rect::new(rect.right() - 28.0, rect.y + 8.0, 20.0, 20.0);
-            ui.canvas
-                .fill_circle(check.center_x(), check.center_y(), 10.0, theme.accent);
-            icon(ui, check.inset(3.0), Icon::Check, theme.text_on_accent());
-        }
-        if ui.click_region(&format!("settings.theme.{id}"), rect) {
-            chosen_theme = Some(id.to_string());
-        }
-    }
-    y += theme_rows as f32 * (card_h + 10.0) + 14.0;
-
-    // Langue.
+    // Langue et thème.
+    group_caption(ui, x, y, tr("settings.captionLook"));
+    y += 22.0;
     let lang_options: Vec<(String, String)> = languages()
         .iter()
         .map(|(language, name)| (code(*language).to_string(), name.to_string()))
@@ -389,8 +346,55 @@ fn tab_general(ui: &mut Ui, app: &mut App, area: Rect) {
     if let Some(choice) = lang_choice {
         app.change_language(from_code(&choice));
     }
+    y += 10.0;
+    let mut chosen_theme: Option<String> = None;
+    for (index, (id, label)) in themes.iter().enumerate() {
+        let row = index / cols;
+        let col = index % cols;
+        let rect = Rect::new(
+            x + col as f32 * (chip_w + gap),
+            y + row as f32 * (chip_h + 8.0),
+            chip_w,
+            chip_h,
+        );
+        let preview = crate::theme::Theme::from_id(id);
+        let active = app.library.settings.theme == *id;
+        let hovered = ui.hovered(rect);
+        ui.canvas.fill_round_rect(
+            rect,
+            10.0,
+            if hovered { theme.surface } else { theme.panel },
+        );
+        ui.canvas.stroke_round_rect(
+            rect.inset(0.5),
+            10.0,
+            if active { 1.6 } else { 1.0 },
+            if active { theme.accent } else { theme.border },
+        );
+        ui.canvas
+            .fill_circle(rect.x + 15.0, rect.y + 15.0, 4.0, preview.accent);
+        ui.canvas.fill_round_rect(
+            Rect::new(rect.x + 24.0, rect.y + 12.0, (rect.w - 40.0).max(8.0), 6.0),
+            3.0,
+            preview.panel,
+        );
+        ui.text_ellipsis(
+            Rect::new(rect.x + 10.0, rect.y + 30.0, rect.w - 20.0, 18.0),
+            0.0,
+            label,
+            11.0,
+            Weight::Bold,
+            theme.text,
+        );
+        if ui.click_region(&format!("settings.theme.{id}"), rect) {
+            chosen_theme = Some(id.to_string());
+        }
+    }
+    y += theme_rows as f32 * (chip_h + 8.0) + 18.0;
 
-    // Page d'ouverture.
+    // Démarrage.
+    group_caption(ui, x, y, tr("settings.captionStartup"));
+    y += 22.0;
     let start_options = vec![
         ("home".to_string(), tr("nav.home").to_string()),
         ("library".to_string(), tr("nav.library").to_string()),
@@ -424,8 +428,6 @@ fn tab_general(ui: &mut Ui, app: &mut App, area: Rect) {
         };
         app.mark_dirty();
     }
-
-    // Carrousel automatique.
     let hint = tr("settings.carouselHint").to_string();
     let mut value = app.library.settings.carousel_auto;
     let (h, changed) = row_toggle(
@@ -443,10 +445,8 @@ fn tab_general(ui: &mut Ui, app: &mut App, area: Rect) {
         app.mark_dirty();
     }
     y += h;
-
-    // Délai du carrousel.
     let mut delay = app.library.settings.carousel_secs;
-    let (_, changed) = row_slider(
+    let (h, changed) = row_slider(
         ui,
         x,
         y,
@@ -464,11 +464,13 @@ fn tab_general(ui: &mut Ui, app: &mut App, area: Rect) {
         app.library.settings.carousel_secs = delay;
         app.mark_dirty();
     }
-    y += h;
+    y += h + 18.0;
 
-    // Largeur des vignettes.
+    // Bibliothèque.
+    group_caption(ui, x, y, tr("settings.captionLibrary"));
+    y += 22.0;
     let mut tile = app.library.settings.grid_tile_width;
-    let (_h, changed) = row_slider(
+    let (h, changed) = row_slider(
         ui,
         x,
         y,
@@ -486,7 +488,133 @@ fn tab_general(ui: &mut Ui, app: &mut App, area: Rect) {
         app.library.settings.grid_tile_width = tile;
         app.mark_dirty();
     }
+    y += h + 18.0;
+
+    // Système.
+    group_caption(ui, x, y, tr("settings.captionSystem"));
+    y += 22.0;
+    let mut login = app.library.settings.start_at_login;
+    let (h, changed) = row_toggle(
+        ui,
+        x,
+        y,
+        width,
+        "settings.startLogin",
+        tr("settings.startLogin"),
+        tr("settings.startLoginHint"),
+        &mut login,
+    );
+    if changed {
+        app.library.settings.start_at_login = login;
+        app.mark_dirty();
+        app.sync_autostart();
+    }
+    y += h;
+    let mut notify_session = app.library.settings.notify_session_done;
+    let (h, changed) = row_toggle(
+        ui,
+        x,
+        y,
+        width,
+        "settings.notifySession",
+        tr("settings.notifySession"),
+        tr("settings.notifySessionHint"),
+        &mut notify_session,
+    );
+    if changed {
+        app.library.settings.notify_session_done = notify_session;
+        app.mark_dirty();
+    }
+    y += h;
+    let mut notify_save = app.library.settings.notify_save_done;
+    let (h, changed) = row_toggle(
+        ui,
+        x,
+        y,
+        width,
+        "settings.notifySaveDone",
+        tr("settings.notifySaveDone"),
+        tr("settings.notifySaveDoneHint"),
+        &mut notify_save,
+    );
+    if changed {
+        app.library.settings.notify_save_done = notify_save;
+        app.mark_dirty();
+    }
+    y += h;
+    let mut debug = app.library.settings.debug_logging;
+    let (h, changed) = row_toggle(
+        ui,
+        x,
+        y,
+        width,
+        "settings.debug",
+        tr("settings.debug"),
+        tr("settings.debugHint"),
+        &mut debug,
+    );
+    if changed {
+        app.library.settings.debug_logging = debug;
+        app.mark_dirty();
+    }
+    y += h;
+    let mut cloud = app.library.settings.cloud_saves;
+    let (h, changed) = row_toggle(
+        ui,
+        x,
+        y,
+        width,
+        "settings.cloudSaves",
+        tr("settings.cloudSaves"),
+        tr("settings.cloudSavesHint"),
+        &mut cloud,
+    );
+    if changed {
+        app.library.settings.cloud_saves = cloud;
+        app.mark_dirty();
+    }
+    y += h + 18.0;
+
+    // Profils.
+    group_caption(ui, x, y, tr("settings.profilesTitle"));
+    y += 24.0;
+    ui.paragraph(
+        tr("settings.profilesHint"),
+        x,
+        y,
+        width - 20.0,
+        11.5,
+        Weight::Regular,
+        theme.text_dim,
+        17.0,
+        0,
+    );
+    y += 44.0;
+    let mut export_profile = false;
+    let mut import_profile = false;
+    if ui.button(
+        "settings.profile.export",
+        Rect::new(x, y, 190.0, 36.0),
+        tr("profile.export"),
+        ButtonStyle::Secondary,
+    ) {
+        export_profile = true;
+    }
+    if ui.button(
+        "settings.profile.import",
+        Rect::new(x + 202.0, y, 190.0, 36.0),
+        tr("profile.import"),
+        ButtonStyle::Secondary,
+    ) {
+        import_profile = true;
+    }
     ui.end_scroll(area, content_h, app.scroll_settings);
+    if export_profile {
+        app.export_profile();
+    }
+    if import_profile {
+        app.open_profile_import_picker();
+    }
     if let Some(id) = chosen_theme {
         app.change_theme(&id);
     }
@@ -1778,6 +1906,7 @@ fn tab_about(ui: &mut Ui, app: &mut App, area: Rect) {
     let x = area.x;
     let width = area.w - 10.0;
     let mut check_updates = false;
+    let mut install_update = false;
     let mut open_url: Option<String> = None;
     let mut copy_report: Option<String> = None;
     let mut refresh_doctor = false;
@@ -1921,22 +2050,48 @@ fn tab_about(ui: &mut Ui, app: &mut App, area: Rect) {
                     2,
                 );
             }
-            if ui.button_icon(
-                "settings.update.open",
-                Rect::new(update_rect.x + 18.0, update_rect.y + 96.0, 168.0, 34.0),
-                Icon::External,
-                tr("settings.openRelease"),
-                ButtonStyle::Secondary,
-            ) {
-                open_url = Some(release.html_url.clone());
-            }
-            if ui.button(
-                "settings.update.recheck",
-                Rect::new(update_rect.x + 194.0, update_rect.y + 96.0, 140.0, 34.0),
-                tr("settings.recheck"),
-                ButtonStyle::Ghost,
-            ) {
-                check_updates = true;
+            if app.update_installing {
+                ui.spinner(
+                    Rect::new(update_rect.x + 18.0, update_rect.y + 102.0, 22.0, 22.0),
+                    theme.accent,
+                );
+                ui.text_left(
+                    Rect::new(update_rect.x + 48.0, update_rect.y + 96.0, 320.0, 34.0),
+                    0.0,
+                    tr("settings.installingUpdate"),
+                    12.5,
+                    Weight::Medium,
+                    theme.text_dim,
+                );
+            } else {
+                if ui.button_icon(
+                    "settings.update.open",
+                    Rect::new(update_rect.x + 18.0, update_rect.y + 96.0, 168.0, 34.0),
+                    Icon::External,
+                    tr("settings.openRelease"),
+                    ButtonStyle::Secondary,
+                ) {
+                    open_url = Some(release.html_url.clone());
+                }
+                if ui.button(
+                    "settings.update.recheck",
+                    Rect::new(update_rect.x + 194.0, update_rect.y + 96.0, 140.0, 34.0),
+                    tr("settings.recheck"),
+                    ButtonStyle::Ghost,
+                ) {
+                    check_updates = true;
+                }
+                if newer
+                    && ui.button_icon(
+                        "settings.update.install",
+                        Rect::new(update_rect.x + 342.0, update_rect.y + 96.0, 208.0, 34.0),
+                        Icon::Download,
+                        tr("settings.installUpdate"),
+                        ButtonStyle::Primary,
+                    )
+                {
+                    install_update = true;
+                }
             }
         }
         UpdateState::Error(error) => {
@@ -1965,7 +2120,25 @@ fn tab_about(ui: &mut Ui, app: &mut App, area: Rect) {
             }
         }
     }
-    y += 146.0 + 20.0;
+    y += 146.0 + 8.0;
+
+    // Mises à jour automatiques.
+    let mut auto_update = app.library.settings.auto_update;
+    let (h, changed) = row_toggle(
+        ui,
+        x,
+        y,
+        width,
+        "settings.autoUpdate",
+        tr("settings.autoUpdate"),
+        tr("settings.autoUpdateHint"),
+        &mut auto_update,
+    );
+    if changed {
+        app.library.settings.auto_update = auto_update;
+        app.mark_dirty();
+    }
+    y += h + 12.0;
 
     // Liens.
     section_title(ui, x, y, tr("settings.links"));
@@ -2071,6 +2244,9 @@ fn tab_about(ui: &mut Ui, app: &mut App, area: Rect) {
     if check_updates {
         app.check_updates();
     }
+    if install_update {
+        app.install_update();
+    }
     if refresh_doctor {
         app.refresh_doctor();
     }
@@ -2080,6 +2256,325 @@ fn tab_about(ui: &mut Ui, app: &mut App, area: Rect) {
         } else {
             app.toast(tr("settings.copyFailed"), true);
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Illustrations et métadonnées
+// ---------------------------------------------------------------------------
+
+fn tab_artwork(ui: &mut Ui, app: &mut App, area: Rect) {
+    let theme = ui.theme.clone();
+    let x = area.x;
+    let width = area.w - 10.0;
+    let hint = tr("settings.artworkHint").to_string();
+    let hint_h = ui
+        .text
+        .paragraph_height(&hint, width - 24.0, 11.5, Weight::Regular, 17.0);
+    let content_h = 24.0
+        + hint_h
+        + 20.0
+        + row_h(ui, tr("sgdb.keyHint"), width)
+        + row_h(ui, tr("rawg.keyHint"), width)
+        + row_h(ui, tr("igdb.clientIdHint"), width)
+        + row_h(ui, tr("igdb.clientSecretHint"), width)
+        + 24.0;
+    let top = ui.begin_scroll(
+        "settings.artwork",
+        area,
+        content_h,
+        &mut app.scroll_settings,
+    );
+    let mut y = top;
+    ui.text(
+        tr("settings.artworkTitle"),
+        x,
+        y,
+        15.0,
+        Weight::Bold,
+        theme.text,
+    );
+    y += 26.0;
+    ui.paragraph(
+        &hint,
+        x,
+        y,
+        width - 24.0,
+        11.5,
+        Weight::Regular,
+        theme.text_dim,
+        17.0,
+        0,
+    );
+    y += hint_h + 14.0;
+    let (h, changed) = row_field(
+        ui,
+        x,
+        y,
+        width,
+        "settings.sgdbKey",
+        tr("sgdb.key"),
+        tr("sgdb.keyHint"),
+        &mut app.library.settings.sgdb_api_key,
+        "••••••••",
+    );
+    if changed {
+        app.mark_dirty();
+    }
+    y += h;
+    let (h, changed) = row_field(
+        ui,
+        x,
+        y,
+        width,
+        "settings.rawgKey",
+        tr("rawg.key"),
+        tr("rawg.keyHint"),
+        &mut app.library.settings.rawg_api_key,
+        "••••••••",
+    );
+    if changed {
+        app.mark_dirty();
+    }
+    y += h;
+    let (h, changed) = row_field(
+        ui,
+        x,
+        y,
+        width,
+        "settings.igdbId",
+        tr("igdb.clientId"),
+        tr("igdb.clientIdHint"),
+        &mut app.library.settings.igdb_client_id,
+        "twitch-app-id",
+    );
+    if changed {
+        app.mark_dirty();
+    }
+    y += h;
+    let (h, changed) = row_field(
+        ui,
+        x,
+        y,
+        width,
+        "settings.igdbSecret",
+        tr("igdb.clientSecret"),
+        tr("igdb.clientSecretHint"),
+        &mut app.library.settings.igdb_client_secret,
+        "••••••••",
+    );
+    if changed {
+        app.mark_dirty();
+    }
+    y += h;
+    ui.end_scroll(area, content_h.max(y - top + 12.0), app.scroll_settings);
+}
+
+// ---------------------------------------------------------------------------
+// Extensions de recherche
+// ---------------------------------------------------------------------------
+
+fn tab_extensions(ui: &mut Ui, app: &mut App, area: Rect) {
+    let theme = ui.theme.clone();
+    let x = area.x;
+    let width = area.w - 10.0;
+    let sources = app.library.settings.extension_sources.clone();
+    let disabled = app.library.settings.disabled_sites.clone();
+    let statuses = quark::extensions::statuses(&app.extension_cache, &sources, &disabled);
+    let hint = tr("ext.hint");
+    let hint_h = ui
+        .text
+        .paragraph_height(hint, width - 24.0, 11.5, Weight::Regular, 17.0);
+    let mut content_h = 24.0 + hint_h + 20.0 + 48.0 + 46.0 + 40.0;
+    for status in &statuses {
+        content_h += 92.0 + status.sites.len() as f32 * 40.0 + 12.0;
+        if status.error.is_some() {
+            content_h += 22.0;
+        }
+    }
+    content_h += 40.0;
+    let top = ui.begin_scroll(
+        "settings.extensions",
+        area,
+        content_h,
+        &mut app.scroll_settings,
+    );
+    let mut y = top;
+    ui.text(tr("ext.title"), x, y, 15.0, Weight::Bold, theme.text);
+    y += 24.0;
+    ui.paragraph(
+        hint,
+        x,
+        y,
+        width - 24.0,
+        11.5,
+        Weight::Regular,
+        theme.text_dim,
+        17.0,
+        0,
+    );
+    y += hint_h + 16.0;
+
+    let field_w = (width - 130.0).max(160.0);
+    let mut add = false;
+    let response = ui.field(
+        "settings.ext.url",
+        Rect::new(x, y, field_w, 38.0),
+        &mut app.extension_url,
+        tr("ext.urlPlaceholder"),
+    );
+    if response.submitted {
+        add = true;
+    }
+    let can_add = !app.extension_busy && !app.extension_url.trim().is_empty();
+    if ui.button_enabled(
+        "settings.ext.add",
+        Rect::new(x + field_w + 10.0, y, 110.0, 38.0),
+        tr("ext.add"),
+        ButtonStyle::Primary,
+        can_add,
+    ) {
+        add = true;
+    }
+    y += 48.0;
+
+    let mut refresh = false;
+    if !sources.is_empty() {
+        if app.extension_busy {
+            ui.spinner(Rect::new(x, y + 6.0, 20.0, 20.0), theme.accent);
+            ui.text_left(
+                Rect::new(x + 28.0, y, 240.0, 32.0),
+                0.0,
+                tr("ext.refreshing"),
+                12.0,
+                Weight::Medium,
+                theme.text_dim,
+            );
+        } else if ui.button_icon(
+            "settings.ext.refresh",
+            Rect::new(x, y, 170.0, 34.0),
+            Icon::Refresh,
+            tr("ext.refresh"),
+            ButtonStyle::Secondary,
+        ) {
+            refresh = true;
+        }
+    }
+    y += 46.0;
+
+    if statuses.is_empty() {
+        ui.text(tr("ext.empty"), x, y, 12.5, Weight::Regular, theme.text_dim);
+        y += 24.0;
+    }
+    let mut remove: Option<String> = None;
+    let mut toggle: Option<(String, bool)> = None;
+    for (index, status) in statuses.iter().enumerate() {
+        let sites_h = status.sites.len() as f32 * 40.0;
+        let has_err = status.error.is_some();
+        let card_h = 92.0 + sites_h + if has_err { 22.0 } else { 0.0 };
+        let rect = Rect::new(x, y, width, card_h);
+        card(ui, rect, 14.0);
+        let title = if status.name.is_empty() {
+            tr("ext.unknown")
+        } else {
+            status.name.as_str()
+        };
+        ui.text(
+            title,
+            rect.x + 16.0,
+            rect.y + 14.0,
+            14.0,
+            Weight::Bold,
+            theme.text,
+        );
+        let meta = if status.version.is_empty() {
+            status.url.clone()
+        } else {
+            format!("v{} · {}", status.version, status.url)
+        };
+        ui.text_ellipsis(
+            Rect::new(rect.x + 16.0, rect.y + 38.0, rect.w - 130.0, 18.0),
+            0.0,
+            &meta,
+            11.0,
+            Weight::Regular,
+            theme.text_faint,
+        );
+        let mut stats = format!(
+            "{} · {}",
+            tf("ext.sites", &[("n", &status.site_count.to_string())]),
+            tf("ext.themes", &[("n", &status.theme_count.to_string())])
+        );
+        if status.stale {
+            stats.push_str(&format!(" · {}", tr("ext.stale")));
+        }
+        ui.text_ellipsis(
+            Rect::new(rect.x + 16.0, rect.y + 58.0, rect.w - 130.0, 18.0),
+            0.0,
+            &stats,
+            11.5,
+            Weight::Medium,
+            if status.stale {
+                theme.accent_hover
+            } else {
+                theme.text_dim
+            },
+        );
+        if ui.button(
+            &format!("settings.ext.remove.{index}"),
+            Rect::new(rect.right() - 104.0, rect.y + 14.0, 90.0, 32.0),
+            tr("ext.remove"),
+            ButtonStyle::Ghost,
+        ) {
+            remove = Some(status.url.clone());
+        }
+        let mut sy = rect.y + 82.0;
+        if let Some(error) = &status.error {
+            ui.text_ellipsis(
+                Rect::new(rect.x + 16.0, sy, rect.w - 32.0, 18.0),
+                0.0,
+                error,
+                11.0,
+                Weight::Regular,
+                theme.danger,
+            );
+            sy += 22.0;
+        }
+        for site in &status.sites {
+            divider(ui, rect.x + 16.0, sy - 2.0, rect.w - 32.0);
+            ui.text_ellipsis(
+                Rect::new(rect.x + 18.0, sy, rect.w - 100.0, 24.0),
+                0.0,
+                &site.label,
+                12.0,
+                Weight::Medium,
+                theme.text,
+            );
+            let mut enabled = site.enabled;
+            if ui.toggle(
+                &format!("settings.ext.site.{index}.{}", site.id),
+                Rect::new(rect.right() - 68.0, sy + 2.0, 52.0, 30.0),
+                &mut enabled,
+            ) {
+                toggle = Some((site.uid.clone(), enabled));
+            }
+            sy += 40.0;
+        }
+        y += card_h + 12.0;
+    }
+    y += 10.0;
+    ui.end_scroll(area, content_h.max(y - top + 12.0), app.scroll_settings);
+    if add {
+        app.extension_add();
+    }
+    if refresh {
+        app.extensions_refresh();
+    }
+    if let Some(url) = remove {
+        app.extension_remove(&url);
+    }
+    if let Some((uid, enabled)) = toggle {
+        app.extension_toggle_site(&uid, enabled);
     }
 }
 

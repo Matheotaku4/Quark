@@ -35,17 +35,13 @@ pub enum Icon {
     ChevronRight,
     Check,
     Filter,
-    Sliders,
     Save,
     Info,
     Warning,
     Clock,
-    Chart,
-    Disk,
     Globe,
     Terminal,
     Copy,
-    Monitor,
     Zap,
     Palette,
     List,
@@ -392,13 +388,6 @@ pub fn draw_icon(canvas: &mut Canvas, icon: Icon, rect: Rect, color: Color) {
                 false,
             );
         }
-        Icon::Sliders => {
-            for (y, x) in [(6.5, 15.0), (12.0, 8.0), (17.5, 16.5)] {
-                d.polyline(&[(4.0, y), (x - 2.2, y)], false, false);
-                d.polyline(&[(x + 2.2, y), (20.0, y)], false, false);
-                d.circle(x, y, 2.1, false);
-            }
-        }
         Icon::Save => {
             d.polyline(
                 &[
@@ -432,20 +421,6 @@ pub fn draw_icon(canvas: &mut Canvas, icon: Icon, rect: Rect, color: Color) {
             d.circle(12.0, 12.0, 8.8, false);
             d.polyline(&[(12.0, 7.0), (12.0, 12.0), (15.5, 14.2)], false, false);
         }
-        Icon::Chart => {
-            d.polyline(&[(3.5, 20.0), (20.5, 20.0)], false, false);
-            d.polyline(&[(6.5, 20.0), (6.5, 13.0)], false, false);
-            d.polyline(&[(11.0, 20.0), (11.0, 8.0)], false, false);
-            d.polyline(&[(15.5, 20.0), (15.5, 10.5)], false, false);
-            d.polyline(&[(20.0, 20.0), (20.0, 5.0)], false, false);
-        }
-        Icon::Disk => {
-            d.rect(3.5, 5.0, 17.0, 14.0, 2.2, false);
-            d.polyline(&[(6.5, 5.0), (16.5, 5.0)], false, false);
-            d.dot(7.2, 15.4, 0.9);
-            d.polyline(&[(11.5, 15.4), (17.5, 15.4)], false, false);
-            d.polyline(&[(7.0, 9.0), (17.0, 9.0)], false, false);
-        }
         Icon::Globe => {
             d.circle(12.0, 12.0, 8.8, false);
             d.curve((12.0, 3.2), &[(7.5, 7.5, 7.5, 16.5)], (12.0, 20.8));
@@ -470,11 +445,6 @@ pub fn draw_icon(canvas: &mut Canvas, icon: Icon, rect: Rect, color: Color) {
                 false,
                 false,
             );
-        }
-        Icon::Monitor => {
-            d.rect(3.0, 4.5, 18.0, 12.0, 1.8, false);
-            d.polyline(&[(8.5, 20.0), (15.5, 20.0)], false, false);
-            d.polyline(&[(12.0, 16.5), (12.0, 20.0)], false, false);
         }
         Icon::Zap => {
             d.polyline(

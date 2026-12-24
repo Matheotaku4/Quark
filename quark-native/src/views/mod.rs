@@ -20,9 +20,12 @@ use crate::images::ArtVariant;
 use crate::text::Weight;
 use crate::ui::{ButtonStyle, Ui};
 use quark::config::Game;
+use std::sync::atomic::Ordering;
 
-pub const TOPBAR_H: f32 = 46.0;
-pub const SIDEBAR_W: f32 = 214.0;
+pub const TOPBAR_H: f32 = 50.0;
+/// Largeur de la zone droite de la barre du haut : cinq icônes, un séparateur
+/// et les trois boutons de fenêtre.
+pub const TOPBAR_ICONS_W: f32 = 5.0 * 38.0 + 17.0 + 3.0 * 44.0;
 pub const PAD: f32 = 28.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,22 +50,6 @@ pub fn status_color(theme: &crate::theme::Theme, status: quark::config::GameStat
     } else {
         color
     }
-}
-
-pub fn page_header(ui: &mut Ui, x: f32, y: f32, width: f32, title: &str, subtitle: &str) -> f32 {
-    let theme = ui.theme.clone();
-    ui.text(title, x, y, 27.0, Weight::Bold, theme.text);
-    if !subtitle.is_empty() {
-        ui.text_ellipsis(
-            Rect::new(x, y + 34.0, width, 20.0),
-            0.0,
-            subtitle,
-            12.5,
-            Weight::Regular,
-            theme.text_dim,
-        );
-    }
-    y + if subtitle.is_empty() { 40.0 } else { 62.0 }
 }
 
 pub fn section_title(ui: &mut Ui, x: f32, y: f32, title: &str) {
@@ -134,6 +121,67 @@ pub fn push_clip_round(ui: &mut Ui, rect: Rect, radius: f32) -> (Rect, f32) {
 pub fn restore_clip(ui: &mut Ui, previous: (Rect, f32)) {
     ui.canvas.set_clip_round(previous.0, previous.1);
 }
+
+/// Texte avec interlettrage, comme `letter-spacing` en CSS. Renvoie la largeur.
+#[allow(clippy::too_many_arguments)]
+pub fn tracked_text(
+    ui: &mut Ui,
+    text: &str,
+    x: f32,
+    y: f32,
+    size: f32,
+    weight: Weight,
+    color: Color,
+    tracking: f32,
+) -> f32 {
+    let mut cursor = x;
+    for ch in text.chars() {
+        let mut buffer = [0u8; 4];
+        let glyph = ch.encode_utf8(&mut buffer);
+        ui.text(glyph, cursor, y, size, weight, color);
+        cursor += ui.measure(glyph, size, weight) + tracking;
+    }
+    (cursor - x - tracking).max(0.0)
+}
+
+pub fn tracked_measure(ui: &Ui, text: &str, size: f32, weight: Weight, tracking: f32) -> f32 {
+    let mut width = 0.0;
+    for ch in text.chars() {
+        let mut buffer = [0u8; 4];
+        let glyph = ch.encode_utf8(&mut buffer);
+        width += ui.measure(glyph, size, weight) + tracking;
+    }
+    (width - tracking).max(0.0)
+}
+
+/// Couleur d'accent d'un jeu : `hsl(hue 78% 66%)` comme la version Tauri.
+pub fn game_accent(game: &Game) -> Color {
+    let hue = crate::images::title_hue(&game.name);
+    let lightness = 0.66_f32;
+    let saturation = 0.78_f32;
+    let value = lightness + saturation * lightness.min(1.0 - lightness);
+    let sv = if value > 0.0 {
+        2.0 * (1.0 - lightness / value)
+    } else {
+        0.0
+    };
+    crate::images::hsv_color(hue, sv, value)
+}
+
+/// Zone vide de la barre du haut où un clic déplace la fenêtre (et un
+/// double-clic l'agrandit). Les onglets, les icônes et les boutons de fenêtre
+/// restent cliquables.
+pub fn topbar_drag_at(x: f32, y: f32, width: f32) -> bool {
+    if y >= TOPBAR_H {
+        return false;
+    }
+    let icons_left = width - TOPBAR_ICONS_W;
+    let tabs_end = TOPBAR_TABS_END.load(Ordering::Relaxed);
+    let drag_start = f32::from_bits(tabs_end).max(128.0);
+    (16.0..128.0).contains(&x) || (x >= drag_start && x < icons_left - 6.0)
+}
+
+static TOPBAR_TABS_END: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 pub fn key_hint(ui: &mut Ui, x: f32, y: f32, label: &str) -> f32 {
     let theme = ui.theme.clone();
@@ -217,25 +265,19 @@ pub fn draw(ui: &mut Ui, app: &mut App, width: u32, height: u32) -> Vec<WindowCo
     // sont inertes : seuls les boutons de fenêtre et le voile restent actifs.
     ui.set_interactive(!overlay_open);
     draw_topbar(ui, app, w, &mut commands);
-    draw_sidebar(ui, app, h);
 
-    let content = Rect::new(
-        SIDEBAR_W,
-        TOPBAR_H,
-        (w - SIDEBAR_W).max(10.0),
-        (h - TOPBAR_H).max(10.0),
-    );
+    let content = Rect::new(0.0, TOPBAR_H, w.max(10.0), (h - TOPBAR_H).max(10.0));
 
-    if app.detail.is_some() {
-        detail::draw(ui, app, content);
+    if app.detail.is_some() || app.view == View::Library {
+        library::draw(ui, app, content);
     } else {
         match app.view {
             View::Home => home::draw(ui, app, content),
             View::Store => store::draw(ui, app, content),
             View::MyGames => mygames::draw(ui, app, content),
-            View::Library => library::draw(ui, app, content),
             View::Downloads => downloads::draw(ui, app, content),
             View::Settings => settings::draw(ui, app, content),
+            View::Library => library::draw(ui, app, content),
         }
     }
 
@@ -268,230 +310,271 @@ fn draw_topbar(ui: &mut Ui, app: &mut App, w: f32, commands: &mut Vec<WindowComm
     ui.canvas
         .line(0.0, TOPBAR_H - 0.5, w, TOPBAR_H - 0.5, 1.0, theme.border);
 
-    draw_brand(&mut ui.canvas, 18.0, 12.0, 22.0, theme.accent);
-    ui.text("Quark", 47.0, 11.0, 17.0, Weight::Bold, theme.text);
-    if app.demo {
-        pill(ui, 104.0, 12.0, tr("settings.demo"), theme.warning);
-    }
+    // Marque : icône puis QUARK en capitales espacées.
+    draw_brand(&mut ui.canvas, 18.0, 13.0, 24.0, theme.accent);
+    let brand_w = tracked_text(ui, "QUARK", 52.0, 14.5, 15.0, Weight::Bold, theme.text, 2.2);
 
-    // Boutons de fenêtre (à droite), toujours actifs même sous un voile.
+    // Onglets principaux, comme la barre du haut de la version Tauri.
     let overlay_open = app.modal.is_some() || app.palette.is_some();
-    if overlay_open {
-        ui.set_interactive(true);
-    }
-    let close = Rect::new(w - 40.0, 8.0, 32.0, 30.0);
-    let maximize = Rect::new(w - 76.0, 8.0, 32.0, 30.0);
-    let minimize = Rect::new(w - 112.0, 8.0, 32.0, 30.0);
-    if ui.icon_button("win.close", close, Icon::Close, tr("window.close")) {
-        commands.push(WindowCommand::Close);
-    }
-    if ui.icon_button("win.max", maximize, Icon::Square, tr("window.maximize")) {
-        commands.push(WindowCommand::ToggleMaximize);
-    }
-    if ui.icon_button("win.min", minimize, Icon::Minus, tr("window.minimize")) {
-        commands.push(WindowCommand::Minimize);
-    }
-    if overlay_open {
-        ui.set_interactive(false);
-    }
-
-    // Accès à la palette de commandes.
-    let button_w = (w - 560.0).clamp(170.0, 300.0);
-    let search = Rect::new(w - 112.0 - button_w - 16.0, 8.0, button_w, 30.0);
-    if search.x > 260.0 {
-        let hovered = ui.hovered(search);
-        ui.canvas.fill_round_rect(
-            search,
-            9.0,
-            if hovered {
-                theme.surface_hover
-            } else {
-                theme.surface
-            },
-        );
-        ui.canvas
-            .stroke_round_rect(search.inset(0.5), 9.0, 1.0, theme.border);
-        icon(
-            ui,
-            Rect::new(search.x + 10.0, search.y + 7.0, 16.0, 16.0),
-            Icon::Search,
-            theme.text_faint,
-        );
-        ui.text_left(
-            Rect::new(search.x + 32.0, search.y, search.w - 80.0, search.h),
-            0.0,
-            tr("palette.placeholder"),
-            12.0,
-            Weight::Regular,
-            theme.text_faint,
-        );
-        let hint_w = key_hint(ui, search.right() - 48.0, search.y + 5.0, "Ctrl K");
-        let _ = hint_w;
-        if ui.click_region("topbar.palette", search) {
-            app.palette = Some(crate::app::PaletteState {
-                query: String::new(),
-                selected: 0,
-                focus_pending: true,
-            });
-        }
-    }
-}
-
-fn draw_sidebar(ui: &mut Ui, app: &mut App, h: f32) {
-    let theme = ui.theme.clone();
-    let rect = Rect::new(0.0, TOPBAR_H, SIDEBAR_W, (h - TOPBAR_H).max(0.0));
-    ui.canvas.fill_rect(rect, theme.panel);
-    ui.canvas.line(
-        SIDEBAR_W - 0.5,
-        TOPBAR_H,
-        SIDEBAR_W - 0.5,
-        h,
-        1.0,
-        theme.border,
-    );
-
     let active = if app.detail.is_some() {
         View::Library
     } else {
         app.view
     };
-    let mut y = TOPBAR_H + 16.0;
-    let items = [
+    let tabs = [
         View::Home,
         View::Store,
         View::MyGames,
         View::Library,
         View::Downloads,
     ];
-    let running_count = app.running.len() + app.launching.len();
-    for view in items {
-        let item = Rect::new(10.0, y, SIDEBAR_W - 20.0, 40.0);
-        let selected = active == view;
-        let hovered = ui.hovered(item);
+    let labels: Vec<String> = tabs
+        .iter()
+        .map(|view| view.label().to_uppercase())
+        .collect();
+    let tab_size = 12.5_f32;
+    let tracking = 1.1_f32;
+    let text_sum: f32 = labels
+        .iter()
+        .map(|label| tracked_measure(ui, label, tab_size, Weight::Bold, tracking))
+        .sum();
+    let tabs_x = 52.0 + brand_w + 22.0;
+    let icons_left = w - TOPBAR_ICONS_W;
+    let demo_label = if app.demo { tr("settings.demo") } else { "" };
+    let demo_w = if app.demo {
+        ui.measure(demo_label, 11.0, Weight::Medium) + 16.0 + 12.0
+    } else {
+        0.0
+    };
+    let min_tabs = text_sum + 2.0 * tabs.len() as f32 * 4.0;
+    let show_demo = app.demo && (icons_left - 8.0 - demo_w - tabs_x) >= min_tabs;
+    let demo_w = if show_demo { demo_w } else { 0.0 };
+    let avail = (icons_left - 8.0 - demo_w - tabs_x).max(80.0);
+    let pad = ((avail - text_sum) / (2.0 * tabs.len() as f32)).clamp(4.0, 14.0);
+    let mut tab_x = tabs_x;
+    for (index, view) in tabs.iter().enumerate() {
+        let label = &labels[index];
+        let tab_w = tracked_measure(ui, label, tab_size, Weight::Bold, tracking) + pad * 2.0;
+        let rect = Rect::new(tab_x, 0.0, tab_w, TOPBAR_H);
+        let selected = active == *view;
+        let hovered = ui.hovered(rect);
+        let color = if selected || hovered {
+            theme.text
+        } else {
+            theme.text_dim
+        };
+        tracked_text(
+            ui,
+            label,
+            rect.x + pad,
+            15.8,
+            tab_size,
+            Weight::Bold,
+            color,
+            tracking,
+        );
         if selected {
-            ui.canvas.fill_round_rect(item, 10.0, theme.row_selected);
             ui.canvas.fill_round_rect(
-                Rect::new(item.x, item.y + 10.0, 3.0, item.h - 20.0),
-                1.5,
+                Rect::new(rect.x + 12.0, TOPBAR_H - 3.0, (rect.w - 24.0).max(4.0), 2.0),
+                1.0,
                 theme.accent,
             );
-        } else if hovered {
-            ui.canvas.fill_round_rect(item, 10.0, theme.surface);
         }
-        let fg = if selected { theme.text } else { theme.text_dim };
-        let icon_color = if selected {
-            theme.accent
+        if ui.click_region(&format!("nav.{}", view_label_id(*view)), rect) {
+            app.navigate(*view);
+        }
+        tab_x += tab_w;
+    }
+    TOPBAR_TABS_END.store(tab_x.to_bits(), Ordering::Relaxed);
+
+    if show_demo {
+        let pill_w = ui.measure(demo_label, 11.0, Weight::Medium) + 16.0;
+        pill(
+            ui,
+            icons_left - pill_w - 8.0,
+            15.0,
+            demo_label,
+            theme.warning,
+        );
+    }
+
+    // Icônes de droite : Wrapped, bascule liste/grille, palette, téléchargements,
+    // réglages — puis séparateur et boutons de fenêtre.
+    let icon_y = (TOPBAR_H - 36.0) * 0.5;
+    let mut ix = icons_left.max(tabs_x);
+    let grid_mode = app.library.settings.view == quark::config::ViewMode::Grid;
+    if topbar_icon(
+        ui,
+        "topbar.wrapped",
+        ix,
+        icon_y,
+        Icon::Zap,
+        tr("wrapped.open"),
+        false,
+        false,
+    ) {
+        app.open_wrapped();
+    }
+    ix += 38.0;
+    if topbar_icon(
+        ui,
+        "topbar.view",
+        ix,
+        icon_y,
+        if grid_mode { Icon::List } else { Icon::Grid },
+        tr("x.view"),
+        false,
+        false,
+    ) {
+        app.toggle_library_view();
+    }
+    ix += 38.0;
+    if topbar_icon(
+        ui,
+        "topbar.palette",
+        ix,
+        icon_y,
+        Icon::Search,
+        tr("x.search"),
+        app.palette.is_some(),
+        false,
+    ) {
+        app.palette = Some(crate::app::PaletteState {
+            query: String::new(),
+            selected: 0,
+            focus_pending: true,
+        });
+    }
+    ix += 38.0;
+    let busy = !app.proton_busy.is_empty()
+        || !app.tool_busy.is_empty()
+        || app.syncing
+        || !app.launching.is_empty();
+    if topbar_icon(
+        ui,
+        "topbar.downloads",
+        ix,
+        icon_y,
+        Icon::Download,
+        tr("nav.downloads"),
+        app.view == View::Downloads && app.detail.is_none(),
+        busy,
+    ) {
+        app.navigate(View::Downloads);
+    }
+    ix += 38.0;
+    let settings_active = app.view == View::Settings && app.detail.is_none();
+    if topbar_icon(
+        ui,
+        "topbar.settings",
+        ix,
+        icon_y,
+        Icon::Settings,
+        tr("settings.title"),
+        settings_active,
+        false,
+    ) {
+        app.navigate(View::Settings);
+    }
+    ix += 38.0;
+    let sep_x = (ix + w - 132.0) * 0.5;
+    ui.canvas.line(sep_x, 15.0, sep_x, 35.0, 1.0, theme.border);
+
+    // Boutons de fenêtre, toujours actifs même sous un voile.
+    if overlay_open {
+        ui.set_interactive(true);
+    }
+    let buttons = [
+        (
+            "win.min",
+            Rect::new(w - 132.0, 0.0, 44.0, TOPBAR_H),
+            Icon::Minus,
+            WindowCommand::Minimize,
+            false,
+        ),
+        (
+            "win.max",
+            Rect::new(w - 88.0, 0.0, 44.0, TOPBAR_H),
+            Icon::Square,
+            WindowCommand::ToggleMaximize,
+            false,
+        ),
+        (
+            "win.close",
+            Rect::new(w - 44.0, 0.0, 44.0, TOPBAR_H),
+            Icon::Close,
+            WindowCommand::Close,
+            true,
+        ),
+    ];
+    for (id, rect, kind, command, danger) in buttons {
+        let hovered = ui.hovered(rect);
+        if hovered {
+            ui.canvas.fill_rect(
+                rect,
+                if danger {
+                    theme.danger
+                } else {
+                    theme.surface_hover
+                },
+            );
+        }
+        let color = if hovered {
+            if danger { Color::WHITE } else { theme.text }
         } else {
             theme.text_faint
         };
         icon(
             ui,
-            Rect::new(item.x + 14.0, item.y + 11.0, 18.0, 18.0),
-            view_icon(view),
-            icon_color,
+            Rect::new(rect.center_x() - 8.0, rect.center_y() - 8.0, 16.0, 16.0),
+            kind,
+            color,
         );
-        ui.text_left(
-            Rect::new(item.x + 42.0, item.y, item.w - 50.0, item.h),
-            0.0,
-            view.label(),
-            13.5,
-            if selected {
-                Weight::Bold
-            } else {
-                Weight::Medium
-            },
-            fg,
-        );
-        if view == View::Downloads && running_count > 0 {
-            let label = running_count.to_string();
-            let badge_w = ui.measure(&label, 10.5, Weight::Bold) + 14.0;
-            let badge = Rect::new(item.right() - badge_w - 10.0, item.y + 10.0, badge_w, 20.0);
-            ui.canvas.fill_round_rect(badge, 10.0, theme.accent);
-            ui.text_mid(badge, &label, 10.5, Weight::Bold, theme.text_on_accent());
-        }
-        if ui.click_region(&format!("nav.{}", view_label_id(view)), item) {
-            app.navigate(view);
-        }
-        y += 44.0;
-    }
-
-    // Bas de barre latérale : Wrapped puis Paramètres.
-    let bottom_y = (h - 58.0).max(y + 8.0);
-    let wrapped = Rect::new(10.0, bottom_y - 58.0, SIDEBAR_W - 20.0, 40.0);
-    if wrapped.y > y + 12.0 {
-        let hovered = ui.hovered(wrapped);
-        if hovered {
-            ui.canvas.fill_round_rect(wrapped, 10.0, theme.surface);
-        }
-        icon(
-            ui,
-            Rect::new(wrapped.x + 14.0, wrapped.y + 11.0, 18.0, 18.0),
-            Icon::Zap,
-            theme.warning,
-        );
-        ui.text_left(
-            Rect::new(wrapped.x + 42.0, wrapped.y, wrapped.w - 50.0, wrapped.h),
-            0.0,
-            tr("wrapped.open"),
-            12.5,
-            Weight::Medium,
-            theme.text_dim,
-        );
-        if ui.click_region("nav.wrapped", wrapped) {
-            app.open_wrapped();
+        if ui.click_region(id, rect) {
+            commands.push(command);
         }
     }
-
-    let settings = Rect::new(10.0, bottom_y, SIDEBAR_W - 20.0, 40.0);
-    let selected = active == View::Settings && app.detail.is_none();
-    let hovered = ui.hovered(settings);
-    if selected {
-        ui.canvas
-            .fill_round_rect(settings, 10.0, theme.row_selected);
-        ui.canvas.fill_round_rect(
-            Rect::new(settings.x, settings.y + 10.0, 3.0, settings.h - 20.0),
-            1.5,
-            theme.accent,
-        );
-    } else if hovered {
-        ui.canvas.fill_round_rect(settings, 10.0, theme.surface);
-    }
-    icon(
-        ui,
-        Rect::new(settings.x + 14.0, settings.y + 11.0, 18.0, 18.0),
-        Icon::Settings,
-        if selected {
-            theme.accent
-        } else {
-            theme.text_faint
-        },
-    );
-    ui.text_left(
-        Rect::new(settings.x + 42.0, settings.y, settings.w - 50.0, settings.h),
-        0.0,
-        View::Settings.label(),
-        13.5,
-        if selected {
-            Weight::Bold
-        } else {
-            Weight::Medium
-        },
-        if selected { theme.text } else { theme.text_dim },
-    );
-    if ui.click_region("nav.settings", settings) {
-        app.navigate(View::Settings);
+    if overlay_open {
+        ui.set_interactive(false);
     }
 }
 
-fn view_icon(view: View) -> Icon {
-    match view {
-        View::Home => Icon::Home,
-        View::Store => Icon::Store,
-        View::MyGames => Icon::Controller,
-        View::Library => Icon::Library,
-        View::Downloads => Icon::Download,
-        View::Settings => Icon::Settings,
+#[allow(clippy::too_many_arguments)]
+fn topbar_icon(
+    ui: &mut Ui,
+    id: &str,
+    x: f32,
+    y: f32,
+    kind: Icon,
+    tooltip: &str,
+    active: bool,
+    pip: bool,
+) -> bool {
+    let theme = ui.theme.clone();
+    let rect = Rect::new(x, y, 38.0, 36.0);
+    let hovered = ui.hovered(rect);
+    if hovered || active {
+        ui.canvas.fill_round_rect(rect, 9.0, theme.surface_hover);
     }
+    icon(
+        ui,
+        Rect::new(rect.x + 10.0, rect.y + 9.0, 18.0, 18.0),
+        kind,
+        if hovered || active {
+            theme.text
+        } else {
+            theme.text_dim
+        },
+    );
+    if pip {
+        ui.canvas
+            .fill_circle(rect.x + 26.0, rect.y + 10.0, 3.5, theme.accent);
+    }
+    let clicked = ui.click_region(id, rect);
+    if hovered && !tooltip.is_empty() {
+        ui.tooltip(id, rect, tooltip);
+    }
+    clicked
 }
 
 fn view_label_id(view: View) -> &'static str {

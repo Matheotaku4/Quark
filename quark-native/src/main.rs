@@ -5,6 +5,7 @@
 //! cœur métier reste le crate `quark`.
 
 mod app;
+mod autostart;
 mod backend;
 mod fixtures;
 mod gfx;
@@ -12,6 +13,7 @@ mod i18n;
 mod icons;
 mod images;
 mod keys;
+mod notify;
 mod shots;
 mod text;
 mod theme;
@@ -200,6 +202,12 @@ fn run_windowed(demo: bool, empty_demo: bool, backend: BackendChoice) -> Result<
 
     let mut window = Window::open(backend)?;
     let mut app = App::new(demo, empty_demo, jobs);
+    if !demo {
+        app.sync_autostart();
+        if app.library.settings.auto_update {
+            app.check_updates();
+        }
+    }
     let mut ui = Ui::new(
         app.theme(),
         u32::from(window.width()),
@@ -366,7 +374,7 @@ fn run_render(view: &str, output: &str, width: u32, height: u32) -> Result<(), S
             app.navigate(View::MyGames);
             app.library.settings.my_games_list = false;
         }
-        "library" => app.navigate(View::Library),
+        "library" => app.open_detail(&first_game),
         "library-grid" => {
             app.navigate(View::Library);
             app.library.settings.view = quark::config::ViewMode::Grid;
@@ -387,6 +395,15 @@ fn run_render(view: &str, output: &str, width: u32, height: u32) -> Result<(), S
         "settings-ingame" => {
             app.navigate(View::Settings);
             app.set_settings_tab(SettingsTab::InGame);
+        }
+        "settings-artwork" => {
+            app.navigate(View::Settings);
+            app.set_settings_tab(SettingsTab::Artwork);
+        }
+        "settings-extensions" => {
+            app.navigate(View::Settings);
+            app.set_settings_tab(SettingsTab::Extensions);
+            wait_events(&mut app, &rx, Duration::from_millis(120));
         }
         "settings-saves" => {
             app.navigate(View::Settings);

@@ -65,20 +65,24 @@ pub enum SettingsTab {
     General,
     Defaults,
     InGame,
+    Artwork,
     Saves,
     Stores,
+    Extensions,
     Stats,
     Disk,
     About,
 }
 
 impl SettingsTab {
-    pub const ALL: [SettingsTab; 8] = [
+    pub const ALL: [SettingsTab; 10] = [
         SettingsTab::General,
         SettingsTab::Defaults,
         SettingsTab::InGame,
+        SettingsTab::Artwork,
         SettingsTab::Saves,
         SettingsTab::Stores,
+        SettingsTab::Extensions,
         SettingsTab::Stats,
         SettingsTab::Disk,
         SettingsTab::About,
@@ -89,8 +93,10 @@ impl SettingsTab {
             SettingsTab::General => "settings.tab.general",
             SettingsTab::Defaults => "settings.tab.defaults",
             SettingsTab::InGame => "settings.tab.ingame",
+            SettingsTab::Artwork => "settings.tab.artwork",
             SettingsTab::Saves => "settings.tab.saves",
             SettingsTab::Stores => "settings.tab.stores",
+            SettingsTab::Extensions => "settings.tab.extensions",
             SettingsTab::Stats => "settings.tab.stats",
             SettingsTab::Disk => "settings.tab.disk",
             SettingsTab::About => "settings.tab.about",
@@ -256,6 +262,9 @@ pub struct EditGameForm {
     pub prime: bool,
     pub wrapper: String,
     pub pre_launch: String,
+    pub thunderstore: String,
+    pub gamebanana: String,
+    pub nexus: String,
     pub error: Option<String>,
 }
 
@@ -302,6 +311,7 @@ pub enum PickTarget {
     EditExe,
     EditPrefix,
     SettingsSaveRoot,
+    ProfileImport,
 }
 
 pub enum PickPurpose {
@@ -401,6 +411,8 @@ pub struct DetailState {
     pub shots: Option<Vec<Shot>>,
     pub shots_loading: bool,
     pub shots_capturing: bool,
+    pub mod_updates: Option<Result<quark::mods::ModUpdateReport, String>>,
+    pub mod_updates_loading: bool,
 }
 
 impl DetailState {
@@ -428,6 +440,8 @@ impl DetailState {
             shots: None,
             shots_loading: false,
             shots_capturing: false,
+            mod_updates: None,
+            mod_updates_loading: false,
         }
     }
 }
@@ -558,6 +572,13 @@ pub struct App {
     // Réglages temporaires
     pub lib_runtimes: Vec<proton::ProtonRuntime>,
     pub steam_import_done: bool,
+
+    // Mises à jour, extensions, illustrations
+    pub settings_search: String,
+    pub update_installing: bool,
+    pub extension_cache: quark::extensions::ExtensionCache,
+    pub extension_url: String,
+    pub extension_busy: bool,
 }
 
 impl App {
@@ -580,6 +601,11 @@ impl App {
             quark::config::StartPage::Home => View::Home,
         };
         let scroll_home = 0.0;
+        let extension_cache = if demo {
+            quark::extensions::ExtensionCache::default()
+        } else {
+            quark::extensions::load_cache(&library.settings.extension_sources)
+        };
         let mut app = Self {
             demo,
             library,
@@ -639,6 +665,11 @@ impl App {
             launching: HashSet::new(),
             lib_runtimes: Vec::new(),
             steam_import_done: false,
+            settings_search: String::new(),
+            update_installing: false,
+            extension_cache,
+            extension_url: String::new(),
+            extension_busy: false,
         };
         if demo && app.library.load_error.is_none() {
             // La démo n'écrit rien : rien à sauvegarder.
@@ -788,6 +819,24 @@ impl App {
         }
     }
 
+    /// Bascule la bibliothèque entre la liste et la grille (icône de la barre
+    /// du haut), comme la version Tauri.
+    pub fn toggle_library_view(&mut self) {
+        let grid = self.library.settings.view == quark::config::ViewMode::Grid;
+        self.library.settings.view = if grid {
+            quark::config::ViewMode::List
+        } else {
+            quark::config::ViewMode::Grid
+        };
+        self.mark_dirty();
+        if !grid {
+            self.detail = None;
+        }
+        if self.view != View::Library {
+            self.navigate(View::Library);
+        }
+    }
+
     pub fn open_settings_tab(&mut self, tab: SettingsTab) {
         self.previous_view = self.view;
         self.view = View::Settings;
@@ -810,7 +859,13 @@ impl App {
             SettingsTab::Disk => self.ensure_disk(),
             SettingsTab::About => self.ensure_about(),
             SettingsTab::Stores => self.ensure_proton(),
-            SettingsTab::Stats => {}
+            SettingsTab::Extensions => {
+                if !self.demo {
+                    self.extension_cache =
+                        quark::extensions::load_cache(&self.library.settings.extension_sources);
+                }
+            }
+            SettingsTab::Stats | SettingsTab::Artwork => {}
             _ => {}
         }
     }
@@ -854,6 +909,9 @@ impl App {
     }
 
     fn ensure_about(&mut self) {
+        if self.demo {
+            return;
+        }
         if self.doctor.is_none() && !self.doctor_loading {
             self.doctor_loading = true;
             self.jobs.doctor(self.library.clone());
@@ -861,12 +919,20 @@ impl App {
     }
 
     pub fn refresh_doctor(&mut self) {
+        if self.demo {
+            self.toast(tr("toast.demoDisabled"), false);
+            return;
+        }
         self.doctor = None;
         self.doctor_loading = true;
         self.jobs.doctor(self.library.clone());
     }
 
     pub fn check_updates(&mut self) {
+        if self.demo {
+            self.toast(tr("toast.demoDisabled"), false);
+            return;
+        }
         if matches!(self.update_state, UpdateState::Checking) {
             return;
         }
@@ -1166,6 +1232,207 @@ impl App {
         self.refresh_mods(true);
     }
 
+    // -----------------------------------------------------------------------
+    // Mises à jour, extensions, profils, mods
+    // -----------------------------------------------------------------------
+
+    pub fn install_update(&mut self) {
+        if self.update_installing {
+            return;
+        }
+        if self.demo {
+            self.toast(tr("toast.demoDisabled"), false);
+            return;
+        }
+        self.update_installing = true;
+        self.jobs.install_update();
+    }
+
+    /// Applique le réglage « lancer à l'ouverture de session » au fichier XDG.
+    pub fn sync_autostart(&mut self) {
+        if self.demo {
+            return;
+        }
+        let enabled = self.library.settings.start_at_login;
+        let result = std::env::current_exe()
+            .map_err(|error| error.to_string())
+            .and_then(|executable| crate::autostart::sync(enabled, &executable));
+        if let Err(error) = result {
+            self.toast(format!("{} : {error}", tr("toast.error")), true);
+        }
+    }
+
+    pub fn extension_add(&mut self) {
+        if self.extension_busy {
+            return;
+        }
+        let url = self.extension_url.trim().to_string();
+        if url.is_empty() || !url.starts_with("https://") {
+            self.toast(tr("ext.urlRequired"), true);
+            return;
+        }
+        if self.demo {
+            self.toast(tr("toast.demoDisabled"), false);
+            return;
+        }
+        self.extension_busy = true;
+        self.jobs
+            .extension_add(url, self.library.settings.extension_sources.clone());
+    }
+
+    pub fn extensions_refresh(&mut self) {
+        if self.extension_busy {
+            return;
+        }
+        if self.demo {
+            self.toast(tr("toast.demoDisabled"), false);
+            return;
+        }
+        self.extension_busy = true;
+        self.jobs
+            .extensions_refresh(self.library.settings.extension_sources.clone());
+    }
+
+    pub fn extension_remove(&mut self, url: &str) {
+        let before = self.library.settings.extension_sources.len();
+        self.library
+            .settings
+            .extension_sources
+            .retain(|source| source != url);
+        if self.library.settings.extension_sources.len() != before {
+            self.mark_dirty();
+            let sources = self.library.settings.extension_sources.clone();
+            self.extension_cache = if self.demo {
+                quark::extensions::ExtensionCache::default()
+            } else {
+                quark::extensions::load_cache(&sources)
+            };
+            self.toast(tr("ext.removed"), false);
+        }
+    }
+
+    pub fn extension_toggle_site(&mut self, uid: &str, enabled: bool) {
+        let disabled = &mut self.library.settings.disabled_sites;
+        if enabled {
+            disabled.retain(|site| site != uid);
+        } else if !disabled.iter().any(|site| site == uid) {
+            disabled.push(uid.to_string());
+        }
+        self.mark_dirty();
+    }
+
+    pub fn export_profile(&mut self) {
+        if self.demo {
+            self.toast(tr("toast.demoDisabled"), false);
+            return;
+        }
+        let directory = config::data_dir().join("profiles");
+        if let Err(error) = std::fs::create_dir_all(&directory) {
+            self.toast(format!("{} : {error}", tr("toast.error")), true);
+            return;
+        }
+        let path = directory.join(format!("quark-profile-{}.json", config::now_ts()));
+        let profile = quark::profile::Profile::from_library(&self.library);
+        match profile.write(&path) {
+            Ok(()) => {
+                let message = tf("profile.exported", &[("path", &path.display().to_string())]);
+                self.toast(message, false);
+            }
+            Err(error) => self.toast(format!("{} : {error}", tr("toast.error")), true),
+        }
+    }
+
+    pub fn open_profile_import_picker(&mut self) {
+        if self.demo {
+            self.toast(tr("toast.demoDisabled"), false);
+            return;
+        }
+        let directory = config::data_dir().join("profiles");
+        let _ = std::fs::create_dir_all(&directory);
+        let start = directory.is_dir().then_some(directory);
+        self.open_pick_file(PickPurpose::Exe(PickTarget::ProfileImport), start);
+    }
+
+    pub fn import_profile(&mut self, path: &Path) {
+        if self.demo {
+            self.toast(tr("toast.demoDisabled"), false);
+            return;
+        }
+        let profile = match quark::profile::Profile::load(path) {
+            Ok(profile) => profile,
+            Err(error) => {
+                self.toast(format!("{} : {error}", tr("toast.error")), true);
+                return;
+            }
+        };
+        let mut library = self.library.clone();
+        let report = match profile.apply(
+            &mut library,
+            quark::profile::ImportMode::Merge,
+            quark::profile::ImportCategories::default(),
+        ) {
+            Ok(report) => report,
+            Err(error) => {
+                self.toast(format!("{} : {error}", tr("toast.error")), true);
+                return;
+            }
+        };
+        let previous = std::mem::replace(&mut self.library, library);
+        i18n::set_language(self.library.settings.ui_language);
+        self.mark_dirty();
+        if let Err(error) = self.save_now() {
+            self.library = previous;
+            i18n::set_language(self.library.settings.ui_language);
+            self.toast(format!("{} : {error}", tr("toast.error")), true);
+            return;
+        }
+        let message = tf("profile.imported", &[("n", &report.matched.to_string())]);
+        self.toast(message, false);
+    }
+
+    pub fn check_mod_updates(&mut self) {
+        let Some(detail) = self.detail.as_ref() else {
+            return;
+        };
+        if detail.mod_updates_loading {
+            return;
+        }
+        let Some(game) = self.library.get(&detail.game_id).cloned() else {
+            return;
+        };
+        if self.demo {
+            self.toast(tr("toast.demoDisabled"), false);
+            return;
+        }
+        let game_id = detail.game_id.clone();
+        if let Some(detail) = self.detail.as_mut() {
+            detail.mod_updates_loading = true;
+            detail.mod_updates = None;
+        }
+        let nexus_key = self.library.settings.nexus_api_key.clone();
+        self.jobs.check_mod_updates(game_id, game, nexus_key);
+    }
+
+    pub fn update_mod(&mut self, mod_id: &str) {
+        let Some(detail) = self.detail.as_ref() else {
+            return;
+        };
+        let Some(game) = self.library.get(&detail.game_id).cloned() else {
+            return;
+        };
+        if self.demo {
+            self.toast(tr("toast.demoDisabled"), false);
+            return;
+        }
+        let game_id = detail.game_id.clone();
+        if let Some(detail) = self.detail.as_mut() {
+            detail.mods_busy = Some(tr("mods.updating").to_string());
+        }
+        let nexus_key = self.library.settings.nexus_api_key.clone();
+        self.jobs
+            .update_mod(game_id, game, nexus_key, mod_id.to_string());
+    }
+
     pub fn take_screenshot(&mut self) {
         if self.demo {
             self.toast(tr("toast.demoDisabled"), false);
@@ -1347,16 +1614,6 @@ impl App {
         }
     }
 
-    pub fn running_label(&self, game_id: &str) -> Option<String> {
-        self.running.get(game_id).map(|running| {
-            if running.stopping {
-                tr("detail.stopping").to_string()
-            } else {
-                tr("detail.playingNow").to_string()
-            }
-        })
-    }
-
     // -----------------------------------------------------------------------
     // Modales
     // -----------------------------------------------------------------------
@@ -1405,6 +1662,9 @@ impl App {
             prime: game.launch.prime,
             wrapper: game.launch.wrapper.clone(),
             pre_launch: game.launch.pre_launch_script.clone(),
+            thunderstore: game.mod_sources.thunderstore.clone(),
+            gamebanana: game.mod_sources.gamebanana.clone(),
+            nexus: game.mod_sources.nexus.clone(),
             error: None,
         };
         self.modal = Some(Modal::Edit(Box::new(form)));
@@ -1488,6 +1748,9 @@ impl App {
             prime: form.prime,
             wrapper: form.wrapper.clone(),
             pre_launch: form.pre_launch.clone(),
+            thunderstore: form.thunderstore.clone(),
+            gamebanana: form.gamebanana.clone(),
+            nexus: form.nexus.clone(),
             error: form.error.clone(),
         };
         if form_data.name.trim().is_empty() {
@@ -1552,6 +1815,11 @@ impl App {
         game.launch.prime = form_data.prime;
         game.launch.wrapper = form_data.wrapper.trim().to_string();
         game.launch.pre_launch_script = form_data.pre_launch.trim().to_string();
+        game.mod_sources = quark::config::ModSources {
+            thunderstore: form_data.thunderstore.trim().to_string(),
+            gamebanana: form_data.gamebanana.trim().to_string(),
+            nexus: form_data.nexus.trim().to_string(),
+        };
         game.refresh_inherited_touched(&settings, &[]);
         self.modal = None;
         self.mark_dirty();
@@ -1731,6 +1999,7 @@ impl App {
             },
             PickPurpose::Exe(target) => PickPurpose::Exe(match target {
                 PickTarget::AddExe => PickTarget::AddExe,
+                PickTarget::ProfileImport => PickTarget::ProfileImport,
                 _ => PickTarget::EditExe,
             }),
             PickPurpose::Folder(target) => PickPurpose::Folder(match target {
@@ -1786,6 +2055,9 @@ impl App {
                     Some(value)
                 };
                 self.mark_dirty();
+            }
+            PickTarget::ProfileImport => {
+                self.import_profile(Path::new(&value));
             }
         }
     }
@@ -2211,6 +2483,7 @@ impl App {
                 message,
                 error,
                 backups,
+                created,
             } => {
                 if let Some(detail) = self.detail.as_mut()
                     && detail.game_id == game_id
@@ -2219,6 +2492,9 @@ impl App {
                     if let Some(list) = backups {
                         detail.backups = Some(Ok(list));
                     }
+                }
+                if created && !error && !self.demo && self.library.settings.notify_save_done {
+                    let _ = crate::notify::notify("Quark", &message);
                 }
                 self.toast(message, error);
             }
@@ -2335,6 +2611,13 @@ impl App {
                 } else {
                     self.toast(tf("toast.stopped", &[("name", &name)]), false);
                 }
+                if !self.demo && self.library.settings.notify_session_done {
+                    let body = tf(
+                        "notify.sessionDone",
+                        &[("name", &name), ("time", &human_secs(secs))],
+                    );
+                    let _ = crate::notify::notify("Quark", &body);
+                }
             }
             BackendEvent::Achievements { game_id, result } => {
                 if let Some(detail) = self.detail.as_mut()
@@ -2376,6 +2659,7 @@ impl App {
                     && detail.game_id == game_id
                 {
                     detail.mods_busy = None;
+                    detail.mod_updates = None;
                     if let Some(report) = report {
                         detail.mods = Some(Ok(report));
                     }
@@ -2463,6 +2747,46 @@ impl App {
                     }
                 }
             }
+            BackendEvent::UpdateInstalling => {
+                self.update_installing = true;
+            }
+            BackendEvent::UpdateInstalled(result) => {
+                self.update_installing = false;
+                match result {
+                    Ok(()) => self.toast(tr("settings.updateInstalled"), false),
+                    Err(error) => {
+                        self.toast(format!("{} : {}", tr("toast.error"), error), true);
+                    }
+                }
+            }
+            BackendEvent::ExtensionsUpdated {
+                sources,
+                cache,
+                message,
+                error,
+            } => {
+                self.extension_busy = false;
+                if self.library.settings.extension_sources != sources {
+                    self.library.settings.extension_sources = sources;
+                    self.mark_dirty();
+                }
+                self.extension_cache = cache;
+                if let Some(message) = message {
+                    self.extension_url.clear();
+                    self.toast(message, false);
+                }
+                if let Some(error) = error {
+                    self.toast(format!("{} : {}", tr("toast.error"), error), true);
+                }
+            }
+            BackendEvent::ModUpdates { game_id, result } => {
+                if let Some(detail) = self.detail.as_mut()
+                    && detail.game_id == game_id
+                {
+                    detail.mod_updates_loading = false;
+                    detail.mod_updates = Some(result);
+                }
+            }
             BackendEvent::Toast { message, error } => self.toast(message, error),
         }
     }
@@ -2529,18 +2853,6 @@ impl App {
                 .then(b.playtime_secs.cmp(&a.playtime_secs))
         });
         games.truncate(5);
-        games
-    }
-
-    pub fn recent_games(&self, limit: usize) -> Vec<&Game> {
-        let mut games: Vec<&Game> = self
-            .library
-            .games
-            .iter()
-            .filter(|game| game.last_played.is_some())
-            .collect();
-        games.sort_by_key(|game| std::cmp::Reverse(game.last_played.unwrap_or(0)));
-        games.truncate(limit);
         games
     }
 

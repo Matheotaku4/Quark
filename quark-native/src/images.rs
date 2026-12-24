@@ -232,6 +232,10 @@ impl Images {
 // ---------------------------------------------------------------------------
 
 /// Convertit une teinte HSV (0–360, 0–1, 0–1) en couleur RGB.
+pub fn hsv_color(hue: f32, saturation: f32, value: f32) -> Color {
+    hsv(hue, saturation, value)
+}
+
 fn hsv(hue: f32, saturation: f32, value: f32) -> Color {
     let h = (hue.rem_euclid(360.0)) / 60.0;
     let c = value * saturation;

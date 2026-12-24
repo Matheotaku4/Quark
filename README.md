@@ -25,11 +25,12 @@ captures). `./tools/readme-screenshots.sh` refreshes the gallery.
 
 | | |
 | --- | --- |
-| ![Home](docs/screenshots/home.png)<br>**Home**: hero carousel and continue-playing rail. | ![Library](docs/screenshots/library.png)<br>**Library**: grid view, search, filters and status badges. |
-| ![Game sheet](docs/screenshots/game.png)<br>**Game sheet**: overview, stats, metadata and illustrations. | ![Achievements](docs/screenshots/achievements.png)<br>**Achievements**: progress bar, unlocked and locked rows. |
-| ![Mods](docs/screenshots/mods.png)<br>**Mods**: installed mods with enable, disable and uninstall, and the catalog. | ![Store](docs/screenshots/store.png)<br>**Store**: deals, trends and in-app Steam search; a result opens its Steam page in the browser. |
-| ![Settings](docs/screenshots/settings.png)<br>**Settings**: 13 themes, six languages and display options. | ![Stores and tools](docs/screenshots/stores.png)<br>**Stores and tools**: connect Epic Games, GOG and itch.io, install managed tools. |
-| ![Provider login](docs/screenshots/provider-login.png)<br>**Provider login**: authorization code form for Epic Games. | ![Command palette](docs/screenshots/palette.png)<br>**Command palette** (`Ctrl+K`): jump to a view, a setting or a game. |
+| ![Home](docs/screenshots/home.png)<br>**Home**: full-width hero carousel and continue-playing rail. | ![Library](docs/screenshots/library.png)<br>**Library**: list panel with search, filters, status groups and the game tab. |
+| ![Library grid](docs/screenshots/library-grid.png)<br>**Library grid**: full-width tiles with the tile-width slider. | ![Game sheet](docs/screenshots/game.png)<br>**Game sheet**: hero, stats, metadata, tab bar and preview aside. |
+| ![Achievements](docs/screenshots/achievements.png)<br>**Achievements**: progress bar, unlocked and locked rows. | ![Mods](docs/screenshots/mods.png)<br>**Mods**: installed mods with enable, disable, uninstall, update check and the catalog. |
+| ![Store](docs/screenshots/store.png)<br>**Store**: deals, trends and in-app Steam search; a result opens its Steam page in the browser. | ![Settings](docs/screenshots/settings.png)<br>**Settings**: theme gallery, language, start page and display options. |
+| ![Stores and tools](docs/screenshots/stores.png)<br>**Stores and tools**: connect Epic Games, GOG and itch.io, install managed tools. | ![Provider login](docs/screenshots/provider-login.png)<br>**Provider login**: authorization code form for Epic Games. |
+| ![Command palette](docs/screenshots/palette.png)<br>**Command palette** (`Ctrl+K`): jump to a view, a setting or a game. | ![Extensions](docs/screenshots/extensions.png)<br>**Extensions**: add HTTPS manifests, refresh sources and toggle sites. |
 
 ## Build and run
 
@@ -66,10 +67,10 @@ run it from your desktop session.
 | **Accounts and tools** | Connect and disconnect Epic Games, GOG and itch.io accounts from Settings, with the same local credentials format as before. Install the managed tools (gogdl, Ludusavi) from their official GitHub releases with SHA-256 verification. |
 | **Achievements** | Local cache read from the core format and remote lists from Epic Games and GOG with cached icons, unlocked and locked rows, rarity and progress bars. |
 | **Screenshots** | Per-game gallery stored in `~/.local/share/quark/screenshots/<game>/`, capture of the current screen including the Quark window (Wayland tools when available, direct X11 capture otherwise), open a capture or its folder, `F12` while Quark is focused (no global shortcut). |
-| **Mods** | Installed mods kept by Quark (enable, disable, uninstall, modified files preserved) and a local catalog from Thunderstore, GameBanana and Nexus Mods (optional API key stored in the local settings). |
+| **Mods** | Installed mods kept by Quark (enable, disable, uninstall, modified files preserved), update check and one-click update, per-game mod source overrides, and a local catalog from Thunderstore, GameBanana and Nexus Mods (optional API key stored in the local settings). |
 | **Launch** | Native or Proton modes with a global default and a per-game override, Wine prefixes, GameMode, MangoHud, gamescope, umu-launcher, launch arguments, wrapper and pre-launch script, executable and prefix pickers. |
 | **Game management** | Add, edit, remove games, executable verification, playtime sessions, favorites, sorting and filters. |
-| **Settings** | 13 themes, six languages (de, en, es, fr, pt, ru), default launch values, in-game FPS settings, save options, store tools, statistics with heatmap, disk usage, about and updates. |
+| **Settings** | 13 themes, six languages (de, en, es, fr, pt, ru), start page and carousel, autostart (XDG `.desktop`), desktop notifications (`notify-send`), profile export/import, default launch values, in-game FPS settings, illustrations keys (SteamGridDB, RAWG, IGDB), save options, store tools, search extensions (HTTPS manifests, refresh, site toggles), statistics with heatmap, disk usage, about, update check at startup when the automatic-update setting is on, and in-app update install. |
 | **Interface** | Custom-drawn window with client-side decorations, draggable top bar, resize (minimum 1024x680), minimize/maximize/close, Wayland backend with automatic X11 fallback, `Ctrl+K` command palette, keyboard shortcuts (arrows, Enter, Escape, Ctrl+1..6, Ctrl+F, Ctrl+N, F5, F12 screenshot while focused), mouse navigation, toasts, demo mode. |
 | **Privacy** | Credentials stay local, no telemetry. |
 
@@ -79,11 +80,12 @@ for local data. The core crate `quark` (`src/`) still exposes parsers, launch
 planning, stores and helpers to the native application.
 
 Scope of the native rewrite: cloud save sync execution, RAWG/IGDB/SGDB
-metadata and illustration search, recompilation, extensions, profiles, tray and
-desktop notifications, autostart, auto-update download, gamepad/Deck mode,
-Steam cloud, mod updates, and install/uninstall of provider games from the
-store are not part of `quark-native` yet. Their core logic and configuration
-fields remain in the core crate and existing configuration files stay readable.
+metadata and illustration search, recompilation, the tray icon area, gamepad/Deck
+mode, Steam cloud, named launch profiles in Settings (profile export/import is
+available), local extension manifest import and install/uninstall of provider
+games from the store are not part of `quark-native` yet. Their core logic and
+configuration fields remain in the core crate and existing configuration files
+stay readable.
 
 Backend notes: the native Wayland backend draws with shared-memory buffers and
 uses client-side decorations. It does not change cursor shapes, does not support
