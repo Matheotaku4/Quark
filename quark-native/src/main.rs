@@ -1,8 +1,8 @@
 //! Quark — application de bureau native.
 //!
 //! Aucune boîte à outils d'interface : le rendu, les widgets, la mise en page,
-//! le texte et le fenêtrage X11 vivent dans ce crate. Le cœur métier reste le
-//! crate `quark`.
+//! le texte et le fenêtrage (Wayland natif ou X11) vivent dans ce crate. Le
+//! cœur métier reste le crate `quark`.
 
 mod app;
 mod backend;
@@ -11,10 +11,14 @@ mod gfx;
 mod i18n;
 mod icons;
 mod images;
+mod keys;
+mod shots;
 mod text;
 mod theme;
 mod ui;
 mod views;
+mod wayland;
+mod window;
 mod x11;
 
 use app::{App, GameTab, PaletteState, PickPurpose, PickTarget, SettingsTab, View};
@@ -23,7 +27,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 use ui::Ui;
-use x11::X11Window;
+use window::{BackendChoice, Window};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -37,6 +41,8 @@ fn print_help() {
          OPTIONS :\n\
          \x20   --demo               Démarre avec une bibliothèque de démonstration (aucune écriture)\n\
          \x20   --demo-empty         Démarre en démo avec une bibliothèque vide\n\
+         \x20   --wayland            Force le fenêtrage Wayland natif\n\
+         \x20   --x11                Force le fenêtrage X11\n\
          \x20   --render <VUE> <PNG>  Rend une vue hors écran dans un fichier PNG\n\
          \x20   --width <N>          Largeur du rendu hors écran (défaut : 1440)\n\
          \x20   --height <N>         Hauteur du rendu hors écran (défaut : 900)\n\
@@ -47,12 +53,14 @@ fn print_help() {
          \x20   home, store, mygames, mygames-grid, library, library-grid, downloads, settings, settings-defaults,\n\
          \x20   settings-ingame, settings-saves, settings-stores, settings-stats,\n\
          \x20   settings-disk, settings-about, detail, detail-activity, detail-notes,\n\
-         \x20   detail-launch, detail-log, detail-news, detail-saves, wrapped, palette,\n\
-         \x20   add, edit, picker\n\
+         \x20   detail-launch, detail-log, detail-news, detail-saves, detail-ach,\n\
+         \x20   detail-shots, detail-mods, wrapped, palette, add, edit, picker, provider-login\n\
          \n\
          VARIABLES :\n\
          \x20   QUARK_DEMO_LANG     Langue de la démo (fr, en, es, de, pt, ru)\n\
          \x20   QUARK_DEMO_THEME    Thème de la démo (amoled, graphite, dracula, nord…)\n\
+         \x20   QUARK_BACKEND       wayland ou x11 (prioritaire sur le choix automatique)\n\
+         \x20   WAYLAND_DISPLAY      Session Wayland pour le mode fenêtré (prioritaire)\n\
          \x20   DISPLAY              Affichage X11 pour le mode fenêtré"
     );
 }
@@ -71,6 +79,7 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut demo = false;
     let mut empty_demo = false;
+    let mut backend = BackendChoice::Auto;
     let mut render: Option<(String, String)> = None;
     let mut width: u32 = 1440;
     let mut height: u32 = 900;
@@ -93,6 +102,14 @@ fn main() {
             "--demo-empty" => {
                 demo = true;
                 empty_demo = true;
+                index += 1;
+            }
+            "--wayland" => {
+                backend = BackendChoice::Wayland;
+                index += 1;
+            }
+            "--x11" => {
+                backend = BackendChoice::X11;
                 index += 1;
             }
             "--width" => {
@@ -146,7 +163,7 @@ fn main() {
         return;
     }
 
-    if let Err(error) = run_windowed(demo, empty_demo) {
+    if let Err(error) = run_windowed(demo, empty_demo, backend) {
         eprintln!("Quark n'a pas pu démarrer : {error}");
         std::process::exit(1);
     }
@@ -176,33 +193,30 @@ fn create_waker() -> Result<(i32, images::Waker), String> {
     Ok((fd, waker))
 }
 
-fn run_windowed(demo: bool, empty_demo: bool) -> Result<(), String> {
+fn run_windowed(demo: bool, empty_demo: bool, backend: BackendChoice) -> Result<(), String> {
     let (wake_fd, waker) = create_waker()?;
     let (tx, rx) = mpsc::channel();
     let jobs = Jobs::new(tx, waker.clone(), demo);
 
-    let mut window = X11Window::open()?;
+    let mut window = Window::open(backend)?;
     let mut app = App::new(demo, empty_demo, jobs);
     let mut ui = Ui::new(
         app.theme(),
-        u32::from(window.width),
-        u32::from(window.height),
+        u32::from(window.width()),
+        u32::from(window.height()),
         Some(waker),
     );
 
-    let x_fd = window.x_fd();
     let mut dirty = true;
     let mut next_deadline: Option<Instant> = None;
 
     'main: loop {
-        // 1. Événements X11 disponibles.
-        while let Some(event) = window.poll_event() {
-            if window.process_event(event, &mut ui) {
-                dirty = true;
-            }
-            if window.close_requested {
-                break 'main;
-            }
+        // 1. Événements de fenêtre disponibles (X11 ou Wayland).
+        if window.pump(&mut ui) {
+            dirty = true;
+        }
+        if window.close_requested() {
+            break 'main;
         }
 
         // 2. Événements des tâches de fond.
@@ -226,8 +240,8 @@ fn run_windowed(demo: bool, empty_demo: bool) -> Result<(), String> {
             let commands = views::draw(
                 &mut ui,
                 &mut app,
-                u32::from(window.width),
-                u32::from(window.height),
+                u32::from(window.width()),
+                u32::from(window.height()),
             );
             for command in commands {
                 match command {
@@ -236,18 +250,22 @@ fn run_windowed(demo: bool, empty_demo: bool) -> Result<(), String> {
                     views::WindowCommand::Close => window.request_close(),
                 }
             }
-            if window.close_requested {
+            if window.close_requested() {
                 break 'main;
             }
-            let pixels = ui.canvas.x11_pixels();
+            let pixels = ui.canvas.bgrx_pixels();
             window.present(&pixels)?;
             window.apply_cursor(ui.cursor());
 
             let now = Instant::now();
-            next_deadline = match (ui.next_deadline(), app.next_deadline()) {
-                (Some(a), Some(b)) => Some(a.min(b)),
-                (a, b) => a.or(b),
-            };
+            next_deadline = [
+                ui.next_deadline(),
+                app.next_deadline(),
+                window.next_deadline(),
+            ]
+            .into_iter()
+            .flatten()
+            .min();
             if ui.animating() {
                 let soon = now + Duration::from_millis(33);
                 next_deadline = Some(next_deadline.map_or(soon, |deadline| deadline.min(soon)));
@@ -255,7 +273,8 @@ fn run_windowed(demo: bool, empty_demo: bool) -> Result<(), String> {
             dirty = had_input;
         }
 
-        // 5. Attente : entrées X11, réveil des tâches de fond, ou échéance.
+        // 5. Attente : entrées de fenêtre, réveil des tâches de fond, ou échéance.
+        let window_fd = window.poll_fd();
         let now = Instant::now();
         let timeout_ms: i32 = match next_deadline {
             Some(deadline) => {
@@ -266,7 +285,7 @@ fn run_windowed(demo: bool, empty_demo: bool) -> Result<(), String> {
         };
         let mut fds = [
             libc::pollfd {
-                fd: x_fd,
+                fd: window_fd,
                 events: libc::POLLIN,
                 revents: 0,
             },
@@ -433,6 +452,27 @@ fn run_render(view: &str, output: &str, width: u32, height: u32) -> Result<(), S
                 detail.tab = GameTab::Saves;
             }
             wait_events(&mut app, &rx, Duration::from_millis(150));
+        }
+        "detail-ach" => {
+            app.open_detail(&first_game);
+            app.set_detail_tab(GameTab::Achievements);
+            wait_events(&mut app, &rx, Duration::from_millis(250));
+        }
+        "detail-shots" => {
+            app.open_detail(&first_game);
+            app.set_detail_tab(GameTab::Shots);
+            wait_events(&mut app, &rx, Duration::from_millis(250));
+        }
+        "detail-mods" => {
+            app.open_detail(&first_game);
+            app.set_detail_tab(GameTab::Mods);
+            wait_events(&mut app, &rx, Duration::from_millis(250));
+        }
+        "provider-login" => {
+            app.navigate(View::Settings);
+            app.set_settings_tab(SettingsTab::Stores);
+            wait_events(&mut app, &rx, Duration::from_millis(300));
+            app.open_provider_login(quark::providers::model::Provider::Epic);
         }
         "wrapped" => app.open_wrapped(),
         "palette" => {

@@ -5,6 +5,7 @@
 //! déplacement et maximisation par messages EWMH. Les événements clavier,
 //! souris et molette sont traduits en entrées de la boîte à outils `ui`.
 
+use crate::keys;
 use crate::ui::{Cursor, InputEvent, Key, KeyPress, MouseButton, Ui};
 use crate::views::TOPBAR_H;
 use std::time::{Duration, Instant};
@@ -628,12 +629,6 @@ impl X11Window {
 // Clavier
 // ---------------------------------------------------------------------------
 
-const DEAD_GRAVE: u32 = 0xfe50;
-const DEAD_ACUTE: u32 = 0xfe51;
-const DEAD_CIRCUMFLEX: u32 = 0xfe52;
-const DEAD_TILDE: u32 = 0xfe53;
-const DEAD_DIAERESIS: u32 = 0xfe57;
-
 struct KeyMap {
     min_keycode: u8,
     max_keycode: u8,
@@ -776,35 +771,7 @@ impl KeyMap {
         let sym = self.lookup(event.detail, state);
 
         // Touches de contrôle.
-        let special = match sym {
-            0xff08 => Some(Key::Backspace),
-            0xff09 => Some(Key::Tab),
-            0xff0d | 0xff8d => Some(Key::Enter),
-            0xff1b => Some(Key::Escape),
-            0xff50 => Some(Key::Home),
-            0xff57 => Some(Key::End),
-            0xff55 => Some(Key::PageUp),
-            0xff56 => Some(Key::PageDown),
-            0xff51 => Some(Key::Left),
-            0xff52 => Some(Key::Up),
-            0xff53 => Some(Key::Right),
-            0xff54 => Some(Key::Down),
-            0xffff => Some(Key::Delete),
-            0xffbe => Some(Key::F1),
-            0xffbf => Some(Key::F2),
-            0xffc0 => Some(Key::F3),
-            0xffc1 => Some(Key::F4),
-            0xffc2 => Some(Key::F5),
-            0xffc3 => Some(Key::F6),
-            0xffc4 => Some(Key::F7),
-            0xffc5 => Some(Key::F8),
-            0xffc6 => Some(Key::F9),
-            0xffc7 => Some(Key::F10),
-            0xffc8 => Some(Key::F11),
-            0xffc9 => Some(Key::F12),
-            _ => None,
-        };
-        if let Some(key) = special {
+        if let Some(key) = keys::special_key(sym) {
             self.pending_dead = None;
             ui.queue_event(InputEvent::Key(KeyPress { key, ctrl, alt }));
             return;
@@ -812,29 +779,18 @@ impl KeyMap {
 
         // Touches mortes (accents) : on garde la composition pour le caractère
         // suivant.
-        if matches!(
-            sym,
-            DEAD_GRAVE | DEAD_ACUTE | DEAD_CIRCUMFLEX | DEAD_TILDE | DEAD_DIAERESIS
-        ) {
+        if keys::is_dead(sym) {
             self.pending_dead = Some(sym);
             return;
         }
 
-        // Pavé numérique et symboles de ponctuation hors Latin-1.
-        let mut ch = keysym_to_char(sym).or_else(|| keypad_char(sym));
+        let mut ch = keys::char_for(sym);
         if let Some(pending) = self.pending_dead.take() {
             if let Some(current) = ch {
                 if current == ' ' {
-                    ch = Some(match pending {
-                        DEAD_GRAVE => '`',
-                        DEAD_ACUTE => '´',
-                        DEAD_CIRCUMFLEX => '^',
-                        DEAD_TILDE => '~',
-                        DEAD_DIAERESIS => '¨',
-                        _ => current,
-                    });
+                    ch = Some(keys::dead_spacing(pending).unwrap_or(current));
                 } else {
-                    ch = Some(dead_compose(pending, current).unwrap_or(current));
+                    ch = Some(keys::dead_compose(pending, current).unwrap_or(current));
                 }
             } else {
                 self.pending_dead = Some(pending);
@@ -846,7 +802,7 @@ impl KeyMap {
         };
         if ctrl
             && !shift
-            && let Some(digit) = azerty_digit(ch)
+            && let Some(digit) = keys::azerty_digit(ch)
         {
             ch = digit;
         }
@@ -864,137 +820,4 @@ impl KeyMap {
     }
 }
 
-fn keysym_to_char(sym: u32) -> Option<char> {
-    match sym {
-        0x20..=0x7e => char::from_u32(sym),
-        0xa0 => Some(' '),
-        0xa1..=0xff => {
-            if sym == 0xad {
-                None
-            } else {
-                char::from_u32(sym)
-            }
-        }
-        0x0100_0000.. => char::from_u32(sym - 0x0100_0000).filter(|ch| !ch.is_control()),
-        _ => None,
-    }
-}
-
-fn keypad_char(sym: u32) -> Option<char> {
-    match sym {
-        0xffaa => Some('*'),
-        0xffab => Some('+'),
-        0xffac => Some(','),
-        0xffad => Some('-'),
-        0xffae => Some('.'),
-        0xffaf => Some('/'),
-        0xffb0 => Some('0'),
-        0xffb1 => Some('1'),
-        0xffb2 => Some('2'),
-        0xffb3 => Some('3'),
-        0xffb4 => Some('4'),
-        0xffb5 => Some('5'),
-        0xffb6 => Some('6'),
-        0xffb7 => Some('7'),
-        0xffb8 => Some('8'),
-        0xffb9 => Some('9'),
-        _ => None,
-    }
-}
-
-/// Clavier AZERTY : les chiffres non majusculés donnent leur symbole de la
-/// rangée (`&`, `é`, `"`, `'`, `(`, `-`, `è`, `_`, `ç`, `à`). Les raccourcis
-/// Ctrl+chiffre doivent fonctionner quand même.
-fn azerty_digit(ch: char) -> Option<char> {
-    match ch {
-        '&' => Some('1'),
-        'é' => Some('2'),
-        '"' => Some('3'),
-        '\'' => Some('4'),
-        '(' => Some('5'),
-        '-' => Some('6'),
-        'è' => Some('7'),
-        '_' => Some('8'),
-        'ç' => Some('9'),
-        'à' => Some('0'),
-        _ => None,
-    }
-}
-
-fn dead_compose(dead: u32, ch: char) -> Option<char> {
-    let table: &[(char, char)] = match dead {
-        DEAD_GRAVE => &[
-            ('a', 'à'),
-            ('e', 'è'),
-            ('i', 'ì'),
-            ('o', 'ò'),
-            ('u', 'ù'),
-            ('A', 'À'),
-            ('E', 'È'),
-            ('I', 'Ì'),
-            ('O', 'Ò'),
-            ('U', 'Ù'),
-        ],
-        DEAD_ACUTE => &[
-            ('a', 'á'),
-            ('e', 'é'),
-            ('i', 'í'),
-            ('o', 'ó'),
-            ('u', 'ú'),
-            ('y', 'ý'),
-            ('c', 'ć'),
-            ('n', 'ń'),
-            ('s', 'ś'),
-            ('z', 'ź'),
-            ('A', 'Á'),
-            ('E', 'É'),
-            ('I', 'Í'),
-            ('O', 'Ó'),
-            ('U', 'Ú'),
-            ('Y', 'Ý'),
-            ('C', 'Ć'),
-            ('N', 'Ń'),
-            ('S', 'Ś'),
-            ('Z', 'Ź'),
-        ],
-        DEAD_CIRCUMFLEX => &[
-            ('a', 'â'),
-            ('e', 'ê'),
-            ('i', 'î'),
-            ('o', 'ô'),
-            ('u', 'û'),
-            ('A', 'Â'),
-            ('E', 'Ê'),
-            ('I', 'Î'),
-            ('O', 'Ô'),
-            ('U', 'Û'),
-        ],
-        DEAD_TILDE => &[
-            ('a', 'ã'),
-            ('n', 'ñ'),
-            ('o', 'õ'),
-            ('A', 'Ã'),
-            ('N', 'Ñ'),
-            ('O', 'Õ'),
-        ],
-        DEAD_DIAERESIS => &[
-            ('a', 'ä'),
-            ('e', 'ë'),
-            ('i', 'ï'),
-            ('o', 'ö'),
-            ('u', 'ü'),
-            ('y', 'ÿ'),
-            ('A', 'Ä'),
-            ('E', 'Ë'),
-            ('I', 'Ï'),
-            ('O', 'Ö'),
-            ('U', 'Ü'),
-            ('Y', 'Ÿ'),
-        ],
-        _ => &[],
-    };
-    table
-        .iter()
-        .find(|(source, _)| *source == ch)
-        .map(|(_, result)| *result)
-}
+// (traduction des keysyms dans keys.rs)

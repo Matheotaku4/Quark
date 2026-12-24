@@ -5,17 +5,22 @@
 //! `x11.rs`). Aucun verrou n'est tenu pendant les appels réseau.
 
 use crate::fixtures;
+use crate::i18n::{tf, tr};
 use crate::images::Waker;
-use quark::config::{self, Game, Library, Settings};
+use crate::shots;
+use quark::config::{self, Game, Library, ModSources, Settings};
 use quark::news::NewsItem;
 use quark::proton::{self, ProtonRuntime};
 use quark::providers::{
-    self, credentials, epic_bridge, gog, itch,
+    self, achievements as provider_achievements, credentials, epic_account, epic_bridge, gog,
+    gog_library, itch,
     model::{InstallState, Provider, ProviderGame, ProviderGameKey},
+    tools as provider_tools,
 };
 use quark::steam_store::{self, StoreItem, StoreSnapshot};
 use quark::{
-    diagnostics, disk, fps, ludusavi, maintenance, news, proton_manager, session, steamlib, update,
+    achievements_file, diagnostics, disk, fps, ludusavi, maintenance, mods as qmods, news,
+    proton_manager, session, steamlib, update,
 };
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -105,6 +110,49 @@ pub enum BackendEvent {
         message: String,
         error: bool,
     },
+    Achievements {
+        game_id: String,
+        result: Result<provider_achievements::AchievementInfo, String>,
+    },
+    ModsLoaded {
+        game_id: String,
+        result: Result<qmods::Report, String>,
+        sources: ModSources,
+    },
+    ModDone {
+        game_id: String,
+        message: String,
+        error: bool,
+        report: Option<qmods::Report>,
+    },
+    ShotsListed {
+        game_id: String,
+        shots: Vec<shots::Shot>,
+    },
+    ShotDone {
+        game_id: String,
+        result: Result<shots::Shot, String>,
+    },
+    ProviderLogin {
+        provider: Provider,
+        result: Result<String, String>,
+    },
+    ProviderDisconnected {
+        provider: Provider,
+        result: Result<(), String>,
+    },
+    ToolInstalled {
+        tool: provider_tools::ManagedToolId,
+        result: Result<(), String>,
+    },
+}
+
+/// Action demandée sur les mods d'un jeu, exécutée hors du fil d'interface.
+#[derive(Clone)]
+pub enum ModAction {
+    Install(Box<qmods::ModItem>),
+    SetEnabled { id: String, enabled: bool },
+    Uninstall { id: String },
 }
 
 #[derive(Clone)]
@@ -548,6 +596,250 @@ impl Jobs {
             }
         });
     }
+
+    // -----------------------------------------------------------------------
+    // Boutiques : comptes et outils gérés
+    // -----------------------------------------------------------------------
+
+    pub fn provider_login(&self, provider: Provider, value: String) {
+        self.spawn(move |jobs| {
+            let result = provider_login_sync(provider, &value);
+            jobs.send(BackendEvent::ProviderLogin { provider, result });
+        });
+    }
+
+    pub fn provider_disconnect(&self, provider: Provider) {
+        self.spawn(move |jobs| {
+            let result = provider_disconnect_sync(provider);
+            jobs.send(BackendEvent::ProviderDisconnected { provider, result });
+        });
+    }
+
+    pub fn install_tool(&self, tool: provider_tools::ManagedToolId) {
+        self.spawn(move |jobs| {
+            let result = (|| -> Result<(), String> {
+                let client = http_client();
+                let release = provider_tools::latest_release(&client, tool)?;
+                let asset = release.asset(tool)?;
+                provider_tools::install_verified(
+                    &client,
+                    tool,
+                    asset,
+                    &config::data_dir().join("tools"),
+                )
+                .map(|_| ())
+            })();
+            jobs.send(BackendEvent::ToolInstalled { tool, result });
+        });
+    }
+
+    // -----------------------------------------------------------------------
+    // Fiche de jeu : succès, mods, captures
+    // -----------------------------------------------------------------------
+
+    pub fn achievements(&self, game_id: String, game: Game, provider: Option<(Provider, String)>) {
+        if self.demo {
+            let result = Ok(fixtures::demo_achievements(&game_id));
+            self.send(BackendEvent::Achievements { game_id, result });
+            return;
+        }
+        self.spawn(move |jobs| {
+            let result = load_achievements(&game, provider);
+            jobs.send(BackendEvent::Achievements { game_id, result });
+        });
+    }
+
+    pub fn mods_load(&self, game_id: String, mut game: Game, nexus_key: String, refresh: bool) {
+        if self.demo {
+            let sources = game.mod_sources.clone();
+            let result = Ok(fixtures::demo_mods(&game));
+            self.send(BackendEvent::ModsLoaded {
+                game_id,
+                result,
+                sources,
+            });
+            return;
+        }
+        self.spawn(move |jobs| {
+            let sources = qmods::resolve_sources_for(&game, &nexus_key);
+            game.mod_sources = sources.clone();
+            let result = qmods::for_game(&game, &nexus_key, refresh).map(|mut report| {
+                if let Ok(root) = qmods::mods_root(&game) {
+                    let _ = qmods::recover_pending_root(&root);
+                    qmods::mark_installed(&mut report, &root);
+                }
+                report
+            });
+            jobs.send(BackendEvent::ModsLoaded {
+                game_id,
+                result,
+                sources,
+            });
+        });
+    }
+
+    pub fn mod_action(&self, game_id: String, game: Game, nexus_key: String, action: ModAction) {
+        self.spawn(move |jobs| {
+            let (message, error) = match action {
+                ModAction::Install(item) => match qmods::install_mod(&game, &item, &nexus_key) {
+                    Ok(report) if report.errors.is_empty() => (
+                        tf(
+                            "mods.installedCount",
+                            &[("count", &report.installed.len().to_string())],
+                        ),
+                        false,
+                    ),
+                    Ok(report) => (report.errors.join(" · "), true),
+                    Err(error) => (error, true),
+                },
+                ModAction::SetEnabled { id, enabled } => {
+                    match qmods::set_mod_enabled(&game, &id, enabled) {
+                        Ok(_) => (
+                            tr(if enabled {
+                                "mods.enabled"
+                            } else {
+                                "mods.disabled"
+                            })
+                            .to_string(),
+                            false,
+                        ),
+                        Err(error) => (error, true),
+                    }
+                }
+                ModAction::Uninstall { id } => match qmods::uninstall_mod(&game, &id) {
+                    Ok(preserved) if preserved > 0 => (
+                        tf(
+                            "mods.uninstalledPreserved",
+                            &[("count", &preserved.to_string())],
+                        ),
+                        false,
+                    ),
+                    Ok(_) => (tr("mods.uninstalled").to_string(), false),
+                    Err(error) => (error, true),
+                },
+            };
+            let report = mods_snapshot(&game, &nexus_key);
+            jobs.send(BackendEvent::ModDone {
+                game_id,
+                message,
+                error,
+                report,
+            });
+        });
+    }
+
+    pub fn list_shots(&self, game_id: String) {
+        self.spawn(move |jobs| {
+            let shots = shots::list(&game_id);
+            jobs.send(BackendEvent::ShotsListed { game_id, shots });
+        });
+    }
+
+    pub fn capture_shot(&self, game_id: String) {
+        self.spawn(move |jobs| {
+            let result = shots::take(&game_id);
+            jobs.send(BackendEvent::ShotDone { game_id, result });
+        });
+    }
+}
+
+fn load_achievements(
+    game: &Game,
+    provider: Option<(Provider, String)>,
+) -> Result<provider_achievements::AchievementInfo, String> {
+    if let Some(mut info) = achievements_file::load(game)? {
+        info.normalize();
+        return Ok(info);
+    }
+    let Some((provider, product)) = provider else {
+        return Err(tr("ach.none").to_string());
+    };
+    let mut info = match provider {
+        Provider::Epic => epic_bridge::achievements(&product)?,
+        Provider::Gog => {
+            let tokens = gog_library::usable_tokens(&gog::auth_config_path(), config::now_ts())?;
+            gog_library::fetch_achievements(&product, &tokens.access_token, &tokens.user_id)?
+        }
+        Provider::Itch | Provider::Steam => return Err(tr("ach.storeOnly").to_string()),
+    };
+    provider_achievements::cache_icons(&mut info, provider, &product);
+    info.normalize();
+    Ok(info)
+}
+
+fn mods_snapshot(game: &Game, nexus_key: &str) -> Option<qmods::Report> {
+    let mut report = qmods::for_game(game, nexus_key, false).ok()?;
+    if let Ok(root) = qmods::mods_root(game) {
+        qmods::mark_installed(&mut report, &root);
+    }
+    Some(report)
+}
+
+/// Un code d'autorisation Epic ou GOG est un jeton sans espace, de taille
+/// bornée. La validation est faite avant tout appel réseau.
+fn valid_auth_code(value: &str) -> bool {
+    !value.is_empty() && value.len() <= 4096 && !value.chars().any(char::is_whitespace)
+}
+
+/// Une clé API itch.io est un jeton non vide de 512 octets au plus.
+fn valid_itch_key(value: &str) -> bool {
+    !value.is_empty() && value.len() <= 512
+}
+
+fn provider_login_sync(provider: Provider, raw: &str) -> Result<String, String> {
+    let value = raw.trim();
+    match provider {
+        Provider::Epic => {
+            if !valid_auth_code(value) {
+                return Err(tr("pv.codeRequired").to_string());
+            }
+            let session = epic_account::login_with_code(value)?;
+            epic_bridge::import_session(true)?;
+            Ok(if session.display_name.is_empty() {
+                tr("pv.connected").to_string()
+            } else {
+                format!("{} : {}", tr("pv.connected"), session.display_name)
+            })
+        }
+        Provider::Gog => {
+            if !valid_auth_code(value) {
+                return Err(tr("pv.codeRequired").to_string());
+            }
+            gog::GogAdapter::new(gog::auth_config_path()).login_with_code(value)?;
+            Ok(tr("pv.connected").to_string())
+        }
+        Provider::Itch => {
+            if !valid_itch_key(value) {
+                return Err(tr("pv.codeRequired").to_string());
+            }
+            let name = itch::check(value)?;
+            credentials::update(&config::credentials_path(), |credentials| {
+                credentials.itch_api_key = Some(value.to_string());
+            })?;
+            Ok(format!("itch.io : {name}"))
+        }
+        Provider::Steam => Err(tr("pv.steamManaged").to_string()),
+    }
+}
+
+fn provider_disconnect_sync(provider: Provider) -> Result<(), String> {
+    if provider == Provider::Steam {
+        return Err(tr("pv.steamManaged").to_string());
+    }
+    if provider == Provider::Gog {
+        gog::forget_auth()?;
+    }
+    credentials::update(&config::credentials_path(), |credentials| match provider {
+        Provider::Epic => credentials.epic = None,
+        Provider::Gog => credentials.gog = None,
+        Provider::Itch => credentials.itch_api_key = None,
+        Provider::Steam => {}
+    })?;
+    if provider == Provider::Epic {
+        let _ = epic_bridge::logout();
+        let _ = std::fs::remove_file(epic_bridge::legacy_session_path());
+    }
+    Ok(())
 }
 
 fn monitor_session(jobs: Jobs, game_id: String, handle: SessionHandle) {
@@ -1095,6 +1387,17 @@ mod tests {
             .expect("jeu GOG");
         assert_eq!(gog.quark_game_id.as_deref(), Some("quark-1"));
         assert_eq!(gog.custom_save_paths, vec![PathBuf::from("/saves/gog")]);
+    }
+
+    #[test]
+    fn les_codes_de_connexion_sont_valides() {
+        assert!(valid_auth_code("abc123"));
+        assert!(!valid_auth_code(""));
+        assert!(!valid_auth_code("abc def"));
+        assert!(!valid_auth_code(&"x".repeat(4097)));
+        assert!(valid_itch_key("cle"));
+        assert!(!valid_itch_key(""));
+        assert!(!valid_itch_key(&"x".repeat(513)));
     }
 
     #[test]

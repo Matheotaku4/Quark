@@ -1,8 +1,9 @@
 //! État de l'application et actions (hors rendu des vues).
 
-use crate::backend::{self, BackendEvent, Jobs, SessionHandle};
+use crate::backend::{self, BackendEvent, Jobs, ModAction, SessionHandle};
 use crate::fixtures;
 use crate::i18n::{self, tf, tr};
+use crate::shots::Shot;
 use crate::theme::Theme;
 use quark::config::{self, AssetKind, Game, GameStatus, Library, ProtonMode, UiLanguage};
 use quark::diagnostics::DoctorReport;
@@ -15,6 +16,7 @@ use quark::proton_manager::{ChannelStatus, InstallProgress};
 use quark::providers::{
     self, covers, credentials, epic_bridge, gog,
     model::{InstallState, Provider, ProviderGameKey},
+    tools as provider_tools,
 };
 use quark::steam_store::{StoreItem, StoreSnapshot};
 use quark::{session, steamlib, update};
@@ -105,10 +107,13 @@ pub enum GameTab {
     Log,
     News,
     Saves,
+    Achievements,
+    Shots,
+    Mods,
 }
 
 impl GameTab {
-    pub const ALL: [GameTab; 7] = [
+    pub const ALL: [GameTab; 10] = [
         GameTab::Overview,
         GameTab::Activity,
         GameTab::Notes,
@@ -116,6 +121,9 @@ impl GameTab {
         GameTab::Log,
         GameTab::News,
         GameTab::Saves,
+        GameTab::Achievements,
+        GameTab::Shots,
+        GameTab::Mods,
     ];
 
     pub fn label(self) -> &'static str {
@@ -127,6 +135,9 @@ impl GameTab {
             GameTab::Log => "tab.log",
             GameTab::News => "news.title",
             GameTab::Saves => "gs.savesTab",
+            GameTab::Achievements => "x.ach",
+            GameTab::Shots => "x.shots",
+            GameTab::Mods => "x.mods",
         })
     }
 }
@@ -330,6 +341,16 @@ pub enum ConfirmAction {
     RemoveProvider(ProviderGameKey),
     ProtonRemove { channel: String, label: String },
     RestoreBackup { game_id: String, backup_id: String },
+    DisconnectProvider(Provider),
+    UninstallMod { game_id: String, mod_id: String },
+}
+
+/// Formulaire de connexion à une boutique (code d'autorisation ou clé API).
+pub struct ProviderLoginForm {
+    pub provider: Provider,
+    pub value: String,
+    pub error: Option<String>,
+    pub busy: bool,
 }
 
 pub struct WrappedState {
@@ -350,6 +371,7 @@ pub enum Modal {
     PickFile(FilePicker),
     Wrapped(WrappedState),
     LaunchHelp(LaunchHelpState),
+    ProviderLogin(ProviderLoginForm),
 }
 
 // ---------------------------------------------------------------------------
@@ -368,6 +390,17 @@ pub struct DetailState {
     pub backups_loading: bool,
     pub log: Option<Result<(Vec<String>, bool), String>>,
     pub pending_focus_notes: bool,
+    pub achievements: Option<Result<quark::providers::achievements::AchievementInfo, String>>,
+    pub achievements_loading: bool,
+    pub mods: Option<Result<quark::mods::Report, String>>,
+    pub mods_loading: bool,
+    pub mods_busy: Option<String>,
+    pub mods_query: String,
+    pub mods_page: usize,
+    pub nexus_key_input: String,
+    pub shots: Option<Vec<Shot>>,
+    pub shots_loading: bool,
+    pub shots_capturing: bool,
 }
 
 impl DetailState {
@@ -384,6 +417,17 @@ impl DetailState {
             backups_loading: false,
             log: None,
             pending_focus_notes: false,
+            achievements: None,
+            achievements_loading: false,
+            mods: None,
+            mods_loading: false,
+            mods_busy: None,
+            mods_query: String::new(),
+            mods_page: 0,
+            nexus_key_input: String::new(),
+            shots: None,
+            shots_loading: false,
+            shots_capturing: false,
         }
     }
 }
@@ -495,6 +539,7 @@ pub struct App {
     pub proton_loaded: bool,
     pub proton_progress: HashMap<String, InstallProgress>,
     pub proton_busy: HashSet<String>,
+    pub tool_busy: HashSet<provider_tools::ManagedToolId>,
 
     // Paramètres
     pub settings_tab: SettingsTab,
@@ -581,6 +626,7 @@ impl App {
             proton_loaded: false,
             proton_progress: HashMap::new(),
             proton_busy: HashSet::new(),
+            tool_busy: HashSet::new(),
             settings_tab: SettingsTab::General,
             scroll_settings: 0.0,
             doctor: None,
@@ -918,8 +964,52 @@ impl App {
                     detail.pending_focus_notes = true;
                 }
             }
+            GameTab::Achievements => {
+                let already = self.detail.as_ref().is_some_and(|detail| {
+                    detail.achievements.is_some() || detail.achievements_loading
+                });
+                if !already && let Some(game) = self.library.get(&game_id).cloned() {
+                    if let Some(detail) = self.detail.as_mut() {
+                        detail.achievements_loading = true;
+                    }
+                    let provider = self.provider_record_for(&game_id);
+                    self.jobs.achievements(game_id, game, provider);
+                }
+            }
+            GameTab::Shots => {
+                let already = self
+                    .detail
+                    .as_ref()
+                    .is_some_and(|detail| detail.shots.is_some() || detail.shots_loading);
+                if !already && let Some(detail) = self.detail.as_mut() {
+                    detail.shots_loading = true;
+                    self.jobs.list_shots(game_id);
+                }
+            }
+            GameTab::Mods => {
+                let already = self
+                    .detail
+                    .as_ref()
+                    .is_some_and(|detail| detail.mods.is_some() || detail.mods_loading);
+                if !already && let Some(game) = self.library.get(&game_id).cloned() {
+                    if let Some(detail) = self.detail.as_mut() {
+                        detail.mods_loading = true;
+                    }
+                    let nexus_key = self.library.settings.nexus_api_key.clone();
+                    self.jobs.mods_load(game_id, game, nexus_key, false);
+                }
+            }
             _ => {}
         }
+    }
+
+    fn provider_record_for(&self, game_id: &str) -> Option<(Provider, String)> {
+        self.library
+            .provider_library
+            .games
+            .iter()
+            .find(|record| record.quark_game_id.as_deref() == Some(game_id))
+            .map(|record| (record.key.provider, record.key.product_id.clone()))
     }
 
     pub fn verify_current(&mut self) {
@@ -956,6 +1046,225 @@ impl App {
         };
         let path = config::session_log(&detail.game_id);
         detail.log = Some(session::read_log_tail(&path, 400));
+    }
+
+    pub fn refresh_mods(&mut self, refresh: bool) {
+        let Some(detail) = self.detail.as_mut() else {
+            return;
+        };
+        if detail.mods_loading {
+            return;
+        }
+        let Some(game) = self.library.get(&detail.game_id).cloned() else {
+            return;
+        };
+        detail.mods_loading = true;
+        let game_id = detail.game_id.clone();
+        let nexus_key = self.library.settings.nexus_api_key.clone();
+        self.jobs.mods_load(game_id, game, nexus_key, refresh);
+    }
+
+    pub fn mod_install(&mut self, item: &quark::mods::ModItem) {
+        if self.demo {
+            self.toast(tr("toast.demoDisabled"), false);
+            return;
+        }
+        let Some(detail) = self.detail.as_mut() else {
+            return;
+        };
+        if detail.mods_busy.is_some() {
+            return;
+        }
+        let Some(game) = self.library.get(&detail.game_id).cloned() else {
+            return;
+        };
+        let nexus_key = self.library.settings.nexus_api_key.trim().to_string();
+        if item.source == "nexus" && nexus_key.is_empty() {
+            self.toast(tr("mods.nexusMissing"), true);
+            open_external("https://www.nexusmods.com/users/myaccount?tab=api");
+            return;
+        }
+        detail.mods_busy = Some(item.name.clone());
+        let game_id = detail.game_id.clone();
+        self.jobs.mod_action(
+            game_id,
+            game,
+            nexus_key,
+            ModAction::Install(Box::new(item.clone())),
+        );
+    }
+
+    pub fn mod_toggle(&mut self, id: &str, enabled: bool) {
+        if self.demo {
+            self.toast(tr("toast.demoDisabled"), false);
+            return;
+        }
+        let Some(detail) = self.detail.as_mut() else {
+            return;
+        };
+        if detail.mods_busy.is_some() {
+            return;
+        }
+        let Some(game) = self.library.get(&detail.game_id).cloned() else {
+            return;
+        };
+        detail.mods_busy = Some(if enabled {
+            tr("mods.enable").to_string()
+        } else {
+            tr("mods.disable").to_string()
+        });
+        let game_id = detail.game_id.clone();
+        let nexus_key = self.library.settings.nexus_api_key.clone();
+        self.jobs.mod_action(
+            game_id,
+            game,
+            nexus_key,
+            ModAction::SetEnabled {
+                id: id.to_string(),
+                enabled,
+            },
+        );
+    }
+
+    pub fn request_mod_uninstall(&mut self, id: &str, name: &str) {
+        if self.demo {
+            self.toast(tr("toast.demoDisabled"), false);
+            return;
+        }
+        let Some(detail) = self.detail.as_ref() else {
+            return;
+        };
+        self.request_confirm(ConfirmState {
+            title: format!("{} · {}", tr("mods.uninstall"), name),
+            body: tr("mods.uninstallConfirm").to_string(),
+            confirm_label: tr("mods.uninstall").to_string(),
+            danger: true,
+            action: ConfirmAction::UninstallMod {
+                game_id: detail.game_id.clone(),
+                mod_id: id.to_string(),
+            },
+        });
+    }
+
+    pub fn save_nexus_key(&mut self) {
+        if self.demo {
+            self.toast(tr("toast.demoDisabled"), false);
+            return;
+        }
+        let Some(detail) = self.detail.as_mut() else {
+            return;
+        };
+        let key = detail.nexus_key_input.trim().to_string();
+        if key.is_empty() {
+            self.toast(tr("mods.nexusRequired"), true);
+            return;
+        }
+        self.library.settings.nexus_api_key = key;
+        detail.nexus_key_input.clear();
+        self.mark_dirty();
+        self.toast(tr("mods.nexusSaved"), false);
+        self.refresh_mods(true);
+    }
+
+    pub fn take_screenshot(&mut self) {
+        if self.demo {
+            self.toast(tr("toast.demoDisabled"), false);
+            return;
+        }
+        let Some(detail) = self.detail.as_mut() else {
+            return;
+        };
+        if detail.shots_capturing {
+            return;
+        }
+        detail.shots_capturing = true;
+        let game_id = detail.game_id.clone();
+        self.jobs.capture_shot(game_id);
+    }
+
+    pub fn open_shot(&self, shot: &Shot) {
+        open_external(&shot.path.display().to_string());
+    }
+
+    pub fn open_shot_folder(&mut self) {
+        if self.demo {
+            self.toast(tr("toast.demoDisabled"), false);
+            return;
+        }
+        let Some(detail) = self.detail.as_ref() else {
+            return;
+        };
+        let dir = crate::shots::game_dir(&detail.game_id);
+        let _ = std::fs::create_dir_all(&dir);
+        open_external(&dir.display().to_string());
+    }
+
+    pub fn open_provider_login(&mut self, provider: Provider) {
+        if provider == Provider::Steam {
+            self.toast(tr("pv.steamManaged"), false);
+            return;
+        }
+        self.modal = Some(Modal::ProviderLogin(ProviderLoginForm {
+            provider,
+            value: String::new(),
+            error: None,
+            busy: false,
+        }));
+    }
+
+    pub fn submit_provider_login(&mut self) {
+        if self.demo {
+            self.toast(tr("toast.demoDisabled"), false);
+            return;
+        }
+        let Some(Modal::ProviderLogin(form)) = self.modal.as_mut() else {
+            return;
+        };
+        if form.busy {
+            return;
+        }
+        let value = form.value.trim().to_string();
+        if value.is_empty() || (form.provider == Provider::Itch && value.len() > 512) {
+            form.error = Some(tr("pv.codeRequired").to_string());
+            return;
+        }
+        form.busy = true;
+        form.error = None;
+        let provider = form.provider;
+        self.jobs.provider_login(provider, value);
+    }
+
+    pub fn request_provider_disconnect(&mut self, provider: Provider) {
+        if provider == Provider::Steam {
+            return;
+        }
+        if self.demo {
+            self.toast(tr("toast.demoDisabled"), false);
+            return;
+        }
+        self.request_confirm(ConfirmState {
+            title: format!(
+                "{} · {}",
+                tr("pv.disconnect"),
+                backend::provider_label(provider)
+            ),
+            body: tr("pv.disconnectBody").to_string(),
+            confirm_label: tr("pv.disconnect").to_string(),
+            danger: true,
+            action: ConfirmAction::DisconnectProvider(provider),
+        });
+    }
+
+    pub fn install_tool(&mut self, tool: provider_tools::ManagedToolId) {
+        if self.demo {
+            self.toast(tr("toast.demoDisabled"), false);
+            return;
+        }
+        if !self.tool_busy.insert(tool) {
+            return;
+        }
+        self.toast(tr("pv.toolInstalling"), false);
+        self.jobs.install_tool(tool);
     }
 
     // -----------------------------------------------------------------------
@@ -1316,6 +1625,32 @@ impl App {
                 self.toast(tr("saves.restoring"), false);
                 let settings = self.library.settings.clone();
                 self.jobs.restore_backup(game_id, game, settings, backup_id);
+            }
+            ConfirmAction::DisconnectProvider(provider) => {
+                self.jobs.provider_disconnect(provider);
+            }
+            ConfirmAction::UninstallMod { game_id, mod_id } => {
+                if self.demo {
+                    self.toast(tr("toast.demoDisabled"), false);
+                    return;
+                }
+                let Some(detail) = self.detail.as_mut() else {
+                    return;
+                };
+                if detail.game_id != game_id || detail.mods_busy.is_some() {
+                    return;
+                }
+                let Some(game) = self.library.get(&game_id).cloned() else {
+                    return;
+                };
+                detail.mods_busy = Some(tr("mods.uninstall").to_string());
+                let nexus_key = self.library.settings.nexus_api_key.clone();
+                self.jobs.mod_action(
+                    game_id,
+                    game,
+                    nexus_key,
+                    ModAction::Uninstall { id: mod_id },
+                );
             }
         }
     }
@@ -2001,6 +2336,133 @@ impl App {
                     self.toast(tf("toast.stopped", &[("name", &name)]), false);
                 }
             }
+            BackendEvent::Achievements { game_id, result } => {
+                if let Some(detail) = self.detail.as_mut()
+                    && detail.game_id == game_id
+                {
+                    detail.achievements_loading = false;
+                    detail.achievements = Some(result);
+                }
+            }
+            BackendEvent::ModsLoaded {
+                game_id,
+                result,
+                sources,
+            } => {
+                let mut changed = false;
+                if let Some(game) = self.library.get_mut(&game_id)
+                    && game.mod_sources != sources
+                {
+                    game.mod_sources = sources;
+                    changed = true;
+                }
+                if changed {
+                    self.mark_dirty();
+                }
+                if let Some(detail) = self.detail.as_mut()
+                    && detail.game_id == game_id
+                {
+                    detail.mods_loading = false;
+                    detail.mods = Some(result);
+                }
+            }
+            BackendEvent::ModDone {
+                game_id,
+                message,
+                error,
+                report,
+            } => {
+                if let Some(detail) = self.detail.as_mut()
+                    && detail.game_id == game_id
+                {
+                    detail.mods_busy = None;
+                    if let Some(report) = report {
+                        detail.mods = Some(Ok(report));
+                    }
+                }
+                self.toast(message, error);
+            }
+            BackendEvent::ShotsListed { game_id, shots } => {
+                if let Some(detail) = self.detail.as_mut()
+                    && detail.game_id == game_id
+                {
+                    detail.shots_loading = false;
+                    detail.shots = Some(shots);
+                }
+            }
+            BackendEvent::ShotDone { game_id, result } => {
+                if let Some(detail) = self.detail.as_mut()
+                    && detail.game_id == game_id
+                {
+                    detail.shots_capturing = false;
+                    match result {
+                        Ok(shot) => {
+                            let list = detail.shots.get_or_insert_with(Vec::new);
+                            list.retain(|existing| existing.path != shot.path);
+                            list.insert(0, shot);
+                            self.toast(tr("shots.saved"), false);
+                        }
+                        Err(error) => {
+                            self.toast(format!("{} : {}", tr("toast.error"), error), true);
+                        }
+                    }
+                }
+            }
+            BackendEvent::ProviderLogin { provider, result } => {
+                let is_current = matches!(
+                    &self.modal,
+                    Some(Modal::ProviderLogin(form)) if form.provider == provider
+                );
+                match result {
+                    Ok(message) => {
+                        if is_current {
+                            self.modal = None;
+                        }
+                        self.toast(message, false);
+                        self.sync_all_providers();
+                    }
+                    Err(error) => {
+                        let mut shown = false;
+                        if let Some(Modal::ProviderLogin(form)) = self.modal.as_mut()
+                            && form.provider == provider
+                        {
+                            form.busy = false;
+                            form.error = Some(error.clone());
+                            shown = true;
+                        }
+                        if !shown {
+                            self.toast(format!("{} : {}", tr("toast.error"), error), true);
+                        }
+                    }
+                }
+            }
+            BackendEvent::ProviderDisconnected { provider, result } => match result {
+                Ok(()) => {
+                    if provider == Provider::Itch {
+                        let before = self.library.provider_library.games.len();
+                        self.library
+                            .provider_library
+                            .games
+                            .retain(|game| game.key.provider != Provider::Itch);
+                        if self.library.provider_library.games.len() != before {
+                            self.mark_dirty();
+                        }
+                    }
+                    self.toast(tr("pv.disconnected"), false);
+                }
+                Err(error) => {
+                    self.toast(format!("{} : {}", tr("toast.error"), error), true);
+                }
+            },
+            BackendEvent::ToolInstalled { tool, result } => {
+                self.tool_busy.remove(&tool);
+                match result {
+                    Ok(()) => self.toast(tr("pv.toolDone"), false),
+                    Err(error) => {
+                        self.toast(format!("{} : {}", tr("toast.error"), error), true);
+                    }
+                }
+            }
             BackendEvent::Toast { message, error } => self.toast(message, error),
         }
     }
@@ -2281,6 +2743,8 @@ impl App {
                     self.palette = None;
                 } else if matches!(self.modal, Some(Modal::PickFile(_))) {
                     self.cancel_picker();
+                } else if matches!(&self.modal, Some(Modal::ProviderLogin(form)) if form.busy) {
+                    // Connexion en cours : laisser la tâche se terminer.
                 } else if self.modal.is_some() {
                     // Une confirmation ou un formulaire se ferme avec Échap.
                     self.modal = None;
@@ -2319,6 +2783,9 @@ impl App {
             }
             if press.ctrl && press.key == Key::Char('n') && !self.demo {
                 self.open_add_modal();
+            }
+            if press.key == Key::F12 && self.detail.is_some() {
+                self.take_screenshot();
             }
             if press.key == Key::F5 {
                 match self.view {

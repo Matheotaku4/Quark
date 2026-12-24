@@ -1,6 +1,6 @@
 # Audit du code `unsafe`
 
-Inventaire au 22 décembre 2026 (Quark 3.6.2). Chaque bloc est justifié par une
+Inventaire au 24 décembre 2026 (Quark 3.7.4). Chaque bloc est justifié par une
 opération système bornée ; aucun ne déréférence un pointeur fourni par le
 réseau ou par un fichier. Périmètre : crate cœur `quark` (`src/`) et application native
 `quark-native` (`quark-native/src/`).
@@ -61,8 +61,11 @@ le client Steam ni les autres jeux ne portent cet identifiant.
 
 ## Application native (`quark-native`)
 
-Tout `unsafe` de l'application native est dans `quark-native/src/main.rs`, dans
-la boucle d'événements fenêtrée. Aucun autre module n'utilise `unsafe`.
+L'`unsafe` de l'application native est limité à deux modules :
+`quark-native/src/main.rs` (boucle d'événements) et
+`quark-native/src/wayland.rs` (FFI XKB et tampons partagés Wayland). Aucun autre
+module n'utilise `unsafe` ; `keys.rs`, `shots.rs` et `window.rs` n'en
+contiennent pas.
 
 ### `quark-native/src/main.rs` — réveil `eventfd`
 
@@ -81,6 +84,48 @@ la boucle d'événements fenêtrée. Aucun autre module n'utilise `unsafe`.
 - Le descripteur n'est pas fermé explicitement : il reste valide jusqu'à la fin
   du processus, car des threads de fond peuvent encore le signaler pendant la
   sortie.
+
+### `quark-native/src/wayland.rs` — FFI `libxkbcommon` chargée à l'exécution
+
+`libxkbcommon.so.0` (ou `.so`) est ouverte par `libc::dlopen(RTLD_NOW |
+RTLD_LOCAL)` une seule fois dans un `OnceLock`. Le descripteur de la
+bibliothèque n'est jamais fermé : elle reste chargée jusqu'à la fin du
+processus. Chaque symbole est résolu par `libc::dlsym`, vérifié non nul, puis
+converti en pointeur de fonction `unsafe extern "C"` par `transmute_copy`. Les
+signatures recopiées sont celles de l'API C publique de `libxkbcommon` ; tous
+les appels ne passent que des pointeurs rendus par la bibliothèque elle-même,
+un `CString` construit localement (texte du keymap tronqué au premier octet nul
+et validé par `CString::new`) et des entiers. `unsafe impl Send/Sync for XkbApi`
+est justifié par le fait que la table ne contient que des pointeurs de fonction
+immuables ; les objets XKB (`context`, `keymap`, `state`) ne sont utilisés que
+par le fil d'interface et libérés exactement une fois dans `Drop` via
+`xkb_state_unref`, `xkb_keymap_unref` et `xkb_context_unref`, dans l'ordre
+inverse de création.
+
+`state_key_get_utf8` écrit dans un tampon `[u8; 64]` de la pile ; la longueur
+passée est `buffer.len()` et la valeur rendue est bornée à cette longueur avant
+`from_utf8_lossy`. `state_key_get_one_sym` ne renvoie qu'un keysym entier.
+
+### `quark-native/src/wayland.rs` — tampons partagés `wl_shm`
+
+- `new_buffer` crée un descripteur avec `libc::memfd_create(MFD_CLOEXEC)`, vérifie
+  `fd >= 0`, puis le confie aussitôt à `File::from_raw_fd` (le descripteur est
+  ainsi fermé par `File` à la fin de la fonction, sans double fermeture).
+- `libc::ftruncate(fd, len)` fixe la taille `largeur × hauteur × 4` ; le retour
+  non nul est une erreur. `libc::mmap(NULL, len, PROT_READ | PROT_WRITE,
+  MAP_SHARED, fd, 0)` projette ensuite la mémoire ; `MAP_FAILED` est vérifié
+  avant de conserver le pointeur dans `ShmBuffer { ptr, len, width, height }`.
+  La projection reste valide après la fermeture du descripteur.
+- `present` vérifie que `pixels.len() >= expected == width × height × 4` et que
+  le tampon vient d'être créé avec exactement ces dimensions (les tampons hors
+  taille et non occupés sont libérés, quatre tampons au plus) avant
+  `ptr::copy_nonoverlapping(pixels.as_ptr(), buffer.ptr, expected)`. Les deux
+  zones ne se recouvrent pas : la source est le tampon BGRX du rendu logiciel,
+  la destination la projection `mmap` du `memfd`. Aucune taille supérieure à
+  `i32::MAX` n'est atteignable pour une fenêtre XDG.
+- `Drop for ShmBuffer` détruit le `wl_buffer` puis appelle `libc::munmap` avec le
+  même pointeur et la même longueur, seulement si le pointeur n'est pas nul. Un
+  tampon n'est réutilisé qu'après `wl_buffer.release`.
 
 ## Règle
 

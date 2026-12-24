@@ -6,12 +6,14 @@ use crate::app::{
     App, GameTab, Modal, PaletteAction, PickPurpose, PickTarget, ProtonEdit, date_label,
     human_secs, open_external, refresh_picker_entries,
 };
+use crate::backend::provider_label;
 use crate::gfx::{Color, Rect};
 use crate::i18n::{tf, tr};
 use crate::icons::Icon;
 use crate::text::Weight;
 use crate::ui::{ButtonStyle, FieldStyle, Key, Ui};
 use quark::config::GameStatus;
+use quark::providers::model::Provider;
 use std::path::PathBuf;
 
 // ---------------------------------------------------------------------------
@@ -279,7 +281,8 @@ pub fn draw_modal(ui: &mut Ui, app: &mut App, full: Rect) {
         Some(Modal::PickFile(_)) => 3,
         Some(Modal::Wrapped(_)) => 4,
         Some(Modal::LaunchHelp(_)) => 5,
-        None => 6,
+        Some(Modal::ProviderLogin(_)) => 6,
+        None => 7,
     };
     match kind {
         0 => draw_add(ui, app, full),
@@ -288,6 +291,7 @@ pub fn draw_modal(ui: &mut Ui, app: &mut App, full: Rect) {
         3 => draw_picker(ui, app, full),
         4 => draw_wrapped(ui, app, full),
         5 => draw_launch_help(ui, app, full),
+        6 => draw_provider_login(ui, app, full),
         _ => {}
     }
 }
@@ -1796,5 +1800,152 @@ fn draw_launch_help(ui: &mut Ui, app: &mut App, full: Rect) {
                 app.modal = Some(Modal::LaunchHelp(state));
             }
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Connexion à une boutique
+// ---------------------------------------------------------------------------
+
+fn draw_provider_login(ui: &mut Ui, app: &mut App, full: Rect) {
+    let Some(Modal::ProviderLogin(mut form)) = app.modal.take() else {
+        return;
+    };
+    let theme = ui.theme.clone();
+    let provider = form.provider;
+    let label = provider_label(provider);
+    let hint = match provider {
+        Provider::Epic => tr("pv.epicLoginHint"),
+        Provider::Gog => tr("pv.gogLoginHint"),
+        Provider::Itch => tr("pv.itchHint"),
+        Provider::Steam => tr("pv.steamManaged"),
+    };
+    let is_itch = provider == Provider::Itch;
+    let field_label_text = if is_itch {
+        tr("pv.itchKey")
+    } else {
+        tr("pv.authCode")
+    };
+    let confirm_label = if is_itch {
+        tr("x.save")
+    } else {
+        tr("pv.connect")
+    };
+    let busy_label = if is_itch {
+        tr("x.save")
+    } else {
+        tr("pv.connecting")
+    };
+    let rect = panel_rect(ui, full, 560.0, 356.0);
+    let title = format!("{} · {}", tr("pv.connect"), label);
+    let mut closed = modal_header(ui, rect, &title);
+    if form.busy {
+        closed = false;
+    }
+    let x = rect.x + 28.0;
+    let w = rect.w - 56.0;
+
+    ui.paragraph(
+        hint,
+        x,
+        rect.y + 68.0,
+        w,
+        12.0,
+        Weight::Regular,
+        theme.text_dim,
+        18.0,
+        0,
+    );
+
+    let mut open_login = false;
+    if !is_itch {
+        let open_rect = Rect::new(x, rect.y + 130.0, 238.0, 36.0);
+        if ui.button_icon(
+            "provider.login.open",
+            open_rect,
+            Icon::External,
+            tr("pv.openLogin"),
+            ButtonStyle::Secondary,
+        ) {
+            open_login = true;
+        }
+        ui.tooltip("provider.login.open", open_rect, tr("pv.openLogin"));
+    }
+
+    field_label(ui, x, rect.y + 182.0, field_label_text);
+    let field = ui.field(
+        "provider.login.value",
+        Rect::new(x, rect.y + 200.0, w, 40.0),
+        &mut form.value,
+        field_label_text,
+    );
+    let mut submit = field.submitted;
+    if let Some(error) = &form.error {
+        ui.text(error, x, rect.y + 250.0, 11.5, Weight::Medium, theme.danger);
+    } else {
+        ui.text_ellipsis(
+            Rect::new(x, rect.y + 250.0, w, 18.0),
+            0.0,
+            tr("pv.accountsHint"),
+            11.0,
+            Weight::Regular,
+            theme.text_faint,
+        );
+    }
+    if form.busy {
+        ui.spinner(Rect::new(x, rect.bottom() - 51.0, 22.0, 22.0), theme.accent);
+        ui.text(
+            busy_label,
+            x + 30.0,
+            rect.bottom() - 48.0,
+            12.0,
+            Weight::Medium,
+            theme.text_dim,
+        );
+    }
+    let buttons_y = rect.bottom() - 60.0;
+    if ui.button_enabled(
+        "provider.login.cancel",
+        Rect::new(
+            rect.right() - 28.0 - 150.0 - 10.0 - 112.0,
+            buttons_y,
+            112.0,
+            40.0,
+        ),
+        tr("x.cancel"),
+        ButtonStyle::Secondary,
+        !form.busy,
+    ) {
+        closed = true;
+    }
+    if ui.button_enabled(
+        "provider.login.submit",
+        Rect::new(rect.right() - 28.0 - 150.0, buttons_y, 150.0, 40.0),
+        if form.busy { busy_label } else { confirm_label },
+        ButtonStyle::Primary,
+        !form.busy,
+    ) {
+        submit = true;
+    }
+
+    if submit && !closed {
+        app.modal = Some(Modal::ProviderLogin(form));
+        app.submit_provider_login();
+    } else if open_login && !closed {
+        if app.demo {
+            app.toast(tr("toast.demoDisabled"), false);
+        } else if provider == Provider::Epic {
+            open_external(&quark::providers::epic_bridge::login_url());
+        } else if provider == Provider::Gog {
+            open_external(quark::providers::gog::LOGIN_URL);
+        }
+        app.modal = Some(Modal::ProviderLogin(form));
+    } else if form.busy {
+        // La connexion continue en arrière-plan : le formulaire reste ouvert.
+        app.modal = Some(Modal::ProviderLogin(form));
+    } else if closed {
+        app.modal = None;
+    } else {
+        app.modal = Some(Modal::ProviderLogin(form));
     }
 }

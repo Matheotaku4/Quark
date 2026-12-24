@@ -397,6 +397,296 @@ pub fn demo_store(now: i64) -> StoreSnapshot {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Succès et mods (mode démonstration)
+// ---------------------------------------------------------------------------
+
+/// Succès de démonstration : quatre débloqués, quatre restants, dont un à paliers.
+pub fn demo_achievements(game_id: &str) -> quark::providers::achievements::AchievementInfo {
+    use quark::providers::achievements::{AchievementInfo, AchievementRow};
+    let seed = game_id
+        .bytes()
+        .fold(0u8, |sum, byte| sum.wrapping_add(byte))
+        % 2;
+    let entries: [(&str, &str, &str, bool, Option<f32>); 8] = [
+        (
+            "first-step",
+            "Premier pas",
+            "Terminer le prologue.",
+            true,
+            Some(91.4),
+        ),
+        (
+            "steady-hand",
+            "Main sûre",
+            "Battre un boss sans être touché.",
+            true,
+            Some(38.2),
+        ),
+        (
+            "explorer",
+            "Grand explorateur",
+            "Découvrir toutes les régions de la carte.",
+            true,
+            Some(24.7),
+        ),
+        (
+            "night-owl",
+            "Oiseau de nuit",
+            "Jouer plus de dix heures.",
+            true,
+            Some(52.0),
+        ),
+        (
+            "collector",
+            "Collectionneur",
+            "Réunir tous les objets rares.",
+            false,
+            Some(11.3),
+        ),
+        (
+            "no-hit",
+            "Sans une égratignure",
+            "Terminer le jeu sans mourir.",
+            false,
+            Some(2.8),
+        ),
+        (
+            "master",
+            "Maître du jeu",
+            "Obtenir tous les autres succès.",
+            false,
+            Some(5.1),
+        ),
+        (
+            "challenger",
+            "Challenger",
+            "Remporter cinquante combats d'arène.",
+            false,
+            None,
+        ),
+    ];
+    let rows: Vec<AchievementRow> = entries
+        .iter()
+        .enumerate()
+        .map(
+            |(index, (key, name, description, unlocked, rarity))| AchievementRow {
+                key: key.to_string(),
+                id: key.to_string(),
+                name: name.to_string(),
+                description: description.to_string(),
+                unlocked: *unlocked,
+                progress: if *unlocked {
+                    1.0
+                } else if let Some(value) = rarity {
+                    ((value / 100.0) * 3.0).clamp(0.05, 0.9) * (1.0 + 0.05 * f32::from(seed))
+                } else {
+                    0.0
+                },
+                session: *unlocked && index == 1 && seed == 1,
+                rarity: *rarity,
+                icon_url: None,
+                icon_path: None,
+            },
+        )
+        .collect();
+    let mut info = AchievementInfo {
+        total: rows.len() as u32,
+        unlocked: 0,
+        rows,
+    };
+    info.normalize();
+    info
+}
+
+/// Rapport de mods de démonstration : mods installés suivis et catalogue local.
+pub fn demo_mods(game: &quark::config::Game) -> quark::mods::Report {
+    use quark::mods::{InstalledMod, ModItem, Report, SourceStatus};
+    let installed = vec![
+        InstalledMod {
+            id: "thunderstore-ScoutMods-QoL".to_string(),
+            name: "Quality of Life".to_string(),
+            author: "ScoutMods".to_string(),
+            version: "1.4.2".to_string(),
+            source: "thunderstore".to_string(),
+            page_url: "https://thunderstore.io/c/hollow-knight/".to_string(),
+            installed_at: game.added_at + 86_400,
+            files: vec!["BepInEx/plugins/QoL.dll".to_string()],
+            enabled: true,
+            ..Default::default()
+        },
+        InstalledMod {
+            id: "gamebanana-12345".to_string(),
+            name: "French Translation".to_string(),
+            author: "Communauté FR".to_string(),
+            version: "2.1".to_string(),
+            source: "gamebanana".to_string(),
+            page_url: "https://gamebanana.com/mods/12345".to_string(),
+            installed_at: game.added_at + 3 * 86_400,
+            files: vec!["Localization/French.pak".to_string()],
+            enabled: false,
+            ..Default::default()
+        },
+    ];
+    struct DemoMod {
+        source: &'static str,
+        label: &'static str,
+        name: &'static str,
+        author: &'static str,
+        summary: &'static str,
+        downloads: u64,
+        version: &'static str,
+        installed: bool,
+    }
+    let catalog: [DemoMod; 10] = [
+        DemoMod {
+            source: "thunderstore",
+            label: "Thunderstore",
+            name: "Quality of Life",
+            author: "ScoutMods",
+            summary: "Raccourcis, compteur de dégâts et confort de jeu.",
+            downloads: 184_320,
+            version: "1.4.2",
+            installed: true,
+        },
+        DemoMod {
+            source: "thunderstore",
+            label: "Thunderstore",
+            name: "Benchwarp",
+            author: "Benchwarp Team",
+            summary: "Voyage rapide entre les bancs déjà découverts.",
+            downloads: 96_510,
+            version: "2.3.0",
+            installed: false,
+        },
+        DemoMod {
+            source: "thunderstore",
+            label: "Thunderstore",
+            name: "MagicUI",
+            author: "Magic Team",
+            summary: "Interface configurable : vie, charmes et invitations.",
+            downloads: 71_204,
+            version: "1.7.1",
+            installed: false,
+        },
+        DemoMod {
+            source: "thunderstore",
+            label: "Thunderstore",
+            name: "DebugMod",
+            author: "Debug Team",
+            summary: "Outils de test et de speedrun pour les développeurs.",
+            downloads: 44_870,
+            version: "1.2.0",
+            installed: false,
+        },
+        DemoMod {
+            source: "thunderstore",
+            label: "Thunderstore",
+            name: "Randomizer 4",
+            author: "Randomizer Crew",
+            summary: "Mélange objets, boss et prix pour chaque partie.",
+            downloads: 63_115,
+            version: "4.0.3",
+            installed: false,
+        },
+        DemoMod {
+            source: "thunderstore",
+            label: "Thunderstore",
+            name: "Additional Maps",
+            author: "Cartographers",
+            summary: "Ajoute des marqueurs et des cartes détaillées.",
+            downloads: 39_008,
+            version: "1.1.6",
+            installed: false,
+        },
+        DemoMod {
+            source: "gamebanana",
+            label: "GameBanana",
+            name: "French Translation",
+            author: "Communauté FR",
+            summary: "Traduction complète des textes et des menus.",
+            downloads: 22_410,
+            version: "2.1",
+            installed: true,
+        },
+        DemoMod {
+            source: "gamebanana",
+            label: "GameBanana",
+            name: "Silent Knight",
+            author: "Audio Mods",
+            summary: "Remplace la bande-son par une version piano.",
+            downloads: 15_302,
+            version: "1.0",
+            installed: false,
+        },
+        DemoMod {
+            source: "gamebanana",
+            label: "GameBanana",
+            name: "HD Textures",
+            author: "Texture Lab",
+            summary: "Textures 4K pour les décors et les personnages.",
+            downloads: 48_770,
+            version: "3.2",
+            installed: false,
+        },
+        DemoMod {
+            source: "gamebanana",
+            label: "GameBanana",
+            name: "Custom HUD",
+            author: "HUD Studio",
+            summary: "Masque ou déplace les éléments de l'interface.",
+            downloads: 9_800,
+            version: "1.3",
+            installed: false,
+        },
+    ];
+    let items = catalog
+        .iter()
+        .map(|entry| ModItem {
+            source: entry.source.to_string(),
+            source_label: entry.label.to_string(),
+            name: entry.name.to_string(),
+            author: entry.author.to_string(),
+            summary: entry.summary.to_string(),
+            url: format!(
+                "https://example.invalid/{}/{}",
+                entry.source,
+                entry.name.replace(' ', "-")
+            ),
+            version: entry.version.to_string(),
+            downloads: entry.downloads,
+            updated: "2026-11-18".to_string(),
+            category: "Qualité de vie".to_string(),
+            installed: entry.installed,
+            ..Default::default()
+        })
+        .collect();
+    Report {
+        fetched_at: quark::config::now_ts(),
+        cached: false,
+        stale: false,
+        sources: vec![
+            SourceStatus {
+                id: "thunderstore".to_string(),
+                label: "Thunderstore".to_string(),
+                status: "ok".to_string(),
+                detail: "hollow-knight".to_string(),
+                count: 6,
+            },
+            SourceStatus {
+                id: "gamebanana".to_string(),
+                label: "GameBanana".to_string(),
+                status: "ok".to_string(),
+                detail: "Hollow Knight".to_string(),
+                count: 4,
+            },
+        ],
+        items,
+        installed,
+        errors: Vec::new(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

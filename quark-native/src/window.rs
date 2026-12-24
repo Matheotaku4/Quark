@@ -1,0 +1,156 @@
+//! Choix du backend de fenêtrage.
+//!
+//! Wayland natif (`xdg-shell` + `wl_shm`) quand la session est Wayland, sinon
+//! X11 (y compris XWayland). `--wayland` / `--x11` ou `QUARK_BACKEND=wayland`
+//! / `x11` forcent le choix. Si Wayland échoue et que `DISPLAY` existe, le
+//! démarrage bascule sur X11.
+
+use crate::ui::{Cursor, Ui};
+use crate::wayland::WaylandWindow;
+use crate::x11::X11Window;
+use std::time::Instant;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BackendChoice {
+    Auto,
+    Wayland,
+    X11,
+}
+
+pub enum Window {
+    X11(X11Window),
+    Wayland(WaylandWindow),
+}
+
+fn env_value(name: &str) -> Option<String> {
+    std::env::var(name)
+        .ok()
+        .map(|value| value.trim().to_ascii_lowercase())
+        .filter(|value| !value.is_empty())
+}
+
+impl Window {
+    pub fn open(choice: BackendChoice) -> Result<Self, String> {
+        let choice = match env_value("QUARK_BACKEND").as_deref() {
+            Some("wayland") => BackendChoice::Wayland,
+            Some("x11") => BackendChoice::X11,
+            _ => choice,
+        };
+        let wayland_session = std::env::var_os("WAYLAND_DISPLAY")
+            .is_some_and(|value| !value.is_empty())
+            || env_value("XDG_SESSION_TYPE").as_deref() == Some("wayland");
+        let x11_session = std::env::var_os("DISPLAY").is_some_and(|value| !value.is_empty());
+
+        match choice {
+            BackendChoice::Wayland => WaylandWindow::open().map(Window::Wayland).map_err(|error| {
+                format!("{error}. Vérifiez WAYLAND_DISPLAY et le compositeur Wayland.")
+            }),
+            BackendChoice::X11 => X11Window::open().map(Window::X11),
+            BackendChoice::Auto => {
+                if wayland_session {
+                    match WaylandWindow::open() {
+                        Ok(window) => return Ok(Window::Wayland(window)),
+                        Err(error) if x11_session => {
+                            eprintln!("{error} ; bascule sur X11.");
+                        }
+                        Err(error) => {
+                            return Err(format!(
+                                "{error}. Aucune session X11 de secours (DISPLAY absent)."
+                            ));
+                        }
+                    }
+                }
+                X11Window::open()
+                    .map(Window::X11)
+                    .map_err(|error| format!("{error}. Vérifiez DISPLAY ou WAYLAND_DISPLAY."))
+            }
+        }
+    }
+
+    pub fn width(&self) -> u16 {
+        match self {
+            Window::X11(window) => window.width,
+            Window::Wayland(window) => window.width(),
+        }
+    }
+
+    pub fn height(&self) -> u16 {
+        match self {
+            Window::X11(window) => window.height,
+            Window::Wayland(window) => window.height(),
+        }
+    }
+
+    pub fn close_requested(&self) -> bool {
+        match self {
+            Window::X11(window) => window.close_requested,
+            Window::Wayland(window) => window.close_requested,
+        }
+    }
+
+    /// Lit les événements disponibles et les traduit en entrées. Renvoie `true`
+    /// quand il faut redessiner.
+    pub fn pump(&mut self, ui: &mut Ui) -> bool {
+        match self {
+            Window::X11(window) => {
+                let mut dirty = false;
+                while let Some(event) = window.poll_event() {
+                    if window.process_event(event, ui) {
+                        dirty = true;
+                    }
+                }
+                dirty
+            }
+            Window::Wayland(window) => window.pump(ui),
+        }
+    }
+
+    pub fn poll_fd(&mut self) -> i32 {
+        match self {
+            Window::X11(window) => window.x_fd(),
+            Window::Wayland(window) => window.poll_fd(),
+        }
+    }
+
+    pub fn present(&mut self, pixels: &[u8]) -> Result<(), String> {
+        match self {
+            Window::X11(window) => window.present(pixels),
+            Window::Wayland(window) => window.present(pixels),
+        }
+    }
+
+    pub fn apply_cursor(&mut self, cursor: Cursor) {
+        match self {
+            Window::X11(window) => window.apply_cursor(cursor),
+            Window::Wayland(window) => window.apply_cursor(cursor),
+        }
+    }
+
+    pub fn minimize(&mut self) {
+        match self {
+            Window::X11(window) => window.minimize(),
+            Window::Wayland(window) => window.minimize(),
+        }
+    }
+
+    pub fn toggle_maximize(&mut self) {
+        match self {
+            Window::X11(window) => window.toggle_maximize(),
+            Window::Wayland(window) => window.toggle_maximize(),
+        }
+    }
+
+    pub fn request_close(&mut self) {
+        match self {
+            Window::X11(window) => window.request_close(),
+            Window::Wayland(window) => window.request_close(),
+        }
+    }
+
+    pub fn next_deadline(&self) -> Option<Instant> {
+        match self {
+            Window::X11(_) => None,
+            Window::Wayland(window) => window.next_deadline(),
+        }
+    }
+}
