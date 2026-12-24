@@ -20,7 +20,7 @@
   launches.
 - For the notification icon: a StatusNotifierItem host. KDE, Cinnamon and Xfce
   support it natively; GNOME needs the AppIndicator extension.
-- To build: Rust 1.90 or newer for the Tauri interface (the core library needs Rust 1.89), `pkg-config`, the X11/Wayland headers and OpenGL.
+- To build: Rust 1.89 or newer, a C compiler and an X11 session at runtime. No WebKitGTK, GTK or X11 development headers are needed.
 
 Quark needs no Quark account and sends no telemetry.
 
@@ -191,20 +191,19 @@ the **What's new** summary appears once.
 
 ```bash
 git clone https://github.com/Matheotaku4/Quark.git
-cd Quark/quark-tauri
+cd Quark/quark-native
 cargo build --release --locked
-./target/release/quark-tauri
+./target/release/quark-native
 ```
 
-On Debian/Ubuntu, the Tauri build needs WebKitGTK, GTK and the usual Rust
-build tools:
+Install the Rust toolchain (1.89 or newer) and a C compiler (for `ring`):
 
 ```bash
-sudo apt-get install build-essential pkg-config libwebkit2gtk-4.1-dev \
-  libgtk-3-dev librsvg2-dev libssl-dev libayatana-appindicator3-dev
+sudo apt-get install build-essential
 ```
 
-The full check list (format, Clippy, Rust and UI tests, reference captures) is
+The full check list (format, Clippy, tests of the core and native crates,
+offscreen captures) is
 in [`CONTRIBUTING.md`](https://github.com/Matheotaku4/Quark/blob/main/CONTRIBUTING.md).
 
 ## Uninstall

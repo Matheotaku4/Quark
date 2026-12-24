@@ -1,80 +1,83 @@
 # Architecture
 
-Quark is two Rust crates:
+Quark is split into two Rust crates:
 
-| Crate | Role |
+| Crate | Path | Role |
+| --- | --- | --- |
+| `quark` | `src/` | Core library: configuration, library model, Proton/umu planning, sessions, stores, save helpers, Proton manager, i18n helpers. No UI dependency. |
+| `quark-native` | `quark-native/` | Desktop application: X11 window, software renderer, immediate-mode widget toolkit, views, backend threads, demo fixtures. Depends on `quark`. |
+
+The core crate has no UI toolkit. `quark-native` is a standalone cargo
+workspace with its own lockfile and uses only low-level crates: `x11rb` for the
+X11 protocol, `tiny-skia` for rasterization, `fontdue` for glyphs, `image` for
+decoding, `reqwest` for HTTP and `serde`/`serde_json` for data.
+
+## Native crate modules
+
+| Module | Role |
 | --- | --- |
-| `quark` (`src/`) | Library, settings, Proton/umu launch, sessions, stores, saves, updates. No UI toolkit. |
-| `quark-tauri` (`quark-tauri/`) | Tauri 2 window, IPC commands, tray, local `quarkimg://` protocol, static HTML/CSS/JS UI in `quark-tauri/ui/`. |
+| `main.rs` | Command line (`--demo`, `--demo-empty`, `--render`, `--version`, `--help`), windowed event loop, offscreen render mode. |
+| `x11.rs` | X11 connection and window: client-side decorated toplevel, EWMH move/maximize/minimize, `WM_DELETE_WINDOW`, motif hints, keymap with modifiers/AltGr/dead keys/AZERTY shortcuts, pointer, wheel, drag, double-click and cursors. |
+| `gfx.rs` | CPU canvas (`tiny-skia` pixmap): rectangles, rounded rectangles, circles, borders, gradients, clipping, text and image blitting, X11 BGRX conversion. |
+| `text.rs` | Font database and shaping fallback, measuring, wrapping, ellipsis, alignment. |
+| `icons.rs` | Vector icon paths rasterized to the canvas. |
+| `images.rs` | Asynchronous image loading and cache, procedural fallback artwork. |
+| `theme.rs` | 13 dark themes: colors, radii, spacing, preview palette. |
+| `i18n.rs` | Catalog loader for de, en, es, fr, pt, ru (`assets/locales/*.json`) and core language sync. |
+| `ui.rs` | Immediate-mode toolkit: ids, hit regions, clicks/double-clicks, focus and keyboard editing, text fields (single and multi-line), buttons, toggles, sliders, selects, scroll areas, modals, tooltips, animation clock. |
+| `app.rs` | Application state (`App`), navigation, library mutations, modals, palette, picker, jobs, toasts, settings, persistence, backend event handling. |
+| `backend.rs` | Background worker threads and `mpsc` channel: store queries, launches and process tracking, Proton builds, art downloads, login, sync; wakes the UI through an `eventfd`. |
+| `fixtures.rs` | Offline demo library and store snapshot for `--demo` and `--render`. |
+| `views/` | One module per screen: `home`, `library`, `mygames`, `store`, `downloads`, `detail`, `settings`, `modals` (add, edit, palette, file picker, wrapped, confirm, onboarding) and shared helpers in `mod.rs`. |
 
-The core crate is independent from Tauri so its parsers and launch logic are
-tested with `cargo test`. The Tauri crate exposes the core through
-`#[tauri::command]` functions declared in `quark-tauri/build.rs` and allowed in
-`quark-tauri/capabilities/default.json`.
+## Rendering and input
 
-## Data flow
+Each frame the toolkit records a display list while views run, then `gfx`
+paints it into an RGBA pixmap and converts the dirty area to a BGRX buffer sent
+with X11 `PutImage`. Text is cached per glyph, icons per size and color, and
+decoded covers stay in the in-memory image cache; images load asynchronously
+with procedural art as immediate fallback.
 
-1. `bootstrap_data` returns the library and settings to the UI.
-2. The UI keeps a copy in `app.data` and calls focused commands such as
-   `patch_game_raw`, `launch_game` or `provider_sync`.
-3. Commands lock `AppState.library`, validate the input and persist
-   `config.json` atomically.
-4. `launch_game` resolves the effective game settings, builds the command line,
-   starts the process and registers the session.
-5. `stop_game` ends the process, records playtime and runs session cleanup.
+The window is client-side decorated: the top bar holds the drag region, the
+search/palette button and minimize, maximize and close buttons. Without a
+window manager, dragging moves the window through `ConfigureWindow` and
+double-click toggles a manual maximize.
 
-For tests only, `GOGDL_QUARKED_TEST_ENDPOINTS` points `gogdl` to a JSON file of
-loopback HTTP endpoint overrides (`http://127.0.0.1:<port>`,
-`http://localhost:<port>` or `http://[::1]:<port>`); any other address is
-refused before a request, and redirects to non-local hosts are refused. Quark's
-end-to-end GOG cloud test (`tests/gog_cloud_e2e.rs`) uses it with a local fake
-server.
+Input is read from the X11 socket, merged with backend events and timers. The
+loop uses `poll` on the X11 file descriptor and an `eventfd` woken by backend
+workers. After any input frame the loop draws one extra frame when pending
+events were consumed, so state changed at the end of a frame (global shortcut,
+palette action, modal close) is visible immediately.
 
-## Settings inheritance
+## Backend and data flow
 
-Global defaults are copied into a game when it is added (`default_args`,
-`default_launch`, prefix, Proton, anti-cheat, umu, log and environment). Later
-changes to a global default do **not** modify existing games: the copy stored
-on the game is the source of truth for launch. A game can still reset a field
-to the current global default from its settings dialog.
+Views never block on stores or processes. User actions in `App` enqueue jobs
+(`Jobs`) that worker threads execute; workers send `BackendEvent` values on an
+`mpsc` channel and signal the `eventfd`. The main loop drains events, updates
+`App` (library, running sessions, toasts, store results, download progress),
+marks the app dirty and schedules repaint. Pending changes are saved at most
+every few seconds and on exit (`flush_all`).
 
-- `Game.inherited` is a stored list of keys that matched the global default
-  when they were evaluated. The UI marks a field as inherited from it.
-- `Game::matches_defaults(settings)` compares the game's current values with
-  the global defaults and returns the matching keys; the settings dialog uses
-  this live comparison for its **Default** badge.
-- `Game::effective(settings)` returns a clone of the game. It does not merge
-  global defaults at launch.
-- `refresh_inherited` recalculates the stored flags for every key. It runs at
-  the schema 2 migration and when a game is added.
-- `refresh_inherited_touched(settings, touched)` only re-evaluates the keys
-  present in a patch; other inherited keys stay inherited even when their
-  stored value matches an older global default, and a customized key that
-  becomes equal to the default is attached to inheritance again.
-- The schema 2 migration writes `config.json.bak-<version>-<timestamp>` before
-  changing anything, then sets `schema_version = 2`.
+Launching resolves the command line with the core planner (`quark::proton`),
+spawns the process group, tracks the session, updates playtime and statistics
+and records sessions in the log. In demo mode launching is disabled with a
+toast and persistence is off.
 
-Environment variables (`env`) and detail tabs (`tabs`) follow the same model:
-they are compared as complete lists, and a match is tracked by the `env` and
-`tabs` keys.
+## Files and compatibility
 
-## Files
+- `~/.config/quark/config.json`: settings and library, same schema as before
+  (read through the core `quark::config` types).
+- `~/.local/share/quark/`: prefixes, Proton builds, tools, caches.
+- `quark-native/assets/fonts/`: bundled UI fonts.
+- `quark-native/assets/locales/`: the six locale catalogs, one key per string,
+  sorted keys.
 
-| Path | Contents |
-| --- | --- |
-| `~/.config/quark/config.json` | Settings, games, installations and provider cache. |
-| `~/.local/share/quark/prefixes/` | Proton prefixes. |
-| `~/.local/share/quark/logs/<game>/session.log` | Last launch log. |
-| `~/.local/share/quark/cloud-sync-journal.json` | Last 100 cloud sync results. |
-| `~/.local/share/quark/save-conflicts/<game>/` | Local cloud save snapshots. |
-| `~/.local/share/quark/artwork/` | Cached cover, hero, logo and icon images. |
-| `~/.local/share/quark/tools/` | gogdl and Ludusavi managed by Quark. |
-| `~/.config/epicdl/session.json` | Native Epic session used by the built-in client. |
-| `~/.local/share/epicdl/installed.json` | Epic install registry. |
-| `save_root` chosen in Settings → Saves | Central Ludusavi backup folder. |
+## Tests
 
-## Release
-
-`tools/bump-version.sh` updates the three version sources and
-`tools/check-version.sh` verifies them. `.github/workflows/release.yml` runs only
-on `v*` tags, after a separate format, Clippy and test job.
+- `quark-native`: `cargo test` covers graphics primitives, text layout, icons,
+  themes, toolkit focus/escape/selectors/scrolling, locales, fixtures, backend
+  jobs and filtering.
+- Core: `cargo test` at the repository root runs the core suite.
+- Visual check without X: `quark-native --render <view> out.png` renders any
+  screen with the demo library; `tools/visual-captures.sh` renders the whole
+  set.

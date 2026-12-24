@@ -833,7 +833,7 @@ impl GogAdapter {
     }
 }
 
-/// Demande d'installation GOG. Le parcours vit ici, hors de Tauri, pour être
+/// Demande d'installation GOG. Le parcours vit ici, hors interface, pour être
 /// testé de bout en bout avec un faux gogdl.
 pub struct GogInstallRequest<'a> {
     pub adapter: &'a GogAdapter,

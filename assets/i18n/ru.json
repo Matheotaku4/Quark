@@ -18,8 +18,6 @@
   "Favoris d'abord": "Сначала избранное",
   "Genre": "Жанр",
   "Grille": "Сетка",
-  "Installation terminée": "Установка завершена",
-  "Réparation terminée": "Исправление завершено",
   "Jamais lancé": "Никогда не запускался",
   "Jeu": "Игра",
   "Journaux de session": "Журналы сеансов",
@@ -29,7 +27,6 @@
   "Mes jeux": "Мои игры",
   "Nom": "Имя",
   "Paramètres": "Настройки",
-  "Partie terminée": "Сессия завершена",
   "Plus joués": "Самые популярные",
   "Préfixe Proton": "Префикс протона",
   "Préparation…": "Подготовка…",
@@ -50,8 +47,5 @@
   "{} / {} au total": "{} / {} всего",
   "{} jeux avec des images": "{} игр с изображениями",
   "À jouer": "Играть",
-  "Sauvegarde prête": "Сохранение готово",
-  "Aucune sauvegarde trouvée": "Сохранение не найдено",
-  "date inconnue": "дата неизвестна",
   "à l'instant": "прямо сейчас"
 }

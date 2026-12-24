@@ -1,0 +1,509 @@
+//! Cache d'images local et distant, et illustrations de secours.
+//!
+//! Les jaquettes et bannières sont décodées avec `image`, puis dessinées par
+//! le rastériseur de Quark. Les images distantes (boutique Steam, couvertures
+//! de boutiques) sont téléchargées dans un thread et mises en cache sur le
+//! disque. En l'absence d'image, une illustration procédurale est dessinée :
+//! dégradé teinté par le titre, anneaux et monogramme.
+
+use crate::gfx::{Canvas, Color, Rect};
+use crate::text::{TextEngine, Weight};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
+use tiny_skia::Pixmap;
+
+pub type Waker = Arc<dyn Fn() + Send + Sync>;
+
+const MAX_IMAGE_DIMENSION: u32 = 1100;
+const MAX_REMOTE_BYTES: usize = 12 * 1024 * 1024;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ArtVariant {
+    Cover,
+    Hero,
+    Tile,
+}
+
+enum Entry {
+    Loading,
+    Ready(Arc<Pixmap>),
+    Failed,
+}
+
+struct Download {
+    key: String,
+    result: Result<Arc<Pixmap>, String>,
+}
+
+fn fnv1a(text: &str) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in text.as_bytes() {
+        hash ^= *byte as u64;
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
+}
+
+fn cache_root() -> PathBuf {
+    quark::config::data_dir().join("native-images")
+}
+
+fn cached_file(key: &str) -> PathBuf {
+    cache_root().join(format!("{:016x}.img", fnv1a(key)))
+}
+
+fn premultiply(rgba: image::RgbaImage) -> Option<Pixmap> {
+    let (width, height) = rgba.dimensions();
+    let mut data = Vec::with_capacity((width * height * 4) as usize);
+    for pixel in rgba.pixels() {
+        let [r, g, b, a] = pixel.0;
+        let alpha = a as u32;
+        data.push(((r as u32 * alpha + 127) / 255) as u8);
+        data.push(((g as u32 * alpha + 127) / 255) as u8);
+        data.push(((b as u32 * alpha + 127) / 255) as u8);
+        data.push(a);
+    }
+    Pixmap::from_vec(data, tiny_skia::IntSize::from_wh(width, height)?)
+}
+
+fn decode_image(bytes: &[u8]) -> Result<Arc<Pixmap>, String> {
+    let decoded = image::load_from_memory(bytes).map_err(|error| error.to_string())?;
+    let mut rgba = decoded.to_rgba8();
+    let (width, height) = rgba.dimensions();
+    if width > MAX_IMAGE_DIMENSION || height > MAX_IMAGE_DIMENSION {
+        let scale = MAX_IMAGE_DIMENSION as f32 / width.max(height) as f32;
+        let target_w = ((width as f32 * scale).round() as u32).max(1);
+        let target_h = ((height as f32 * scale).round() as u32).max(1);
+        rgba = image::imageops::resize(
+            &rgba,
+            target_w,
+            target_h,
+            image::imageops::FilterType::Triangle,
+        );
+    }
+    let pixmap = premultiply(rgba).ok_or_else(|| "dimensions d'image invalides".to_string())?;
+    Ok(Arc::new(pixmap))
+}
+
+fn download_remote(client: &reqwest::blocking::Client, key: &str) -> Result<Arc<Pixmap>, String> {
+    let response = client.get(key).send().map_err(|error| error.to_string())?;
+    if !response.status().is_success() {
+        return Err(format!("HTTP {}", response.status().as_u16()));
+    }
+    if let Some(length) = response.content_length()
+        && length as usize > MAX_REMOTE_BYTES
+    {
+        return Err("image trop volumineuse".to_string());
+    }
+    let bytes = response.bytes().map_err(|error| error.to_string())?;
+    if bytes.len() > MAX_REMOTE_BYTES {
+        return Err("image trop volumineuse".to_string());
+    }
+    let pixmap = decode_image(&bytes)?;
+    let path = cached_file(key);
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = std::fs::write(&path, &bytes);
+    Ok(pixmap)
+}
+
+pub struct Images {
+    entries: HashMap<String, Entry>,
+    sender: Sender<Download>,
+    receiver: Receiver<Download>,
+    wake: Option<Waker>,
+    client: Option<reqwest::blocking::Client>,
+    local_cache: Mutex<HashMap<String, Option<Arc<Pixmap>>>>,
+}
+
+impl Images {
+    pub fn new(wake: Option<Waker>) -> Self {
+        let (sender, receiver) = channel();
+        let client = reqwest::blocking::Client::builder()
+            .timeout(std::time::Duration::from_secs(18))
+            .user_agent(format!("Quark/{} (native)", env!("CARGO_PKG_VERSION")))
+            .build()
+            .ok();
+        Self {
+            entries: HashMap::new(),
+            sender,
+            receiver,
+            wake,
+            client,
+            local_cache: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// Applique les téléchargements terminés. Appelé à chaque image.
+    pub fn poll(&mut self) {
+        while let Ok(download) = self.receiver.try_recv() {
+            match download.result {
+                Ok(pixmap) => {
+                    self.entries.insert(download.key, Entry::Ready(pixmap));
+                }
+                Err(_) => {
+                    self.entries.insert(download.key, Entry::Failed);
+                }
+            }
+        }
+    }
+
+    /// Charge une image locale de façon synchrone (petite, déjà sur le disque).
+    fn local(&self, path: &str) -> Option<Arc<Pixmap>> {
+        if let Some(cached) = self.local_cache.lock().ok()?.get(path) {
+            return cached.clone();
+        }
+        let expanded = quark::config::expand_tilde(path);
+        let result = std::fs::read(expanded)
+            .ok()
+            .and_then(|bytes| decode_image(&bytes).ok());
+        if let Ok(mut cache) = self.local_cache.lock() {
+            cache.insert(path.to_string(), result.clone());
+        }
+        result
+    }
+
+    /// Récupère l'image prête pour une source (chemin local ou URL HTTPS).
+    /// Déclenche le chargement si nécessaire et renvoie `None` en attendant.
+    pub fn image_for(&mut self, source: &str) -> Option<Arc<Pixmap>> {
+        self.poll();
+        let source = source.trim();
+        if source.is_empty() {
+            return None;
+        }
+        if source.starts_with("http://") || source.starts_with("https://") {
+            if !source.starts_with("https://") {
+                return None;
+            }
+            let key = source.to_string();
+            match self.entries.get(&key) {
+                Some(Entry::Ready(pixmap)) => return Some(pixmap.clone()),
+                Some(Entry::Loading) | Some(Entry::Failed) => return None,
+                None => {}
+            }
+            if let Ok(Some(pixmap)) = self.load_disk_cache(&key) {
+                self.entries.insert(key, Entry::Ready(pixmap.clone()));
+                return Some(pixmap);
+            }
+            self.entries.insert(key.clone(), Entry::Loading);
+            if let Some(client) = self.client.clone() {
+                let sender = self.sender.clone();
+                let wake = self.wake.clone();
+                let task_key = key.clone();
+                std::thread::spawn(move || {
+                    let result = download_remote(&client, &task_key);
+                    let _ = sender.send(Download {
+                        key: task_key,
+                        result,
+                    });
+                    if let Some(wake) = wake {
+                        wake();
+                    }
+                });
+            } else {
+                self.entries.insert(key, Entry::Failed);
+            }
+            return None;
+        }
+        self.local(source)
+    }
+
+    fn load_disk_cache(&self, key: &str) -> Result<Option<Arc<Pixmap>>, String> {
+        let path = cached_file(key);
+        if !path.is_file() {
+            return Ok(None);
+        }
+        let bytes = std::fs::read(&path).map_err(|error| error.to_string())?;
+        match decode_image(&bytes) {
+            Ok(pixmap) => Ok(Some(pixmap)),
+            Err(_) => {
+                let _ = std::fs::remove_file(&path);
+                Ok(None)
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Couleurs et illustration de secours
+// ---------------------------------------------------------------------------
+
+/// Convertit une teinte HSV (0–360, 0–1, 0–1) en couleur RGB.
+fn hsv(hue: f32, saturation: f32, value: f32) -> Color {
+    let h = (hue.rem_euclid(360.0)) / 60.0;
+    let c = value * saturation;
+    let x = c * (1.0 - (h % 2.0 - 1.0).abs());
+    let m = value - c;
+    let (r, g, b) = match h as u32 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    let to_u8 = |channel: f32| ((channel + m).clamp(0.0, 1.0) * 255.0).round() as u8;
+    Color::rgb(to_u8(r), to_u8(g), to_u8(b))
+}
+
+pub fn title_hue(title: &str) -> f32 {
+    // Les noms connus de la démo gardent une teinte stable et agréable.
+    (fnv1a(&title.to_lowercase()) % 360) as f32
+}
+
+pub fn monogram(title: &str) -> char {
+    title
+        .chars()
+        .find(|ch| ch.is_alphanumeric())
+        .map(|ch| ch.to_uppercase().next().unwrap_or(ch))
+        .unwrap_or('?')
+}
+
+/// Dessine l'illustration procédurale d'un jeu dans `rect`.
+pub fn draw_fallback(
+    canvas: &mut Canvas,
+    text: &TextEngine,
+    rect: Rect,
+    radius: f32,
+    title: &str,
+    variant: ArtVariant,
+) {
+    if rect.w <= 1.0 || rect.h <= 1.0 {
+        return;
+    }
+    let hue = title_hue(title);
+    let hue2 = (hue + 38.0) % 360.0;
+    let base = hsv(hue, 0.62, 0.42);
+    let deep = hsv(hue2, 0.58, 0.13);
+    let glow = hsv(hue, 0.9, 0.72);
+    let previous_clip = canvas.clip();
+    let previous_radius = canvas.clip_radius();
+    canvas.set_clip_round(rect, radius);
+
+    match variant {
+        ArtVariant::Cover => {
+            canvas.fill_round_rect_linear(
+                rect,
+                radius,
+                (rect.x, rect.y),
+                (rect.right(), rect.bottom()),
+                &[(0.0, base), (0.55, base.darken(0.35)), (1.0, deep)],
+            );
+            let center = (rect.x + rect.w * 0.82, rect.y + rect.h * 0.16);
+            canvas.fill_round_rect_radial(
+                rect,
+                radius,
+                center,
+                rect.w * 0.9,
+                &[
+                    (0.0, glow.alpha(125)),
+                    (0.55, glow.alpha(35)),
+                    (1.0, Color::TRANSPARENT),
+                ],
+            );
+            canvas.stroke_circle(
+                center.0,
+                center.1,
+                rect.w * 0.55,
+                1.5,
+                Color::WHITE.alpha(22),
+            );
+            canvas.stroke_circle(
+                center.0,
+                center.1,
+                rect.w * 0.78,
+                1.2,
+                Color::WHITE.alpha(14),
+            );
+            draw_monogram(
+                canvas,
+                text,
+                title,
+                Rect::new(rect.x, rect.y + rect.h * 0.06, rect.w, rect.h * 0.7),
+                rect.w * 0.48,
+                Color::WHITE.alpha(56),
+            );
+            // Ligne de sol et voile bas pour asseoir la lecture du titre.
+            canvas.fill_round_rect_linear(
+                Rect::new(rect.x, rect.bottom() - rect.h * 0.28, rect.w, rect.h * 0.28),
+                0.0,
+                (rect.x, rect.bottom() - rect.h * 0.28),
+                (rect.x, rect.bottom()),
+                &[
+                    (0.0, Color::rgba(0, 0, 0, 0)),
+                    (1.0, Color::rgba(0, 0, 0, 130)),
+                ],
+            );
+        }
+        ArtVariant::Hero => {
+            canvas.fill_round_rect_linear(
+                rect,
+                radius,
+                (rect.x, rect.y),
+                (rect.right(), rect.y),
+                &[
+                    (0.0, deep.darken(0.35)),
+                    (0.4, deep),
+                    (0.75, base.darken(0.3)),
+                    (1.0, base),
+                ],
+            );
+            let center = (rect.x + rect.w * 0.76, rect.y + rect.h * 0.22);
+            canvas.fill_round_rect_radial(
+                rect,
+                radius,
+                center,
+                rect.h * 1.15,
+                &[
+                    (0.0, glow.alpha(150)),
+                    (0.5, glow.alpha(48)),
+                    (1.0, Color::TRANSPARENT),
+                ],
+            );
+            canvas.stroke_circle(
+                center.0,
+                center.1,
+                rect.h * 0.62,
+                2.0,
+                Color::WHITE.alpha(22),
+            );
+            canvas.stroke_circle(
+                center.0,
+                center.1,
+                rect.h * 0.86,
+                1.5,
+                Color::WHITE.alpha(14),
+            );
+            draw_monogram(
+                canvas,
+                text,
+                title,
+                Rect::new(
+                    rect.x + rect.w * 0.5,
+                    rect.y + rect.h * 0.04,
+                    rect.w * 0.5,
+                    rect.h * 0.96,
+                ),
+                rect.h * 0.72,
+                Color::WHITE.alpha(26),
+            );
+        }
+        ArtVariant::Tile => {
+            canvas.fill_round_rect_linear(
+                rect,
+                radius,
+                (rect.x, rect.y),
+                (rect.right(), rect.bottom()),
+                &[
+                    (0.0, base.lighten(0.08)),
+                    (0.6, base.darken(0.35)),
+                    (1.0, deep),
+                ],
+            );
+            let center = (rect.x + rect.w * 0.5, rect.y + rect.h * 0.48);
+            canvas.fill_round_rect_radial(
+                rect,
+                radius,
+                center,
+                rect.h * 0.9,
+                &[(0.0, glow.alpha(80)), (1.0, Color::TRANSPARENT)],
+            );
+            draw_monogram(
+                canvas,
+                text,
+                title,
+                Rect::new(rect.x, rect.y + rect.h * 0.04, rect.w, rect.h * 0.92),
+                rect.h * 0.54,
+                Color::WHITE.alpha(96),
+            );
+        }
+    }
+    canvas.set_clip_round(previous_clip, previous_radius);
+}
+
+fn draw_monogram(
+    canvas: &mut Canvas,
+    text: &TextEngine,
+    title: &str,
+    rect: Rect,
+    size: f32,
+    color: Color,
+) {
+    let letter = monogram(title).to_string();
+    text.draw_centered(canvas, &letter, rect, size, Weight::Bold, color);
+}
+
+/// Dessine une illustration depuis une source distante ou locale, avec repli
+/// procédural immédiat.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_art(
+    images: &mut Images,
+    canvas: &mut Canvas,
+    text: &TextEngine,
+    rect: Rect,
+    radius: f32,
+    source: Option<&str>,
+    title: &str,
+    variant: ArtVariant,
+) {
+    if let Some(pixmap) = source.and_then(|source| images.image_for(source)) {
+        canvas.draw_image(rect, &pixmap, radius, 1.0);
+    } else {
+        draw_fallback(canvas, text, rect, radius, title, variant);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn le_monogramme_ignore_la_ponctuation() {
+        assert_eq!(monogram("Baldur's Gate 3"), 'B');
+        assert_eq!(monogram("  'Titre"), 'T');
+        assert_eq!(monogram(""), '?');
+        assert_eq!(monogram("éclair"), 'É');
+    }
+
+    #[test]
+    fn la_teinte_est_stable() {
+        assert_eq!(title_hue("Hades"), title_hue("Hades"));
+        assert!(title_hue("Hades") >= 0.0 && title_hue("Hades") < 360.0);
+    }
+
+    #[test]
+    fn le_repli_dessine_une_jaquette() {
+        let mut canvas = Canvas::new(240, 360).unwrap();
+        canvas.clear(Color::BLACK);
+        let text = TextEngine::new();
+        draw_fallback(
+            &mut canvas,
+            &text,
+            Rect::new(10.0, 10.0, 200.0, 300.0),
+            18.0,
+            "Hollow Knight",
+            ArtVariant::Cover,
+        );
+        let colored = canvas
+            .rgba_premultiplied()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|px| px[0] > 10 || px[1] > 10 || px[2] > 10)
+            .count();
+        assert!(colored > 10_000);
+        // Le coin hors du rectangle arrondi reste noir.
+        let corner = canvas.rgba_premultiplied()[(10 * 240 + 10) * 4];
+        assert_eq!(corner, 0);
+    }
+
+    #[test]
+    fn une_url_invalide_ne_bloque_pas() {
+        let mut images = Images::new(None);
+        assert!(images.image_for("http://example.com/x.png").is_none());
+        assert!(images.image_for("").is_none());
+    }
+}

@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Rend les écrans clés hors écran dans artifacts/ui-shots (aucun serveur X requis).
+# Usage : tools/visual-captures.sh [binaire] [dossier-de-sortie]
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+binary="${1:-quark-native/target/release/quark-native}"
+out="${2:-artifacts/ui-shots}"
+if [[ ! -x "$binary" ]]; then
+  echo "Binaire introuvable : $binary (lancer cargo build --release --locked dans quark-native)" >&2
+  exit 2
+fi
+mkdir -p "$out"
+
+views=(
+  home library library-grid mygames mygames-grid store detail detail-activity
+  detail-launch detail-notes detail-log detail-news detail-saves downloads
+  wrapped palette add edit picker settings settings-defaults settings-ingame
+  settings-saves settings-stores settings-stats settings-disk settings-about
+)
+for view in "${views[@]}"; do
+  "$binary" --render "$view" "$out/$view.png" >/dev/null
+done
+
+QUARK_DEMO_LANG=en "$binary" --render home "$out/home-en.png" >/dev/null
+QUARK_DEMO_LANG=en "$binary" --render library "$out/library-en.png" >/dev/null
+QUARK_DEMO_LANG=de "$binary" --render home "$out/home-de.png" >/dev/null
+QUARK_DEMO_THEME=dracula "$binary" --render library "$out/library-dracula.png" >/dev/null
+
+echo "Captures écrites dans $out"

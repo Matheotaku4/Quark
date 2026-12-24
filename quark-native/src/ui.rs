@@ -1,0 +1,2232 @@
+//! Boîte à outils d'interface immédiate, écrite pour Quark.
+//!
+//! Aucun widget ne vient d'une bibliothèque : boutons, champs de texte,
+//! sélecteurs, interrupteurs, curseurs, cases à cocher, menus déroulants,
+//! ascenseurs, infobulles et modales sont dessinés et testés ici. L'état
+//! persistant (focus, contrôle enfourché, menu ouvert, presse-papiers interne)
+//! vit dans `Ui` ; les vues ne font qu'appeler les widgets et lire leur retour.
+
+use crate::gfx::{Canvas, Color, Rect};
+use crate::icons::{Icon, draw_icon};
+use crate::images::{ArtVariant, Images, Waker, draw_art};
+use crate::text::{TextEngine, Weight, next_char_boundary, prev_char_boundary};
+use crate::theme::Theme;
+use std::collections::VecDeque;
+use std::time::{Duration, Instant};
+use tiny_skia::{LineCap, LineJoin, PathBuilder};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MouseButton {
+    Left,
+    Right,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Key {
+    Backspace,
+    Delete,
+    Left,
+    Right,
+    Up,
+    Down,
+    Home,
+    End,
+    PageUp,
+    PageDown,
+    Enter,
+    Escape,
+    Tab,
+    F1,
+    F2,
+    F3,
+    F4,
+    F5,
+    F6,
+    F7,
+    F8,
+    F9,
+    F10,
+    F11,
+    F12,
+    Char(char),
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct KeyPress {
+    pub key: Key,
+    pub ctrl: bool,
+    pub alt: bool,
+}
+
+#[derive(Clone, Debug)]
+pub enum InputEvent {
+    MouseMove(f32, f32),
+    MouseDown(MouseButton),
+    MouseUp(MouseButton),
+    Wheel(f32),
+    Key(KeyPress),
+    Text(String),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cursor {
+    Default,
+    Pointer,
+    Text,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ButtonStyle {
+    Primary,
+    Secondary,
+    Ghost,
+    Danger,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FieldStyle {
+    pub icon: Option<Icon>,
+    pub mono: bool,
+    pub multiline: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct TextResponse {
+    pub changed: bool,
+    pub submitted: bool,
+    pub blurred: bool,
+    pub clicked: bool,
+}
+
+struct Frame {
+    mouse_x: f32,
+    mouse_y: f32,
+    mouse_down: bool,
+    pressed: bool,
+    released: bool,
+    right_pressed: bool,
+    wheel: f32,
+    keys: Vec<KeyPress>,
+    text: String,
+    block_clicks: bool,
+    focus_click_consumed: bool,
+}
+
+struct Popup {
+    id: String,
+    anchor: Rect,
+    items: Vec<(String, String)>,
+    selected: usize,
+    scroll: f32,
+}
+
+struct ScrollFrame {
+    clip: Rect,
+    clip_radius: f32,
+}
+
+pub struct Ui {
+    pub canvas: Canvas,
+    pub theme: Theme,
+    pub text: TextEngine,
+    pub images: Images,
+    pending_events: VecDeque<InputEvent>,
+    mouse_x: f32,
+    mouse_y: f32,
+    mouse_down: bool,
+    frame: Frame,
+    interactive: bool,
+    focus: Option<String>,
+    active: Option<String>,
+    active_scroll: Option<String>,
+    scroll_grab: f32,
+    edit_cursor: usize,
+    edit_scroll: f32,
+    edit_select_all: bool,
+    popup: Option<Popup>,
+    popup_rect: Option<Rect>,
+    popup_covering: bool,
+    popup_wheel: f32,
+    popup_close: bool,
+    selection: Option<(String, String)>,
+    scroll_stack: Vec<ScrollFrame>,
+    cursor: Cursor,
+    tooltip_hover: Option<(String, Instant)>,
+    pending_tooltip: Option<(Rect, String)>,
+    deadlines: Vec<Instant>,
+    started: Instant,
+    animating: bool,
+    escape_closes: bool,
+}
+
+impl Ui {
+    pub fn new(theme: Theme, width: u32, height: u32, wake: Option<Waker>) -> Self {
+        Self {
+            canvas: Canvas::new(width, height).expect("canvas"),
+            theme,
+            text: TextEngine::new(),
+            images: Images::new(wake),
+            pending_events: VecDeque::new(),
+            mouse_x: 0.0,
+            mouse_y: 0.0,
+            mouse_down: false,
+            frame: Frame {
+                mouse_x: 0.0,
+                mouse_y: 0.0,
+                mouse_down: false,
+                pressed: false,
+                released: false,
+                right_pressed: false,
+                wheel: 0.0,
+                keys: Vec::new(),
+                text: String::new(),
+                block_clicks: false,
+                focus_click_consumed: false,
+            },
+            interactive: true,
+            focus: None,
+            active: None,
+            active_scroll: None,
+            scroll_grab: 0.0,
+            edit_cursor: 0,
+            edit_scroll: 0.0,
+            edit_select_all: false,
+            popup: None,
+            popup_rect: None,
+            popup_covering: false,
+            popup_wheel: 0.0,
+            popup_close: false,
+            selection: None,
+            scroll_stack: Vec::new(),
+            cursor: Cursor::Default,
+            tooltip_hover: None,
+            pending_tooltip: None,
+            deadlines: Vec::new(),
+            started: Instant::now(),
+            animating: false,
+            escape_closes: false,
+        }
+    }
+
+    pub fn queue_event(&mut self, event: InputEvent) {
+        self.pending_events.push_back(event);
+    }
+
+    /// Vrai si des entrées attendent d'être traitées à la prochaine image.
+    pub fn has_pending_events(&self) -> bool {
+        !self.pending_events.is_empty()
+    }
+
+    /// Indique qu'une touche Échap doit être transmise à l'application même
+    /// quand un champ de texte la consomme (palette et modales).
+    pub fn set_escape_closes(&mut self, value: bool) {
+        self.escape_closes = value;
+    }
+
+    pub fn set_interactive(&mut self, value: bool) {
+        self.interactive = value;
+    }
+
+    pub fn cursor(&self) -> Cursor {
+        self.cursor
+    }
+
+    pub fn blur(&mut self) {
+        self.focus = None;
+        self.edit_select_all = false;
+    }
+
+    /// Donne le focus clavier à un champ et sélectionne son contenu.
+    pub fn focus(&mut self, id: &str) {
+        self.focus = Some(id.to_string());
+        self.edit_select_all = true;
+        self.edit_cursor = 0;
+        self.edit_scroll = 0.0;
+    }
+
+    pub fn close_popup(&mut self) {
+        self.popup = None;
+        self.popup_rect = None;
+        self.popup_close = false;
+    }
+
+    pub fn request_redraw_at(&mut self, deadline: Instant) {
+        self.deadlines.push(deadline);
+    }
+
+    pub fn request_redraw_in(&mut self, delay: Duration) {
+        self.deadlines.push(Instant::now() + delay);
+    }
+
+    pub fn next_deadline(&self) -> Option<Instant> {
+        self.deadlines.iter().min().copied()
+    }
+
+    /// Vrai si la dernière image contenait une animation (roue de chargement)
+    /// et qu'il faut donc redessiner rapidement.
+    pub fn animating(&self) -> bool {
+        self.animating
+    }
+
+    pub fn key_pressed(&self, key: Key) -> bool {
+        self.frame.keys.iter().any(|kp| kp.key == key)
+    }
+
+    /// Touches non consommées par les champs de texte ou les menus. L'appelant
+    /// les traite à la fin du rendu (raccourcis globaux).
+    pub fn take_remaining_keys(&mut self) -> Vec<KeyPress> {
+        std::mem::take(&mut self.frame.keys)
+    }
+
+    pub fn begin_frame(&mut self, width: u32, height: u32, theme: Theme) {
+        self.theme = theme;
+        self.canvas = Canvas::new(width.max(640), height.max(480)).expect("canvas");
+        self.interactive = true;
+        self.cursor = Cursor::Default;
+        self.animating = false;
+        self.escape_closes = false;
+        self.deadlines.clear();
+        self.pending_tooltip = None;
+        self.popup_wheel = 0.0;
+        self.popup_close = false;
+        self.popup_covering = false;
+        self.scroll_stack.clear();
+
+        let mut frame = Frame {
+            mouse_x: self.mouse_x,
+            mouse_y: self.mouse_y,
+            mouse_down: self.mouse_down,
+            pressed: false,
+            released: false,
+            right_pressed: false,
+            wheel: 0.0,
+            keys: Vec::new(),
+            text: String::new(),
+            block_clicks: false,
+            focus_click_consumed: false,
+        };
+        while let Some(event) = self.pending_events.pop_front() {
+            match event {
+                InputEvent::MouseMove(x, y) => {
+                    self.mouse_x = x;
+                    self.mouse_y = y;
+                }
+                InputEvent::MouseDown(MouseButton::Left) => {
+                    self.mouse_down = true;
+                    frame.pressed = true;
+                }
+                InputEvent::MouseUp(MouseButton::Left) => {
+                    self.mouse_down = false;
+                    frame.released = true;
+                }
+                InputEvent::MouseDown(MouseButton::Right) => frame.right_pressed = true,
+                InputEvent::MouseUp(_) => {}
+                InputEvent::Wheel(delta) => frame.wheel += delta,
+                InputEvent::Key(key) => frame.keys.push(key),
+                InputEvent::Text(text) => frame.text.push_str(&text),
+            }
+        }
+        frame.mouse_x = self.mouse_x;
+        frame.mouse_y = self.mouse_y;
+        frame.mouse_down = self.mouse_down;
+        self.frame = frame;
+        if self.frame.pressed {
+            self.active = None;
+        }
+
+        // Un menu déroulant ouvert intercepte les clics, la molette et les
+        // touches de navigation avant que les vues ne soient dessinées.
+        if self.popup.is_some() {
+            let mouse = (self.mouse_x, self.mouse_y);
+            let in_popup = self
+                .popup_rect
+                .is_some_and(|rect| rect.contains(mouse.0, mouse.1));
+            let in_anchor = self
+                .popup
+                .as_ref()
+                .is_some_and(|popup| popup.anchor.contains(mouse.0, mouse.1));
+            self.popup_covering = in_popup;
+            if self.frame.pressed && !in_popup && !in_anchor {
+                self.frame.block_clicks = true;
+                self.popup_close = true;
+            }
+            if self.frame.wheel != 0.0 {
+                if in_popup {
+                    self.popup_wheel = self.frame.wheel;
+                }
+                self.frame.wheel = 0.0;
+            }
+            self.handle_popup_keys();
+        }
+    }
+
+    fn handle_popup_keys(&mut self) {
+        if self.popup.is_none() {
+            return;
+        }
+        let mut remaining = Vec::new();
+        let mut close = false;
+        let mut chosen: Option<(String, String)> = None;
+        let keys = std::mem::take(&mut self.frame.keys);
+        for key in keys {
+            if close || key.ctrl || key.alt {
+                remaining.push(key);
+                continue;
+            }
+            let handled = match key.key {
+                Key::Down => {
+                    if let Some(popup) = self.popup.as_mut()
+                        && !popup.items.is_empty()
+                    {
+                        popup.selected = (popup.selected + 1) % popup.items.len();
+                        ensure_popup_visible(popup);
+                    }
+                    true
+                }
+                Key::Up => {
+                    if let Some(popup) = self.popup.as_mut()
+                        && !popup.items.is_empty()
+                    {
+                        popup.selected = if popup.selected == 0 {
+                            popup.items.len() - 1
+                        } else {
+                            popup.selected - 1
+                        };
+                        ensure_popup_visible(popup);
+                    }
+                    true
+                }
+                Key::Enter => {
+                    if let Some(popup) = self.popup.as_ref()
+                        && let Some((value, _)) = popup.items.get(popup.selected)
+                    {
+                        chosen = Some((popup.id.clone(), value.clone()));
+                    }
+                    close = true;
+                    true
+                }
+                Key::Escape => {
+                    close = true;
+                    true
+                }
+                _ => false,
+            };
+            if !handled {
+                remaining.push(key);
+            }
+        }
+        self.frame.keys = remaining;
+        if let Some(choice) = chosen {
+            self.selection = Some(choice);
+        }
+        if close {
+            self.close_popup();
+        }
+    }
+
+    fn is_hovered(&self, rect: Rect) -> bool {
+        if !self.interactive || self.popup_covering {
+            return false;
+        }
+        let clip = self.canvas.clip();
+        clip.contains(self.frame.mouse_x, self.frame.mouse_y)
+            && rect.contains(self.frame.mouse_x, self.frame.mouse_y)
+    }
+
+    fn widget_response(&mut self, id: &str, rect: Rect, enabled: bool) -> (bool, bool, bool) {
+        if !enabled || !self.interactive || self.popup_covering {
+            return (false, false, false);
+        }
+        let hovered = self.is_hovered(rect);
+        if hovered && self.frame.pressed && !self.frame.block_clicks {
+            self.active = Some(id.to_string());
+        }
+        let is_active = self.active.as_deref() == Some(id);
+        let clicked = is_active && hovered && self.frame.released && !self.frame.block_clicks;
+        let held = is_active && self.frame.mouse_down;
+        (hovered, clicked, held)
+    }
+
+    // -----------------------------------------------------------------------
+    // Texte
+    // -----------------------------------------------------------------------
+
+    pub fn measure(&self, text: &str, size: f32, weight: Weight) -> f32 {
+        self.text.measure(text, size, weight)
+    }
+
+    pub fn text(&mut self, text: &str, x: f32, y: f32, size: f32, weight: Weight, color: Color) {
+        self.text
+            .draw_line(&mut self.canvas, text, x, y, size, weight, color);
+    }
+
+    pub fn text_mid(&mut self, rect: Rect, text: &str, size: f32, weight: Weight, color: Color) {
+        self.text
+            .draw_centered(&mut self.canvas, text, rect, size, weight, color);
+    }
+
+    pub fn text_left(
+        &mut self,
+        rect: Rect,
+        pad: f32,
+        text: &str,
+        size: f32,
+        weight: Weight,
+        color: Color,
+    ) {
+        self.text
+            .draw_left_mid(&mut self.canvas, text, rect, pad, size, weight, color);
+    }
+
+    pub fn text_right(
+        &mut self,
+        rect: Rect,
+        pad: f32,
+        text: &str,
+        size: f32,
+        weight: Weight,
+        color: Color,
+    ) {
+        self.text
+            .draw_right_mid(&mut self.canvas, text, rect, pad, size, weight, color);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn text_ellipsis(
+        &mut self,
+        rect: Rect,
+        pad: f32,
+        text: &str,
+        size: f32,
+        weight: Weight,
+        color: Color,
+    ) {
+        let line_height = TextEngine::line_height(size);
+        let y = rect.y + (rect.h - line_height) * 0.5;
+        self.text.draw_ellipsis(
+            &mut self.canvas,
+            text,
+            rect.x + pad,
+            y,
+            (rect.w - pad * 2.0).max(0.0),
+            size,
+            weight,
+            color,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn paragraph(
+        &mut self,
+        text: &str,
+        x: f32,
+        y: f32,
+        width: f32,
+        size: f32,
+        weight: Weight,
+        color: Color,
+        line_height: f32,
+        max_lines: usize,
+    ) -> f32 {
+        self.text.draw_paragraph(
+            &mut self.canvas,
+            text,
+            x,
+            y,
+            width,
+            size,
+            weight,
+            color,
+            line_height,
+            max_lines,
+        )
+    }
+
+    // -----------------------------------------------------------------------
+    // Boutons et contrôles
+    // -----------------------------------------------------------------------
+
+    pub fn button(&mut self, id: &str, rect: Rect, label: &str, style: ButtonStyle) -> bool {
+        self.button_enabled(id, rect, label, style, true)
+    }
+
+    pub fn button_enabled(
+        &mut self,
+        id: &str,
+        rect: Rect,
+        label: &str,
+        style: ButtonStyle,
+        enabled: bool,
+    ) -> bool {
+        let (hovered, clicked, held) = self.widget_response(id, rect, enabled);
+        let theme = self.theme.clone();
+        let (bg, fg, border) = match style {
+            ButtonStyle::Primary => {
+                let bg = if !enabled {
+                    theme.surface
+                } else if held {
+                    theme.accent_pressed
+                } else if hovered {
+                    theme.accent_hover
+                } else {
+                    theme.accent
+                };
+                let fg = if enabled {
+                    theme.on_color(theme.accent)
+                } else {
+                    theme.text_faint
+                };
+                (bg, fg, bg)
+            }
+            ButtonStyle::Secondary => {
+                let bg = if !enabled {
+                    theme.panel
+                } else if held {
+                    theme.row_selected
+                } else if hovered {
+                    theme.surface_hover
+                } else {
+                    theme.surface
+                };
+                let fg = if enabled {
+                    theme.text
+                } else {
+                    theme.text_faint
+                };
+                let border = if hovered && enabled {
+                    theme.border.lighten(0.18)
+                } else {
+                    theme.border
+                };
+                (bg, fg, border)
+            }
+            ButtonStyle::Ghost => {
+                let bg = if !enabled {
+                    Color::TRANSPARENT
+                } else if held {
+                    theme.surface_hover
+                } else if hovered {
+                    theme.surface
+                } else {
+                    Color::TRANSPARENT
+                };
+                let fg = if enabled {
+                    theme.text
+                } else {
+                    theme.text_faint
+                };
+                (bg, fg, Color::TRANSPARENT)
+            }
+            ButtonStyle::Danger => {
+                let bg = if !enabled {
+                    theme.surface
+                } else if held {
+                    theme.danger.darken(0.12)
+                } else if hovered {
+                    theme.danger.lighten(0.08)
+                } else {
+                    theme.danger
+                };
+                let fg = if enabled {
+                    theme.on_color(theme.danger)
+                } else {
+                    theme.text_faint
+                };
+                (bg, fg, bg)
+            }
+        };
+        if bg.a > 0 {
+            self.canvas.fill_round_rect(rect, 10.0, bg);
+        }
+        if border.a > 0 && style != ButtonStyle::Primary && style != ButtonStyle::Danger {
+            self.canvas.stroke_round_rect(rect, 10.0, 1.0, border);
+        }
+        let label = self
+            .text
+            .ellipsize(label, (rect.w - 20.0).max(0.0), 14.0, Weight::Medium);
+        self.text
+            .draw_centered(&mut self.canvas, &label, rect, 14.0, Weight::Medium, fg);
+        if hovered && enabled {
+            self.cursor = Cursor::Pointer;
+        }
+        clicked
+    }
+
+    pub fn button_icon(
+        &mut self,
+        id: &str,
+        rect: Rect,
+        icon: Icon,
+        label: &str,
+        style: ButtonStyle,
+    ) -> bool {
+        self.button_icon_enabled(id, rect, icon, label, style, true)
+    }
+
+    pub fn button_icon_enabled(
+        &mut self,
+        id: &str,
+        rect: Rect,
+        icon: Icon,
+        label: &str,
+        style: ButtonStyle,
+        enabled: bool,
+    ) -> bool {
+        // Réutilise le rendu de button() puis ajoute l'icône à gauche.
+        let (hovered, clicked, held) = self.widget_response(id, rect, enabled);
+        let theme = self.theme.clone();
+        let (bg, fg, border) = match style {
+            ButtonStyle::Primary => {
+                let bg = if !enabled {
+                    theme.surface
+                } else if held {
+                    theme.accent_pressed
+                } else if hovered {
+                    theme.accent_hover
+                } else {
+                    theme.accent
+                };
+                let fg = if enabled {
+                    theme.on_color(theme.accent)
+                } else {
+                    theme.text_faint
+                };
+                (bg, fg, bg)
+            }
+            ButtonStyle::Secondary => {
+                let bg = if !enabled {
+                    theme.panel
+                } else if held {
+                    theme.row_selected
+                } else if hovered {
+                    theme.surface_hover
+                } else {
+                    theme.surface
+                };
+                let fg = if enabled {
+                    theme.text
+                } else {
+                    theme.text_faint
+                };
+                let border = if hovered && enabled {
+                    theme.border.lighten(0.18)
+                } else {
+                    theme.border
+                };
+                (bg, fg, border)
+            }
+            ButtonStyle::Danger => {
+                let bg = if !enabled {
+                    theme.surface
+                } else if held {
+                    theme.danger.darken(0.12)
+                } else if hovered {
+                    theme.danger.lighten(0.08)
+                } else {
+                    theme.danger
+                };
+                let fg = if enabled {
+                    theme.on_color(theme.danger)
+                } else {
+                    theme.text_faint
+                };
+                (bg, fg, bg)
+            }
+            ButtonStyle::Ghost => {
+                let bg = if hovered && enabled {
+                    theme.surface
+                } else {
+                    Color::TRANSPARENT
+                };
+                (bg, theme.text, Color::TRANSPARENT)
+            }
+        };
+        if bg.a > 0 {
+            self.canvas.fill_round_rect(rect, 10.0, bg);
+        }
+        if border.a > 0 && !matches!(style, ButtonStyle::Primary | ButtonStyle::Danger) {
+            self.canvas.stroke_round_rect(rect, 10.0, 1.0, border);
+        }
+        let icon_size = 17.0;
+        let text_width = self.text.measure(label, 14.0, Weight::Medium);
+        let gap = 8.0;
+        let total = icon_size + gap + text_width;
+        let start = rect.x + ((rect.w - total) * 0.5).max(10.0);
+        draw_icon(
+            &mut self.canvas,
+            icon,
+            Rect::new(
+                start,
+                rect.center_y() - icon_size * 0.5,
+                icon_size,
+                icon_size,
+            ),
+            fg,
+        );
+        self.text.draw_left_mid(
+            &mut self.canvas,
+            label,
+            Rect::new(start + icon_size + gap - 4.0, rect.y, rect.w, rect.h),
+            0.0,
+            14.0,
+            Weight::Medium,
+            fg,
+        );
+        if hovered && enabled {
+            self.cursor = Cursor::Pointer;
+        }
+        clicked
+    }
+
+    /// Zone cliquable sans rendu : pour les cartes et lignes personnalisées.
+    pub fn click_region(&mut self, id: &str, rect: Rect) -> bool {
+        let (hovered, clicked, _) = self.widget_response(id, rect, true);
+        if hovered {
+            self.cursor = Cursor::Pointer;
+        }
+        clicked
+    }
+
+    /// Vrai si le pointeur survole la zone (et qu'aucun menu ne la couvre).
+    pub fn hovered(&self, rect: Rect) -> bool {
+        self.is_hovered(rect)
+    }
+
+    pub fn icon_button(&mut self, id: &str, rect: Rect, icon: Icon, tooltip: &str) -> bool {
+        self.icon_button_tinted(id, rect, icon, tooltip, None, true)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn icon_button_tinted(
+        &mut self,
+        id: &str,
+        rect: Rect,
+        icon: Icon,
+        tooltip: &str,
+        tint: Option<Color>,
+        enabled: bool,
+    ) -> bool {
+        let (hovered, clicked, held) = self.widget_response(id, rect, enabled);
+        let theme = self.theme.clone();
+        if hovered && enabled {
+            self.canvas.fill_round_rect(
+                rect,
+                9.0,
+                if held {
+                    theme.surface_hover
+                } else {
+                    theme.surface
+                },
+            );
+            self.cursor = Cursor::Pointer;
+        }
+        let color = if !enabled {
+            theme.text_faint.opacity(0.7)
+        } else if let Some(tint) = tint {
+            tint
+        } else if hovered {
+            theme.text
+        } else {
+            theme.text_dim
+        };
+        let icon_side = rect.w.min(rect.h) * 0.48;
+        draw_icon(
+            &mut self.canvas,
+            icon,
+            Rect::new(
+                rect.center_x() - icon_side * 0.5,
+                rect.center_y() - icon_side * 0.5,
+                icon_side,
+                icon_side,
+            ),
+            color,
+        );
+        if enabled && !tooltip.is_empty() {
+            self.tooltip(id, rect, tooltip);
+        }
+        clicked
+    }
+
+    pub fn toggle(&mut self, id: &str, rect: Rect, value: &mut bool) -> bool {
+        let (hovered, clicked, _) = self.widget_response(id, rect, true);
+        let theme = self.theme.clone();
+        let track = Rect::new(rect.center_x() - 20.0, rect.center_y() - 11.0, 40.0, 22.0);
+        let bg = if *value {
+            if hovered {
+                theme.accent_hover
+            } else {
+                theme.accent
+            }
+        } else if hovered {
+            theme.surface_hover
+        } else {
+            theme.surface
+        };
+        self.canvas.fill_round_rect(track, 11.0, bg);
+        if !*value {
+            self.canvas
+                .stroke_round_rect(track, 11.0, 1.0, theme.border);
+        }
+        let knob_x = if *value {
+            track.right() - 11.0
+        } else {
+            track.x + 11.0
+        };
+        self.canvas.fill_circle(
+            knob_x,
+            track.center_y(),
+            7.5,
+            if *value {
+                theme.on_color(theme.accent)
+            } else {
+                theme.text_dim
+            },
+        );
+        if hovered {
+            self.cursor = Cursor::Pointer;
+        }
+        if clicked {
+            *value = !*value;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn checkbox(&mut self, id: &str, rect: Rect, value: &mut bool) -> bool {
+        let box_rect = Rect::new(rect.x, rect.center_y() - 9.0, 18.0, 18.0);
+        let (hovered, clicked, _) = self.widget_response(id, rect, true);
+        let theme = self.theme.clone();
+        self.canvas.fill_round_rect(
+            box_rect,
+            5.0,
+            if *value { theme.accent } else { theme.input },
+        );
+        if !*value {
+            self.canvas.stroke_round_rect(
+                box_rect,
+                5.0,
+                1.2,
+                if hovered { theme.accent } else { theme.border },
+            );
+        }
+        if *value {
+            draw_icon(
+                &mut self.canvas,
+                Icon::Check,
+                box_rect.inset(2.0),
+                theme.on_color(theme.accent),
+            );
+        }
+        if hovered {
+            self.cursor = Cursor::Pointer;
+        }
+        if clicked {
+            *value = !*value;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Contrôle segmenté : renvoie l'index choisi si l'utilisateur change de
+    /// segment. `selected` est l'index actif (ou `None`).
+    pub fn segmented(
+        &mut self,
+        id: &str,
+        rect: Rect,
+        labels: &[&str],
+        selected: Option<usize>,
+    ) -> Option<usize> {
+        if labels.is_empty() {
+            return None;
+        }
+        let theme = self.theme.clone();
+        self.canvas.fill_round_rect(rect, 11.0, theme.panel);
+        self.canvas.stroke_round_rect(rect, 11.0, 1.0, theme.border);
+        let count = labels.len() as f32;
+        let width = rect.w / count;
+        let mut changed = None;
+        for (index, label) in labels.iter().enumerate() {
+            let item = Rect::new(rect.x + index as f32 * width, rect.y, width, rect.h).inset(3.0);
+            let item_id = format!("{id}:{index}");
+            let (hovered, clicked, _) = self.widget_response(&item_id, item, true);
+            let active = selected == Some(index);
+            if active {
+                self.canvas
+                    .fill_round_rect(item, 8.0, theme.surface_hover.mix(theme.accent, 0.12));
+            } else if hovered {
+                self.canvas.fill_round_rect(item, 8.0, theme.surface);
+            }
+            let color = if active || hovered {
+                theme.text
+            } else {
+                theme.text_dim
+            };
+            self.text.draw_centered(
+                &mut self.canvas,
+                label,
+                item,
+                13.0,
+                if active {
+                    Weight::Medium
+                } else {
+                    Weight::Regular
+                },
+                color,
+            );
+            if hovered {
+                self.cursor = Cursor::Pointer;
+            }
+            if clicked && !active {
+                changed = Some(index);
+            }
+        }
+        changed
+    }
+
+    pub fn slider(
+        &mut self,
+        id: &str,
+        rect: Rect,
+        value: &mut f32,
+        min: f32,
+        max: f32,
+        step: f32,
+    ) -> bool {
+        let theme = self.theme.clone();
+        let hovered = self.interactive
+            && !self.frame.block_clicks
+            && !self.popup_covering
+            && self
+                .canvas
+                .clip()
+                .contains(self.frame.mouse_x, self.frame.mouse_y)
+            && rect.contains(self.frame.mouse_x, self.frame.mouse_y);
+        let slider_id = format!("slider:{id}");
+        if hovered && self.frame.pressed && !self.frame.block_clicks {
+            self.active = Some(slider_id.clone());
+        }
+        let dragging = self.active.as_deref() == Some(slider_id.as_str()) && self.frame.mouse_down;
+        let track = Rect::new(
+            rect.x + 9.0,
+            rect.center_y() - 2.0,
+            (rect.w - 18.0).max(1.0),
+            4.0,
+        );
+        let mut changed = false;
+        if dragging {
+            let t = ((self.frame.mouse_x - track.x) / track.w).clamp(0.0, 1.0);
+            let raw = min + (max - min) * t;
+            let snapped = if step > 0.0 {
+                (raw / step).round() * step
+            } else {
+                raw
+            }
+            .clamp(min, max);
+            if (snapped - *value).abs() > f32::EPSILON {
+                *value = snapped;
+                changed = true;
+            }
+        }
+        let t = if (max - min).abs() < f32::EPSILON {
+            0.0
+        } else {
+            ((*value - min) / (max - min)).clamp(0.0, 1.0)
+        };
+        self.canvas.fill_round_rect(track, 2.0, theme.surface);
+        let fill = Rect::new(track.x, track.y, track.w * t, track.h);
+        if fill.w > 0.5 {
+            self.canvas.fill_round_rect(fill, 2.0, theme.accent);
+        }
+        let knob = (track.x + track.w * t, track.center_y());
+        self.canvas.fill_circle(
+            knob.0,
+            knob.1,
+            if dragging { 8.0 } else { 7.0 },
+            if dragging || hovered {
+                theme.accent_hover
+            } else {
+                theme.text
+            },
+        );
+        if hovered || dragging {
+            self.cursor = Cursor::Pointer;
+        }
+        changed
+    }
+
+    /// Barre de progression horizontale.
+    pub fn progress(&mut self, rect: Rect, fraction: f32, color: Color) {
+        let theme = self.theme.clone();
+        self.canvas
+            .fill_round_rect(rect, rect.h * 0.5, theme.surface);
+        let amount = fraction.clamp(0.0, 1.0);
+        if amount > 0.0 {
+            let fill = Rect::new(rect.x, rect.y, (rect.w * amount).max(rect.h), rect.h);
+            self.canvas.fill_round_rect(fill, rect.h * 0.5, color);
+        }
+    }
+
+    pub fn spinner(&mut self, rect: Rect, color: Color) {
+        self.animating = true;
+        let elapsed = self.started.elapsed().as_secs_f32();
+        let angle = elapsed * 3.4;
+        let radius = rect.w.min(rect.h) * 0.38;
+        let cx = rect.center_x();
+        let cy = rect.center_y();
+        let mut builder = PathBuilder::new();
+        let steps = 24;
+        let sweep = 1.9_f32;
+        for i in 0..=steps {
+            let a = angle + sweep * i as f32 / steps as f32;
+            let x = cx + radius * a.cos();
+            let y = cy + radius * a.sin();
+            if i == 0 {
+                builder.move_to(x, y);
+            } else {
+                builder.line_to(x, y);
+            }
+        }
+        if let Some(path) = builder.finish() {
+            self.canvas.stroke_path(
+                &path,
+                color,
+                (rect.w * 0.09).max(2.0),
+                LineCap::Round,
+                LineJoin::Round,
+            );
+        }
+        self.request_redraw_in(Duration::from_millis(80));
+    }
+
+    /// Badge arrondi avec texte. Renvoie la largeur occupée.
+    pub fn badge(&mut self, x: f32, y: f32, text: &str, fg: Color, bg: Color) -> f32 {
+        let width = self.text.measure(text, 11.0, Weight::Medium) + 16.0;
+        let height = 22.0;
+        let rect = Rect::new(x, y, width, height);
+        self.canvas.fill_round_rect(rect, 11.0, bg);
+        self.text
+            .draw_centered(&mut self.canvas, text, rect, 11.0, Weight::Medium, fg);
+        width
+    }
+
+    pub fn tooltip(&mut self, id: &str, rect: Rect, text: &str) {
+        if !self.interactive || text.is_empty() {
+            return;
+        }
+        if self.is_hovered(rect) && !self.frame.mouse_down && !self.popup_covering {
+            let now = Instant::now();
+            let delay = Duration::from_millis(420);
+            match &self.tooltip_hover {
+                Some((key, since)) if key == id => {
+                    if now.duration_since(*since) >= delay {
+                        let width = self.text.measure(text, 12.0, Weight::Medium) + 20.0;
+                        let height = 26.0;
+                        let x = (rect.center_x() - width * 0.5)
+                            .clamp(8.0, (self.canvas.width() - width - 8.0).max(8.0));
+                        let mut y = rect.bottom() + 8.0;
+                        if y + height > self.canvas.height() - 8.0 {
+                            y = rect.y - height - 8.0;
+                        }
+                        self.pending_tooltip =
+                            Some((Rect::new(x, y, width, height), text.to_string()));
+                    } else {
+                        self.request_redraw_at(*since + delay);
+                    }
+                }
+                _ => {
+                    self.tooltip_hover = Some((id.to_string(), now));
+                    self.request_redraw_at(now + delay);
+                }
+            }
+        } else if self
+            .tooltip_hover
+            .as_ref()
+            .is_some_and(|(key, _)| key == id)
+        {
+            self.tooltip_hover = None;
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Champs de texte
+    // -----------------------------------------------------------------------
+
+    pub fn field(
+        &mut self,
+        id: &str,
+        rect: Rect,
+        value: &mut String,
+        placeholder: &str,
+    ) -> TextResponse {
+        self.field_styled(id, rect, value, placeholder, FieldStyle::default())
+    }
+
+    pub fn field_styled(
+        &mut self,
+        id: &str,
+        rect: Rect,
+        value: &mut String,
+        placeholder: &str,
+        style: FieldStyle,
+    ) -> TextResponse {
+        let theme = self.theme.clone();
+        let focused = self.focus.as_deref() == Some(id);
+        let hovered = self.is_hovered(rect);
+        if hovered {
+            self.cursor = Cursor::Text;
+        }
+        let bg = if focused {
+            theme.input.mix(theme.surface, 0.35)
+        } else if hovered {
+            theme.input.mix(theme.surface_hover, 0.4)
+        } else {
+            theme.input
+        };
+        let border = if focused {
+            theme.accent
+        } else if hovered {
+            theme.border.lighten(0.18)
+        } else {
+            theme.border
+        };
+        self.canvas.fill_round_rect(rect, 10.0, bg);
+        self.canvas
+            .stroke_round_rect(rect, 10.0, if focused { 1.5 } else { 1.0 }, border);
+
+        let weight = if style.mono {
+            Weight::Mono
+        } else {
+            Weight::Regular
+        };
+        let size = 14.0;
+        let left_pad = if style.icon.is_some() { 38.0 } else { 12.0 };
+        if let Some(icon) = style.icon {
+            draw_icon(
+                &mut self.canvas,
+                icon,
+                Rect::new(rect.x + 12.0, rect.center_y() - 8.0, 16.0, 16.0),
+                if focused {
+                    theme.accent
+                } else {
+                    theme.text_faint
+                },
+            );
+        }
+        let inner = Rect::new(
+            rect.x + left_pad,
+            rect.y + if style.multiline { 8.0 } else { 0.0 },
+            (rect.w - left_pad - 10.0).max(4.0),
+            if style.multiline {
+                (rect.h - 16.0).max(4.0)
+            } else {
+                rect.h
+            },
+        );
+
+        let mut response = TextResponse::default();
+        let clip_before = self.canvas.clip();
+        let clip_radius_before = self.canvas.clip_radius();
+        let text_clip = clip_before.intersect(Rect::new(
+            inner.x,
+            rect.y + 3.0,
+            inner.w,
+            (rect.h - 6.0).max(1.0),
+        ));
+
+        // Clic dans le champ : prise de focus et position du curseur.
+        if self.interactive
+            && !self.popup_covering
+            && !self.frame.block_clicks
+            && self.frame.pressed
+            && clip_before.contains(self.frame.mouse_x, self.frame.mouse_y)
+            && rect.contains(self.frame.mouse_x, self.frame.mouse_y)
+        {
+            self.focus_click_consumed_now();
+            if !focused {
+                self.focus = Some(id.to_string());
+                self.edit_select_all = false;
+                self.edit_scroll = 0.0;
+            }
+            self.edit_select_all = false;
+            response.clicked = true;
+            let scroll_y = if focused { self.edit_scroll } else { 0.0 };
+            self.place_cursor_from_click(value, inner, style, weight, size, scroll_y);
+        }
+        let focused = self.focus.as_deref() == Some(id);
+        if focused && self.interactive {
+            self.process_field_input(id, value, style, weight, size, inner, &mut response);
+        }
+
+        self.canvas.set_clip(text_clip);
+        if style.multiline {
+            self.draw_multiline(value, placeholder, inner, weight, size, focused);
+        } else {
+            self.draw_single_line(value, placeholder, inner, weight, size, focused);
+        }
+        self.canvas.set_clip_round(clip_before, clip_radius_before);
+        response
+    }
+
+    fn focus_click_consumed_now(&mut self) {
+        self.frame.focus_click_consumed = true;
+    }
+
+    fn place_cursor_from_click(
+        &mut self,
+        value: &str,
+        inner: Rect,
+        style: FieldStyle,
+        weight: Weight,
+        size: f32,
+        scroll_y: f32,
+    ) {
+        if style.multiline {
+            let line_height = (size * 1.5).ceil();
+            let ranges = self.text.line_ranges(value, inner.w, size, weight);
+            let line_index =
+                (((self.frame.mouse_y - inner.y + scroll_y) / line_height).floor() as isize)
+                    .clamp(0, ranges.len().saturating_sub(1) as isize) as usize;
+            let (start, end) = ranges[line_index];
+            let rel_x = self.frame.mouse_x - inner.x;
+            let offset = cursor_from_x(&self.text, &value[start..end], rel_x, size, weight);
+            self.edit_cursor = start + offset;
+            self.ensure_multiline_caret(value, inner, weight, size);
+        } else {
+            let rel_x = self.frame.mouse_x - inner.x + self.edit_scroll;
+            self.edit_cursor = cursor_from_x(&self.text, value, rel_x, size, weight);
+        }
+    }
+
+    fn ensure_multiline_caret(&mut self, value: &str, inner: Rect, weight: Weight, size: f32) {
+        let line_height = (size * 1.5).ceil();
+        let ranges = self.text.line_ranges(value, inner.w, size, weight);
+        let (line_index, _) =
+            caret_line(&self.text, value, &ranges, self.edit_cursor, size, weight);
+        let total = ranges.len() as f32 * line_height;
+        let max_scroll = (total - inner.h).max(0.0);
+        let caret_top = line_index as f32 * line_height;
+        if caret_top - self.edit_scroll < 0.0 {
+            self.edit_scroll = caret_top;
+        } else if caret_top + line_height - self.edit_scroll > inner.h {
+            self.edit_scroll = caret_top + line_height - inner.h;
+        }
+        self.edit_scroll = self.edit_scroll.clamp(0.0, max_scroll);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn process_field_input(
+        &mut self,
+        id: &str,
+        value: &mut String,
+        style: FieldStyle,
+        weight: Weight,
+        size: f32,
+        inner: Rect,
+        response: &mut TextResponse,
+    ) {
+        self.edit_cursor = self.edit_cursor.min(value.len());
+        while !value.is_char_boundary(self.edit_cursor) {
+            self.edit_cursor -= 1;
+        }
+        let typed = std::mem::take(&mut self.frame.text);
+        if !typed.is_empty() {
+            let filtered: String = if style.multiline {
+                typed.replace("\r\n", "\n").replace('\r', "\n")
+            } else {
+                typed
+                    .chars()
+                    .map(|ch| {
+                        if ch == '\n' || ch == '\r' || ch == '\t' {
+                            ' '
+                        } else {
+                            ch
+                        }
+                    })
+                    .collect()
+            };
+            if !filtered.is_empty() {
+                if self.edit_select_all {
+                    value.clear();
+                    self.edit_cursor = 0;
+                    self.edit_select_all = false;
+                }
+                value.insert_str(self.edit_cursor, &filtered);
+                self.edit_cursor += filtered.len();
+                response.changed = true;
+            }
+        }
+
+        let line_height = (size * 1.5).ceil();
+        let keys = std::mem::take(&mut self.frame.keys);
+        let mut remaining = Vec::new();
+        for key in keys {
+            if response.blurred {
+                remaining.push(key);
+                continue;
+            }
+            // Raccourcis de texte : Ctrl+A.
+            if key.ctrl && !key.alt {
+                match key.key {
+                    Key::Char('a') | Key::Char('A') => {
+                        self.edit_select_all = !value.is_empty();
+                        continue;
+                    }
+                    _ => {
+                        remaining.push(key);
+                        continue;
+                    }
+                }
+            }
+            if key.alt {
+                remaining.push(key);
+                continue;
+            }
+            let mut consume = true;
+            match key.key {
+                Key::Escape => {
+                    self.focus = None;
+                    self.edit_select_all = false;
+                    response.blurred = true;
+                    if self.escape_closes {
+                        remaining.push(key);
+                    }
+                }
+                Key::Enter if !style.multiline => {
+                    response.submitted = true;
+                }
+                Key::Enter => {
+                    self.replace_selection(value, "\n", response);
+                    self.edit_cursor += 1;
+                }
+                Key::Backspace => {
+                    if self.edit_select_all {
+                        value.clear();
+                        self.edit_cursor = 0;
+                        self.edit_select_all = false;
+                        response.changed = true;
+                    } else if self.edit_cursor > 0 {
+                        let previous = prev_char_boundary(value, self.edit_cursor);
+                        value.replace_range(previous..self.edit_cursor, "");
+                        self.edit_cursor = previous;
+                        response.changed = true;
+                    }
+                }
+                Key::Delete => {
+                    if self.edit_select_all {
+                        value.clear();
+                        self.edit_cursor = 0;
+                        self.edit_select_all = false;
+                        response.changed = true;
+                    } else if self.edit_cursor < value.len() {
+                        let next = next_char_boundary(value, self.edit_cursor);
+                        value.replace_range(self.edit_cursor..next, "");
+                        response.changed = true;
+                    }
+                }
+                Key::Left => {
+                    self.edit_select_all = false;
+                    self.edit_cursor = prev_char_boundary(value, self.edit_cursor);
+                }
+                Key::Right => {
+                    self.edit_select_all = false;
+                    self.edit_cursor = next_char_boundary(value, self.edit_cursor);
+                }
+                Key::Home => {
+                    self.edit_select_all = false;
+                    if style.multiline {
+                        let ranges = self.text.line_ranges(value, inner.w, size, weight);
+                        let (line_index, _) =
+                            caret_line(&self.text, value, &ranges, self.edit_cursor, size, weight);
+                        self.edit_cursor =
+                            ranges.get(line_index).map(|(start, _)| *start).unwrap_or(0);
+                    } else {
+                        self.edit_cursor = 0;
+                    }
+                }
+                Key::End => {
+                    self.edit_select_all = false;
+                    if style.multiline {
+                        let ranges = self.text.line_ranges(value, inner.w, size, weight);
+                        let (line_index, _) =
+                            caret_line(&self.text, value, &ranges, self.edit_cursor, size, weight);
+                        self.edit_cursor = ranges
+                            .get(line_index)
+                            .map(|(_, end)| *end)
+                            .unwrap_or(value.len());
+                    } else {
+                        self.edit_cursor = value.len();
+                    }
+                }
+                Key::Up | Key::Down if style.multiline => {
+                    self.edit_select_all = false;
+                    let ranges = self.text.line_ranges(value, inner.w, size, weight);
+                    let (line_index, _) =
+                        caret_line(&self.text, value, &ranges, self.edit_cursor, size, weight);
+                    let target = if matches!(key.key, Key::Up) {
+                        line_index.saturating_sub(1)
+                    } else {
+                        (line_index + 1).min(ranges.len().saturating_sub(1))
+                    };
+                    if target != line_index {
+                        let current = ranges[line_index];
+                        let prefix = &value[current.0..self.edit_cursor.min(current.1)];
+                        let desired = self.text.measure(prefix, size, weight);
+                        let (start, end) = ranges[target];
+                        let offset =
+                            cursor_from_x(&self.text, &value[start..end], desired, size, weight);
+                        self.edit_cursor = start + offset;
+                    }
+                }
+                Key::Up | Key::Down | Key::PageUp | Key::PageDown | Key::Tab => {
+                    consume = false;
+                }
+                _ => {
+                    consume = false;
+                }
+            }
+            if !consume {
+                remaining.push(key);
+            }
+        }
+        self.frame.keys = remaining;
+        if response.changed {
+            self.edit_cursor = self.edit_cursor.min(value.len());
+        }
+        let _ = (id, line_height);
+        if style.multiline {
+            self.ensure_multiline_caret(value, inner, weight, size);
+        } else {
+            // Garde le curseur visible horizontalement.
+            let caret_width = self.text.measure(&value[..self.edit_cursor], size, weight);
+            let view = inner.w.max(1.0);
+            let max_scroll = (self.text.measure(value, size, weight) - view + 14.0).max(0.0);
+            if caret_width - self.edit_scroll > view - 12.0 {
+                self.edit_scroll = caret_width - view + 12.0;
+            } else if caret_width < self.edit_scroll {
+                self.edit_scroll = (caret_width - 8.0).max(0.0);
+            }
+            self.edit_scroll = self.edit_scroll.clamp(0.0, max_scroll);
+        }
+    }
+
+    fn replace_selection(
+        &mut self,
+        value: &mut String,
+        replacement: &str,
+        response: &mut TextResponse,
+    ) {
+        if self.edit_select_all {
+            value.clear();
+            self.edit_cursor = 0;
+            self.edit_select_all = false;
+        }
+        value.insert_str(self.edit_cursor, replacement);
+        response.changed = true;
+    }
+
+    fn draw_single_line(
+        &mut self,
+        value: &str,
+        placeholder: &str,
+        inner: Rect,
+        weight: Weight,
+        size: f32,
+        focused: bool,
+    ) {
+        let line_height = TextEngine::line_height(size);
+        let y = inner.y + (inner.h - line_height) * 0.5;
+        if value.is_empty() {
+            self.text.draw_line(
+                &mut self.canvas,
+                placeholder,
+                inner.x,
+                y,
+                size,
+                weight,
+                self.theme.text_faint,
+            );
+        } else {
+            self.text.draw_line(
+                &mut self.canvas,
+                value,
+                inner.x - self.edit_scroll,
+                y,
+                size,
+                weight,
+                self.theme.text,
+            );
+        }
+        if focused && self.interactive {
+            let caret_x = inner.x
+                + self
+                    .text
+                    .measure(&value[..self.edit_cursor.min(value.len())], size, weight)
+                - self.edit_scroll;
+            self.canvas.fill_rect(
+                Rect::new(caret_x, inner.center_y() - size * 0.62, 1.6, size * 1.24),
+                self.theme.accent_hover,
+            );
+        }
+    }
+
+    fn draw_multiline(
+        &mut self,
+        value: &str,
+        placeholder: &str,
+        inner: Rect,
+        weight: Weight,
+        size: f32,
+        focused: bool,
+    ) {
+        let line_height = (size * 1.5).ceil();
+        if value.is_empty() {
+            self.text.draw_line(
+                &mut self.canvas,
+                placeholder,
+                inner.x,
+                inner.y,
+                size,
+                weight,
+                self.theme.text_faint,
+            );
+        }
+        let ranges = self.text.line_ranges(value, inner.w, size, weight);
+        if !focused {
+            self.edit_scroll = 0.0;
+        }
+        for (index, (start, end)) in ranges.iter().enumerate() {
+            let y = inner.y + index as f32 * line_height - self.edit_scroll;
+            if y + line_height < inner.y - 4.0 || y > inner.bottom() + 4.0 {
+                continue;
+            }
+            if let Some(line) = value.get(*start..*end) {
+                self.text.draw_line(
+                    &mut self.canvas,
+                    line,
+                    inner.x,
+                    y,
+                    size,
+                    weight,
+                    self.theme.text,
+                );
+            }
+        }
+        if focused && self.interactive {
+            let (line_index, column) =
+                caret_line(&self.text, value, &ranges, self.edit_cursor, size, weight);
+            let (start, end) = ranges.get(line_index).copied().unwrap_or((0, 0));
+            let cursor = self.edit_cursor.clamp(start, end);
+            let prefix = value.get(start..cursor).unwrap_or("");
+            let caret_x = inner.x + self.text.measure(prefix, size, weight);
+            let caret_y = inner.y + line_index as f32 * line_height - self.edit_scroll
+                + (line_height - 19.0) * 0.5;
+            let _ = column;
+            self.canvas.fill_rect(
+                Rect::new(caret_x, caret_y, 1.6, 19.0),
+                self.theme.accent_hover,
+            );
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Sélecteur déroulant
+    // -----------------------------------------------------------------------
+
+    /// Sélecteur déroulant. `options` contient des couples (valeur, libellé).
+    /// Renvoie la nouvelle valeur si l'utilisateur vient d'en choisir une.
+    pub fn select(
+        &mut self,
+        id: &str,
+        rect: Rect,
+        current: &str,
+        options: &[(String, String)],
+    ) -> Option<String> {
+        let theme = self.theme.clone();
+        let popup_open = self.popup.as_ref().is_some_and(|popup| popup.id == id);
+        if popup_open && let Some(popup) = self.popup.as_mut() {
+            popup.items = options.to_vec();
+            popup.anchor = rect;
+            if popup.selected >= popup.items.len() {
+                popup.selected = popup.items.len().saturating_sub(1);
+            }
+        }
+        let (hovered, clicked, _) = self.widget_response(id, rect, true);
+        if hovered {
+            self.cursor = Cursor::Pointer;
+        }
+        let bg = if popup_open {
+            theme.input.mix(theme.accent, 0.10)
+        } else if hovered {
+            theme.surface_hover
+        } else {
+            theme.input
+        };
+        let border = if popup_open || hovered {
+            theme.accent
+        } else {
+            theme.border
+        };
+        self.canvas.fill_round_rect(rect, 10.0, bg);
+        self.canvas
+            .stroke_round_rect(rect, 10.0, if popup_open { 1.5 } else { 1.0 }, border);
+        let label = options
+            .iter()
+            .find(|(value, _)| value == current)
+            .map(|(_, label)| label.as_str())
+            .unwrap_or(current);
+        self.text_ellipsis(
+            Rect::new(rect.x, rect.y, rect.w - 30.0, rect.h),
+            12.0,
+            label,
+            14.0,
+            Weight::Regular,
+            theme.text,
+        );
+        draw_icon(
+            &mut self.canvas,
+            Icon::ChevronDown,
+            Rect::new(rect.right() - 28.0, rect.center_y() - 8.0, 16.0, 16.0),
+            if popup_open {
+                theme.accent
+            } else {
+                theme.text_faint
+            },
+        );
+        if clicked {
+            if popup_open {
+                self.close_popup();
+            } else {
+                let selected = options
+                    .iter()
+                    .position(|(value, _)| value == current)
+                    .unwrap_or(0);
+                self.popup = Some(Popup {
+                    id: id.to_string(),
+                    anchor: rect,
+                    items: options.to_vec(),
+                    selected,
+                    scroll: 0.0,
+                });
+                ensure_popup_visible(self.popup.as_mut().expect("popup"));
+                self.tooltip_hover = None;
+            }
+        }
+        // Résultat d'un choix effectué dans le menu (clavier ou clic).
+        if self
+            .selection
+            .as_ref()
+            .is_some_and(|(selection_id, _)| selection_id == id)
+        {
+            return self.selection.take().map(|(_, value)| value);
+        }
+        None
+    }
+
+    fn draw_popup(&mut self) {
+        let Some(mut popup) = self.popup.take() else {
+            return;
+        };
+        if self.popup_close {
+            self.popup = None;
+            self.popup_rect = None;
+            return;
+        }
+        let theme = self.theme.clone();
+        let screen = self.canvas.full_rect();
+        const ITEM_HEIGHT: f32 = 34.0;
+        const PADDING: f32 = 6.0;
+        const MAX_HEIGHT: f32 = 304.0;
+        let mut width = popup.anchor.w.max(180.0);
+        for (_, label) in &popup.items {
+            width = width.max(self.text.measure(label, 14.0, Weight::Regular) + 58.0);
+        }
+        width = width.min(screen.w - 16.0);
+        let content_height = popup.items.len() as f32 * ITEM_HEIGHT + PADDING * 2.0;
+        let height = content_height.min(MAX_HEIGHT);
+        let x = popup.anchor.x.clamp(8.0, (screen.w - width - 8.0).max(8.0));
+        let below = popup.anchor.bottom() + 6.0;
+        let y = if below + height <= screen.h - 8.0 {
+            below
+        } else {
+            (popup.anchor.y - height - 6.0).max(8.0)
+        };
+        let rect = Rect::new(x, y, width, height);
+        self.popup_rect = Some(rect);
+
+        if self.popup_wheel != 0.0 {
+            let max_scroll = (content_height - height).max(0.0);
+            popup.scroll = (popup.scroll - self.popup_wheel * 46.0).clamp(0.0, max_scroll);
+        }
+        let max_scroll = (content_height - height).max(0.0);
+        popup.scroll = popup.scroll.clamp(0.0, max_scroll);
+
+        // Ombre en deux passes, puis panneau.
+        self.canvas.reset_clip();
+        self.canvas.fill_round_rect(
+            rect.offset(0.0, 6.0).inset_xy(-2.0, -2.0),
+            15.0,
+            Color::rgba(0, 0, 0, 90),
+        );
+        self.canvas.fill_round_rect(rect, 13.0, theme.panel);
+        self.canvas
+            .stroke_round_rect(rect, 13.0, 1.0, theme.border.lighten(0.08));
+
+        let viewport = rect.inset(PADDING);
+        let mouse_x = self.frame.mouse_x;
+        let mouse_y = self.frame.mouse_y;
+        let inside_popup = rect.contains(mouse_x, mouse_y);
+        let visible_first = (popup.scroll / ITEM_HEIGHT).floor() as usize;
+        let visible_last = ((popup.scroll + viewport.h) / ITEM_HEIGHT).ceil() as usize + 1;
+        let hover_index = if inside_popup && self.interactive {
+            let local_y = mouse_y - viewport.y + popup.scroll;
+            let index = (local_y / ITEM_HEIGHT).floor() as isize;
+            (index >= 0 && (index as usize) < popup.items.len()).then_some(index as usize)
+        } else {
+            None
+        };
+
+        let previous_clip = self.canvas.clip();
+        let previous_radius = self.canvas.clip_radius();
+        self.canvas.set_clip(viewport);
+        let mut clicked_index: Option<usize> = None;
+        for index in visible_first..visible_last.min(popup.items.len()) {
+            let row = Rect::new(
+                viewport.x,
+                viewport.y + index as f32 * ITEM_HEIGHT - popup.scroll,
+                viewport.w,
+                ITEM_HEIGHT,
+            );
+            if row.bottom() < viewport.y - 2.0 || row.y > viewport.bottom() + 2.0 {
+                continue;
+            }
+            let hovered = hover_index == Some(index);
+            let selected = index == popup.selected;
+            if hovered || selected {
+                self.canvas.fill_round_rect(
+                    row.inset_xy(2.0, 2.0),
+                    8.0,
+                    if selected {
+                        theme.accent.alpha(38)
+                    } else {
+                        theme.surface
+                    },
+                );
+            }
+            let (_, label) = &popup.items[index];
+            let color = if selected || hovered {
+                theme.text
+            } else {
+                theme.text_dim
+            };
+            let weight = if selected {
+                Weight::Medium
+            } else {
+                Weight::Regular
+            };
+            self.text
+                .draw_left_mid(&mut self.canvas, label, row, 12.0, 14.0, weight, color);
+            if selected {
+                draw_icon(
+                    &mut self.canvas,
+                    Icon::Check,
+                    Rect::new(row.right() - 28.0, row.center_y() - 8.0, 16.0, 16.0),
+                    theme.accent,
+                );
+            }
+            if hovered && self.frame.pressed && self.interactive {
+                clicked_index = Some(index);
+            }
+        }
+        // Barre de défilement éventuelle.
+        if max_scroll > 0.0 {
+            let track = Rect::new(rect.right() - 7.0, viewport.y, 3.0, viewport.h);
+            self.canvas.fill_round_rect(track, 1.5, theme.surface);
+            let thumb_h = (viewport.h * viewport.h / content_height).max(26.0);
+            let thumb_y = viewport.y + (popup.scroll / max_scroll) * (viewport.h - thumb_h);
+            self.canvas.fill_round_rect(
+                Rect::new(track.x, thumb_y, 3.0, thumb_h),
+                1.5,
+                theme.border.lighten(0.25),
+            );
+        }
+        self.canvas.set_clip_round(previous_clip, previous_radius);
+
+        if let Some(index) = clicked_index
+            && let Some((value, _)) = popup.items.get(index)
+        {
+            self.selection = Some((popup.id.clone(), value.clone()));
+            self.popup_rect = None;
+            self.popup = None;
+            return;
+        }
+        if self.frame.pressed && !inside_popup && self.frame.block_clicks {
+            self.popup_rect = None;
+            self.popup = None;
+            return;
+        }
+        self.popup = Some(popup);
+    }
+
+    // -----------------------------------------------------------------------
+    // Défilement
+    // -----------------------------------------------------------------------
+
+    /// Commence une zone défilante. Renvoie la coordonnée Y à laquelle placer
+    /// le haut du contenu (déjà décalée par le défilement).
+    pub fn begin_scroll(
+        &mut self,
+        id: &str,
+        rect: Rect,
+        content_height: f32,
+        scroll: &mut f32,
+    ) -> f32 {
+        let max_scroll = (content_height - rect.h).max(0.0);
+        *scroll = scroll.clamp(0.0, max_scroll);
+        let hovered = self.interactive
+            && !self.popup_covering
+            && self
+                .canvas
+                .clip()
+                .contains(self.frame.mouse_x, self.frame.mouse_y)
+            && rect.contains(self.frame.mouse_x, self.frame.mouse_y);
+        let scroll_id = format!("scroll:{id}");
+        let track_x = rect.right() - 10.0;
+        let strip = Rect::new(track_x - 4.0, rect.y, 14.0, rect.h);
+        let thumb = scrollbar_thumb(rect, content_height, *scroll);
+        if hovered
+            && self.frame.pressed
+            && !self.frame.block_clicks
+            && strip.contains(self.frame.mouse_x, self.frame.mouse_y)
+        {
+            self.frame.block_clicks = true;
+            if thumb.is_some_and(|thumb| thumb.contains(self.frame.mouse_x, self.frame.mouse_y)) {
+                self.scroll_grab = self.frame.mouse_y - thumb.expect("thumb").y;
+            } else {
+                self.scroll_grab = thumb.map(|thumb| thumb.h * 0.5).unwrap_or(20.0);
+            }
+            self.active_scroll = Some(scroll_id.clone());
+        }
+        if self.active_scroll.as_deref() == Some(scroll_id.as_str())
+            && self.frame.mouse_down
+            && max_scroll > 0.0
+        {
+            if let Some(thumb) = thumb {
+                let usable = (rect.h - thumb.h).max(1.0);
+                let top = self.frame.mouse_y - self.scroll_grab;
+                let t = ((top - rect.y) / usable).clamp(0.0, 1.0);
+                *scroll = t * max_scroll;
+            }
+        } else if hovered && self.frame.wheel != 0.0 && max_scroll > 0.0 {
+            *scroll = (*scroll - self.frame.wheel * 56.0).clamp(0.0, max_scroll);
+            self.frame.wheel = 0.0;
+        } else if hovered && self.frame.wheel != 0.0 {
+            // Même sans défilement possible, la molette ne doit pas fuir vers
+            // une autre zone.
+            self.frame.wheel = 0.0;
+        }
+        self.scroll_stack.push(ScrollFrame {
+            clip: self.canvas.clip(),
+            clip_radius: self.canvas.clip_radius(),
+        });
+        self.canvas.set_clip(rect);
+        rect.y - *scroll
+    }
+
+    pub fn end_scroll(&mut self, rect: Rect, content_height: f32, scroll: f32) {
+        if let Some(previous) = self.scroll_stack.pop() {
+            self.canvas.set_clip(previous.clip);
+            let _ = previous.clip_radius;
+        } else {
+            self.canvas.reset_clip();
+        }
+        let theme = self.theme.clone();
+        let max_scroll = content_height - rect.h;
+        if max_scroll <= 1.0 {
+            return;
+        }
+        let Some(thumb) = scrollbar_thumb(rect, content_height, scroll) else {
+            return;
+        };
+        let _ = max_scroll;
+        let track = Rect::new(
+            rect.right() - 7.0,
+            rect.y + 2.0,
+            4.0,
+            (rect.h - 4.0).max(1.0),
+        );
+        self.canvas
+            .fill_round_rect(track, 2.0, Color::rgba(255, 255, 255, 10));
+        let moving = self.active_scroll.is_some();
+        let color = if moving {
+            theme.accent
+        } else {
+            theme.text_faint.alpha(130)
+        };
+        self.canvas.fill_round_rect(thumb, 2.0, color);
+    }
+
+    // -----------------------------------------------------------------------
+    // Images
+    // -----------------------------------------------------------------------
+
+    pub fn art(
+        &mut self,
+        rect: Rect,
+        radius: f32,
+        source: Option<&str>,
+        title: &str,
+        variant: ArtVariant,
+    ) {
+        draw_art(
+            &mut self.images,
+            &mut self.canvas,
+            &self.text,
+            rect,
+            radius,
+            source,
+            title,
+            variant,
+        );
+    }
+
+    // -----------------------------------------------------------------------
+    // Fin de trame
+    // -----------------------------------------------------------------------
+
+    pub fn end_frame(&mut self) {
+        if self.frame.released {
+            self.active = None;
+            self.active_scroll = None;
+        }
+        if self.frame.pressed && !self.frame.focus_click_consumed {
+            self.focus = None;
+            self.edit_select_all = false;
+        }
+        self.canvas.reset_clip();
+        self.draw_popup();
+        if let Some((rect, text)) = self.pending_tooltip.take() {
+            let theme = self.theme.clone();
+            self.canvas
+                .fill_round_rect(rect.offset(0.0, 3.0), 8.0, Color::rgba(0, 0, 0, 80));
+            self.canvas.fill_round_rect(rect, 8.0, theme.surface_hover);
+            self.canvas.stroke_round_rect(rect, 8.0, 1.0, theme.border);
+            self.text.draw_centered(
+                &mut self.canvas,
+                &text,
+                rect,
+                12.0,
+                Weight::Medium,
+                theme.text,
+            );
+        }
+    }
+}
+
+fn ensure_popup_visible(popup: &mut Popup) {
+    const ITEM_HEIGHT: f32 = 34.0;
+    const MAX_HEIGHT: f32 = 304.0;
+    let content_height = popup.items.len() as f32 * ITEM_HEIGHT + 12.0;
+    let viewport = MAX_HEIGHT.min(content_height) - 12.0;
+    let top = popup.selected as f32 * ITEM_HEIGHT;
+    if top < popup.scroll {
+        popup.scroll = top;
+    } else if top + ITEM_HEIGHT > popup.scroll + viewport {
+        popup.scroll = top + ITEM_HEIGHT - viewport;
+    }
+    let max_scroll = (content_height - (viewport + 12.0)).max(0.0);
+    popup.scroll = popup.scroll.clamp(0.0, max_scroll);
+}
+
+fn scrollbar_thumb(rect: Rect, content_height: f32, scroll: f32) -> Option<Rect> {
+    if content_height <= rect.h + 1.0 {
+        return None;
+    }
+    let view = (rect.h - 4.0).max(1.0);
+    let thumb_h = (view * rect.h / content_height).clamp(34.0, view);
+    let max_scroll = (content_height - rect.h).max(1.0);
+    let t = (scroll / max_scroll).clamp(0.0, 1.0);
+    let y = rect.y + 2.0 + t * (view - thumb_h);
+    Some(Rect::new(rect.right() - 7.0, y, 4.0, thumb_h))
+}
+
+fn cursor_from_x(text: &TextEngine, value: &str, rel_x: f32, size: f32, weight: Weight) -> usize {
+    if value.is_empty() || rel_x <= 0.0 {
+        return 0;
+    }
+    let mut best = 0usize;
+    let mut best_distance = (0.0 - rel_x).abs();
+    for (offset, ch) in value.char_indices() {
+        let end = offset + ch.len_utf8();
+        let width = text.measure(&value[..end], size, weight);
+        let distance = (width - rel_x).abs();
+        if distance <= best_distance {
+            best_distance = distance;
+            best = end;
+        }
+    }
+    best
+}
+
+fn caret_line(
+    text: &TextEngine,
+    value: &str,
+    ranges: &[(usize, usize)],
+    cursor: usize,
+    size: f32,
+    weight: Weight,
+) -> (usize, f32) {
+    let cursor = cursor.min(value.len());
+    let mut line_index = 0usize;
+    for (index, (start, end)) in ranges.iter().enumerate() {
+        if cursor >= *start {
+            line_index = index;
+        }
+        if cursor <= *end {
+            line_index = index;
+            break;
+        }
+    }
+    let (start, end) = ranges.get(line_index).copied().unwrap_or((0, 0));
+    let clamped = cursor.clamp(start, end);
+    let column = text.measure(&value[start..clamped], size, weight);
+    (line_index, column)
+}
+
+/// Découpe les arguments d'une commande shell simple (pour l'affichage).
+pub fn display_args(args: &str) -> Vec<String> {
+    quark::proton::split_args(args)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_ui() -> Ui {
+        Ui::new(Theme::from_id("amoled"), 800, 600, None)
+    }
+
+    #[test]
+    fn un_bouton_renvoie_un_clic_apres_presser_relacher() {
+        let mut ui = test_ui();
+        let rect = Rect::new(100.0, 100.0, 120.0, 40.0);
+        ui.queue_event(InputEvent::MouseMove(120.0, 120.0));
+        ui.queue_event(InputEvent::MouseDown(MouseButton::Left));
+        let theme = ui.theme.clone();
+        ui.begin_frame(800, 600, theme.clone());
+        // dessine et traite l'appui
+        let first = ui.button("b", rect, "OK", ButtonStyle::Primary);
+        ui.end_frame();
+        assert!(!first);
+
+        ui.queue_event(InputEvent::MouseUp(MouseButton::Left));
+        ui.begin_frame(800, 600, theme);
+        let second = ui.button("b", rect, "OK", ButtonStyle::Primary);
+        ui.end_frame();
+        assert!(second);
+    }
+
+    #[test]
+    fn un_champ_insere_le_texte_et_recule() {
+        let mut ui = test_ui();
+        let rect = Rect::new(50.0, 50.0, 300.0, 40.0);
+        let theme = ui.theme.clone();
+        ui.queue_event(InputEvent::MouseMove(70.0, 70.0));
+        ui.queue_event(InputEvent::MouseDown(MouseButton::Left));
+        ui.begin_frame(800, 600, theme.clone());
+        let mut value = String::new();
+        let _ = ui.field("f", rect, &mut value, "Nom");
+        ui.end_frame();
+        ui.queue_event(InputEvent::MouseUp(MouseButton::Left));
+        ui.begin_frame(800, 600, theme.clone());
+        let _ = ui.field("f", rect, &mut value, "Nom");
+        ui.end_frame();
+
+        ui.queue_event(InputEvent::Text("Quark".to_string()));
+        ui.queue_event(InputEvent::Key(KeyPress {
+            key: Key::Backspace,
+            ctrl: false,
+            alt: false,
+        }));
+        ui.begin_frame(800, 600, theme.clone());
+        let response = ui.field("f", rect, &mut value, "Nom");
+        ui.end_frame();
+        assert!(response.changed);
+        assert_eq!(value, "Quar");
+        assert!(ui.focus.is_some());
+    }
+
+    #[test]
+    fn le_selecteur_retient_le_choix_au_clic() {
+        let mut ui = test_ui();
+        let theme = ui.theme.clone();
+        let rect = Rect::new(40.0, 40.0, 220.0, 38.0);
+        let options = vec![
+            ("a".to_string(), "Alpha".to_string()),
+            ("b".to_string(), "Bêta".to_string()),
+        ];
+
+        // Appui puis relâchement sur le sélecteur : le menu s'ouvre.
+        ui.queue_event(InputEvent::MouseMove(80.0, 55.0));
+        ui.queue_event(InputEvent::MouseDown(MouseButton::Left));
+        ui.begin_frame(800, 600, theme.clone());
+        let _ = ui.select("s", rect, "a", &options);
+        ui.end_frame();
+        ui.queue_event(InputEvent::MouseUp(MouseButton::Left));
+        ui.begin_frame(800, 600, theme.clone());
+        let _ = ui.select("s", rect, "a", &options);
+        ui.end_frame();
+        assert!(ui.popup.is_some());
+        let popup = ui.popup_rect.expect("menu dessiné");
+
+        // Appui sur le deuxième élément du menu.
+        ui.queue_event(InputEvent::MouseMove(
+            popup.x + 30.0,
+            popup.y + 6.0 + 34.0 + 10.0,
+        ));
+        ui.queue_event(InputEvent::MouseDown(MouseButton::Left));
+        ui.begin_frame(800, 600, theme.clone());
+        let _ = ui.select("s", rect, "a", &options);
+        ui.end_frame();
+        assert!(ui.popup.is_none());
+
+        // Le choix est restitué à l'appel suivant.
+        ui.queue_event(InputEvent::MouseUp(MouseButton::Left));
+        ui.begin_frame(800, 600, theme);
+        let chosen = ui.select("s", rect, "a", &options);
+        ui.end_frame();
+        assert_eq!(chosen.as_deref(), Some("b"));
+    }
+
+    #[test]
+    fn le_defilement_est_borne() {
+        let mut ui = test_ui();
+        let theme = ui.theme.clone();
+        let rect = Rect::new(10.0, 10.0, 300.0, 200.0);
+        let mut scroll = 0.0;
+        ui.queue_event(InputEvent::MouseMove(50.0, 50.0));
+        ui.queue_event(InputEvent::Wheel(-4.0));
+        ui.begin_frame(800, 600, theme.clone());
+        let _ = ui.begin_scroll("zone", rect, 1000.0, &mut scroll);
+        ui.end_scroll(rect, 1000.0, scroll);
+        ui.end_frame();
+        assert!(scroll > 0.0);
+        assert!(scroll <= 800.0);
+    }
+
+    #[test]
+    fn la_modale_desactive_les_controles_du_fond() {
+        let mut ui = test_ui();
+        let theme = ui.theme.clone();
+        let rect = Rect::new(10.0, 10.0, 100.0, 40.0);
+        ui.queue_event(InputEvent::MouseMove(20.0, 20.0));
+        ui.queue_event(InputEvent::MouseDown(MouseButton::Left));
+        ui.queue_event(InputEvent::MouseUp(MouseButton::Left));
+        ui.begin_frame(800, 600, theme.clone());
+        ui.set_interactive(false);
+        let clicked = ui.button("fond", rect, "OK", ButtonStyle::Primary);
+        ui.end_frame();
+        assert!(!clicked);
+    }
+}

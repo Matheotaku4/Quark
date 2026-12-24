@@ -14,7 +14,7 @@ use std::time::Duration;
 
 /// Un seul propriétaire modifie un build Proton : installation, suppression ou
 /// réparation. La détection ne répare pas pendant une installation. L'ordre est
-/// toujours le verrou Tauri `INSTALL_LOCK`, puis celui-ci.
+/// toujours le verrou global d'installation, puis celui-ci.
 static MAINTENANCE: Mutex<()> = Mutex::new(());
 
 const MAX_ARCHIVE_BYTES: u64 = 600 * 1024 * 1024;

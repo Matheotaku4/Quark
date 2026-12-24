@@ -18,8 +18,6 @@
   "Favoris d'abord": "Favorites first",
   "Genre": "Genre",
   "Grille": "Grid",
-  "Installation terminée": "Installation finished",
-  "Réparation terminée": "Repair complete",
   "Jamais lancé": "Never launched",
   "Jeu": "Game",
   "Journaux de session": "Session logs",
@@ -29,7 +27,6 @@
   "Mes jeux": "My games",
   "Nom": "Name",
   "Paramètres": "Settings",
-  "Partie terminée": "Session finished",
   "Plus joués": "Most played",
   "Préfixe Proton": "Proton prefix",
   "Préparation…": "Preparing…",
@@ -50,8 +47,5 @@
   "{} / {} au total": "{} / {} total",
   "{} jeux avec des images": "{} games with images",
   "À jouer": "To play",
-  "Sauvegarde prête": "Save ready",
-  "Aucune sauvegarde trouvée": "No save found",
-  "date inconnue": "unknown date",
   "à l'instant": "just now"
 }

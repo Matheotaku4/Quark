@@ -14,18 +14,20 @@ de reproduction et l'impact estimé. Une réponse arrive sous sept jours ouvrés
 
 ## Mesures en place
 
-- La politique de sécurité du contenu des fenêtres Tauri est stricte : aucun
-  script inline, aucune ressource distante non déclarée.
-- Les commandes Tauri sont limitées par une liste d'autorisation générée dans
-  `quark-tauri/build.rs` et recoupée dans `quark-tauri/capabilities/default.json`.
+- L'interface native n'embarque ni webview, ni moteur HTML, ni script tiers :
+  elle dessine elle-même la fenêtre X11 et ses widgets. Aucun contenu distant
+  n'est exécuté.
+- Le code `unsafe` se limite aux appels `eventfd`, `read` et `poll` de la boucle
+  d'événements (`quark-native/src/main.rs`), inventoriés dans
+  `docs/unsafe-audit.md`.
 - Les identifiants de boutiques sont écrits atomiquement avec les droits
   `0600` dans le dossier de configuration de l'utilisateur. Ils ne sont jamais
   journalisés ni envoyés à un serveur Quark.
 - Un profil portable importé n'exécute jamais de commande : les scripts avant
   lancement, les wrappers et les variables d'environnement dangereuses qu'il
   contient sont ignorés, et les valeurs locales sont conservées.
-- Les archives de release sont signées avec minisign ; Quark vérifie la
-  signature avant d'installer une mise à jour.
+- Le vérificateur de mises à jour du cœur contrôle les signatures minisign
+  avant d'installer une archive.
 - Aucune télémétrie n'est collectée.
 
 ## Périmètre

@@ -1,6 +1,6 @@
 # Quark Wiki
 
-Quark is a game launcher for Linux, written in Rust with a Tauri 2 interface.
+Quark is a game launcher for Linux, written in Rust with a native interface (no webview, no UI toolkit).
 It brings local games and your Epic Games, GOG and itch.io libraries together,
 launches Windows games through Proton or umu-launcher, and keeps achievements
 and verified local saves alongside the library. Installed Steam games can be

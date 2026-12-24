@@ -4,12 +4,10 @@ Décris le changement et le problème résolu.
 
 ## Vérifications
 
-- [ ] `cargo fmt --all --check` et `cargo fmt --manifest-path quark-tauri/Cargo.toml --check`
-- [ ] `cargo clippy --all-targets --locked -- -D warnings` (les deux crates)
-- [ ] `cargo test --locked` et `cargo test --manifest-path quark-tauri/Cargo.toml --locked`
-- [ ] `node --test ui-tests/*.test.mjs`
+- [ ] `./tools/ci-rust-checks.sh` (format, Clippy et tests du cœur et de `quark-native`)
 - [ ] `./tools/check-version.sh`
-- [ ] L'interface 2.1.1 est inchangée, ou les captures avant/après sont dans `docs/verification/`.
+- [ ] Les clés de locale ajoutées ou modifiées existent dans les six catalogues de `quark-native/assets/locales/`
+- [ ] Les écrans modifiés ont été vérifiés avec `--render` (ou captures avant/après).
 
 ## Notes
 

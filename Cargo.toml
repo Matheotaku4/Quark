@@ -10,7 +10,7 @@ dirs = "7.0.0"
 # Client Epic natif : remplace le CLI Python Legendary et sa session séparée.
 epicdl = { git = "https://github.com/Matheotaku4/epicdl-quarked", tag = "v0.1.1", version = "0.1.1" }
 # Le pont epicdl garde une API synchrone pour le cœur ; ce runtime lui est
-# propre et ne bloque jamais le runtime asynchrone de Tauri.
+# propre et ne bloque jamais la boucle d'interface native.
 tokio = { version = "1", features = ["rt-multi-thread", "time"] }
 # Décodage des artworks servis par Steam et SteamGridDB.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }

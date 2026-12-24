@@ -1,35 +1,38 @@
-# Contributing
+# Contributing to Quark
 
 ## Build
 
+The native application lives in `quark-native/` and depends on the core crate
+at the repository root through a path dependency.
+
 ```bash
-cargo build --locked
-cargo build --locked --manifest-path quark-tauri/Cargo.toml
+cd quark-native
+cargo build --release --locked
+./target/release/quark-native --demo
 ```
 
-On Debian/Ubuntu the Tauri crate needs `libwebkit2gtk-4.1-dev`, `libgtk-3-dev`,
-`librsvg2-dev`, `libayatana-appindicator3-dev`, `libudev-dev`, `libssl-dev`,
-`libsodium-dev`, `cmake` and `pkg-config`.
+Requirements: Rust 1.89 or newer, a C compiler (for `ring`) and an X11 session
+at runtime. No WebKitGTK, GTK, Node or X11 development headers are needed.
 
 ## Checks
 
 ```bash
-cargo fmt --all --check
-cargo fmt --manifest-path quark-tauri/Cargo.toml --check
-cargo clippy --all-targets --locked -- -D warnings
-cargo clippy --manifest-path quark-tauri/Cargo.toml --all-targets --locked -- -D warnings
-cargo test --locked
-cargo test --manifest-path quark-tauri/Cargo.toml --locked
+./tools/ci-rust-checks.sh
 ./tools/check-version.sh
-for f in quark-tauri/ui/*.js; do node --check "$f"; done
-node --test ui-tests/*.test.mjs
-
-# Captures de référence de l'interface (Xvfb, xwd, Node)
-cargo build --locked --manifest-path quark-tauri/Cargo.toml
-./tools/ui-screenshots.sh --binary quark-tauri/target/debug/quark-tauri
 ```
 
-CI runs the same commands on pushes and pull requests to `main` and
+The script runs:
+
+```bash
+cargo fmt --all --check
+cargo fmt --manifest-path quark-native/Cargo.toml --check
+cargo clippy --all-targets --all-features --locked -- -D warnings
+cargo clippy --manifest-path quark-native/Cargo.toml --all-targets --locked -- -D warnings
+cargo test --locked
+cargo test --manifest-path quark-native/Cargo.toml --locked
+```
+
+CI runs the same checks on pushes and pull requests to `main` and
 `release/**`.
 
 ### End-to-end GOG cloud test
@@ -48,36 +51,46 @@ Take the binary from the latest
 fake session and points `GOGDL_QUARKED_TEST_ENDPOINTS` (reserved for tests,
 loopback HTTP only) at its fake server; it never uses a real GOG account.
 
-## UI work
+## Interface work
 
-The interface is frozen to its established layout: a library list on the left and a
-game page on the right. Changes are limited to settings pages unless the
-maintainer approves otherwise. UI strings live in French in the source and are
-translated with `crate::i18n::tr` for Rust or `t("…")` for the browser bundle.
-Every new browser key must be added to French, English, Spanish, German,
-Portuguese and Russian.
+The native interface is drawn by `quark-native`: no UI toolkit, no HTML, no
+webview. Views live in `quark-native/src/views/`, the immediate-mode toolkit in
+`quark-native/src/ui.rs` and the renderer in `quark-native/src/gfx.rs`.
 
-Reference captures of the key screens are listed in `ui-tests/ui-screens.txt`,
-rendered by `quark-tauri/ui/ui-shot.js` (`--ui-shot <screen>`) and stored in
-`ui-tests/reference/ui/`. `tools/ui-screenshots.sh` renders the demo library on
-a virtual X display, captures each screen and compares it pixel by pixel; the
-`visual` workflow runs the same check on every pull request.
-`ui-tests/frozen-ui.test.mjs` also checks the list-left, game-page-right order,
-the screen manifest and that every captured screen has a 1360x860 reference.
-References are generated on the ubuntu-22.04 GitHub runners: run the `visual`
-workflow manually with `update` checked, download the `ui-references` artifact
-and commit the PNG files with the change. `./tools/ui-screenshots.sh --update`
-also works locally, but another WebKit or font stack may exceed the comparison
-tolerance.
+- Strings use `tr("key")` / `tf("key", args)` from `crate::i18n`. Every key must
+  exist in all six catalogs: French, English, Spanish, German, Portuguese and
+  Russian (`quark-native/assets/locales/*.json`, same key set everywhere,
+  sorted keys, 2-space indent). The i18n tests check catalog load, catalog size
+  and core keys; keep all six files aligned when you add or remove a string.
+- Colors, radii and spacing come from `ui.theme` (`quark-native/src/theme.rs`),
+  never from hard-coded values in views.
+- Keep views free of blocking work: enqueue jobs through `App` / `backend.rs`
+  and handle `BackendEvent`s in `App`.
+- Update locale files in the same change as the code.
 
-## Release
+### Visual checks
+
+Every screen can be rendered offscreen with the demo library, without an X
+server:
 
 ```bash
-./tools/bump-version.sh <version>
+cd quark-native
+cargo build --release --locked
+./target/release/quark-native --render edit /tmp/edit.png
+./target/release/quark-native --render settings-stats /tmp/stats.png --width 1024 --height 680
+QUARK_DEMO_LANG=en ./target/release/quark-native --render home /tmp/home-en.png
+QUARK_DEMO_THEME=dracula ./target/release/quark-native --render library /tmp/library-dracula.png
 ```
 
-Update `docs/release-notes.md`, commit, wait for CI, then create and push the
-`v<version>` tag. The release workflow builds only from that tag.
+`./tools/visual-captures.sh` renders the full set into `artifacts/ui-shots/`;
+the `visual` workflow uploads the same captures as artifacts. For interactions,
+run the app in a virtual X server (`xvfb-run -s "-screen 0 1400x920x24"`) and
+use `xdotool`.
 
-Release titles and release notes are written in English. The changelog and the
-commit messages stay in French.
+## Commit and release conventions
+
+- Commit messages and CHANGELOG entries are written in French, release notes in
+  English.
+- `./tools/bump-version.sh <version>` updates `Cargo.toml`,
+  `quark-native/Cargo.toml`, both lockfiles and the version strings in
+  `README.md` and `site/index.html`. Update `docs/release-notes.md` as well.
