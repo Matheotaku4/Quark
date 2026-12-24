@@ -17,6 +17,20 @@ layout and the software renderer are written in the crate itself.
 
 **Version 3.7.4** · **Linux x86_64** · **MIT licence** · **Wayland & X11**
 
+## Screenshots
+
+These captures come from the native app in demo mode (`--demo`) at 1440×900,
+rendered offscreen in the default French UI (`QUARK_DEMO_LANG=en` renders English
+captures). `./tools/readme-screenshots.sh` refreshes the gallery.
+
+| | |
+| --- | --- |
+| ![Home](docs/screenshots/home.png)<br>**Home**: hero carousel and continue-playing rail. | ![Library](docs/screenshots/library.png)<br>**Library**: grid view, search, filters and status badges. |
+| ![Game sheet](docs/screenshots/game.png)<br>**Game sheet**: overview, stats, metadata and illustrations. | ![Achievements](docs/screenshots/achievements.png)<br>**Achievements**: progress bar, unlocked and locked rows. |
+| ![Mods](docs/screenshots/mods.png)<br>**Mods**: installed mods with enable, disable and uninstall, and the catalog. | ![Store](docs/screenshots/store.png)<br>**Store**: deals, trends and in-app Steam search; a result opens its Steam page in the browser. |
+| ![Settings](docs/screenshots/settings.png)<br>**Settings**: 13 themes, six languages and display options. | ![Stores and tools](docs/screenshots/stores.png)<br>**Stores and tools**: connect Epic Games, GOG and itch.io, install managed tools. |
+| ![Provider login](docs/screenshots/provider-login.png)<br>**Provider login**: authorization code form for Epic Games. | ![Command palette](docs/screenshots/palette.png)<br>**Command palette** (`Ctrl+K`): jump to a view, a setting or a game. |
+
 ## Build and run
 
 Quark needs Rust 1.89 or newer (edition 2024), a C compiler for the `ring`
@@ -94,7 +108,8 @@ compositor. X11 stays available with `--x11` or `QUARK_BACKEND=x11`.
   the shared-memory buffers of the Wayland backend, documented in
   [`docs/unsafe-audit.md`](docs/unsafe-audit.md).
 - **Captures**: `./tools/visual-captures.sh` renders the demo screens to
-  `artifacts/ui-shots/` with the release binary.
+  `artifacts/ui-shots/` with the release binary. `./tools/readme-screenshots.sh`
+  refreshes the screenshots shown above in [`docs/screenshots/`](docs/screenshots/).
 
 ## Documentation
 
