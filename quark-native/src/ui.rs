@@ -8,7 +8,7 @@
 
 use crate::gfx::{Canvas, Color, Rect};
 use crate::icons::{Icon, draw_icon};
-use crate::images::{ArtVariant, Images, Waker, draw_art};
+use crate::images::{ArtVariant, Images, Waker, draw_art, draw_fit};
 use crate::text::{TextEngine, Weight, next_char_boundary, prev_char_boundary};
 use crate::theme::Theme;
 use std::collections::VecDeque;
@@ -1989,6 +1989,12 @@ impl Ui {
             title,
             variant,
         );
+    }
+
+    /// Dessine le logo d'un jeu sans le recadrer, aligné en bas à gauche.
+    /// Renvoie vrai si l'image est prête (sinon le titre texte sert de repli).
+    pub fn logo(&mut self, rect: Rect, source: Option<&str>) -> bool {
+        source.is_some_and(|source| draw_fit(&mut self.images, &mut self.canvas, rect, source))
     }
 
     // -----------------------------------------------------------------------

@@ -7,6 +7,16 @@ cd "$(dirname "$0")/.."
 binary="${1:-quark-native/target/release/quark-native}"
 tmp="artifacts/readme-shots"
 out="docs/screenshots"
+# Visuels Steam réels comme dans la version Tauri : télécharge le dossier ignoré
+# artifacts/steam s'il manque, puis le passe au rendu de démo. Sans visuels, on
+# s'arrête avant d'écraser la galerie par des illustrations procédurales.
+if [[ -z "${QUARK_DEMO_ART:-}" ]]; then
+  if ! tools/fetch-demo-art.sh artifacts/steam; then
+    echo "Visuels Steam introuvables : galerie $out inchangée." >&2
+    exit 1
+  fi
+  export QUARK_DEMO_ART="$PWD/artifacts/steam"
+fi
 tools/visual-captures.sh "$binary" "$tmp" >/dev/null
 mkdir -p "$out"
 
@@ -15,7 +25,7 @@ pairs=(
   "home:home"
   "library:library"
   "library-grid:library-grid"
-  "detail:game"
+  "mygames:my-games"
   "detail-ach:achievements"
   "detail-mods:mods"
   "store:store"
@@ -29,13 +39,19 @@ ffmpeg_bin=""
 if command -v ffmpeg >/dev/null 2>&1; then
   ffmpeg_bin="ffmpeg"
 fi
+palette_dir="$tmp/palettes"
+mkdir -p "$palette_dir"
 for pair in "${pairs[@]}"; do
   src="${pair%%:*}"
   dst="${pair##*:}"
   if [[ -n "$ffmpeg_bin" ]]; then
-    # Ré-encodage PNG sans perte en RGB : environ deux fois plus léger.
+    # PNG indexé 256 couleurs comme les captures de la version Tauri : environ
+    # quatre fois plus léger qu'un PNG RGB pour une image de jeu réelle.
+    palette="$palette_dir/$src-palette.png"
     "$ffmpeg_bin" -loglevel error -y -i "$tmp/$src.png" \
-      -vf format=rgb24 -compression_level 100 -pred mixed "$out/$dst.png"
+      -vf "palettegen=max_colors=256:stats_mode=diff:reserve_transparent=0" "$palette"
+    "$ffmpeg_bin" -loglevel error -y -i "$tmp/$src.png" -i "$palette" \
+      -lavfi "paletteuse=dither=sierra2_4a:diff_mode=rectangle" "$out/$dst.png"
   else
     cp "$tmp/$src.png" "$out/$dst.png"
   fi

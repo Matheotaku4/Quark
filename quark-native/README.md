@@ -22,7 +22,7 @@ Wayland window is skipped and X11 is used.
 | Command | Effect |
 | --- | --- |
 | `quark-native` | Normal start with `~/.config/quark/config.json`. |
-| `quark-native --demo` | Offline demo library with procedural artwork. Launching, installs and account changes are disabled (toast) and nothing is written. |
+| `quark-native --demo` | Offline demo library with procedural artwork (or Steam artwork from `QUARK_DEMO_ART`). Launching, installs and account changes are disabled (toast) and nothing is written. |
 | `quark-native --demo-empty` | Empty demo library. |
 | `quark-native --wayland` / `--x11` | Force the window backend. By default Wayland is used when `WAYLAND_DISPLAY` is set, then X11 when `DISPLAY` is set. |
 | `quark-native --render <view> <png> [--width W] [--height H]` | Render one view offscreen to a PNG, no display server needed. |
@@ -30,15 +30,18 @@ Wayland window is skipped and X11 is used.
 
 Render views: `home`, `library`, `library-grid`, `mygames`, `mygames-grid`,
 `store`, `downloads`, `settings`, `settings-defaults`, `settings-ingame`,
-`settings-saves`, `settings-stores`, `settings-stats`, `settings-disk`,
-`settings-about`, `detail`, `detail-activity`, `detail-notes`, `detail-launch`,
-`detail-log`, `detail-news`, `detail-saves`, `detail-ach`, `detail-shots`,
-`detail-mods`, `wrapped`, `palette`, `add`, `edit`, `picker`,
-`provider-login`. Default size is 1440x900.
+`settings-artwork`, `settings-saves`, `settings-stores`, `settings-extensions`,
+`settings-stats`, `settings-disk`, `settings-about`, `detail`, `detail-overview`,
+`detail-activity`, `detail-notes`, `detail-launch`, `detail-log`, `detail-news`,
+`detail-saves`, `detail-ach`, `detail-shots`, `detail-mods`, `wrapped`,
+`palette`, `add`, `edit`, `picker`, `provider-login`. Default size is 1440x900.
 
 Environment: `QUARK_DEMO_LANG` (`fr`, `en`, `es`, `de`, `pt`, `ru`),
-`QUARK_DEMO_THEME` (theme name, for example `dracula`), `QUARK_BACKEND`
-(`wayland` or `x11`, overrides automatic selection).
+`QUARK_DEMO_THEME` (theme name, for example `dracula`), `QUARK_DEMO_ART` (folder
+with Steam artwork for the demo: `<appid>-cover.jpg`, `<appid>-hero.jpg`,
+`<appid>-logo.png` and `<appid>-header.jpg`; `tools/fetch-demo-art.sh`
+downloads them into `artifacts/steam/`), `QUARK_BACKEND` (`wayland` or `x11`,
+overrides automatic selection).
 
 ## Window
 
@@ -106,7 +109,9 @@ cargo build --release --locked
 
 From the repository root, `./tools/ci-rust-checks.sh` runs these checks for the
 core crate and the native crate, and `./tools/visual-captures.sh` renders the
-key screens into `artifacts/ui-shots/`.
+key screens into `artifacts/ui-shots/` (with the Steam artwork of
+`artifacts/steam/` when present; `tools/fetch-demo-art.sh` downloads it).
+`./tools/readme-screenshots.sh` refreshes the gallery in `docs/screenshots/`.
 
 ## Data
 

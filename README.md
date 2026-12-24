@@ -21,12 +21,15 @@ layout and the software renderer are written in the crate itself.
 
 These captures come from the native app in demo mode (`--demo`) at 1440×900,
 rendered offscreen in the default French UI (`QUARK_DEMO_LANG=en` renders English
-captures). `./tools/readme-screenshots.sh` refreshes the gallery.
+captures), with the real Steam artwork of the demo games. `./tools/readme-screenshots.sh`
+refreshes the gallery: it downloads the artwork with `tools/fetch-demo-art.sh`
+into the ignored `artifacts/steam/` folder and passes it to the app through
+`QUARK_DEMO_ART`.
 
 | | |
 | --- | --- |
 | ![Home](docs/screenshots/home.png)<br>**Home**: full-width hero carousel and continue-playing rail. | ![Library](docs/screenshots/library.png)<br>**Library**: list panel with search, filters, status groups and the game tab. |
-| ![Library grid](docs/screenshots/library-grid.png)<br>**Library grid**: full-width tiles with the tile-width slider. | ![Game sheet](docs/screenshots/game.png)<br>**Game sheet**: hero, stats, metadata, tab bar and preview aside. |
+| ![Library grid](docs/screenshots/library-grid.png)<br>**Library grid**: full-width tiles with the tile-width slider. | ![My games](docs/screenshots/my-games.png)<br>**My games**: owned and installed games from Epic Games, GOG, itch.io and Steam. |
 | ![Achievements](docs/screenshots/achievements.png)<br>**Achievements**: progress bar, unlocked and locked rows. | ![Mods](docs/screenshots/mods.png)<br>**Mods**: installed mods with enable, disable, uninstall, update check and the catalog. |
 | ![Store](docs/screenshots/store.png)<br>**Store**: deals, trends and in-app Steam search; a result opens its Steam page in the browser. | ![Settings](docs/screenshots/settings.png)<br>**Settings**: theme gallery, language, start page and display options. |
 | ![Stores and tools](docs/screenshots/stores.png)<br>**Stores and tools**: connect Epic Games, GOG and itch.io, install managed tools. | ![Provider login](docs/screenshots/provider-login.png)<br>**Provider login**: authorization code form for Epic Games. |
@@ -53,6 +56,7 @@ run it from your desktop session.
 | --- | --- |
 | `quark-native` | Normal start with your library from `~/.config/quark/config.json`. |
 | `quark-native --demo` | Offline demo library, screenshots-friendly. Launching is disabled and nothing is saved. |
+| `QUARK_DEMO_ART=artifacts/steam quark-native --demo` | Demo with real Steam artwork (covers, heroes, logos, store posters) read from a local folder. `tools/fetch-demo-art.sh` fills that folder; the app itself uses no network. |
 | `quark-native --demo-empty` | Empty demo library. |
 | `quark-native --wayland`, `--x11` | Force the Wayland or X11 window backend. By default Quark uses Wayland when `WAYLAND_DISPLAY` is set, then falls back to X11. |
 | `quark-native --render <view> <png> [--width W] [--height H]` | Render a view offscreen to a PNG without an X server. |

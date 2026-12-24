@@ -1,15 +1,17 @@
 //! Données de démonstration : bibliothèque, boutiques et catalogue Steam.
 //!
 //! Utilisées par `--demo` pour les captures et les essais sans toucher à la
-//! configuration réelle. Les illustrations sont procédurales (aucun fichier
-//! externe n'est requis).
+//! configuration réelle. Les illustrations sont procédurales par défaut
+//! (aucun fichier externe n'est requis). Si `QUARK_DEMO_ART` pointe vers un
+//! dossier de visuels Steam (`tools/fetch-demo-art.sh`), les jaquettes,
+//! bannières, logos et affiches réels sont lus sur le disque, sans réseau.
 
 use quark::config::{self, Game, GameStatus, Library, PlaySession, UiLanguage};
 use quark::providers::model::{
     GameCapabilities, InstallState, Provider, ProviderGame, ProviderGameKey,
 };
 use quark::steam_store::{StoreItem, StorePrice, StoreSection, StoreSnapshot};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 struct DemoSpec {
     name: &'static str,
@@ -221,6 +223,81 @@ pub fn parse_language(value: &str) -> UiLanguage {
     }
 }
 
+/// Dossier des visuels Steam de démonstration (`QUARK_DEMO_ART`). Le chemin
+/// est rendu absolu pour que les captures hors écran puissent le passer en
+/// relatif.
+fn demo_art_dir() -> Option<PathBuf> {
+    let value = std::env::var_os("QUARK_DEMO_ART")?;
+    if value.is_empty() {
+        return None;
+    }
+    let path = PathBuf::from(value);
+    let absolute = if path.is_absolute() {
+        path
+    } else {
+        std::env::current_dir().ok()?.join(path)
+    };
+    std::fs::canonicalize(absolute)
+        .ok()
+        .filter(|dir| dir.is_dir())
+}
+
+/// Identifiant Steam d'un jeu de la bibliothèque de démonstration.
+fn demo_steam_app(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "Hollow Knight" => "367520",
+        "Celeste" => "504230",
+        "Hades" => "1145360",
+        "Disco Elysium" => "632470",
+        "Outer Wilds" => "753640",
+        "Factorio" => "427520",
+        "Stardew Valley" => "413150",
+        "Elden Ring" => "1245620",
+        "Baldur's Gate 3" => "1086940",
+        "Ori and the Blind Forest" => "261570",
+        "Slay the Spire" => "646570",
+        "Cyberpunk 2077" => "1091500",
+        "A Short Hike" => "1055540",
+        "Signalis" => "1262350",
+        _ => return None,
+    })
+}
+
+struct DemoSteamArt {
+    cover: Option<PathBuf>,
+    hero: Option<PathBuf>,
+    logo: Option<PathBuf>,
+}
+
+/// Visuels Steam d'un jeu de démo : chacun des trois fichiers est optionnel.
+fn demo_steam_art(dir: Option<&Path>, name: &str) -> Option<DemoSteamArt> {
+    let dir = dir?;
+    let app = demo_steam_app(name)?;
+    let file = |kind: &str, extension: &str| {
+        let path = dir.join(format!("{app}-{kind}.{extension}"));
+        path.is_file().then_some(path)
+    };
+    let art = DemoSteamArt {
+        cover: file("cover", "jpg"),
+        hero: file("hero", "jpg"),
+        logo: file("logo", "png"),
+    };
+    (art.cover.is_some() || art.hero.is_some() || art.logo.is_some()).then_some(art)
+}
+
+/// Affiche Steam de la boutique de démo (`<appid>-header.jpg`), ou la bannière
+/// à défaut. Renvoie un chemin local : le mode démo n'utilise pas le réseau.
+fn demo_store_art(dir: Option<&Path>, app_id: u32) -> Option<String> {
+    let dir = dir?;
+    for name in [format!("{app_id}-header.jpg"), format!("{app_id}-hero.jpg")] {
+        let path = dir.join(name);
+        if path.is_file() {
+            return Some(path.display().to_string());
+        }
+    }
+    None
+}
+
 pub fn demo_library(with_games: bool, now: i64) -> Library {
     let mut library = Library::default();
     library.settings.onboarding_done = true;
@@ -240,6 +317,7 @@ pub fn demo_library(with_games: bool, now: i64) -> Library {
     if !with_games {
         return library;
     }
+    let art_dir = demo_art_dir();
     let defaults = library.settings.clone();
     let providers = [
         Provider::Steam,
@@ -299,9 +377,25 @@ pub fn demo_library(with_games: bool, now: i64) -> Library {
                 });
             }
         }
+        let art = demo_steam_art(art_dir.as_deref(), spec.name);
+        if let Some(art) = &art {
+            if let Some(cover) = &art.cover {
+                game.artwork.cover = Some(cover.clone());
+            }
+            if let Some(hero) = &art.hero {
+                game.artwork.hero = Some(hero.clone());
+            }
+            if let Some(logo) = &art.logo {
+                game.artwork.logo = Some(logo.clone());
+            }
+        }
         game.normalize_installations();
         let installed = index < 8;
         let provider = providers[index % providers.len()];
+        let cover_url = art
+            .as_ref()
+            .and_then(|art| art.cover.as_ref().or(art.hero.as_ref()))
+            .map(|path| path.display().to_string());
         library.provider_library.games.push(ProviderGame {
             key: ProviderGameKey {
                 provider,
@@ -316,7 +410,7 @@ pub fn demo_library(with_games: bool, now: i64) -> Library {
             } else {
                 InstallState::NotInstalled
             },
-            cover_url: None,
+            cover_url,
             quark_game_id: installed.then(|| game.id.clone()),
             custom_save_paths: Vec::new(),
             install_language: None,
@@ -332,6 +426,7 @@ pub fn demo_library(with_games: bool, now: i64) -> Library {
 }
 
 fn store_item(
+    art_dir: Option<&Path>,
     app_id: u32,
     name: &str,
     initial: u64,
@@ -347,7 +442,7 @@ fn store_item(
             final_price,
             discount_percent: discount,
         }),
-        artwork_url: None,
+        artwork_url: demo_store_art(art_dir, app_id),
         store_url: format!("https://store.steampowered.com/app/{app_id}/"),
         linux_available: Some(true),
         is_free: false,
@@ -357,40 +452,51 @@ fn store_item(
 
 /// Catalogue de démonstration hors ligne (mode `--demo`).
 pub fn demo_store(now: i64) -> StoreSnapshot {
+    let art_dir = demo_art_dir();
+    let item = |app_id: u32, name: &str, initial: u64, final_price: u64, discount: Option<u8>| {
+        store_item(
+            art_dir.as_deref(),
+            app_id,
+            name,
+            initial,
+            final_price,
+            discount,
+        )
+    };
     StoreSnapshot {
         fetched_at: now,
         sections: vec![
             StoreSection {
                 title: "Offres spéciales".to_string(),
                 items: vec![
-                    store_item(1086940, "Baldur's Gate 3", 5999, 5399, Some(10)),
-                    store_item(367520, "Hollow Knight", 1499, 749, Some(50)),
-                    store_item(504230, "Celeste", 1999, 399, Some(80)),
-                    store_item(1145360, "Hades", 2499, 999, Some(60)),
-                    store_item(413150, "Stardew Valley", 1499, 899, Some(40)),
-                    store_item(588650, "Dead Cells", 2499, 1249, Some(50)),
+                    item(1086940, "Baldur's Gate 3", 5999, 5399, Some(10)),
+                    item(367520, "Hollow Knight", 1499, 749, Some(50)),
+                    item(504230, "Celeste", 1999, 399, Some(80)),
+                    item(1145360, "Hades", 2499, 999, Some(60)),
+                    item(413150, "Stardew Valley", 1499, 899, Some(40)),
+                    item(588650, "Dead Cells", 2499, 1249, Some(50)),
                 ],
             },
             StoreSection {
                 title: "Tendances".to_string(),
                 items: vec![
-                    store_item(1245620, "Elden Ring", 5999, 5999, None),
-                    store_item(1091500, "Cyberpunk 2077", 5999, 2999, Some(50)),
-                    store_item(427520, "Factorio", 3200, 3200, None),
-                    store_item(646570, "Slay the Spire", 2499, 1249, Some(50)),
-                    store_item(632360, "Risk of Rain 2", 2499, 1249, Some(50)),
-                    store_item(322330, "Don't Starve Together", 1499, 749, Some(50)),
+                    item(1245620, "Elden Ring", 5999, 5999, None),
+                    item(1091500, "Cyberpunk 2077", 5999, 2999, Some(50)),
+                    item(427520, "Factorio", 3200, 3200, None),
+                    item(646570, "Slay the Spire", 2499, 1249, Some(50)),
+                    item(632360, "Risk of Rain 2", 2499, 1249, Some(50)),
+                    item(322330, "Don't Starve Together", 1499, 749, Some(50)),
                 ],
             },
             StoreSection {
                 title: "Nouveautés".to_string(),
                 items: vec![
-                    store_item(1966720, "Lethal Company", 999, 999, None),
-                    store_item(2358720, "Black Myth: Wukong", 5999, 5999, None),
-                    store_item(2669410, "Satisfactory", 2999, 2999, None),
-                    store_item(2379780, "Balatro", 1499, 1499, None),
-                    store_item(2246340, "Monster Hunter Wilds", 6999, 6999, None),
-                    store_item(1903340, "Clair Obscur: Expedition 33", 4999, 4999, None),
+                    item(1966720, "Lethal Company", 999, 999, None),
+                    item(2358720, "Black Myth: Wukong", 5999, 5999, None),
+                    item(526870, "Satisfactory", 2999, 2999, None),
+                    item(2379780, "Balatro", 1499, 1499, None),
+                    item(2246340, "Monster Hunter Wilds", 6999, 6999, None),
+                    item(1903340, "Clair Obscur: Expedition 33", 4999, 4999, None),
                 ],
             },
         ],
@@ -710,5 +816,61 @@ mod tests {
         let library = demo_library(false, 1_797_422_400);
         assert!(library.games.is_empty());
         assert!(library.provider_library.games.is_empty());
+    }
+
+    #[test]
+    fn les_jeux_de_demo_ont_un_identifiant_steam() {
+        for spec in DEMO {
+            assert!(demo_steam_app(spec.name).is_some(), "{}", spec.name);
+        }
+        assert_eq!(demo_steam_app("Hollow Knight"), Some("367520"));
+        assert_eq!(demo_steam_app("Jeu inconnu"), None);
+    }
+
+    #[test]
+    fn le_script_de_telechargement_couvre_les_visuels_de_demo() {
+        let script = include_str!("../../tools/fetch-demo-art.sh");
+        let listed = |app: &str| {
+            script
+                .lines()
+                .any(|line| line.split_whitespace().next() == Some(app))
+        };
+        for spec in DEMO {
+            let app = demo_steam_app(spec.name).expect("identifiant Steam");
+            assert!(listed(app), "{app} ({}) absent du script", spec.name);
+        }
+        for section in demo_store(0).sections {
+            for item in section.items {
+                let app = item.app_id.to_string();
+                assert!(listed(&app), "{app} ({}) absent du script", item.name);
+            }
+        }
+    }
+
+    #[test]
+    fn les_visuels_steam_sont_lus_sans_reseau() {
+        let dir = std::env::temp_dir().join(format!(
+            "quark-demo-art-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|duration| duration.as_nanos())
+                .unwrap_or(0)
+        ));
+        let empty = dir.join("vide");
+        std::fs::create_dir_all(&empty).expect("dossier temporaire");
+        std::fs::write(dir.join("367520-cover.jpg"), b"cover").expect("jaquette");
+        std::fs::write(dir.join("367520-logo.png"), b"logo").expect("logo");
+        std::fs::write(dir.join("367520-header.jpg"), b"header").expect("affiche");
+        let art = demo_steam_art(Some(&dir), "Hollow Knight").expect("visuels");
+        assert!(art.cover.is_some());
+        assert!(art.logo.is_some());
+        assert!(art.hero.is_none());
+        let header = dir.join("367520-header.jpg").display().to_string();
+        assert_eq!(demo_store_art(Some(&dir), 367520), Some(header));
+        assert_eq!(demo_store_art(Some(&dir), 999), None);
+        assert!(demo_steam_art(Some(&empty), "Hollow Knight").is_none());
+        assert!(demo_steam_art(None, "Hollow Knight").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
