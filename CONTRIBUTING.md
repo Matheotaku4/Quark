@@ -85,9 +85,11 @@ QUARK_DEMO_THEME=dracula ./target/release/quark-native --render library /tmp/lib
 ```
 
 `./tools/visual-captures.sh` renders the full set into `artifacts/ui-shots/`;
-the `visual` workflow uploads the same captures as artifacts. For interactions,
-run the app in a virtual X server (`xvfb-run -s "-screen 0 1400x920x24"`) and
-use `xdotool`.
+the `visual` workflow uploads the same captures as artifacts.
+`./tools/readme-screenshots.sh` selects ten of these views, re-encodes them
+without loss and writes the README gallery to `docs/screenshots/`. For
+interactions, run the app in a virtual X server
+(`xvfb-run -s "-screen 0 1400x920x24"`) and use `xdotool`.
 
 ## Commit and release conventions
 
