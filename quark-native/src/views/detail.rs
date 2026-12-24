@@ -357,10 +357,24 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
         1.0,
         theme.border,
     );
+    // Dix onglets : réduit l'espacement horizontal quand la fenêtre est
+    // étroite pour que le dernier reste visible.
+    let labels: Vec<&str> = GameTab::ALL.iter().map(|item| item.label()).collect();
+    let label_widths: Vec<f32> = labels
+        .iter()
+        .map(|label| ui.measure(label, 13.0, Weight::Medium))
+        .collect();
+    let available = (area.w - (PAD - 10.0) * 2.0).max(120.0);
+    let labels_total: f32 = label_widths.iter().sum();
+    let padding = if labels_total + labels.len() as f32 * 28.0 > available {
+        (((available - labels_total) / labels.len() as f32).clamp(6.0, 28.0)).floor()
+    } else {
+        28.0
+    };
     let mut tab_x = area.x + PAD - 10.0;
-    for item in GameTab::ALL {
-        let label = item.label();
-        let width = ui.measure(label, 13.0, Weight::Medium) + 28.0;
+    for (index, item) in GameTab::ALL.into_iter().enumerate() {
+        let label = labels[index];
+        let width = label_widths[index] + padding;
         let rect = Rect::new(tab_x, tab_bar.y, width, tab_bar.h);
         let active = item == tab;
         let hovered = ui.hovered(rect);
@@ -410,6 +424,9 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
         GameTab::Log => tab_log(ui, app, &snap, content),
         GameTab::News => tab_news(ui, app, &game, &snap, content),
         GameTab::Saves => tab_saves(ui, app, &game, &snap, content),
+        GameTab::Achievements => super::achievements::draw(ui, app, &game, content),
+        GameTab::Shots => super::captures::draw(ui, app, &game, content),
+        GameTab::Mods => super::mods::draw(ui, app, &game, content),
     }
 }
 

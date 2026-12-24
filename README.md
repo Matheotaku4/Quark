@@ -12,16 +12,18 @@ account or Web API key.
 
 The desktop application lives in [`quark-native/`](quark-native/). It uses no UI
 toolkit: no Tauri, no WebKit, no GTK, no egui and no webview. The windowing
-(X11), the immediate-mode widget toolkit, the vector icons, the text layout and
-the software renderer are written in the crate itself.
+(Wayland and X11), the immediate-mode widget toolkit, the vector icons, the text
+layout and the software renderer are written in the crate itself.
 
-**Version 3.7.4** · **Linux x86_64** · **MIT licence** · **X11**
+**Version 3.7.4** · **Linux x86_64** · **MIT licence** · **Wayland & X11**
 
 ## Build and run
 
 Quark needs Rust 1.89 or newer (edition 2024), a C compiler for the `ring`
-dependency and an X11 session. No WebKitGTK, GTK or X11 development headers are
-needed at build time.
+dependency and a Wayland or X11 session. No WebKitGTK, GTK, Wayland or X11
+development headers are needed at build time. On Wayland the keyboard uses
+`libxkbcommon.so.0` from the system when present (standard on Wayland desktops);
+without it Quark falls back to X11.
 
 ```bash
 cd quark-native
@@ -37,6 +39,7 @@ run it from your desktop session.
 | `quark-native` | Normal start with your library from `~/.config/quark/config.json`. |
 | `quark-native --demo` | Offline demo library, screenshots-friendly. Launching is disabled and nothing is saved. |
 | `quark-native --demo-empty` | Empty demo library. |
+| `quark-native --wayland`, `--x11` | Force the Wayland or X11 window backend. By default Quark uses Wayland when `WAYLAND_DISPLAY` is set, then falls back to X11. |
 | `quark-native --render <view> <png> [--width W] [--height H]` | Render a view offscreen to a PNG without an X server. |
 | `quark-native --version`, `--help` | Version and usage. |
 
@@ -45,11 +48,15 @@ run it from your desktop session.
 | Area | Highlights |
 | --- | --- |
 | **Libraries** | Local games and Epic Games, GOG and itch.io in one library. Installed Steam games are imported from local Steam libraries and stay launched by Steam. One entry per game with covers, notes, tags, status, favorite flag, playtime and statistics. |
-| **Views** | Home with hero carousel and continue-playing rail, library in list or grid, My games by store, store discovery and search, downloads and Proton builds, game detail with overview, activity, notes, launch options, log, news and saves, Quark Wrapped. |
+| **Views** | Home with hero carousel and continue-playing rail, library in list or grid, My games by store, store discovery and search, downloads and Proton builds, game detail with overview, activity, notes, launch options, log, news, saves, achievements, screenshots and mods, Quark Wrapped. |
+| **Accounts and tools** | Connect and disconnect Epic Games, GOG and itch.io accounts from Settings, with the same local credentials format as before. Install the managed tools (gogdl, Ludusavi) from their official GitHub releases with SHA-256 verification. |
+| **Achievements** | Local cache read from the core format and remote lists from Epic Games and GOG with cached icons, unlocked and locked rows, rarity and progress bars. |
+| **Screenshots** | Per-game gallery stored in `~/.local/share/quark/screenshots/<game>/`, capture of the current screen including the Quark window (Wayland tools when available, direct X11 capture otherwise), open a capture or its folder, `F12` while Quark is focused (no global shortcut). |
+| **Mods** | Installed mods kept by Quark (enable, disable, uninstall, modified files preserved) and a local catalog from Thunderstore, GameBanana and Nexus Mods (optional API key stored in the local settings). |
 | **Launch** | Native or Proton modes with a global default and a per-game override, Wine prefixes, GameMode, MangoHud, gamescope, umu-launcher, launch arguments, wrapper and pre-launch script, executable and prefix pickers. |
 | **Game management** | Add, edit, remove games, executable verification, playtime sessions, favorites, sorting and filters. |
 | **Settings** | 13 themes, six languages (de, en, es, fr, pt, ru), default launch values, in-game FPS settings, save options, store tools, statistics with heatmap, disk usage, about and updates. |
-| **Interface** | Custom-drawn window with client-side decorations, draggable top bar, window-manager resize (minimum 1024x680), minimize/maximize/close, `Ctrl+K` command palette, keyboard shortcuts (arrows, Enter, Escape, Ctrl+1..6, Ctrl+F, Ctrl+N, F5), mouse navigation, toasts, demo mode. |
+| **Interface** | Custom-drawn window with client-side decorations, draggable top bar, resize (minimum 1024x680), minimize/maximize/close, Wayland backend with automatic X11 fallback, `Ctrl+K` command palette, keyboard shortcuts (arrows, Enter, Escape, Ctrl+1..6, Ctrl+F, Ctrl+N, F5, F12 screenshot while focused), mouse navigation, toasts, demo mode. |
 | **Privacy** | Credentials stay local, no telemetry. |
 
 The configuration file format and data locations are unchanged:
@@ -57,12 +64,17 @@ The configuration file format and data locations are unchanged:
 for local data. The core crate `quark` (`src/`) still exposes parsers, launch
 planning, stores and helpers to the native application.
 
-Scope of the native rewrite: cloud save sync execution, RAWG/IGDB metadata,
-screenshots, recompilation, achievements, mods, extensions, profiles, tray,
-autostart, auto-update download, gamepad/Deck mode, Steam cloud and
-install/uninstall of provider games from the store are not part of
-`quark-native` yet. Their core logic and configuration fields remain in the
-core crate and existing configuration files stay readable.
+Scope of the native rewrite: cloud save sync execution, RAWG/IGDB/SGDB
+metadata and illustration search, recompilation, extensions, profiles, tray and
+desktop notifications, autostart, auto-update download, gamepad/Deck mode,
+Steam cloud, mod updates, and install/uninstall of provider games from the
+store are not part of `quark-native` yet. Their core logic and configuration
+fields remain in the core crate and existing configuration files stay readable.
+
+Backend notes: the native Wayland backend draws with shared-memory buffers and
+uses client-side decorations. It does not change cursor shapes, does not support
+fractional scaling or HiDPI scaling, and move/maximize requests depend on the
+compositor. X11 stays available with `--x11` or `QUARK_BACKEND=x11`.
 
 ## Quality
 
@@ -72,12 +84,15 @@ core crate and existing configuration files stay readable.
   artifacts).
 - **Tests**: `cargo test` in `quark-native` covers rendering primitives, layout
   and text, the widget toolkit (focus, selectors, scrolling, overlays), locale
-  catalogs, fixtures, backend jobs and store filtering. The core crate keeps its
-  own test suite.
-- **Dependencies**: low-level crates only (`x11rb`, `tiny-skia`, `fontdue`,
-  `image`, `reqwest`, `serde`, `libc`). See [`deny.toml`](deny.toml).
-- **Unsafe code**: limited to `eventfd`, `poll` and `close` in the event loop,
-  documented in [`docs/unsafe-audit.md`](docs/unsafe-audit.md).
+  catalogs, fixtures, backend jobs, key translation (including Cyrillic, dead
+  keys and AZERTY digits) and store filtering. The core crate keeps its own test
+  suite.
+- **Dependencies**: low-level crates only (`wayland-client`, `wayland-protocols`,
+  `x11rb`, `tiny-skia`, `fontdue`, `image`, `reqwest`, `serde`, `libc`). See
+  [`deny.toml`](deny.toml).
+- **Unsafe code**: the event loop (`eventfd`, `poll`), the runtime XKB FFI and
+  the shared-memory buffers of the Wayland backend, documented in
+  [`docs/unsafe-audit.md`](docs/unsafe-audit.md).
 - **Captures**: `./tools/visual-captures.sh` renders the demo screens to
   `artifacts/ui-shots/` with the release binary.
 

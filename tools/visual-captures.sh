@@ -14,9 +14,10 @@ mkdir -p "$out"
 
 views=(
   home library library-grid mygames mygames-grid store detail detail-activity
-  detail-launch detail-notes detail-log detail-news detail-saves downloads
-  wrapped palette add edit picker settings settings-defaults settings-ingame
-  settings-saves settings-stores settings-stats settings-disk settings-about
+  detail-launch detail-notes detail-log detail-news detail-saves detail-ach
+  detail-shots detail-mods downloads wrapped palette add edit picker
+  provider-login settings settings-defaults settings-ingame settings-saves
+  settings-stores settings-stats settings-disk settings-about
 )
 for view in "${views[@]}"; do
   "$binary" --render "$view" "$out/$view.png" >/dev/null

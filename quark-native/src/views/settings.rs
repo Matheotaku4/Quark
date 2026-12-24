@@ -11,6 +11,7 @@ use crate::theme::theme_ids;
 use crate::ui::{ButtonStyle, Ui};
 use quark::config::{self, StartPage};
 use quark::diagnostics::DoctorReport;
+use quark::providers::model::Provider;
 use quark::providers::tools::ManagedToolId;
 
 const CTL_W: f32 = 280.0;
@@ -1022,40 +1023,6 @@ fn tab_ingame(ui: &mut Ui, app: &mut App, area: Rect) {
     );
     y += 168.0 + 20.0;
 
-    let mut notify_session = app.library.settings.notify_session_done;
-    let (h, changed) = row_toggle(
-        ui,
-        x,
-        y,
-        width,
-        "settings.notifySession",
-        tr("settings.notifySession"),
-        "",
-        &mut notify_session,
-    );
-    if changed {
-        app.library.settings.notify_session_done = notify_session;
-        app.mark_dirty();
-    }
-    y += h;
-
-    let mut notify_summary = app.library.settings.notify_save_summary;
-    let (h, changed) = row_toggle(
-        ui,
-        x,
-        y,
-        width,
-        "settings.saveSummary",
-        tr("settings.saveSummary"),
-        tr("settings.saveSummaryHint"),
-        &mut notify_summary,
-    );
-    if changed {
-        app.library.settings.notify_save_summary = notify_summary;
-        app.mark_dirty();
-    }
-    y += h;
-
     ui.end_scroll(area, content_h.max(y - top + 20.0), app.scroll_settings);
 }
 
@@ -1182,83 +1149,6 @@ fn tab_saves(ui: &mut Ui, app: &mut App, area: Rect) {
     );
     y += 64.0 + 16.0;
 
-    // Instantanés conservés.
-    let mut keep = app.library.settings.snapshot_keep as f32;
-    let (h, changed) = row_slider(
-        ui,
-        x,
-        y,
-        width,
-        "settings.snapshotKeep",
-        tr("settings.snapshotKeep"),
-        "",
-        &mut keep,
-        1.0,
-        50.0,
-        1.0,
-        "",
-    );
-    if changed {
-        app.library.settings.snapshot_keep = keep.round() as u32;
-        app.mark_dirty();
-    }
-    y += h;
-
-    let mut max_age = app.library.settings.snapshot_max_age_days as f32;
-    let (h, changed) = row_slider(
-        ui,
-        x,
-        y,
-        width,
-        "settings.snapshotAge",
-        tr("settings.snapshotAge"),
-        "",
-        &mut max_age,
-        1.0,
-        365.0,
-        1.0,
-        " j",
-    );
-    if changed {
-        app.library.settings.snapshot_max_age_days = max_age.round() as u32;
-        app.mark_dirty();
-    }
-    y += h;
-
-    let mut summary = app.library.settings.notify_save_summary;
-    let (h, changed) = row_toggle(
-        ui,
-        x,
-        y,
-        width,
-        "settings.saveSummary",
-        tr("settings.saveSummary"),
-        tr("settings.saveSummaryHint"),
-        &mut summary,
-    );
-    if changed {
-        app.library.settings.notify_save_summary = summary;
-        app.mark_dirty();
-    }
-    y += h;
-
-    let mut cloud = app.library.settings.cloud_saves;
-    let (h, changed) = row_toggle(
-        ui,
-        x,
-        y,
-        width,
-        "settings.cloudSaves",
-        tr("settings.cloudSaves"),
-        tr("settings.cloudSavesHint"),
-        &mut cloud,
-    );
-    if changed {
-        app.library.settings.cloud_saves = cloud;
-        app.mark_dirty();
-    }
-    y += h;
-
     ui.paragraph(
         tr("gs.savesLocalHint"),
         x,
@@ -1291,9 +1181,9 @@ fn tab_stores(ui: &mut Ui, app: &mut App, area: Rect) {
         .as_deref()
         .is_some_and(|key| !key.trim().is_empty());
     let rows = [
-        ("Epic Games", epic_ok, "mygames.epicHint"),
-        ("GOG", gog_ok, "mygames.gogHint"),
-        ("itch.io", itch_ok, "mygames.itchHint"),
+        (Provider::Epic, "Epic Games", epic_ok, "mygames.epicHint"),
+        (Provider::Gog, "GOG", gog_ok, "mygames.gogHint"),
+        (Provider::Itch, "itch.io", itch_ok, "mygames.itchHint"),
     ];
     let content_h = 880.0;
     let top = ui.begin_scroll("settings.stores", area, content_h, &mut app.scroll_settings);
@@ -1310,7 +1200,7 @@ fn tab_stores(ui: &mut Ui, app: &mut App, area: Rect) {
         theme.text_dim,
     );
     y += 34.0;
-    for (name, connected, hint_key) in rows {
+    for (provider, name, connected, hint_key) in rows {
         let rect = Rect::new(x, y, width, 66.0);
         card(ui, rect, 13.0);
         icon(
@@ -1331,15 +1221,6 @@ fn tab_stores(ui: &mut Ui, app: &mut App, area: Rect) {
             Weight::Bold,
             theme.text,
         );
-        let hint = tr(hint_key);
-        ui.text_ellipsis(
-            Rect::new(rect.x + 46.0, rect.y + 34.0, rect.w - 180.0, 18.0),
-            0.0,
-            hint,
-            11.0,
-            Weight::Regular,
-            theme.text_dim,
-        );
         let label = if connected {
             tr("settings.connected")
         } else {
@@ -1357,6 +1238,46 @@ fn tab_stores(ui: &mut Ui, app: &mut App, area: Rect) {
                 theme.text_faint
             },
         );
+        let action_label = if connected {
+            tr("pv.disconnect")
+        } else {
+            tr("pv.connect")
+        };
+        let action_w = (ui.measure(action_label, 14.0, Weight::Medium) + 28.0).max(100.0);
+        let action_rect = Rect::new(
+            rect.right() - badge_w - 14.0 - 8.0 - action_w,
+            rect.y + 17.0,
+            action_w,
+            32.0,
+        );
+        let hint = tr(hint_key);
+        let hint_w = (action_rect.x - 10.0 - (rect.x + 46.0)).max(80.0);
+        ui.text_ellipsis(
+            Rect::new(rect.x + 46.0, rect.y + 34.0, hint_w, 18.0),
+            0.0,
+            hint,
+            11.0,
+            Weight::Regular,
+            theme.text_dim,
+        );
+        let slug = crate::backend::provider_slug(provider);
+        if connected {
+            if ui.button(
+                &format!("settings.store.disconnect.{slug}"),
+                action_rect,
+                action_label,
+                ButtonStyle::Secondary,
+            ) {
+                app.request_provider_disconnect(provider);
+            }
+        } else if ui.button(
+            &format!("settings.store.connect.{slug}"),
+            action_rect,
+            action_label,
+            ButtonStyle::Primary,
+        ) {
+            app.open_provider_login(provider);
+        }
         y += 74.0;
     }
     y += 10.0;
@@ -1367,6 +1288,7 @@ fn tab_stores(ui: &mut Ui, app: &mut App, area: Rect) {
     for tool in ManagedToolId::ALL {
         let path = tool.installed_path();
         let installed = path.is_file();
+        let busy = app.tool_busy.contains(&tool);
         let rect = Rect::new(x, y, width, 64.0);
         card(ui, rect, 13.0);
         icon(
@@ -1392,19 +1314,6 @@ fn tab_stores(ui: &mut Ui, app: &mut App, area: Rect) {
             Weight::Bold,
             theme.text,
         );
-        let path_label = if installed {
-            path.display().to_string()
-        } else {
-            tr("settings.toolMissing").to_string()
-        };
-        ui.text_ellipsis(
-            Rect::new(rect.x + 44.0, rect.y + 32.0, rect.w - 200.0, 18.0),
-            0.0,
-            &path_label,
-            11.0,
-            Weight::Regular,
-            theme.text_dim,
-        );
         let badge = if installed {
             tr("settings.found")
         } else {
@@ -1421,6 +1330,55 @@ fn tab_stores(ui: &mut Ui, app: &mut App, area: Rect) {
             } else {
                 theme.warning
             },
+        );
+        let mut reserved = badge_w + 24.0;
+        if !installed {
+            let install_label = tr("pv.installTool");
+            let install_w = (ui.measure(install_label, 14.0, Weight::Medium) + 28.0).max(100.0);
+            let install_rect = Rect::new(
+                rect.right() - badge_w - 14.0 - 8.0 - install_w,
+                rect.y + 16.0,
+                install_w,
+                32.0,
+            );
+            reserved = badge_w + 14.0 + 8.0 + install_w + 12.0;
+            if busy {
+                ui.spinner(
+                    Rect::new(
+                        install_rect.center_x() - 11.0,
+                        install_rect.center_y() - 11.0,
+                        22.0,
+                        22.0,
+                    ),
+                    theme.accent,
+                );
+                ui.tooltip(
+                    &format!("settings.tool.busy.{}", tool.label()),
+                    install_rect,
+                    tr("pv.toolInstalling"),
+                );
+            } else if ui.button(
+                &format!("settings.tool.{}", tool.label()),
+                install_rect,
+                install_label,
+                ButtonStyle::Primary,
+            ) {
+                app.install_tool(tool);
+            }
+        }
+        let path_label = if installed {
+            path.display().to_string()
+        } else {
+            tr("settings.toolMissing").to_string()
+        };
+        let text_w = (rect.w - reserved - 44.0).max(80.0);
+        ui.text_ellipsis(
+            Rect::new(rect.x + 44.0, rect.y + 32.0, text_w, 18.0),
+            0.0,
+            &path_label,
+            11.0,
+            Weight::Regular,
+            theme.text_dim,
         );
         y += 72.0;
     }

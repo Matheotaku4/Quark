@@ -11,8 +11,10 @@ cargo build --release --locked
 ./target/release/quark-native --demo
 ```
 
-Requirements: Rust 1.89 or newer, a C compiler (for `ring`) and an X11 session
-at runtime. No WebKitGTK, GTK, Node or X11 development headers are needed.
+Requirements: Rust 1.89 or newer, a C compiler (for `ring`) and a Wayland or
+X11 session at runtime. No WebKitGTK, GTK, Node, Wayland or X11 development
+headers are needed. Wayland keyboards use the system `libxkbcommon.so.0` at
+runtime; without it Quark falls back to X11.
 
 ## Checks
 

@@ -1,10 +1,13 @@
 //! Coquille de l'application : barre supérieure, navigation, vues et calques.
 
+pub mod achievements;
+pub mod captures;
 pub mod detail;
 pub mod downloads;
 pub mod home;
 pub mod library;
 pub mod modals;
+pub mod mods;
 pub mod mygames;
 pub mod settings;
 pub mod store;

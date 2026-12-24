@@ -610,7 +610,9 @@ impl Canvas {
     }
 
     /// Pixels au format X11 ZPixmap 32 bits (BGRX sur une machine little-endian).
-    pub fn x11_pixels(&self) -> Vec<u8> {
+    /// Pixels BGRX 32 bits (XRGB8888 little-endian) pour X11 `PutImage` et
+    /// les tampons Wayland `wl_shm`.
+    pub fn bgrx_pixels(&self) -> Vec<u8> {
         let data = self.pixmap.data();
         let mut out = Vec::with_capacity(data.len());
         for chunk in data.as_chunks::<4>().0 {
