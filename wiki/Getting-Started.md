@@ -89,7 +89,8 @@ use the **Launch** tab.
 ## A useful first launch
 
 1. Open **Settings → Game defaults**: choose the default Proton runtime and the
-   installation folder proposed for Epic/GOG, and check the screenshot shortcut.
+   installation folder proposed for Epic/GOG. In **Settings → In game**, check
+   the FPS overlay and the screenshot shortcut.
 2. Install Ludusavi from **Settings → Stores & tools** and choose a central
    save folder in **Settings → Saves** if you want automatic backups.
 3. Add at least one game and launch it. The first Proton prefix can take several
@@ -107,8 +108,9 @@ beginning:
 - **Extensions**: opt-in manifests for multi-site search.
 - **Game defaults**: global values copied into a game when it is added. Changing
   a default later does not modify existing games; a game can reset a field to
-  the current default from its settings dialog. This page also holds
-  screenshots, notifications and cloud saves.
+  the current default from its settings dialog.
+- **In game**: FPS overlay, screenshot shortcut, desktop notifications and
+  cloud saves.
 - **Stores & tools**: accounts, synchronization, gogdl and Ludusavi.
 - **Saves**: the central Ludusavi folder and backup status.
 

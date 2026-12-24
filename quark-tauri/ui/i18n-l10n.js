@@ -264,7 +264,6 @@ const L10N = {
   "Shows or hides the counter while playing (F8 by default).": ["Muestra u oculta el contador durante la partida (F8 por defecto).", "Zeigt den Zähler während des Spiels an oder blendet ihn aus (standardmäßig F8).", "Mostra ou oculta o contador durante a partida (F8 por padrão).", "Показывает или скрывает счётчик во время игры (по умолчанию F8)."],
   "16 px = Steam counter size.": ["16 px = tamaño del contador de Steam.", "16 px = Größe des Steam-Zählers.", "16 px = tamanho do contador da Steam.", "16 px = размер счётчика Steam."],
   "Hex format, for example #00ff00.": ["Formato hexadecimal, por ejemplo #00ff00.", "Hexadezimalformat, zum Beispiel #00ff00.", "Formato hexadecimal, por exemplo #00ff00.", "Шестнадцатеричный формат, например #00ff00."],
-  "0% = no background, like Steam.": ["0 % = sin fondo, como Steam.", "0 % = kein Hintergrund, wie bei Steam.", "0 % = sem fundo, como a Steam.", "0 % = без фона, как в Steam."],
   "MangoHud defaults": ["Valores por defecto de MangoHud", "MangoHud-Standardwerte", "Valores predefinidos do MangoHud", "Значения MangoHud по умолчанию"],
   "Change": ["Cambiar", "Ändern", "Alterar", "Изменить"],
   "Downloads": ["Descargas", "Downloads", "Transferências", "Загрузки"],

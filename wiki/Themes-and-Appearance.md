@@ -12,8 +12,9 @@ active page is outlined with the accent colour, and each section is separated
 by a title and a rule. The **×** button in the top right closes settings.
 Content scrolls independently of the navigation.
 
-The pages are: **General**, **Game defaults**, **Artwork**, **Saves**,
-**Stores & tools**, **Extensions**, **Statistics**, **Disk** and **About**. The
+The pages are: **General**, **Game defaults**, **In game**, **Artwork**,
+**Saves**, **Stores & tools**, **Extensions**, **Statistics**, **Disk** and
+**About**. The
 [Settings](Settings) page describes each one.
 
 ## Interface language
@@ -106,7 +107,7 @@ the icon instead of quitting. Left-clicking the icon toggles the window: it open
 Quark when the window is closed or minimised, and closes it back to the icon when
 it is already visible. Right-click opens the menu and closes the application. Desktop notifications can also
 announce the end of an installation, a save backup or a game session. These
-settings are in **General** and **Game defaults**.
+settings are in **General** and **In game**.
 
 The icon uses StatusNotifierItem. KDE, Cinnamon and Xfce support it natively;
 GNOME needs the AppIndicator extension. On environments without a notification

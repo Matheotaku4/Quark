@@ -13,11 +13,16 @@ test("l'overlay FPS est actif par défaut, de la taille de Steam, basculé par F
   assert.match(settings, /enabled: true/);
   assert.match(settings, /toggle_key: "F8"\.to_string\(\)/);
   assert.match(settings, /font_size: 16/);
-  assert.match(settings, /background_alpha: 0/);
   for (const position of ["top-left", "top-center", "top-right", "middle-left", "middle-right", "bottom-left", "bottom-center", "bottom-right"]) {
     assert.ok(settings.includes(`"${position}"`), `position absente : ${position}`);
   }
-  assert.match(settings, /fps_only,position=\{\},font_size=\{\},text_color=\{\},background_alpha=\{:.2\}/);
+  assert.doesNotMatch(settings, /fps_only,position=/);
+  assert.match(settings, /fps,legacy_layout=0,frametime=0,hud_compact=1,table_columns=\{table_columns\},width=\{width\}/);
+  assert.match(settings, /table_columns=\{table_columns\}/);
+  assert.match(settings, /fps_text=\\u\{a0\}/);
+  assert.match(settings, /hide_fps_superscript=1/);
+  assert.match(settings, /background_alpha=0\.00/);
+  assert.match(settings, /offset_x=\{offset_x\}/);
   assert.match(fps, /toggle_hud=/);
   assert.match(fps, /autostart_log=1/);
   assert.match(fps, /log_interval=\{LOG_INTERVAL_MS\}/);
@@ -98,7 +103,7 @@ test("les réglages proposent une carte Overlay FPS complète", () => {
   assert.match(settings, /selk\("fps_overlay\.position"/);
   assert.match(settings, /rangek\("fps_overlay\.font_size", [^\n]*8, 72, 1/);
   assert.match(settings, /textk\("fps_overlay\.color"/);
-  assert.match(settings, /rangek\("fps_overlay\.background_alpha", [^\n]*0, 100, 5/);
+  assert.doesNotMatch(settings, /fps_overlay\.background_alpha/);
   assert.match(settings, /\["middle-left", L\("Milieu gauche", "Middle left"\)\]/);
   assert.match(settings, /\["middle-right", L\("Milieu droite", "Middle right"\)\]/);
   assert.match(settings, /overlay fps compteur counter/);

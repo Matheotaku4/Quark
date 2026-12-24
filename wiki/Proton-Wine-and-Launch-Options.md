@@ -132,17 +132,24 @@ not use the checkbox and use a custom gamescope wrapper.
 
 ### FPS overlay
 
-The global **FPS overlay** (Settings → Game defaults → FPS overlay) is enabled
+The global **FPS overlay** (Settings → In game → FPS overlay) is enabled
 by default. It relies on MangoHud's implicit Vulkan layer, so it covers Windows
 games through Proton/umu and native Vulkan games; native OpenGL and wined3d
 games need the `mangohud` wrapper, which Quark does not add automatically. For
 games launched by Quark it adds `MANGOHUD=1` and a dedicated
-`MANGOHUD_CONFIG` with `fps_only`, `position`, `font_size` (16 by default),
-`text_color`, `background_alpha`, `text_outline`, `toggle_hud=F8` and logging
-keys (`output_folder`, `autostart_log=1`, `log_interval=1000`). MangoHud
-writes a temporary CSV log in `~/.local/share/quark/fps-logs/<game>/`; when
-the session ends Quark stores the average FPS on the session, deletes the raw
-logs and shows **Average FPS** in the game's Overview.
+`MANGOHUD_CONFIG` with `fps`, `legacy_layout=0`, `frametime=0`,
+`hud_compact=1`, `table_columns` (2 for the centre anchors, 1 elsewhere),
+`width=16384`, `position`, `font_size` (16 by default), `text_color`,
+`engine_color`, `background_alpha=0.00`, `text_outline`, `offset_x`,
+`offset_y`, `toggle_hud=F8`, `fps_text` (a non-breaking space) and
+`hide_fps_superscript=1`, plus logging keys (`output_folder`,
+`autostart_log=1`, `log_interval=1000`). The wide window and `offset_x` place
+MangoHud's red logging dot off-screen, so it never covers the last digits;
+session logging stays active for FPS averages. The overlay has no background
+opacity setting. MangoHud writes a temporary CSV log in
+`~/.local/share/quark/fps-logs/<game>/`; when the session ends Quark stores the
+average FPS on the session, deletes the raw logs and shows **Average FPS** in
+the game's Overview.
 
 - If the game has its own **MangoHud** checkbox or launch-profile options, they
   keep control of the HUD; only the logging keys are appended so average FPS
@@ -189,7 +196,7 @@ are case-sensitive. Do not wrap values in quotes inside Quark fields.
 | `PROTON_USE_WINED3D` | `1` | Replaces DXVK with wined3d (OpenGL). Fallback compatibility, usually slower. |
 | `WINE_FULLSCREEN_FSR` | `1` | Enables Wine's FSR upscaling for compatible fullscreen games. |
 | `WINE_FULLSCREEN_FSR_STRENGTH` | `2` | FSR sharpness from 0 (max) to 5 (min). |
-| `MANGOHUD_CONFIG` | `fps_only` | MangoHud options when `MANGOHUD=1` is active. Quark's overlay also adds `position`, `font_size`, `text_color`, `background_alpha`, `toggle_hud` and logging keys. |
+| `MANGOHUD_CONFIG` | `fps` | MangoHud options when `MANGOHUD=1` is active. Quark's overlay also adds layout, position, font size, colour, offsets, toggle key and logging keys. |
 | `mesa_glthread` | `true` | Enables Mesa OpenGL threading for OpenGL/wined3d games. |
 | `__GL_SHADER_DISK_CACHE` | `1` | NVIDIA shader cache on disk. |
 | `__GL_SHADER_DISK_CACHE_SKIP_CLEANUP` | `1` | Avoids cleaning the NVIDIA cache; useful for games with long shader compilation. |

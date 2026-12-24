@@ -3,6 +3,30 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [3.7.4] - 2026-12-24
+
+Version de fonctionnalités : overlay FPS sans point rouge et réglages en jeu
+regroupés dans un onglet dédié.
+
+### Overlay FPS
+
+- **Point rouge de journalisation masqué.** MangoHud dessine un point rouge
+  dès que la journalisation est active, et il recouvrait les derniers chiffres
+  du compteur. L'overlay utilise maintenant une fenêtre MangoHud large et des
+  décalages par position pour garder ce point hors écran, sans désactiver la
+  journalisation : les FPS moyens restent calculés.
+- **Opacité du fond retirée.** Un fond opaque aurait couvert tout l'écran avec
+  la fenêtre large ; le compteur reste sans fond, comme celui de Steam.
+- **Compatibilité.** Les huit positions, la taille de police (8 à 72 px), la
+  couleur et la touche F8 sont conservées. Les configurations existantes
+  restent lisibles ; l'ancien champ d'opacité du fond de l'overlay est ignoré.
+
+### Réglages
+
+- **Nouvel onglet In game.** Les cartes Overlay FPS, Captures d'écran,
+  Notifications et Sauvegardes cloud quittent Valeurs par défaut pour
+  l'onglet In game des paramètres globaux, avec la recherche de réglages.
+
 ## [3.7.3] - 2026-12-24
 
 Version de maintenance : fiabilité des sauvegardes, des archives, des mises à

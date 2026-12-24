@@ -720,9 +720,9 @@ fn resolve_with_extra(
     }
 
     // Overlay FPS Quark : actif par défaut, il ajoute un petit compteur FPS
-    // (MangoHud `fps_only`) et journalise la session pour les FPS moyens. Les
-    // options MangoHud propres au jeu gardent la main sur l'affichage ; des
-    // variables MANGOHUD* saisies par l'utilisateur ne sont jamais écrasées.
+    // et journalise la session pour les FPS moyens. Les options MangoHud
+    // propres au jeu gardent la main sur l'affichage ; des variables
+    // MANGOHUD* saisies par l'utilisateur ne sont jamais écrasées.
     if settings.fps_overlay.enabled {
         let user_mangohud = game.env.iter().any(|var| {
             var.is_valid()
@@ -1335,7 +1335,8 @@ mod tests {
         let resolu = resolve_with(&game, &Settings::default(), &[], Tools::default()).unwrap();
         assert_eq!(valeur(&resolu.spec.env, "MANGOHUD").as_deref(), Some("1"));
         let config = valeur(&resolu.spec.env, "MANGOHUD_CONFIG").unwrap_or_default();
-        assert!(config.starts_with("fps_only,"), "{config}");
+        assert!(config.starts_with("fps,"), "{config}");
+        assert!(!config.contains("fps_only"), "{config}");
         assert!(config.contains("font_size=16"), "{config}");
         assert!(config.contains("toggle_hud=F8"), "{config}");
         assert!(config.contains("autostart_log=1"), "{config}");

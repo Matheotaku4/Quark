@@ -503,6 +503,13 @@ impl<'de> Deserialize<'de> for WineSync {
 /// Quark (sauf si le jeu a ses propres options MangoHud ou des variables
 /// `MANGOHUD*` personnalisées). Les valeurs par défaut reprennent la taille
 /// du compteur FPS de Steam (16 px) et la touche F8.
+///
+/// MangoHud dessine un point rouge en haut à droite de sa fenêtre dès que la
+/// journalisation est active (nécessaire aux FPS moyens). Pour que ce point
+/// reste hors écran sans supprimer la journalisation, la fenêtre est très
+/// large et le compteur est placé avec `offset_x` (voir
+/// [`FpsOverlayOptions::mangohud_config`]). Le fond est toujours transparent :
+/// avec une fenêtre large, un fond opaque couvrirait tout l'écran.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FpsOverlayOptions {
@@ -515,8 +522,6 @@ pub struct FpsOverlayOptions {
     pub font_size: u32,
     /// Couleur hexadécimale `#RRGGBB`.
     pub color: String,
-    /// Opacité du fond, de 0 à 100 % (0 = sans fond, comme Steam).
-    pub background_alpha: u32,
 }
 
 impl Default for FpsOverlayOptions {
@@ -527,7 +532,6 @@ impl Default for FpsOverlayOptions {
             position: "top-left".to_string(),
             font_size: 16,
             color: "#00ff00".to_string(),
-            background_alpha: 0,
         }
     }
 }
@@ -586,20 +590,41 @@ impl FpsOverlayOptions {
         }
     }
 
-    pub fn background_alpha(&self) -> f32 {
-        self.background_alpha.min(100) as f32 / 100.0
+    /// Largeur virtuelle de la fenêtre MangoHud. Assez grande pour que le
+    /// point rouge de journalisation (`x + largeur - 15`) sorte de l'écran
+    /// jusqu'en 8K, sans dépendre de la résolution du jeu.
+    const HUD_WIDTH: u32 = 16384;
+
+    /// Avance d'un chiffre dans la police Unispace de MangoHud : 611/1200 de
+    /// la taille de police, arrondie au pixel supérieur.
+    fn digit_advance(font_size: u32) -> u32 {
+        (611 * font_size).div_ceil(1200)
     }
 
     /// Configuration MangoHud du compteur : uniquement les FPS, sans les
     /// autres mesures d'un HUD complet.
+    ///
+    /// `table_columns=2` pour les ancres du centre (les chiffres commencent
+    /// au centre, seule position que MangoHud sait centrer sans connaître la
+    /// largeur de l'écran) et `table_columns=1` ailleurs. Les ancres de
+    /// droite reculent la fenêtre de `HUD_WIDTH - largeur du bloc` pour que
+    /// le compteur reste à sa place, point rouge hors écran.
     pub fn mangohud_config(&self) -> String {
+        let position = self.position();
+        let font_size = self.font_size();
+        let advance = Self::digit_advance(font_size);
+        let (table_columns, offset_x) = match position {
+            "top-center" | "bottom-center" => (2, 0),
+            "top-right" | "middle-right" | "bottom-right" => {
+                (1, Self::HUD_WIDTH - (4 * advance + 15))
+            }
+            _ => (1, 15),
+        };
+        let color = self.color();
         format!(
-            "fps_only,position={},font_size={},text_color={},background_alpha={:.2},text_outline,text_outline_color=000000,toggle_hud={}",
-            self.position(),
-            self.font_size(),
-            self.color(),
-            self.background_alpha(),
-            self.toggle_key()
+            "fps,legacy_layout=0,frametime=0,hud_compact=1,table_columns={table_columns},width={width},position={position},font_size={font_size},text_color={color},engine_color={color},background_alpha=0.00,text_outline,text_outline_color=000000,offset_x={offset_x},offset_y=0,toggle_hud={key},fps_text=\u{a0},hide_fps_superscript=1",
+            width = Self::HUD_WIDTH,
+            key = self.toggle_key(),
         )
     }
 }

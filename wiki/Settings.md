@@ -47,18 +47,31 @@ that match the current default are marked **Hérité**.
 - **Anti-cheat**: BattlEye and EasyAntiCheat, two independent options.
 - **Launch options**: GameMode, MangoHud, gamescope, PRIME, wrapper,
   pre-launch script, PROTON_LOG, umu.
+- **Environment variables**: format `NAME=value`. A new game receives a copy of
+  this list; editing it later does not change existing games. A game can reset
+  its own list to the current default from its settings dialog.
+
+Detected runtimes and their count are shown on this page, with **Detect again**.
+Only builds installed from the Proton manager are listed. Open it with the
+wine-glass button left of the view switcher, or read
+[Proton, Wine and options](Proton-Wine-and-Launch-Options) for what each option
+and variable does.
+
+## In game
+
+Settings applied while a game is running:
+
 - **FPS overlay**: enabled by default for games launched by Quark when the
   `mangohud` package is installed. It uses MangoHud's implicit Vulkan layer
   (Proton/umu and native Vulkan games; native OpenGL and wined3d need the
   `mangohud` wrapper). The counter is FPS-only, 16 px (Steam's counter size),
-  green, without background, top-left, and toggles with F8.
-  Change the toggle key (`F8`, `Shift_L+F8`…), position (eight anchors), font
-  size (8–72 px), hex color and background opacity (0–100 %). Per-game MangoHud
-  options keep their HUD and manual `MANGOHUD` / `MANGOHUD_CONFIG` variables are
-  never overwritten. FPS averages appear in each game's **Overview**.
-- **Environment variables**: format `NAME=value`. A new game receives a copy of
-  this list; editing it later does not change existing games. A game can reset
-  its own list to the current default from its settings dialog.
+  green, without background, top-left, and toggles with F8. Change the toggle
+  key (`F8`, `Shift_L+F8`…), position (eight anchors), font size (8–72 px) and
+  hex color. The counter has no background; MangoHud's red logging dot stays
+  off-screen, which keeps the session logging used by FPS averages. Per-game
+  MangoHud options keep their HUD and manual `MANGOHUD` / `MANGOHUD_CONFIG`
+  variables are never overwritten. FPS averages appear in each game's
+  **Overview**.
 - **Screenshots**: choose the global shortcut used to capture the active game;
   the default is `F12`. The captures appear in the game's **Screenshots** tab
   and are stored by game id. See [Library and views](Library-and-Views).
@@ -67,12 +80,6 @@ that match the current default are marked **Hérité**.
   Quark window is focused.
 - **Cloud saves**: Epic/GOG synchronization after installation, before launch
   (download only, 45 seconds) and on exit.
-
-Detected runtimes and their count are shown on this page, with **Detect again**.
-Only builds installed from the Proton manager are listed. Open it with the
-wine-glass button left of the view switcher, or read
-[Proton, Wine and options](Proton-Wine-and-Launch-Options) for what each option
-and variable does.
 
 ## Artwork
 
@@ -101,7 +108,7 @@ local file.
   the GOG or Epic cloud folder, with detection and conflict choices.
 - **Restore**: choose a game, load its backups, preview the files and restore
   the selected one after confirmation.
-- **Cloud saves**: Epic/GOG synchronization is enabled on the **Game defaults** page.
+- **Cloud saves**: Epic/GOG synchronization is enabled on the **In game** page.
   The cloud card of a store game also shows a local sync journal and local
   snapshots that can be restored in one click, with a safety snapshot first.
 - **Snapshot retention**: **Save snapshots kept per game** (default 20) and
