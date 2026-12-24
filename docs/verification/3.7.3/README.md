@@ -18,7 +18,7 @@ héritée bloquée sans écriture ni déplacement de secrets, publication des
 instantanés par préparation puis renommage atomique, refus des instantanés non
 vérifiés, bornage des images distantes, préservation des sessions encore
 vivantes, identité des groupes de processus et mise à jour des preuves.
-Aucune publication, aucun push et aucun tag n'ont été effectués.
+Au moment de l'audit et des contrôles locaux, aucune publication, aucun push et aucun tag n'avaient été effectués ; la publication a été faite ensuite, sur demande explicite du mainteneur.
 
 ## Changements couverts
 
@@ -149,7 +149,8 @@ dans une version dédiée, avec les tests déplacés dans le même changement.
 | `./tools/check-version.sh` | vert (`Version alignée : 3.7.3`) |
 | `./tools/check-flatpak.sh` | vert après épinglage du manifeste sur le commit de préparation ; `desktop-file-validate`, `appstreamcli` et `flatpak-builder-lint` absents localement |
 | Build de production Tauri (`cargo build --release --locked --manifest-path quark-tauri/Cargo.toml`) | vert en 3 min 00 s après les corrections d'audit ; binaire `--version` → `Quark 3.7.3` |
-| CI GitHub Actions | non relancée depuis ce conteneur (pas de push) ; le workflow `flatpak` vérifie les outils Flatpak absents localement |
+| CI GitHub Actions sur `5859315` (commit tagué) | Rust, flatpak, visual, perf, wiki et pages verts (runs `51569392434`, `51569392442`, `51569392493`, `51569392466`, `51569392680`, `51569392498`) |
+| Release GitHub sur `v3.7.3` | run `51571042221` vert : jobs `test` et `build` réussis (compilation, AppImage, `.deb`, Flatpak, signatures, publication) |
 
 ## Mesures de référence (avant/après)
 
@@ -177,7 +178,7 @@ fournie.
 
 - **Outils Flatpak absents localement** : `desktop-file-validate`,
   `appstreamcli`, `flatpak-builder-lint` et la construction Flatpak complète
-  sont réalisés par le workflow CI `flatpak` (non exécuté ici).
+  sont réalisés par le workflow CI `flatpak`, vert sur `5859315` (run `51569392442`).
 - **Réseau et services réels** : les tests réseau utilisent un serveur HTTP
   local et des réponses simulées ; aucun compte Epic, GOG ou itch.io réel n'a
   été utilisé. Le test GOG utilise le vrai binaire gogdl avec un faux serveur
@@ -185,10 +186,11 @@ fournie.
 - **Systèmes** : pas de test sur SteamOS/Deck, Wayland/X11 réel, autre
   distribution ou vrai jeu ; les chemins `/proc` propres à Linux sont testés
   sur ce conteneur.
-- **AUR** : `packaging/aur/quark-bin/PKGBUILD` et `.SRCINFO` ont la version
-  3.7.3 mais les sommes `sha256sums` restent celles de 3.7.2 tant que
-  l'archive 3.7.3 n'est pas construite par la release ; à mettre à jour après
-  la publication (le paquet n'est pas encore publié sur l'AUR).
+- **AUR** : `packaging/aur/quark-bin/PKGBUILD` et `.SRCINFO` portent la version
+  3.7.3 et les sommes de l'archive publiée
+  (`9cc4a287be42c486433b071e6e9a56f2e8b9c7e97a3212dc4e5b9ae6a2e2552a`) et de
+  `LICENSE`, mises à jour par `tools/update-aur-checksums.sh 3.7.3` (le paquet
+  n'est pas encore publié sur l'AUR).
 - **Audit** : un seul audit indépendant a été fait pour ce message ; il ne
   remplace pas un audit de sécurité externe.
 - **Fusion Epic** : `sync_epic_result` puis `merge_provider_sync` appliquent
@@ -225,17 +227,23 @@ fournie.
 | Audit indépendant unique et corrections | RÉSOLU | rapport d'audit de ce message, corrections revérifiées |
 | Outils Flatpak locaux (`desktop-file-validate`, `appstreamcli`, `flatpak-builder-lint`) | BLOQUÉ | absents du conteneur ; exécutés par le workflow CI `flatpak` |
 | Test sur SteamOS/Deck, Wayland/X11 réel, vrai jeu, autre distribution | À FAIRE | hors périmètre du conteneur, à faire avant annonce si nécessaire |
-| Push, tag `v3.7.3`, release GitHub, publication AUR | À FAIRE | non autorisés sans demande explicite ; commandes ci-dessous |
-| Sommes AUR de l'archive 3.7.3 | À FAIRE | après construction de la release : mettre à jour `sha256sums` et `.SRCINFO` |
+| Push de `main`, tag `v3.7.3`, release GitHub | RÉSOLU | `main` poussé jusqu'à `5859315` ; CI verte ; tag `v3.7.3` poussé ; release publiée le 2026-12-24 à 11:22:48 UTC avec 12 assets |
+| Publication du paquet sur l'AUR | À FAIRE | `quark-bin` n'est pas encore publié sur l'AUR ; `PKGBUILD` et `.SRCINFO` prêts dans `packaging/aur/quark-bin/` |
+| Sommes AUR de l'archive 3.7.3 | RÉSOLU | `tools/update-aur-checksums.sh 3.7.3` ; archive `9cc4a287be42c486433b071e6e9a56f2e8b9c7e97a3212dc4e5b9ae6a2e2552a`, `LICENSE` `a6efc91b3311f091838d344baac14cfb9ee46d46f17ac622f190f757e2e3a88b` ; `tools/check-version.sh` vert |
 
-## Préparation de la publication (à faire par le mainteneur)
+## Contrôles après publication
 
-1. Lire `docs/release-notes.md` et vérifier le diff local.
-2. Pousser `main` vers le dépôt distant, par exemple avec `cloud_git` ou
-   `git push origin main`.
-3. Attendre la CI verte sur `main`.
-4. Créer et pousser le tag `v3.7.3` : `git tag v3.7.3 && git push origin v3.7.3`.
-   Le workflow `release.yml` construit l'archive, l'AppImage, le `.deb` et le
-   Flatpak, les signe avec `MINISIGN_SECRET_KEY` et publie la release GitHub.
-5. Télécharger les artefacts, vérifier les sommes et signatures, puis mettre à
-   jour `sha256sums` et `.SRCINFO` dans `packaging/aur/quark-bin/`.
+| Contrôle | Résultat |
+| --- | --- |
+| Workflow `release` sur `v3.7.3` | run `51571042221` vert du 2026-12-24 11:01:20 au 11:22:57 UTC : jobs `test` et `build` réussis (compilation, AppImage, `.deb`, Flatpak, signatures, publication), https://github.com/Matheotaku4/Quark/actions/runs/51571042221 |
+| Release GitHub `v3.7.3` | publiée le 2026-12-24 à 11:22:48 UTC, non brouillon, non pré-release, 12 assets, https://github.com/Matheotaku4/Quark/releases/tag/v3.7.3 |
+| `sha256sum -c *.sha256` | 4/4 OK (archive, AppImage, `.deb`, Flatpak) |
+| Signatures minisign (vérifiées avec `minisign-verify` 0.3.0, même vérification que `quark::update::verify_signature`, et `assets/minisign.pub`) | 4/4 OK |
+| Archive `.tar.gz` extraite, `quark --version` | `Quark 3.7.3` (avec le sysroot local `.quark-toolchain`) |
+| `.deb` : `Package: quark`, `Version: 3.7.3`, `Architecture: amd64` ; binaire extrait `--version` | `Quark 3.7.3` |
+| AppImage (`APPIMAGE_EXTRACT_AND_RUN=1 --version`) | `Quark 3.7.3` |
+| Flatpak | version vérifiée par l'étape `flatpak run io.github.matheotaku4.quark --version` du workflow `release` (`Quark 3.7.3`) ; localement : SHA-256 et signature minisign valides, pas de runtime Flatpak installé |
+| AUR `quark-bin` | `pkgver=3.7.3`, sommes de l'archive publiée (`9cc4a287be42c486433b071e6e9a56f2e8b9c7e97a3212dc4e5b9ae6a2e2552a`) et de `LICENSE` mises à jour par `tools/update-aur-checksums.sh 3.7.3` ; `tools/check-version.sh` vert ; paquet non publié sur l'AUR |
+
+La publication du paquet sur l'AUR reste à faire par le mainteneur : voir
+`packaging/aur/quark-bin/README.md`.
