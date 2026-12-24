@@ -281,6 +281,7 @@ function renderMyGames() {
     <div class="pvhero"><div><span class="pill">${esc(t("pv.mygames"))}</span><h2>${esc(t("pv.title"))}</h2><p>${esc(t("pv.subtitle"))}</p></div>
       <div class="pvactions"><button class="btn sec" data-pv="check-updates">${ic("download")}${esc(t("pv.checkUpdates"))}</button><button class="btn sec" data-pv="accounts">${ic("gear")}${esc(t("pv.accounts"))}</button><button class="btn sec" data-pv="sync-all">${ic("refresh")}${esc(t("pv.syncAll"))}</button></div></div>
     ${data.error ? `<div class="sline err">${esc(data.error)}</div>` : ""}
+    ${(data.warnings || []).map((w) => `<div class="sline warn" data-pv-warning="${esc(w.code || "")}">${esc(w.message || w.code || "")}</div>`).join("")}
     <div class="pvtoolbar">
       <input type="search" id="pv-q" value="${esc(app.pv.q)}" placeholder="${esc(t("pv.search"))}" autocomplete="off">
       <div class="pchips" id="pv-providers">${chips.map(([id, label]) => {
@@ -505,11 +506,21 @@ function providersSettings() {
   const accounts = Array.isArray(data.accounts) ? data.accounts : [];
   const tools = Array.isArray(data.tools) ? data.tools : [];
   const autoImport = !app.cfg || app.cfg.steam_auto_import !== false;
-  return `<div class="card"><h3>${esc(t("pv.accounts"))}</h3><p class="hint">${esc(t("pv.accountsHint"))}</p><div class="accounts col">${accounts.map(accountBadge).join("")}</div></div>
+  const warnings = Array.isArray(data.warnings) ? data.warnings : [];
+  return `${warnings.map((w) => `<div class="sline warn" data-pv-warning="${esc(w.code || "")}">${esc(w.message || w.code || "")}</div>`).join("")}<div class="card"><h3>${esc(t("pv.accounts"))}</h3><p class="hint">${esc(t("pv.accountsHint"))}</p><div class="accounts col">${accounts.map(accountBadge).join("")}</div></div>
     <div class="card"><h3>${esc(t("pv.sync"))}</h3><p class="hint">${esc(t("pv.syncHint"))}</p><div class="chips">${["epic", "gog", "itch"].map((p) => `<button class="chipbtn" data-pv="sync" data-provider="${p}">${ic("refresh")}${esc(PV_LABEL[p])}</button>`).join("")}</div></div>
     <div class="card"><h3>${esc(t("pv.tools"))}</h3><p class="hint">${esc(t("pv.toolsHint"))}</p><div class="tools">${tools.map(toolRow).join("")}${overlayRow()}</div></div>
     <div class="card"><h3>Steam</h3><p class="hint">${esc(t("pv.importSteamHint"))}</p><p class="hint">${esc(t("pv.steamLaunchHint"))}</p><div class="sw" data-s="steam import automatique auto import"><span>${esc(L("Importer automatiquement les nouveaux jeux Steam", "Automatically import new Steam games"))}<small>${esc(L("Désactive-le pour importer seulement avec le bouton Importer. Un jeu retiré de la bibliothèque n'est pas réimporté automatiquement.", "Turn it off to import only with the Import button. A game removed from the library is not imported again automatically."))}</small></span><input type="checkbox" data-k="steam_auto_import" ${autoImport ? "checked" : ""}></div><div class="foot l"><button class="btn" data-pv="steam-import">${ic("down")}${esc(t("pv.importSteam"))}</button></div></div>
     <div class="card"><h3>Mods</h3><p class="hint">${esc(L("Thunderstore et GameBanana fonctionnent sans compte. Nexus Mods demande une clé API personnelle, stockée dans la configuration locale.", "Thunderstore and GameBanana work without an account. Nexus Mods needs a personal API key, stored in the local configuration."))}</p><div class="fl2"><span>${esc(L("Clé API Nexus Mods (facultative)", "Nexus Mods API key (optional)"))}<small>${esc(L("Nécessaire uniquement pour l'onglet Mods via Nexus.", "Only needed for the Mods tab through Nexus."))}</small></span><input type="password" autocomplete="off" spellcheck="false" data-k="nexus_api_key" value="" placeholder="${app.cfg.nexus_api_key_set ? esc(t("secret.configured")) : ""}"></div><button class="btn sec sm" data-nexus-key>Nexus API</button></div>`;
+}
+
+function pvSyncToast(result) {
+  const warnings = result?.warnings || [];
+  if (warnings.length) {
+    toast(t("pv.syncPartial", { detail: warnings.map((w) => w.message || w.code).join(" · ") }), true);
+    return;
+  }
+  toast(t("pv.synced"));
 }
 
 async function providerAction(action, data) {
@@ -519,9 +530,22 @@ async function providerAction(action, data) {
   if (action === "sync-all") return run(async () => {
     app.pv.syncing = "all";
     try {
-      for (const k of ["epic", "gog", "itch"]) { const a = app.pv.data?.accounts.find((x) => x.id === k); if (a?.connected) await invoke("provider_sync", { provider: k }).catch(() => null); }
+      const failed = [];
+      const warned = [];
+      for (const k of ["epic", "gog", "itch"]) {
+        const a = app.pv.data?.accounts.find((x) => x.id === k);
+        if (!a?.connected) continue;
+        try {
+          const result = await invoke("provider_sync", { provider: k });
+          for (const w of result?.warnings || []) warned.push(w.message || w.code || k);
+        } catch (e) {
+          failed.push(`${PV_LABEL[k] || k} : ${String(e)}`);
+        }
+      }
       await providersLoad(true);
-      toast(t("pv.synced"));
+      if (failed.length) toast(t("pv.syncFailed", { detail: failed.join(" · ") }), true);
+      else if (warned.length) toast(t("pv.syncPartial", { detail: [...new Set(warned)].join(" · ") }), true);
+      else toast(t("pv.synced"));
     } finally {
       app.pv.syncing = "";
       if (app.view === "mygames") repaintMyGamesResults(); else if (app.view === "settings" && app.stab === "providers") renderSheetKeepScroll();
@@ -531,9 +555,9 @@ async function providerAction(action, data) {
     app.pv.syncing = p;
     $$('[data-pv="sync"][data-provider]').forEach((button) => { if (!p || button.dataset.provider === p) button.disabled = true; });
     try {
-      await invoke("provider_sync", { provider: p });
+      const result = await invoke("provider_sync", { provider: p });
       await providersLoad(true);
-      toast(t("pv.synced"));
+      pvSyncToast(result);
     } finally {
       app.pv.syncing = "";
       $$('[data-pv="sync"][data-provider]').forEach((button) => { button.disabled = false; });
@@ -614,8 +638,8 @@ function itchKeyModal() {
       await invoke("provider_test_credentials", { provider: "itch", key });
       await invoke("provider_save_credentials", { provider: "itch", key });
       clearCaches();
-      await invoke("provider_sync", { provider: "itch" });
-      closeModal(); await providersLoad(true); renderAll(); toast(t("pv.synced"));
+      const result = await invoke("provider_sync", { provider: "itch" });
+      closeModal(); await providersLoad(true); renderAll(); pvSyncToast(result);
     } catch (e) {
       button.disabled = false; button.textContent = t("x.save");
       toast(String(e), true);

@@ -279,7 +279,7 @@ mod tests {
     #[test]
     #[ignore = "nécessite le réseau Steam"]
     fn le_vrai_jeu_a_une_bande_annonce_et_des_photos() {
-        let media = fetch(&crate::artwork::http(), 292030, "french", "fr").unwrap();
+        let media = fetch(&crate::artwork::http().unwrap(), 292030, "french", "fr").unwrap();
         assert!(!media.trailers.is_empty());
         assert!(!media.screenshots.is_empty());
         assert!(media.trailers[0].video.starts_with("https://"));

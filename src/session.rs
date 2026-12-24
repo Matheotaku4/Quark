@@ -59,8 +59,12 @@ pub struct Session {
     pub stopping: Option<Instant>,
     /// `SIGKILL` déjà envoyé au groupe.
     pub kill_sent: bool,
+    /// Heure de démarrage du chef de groupe (identité anti-réutilisation).
+    pub wrapper_start: Option<u64>,
     /// PID du jeu réel, distinct du wrapper Ludusavi quand il y en a un.
     pub game_pid: Option<i32>,
+    /// Heure de démarrage du jeu réel, quand elle est lisible.
+    pub game_start: Option<u64>,
     /// Le lancement passe par `ludusavi wrap`.
     pub wrapped: bool,
     /// Titre Ludusavi utilisé pour la sauvegarde.
@@ -92,21 +96,207 @@ impl Session {
                 .is_some_and(|since| since.elapsed() >= KILL_AFTER + Duration::from_secs(3))
     }
 
-    /// Le groupe de processus existe-t-il encore ? Le chef peut être mort
+    /// Le groupe de la session existe-t-il encore ? Le chef peut être mort
     /// alors que ses enfants (wrapper, Wine, gamescope) tournent toujours.
+    /// Avec Ludusavi, le jeu réel est dans un groupe `setsid` distinct : les
+    /// deux groupes sont surveillés.
     pub fn group_alive(&self) -> bool {
-        #[cfg(unix)]
-        {
-            // `kill(-pgid, 0)` ne signale rien : il teste le groupe. EPERM
-            // signifie qu'il existe mais appartient à un autre utilisateur.
-            let result = unsafe { libc::kill(-self.pid, 0) };
-            result == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+        let wrapper_alive = crate::process::group_alive(self.pid, self.wrapper_start);
+        let game_alive = self
+            .game_pid
+            .filter(|pid| *pid > 0 && *pid != self.pid)
+            .is_some_and(|pid| crate::process::group_alive(pid, self.game_start));
+        wrapper_alive || game_alive
+    }
+}
+
+/// Nom du marqueur de session active dans le dossier de journaux du jeu.
+const ACTIVE_SESSION_FILE: &str = "active-session.json";
+/// Fréquence des battements de cœur du marqueur de session active.
+pub const ACTIVE_SESSION_HEARTBEAT: Duration = Duration::from_secs(5);
+
+/// Session en cours écrite sur le disque : si Quark s'arrête brutalement, le
+/// prochain démarrage peut créditer le temps de jeu écoulé jusqu'au dernier
+/// battement et effacer le marqueur.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ActiveSession {
+    pub version: u32,
+    pub game_id: String,
+    pub started_ts: i64,
+    pub updated_ts: i64,
+    pub pid: i32,
+    #[serde(default)]
+    pub wrapper_start: Option<u64>,
+    #[serde(default)]
+    pub game_pid: Option<i32>,
+    #[serde(default)]
+    pub game_start: Option<u64>,
+    #[serde(default)]
+    pub wrapped: bool,
+}
+
+impl ActiveSession {
+    /// Vrai si l'un des processus enregistrés correspond encore à l'identité
+    /// mémorisée (même PID et même heure de démarrage).
+    pub fn process_alive(&self) -> bool {
+        crate::process::identity_matches(self.pid, self.wrapper_start)
+            || self
+                .game_pid
+                .is_some_and(|pid| crate::process::identity_matches(pid, self.game_start))
+    }
+}
+
+pub fn active_session_path(game_id: &str) -> PathBuf {
+    config::log_dir(game_id).join(ACTIVE_SESSION_FILE)
+}
+
+/// Écrit le marqueur de session active de façon atomique (fichier temporaire
+/// unique dans le même dossier, fsync, renommage).
+pub fn write_active_session(game_id: &str, active: &ActiveSession) -> Result<(), String> {
+    let path = active_session_path(game_id);
+    let parent = path
+        .parent()
+        .ok_or_else(|| "marqueur de session sans dossier".to_string())?;
+    std::fs::create_dir_all(parent).map_err(|_| "dossier de session inaccessible".to_string())?;
+    let bytes = serde_json::to_vec_pretty(active)
+        .map_err(|_| "marqueur de session non encodé".to_string())?;
+    let temp = parent.join(format!(
+        ".active-session-{}-{}.tmp",
+        std::process::id(),
+        config::new_id()
+    ));
+    let mut options = std::fs::OpenOptions::new();
+    options.create_new(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    let result = (|| -> Result<(), String> {
+        let mut file = options
+            .open(&temp)
+            .map_err(|_| "marqueur de session non enregistrable".to_string())?;
+        file.write_all(&bytes)
+            .and_then(|()| file.sync_all())
+            .map_err(|_| "marqueur de session non enregistrable".to_string())?;
+        drop(file);
+        std::fs::rename(&temp, &path)
+            .map_err(|_| "marqueur de session non enregistrable".to_string())?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    result
+}
+
+/// Lit le marqueur de session active d'un jeu, s'il existe et est valide.
+pub fn read_active_session(game_id: &str) -> Option<ActiveSession> {
+    let bytes = std::fs::read(active_session_path(game_id)).ok()?;
+    let active: ActiveSession = serde_json::from_slice(&bytes).ok()?;
+    (active.version == 1 && active.game_id == game_id).then_some(active)
+}
+
+/// Vrai si le marqueur d'un jeu désigne encore un processus vivant avec la
+/// même identité : un lancement concurrent est alors refusé.
+pub fn active_session_running(game_id: &str) -> bool {
+    read_active_session(game_id).is_some_and(|active| active.process_alive())
+}
+
+/// Retire le marqueur de session active ; une absence n'est pas une erreur.
+pub fn clear_active_session(game_id: &str) {
+    let _ = std::fs::remove_file(active_session_path(game_id));
+}
+
+/// Met à jour le battement de cœur d'un marqueur existant.
+pub fn heartbeat_active_session(game_id: &str, now: i64) {
+    let path = active_session_path(game_id);
+    let Ok(bytes) = std::fs::read(&path) else {
+        return;
+    };
+    let Ok(mut active) = serde_json::from_slice::<ActiveSession>(&bytes) else {
+        return;
+    };
+    active.updated_ts = now;
+    let _ = write_active_session(game_id, &active);
+}
+
+/// Récupère les sessions interrompues : parcourt `logs_dir/<jeu>/` à la
+/// recherche d'un marqueur valide, crédite le temps écoulé jusqu'au dernier
+/// battement de cœur (jamais celui où Quark était arrêté), puis retire le
+/// marqueur. Un marqueur corrompu est mis de côté, pas supprimé.
+pub fn recover_stale_sessions_in(logs_dir: &Path, library: &mut crate::config::Library) -> usize {
+    recover_stale_sessions_in_at(logs_dir, library, config::now_ts())
+}
+
+/// Variante testable avec une horloge choisie.
+pub fn recover_stale_sessions_in_at(
+    logs_dir: &Path,
+    library: &mut crate::config::Library,
+    now: i64,
+) -> usize {
+    let Ok(entries) = std::fs::read_dir(logs_dir) else {
+        return 0;
+    };
+    let mut markers: Vec<PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path().join(ACTIVE_SESSION_FILE))
+        .filter(|marker| marker.is_file())
+        .collect();
+    markers.sort();
+    let mut recovered = 0usize;
+    for marker in markers {
+        let bytes = match std::fs::read(&marker) {
+            Ok(bytes) => bytes,
+            Err(_) => continue,
+        };
+        let active = match serde_json::from_slice::<ActiveSession>(&bytes) {
+            Ok(active)
+                if active.version == 1
+                    && !active.game_id.trim().is_empty()
+                    && active.started_ts > 0 =>
+            {
+                active
+            }
+            _ => {
+                let corrupt = marker.with_file_name(format!("{ACTIVE_SESSION_FILE}.corrupt"));
+                let _ = std::fs::rename(&marker, &corrupt);
+                continue;
+            }
+        };
+        // Un jeu encore vivant (par exemple lancé par la CLI) n'est pas une
+        // session interrompue : son marqueur reste en place pour bloquer un
+        // double lancement et pour que son propre moniteur enregistre la fin.
+        if active.process_alive() {
+            continue;
         }
-        #[cfg(not(unix))]
-        {
-            false
+        let secs = {
+            let end = active
+                .updated_ts
+                .max(active.started_ts.saturating_add(1))
+                .min(now.max(active.started_ts.saturating_add(1)));
+            end.saturating_sub(active.started_ts).max(1) as u64
+        };
+        if let Some(game) = library.get_mut(&active.game_id) {
+            // Un point de contrôle a pu déjà enregistrer cette session (même
+            // horodatage de début) : on garde la plus grande durée, jamais deux
+            // entrées pour la même partie.
+            let previous = game
+                .sessions
+                .iter()
+                .find(|session| session.start == active.started_ts)
+                .map(|session| session.secs)
+                .unwrap_or(0);
+            game.record_session(active.started_ts, secs.max(previous));
+            recovered += 1;
+        }
+        let _ = std::fs::remove_file(&marker);
+        if let Some(parent) = marker.parent() {
+            // Le fichier PID du wrapper est aussi un résidu de cette session.
+            let _ = std::fs::remove_file(parent.join("game.pid"));
         }
     }
+    recovered
 }
 
 fn open_log(game_id: &str, name: &str) -> Result<(PathBuf, File), String> {
@@ -451,10 +641,31 @@ pub fn start_with_wrap(
         _ => err.to_string(),
     })?;
     let pid = child.id() as i32;
+    // Identité du chef de groupe : lue tout de suite, avant que le PID puisse
+    // être réutilisé après la mort du processus.
+    let wrapper_start = crate::process::start_time(pid);
     let game_pid = wrap
         .as_ref()
         .and_then(|spec| wait_for_pid(&spec.pid_file, Duration::from_secs(2)))
         .or(Some(pid));
+    let game_start = game_pid.and_then(crate::process::start_time);
+    let started_ts = config::now_ts();
+    // Marqueur de session active : il survit à un arrêt brutal de Quark et
+    // permet de créditer le temps de jeu au démarrage suivant.
+    let active = ActiveSession {
+        version: 1,
+        game_id: game.id.clone(),
+        started_ts,
+        updated_ts: started_ts,
+        pid,
+        wrapper_start,
+        game_pid,
+        game_start,
+        wrapped,
+    };
+    if let Err(error) = write_active_session(&game.id, &active) {
+        eprintln!("[quark] marqueur de session non écrit : {error}");
+    }
     // La sortie est recopiée par deux threads avec un plafond global : un jeu
     // bavard ne peut plus remplir le disque pendant une longue session.
     let sink = Arc::new(Mutex::new(LogSink {
@@ -471,14 +682,16 @@ pub fn start_with_wrap(
         child,
         pid,
         started: Instant::now(),
-        started_ts: config::now_ts(),
+        started_ts,
         session: 0,
         log,
         wine_prefix: wine_prefix_for(resolved),
         wineserver: wineserver_for(resolved),
         stopping: None,
         kill_sent: false,
+        wrapper_start,
         game_pid,
+        game_start,
         wrapped,
         save_title,
         wrapper_status: None,
@@ -501,11 +714,34 @@ fn wait_for_pid(path: &Path, timeout: Duration) -> Option<i32> {
     }
 }
 
-pub(crate) fn stop_target(game_pid: Option<i32>, wrapper_pid: i32) -> i32 {
-    game_pid
-        .filter(|pid| *pid > 0)
-        .map(|pid| -pid)
-        .unwrap_or(-wrapper_pid)
+/// Groupe à viser pour arrêter la session. Le groupe du jeu n'est visé que si
+/// son PID porte encore l'heure de démarrage enregistrée ; sinon le groupe du
+/// wrapper est visé s'il correspond encore. `None` si aucun processus de la
+/// session n'est identifiable : on ne tue jamais un PID réutilisé.
+pub fn stop_target_for(
+    wrapper_pid: i32,
+    wrapper_start: Option<u64>,
+    game_pid: Option<i32>,
+    game_start: Option<u64>,
+) -> Option<i32> {
+    if let Some(pid) = game_pid.filter(|pid| *pid > 0)
+        && crate::process::identity_matches(pid, game_start)
+    {
+        return Some(-pid);
+    }
+    if wrapper_pid > 0 && crate::process::identity_matches(wrapper_pid, wrapper_start) {
+        return Some(-wrapper_pid);
+    }
+    None
+}
+
+fn session_stop_target(session: &Session) -> Option<i32> {
+    stop_target_for(
+        session.pid,
+        session.wrapper_start,
+        session.game_pid,
+        session.game_start,
+    )
 }
 
 /// Exécute un installateur en écrivant sa sortie dans `installer.log`, sans
@@ -745,9 +981,11 @@ pub fn stop(session: &mut Session) {
     }
 
     #[cfg(unix)]
-    if session.group_alive() {
+    if session.group_alive()
+        && let Some(target) = session_stop_target(session)
+    {
         unsafe {
-            libc::kill(stop_target(session.game_pid, session.pid), libc::SIGTERM);
+            libc::kill(target, libc::SIGTERM);
         }
     }
 }
@@ -755,9 +993,11 @@ pub fn stop(session: &mut Session) {
 /// Tue le groupe de processus sans ménagement (le jeu ignore SIGTERM).
 pub fn force_kill(session: &Session) {
     #[cfg(unix)]
-    if session.group_alive() {
+    if session.group_alive()
+        && let Some(target) = session_stop_target(session)
+    {
         unsafe {
-            libc::kill(stop_target(session.game_pid, session.pid), libc::SIGKILL);
+            libc::kill(target, libc::SIGKILL);
         }
     }
     #[cfg(not(unix))]
@@ -766,10 +1006,12 @@ pub fn force_kill(session: &Session) {
     }
 }
 
-/// Tue le groupe du wrapper Ludusavi (fermeture de Quark, secours).
+/// Tue le groupe du wrapper Ludusavi (fermeture de Quark, secours), seulement
+/// si le wrapper porte encore l'identité enregistrée.
 pub fn force_kill_wrapper(session: &Session) {
     #[cfg(unix)]
-    if session.group_alive() {
+    if session.group_alive() && crate::process::identity_matches(session.pid, session.wrapper_start)
+    {
         unsafe {
             libc::kill(-session.pid, libc::SIGKILL);
         }
@@ -880,9 +1122,324 @@ mod tests {
         assert!(args.contains(&"setsid".to_string()));
     }
 
+    #[cfg(unix)]
     #[test]
-    fn l_arret_d_un_jeu_enveloppe_vise_le_groupe_du_jeu() {
-        assert_eq!(stop_target(Some(424242), 999), -424242);
+    fn l_arret_ne_vise_qu_un_processus_dont_l_identite_correspond() {
+        use std::os::unix::process::CommandExt as _;
+        let mut wrapper = Command::new("sleep")
+            .arg("30")
+            .stdin(Stdio::null())
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let wrapper_pid = wrapper.id() as i32;
+        let wrapper_start = crate::process::start_time(wrapper_pid);
+        let mut game = Command::new("sleep")
+            .arg("30")
+            .stdin(Stdio::null())
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let game_pid = game.id() as i32;
+        let game_start = crate::process::start_time(game_pid);
+        assert!(wrapper_start.is_some() && game_start.is_some());
+        // Le groupe du jeu est visé quand son identité correspond.
+        assert_eq!(
+            stop_target_for(wrapper_pid, wrapper_start, Some(game_pid), game_start),
+            Some(-game_pid)
+        );
+        // PID réutilisé (autre heure de démarrage) : repli sur le wrapper.
+        assert_eq!(
+            stop_target_for(
+                wrapper_pid,
+                wrapper_start,
+                Some(game_pid),
+                game_start.map(|start| start.wrapping_add(1))
+            ),
+            Some(-wrapper_pid)
+        );
+        // Aucune identité ne correspond : aucun signal, jamais.
+        assert_eq!(
+            stop_target_for(wrapper_pid, Some(1), Some(game_pid), Some(2)),
+            None
+        );
+        // Jeu déjà mort : le wrapper reste visé.
+        let _ = game.kill();
+        let _ = game.wait();
+        assert_eq!(
+            stop_target_for(wrapper_pid, wrapper_start, Some(game_pid), game_start),
+            Some(-wrapper_pid)
+        );
+        let _ = wrapper.kill();
+        let _ = wrapper.wait();
+        assert_eq!(
+            stop_target_for(wrapper_pid, wrapper_start, Some(game_pid), game_start),
+            None
+        );
+    }
+
+    #[test]
+    fn un_marqueur_de_session_est_ecrit_relu_et_battu() {
+        let game_id = format!("test-marker-{}", config::new_id());
+        let active = ActiveSession {
+            version: 1,
+            game_id: game_id.clone(),
+            started_ts: 1_700_000_000,
+            updated_ts: 1_700_000_000,
+            pid: 4242,
+            wrapper_start: Some(100),
+            game_pid: Some(4243),
+            game_start: Some(101),
+            wrapped: true,
+        };
+        write_active_session(&game_id, &active).unwrap();
+        let path = active_session_path(&game_id);
+        let read: ActiveSession = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(read, active);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            assert_eq!(
+                std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+        heartbeat_active_session(&game_id, 1_700_000_060);
+        let read: ActiveSession = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(read.updated_ts, 1_700_000_060);
+        assert_eq!(read.pid, 4242);
+        assert_eq!(read.game_start, Some(101));
+        // Aucun fichier temporaire ne reste dans le dossier du jeu.
+        let leftovers: Vec<String> = std::fs::read_dir(config::log_dir(&game_id))
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().to_string())
+            .filter(|name| name.ends_with(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
+        clear_active_session(&game_id);
+        assert!(!path.exists());
+        let _ = std::fs::remove_dir_all(config::log_dir(&game_id));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn un_marqueur_vivant_refuse_un_double_lancement() {
+        use std::os::unix::process::CommandExt as _;
+        let game_id = format!("test-running-{}", config::new_id());
+        let mut child = Command::new("sleep")
+            .arg("30")
+            .stdin(Stdio::null())
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let pid = child.id() as i32;
+        let start = crate::process::start_time(pid);
+        let active = ActiveSession {
+            version: 1,
+            game_id: game_id.clone(),
+            started_ts: 1_700_000_000,
+            updated_ts: 1_700_000_000,
+            pid,
+            wrapper_start: start,
+            game_pid: None,
+            game_start: None,
+            wrapped: false,
+        };
+        write_active_session(&game_id, &active).unwrap();
+        assert!(active_session_running(&game_id));
+        assert_eq!(read_active_session(&game_id), Some(active.clone()));
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(
+            !active_session_running(&game_id),
+            "un PID mort ne bloque plus"
+        );
+        clear_active_session(&game_id);
+        assert!(read_active_session(&game_id).is_none());
+        let _ = std::fs::remove_dir_all(config::log_dir(&game_id));
+    }
+
+    #[test]
+    fn une_session_interrompue_est_recretee_sans_double_comptage() {
+        let dir = std::env::temp_dir().join(format!(
+            "quark-recover-{}-{}",
+            std::process::id(),
+            config::new_id()
+        ));
+        let logs = dir.join("logs");
+        let mut library = crate::config::Library::default();
+        let mut game = Game::new("Jeu", "/tmp/jeu.exe");
+        game.id = "jeu-recup".to_string();
+        // Un point de contrôle antérieur a déjà enregistré 30 s de cette partie.
+        game.record_session(1_000, 30);
+        library.games.push(game);
+        let write_marker = |game_id: &str, marker: &ActiveSession| {
+            let folder = logs.join(game_id);
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(
+                folder.join(ACTIVE_SESSION_FILE),
+                serde_json::to_vec(marker).unwrap(),
+            )
+            .unwrap();
+        };
+        write_marker(
+            "jeu-recup",
+            &ActiveSession {
+                version: 1,
+                game_id: "jeu-recup".into(),
+                started_ts: 1_000,
+                updated_ts: 1_060,
+                pid: 111,
+                wrapper_start: Some(1),
+                game_pid: Some(112),
+                game_start: Some(2),
+                wrapped: true,
+            },
+        );
+        // Jeu inconnu de la bibliothèque : marqueur retiré, rien d'inventé.
+        write_marker(
+            "jeu-inconnu",
+            &ActiveSession {
+                version: 1,
+                game_id: "jeu-inconnu".into(),
+                started_ts: 1_000,
+                updated_ts: 1_060,
+                pid: 222,
+                wrapper_start: None,
+                game_pid: None,
+                game_start: None,
+                wrapped: false,
+            },
+        );
+        // Marqueur corrompu : mis de côté, pas supprimé.
+        let corrupt_dir = logs.join("jeu-corrompu");
+        std::fs::create_dir_all(&corrupt_dir).unwrap();
+        std::fs::write(corrupt_dir.join(ACTIVE_SESSION_FILE), b"{ pas du json").unwrap();
+        // Beaucoup plus tard : seul le dernier battement (1 060) compte, pas
+        // le temps où Quark était arrêté.
+        let recovered = recover_stale_sessions_in_at(&logs, &mut library, 9_999);
+        assert_eq!(recovered, 1);
+        let game = library.get("jeu-recup").unwrap();
+        assert_eq!(game.sessions.len(), 1, "pas de double entrée");
+        assert_eq!(game.sessions[0].start, 1_000);
+        assert_eq!(game.sessions[0].secs, 60);
+        assert_eq!(game.playtime_secs, 60);
+        assert!(!logs.join("jeu-recup").join(ACTIVE_SESSION_FILE).exists());
+        assert!(!logs.join("jeu-inconnu").join(ACTIVE_SESSION_FILE).exists());
+        assert!(!corrupt_dir.join(ACTIVE_SESSION_FILE).exists());
+        assert!(
+            corrupt_dir
+                .join(format!("{ACTIVE_SESSION_FILE}.corrupt"))
+                .is_file()
+        );
+        // Un second passage ne recompte rien.
+        assert_eq!(recover_stale_sessions_in_at(&logs, &mut library, 9_999), 0);
+        assert_eq!(library.get("jeu-recup").unwrap().playtime_secs, 60);
+        // Sans battement postérieur au démarrage, une seconde est créditée.
+        write_marker(
+            "jeu-recup",
+            &ActiveSession {
+                version: 1,
+                game_id: "jeu-recup".into(),
+                started_ts: 2_000,
+                updated_ts: 2_000,
+                pid: 333,
+                wrapper_start: None,
+                game_pid: None,
+                game_start: None,
+                wrapped: false,
+            },
+        );
+        assert_eq!(recover_stale_sessions_in_at(&logs, &mut library, 9_999), 1);
+        let game = library.get("jeu-recup").unwrap();
+        let latest = game.sessions.iter().find(|s| s.start == 2_000).unwrap();
+        assert_eq!(latest.secs, 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn une_session_encore_vivante_n_est_pas_recuperee() {
+        let dir = std::env::temp_dir().join(format!(
+            "quark-recover-live-{}-{}",
+            std::process::id(),
+            config::new_id()
+        ));
+        let logs = dir.join("logs");
+        let mut library = crate::config::Library::default();
+        let mut game = Game::new("Jeu actif", "/tmp/jeu.exe");
+        game.id = "jeu-actif".to_string();
+        library.games.push(game);
+        let folder = logs.join("jeu-actif");
+        std::fs::create_dir_all(&folder).unwrap();
+        let marker = folder.join(ACTIVE_SESSION_FILE);
+        let pid = std::process::id() as i32;
+        let start = crate::process::start_time(pid).expect("heure de démarrage du test");
+        let active = ActiveSession {
+            version: 1,
+            game_id: "jeu-actif".into(),
+            started_ts: 1_000,
+            updated_ts: 1_060,
+            pid,
+            wrapper_start: Some(start),
+            game_pid: None,
+            game_start: None,
+            wrapped: false,
+        };
+        std::fs::write(&marker, serde_json::to_vec(&active).unwrap()).unwrap();
+        assert_eq!(recover_stale_sessions_in_at(&logs, &mut library, 9_999), 0);
+        assert!(
+            marker.is_file(),
+            "le marqueur d'une session vivante reste en place"
+        );
+        assert!(library.get("jeu-actif").unwrap().sessions.is_empty());
+
+        // Même PID mais heure de démarrage différente : l'ancien processus est
+        // bien mort, la session est récupérée et le marqueur retiré.
+        let stale = ActiveSession {
+            wrapper_start: Some(start.wrapping_add(1)),
+            ..active
+        };
+        std::fs::write(&marker, serde_json::to_vec(&stale).unwrap()).unwrap();
+        assert_eq!(recover_stale_sessions_in_at(&logs, &mut library, 9_999), 1);
+        assert!(!marker.exists());
+        assert_eq!(library.get("jeu-actif").unwrap().playtime_secs, 60);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn l_identite_d_une_session_active_survit_a_la_reutilisation_du_pid() {
+        use std::os::unix::process::CommandExt as _;
+        let mut child = Command::new("sleep")
+            .arg("30")
+            .stdin(Stdio::null())
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let pid = child.id() as i32;
+        let start = crate::process::start_time(pid).unwrap();
+        let active = ActiveSession {
+            version: 1,
+            game_id: "jeu".into(),
+            started_ts: 1,
+            updated_ts: 1,
+            pid,
+            wrapper_start: Some(start),
+            game_pid: None,
+            game_start: None,
+            wrapped: false,
+        };
+        assert!(active.process_alive());
+        let reused = ActiveSession {
+            wrapper_start: Some(start.wrapping_add(1)),
+            ..active.clone()
+        };
+        assert!(!reused.process_alive());
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(!active.process_alive());
     }
 
     #[test]
@@ -977,7 +1534,9 @@ mod tests {
             wineserver: None,
             stopping: None,
             kill_sent: false,
+            wrapper_start: crate::process::start_time(pid),
             game_pid: Some(pid),
+            game_start: crate::process::start_time(pid),
             wrapped: false,
             save_title: None,
             wrapper_status: None,

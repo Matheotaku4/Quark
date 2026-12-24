@@ -557,6 +557,18 @@ fn cache_remove(key: &str) {
         .remove(key);
 }
 
+/// Sérialise les tests qui partagent le cache global des flux : sans ce
+/// verrou, un test peut vider le cache pendant qu'un autre le remplit.
+#[cfg(test)]
+static FLOW_CACHE_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+#[cfg(test)]
+pub(crate) fn lock_flow_cache() -> std::sync::MutexGuard<'static, ()> {
+    FLOW_CACHE_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+}
+
 #[cfg(test)]
 pub(crate) fn clear_flow_cache() {
     let mut cache = flow_cache()
@@ -1059,6 +1071,7 @@ mod cache_tests {
 
     #[test]
     fn le_cache_borne_les_entrees_et_les_valeurs() {
+        let _flow_cache = lock_flow_cache();
         clear_flow_cache();
         for index in 0..(MAX_CACHE_ENTRIES + 4) {
             cache_write(&format!("cap-{index}"), "valeur");

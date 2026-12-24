@@ -231,10 +231,29 @@ fn process_alive(pid: i32) -> bool {
         .is_none_or(|(_, rest)| !rest.trim_start().starts_with('Z'))
 }
 
-fn cli_record_session(id: &str, started: i64, pid: i32) -> Result<(), String> {
-    while process_alive(pid) {
-        std::thread::sleep(Duration::from_secs(2));
+fn process_identity_alive(pid: i32, expected_start: Option<u64>) -> bool {
+    match expected_start {
+        Some(expected) => quark::process::identity_matches(pid, Some(expected)),
+        // Appel historique sans heure de démarrage : comportement conservé.
+        None => process_alive(pid),
     }
+}
+
+fn cli_record_session(
+    id: &str,
+    started: i64,
+    pid: i32,
+    pid_start: Option<u64>,
+) -> Result<(), String> {
+    let mut last_heartbeat = std::time::Instant::now();
+    while process_identity_alive(pid, pid_start) {
+        std::thread::sleep(Duration::from_secs(2));
+        if last_heartbeat.elapsed() >= quark::session::ACTIVE_SESSION_HEARTBEAT {
+            last_heartbeat = std::time::Instant::now();
+            quark::session::heartbeat_active_session(id, config::now_ts());
+        }
+    }
+    quark::session::clear_active_session(id);
     let mut library = Library::load();
     let settings = library.settings.clone();
     let secs = (config::now_ts() - started).max(1) as u64;
@@ -299,6 +318,7 @@ fn cli_record_steam_session(id: &str, app_id: u32) -> Result<(), String> {
     let mut first_seen_ts: Option<i64> = None;
     let mut last_seen = Instant::now();
     let waited = Instant::now();
+    let mut last_heartbeat = Instant::now();
     loop {
         if quark::steamlib::app_running(app_id) {
             if first_seen.is_none() {
@@ -309,12 +329,33 @@ fn cli_record_steam_session(id: &str, app_id: u32) -> Result<(), String> {
         } else if first_seen.is_some() && last_seen.elapsed() >= Duration::from_secs(15) {
             break;
         } else if first_seen.is_none() && waited.elapsed() >= Duration::from_secs(120) {
+            quark::session::clear_active_session(id);
             return Err(format!(
                 "Steam n'a pas démarré le jeu {app_id} dans les deux minutes."
             ));
         }
+        if let Some(started_ts) = first_seen_ts {
+            if last_heartbeat.elapsed() >= quark::session::ACTIVE_SESSION_HEARTBEAT {
+                last_heartbeat = Instant::now();
+                let _ = quark::session::write_active_session(
+                    id,
+                    &quark::session::ActiveSession {
+                        version: 1,
+                        game_id: id.to_string(),
+                        started_ts,
+                        updated_ts: config::now_ts(),
+                        pid: 0,
+                        wrapper_start: None,
+                        game_pid: None,
+                        game_start: None,
+                        wrapped: false,
+                    },
+                );
+            }
+        }
         std::thread::sleep(Duration::from_secs(3));
     }
+    quark::session::clear_active_session(id);
     let secs = first_seen
         .map(|first| last_seen.saturating_duration_since(first).as_secs().max(1))
         .unwrap_or(1);
@@ -370,6 +411,9 @@ fn cli_record_steam_session(id: &str, app_id: u32) -> Result<(), String> {
 fn cli_launch(query: &str) -> Result<(), String> {
     let library = Library::load();
     let game = cli_find_game(&library, query)?.clone();
+    if quark::session::active_session_running(&game.id) {
+        return Err(format!("{} est déjà en cours.", game.name));
+    }
     if let Some(app_id) = game.steam_launch_app_id() {
         quark::steamlib::launch(app_id)?;
         // Le processus de suivi est détaché : `quark launch` rend la main,
@@ -398,13 +442,19 @@ fn cli_launch(query: &str) -> Result<(), String> {
     let session = session::start_with_wrap(&game, &resolved, &diagnostics, wrap)?;
     let pid = session.pid;
     let started = session.started_ts;
+    let wrapper_start = session.wrapper_start;
     let executable = std::env::current_exe()
         .map_err(|error| format!("Binaire courant introuvable : {error}"))?;
-    std::process::Command::new(executable)
+    let mut record = std::process::Command::new(executable);
+    record
         .arg("--record-session")
         .arg(&game.id)
         .arg(started.to_string())
-        .arg(pid.to_string())
+        .arg(pid.to_string());
+    if let Some(wrapper_start) = wrapper_start {
+        record.arg(wrapper_start.to_string());
+    }
+    record
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -628,7 +678,8 @@ fn cli_main(args: &[String]) -> Option<i32> {
             let id = &args[1];
             let started = args[2].parse::<i64>().unwrap_or_else(|_| config::now_ts());
             let pid = args[3].parse::<i32>().unwrap_or(0);
-            match cli_record_session(id, started, pid) {
+            let pid_start = args.get(4).and_then(|value| value.parse::<u64>().ok());
+            match cli_record_session(id, started, pid, pid_start) {
                 Ok(()) => Some(0),
                 Err(error) => {
                     eprintln!("{error}");
@@ -1520,6 +1571,17 @@ fn main() {
         if recovered > 0 {
             if let Err(error) = library.save() {
                 eprintln!("Récupération des installations interrompues non enregistrée : {error}");
+            }
+        }
+        // Une partie interrompue par un arrêt brutal de Quark est créditée
+        // jusqu'à son dernier battement de cœur, puis son marqueur est retiré.
+        let recovered_sessions = quark::session::recover_stale_sessions_in(
+            &config::data_dir().join("logs"),
+            &mut library,
+        );
+        if recovered_sessions > 0 {
+            if let Err(error) = library.save() {
+                eprintln!("Récupération des sessions interrompues non enregistrée : {error}");
             }
         }
     }

@@ -61,7 +61,7 @@ pub fn login_with_code(code: &str) -> Result<Session, String> {
         return Err("code d'autorisation Epic invalide".to_string());
     }
     let client =
-        crate::net::public_client(Duration::from_secs(30), "Quark/1.5 (Epic direct login)");
+        crate::net::public_client(Duration::from_secs(30), "Quark/1.5 (Epic direct login)")?;
     let response = client
         .post(TOKEN_URL)
         .basic_auth(CLIENT_ID, Some(CLIENT_SECRET))

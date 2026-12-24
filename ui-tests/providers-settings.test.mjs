@@ -73,3 +73,19 @@ test("la réparation est proposée pour Epic et GOG installés, pas pour itch.io
   assert.match(gog, /data-pv="repair"/);
   assert.doesNotMatch(itch, /data-pv="repair"/);
 });
+
+test("un avertissement de synchronisation partielle est affiché sans bloquer la page", () => {
+  const context = load();
+  context.app.pv.data = {
+    games: [],
+    accounts: [],
+    tools: [],
+    warnings: [{ provider: "epic", code: "installed_sync_failed", message: "Installations Epic non actualisées" }],
+  };
+  const markup = context.renderMyGames();
+  assert.match(markup, /class="sline warn"/);
+  assert.match(markup, /data-pv-warning="installed_sync_failed"/);
+  assert.match(markup, /Installations Epic non actualisées/);
+  const settings = context.providersSettings();
+  assert.match(settings, /data-pv-warning="installed_sync_failed"/);
+});

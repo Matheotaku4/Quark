@@ -76,23 +76,23 @@ pub fn public_redirect_policy(limit: usize) -> reqwest::redirect::Policy {
 
 /// Client HTTP pour les ressources publiques : HTTPS public uniquement,
 /// redirections contrôlées et résolution DNS filtrée.
-pub fn public_client(timeout: Duration, user_agent: &str) -> reqwest::blocking::Client {
-    reqwest::blocking::Client::builder()
-        .user_agent(user_agent)
-        .timeout(timeout)
-        .dns_resolver(Arc::new(PublicResolver))
-        .redirect(public_redirect_policy(5))
-        .build()
-        .unwrap_or_else(|_| {
-            // Repli fermé : jamais de client sans contrôle des redirections.
-            reqwest::blocking::Client::builder()
-                .user_agent(user_agent)
-                .timeout(timeout)
-                .dns_resolver(Arc::new(PublicResolver))
-                .redirect(reqwest::redirect::Policy::none())
-                .build()
-                .expect("client HTTP public")
-        })
+pub fn public_client(
+    timeout: Duration,
+    user_agent: &str,
+) -> Result<reqwest::blocking::Client, String> {
+    let build = |policy| {
+        reqwest::blocking::Client::builder()
+            .user_agent(user_agent)
+            .timeout(timeout)
+            .dns_resolver(Arc::new(PublicResolver))
+            .redirect(policy)
+            .build()
+            .map_err(|_| "initialisation du client HTTP public impossible".to_string())
+    };
+    build(public_redirect_policy(5)).or_else(|_| {
+        // Repli fermé : jamais de client sans contrôle des redirections.
+        build(reqwest::redirect::Policy::none())
+    })
 }
 
 pub const MAX_JSON: u64 = 4 * 1024 * 1024;
@@ -357,5 +357,87 @@ mod tests {
         assert!(resolve_public_host("localhost").is_err());
         assert!(resolve_public_host("nas").is_err());
         assert!(resolve_public_host("127.0.0.1").is_err());
+    }
+    fn spawn_local_server(
+        response: Vec<u8>,
+        delay: Duration,
+    ) -> (String, std::thread::JoinHandle<()>) {
+        use std::io::{Read as _, Write as _};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let handle = std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+                let mut request = [0u8; 2048];
+                let _ = stream.read(&mut request);
+                if !delay.is_zero() {
+                    std::thread::sleep(delay);
+                }
+                let _ = stream.write_all(&response);
+                let _ = stream.flush();
+                let _ = stream.shutdown(std::net::Shutdown::Write);
+            }
+        });
+        (address, handle)
+    }
+
+    fn local_client(timeout_ms: u64) -> reqwest::blocking::Client {
+        reqwest::blocking::Client::builder()
+            .timeout(Duration::from_millis(timeout_ms))
+            .no_proxy()
+            .build()
+            .unwrap()
+    }
+
+    #[test]
+    fn une_reponse_lente_ou_coupee_est_signalee_sans_bloquer() {
+        // Connexion refusée : aucun serveur n'écoute.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let dead = format!("http://{}", listener.local_addr().unwrap());
+        drop(listener);
+        assert!(local_client(500).get(&dead).send().is_err());
+
+        // Serveur qui accepte puis ne répond pas avant le délai client.
+        let (slow, handle) = spawn_local_server(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}".to_vec(),
+            Duration::from_millis(400),
+        );
+        let error = local_client(80).get(&slow).send().unwrap_err();
+        assert!(error.is_timeout() || error.is_connect(), "{error}");
+        let _ = handle.join();
+
+        // Réponse HTTP invalide.
+        let (invalid, handle) = spawn_local_server(b"PAS DU HTTP\r\n\r\n".to_vec(), Duration::ZERO);
+        assert!(local_client(1000).get(&invalid).send().is_err());
+        let _ = handle.join();
+    }
+
+    #[test]
+    fn une_reponse_tronquee_ou_trop_volumineuse_est_refusee() {
+        let (url, handle) = spawn_local_server(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 20\r\n\r\nabc".to_vec(),
+            Duration::ZERO,
+        );
+        let response = local_client(1000).get(&url).send().unwrap();
+        assert!(bytes(response, 100, "corps de test").is_err());
+        let _ = handle.join();
+
+        let (url, handle) = spawn_local_server(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n".to_vec(),
+            Duration::ZERO,
+        );
+        let response = local_client(1000).get(&url).send().unwrap();
+        let error = bytes(response, 10, "corps de test").unwrap_err();
+        assert!(error.contains("trop volumineux"), "{error}");
+        let _ = handle.join();
+
+        let (url, handle) = spawn_local_server(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 8\r\n\r\nnot json".to_vec(),
+            Duration::ZERO,
+        );
+        let response = local_client(1000).get(&url).send().unwrap();
+        let error = json::<serde_json::Value>(response, 100, "données de test").unwrap_err();
+        assert!(error.contains("illisible"), "{error}");
+        let _ = handle.join();
     }
 }

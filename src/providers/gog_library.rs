@@ -48,7 +48,7 @@ pub struct OwnedGame {
     pub game_type: String,
 }
 
-fn client() -> reqwest::blocking::Client {
+fn client() -> Result<reqwest::blocking::Client, String> {
     crate::artwork::http()
 }
 
@@ -119,7 +119,7 @@ fn product_body(product_id: &str) -> Result<String, String> {
     if product_id.is_empty() || !product_id.chars().all(|c| c.is_ascii_digit()) {
         return Err("identifiant GOG invalide".to_string());
     }
-    let response = client()
+    let response = client()?
         .get(format!("{API_URL}/v2/games/{product_id}"))
         .query(&[("locale", LOCALE)])
         .timeout(http_timeout())
@@ -226,7 +226,7 @@ pub fn tokens_are_expired(tokens: &GogTokens, now: i64) -> bool {
 /// Retourne le JSON complet renvoyé par GOG : il contient aussi `user_id`,
 /// `session_id` et un éventuel nouveau refresh token, que gogdl réutilise.
 fn refresh_request(refresh_token: &str) -> Result<Value, String> {
-    let response = client()
+    let response = client()?
         .get(format!("{AUTH_URL}/token"))
         .query(&[
             ("client_id", CLIENT_ID),
@@ -540,6 +540,7 @@ fn resolve_pack_game(pack: &OwnedGame) -> Option<OwnedGame> {
         return None;
     }
     let response = client()
+        .ok()?
         .get(CATALOG_URL)
         .query(&[
             ("countryCode", "US"),
@@ -658,7 +659,7 @@ pub fn parse_products(body: &str) -> Result<Vec<OwnedGame>, String> {
 }
 
 fn authorized_get(url: &str, token: &str) -> Result<reqwest::blocking::Response, String> {
-    client()
+    client()?
         .get(url)
         .bearer_auth(token)
         .timeout(http_timeout())
@@ -775,7 +776,7 @@ pub fn library(token: &str) -> Result<Vec<OwnedGame>, String> {
     let mut games = Vec::with_capacity(ids.len());
     for batch in ids.chunks(BATCH) {
         let query = batch.join(",");
-        let response = client()
+        let response = client()?
             .get(format!("{API_URL}/products"))
             .query(&[("ids", query.as_str()), ("locale", "en-US")])
             .timeout(http_timeout())
@@ -887,7 +888,7 @@ pub fn parse_achievements(body: &str) -> Result<AchievementInfo, String> {
 }
 
 fn gameplay_get(url: &str, token: &str) -> Result<reqwest::blocking::Response, String> {
-    client()
+    client()?
         .get(url)
         .bearer_auth(token)
         .header("X-Gog-Lc", LOCALE)
@@ -930,7 +931,7 @@ pub fn fetch_achievements(
 /// Nom d'utilisateur GOG du compte connecté, nécessaire à la page de profil
 /// publique qui publie le temps de jeu total.
 fn gog_username(tokens: &GogTokens) -> Result<String, String> {
-    let response = client()
+    let response = client()?
         .get(format!("https://users.gog.com/users/{}", tokens.user_id))
         .bearer_auth(&tokens.access_token)
         .timeout(http_timeout())
@@ -971,7 +972,7 @@ fn encode_path_segment(text: &str) -> String {
 /// pour les parties commencées sur Windows.
 fn profile_playtime(tokens: &GogTokens, product_id: &str) -> Result<u64, String> {
     let username = gog_username(tokens)?;
-    let response = client()
+    let response = client()?
         .get(format!(
             "https://www.gog.com/u/{}/game/{}",
             encode_path_segment(&username),
@@ -1159,7 +1160,7 @@ pub fn post_playtime_session(
     if tokens.user_id.trim().is_empty() {
         return Err("session GOG sans identifiant de compte".to_string());
     }
-    let response = client()
+    let response = client()?
         .post(format!(
             "{GAMEPLAY_URL}/games/{product_id}/users/{}/sessions",
             tokens.user_id
@@ -1243,7 +1244,7 @@ pub fn unlock_achievement(
     if achievement_id.trim().is_empty() {
         return Err("succès GOG sans identifiant".to_string());
     }
-    let response = client()
+    let response = client()?
         .post(format!(
             "{GAMEPLAY_URL}/clients/{product_id}/users/{user_id}/achievements/{achievement_id}"
         ))

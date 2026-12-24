@@ -6,13 +6,20 @@ use super::{
     bootstrap, game_dto, lock, parse_status, persist, remember_ignored_steam_apps, AppState,
     Bootstrap, GameDto, InstallerProcess, RemovingGuard,
 };
-use quark::config::{self, AssetKind, Game, Library, ProtonMode};
+use quark::config::{self, AssetKind, Game, Library, ProtonMode, Settings};
 use quark::providers as core_providers;
 use quark::{installer, proton, session};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State};
+
+fn updated_game_dto(library: &Library, id: &str, settings: &Settings) -> Result<GameDto, String> {
+    let game = library
+        .get(id)
+        .ok_or_else(|| "Jeu introuvable".to_string())?;
+    Ok(game_dto(game, settings, false, None))
+}
 
 #[tauri::command]
 pub fn set_favorite(
@@ -29,7 +36,7 @@ pub fn set_favorite(
         game.favorite = favorite;
     }
     persist(&state, &mut library)?;
-    Ok(game_dto(library.get(&id).unwrap(), &settings, false, None))
+    updated_game_dto(&library, &id, &settings)
 }
 
 #[tauri::command]
@@ -48,7 +55,7 @@ pub fn set_status(
         game.status = status;
     }
     persist(&state, &mut library)?;
-    Ok(game_dto(library.get(&id).unwrap(), &settings, false, None))
+    updated_game_dto(&library, &id, &settings)
 }
 
 #[tauri::command]
@@ -95,7 +102,7 @@ pub fn update_game(
         game.normalize_installations();
     }
     persist(&state, &mut library)?;
-    Ok(game_dto(library.get(&id).unwrap(), &settings, false, None))
+    updated_game_dto(&library, &id, &settings)
 }
 
 fn duplicate_game<'a>(library: &'a Library, exe: &Path) -> Option<&'a Game> {
@@ -159,7 +166,7 @@ pub fn add_game_for_installer(
     let id = game.id.clone();
     library.games.push(game);
     persist(&state, &mut library)?;
-    Ok(game_dto(library.get(&id).unwrap(), &settings, false, None))
+    updated_game_dto(&library, &id, &settings)
 }
 
 #[tauri::command]
@@ -204,7 +211,7 @@ pub fn add_game(state: State<'_, AppState>, name: String, exe: String) -> Result
     let id = game.id.clone();
     library.games.push(game);
     persist(&state, &mut library)?;
-    Ok(game_dto(library.get(&id).unwrap(), &settings, false, None))
+    updated_game_dto(&library, &id, &settings)
 }
 
 /// Installe un portage RecompLauncher depuis sa dernière release GitHub,
@@ -290,12 +297,7 @@ pub async fn recomp_install(
             "gameId": game_id, "installDir": installed.install_dir
         }),
     );
-    Ok(game_dto(
-        library.get(&game_id).expect("jeu RecompLauncher ajouté"),
-        &settings,
-        false,
-        None,
-    ))
+    updated_game_dto(&library, &game_id, &settings)
 }
 
 #[tauri::command]
@@ -568,7 +570,7 @@ pub async fn pick_artwork(app: AppHandle, id: String, kind: String) -> Result<Ga
         game.artwork.set(kind, imported);
     }
     persist(&state, &mut library)?;
-    Ok(game_dto(library.get(&id).unwrap(), &settings, false, None))
+    updated_game_dto(&library, &id, &settings)
 }
 
 #[derive(Serialize)]

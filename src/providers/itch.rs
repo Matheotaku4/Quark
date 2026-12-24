@@ -27,7 +27,7 @@ const API: &str = "https://api.itch.io";
 const PAGE_SIZE: u32 = 500;
 const MAX_PAGES: u32 = 200;
 
-fn client() -> reqwest::blocking::Client {
+fn client() -> Result<reqwest::blocking::Client, String> {
     crate::artwork::http()
 }
 
@@ -37,7 +37,7 @@ fn api_get(
     query: &[(&str, String)],
 ) -> Result<reqwest::blocking::Response, String> {
     let key = valid_key(api_key)?;
-    let response = client()
+    let response = client()?
         .get(format!("{API}{path}"))
         .bearer_auth(key)
         .header(reqwest::header::ACCEPT, "application/json")

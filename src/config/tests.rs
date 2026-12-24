@@ -1329,3 +1329,540 @@ fn un_jeu_sans_echelle_de_logo_charge_100() {
     let game: Game = serde_json::from_str(r#"{"name":"Test","exe":"/bin/true"}"#).unwrap();
     assert_eq!(game.logo_scale, 100);
 }
+
+fn config_temp_dir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "quark-config-{name}-{}-{}",
+        std::process::id(),
+        crate::config::new_id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[test]
+fn une_configuration_tronquee_est_signalee_et_sauvegardee() {
+    let base = config_temp_dir("tronquee");
+    let path = base.join("config.json");
+    let backups = base.join("backups");
+    let creds = base.join("credentials.json");
+    let original = b"{\"games\":[{\"id\":\"a\"";
+    std::fs::write(&path, original).unwrap();
+    let mut lib = Library::load_from(&path, &backups, &creds);
+    let message = lib.load_error.clone().expect("erreur de chargement");
+    assert!(message.contains("illisible"), "{message}");
+    assert!(message.contains("Copie conservée"), "{message}");
+    assert!(lib.save_to(&path, &creds).is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    let entries: Vec<PathBuf> = std::fs::read_dir(&backups)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .collect();
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    let backup = &entries[0];
+    assert!(
+        backup
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("config.json.corrompu-")
+    );
+    assert_eq!(std::fs::read(backup).unwrap(), original);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(backup).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+    // Une seconde corruption garde une copie distincte : la première n'est
+    // jamais écrasée.
+    let second = b"{\"settings\":";
+    std::fs::write(&path, second).unwrap();
+    let lib2 = Library::load_from(&path, &backups, &creds);
+    assert!(lib2.load_error.is_some());
+    assert_eq!(std::fs::read_dir(&backups).unwrap().count(), 2);
+    assert!(entries.iter().all(|backup| backup.is_file()));
+    let _ = std::fs::remove_dir_all(base);
+}
+
+#[test]
+fn une_copie_de_secours_impossible_ne_ment_pas_sur_la_sauvegarde() {
+    let base = config_temp_dir("backup-impossible");
+    let path = base.join("config.json");
+    let backups = base.join("backups");
+    let creds = base.join("credentials.json");
+    // Un fichier à la place du dossier de sauvegarde rend la copie impossible.
+    std::fs::write(&backups, b"obstacle").unwrap();
+    let original = b"{ ceci n'est pas du json";
+    std::fs::write(&path, original).unwrap();
+    let mut lib = Library::load_from(&path, &backups, &creds);
+    let message = lib.load_error.clone().expect("erreur de chargement");
+    assert!(message.contains("Copie de secours impossible"), "{message}");
+    assert!(
+        message.contains("original est conservé intact"),
+        "{message}"
+    );
+    assert!(!message.contains("Copie conservée"), "{message}");
+    assert!(lib.save_to(&path, &creds).is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    assert_eq!(std::fs::read(&backups).unwrap(), b"obstacle");
+    let _ = std::fs::remove_dir_all(base);
+}
+
+#[test]
+fn des_champs_inconnus_ne_bloquent_pas_le_chargement() {
+    let base = config_temp_dir("champs-inconnus");
+    let path = base.join("config.json");
+    let backups = base.join("backups");
+    let creds = base.join("credentials.json");
+    std::fs::write(
+        &path,
+        r#"{
+            "future_field": {"x": 1},
+            "settings": {
+                "theme": "amoled",
+                "future_setting": true,
+                "schema_version": 2,
+                "onboarding_done": true,
+                "screenshots_tab_added": true
+            },
+            "games": [{
+                "id": "x", "name": "Jeu X", "exe": "/bin/true",
+                "future_game_field": [1, 2, 3]
+            }]
+        }"#,
+    )
+    .unwrap();
+    let lib = Library::load_from(&path, &backups, &creds);
+    assert!(lib.load_error.is_none(), "{:?}", lib.load_error);
+    assert_eq!(lib.games.len(), 1);
+    assert_eq!(lib.games[0].id, "x");
+    assert_eq!(lib.games[0].name, "Jeu X");
+    assert_eq!(lib.settings.theme, "amoled");
+    assert!(!backups.exists());
+    let _ = std::fs::remove_dir_all(base);
+}
+
+#[test]
+fn une_ancienne_configuration_est_sauvegardee_avant_migration() {
+    let base = config_temp_dir("migration-ok");
+    let path = base.join("config.json");
+    let backups = base.join("backups");
+    let creds = base.join("credentials.json");
+    let original = br#"{
+        "settings": {
+            "theme": "amoled",
+            "language": "french",
+            "default_args": "-novid",
+            "schema_version": 0,
+            "onboarding_done": false,
+            "defaults_migrated": false,
+            "prefix_defaults_migrated": false,
+            "screenshots_tab_added": false
+        },
+        "games": [{
+            "id": "ancien",
+            "name": "Ancien jeu",
+            "exe": "/bin/true",
+            "args": "-novid",
+            "inherited": []
+        }]
+    }"#;
+    std::fs::write(&path, original).unwrap();
+    let mut lib = Library::load_from(&path, &backups, &creds);
+    assert!(lib.load_error.is_none(), "{:?}", lib.load_error);
+    assert_eq!(lib.settings.schema_version, 2);
+    assert!(lib.settings.onboarding_done);
+    assert!(lib.settings.defaults_migrated);
+    assert!(lib.settings.prefix_defaults_migrated);
+    let saved = lib.get("ancien").expect("jeu conservé");
+    assert_eq!(saved.name, "Ancien jeu");
+    assert!(saved.inherits("args"));
+    let backup_files: Vec<PathBuf> = std::fs::read_dir(&backups)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .collect();
+    assert_eq!(backup_files.len(), 1, "{backup_files:?}");
+    let backup = &backup_files[0];
+    assert!(
+        backup
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("config.json.bak-")
+    );
+    assert_eq!(std::fs::read(backup).unwrap(), original);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(backup).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+    assert!(
+        !std::fs::read_dir(&backups)
+            .unwrap()
+            .flatten()
+            .any(|entry| entry.file_name().to_string_lossy().starts_with(".backup-"))
+    );
+
+    // Une fois la version courante écrite, un rechargement ne refait pas de
+    // sauvegarde de migration.
+    lib.save_to(&path, &creds).unwrap();
+    let reloaded = Library::load_from(&path, &backups, &creds);
+    assert!(reloaded.load_error.is_none(), "{:?}", reloaded.load_error);
+    assert_eq!(std::fs::read_dir(&backups).unwrap().count(), 1);
+    assert_eq!(reloaded.settings.schema_version, 2);
+    let _ = std::fs::remove_dir_all(base);
+}
+
+#[test]
+fn une_migration_sans_sauvegarde_possible_ne_modifie_rien() {
+    let base = config_temp_dir("migration-bloquee");
+    let path = base.join("config.json");
+    let backups = base.join("backups");
+    let creds = base.join("credentials.json");
+    // Un fichier à la place du dossier de sauvegarde bloque la copie de
+    // sécurité : la migration doit attendre sans rien modifier.
+    std::fs::write(&backups, b"obstacle").unwrap();
+    let original = br#"{
+        "settings": {
+            "default_args": "-novid",
+            "schema_version": 0,
+            "onboarding_done": false,
+            "defaults_migrated": false,
+            "prefix_defaults_migrated": false,
+            "screenshots_tab_added": false
+        },
+        "games": [{
+            "id": "ancien", "name": "Ancien jeu", "exe": "/bin/true",
+            "args": "-novid", "inherited": []
+        }]
+    }"#;
+    std::fs::write(&path, original).unwrap();
+    let lib = Library::load_from(&path, &backups, &creds);
+    assert!(lib.load_error.is_none(), "{:?}", lib.load_error);
+    assert_eq!(lib.settings.schema_version, 0);
+    assert!(!lib.settings.onboarding_done);
+    assert!(!lib.settings.defaults_migrated);
+    assert!(!lib.settings.prefix_defaults_migrated);
+    assert!(!lib.get("ancien").unwrap().inherits("args"));
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    assert_eq!(std::fs::read(&backups).unwrap(), b"obstacle");
+    let _ = std::fs::remove_dir_all(base);
+}
+
+#[test]
+fn un_fichier_de_configuration_trop_volumineux_est_refuse_sans_lecture() {
+    let base = config_temp_dir("volumineux");
+    let path = base.join("config.json");
+    let backups = base.join("backups");
+    let creds = base.join("credentials.json");
+    let file = std::fs::File::create(&path).unwrap();
+    file.set_len(super::library::MAX_CONFIG_BYTES + 1).unwrap();
+    drop(file);
+    let mut lib = Library::load_from(&path, &backups, &creds);
+    let message = lib.load_error.clone().expect("erreur de chargement");
+    assert!(message.contains("trop volumineuse"), "{message}");
+    assert!(message.contains("conservé intact"), "{message}");
+    assert!(lib.save_to(&path, &creds).is_err());
+    assert_eq!(
+        std::fs::metadata(&path).unwrap().len(),
+        super::library::MAX_CONFIG_BYTES + 1
+    );
+    assert!(!backups.exists());
+    let _ = std::fs::remove_dir_all(base);
+}
+
+#[test]
+fn un_dossier_a_la_place_de_config_json_est_signale_sans_ecriture() {
+    let base = config_temp_dir("dossier");
+    let path = base.join("config.json");
+    let backups = base.join("backups");
+    let creds = base.join("credentials.json");
+    std::fs::create_dir_all(&path).unwrap();
+    let mut lib = Library::load_from(&path, &backups, &creds);
+    let message = lib.load_error.clone().expect("erreur de chargement");
+    assert!(message.contains("pas un fichier"), "{message}");
+    assert!(lib.save_to(&path, &creds).is_err());
+    assert!(path.is_dir());
+    assert!(!backups.exists());
+    let _ = std::fs::remove_dir_all(base);
+}
+
+#[test]
+fn une_sauvegarde_reussie_est_atomique_et_coherente_avec_la_memoire() {
+    let base = config_temp_dir("sauvegarde");
+    let path = base.join("config.json");
+    let backups = base.join("backups");
+    let creds = base.join("credentials.json");
+    let mut lib = Library {
+        settings: Settings {
+            theme: "amoled".to_string(),
+            schema_version: 2,
+            onboarding_done: true,
+            screenshots_tab_added: true,
+            defaults_migrated: true,
+            prefix_defaults_migrated: true,
+            extension_defaults_cleared: true,
+            ..Settings::default()
+        },
+        ..Library::default()
+    };
+    let mut game = Game::new("Jeu mémoire", "/bin/true");
+    game.id = "memoire".to_string();
+    lib.games.push(game);
+    lib.save_to(&path, &creds).unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    // La comparaison passe par le type désérialisé : les flottants `f32` sont
+    // arrondis à l'écriture puis relus à l'identique.
+    let disk: Library = serde_json::from_str(&text).unwrap();
+    let memory = serde_json::to_value(&lib).unwrap();
+    assert_eq!(serde_json::to_value(&disk).unwrap(), memory);
+    assert_eq!(disk.games.len(), 1);
+    assert_eq!(disk.games[0].name, "Jeu mémoire");
+    assert!(!std::fs::read_dir(&base).unwrap().flatten().any(|entry| {
+        entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".config.json.tmp-")
+    }));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+    let loaded = Library::load_from(&path, &backups, &creds);
+    assert!(loaded.load_error.is_none(), "{:?}", loaded.load_error);
+    assert_eq!(loaded.games.len(), 1);
+    assert_eq!(loaded.games[0].name, "Jeu mémoire");
+    assert_eq!(loaded.settings.theme, "amoled");
+    assert!(!backups.exists());
+    let _ = std::fs::remove_dir_all(base);
+}
+
+#[test]
+fn un_echec_de_sauvegarde_ne_laisse_pas_de_temporaire() {
+    let base = config_temp_dir("echec-sauvegarde");
+    let target = base.join("config.json");
+    // Un dossier non vide à la place du fichier fait échouer le renommage
+    // après l'écriture du temporaire.
+    std::fs::create_dir_all(&target).unwrap();
+    std::fs::write(target.join("important.txt"), b"a conserver").unwrap();
+    let creds = base.join("credentials.json");
+    let mut lib = Library {
+        settings: Settings {
+            schema_version: 2,
+            onboarding_done: true,
+            screenshots_tab_added: true,
+            ..Settings::default()
+        },
+        ..Library::default()
+    };
+    let error = lib.save_to(&target, &creds).unwrap_err();
+    assert!(!error.is_empty());
+    assert!(target.is_dir());
+    assert_eq!(
+        std::fs::read(target.join("important.txt")).unwrap(),
+        b"a conserver"
+    );
+    assert!(!std::fs::read_dir(&base).unwrap().flatten().any(|entry| {
+        entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".config.json.tmp-")
+    }));
+    // Un parent qui est un fichier échoue avant même l'écriture.
+    let blocker = base.join("fichier");
+    std::fs::write(&blocker, b"x").unwrap();
+    let error = lib
+        .save_to(&blocker.join("config.json"), &creds)
+        .unwrap_err();
+    assert!(!error.is_empty());
+    let _ = std::fs::remove_dir_all(base);
+}
+
+#[test]
+fn les_secrets_ne_sont_ecrits_que_dans_credentials() {
+    let base = config_temp_dir("secrets");
+    let path = base.join("config.json");
+    let backups = base.join("backups");
+    let creds = base.join("credentials.json");
+    let mut lib = Library {
+        settings: Settings {
+            sgdb_api_key: "sgdb-tres-secret".to_string(),
+            schema_version: 2,
+            onboarding_done: true,
+            screenshots_tab_added: true,
+            ..Settings::default()
+        },
+        ..Library::default()
+    };
+    lib.save_to(&path, &creds).unwrap();
+    let config_text = std::fs::read_to_string(&path).unwrap();
+    assert!(!config_text.contains("sgdb-tres-secret"));
+    assert!(!config_text.contains("sgdb_api_key"));
+    let credentials_text = std::fs::read_to_string(&creds).unwrap();
+    assert!(credentials_text.contains("sgdb-tres-secret"));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(&creds).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+    let loaded = Library::load_from(&path, &backups, &creds);
+    assert!(loaded.load_error.is_none(), "{:?}", loaded.load_error);
+    assert_eq!(loaded.settings.sgdb_api_key, "sgdb-tres-secret");
+    let _ = std::fs::remove_dir_all(base);
+}
+
+#[test]
+fn les_erreurs_de_configuration_ne_divulguent_pas_les_secrets() {
+    let base = config_temp_dir("secret-erreur");
+    let path = base.join("config.json");
+    let backups = base.join("backups");
+    let creds = base.join("credentials.json");
+    let secret = "FAKE-SECRET-QUARK-123";
+    let original =
+        format!("{{\"settings\":{{\"sgdb_api_key\":\"{secret}\"}},\"games\":[{{\"id\":\"x\"");
+    std::fs::write(&path, &original).unwrap();
+    let lib = Library::load_from(&path, &backups, &creds);
+    let message = lib.load_error.clone().expect("erreur de chargement");
+    assert!(!message.contains(secret), "{message}");
+    assert!(!message.contains("sgdb_api_key"), "{message}");
+    // La copie de récupération, privée, reste la seule à contenir l'original.
+    let backup = std::fs::read_dir(&backups)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .next()
+        .expect("copie de secours");
+    assert_eq!(std::fs::read_to_string(&backup).unwrap(), original);
+    let _ = std::fs::remove_dir_all(base);
+}
+
+#[cfg(unix)]
+#[test]
+fn des_permissions_refusees_sont_signalees_sans_corrompre_la_configuration() {
+    use std::os::unix::fs::PermissionsExt;
+    let base = config_temp_dir("permissions");
+    let dir = base.join("protected");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("config.json");
+    let backups = base.join("backups");
+    let creds = base.join("credentials.json");
+    let original = br#"{"settings":{"theme":"amoled","schema_version":2,"onboarding_done":true,"screenshots_tab_added":true}}"#;
+    std::fs::write(&path, original).unwrap();
+
+    // Lecture refusée : erreur explicite, aucun remplacement.
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let mut lib = Library::load_from(&path, &backups, &creds);
+    let unreadable = std::fs::read(&path).is_err();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    if unreadable {
+        let message = lib.load_error.clone().expect("erreur de lecture");
+        assert!(message.contains("illisible"), "{message}");
+        assert!(message.contains("Aucune sauvegarde"), "{message}");
+        assert!(lib.save_to(&path, &creds).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+    }
+
+    // Écriture refusée dans un dossier en lecture seule : erreur, fichier
+    // d'origine et aucun temporaire résiduel.
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let mut candidate = Library {
+        settings: Settings {
+            theme: "change".to_string(),
+            schema_version: 2,
+            onboarding_done: true,
+            screenshots_tab_added: true,
+            ..Settings::default()
+        },
+        ..Library::default()
+    };
+    let outcome = candidate.save_to(&path, &creds);
+    let can_list = std::fs::read_dir(&dir).is_ok();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    if let Err(error) = outcome {
+        assert!(!error.is_empty());
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+        assert!(!std::fs::read_dir(&dir).unwrap().flatten().any(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".config.json.tmp-")
+        }));
+    } else {
+        // Exécution en root : les permissions ne bloquent pas l'écriture.
+        assert!(!can_list || true);
+    }
+    let _ = std::fs::remove_dir_all(base);
+}
+
+#[test]
+fn une_migration_bloquee_ne_reecrit_pas_les_champs_herites_ni_les_secrets() {
+    let base = config_temp_dir("migration-legacy-bloquee");
+    let path = base.join("config.json");
+    let backups = base.join("backups");
+    let creds = base.join("credentials.json");
+    std::fs::write(&backups, b"obstacle").unwrap();
+    let original = br#"{
+        "settings": {
+            "default_args": "-novid",
+            "schema_version": 0,
+            "onboarding_done": false,
+            "defaults_migrated": false,
+            "prefix_defaults_migrated": false,
+            "screenshots_tab_added": false,
+            "sgdb_api_key": "FAKE-SGDB-SECRET"
+        },
+        "games": [{
+            "id": "ancien", "name": "Ancien jeu", "exe": "/bin/true",
+            "args": "-novid", "inherited": []
+        }],
+        "saved_views": [],
+        "steam_api_key": "FAKE-STEAM-SECRET"
+    }"#;
+    std::fs::write(&path, original).unwrap();
+    let mut lib = Library::load_from(&path, &backups, &creds);
+    assert!(lib.load_error.is_none(), "{:?}", lib.load_error);
+    assert_eq!(lib.settings.schema_version, 0);
+    assert!(!lib.settings.screenshots_tab_added);
+    assert_eq!(lib.settings.sgdb_api_key, "FAKE-SGDB-SECRET");
+    assert!(
+        !creds.exists(),
+        "aucun secret ne doit être déplacé sans migration"
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    assert_eq!(std::fs::read(&backups).unwrap(), b"obstacle");
+
+    // Une sauvegarde explicite d'un ancien schéma ne peut se faire qu'après
+    // une copie vérifiée de l'original dans le dossier de configuration.
+    lib.save_to(&path, &creds).unwrap();
+    let backup = std::fs::read_dir(&base)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|entry| {
+            entry
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("config.json.bak-"))
+        })
+        .expect("copie de migration vérifiée");
+    assert_eq!(std::fs::read(&backup).unwrap(), original);
+    let reloaded = Library::load_from(&path, &base.join("valid-backups"), &creds);
+    assert!(reloaded.load_error.is_none(), "{:?}", reloaded.load_error);
+    assert_eq!(reloaded.settings.schema_version, 2);
+    let _ = std::fs::remove_dir_all(base);
+}

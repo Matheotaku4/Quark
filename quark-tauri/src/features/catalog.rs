@@ -446,7 +446,7 @@ pub async fn artwork_candidates(
                 warnings: Vec::new(),
             });
         }
-        let client = artwork::http();
+        let client = artwork::http()?;
         let outcome = artwork::search(&client, &query, &settings);
         let mut items = Vec::new();
         let mut warnings = outcome.warnings.clone();
@@ -531,7 +531,7 @@ pub async fn artwork_choose(
     validate_artwork_url(&url)?;
     let game_id = id.clone();
     let path = blocking(move || {
-        let client = artwork::http();
+        let client = artwork::http()?;
         artwork::download_asset(&client, &game_id, kind, &url)
     })
     .await?;
@@ -606,7 +606,7 @@ pub async fn steam_search(
         return Ok(Vec::new());
     }
     blocking(move || {
-        let client = artwork::http();
+        let client = artwork::http()?;
         artwork::steam_hits(&client, &query, &settings)
             .map(|hits| {
                 hits.into_iter()
@@ -640,7 +640,7 @@ pub async fn steam_preview(
 ) -> Result<SteamPreviewDto, String> {
     let settings = lock(&state.library).settings.clone();
     blocking(move || {
-        let metadata = artwork::metadata(&artwork::http(), app_id, &settings)?;
+        let metadata = artwork::metadata(&artwork::http()?, app_id, &settings)?;
         Ok(SteamPreviewDto {
             app_id,
             developer: metadata.developer,
@@ -671,7 +671,7 @@ pub async fn game_link_steam(
     };
     let original = game.clone();
     let (game, warnings) = blocking(move || {
-        let client = artwork::http();
+        let client = artwork::http()?;
         let mut game = game;
         let warnings = artwork::link_steam(&client, &mut game, app_id, &settings);
         Ok((game, warnings))

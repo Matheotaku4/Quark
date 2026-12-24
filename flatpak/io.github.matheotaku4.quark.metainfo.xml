@@ -68,6 +68,17 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="3.7.3" date="2026-12-24">
+      <url type="details">https://github.com/Matheotaku4/Quark/releases/tag/v3.7.3</url>
+      <description>
+        <p>Quark 3.7.3 is a maintenance release that makes saves, archive extraction, updates and sessions more reliable and bounds resource use.</p>
+        <ul>
+          <li>Per-resource cloud save locks, verified backups and atomic snapshot publication.</li>
+          <li>Fully validated updates and archive extraction with rollback and cleanup.</li>
+          <li>PID-based session recovery, bounded image decoding and bounded interface cache.</li>
+        </ul>
+      </description>
+    </release>
     <release version="3.7.2" date="2026-12-23">
       <url type="details">https://github.com/Matheotaku4/Quark/releases/tag/v3.7.2</url>
       <description>

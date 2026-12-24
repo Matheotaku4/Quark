@@ -11,7 +11,7 @@ libraries in one place, launches Windows games through Proton or umu-launcher,
 and imports installed Steam games from local Steam libraries without a Steam
 account or Web API key.
 
-**Version 3.7.2** · **Linux x86_64** · **MIT licence** ·
+**Version 3.7.3** · **Linux x86_64** · **MIT licence** ·
 [Website](https://matheotaku4.github.io/Quark/) ·
 [Wiki](https://github.com/Matheotaku4/Quark/wiki)
 
@@ -26,8 +26,8 @@ Flatpak listing). Screenshots use English and Steam artwork.*
 
 | Format | How |
 | --- | --- |
-| **Flatpak** | Download `quark-3.7.2-linux-x86_64.flatpak` and its `.sha256` from the [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then run `flatpak install --user ./quark-3.7.2-linux-x86_64.flatpak` and `flatpak run io.github.matheotaku4.quark`. Updates go through `flatpak update`. |
-| **Binary** | `quark-3.7.2-linux-x86_64.tar.gz`, `.AppImage` or `.deb`, each with `.sha256` and `.minisig` files. Verify with `sha256sum -c` and `minisign -Vm <file> -p minisign.pub` (the public key is [`assets/minisign.pub`](assets/minisign.pub); commands in [wiki/Installation.md](wiki/Installation.md)), then run the binary or install the package. In-app updates cover the archive and the AppImage. |
+| **Flatpak** | Download `quark-3.7.3-linux-x86_64.flatpak` and its `.sha256` from the [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then run `flatpak install --user ./quark-3.7.3-linux-x86_64.flatpak` and `flatpak run io.github.matheotaku4.quark`. Updates go through `flatpak update`. |
+| **Binary** | `quark-3.7.3-linux-x86_64.tar.gz`, `.AppImage` or `.deb`, each with `.sha256` and `.minisig` files. Verify with `sha256sum -c` and `minisign -Vm <file> -p minisign.pub` (the public key is [`assets/minisign.pub`](assets/minisign.pub); commands in [wiki/Installation.md](wiki/Installation.md)), then run the binary or install the package. In-app updates cover the archive and the AppImage. |
 | **AUR (`quark-bin`)** | Arch recipe in [`packaging/aur/quark-bin/`](packaging/aur/quark-bin/PKGBUILD): run `makepkg -si` in that folder. The package is not published on the AUR yet. |
 
 Quark needs Linux x86_64, WebKitGTK 4.1, GTK 3 and X11 or Wayland. It needs no
@@ -37,24 +37,23 @@ the `.deb` if a game does not start inside the sandbox.
 Full commands for every format, updates, build from source and uninstall:
 [wiki/Installation.md](wiki/Installation.md).
 
-## What's new in 3.7.2
+## What's new in 3.7.3
 
-- **Customizable FPS overlay.** A small FPS-only MangoHud counter, enabled by
-  default for games launched by Quark through MangoHud's implicit Vulkan layer
-  (Proton/umu and native Vulkan games; native OpenGL and wined3d need the
-  `mangohud` wrapper), the size of Steam's counter (16 px, green, no
-  background, top-left) and toggled with F8. Toggle key, position, size, color
-  and background opacity are configurable in Settings; per-game MangoHud
-  options and manual `MANGOHUD*` variables are respected.
-- **Average FPS in Overview.** Each session's FPS average is computed from the
-  MangoHud log when the game exits, raw logs are removed, and the game's
-  Overview shows the weighted average of its sessions.
-- **Library footer.** The add button is centered and Sort by / Group by now
-  have the same size. Pick an option with a click, or hold the press and
-  release on the option; arrow keys, Enter and Escape also work.
-- **Compatibility.** Existing configurations, profiles and save data remain
-  compatible; `fps_avg` is optional and the overlay needs the `mangohud`
-  package installed.
+- **Safer saves and updates.** Cloud save sync, restore and snapshots are
+  locked and published from a staging folder. Unverified snapshots cannot be
+  restored. Archives and updates are checked fully before replacement, with
+  rollback and cleanup on failure.
+- **Safer configuration and sessions.** Configuration writes use a verified
+  private backup, an atomic write and a 64 MiB limit. Process identity uses
+  `/proc` start time so interrupted sessions recover without double counting,
+  while live sessions stay untouched.
+- **Bounded resources.** A shared decoder limits artwork size and memory; the
+  Tauri asset protocol caps files at 64 MiB. The interface cache is limited to
+  32 entries with LRU eviction.
+- **Shared checks.** CI runs Rust 1.89 for the core and Rust 1.90 for Tauri
+  with the same check script as the release workflow.
+- **Compatibility.** Existing configurations, profiles, libraries and saves
+  remain readable.
 
 ## Key features
 
@@ -73,8 +72,9 @@ protections. Search results open in your browser.
 
 ## Quality & security
 
-- **CI workflows** (`.github/workflows/`): `rust.yml` (MSRV, rustfmt, Clippy,
-  Rust and UI tests, GOG cloud end-to-end test, `cargo deny`), `flatpak.yml`
+- **CI workflows** (`.github/workflows/`): `rust.yml` (MSRV Rust 1.89 for the
+  core and 1.90 for the Tauri interface, rustfmt, Clippy, Rust and UI tests,
+  GOG cloud end-to-end test, `cargo deny`), `flatpak.yml`
   (source build and Flatpak
   lints), `release.yml` (signed release assets), `fuzz.yml` (nightly fuzzers),
   `perf.yml` (performance budget) and `visual.yml` (reference screenshot

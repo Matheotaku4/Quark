@@ -414,21 +414,20 @@ pub fn add_manifest(
         ));
     }
     let fetched_at = now_ts();
-    cache.entries.retain(|entry| entry.url != url);
-    cache.entries.push(CachedExtension {
+    let entry = CachedExtension {
         url: url.to_string(),
         fetched_at,
         manifest,
-    });
+    };
+    // Le statut est construit depuis l'entrée elle-même : aucune recherche
+    // ni `expect` après l'insertion dans le cache.
+    let status = status_from_entry(&entry, &[]);
+    cache.entries.retain(|entry| entry.url != url);
+    cache.entries.push(entry);
     if !sources.iter().any(|source| source == url) {
         sources.push(url.to_string());
     }
-    let entry = cache
-        .entries
-        .iter()
-        .find(|entry| entry.url == url)
-        .expect("entrée ajoutée");
-    Ok(status_from_entry(entry, &[]))
+    Ok(status)
 }
 
 pub fn remove_source(cache: &mut ExtensionCache, sources: &mut Vec<String>, url: &str) -> bool {
@@ -590,7 +589,7 @@ pub fn fetch_manifest(url: &str) -> Result<ExtensionManifest, String> {
     let client = crate::net::public_client(
         std::time::Duration::from_secs(15),
         &format!("Quark/{}", env!("CARGO_PKG_VERSION")),
-    );
+    )?;
     let response = client
         .get(url)
         .header(reqwest::header::ACCEPT, "application/json")

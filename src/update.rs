@@ -295,6 +295,31 @@ fn compare_versions(left: &str, right: &str) -> std::cmp::Ordering {
     }
 }
 
+fn signature_path_for(archive: &Path) -> PathBuf {
+    let mut path = archive.as_os_str().to_os_string();
+    path.push(".minisig");
+    PathBuf::from(path)
+}
+
+/// Crée un fichier temporaire exclusif et privé dans le dossier de mise à jour.
+fn create_private(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.create_new(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    options.open(path)
+}
+
+fn update_temp_name(name: &str) -> bool {
+    name.starts_with('.')
+        && (name.contains(".tar.gz.part-")
+            || name.contains(".AppImage.part-")
+            || name.contains(".minisig.part-"))
+}
+
 /// Télécharge une archive de release dans `dir`, vérifie sa taille et sa somme
 /// SHA-256 publiée, puis renvoie son chemin. Toute archive partielle ou
 /// invalide est supprimée.
@@ -305,6 +330,7 @@ pub fn download(
     dir: &Path,
 ) -> Result<PathBuf, String> {
     const MAX_ARCHIVE: u64 = 512 * 1024 * 1024;
+    const MAX_SIGNATURE: u64 = 64 * 1024;
     std::fs::create_dir_all(dir).map_err(|err| err.to_string())?;
     if asset.size > MAX_ARCHIVE {
         return Err("archive de mise à jour trop volumineuse".to_string());
@@ -332,6 +358,14 @@ pub fn download(
         .unwrap_or("quark.tar.gz")
         .to_string();
     let path = dir.join(&name);
+    let signature_path = signature_path_for(&path);
+    let nonce = format!("{}-{}", std::process::id(), crate::config::new_id());
+    // Téléchargements dans des fichiers temporaires exclusifs : aucun fichier
+    // existant n'est écrasé tant que taille, somme et signature ne sont pas
+    // toutes valides.
+    let archive_temp = dir.join(format!(".{name}.part-{nonce}"));
+    let sig_name = format!("{name}.minisig");
+    let signature_temp = dir.join(format!(".{sig_name}.part-{nonce}"));
     let result = (|| -> Result<(), String> {
         let response = client
             .get(&asset.browser_download_url)
@@ -346,7 +380,7 @@ pub fn download(
         {
             return Err("archive de mise à jour trop volumineuse".to_string());
         }
-        let mut file = std::fs::File::create(&path).map_err(|err| err.to_string())?;
+        let mut file = create_private(&archive_temp).map_err(|err| err.to_string())?;
         let copied = std::io::copy(&mut response.take(MAX_ARCHIVE + 1), &mut file)
             .map_err(|err| err.to_string())?;
         if copied > MAX_ARCHIVE {
@@ -358,12 +392,12 @@ pub fn download(
                 asset.size
             ));
         }
+        file.sync_all().map_err(|err| err.to_string())?;
         drop(file);
-        let actual = file_sha256(&path)?;
+        let actual = file_sha256(&archive_temp)?;
         if actual != expected {
             return Err("somme SHA-256 de l'archive invalide".to_string());
         }
-        let signature_path = dir.join(format!("{name}.minisig"));
         let response = client
             .get(&signature.browser_download_url)
             .send()
@@ -374,21 +408,39 @@ pub fn download(
                 response.status().as_u16()
             ));
         }
-        let mut sig_file = std::fs::File::create(&signature_path).map_err(|err| err.to_string())?;
-        std::io::copy(&mut response.take(64 * 1024), &mut sig_file)
+        if response
+            .content_length()
+            .is_some_and(|length| length > MAX_SIGNATURE)
+        {
+            return Err("signature minisign trop volumineuse".to_string());
+        }
+        let mut sig_file = create_private(&signature_temp).map_err(|err| err.to_string())?;
+        let sig_bytes = std::io::copy(&mut response.take(MAX_SIGNATURE + 1), &mut sig_file)
             .map_err(|err| err.to_string())?;
+        if sig_bytes > MAX_SIGNATURE {
+            return Err("signature minisign trop volumineuse".to_string());
+        }
+        sig_file.sync_all().map_err(|err| err.to_string())?;
         drop(sig_file);
         verify_signature(
-            &path,
-            &signature_path,
+            &archive_temp,
+            &signature_temp,
             include_str!("../assets/minisign.pub"),
         )?;
+        // Publication seulement après validation complète.
+        std::fs::rename(&archive_temp, &path)
+            .map_err(|err| format!("archive de mise à jour non publiée : {err}"))?;
+        if let Err(err) = std::fs::rename(&signature_temp, &signature_path) {
+            let _ = std::fs::remove_file(&path);
+            return Err(format!("signature de mise à jour non publiée : {err}"));
+        }
         Ok(())
     })();
-    if let Err(error) = result {
-        let _ = std::fs::remove_file(&path);
-        return Err(error);
+    if result.is_err() {
+        let _ = std::fs::remove_file(&archive_temp);
+        let _ = std::fs::remove_file(&signature_temp);
     }
+    result?;
     Ok(path)
 }
 
@@ -433,52 +485,71 @@ pub fn stage(
     can_replace(target)?;
     cleanup_archives(dir);
     let archive = download(client, release, asset, dir)?;
-    let bytes = if asset.name.ends_with(".AppImage") {
-        let size = std::fs::metadata(&archive)
-            .map_err(|err| format!("AppImage de mise à jour illisible : {err}"))?
-            .len();
-        if size > MAX_APPIMAGE {
-            let _ = std::fs::remove_file(&archive);
-            return Err("AppImage de mise à jour trop volumineuse".to_string());
+    stage_downloaded(release, asset, target, &archive)
+}
+
+/// Extrait et vérifie une archive déjà téléchargée, puis prépare le binaire à
+/// côté de la cible. En cas d'échec, l'archive, sa signature et le binaire
+/// temporaire sont supprimés : rien de partiel ne reste.
+fn stage_downloaded(
+    release: &Release,
+    asset: &Asset,
+    target: &Path,
+    archive: &Path,
+) -> Result<StagedUpdate, String> {
+    let signature = signature_path_for(archive);
+    let mut binary_created: Option<PathBuf> = None;
+    let result = (|| -> Result<StagedUpdate, String> {
+        let bytes = if asset.name.ends_with(".AppImage") {
+            let size = std::fs::metadata(archive)
+                .map_err(|err| format!("AppImage de mise à jour illisible : {err}"))?
+                .len();
+            if size > MAX_APPIMAGE {
+                return Err("AppImage de mise à jour trop volumineuse".to_string());
+            }
+            std::fs::read(archive)
+                .map_err(|err| format!("AppImage de mise à jour illisible : {err}"))?
+        } else {
+            let tar_bytes = decompress_archive(archive)?;
+            crate::archive::extract_member(&tar_bytes, "quark/quark")?
+        };
+        verify_elf_x86_64(&bytes)?;
+
+        let parent = target
+            .parent()
+            .ok_or_else(|| "chemin du binaire sans dossier parent".to_string())?;
+        let name = target
+            .file_name()
+            .ok_or_else(|| "nom du binaire introuvable".to_string())?;
+        let binary = parent.join(format!(
+            ".{}.update-{}-{}",
+            name.to_string_lossy(),
+            std::process::id(),
+            crate::config::new_id()
+        ));
+        binary_created = Some(binary.clone());
+        write_executable(&binary, &bytes)?;
+
+        let expected = release.tag_name.trim().trim_start_matches(['v', 'V']);
+        if expected.is_empty() {
+            return Err("la release n'a pas de numéro de version".to_string());
         }
-        std::fs::read(&archive)
-            .map_err(|err| format!("AppImage de mise à jour illisible : {err}"))?
-    } else {
-        let tar_bytes = decompress_archive(&archive)?;
-        crate::archive::extract_member(&tar_bytes, "quark/quark")?
-    };
-    verify_elf_x86_64(&bytes)?;
+        verify_binary_version(&binary, expected)?;
 
-    let parent = target
-        .parent()
-        .ok_or_else(|| "chemin du binaire sans dossier parent".to_string())?;
-    let name = target
-        .file_name()
-        .ok_or_else(|| "nom du binaire introuvable".to_string())?;
-    let binary = parent.join(format!(
-        ".{}.update-{}-{}",
-        name.to_string_lossy(),
-        std::process::id(),
-        crate::config::now_ts()
-    ));
-    let _ = std::fs::remove_file(&binary);
-    write_executable(&binary, &bytes)?;
-
-    let expected = release.tag_name.trim().trim_start_matches(['v', 'V']);
-    if expected.is_empty() {
-        let _ = std::fs::remove_file(&binary);
-        return Err("la release n'a pas de numéro de version".to_string());
+        Ok(StagedUpdate {
+            target: target.to_path_buf(),
+            binary,
+            archive: archive.to_path_buf(),
+        })
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(archive);
+        let _ = std::fs::remove_file(&signature);
+        if let Some(binary) = binary_created {
+            let _ = std::fs::remove_file(binary);
+        }
     }
-    if let Err(error) = verify_binary_version(&binary, expected) {
-        let _ = std::fs::remove_file(&binary);
-        return Err(error);
-    }
-
-    Ok(StagedUpdate {
-        target: target.to_path_buf(),
-        binary,
-        archive,
-    })
+    result
 }
 
 fn decompress_archive(archive: &Path) -> Result<Vec<u8>, String> {
@@ -544,7 +615,7 @@ fn verify_binary_version_with_timeout(
         std::process::id(),
         crate::config::new_id()
     ));
-    let mut file = std::fs::File::create(&temp)
+    let mut file = create_private(&temp)
         .map_err(|err| format!("le nouveau binaire ne peut pas être vérifié : {err}"))?;
     let _ = file.flush();
     let stdout = file.try_clone().ok();
@@ -616,6 +687,13 @@ fn verify_binary_version_with_timeout(
 /// Remplace le binaire par la version préparée. L'ancien binaire est renommé
 /// dans le même dossier, ce qui rend l'opération atomique et réversible.
 pub fn apply(staged: &StagedUpdate) -> Result<InstalledUpdate, String> {
+    apply_with(staged, &|from, to| std::fs::rename(from, to))
+}
+
+fn apply_with(
+    staged: &StagedUpdate,
+    rename: &dyn Fn(&Path, &Path) -> std::io::Result<()>,
+) -> Result<InstalledUpdate, String> {
     if !staged.binary.is_file() {
         return Err("le nouveau binaire préparé est absent".to_string());
     }
@@ -630,20 +708,26 @@ pub fn apply(staged: &StagedUpdate) -> Result<InstalledUpdate, String> {
         .target
         .file_name()
         .ok_or_else(|| "nom du binaire introuvable".to_string())?;
+    // Nom unique : une sauvegarde existante n'est jamais écrasée.
     let backup = parent.join(format!(
-        ".{}.old-{}",
+        ".{}.old-{}-{}",
         name.to_string_lossy(),
-        std::process::id()
+        std::process::id(),
+        crate::config::new_id()
     ));
-    let _ = std::fs::remove_file(&backup);
-    std::fs::rename(&staged.target, &backup)
+    rename(&staged.target, &backup)
         .map_err(|err| format!("sauvegarde de l'ancien binaire impossible : {err}"))?;
-    if let Err(err) = std::fs::rename(&staged.binary, &staged.target) {
-        let _ = std::fs::rename(&backup, &staged.target);
-        return Err(format!("remplacement du binaire impossible : {err}"));
+    if let Err(err) = rename(&staged.binary, &staged.target) {
+        return match rename(&backup, &staged.target) {
+            Ok(()) => Err(format!("remplacement du binaire impossible : {err}")),
+            Err(restore) => Err(format!(
+                "remplacement du binaire impossible ({err}) et restauration de l'ancien binaire impossible ({restore}) : sauvegarde conservée dans {}",
+                backup.display()
+            )),
+        };
     }
     let _ = std::fs::remove_file(&staged.archive);
-    let _ = std::fs::remove_file(format!("{}.minisig", staged.archive.display()));
+    let _ = std::fs::remove_file(signature_path_for(&staged.archive));
     Ok(InstalledUpdate {
         target: staged.target.clone(),
         backup,
@@ -662,8 +746,12 @@ pub fn relaunch(target: &Path) -> Result<(), String> {
 pub fn rollback(installed: &InstalledUpdate) -> Result<(), String> {
     // `rename` remplace la cible atomiquement : un échec laisse toujours un
     // binaire complet à sa place.
-    std::fs::rename(&installed.backup, &installed.target)
-        .map_err(|err| format!("restauration de l'ancien binaire impossible : {err}"))
+    std::fs::rename(&installed.backup, &installed.target).map_err(|err| {
+        format!(
+            "restauration de l'ancien binaire impossible : {err} (sauvegarde conservée dans {})",
+            installed.backup.display()
+        )
+    })
 }
 
 /// Supprime les archives et signatures d'anciennes mises à jour. Seuls les
@@ -683,6 +771,7 @@ pub fn cleanup_archives(dir: &Path) {
             || name.ends_with(".AppImage")
             || name.ends_with(".sha256")
             || name.ends_with(".minisig")
+            || update_temp_name(&name)
         {
             let _ = std::fs::remove_file(entry.path());
         }
@@ -908,13 +997,16 @@ mod tests {
         std::fs::write(&target, b"ancien").unwrap();
         std::fs::write(&binary, b"nouveau").unwrap();
         std::fs::write(&archive, b"archive").unwrap();
+        let archive_signature = signature_path_for(&archive);
+        std::fs::write(&archive_signature, b"signature").unwrap();
         let staged = StagedUpdate {
             target: target.clone(),
             binary,
-            archive,
+            archive: archive.clone(),
         };
         let installed = apply(&staged).unwrap();
         assert_eq!(std::fs::read(&target).unwrap(), b"nouveau");
+        assert!(!archive.exists() && !archive_signature.exists());
         assert_eq!(std::fs::read(&installed.backup).unwrap(), b"ancien");
         rollback(&installed).unwrap();
         assert_eq!(std::fs::read(&target).unwrap(), b"ancien");
@@ -1121,6 +1213,8 @@ mod tests {
         let signature = dir.join("quark-2.3.0-linux-x86_64.tar.gz.minisig");
         let appimage = dir.join("quark-2.3.0-linux-x86_64.AppImage");
         let appimage_signature = dir.join("quark-2.3.0-linux-x86_64.AppImage.minisig");
+        let partial = dir.join(".quark-2.3.0-linux-x86_64.tar.gz.part-42-abc");
+        let partial_sig = dir.join(".quark-2.3.0-linux-x86_64.tar.gz.minisig.part-42-abc");
         let keep = dir.join("notes.txt");
         for path in [
             &archive,
@@ -1128,6 +1222,8 @@ mod tests {
             &signature,
             &appimage,
             &appimage_signature,
+            &partial,
+            &partial_sig,
             &keep,
         ] {
             std::fs::write(path, b"x").unwrap();
@@ -1138,7 +1234,277 @@ mod tests {
         assert!(!signature.exists());
         assert!(!appimage.exists());
         assert!(!appimage_signature.exists());
+        assert!(!partial.exists() && !partial_sig.exists());
         assert!(keep.exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    #[test]
+    fn une_signature_valide_refuse_un_autre_artefact() {
+        let dir = std::env::temp_dir().join(format!(
+            "quark-sig-wrong-{}-{}",
+            std::process::id(),
+            crate::config::new_id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let archive = dir.join("quark.tar.gz");
+        std::fs::write(&archive, b"un autre contenu que celui signe").unwrap();
+        let signature = dir.join("test.minisig");
+        std::fs::copy("src/testdata/minisign/test.minisig", &signature).unwrap();
+        let error = verify_signature(
+            &archive,
+            &signature,
+            include_str!("testdata/minisign/test.pub"),
+        )
+        .unwrap_err();
+        assert!(error.contains("signature"), "{error}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn une_archive_corrompue_est_nettoyee_sans_toucher_la_cible() {
+        let base = std::env::temp_dir().join(format!(
+            "quark-update-corrupt-{}-{}",
+            std::process::id(),
+            crate::config::new_id()
+        ));
+        let updates = base.join("updates");
+        let install = base.join("install");
+        std::fs::create_dir_all(&updates).unwrap();
+        std::fs::create_dir_all(&install).unwrap();
+        let target = install.join("quark");
+        std::fs::write(&target, b"ancien binaire").unwrap();
+        let archive = updates.join("quark-9.9.9-linux-x86_64.tar.gz");
+        std::fs::write(&archive, b"ceci n'est pas du gzip").unwrap();
+        std::fs::write(signature_path_for(&archive), b"signature").unwrap();
+        let release = Release {
+            tag_name: "v9.9.9".to_string(),
+            name: String::new(),
+            html_url: String::new(),
+            body: String::new(),
+            body_html: String::new(),
+            published_at: String::new(),
+            assets: Vec::new(),
+        };
+        let asset = Asset {
+            name: "quark-9.9.9-linux-x86_64.tar.gz".to_string(),
+            browser_download_url: String::new(),
+            size: 0,
+        };
+        let error = stage_downloaded(&release, &asset, &target, &archive).unwrap_err();
+        assert!(error.contains("archive"), "{error}");
+        assert!(!archive.exists());
+        assert!(!signature_path_for(&archive).exists());
+        assert_eq!(std::fs::read(&target).unwrap(), b"ancien binaire");
+        let leftovers: Vec<String> = std::fs::read_dir(&install)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().to_string())
+            .filter(|name| name.contains(".update-"))
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn une_archive_de_mauvaise_version_est_refusee_et_nettoyee() {
+        let Ok(elf) = std::fs::read("/bin/true") else {
+            return;
+        };
+        if verify_elf_x86_64(&elf).is_err() {
+            return;
+        }
+        let base = std::env::temp_dir().join(format!(
+            "quark-update-version-wrong-{}-{}",
+            std::process::id(),
+            crate::config::new_id()
+        ));
+        let updates = base.join("updates");
+        let install = base.join("install");
+        std::fs::create_dir_all(&updates).unwrap();
+        std::fs::create_dir_all(&install).unwrap();
+        let target = install.join("quark");
+        std::fs::write(&target, b"ancien binaire").unwrap();
+        let mut tar_bytes = Vec::new();
+        {
+            let mut builder = tar::Builder::new(&mut tar_bytes);
+            let mut header = tar::Header::new_gnu();
+            header.set_size(elf.len() as u64);
+            header.set_mode(0o755);
+            header.set_cksum();
+            builder
+                .append_data(&mut header, "quark/quark", &elf[..])
+                .unwrap();
+            builder.finish().unwrap();
+        }
+        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        use std::io::Write as _;
+        encoder.write_all(&tar_bytes).unwrap();
+        let archive = updates.join("quark-9.9.9-linux-x86_64.tar.gz");
+        std::fs::write(&archive, encoder.finish().unwrap()).unwrap();
+        std::fs::write(signature_path_for(&archive), b"signature").unwrap();
+        let release = Release {
+            tag_name: "v9.9.9".to_string(),
+            name: String::new(),
+            html_url: String::new(),
+            body: String::new(),
+            body_html: String::new(),
+            published_at: String::new(),
+            assets: Vec::new(),
+        };
+        let asset = Asset {
+            name: "quark-9.9.9-linux-x86_64.tar.gz".to_string(),
+            browser_download_url: String::new(),
+            size: 0,
+        };
+        let error = stage_downloaded(&release, &asset, &target, &archive).unwrap_err();
+        assert!(
+            error.contains("ne correspond pas") || error.contains("démarre"),
+            "{error}"
+        );
+        assert!(!archive.exists());
+        assert!(!signature_path_for(&archive).exists());
+        assert_eq!(std::fs::read(&target).unwrap(), b"ancien binaire");
+        let leftovers: Vec<String> = std::fs::read_dir(&install)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().to_string())
+            .filter(|name| name.contains(".update-"))
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn un_echec_de_remplacement_restaure_l_ancien_binaire() {
+        let dir = std::env::temp_dir().join(format!(
+            "quark-update-apply-fail-{}-{}",
+            std::process::id(),
+            crate::config::new_id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("quark");
+        let binary = dir.join(".quark.update-test");
+        let archive = dir.join("quark.tar.gz");
+        std::fs::write(&target, b"ancien").unwrap();
+        std::fs::write(&binary, b"nouveau").unwrap();
+        std::fs::write(&archive, b"archive").unwrap();
+        let staged = StagedUpdate {
+            target: target.clone(),
+            binary: binary.clone(),
+            archive: archive.clone(),
+        };
+        // Le remplacement échoue (deuxième renommage) : l'ancien binaire est
+        // remis en place et l'erreur indique l'injection.
+        let error = apply_with(&staged, &|from, to| {
+            if from == binary.as_path() {
+                Err(std::io::Error::other("injection d'échec"))
+            } else {
+                std::fs::rename(from, to)
+            }
+        })
+        .unwrap_err();
+        assert!(
+            error.contains("remplacement") && error.contains("injection"),
+            "{error}"
+        );
+        assert_eq!(std::fs::read(&target).unwrap(), b"ancien");
+        assert!(
+            binary.is_file(),
+            "le binaire préparé reste disponible pour un nouvel essai"
+        );
+        let backups: Vec<PathBuf> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.file_name()
+                    .is_some_and(|name| name.to_string_lossy().contains(".old-"))
+            })
+            .collect();
+        assert!(
+            backups.is_empty(),
+            "la sauvegarde a été restaurée : {backups:?}"
+        );
+        // Si la restauration échoue aussi, l'erreur est combinée et la
+        // sauvegarde est conservée.
+        let error = apply_with(&staged, &|from, to| {
+            let name = from
+                .file_name()
+                .map(|name| name.to_string_lossy().to_string())
+                .unwrap_or_default();
+            if from == binary.as_path() || name.contains(".old-") {
+                Err(std::io::Error::other("injection d'échec"))
+            } else {
+                std::fs::rename(from, to)
+            }
+        })
+        .unwrap_err();
+        assert!(
+            error.contains("remplacement")
+                && error.contains("restauration")
+                && error.contains("sauvegarde conservée"),
+            "{error}"
+        );
+        assert!(!target.exists());
+        let backup = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.path())
+            .find(|path| {
+                path.file_name()
+                    .is_some_and(|name| name.to_string_lossy().contains(".old-"))
+            })
+            .expect("sauvegarde conservée");
+        assert_eq!(std::fs::read(&backup).unwrap(), b"ancien");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn un_rollback_impossible_signale_ou_est_la_sauvegarde() {
+        let dir = std::env::temp_dir().join(format!(
+            "quark-update-rollback-fail-{}-{}",
+            std::process::id(),
+            crate::config::new_id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let installed = InstalledUpdate {
+            target: dir.join("quark"),
+            backup: dir.join("absent.old"),
+        };
+        let error = rollback(&installed).unwrap_err();
+        assert!(
+            error.contains("restauration") && error.contains("sauvegarde conservée"),
+            "{error}"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn le_dossier_cible_est_verifie_avant_la_mise_a_jour() {
+        let dir = std::env::temp_dir().join(format!(
+            "quark-update-replace-check-{}-{}",
+            std::process::id(),
+            crate::config::new_id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("quark");
+        std::fs::write(&target, b"binaire").unwrap();
+        can_replace(&target).unwrap();
+        let leftovers: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().to_string())
+            .filter(|name| name.starts_with(".quark-write-test-"))
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
+        let missing = dir.join("absent").join("quark");
+        let error = can_replace(&missing).unwrap_err();
+        assert!(error.contains("introuvable"), "{error}");
+        let blocker = dir.join("fichier");
+        std::fs::write(&blocker, b"x").unwrap();
+        assert!(can_replace(&blocker.join("quark")).is_err());
         let _ = std::fs::remove_dir_all(dir);
     }
 }

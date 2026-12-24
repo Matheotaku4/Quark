@@ -458,7 +458,7 @@ fn cache_local_icons(info: &mut AchievementInfo, game_id: &str, root: &Path) {
         let Ok(bytes) = std::fs::read(&source) else {
             continue;
         };
-        let Ok(image) = image::load_from_memory(&bytes) else {
+        let Ok(image) = crate::artwork::decode_bounded(&bytes) else {
             continue;
         };
         let image = image.to_rgba8();

@@ -732,10 +732,7 @@ fn github_client() -> Result<reqwest::blocking::Client, String> {
 }
 
 fn github_client_with_timeout(timeout: Duration) -> Result<reqwest::blocking::Client, String> {
-    Ok(crate::net::public_client(
-        timeout,
-        &crate::artwork::user_agent(),
-    ))
+    crate::net::public_client(timeout, &crate::artwork::user_agent())
 }
 
 fn fetch_github(repo: &str) -> Result<GithubRelease, String> {

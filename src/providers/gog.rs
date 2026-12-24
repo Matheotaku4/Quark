@@ -47,7 +47,7 @@ pub fn has_windows_content_builds(product_id: &str) -> Result<bool, String> {
     {
         return Err("identifiant GOG invalide".to_string());
     }
-    let response = crate::artwork::http()
+    let response = crate::artwork::http()?
         .get(format!(
             "{CONTENT_SYSTEM_URL}/products/{product_id}/os/windows/builds"
         ))

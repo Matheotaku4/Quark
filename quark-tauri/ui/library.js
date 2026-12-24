@@ -295,7 +295,7 @@ function weeks(g) {
   return w;
 }
 function storePlaytimeRow(g) {
-  const secs = (app.cache.playtime || {})[g.id];
+  const secs = cacheGet("playtime", g.id);
   return secs ? `<div class="kv"><span>${esc(L("Temps de jeu boutique", "Store playtime"))}</span><b>${esc(hm(secs))}</b></div>` : "";
 }
 function renderOverview(g) {
@@ -412,13 +412,13 @@ function paintRecommendations(g, list) {
 }
 
 async function loadRecommendations(g) {
-  const cache = (app.cache.reco ||= {});
-  if (cache[g.id]) paintRecommendations(g, cache[g.id]);
+  const cached = cacheGet("reco", g.id);
+  if (cached) paintRecommendations(g, cached);
   try {
     const list = await invoke("game_recommendations", { id: g.id });
-    cache[g.id] = list;
+    cachePut("reco", g.id, list);
     if (app.sel === g.id && app.tab === "overview") paintRecommendations(g, list);
-  } catch { const box = $("#reco-list"); if (box && !cache[g.id]) box.innerHTML = `<div class="dim">—</div>`; }
+  } catch { const box = $("#reco-list"); if (box && !cacheGet("reco", g.id)) box.innerHTML = `<div class="dim">—</div>`; }
 }
 
 function paintExtendedMetadata(g, data) {
@@ -439,16 +439,16 @@ function paintExtendedMetadata(g, data) {
     if (p.kind === "rating") return `<div class="extmeta-prov">${head}<div class="extmeta-ratings">${items.map((it) => `<span class="badge">${esc(typeof it.value === "string" && it.value !== it.title ? `${it.value} · ${it.title}` : it.value)}</span>`).join("")}</div>${items[0]?.link ? `<button class="lnk" data-open="${esc(items[0].link)}">${esc(L("Source", "Source"))} →</button>` : ""}</div>`;
     return `<div class="extmeta-prov">${head}<ul class="extmeta-desc">${items.map((it) => `<li>${esc(it.value)}${it.link ? ` <button class="lnk" data-open="${esc(it.link)}">${esc(L("Source", "Source"))}</button>` : ""}</li>`).join("")}</ul></div>`;
   }).join("")}</div><div class="foot l"><button class="btn sec sm" id="extmeta-refresh">${ic("refresh")}${esc(L("Actualiser", "Refresh"))}</button></div>`;
-  const refresh = $("#extmeta-refresh", box); refresh && (refresh.onclick = () => { delete (app.cache.extmeta ||= {})[g.id]; loadExtendedMetadata(g, true); });
+  const refresh = $("#extmeta-refresh", box); refresh && (refresh.onclick = () => { cacheDelete("extmeta", g.id); loadExtendedMetadata(g, true); });
 }
 
 async function loadExtendedMetadata(g, force) {
-  const cache = (app.cache.extmeta ||= {});
-  if (cache[g.id] && !force) { paintExtendedMetadata(g, cache[g.id]); return; }
-  const box = $("#extmeta-box"); if (box && !cache[g.id]) box.innerHTML = `<div class="dim">${esc(t("log.loading"))}</div>`;
+  const cached = cacheGet("extmeta", g.id);
+  if (cached && !force) { paintExtendedMetadata(g, cached); return; }
+  const box = $("#extmeta-box"); if (box && !cached) box.innerHTML = `<div class="dim">${esc(t("log.loading"))}</div>`;
   try {
     const data = await invoke("game_metadata_extended", { id: g.id });
-    cache[g.id] = data;
+    cachePut("extmeta", g.id, data);
     if (app.sel === g.id && app.tab === "overview") paintExtendedMetadata(g, data);
   } catch (error) { if (box && app.sel === g.id) box.innerHTML = `<div class="dim">${esc(bt(error))}</div>`; }
 }
@@ -562,14 +562,13 @@ async function loadLogTab(g) {
 
 async function loadMedia(g) {
   const box = $("#tabc"); if (!box) return;
-  const cache = (app.cache.media ||= {});
-  let m = cache[g.id];
+  let m = cacheGet("media", g.id);
   if (!m) {
     box.innerHTML = `<div class="none">${esc(t("log.loading"))}</div>`;
     m = await invoke("game_media", { id: g.id }).catch((e) => ({ err: String(e) }));
     // Un échec réseau ne doit pas rester collé jusqu'au redémarrage.
     if (m.err) { if (app.sel === g.id && app.tab === "media" && $("#tabc")) box.innerHTML = `<div class="none">${esc(bt(m.err))}</div>`; return; }
-    cache[g.id] = m;
+    cachePut("media", g.id, m);
   }
   if (app.sel !== g.id || app.tab !== "media" || !$("#tabc")) return;
   const trailer = m.trailers[0];
@@ -584,13 +583,12 @@ const shotDate = (ts) => new Date(ts * 1000).toLocaleString(locale(), { day: "nu
 
 async function loadShots(g) {
   const box = $("#tabc"); if (!box) return;
-  const cache = (app.cache.shots ||= {});
-  let shots = cache[g.id];
+  let shots = cacheGet("shots", g.id);
   if (!shots) {
     box.innerHTML = `<div class="none">${esc(t("log.loading"))}</div>`;
     shots = await invoke("game_screenshots", { id: g.id }).catch((e) => ({ err: String(e) }));
     if (shots?.err) { if (app.sel === g.id && app.tab === "shots" && $("#tabc")) box.innerHTML = `<div class="none">${esc(bt(shots.err))}</div>`; return; }
-    cache[g.id] = shots;
+    cachePut("shots", g.id, shots);
   }
   if (app.sel !== g.id || app.tab !== "shots" || !$("#tabc")) return;
   const pages = (app.shotPage ||= {});
@@ -724,13 +722,12 @@ document.addEventListener("error", (event) => {
 
 async function loadAchievements(g) {
   const box = $("#tabc"); if (!box) return;
-  const cache = (app.cache.ach ||= {});
-  let a = cache[g.id];
+  let a = cacheGet("ach", g.id);
   if (!a) {
     box.innerHTML = `<div class="none">${esc(t("log.loading"))}</div>`;
     a = await invoke("game_achievements", { id: g.id }).catch((e) => ({ err: String(e) }));
     if (a.err) { if (app.sel === g.id && app.tab === "ach" && $("#tabc")) box.innerHTML = `<div class="none">${esc(bt(a.err))}</div>`; return; }
-    cache[g.id] = a;
+    cachePut("ach", g.id, a);
   }
   if (app.sel !== g.id || app.tab !== "ach" || !$("#tabc")) return;
   const pct = a.total ? Math.round((a.unlocked / a.total) * 100) : 0;
@@ -738,17 +735,18 @@ async function loadAchievements(g) {
     <div class="achlist">${a.rows.map((r) => `<div class="ach ${r.unlocked ? "on" : ""}"><div class="achico">${r.iconUrl ? `<img src="${esc(r.iconUrl)}" alt="">` : ic(r.unlocked ? "star" : "lock")}</div><div><b>${esc(r.name)}</b><small>${esc(r.description)}</small></div><div class="achmeta">${r.rarity != null ? `<em>${r.rarity.toFixed(1)} %</em>` : ""}<span>${r.unlocked ? ic("check") : Math.round((r.progress || 0) * 100) + " %"}</span></div></div>`).join("")}</div>`;
 }
 async function loadNews(g, force) {
-  const box = $("#tabc"), c = (app.cache.news ||= {});
+  const box = $("#tabc");
   if (!g.steamAppId) { box.innerHTML = `<div class="none">${esc(t("x.noAppId"))}</div>`; return; }
-  if (!c[g.id] || force) {
+  if (!cacheGet("news", g.id) || force) {
     box.innerHTML = `<div class="none">${esc(t("log.loading"))}</div>`;
     const r = await invoke("fetch_news", { appId: g.steamAppId, count: 8 }).catch((e) => ({ err: String(e) }));
-    if (!r.err) c[g.id] = r;
+    if (!r.err) cachePut("news", g.id, r);
     if (app.sel !== g.id || app.tab !== "news" || !$("#tabc")) return;
     if (r.err) { $("#tabc").innerHTML = `<div class="none">${esc(bt(r.err))}</div>`; return; }
   }
   if (app.sel !== g.id || app.tab !== "news" || !$("#tabc")) return;
-  const d = c[g.id];
+  const d = cacheGet("news", g.id);
+  if (!d) return;
   $("#tabc").innerHTML = `<div class="newshead"><h3>${esc(t("x.news"))}</h3><button class="btn sec sm" data-act="news-refresh">${ic("refresh")}${esc(t("x.refresh"))}</button></div>` +
     (d.err ? `<div class="none">${esc(bt(d.err))}</div>` : d.length ? d.map((n, i) => `<details class="news"><summary><small>${esc(n.feed)}${n.author ? " · " + esc(n.author) : ""} · ${esc(rel(n.date))}</small><b>${esc(n.title)}</b><p>${esc(n.excerpt)}</p></summary>
       <div class="nbody">${esc(n.body)}</div><button class="btn sec sm" data-open="${esc(n.url)}">${ic("ext")}${esc(n.url ? "Steam" : "")}</button></details>`).join("") : `<div class="none">${esc(t("x.noNews"))}</div>`);
@@ -776,17 +774,16 @@ function hltbBar(h, playtimeSecs) {
 }
 
 async function loadExtras(g) {
-  const c = (app.cache.hltb ||= {}), p = (app.cache.pdb ||= {}), pt = (app.cache.playtime ||= {});
-  if ((g.provider === "gog" || g.provider === "epic") && g.providerProductId && !(g.id in pt)) {
+  if ((g.provider === "gog" || g.provider === "epic") && g.providerProductId && !cacheHas("playtime", g.id)) {
     invoke("game_playtime", { id: g.id }).then((r) => {
-      if (Number.isFinite(r) && r >= 0) pt[g.id] = r;
+      if (Number.isFinite(r) && r >= 0) cachePut("playtime", g.id, r);
       if (app.sel === g.id) { const sp = $("#store-playtime"); if (sp) sp.innerHTML = storePlaytimeRow(g); }
     }).catch(() => {});
   }
-  if (!(g.id in c)) { const r = await invoke("fetch_hltb", { title: g.name }).catch(() => null); if (r) c[g.id] = r; }
-  if (g.steamAppId && !(g.id in p)) { const r = await invoke("fetch_protondb", { appId: g.steamAppId }).catch(() => null); if (r) p[g.id] = r; }
+  if (!cacheHas("hltb", g.id)) { const r = await invoke("fetch_hltb", { title: g.name }).catch(() => null); if (r) cachePut("hltb", g.id, r); }
+  if (g.steamAppId && !cacheHas("pdb", g.id)) { const r = await invoke("fetch_protondb", { appId: g.steamAppId }).catch(() => null); if (r) cachePut("pdb", g.id, r); }
   if (app.sel !== g.id) return;
-  const h = c[g.id], box = $("#hltb"), d = p[g.id], b = $("#pdb");
+  const h = cacheGet("hltb", g.id), box = $("#hltb"), d = cacheGet("pdb", g.id), b = $("#pdb");
   if (box) {
     const played = g.playtimeSecs + (app.running.has(g.id) ? elapsed(g.id) : 0);
     box.innerHTML = `<h3 class="blue">HowLongToBeat</h3>${h ? `${hltbBar(h, played)}<button class="lnk" data-open="${esc(h.url)}">${esc(t("x.hltbLink"))} →</button>` : `<div class="dim">—</div>`}`;

@@ -551,29 +551,41 @@ pub fn win_start_resize(window: tauri::Window, direction: String) {
 // Protocole d'images local
 // ---------------------------------------------------------------------------
 
+fn empty_response(status: StatusCode) -> Response<Vec<u8>> {
+    let mut response = Response::new(Vec::new());
+    *response.status_mut() = status;
+    response
+}
+
+fn asset_response(data: Vec<u8>, mime: &'static str) -> Response<Vec<u8>> {
+    let mut response = Response::new(data);
+    *response.status_mut() = StatusCode::OK;
+    let headers = response.headers_mut();
+    headers.insert(
+        header::CONTENT_TYPE,
+        tauri::http::HeaderValue::from_static(mime),
+    );
+    headers.insert(
+        header::CACHE_CONTROL,
+        tauri::http::HeaderValue::from_static("no-cache"),
+    );
+    response
+}
+
 pub(crate) fn serve_asset(
     state: &AppState,
     request: tauri::http::Request<Vec<u8>>,
 ) -> Response<Vec<u8>> {
     let encoded = request.uri().path().trim_start_matches('/');
     let Ok(bytes) = URL_SAFE_NO_PAD.decode(encoded) else {
-        return Response::builder()
-            .status(StatusCode::BAD_REQUEST)
-            .body(Vec::new())
-            .unwrap();
+        return empty_response(StatusCode::BAD_REQUEST);
     };
     let Ok(text) = String::from_utf8(bytes) else {
-        return Response::builder()
-            .status(StatusCode::BAD_REQUEST)
-            .body(Vec::new())
-            .unwrap();
+        return empty_response(StatusCode::BAD_REQUEST);
     };
     let path = PathBuf::from(text);
     let Some(canonical) = std::fs::canonicalize(&path).ok() else {
-        return Response::builder()
-            .status(StatusCode::NOT_FOUND)
-            .body(Vec::new())
-            .unwrap();
+        return empty_response(StatusCode::NOT_FOUND);
     };
     let allowed = std::fs::canonicalize(config::artwork_root())
         .ok()
@@ -590,16 +602,11 @@ pub(crate) fn serve_asset(
             .and_then(|root| std::fs::canonicalize(root).ok())
             .is_some_and(|root| canonical.starts_with(root));
     if !allowed {
-        return Response::builder()
-            .status(StatusCode::FORBIDDEN)
-            .body(Vec::new())
-            .unwrap();
+        return empty_response(StatusCode::FORBIDDEN);
     }
-    let Ok(data) = std::fs::read(&canonical) else {
-        return Response::builder()
-            .status(StatusCode::NOT_FOUND)
-            .body(Vec::new())
-            .unwrap();
+    let data = match read_asset_file(&canonical) {
+        Ok(data) => data,
+        Err(status) => return empty_response(status),
     };
     let mime = match canonical
         .extension()
@@ -615,12 +622,23 @@ pub(crate) fn serve_asset(
         "svg" => "image/svg+xml",
         _ => "application/octet-stream",
     };
-    Response::builder()
-        .status(StatusCode::OK)
-        .header(header::CONTENT_TYPE, mime)
-        .header(header::CACHE_CONTROL, "no-cache")
-        .body(data)
-        .unwrap()
+    asset_response(data, mime)
+}
+
+/// Taille maximale servie par le protocole d'images local.
+pub(crate) const MAX_ASSET_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Lit un fichier autorisé par `serve_asset` en refusant les dossiers et les
+/// fichiers démesurés avant toute lecture en mémoire.
+fn read_asset_file(path: &Path) -> Result<Vec<u8>, StatusCode> {
+    let metadata = std::fs::metadata(path).map_err(|_| StatusCode::NOT_FOUND)?;
+    if !metadata.is_file() {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    if metadata.len() > MAX_ASSET_BYTES {
+        return Err(StatusCode::PAYLOAD_TOO_LARGE);
+    }
+    std::fs::read(path).map_err(|_| StatusCode::NOT_FOUND)
 }
 
 // ---------------------------------------------------------------------------
@@ -719,4 +737,39 @@ pub(crate) fn claim_single_instance() -> bool {
         }
     });
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn le_protocole_d_images_borne_la_taille_des_fichiers() {
+        let dir = std::env::temp_dir().join(format!(
+            "quark-asset-limit-{}-{}",
+            std::process::id(),
+            config::new_id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let small = dir.join("small.png");
+        std::fs::write(&small, b"png").unwrap();
+        assert_eq!(read_asset_file(&small).unwrap(), b"png");
+        assert_eq!(read_asset_file(&dir).unwrap_err(), StatusCode::NOT_FOUND);
+        assert_eq!(
+            read_asset_file(&dir.join("absent.png")).unwrap_err(),
+            StatusCode::NOT_FOUND
+        );
+        #[cfg(unix)]
+        {
+            let huge = dir.join("huge.png");
+            let file = std::fs::File::create(&huge).unwrap();
+            file.set_len(MAX_ASSET_BYTES + 1).unwrap();
+            drop(file);
+            assert_eq!(
+                read_asset_file(&huge).unwrap_err(),
+                StatusCode::PAYLOAD_TOO_LARGE
+            );
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

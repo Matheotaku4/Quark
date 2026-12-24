@@ -579,7 +579,7 @@ async function boot() {
   await listen("quark://screenshot-saved", (e) => {
     toast(t("toast.screenshot", { path: e.payload.path }));
     if (e.payload.id && app.sel === e.payload.id && app.tab === "shots") {
-      delete (app.cache.shots ||= {})[app.sel];
+      cacheDelete("shots", app.sel);
       const selected = game(app.sel);
       if (selected) loadShots(selected);
     }
@@ -614,7 +614,7 @@ async function boot() {
     if (app.view === "home" || app.view === "mygames" || (app.view === "settings" && app.stab === "providers")) providersLoad(true).catch(() => {});
   });
   setInterval(tick, 1000);
-  setInterval(() => { if (document.hidden) return; run(async () => { setRunning(await invoke("running_games")); if (app.view === "library") renderList(); }); }, 15000);
+  setInterval(() => { if (document.hidden) return; run(async () => { const changed = setRunning(await invoke("running_games")); if (changed && app.view === "library") renderList(); }); }, 15000);
   setTimeout(resolveMissingIds, 2500);
   setTimeout(() => backfillArtwork(true), 5000);
   if (app.cfg.onboarding_done && !(app.cfg.save_root || "").trim() && !localStorage.getItem("quark.savesFirstRun")) {

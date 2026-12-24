@@ -23,7 +23,7 @@ pub struct UpdateDto {
 #[tauri::command]
 pub async fn check_update() -> Result<UpdateDto, String> {
     blocking(|| {
-        let release = update::latest(&artwork::http())?;
+        let release = update::latest(&artwork::http()?)?;
         Ok(UpdateDto {
             current: update::current_version().to_string(),
             newer: update::is_newer(&release.tag_name, update::current_version()),
@@ -59,7 +59,7 @@ pub async fn install_update() -> Result<(), String> {
         if !update::automatic_update_allowed() {
             return Err("La mise à jour intégrée est désactivée pour cette exécution.".to_string());
         }
-        let client = artwork::http();
+        let client = artwork::http()?;
         let release = update::latest(&client)?;
         if !update::is_newer(&release.tag_name, update::current_version()) {
             return Err("Quark est déjà à jour.".to_string());

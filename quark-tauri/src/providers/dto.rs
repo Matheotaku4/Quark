@@ -59,6 +59,17 @@ pub struct ToolDto {
     version: Option<String>,
 }
 
+/// Avertissement non bloquant d'une synchronisation partielle : la boutique a
+/// répondu, mais une partie des données n'a pas pu être actualisée et le cache
+/// existant a été conservé.
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderWarningDto {
+    pub provider: String,
+    pub code: String,
+    pub message: String,
+}
+
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct ProvidersDto {
@@ -66,6 +77,7 @@ pub struct ProvidersDto {
     accounts: Vec<AccountDto>,
     tools: Vec<ToolDto>,
     error: Option<String>,
+    warnings: Vec<ProviderWarningDto>,
     epic_login_url: String,
 }
 
@@ -266,7 +278,11 @@ fn tools_dto() -> Vec<ToolDto> {
         .collect()
 }
 
-fn providers_dto_from(games: Vec<ProviderGame>, error: Option<String>) -> ProvidersDto {
+fn providers_dto_from(
+    games: Vec<ProviderGame>,
+    error: Option<String>,
+    warnings: Vec<ProviderWarningDto>,
+) -> ProvidersDto {
     let ctx = provider_context();
     let mut games = games
         .iter()
@@ -279,19 +295,28 @@ fn providers_dto_from(games: Vec<ProviderGame>, error: Option<String>) -> Provid
         accounts: accounts(&ctx),
         tools: tools_dto(),
         error,
+        warnings,
         epic_login_url: epic_bridge::login_url(),
     }
 }
 
 pub(super) fn providers_dto(state: &AppState, error: Option<String>) -> ProvidersDto {
+    providers_dto_with_warnings(state, error, Vec::new())
+}
+
+pub(super) fn providers_dto_with_warnings(
+    state: &AppState,
+    error: Option<String>,
+    warnings: Vec<ProviderWarningDto>,
+) -> ProvidersDto {
     let games = lock(&state.library).provider_library.games.clone();
-    providers_dto_from(games, error)
+    providers_dto_from(games, error, warnings)
 }
 
 #[tauri::command]
 pub async fn providers_data(state: State<'_, AppState>) -> Result<ProvidersDto, String> {
     let games = lock(&state.library).provider_library.games.clone();
-    tauri::async_runtime::spawn_blocking(move || providers_dto_from(games, None))
+    tauri::async_runtime::spawn_blocking(move || providers_dto_from(games, None, Vec::new()))
         .await
         .map_err(|error| error.to_string())
 }
@@ -299,6 +324,28 @@ pub async fn providers_data(state: State<'_, AppState>) -> Result<ProvidersDto, 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn les_avertissements_sont_exposes_de_facon_structuree() {
+        let dto = ProvidersDto {
+            games: Vec::new(),
+            accounts: Vec::new(),
+            tools: Vec::new(),
+            error: None,
+            warnings: vec![ProviderWarningDto {
+                provider: "epic".to_string(),
+                code: "installed_sync_failed".to_string(),
+                message: "Installations Epic non actualisées".to_string(),
+            }],
+            epic_login_url: String::new(),
+        };
+        let value = serde_json::to_value(dto).unwrap();
+        let warning = &value["warnings"][0];
+        assert_eq!(warning["provider"], "epic");
+        assert_eq!(warning["code"], "installed_sync_failed");
+        assert_eq!(warning["message"], "Installations Epic non actualisées");
+        assert!(value.get("warnings").is_some());
+    }
+
     #[test]
     fn le_choix_des_dlc_est_distingue_du_premier_lancement() {
         let mut record = ProviderGame::default();

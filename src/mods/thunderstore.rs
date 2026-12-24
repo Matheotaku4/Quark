@@ -146,7 +146,7 @@ pub(super) fn fetch_latest_thunderstore(full_name: &str) -> Result<ModItem, Stri
     if namespace.is_empty() || name.is_empty() {
         return Err("Nom de paquet Thunderstore invalide.".to_string());
     }
-    let response = crate::artwork::http()
+    let response = crate::artwork::http()?
         .get(format!(
             "https://thunderstore.io/api/experimental/package/{namespace}/{name}/"
         ))
@@ -172,7 +172,7 @@ pub(crate) fn fetch_thunderstore_package(full_name: &str) -> Result<ModItem, Str
     if namespace.is_empty() || name.is_empty() {
         return Err("Nom de paquet Thunderstore invalide.".to_string());
     }
-    let response = crate::artwork::http()
+    let response = crate::artwork::http()?
         .get(format!(
             "https://thunderstore.io/api/experimental/package/{namespace}/{name}/"
         ))

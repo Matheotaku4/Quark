@@ -1,6 +1,6 @@
 use super::flow::{
-    FlowHttpRequest, FlowHttpResponse, FlowTransport, clear_flow_cache, peek_cache,
-    search_flow_with, search_flow_with_scope,
+    FlowHttpRequest, FlowHttpResponse, FlowTransport, clear_flow_cache, lock_flow_cache,
+    peek_cache, search_flow_with, search_flow_with_scope,
 };
 use super::html::{FieldFormat, FieldSpec, HtmlDriver};
 use super::http::{HttpMethod, ResponseEncoding, render_request_body};
@@ -487,6 +487,7 @@ fn astralgames_flux_decouvre_l_action_et_lit_les_resultats() {
     let SiteDriver::Flow(driver) = &astral.driver else {
         panic!("astralgames doit utiliser le driver flow");
     };
+    let _flow_cache = lock_flow_cache();
     clear_flow_cache();
     let mock = astral_transport(true);
     let hits = search_flow_with(driver, &astral, "balatro", &mock).unwrap();
@@ -539,6 +540,7 @@ fn astralgames_flux_garde_l_action_en_cache_et_accepte_une_recherche_vide() {
     let SiteDriver::Flow(driver) = &astral.driver else {
         panic!("astralgames doit utiliser le driver flow");
     };
+    let _flow_cache = lock_flow_cache();
     clear_flow_cache();
     let first = astral_transport(true);
     search_flow_with(driver, &astral, "balatro", &first).unwrap();
@@ -569,6 +571,7 @@ fn astralgames_flux_reessaie_apres_une_action_expiree() {
     let SiteDriver::Flow(driver) = &astral.driver else {
         panic!("astralgames doit utiliser le driver flow");
     };
+    let _flow_cache = lock_flow_cache();
     clear_flow_cache();
     // La même URL sert au GET de la page et au POST : le premier appel POST
     // doit répondre 404. On utilise un transport dédié pour ce scénario.
@@ -624,6 +627,7 @@ fn astralgames_flux_echoue_proprement_si_l_action_reste_invalide() {
     let SiteDriver::Flow(driver) = &astral.driver else {
         panic!("astralgames doit utiliser le driver flow");
     };
+    let _flow_cache = lock_flow_cache();
     clear_flow_cache();
     let page_url = "https://astralgames.net/search?q=balatro";
     let mock = MockTransport::new().reply(page_url, 404, "");
@@ -644,6 +648,7 @@ fn ankergames_repli_sur_le_premier_mot_quand_l_api_ne_trouve_rien() {
     let SiteDriver::Flow(driver) = &anker.driver else {
         panic!("ankergames doit utiliser le driver flow");
     };
+    let _flow_cache = lock_flow_cache();
     clear_flow_cache();
     let query = "Baldur's Gate 3";
     let first_url = format!(
@@ -752,6 +757,7 @@ fn un_flux_avec_trop_d_elements_est_borne() {
         .map(|index| format!("https://example.com/item{index}"))
         .collect();
     let mock = MockTransport::new().reply("https://example.com/start", 200, &lines.join("\n"));
+    let _flow_cache = lock_flow_cache();
     clear_flow_cache();
     let error = search_flow_with(&driver, &test_site(), "test", &mock).unwrap_err();
     assert!(error.contains("coûteux"), "message inattendu : {error}");
@@ -775,6 +781,7 @@ fn un_flux_avec_trop_d_etapes_est_borne() {
         .map(|index| format!("https://example.com/item{index}"))
         .collect();
     let mock = MockTransport::new().reply("https://example.com/start", 200, &lines.join("\n"));
+    let _flow_cache = lock_flow_cache();
     clear_flow_cache();
     let error = search_flow_with(&driver, &test_site(), "test", &mock).unwrap_err();
     assert!(error.contains("coûteux"), "message inattendu : {error}");
@@ -800,6 +807,7 @@ fn un_flux_avec_trop_de_requetes_est_borne() {
                    "url": "https://example.com/{slug}"}
     }));
     let mock = MockTransport::new();
+    let _flow_cache = lock_flow_cache();
     clear_flow_cache();
     let error = search_flow_with(&driver, &test_site(), "test", &mock).unwrap_err();
     assert!(error.contains("coûteux"), "message inattendu : {error}");
@@ -814,6 +822,7 @@ fn un_flux_avec_une_reponse_vide_est_signale() {
                    "url": "https://example.com/{slug}"}
     }));
     let mock = MockTransport::new().reply("https://example.com/api?q=test", 200, "");
+    let _flow_cache = lock_flow_cache();
     clear_flow_cache();
     let error = search_flow_with(&driver, &test_site(), "test", &mock).unwrap_err();
     assert!(
@@ -824,6 +833,7 @@ fn un_flux_avec_une_reponse_vide_est_signale() {
 
 #[test]
 fn le_cache_du_flux_est_propre_a_chaque_extension() {
+    let _flow_cache = lock_flow_cache();
     clear_flow_cache();
     let driver = flow_driver(json!({
         "steps": [
