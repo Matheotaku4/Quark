@@ -100,7 +100,7 @@ session log and never blocks the launch. `Shift+F3` opens the overlay in game.
 
 ## Epic and GOG cloud saves
 
-Cloud synchronization is enabled by default in **Settings → Game defaults**. It runs
+Cloud synchronization is enabled by default in **Settings → In game**. It runs
 asynchronously and does not block the interface.
 
 ### Epic

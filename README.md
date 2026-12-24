@@ -11,7 +11,7 @@ libraries in one place, launches Windows games through Proton or umu-launcher,
 and imports installed Steam games from local Steam libraries without a Steam
 account or Web API key.
 
-**Version 3.7.3** · **Linux x86_64** · **MIT licence** ·
+**Version 3.7.4** · **Linux x86_64** · **MIT licence** ·
 [Website](https://matheotaku4.github.io/Quark/) ·
 [Wiki](https://github.com/Matheotaku4/Quark/wiki)
 
@@ -26,8 +26,8 @@ Flatpak listing). Screenshots use English and Steam artwork.*
 
 | Format | How |
 | --- | --- |
-| **Flatpak** | Download `quark-3.7.3-linux-x86_64.flatpak` and its `.sha256` from the [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then run `flatpak install --user ./quark-3.7.3-linux-x86_64.flatpak` and `flatpak run io.github.matheotaku4.quark`. Updates go through `flatpak update`. |
-| **Binary** | `quark-3.7.3-linux-x86_64.tar.gz`, `.AppImage` or `.deb`, each with `.sha256` and `.minisig` files. Verify with `sha256sum -c` and `minisign -Vm <file> -p minisign.pub` (the public key is [`assets/minisign.pub`](assets/minisign.pub); commands in [wiki/Installation.md](wiki/Installation.md)), then run the binary or install the package. In-app updates cover the archive and the AppImage. |
+| **Flatpak** | Download `quark-3.7.4-linux-x86_64.flatpak` and its `.sha256` from the [latest release](https://github.com/Matheotaku4/Quark/releases/latest), then run `flatpak install --user ./quark-3.7.4-linux-x86_64.flatpak` and `flatpak run io.github.matheotaku4.quark`. Updates go through `flatpak update`. |
+| **Binary** | `quark-3.7.4-linux-x86_64.tar.gz`, `.AppImage` or `.deb`, each with `.sha256` and `.minisig` files. Verify with `sha256sum -c` and `minisign -Vm <file> -p minisign.pub` (the public key is [`assets/minisign.pub`](assets/minisign.pub); commands in [wiki/Installation.md](wiki/Installation.md)), then run the binary or install the package. In-app updates cover the archive and the AppImage. |
 | **AUR (`quark-bin`)** | Arch recipe in [`packaging/aur/quark-bin/`](packaging/aur/quark-bin/PKGBUILD): run `makepkg -si` in that folder. The package is not published on the AUR yet. |
 
 Quark needs Linux x86_64, WebKitGTK 4.1, GTK 3 and X11 or Wayland. It needs no
@@ -37,23 +37,18 @@ the `.deb` if a game does not start inside the sandbox.
 Full commands for every format, updates, build from source and uninstall:
 [wiki/Installation.md](wiki/Installation.md).
 
-## What's new in 3.7.3
+## What's new in 3.7.4
 
-- **Safer saves and updates.** Cloud save sync, restore and snapshots are
-  locked and published from a staging folder. Unverified snapshots cannot be
-  restored. Archives and updates are checked fully before replacement, with
-  rollback and cleanup on failure.
-- **Safer configuration and sessions.** Configuration writes use a verified
-  private backup, an atomic write and a 64 MiB limit. Process identity uses
-  `/proc` start time so interrupted sessions recover without double counting,
-  while live sessions stay untouched.
-- **Bounded resources.** A shared decoder limits artwork size and memory; the
-  Tauri asset protocol caps files at 64 MiB. The interface cache is limited to
-  32 entries with LRU eviction.
-- **Shared checks.** CI runs Rust 1.89 for the core and Rust 1.90 for Tauri
-  with the same check script as the release workflow.
-- **Compatibility.** Existing configurations, profiles, libraries and saves
-  remain readable.
+- **FPS overlay without the red dot.** A wide MangoHud window and per-position
+  offsets keep the session logging dot off-screen. Session logging stays on, so
+  average FPS remains available in the game Overview.
+- **New In game tab.** Overlay FPS, Screenshots, Notifications and Cloud saves
+  move from Game defaults to their own tab in global settings, with settings
+  search support.
+- **No overlay background.** The FPS overlay background opacity option was
+  removed so the counter stays transparent like Steam's.
+- **Compatibility.** Existing configurations remain readable; the removed
+  overlay background field is ignored.
 
 ## Key features
 
@@ -98,17 +93,17 @@ protections. Search results open in your browser.
 | --- | --- |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | The two Rust crates, data flow, settings inheritance and files. |
 | [wiki/Home.md](wiki/Home.md) | User guide: installation, library, stores, Proton and Wine options, themes, achievements, settings, troubleshooting. |
-| [CHANGELOG.md](CHANGELOG.md) | Release history from 2.x to 3.7.2, in French. |
+| [CHANGELOG.md](CHANGELOG.md) | Release history from 2.x to 3.7.4, in French. |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Build commands, checks, UI rules and release steps. |
 | [SECURITY.md](SECURITY.md) | Vulnerability reporting, security measures and scope, in French. |
 | [docs/release-notes.md](docs/release-notes.md) | Notes of the current release, in English. |
 
 **Status.** The README, wiki and release notes describe the current **3.7.x**
-releases; the latest is **3.7.2**. Some files under `docs/` are older records
+releases; the latest is **3.7.4**. Some files under `docs/` are older records
 kept for history: `docs/roadmap-2.3.md`, `docs/comparison-irori-heronite.md`
 (Quark 2.4.0) and `docs/superpowers/` (2.x plans and specs).
 `docs/verification/` keeps one verification record per release, from 2.2.5 to
-3.7.2.
+3.7.4.
 
 **Third-party scope.** Quark hosts no game content. Store catalogues, artwork,
 metadata, mod archives and site search results come from third-party services

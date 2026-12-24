@@ -1,6 +1,6 @@
 [package]
 name = "quark-tauri"
-version = "3.7.3"
+version = "3.7.4"
 edition = "2021"
 # Les dépendances Tauri 2.12 verrouillées exigent rustc 1.90 (le cœur reste à 1.89).
 rust-version = "1.90"

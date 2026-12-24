@@ -68,6 +68,17 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="3.7.4" date="2026-12-24">
+      <url type="details">https://github.com/Matheotaku4/Quark/releases/tag/v3.7.4</url>
+      <description>
+        <p>Quark 3.7.4 hides the red logging dot of the FPS overlay without losing average FPS and adds an In game settings tab.</p>
+        <ul>
+          <li>Wide MangoHud window and per-position offsets keep the red dot off-screen.</li>
+          <li>New In game tab for the FPS overlay, screenshots, notifications and cloud saves.</li>
+          <li>Transparent FPS counter with the same eight anchors, size, colour and F8 toggle.</li>
+        </ul>
+      </description>
+    </release>
     <release version="3.7.3" date="2026-12-24">
       <url type="details">https://github.com/Matheotaku4/Quark/releases/tag/v3.7.3</url>
       <description>

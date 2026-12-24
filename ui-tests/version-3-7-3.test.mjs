@@ -4,16 +4,8 @@ import { readFileSync, existsSync } from "node:fs";
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 
-test("la version 3.7.3 est alignée dans les manifestes, la documentation et les thèmes", () => {
-  for (const path of ["Cargo.toml", "quark-tauri/Cargo.toml"]) {
-    assert.match(read(path), /^version = "3\.7\.3"$/m, path);
-  }
-  assert.match(read("quark-tauri/tauri.conf.json"), /"version": "3\.7\.3"/);
-  assert.match(read("README.md"), /\*\*Version 3\.7\.3\*\*/);
-  assert.match(read("README.md"), /What's new in 3\.7\.3/);
+test("les notes de version 3.7.3 restent dans l'historique", () => {
   assert.match(read("CHANGELOG.md"), /^## \[3\.7\.3\] - 2026-12-24$/m);
-  assert.match(read("docs/release-notes.md"), /^# Quark 3\.7\.3/m);
-  assert.match(read("wiki/Home.md"), /What's new in 3\.7\.3/);
   const meta = read("flatpak/io.github.matheotaku4.quark.metainfo.xml");
   assert.match(meta, /<release version="3\.7\.3" date="2026-12-24">/);
   assert.match(meta, /releases\/tag\/v3\.7\.3/);

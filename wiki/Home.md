@@ -24,24 +24,19 @@ repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
 | **First launch** | **Home** |
 | ![Welcome guide](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/onboarding-en.png) | ![Quark home](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/home-en.png) |
 
-## What's new in 3.7.3
+## What's new in 3.7.4
 
-- **Reliable saves and updates.** Cloud save operations are locked per
-  resource, snapshots and archives are staged and published atomically, and
-  updates are fully validated before the binary is replaced. Failed operations
-  roll back and clean up temporary files.
-- **Safe configuration.** Configuration is capped at 64 MiB and migrated only
-  after a private backup is verified byte for byte, including legacy fields and
-  secrets. Unreadable files switch to read-only with a clear banner.
-- **Session recovery.** PID identity checks with `/proc` start time, markers
-  and a heartbeat recover interrupted sessions without double counting, keep
-  live sessions intact and avoid killing an unrelated process.
-- **Bounded resources.** Image decoding is limited by dimensions, memory and
-  file size for local and remote images; asset responses cap at 64 MiB; each
-  named interface cache keeps at most 32 entries.
-- **Compatible with 3.7.3.** Existing settings, sessions, profiles and saves
-  keep working. The core builds with Rust 1.89; the Tauri interface needs
-  Rust 1.90.
+- **FPS overlay without the red dot.** A wide MangoHud window with per-position
+  offsets keeps the red session logging dot off-screen. Session logging stays
+  active, so average FPS is still recorded in the game Overview.
+- **New In game tab.** The FPS overlay, Screenshots, Notifications and Cloud
+  saves cards move from Game defaults to a new In game tab in global settings.
+  Settings search finds them there.
+- **Transparent counter.** The overlay background opacity option was removed so
+  the counter stays transparent like Steam's. The eight anchors, font size,
+  colour and F8 toggle are unchanged.
+- **Compatible with 3.7.4.** Existing settings, sessions, profiles and saves
+  keep working; the removed overlay background field is ignored.
 
 ## Where to start
 

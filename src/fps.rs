@@ -1,8 +1,8 @@
 //! Overlay FPS de Quark et moyenne des sessions.
 //!
 //! L'overlay est affiché par MangoHud (`MANGOHUD=1` + `MANGOHUD_CONFIG`) : un
-//! petit compteur `fps_only`, de la taille de celui de Steam par défaut,
-//! activé par défaut et basculé par F8. MangoHud journalise aussi la session
+//! petit compteur de FPS, de la taille de celui de Steam par défaut, activé par
+//! défaut et basculé par F8. MangoHud journalise aussi la session
 //! dans un dossier propre au jeu ; à la fin de la partie, Quark calcule la
 //! moyenne des FPS et supprime les journaux bruts.
 
@@ -250,14 +250,49 @@ mod tests {
         assert!(options.enabled);
         assert_eq!(options.font_size, 16, "taille du compteur Steam");
         let config = options.mangohud_config();
-        assert!(config.contains("fps_only"), "{config}");
+        assert!(config.starts_with("fps,"), "{config}");
+        assert!(!config.contains("fps_only"), "{config}");
         assert!(config.contains("position=top-left"), "{config}");
+        assert!(config.contains("table_columns=1"), "{config}");
+        assert!(config.contains("width=16384"), "{config}");
+        assert!(config.contains("offset_x=15"), "{config}");
         assert!(config.contains("font_size=16"), "{config}");
         assert!(config.contains("text_color=00FF00"), "{config}");
+        assert!(config.contains("engine_color=00FF00"), "{config}");
         assert!(config.contains("background_alpha=0.00"), "{config}");
+        assert!(config.contains("frametime=0"), "{config}");
+        assert!(config.contains("hud_compact=1"), "{config}");
+        assert!(config.contains("fps_text=\u{a0}"), "{config}");
+        assert!(config.contains("hide_fps_superscript=1"), "{config}");
         assert!(config.contains("toggle_hud=F8"), "{config}");
         assert!(!config.contains("gpu_stats"), "{config}");
         assert!(!config.contains("cpu_stats"), "{config}");
+    }
+
+    #[test]
+    fn les_positions_placent_le_compteur_et_le_point_hors_ecran() {
+        let mut options = FpsOverlayOptions {
+            font_size: 72,
+            position: "top-right".to_string(),
+            ..FpsOverlayOptions::default()
+        };
+        let config = options.mangohud_config();
+        assert!(config.contains("position=top-right"), "{config}");
+        assert!(config.contains("table_columns=1"), "{config}");
+        assert!(config.contains("offset_x=16221"), "{config}");
+
+        for position in ["top-center", "bottom-center"] {
+            options.position = position.to_string();
+            let config = options.mangohud_config();
+            assert!(config.contains(&format!("position={position}")), "{config}");
+            assert!(config.contains("table_columns=2"), "{config}");
+            assert!(config.contains("offset_x=0"), "{config}");
+        }
+
+        options.font_size = 16;
+        options.position = "middle-right".to_string();
+        let config = options.mangohud_config();
+        assert!(config.contains("offset_x=16333"), "{config}");
     }
 
     #[test]
@@ -268,13 +303,14 @@ mod tests {
             position: "bottom-right".to_string(),
             font_size: 200,
             color: "#ff8800".to_string(),
-            background_alpha: 150,
         };
         let config = options.mangohud_config();
         assert!(config.contains("position=bottom-right"), "{config}");
         assert!(config.contains("font_size=72"), "{config}");
+        assert!(config.contains("offset_x=16221"), "{config}");
         assert!(config.contains("text_color=FF8800"), "{config}");
-        assert!(config.contains("background_alpha=1.00"), "{config}");
+        assert!(config.contains("engine_color=FF8800"), "{config}");
+        assert!(config.contains("background_alpha=0.00"), "{config}");
         assert!(config.contains("toggle_hud=Shift_L+F8"), "{config}");
 
         let bad = FpsOverlayOptions {
@@ -283,11 +319,11 @@ mod tests {
             position: "ailleurs".to_string(),
             font_size: 0,
             color: "vert".to_string(),
-            background_alpha: 0,
         };
         let config = bad.mangohud_config();
         assert!(config.contains("position=top-left"), "{config}");
         assert!(config.contains("font_size=8"), "{config}");
+        assert!(config.contains("offset_x=15"), "{config}");
         assert!(config.contains("text_color=00FF00"), "{config}");
         assert!(config.contains("toggle_hud=F8"), "{config}");
         assert!(!config.contains("log_duration"), "{config}");
