@@ -19,6 +19,8 @@ enum Action {
     Install(Box<ModItem>),
     OpenPage(String),
     Page(usize),
+    CheckUpdates,
+    UpdateMod { id: String },
 }
 
 pub fn draw(ui: &mut Ui, app: &mut App, _game: &Game, area: Rect) {
@@ -195,6 +197,11 @@ fn draw_report(ui: &mut Ui, app: &mut App, report: &Report, area: Rect, busy: Op
         .as_ref()
         .map(|detail| (detail.mods_query.clone(), detail.mods_page))
         .unwrap_or_default();
+    let (mod_updates, updates_loading) = app
+        .detail
+        .as_ref()
+        .map(|detail| (detail.mod_updates.clone(), detail.mod_updates_loading))
+        .unwrap_or((None, false));
     let x = area.x;
     let width = area.w - 10.0;
 
@@ -235,8 +242,31 @@ fn draw_report(ui: &mut Ui, app: &mut App, report: &Report, area: Rect, busy: Op
     } else {
         0.0
     };
-    let content_h =
-        46.0 + installed_block + 14.0 + 26.0 + errors_block + catalog_block + pager_block + 8.0;
+    let updates_block = if updates_loading {
+        44.0
+    } else {
+        match &mod_updates {
+            Some(Ok(report)) if report.updates.is_empty() => 30.0,
+            Some(Ok(report)) => {
+                30.0 + report.updates.len() as f32 * 54.0
+                    + if report.errors.is_empty() { 0.0 } else { 22.0 }
+                    + 8.0
+            }
+            Some(Err(_)) => 30.0,
+            None => 0.0,
+        }
+    };
+    let content_h = 46.0
+        + installed_block
+        + 14.0
+        + 40.0
+        + updates_block
+        + 14.0
+        + 26.0
+        + errors_block
+        + catalog_block
+        + pager_block
+        + 8.0;
 
     let top = ui.begin_scroll("detail.mods", area, content_h, &mut app.scroll_detail);
     let mut y = top;
@@ -369,6 +399,126 @@ fn draw_report(ui: &mut Ui, app: &mut App, report: &Report, area: Rect, busy: Op
                 });
             }
             y += 68.0;
+        }
+    }
+    y += 14.0;
+
+    // Mises à jour des mods
+    ui.text(
+        tr("mods.updatesTitle"),
+        x,
+        y,
+        14.0,
+        Weight::Bold,
+        theme.text,
+    );
+    let check_label = tr("mods.checkUpdates");
+    let check_w = (ui.measure(check_label, 14.0, Weight::Medium) + 32.0).max(180.0);
+    if ui.button_enabled(
+        "mods.checkUpdates",
+        Rect::new(x + width - check_w, y - 5.0, check_w, 32.0),
+        check_label,
+        ButtonStyle::Secondary,
+        !updates_loading && busy.is_none(),
+    ) {
+        action = Some(Action::CheckUpdates);
+    }
+    y += 38.0;
+    if updates_loading {
+        ui.spinner(Rect::new(x, y + 3.0, 20.0, 20.0), theme.accent);
+        ui.text_left(
+            Rect::new(x + 28.0, y, 260.0, 26.0),
+            0.0,
+            tr("mods.checkingUpdates"),
+            12.0,
+            Weight::Medium,
+            theme.text_dim,
+        );
+        y += 40.0;
+    } else {
+        match &mod_updates {
+            Some(Ok(report)) if report.updates.is_empty() => {
+                let message = if report.errors.is_empty() {
+                    tr("mods.upToDate").to_string()
+                } else {
+                    format!("{} ({})", tr("mods.upToDate"), report.errors.join(" · "))
+                };
+                ui.text_ellipsis(
+                    Rect::new(x, y, width, 18.0),
+                    0.0,
+                    &message,
+                    11.5,
+                    Weight::Regular,
+                    theme.text_dim,
+                );
+                y += 26.0;
+            }
+            Some(Ok(report)) => {
+                for (index, update) in report.updates.iter().enumerate() {
+                    let rect = Rect::new(x, y, width, 48.0);
+                    card(ui, rect, 11.0);
+                    ui.text_ellipsis(
+                        Rect::new(rect.x + 14.0, rect.y + 6.0, rect.w - 170.0, 18.0),
+                        0.0,
+                        &update.name,
+                        12.5,
+                        Weight::Medium,
+                        theme.text,
+                    );
+                    let meta = format!(
+                        "{} · {} → {}",
+                        source_label(&update.source),
+                        update.current_version,
+                        update.latest_version
+                    );
+                    ui.text_ellipsis(
+                        Rect::new(rect.x + 14.0, rect.y + 25.0, rect.w - 170.0, 16.0),
+                        0.0,
+                        &meta,
+                        11.0,
+                        Weight::Regular,
+                        theme.text_dim,
+                    );
+                    if ui.button_enabled(
+                        &format!("mods.update.{index}"),
+                        Rect::new(rect.right() - 130.0, rect.y + 8.0, 118.0, 32.0),
+                        tr("mods.update"),
+                        ButtonStyle::Primary,
+                        busy.is_none(),
+                    ) {
+                        action = Some(Action::UpdateMod {
+                            id: update.id.clone(),
+                        });
+                    }
+                    y += 54.0;
+                }
+                if !report.errors.is_empty() {
+                    let message = report.errors.join(" · ");
+                    ui.text_ellipsis(
+                        Rect::new(x, y, width, 18.0),
+                        0.0,
+                        &message,
+                        11.0,
+                        Weight::Regular,
+                        theme.warning,
+                    );
+                    y += 22.0;
+                }
+                y += 6.0;
+            }
+            Some(Err(error)) => {
+                let message = format!("{} : {}", tr("toast.error"), error);
+                ui.text_ellipsis(
+                    Rect::new(x, y, width, 18.0),
+                    0.0,
+                    &message,
+                    11.5,
+                    Weight::Regular,
+                    theme.danger,
+                );
+                y += 26.0;
+            }
+            _ => {}
         }
     }
     y += 14.0;
@@ -573,6 +723,8 @@ fn draw_report(ui: &mut Ui, app: &mut App, report: &Report, area: Rect, busy: Op
         Some(Action::Uninstall { id, name }) => app.request_mod_uninstall(&id, &name),
         Some(Action::Install(item)) => app.mod_install(&item),
         Some(Action::OpenPage(url)) => open_external(&url),
+        Some(Action::CheckUpdates) => app.check_mod_updates(),
+        Some(Action::UpdateMod { id }) => app.update_mod(&id),
         Some(Action::Page(page)) => {
             if let Some(detail) = app.detail.as_mut() {
                 detail.mods_page = page;

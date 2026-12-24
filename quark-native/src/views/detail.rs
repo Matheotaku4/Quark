@@ -2,7 +2,8 @@
 //! lancement, journal, actualités, sauvegardes).
 
 use super::{
-    PAD, card, cover_art, icon, push_clip_round, restore_clip, section_title, status_color,
+    PAD, card, cover_art, game_accent, icon, push_clip_round, restore_clip, section_title,
+    status_color, tracked_text,
 };
 use crate::app::{
     App, ConfirmAction, ConfirmState, GameTab, clock_secs, date_label, game_hero_source,
@@ -55,11 +56,14 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
         }
     };
     let theme = ui.theme.clone();
-    let hero_h = 286.0_f32.min((area.h * 0.42).clamp(220.0, 300.0));
+    let accent = game_accent(&game);
+    let hero_h = (area.h * 0.45)
+        .clamp(240.0, 400.0)
+        .min((area.h - 140.0).max(180.0));
     let hero = Rect::new(area.x, area.y, area.w, hero_h);
 
     // -----------------------------------------------------------------------
-    // Bannière
+    // Bannière plein cadre (comme `.gh` de la version Tauri)
     // -----------------------------------------------------------------------
     let clip_marker = push_clip_round(ui, hero, 0.0);
     ui.art(
@@ -73,10 +77,10 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
         hero,
         0.0,
         (hero.x, hero.y),
-        (hero.x + hero.w * 0.68, hero.y),
+        (hero.x + hero.w * 0.58, hero.y),
         &[
-            (0.0, Color::rgba(0, 0, 0, 175)),
-            (0.6, Color::rgba(0, 0, 0, 55)),
+            (0.0, Color::rgba(0, 0, 0, 165)),
+            (0.5, Color::rgba(0, 0, 0, 45)),
             (1.0, Color::rgba(0, 0, 0, 0)),
         ],
     );
@@ -84,281 +88,330 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
         hero,
         0.0,
         (hero.x, hero.bottom()),
-        (hero.x, hero.y + hero.h * 0.30),
+        (hero.x, hero.y + hero.h * 0.42),
         &[
-            (0.0, Color::rgba(0, 0, 0, 235)),
-            (0.55, Color::rgba(0, 0, 0, 140)),
-            (1.0, Color::rgba(0, 0, 0, 0)),
+            (0.0, theme.bg),
+            (0.35, theme.bg.alpha(190)),
+            (0.72, theme.bg.alpha(70)),
+            (1.0, theme.bg.alpha(0)),
         ],
     );
     restore_clip(ui, clip_marker);
 
-    // Retour.
-    let back = Rect::new(hero.x + 22.0, hero.y + 18.0, 36.0, 36.0);
+    // Retour, en haut à gauche.
+    let back_label = tr("detail.back");
+    let back_w = 12.0 + 14.0 + 6.0 + ui.measure(back_label, 12.5, Weight::Medium) + 28.0;
+    let back = Rect::new(hero.x + 22.0, hero.y + 16.0, back_w, 32.0);
     let back_hovered = ui.hovered(back);
-    ui.canvas.fill_circle(
-        back.center_x(),
-        back.center_y(),
-        18.0,
-        Color::rgba(0, 0, 0, if back_hovered { 195 } else { 130 }),
+    ui.canvas.fill_round_rect(
+        back,
+        9.0,
+        if back_hovered {
+            Color::rgba(32, 32, 32, 215)
+        } else {
+            Color::rgba(13, 13, 13, 180)
+        },
+    );
+    ui.canvas.stroke_round_rect(
+        back.inset(0.5),
+        9.0,
+        1.0,
+        if back_hovered {
+            theme.accent
+        } else {
+            Color::rgba(255, 255, 255, 46)
+        },
     );
     icon(
         ui,
-        Rect::new(back.x + 9.0, back.y + 9.0, 18.0, 18.0),
+        Rect::new(back.x + 12.0, back.y + 9.0, 14.0, 14.0),
         Icon::ChevronLeft,
         Color::WHITE,
+    );
+    ui.text_left(
+        Rect::new(back.x + 32.0, back.y, back.w - 40.0, back.h),
+        0.0,
+        back_label,
+        12.5,
+        Weight::Medium,
+        Color::rgba(255, 255, 255, 220),
     );
     if ui.click_region("detail.back", back) {
         app.close_detail();
         return;
     }
-    ui.text_left(
-        Rect::new(back.right() + 8.0, back.y, 160.0, back.h),
-        0.0,
-        tr("detail.back"),
-        12.5,
-        Weight::Medium,
-        Color::rgba(255, 255, 255, 215),
-    );
 
-    // Favori et suppression (en haut à droite).
-    let fav = Rect::new(hero.right() - 58.0, hero.y + 18.0, 36.0, 36.0);
-    let fav_hovered = ui.hovered(fav);
-    ui.canvas.fill_circle(
-        fav.center_x(),
-        fav.center_y(),
-        18.0,
-        Color::rgba(0, 0, 0, if fav_hovered { 195 } else { 130 }),
-    );
-    icon(
-        ui,
-        Rect::new(fav.x + 9.0, fav.y + 9.0, 18.0, 18.0),
-        if game.favorite {
-            Icon::Star
-        } else {
-            Icon::StarOutline
-        },
-        if game.favorite {
-            theme.warning
-        } else {
-            Color::WHITE
-        },
-    );
-    if ui.click_region("detail.fav", fav) {
-        app.toggle_favorite(&game_id);
+    // Actions rondes, en haut à droite.
+    let round_actions: [(&str, Icon, Color, bool, &str); 5] = [
+        (
+            "detail.fav",
+            if game.favorite {
+                Icon::Star
+            } else {
+                Icon::StarOutline
+            },
+            Color::rgb(255, 201, 77),
+            game.favorite,
+            if game.favorite {
+                tr("detail.unfavorite")
+            } else {
+                tr("detail.favorite")
+            },
+        ),
+        ("detail.edit", Icon::Edit, accent, false, tr("detail.edit")),
+        (
+            "detail.folder",
+            Icon::Folder,
+            theme.accent,
+            false,
+            tr("detail.openFolder"),
+        ),
+        (
+            "detail.verify",
+            Icon::Check,
+            theme.success,
+            false,
+            tr("maint.verify"),
+        ),
+        (
+            "detail.remove",
+            Icon::Trash,
+            theme.danger,
+            false,
+            tr("detail.remove"),
+        ),
+    ];
+    let button_size = 38.0;
+    let button_gap = 8.0;
+    let count = round_actions.len() as f32;
+    let mut bx = hero.right() - 24.0 - (count * button_size + (count - 1.0) * button_gap);
+    let mut clicked_action: Option<&str> = None;
+    for (id, kind, color, active, tip) in &round_actions {
+        let rect = Rect::new(bx, hero.y + 16.0, button_size, button_size);
+        if round_action(ui, id, rect, *kind, *color, *active, tip) {
+            clicked_action = Some(id);
+        }
+        bx += button_size + button_gap;
     }
-    ui.tooltip(
-        "detail.fav",
-        fav,
-        if game.favorite {
-            tr("detail.unfavorite")
-        } else {
-            tr("detail.favorite")
-        },
-    );
 
-    // Titre et métadonnées.
-    let left = hero.x + 34.0;
-    let max_w = (hero.w - 68.0).min(860.0);
-    let title_size = if hero.w > 980.0 { 37.0 } else { 31.0 };
-    let title_y = hero.bottom() - 174.0;
+    // Titre, sous-titre puis bouton Jouer.
+    let left = hero.x + PAD;
+    let title_y = hero.bottom() - 172.0;
+    let title_size = 46.0_f32;
     let title = game.name.clone();
     ui.text_ellipsis(
-        Rect::new(left, title_y, max_w, title_size * 1.35),
+        Rect::new(
+            left,
+            title_y,
+            (hero.w - PAD * 2.0).max(200.0),
+            title_size * 1.2,
+        ),
         0.0,
         &title,
         title_size,
         Weight::Bold,
         Color::WHITE,
     );
-    let meta_y = title_y + title_size + 10.0;
-    let mut meta_x = left;
-    if game.status != GameStatus::None {
-        let label = game.status.label();
-        let w = ui.measure(&label, 11.0, Weight::Medium) + 18.0;
-        let rect = Rect::new(meta_x, meta_y, w, 22.0);
-        ui.canvas
-            .fill_round_rect(rect, 11.0, Color::rgba(0, 0, 0, 150));
-        ui.text_mid(
-            rect,
-            &label,
-            11.0,
-            Weight::Medium,
-            status_color(&theme, game.status),
-        );
-        meta_x += w + 8.0;
-    }
-    let mut meta_parts: Vec<String> = Vec::new();
-    if !game.developer.trim().is_empty() {
-        meta_parts.push(game.developer.clone());
-    }
-    if let Some(genre) = game.genres.first().filter(|genre| !genre.trim().is_empty()) {
-        meta_parts.push(genre.clone());
-    }
-    meta_parts.push(if game.playtime_secs > 0 {
-        human_secs(game.playtime_secs)
-    } else {
-        tr("detail.never").to_string()
-    });
-    let meta_text = meta_parts.join(" · ");
-    ui.text_ellipsis(
-        Rect::new(
-            meta_x,
-            meta_y,
-            (hero.right() - 28.0 - meta_x).max(80.0),
-            22.0,
-        ),
-        0.0,
-        &meta_text,
-        12.5,
-        Weight::Medium,
-        Color::rgba(255, 255, 255, 210),
-    );
 
-    // Actions principales.
-    let actions_y = hero.bottom() - 60.0;
+    let meta_y = title_y + 58.0;
     let running = app
         .running
         .get(&game_id)
-        .map(|info| (info.secs, info.stopping, info.label.clone()));
+        .map(|info| (info.secs, info.stopping));
     let launching = app.launching.contains(&game_id);
-    let play_btn = Rect::new(left, actions_y, 158.0, 42.0);
-    if let Some((secs, stopping, _)) = &running {
-        if ui.button_icon_enabled(
-            "detail.play",
-            play_btn,
-            Icon::Stop,
-            tr("detail.stop"),
-            ButtonStyle::Danger,
-            !stopping,
-        ) && !stopping
-        {
+    let mut meta: Vec<(String, Color)> = Vec::new();
+    if game.status != GameStatus::None {
+        meta.push((game.status.label(), status_color(&theme, game.status)));
+    }
+    if !game.developer.trim().is_empty() {
+        meta.push((game.developer.clone(), Color::rgba(255, 255, 255, 190)));
+    }
+    if !game.genres.is_empty() {
+        meta.push((game.genres.join(" · "), Color::rgba(255, 255, 255, 190)));
+    }
+    if let Some((secs, _)) = running {
+        meta.push((
+            tf("detail.runningFor", &[("t", &clock_secs(secs))]),
+            theme.success,
+        ));
+    } else {
+        meta.push((
+            if game.playtime_secs > 0 {
+                human_secs(game.playtime_secs)
+            } else {
+                tr("detail.never").to_string()
+            },
+            Color::rgba(255, 255, 255, 190),
+        ));
+    }
+    let mut meta_x = left;
+    let meta_limit = hero.right() - PAD;
+    for (index, (part, color)) in meta.iter().enumerate() {
+        if index > 0 {
+            let sep = " · ";
+            let sep_w = ui.measure(sep, 13.5, Weight::Medium);
+            if meta_x + sep_w > meta_limit {
+                break;
+            }
+            ui.text(sep, meta_x, meta_y, 13.5, Weight::Medium, theme.text_faint);
+            meta_x += sep_w;
+        }
+        let part_w = ui.measure(part, 13.5, Weight::Medium);
+        if meta_x + part_w > meta_limit {
+            let room = (meta_limit - meta_x).max(0.0);
+            let shown = ui.text.ellipsize(part, room, 13.5, Weight::Medium);
+            ui.text(&shown, meta_x, meta_y, 13.5, Weight::Medium, *color);
+            break;
+        }
+        ui.text(part, meta_x, meta_y, 13.5, Weight::Medium, *color);
+        meta_x += part_w;
+    }
+
+    let actions_y = hero.bottom() - 76.0;
+    let play_label = if running.is_some() {
+        tr("detail.stop")
+    } else if launching {
+        tr("detail.launching")
+    } else {
+        tr("detail.play")
+    };
+    let label_w = ui.measure(play_label, 15.0, Weight::Bold);
+    let play_w = (24.0 + 18.0 + 9.0 + label_w + 30.0).max(118.0);
+    let play_btn = Rect::new(left, actions_y, play_w, 46.0);
+    let play_hover = ui.hovered(play_btn);
+    let (play_bg, play_fg, play_border) = if launching {
+        (accent.alpha(130), Color::rgb(5, 7, 10), Color::TRANSPARENT)
+    } else if running.is_some() {
+        (
+            if play_hover {
+                theme.surface_hover
+            } else {
+                theme.surface
+            },
+            theme.text,
+            theme.border,
+        )
+    } else {
+        (
+            if play_hover {
+                accent.lighten(0.08)
+            } else {
+                accent
+            },
+            Color::rgb(5, 7, 10),
+            Color::TRANSPARENT,
+        )
+    };
+    ui.canvas.fill_round_rect(play_btn, 12.0, play_bg);
+    if play_border.a > 0 {
+        ui.canvas
+            .stroke_round_rect(play_btn.inset(0.5), 12.0, 1.0, play_border);
+    }
+    icon(
+        ui,
+        Rect::new(play_btn.x + 24.0, play_btn.y + 14.0, 18.0, 18.0),
+        if running.is_some() {
+            Icon::Stop
+        } else {
+            Icon::Play
+        },
+        play_fg,
+    );
+    ui.text_left(
+        Rect::new(
+            play_btn.x + 24.0 + 18.0 + 9.0,
+            play_btn.y,
+            label_w + 8.0,
+            play_btn.h,
+        ),
+        0.0,
+        play_label,
+        15.0,
+        Weight::Bold,
+        play_fg,
+    );
+
+    // -----------------------------------------------------------------------
+    // Actions (favori, réglages, dossier, vérification, retrait)
+    // -----------------------------------------------------------------------
+    match clicked_action {
+        Some("detail.fav") => app.toggle_favorite(&game_id),
+        Some("detail.edit") => app.open_edit_modal(&game_id),
+        Some("detail.folder") => {
+            let path: std::path::PathBuf = game
+                .active_installation()
+                .and_then(|installation| installation.path.clone())
+                .map(std::path::PathBuf::from)
+                .filter(|path| path.is_dir())
+                .or_else(|| {
+                    let exe = game.exe_path();
+                    exe.parent()
+                        .filter(|parent| parent.is_dir())
+                        .map(|parent| parent.to_path_buf())
+                })
+                .unwrap_or_else(|| game.prefix_path(&app.library.settings));
+            open_folder_path(&path);
+        }
+        Some("detail.verify") => {
+            app.verify_current();
+            app.set_detail_tab(GameTab::Overview);
+        }
+        Some("detail.remove") => {
             app.request_confirm(ConfirmState {
-                title: tr("detail.stop").to_string(),
-                body: tf("detail.stopBody", &[("name", &game.name)]),
-                confirm_label: tr("detail.stop").to_string(),
+                title: tr("detail.remove").to_string(),
+                body: tf("detail.removeBody", &[("name", &game.name)]),
+                confirm_label: tr("detail.remove").to_string(),
                 danger: true,
-                action: ConfirmAction::StopGame(game_id.clone()),
+                action: ConfirmAction::RemoveGame(game_id.clone()),
             });
         }
-        let label = if *stopping {
+        _ => {}
+    }
+
+    if !launching && ui.click_region("detail.play", play_btn) {
+        if let Some((_, stopping)) = running {
+            if !stopping {
+                app.request_confirm(ConfirmState {
+                    title: tr("detail.stop").to_string(),
+                    body: tf("detail.stopBody", &[("name", &game.name)]),
+                    confirm_label: tr("detail.stop").to_string(),
+                    danger: true,
+                    action: ConfirmAction::StopGame(game_id.clone()),
+                });
+            }
+        } else {
+            app.play_game(&game_id);
+        }
+    }
+    if let Some((secs, stopping)) = running {
+        let label = if stopping {
             tr("detail.stopping").to_string()
         } else {
-            tf("detail.runningFor", &[("t", &clock_secs(*secs))])
+            tf("detail.runningFor", &[("t", &clock_secs(secs))])
         };
         ui.text_left(
-            Rect::new(play_btn.right() + 14.0, actions_y - 4.0, 260.0, 24.0),
+            Rect::new(play_btn.right() + 14.0, play_btn.y, 300.0, play_btn.h),
             0.0,
             &label,
             12.5,
             Weight::Medium,
-            Color::WHITE,
+            theme.success,
         );
-    } else {
-        let label = if launching {
-            tr("detail.launching").to_string()
-        } else {
-            tr("detail.play").to_string()
-        };
-        if ui.button_icon_enabled(
-            "detail.play",
-            play_btn,
-            Icon::Play,
-            &label,
-            ButtonStyle::Primary,
-            !launching,
-        ) {
-            app.play_game(&game_id);
-        }
     }
-
-    let folder_btn = Rect::new(play_btn.right() + 10.0, actions_y, 108.0, 42.0);
-    if ui.button_icon(
-        "detail.folder",
-        folder_btn,
-        Icon::Folder,
-        tr("detail.openFolder"),
-        ButtonStyle::Secondary,
-    ) {
-        let path: std::path::PathBuf = game
-            .active_installation()
-            .and_then(|installation| installation.path.clone())
-            .map(std::path::PathBuf::from)
-            .filter(|path| path.is_dir())
-            .or_else(|| {
-                let exe = game.exe_path();
-                exe.parent()
-                    .filter(|parent| parent.is_dir())
-                    .map(|parent| parent.to_path_buf())
-            })
-            .unwrap_or_else(|| game.prefix_path(&app.library.settings));
-        open_folder_path(&path);
-    }
-    let verify_btn = Rect::new(folder_btn.right() + 10.0, actions_y, 118.0, 42.0);
-    if ui.button_icon(
-        "detail.verify",
-        verify_btn,
-        Icon::Check,
-        tr("maint.verify"),
-        ButtonStyle::Secondary,
-    ) {
-        app.verify_current();
-        app.set_detail_tab(GameTab::Overview);
-    }
-    let edit_btn = Rect::new(verify_btn.right() + 10.0, actions_y, 108.0, 42.0);
-    if ui.button_icon(
-        "detail.edit",
-        edit_btn,
-        Icon::Edit,
-        tr("detail.edit"),
-        ButtonStyle::Secondary,
-    ) {
-        app.open_edit_modal(&game_id);
-    }
-    let delete = Rect::new(hero.right() - 58.0, hero.y + 62.0, 36.0, 36.0);
-    let delete_hovered = ui.hovered(delete);
-    ui.canvas.fill_circle(
-        delete.center_x(),
-        delete.center_y(),
-        18.0,
-        if delete_hovered {
-            theme.danger.alpha(190)
-        } else {
-            Color::rgba(0, 0, 0, 130)
-        },
-    );
-    icon(
-        ui,
-        Rect::new(delete.x + 9.0, delete.y + 9.0, 18.0, 18.0),
-        Icon::Trash,
-        Color::WHITE,
-    );
-    if ui.click_region("detail.remove", delete) {
-        app.request_confirm(ConfirmState {
-            title: tr("detail.remove").to_string(),
-            body: tf("detail.removeBody", &[("name", &game.name)]),
-            confirm_label: tr("detail.remove").to_string(),
-            danger: true,
-            action: ConfirmAction::RemoveGame(game_id.clone()),
-        });
-    }
-    ui.tooltip("detail.remove", delete, tr("detail.remove"));
 
     // -----------------------------------------------------------------------
-    // Onglets
+    // Onglets (soulignement accent comme `.tabs` de la version Tauri)
     // -----------------------------------------------------------------------
     let tab_bar = Rect::new(area.x, hero.bottom(), area.w, 46.0);
     ui.canvas.fill_rect(tab_bar, theme.bg);
     ui.canvas.line(
-        tab_bar.x,
+        tab_bar.x + PAD,
         tab_bar.bottom() - 0.5,
-        tab_bar.right(),
+        tab_bar.right() - PAD,
         tab_bar.bottom() - 0.5,
         1.0,
         theme.border,
     );
-    // Dix onglets : réduit l'espacement horizontal quand la fenêtre est
-    // étroite pour que le dernier reste visible.
     let labels: Vec<&str> = GameTab::ALL.iter().map(|item| item.label()).collect();
     let label_widths: Vec<f32> = labels
         .iter()
@@ -366,10 +419,12 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
         .collect();
     let available = (area.w - (PAD - 10.0) * 2.0).max(120.0);
     let labels_total: f32 = label_widths.iter().sum();
-    let padding = if labels_total + labels.len() as f32 * 28.0 > available {
-        (((available - labels_total) / labels.len() as f32).clamp(6.0, 28.0)).floor()
+    let padding = if labels_total + labels.len() as f32 * 20.0 > available {
+        ((available - labels_total) / labels.len() as f32)
+            .clamp(4.0, 20.0)
+            .floor()
     } else {
-        28.0
+        20.0
     };
     let mut tab_x = area.x + PAD - 10.0;
     for (index, item) in GameTab::ALL.into_iter().enumerate() {
@@ -383,23 +438,17 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
         } else {
             theme.text_dim
         };
-        ui.text_mid(
-            rect,
-            label,
-            13.0,
-            if active { Weight::Bold } else { Weight::Medium },
-            color,
-        );
+        ui.text_mid(rect, label, 13.0, Weight::Medium, color);
         if active {
-            let line_w = (width - 24.0).max(10.0);
+            let line_w = (width - 20.0).max(10.0);
             ui.canvas.fill_round_rect(
                 Rect::new(
                     rect.center_x() - line_w * 0.5,
                     rect.bottom() - 3.0,
                     line_w,
-                    3.0,
+                    2.0,
                 ),
-                1.5,
+                1.0,
                 theme.accent,
             );
         }
@@ -409,12 +458,48 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
         tab_x += width;
     }
 
-    let content = Rect::new(
-        area.x + PAD,
-        tab_bar.bottom() + 12.0,
-        (area.w - PAD * 2.0).max(100.0),
-        (area.bottom() - tab_bar.bottom() - 20.0).max(60.0),
+    // -----------------------------------------------------------------------
+    // Contenu : colonne principale + carte APERÇU à droite
+    // -----------------------------------------------------------------------
+    let below = Rect::new(
+        area.x,
+        tab_bar.bottom() + 4.0,
+        area.w,
+        (area.bottom() - tab_bar.bottom() - 4.0).max(60.0),
     );
+    let show_aside = below.w >= 980.0;
+    let (content, aside) = if show_aside {
+        let content_w = (below.w - PAD * 2.0 - 300.0 - 34.0).max(300.0);
+        (
+            Rect::new(
+                area.x + PAD,
+                below.y + 8.0,
+                content_w,
+                (below.h - 12.0).max(60.0),
+            ),
+            Some(Rect::new(
+                area.right() - PAD - 300.0,
+                below.y + 8.0,
+                300.0,
+                below.h - 16.0,
+            )),
+        )
+    } else {
+        (
+            Rect::new(
+                area.x + PAD,
+                below.y + 8.0,
+                (below.w - PAD * 2.0).max(200.0),
+                (below.h - 12.0).max(60.0),
+            ),
+            None,
+        )
+    };
+    let running_secs = app.running.get(&game_id).map(|info| info.secs);
+    if let Some(aside_rect) = aside {
+        draw_aside(ui, &game, running_secs, aside_rect);
+    }
+    let tab = app.detail.as_ref().map(|detail| detail.tab).unwrap_or(tab);
 
     match tab {
         GameTab::Overview => tab_overview(ui, app, &game, &snap, content),
@@ -427,6 +512,128 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
         GameTab::Achievements => super::achievements::draw(ui, app, &game, content),
         GameTab::Shots => super::captures::draw(ui, app, &game, content),
         GameTab::Mods => super::mods::draw(ui, app, &game, content),
+    }
+}
+
+/// Bouton d'action rond (`.ib` de la version Tauri) : pastille teintée avec
+/// icône colorée, bordure de la couleur du bouton.
+fn round_action(
+    ui: &mut Ui,
+    id: &str,
+    rect: Rect,
+    kind: Icon,
+    color: Color,
+    active: bool,
+    tooltip: &str,
+) -> bool {
+    let theme = ui.theme.clone();
+    let hovered = ui.hovered(rect);
+    let lit = hovered || active;
+    let bg = color.mix(theme.surface, if lit { 0.72 } else { 0.83 });
+    let border = color.mix(theme.border, if lit { 0.35 } else { 0.55 });
+    ui.canvas
+        .fill_circle(rect.center_x(), rect.center_y(), 19.0, bg);
+    ui.canvas
+        .stroke_circle(rect.center_x(), rect.center_y(), 18.5, 1.5, border);
+    icon(
+        ui,
+        Rect::new(rect.x + 10.0, rect.y + 10.0, 18.0, 18.0),
+        kind,
+        color,
+    );
+    let clicked = ui.click_region(id, rect);
+    if hovered && !tooltip.is_empty() {
+        ui.tooltip(id, rect, tooltip);
+    }
+    clicked
+}
+
+/// Carte APERÇU de la colonne de droite : temps de jeu, sessions, genres,
+/// développeur, sortie et source.
+fn draw_aside(ui: &mut Ui, game: &Game, running_secs: Option<u64>, rect: Rect) {
+    let theme = ui.theme.clone();
+    let mut rows: Vec<(String, String)> = Vec::new();
+    rows.push((
+        tr("overview.playtime").to_string(),
+        human_secs(game.playtime_secs + running_secs.unwrap_or(0)),
+    ));
+    let last = if running_secs.is_some() {
+        tr("detail.playingNow").to_string()
+    } else {
+        game.last_played
+            .map(relative_time)
+            .unwrap_or_else(|| tr("detail.never").to_string())
+    };
+    rows.push((tr("overview.lastPlayed").to_string(), last));
+    if !game.sessions.is_empty() {
+        rows.push((
+            tr("activity.sessions").to_string(),
+            game.sessions.len().to_string(),
+        ));
+    }
+    if let Some(fps) = game.average_fps() {
+        let label = if (fps.fract()).abs() < 0.05 {
+            format!("{fps:.0} FPS")
+        } else {
+            format!("{fps:.1} FPS")
+        };
+        rows.push((tr("overview.fpsAvg").to_string(), label));
+    }
+    if !game.genres.is_empty() {
+        rows.push((tr("overview.genres").to_string(), game.genres.join(" · ")));
+    }
+    if !game.developer.trim().is_empty() {
+        rows.push((tr("overview.developer").to_string(), game.developer.clone()));
+    }
+    if !game.released.trim().is_empty() {
+        rows.push((tr("overview.released").to_string(), game.released.clone()));
+    }
+    rows.push((
+        tr("overview.source").to_string(),
+        if game.steam_app_id.is_some() {
+            "Steam".to_string()
+        } else {
+            tr("source.local").to_string()
+        },
+    ));
+    let height = 48.0 + rows.len() as f32 * 27.0 + 12.0;
+    let card_rect = Rect::new(rect.x, rect.y, rect.w, height);
+    ui.canvas.fill_round_rect(card_rect, 16.0, theme.surface);
+    ui.canvas
+        .stroke_round_rect(card_rect.inset(0.5), 16.0, 1.0, theme.border);
+    tracked_text(
+        ui,
+        &tr("x.overview").to_uppercase(),
+        card_rect.x + 18.0,
+        card_rect.y + 16.0,
+        10.5,
+        Weight::Bold,
+        theme.text_faint,
+        1.4,
+    );
+    let mut y = card_rect.y + 46.0;
+    for (label, value) in &rows {
+        ui.text_left(
+            Rect::new(card_rect.x + 18.0, y, 132.0, 24.0),
+            0.0,
+            label,
+            13.0,
+            Weight::Regular,
+            theme.text_dim,
+        );
+        let label_w = ui.measure(label, 13.0, Weight::Regular);
+        let max_w = (card_rect.w - 36.0 - label_w - 14.0).max(60.0);
+        let shown = ui.text.ellipsize(value, max_w, 13.0, Weight::Medium);
+        let w = ui.measure(&shown, 13.0, Weight::Medium);
+        ui.text(
+            &shown,
+            card_rect.right() - 18.0 - w,
+            y,
+            13.0,
+            Weight::Medium,
+            theme.text,
+        );
+        y += 27.0;
     }
 }
 

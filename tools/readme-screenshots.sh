@@ -13,7 +13,8 @@ mkdir -p "$out"
 # Vue rendue (artifacts/readme-shots) -> fichier du README (docs/screenshots).
 pairs=(
   "home:home"
-  "library-grid:library"
+  "library:library"
+  "library-grid:library-grid"
   "detail:game"
   "detail-ach:achievements"
   "detail-mods:mods"
@@ -22,6 +23,7 @@ pairs=(
   "settings-stores:stores"
   "provider-login:provider-login"
   "palette:palette"
+  "settings-extensions:extensions"
 )
 ffmpeg_bin=""
 if command -v ffmpeg >/dev/null 2>&1; then

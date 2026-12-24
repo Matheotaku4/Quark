@@ -7,7 +7,6 @@
 
 use crate::keys;
 use crate::ui::{Cursor, InputEvent, Key, KeyPress, MouseButton, Ui};
-use crate::views::TOPBAR_H;
 use std::time::{Duration, Instant};
 use x11rb::connection::Connection;
 use x11rb::properties::{WmHints, WmSizeHints};
@@ -549,7 +548,7 @@ impl X11Window {
                         }
                         ui.queue_event(InputEvent::MouseMove(x, y));
                         ui.queue_event(InputEvent::MouseDown(MouseButton::Left));
-                        if y < TOPBAR_H && x >= 140.0 && x <= f32::from(self.width) - 124.0 {
+                        if crate::views::topbar_drag_at(x, y, f32::from(self.width)) {
                             let now = Instant::now();
                             let double = self.last_topbar_click.is_some_and(|(at, cx, cy)| {
                                 now.duration_since(at) < Duration::from_millis(350)

@@ -786,6 +786,41 @@ fn draw_edit(ui: &mut Ui, app: &mut App, full: Rect) {
         },
     );
     y += 98.0;
+    field_label(ui, left, y, tr("edit.modSources"));
+    y += 22.0;
+    form_field(
+        ui,
+        left,
+        y,
+        cw,
+        "edit.thunderstore",
+        tr("edit.thunderstore"),
+        &mut form.thunderstore,
+        tr("edit.thunderstorePlaceholder"),
+    );
+    y += 66.0;
+    form_field(
+        ui,
+        left,
+        y,
+        cw,
+        "edit.gamebanana",
+        tr("edit.gamebanana"),
+        &mut form.gamebanana,
+        tr("edit.gamebananaPlaceholder"),
+    );
+    y += 66.0;
+    form_field(
+        ui,
+        left,
+        y,
+        cw,
+        "edit.nexusDomain",
+        tr("edit.nexusDomain"),
+        &mut form.nexus,
+        tr("edit.nexusDomainPlaceholder"),
+    );
+    y += 66.0;
     ui.end_scroll(content, scroll_h.max(y - top + 12.0), app.scroll_edit_modal);
 
     // Pied.
@@ -947,6 +982,7 @@ fn draw_confirm(ui: &mut Ui, app: &mut App, full: Rect) {
 fn picker_title(purpose: &PickPurpose) -> String {
     match purpose {
         PickPurpose::Artwork { .. } => tr("detail.artworkPick").to_string(),
+        PickPurpose::Exe(PickTarget::ProfileImport) => tr("profile.importTitle").to_string(),
         PickPurpose::Exe(_) => tr("picker.chooseExe").to_string(),
         PickPurpose::Folder(_) => tr("saves.pickFolder").to_string(),
     }
