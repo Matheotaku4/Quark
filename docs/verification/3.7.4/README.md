@@ -88,14 +88,14 @@ de version, sans second audit. Scores rendus : spécification 7/10, conception
 | `cargo test --locked` (cœur) | 737 unitaires + 2 `critical_flows` + 6 `gog_cloud_e2e` (sans le binaire réel), 0 échec, 5 ignorés |
 | `cargo test --locked --manifest-path quark-tauri/Cargo.toml` | non exécuté localement |
 | `cargo build --locked --manifest-path quark-tauri/Cargo.toml` (debug, sysroot local) | vert en 2 min 12 s ; binaire `--version` → `Quark 3.7.4` |
-| `./tools/ui-screenshots.sh --binary quark-tauri/target/debug/quark-tauri` | 12/12 captures identiques après régénération de `settings-defaults.png` |
-| `./tools/flathub-screenshots.sh --only settings-defaults --binary quark-tauri/target/debug/quark-tauri` | capture anglaise Flathub régénérée (onglet « In game » visible) |
+| `./tools/ui-screenshots.sh --binary quark-tauri/target/debug/quark-tauri` | 12/12 captures identiques après régénération de `settings-defaults.png` et `settings-appearance.png` |
+| `./tools/flathub-screenshots.sh --only settings-defaults --binary quark-tauri/target/debug/quark-tauri` et `--only settings-appearance` | captures anglaises Flathub régénérées (onglet « In game » visible dans la barre latérale) |
 | `git diff --check` | vert |
 | `cargo clippy --lib --tests --locked -- -D warnings` | vert (cœur avec tests ; Clippy Tauri non exécuté) |
 | `cargo fmt --all --check` | vert |
 | `node --check quark-tauri/ui/*.js` | vert |
 | `./tools/check-version.sh` | vert (`Version alignée : 3.7.4`) |
-| `./tools/check-flatpak.sh` | à compléter après l'épinglage du manifeste sur le commit de préparation |
+| `./tools/check-flatpak.sh` | vert après épinglage ; `desktop-file-validate`, `appstreamcli` et `flatpak-builder-lint` absents localement |
 | MangoHud 0.8.2 et 0.7.2 sous Xvfb (llvmpipe) | vert : chiffres complets, aucun pixel rouge, journal CSV généré |
 | MangoHud 0.6.9 sous Xvfb (llvmpipe) | sans point rouge ; libellé « FPS » au-dessus à gauche/droite |
 | MangoHud 0.8.4 | non exécuté : paquet Arch inutilisable ici (glibc 2.43 requise), comportement vérifié par lecture du code source |
@@ -121,12 +121,19 @@ de version, sans second audit. Scores rendus : spécification 7/10, conception
   un écran plus large qu'environ 16 354 px laisserait le point de
   journalisation réapparaître sur les ancres gauche et centre.
 - **Interface.** La page Paramètres a été rendue dans la WebView Tauri sous
-  Xvfb pour les captures de référence (12/12 identiques) et la capture
-  anglaise Flathub ; aucun clic interactif ni test manuel de l'onglet In game
-  n'a été fait hors de ces scènes.
-- **AUR.** `PKGBUILD` et `.SRCINFO` portent la version 3.7.4 ; les sommes de
-  l'archive publiée restent à mettre à jour après la publication de la release
-  GitHub, avec `tools/update-aur-checksums.sh 3.7.4`.
+  Xvfb pour les captures de référence (12/12 identiques) et les captures
+  anglaises Flathub « Game defaults » et « General » ; aucun clic interactif ni
+  test manuel de l'onglet In game n'a été fait hors de ces scènes.
+- **AUR.** `PKGBUILD` et `.SRCINFO` portent la version 3.7.4 et les sommes de
+  l'archive publiée
+  (`6766503f242ff7b92add39a4261e836c553a65b2fbfebd12b5aeeebd3dcdbc20`) et de
+  `LICENSE` (`a6efc91b3311f091838d344baac14cfb9ee46d46f17ac622f190f757e2e3a88b`),
+  mises à jour par `tools/update-aur-checksums.sh 3.7.4` (le paquet n'est pas
+  encore publié sur l'AUR).
+- **Signatures minisign.** Les quatre signatures sont publiées par le workflow
+  `release` ; elles n'ont pas été revérifiées localement faute d'outil
+  `minisign`/`minisign-verify` dans le conteneur. Les sommes SHA-256 des quatre
+  fichiers téléchargés sont vérifiées.
 
 ## Checklist
 
@@ -142,15 +149,38 @@ de version, sans second audit. Scores rendus : spécification 7/10, conception
 | Audit indépendant unique et corrections | RÉSOLU | rapport ci-dessus ; capture de référence et capture Flathub régénérées, tests dédupliqués, limites documentées |
 | MangoHud 0.8.4 exécuté | BLOQUÉ | glibc 2.43 requise par le paquet Arch, absente du conteneur |
 | Jeu réel, GPU, Wayland, SteamOS | À FAIRE | hors périmètre du conteneur |
-| Interface rendue et captures de référence régénérées | RÉSOLU | build Tauri debug local, `ui-tests/reference/ui/settings-defaults.png` et `assets/screenshots/en/settings-defaults.png` régénérées, 12/12 captures identiques |
-| Sommes AUR et vérification après publication | À FAIRE | à faire après le workflow `release` sur `v3.7.4` |
+| Interface rendue et captures de référence régénérées | RÉSOLU | build Tauri debug local, captures `settings-defaults` et `settings-appearance` (référence et Flathub) régénérées, 12/12 captures identiques |
+| Manifeste Flatpak épinglé et cohérent | RÉSOLU | `./tools/check-flatpak.sh` vert après épinglage sur `7fa5161` par `f1b3207` |
+| CI `main` (Rust, visual, perf, flatpak, wiki, pages) | RÉSOLU | workflows verts sur `f1b3207` et commits précédents (détails ci-dessous) |
+| Push de `main`, tag `v3.7.4`, release GitHub | RÉSOLU | `main` poussé jusqu'au commit de suivi ; tag `v3.7.4` sur `f6f9cf4` ; release publiée le 2026-12-24 à 14:14:12 UTC avec 12 assets |
+| Sommes AUR et vérification après publication | RÉSOLU | `tools/update-aur-checksums.sh 3.7.4` ; archive `6766503f242ff7b92add39a4261e836c553a65b2fbfebd12b5aeeebd3dcdbc20`, `LICENSE` `a6efc91b3311f091838d344baac14cfb9ee46d46f17ac622f190f757e2e3a88b` ; `tools/check-version.sh` et `tools/check-flatpak.sh` verts |
 
 ## Publication
 
-Publication demandée explicitement pour ce message : `main` puis release 3.7.4.
-Au moment de la préparation, aucun commit, push ni tag n'avaient encore été
-effectués. Le commit de préparation est suivi du commit d'épinglage du
-manifeste Flatpak, puis `main` est poussé et le tag `v3.7.4` est créé sur le
-commit d'épinglage pour déclencher le workflow `release`. Les résultats après
-publication (workflow, release, sommes AUR) sont ajoutés dans un commit de
-suivi, comme pour 3.7.3.
+Publication demandée explicitement par le mainteneur : `main` puis release
+3.7.4. Déroulement effectif :
+
+- `6f98440` : commit de préparation 3.7.4 (code, UI, docs, tests, captures de
+  référence et Flathub de `settings-defaults`).
+- `f6f9cf4` : commit d'épinglage du manifeste Flatpak, tagué `v3.7.4` ; le tag
+  déclenche le workflow `release`.
+- `main` a avancé après le premier passage de CI : le workflow `visual` a
+  échoué sur `settings-appearance` (1 bloc sur 2052 à 25,2 pour une tolérance
+  de 24) car la barre latérale n'y montrait pas encore l'onglet « In game ».
+  La capture de référence et la capture Flathub anglaises ont été régénérées,
+  les URL de captures du metainfo pointées sur `583725c`, puis le manifeste
+  ré-épinglé sur `7fa5161` par `f1b3207` ; `./tools/check-flatpak.sh` est
+  vert. Le tag `v3.7.4` reste sur `f6f9cf4`, comme pour les versions
+  précédentes où le tag précède le commit de suivi post-publication.
+
+## Contrôles après publication
+
+| Contrôle | Résultat |
+| --- | --- |
+| Workflow `release` sur `v3.7.4` | run `51599542264` vert du 2026-12-24 13:57:31 au 14:14:18 UTC : jobs `test` et `build` réussis (compilation, AppImage, `.deb`, Flatpak, signatures, publication), https://github.com/Matheotaku4/Quark/actions/runs/51599542264 |
+| Release GitHub `v3.7.4` | publiée le 2026-12-24 à 14:14:12 UTC, non brouillon, non pré-release, 12 assets, https://github.com/Matheotaku4/Quark/releases/tag/v3.7.4 |
+| `sha256sum -c *.sha256` | 4/4 OK (archive, AppImage, `.deb`, Flatpak) |
+| Signatures minisign | non revérifiées localement (outil absent) ; produites et publiées par le workflow |
+| Workflows `main` sur `f1b3207` | Rust `51600125524` vert, visual `51600125422` vert, perf `51600125506` vert, flatpak `51600125578` vert ; wiki `51599407722` et pages `51599407705` verts (sur `f6f9cf4`) |
+| `tools/update-aur-checksums.sh 3.7.4` | vert : archive `6766503f242ff7b92add39a4261e836c553a65b2fbfebd12b5aeeebd3dcdbc20`, `LICENSE` `a6efc91b3311f091838d344baac14cfb9ee46d46f17ac622f190f757e2e3a88b` |
+| `./tools/check-version.sh` et `./tools/check-flatpak.sh` après sommes AUR | verts |
