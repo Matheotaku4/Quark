@@ -887,6 +887,8 @@ pub struct WaylandWindow {
     decoration: Option<zxdg_toplevel_decoration_v1::ZxdgToplevelDecorationV1>,
     buffers: Vec<ShmBuffer>,
     next_buffer_id: u64,
+    /// Dernier plein écran demandé, en attente de confirmation du compositeur.
+    fullscreen_request: Option<bool>,
     pub close_requested: bool,
 }
 
@@ -953,6 +955,7 @@ impl WaylandWindow {
             decoration,
             buffers: Vec::new(),
             next_buffer_id: 1,
+            fullscreen_request: None,
             close_requested: false,
         };
         window.queue.flush().map_err(|e| wayland_err("vidage", e))?;
@@ -1011,6 +1014,11 @@ impl WaylandWindow {
     pub fn pump(&mut self, ui: &mut Ui) -> bool {
         let mut dirty = self.drain_wayland();
 
+        if let Some(requested) = self.fullscreen_request
+            && self.wl.fullscreen == requested
+        {
+            self.fullscreen_request = None;
+        }
         if self.wl.close {
             self.close_requested = true;
         }
@@ -1279,6 +1287,47 @@ impl WaylandWindow {
             .map_err(|error| wayland_err("vidage", error))?;
         Ok(())
     }
+
+    pub fn is_focused(&self) -> bool {
+        self.wl.keyboard_focus
+    }
+
+    pub fn is_fullscreen(&self) -> bool {
+        self.fullscreen_request.unwrap_or(self.wl.fullscreen)
+    }
+
+    /// Plein écran xdg-shell. La demande est mémorisée jusqu'à ce que le
+    /// compositeur la confirme dans son état.
+    pub fn set_fullscreen(&mut self, active: bool) {
+        if self.is_fullscreen() == active {
+            return;
+        }
+        self.fullscreen_request = Some(active);
+        if self.wl.fullscreen == active {
+            self.fullscreen_request = None;
+            return;
+        }
+        if let Some(toplevel) = &self.toplevel {
+            if active {
+                toplevel.set_fullscreen(None);
+            } else {
+                toplevel.unset_fullscreen();
+            }
+            let _ = self.queue.flush();
+        }
+    }
+
+    /// Aucune capture globale de touche en Wayland natif : le raccourci de
+    /// capture reste traité dans l'application quand elle a le focus.
+    pub fn shortcut_grab_active(&self) -> bool {
+        false
+    }
+
+    pub fn take_global_shortcut(&mut self) -> bool {
+        false
+    }
+
+    pub fn set_screenshot_shortcut(&mut self, _spec: Option<&str>) {}
 
     pub fn toggle_maximize(&mut self) {
         let Some(toplevel) = &self.toplevel else {

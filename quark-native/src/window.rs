@@ -196,4 +196,68 @@ impl Window {
             Window::Wayland(window) => window.next_deadline(),
         }
     }
+
+    pub fn is_focused(&self) -> bool {
+        match self {
+            Window::X11(window) => window.is_focused(),
+            Window::Wayland(window) => window.is_focused(),
+        }
+    }
+
+    pub fn is_fullscreen(&self) -> bool {
+        match self {
+            Window::X11(window) => window.is_fullscreen(),
+            Window::Wayland(window) => window.is_fullscreen(),
+        }
+    }
+
+    pub fn set_fullscreen(&mut self, active: bool) {
+        match self {
+            Window::X11(window) => window.set_fullscreen(active),
+            Window::Wayland(window) => window.set_fullscreen(active),
+        }
+    }
+
+    /// Installe (ou retire) le raccourci global de capture d'écran. En Wayland
+    /// natif, le raccourci reste traité dans l'application au clavier.
+    pub fn set_screenshot_shortcut(&mut self, spec: Option<&str>) {
+        match self {
+            Window::X11(window) => window.set_screenshot_shortcut(spec),
+            Window::Wayland(window) => window.set_screenshot_shortcut(spec),
+        }
+    }
+
+    pub fn shortcut_grab_active(&self) -> bool {
+        match self {
+            Window::X11(window) => window.shortcut_grab_active(),
+            Window::Wayland(window) => window.shortcut_grab_active(),
+        }
+    }
+
+    /// Lit la touche de capture globale reçue quand la fenêtre est masquée
+    /// (sans traiter le reste des entrées).
+    pub fn shortcut_pressed(&mut self) -> bool {
+        match self {
+            Window::X11(window) => window.take_global_shortcut(),
+            Window::Wayland(window) => window.take_global_shortcut(),
+        }
+    }
+
+    /// Purge les événements de la fenêtre masquée et renvoie vrai si une
+    /// capture globale a été demandée.
+    pub fn pump_hidden_shortcut(&mut self) -> bool {
+        match self {
+            Window::X11(window) => {
+                while let Some(event) = window.poll_event() {
+                    if let x11rb::protocol::Event::KeyPress(ev) = &event
+                        && ev.event == window.root_window()
+                    {
+                        window.mark_shortcut_pressed();
+                    }
+                }
+                window.take_global_shortcut()
+            }
+            Window::Wayland(_) => false,
+        }
+    }
 }

@@ -5,6 +5,7 @@
 //! `x11.rs`). Aucun verrou n'est tenu pendant les appels réseau.
 
 use crate::fixtures;
+use crate::gamepad;
 use crate::i18n::{tf, tr};
 use crate::images::Waker;
 use crate::shots;
@@ -24,6 +25,7 @@ use quark::{
 };
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -168,6 +170,22 @@ pub enum BackendEvent {
         message: Option<String>,
         error: Option<String>,
     },
+    /// Relevé Steam périodique : la fusion se fait dans le fil d'interface
+    /// pour ne pas écraser les modifications en cours.
+    SteamAutoImport {
+        installed: Vec<steamlib::SteamGame>,
+        playtimes: std::collections::HashMap<u32, steamlib::SteamPlaytime>,
+    },
+    /// Mises à jour Proton automatiques terminées (libellé, erreur).
+    ProtonAutoUpdated {
+        updated: Vec<String>,
+        failed: Vec<(String, String)>,
+    },
+    Pad {
+        action: gamepad::PadAction,
+        pressed: bool,
+    },
+    DeckStatus(gamepad::DeckStatus),
     ModUpdates {
         game_id: String,
         result: Result<qmods::ModUpdateReport, String>,
@@ -189,6 +207,9 @@ pub struct Jobs {
     tx: Sender<BackendEvent>,
     waker: Waker,
     pub demo: bool,
+    /// Réglage `steam_auto_import`, partagé avec le fil d'import périodique
+    /// pour ne rien lire quand il est coupé (comme Tauri).
+    steam_auto_import: Arc<AtomicBool>,
 }
 
 pub fn http_client() -> reqwest::blocking::Client {
@@ -202,7 +223,17 @@ pub fn http_client() -> reqwest::blocking::Client {
 
 impl Jobs {
     pub fn new(tx: Sender<BackendEvent>, waker: Waker, demo: bool) -> Self {
-        Self { tx, waker, demo }
+        Self {
+            tx,
+            waker,
+            demo,
+            steam_auto_import: Arc::new(AtomicBool::new(true)),
+        }
+    }
+
+    /// Met à jour le réglage lu par le fil d'import Steam périodique.
+    pub fn set_steam_auto_import(&self, enabled: bool) {
+        self.steam_auto_import.store(enabled, Ordering::Relaxed);
     }
 
     pub fn send(&self, event: BackendEvent) {
@@ -414,6 +445,178 @@ impl Jobs {
             let result =
                 proton_manager::repair(&channel).map(|count| format!("{count} lien(s) réparé(s)."));
             jobs.send(BackendEvent::ProtonRepaired { channel, result });
+        });
+    }
+
+    /// Vérifie les mises à jour Proton au démarrage (4 s de délai, comme
+    /// Tauri) et les installe une par une hors du fil d'interface.
+    pub fn proton_auto_update(&self) {
+        if self.demo {
+            return;
+        }
+        self.spawn(|jobs| {
+            thread::sleep(Duration::from_secs(4));
+            let mut updated = Vec::new();
+            let mut failed = Vec::new();
+            for update in proton_manager::available_updates() {
+                let progress = Arc::new(Mutex::new(proton_manager::InstallProgress {
+                    channel: update.channel.clone(),
+                    stage: "Préparation".to_string(),
+                    percent: Some(0.0),
+                    done: false,
+                    error: None,
+                }));
+                match proton_manager::install(&update.channel, progress) {
+                    Ok(()) => updated.push(update.label),
+                    Err(error) => failed.push((update.label, error)),
+                }
+            }
+            if !updated.is_empty() || !failed.is_empty() {
+                jobs.send(BackendEvent::ProtonAutoUpdated { updated, failed });
+            }
+        });
+    }
+
+    /// Import Steam périodique : premier relevé après 20 s, puis toutes les
+    /// dix minutes. Seuls les manifestes locaux sont lus.
+    pub fn steam_auto_import(&self) {
+        if self.demo {
+            return;
+        }
+        let enabled = Arc::clone(&self.steam_auto_import);
+        self.spawn(move |jobs| {
+            thread::sleep(Duration::from_secs(20));
+            loop {
+                if enabled.load(Ordering::Relaxed) && !steamlib::libraries().is_empty() {
+                    match steamlib::installed() {
+                        Ok(installed) if !installed.is_empty() => {
+                            let playtimes = steamlib::playtimes();
+                            jobs.send(BackendEvent::SteamAutoImport {
+                                installed,
+                                playtimes,
+                            });
+                        }
+                        Ok(_) => {}
+                        Err(error) => {
+                            eprintln!("[quark] import Steam automatique ignoré : {error}");
+                        }
+                    }
+                }
+                thread::sleep(Duration::from_secs(600));
+            }
+        });
+    }
+
+    /// Surveille les manettes `/dev/input/js*` et le statut Deck : boutons,
+    /// croix, stick et gâchettes sont traduits en actions d'interface.
+    pub fn gamepad_watch(&self) {
+        use std::io::Read;
+        use std::os::unix::fs::OpenOptionsExt;
+        use std::os::unix::io::AsRawFd;
+        let initial = gamepad::devices();
+        let mut status = gamepad::status_from(&initial);
+        self.send(BackendEvent::DeckStatus(status.clone()));
+        self.spawn(move |jobs| {
+            let mut last_check = Instant::now();
+            let mut wanted = initial.into_iter().next();
+            let mut device: Option<(std::fs::File, gamepad::PadState, PathBuf)> = None;
+            let mut failed_for: Option<PathBuf> = None;
+            loop {
+                // Réénumère /dev/input et /sys au plus toutes les 700 ms : le
+                // relevé des événements de la manette reste à 16 ms.
+                if last_check.elapsed() >= Duration::from_millis(700) {
+                    last_check = Instant::now();
+                    let found = gamepad::devices();
+                    let next = gamepad::status_from(&found);
+                    if next != status {
+                        status = next;
+                        jobs.send(BackendEvent::DeckStatus(status.clone()));
+                    }
+                    wanted = found.into_iter().next();
+                }
+                match (&wanted, &device) {
+                    (None, _) => device = None,
+                    (Some(found), Some((_, _, path))) if *path == found.path => {}
+                    (Some(found), _) => {
+                        if failed_for.as_ref() != Some(&found.path) {
+                            match std::fs::OpenOptions::new()
+                                .read(true)
+                                .custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC)
+                                .open(&found.path)
+                            {
+                                Ok(file) => {
+                                    let family = gamepad::pad_family(found.vendor, &found.name);
+                                    device = Some((
+                                        file,
+                                        gamepad::PadState::new(family),
+                                        found.path.clone(),
+                                    ));
+                                    failed_for = None;
+                                }
+                                Err(error) => {
+                                    eprintln!(
+                                        "[quark] manette {} ignorée : {error}",
+                                        found.path.display()
+                                    );
+                                    failed_for = Some(found.path.clone());
+                                }
+                            }
+                        }
+                    }
+                }
+                let Some((file, state, _)) = device.as_mut() else {
+                    thread::sleep(Duration::from_millis(250));
+                    continue;
+                };
+                let mut pfd = libc::pollfd {
+                    fd: file.as_raw_fd(),
+                    events: libc::POLLIN,
+                    revents: 0,
+                };
+                let ready = unsafe { libc::poll(&mut pfd, 1, 16) };
+                let mut out = Vec::new();
+                let now = Instant::now();
+                if ready > 0 && pfd.revents & libc::POLLIN != 0 {
+                    let mut buffer = [0u8; 8 * 64];
+                    let mut closed = false;
+                    loop {
+                        match file.read(&mut buffer) {
+                            Ok(0) => {
+                                closed = true;
+                                break;
+                            }
+                            Ok(n) => {
+                                for bytes in buffer[..n].as_chunks::<8>().0 {
+                                    state.process(gamepad::parse_event(bytes), now, &mut out);
+                                }
+                                if n < buffer.len() {
+                                    break;
+                                }
+                            }
+                            Err(error)
+                                if error.kind() == std::io::ErrorKind::WouldBlock
+                                    || error.kind() == std::io::ErrorKind::Interrupted =>
+                            {
+                                break;
+                            }
+                            Err(_) => {
+                                closed = true;
+                                break;
+                            }
+                        }
+                    }
+                    if closed {
+                        device = None;
+                    }
+                } else if ready == 0 {
+                    state.poll(now, &mut out);
+                } else if ready > 0 {
+                    device = None;
+                }
+                for (action, pressed) in out {
+                    jobs.send(BackendEvent::Pad { action, pressed });
+                }
+            }
         });
     }
 
@@ -897,6 +1100,36 @@ impl Jobs {
         });
     }
 
+    /// Rafraîchit silencieusement les sources dont le cache a expiré, au
+    /// démarrage avec la fenêtre (aucun message, comme Tauri).
+    pub fn extensions_refresh_missing(&self, sources: Vec<String>) {
+        if self.demo {
+            return;
+        }
+        self.spawn(move |jobs| {
+            let mut sources = sources;
+            let mut cache = extensions::load_cache(&sources);
+            let mut changed = false;
+            for url in sources.clone() {
+                if !extensions::needs_refresh(&cache, &url) {
+                    continue;
+                }
+                if extensions::refresh_source(&mut cache, &mut sources, &url).is_ok() {
+                    changed = true;
+                }
+            }
+            if changed {
+                save_extensions_cache(&cache);
+                jobs.send(BackendEvent::ExtensionsUpdated {
+                    sources,
+                    cache,
+                    message: None,
+                    error: None,
+                });
+            }
+        });
+    }
+
     /// Vérifie les mises à jour des mods installés d'un jeu.
     pub fn check_mod_updates(&self, game_id: String, game: Game, nexus_key: String) {
         if self.demo {
@@ -932,6 +1165,9 @@ impl Jobs {
     pub fn capture_shot(&self, game_id: String) {
         self.spawn(move |jobs| {
             let result = shots::take(&game_id);
+            if result.is_ok() {
+                shots::play_shutter();
+            }
             jobs.send(BackendEvent::ShotDone { game_id, result });
         });
     }
@@ -1553,8 +1789,19 @@ pub fn merge_provider_sync(
 
 #[derive(Debug, Default)]
 pub struct SteamImportReport {
+    pub found: usize,
     pub added: usize,
     pub updated: usize,
+    pub skipped: usize,
+    /// L'import manuel a oublié des identifiants retirés manuellement.
+    pub ignored_changed: bool,
+}
+
+impl SteamImportReport {
+    /// Vrai si la bibliothèque ou les réglages ont changé.
+    pub fn changed(&self) -> bool {
+        self.added + self.updated > 0 || self.ignored_changed
+    }
 }
 
 /// Importe les jeux Steam installés dans la bibliothèque Quark et dans
@@ -1562,11 +1809,40 @@ pub struct SteamImportReport {
 pub fn import_steam_installed(library: &mut Library) -> Result<SteamImportReport, String> {
     let installed = steamlib::installed()?;
     let playtimes = steamlib::playtimes();
+    Ok(import_steam_installed_with(
+        library, &installed, &playtimes, false,
+    ))
+}
+
+/// Fusionne dans la bibliothèque un relevé Steam déjà lu (voir
+/// [`Jobs::steam_auto_import`]).
+///
+/// En mode automatique (`auto = true`), les AppID retirés manuellement par
+/// l'utilisateur (`steam_auto_import_ignored`) sont ignorés et `updated` ne
+/// compte que les changements réels. En mode manuel, tous les jeux installés
+/// sont importés et les identifiants ignorés correspondants sont oubliés,
+/// comme dans Tauri.
+pub fn import_steam_installed_with(
+    library: &mut Library,
+    installed: &[steamlib::SteamGame],
+    playtimes: &std::collections::HashMap<u32, steamlib::SteamPlaytime>,
+    auto: bool,
+) -> SteamImportReport {
     let settings = library.settings.clone();
+    let ignored: HashSet<u32> = if auto {
+        settings.steam_auto_import_ignored.iter().copied().collect()
+    } else {
+        HashSet::new()
+    };
     let mut report = SteamImportReport {
+        found: installed.len(),
         ..Default::default()
     };
-    for candidate in &installed {
+    for candidate in installed {
+        if auto && ignored.contains(&candidate.app_id) {
+            report.skipped += 1;
+            continue;
+        }
         let product_id = candidate.app_id.to_string();
         let install_path = candidate.dir.display().to_string();
         let prefix = steamlib::compatdata_dir(&candidate.dir, candidate.app_id)
@@ -1581,24 +1857,67 @@ pub fn import_steam_installed(library: &mut Library) -> Result<SteamImportReport
         });
         let game_id = if let Some(index) = existing {
             let game = &mut library.games[index];
-            if let Some(stats) = stats {
-                let _ = steamlib::apply_playtime(game, stats);
-            }
-            game.steam_app_id = Some(candidate.app_id);
-            game.upsert_installation(quark::config::Installation {
-                id: format!("steam:{}", candidate.app_id),
-                provider: Some(Provider::Steam),
-                product_id: Some(product_id.clone()),
-                label: "Steam".to_string(),
-                path: Some(install_path.clone()),
-                prefix: prefix.clone(),
-                installed: true,
-                ..Default::default()
+            let steam_install = game.installations.iter().position(|installation| {
+                installation.provider == Some(Provider::Steam)
+                    && installation.product_id.as_deref() == Some(product_id.as_str())
             });
-            game.active_installation = Some(format!("steam:{}", candidate.app_id));
-            game.refresh_inherited(&settings);
-            report.updated += 1;
-            game.id.clone()
+            let install_id = steam_install
+                .map(|position| game.installations[position].id.clone())
+                .unwrap_or_else(|| format!("steam:{}", candidate.app_id));
+            let already_linked = game.steam_app_id == Some(candidate.app_id);
+            let already_ready = steam_install.is_some_and(|position| {
+                let installation = &game.installations[position];
+                installation.installed
+                    && installation.path.as_deref() == Some(install_path.as_str())
+                    && game.active_installation.as_deref() == Some(installation.id.as_str())
+            });
+            let playtime_changed = stats.is_some_and(|stats| steamlib::apply_playtime(game, stats));
+            if already_ready {
+                let missing_prefix = prefix.is_some()
+                    && steam_install
+                        .is_some_and(|position| game.installations[position].prefix.is_none());
+                if missing_prefix {
+                    if let Some(position) = steam_install {
+                        game.installations[position].prefix = prefix.clone();
+                    }
+                    report.updated += 1;
+                } else if !already_linked {
+                    // Une installation Steam existait déjà, mais la fiche ne
+                    // pointait pas encore vers Steam : on répare le lien.
+                    game.steam_app_id = Some(candidate.app_id);
+                    report.updated += 1;
+                } else if playtime_changed {
+                    report.updated += 1;
+                } else {
+                    report.skipped += 1;
+                }
+                game.id.clone()
+            } else {
+                if let Some(position) = steam_install {
+                    let installation = &mut game.installations[position];
+                    installation.path = Some(install_path.clone());
+                    installation.installed = true;
+                    installation.label = "Steam".to_string();
+                    installation.prefix = prefix.clone();
+                    installation.exe.clear();
+                } else {
+                    game.upsert_installation(quark::config::Installation {
+                        id: install_id.clone(),
+                        provider: Some(Provider::Steam),
+                        product_id: Some(product_id.clone()),
+                        label: "Steam".to_string(),
+                        path: Some(install_path.clone()),
+                        prefix: prefix.clone(),
+                        installed: true,
+                        ..Default::default()
+                    });
+                }
+                game.steam_app_id = Some(candidate.app_id);
+                game.active_installation = Some(install_id);
+                game.refresh_inherited(&settings);
+                report.updated += 1;
+                game.id.clone()
+            }
         } else {
             let mut game = Game::new(candidate.name.clone(), "");
             game.steam_app_id = Some(candidate.app_id);
@@ -1657,7 +1976,17 @@ pub fn import_steam_installed(library: &mut Library) -> Result<SteamImportReport
             }
         }
     }
-    Ok(report)
+    if !auto && !library.settings.steam_auto_import_ignored.is_empty() {
+        let installed_ids: HashSet<u32> =
+            installed.iter().map(|candidate| candidate.app_id).collect();
+        let before = library.settings.steam_auto_import_ignored.len();
+        library
+            .settings
+            .steam_auto_import_ignored
+            .retain(|app_id| !installed_ids.contains(app_id));
+        report.ignored_changed = library.settings.steam_auto_import_ignored.len() != before;
+    }
+    report
 }
 
 // ---------------------------------------------------------------------------
@@ -1755,5 +2084,77 @@ mod tests {
             assert_eq!(provider_from_slug(provider_slug(provider)), Some(provider));
         }
         assert_eq!(provider_from_slug("inconnu"), None);
+    }
+
+    #[test]
+    fn l_import_steam_auto_respecte_les_ignores_et_ne_compte_que_les_changements() {
+        let installed = vec![
+            steamlib::SteamGame {
+                app_id: 440,
+                name: "Team Fortress 2".to_string(),
+                dir: PathBuf::from("/steam/steamapps/common/Team Fortress 2"),
+            },
+            steamlib::SteamGame {
+                app_id: 620,
+                name: "Portal 2".to_string(),
+                dir: PathBuf::from("/steam/steamapps/common/Portal 2"),
+            },
+        ];
+        let empty = std::collections::HashMap::new();
+        let mut library = Library::default();
+        library.settings.steam_auto_import_ignored = vec![440];
+
+        // Premier passage : Portal 2 est ajouté, Team Fortress 2 est ignoré.
+        let first = import_steam_installed_with(&mut library, &installed, &empty, true);
+        assert_eq!(first.found, 2);
+        assert_eq!(first.added, 1);
+        assert_eq!(first.updated, 0);
+        assert_eq!(first.skipped, 1);
+        assert_eq!(library.games.len(), 1);
+        assert_eq!(library.games[0].name, "Portal 2");
+
+        // Deuxième passage : rien ne change, aucun jeu supprimé ne revient.
+        let second = import_steam_installed_with(&mut library, &installed, &empty, true);
+        assert_eq!(second.added, 0);
+        assert_eq!(second.updated, 0);
+        assert_eq!(second.skipped, 2);
+        assert!(!second.changed());
+        assert_eq!(library.games.len(), 1);
+
+        // Un temps de jeu Steam plus élevé compte comme une mise à jour.
+        let mut playtimes = std::collections::HashMap::new();
+        playtimes.insert(
+            620,
+            steamlib::SteamPlaytime {
+                playtime_secs: 3600,
+                last_played: Some(1_700_000_000),
+            },
+        );
+        let third = import_steam_installed_with(&mut library, &installed, &playtimes, true);
+        assert_eq!(third.added, 0);
+        assert_eq!(third.updated, 1);
+        assert_eq!(third.skipped, 1);
+        assert!(third.changed());
+        assert_eq!(library.games[0].playtime_secs, 3600);
+        let fourth = import_steam_installed_with(&mut library, &installed, &playtimes, true);
+        assert_eq!(fourth.updated, 0);
+        assert_eq!(fourth.skipped, 2);
+
+        // L'import manuel réimporte le jeu ignoré et oublie l'identifiant.
+        let manual = import_steam_installed_with(&mut library, &installed, &playtimes, false);
+        assert_eq!(manual.found, 2);
+        assert_eq!(manual.added, 1);
+        assert_eq!(manual.updated, 0);
+        // Portal 2 est déjà prêt et inchangé : il compte comme ignoré.
+        assert_eq!(manual.skipped, 1);
+        assert!(manual.ignored_changed);
+        assert!(library.settings.steam_auto_import_ignored.is_empty());
+        assert_eq!(library.games.len(), 2);
+        assert!(
+            library
+                .games
+                .iter()
+                .any(|game| game.steam_app_id == Some(440))
+        );
     }
 }

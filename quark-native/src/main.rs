@@ -5,6 +5,7 @@
 //! cœur métier reste le crate `quark`.
 
 mod app;
+mod app_deck;
 mod app_extra;
 mod app_metadata;
 mod app_providers;
@@ -17,6 +18,7 @@ mod extra_maintenance;
 mod extra_metadata;
 mod extra_providers;
 mod fixtures;
+mod gamepad;
 mod gfx;
 mod i18n;
 mod icons;
@@ -57,6 +59,7 @@ fn print_help() {
          \x20   --wayland            Force le fenêtrage Wayland natif\n\
          \x20   --x11                Force le fenêtrage X11\n\
          \x20   --tray               Démarre en icône de notification seule (sans fenêtre)\n\
+         \x20   --deck               Ouvre directement l'accueil console (Big Picture)\n\
          \x20   --render <VUE> <PNG>  Rend une vue hors écran dans un fichier PNG\n\
          \x20   --width <N>          Largeur du rendu hors écran (défaut : 1440)\n\
          \x20   --height <N>         Hauteur du rendu hors écran (défaut : 900)\n\
@@ -69,7 +72,8 @@ fn print_help() {
          \x20   settings-disk, settings-about, detail, detail-overview, detail-grid,\n\
          \x20   detail-beside, detail-activity, detail-notes, detail-launch, detail-log,\n\
          \x20   detail-news, detail-saves, detail-ach, detail-shots, detail-mods, detail-media,\n\
-         \x20   store-recomp, wrapped, palette, add, edit, picker, provider-login\n\
+         \x20   detail-launch-dll, store-recomp, wrapped, palette, add, edit, edit-mangohud,\n\
+         \x20   edit-meta, edit-dll, picker, provider-login, bigpicture\n\
          \n\
          VARIABLES :\n\
          \x20   QUARK_DEMO_LANG     Langue de la démo (fr, en, es, de, pt, ru)\n\
@@ -95,6 +99,7 @@ fn main() {
     let mut demo = false;
     let mut empty_demo = false;
     let mut tray_only = false;
+    let mut deck = false;
     let mut backend = BackendChoice::Auto;
     let mut render: Option<(String, String)> = None;
     let mut width: u32 = 1440;
@@ -130,6 +135,10 @@ fn main() {
             }
             "--tray" => {
                 tray_only = true;
+                index += 1;
+            }
+            "--deck" => {
+                deck = true;
                 index += 1;
             }
             "--width" => {
@@ -183,7 +192,7 @@ fn main() {
         return;
     }
 
-    if let Err(error) = run_windowed(demo, empty_demo, backend, tray_only) {
+    if let Err(error) = run_windowed(demo, empty_demo, backend, tray_only, deck) {
         eprintln!("Quark n'a pas pu démarrer : {error}");
         std::process::exit(1);
     }
@@ -251,6 +260,7 @@ fn run_windowed(
     empty_demo: bool,
     backend: BackendChoice,
     tray_only: bool,
+    deck: bool,
 ) -> Result<(), String> {
     let (wake_fd, waker) = create_waker()?;
     let (tx, rx) = mpsc::channel();
@@ -270,10 +280,28 @@ fn run_windowed(
 
     let mut window = Window::open(backend)?;
     let mut app = App::new(demo, empty_demo, jobs);
+    app.deck_flag = deck;
+    app.init_deck();
+    app.shortcut_dirty = true;
+    let mut steam_auto_import = app.library.settings.steam_auto_import;
+    app.jobs.set_steam_auto_import(steam_auto_import);
     if !demo {
         app.sync_autostart();
         if app.library.settings.auto_update {
             app.check_updates();
+        }
+    }
+    // Tâches de démarrage, comme la version Tauri : manette et statut Deck
+    // toujours, import Steam périodique hors démo, mises à jour Proton et
+    // rafraîchissement des extensions seulement avec la fenêtre.
+    app.jobs.gamepad_watch();
+    if !demo {
+        app.jobs.steam_auto_import();
+        if !tray_only {
+            if app.library.settings.proton_auto_update {
+                app.jobs.proton_auto_update();
+            }
+            app.extensions_refresh_startup();
         }
     }
     app.start_tray(tray_only && !demo);
@@ -295,9 +323,30 @@ fn run_windowed(
     let mut next_deadline: Option<Instant> = None;
 
     'main: loop {
+        // Le fil d'import Steam périodique lit le réglage sans relancer Quark.
+        let auto_import = app.library.settings.steam_auto_import;
+        if auto_import != steam_auto_import {
+            steam_auto_import = auto_import;
+            app.jobs.set_steam_auto_import(auto_import);
+        }
         // 1. Événements de fenêtre disponibles (X11 ou Wayland).
-        if !hidden && window.pump(&mut ui) {
-            dirty = true;
+        if !hidden {
+            if window.pump(&mut ui) {
+                dirty = true;
+            }
+            app.window_focused = window.is_focused();
+            // Raccourci global de capture (X11, fenêtre visible même sans focus).
+            if window.shortcut_pressed() {
+                app.on_screenshot_shortcut();
+                dirty = true;
+            }
+        } else {
+            app.window_focused = false;
+            // Fenêtre masquée : seule la capture globale reste surveillée.
+            if window.shortcut_grab_active() && window.pump_hidden_shortcut() {
+                app.on_screenshot_shortcut();
+                dirty = true;
+            }
         }
         if handle_close_request(&mut app, &mut window, &mut hidden, &mut dirty)? {
             break 'main;
@@ -337,6 +386,26 @@ fn run_windowed(
         }
         if app.quitting {
             break 'main;
+        }
+
+        // Raccourci de capture modifié dans les réglages.
+        if app.shortcut_dirty {
+            app.shortcut_dirty = false;
+            let spec = app.library.settings.screenshot_key.clone();
+            let trimmed = spec.trim();
+            window.set_screenshot_shortcut(if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed)
+            });
+        }
+
+        // Plein écran du mode Deck, appliqué dès que la fenêtre est visible.
+        if !hidden && app.deck_fullscreen != window.is_fullscreen() {
+            window.set_fullscreen(app.deck_fullscreen);
+            let _ = window.pump(&mut ui);
+            app.window_focused = window.is_focused();
+            dirty = true;
         }
 
         // 3. Échéance (infobulle, carrousel, roue de chargement…).
@@ -404,7 +473,11 @@ fn run_windowed(
         // Fenêtre masquée dans la zone de notification : on ne surveille plus
         // son descripteur, sinon des événements en attente feraient tourner
         // la boucle sans fin (pump est sauté).
-        let window_fd = if hidden { -1 } else { window.poll_fd() };
+        let window_fd = if hidden && !window.shortcut_grab_active() {
+            -1
+        } else {
+            window.poll_fd()
+        };
         let now = Instant::now();
         let timeout_ms: i32 = match next_deadline {
             Some(deadline) => {
@@ -487,6 +560,10 @@ fn run_render(view: &str, output: &str, width: u32, height: u32) -> Result<(), S
 
     match view {
         "home" => app.navigate(View::Home),
+        "bigpicture" => {
+            app.deck_flag = true;
+            app.init_deck();
+        }
         "store" => {
             app.navigate(View::Store);
             app.ensure_store();
@@ -641,6 +718,43 @@ fn run_render(view: &str, output: &str, width: u32, height: u32) -> Result<(), S
             if let Some(detail) = app.detail.as_mut() {
                 detail.tab = GameTab::Launch;
             }
+        }
+        "detail-launch-dll" => {
+            app.open_detail(&first_game);
+            if let Some(game) = app.library.get_mut(&first_game) {
+                quark::config::set_dll_overrides(
+                    &mut game.env,
+                    &[
+                        quark::config::DllOverride {
+                            name: "winmm".to_string(),
+                            native: true,
+                            builtin: false,
+                        },
+                        quark::config::DllOverride {
+                            name: "d3d11".to_string(),
+                            native: false,
+                            builtin: true,
+                        },
+                    ],
+                );
+            }
+            if let Some(detail) = app.detail.as_mut() {
+                detail.tab = GameTab::Launch;
+                detail.dlls_loading = false;
+                detail.dlls = Some(Ok(vec![
+                    crate::extra_maintenance::DllCandidate {
+                        name: "winmm".to_string(),
+                        path: "/tmp/winmm.dll".to_string(),
+                        relative: "winmm.dll".to_string(),
+                    },
+                    crate::extra_maintenance::DllCandidate {
+                        name: "d3d11".to_string(),
+                        path: "/tmp/d3d11.dll".to_string(),
+                        relative: "d3d11.dll".to_string(),
+                    },
+                ]));
+            }
+            app.scroll_detail = 430.0;
         }
         "detail-log" => {
             app.open_detail(&first_game);
@@ -806,6 +920,64 @@ fn run_render(view: &str, output: &str, width: u32, height: u32) -> Result<(), S
         }
         "add" => app.open_add_modal(),
         "edit" => app.open_edit_modal(&first_game),
+        "edit-mangohud" => {
+            app.open_edit_modal(&first_game);
+            app.scroll_edit_content = 4000.0;
+            app.scroll_edit_modal = 880.0;
+        }
+        "edit-meta" => {
+            app.open_edit_modal(&first_game);
+            if let Some(app::Modal::Edit(form)) = app.modal.as_mut() {
+                form.meta.kind = Some(app::MetadataSearchKind::Steam);
+                form.meta.loading = false;
+                form.meta.steam = Some(Ok(vec![
+                    crate::extra_metadata::SteamHitItem {
+                        app_id: 367520,
+                        name: "Hollow Knight".to_string(),
+                        image: None,
+                    },
+                    crate::extra_metadata::SteamHitItem {
+                        app_id: 250760,
+                        name: "Hollow Knight: Silksong".to_string(),
+                        image: None,
+                    },
+                ]));
+            }
+            app.scroll_edit_content = 4000.0;
+            app.scroll_edit_modal = 1740.0;
+        }
+        "edit-dll" => {
+            app.open_edit_modal(&first_game);
+            if let Some(app::Modal::Edit(form)) = app.modal.as_mut() {
+                form.dll_overrides = vec![
+                    quark::config::DllOverride {
+                        name: "winmm".to_string(),
+                        native: true,
+                        builtin: false,
+                    },
+                    quark::config::DllOverride {
+                        name: "d3d11".to_string(),
+                        native: false,
+                        builtin: true,
+                    },
+                ];
+                form.dlls_loading = false;
+                form.dlls = Some(Ok(vec![
+                    crate::extra_maintenance::DllCandidate {
+                        name: "winmm".to_string(),
+                        path: "/tmp/winmm.dll".to_string(),
+                        relative: "winmm.dll".to_string(),
+                    },
+                    crate::extra_maintenance::DllCandidate {
+                        name: "d3d11".to_string(),
+                        path: "/tmp/d3d11.dll".to_string(),
+                        relative: "d3d11.dll".to_string(),
+                    },
+                ]));
+            }
+            app.scroll_edit_content = 4000.0;
+            app.scroll_edit_modal = 2330.0;
+        }
         "picker" => app.open_pick_file(
             PickPurpose::Exe(PickTarget::EditExe),
             Some(quark::config::home_dir()),

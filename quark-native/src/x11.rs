@@ -32,6 +32,32 @@ fn intern(conn: &RustConnection, name: &str) -> Atom {
         .unwrap_or(0)
 }
 
+/// Trouve le code de touche dont le premier keysym (ou un keysym de la
+/// rangée) correspond à `keysym`.
+fn keysym_to_keycode(conn: &RustConnection, keysym: u32) -> Option<u8> {
+    let setup = conn.setup();
+    let min = setup.min_keycode;
+    let max = setup.max_keycode;
+    let count = max.saturating_sub(min).saturating_add(1);
+    let reply = conn.get_keyboard_mapping(min, count).ok()?.reply().ok()?;
+    let per = usize::from(reply.keysyms_per_keycode);
+    if per == 0 {
+        return None;
+    }
+    let mut fallback = None;
+    for (index, chunk) in reply.keysyms.chunks(per).enumerate() {
+        if chunk.contains(&keysym) {
+            if chunk.first() == Some(&keysym) {
+                return Some(min + index as u8);
+            }
+            if fallback.is_none() {
+                fallback = Some(min + index as u8);
+            }
+        }
+    }
+    fallback
+}
+
 fn get_prop_u32(
     conn: &RustConnection,
     window: Window,
@@ -73,6 +99,7 @@ pub struct X11Window {
     net_wm_state_max_h: Atom,
     net_wm_state_max_v: Atom,
     net_wm_state_hidden: Atom,
+    net_wm_state_fs: Atom,
     net_wm_moveresize: Atom,
     manual_max: Option<(i16, i16, u16, u16)>,
     drag_start: Option<(i32, i32, i16, i16)>,
@@ -82,6 +109,11 @@ pub struct X11Window {
     keymap: KeyMap,
     visible: bool,
     minimized: bool,
+    fullscreen: bool,
+    fullscreen_saved: Option<(i16, i16, u16, u16)>,
+    focused: bool,
+    shortcut_grab: Option<(u8, u16)>,
+    shortcut_pressed: bool,
     pub close_requested: bool,
 }
 
@@ -195,6 +227,7 @@ impl X11Window {
         let net_wm_state_max_h = intern(&conn, "_NET_WM_STATE_MAXIMIZED_HORZ");
         let net_wm_state_max_v = intern(&conn, "_NET_WM_STATE_MAXIMIZED_VERT");
         let net_wm_state_hidden = intern(&conn, "_NET_WM_STATE_HIDDEN");
+        let net_wm_state_fs = intern(&conn, "_NET_WM_STATE_FULLSCREEN");
         let wm_protocols = intern(&conn, "WM_PROTOCOLS");
         let wm_delete = intern(&conn, "WM_DELETE_WINDOW");
 
@@ -333,6 +366,7 @@ impl X11Window {
             net_wm_state_max_h,
             net_wm_state_max_v,
             net_wm_state_hidden,
+            net_wm_state_fs,
             net_wm_moveresize,
             manual_max: None,
             drag_start: None,
@@ -342,6 +376,11 @@ impl X11Window {
             keymap,
             visible: true,
             minimized: false,
+            fullscreen: false,
+            fullscreen_saved: None,
+            focused: !has_wm,
+            shortcut_grab: None,
+            shortcut_pressed: false,
             close_requested: false,
         })
     }
@@ -474,6 +513,162 @@ impl X11Window {
                 .conn
                 .set_input_focus(InputFocus::POINTER_ROOT, self.window, 0u32);
         }
+        let _ = self.conn.flush();
+    }
+
+    /// La fenêtre a le focus clavier (pour filtrer les appuis manette).
+    pub fn is_focused(&self) -> bool {
+        self.focused
+    }
+
+    pub fn is_fullscreen(&self) -> bool {
+        self.fullscreen
+    }
+
+    /// Plein écran : message EWMH `_NET_WM_STATE_FULLSCREEN` avec gestionnaire
+    /// de fenêtres, ou taille de l'écran directement sans gestionnaire.
+    pub fn set_fullscreen(&mut self, active: bool) {
+        if self.fullscreen == active {
+            return;
+        }
+        if self.has_wm {
+            let action = if active { 1u32 } else { 0u32 };
+            let event = ClientMessageEvent::new(
+                32,
+                self.window,
+                self.net_wm_state,
+                [action, self.net_wm_state_fs, 0, 1, 0],
+            );
+            let _ = self.conn.send_event(
+                false,
+                self.root,
+                EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
+                event,
+            );
+        } else if active {
+            self.fullscreen_saved = Some((self.win_x, self.win_y, self.width, self.height));
+            let aux = ConfigureWindowAux::new()
+                .x(0)
+                .y(0)
+                .width(u32::from(self.screen_w))
+                .height(u32::from(self.screen_h));
+            let _ = self.conn.configure_window(self.window, &aux);
+        } else if let Some((x, y, width, height)) = self.fullscreen_saved.take() {
+            let aux = ConfigureWindowAux::new()
+                .x(i32::from(x))
+                .y(i32::from(y))
+                .width(u32::from(width))
+                .height(u32::from(height));
+            let _ = self.conn.configure_window(self.window, &aux);
+        }
+        self.fullscreen = active;
+        let _ = self.conn.flush();
+    }
+
+    /// Vrai si une touche de raccourci globale est actuellement capturée.
+    pub fn shortcut_grab_active(&self) -> bool {
+        self.shortcut_grab.is_some()
+    }
+
+    pub fn take_global_shortcut(&mut self) -> bool {
+        std::mem::take(&mut self.shortcut_pressed)
+    }
+
+    pub fn root_window(&self) -> Window {
+        self.root
+    }
+
+    pub fn mark_shortcut_pressed(&mut self) {
+        self.shortcut_pressed = true;
+    }
+
+    fn ungrab_shortcut(&mut self) {
+        if let Some((keycode, mods)) = self.shortcut_grab.take() {
+            for extra in [
+                0u16,
+                u16::from(ModMask::LOCK),
+                u16::from(ModMask::M2),
+                u16::from(ModMask::LOCK | ModMask::M2),
+            ] {
+                let _ = self
+                    .conn
+                    .ungrab_key(keycode, self.root, ModMask::from(mods | extra));
+            }
+            let _ = self.conn.flush();
+        }
+    }
+
+    /// Installe le raccourci de capture d'écran sur la fenêtre racine. Une
+    /// spécification vide retire la capture ; une spécification invalide
+    /// retombe sur F12, comme la version Tauri.
+    pub fn set_screenshot_shortcut(&mut self, spec: Option<&str>) {
+        self.ungrab_shortcut();
+        self.shortcut_pressed = false;
+        let raw = spec.map(str::trim).unwrap_or("");
+        if raw.is_empty() {
+            return;
+        }
+        let shortcut = keys::parse_shortcut(raw)
+            .or_else(|| keys::parse_shortcut("F12"))
+            .expect("F12 valide");
+        let Some(keysym) = keys::shortcut_keysym(&shortcut) else {
+            eprintln!("[quark] raccourci de capture non pris en charge en global : {raw}");
+            return;
+        };
+        let Some(keycode) = keysym_to_keycode(&self.conn, keysym) else {
+            eprintln!("[quark] touche du raccourci de capture introuvable : {raw}");
+            return;
+        };
+        let mut mods = 0u16;
+        if shortcut.ctrl {
+            mods |= u16::from(ModMask::CONTROL);
+        }
+        if shortcut.alt {
+            mods |= u16::from(ModMask::M1);
+        }
+        if shortcut.shift {
+            mods |= u16::from(ModMask::SHIFT);
+        }
+        let extras = [
+            0u16,
+            u16::from(ModMask::LOCK),
+            u16::from(ModMask::M2),
+            u16::from(ModMask::LOCK | ModMask::M2),
+        ];
+        for extra in extras {
+            let result = self
+                .conn
+                .grab_key(
+                    false,
+                    self.root,
+                    ModMask::from(mods | extra),
+                    keycode,
+                    GrabMode::ASYNC,
+                    GrabMode::ASYNC,
+                )
+                .map(|cookie| cookie.check());
+            match result {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => {
+                    eprintln!("[quark] raccourci de capture indisponible ({raw}) : {error}");
+                    for done in extras {
+                        if done == extra {
+                            break;
+                        }
+                        let _ =
+                            self.conn
+                                .ungrab_key(keycode, self.root, ModMask::from(mods | done));
+                    }
+                    let _ = self.conn.flush();
+                    return;
+                }
+                Err(error) => {
+                    eprintln!("[quark] raccourci de capture indisponible ({raw}) : {error}");
+                    return;
+                }
+            }
+        }
+        self.shortcut_grab = Some((keycode, mods));
         let _ = self.conn.flush();
     }
 
@@ -655,6 +850,10 @@ impl X11Window {
                 false
             }
             Event::KeyPress(ev) => {
+                if ev.event == self.root {
+                    self.shortcut_pressed = true;
+                    return true;
+                }
                 self.keymap.handle_key(&ev, ui);
                 true
             }
@@ -665,7 +864,12 @@ impl X11Window {
                 }
                 false
             }
+            Event::FocusIn(_) => {
+                self.focused = true;
+                false
+            }
             Event::FocusOut(_) => {
+                self.focused = false;
                 ui.blur();
                 ui.close_popup();
                 self.drag_start = None;

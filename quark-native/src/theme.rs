@@ -345,6 +345,38 @@ impl Theme {
         }
     }
 
+    /// Applique les variables de couleur `:root`, `html` ou `body` du CSS
+    /// personnalisé, avec les noms de l'interface Tauri (`--bg`, `--accent`…).
+    /// Seules les couleurs hexadécimales sont prises en charge ; le reste du
+    /// CSS est ignoré (pas de moteur CSS dans la version native).
+    pub fn with_css(&self, css: &str) -> Theme {
+        let mut theme = self.clone();
+        for (name, color) in css_color_variables(css) {
+            match name.as_str() {
+                "--bg" => theme.bg = color,
+                "--panel" => {
+                    theme.panel = color;
+                    theme.input = color;
+                }
+                "--surface" => theme.surface = color,
+                "--surface-hover" => theme.surface_hover = color,
+                "--border" | "--line" => theme.border = color,
+                "--row-selected" => theme.row_selected = color,
+                "--text" => theme.text = color,
+                "--text-dim" => theme.text_dim = color,
+                "--text-faint" => theme.text_faint = color,
+                "--accent" => theme.accent = color,
+                "--accent-hover" => theme.accent_hover = color,
+                "--accent-pressed" => theme.accent_pressed = color,
+                "--danger" => theme.danger = color,
+                "--header" => theme.header = color,
+                "--input" => theme.input = color,
+                _ => {}
+            }
+        }
+        theme
+    }
+
     /// Couleur de texte lisible sur un aplat de la couleur donnée.
     pub fn on_color(&self, background: Color) -> Color {
         let luminance = 0.2126 * background.r as f32 / 255.0
@@ -363,6 +395,94 @@ impl Theme {
     }
 }
 
+/// Retire les commentaires `/* … */` d'une feuille de style.
+fn strip_css_comments(css: &str) -> String {
+    let mut out = String::with_capacity(css.len());
+    let mut rest = css;
+    while let Some(start) = rest.find("/*") {
+        out.push_str(&rest[..start]);
+        match rest[start + 2..].find("*/") {
+            Some(end) => rest = &rest[start + 2 + end + 2..],
+            None => {
+                rest = "";
+                break;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Couleur hexadécimale `#rgb`, `#rrggbb` ou `#rrggbbaa`.
+fn parse_css_color(value: &str) -> Option<Color> {
+    let hex = value.trim().strip_prefix('#')?;
+    if !hex.chars().all(|ch| ch.is_ascii_hexdigit()) {
+        return None;
+    }
+    let byte = |start: usize, len: usize| u8::from_str_radix(&hex[start..start + len], 16).ok();
+    let short = |index: usize| byte(index, 1).map(|part| part * 17);
+    match hex.len() {
+        3 => Some(Color::rgb(short(0)?, short(1)?, short(2)?)),
+        6 => Some(Color::rgb(byte(0, 2)?, byte(2, 2)?, byte(4, 2)?)),
+        8 => Some(Color::rgba(
+            byte(0, 2)?,
+            byte(2, 2)?,
+            byte(4, 2)?,
+            byte(6, 2)?,
+        )),
+        _ => None,
+    }
+}
+
+/// Déclarations `--nom: #couleur` trouvées dans les blocs `:root`, `html` ou
+/// `body` d'une feuille de style.
+fn css_color_variables(css: &str) -> Vec<(String, Color)> {
+    let cleaned = strip_css_comments(css);
+    let bytes = cleaned.as_bytes();
+    let mut out = Vec::new();
+    let mut cursor = 0usize;
+    while let Some(open) = cleaned[cursor..].find('{').map(|pos| cursor + pos) {
+        let selector = cleaned[cursor..open].trim().to_ascii_lowercase();
+        let mut depth = 1usize;
+        let mut end = open + 1;
+        while end < bytes.len() && depth > 0 {
+            match bytes[end] {
+                b'{' => depth += 1,
+                b'}' => depth -= 1,
+                _ => {}
+            }
+            end += 1;
+        }
+        let body_end = if depth == 0 { end - 1 } else { bytes.len() };
+        let body = &cleaned[open + 1..body_end];
+        cursor = end;
+        let applies = selector
+            .split(',')
+            .any(|part| matches!(part.trim(), ":root" | "html" | "body"));
+        if !applies {
+            continue;
+        }
+        for declaration in body.split(';') {
+            let Some((name, value)) = declaration.split_once(':') else {
+                continue;
+            };
+            let name = name.trim().to_ascii_lowercase();
+            if !name.starts_with("--") {
+                continue;
+            }
+            let value = value.trim();
+            let value = value
+                .strip_suffix("!important")
+                .map(str::trim)
+                .unwrap_or(value);
+            if let Some(color) = parse_css_color(value) {
+                out.push((name, color));
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -376,6 +496,24 @@ mod tests {
             assert!(theme.accent.a == 255);
         }
         assert_eq!(Theme::from_id("inconnu").id, "amoled");
+    }
+
+    #[test]
+    fn le_css_personnalise_applique_les_variables_de_couleur() {
+        let base = Theme::from_id("amoled");
+        let css = "/* accent rose */\n:root { --accent: #ff0080; --bg: #fff; }\nbody, html { --text: #00ff0080 !important; --header: var(--bg); }\n.row.sel { --accent: #00ff00; }\nbody.dark { --bg: #123456; }";
+        let theme = base.with_css(css);
+        assert_eq!(theme.accent, Color::rgb(255, 0, 128));
+        assert_eq!(theme.bg, Color::rgb(255, 255, 255));
+        assert_eq!(theme.text, Color::rgba(0, 255, 0, 128));
+        // Les sélecteurs hors :root/html/body et les valeurs non hexadécimales
+        // sont ignorés.
+        assert_eq!(theme.header, base.header);
+        let ignored = base.with_css("body { --accent: red; --danger: #12; } .x { --text: #000; }");
+        assert_eq!(ignored.accent, base.accent);
+        assert_eq!(ignored.danger, base.danger);
+        assert_eq!(ignored.text, base.text);
+        assert_eq!(base.with_css("").accent, base.accent);
     }
 
     #[test]

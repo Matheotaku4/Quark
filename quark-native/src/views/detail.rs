@@ -2606,16 +2606,25 @@ fn tab_launch(ui: &mut Ui, app: &mut App, game: &Game, area: Rect) {
     };
     let preview_h = 16.0 + preview_rows.len() as f32 * 27.0 + 16.0 + warn_h;
     let game_h = 16.0 + game_rows.len() as f32 * 27.0 + 16.0;
+    // Carte DLL : dossier + analyse, DLL trouvées, overrides actifs, ajout.
+    let active_rows = quark::config::dll_overrides_from_env(&game.env);
     let (dll_h, wt_h) = match app.detail.as_ref() {
         Some(detail) if detail.game_id == game.id => {
-            let dll_h = if detail.dlls_loading {
-                70.0
+            let found_h = if detail.dlls_loading {
+                40.0
             } else {
                 match &detail.dlls {
-                    Some(Ok(rows)) => 72.0 + (rows.len() as f32).min(8.0) * 40.0,
-                    _ => 96.0,
+                    Some(Ok(rows)) if rows.is_empty() => 32.0,
+                    Some(Ok(rows)) => (rows.len() as f32).min(8.0) * 40.0,
+                    _ => 34.0,
                 }
             };
+            let active_h = if active_rows.is_empty() {
+                30.0
+            } else {
+                active_rows.len() as f32 * 42.0
+            };
+            let dll_h = 58.0 + found_h + 34.0 + active_h + 50.0;
             let wt_h = 80.0
                 + if detail.winetricks_out.is_some() {
                     120.0
@@ -2624,7 +2633,14 @@ fn tab_launch(ui: &mut Ui, app: &mut App, game: &Game, area: Rect) {
                 };
             (dll_h, wt_h)
         }
-        _ => (96.0, 80.0),
+        _ => {
+            let active_h = if active_rows.is_empty() {
+                30.0
+            } else {
+                active_rows.len() as f32 * 42.0
+            };
+            (190.0 + active_h, 80.0)
+        }
     };
     let content_h = 22.0
         + preview_h
@@ -2686,7 +2702,8 @@ fn tab_launch(ui: &mut Ui, app: &mut App, game: &Game, area: Rect) {
     }
     y += 44.0 + 22.0;
 
-    // Overrides DLL : dossier analysé et bascule dans WINEDLLOVERRIDES.
+    // Overrides DLL : dossier analysé, DLL trouvées, overrides actifs (natifs
+    // et intégrés) et ajout manuel, comme la section DLL de Tauri.
     section_title(ui, x, y, tr("x.dll"));
     y += 24.0;
     let (dlls, dlls_loading) = app
@@ -2695,6 +2712,7 @@ fn tab_launch(ui: &mut Ui, app: &mut App, game: &Game, area: Rect) {
         .filter(|detail| detail.game_id == game.id)
         .map(|detail| (detail.dlls.clone(), detail.dlls_loading))
         .unwrap_or((None, false));
+    let mut overrides = active_rows.clone();
     let dll_rect = Rect::new(x, y, width, dll_h);
     card(ui, dll_rect, 14.0);
     let folder_label = game
@@ -2724,57 +2742,59 @@ fn tab_launch(ui: &mut Ui, app: &mut App, game: &Game, area: Rect) {
     ) {
         app.detect_game_dlls(&game.id);
     }
-    let mut active_overrides: Vec<String> = game
-        .env
-        .iter()
-        .find(|variable| variable.name == "WINEDLLOVERRIDES")
-        .map(|variable| {
-            variable
-                .value
-                .split(';')
-                .filter_map(|item| item.split('=').next())
-                .map(|name| name.trim().to_ascii_lowercase())
-                .filter(|name| !name.is_empty())
-                .collect()
-        })
-        .unwrap_or_default();
-    let mut toggle_dll: Option<String> = None;
+    let mut ry = dll_rect.y + 52.0;
+    let mut changed = false;
     if dlls_loading {
         ui.spinner(
-            Rect::new(dll_rect.x + 18.0, dll_rect.y + 52.0, 20.0, 20.0),
+            Rect::new(dll_rect.x + 18.0, ry + 2.0, 20.0, 20.0),
             theme.accent,
         );
         ui.text(
             tr("log.loading"),
             dll_rect.x + 46.0,
-            dll_rect.y + 55.0,
+            ry + 5.0,
             12.0,
             Weight::Regular,
             theme.text_faint,
         );
+        ry += 40.0;
     } else {
         match &dlls {
             Some(Ok(rows)) if !rows.is_empty() => {
-                let mut ry = dll_rect.y + 50.0;
                 for (index, row) in rows.iter().take(8).enumerate() {
-                    let mut on = active_overrides
+                    let mut on = overrides
                         .iter()
-                        .any(|name| name == &row.name.to_ascii_lowercase());
+                        .any(|item| quark::config::dll_name_eq(&item.name, &row.name));
                     let cell = Rect::new(dll_rect.x + 18.0, ry, dll_rect.w - 36.0, 34.0);
                     let cid = format!("detail.dll.{index}");
                     if ui.checkbox(&cid, cell, &mut on) {
-                        toggle_dll = Some(row.name.clone());
+                        if on {
+                            if !overrides
+                                .iter()
+                                .any(|item| quark::config::dll_name_eq(&item.name, &row.name))
+                            {
+                                overrides.push(quark::config::DllOverride {
+                                    name: row.name.clone(),
+                                    native: true,
+                                    builtin: true,
+                                });
+                            }
+                        } else {
+                            overrides
+                                .retain(|item| !quark::config::dll_name_eq(&item.name, &row.name));
+                        }
+                        changed = true;
                     }
                     ui.text(
                         &format!("{}.dll", row.name),
                         cell.x + 30.0,
-                        cell.y + 3.0,
+                        cell.y + 7.0,
                         12.0,
                         Weight::Medium,
                         theme.text,
                     );
                     ui.text_ellipsis(
-                        Rect::new(cell.x + 150.0, cell.y + 4.0, cell.w - 156.0, 18.0),
+                        Rect::new(cell.x + 150.0, cell.y, cell.w - 156.0, cell.h),
                         0.0,
                         &row.relative,
                         11.0,
@@ -2787,55 +2807,166 @@ fn tab_launch(ui: &mut Ui, app: &mut App, game: &Game, area: Rect) {
             Some(Err(error)) => {
                 let message = format!("{} : {error}", tr("toast.error"));
                 ui.text_ellipsis(
-                    Rect::new(
-                        dll_rect.x + 18.0,
-                        dll_rect.y + 54.0,
-                        dll_rect.w - 36.0,
-                        20.0,
-                    ),
+                    Rect::new(dll_rect.x + 18.0, ry, dll_rect.w - 36.0, 20.0),
                     0.0,
                     &message,
                     11.5,
                     Weight::Regular,
                     theme.danger,
                 );
+                ry += 34.0;
             }
             _ => {
                 ui.text(
                     tr("x.dllNone"),
                     dll_rect.x + 18.0,
-                    dll_rect.y + 54.0,
-                    12.0,
+                    ry,
+                    11.5,
                     Weight::Regular,
                     theme.text_faint,
                 );
+                ry += 32.0;
             }
         }
     }
-    if let Some(name) = toggle_dll {
-        let lower = name.to_ascii_lowercase();
-        if let Some(position) = active_overrides.iter().position(|item| item == &lower) {
-            active_overrides.remove(position);
-        } else {
-            active_overrides.push(lower);
-        }
-        if let Some(target) = app.library.get_mut(&game.id) {
-            let value = active_overrides
-                .iter()
-                .map(|item| format!("{item}=n,b"))
-                .collect::<Vec<_>>()
-                .join(";");
-            target
-                .env
-                .retain(|variable| variable.name != "WINEDLLOVERRIDES");
-            if !value.is_empty() {
-                target
-                    .env
-                    .push(quark::config::EnvVar::new("WINEDLLOVERRIDES", value));
+    ui.text(
+        tr("x.dllActive"),
+        dll_rect.x + 18.0,
+        ry,
+        11.5,
+        Weight::Medium,
+        theme.text_dim,
+    );
+    ry += 22.0;
+    let mut remove_override: Option<usize> = None;
+    if overrides.is_empty() {
+        ui.text(
+            tr("x.noDll"),
+            dll_rect.x + 18.0,
+            ry,
+            11.5,
+            Weight::Regular,
+            theme.text_faint,
+        );
+        ry += 30.0;
+    } else {
+        for (index, item) in overrides.iter_mut().enumerate() {
+            let row = Rect::new(dll_rect.x + 18.0, ry, dll_rect.w - 36.0, 36.0);
+            ui.canvas.fill_round_rect(row, 8.0, theme.surface);
+            let name = item.name.clone();
+            ui.text_ellipsis(
+                Rect::new(row.x + 10.0, row.y, 200.0, row.h),
+                0.0,
+                &name,
+                12.5,
+                Weight::Bold,
+                theme.text,
+            );
+            let mut native = item.native;
+            let native_cell = Rect::new(row.x + 220.0, row.y, 86.0, row.h);
+            if ui.checkbox(
+                &format!("detail.dll.native.{index}"),
+                native_cell,
+                &mut native,
+            ) {
+                item.native = native;
+                changed = true;
             }
-            app.mark_dirty();
-            let _ = app.save_now();
+            ui.text_left(
+                Rect::new(native_cell.x + 28.0, native_cell.y, 58.0, native_cell.h),
+                0.0,
+                tr("x.native"),
+                11.5,
+                Weight::Medium,
+                theme.text_dim,
+            );
+            let mut builtin = item.builtin;
+            let builtin_cell = Rect::new(row.x + 310.0, row.y, 92.0, row.h);
+            if ui.checkbox(
+                &format!("detail.dll.builtin.{index}"),
+                builtin_cell,
+                &mut builtin,
+            ) {
+                item.builtin = builtin;
+                changed = true;
+            }
+            ui.text_left(
+                Rect::new(builtin_cell.x + 28.0, builtin_cell.y, 64.0, builtin_cell.h),
+                0.0,
+                tr("x.builtin"),
+                11.5,
+                Weight::Medium,
+                theme.text_dim,
+            );
+            if ui.icon_button(
+                &format!("detail.dll.remove.{index}"),
+                Rect::new(row.right() - 38.0, row.y + 2.0, 32.0, 32.0),
+                Icon::Trash,
+                tr("maint.deletePrefix"),
+            ) {
+                remove_override = Some(index);
+            }
+            ry += 42.0;
         }
+    }
+    if let Some(index) = remove_override {
+        if index < overrides.len() {
+            overrides.remove(index);
+            changed = true;
+        }
+        ry -= 42.0;
+    }
+    // Saisie d'un override personnalisé : noms séparés par des virgules.
+    let add_w = 130.0;
+    let new_w = (dll_rect.w - 36.0 - add_w - 8.0).max(120.0);
+    let mut dll_new = app
+        .detail
+        .as_ref()
+        .map(|detail| detail.dll_new.clone())
+        .unwrap_or_default();
+    ui.field(
+        "detail.dllNew",
+        Rect::new(dll_rect.x + 18.0, ry, new_w, 34.0),
+        &mut dll_new,
+        tr("edit.dllNewPlaceholder"),
+    );
+    if let Some(detail) = app.detail.as_mut() {
+        detail.dll_new = dll_new.clone();
+    }
+    if ui.button(
+        "detail.dllAdd",
+        Rect::new(dll_rect.x + 18.0 + new_w + 8.0, ry, add_w, 34.0),
+        tr("x.addDll"),
+        ButtonStyle::Secondary,
+    ) {
+        let names: Vec<String> = dll_new
+            .split(',')
+            .map(|name| name.trim().to_string())
+            .filter(|name| !name.is_empty())
+            .collect();
+        for name in names {
+            if !overrides
+                .iter()
+                .any(|item| quark::config::dll_name_eq(&item.name, &name))
+            {
+                overrides.push(quark::config::DllOverride {
+                    name,
+                    native: true,
+                    builtin: true,
+                });
+            }
+        }
+        if let Some(detail) = app.detail.as_mut() {
+            detail.dll_new.clear();
+        }
+        changed = true;
+    }
+    if changed {
+        if let Some(target) = app.library.get_mut(&game.id) {
+            quark::config::set_dll_overrides(&mut target.env, &overrides);
+        }
+        app.mark_dirty();
+        let _ = app.save_now();
     }
     y += dll_h + 22.0;
 
@@ -3805,6 +3936,18 @@ fn tab_saves(ui: &mut Ui, app: &mut App, game: &Game, snap: &DetailSnap, area: R
     ui.end_scroll(area, content_h, app.scroll_detail);
 }
 
+/// Vrai si l'URL de la bande-annonce pointe vers un fichier lisible par le
+/// lecteur vidéo du système (MP4 ou WebM), sans tenir compte des paramètres.
+fn trailer_direct_video(url: &str) -> bool {
+    let path = url
+        .split(['?', '#'])
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    path.ends_with(".mp4") || path.ends_with(".webm")
+}
+
 fn tab_media(ui: &mut Ui, app: &mut App, _game: &Game, area: Rect) {
     let theme = ui.theme.clone();
     let Some(detail) = app.detail.as_ref() else {
@@ -3908,8 +4051,13 @@ fn tab_media(ui: &mut Ui, app: &mut App, _game: &Game, area: Rect) {
                     Weight::Regular,
                     theme.text_faint,
                 );
+                let direct = trailer_direct_video(&trailer.video);
                 ui.paragraph(
-                    tr("x.trailerUnavailable"),
+                    tr(if direct {
+                        "x.trailerDirect"
+                    } else {
+                        "x.trailerUnavailable"
+                    }),
                     tx,
                     card.y + 70.0,
                     tw,
@@ -3923,10 +4071,20 @@ fn tab_media(ui: &mut Ui, app: &mut App, _game: &Game, area: Rect) {
                 if ui.button(
                     &id,
                     Rect::new(tx, card.bottom() - 52.0, 190.0, 36.0),
-                    tr("media.watch"),
+                    tr(if direct {
+                        "media.watchDirect"
+                    } else {
+                        "media.watch"
+                    }),
                     ButtonStyle::Secondary,
                 ) {
-                    app.open_link(&trailer.page);
+                    // MP4/WebM : ouverture directe dans le lecteur du système ;
+                    // sinon repli sur la page du trailer (Steam/RAWG).
+                    if direct && !trailer.video.trim().is_empty() {
+                        app.open_link(&trailer.video);
+                    } else {
+                        app.open_link(&trailer.page);
+                    }
                 }
                 y += 190.0;
             }
@@ -3980,4 +4138,25 @@ fn tab_media(ui: &mut Ui, app: &mut App, _game: &Game, area: Rect) {
         }
     }
     ui.end_scroll(area, content_h, app.scroll_detail);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::trailer_direct_video;
+
+    #[test]
+    fn la_bande_annonce_directe_reconnait_mp4_et_webm() {
+        assert!(trailer_direct_video("https://cdn.example.com/trailer.mp4"));
+        assert!(trailer_direct_video(
+            "https://cdn.example.com/trailer.WEBM?token=abc"
+        ));
+        assert!(trailer_direct_video(
+            "https://cdn.example.com/trailer.mp4#t=10"
+        ));
+        assert!(!trailer_direct_video(
+            "https://store.steampowered.com/widget/367520/"
+        ));
+        assert!(!trailer_direct_video("https://cdn.example.com/master.m3u8"));
+        assert!(!trailer_direct_video(""));
+    }
 }

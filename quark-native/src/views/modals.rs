@@ -8,8 +8,9 @@ use super::extra_modals::{
 };
 use super::{icon, key_hint, section_title};
 use crate::app::{
-    App, ConfirmAction, ConfirmState, GameTab, Modal, PaletteAction, PickPurpose, PickTarget,
-    ProtonEdit, copy_text, date_label, human_secs, open_external, refresh_picker_entries,
+    App, ConfirmAction, ConfirmState, GameTab, MangoPreset, MetadataSearchKind, Modal,
+    PaletteAction, PickPurpose, PickTarget, ProtonEdit, copy_text, date_label, human_secs,
+    open_external, refresh_picker_entries,
 };
 use crate::backend::provider_label;
 use crate::gfx::{Color, Rect};
@@ -225,6 +226,7 @@ fn palette_icon(action: &PaletteAction) -> Icon {
             crate::app::View::Library => Icon::Library,
             crate::app::View::Downloads => Icon::Download,
             crate::app::View::Settings => Icon::Settings,
+            crate::app::View::BigPicture => Icon::Home,
         },
         PaletteAction::OpenSettings(_) => Icon::Settings,
         PaletteAction::OpenGame(_) => Icon::Eye,
@@ -634,6 +636,31 @@ fn form_select(
     ui.select(id, Rect::new(x, y + 18.0, w, 38.0), current, options)
 }
 
+/// Clés de traduction des interrupteurs MangoHud, dans l'ordre des drapeaux de
+/// `MangoHudForm` (identique à `MANGO_TOGGLES` de Tauri).
+const MANGO_TOGGLE_LABELS: [&str; crate::app::MANGO_TOGGLE_COUNT] = [
+    "edit.mh.fps",
+    "edit.mh.frameTime",
+    "edit.mh.gpuStats",
+    "edit.mh.cpuStats",
+    "edit.mh.gpuTemp",
+    "edit.mh.cpuTemp",
+    "edit.mh.gpuLoad",
+    "edit.mh.cpuLoad",
+    "edit.mh.ram",
+    "edit.mh.vram",
+    "edit.mh.battery",
+    "edit.mh.network",
+    "edit.mh.fan",
+    "edit.mh.resolution",
+    "edit.mh.engine",
+    "edit.mh.api",
+    "edit.mh.refreshRate",
+    "edit.mh.gpuName",
+    "edit.mh.vulkanDriver",
+    "edit.mh.wine",
+];
+
 fn draw_edit(ui: &mut Ui, app: &mut App, full: Rect) {
     let Some(Modal::Edit(mut form)) = app.modal.take() else {
         return;
@@ -657,13 +684,18 @@ fn draw_edit(ui: &mut Ui, app: &mut App, full: Rect) {
     let col_w = (cw - 16.0) * 0.5;
     let left = content.x;
     let right = content.x + col_w + 16.0;
-    let scroll_h = 1240.0;
+    let scroll_h = app.scroll_edit_content.max(1240.0);
     let top = ui.begin_scroll("edit.scroll", content, scroll_h, &mut app.scroll_edit_modal);
     let mut y = top + 4.0;
     let mut browse_exe = false;
     let mut browse_prefix = false;
     let mut browse_dll = false;
     let mut activate_install: Option<String> = None;
+    let mut meta_search: Option<MetadataSearchKind> = None;
+    let mut pick_steam: Option<u32> = None;
+    let mut pick_rawg: Option<u64> = None;
+    let mut igdb_clicked = false;
+    let mut scan_dlls = false;
     let game_snapshot = app.library.get(&form.game_id).cloned();
 
     // Identité.
@@ -1007,6 +1039,187 @@ fn draw_edit(ui: &mut Ui, app: &mut App, full: Rect) {
         );
         y += 44.0;
     }
+
+    // MangoHud : préréglages, position, interrupteurs et aperçu de la config.
+    section_title(ui, left, y, "MangoHud");
+    y += 24.0;
+    ui.text(
+        tr("edit.mangoHint"),
+        left,
+        y,
+        10.5,
+        Weight::Regular,
+        theme.text_faint,
+    );
+    y += 22.0;
+    field_label(ui, left, y, tr("edit.mangoPresets"));
+    let preset_w = 120.0;
+    for (index, (id, label_key, preset)) in [
+        (
+            "edit.mh.preset.minimal",
+            "edit.mangoMinimal",
+            MangoPreset::Minimal,
+        ),
+        (
+            "edit.mh.preset.detailed",
+            "edit.mangoDetailed",
+            MangoPreset::Detailed,
+        ),
+        (
+            "edit.mh.preset.performance",
+            "edit.mangoPerformance",
+            MangoPreset::Performance,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let rect = Rect::new(
+            left + index as f32 * (preset_w + 10.0),
+            y + 18.0,
+            preset_w,
+            34.0,
+        );
+        if ui.button(id, rect, tr(label_key), ButtonStyle::Secondary) {
+            form.mangohud_options.apply_preset(preset);
+            form.mangohud = true;
+        }
+    }
+    y += 66.0;
+    let positions = vec![
+        (
+            "top-left".to_string(),
+            tr("edit.mangoPosTopLeft").to_string(),
+        ),
+        (
+            "top-center".to_string(),
+            tr("edit.mangoPosTopCenter").to_string(),
+        ),
+        (
+            "top-right".to_string(),
+            tr("edit.mangoPosTopRight").to_string(),
+        ),
+        (
+            "bottom-left".to_string(),
+            tr("edit.mangoPosBottomLeft").to_string(),
+        ),
+        (
+            "bottom-center".to_string(),
+            tr("edit.mangoPosBottomCenter").to_string(),
+        ),
+        (
+            "bottom-right".to_string(),
+            tr("edit.mangoPosBottomRight").to_string(),
+        ),
+    ];
+    if let Some(choice) = form_select(
+        ui,
+        left,
+        y,
+        col_w,
+        "edit.mh.position",
+        tr("edit.mangoPosition"),
+        &form.mangohud_options.position,
+        &positions,
+    ) {
+        form.mangohud_options.position = choice;
+    }
+    form_field(
+        ui,
+        right,
+        y,
+        col_w,
+        "edit.mh.font",
+        tr("edit.mangoFont"),
+        &mut form.mangohud_options.font_size,
+        "20",
+    );
+    y += 66.0;
+    form_field(
+        ui,
+        left,
+        y,
+        col_w,
+        "edit.mh.alpha",
+        tr("edit.mangoAlpha"),
+        &mut form.mangohud_options.background_alpha,
+        "40",
+    );
+    form_field(
+        ui,
+        right,
+        y,
+        col_w,
+        "edit.mh.toggle",
+        tr("edit.mangoToggle"),
+        &mut form.mangohud_options.toggle_key,
+        "F12",
+    );
+    y += 66.0;
+    form_field(
+        ui,
+        left,
+        y,
+        col_w,
+        "edit.mh.fpsLimit",
+        tr("edit.mangoFpsLimit"),
+        &mut form.mangohud_options.fps_limit,
+        "0",
+    );
+    form_field(
+        ui,
+        right,
+        y,
+        col_w,
+        "edit.mh.fpsColor",
+        tr("edit.mangoFpsColor"),
+        &mut form.mangohud_options.fps_color,
+        "#00ff00",
+    );
+    y += 66.0;
+    let toggle_cell = ((cw - 3.0 * 12.0) / 4.0).max(110.0);
+    for (index, label_key) in MANGO_TOGGLE_LABELS.iter().enumerate() {
+        let col = index % 4;
+        let row = index / 4;
+        let tx = left + col as f32 * (toggle_cell + 12.0);
+        let ty = y + row as f32 * 34.0;
+        let mut flag = form.mangohud_options.flags[index];
+        let id = format!("edit.mh.flag.{index}");
+        if ui.checkbox(&id, Rect::new(tx, ty, toggle_cell, 32.0), &mut flag) {
+            form.mangohud_options.flags[index] = flag;
+        }
+        ui.text_left(
+            Rect::new(tx + 28.0, ty, toggle_cell - 28.0, 32.0),
+            0.0,
+            tr(label_key),
+            11.5,
+            Weight::Medium,
+            theme.text,
+        );
+    }
+    y += 5.0 * 34.0 + 6.0;
+    field_label(ui, left, y, "MANGOHUD_CONFIG");
+    let preview_rect = Rect::new(left, y + 18.0, cw, 38.0);
+    ui.canvas.fill_round_rect(preview_rect, 8.0, theme.surface);
+    let preview = form
+        .mangohud_options
+        .config_preview()
+        .unwrap_or_else(|| tr("edit.mangoDefaults").to_string());
+    ui.text_ellipsis(
+        Rect::new(
+            preview_rect.x + 12.0,
+            preview_rect.y,
+            preview_rect.w - 24.0,
+            preview_rect.h,
+        ),
+        0.0,
+        &preview,
+        11.5,
+        Weight::Medium,
+        theme.text_dim,
+    );
+    y += 68.0;
+
     form_field(
         ui,
         left,
@@ -1144,6 +1357,14 @@ fn draw_edit(ui: &mut Ui, app: &mut App, full: Rect) {
     let env_name_w = ((cw - 48.0) * 0.36).max(120.0);
     let env_value_w = (cw - env_name_w - 8.0 - 40.0).max(120.0);
     for (index, variable) in form.env.iter_mut().enumerate() {
+        // `WINEDLLOVERRIDES` a son propre éditeur (overrides DLL) : comme
+        // Tauri, la variable reste enregistrée mais n'apparaît pas ici.
+        if variable
+            .name
+            .eq_ignore_ascii_case(quark::config::DLL_OVERRIDES_VAR)
+        {
+            continue;
+        }
         ui.field(
             &format!("edit.env.name.{index}"),
             Rect::new(left, y + 18.0, env_name_w, 36.0),
@@ -1184,55 +1405,233 @@ fn draw_edit(ui: &mut Ui, app: &mut App, full: Rect) {
     ) {
         form.env
             .push(quark::config::EnvVar::new(String::new(), String::new()));
-        y += 46.0;
     }
-    y += 18.0;
+    y += 46.0 + 12.0;
 
-    // Identifiants de métadonnées.
+    // Identifiants de métadonnées : champs et recherche en ligne (Steam,
+    // RAWG, IGDB), comme dans la modale de réglages de Tauri.
     section_title(ui, left, y, tr("edit.metadata"));
     y += 30.0;
+    let search_w = 200.0;
+    let meta_field_w = cw - search_w - 8.0;
     form_field(
         ui,
         left,
         y,
-        col_w,
+        meta_field_w,
         "edit.steamId",
         "Steam AppID",
         &mut form.steam_app_id,
         "730",
     );
-    form_field(
-        ui,
-        right,
-        y,
-        col_w,
-        "edit.rawgId",
-        "RAWG ID",
-        &mut form.rawg_id,
-        "3498",
-    );
-    y += 66.0;
+    if ui.button_icon(
+        "edit.meta.steam",
+        Rect::new(left + meta_field_w + 8.0, y + 18.0, search_w, 36.0),
+        Icon::Search,
+        tr("steam.search"),
+        ButtonStyle::Secondary,
+    ) {
+        meta_search = Some(MetadataSearchKind::Steam);
+    }
+    y += 62.0;
     form_field(
         ui,
         left,
         y,
-        col_w,
-        "edit.igdbId",
-        "IGDB ID",
-        &mut form.igdb_id,
-        "1942",
-    );
-    form_field(
-        ui,
-        right,
-        y,
-        col_w,
+        cw,
         "edit.sgdbId",
         "SteamGridDB ID",
         &mut form.sgdb_id,
         "1234",
     );
-    y += 70.0;
+    y += 62.0;
+    form_field(
+        ui,
+        left,
+        y,
+        meta_field_w,
+        "edit.rawgId",
+        "RAWG ID",
+        &mut form.rawg_id,
+        "3498",
+    );
+    if ui.button_icon(
+        "edit.meta.rawg",
+        Rect::new(left + meta_field_w + 8.0, y + 18.0, search_w, 36.0),
+        Icon::Search,
+        tr("rawg.search"),
+        ButtonStyle::Secondary,
+    ) {
+        meta_search = Some(MetadataSearchKind::Rawg);
+    }
+    y += 62.0;
+    form_field(
+        ui,
+        left,
+        y,
+        meta_field_w,
+        "edit.igdbId",
+        "IGDB ID",
+        &mut form.igdb_id,
+        "1942",
+    );
+    let igdb_label = if form.meta.igdb_busy {
+        tr("log.loading")
+    } else {
+        tr("igdb.search")
+    };
+    if ui.button_icon_enabled(
+        "edit.meta.igdb",
+        Rect::new(left + meta_field_w + 8.0, y + 18.0, search_w, 36.0),
+        Icon::Search,
+        igdb_label,
+        ButtonStyle::Secondary,
+        !form.meta.igdb_busy,
+    ) {
+        igdb_clicked = true;
+    }
+    y += 68.0;
+    // Résultats de la recherche en cours (six premiers, comme Tauri).
+    if let Some(kind) = form.meta.kind {
+        if form.meta.loading {
+            ui.spinner(Rect::new(left + 2.0, y, 18.0, 18.0), theme.accent);
+            ui.text(
+                tr("log.loading"),
+                left + 28.0,
+                y + 2.0,
+                11.5,
+                Weight::Regular,
+                theme.text_faint,
+            );
+            y += 30.0;
+        } else {
+            match kind {
+                MetadataSearchKind::Steam => match &form.meta.steam {
+                    Some(Ok(hits)) if hits.is_empty() => {
+                        ui.text(
+                            tr("steam.none"),
+                            left,
+                            y,
+                            11.5,
+                            Weight::Regular,
+                            theme.text_faint,
+                        );
+                        y += 26.0;
+                    }
+                    Some(Ok(hits)) => {
+                        for (index, hit) in hits.iter().take(6).enumerate() {
+                            let row = Rect::new(left, y, cw, 36.0);
+                            let hovered = ui.hovered(row);
+                            ui.canvas.fill_round_rect(
+                                row,
+                                8.0,
+                                if hovered {
+                                    theme.surface_hover
+                                } else {
+                                    theme.surface
+                                },
+                            );
+                            ui.text_ellipsis(
+                                Rect::new(row.x + 10.0, row.y, row.w - 100.0, row.h),
+                                0.0,
+                                &hit.name,
+                                12.5,
+                                Weight::Medium,
+                                theme.text,
+                            );
+                            ui.text_left(
+                                Rect::new(row.right() - 90.0, row.y, 80.0, row.h),
+                                0.0,
+                                &format!("AppID {}", hit.app_id),
+                                10.5,
+                                Weight::Regular,
+                                theme.text_faint,
+                            );
+                            if ui.click_region(&format!("edit.meta.steam.hit.{index}"), row) {
+                                pick_steam = Some(hit.app_id);
+                            }
+                            y += 40.0;
+                        }
+                    }
+                    Some(Err(error)) => {
+                        let message = format!("{} : {error}", tr("toast.error"));
+                        ui.text_ellipsis(
+                            Rect::new(left, y, cw, 20.0),
+                            0.0,
+                            &message,
+                            11.5,
+                            Weight::Regular,
+                            theme.danger,
+                        );
+                        y += 26.0;
+                    }
+                    None => {}
+                },
+                MetadataSearchKind::Rawg => match &form.meta.rawg {
+                    Some(Ok(hits)) if hits.is_empty() => {
+                        ui.text(
+                            tr("rawg.noResult"),
+                            left,
+                            y,
+                            11.5,
+                            Weight::Regular,
+                            theme.text_faint,
+                        );
+                        y += 26.0;
+                    }
+                    Some(Ok(hits)) => {
+                        for (index, hit) in hits.iter().take(6).enumerate() {
+                            let row = Rect::new(left, y, cw, 36.0);
+                            let hovered = ui.hovered(row);
+                            ui.canvas.fill_round_rect(
+                                row,
+                                8.0,
+                                if hovered {
+                                    theme.surface_hover
+                                } else {
+                                    theme.surface
+                                },
+                            );
+                            ui.text_ellipsis(
+                                Rect::new(row.x + 10.0, row.y, row.w - 100.0, row.h),
+                                0.0,
+                                &hit.name,
+                                12.5,
+                                Weight::Medium,
+                                theme.text,
+                            );
+                            ui.text_left(
+                                Rect::new(row.right() - 90.0, row.y, 80.0, row.h),
+                                0.0,
+                                &format!("RAWG {}", hit.id),
+                                10.5,
+                                Weight::Regular,
+                                theme.text_faint,
+                            );
+                            if ui.click_region(&format!("edit.meta.rawg.hit.{index}"), row) {
+                                pick_rawg = Some(hit.id);
+                            }
+                            y += 40.0;
+                        }
+                    }
+                    Some(Err(error)) => {
+                        let message = format!("{} : {error}", tr("toast.error"));
+                        ui.text_ellipsis(
+                            Rect::new(left, y, cw, 20.0),
+                            0.0,
+                            &message,
+                            11.5,
+                            Weight::Regular,
+                            theme.danger,
+                        );
+                        y += 26.0;
+                    }
+                    None => {}
+                },
+            }
+            y += 8.0;
+        }
+    }
 
     // Onglets visibles dans la fiche.
     section_title(ui, left, y, tr("x.tabs"));
@@ -1279,11 +1678,12 @@ fn draw_edit(ui: &mut Ui, app: &mut App, full: Rect) {
     }
     y += 14.0;
 
-    // Dossier analysé pour les overrides DLL.
+    // Overrides DLL : dossier analysé, analyse, DLL trouvées, overrides actifs
+    // (natifs/intégrés) et ajout manuel, comme la section DLL de Tauri.
     section_title(ui, left, y, tr("x.dll"));
     y += 28.0;
     field_label(ui, left, y, tr("x.dllFolder"));
-    let dll_field_w = cw - 120.0;
+    let dll_field_w = cw - 120.0 - 8.0 - 122.0 - 8.0;
     ui.field(
         "edit.dllSource",
         Rect::new(left, y + 18.0, dll_field_w, 38.0),
@@ -1299,8 +1699,227 @@ fn draw_edit(ui: &mut Ui, app: &mut App, full: Rect) {
     ) {
         browse_dll = true;
     }
+    if ui.button_icon(
+        "edit.dllScan",
+        Rect::new(
+            left + dll_field_w + 8.0 + 112.0 + 8.0,
+            y + 18.0,
+            122.0,
+            38.0,
+        ),
+        Icon::Refresh,
+        tr("x.dllScan"),
+        ButtonStyle::Secondary,
+    ) {
+        scan_dlls = true;
+    }
     y += 66.0;
-    ui.end_scroll(content, scroll_h.max(y - top + 12.0), app.scroll_edit_modal);
+    field_label(ui, left, y, tr("edit.dllFound"));
+    y += 22.0;
+    if form.dlls_loading {
+        ui.spinner(Rect::new(left + 2.0, y, 18.0, 18.0), theme.accent);
+        ui.text(
+            tr("log.loading"),
+            left + 28.0,
+            y + 2.0,
+            11.5,
+            Weight::Regular,
+            theme.text_faint,
+        );
+        y += 32.0;
+    } else {
+        match &form.dlls {
+            Some(Ok(rows)) if !rows.is_empty() => {
+                let mut toggled: Option<(String, bool)> = None;
+                for (index, row) in rows.iter().enumerate() {
+                    let mut on = form
+                        .dll_overrides
+                        .iter()
+                        .any(|item| quark::config::dll_name_eq(&item.name, &row.name));
+                    let cell = Rect::new(left, y, cw, 32.0);
+                    let cid = format!("edit.dll.found.{index}");
+                    if ui.checkbox(&cid, cell, &mut on) {
+                        toggled = Some((row.name.clone(), on));
+                    }
+                    ui.text_left(
+                        Rect::new(cell.x + 30.0, cell.y, 150.0, cell.h),
+                        0.0,
+                        &format!("{}.dll", row.name),
+                        12.0,
+                        Weight::Medium,
+                        theme.text,
+                    );
+                    ui.text_ellipsis(
+                        Rect::new(cell.x + 190.0, cell.y, cell.w - 196.0, cell.h),
+                        0.0,
+                        &row.relative,
+                        11.0,
+                        Weight::Regular,
+                        theme.text_faint,
+                    );
+                    y += 36.0;
+                }
+                if let Some((name, on)) = toggled {
+                    if on {
+                        if !form
+                            .dll_overrides
+                            .iter()
+                            .any(|item| quark::config::dll_name_eq(&item.name, &name))
+                        {
+                            form.dll_overrides.push(quark::config::DllOverride {
+                                name,
+                                native: true,
+                                builtin: true,
+                            });
+                        }
+                    } else {
+                        form.dll_overrides
+                            .retain(|item| !quark::config::dll_name_eq(&item.name, &name));
+                    }
+                }
+            }
+            Some(Err(error)) => {
+                let message = format!("{} : {error}", tr("toast.error"));
+                ui.text_ellipsis(
+                    Rect::new(left, y, cw, 20.0),
+                    0.0,
+                    &message,
+                    11.5,
+                    Weight::Regular,
+                    theme.danger,
+                );
+                y += 28.0;
+            }
+            _ => {
+                ui.text(
+                    tr("x.dllNone"),
+                    left,
+                    y,
+                    11.5,
+                    Weight::Regular,
+                    theme.text_faint,
+                );
+                y += 28.0;
+            }
+        }
+    }
+    y += 10.0;
+    field_label(ui, left, y, tr("x.dllActive"));
+    y += 22.0;
+    let mut remove_override: Option<usize> = None;
+    if form.dll_overrides.is_empty() {
+        ui.text(
+            tr("x.noDll"),
+            left,
+            y,
+            11.5,
+            Weight::Regular,
+            theme.text_faint,
+        );
+        y += 28.0;
+    } else {
+        for index in 0..form.dll_overrides.len() {
+            let row = Rect::new(left, y, cw, 40.0);
+            ui.canvas.fill_round_rect(row, 8.0, theme.surface);
+            let name = form.dll_overrides[index].name.clone();
+            ui.text_ellipsis(
+                Rect::new(row.x + 10.0, row.y, 180.0, row.h),
+                0.0,
+                &name,
+                12.5,
+                Weight::Bold,
+                theme.text,
+            );
+            let mut native = form.dll_overrides[index].native;
+            let native_cell = Rect::new(row.x + 200.0, row.y, 82.0, row.h);
+            if ui.checkbox(
+                &format!("edit.dll.native.{index}"),
+                native_cell,
+                &mut native,
+            ) {
+                form.dll_overrides[index].native = native;
+            }
+            ui.text_left(
+                Rect::new(native_cell.x + 28.0, native_cell.y, 54.0, native_cell.h),
+                0.0,
+                tr("x.native"),
+                11.5,
+                Weight::Medium,
+                theme.text_dim,
+            );
+            let mut builtin = form.dll_overrides[index].builtin;
+            let builtin_cell = Rect::new(row.x + 290.0, row.y, 92.0, row.h);
+            if ui.checkbox(
+                &format!("edit.dll.builtin.{index}"),
+                builtin_cell,
+                &mut builtin,
+            ) {
+                form.dll_overrides[index].builtin = builtin;
+            }
+            ui.text_left(
+                Rect::new(builtin_cell.x + 28.0, builtin_cell.y, 64.0, builtin_cell.h),
+                0.0,
+                tr("x.builtin"),
+                11.5,
+                Weight::Medium,
+                theme.text_dim,
+            );
+            if ui.icon_button(
+                &format!("edit.dll.remove.{index}"),
+                Rect::new(row.right() - 38.0, row.y + 4.0, 32.0, 32.0),
+                Icon::Trash,
+                tr("maint.deletePrefix"),
+            ) {
+                remove_override = Some(index);
+            }
+            y += 46.0;
+        }
+    }
+    if let Some(index) = remove_override
+        && index < form.dll_overrides.len()
+    {
+        form.dll_overrides.remove(index);
+    }
+    y += 4.0;
+    let add_w = 150.0;
+    let new_w = cw - add_w - 8.0;
+    ui.field(
+        "edit.dllNew",
+        Rect::new(left, y, new_w, 36.0),
+        &mut form.dll_input,
+        tr("edit.dllNewPlaceholder"),
+    );
+    if ui.button(
+        "edit.dllAdd",
+        Rect::new(left + new_w + 8.0, y, add_w, 36.0),
+        tr("x.addDll"),
+        ButtonStyle::Secondary,
+    ) {
+        let names: Vec<String> = form
+            .dll_input
+            .split(',')
+            .map(|name| name.trim().to_string())
+            .filter(|name| !name.is_empty())
+            .collect();
+        for name in names {
+            if !form
+                .dll_overrides
+                .iter()
+                .any(|item| quark::config::dll_name_eq(&item.name, &name))
+            {
+                form.dll_overrides.push(quark::config::DllOverride {
+                    name,
+                    native: true,
+                    builtin: true,
+                });
+            }
+        }
+        form.dll_input.clear();
+    }
+    y += 52.0;
+    let content_height = scroll_h.max(y - top + 12.0);
+    app.scroll_edit_content = content_height;
+    ui.end_scroll(content, content_height, app.scroll_edit_modal);
 
     // Pied.
     let buttons_y = rect.bottom() - 60.0;
@@ -1386,6 +2005,17 @@ fn draw_edit(ui: &mut Ui, app: &mut App, full: Rect) {
         app.modal = None;
     } else {
         app.modal = Some(Modal::Edit(form));
+        if let Some(kind) = meta_search {
+            app.edit_meta_search(kind);
+        } else if let Some(app_id) = pick_steam {
+            app.edit_meta_pick_steam(app_id);
+        } else if let Some(rawg_id) = pick_rawg {
+            app.edit_meta_pick_rawg(rawg_id);
+        } else if igdb_clicked {
+            app.edit_resolve_igdb();
+        } else if scan_dlls {
+            app.edit_scan_dlls();
+        }
     }
 }
 

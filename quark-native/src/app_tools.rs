@@ -864,7 +864,17 @@ impl App {
                 }
             }
             MaintenanceEvent::Dlls { game_id, result } => {
-                if let Some(detail) = self.detail.as_mut()
+                let mut handled = false;
+                if let Some(Modal::Edit(form)) = self.modal.as_mut()
+                    && form.game_id == game_id
+                    && form.dlls_loading
+                {
+                    form.dlls_loading = false;
+                    form.dlls = Some(result.clone());
+                    handled = true;
+                }
+                if !handled
+                    && let Some(detail) = self.detail.as_mut()
                     && detail.game_id == game_id
                 {
                     detail.dlls_loading = false;

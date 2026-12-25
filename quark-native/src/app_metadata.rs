@@ -303,6 +303,89 @@ impl App {
     }
 
     // -----------------------------------------------------------------------
+    // Modale d'édition : recherche de métadonnées en ligne, IGDB, DLL
+    // -----------------------------------------------------------------------
+
+    /// Recherche Steam ou RAWG depuis la modale d'édition, sur le nom saisi
+    /// dans le formulaire (comme `metaSearch` dans Tauri).
+    pub fn edit_meta_search(&mut self, kind: MetadataSearchKind) {
+        let Some(Modal::Edit(form)) = self.modal.as_mut() else {
+            return;
+        };
+        let query = form.name.trim().to_string();
+        if query.len() < 2 {
+            return;
+        }
+        form.meta.kind = Some(kind);
+        form.meta.query = query.clone();
+        form.meta.loading = true;
+        form.meta.steam = None;
+        form.meta.rawg = None;
+        let settings = self.library.settings.clone();
+        match kind {
+            MetadataSearchKind::Steam => self.jobs.steam_search(query, settings),
+            MetadataSearchKind::Rawg => self.jobs.rawg_search(query, settings),
+        }
+    }
+
+    /// Choisit un résultat Steam dans la modale d'édition : remplit l'AppID.
+    pub fn edit_meta_pick_steam(&mut self, app_id: u32) {
+        if let Some(Modal::Edit(form)) = self.modal.as_mut() {
+            form.steam_app_id = app_id.to_string();
+            form.meta.kind = None;
+            form.meta.loading = false;
+            form.meta.steam = None;
+            form.meta.rawg = None;
+        }
+    }
+
+    /// Choisit un résultat RAWG dans la modale d'édition : remplit le RAWG ID.
+    pub fn edit_meta_pick_rawg(&mut self, rawg_id: u64) {
+        if let Some(Modal::Edit(form)) = self.modal.as_mut() {
+            form.rawg_id = rawg_id.to_string();
+            form.meta.kind = None;
+            form.meta.loading = false;
+            form.meta.steam = None;
+            form.meta.rawg = None;
+        }
+    }
+
+    /// Résout l'IGDB ID du jeu édité et remplit le champ du formulaire.
+    pub fn edit_resolve_igdb(&mut self) {
+        let Some(Modal::Edit(form)) = self.modal.as_mut() else {
+            return;
+        };
+        if form.meta.igdb_busy {
+            return;
+        }
+        let Some(game) = self.library.get(&form.game_id).cloned() else {
+            return;
+        };
+        form.meta.igdb_busy = true;
+        let id = form.game_id.clone();
+        self.jobs
+            .game_resolve_igdb(id, game, self.library.settings.clone());
+    }
+
+    /// Analyse le dossier DLL saisi dans la modale d'édition.
+    pub fn edit_scan_dlls(&mut self) {
+        let Some(Modal::Edit(form)) = self.modal.as_mut() else {
+            return;
+        };
+        if form.dlls_loading {
+            return;
+        }
+        let Some(game) = self.library.get(&form.game_id).cloned() else {
+            return;
+        };
+        let folder = Some(form.dll_source.trim().to_string());
+        form.dlls_loading = true;
+        form.dlls = None;
+        let id = form.game_id.clone();
+        self.jobs.detect_game_dlls(id, game, folder);
+    }
+
+    // -----------------------------------------------------------------------
     // Illustrations : propositions, choix, import
     // -----------------------------------------------------------------------
 
@@ -441,12 +524,22 @@ impl App {
                 }
             }
             MetadataEvent::RawgSearch { query, result } => {
+                let mut handled = false;
                 if let Some(Modal::MetadataSearch(state)) = self.modal.as_mut()
                     && state.kind == MetadataSearchKind::Rawg
                     && state.query.trim() == query.trim()
                 {
                     state.loading = false;
-                    state.rawg = Some(result);
+                    state.rawg = Some(result.clone());
+                    handled = true;
+                }
+                if !handled
+                    && let Some(Modal::Edit(form)) = self.modal.as_mut()
+                    && form.meta.kind == Some(MetadataSearchKind::Rawg)
+                    && form.meta.query.trim() == query.trim()
+                {
+                    form.meta.loading = false;
+                    form.meta.rawg = Some(result);
                 }
             }
             MetadataEvent::SteamSearch { query, result } => {
@@ -457,6 +550,15 @@ impl App {
                 {
                     state.loading = false;
                     state.steam = Some(result.clone());
+                    handled = true;
+                }
+                if !handled
+                    && let Some(Modal::Edit(form)) = self.modal.as_mut()
+                    && form.meta.kind == Some(MetadataSearchKind::Steam)
+                    && form.meta.query.trim() == query.trim()
+                {
+                    form.meta.loading = false;
+                    form.meta.steam = Some(result.clone());
                     handled = true;
                 }
                 if !handled
@@ -476,6 +578,52 @@ impl App {
                 }
             }
             MetadataEvent::GameUpdated { game_id, result } => {
+                // Résolution IGDB depuis la modale d'édition : comme Tauri,
+                // la fiche est persistée tout de suite (IGDB ID, et AppID
+                // Steam seulement s'il manquait), le champ IGDB du formulaire
+                // est mis à jour, mais pas son champ Steam ni le reste de la
+                // fiche tant que l'utilisateur n'a pas enregistré.
+                let edit_target = matches!(
+                    self.modal.as_ref(),
+                    Some(Modal::Edit(form)) if form.game_id == game_id && form.meta.igdb_busy
+                );
+                if edit_target {
+                    if let Some(Modal::Edit(form)) = self.modal.as_mut() {
+                        form.meta.igdb_busy = false;
+                        if let Ok(delta) = &result
+                            && let Some(id) = delta.fetched.igdb_id
+                        {
+                            form.igdb_id = id.to_string();
+                        }
+                    }
+                    match &result {
+                        Ok(delta) => {
+                            let mut changed = false;
+                            if let Some(game) = self.library.get_mut(&game_id) {
+                                if let Some(id) = delta.fetched.igdb_id
+                                    && game.igdb_id != Some(id)
+                                {
+                                    game.igdb_id = Some(id);
+                                    changed = true;
+                                }
+                                if game.steam_app_id.is_none()
+                                    && let Some(app_id) = delta.fetched.steam_app_id
+                                {
+                                    game.steam_app_id = Some(app_id);
+                                    changed = true;
+                                }
+                            }
+                            if changed {
+                                self.mark_dirty();
+                                let _ = self.save_now();
+                            }
+                        }
+                        Err(error) => {
+                            self.toast(format!("{} : {error}", tr("toast.error")), true);
+                        }
+                    }
+                    return;
+                }
                 if let Some(detail) = self.detail.as_mut()
                     && detail.game_id == game_id
                 {
