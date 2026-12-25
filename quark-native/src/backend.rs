@@ -812,9 +812,9 @@ impl Jobs {
         });
     }
 
-    pub fn list_shots(&self, game_id: String) {
+    pub fn list_shots(&self, game_id: String, legacy_name: Option<String>) {
         self.spawn(move |jobs| {
-            let shots = shots::list(&game_id);
+            let shots = shots::list_for_game(&game_id, legacy_name.as_deref());
             jobs.send(BackendEvent::ShotsListed { game_id, shots });
         });
     }

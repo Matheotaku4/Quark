@@ -21,28 +21,127 @@ pub struct Shot {
     pub modified: i64,
 }
 
-fn safe_id(game_id: &str) -> String {
-    let cleaned: String = game_id
-        .chars()
-        .map(|ch| {
-            if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' {
-                ch
-            } else {
-                '-'
-            }
-        })
-        .collect();
-    if cleaned.is_empty() {
+/// Nom de dossier sûr, identique à la version Tauri : lettres et chiffres
+/// (Unicode), `-`, `_`, `.` ; toute autre suite devient un seul tiret.
+pub fn safe_name(name: &str) -> String {
+    let mut out = String::new();
+    let mut last_dash = false;
+    for ch in name.chars() {
+        let keep = ch.is_alphanumeric() || matches!(ch, '-' | '_' | '.');
+        if keep {
+            out.push(ch);
+            last_dash = false;
+        } else if !last_dash {
+            out.push('-');
+            last_dash = true;
+        }
+    }
+    let trimmed = out.trim_matches('-');
+    // Un nom fait uniquement de points (`.`, `..`) désignerait le dossier
+    // courant ou son parent : il est remplacé comme un nom vide.
+    if trimmed.is_empty() || trimmed.chars().all(|ch| ch == '.') {
         "jeu".to_string()
     } else {
-        cleaned
+        trimmed.to_string()
     }
 }
 
+fn directory() -> PathBuf {
+    config::data_dir().join("screenshots")
+}
+
 pub fn game_dir(game_id: &str) -> PathBuf {
-    config::data_dir()
-        .join("screenshots")
-        .join(safe_id(game_id))
+    directory().join(safe_name(game_id))
+}
+
+/// Déplace les captures d'un dossier rangé sous le nom du jeu (ancienne
+/// version) vers le dossier de son identifiant stable, sans écraser une
+/// capture existante. Renvoie le nombre de fichiers déplacés.
+pub fn migrate_legacy_game(game_id: &str, game_name: &str) -> usize {
+    migrate_legacy_in(&directory(), game_id, game_name)
+}
+
+pub(crate) fn migrate_legacy_in(root: &Path, game_id: &str, game_name: &str) -> usize {
+    let legacy_key = safe_name(game_name);
+    let stable_key = safe_name(game_id);
+    // Défense supplémentaire : ne jamais viser la racine elle-même.
+    if legacy_key == stable_key
+        || legacy_key == "."
+        || legacy_key == ".."
+        || stable_key == "."
+        || stable_key == ".."
+    {
+        return 0;
+    }
+    let source = root.join(&legacy_key);
+    let destination = root.join(&stable_key);
+    if !source.is_dir() {
+        return 0;
+    }
+    if std::fs::create_dir_all(&destination).is_err() {
+        return 0;
+    }
+    let Ok(entries) = std::fs::read_dir(&source) else {
+        return 0;
+    };
+    let mut names: Vec<_> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let kind = entry.file_type().ok()?;
+            if !kind.is_file() {
+                return None;
+            }
+            Some(entry.file_name())
+        })
+        .collect();
+    names.sort();
+    let mut moved = 0;
+    for name in names {
+        let from = source.join(&name);
+        let mut target = destination.join(&name);
+        if target.exists() {
+            let path_name = Path::new(&name);
+            let stem = path_name
+                .file_stem()
+                .map(|stem| stem.to_string_lossy().to_string())
+                .unwrap_or_else(|| "capture".to_string());
+            let extension = path_name
+                .extension()
+                .map(|extension| format!(".{}", extension.to_string_lossy()))
+                .unwrap_or_default();
+            let mut found = None;
+            for attempt in 2..=9999 {
+                let candidate = destination.join(format!("{stem}-{attempt}{extension}"));
+                if !candidate.exists() {
+                    found = Some(candidate);
+                    break;
+                }
+            }
+            let Some(candidate) = found else {
+                continue;
+            };
+            target = candidate;
+        }
+        if std::fs::rename(&from, &target).is_ok() {
+            moved += 1;
+        }
+    }
+    let empty = std::fs::read_dir(&source)
+        .map(|mut entries| entries.next().is_none())
+        .unwrap_or(false);
+    if empty {
+        let _ = std::fs::remove_dir(&source);
+    }
+    moved
+}
+
+/// Liste les captures d'un jeu et migre au passage les anciennes rangées sous
+/// son nom, comme la version Tauri.
+pub fn list_for_game(game_id: &str, legacy_name: Option<&str>) -> Vec<Shot> {
+    if let Some(name) = legacy_name {
+        let _ = migrate_legacy_game(game_id, name);
+    }
+    list(game_id)
 }
 
 pub fn list(game_id: &str) -> Vec<Shot> {
@@ -217,8 +316,78 @@ mod tests {
 
     #[test]
     fn un_identifiant_de_jeu_ne_sort_pas_du_dossier() {
-        assert_eq!(safe_id("steam-123"), "steam-123");
-        assert_eq!(safe_id("../evil/jeu"), "---evil-jeu");
-        assert_eq!(safe_id(""), "jeu");
+        assert_eq!(safe_name("steam-123"), "steam-123");
+        assert_eq!(safe_name("../evil/jeu"), "..-evil-jeu");
+        assert_eq!(safe_name("Hollow Knight"), "Hollow-Knight");
+        assert_eq!(safe_name("A:  B"), "A-B");
+        assert_eq!(safe_name(""), "jeu");
+        // Un nom de jeu fait de points ne doit jamais désigner `.` ou `..`.
+        for name in [".", "..", "...", " .. ", " . "] {
+            assert_eq!(safe_name(name), "jeu", "nom {name:?}");
+        }
+    }
+
+    #[test]
+    fn migration_ne_touche_jamais_la_racine_des_donnees() {
+        let root = std::env::temp_dir().join(format!(
+            "quark-shots-racine-{}-{}",
+            std::process::id(),
+            config::new_id()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("downloads-queue.json"), b"file").unwrap();
+        assert_eq!(migrate_legacy_in(&root, "hollow-knight", ".."), 0);
+        assert_eq!(migrate_legacy_in(&root, "..", "Hollow Knight"), 0);
+        assert_eq!(migrate_legacy_in(&root, ".", "."), 0);
+        assert_eq!(
+            std::fs::read(root.join("downloads-queue.json")).unwrap(),
+            b"file"
+        );
+        assert!(!root.join("hollow-knight").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn captures_anciennes_migrees_vers_l_identifiant_stable() {
+        let root = std::env::temp_dir().join(format!(
+            "quark-shots-migration-{}-{}",
+            std::process::id(),
+            config::new_id()
+        ));
+        let legacy = root.join("Hollow-Knight");
+        let stable = root.join("hollow-knight");
+        std::fs::create_dir_all(&legacy).unwrap();
+        std::fs::create_dir_all(&stable).unwrap();
+        std::fs::write(legacy.join("capture-1.png"), b"ancienne").unwrap();
+        std::fs::write(legacy.join("capture-2.png"), b"deux").unwrap();
+        std::fs::write(stable.join("capture-1.png"), b"recente").unwrap();
+
+        assert_eq!(
+            migrate_legacy_in(&root, "hollow-knight", "Hollow Knight"),
+            2
+        );
+        // Aucune capture existante n'est écrasée : la collision est renommée.
+        assert_eq!(
+            std::fs::read(stable.join("capture-1.png")).unwrap(),
+            b"recente"
+        );
+        assert_eq!(
+            std::fs::read(stable.join("capture-1-2.png")).unwrap(),
+            b"ancienne"
+        );
+        assert_eq!(
+            std::fs::read(stable.join("capture-2.png")).unwrap(),
+            b"deux"
+        );
+        assert!(
+            !legacy.exists(),
+            "le dossier par nom est retiré une fois vide"
+        );
+        // Un second passage ne trouve plus rien à migrer.
+        assert_eq!(
+            migrate_legacy_in(&root, "hollow-knight", "Hollow Knight"),
+            0
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

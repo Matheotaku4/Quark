@@ -62,6 +62,11 @@ overrides automatic selection).
 - X11: client-side decorated toplevel, EWMH move/maximize/minimize,
   `WM_DELETE_WINDOW`, motif hints, manual drag and maximize fallback without a
   window manager, keymap with modifiers/AltGr/dead keys/AZERTY shortcuts.
+- Single instance (`single_instance.rs`): the first process listens on
+  `~/.config/quark/quark.sock` (mode 0600); a second launch sends `show` and
+  exits, and the first instance restores its window (hidden or minimized) and
+  focuses it, like the Tauri version. A stale socket is replaced, and the file
+  is removed on exit. `--demo` starts its own instance.
 - Minimum size 1024x680; the detail tab bar tightens its spacing on narrow
   windows so all eleven tabs stay visible, and the overview toolbar and
   illustration cards switch to two columns / stacked cards when the column is
@@ -72,10 +77,13 @@ overrides automatic selection).
   is on; without a tray, a running game or installer opens the quit
   confirmation and brings the window back. A click on the icon restores a
   hidden or minimized (X11) window and focuses it, otherwise hides it. `--tray`
-  (autostart) starts hidden when a tray host is present. On Wayland the
-  minimized state is not exposed by xdg-shell: a click hides the window and the
-  next click shows it again. While hidden the loop no longer polls the window
-  descriptor.
+  (autostart) starts hidden when a tray host is present. The icon follows the
+  desktop host: when the panel starts after Quark, or restarts, the icon is
+  registered again as soon as a host answers; while no host is present the
+  window keeps its close behaviour and does not hide into nothing. On Wayland
+  the minimized state is not exposed by xdg-shell: a click hides the window and
+  the next click shows it again. While hidden the loop no longer polls the
+  window descriptor.
 - Keyboard: arrows, `Enter`, `Escape` (closes overlays even when a field has
   focus), `Ctrl+A` in fields, `Ctrl+K` palette, `Ctrl+F` search in Library and
   Store, `Ctrl+1`..`Ctrl+6` views, `Ctrl+N` add game (not in demo), `F5`
@@ -95,8 +103,9 @@ overrides automatic selection).
 | `src/x11.rs` | X11 window, pointer, keymap and window management. |
 | `src/keys.rs` | Shared keysym translation (special keys, dead keys, Cyrillic, keypad, AZERTY digits). |
 | `src/shots.rs` | Per-game screenshot folder, listing, capture (compositor tools, X11 root image). |
+| `src/single_instance.rs` | Single-instance socket (`~/.config/quark/quark.sock`): a second launch requests the window, stale socket replacement, tests. |
 | `src/autostart.rs` | XDG autostart entry (`~/.config/autostart/quark-native.desktop`, runs `--tray`): quoting, sync, tests. |
-| `src/tray.rs` | StatusNotifierItem tray icon over D-Bus (`ksni`), menu actions to `BackendEvent::Tray`, tests including a live session-bus test. |
+| `src/tray.rs` | StatusNotifierItem tray icon over D-Bus (`ksni`), menu actions to `BackendEvent::Tray`, host readiness (late arrival, restart), tests including live session-bus tests. |
 | `src/notify.rs` | Desktop notifications through `notify-send` (session end, save backup). |
 | `src/gfx.rs` | CPU canvas backed by `tiny-skia`, BGRX output for both backends. |
 | `src/text.rs` | Fonts, measuring, wrapping, ellipsis, alignment. |
@@ -123,6 +132,16 @@ cargo test --locked
 cargo build --release --locked
 ```
 
+The tray tests use the session D-Bus when one is available; run them in a
+private bus with `dbus-run-session -- cargo test --locked tray::`.
+
+Live tray and window check on X11: start a private session with Xvfb and a
+window manager (for example `openbox`), run `xfce4-panel` (its Status Tray
+plugin hosts `org.kde.StatusNotifierWatcher`), launch `quark-native --x11`,
+then use `xdotool` and `wmctrl` to minimize the window, click the panel icon,
+open the right-click menu and close the window to the tray. `--tray` starts
+hidden; a second `quark-native --x11` brings the existing window back.
+
 From the repository root, `./tools/ci-rust-checks.sh` runs these checks for the
 core crate and the native crate, and `./tools/visual-captures.sh` renders the
 key screens into `artifacts/ui-shots/` (with the Steam artwork of
@@ -134,8 +153,9 @@ key screens into `artifacts/ui-shots/` (with the Steam artwork of
 Settings and library use the existing core format in
 `~/.config/quark/config.json`; data lives in `~/.local/share/quark/` (sessions,
 screenshots under `screenshots/<game>/`, managed tools under `tools/`).
-Credentials use the existing core files. Demo and render modes never write to
-these folders.
+Credentials use the existing core files. A running instance also owns
+`~/.config/quark/quark.sock` (single-instance socket, removed on exit). Demo
+and render modes never write to these folders.
 
 ## Scope
 
@@ -162,16 +182,20 @@ defaults, in-game, artwork keys, saves, stores, extensions, stats, disk,
 about), maintenance/duplicates/health/system dependencies/diagnostics, debug
 log, onboarding and what's new, autostart entry, tray icon (StatusNotifierItem
 over D-Bus, menu open/recent/quit, close-to-tray hiding, quit confirmation,
-`--tray` start),
-startup tasks (identifier resolution, artwork backfill, health check with a
-banner on important issues), desktop notifications, profile
+`--tray` start, follows a late or restarted desktop host), single-instance
+socket (a second launch restores the window), startup tasks (identifier
+resolution, artwork backfill, health check with a banner on important issues),
+startup repair (Steam playtime copied, interrupted provider installs reset,
+legacy screenshot folders migrated to the stable game id, interrupted update
+leftovers cleaned), desktop notifications, profile
 and migration export/import, update check, startup update check and in-app
 install, themes, six languages, Wayland and X11 backends, command palette, file
 picker, add modal (Steam search, installer, scan, web search) and edit modal,
 Quark Wrapped, demo and offscreen rendering.
 
 Remaining limits: the tray icon needs a StatusNotifierItem host (for example
-KDE Plasma, XFCE or a GNOME extension); without one the window opens normally.
+KDE Plasma, XFCE or a GNOME extension); without one the window opens normally
+and closes without hiding, and the icon appears if a host starts later.
 No gamepad navigation or Big Picture screen (Deck and console settings are
 stored only), custom CSS rules are stored but not applied (no web engine), F12
 screenshot works only while Quark is focused, trailers open on Steam instead of
