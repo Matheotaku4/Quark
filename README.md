@@ -81,7 +81,7 @@ run it from your desktop session.
 | **Launch** | Native or Proton modes with a global default and a per-game override, Wine prefixes, GameMode, MangoHud, gamescope (size, frames, FSR, HDR, VRR), Wine sync backend, umu-launcher and GAMEID, launch arguments, wrapper, pre-launch script, per-game environment variables and DLL overrides, installations switching, executable and prefix pickers. |
 | **Game management** | Add, edit, remove games, executable verification, playtime sessions, favorites, sorting and filters. |
 | **Settings** | 13 themes, six languages (de, en, es, fr, pt, ru), start page and carousel, autostart (XDG `.desktop`, starts with `--tray`), desktop notifications (`notify-send`), custom CSS storage, Deck/console/tray/Proton/update toggles, notification-area icon (StatusNotifierItem over D-Bus: open, recent games, quit; closing hides in the tray when active; a running game or installer without tray asks quit confirmation), startup tasks (identifier resolution, artwork backfill, health check banner), screenshot key, debug log viewer, profile and migration export/import, default launch values, in-game FPS and notification settings, illustrations keys (SteamGridDB, RAWG, IGDB), scheduled backups, snapshot retention, Ludusavi restore/export, store tools, overlay, credentials test, search extensions (HTTPS manifests, local file import, refresh, site toggles, site test), statistics with heatmap, disk usage, maintenance and duplicates, health, system dependencies, about, update check at startup when the automatic-update setting is on, and in-app update install. |
-| **Interface** | Custom-drawn window with client-side decorations, draggable top bar, resize (minimum 1024x680), minimize/maximize/close, Wayland backend with automatic X11 fallback, `Ctrl+K` command palette, keyboard shortcuts (arrows, Enter, Escape, Ctrl+1..6, Ctrl+F, Ctrl+N, F5, F12 screenshot while focused), mouse navigation, toasts, demo mode. |
+| **Interface** | Custom-drawn window with client-side decorations, draggable top bar, resize (minimum 1024x680), minimize/maximize/close, Wayland backend with automatic X11 fallback, single instance (a second launch restores the existing window, socket `~/.config/quark/quark.sock`), `Ctrl+K` command palette, keyboard shortcuts (arrows, Enter, Escape, Ctrl+1..6, Ctrl+F, Ctrl+N, F5, F12 screenshot while focused), mouse navigation, toasts, demo mode. |
 | **Privacy** | Credentials stay local, no telemetry. |
 
 The configuration file format and data locations are unchanged:
@@ -91,10 +91,15 @@ planning, stores and helpers to the native application.
 
 Scope of the native rewrite: the business logic stays in the core crate and
 the native crate drives the same configuration fields. The notification-area
-icon (StatusNotifierItem over D-Bus), the persistent provider download queue
-(`downloads-queue.json`, per-entry pause/resume, retry, priority), the startup
-tasks (identifier resolution, artwork backfill, health check banner),
-close-to-tray hiding, quit confirmation and the Tauri game page layout are implemented.
+icon (StatusNotifierItem over D-Bus, registered again when the desktop host
+restarts or starts after Quark), the single-instance socket (`quark.sock`: a
+second launch brings the existing window back), the persistent provider
+download queue (`downloads-queue.json`, per-entry pause/resume, retry,
+priority), the startup tasks (identifier resolution, artwork backfill, health
+check banner), startup repair (Steam playtime copied, interrupted provider
+installs reset, legacy screenshot folders migrated to the stable game id,
+interrupted update leftovers cleaned), close-to-tray hiding, quit confirmation
+and the Tauri game page layout are implemented.
 Remaining differences from the old Tauri interface: gamepad navigation and the
 Big Picture console screen (the Deck/console settings are stored, the native
 app keeps its desktop interface), custom CSS injection (the rules are stored in
@@ -131,9 +136,10 @@ compositor. X11 stays available with `--x11` or `QUARK_BACKEND=x11`.
   and text, the widget toolkit (focus, selectors, scrolling, overlays), locale
   catalogs, fixtures, backend jobs, key translation (including Cyrillic, dead
   keys and AZERTY digits), store filtering, the download queue and startup
-  flows, and the tray icon (including a live D-Bus StatusNotifierItem test when
-  a session bus is available, for example under `dbus-run-session`). The core
-  crate keeps its own test suite.
+  flows, the single-instance socket (second launch request, stale socket
+  replacement) and the tray icon (late host arrival, host restart, menu and
+  actions, including live D-Bus tests when a session bus is available, for
+  example under `dbus-run-session`). The core crate keeps its own test suite.
 - **Dependencies**: low-level crates only (`wayland-client`, `wayland-protocols`,
   `x11rb`, `tiny-skia`, `fontdue`, `image`, `reqwest`, `serde`, `libc`, `ksni`
   for the D-Bus StatusNotifierItem tray; `zbus` is a test-only dependency). See

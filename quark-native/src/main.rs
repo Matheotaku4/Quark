@@ -24,6 +24,7 @@ mod images;
 mod keys;
 mod notify;
 mod shots;
+mod single_instance;
 mod text;
 mod theme;
 mod tray;
@@ -255,6 +256,18 @@ fn run_windowed(
     let (tx, rx) = mpsc::channel();
     let jobs = Jobs::new(tx, waker.clone(), demo);
 
+    // Un seul Quark graphique : un second lancement réveille la première
+    // instance, lui demande d'afficher sa fenêtre, puis s'arrête. La démo
+    // garde des instances séparées, comme dans la version Tauri.
+    let instance = if demo {
+        None
+    } else {
+        match single_instance::claim(&single_instance::socket_path(), waker.clone()) {
+            single_instance::Claim::Primary(guard) => Some(guard),
+            single_instance::Claim::Secondary => return Ok(()),
+        }
+    };
+
     let mut window = Window::open(backend)?;
     let mut app = App::new(demo, empty_demo, jobs);
     if !demo {
@@ -294,6 +307,12 @@ fn run_windowed(
         while let Ok(event) = rx.try_recv() {
             app.handle_event(event);
             dirty = true;
+        }
+        if instance
+            .as_ref()
+            .is_some_and(single_instance::InstanceGuard::take_show)
+        {
+            app.window_show_requested = true;
         }
         if app.window_show_requested {
             app.window_show_requested = false;

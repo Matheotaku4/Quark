@@ -1034,6 +1034,38 @@ pub struct App {
     pub debug_errors: Vec<String>,
 }
 
+/// Remet d'aplomb la bibliothèque au démarrage : temps de jeu Steam locaux
+/// recopiés et installations interrompues par un arrêt brutal (un état
+/// « Installation… » sans dossier complet redevient installé ou disponible).
+/// Renvoie vrai si la bibliothèque a changé.
+fn recover_startup_state(library: &mut Library) -> bool {
+    let mut changed = steamlib::sync_playtime(library);
+    if providers::operations::recover_interrupted_installs(&mut library.provider_library.games) > 0
+    {
+        changed = true;
+    }
+    changed
+}
+
+/// Travaux de démarrage d'une bibliothèque réelle (hors démo), comme la
+/// version Tauri : restes de mise à jour nettoyés, sessions et installations
+/// interrompues réparées, temps de jeu Steam recopiés et captures rangées sous
+/// l'ancien nom du jeu déplacées vers son identifiant stable. Renvoie vrai si
+/// la bibliothèque a changé et doit être enregistrée.
+fn startup_repair(library: &mut Library, data_dir: &Path) -> bool {
+    update::cleanup_stale();
+    update::cleanup_archives(&data_dir.join("updates"));
+    let mut changed = session::recover_stale_sessions_in(&data_dir.join("logs"), library) > 0;
+    if library.load_error.is_none() && recover_startup_state(library) {
+        changed = true;
+    }
+    let screenshots = data_dir.join("screenshots");
+    for game in &library.games {
+        crate::shots::migrate_legacy_in(&screenshots, &game.id, &game.name);
+    }
+    changed
+}
+
 impl App {
     pub fn new(demo: bool, empty_demo: bool, jobs: Jobs) -> Self {
         let now = config::now_ts();
@@ -1193,14 +1225,10 @@ impl App {
         if demo && app.library.load_error.is_none() {
             // La démo n'écrit rien : rien à sauvegarder.
         }
-        // Les sessions actives laissées par une fermeture brutale sont
-        // récupérées par le cœur au chargement.
-        if !demo {
-            let logs_root = config::data_dir().join("logs");
-            let recovered = session::recover_stale_sessions_in(&logs_root, &mut app.library);
-            if recovered > 0 {
-                let _ = app.save_now();
-            }
+        // Travaux de démarrage : sessions et installations interrompues,
+        // temps de jeu Steam, captures héritées, restes de mise à jour.
+        if !demo && startup_repair(&mut app.library, &config::data_dir()) {
+            let _ = app.save_now();
         }
         if !demo {
             let version = env!("CARGO_PKG_VERSION");
@@ -1648,9 +1676,10 @@ impl App {
                     .detail
                     .as_ref()
                     .is_some_and(|detail| detail.shots.is_some() || detail.shots_loading);
+                let legacy_name = self.library.get(&game_id).map(|game| game.name.clone());
                 if !already && let Some(detail) = self.detail.as_mut() {
                     detail.shots_loading = true;
-                    self.jobs.list_shots(game_id);
+                    self.jobs.list_shots(game_id, legacy_name);
                 }
             }
             GameTab::Mods => {
@@ -4777,6 +4806,84 @@ mod tests {
                 GameTab::Mods,
             ]
         );
+    }
+
+    #[test]
+    fn travaux_de_demarrage_reparent_et_nettoyent() {
+        let (mut app, _rx) = demo_app();
+        let data_dir = std::env::temp_dir().join(format!(
+            "quark-startup-{}-{}",
+            std::process::id(),
+            config::new_id()
+        ));
+        // Ancienne capture rangée sous le nom du jeu, et reste de mise à jour.
+        let legacy_shots = data_dir.join("screenshots").join("Hollow-Knight");
+        std::fs::create_dir_all(&legacy_shots).unwrap();
+        std::fs::write(legacy_shots.join("capture-old.png"), b"png").unwrap();
+        let updates = data_dir.join("updates");
+        std::fs::create_dir_all(&updates).unwrap();
+        std::fs::write(updates.join("quark-3.7.0.tar.gz"), b"archive").unwrap();
+        std::fs::write(updates.join("notes.txt"), b"garde").unwrap();
+        let count = app.library.provider_library.games.len();
+        // Un jeu de boutique resté « Installation… » dont le dossier a disparu.
+        let index = app
+            .library
+            .provider_library
+            .games
+            .iter()
+            .position(|record| record.key.provider != Provider::Gog)
+            .expect("un jeu de boutique en démo");
+        {
+            let record = &mut app.library.provider_library.games[index];
+            record.install_state = InstallState::Installing;
+            record.install_path = Some(PathBuf::from("/nonexistent/quark-install-interrompue"));
+        }
+        // Un autre jeu dont le dossier est présent : il redevient installé.
+        let other = (index + 1) % count;
+        let present = std::env::temp_dir().join(format!(
+            "quark-install-presente-{}-{}",
+            std::process::id(),
+            config::new_id()
+        ));
+        std::fs::create_dir_all(&present).unwrap();
+        {
+            let record = &mut app.library.provider_library.games[other];
+            record.key.provider = Provider::Epic;
+            record.install_state = InstallState::Queued;
+            record.install_path = Some(present.clone());
+        }
+
+        assert!(
+            startup_repair(&mut app.library, &data_dir),
+            "les états transitoires doivent être réparés"
+        );
+        let repaired = &app.library.provider_library.games[index];
+        assert_eq!(repaired.install_state, InstallState::NotInstalled);
+        assert!(repaired.install_path.is_none());
+        let kept = &app.library.provider_library.games[other];
+        assert_eq!(kept.install_state, InstallState::Installed);
+        assert_eq!(kept.install_path.as_deref(), Some(present.as_path()));
+        // La capture héritée rejoint le dossier de l'identifiant du jeu.
+        let hollow_id = app
+            .library
+            .games
+            .iter()
+            .find(|game| game.name == "Hollow Knight")
+            .map(|game| game.id.clone())
+            .expect("jeu Hollow Knight en démo");
+        let moved = data_dir
+            .join("screenshots")
+            .join(crate::shots::safe_name(&hollow_id))
+            .join("capture-old.png");
+        assert!(moved.is_file(), "capture migrée vers {moved:?}");
+        assert!(!legacy_shots.exists());
+        // Seules les archives de mise à jour sont supprimées.
+        assert!(!updates.join("quark-3.7.0.tar.gz").exists());
+        assert!(updates.join("notes.txt").exists());
+        // Un second passage ne change plus rien.
+        assert!(!startup_repair(&mut app.library, &data_dir));
+        let _ = std::fs::remove_dir_all(&data_dir);
+        let _ = std::fs::remove_dir_all(&present);
     }
 
     #[test]

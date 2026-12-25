@@ -9,6 +9,7 @@ use crate::backend::{BackendEvent, Jobs};
 use ksni::blocking::{Handle, TrayMethods};
 use ksni::{Status, Tray};
 use quark::config::UiLanguage;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// Action demandée depuis le menu ou un clic sur l'icône.
@@ -64,6 +65,8 @@ pub fn available() -> bool {
 /// Icône et menu exposés sur D-Bus.
 pub struct QuarkTray {
     state: Arc<Mutex<TrayState>>,
+    /// Un hôte StatusNotifierItem (panneau du bureau) héberge l'icône.
+    online: Arc<AtomicBool>,
     jobs: Jobs,
 }
 
@@ -113,6 +116,19 @@ impl Tray for QuarkTray {
 
     fn activate(&mut self, _x: i32, _y: i32) {
         self.send(TrayAction::ToggleWindow);
+    }
+
+    /// L'hôte SNI est revenu (panneau redémarré ou démarré après Quark) :
+    /// `ksni` réenregistre l'icône juste après ce rappel.
+    fn watcher_online(&self) {
+        self.online.store(true, Ordering::SeqCst);
+    }
+
+    /// L'hôte SNI a disparu (panneau arrêté ou en cours de redémarrage). Le
+    /// service reste actif pour réenregistrer l'icône dès son retour.
+    fn watcher_offline(&self, _reason: ksni::OfflineReason) -> bool {
+        self.online.store(false, Ordering::SeqCst);
+        true
     }
 
     fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
@@ -169,20 +185,31 @@ impl Tray for QuarkTray {
 pub struct TrayService {
     handle: Handle<QuarkTray>,
     state: Arc<Mutex<TrayState>>,
+    online: Arc<AtomicBool>,
 }
 
 impl TrayService {
-    /// Enregistre l'icône (`org.kde.StatusNotifierWatcher`). Bloque jusqu'à
-    /// l'enregistrement, comme `ksni::blocking::TrayMethods::spawn`.
+    /// Enregistre l'icône (`org.kde.StatusNotifierWatcher`). Si aucun hôte
+    /// n'est encore présent (Quark démarre avant le panneau du bureau), le
+    /// service reste en attente et enregistre l'icône dès que l'hôte arrive ;
+    /// `is_ready` reste alors faux. Une erreur n'est renvoyée que si la
+    /// session D-Bus elle-même est indisponible.
     pub fn spawn(jobs: Jobs, state: TrayState) -> Result<Self, String> {
         let state = Arc::new(Mutex::new(state));
+        let online = Arc::new(AtomicBool::new(true));
         let tray = QuarkTray {
             state: Arc::clone(&state),
+            online: Arc::clone(&online),
             jobs,
         };
-        let handle = TrayMethods::spawn(tray)
+        let handle = TrayMethods::assume_sni_available(tray, true)
+            .spawn()
             .map_err(|error| format!("Icône de notification indisponible : {error}"))?;
-        Ok(Self { handle, state })
+        Ok(Self {
+            handle,
+            state,
+            online,
+        })
     }
 
     /// Met à jour la langue, la visibilité et les jeux récents. Le menu
@@ -204,8 +231,9 @@ impl TrayService {
         self.handle.update(|_| {});
     }
 
+    /// L'icône est enregistrée auprès d'un hôte SNI et le service répond.
     pub fn is_ready(&self) -> bool {
-        !self.handle.is_closed()
+        !self.handle.is_closed() && self.online.load(Ordering::SeqCst)
     }
 
     pub fn shutdown(&self) {
@@ -225,6 +253,7 @@ mod tests {
         let jobs = Jobs::new(tx, Arc::new(|| {}), true);
         let tray = QuarkTray {
             state: Arc::new(Mutex::new(state)),
+            online: Arc::new(AtomicBool::new(true)),
             jobs,
         };
         (tray, rx)
@@ -385,6 +414,17 @@ mod tests {
     }
 
     #[test]
+    fn hote_sni_parti_puis_revenu() {
+        let (tray, _rx) = fake_tray(state(UiLanguage::French, true));
+        assert!(tray.online.load(Ordering::SeqCst));
+        // L'hôte disparaît : le service reste actif pour se réenregistrer.
+        assert!(tray.watcher_offline(ksni::OfflineReason::No));
+        assert!(!tray.online.load(Ordering::SeqCst));
+        tray.watcher_online();
+        assert!(tray.online.load(Ordering::SeqCst));
+    }
+
+    #[test]
     fn disponibilite_depend_de_la_session_dbus() {
         // Ne modifie pas l'environnement (les tests partagent le processus) :
         // on vérifie seulement la cohérence avec la variable courante.
@@ -395,6 +435,10 @@ mod tests {
     // -----------------------------------------------------------------------
     // Test de bout en bout sur une vraie session D-Bus
     // -----------------------------------------------------------------------
+
+    /// Les tests D-Bus réels partagent la même session : un seul hôte SNI à
+    /// la fois sur le bus de test.
+    static BUS_SERIAL: Mutex<()> = Mutex::new(());
 
     mod bureau {
         use std::sync::Mutex;
@@ -505,6 +549,19 @@ mod tests {
         labels
     }
 
+    /// Un hôte SNI tourne déjà sur le bus (vrai bureau) : les tests qui
+    /// installent leur propre faux hôte ne peuvent pas prendre son nom.
+    fn watcher_present(bus: &zbus::blocking::Connection) -> bool {
+        bus.call_method(
+            Some("org.freedesktop.DBus"),
+            "/org/freedesktop/DBus",
+            Some("org.freedesktop.DBus"),
+            "GetNameOwner",
+            &("org.kde.StatusNotifierWatcher",),
+        )
+        .is_ok()
+    }
+
     /// Lit la propriété `Status` par `org.freedesktop.DBus.Properties.Get`
     /// (sans cache côté client).
     fn read_status(bus: &zbus::blocking::Connection, destination: &str) -> String {
@@ -527,21 +584,33 @@ mod tests {
             // Sans session D-Bus (tests hors bureau), rien à vérifier ici.
             return;
         }
+        let _serial = BUS_SERIAL
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
         use zbus::blocking::Proxy;
         use zbus::blocking::connection::Builder;
         use zvariant::OwnedValue;
 
+        let bus = Builder::session()
+            .expect("session D-Bus")
+            .build()
+            .expect("bus de test");
+        if watcher_present(&bus) {
+            // Un vrai bureau héberge déjà un hôte SNI : le faux hôte de test
+            // ne peut pas prendre son nom, on ne teste pas ce scénario ici.
+            return;
+        }
         let watcher = bureau::Watcher {
             items: Mutex::new(Vec::new()),
         };
-        let bus = Builder::session()
+        let _host = Builder::session()
             .expect("session D-Bus")
             .serve_at("/StatusNotifierWatcher", watcher)
             .expect("service du bureau")
             .name("org.kde.StatusNotifierWatcher")
             .expect("nom du bureau")
             .build()
-            .expect("bus de test");
+            .expect("bus de l'hôte");
         let watcher_proxy = Proxy::new(
             &bus,
             "org.kde.StatusNotifierWatcher",
@@ -653,6 +722,121 @@ mod tests {
 
         service.shutdown();
         // La fermeture du canal par ksni peut suivre de peu la réponse.
+        let mut closed = false;
+        for _ in 0..100 {
+            if !service.is_ready() {
+                closed = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(closed, "le service doit s'arrêter après shutdown");
+    }
+
+    #[test]
+    fn icone_enregistree_quand_l_hote_arrive_apres_le_demarrage() {
+        if !available() {
+            return;
+        }
+        let _serial = BUS_SERIAL
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        use zbus::blocking::Proxy;
+        use zbus::blocking::connection::Builder;
+
+        let bus = Builder::session()
+            .expect("session D-Bus")
+            .build()
+            .expect("bus de test");
+        if watcher_present(&bus) {
+            // Un vrai bureau héberge déjà un hôte SNI : le scénario « aucun
+            // hôte au démarrage » n'est pas reproductible dans cette session.
+            return;
+        }
+
+        let (tx, _rx) = mpsc::channel();
+        let jobs = Jobs::new(tx, Arc::new(|| {}), true);
+        let service = TrayService::spawn(
+            jobs,
+            TrayState {
+                language: UiLanguage::French,
+                visible: true,
+                recent: Vec::new(),
+            },
+        )
+        .expect("le service doit démarrer même sans hôte");
+        assert!(
+            !service.is_ready(),
+            "sans hôte SNI, l'icône n'est pas encore affichée"
+        );
+        let wait_ready = |expected: bool| {
+            for _ in 0..200 {
+                if service.is_ready() == expected {
+                    return true;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            false
+        };
+        let start_host = || {
+            let watcher = bureau::Watcher {
+                items: Mutex::new(Vec::new()),
+            };
+            let conn = Builder::session()
+                .expect("session D-Bus")
+                .serve_at("/StatusNotifierWatcher", watcher)
+                .expect("service du bureau")
+                .name("org.kde.StatusNotifierWatcher")
+                .expect("nom du bureau")
+                .build()
+                .expect("bus de l'hôte");
+            let proxy = Proxy::new(
+                &conn,
+                "org.kde.StatusNotifierWatcher",
+                "/StatusNotifierWatcher",
+                "org.kde.StatusNotifierWatcher",
+            )
+            .expect("proxy de l'hôte");
+            (conn, proxy)
+        };
+        let registered = |proxy: &Proxy<'_>| -> Vec<String> {
+            for _ in 0..100 {
+                let items: Vec<String> = proxy
+                    .get_property("RegisteredStatusNotifierItems")
+                    .unwrap_or_default();
+                if !items.is_empty() {
+                    return items;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            Vec::new()
+        };
+
+        // L'hôte arrive après le démarrage : l'icône s'enregistre seule.
+        let (host, host_proxy) = start_host();
+        assert!(
+            wait_ready(true),
+            "l'icône doit devenir prête quand l'hôte arrive"
+        );
+        assert_eq!(registered(&host_proxy).len(), 1);
+
+        // L'hôte repart : l'icône redevient non prête, le service reste vivant.
+        drop(host_proxy);
+        drop(host);
+        assert!(
+            wait_ready(false),
+            "sans hôte, l'icône ne doit plus être prête"
+        );
+
+        // L'hôte revient : l'icône est réenregistrée.
+        let (_host, host_proxy) = start_host();
+        assert!(
+            wait_ready(true),
+            "l'icône doit se réenregistrer au retour de l'hôte"
+        );
+        assert_eq!(registered(&host_proxy).len(), 1);
+
+        service.shutdown();
         let mut closed = false;
         for _ in 0..100 {
             if !service.is_ready() {

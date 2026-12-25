@@ -57,7 +57,8 @@ pub fn draw(ui: &mut Ui, app: &mut App, game: &Game, area: Rect) {
         if let Some(detail) = app.detail.as_mut() {
             detail.shots_loading = true;
         }
-        app.jobs.list_shots(game.id.clone());
+        app.jobs
+            .list_shots(game.id.clone(), Some(game.name.clone()));
     }
     if capturing {
         ui.spinner(
