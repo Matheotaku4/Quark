@@ -10,14 +10,18 @@ use crate::gfx::{Canvas, Color, Rect};
 use crate::text::{TextEngine, Weight};
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex};
 use tiny_skia::Pixmap;
 
 pub type Waker = Arc<dyn Fn() + Send + Sync>;
 
 const MAX_IMAGE_DIMENSION: u32 = 1100;
 const MAX_REMOTE_BYTES: usize = 12 * 1024 * 1024;
+/// Budget mémoire des images décodées (distantes et locales).
+const MAX_DECODED_BYTES: usize = 64 * 1024 * 1024;
+/// Au-delà, les entrées locales en échec les plus anciennes sont oubliées.
+const MAX_LOCAL_ENTRIES: usize = 512;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ArtVariant {
@@ -28,8 +32,20 @@ pub enum ArtVariant {
 
 enum Entry {
     Loading,
-    Ready(Arc<Pixmap>),
+    Ready { pixmap: Arc<Pixmap>, used: u64 },
     Failed,
+}
+
+struct LocalEntry {
+    pixmap: Option<Arc<Pixmap>>,
+    bytes: usize,
+    used: u64,
+}
+
+fn pixmap_bytes(pixmap: &Pixmap) -> usize {
+    (pixmap.width() as usize)
+        .saturating_mul(pixmap.height() as usize)
+        .saturating_mul(4)
 }
 
 struct Download {
@@ -116,7 +132,9 @@ pub struct Images {
     receiver: Receiver<Download>,
     wake: Option<Waker>,
     client: Option<reqwest::blocking::Client>,
-    local_cache: Mutex<HashMap<String, Option<Arc<Pixmap>>>>,
+    local_cache: HashMap<String, LocalEntry>,
+    decoded_bytes: usize,
+    tick: u64,
 }
 
 impl Images {
@@ -133,37 +151,120 @@ impl Images {
             receiver,
             wake,
             client,
-            local_cache: Mutex::new(HashMap::new()),
+            local_cache: HashMap::new(),
+            decoded_bytes: 0,
+            tick: 0,
         }
+    }
+
+    fn next_tick(&mut self) -> u64 {
+        self.tick = self.tick.wrapping_add(1);
+        self.tick
     }
 
     /// Applique les téléchargements terminés. Appelé à chaque image.
     pub fn poll(&mut self) {
+        let mut changed = false;
         while let Ok(download) = self.receiver.try_recv() {
+            let tick = self.next_tick();
+            if let Some(Entry::Ready { pixmap, .. }) = self.entries.remove(&download.key) {
+                self.decoded_bytes = self.decoded_bytes.saturating_sub(pixmap_bytes(&pixmap));
+            }
             match download.result {
                 Ok(pixmap) => {
-                    self.entries.insert(download.key, Entry::Ready(pixmap));
+                    self.decoded_bytes = self.decoded_bytes.saturating_add(pixmap_bytes(&pixmap));
+                    self.entries
+                        .insert(download.key, Entry::Ready { pixmap, used: tick });
                 }
                 Err(_) => {
                     self.entries.insert(download.key, Entry::Failed);
                 }
             }
+            changed = true;
+        }
+        if changed {
+            self.evict();
         }
     }
 
     /// Charge une image locale de façon synchrone (petite, déjà sur le disque).
-    fn local(&self, path: &str) -> Option<Arc<Pixmap>> {
-        if let Some(cached) = self.local_cache.lock().ok()?.get(path) {
-            return cached.clone();
+    fn local(&mut self, path: &str) -> Option<Arc<Pixmap>> {
+        let tick = self.next_tick();
+        if let Some(entry) = self.local_cache.get_mut(path) {
+            entry.used = tick;
+            return entry.pixmap.clone();
         }
         let expanded = quark::config::expand_tilde(path);
         let result = std::fs::read(expanded)
             .ok()
             .and_then(|bytes| decode_image(&bytes).ok());
-        if let Ok(mut cache) = self.local_cache.lock() {
-            cache.insert(path.to_string(), result.clone());
-        }
+        let bytes = result.as_deref().map(pixmap_bytes).unwrap_or(0);
+        self.decoded_bytes = self.decoded_bytes.saturating_add(bytes);
+        self.local_cache.insert(
+            path.to_string(),
+            LocalEntry {
+                pixmap: result.clone(),
+                bytes,
+                used: tick,
+            },
+        );
+        self.evict();
         result
+    }
+
+    /// Retire les images les moins récemment utilisées pour respecter le
+    /// budget mémoire. Les images en cours de dessin gardent leur `Arc`.
+    fn evict_to(&mut self, limit: usize) {
+        while self.decoded_bytes > limit {
+            let mut victim: Option<(u64, bool, String)> = None;
+            for (key, entry) in &self.entries {
+                if let Entry::Ready { used, .. } = entry
+                    && victim.as_ref().is_none_or(|(oldest, _, _)| used < oldest)
+                {
+                    victim = Some((*used, false, key.clone()));
+                }
+            }
+            for (key, entry) in &self.local_cache {
+                if entry.bytes > 0
+                    && victim
+                        .as_ref()
+                        .is_none_or(|(oldest, _, _)| entry.used < *oldest)
+                {
+                    victim = Some((entry.used, true, key.clone()));
+                }
+            }
+            let Some((_, is_local, key)) = victim else {
+                break;
+            };
+            if is_local {
+                if let Some(entry) = self.local_cache.remove(&key) {
+                    self.decoded_bytes = self.decoded_bytes.saturating_sub(entry.bytes);
+                }
+            } else if let Some(Entry::Ready { pixmap, .. }) = self.entries.remove(&key) {
+                self.decoded_bytes = self.decoded_bytes.saturating_sub(pixmap_bytes(&pixmap));
+            }
+        }
+        if self.local_cache.len() > MAX_LOCAL_ENTRIES {
+            let mut failed: Vec<(u64, String)> = self
+                .local_cache
+                .iter()
+                .filter(|(_, entry)| entry.pixmap.is_none())
+                .map(|(key, entry)| (entry.used, key.clone()))
+                .collect();
+            failed.sort_by_key(|(used, _)| *used);
+            let mut excess = self.local_cache.len() - MAX_LOCAL_ENTRIES;
+            for (_, key) in failed {
+                if excess == 0 {
+                    break;
+                }
+                self.local_cache.remove(&key);
+                excess -= 1;
+            }
+        }
+    }
+
+    fn evict(&mut self) {
+        self.evict_to(MAX_DECODED_BYTES);
     }
 
     /// Récupère l'image prête pour une source (chemin local ou URL HTTPS).
@@ -179,13 +280,25 @@ impl Images {
                 return None;
             }
             let key = source.to_string();
-            match self.entries.get(&key) {
-                Some(Entry::Ready(pixmap)) => return Some(pixmap.clone()),
+            let tick = self.next_tick();
+            match self.entries.get_mut(&key) {
+                Some(Entry::Ready { pixmap, used }) => {
+                    *used = tick;
+                    return Some(pixmap.clone());
+                }
                 Some(Entry::Loading) | Some(Entry::Failed) => return None,
                 None => {}
             }
             if let Ok(Some(pixmap)) = self.load_disk_cache(&key) {
-                self.entries.insert(key, Entry::Ready(pixmap.clone()));
+                self.decoded_bytes = self.decoded_bytes.saturating_add(pixmap_bytes(&pixmap));
+                self.entries.insert(
+                    key,
+                    Entry::Ready {
+                        pixmap: pixmap.clone(),
+                        used: tick,
+                    },
+                );
+                self.evict();
                 return Some(pixmap);
             }
             self.entries.insert(key.clone(), Entry::Loading);
@@ -285,7 +398,9 @@ pub fn draw_fallback(
     let glow = hsv(hue, 0.9, 0.72);
     let previous_clip = canvas.clip();
     let previous_radius = canvas.clip_radius();
-    canvas.set_clip_round(rect, radius);
+    // Le repli doit rester dans le clip courant (zone de défilement,
+    // carte arrondie) au lieu de l'élargir au rectangle de l'illustration.
+    canvas.set_clip_round(rect.intersect(previous_clip), radius);
 
     match variant {
         ArtVariant::Cover => {
@@ -527,5 +642,40 @@ mod tests {
         let mut images = Images::new(None);
         assert!(images.image_for("http://example.com/x.png").is_none());
         assert!(images.image_for("").is_none());
+    }
+
+    #[test]
+    fn le_cache_d_images_respecte_le_budget() {
+        let mut images = Images::new(None);
+        let first = Arc::new(Pixmap::new(100, 10).unwrap());
+        let second = Arc::new(Pixmap::new(100, 10).unwrap());
+        let one = pixmap_bytes(&first);
+        images.decoded_bytes = one * 2;
+        images.entries.insert(
+            "https://a".to_string(),
+            Entry::Ready {
+                pixmap: first,
+                used: 1,
+            },
+        );
+        images.entries.insert(
+            "https://b".to_string(),
+            Entry::Ready {
+                pixmap: second,
+                used: 2,
+            },
+        );
+        images.evict_to(one * 2);
+        assert!(matches!(
+            images.entries.get("https://a"),
+            Some(Entry::Ready { .. })
+        ));
+        images.evict_to(one + 1);
+        assert!(!images.entries.contains_key("https://a"));
+        assert!(matches!(
+            images.entries.get("https://b"),
+            Some(Entry::Ready { .. })
+        ));
+        assert_eq!(images.decoded_bytes, one);
     }
 }

@@ -533,22 +533,26 @@ fn draw_topbar(ui: &mut Ui, app: &mut App, w: f32, commands: &mut Vec<WindowComm
         );
     }
 
-    // Icônes de droite : Wrapped, bascule liste/grille, palette, téléchargements,
-    // réglages — puis séparateur et boutons de fenêtre.
+    // Icônes de droite : gestionnaire Proton, bascule liste/grille, palette,
+    // téléchargements, réglages — puis séparateur et boutons de fenêtre,
+    // comme la barre du haut Tauri.
     let icon_y = (TOPBAR_H - 36.0) * 0.5;
     let mut ix = icons_left.max(tabs_x);
     let grid_mode = app.library.settings.view == quark::config::ViewMode::Grid;
     if topbar_icon(
         ui,
-        "topbar.wrapped",
+        "topbar.proton",
         ix,
         icon_y,
-        Icon::Zap,
-        tr("wrapped.open"),
+        Icon::Wine,
+        tr("proton.title"),
         false,
         false,
     ) {
-        app.open_wrapped();
+        // Le gestionnaire Proton de la version native vit dans la vue
+        // Téléchargements : on l'ouvre en bas de page, sur ses builds.
+        app.navigate(View::Downloads);
+        app.scroll_downloads = f32::MAX;
     }
     ix += 38.0;
     if topbar_icon(

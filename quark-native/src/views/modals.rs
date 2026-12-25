@@ -303,6 +303,7 @@ pub fn draw_modal(ui: &mut Ui, app: &mut App, full: Rect) {
         Some(Modal::Onboarding(_)) => 19,
         Some(Modal::BackupPicker(_)) => 20,
         Some(Modal::SavePath(_)) => 21,
+        Some(Modal::ShotLightbox(_)) => 22,
         Some(Modal::SiteSearch(_)) => 13,
         None => 8,
     };
@@ -328,7 +329,55 @@ pub fn draw_modal(ui: &mut Ui, app: &mut App, full: Rect) {
         19 => draw_onboarding(ui, app, full),
         20 => draw_backup_picker(ui, app, full),
         21 => draw_save_path(ui, app, full),
+        22 => draw_shot_lightbox(ui, app, full),
         _ => {}
+    }
+}
+
+fn draw_shot_lightbox(ui: &mut Ui, app: &mut App, full: Rect) {
+    let Some(Modal::ShotLightbox(source)) = app.modal.take() else {
+        return;
+    };
+    let theme = ui.theme.clone();
+    let rect = panel_rect(ui, full, full.w * 0.94, full.h * 0.94);
+    let inner = rect.inset(14.0);
+    let button_h = 40.0;
+    let image_area = Rect::new(
+        inner.x,
+        inner.y,
+        inner.w,
+        (inner.h - button_h - 12.0).max(80.0),
+    );
+    ui.canvas
+        .fill_round_rect(image_area, 12.0, Color::rgba(0, 0, 0, 255));
+    if !ui.image_contain(image_area, &source) {
+        let label = tr("shots.loading");
+        let label_w = ui.measure(label, 13.0, Weight::Regular);
+        ui.text(
+            label,
+            image_area.center_x() - label_w * 0.5,
+            image_area.center_y() - 8.0,
+            13.0,
+            Weight::Regular,
+            theme.text_dim,
+        );
+    }
+    let mut closed = ui.button(
+        "shot.lightbox.close",
+        Rect::new(
+            inner.right() - 120.0,
+            inner.bottom() - button_h,
+            120.0,
+            button_h,
+        ),
+        tr("x.close"),
+        ButtonStyle::Secondary,
+    );
+    if ui.key_pressed(Key::Escape) {
+        closed = true;
+    }
+    if !closed {
+        app.modal = Some(Modal::ShotLightbox(source));
     }
 }
 

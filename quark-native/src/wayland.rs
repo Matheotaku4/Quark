@@ -887,6 +887,9 @@ pub struct WaylandWindow {
     decoration: Option<zxdg_toplevel_decoration_v1::ZxdgToplevelDecorationV1>,
     buffers: Vec<ShmBuffer>,
     next_buffer_id: u64,
+    /// Vrai quand la dernière image n'a pas pu être présentée faute de
+    /// tampon libre : `wl_buffer.release` devra alors relancer un rendu.
+    frame_pending: bool,
     /// Dernier plein écran demandé, en attente de confirmation du compositeur.
     fullscreen_request: Option<bool>,
     pub close_requested: bool,
@@ -955,6 +958,7 @@ impl WaylandWindow {
             decoration,
             buffers: Vec::new(),
             next_buffer_id: 1,
+            frame_pending: false,
             fullscreen_request: None,
             close_requested: false,
         };
@@ -983,36 +987,31 @@ impl WaylandWindow {
         }
     }
 
-    fn drain_wayland(&mut self) -> bool {
-        let mut dirty = false;
+    /// Lit et dispatche les événements Wayland. Les événements de protocole
+    /// sans effet visible (libération de tampon, rappel d'image) ne demandent
+    /// pas de nouvelle image : seuls les changements d'état et les entrées
+    /// ci-dessous déclenchent un rendu.
+    fn drain_wayland(&mut self) {
         if let Some(guard) = self.read_guard.take() {
             match guard.read() {
                 Ok(_) => {}
                 Err(WaylandError::Io(error)) if error.kind() == std::io::ErrorKind::WouldBlock => {}
                 Err(_) => {
                     self.close_requested = true;
-                    return false;
+                    return;
                 }
             }
         }
-        match self.queue.dispatch_pending(&mut self.wl) {
-            Ok(count) => {
-                if count > 0 {
-                    dirty = true;
-                }
-            }
-            Err(_) => {
-                self.close_requested = true;
-                return false;
-            }
+        if self.queue.dispatch_pending(&mut self.wl).is_err() {
+            self.close_requested = true;
         }
-        dirty
     }
 
     /// Lit les événements en attente, les traduit en entrées et applique les
     /// demandes de fenêtre. Renvoie `true` quand l'image doit être refaite.
     pub fn pump(&mut self, ui: &mut Ui) -> bool {
-        let mut dirty = self.drain_wayland();
+        self.drain_wayland();
+        let mut dirty = false;
 
         if let Some(requested) = self.fullscreen_request
             && self.wl.fullscreen == requested
@@ -1029,12 +1028,20 @@ impl WaylandWindow {
             dirty = true;
         }
         if !self.wl.released.is_empty() {
+            let mut released_any = false;
             for id in self.wl.released.drain(..) {
                 if let Some(buffer) = self.buffers.iter_mut().find(|buffer| buffer.id == id) {
                     buffer.busy = false;
+                    released_any = true;
                 }
             }
-            dirty = true;
+            // Libérer un tampon ne change rien à l'image : redessiner ici
+            // ferait tourner la boucle en continu à la cadence du compositeur.
+            // Exception : une image avait été abandonnée faute de tampon.
+            if released_any && self.frame_pending {
+                self.frame_pending = false;
+                dirty = true;
+            }
         }
         if self.wl.toggle_maximize {
             self.wl.toggle_maximize = false;
@@ -1172,6 +1179,7 @@ impl WaylandWindow {
             if self.buffers.len() >= 4 {
                 // Le compositeur n'a pas encore rendu ses tampons : l'image
                 // sera refaite quand `wl_buffer.release` arrivera.
+                self.frame_pending = true;
                 return Ok(());
             }
             index = Some(self.new_buffer(width, height)?);
@@ -1179,6 +1187,7 @@ impl WaylandWindow {
         let Some(index) = index else {
             return Ok(());
         };
+        self.frame_pending = false;
         {
             let buffer = &mut self.buffers[index];
             unsafe {

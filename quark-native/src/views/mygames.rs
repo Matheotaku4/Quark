@@ -4,8 +4,8 @@
 
 use super::{push_clip_round, restore_clip, tracked_measure, tracked_text};
 use crate::app::{
-    App, ConfirmAction, ConfirmState, Modal, MyGamesFilter, MyGamesSort, SettingsTab, View,
-    provider_cover_source,
+    App, ConfirmAction, ConfirmState, MYGAMES_PAGE, Modal, MyGamesFilter, MyGamesSort, SettingsTab,
+    View, provider_cover_source,
 };
 use crate::extra_providers;
 use crate::gfx::{Color, Rect};
@@ -21,23 +21,19 @@ const PAD_X: f32 = 34.0;
 const ROW_H: f32 = 74.0;
 const ROW_GAP: f32 = 6.0;
 const GRID_GAP: f32 = 18.0;
-const GRID_INFO_H: f32 = 104.0;
+const MORE_H: f32 = 50.0;
 
 enum RowAction {
     Play(String),
-    Open(ProviderGame),
     Adopt(ProviderGameKey),
-    Store(ProviderGame),
     Menu(ProviderGameKey),
     Primary(ProviderGameKey),
     Update(ProviderGameKey),
     Repair(ProviderGameKey),
     Uninstall(ProviderGameKey),
-    Cancel(ProviderGameKey),
 }
 
 pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
-    app.ensure_mygames_covers();
     let theme = ui.theme.clone();
     let x = area.x + PAD_X;
     let width = (area.w - PAD_X * 2.0).max(240.0);
@@ -193,8 +189,8 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
 
     let reload_rect = Rect::new(x + width - 9.0 - 34.0, ctl_y, 34.0, 34.0);
     let layout_rect = Rect::new(reload_rect.x - 8.0 - 34.0, ctl_y, 34.0, 34.0);
-    let sort_rect = Rect::new(layout_rect.x - 8.0 - 122.0, ctl_y, 122.0, 34.0);
-    let state_rect = Rect::new(sort_rect.x - 8.0 - 122.0, ctl_y, 122.0, 34.0);
+    let sort_rect = Rect::new(layout_rect.x - 8.0 - 132.0, ctl_y, 132.0, 34.0);
+    let state_rect = Rect::new(sort_rect.x - 8.0 - 142.0, ctl_y, 142.0, 34.0);
 
     let chip_items: [(&str, &str, u8); 4] = [
         ("all", tr("pv.all"), 0),
@@ -223,6 +219,7 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
     );
     if response.changed {
         app.scroll_mygames = 0.0;
+        app.mygames_shown = MYGAMES_PAGE;
     }
 
     let mut cx = chips_x;
@@ -259,6 +256,7 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
                 app.mygames_providers ^= *bit;
             }
             app.scroll_mygames = 0.0;
+            app.mygames_shown = MYGAMES_PAGE;
         }
         cx += chip_w + 4.0;
     }
@@ -283,6 +281,7 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
             _ => MyGamesFilter::All,
         };
         app.scroll_mygames = 0.0;
+        app.mygames_shown = MYGAMES_PAGE;
     }
 
     let sort_options = vec![
@@ -302,6 +301,7 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
             _ => MyGamesSort::Title,
         };
         app.scroll_mygames = 0.0;
+        app.mygames_shown = MYGAMES_PAGE;
     }
 
     let list_mode = app.library.settings.my_games_list;
@@ -317,10 +317,13 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
         app.library.settings.my_games_list = value;
         app.mark_dirty();
         app.scroll_mygames = 0.0;
+        app.mygames_shown = MYGAMES_PAGE;
     }
     let reload_id = "mygames.reload";
     if ui.icon_button(reload_id, reload_rect, Icon::Refresh, tr("pv.reload")) {
         sync_clicked = true;
+        app.scroll_mygames = 0.0;
+        app.mygames_shown = MYGAMES_PAGE;
     }
 
     // -----------------------------------------------------------------------
@@ -367,9 +370,17 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
         }),
     }
 
+    let total = records.len();
+    let shown = app.mygames_shown.min(total);
+    let visible = &records[..shown];
+    let has_more = total > shown;
+    if !visible.is_empty() {
+        app.ensure_mygames_covers(visible);
+    }
+
     let count_y = tool_y + tool_h + 10.0;
     ui.text(
-        &tf("pv.count", &[("n", &records.len().to_string())]),
+        &tf("pv.count", &[("n", &total.to_string())]),
         x + 2.0,
         count_y,
         12.0,
@@ -400,15 +411,16 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
             theme.text_faint,
         );
     } else if list_mode {
-        let n = records.len();
-        let content_h = n as f32 * ROW_H + (n as f32 - 1.0) * ROW_GAP + 8.0;
+        let n = visible.len();
+        let rows_h = n as f32 * ROW_H + (n as f32 - 1.0) * ROW_GAP;
+        let content_h = rows_h + if has_more { ROW_GAP + MORE_H } else { 0.0 } + 8.0;
         let top_scrolled = ui.begin_scroll(
             "mygames.list",
             results_rect,
             content_h,
             &mut app.scroll_mygames,
         );
-        for (index, record) in records.iter().enumerate() {
+        for (index, record) in visible.iter().enumerate() {
             let row_y = top_scrolled + index as f32 * (ROW_H + ROW_GAP);
             if row_y + ROW_H < results_rect.y - 4.0 || row_y > results_rect.bottom() + 4.0 {
                 continue;
@@ -423,8 +435,6 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
             let has_update = record_has_update(app, record);
             if let Some(found) = draw_row(
                 ui,
-                &format!("mygames.row.{}", record.key.product_id),
-                &format!("mygames.act.{}", record.key.product_id),
                 rect,
                 record,
                 linked,
@@ -435,28 +445,58 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
                 action = Some(found);
             }
         }
+        if has_more {
+            let more_rect = Rect::new(x, top_scrolled + rows_h + ROW_GAP, width, MORE_H);
+            if draw_more_button(ui, more_rect, tr("pv.more")) {
+                app.mygames_shown += MYGAMES_PAGE;
+            }
+        }
         ui.end_scroll(results_rect, content_h, app.scroll_mygames);
     } else {
         let cols = grid_cols(width, 210.0, GRID_GAP);
         let tile_w = grid_tile_w(width, cols, GRID_GAP);
         let art_h = tile_w * 9.0 / 16.0;
-        let card_h = art_h + GRID_INFO_H;
-        let rows = records.len().div_ceil(cols);
-        let content_h = rows as f32 * card_h + (rows as f32 - 1.0) * GRID_GAP + 8.0;
+        let n = visible.len();
+        let rows = n.div_ceil(cols);
+        let infos: Vec<f32> = visible
+            .iter()
+            .map(|record| {
+                let linked = record
+                    .quark_game_id
+                    .as_deref()
+                    .is_some_and(|id| app.library.get(id).is_some());
+                let has_update = record_has_update(app, record);
+                card_info_height(ui, tile_w, record, linked, has_update)
+            })
+            .collect();
+        let mut row_tops = Vec::with_capacity(rows);
+        let mut row_heights = Vec::with_capacity(rows);
+        let mut cursor = 0.0;
+        for row in 0..rows {
+            let start = row * cols;
+            let end = (start + cols).min(n);
+            let max_info = infos[start..end].iter().copied().fold(0.0_f32, f32::max);
+            row_tops.push(cursor);
+            let card_h = art_h + max_info;
+            row_heights.push(card_h);
+            cursor += card_h + GRID_GAP;
+        }
+        let grid_h = (cursor - GRID_GAP).max(0.0);
+        let content_h = grid_h + if has_more { GRID_GAP + MORE_H } else { 0.0 } + 8.0;
         let top_scrolled = ui.begin_scroll(
             "mygames.grid",
             results_rect,
             content_h,
             &mut app.scroll_mygames,
         );
-        for (index, record) in records.iter().enumerate() {
+        for (index, record) in visible.iter().enumerate() {
             let row = index / cols;
             let col = index % cols;
             let rect = Rect::new(
                 x + col as f32 * (tile_w + GRID_GAP),
-                top_scrolled + row as f32 * (card_h + GRID_GAP),
+                top_scrolled + row_tops[row],
                 tile_w,
-                card_h,
+                row_heights[row],
             );
             if rect.y + rect.h < results_rect.y - 4.0 || rect.y > results_rect.bottom() + 4.0 {
                 continue;
@@ -470,10 +510,8 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
             let has_update = record_has_update(app, record);
             if let Some(found) = draw_card(
                 ui,
-                &format!("mygames.card.{}", record.key.product_id),
-                &format!("mygames.cact.{}", record.key.product_id),
-                rect,
                 art_h,
+                rect,
                 record,
                 linked,
                 source.as_deref(),
@@ -483,6 +521,12 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
                 action = Some(found);
             }
         }
+        if has_more {
+            let more_rect = Rect::new(x, top_scrolled + grid_h + GRID_GAP, width, MORE_H);
+            if draw_more_button(ui, more_rect, tr("pv.more")) {
+                app.mygames_shown += MYGAMES_PAGE;
+            }
+        }
         ui.end_scroll(results_rect, content_h, app.scroll_mygames);
     }
 
@@ -490,6 +534,8 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
         app.open_settings_tab(SettingsTab::Stores);
     }
     if sync_clicked {
+        app.scroll_mygames = 0.0;
+        app.mygames_shown = MYGAMES_PAGE;
         app.sync_all_providers();
     }
     if updates_clicked {
@@ -502,15 +548,13 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
         match action {
             RowAction::Play(game_id) => {
                 if !game_id.is_empty() {
-                    app.play_game(&game_id);
+                    // Comme Tauri : « Jouer » ouvre la fiche du jeu dans la
+                    // bibliothèque ; le lancement se fait depuis la fiche.
+                    app.navigate(View::Library);
+                    app.open_detail(&game_id);
                 }
             }
-            RowAction::Open(record) => app.open_provider_game(&record),
             RowAction::Adopt(key) => app.adopt_provider_game(&key),
-            RowAction::Store(record) => {
-                let url = provider_store_url(&record);
-                app.open_link(&url);
-            }
             RowAction::Menu(key) => {
                 app.modal = Some(Modal::ProviderMenu(key));
             }
@@ -530,7 +574,6 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
                     action: ConfirmAction::UninstallProvider(key),
                 });
             }
-            RowAction::Cancel(key) => app.cancel_provider_install(&key),
         }
     }
 }
@@ -602,11 +645,8 @@ fn detail_line(record: &ProviderGame, installed: bool, progress: Option<&(f32, S
 // Lignes et cartes
 // ---------------------------------------------------------------------------
 
-#[allow(clippy::too_many_arguments)]
 fn draw_row(
     ui: &mut Ui,
-    row_id: &str,
-    action_prefix: &str,
     rect: Rect,
     record: &ProviderGame,
     linked: bool,
@@ -615,6 +655,7 @@ fn draw_row(
     has_update: bool,
 ) -> Option<RowAction> {
     let theme = ui.theme.clone();
+    let action_prefix = format!("mygames.act.{}", record.key.product_id);
     let hovered = ui.hovered(rect);
     ui.canvas.fill_round_rect(
         rect,
@@ -666,10 +707,10 @@ fn draw_row(
     }
     right = menu_rect.x - 6.0;
     for (index, kind) in actions.iter().rev().enumerate() {
-        let w = action_width(ui, kind);
+        let w = action_width(ui, kind, has_update);
         let btn_rect = Rect::new(right - w, rect.center_y() - 16.0, w, 32.0);
         let id = format!("{action_prefix}.b{index}");
-        if draw_action_button(ui, &id, btn_rect, kind) {
+        if draw_action_button(ui, &id, btn_rect, kind, has_update) {
             action = Some(action_from_kind(kind, record));
         }
         right = btn_rect.x - 6.0;
@@ -721,25 +762,14 @@ fn draw_row(
         ui.progress(bar, percent / 100.0, theme.accent);
     }
     let _ = installed;
-    let main_rect = Rect::new(
-        rect.x + 4.0,
-        rect.y + 4.0,
-        (right - rect.x - 8.0).max(40.0),
-        rect.h - 8.0,
-    );
-    if action.is_none() && ui.click_region(row_id, main_rect) {
-        action = Some(RowAction::Open(record.clone()));
-    }
     action
 }
 
 #[allow(clippy::too_many_arguments)]
 fn draw_card(
     ui: &mut Ui,
-    id: &str,
-    action_prefix: &str,
-    rect: Rect,
     art_h: f32,
+    rect: Rect,
     record: &ProviderGame,
     linked: bool,
     cover: Option<&str>,
@@ -747,6 +777,7 @@ fn draw_card(
     has_update: bool,
 ) -> Option<RowAction> {
     let theme = ui.theme.clone();
+    let action_prefix = format!("mygames.cact.{}", record.key.product_id);
     let installed = record.install_state == InstallState::Installed;
     ui.canvas.fill_round_rect(rect, 14.0, theme.surface);
     let art = Rect::new(rect.x, rect.y, rect.w, art_h);
@@ -833,61 +864,101 @@ fn draw_card(
     let actions = row_actions(record, linked, has_update);
     let _ = installed;
     let actions_y = rect.y + art_h + 57.0;
-    let menu_w = 32.0;
-    let menu_rect = Rect::new(rect.right() - 12.0 - menu_w, actions_y, menu_w, 32.0);
-    let actions_limit = menu_rect.x - 6.0;
-    let mut ax = rect.x + 12.0;
+    let flow = card_action_rows(ui, (rect.w - 24.0).max(20.0), &actions, has_update);
     let mut action: Option<RowAction> = None;
-    for (index, kind) in actions.iter().enumerate() {
-        let w = action_width(ui, kind);
-        if ax + w > actions_limit {
-            continue;
+    for (row_index, row_items) in flow.iter().enumerate() {
+        let row_y = actions_y + row_index as f32 * 38.0;
+        let mut ax = rect.x + 12.0;
+        for item in row_items {
+            match item {
+                Some(index) => {
+                    let kind = &actions[*index];
+                    let w = action_width(ui, kind, has_update);
+                    let btn_rect = Rect::new(ax, row_y, w, 32.0);
+                    let aid = format!("{action_prefix}.b{index}");
+                    if draw_action_button(ui, &aid, btn_rect, kind, has_update) {
+                        action = Some(action_from_kind(kind, record));
+                    }
+                    ax += w + 6.0;
+                }
+                None => {
+                    let menu_rect = Rect::new(ax, row_y, 32.0, 32.0);
+                    let hovered = ui.hovered(menu_rect);
+                    if hovered {
+                        ui.canvas
+                            .fill_round_rect(menu_rect, 8.0, theme.surface_hover);
+                    }
+                    ui.text_mid(
+                        menu_rect,
+                        "···",
+                        15.0,
+                        Weight::Bold,
+                        if hovered {
+                            theme.text
+                        } else {
+                            theme.text_faint
+                        },
+                    );
+                    if ui.click_region(&format!("{action_prefix}.menu"), menu_rect) {
+                        action = Some(RowAction::Menu(record.key.clone()));
+                    }
+                    ax += 38.0;
+                }
+            }
         }
-        let btn_rect = Rect::new(ax, actions_y, w, 32.0);
-        let aid = format!("{action_prefix}.b{index}");
-        if draw_action_button(ui, &aid, btn_rect, kind) {
-            action = Some(action_from_kind(kind, record));
-        }
-        ax += w + 6.0;
-    }
-    let hovered = ui.hovered(menu_rect);
-    if hovered {
-        ui.canvas
-            .fill_round_rect(menu_rect, 8.0, theme.surface_hover);
-    }
-    ui.text_mid(
-        menu_rect,
-        "···",
-        15.0,
-        Weight::Bold,
-        if hovered {
-            theme.text
-        } else {
-            theme.text_faint
-        },
-    );
-    if ui.click_region(&format!("{action_prefix}.menu"), menu_rect) {
-        action = Some(RowAction::Menu(record.key.clone()));
-    }
-    // Seuls l'art, le titre et la ligne d'infos ouvrent la fiche : la bande
-    // d'actions garde ses propres zones cliquables.
-    let top_zone = Rect::new(rect.x, rect.y, rect.w, art_h + 50.0);
-    if action.is_none() && ui.click_region(id, top_zone) {
-        action = Some(RowAction::Open(record.clone()));
     }
     action
 }
 
+/// Répartit les actions d'une carte sur plusieurs lignes comme le
+/// `flex-wrap` Tauri, menu `···` compris.
+fn card_action_rows(
+    ui: &Ui,
+    max_w: f32,
+    actions: &[ActionKind],
+    has_update: bool,
+) -> Vec<Vec<Option<usize>>> {
+    let mut rows: Vec<Vec<Option<usize>>> = vec![Vec::new()];
+    let mut x = 0.0;
+    for (index, kind) in actions.iter().enumerate() {
+        let w = action_width(ui, kind, has_update);
+        if x > 0.0 && x + w > max_w {
+            rows.push(Vec::new());
+            x = 0.0;
+        }
+        if let Some(row) = rows.last_mut() {
+            row.push(Some(index));
+        }
+        x += w + 6.0;
+    }
+    if x > 0.0 && x + 32.0 > max_w {
+        rows.push(Vec::new());
+    }
+    if let Some(row) = rows.last_mut() {
+        row.push(None);
+    }
+    rows
+}
+
+fn card_info_height(
+    ui: &Ui,
+    card_w: f32,
+    record: &ProviderGame,
+    linked: bool,
+    has_update: bool,
+) -> f32 {
+    let actions = row_actions(record, linked, has_update);
+    let rows = card_action_rows(ui, (card_w - 24.0).max(20.0), &actions, has_update).len() as f32;
+    57.0 + rows * 32.0 + (rows - 1.0) * 6.0 + 15.0
+}
+
 enum ActionKind {
     Play(String),
-    Detail,
     Adopt,
-    Store,
     Install(ProviderGameKey),
     Update(ProviderGameKey),
     Repair(ProviderGameKey),
     Uninstall(ProviderGameKey),
-    Cancel(ProviderGameKey),
 }
 
 fn row_actions(record: &ProviderGame, linked: bool, has_update: bool) -> Vec<ActionKind> {
@@ -901,7 +972,6 @@ fn row_actions(record: &ProviderGame, linked: bool, has_update: bool) -> Vec<Act
                 actions.push(ActionKind::Play(
                     record.quark_game_id.clone().unwrap_or_default(),
                 ));
-                actions.push(ActionKind::Detail);
             } else {
                 actions.push(ActionKind::Adopt);
             }
@@ -914,90 +984,91 @@ fn row_actions(record: &ProviderGame, linked: bool, has_update: bool) -> Vec<Act
         InstallState::Queued
         | InstallState::Installing
         | InstallState::Updating
-        | InstallState::Repairing => {
-            vec![ActionKind::Cancel(record.key.clone())]
-        }
-        _ => vec![ActionKind::Install(record.key.clone()), ActionKind::Store],
+        | InstallState::Repairing => Vec::new(),
+        _ => vec![ActionKind::Install(record.key.clone())],
     }
 }
 
 fn action_label(kind: &ActionKind) -> &'static str {
     match kind {
         ActionKind::Play(_) => tr("pv.open"),
-        ActionKind::Detail => tr("mygames.details"),
         ActionKind::Adopt => tr("pv.adopt"),
-        ActionKind::Store => tr("mygames.store"),
         ActionKind::Install(_) => tr("pv.install"),
         ActionKind::Update(_) => tr("pv.update"),
         ActionKind::Repair(_) => tr("pv.repair"),
         ActionKind::Uninstall(_) => tr("pv.uninstall"),
-        ActionKind::Cancel(_) => tr("pv.cancel"),
     }
 }
 
-fn action_style(kind: &ActionKind) -> ButtonStyle {
+fn action_style(kind: &ActionKind, has_update: bool) -> ButtonStyle {
     match kind {
-        ActionKind::Play(_)
-        | ActionKind::Adopt
-        | ActionKind::Install(_)
-        | ActionKind::Update(_) => ButtonStyle::Light,
-        ActionKind::Uninstall(_) => ButtonStyle::Danger,
-        ActionKind::Detail | ActionKind::Store | ActionKind::Repair(_) | ActionKind::Cancel(_) => {
-            ButtonStyle::Secondary
+        ActionKind::Install(_) | ActionKind::Update(_) => ButtonStyle::Light,
+        ActionKind::Play(_) | ActionKind::Adopt => {
+            if has_update {
+                ButtonStyle::Secondary
+            } else {
+                ButtonStyle::Light
+            }
         }
+        ActionKind::Repair(_) | ActionKind::Uninstall(_) => ButtonStyle::Secondary,
     }
 }
 
-fn action_icon(kind: &ActionKind) -> Option<Icon> {
-    match kind {
-        ActionKind::Store => Some(Icon::External),
-        ActionKind::Install(_) | ActionKind::Update(_) => Some(Icon::Download),
-        ActionKind::Repair(_) => Some(Icon::Refresh),
-        ActionKind::Uninstall(_) => Some(Icon::Trash),
-        ActionKind::Cancel(_) => Some(Icon::Close),
-        _ => None,
-    }
-}
-
-fn action_width(ui: &Ui, kind: &ActionKind) -> f32 {
-    let style = action_style(kind);
+fn action_width(ui: &Ui, kind: &ActionKind, has_update: bool) -> f32 {
+    let style = action_style(kind, has_update);
     let label = action_label(kind);
     let weight = if style == ButtonStyle::Light {
         Weight::Bold
     } else {
         Weight::Medium
     };
-    let text_w = ui.measure(label, 14.0, weight);
-    let icon_w = if action_icon(kind).is_some() {
-        17.0 + 8.0
-    } else {
-        0.0
-    };
-    (text_w + icon_w + 28.0).ceil()
+    (ui.measure(label, 14.0, weight) + 28.0).ceil()
 }
 
-fn draw_action_button(ui: &mut Ui, id: &str, rect: Rect, kind: &ActionKind) -> bool {
-    let label = action_label(kind);
-    let style = action_style(kind);
-    if let Some(icon_kind) = action_icon(kind) {
-        ui.button_icon(id, rect, icon_kind, label, style)
-    } else {
-        ui.button(id, rect, label, style)
-    }
+fn draw_action_button(
+    ui: &mut Ui,
+    id: &str,
+    rect: Rect,
+    kind: &ActionKind,
+    has_update: bool,
+) -> bool {
+    ui.button(id, rect, action_label(kind), action_style(kind, has_update))
 }
 
 fn action_from_kind(kind: &ActionKind, record: &ProviderGame) -> RowAction {
     match kind {
         ActionKind::Play(game_id) => RowAction::Play(game_id.clone()),
-        ActionKind::Detail => RowAction::Open(record.clone()),
         ActionKind::Adopt => RowAction::Adopt(record.key.clone()),
-        ActionKind::Store => RowAction::Store(record.clone()),
         ActionKind::Install(key) => RowAction::Primary(key.clone()),
         ActionKind::Update(key) => RowAction::Update(key.clone()),
         ActionKind::Repair(key) => RowAction::Repair(key.clone()),
         ActionKind::Uninstall(key) => RowAction::Uninstall(key.clone()),
-        ActionKind::Cancel(key) => RowAction::Cancel(key.clone()),
     }
+}
+
+/// Bouton « Charger plus » pleine largeur (`.pvmore` Tauri).
+fn draw_more_button(ui: &mut Ui, rect: Rect, label: &str) -> bool {
+    let theme = ui.theme.clone();
+    let hovered = ui.hovered(rect);
+    ui.canvas.fill_round_rect(rect, 12.0, theme.surface);
+    ui.canvas.stroke_round_rect(
+        rect.inset(0.5),
+        12.0,
+        1.0,
+        if hovered { theme.accent } else { theme.border },
+    );
+    ui.text_mid(
+        rect,
+        label,
+        13.0,
+        Weight::Regular,
+        if hovered {
+            theme.text
+        } else {
+            theme.text_faint
+        },
+    );
+    ui.click_region("mygames.more", rect)
 }
 
 fn button_icon_width(ui: &Ui, label: &str, style: ButtonStyle) -> f32 {
@@ -1049,18 +1120,6 @@ fn provider_accent(theme: &Theme, provider: Provider) -> Color {
 
 fn backend_provider_label(provider: Provider) -> &'static str {
     crate::backend::provider_label(provider)
-}
-
-fn provider_store_url(record: &ProviderGame) -> String {
-    match record.key.provider {
-        Provider::Steam => format!(
-            "https://store.steampowered.com/app/{}/",
-            record.key.product_id
-        ),
-        Provider::Epic => "https://store.epicgames.com/".to_string(),
-        Provider::Gog => "https://www.gog.com/".to_string(),
-        Provider::Itch => "https://itch.io/".to_string(),
-    }
 }
 
 fn compare_titles(a: &ProviderGame, b: &ProviderGame) -> std::cmp::Ordering {

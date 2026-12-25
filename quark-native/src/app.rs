@@ -92,8 +92,8 @@ pub enum SettingsTab {
 impl SettingsTab {
     pub const ALL: [SettingsTab; 10] = [
         SettingsTab::General,
-        SettingsTab::InGame,
         SettingsTab::Defaults,
+        SettingsTab::InGame,
         SettingsTab::Artwork,
         SettingsTab::Saves,
         SettingsTab::Stores,
@@ -121,6 +121,8 @@ impl SettingsTab {
 
 /// Délais des tâches de démarrage, comme l'ancienne interface Tauri.
 pub const STARTUP_IDS_DELAY: Duration = Duration::from_millis(2500);
+/// Nombre de jeux de boutique affichés avant « Charger plus » (PV_PAGE Tauri).
+pub const MYGAMES_PAGE: usize = 24;
 pub const STARTUP_ARTWORK_DELAY: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -139,9 +141,10 @@ pub enum GameTab {
 }
 
 impl GameTab {
-    /// Même ordre que les onglets de l'ancienne fiche Tauri ; l'onglet
-    /// Sauvegardes (propre à la version native) s'intercale avant les mods.
-    pub const ALL: [GameTab; 11] = [
+    /// Mêmes onglets et même ordre que la fiche Tauri. L'onglet Sauvegardes
+    /// interne reste rendu par le mode capture, mais le panneau est intégré
+    /// à l'onglet Lancement comme dans Tauri.
+    pub const ALL: [GameTab; 10] = [
         GameTab::Overview,
         GameTab::Media,
         GameTab::Shots,
@@ -151,19 +154,18 @@ impl GameTab {
         GameTab::Notes,
         GameTab::Launch,
         GameTab::Log,
-        GameTab::Saves,
         GameTab::Mods,
     ];
 
     pub fn label(self) -> &'static str {
         tr(match self {
-            GameTab::Overview => "tab.overview",
-            GameTab::Media => "tab.media",
-            GameTab::Activity => "tab.activity",
+            GameTab::Overview => "x.overview",
+            GameTab::Media => "x.media",
+            GameTab::Activity => "x.hist",
             GameTab::Notes => "tab.notes",
             GameTab::Launch => "tab.launch",
             GameTab::Log => "tab.log",
-            GameTab::News => "news.title",
+            GameTab::News => "x.news",
             GameTab::Saves => "gs.savesTab",
             GameTab::Achievements => "x.ach",
             GameTab::Shots => "x.shots",
@@ -701,6 +703,10 @@ pub enum ConfirmAction {
     ImportMigrationBundle,
     RemoveOrphanPrefix(String),
     ClearGameCache(String),
+    DeleteShot {
+        game_id: String,
+        path: PathBuf,
+    },
     Quit,
 }
 
@@ -872,6 +878,7 @@ pub enum Modal {
     BackupPicker(PickTarget),
     SavePath(SavePathState),
     WebSearch(SiteSearchState),
+    ShotLightbox(String),
 }
 
 // ---------------------------------------------------------------------------
@@ -901,6 +908,7 @@ pub struct DetailState {
     pub shots: Option<Vec<Shot>>,
     pub shots_loading: bool,
     pub shots_capturing: bool,
+    pub shot_page: usize,
     pub mod_updates: Option<Result<quark::mods::ModUpdateReport, String>>,
     pub mod_updates_loading: bool,
     pub media: Option<Result<extra_metadata::MediaData, String>>,
@@ -953,6 +961,7 @@ impl DetailState {
             shots: None,
             shots_loading: false,
             shots_capturing: false,
+            shot_page: 0,
             mod_updates: None,
             mod_updates_loading: false,
             media: None,
@@ -1087,6 +1096,7 @@ pub struct App {
     /// Bits 0..=2 : Epic, GOG, itch.io (0 = tous les fournisseurs).
     pub mygames_providers: u8,
     pub mygames_sort: MyGamesSort,
+    pub mygames_shown: usize,
     pub scroll_mygames: f32,
     pub sync_pending: usize,
     pub sync_errors: Vec<String>,
@@ -1327,6 +1337,7 @@ impl App {
             mygames_query: String::new(),
             mygames_providers: 0,
             mygames_sort: MyGamesSort::Title,
+            mygames_shown: MYGAMES_PAGE,
             scroll_mygames: 0.0,
             sync_pending: 0,
             sync_errors: Vec::new(),
@@ -1849,7 +1860,7 @@ impl App {
                     }
                 }
             }
-            GameTab::Saves => {
+            GameTab::Launch | GameTab::Saves => {
                 let already = self
                     .detail
                     .as_ref()
@@ -2199,37 +2210,15 @@ impl App {
             .update_mod(game_id, game, nexus_key, mod_id.to_string());
     }
 
-    pub fn take_screenshot(&mut self) {
-        if self.demo {
-            self.toast(tr("toast.demoDisabled"), false);
-            return;
-        }
-        let Some(detail) = self.detail.as_mut() else {
-            return;
-        };
-        if detail.shots_capturing {
-            return;
-        }
-        detail.shots_capturing = true;
-        let game_id = detail.game_id.clone();
-        self.jobs.capture_shot(game_id);
-    }
-
     pub fn open_shot(&self, shot: &Shot) {
         open_external(&shot.path.display().to_string());
     }
 
-    pub fn open_shot_folder(&mut self) {
-        if self.demo {
-            self.toast(tr("toast.demoDisabled"), false);
+    pub fn open_shot_lightbox(&mut self, source: String) {
+        if source.trim().is_empty() {
             return;
         }
-        let Some(detail) = self.detail.as_ref() else {
-            return;
-        };
-        let dir = crate::shots::game_dir(&detail.game_id);
-        let _ = std::fs::create_dir_all(&dir);
-        open_external(&dir.display().to_string());
+        self.modal = Some(Modal::ShotLightbox(source));
     }
 
     pub fn open_provider_login(&mut self, provider: Provider) {
@@ -3321,6 +3310,20 @@ impl App {
             ConfirmAction::ImportMigrationBundle => {}
             ConfirmAction::RemoveOrphanPrefix(path) => self.remove_orphan_prefix(&path),
             ConfirmAction::ClearGameCache(game_id) => self.clear_game_cache(&game_id),
+            ConfirmAction::DeleteShot { game_id, path } => match std::fs::remove_file(&path) {
+                Ok(()) => {
+                    if let Some(detail) = self.detail.as_mut()
+                        && detail.game_id == game_id
+                        && let Some(list) = detail.shots.as_mut()
+                    {
+                        list.retain(|shot| shot.path != path);
+                    }
+                    self.toast(tr("shots.deleted"), false);
+                }
+                Err(error) => {
+                    self.toast(format!("{} : {error}", tr("toast.error")), true);
+                }
+            },
             ConfirmAction::StopGame(id) => self.stop_game(&id),
             ConfirmAction::RemoveProvider(key) => {
                 let record = self
@@ -5123,7 +5126,6 @@ mod tests {
                 GameTab::Notes,
                 GameTab::Launch,
                 GameTab::Log,
-                GameTab::Saves,
                 GameTab::Mods,
             ]
         );

@@ -2234,7 +2234,9 @@ impl Ui {
                 *scroll = t * max_scroll;
             }
         } else if hovered && self.frame.wheel != 0.0 && max_scroll > 0.0 {
-            *scroll = (*scroll - self.frame.wheel * 56.0).clamp(0.0, max_scroll);
+            // Un cran de molette fait défiler environ 112 px, comme le
+            // défilement de page Tauri (au lieu de 56 px auparavant).
+            *scroll = (*scroll - self.frame.wheel * 112.0).clamp(0.0, max_scroll);
             self.frame.wheel = 0.0;
         } else if hovered && self.frame.wheel != 0.0 {
             // Même sans défilement possible, la molette ne doit pas fuir vers
@@ -2310,6 +2312,30 @@ impl Ui {
     /// Renvoie vrai si l'image est prête (sinon le titre texte sert de repli).
     pub fn logo(&mut self, rect: Rect, source: Option<&str>) -> bool {
         source.is_some_and(|source| draw_fit(&mut self.images, &mut self.canvas, rect, source))
+    }
+
+    /// Dessine une image entière, centrée dans `rect` (mode « contain »).
+    /// Renvoie faux tant que l'image n'est pas prête.
+    pub fn image_contain(&mut self, rect: Rect, source: &str) -> bool {
+        let Some(pixmap) = self.images.image_for(source) else {
+            return false;
+        };
+        let iw = pixmap.width() as f32;
+        let ih = pixmap.height() as f32;
+        if iw <= 0.0 || ih <= 0.0 || rect.w <= 1.0 || rect.h <= 1.0 {
+            return false;
+        }
+        let scale = (rect.w / iw).min(rect.h / ih);
+        let w = iw * scale;
+        let h = ih * scale;
+        let target = Rect::new(
+            rect.x + (rect.w - w) * 0.5,
+            rect.y + (rect.h - h) * 0.5,
+            w,
+            h,
+        );
+        self.canvas.draw_image(target, &pixmap, 0.0, 1.0);
+        true
     }
 
     // -----------------------------------------------------------------------

@@ -219,16 +219,25 @@ CSS applies only the main theme colour variables (`--bg`, `--panel`,
 or `body`, as hex values; other rules and tokens are stored but ignored (no
 web engine). The screenshot shortcut is
 global on X11 (root-window grab) and works only while Quark is focused on
-Wayland. Trailers play inline in Tauri (HLS); here MP4/WebM trailers open in
-the system video player and the others on their Steam/RAWG page. Named launch
-profiles have no interface in either version; their config field is preserved
-untouched.
+Wayland. Detail tabs follow Tauri (overview, media, screenshots, achievements,
+news, history, notes, launch with saves inside, log, mods). Trailers play
+inline in Tauri (HLS); here MP4/WebM trailers open in the system video player
+and other trailers on their Steam/RAWG page. Screenshots open in an in-app
+lightbox like Tauri (the external button opens the system image viewer). The
+top bar Wine button opens
+Downloads scrolled to the Proton section instead of Tauri's Proton manager
+modal. Named launch profiles have no interface in either version; their
+config field is preserved untouched.
 
 Memory (release binary, this environment): offscreen demo render peak RSS
 (`ru_maxrss`, 1440×900, Steam demo artwork loaded, five runs per view) is
 74.1 MB for Settings, 85.6 MB for the Store, 88.6 MB for Home, 97.3 MB for a
 game detail page and 97.4 MB for the Media tab. The old Tauri app measured
 405–413 MB idle RSS in CI (WebKitGTK included, limit 450 MB): about 310–340 MB
-less, roughly 77–81 % saved. Windowed idle RSS was not measured here (no
-display server); it includes window buffers and should stay close to these
-values.
+less, roughly 77–81 % saved. A windowed X11 release run (demo mode, 1440×900)
+measured 74.4 MB RSS and at most 1 CPU tick over 6 s at rest (≤ 0.2 %, 3 threads). Decoded
+images are capped by an LRU cache of 64 MiB across remote and local images
+(failed local lookups are capped at 512), and My games requests covers only for
+its loaded pages (24 games per page, 16 per batch). Wayland idle CPU was not
+measured here (no compositor); buffer release events no longer force a redraw,
+except one pending frame dropped because all four buffers were busy.
