@@ -1,20 +1,156 @@
-//! Paramètres : apparence, valeurs par défaut, en jeu, sauvegardes, boutiques,
-//! statistiques, disque et à propos.
+//! Paramètres : chrome Tauri (barre latérale à icônes, cartes) et dix onglets :
+//! général, en jeu, valeurs par défaut, illustrations, sauvegardes, boutiques,
+//! extensions, statistiques, disque et à propos.
 
-use super::{card, icon, pill, section_title, tracked_text};
-use crate::app::{App, SettingsTab, UpdateState, copy_text, human_secs, open_external};
+use super::icon;
+use crate::app::{
+    App, PickPurpose, PickTarget, SettingsTab, UpdateState, copy_text, detail_tab_label_key,
+    human_secs,
+};
 use crate::gfx::{Color, Rect};
 use crate::i18n::{code, from_code, languages, tf, tr};
-use crate::icons::{Icon, draw_brand};
+use crate::icons::Icon;
 use crate::text::Weight;
-use crate::theme::theme_ids;
-use crate::ui::{ButtonStyle, Ui};
-use quark::config::{self, StartPage};
+use crate::theme::{Theme, theme_ids};
+use crate::ui::{ButtonStyle, FieldStyle, Ui};
+use quark::config::{
+    self, BackupFrequency, BackupScope, DeckMode, DetailTab, HomeSort, StartPage, UiLanguage,
+    ViewMode,
+};
 use quark::diagnostics::DoctorReport;
 use quark::providers::model::Provider;
 use quark::providers::tools::ManagedToolId;
 
-const CTL_W: f32 = 280.0;
+const SIDEBAR_W: f32 = 230.0;
+const BODY_MAX: f32 = 812.0;
+const BODY_PAD: f32 = 36.0;
+const CARD_R: f32 = 13.0;
+const CPX: f32 = 18.0;
+const CPT: f32 = 16.0;
+const CPB: f32 = 16.0;
+const CARD_GAP: f32 = 14.0;
+const CTL_W: f32 = 290.0;
+const ROW_PAD: f32 = 11.0;
+const ROW_LABEL_H: f32 = 20.0;
+const ROW_CTL_H: f32 = 38.0;
+const HINT_SIZE: f32 = 12.5;
+const HINT_LH: f32 = 18.0;
+const SMALL_SIZE: f32 = 12.0;
+const SMALL_LH: f32 = 17.0;
+const SMALL_BTN_H: f32 = 32.0;
+
+const STEAM_LANGS: [(&str, &str); 12] = [
+    ("english", "English"),
+    ("french", "Français"),
+    ("german", "Deutsch"),
+    ("spanish", "Español"),
+    ("portuguese", "Português"),
+    ("italian", "Italiano"),
+    ("russian", "Русский"),
+    ("japanese", "日本語"),
+    ("korean", "한국어"),
+    ("schinese", "简体中文"),
+    ("polish", "Polski"),
+    ("turkish", "Türkçe"),
+];
+
+// ---------------------------------------------------------------------------
+// Onglets : icônes et mots-clés de recherche
+// ---------------------------------------------------------------------------
+
+fn tab_icon(tab: SettingsTab) -> Icon {
+    match tab {
+        SettingsTab::General => Icon::Settings,
+        SettingsTab::InGame => Icon::Play,
+        SettingsTab::Defaults => Icon::Controller,
+        SettingsTab::Artwork => Icon::Image,
+        SettingsTab::Saves => Icon::Save,
+        SettingsTab::Stores => Icon::Grid,
+        SettingsTab::Extensions => Icon::Plus,
+        SettingsTab::Stats => Icon::Clock,
+        SettingsTab::Disk => Icon::Trash,
+        SettingsTab::About => Icon::Info,
+    }
+}
+
+fn tab_keywords(tab: SettingsTab) -> &'static str {
+    match tab {
+        SettingsTab::General => {
+            "langue language interface thème theme apparence appearance démarrage startup \
+             bibliothèque library affichage layout liste grille vignettes tile largeur accueil \
+             home carrousel carousel tri sort fiche game page onglet onglets tabs défaut default \
+             débogage debugging debug système system connexion login autostart css personnalisé \
+             deck console big picture zone notification tray proton capture screenshot"
+        }
+        SettingsTab::InGame => {
+            "fps overlay compteur counter position taille police font couleur color touche key \
+             notifications notifier notification sauvegarde save session cloud installation"
+        }
+        SettingsTab::Defaults => {
+            "valeurs défaut defaults préfixe prefix proton dossier installation installer \
+             arguments runtime anti-triche anticheat onglets tabs options gamemode mangohud \
+             prime gamescope fsr hdr vrr wrapper script journal log umu variables env runtimes"
+        }
+        SettingsTab::Artwork => {
+            "illustrations artwork sources steamgriddb sgdb rawg igdb clés keys api langue \
+             métadonnées metadata pays country boutique store cache dossier folder"
+        }
+        SettingsTab::Saves => {
+            "sauvegardes saves ludusavi dossier racine root profils profiles exporter importer \
+             export import planifiée scheduled backup auto_backup instantanés snapshots restauration restore migration"
+        }
+        SettingsTab::Stores => {
+            "boutiques outils stores tools comptes accounts epic gog itch synchronisation sync \
+             gogdl ludusavi steam importer import mods nexus proton overlay creds clé itch test"
+        }
+        SettingsTab::Extensions => {
+            "extensions sites manifeste url ajouter add importer import tester test"
+        }
+        SettingsTab::Stats => {
+            "statistiques statistics vue overview temps playtime semaine week série streak \
+             wrapped joués most played"
+        }
+        SettingsTab::Disk => {
+            "disque disk espace space analyser analyze recalculer entretien maintenance orphelins orphans caches doublons duplicates"
+        }
+        SettingsTab::About => {
+            "à propos about version configuration données data diagnostic mises à jour updates \
+             github problèmes issues technologie technology crédits santé health dépendances sysdeps \
+             guide recharger reload mémoire memory diagnostic"
+        }
+    }
+}
+
+/// Clé de recherche : minuscules et accents latins retirés pour que
+/// « demarrage » trouve « Démarrage ».
+fn search_key(text: &str) -> String {
+    text.to_lowercase()
+        .chars()
+        .map(|c| match c {
+            'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' => 'a',
+            'ç' => 'c',
+            'è' | 'é' | 'ê' | 'ë' => 'e',
+            'ì' | 'í' | 'î' | 'ï' => 'i',
+            'ñ' => 'n',
+            'ò' | 'ó' | 'ô' | 'õ' | 'ö' => 'o',
+            'ù' | 'ú' | 'û' | 'ü' => 'u',
+            'ý' | 'ÿ' => 'y',
+            'ё' => 'е',
+            other => other,
+        })
+        .collect()
+}
+
+fn tab_matches(tab: SettingsTab, needle: &str) -> bool {
+    let hay = search_key(&format!("{} {}", tab.label(), tab_keywords(tab)));
+    needle
+        .split_whitespace()
+        .all(|token| hay.contains(&search_key(token)))
+}
+
+// ---------------------------------------------------------------------------
+// Point d'entrée
+// ---------------------------------------------------------------------------
 
 pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
     let theme = ui.theme.clone();
@@ -22,90 +158,176 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
         app.ensure_proton();
     }
 
-    // Navigation latérale : recherche puis onglets, sans icône, comme Tauri.
-    let list_x = area.x + 20.0;
-    let list_w = 212.0;
-    let search_y = area.y + 22.0;
-    ui.field(
+    // -----------------------------------------------------------------------
+    // Barre latérale : recherche puis onglets avec icônes
+    // -----------------------------------------------------------------------
+    ui.canvas.fill_rect(
+        Rect::new(area.x, area.y, SIDEBAR_W, area.h),
+        theme.panel.mix(Color::rgb(6, 11, 18), 0.14),
+    );
+    ui.canvas.line(
+        area.x + SIDEBAR_W - 0.5,
+        area.y,
+        area.x + SIDEBAR_W - 0.5,
+        area.bottom(),
+        1.0,
+        theme.border,
+    );
+    let sx = area.x + 11.0;
+    let sw = SIDEBAR_W - 22.0;
+    let search_y = area.y + 18.0;
+    ui.field_styled(
         "settings.search",
-        Rect::new(list_x, search_y, list_w, 38.0),
+        Rect::new(sx, search_y, sw, 36.0),
         &mut app.settings_search,
         tr("settings.searchPlaceholder"),
+        FieldStyle {
+            icon: Some(Icon::Search),
+            mono: false,
+            multiline: false,
+        },
     );
-    let query = app.settings_search.trim().to_lowercase();
-    let mut ty = search_y + 52.0;
-    let mut any_tab = false;
-    for tab in SettingsTab::ALL {
-        let label = tab.label();
-        if !query.is_empty() && !label.to_lowercase().contains(&query) {
-            continue;
+    if !app.settings_search.is_empty() {
+        let clear_rect = Rect::new(sx + sw - 27.0, search_y + 7.0, 22.0, 22.0);
+        let hovered = ui.hovered(clear_rect);
+        if hovered {
+            ui.canvas.fill_circle(
+                clear_rect.center_x(),
+                clear_rect.center_y(),
+                10.0,
+                theme.surface_hover,
+            );
         }
-        any_tab = true;
-        let rect = Rect::new(list_x, ty, list_w, 38.0);
-        let active = tab == app.settings_tab;
+        icon(
+            ui,
+            Rect::new(clear_rect.x + 4.0, clear_rect.y + 4.0, 14.0, 14.0),
+            Icon::Close,
+            if hovered { theme.text } else { theme.text_dim },
+        );
+        if ui.click_region("settings.search.clear", clear_rect) {
+            app.settings_search.clear();
+        }
+    }
+    let query = search_key(app.settings_search.trim());
+    let hits: Vec<SettingsTab> = if query.is_empty() {
+        Vec::new()
+    } else {
+        SettingsTab::ALL
+            .into_iter()
+            .filter(|tab| tab_matches(*tab, &query))
+            .collect()
+    };
+    if !query.is_empty()
+        && !hits.contains(&app.settings_tab)
+        && let Some(first) = hits.first()
+    {
+        app.set_settings_tab(*first);
+    }
+    let active_tab = app.settings_tab;
+    let no_hits = !query.is_empty() && hits.is_empty();
+    let mut ty = search_y + 36.0 + 14.0;
+    for tab in SettingsTab::ALL {
+        let rect = Rect::new(sx, ty, sw, 38.0);
+        let active = tab == active_tab;
+        let hit = hits.contains(&tab);
         let hovered = ui.hovered(rect);
         if active {
-            ui.canvas.fill_round_rect(rect, 10.0, theme.row_selected);
+            ui.canvas
+                .fill_round_rect(rect, 10.0, theme.surface.mix(theme.accent, 0.14));
+            ui.canvas.stroke_round_rect(
+                rect.inset(0.5),
+                10.0,
+                1.0,
+                theme.border.mix(theme.accent, 0.38),
+            );
+        } else if hit {
+            ui.canvas
+                .fill_round_rect(rect, 10.0, theme.surface.mix(theme.accent, 0.08));
+            ui.canvas.stroke_round_rect(
+                rect.inset(0.5),
+                10.0,
+                1.0,
+                theme.border.mix(theme.accent, 0.30),
+            );
         } else if hovered {
             ui.canvas.fill_round_rect(rect, 10.0, theme.surface);
         }
-        ui.text_left(
-            Rect::new(rect.x + 12.0, rect.y, rect.w - 20.0, rect.h),
-            0.0,
-            label,
-            13.0,
-            if active { Weight::Bold } else { Weight::Medium },
-            if active { theme.text } else { theme.text_dim },
+        let fg = if active || hit || hovered {
+            theme.text
+        } else {
+            theme.text_dim
+        };
+        let icon_color = if active {
+            theme.accent
+        } else if hit {
+            theme.accent.mix(theme.text_dim, 0.45)
+        } else {
+            fg
+        };
+        icon(
+            ui,
+            Rect::new(rect.x + 11.0, rect.center_y() - 8.0, 16.0, 16.0),
+            tab_icon(tab),
+            icon_color,
         );
-        if ui.click_region(&format!("settings.tab.click.{label}"), rect) {
+        ui.text_left(
+            Rect::new(rect.x + 36.0, rect.y, rect.w - 44.0, rect.h),
+            0.0,
+            tab.label(),
+            12.5,
+            Weight::Medium,
+            fg,
+        );
+        if ui.click_region(&format!("settings.tab.{}", tab.label()), rect) {
             app.set_settings_tab(tab);
         }
         ty += 42.0;
     }
-    if !any_tab {
-        ui.text_left(
-            Rect::new(list_x + 12.0, ty, list_w - 24.0, 24.0),
-            0.0,
-            tr("settings.searchEmpty"),
-            12.0,
-            Weight::Regular,
-            theme.text_faint,
-        );
-    }
 
-    // Contenu : titre de l'onglet puis corps.
-    let content_x = list_x + list_w + 26.0;
-    let content_w = (area.right() - 24.0 - content_x).max(200.0);
+    // -----------------------------------------------------------------------
+    // Contenu : en-tête (icône + titre) puis onglet
+    // -----------------------------------------------------------------------
+    let content_x = area.x + SIDEBAR_W + BODY_PAD;
+    let content_w = BODY_MAX.min((area.right() - BODY_PAD - content_x).max(260.0));
+    let header_top = area.y + 28.0;
+    icon(
+        ui,
+        Rect::new(content_x, header_top, 22.0, 22.0),
+        tab_icon(active_tab),
+        theme.accent,
+    );
     ui.text(
-        app.settings_tab.label(),
-        content_x,
-        area.y + 22.0,
-        22.0,
+        active_tab.label(),
+        content_x + 32.0,
+        header_top - 2.0,
+        26.0,
         Weight::Bold,
         theme.text,
     );
+    let body_y = header_top + 54.0;
     let body = Rect::new(
         content_x,
-        area.y + 22.0 + 46.0,
+        body_y,
         content_w,
-        (area.bottom() - area.y - 22.0 - 46.0 - 8.0).max(100.0),
+        (area.bottom() - body_y - 12.0).max(80.0),
     );
+    if no_hits {
+        ui.text(
+            tr("settings.searchEmpty"),
+            body.x,
+            body.y + 24.0,
+            13.0,
+            Weight::Regular,
+            theme.text_faint,
+        );
+        return;
+    }
 
-    match app.settings_tab {
-        SettingsTab::General
-        | SettingsTab::Defaults
-        | SettingsTab::InGame
-        | SettingsTab::Artwork => {
-            card(ui, body, 16.0);
-            let inner = Rect::new(body.x + 18.0, body.y + 12.0, body.w - 36.0, body.h - 22.0);
-            match app.settings_tab {
-                SettingsTab::General => tab_general(ui, app, inner),
-                SettingsTab::Defaults => tab_defaults(ui, app, inner),
-                SettingsTab::InGame => tab_ingame(ui, app, inner),
-                SettingsTab::Artwork => tab_artwork(ui, app, inner),
-                _ => {}
-            }
-        }
+    match active_tab {
+        SettingsTab::General => tab_general(ui, app, body),
+        SettingsTab::InGame => tab_ingame(ui, app, body),
+        SettingsTab::Defaults => tab_defaults(ui, app, body),
+        SettingsTab::Artwork => tab_artwork(ui, app, body),
         SettingsTab::Saves => tab_saves(ui, app, body),
         SettingsTab::Stores => tab_stores(ui, app, body),
         SettingsTab::Extensions => tab_extensions(ui, app, body),
@@ -115,60 +337,122 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
     }
 }
 
-fn group_caption(ui: &mut Ui, x: f32, y: f32, label: &str) {
-    let theme = ui.theme.clone();
-    let upper = label.to_uppercase();
-    tracked_text(
-        ui,
-        &upper,
-        x,
-        y + 4.0,
-        10.5,
-        Weight::Bold,
-        theme.text_faint,
-        0.9,
-    );
+// ---------------------------------------------------------------------------
+// Aides de mise en page
+// ---------------------------------------------------------------------------
+
+fn inner_w(card_w: f32) -> f32 {
+    (card_w - 2.0 * CPX).max(80.0)
 }
 
-// ---------------------------------------------------------------------------
-// Lignes de réglage
-// ---------------------------------------------------------------------------
+fn row_text_w(card_w: f32) -> f32 {
+    (card_w - 2.0 * CPX - CTL_W - 24.0).max(120.0)
+}
 
-fn hint_height(ui: &Ui, hint: &str, text_w: f32) -> f32 {
-    if hint.is_empty() {
+fn hint_text_h(ui: &Ui, text: &str, width: f32) -> f32 {
+    if text.trim().is_empty() {
         0.0
     } else {
         ui.text
-            .paragraph_height(hint, text_w.max(120.0), 11.5, Weight::Regular, 17.0)
+            .paragraph_height(text, width.max(40.0), HINT_SIZE, Weight::Regular, HINT_LH)
     }
 }
 
-fn row_h(ui: &Ui, hint: &str, width: f32) -> f32 {
-    (hint_height(ui, hint, width - CTL_W - 24.0) + 36.0).max(58.0)
+fn small_h(ui: &Ui, text: &str, width: f32) -> f32 {
+    if text.trim().is_empty() {
+        0.0
+    } else {
+        ui.text
+            .paragraph_height(text, width.max(40.0), SMALL_SIZE, Weight::Regular, SMALL_LH)
+            + 2.0
+    }
 }
 
-fn row_text(ui: &mut Ui, x: f32, y: f32, width: f32, title: &str, hint: &str) {
+fn row_h(ui: &Ui, card_w: f32, hint: &str, ctl_h: f32) -> f32 {
+    let text_h = ROW_LABEL_H + small_h(ui, hint, row_text_w(card_w));
+    2.0 * ROW_PAD + text_h.max(ctl_h)
+}
+
+fn header_h(ui: &Ui, card_w: f32, hint: &str) -> f32 {
+    let hint_part = if hint.trim().is_empty() {
+        0.0
+    } else {
+        hint_text_h(ui, hint, inner_w(card_w)) + 10.0
+    };
+    CPT + 20.0 + 10.0 + hint_part
+}
+
+fn card_bg(ui: &mut Ui, x: f32, y: f32, w: f32, h: f32) {
     let theme = ui.theme.clone();
-    ui.text(title, x, y + 11.0, 13.5, Weight::Bold, theme.text);
+    let rect = Rect::new(x, y, w, h);
+    ui.canvas.fill_round_rect(rect, CARD_R, theme.surface);
+    ui.canvas
+        .stroke_round_rect(rect.inset(0.5), CARD_R, 1.0, theme.border);
+}
+
+/// Dessine le titre puis le texte d'introduction d'une carte. Renvoie l'ordonnée
+/// où commencent les lignes.
+fn card_header(ui: &mut Ui, x: f32, y: f32, w: f32, title: &str, hint: &str) -> f32 {
+    let theme = ui.theme.clone();
+    ui.text(title, x + CPX, y + CPT, 15.0, Weight::Bold, theme.text);
+    let mut ry = y + CPT + 20.0 + 10.0;
+    if !hint.is_empty() {
+        let hint_h = hint_text_h(ui, hint, inner_w(w));
+        ui.paragraph(
+            hint,
+            x + CPX,
+            ry,
+            inner_w(w),
+            HINT_SIZE,
+            Weight::Regular,
+            theme.text_faint,
+            HINT_LH,
+            0,
+        );
+        ry += hint_h + 10.0;
+    }
+    ry
+}
+
+fn row_sep(ui: &mut Ui, x: f32, y: f32, card_w: f32) {
+    let theme = ui.theme.clone();
+    ui.canvas.line(
+        x + CPX,
+        y + 0.5,
+        x + card_w - CPX,
+        y + 0.5,
+        1.0,
+        theme.border.alpha(140),
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn row_label(ui: &mut Ui, x: f32, y: f32, card_w: f32, title: &str, hint: &str, rh: f32) {
+    let theme = ui.theme.clone();
+    let tw = row_text_w(card_w);
+    let block_h = ROW_LABEL_H + small_h(ui, hint, tw);
+    let top = y + (rh - block_h) * 0.5;
+    ui.text_ellipsis(
+        Rect::new(x + CPX, top, tw, ROW_LABEL_H),
+        0.0,
+        title,
+        14.0,
+        Weight::Medium,
+        theme.text,
+    );
     if !hint.is_empty() {
         ui.paragraph(
             hint,
-            x,
-            y + 31.0,
-            (width - CTL_W - 24.0).max(120.0),
-            11.5,
+            x + CPX,
+            top + ROW_LABEL_H + 1.0,
+            tw,
+            SMALL_SIZE,
             Weight::Regular,
-            theme.text_dim,
-            17.0,
+            theme.text_faint,
+            SMALL_LH,
             0,
         );
     }
-}
-
-fn divider(ui: &mut Ui, x: f32, y: f32, width: f32) {
-    let theme = ui.theme.clone();
-    ui.canvas
-        .line(x, y + 0.5, x + width, y + 0.5, 1.0, theme.border.alpha(150));
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -176,18 +460,21 @@ fn row_toggle(
     ui: &mut Ui,
     x: f32,
     y: f32,
-    width: f32,
+    card_w: f32,
     id: &str,
     title: &str,
     hint: &str,
     value: &mut bool,
+    first: bool,
 ) -> (f32, bool) {
-    let h = row_h(ui, hint, width);
-    row_text(ui, x, y, width, title, hint);
-    let rect = Rect::new(x + width - 62.0, y + 6.0, 56.0, 36.0);
+    let rh = row_h(ui, card_w, hint, 22.0);
+    if !first {
+        row_sep(ui, x, y, card_w);
+    }
+    row_label(ui, x, y, card_w, title, hint, rh);
+    let rect = Rect::new(x + card_w - CPX - 46.0, y + (rh - 36.0) * 0.5, 46.0, 36.0);
     let changed = ui.toggle(id, rect, value);
-    divider(ui, x, y + h, width);
-    (h, changed)
+    (rh, changed)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -195,19 +482,27 @@ fn row_select(
     ui: &mut Ui,
     x: f32,
     y: f32,
-    width: f32,
+    card_w: f32,
     id: &str,
     title: &str,
     hint: &str,
     current: &str,
     options: &[(String, String)],
+    first: bool,
 ) -> (f32, Option<String>) {
-    let h = row_h(ui, hint, width);
-    row_text(ui, x, y, width, title, hint);
-    let rect = Rect::new(x + width - CTL_W, y + 12.0, CTL_W, 36.0);
+    let rh = row_h(ui, card_w, hint, ROW_CTL_H);
+    if !first {
+        row_sep(ui, x, y, card_w);
+    }
+    row_label(ui, x, y, card_w, title, hint, rh);
+    let rect = Rect::new(
+        x + card_w - CPX - CTL_W,
+        y + (rh - ROW_CTL_H) * 0.5,
+        CTL_W,
+        ROW_CTL_H,
+    );
     let changed = ui.select(id, rect, current, options);
-    divider(ui, x, y + h, width);
-    (h, changed)
+    (rh, changed)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -215,19 +510,27 @@ fn row_field(
     ui: &mut Ui,
     x: f32,
     y: f32,
-    width: f32,
+    card_w: f32,
     id: &str,
     title: &str,
     hint: &str,
     value: &mut String,
     placeholder: &str,
+    first: bool,
 ) -> (f32, bool) {
-    let h = row_h(ui, hint, width);
-    row_text(ui, x, y, width, title, hint);
-    let rect = Rect::new(x + width - CTL_W, y + 12.0, CTL_W, 36.0);
+    let rh = row_h(ui, card_w, hint, ROW_CTL_H);
+    if !first {
+        row_sep(ui, x, y, card_w);
+    }
+    row_label(ui, x, y, card_w, title, hint, rh);
+    let rect = Rect::new(
+        x + card_w - CPX - CTL_W,
+        y + (rh - ROW_CTL_H) * 0.5,
+        CTL_W,
+        ROW_CTL_H,
+    );
     let response = ui.field(id, rect, value, placeholder);
-    divider(ui, x, y + h, width);
-    (h, response.changed || response.submitted)
+    (rh, response.changed || response.submitted)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -235,7 +538,7 @@ fn row_slider(
     ui: &mut Ui,
     x: f32,
     y: f32,
-    width: f32,
+    card_w: f32,
     id: &str,
     title: &str,
     hint: &str,
@@ -244,182 +547,246 @@ fn row_slider(
     max: f32,
     step: f32,
     suffix: &str,
+    first: bool,
 ) -> (f32, bool) {
-    let h = row_h(ui, hint, width);
-    row_text(ui, x, y, width, title, hint);
+    let rh = row_h(ui, card_w, hint, 26.0);
+    if !first {
+        row_sep(ui, x, y, card_w);
+    }
+    row_label(ui, x, y, card_w, title, hint, rh);
+    let theme = ui.theme.clone();
+    let value_w = 46.0;
+    let slider_w = 190.0;
     let value_label = format!("{:.0}{suffix}", *value);
-    let label_w = 58.0;
     ui.text_right(
-        Rect::new(x + width - label_w, y + 12.0, label_w, 36.0),
+        Rect::new(
+            x + card_w - CPX - value_w,
+            y + (rh - 20.0) * 0.5,
+            value_w,
+            20.0,
+        ),
         0.0,
         &value_label,
         12.5,
-        Weight::Bold,
-        ui.theme.text,
+        Weight::Medium,
+        theme.text_dim,
     );
-    let slider_w = 204.0;
     let rect = Rect::new(
-        x + width - label_w - 8.0 - slider_w,
-        y + 12.0,
+        x + card_w - CPX - value_w - 8.0 - slider_w,
+        y + (rh - 26.0) * 0.5,
         slider_w,
-        36.0,
+        26.0,
     );
     let changed = ui.slider(id, rect, value, min, max, step);
-    divider(ui, x, y + h, width);
-    (h, changed)
+    (rh, changed)
+}
+
+fn flow_layout(
+    widths: &[f32],
+    max_w: f32,
+    gap_x: f32,
+    gap_y: f32,
+    item_h: f32,
+) -> (Vec<(f32, f32)>, f32) {
+    let mut positions = Vec::with_capacity(widths.len());
+    let mut x = 0.0_f32;
+    let mut y = 0.0_f32;
+    for width in widths {
+        if x > 0.0 && x + width > max_w {
+            x = 0.0;
+            y += item_h + gap_y;
+        }
+        positions.push((x, y));
+        x += width + gap_x;
+    }
+    let height = if widths.is_empty() { 0.0 } else { y + item_h };
+    (positions, height)
+}
+
+fn button_w(ui: &Ui, label: &str, style: ButtonStyle, icon: Option<Icon>) -> f32 {
+    let weight = if style == ButtonStyle::Light {
+        Weight::Bold
+    } else {
+        Weight::Medium
+    };
+    let text_w = ui.measure(label, 14.0, weight);
+    let icon_w = if icon.is_some() { 17.0 + 8.0 } else { 0.0 };
+    (text_w + icon_w + 32.0).ceil()
 }
 
 // ---------------------------------------------------------------------------
 // Général
 // ---------------------------------------------------------------------------
 
-fn tab_general(ui: &mut Ui, app: &mut App, area: Rect) {
-    let theme = ui.theme.clone();
-    let x = area.x;
-    let width = area.w - 10.0;
-    let themes = theme_ids();
-    let cols = 6usize;
-    let gap = 10.0;
-    let chip_w = ((width - gap * (cols as f32 - 1.0)) / cols as f32).max(96.0);
-    let chip_h = 58.0;
-    let theme_rows = themes.len().div_ceil(cols);
-    let lang_h = row_h(ui, tr("settings.languageHint"), width);
-    let start_h = row_h(ui, tr("settings.startPageHint"), width);
-    let login_h = row_h(ui, tr("settings.startLoginHint"), width);
-    let session_h = row_h(ui, tr("settings.notifySessionHint"), width);
-    let save_h = row_h(ui, tr("settings.notifySaveDoneHint"), width);
-    let debug_h = row_h(ui, tr("settings.debugHint"), width);
-    let cloud_h = row_h(ui, tr("settings.cloudSavesHint"), width);
-    let profiles_h = 132.0;
-    let content_h = 14.0
-        + 22.0
-        + lang_h
-        + 10.0
-        + theme_rows as f32 * (chip_h + 8.0)
-        + 18.0
-        + 22.0
-        + start_h
-        + 58.0
-        + 64.0
-        + 18.0
-        + 22.0
-        + 68.0
-        + 18.0
-        + 22.0
-        + login_h
-        + session_h
-        + save_h
-        + debug_h
-        + cloud_h
-        + 18.0
-        + 22.0
-        + profiles_h
-        + 16.0;
-    let top = ui.begin_scroll(
-        "settings.general",
-        area,
-        content_h,
-        &mut app.scroll_settings,
-    );
-    let mut y = top;
+struct ThemeGrid {
+    cols: usize,
+    chip_w: f32,
+    gap: f32,
+    chip_h: f32,
+    height: f32,
+}
 
-    // Langue et thème.
-    group_caption(ui, x, y, tr("settings.captionLook"));
-    y += 22.0;
-    let lang_options: Vec<(String, String)> = languages()
+fn theme_grid(w: f32) -> ThemeGrid {
+    let inner = inner_w(w);
+    let gap = 8.0;
+    let cols = (((inner + gap) / (112.0 + gap)).floor() as usize).max(1);
+    let chip_w = ((inner - gap * (cols as f32 - 1.0)) / cols as f32).max(60.0);
+    let count = theme_ids().len();
+    let rows = count.div_ceil(cols);
+    let height = rows as f32 * 58.0 + (rows as f32 - 1.0) * gap;
+    ThemeGrid {
+        cols,
+        chip_w,
+        gap,
+        chip_h: 58.0,
+        height,
+    }
+}
+
+fn lang_theme_h(ui: &Ui, w: f32) -> f32 {
+    let tg = theme_grid(w);
+    let rh_theme = 2.0 * ROW_PAD + ROW_LABEL_H + 12.0 + tg.height;
+    header_h(ui, w, "") + row_h(ui, w, "", ROW_CTL_H) + rh_theme + CPB
+}
+
+fn card_lang_theme(
+    ui: &mut Ui,
+    app: &mut App,
+    x: f32,
+    y: f32,
+    w: f32,
+) -> (f32, Option<UiLanguage>) {
+    let theme = ui.theme.clone();
+    let tg = theme_grid(w);
+    let h = lang_theme_h(ui, w);
+    card_bg(ui, x, y, w, h);
+    let mut ry = card_header(ui, x, y, w, tr("settings.captionLook"), "");
+    let options: Vec<(String, String)> = languages()
         .iter()
         .map(|(language, name)| (code(*language).to_string(), name.to_string()))
         .collect();
-    let current_lang = code(app.library.settings.ui_language).to_string();
-    let (h, lang_choice) = row_select(
+    let current = code(app.library.settings.ui_language).to_string();
+    let (rh, lang_choice) = row_select(
         ui,
         x,
-        y,
-        width,
+        ry,
+        w,
         "settings.language",
-        tr("settings.language"),
-        tr("settings.languageHint"),
-        &current_lang,
-        &lang_options,
+        tr("settings.uiLanguage"),
+        "",
+        &current,
+        &options,
+        true,
     );
-    y += h;
-    if let Some(choice) = lang_choice {
-        app.change_language(from_code(&choice));
-    }
-    y += 10.0;
+    ry += rh;
+
+    row_sep(ui, x, ry, w);
+    let row_y = ry;
+    ui.text(
+        tr("settings.theme"),
+        x + CPX,
+        row_y + ROW_PAD + 1.0,
+        14.0,
+        Weight::Medium,
+        theme.text,
+    );
+    let grid_top = row_y + ROW_PAD + ROW_LABEL_H + 12.0;
     let mut chosen_theme: Option<String> = None;
-    for (index, (id, label)) in themes.iter().enumerate() {
-        let row = index / cols;
-        let col = index % cols;
+    for (index, (id, label)) in theme_ids().iter().enumerate() {
+        let row = index / tg.cols;
+        let col = index % tg.cols;
         let rect = Rect::new(
-            x + col as f32 * (chip_w + gap),
-            y + row as f32 * (chip_h + 8.0),
-            chip_w,
-            chip_h,
+            x + CPX + col as f32 * (tg.chip_w + tg.gap),
+            grid_top + row as f32 * (tg.chip_h + tg.gap),
+            tg.chip_w,
+            tg.chip_h,
         );
-        let preview = crate::theme::Theme::from_id(id);
+        let preview = Theme::from_id(id);
         let active = app.library.settings.theme == *id;
         let hovered = ui.hovered(rect);
-        ui.canvas.fill_round_rect(
-            rect,
-            10.0,
-            if hovered { theme.surface } else { theme.panel },
-        );
+        ui.canvas.fill_round_rect(rect, 12.0, preview.bg);
+        let border = if active {
+            theme.accent
+        } else if hovered {
+            preview.border.lighten(0.18)
+        } else {
+            preview.border
+        };
         ui.canvas.stroke_round_rect(
-            rect.inset(0.5),
-            10.0,
-            if active { 1.6 } else { 1.0 },
-            if active { theme.accent } else { theme.border },
+            rect.inset(if active { 1.0 } else { 0.5 }),
+            12.0,
+            if active { 2.0 } else { 1.0 },
+            border,
         );
         ui.canvas
-            .fill_circle(rect.x + 15.0, rect.y + 15.0, 4.0, preview.accent);
-        ui.canvas.fill_round_rect(
-            Rect::new(rect.x + 24.0, rect.y + 12.0, (rect.w - 40.0).max(8.0), 6.0),
-            3.0,
-            preview.panel,
-        );
-        ui.text_ellipsis(
-            Rect::new(rect.x + 10.0, rect.y + 30.0, rect.w - 20.0, 18.0),
-            0.0,
-            label,
-            11.0,
-            Weight::Bold,
-            theme.text,
-        );
+            .fill_circle(rect.x + 17.0, rect.y + 15.0, 7.0, preview.accent);
+        let label_w = rect.w - 20.0;
+        if ui.measure(label, 11.0, Weight::Medium) > label_w {
+            ui.paragraph(
+                label,
+                rect.x + 10.0,
+                rect.y + 24.0,
+                label_w,
+                11.0,
+                Weight::Medium,
+                preview.text,
+                12.5,
+                2,
+            );
+        } else {
+            ui.text_ellipsis(
+                Rect::new(rect.x + 10.0, rect.y + 32.0, label_w, 16.0),
+                0.0,
+                label,
+                11.0,
+                Weight::Medium,
+                preview.text,
+            );
+        }
         if ui.click_region(&format!("settings.theme.{id}"), rect) {
             chosen_theme = Some(id.to_string());
         }
     }
-    y += theme_rows as f32 * (chip_h + 8.0) + 18.0;
+    if let Some(id) = chosen_theme {
+        app.change_theme(&id);
+    }
+    let lang = lang_choice.as_deref().map(from_code);
+    (h, lang)
+}
 
-    // Démarrage.
-    group_caption(ui, x, y, tr("settings.captionStartup"));
-    y += 22.0;
-    let start_options = vec![
+fn startup_h(ui: &Ui, w: f32) -> f32 {
+    header_h(ui, w, "") + row_h(ui, w, "", ROW_CTL_H) + CPB
+}
+
+fn card_startup(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 {
+    let h = startup_h(ui, w);
+    card_bg(ui, x, y, w, h);
+    let ry = card_header(ui, x, y, w, tr("settings.captionStartup"), "");
+    let options = vec![
         ("home".to_string(), tr("nav.home").to_string()),
         ("library".to_string(), tr("nav.library").to_string()),
         ("store".to_string(), tr("nav.store").to_string()),
         ("mygames".to_string(), tr("nav.mygames").to_string()),
     ];
-    let current_start = match app.library.settings.start_page {
+    let current = match app.library.settings.start_page {
         StartPage::Home => "home",
         StartPage::Library => "library",
         StartPage::Store => "store",
         StartPage::MyGames => "mygames",
     };
-    let (h, start_choice) = row_select(
+    let (_, choice) = row_select(
         ui,
         x,
-        y,
-        width,
+        ry,
+        w,
         "settings.startPage",
         tr("settings.startPage"),
-        tr("settings.startPageHint"),
-        current_start,
-        &start_options,
+        "",
+        current,
+        &options,
+        true,
     );
-    y += h;
-    if let Some(choice) = start_choice {
+    if let Some(choice) = choice {
         app.library.settings.start_page = match choice.as_str() {
             "library" => StartPage::Library,
             "store" => StartPage::Store,
@@ -428,53 +795,55 @@ fn tab_general(ui: &mut Ui, app: &mut App, area: Rect) {
         };
         app.mark_dirty();
     }
-    let hint = tr("settings.carouselHint").to_string();
-    let mut value = app.library.settings.carousel_auto;
-    let (h, changed) = row_toggle(
-        ui,
-        x,
-        y,
-        width,
-        "settings.carousel",
-        tr("settings.carousel"),
-        &hint,
-        &mut value,
-    );
-    if changed {
-        app.library.settings.carousel_auto = value;
-        app.mark_dirty();
-    }
-    y += h;
-    let mut delay = app.library.settings.carousel_secs;
-    let (h, changed) = row_slider(
-        ui,
-        x,
-        y,
-        width,
-        "settings.carouselDelay",
-        tr("settings.carouselDelay"),
-        "",
-        &mut delay,
-        3.0,
-        30.0,
-        1.0,
-        " s",
-    );
-    if changed {
-        app.library.settings.carousel_secs = delay;
-        app.mark_dirty();
-    }
-    y += h + 18.0;
+    h
+}
 
-    // Bibliothèque.
-    group_caption(ui, x, y, tr("settings.captionLibrary"));
-    y += 22.0;
-    let mut tile = app.library.settings.grid_tile_width;
-    let (h, changed) = row_slider(
+fn library_h(ui: &Ui, w: f32) -> f32 {
+    header_h(ui, w, "")
+        + row_h(ui, w, "", ROW_CTL_H)
+        + row_h(ui, w, tr("settings.tileWidthHint"), 26.0)
+        + CPB
+}
+
+fn card_library(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 {
+    let h = library_h(ui, w);
+    card_bg(ui, x, y, w, h);
+    let mut ry = card_header(ui, x, y, w, tr("nav.library"), "");
+    let view_options = vec![
+        ("list".to_string(), tr("library.listView").to_string()),
+        ("grid".to_string(), tr("library.gridView").to_string()),
+    ];
+    let current = match app.library.settings.view {
+        ViewMode::List => "list",
+        ViewMode::Grid => "grid",
+    };
+    let (rh, choice) = row_select(
         ui,
         x,
-        y,
-        width,
+        ry,
+        w,
+        "settings.defaultView",
+        tr("settings.viewLabel"),
+        "",
+        current,
+        &view_options,
+        true,
+    );
+    if let Some(choice) = choice {
+        app.library.settings.view = if choice == "grid" {
+            ViewMode::Grid
+        } else {
+            ViewMode::List
+        };
+        app.mark_dirty();
+    }
+    ry += rh;
+    let mut tile = app.library.settings.grid_tile_width;
+    let (_, changed) = row_slider(
+        ui,
+        x,
+        ry,
+        w,
         "settings.tileWidth",
         tr("settings.tileWidth"),
         tr("settings.tileWidthHint"),
@@ -483,145 +852,508 @@ fn tab_general(ui: &mut Ui, app: &mut App, area: Rect) {
         320.0,
         10.0,
         " px",
+        false,
     );
     if changed {
         app.library.settings.grid_tile_width = tile;
         app.mark_dirty();
     }
-    y += h + 18.0;
+    h
+}
 
-    // Système.
-    group_caption(ui, x, y, tr("settings.captionSystem"));
-    y += 22.0;
-    let mut login = app.library.settings.start_at_login;
-    let (h, changed) = row_toggle(
+fn game_page_h(ui: &Ui, w: f32) -> f32 {
+    header_h(ui, w, "") + row_h(ui, w, tr("settings.defaultTabHint"), ROW_CTL_H) + CPB
+}
+
+fn detail_tab_from_id(id: &str) -> DetailTab {
+    DetailTab::ALL
+        .into_iter()
+        .find(|tab| tab.id() == id)
+        .unwrap_or_default()
+}
+
+fn card_game_page(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 {
+    let h = game_page_h(ui, w);
+    card_bg(ui, x, y, w, h);
+    let ry = card_header(ui, x, y, w, tr("settings.gamePage"), "");
+    let options: Vec<(String, String)> = DetailTab::ALL
+        .iter()
+        .map(|tab| {
+            (
+                tab.id().to_string(),
+                tr(detail_tab_label_key(*tab)).to_string(),
+            )
+        })
+        .collect();
+    let current = app.library.settings.detail_tab.id();
+    let (_, choice) = row_select(
         ui,
         x,
-        y,
-        width,
+        ry,
+        w,
+        "settings.detailTab",
+        tr("settings.defaultTab"),
+        tr("settings.defaultTabHint"),
+        current,
+        &options,
+        true,
+    );
+    if let Some(choice) = choice {
+        app.library.settings.detail_tab = detail_tab_from_id(&choice);
+        app.mark_dirty();
+    }
+    h
+}
+
+fn home_card_h(ui: &Ui, w: f32) -> f32 {
+    header_h(ui, w, "")
+        + row_h(ui, w, "", ROW_CTL_H)
+        + row_h(ui, w, "", 22.0)
+        + row_h(ui, w, "", 26.0)
+        + CPB
+}
+
+fn card_home(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 {
+    let h = home_card_h(ui, w);
+    card_bg(ui, x, y, w, h);
+    let mut ry = card_header(ui, x, y, w, tr("x.home"), "");
+    let opts = [
+        ("recent", tr("sort.recent")),
+        ("added", tr("sort.added")),
+        ("playtime", tr("sort.playtime")),
+        ("favorites", tr("homeSortFavorites")),
+    ];
+    let options: Vec<(String, String)> = opts
+        .iter()
+        .map(|(value, label)| (value.to_string(), label.to_string()))
+        .collect();
+    let current = match app.library.settings.home_sort {
+        HomeSort::Recent => "recent",
+        HomeSort::Added => "added",
+        HomeSort::Playtime => "playtime",
+        HomeSort::Favorites => "favorites",
+    };
+    let (rh, choice) = row_select(
+        ui,
+        x,
+        ry,
+        w,
+        "settings.homeSort",
+        tr("settings.homeSort"),
+        "",
+        current,
+        &options,
+        true,
+    );
+    if let Some(choice) = choice {
+        app.library.settings.home_sort = match choice.as_str() {
+            "added" => HomeSort::Added,
+            "playtime" => HomeSort::Playtime,
+            "favorites" => HomeSort::Favorites,
+            _ => HomeSort::Recent,
+        };
+        app.mark_dirty();
+    }
+    ry += rh;
+    let mut auto = app.library.settings.carousel_auto;
+    let (rh, changed) = row_toggle(
+        ui,
+        x,
+        ry,
+        w,
+        "settings.carousel",
+        tr("settings.carouselAuto"),
+        "",
+        &mut auto,
+        false,
+    );
+    if changed {
+        app.library.settings.carousel_auto = auto;
+        app.mark_dirty();
+    }
+    ry += rh;
+    let mut delay = app.library.settings.carousel_secs;
+    let (_, changed) = row_slider(
+        ui,
+        x,
+        ry,
+        w,
+        "settings.carouselDelay",
+        tr("settings.intervalSecs"),
+        "",
+        &mut delay,
+        3.0,
+        30.0,
+        1.0,
+        " s",
+        false,
+    );
+    if changed {
+        app.library.settings.carousel_secs = delay;
+        app.mark_dirty();
+    }
+    h
+}
+
+fn debug_h(ui: &Ui, w: f32) -> f32 {
+    header_h(ui, w, "") + row_h(ui, w, tr("debug.hint"), 22.0) + 10.0 + SMALL_BTN_H + CPB
+}
+
+fn card_debug(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 {
+    let h = debug_h(ui, w);
+    card_bg(ui, x, y, w, h);
+    let ry = card_header(ui, x, y, w, tr("debug.title"), "");
+    let mut value = app.library.settings.debug_logging;
+    let (rh, changed) = row_toggle(
+        ui,
+        x,
+        ry,
+        w,
+        "settings.debug",
+        tr("debug.enable"),
+        tr("debug.hint"),
+        &mut value,
+        true,
+    );
+    if changed {
+        app.library.settings.debug_logging = value;
+        app.mark_dirty();
+    }
+    let ry = ry + rh + 10.0;
+    let show_label = tr("debug.show");
+    let show_w = button_w(ui, show_label, ButtonStyle::Secondary, None);
+    let mut show = false;
+    if ui.button(
+        "settings.debug.show",
+        Rect::new(x + CPX, ry, show_w, SMALL_BTN_H),
+        show_label,
+        ButtonStyle::Secondary,
+    ) {
+        show = true;
+    }
+    let copy_label = tr("debug.copy");
+    let copy_w = button_w(ui, copy_label, ButtonStyle::Secondary, Some(Icon::Copy));
+    let mut copy = false;
+    if ui.button_icon(
+        "settings.debug.copy",
+        Rect::new(x + CPX + show_w + 8.0, ry, copy_w, SMALL_BTN_H),
+        Icon::Copy,
+        copy_label,
+        ButtonStyle::Secondary,
+    ) {
+        copy = true;
+    }
+    let clear_label = tr("debug.clear");
+    let clear_w = button_w(ui, clear_label, ButtonStyle::Secondary, Some(Icon::Trash));
+    let mut clear = false;
+    if ui.button_icon(
+        "settings.debug.clear",
+        Rect::new(
+            x + CPX + show_w + 8.0 + copy_w + 8.0,
+            ry,
+            clear_w,
+            SMALL_BTN_H,
+        ),
+        Icon::Trash,
+        clear_label,
+        ButtonStyle::Secondary,
+    ) {
+        clear = true;
+    }
+    if show {
+        app.open_debug_log();
+    }
+    if copy {
+        app.copy_debug_log();
+    }
+    if clear {
+        app.clear_debug_log();
+    }
+    h
+}
+
+fn general_css_h(ui: &Ui, w: f32) -> f32 {
+    header_h(ui, w, tr("settings.cssHint")) + 130.0 + 8.0 + 18.0 + 10.0 + SMALL_BTN_H + CPB
+}
+
+fn card_general_css(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 {
+    let theme = ui.theme.clone();
+    let h = general_css_h(ui, w);
+    card_bg(ui, x, y, w, h);
+    let mut ry = card_header(ui, x, y, w, tr("settings.cssTitle"), tr("settings.cssHint"));
+    let mut value = app.library.settings.custom_css.clone();
+    let before = value.clone();
+    let response = ui.field_styled(
+        "settings.customCss",
+        Rect::new(x + CPX, ry, inner_w(w), 130.0),
+        &mut value,
+        tr("settings.cssPlaceholder"),
+        FieldStyle {
+            icon: None,
+            mono: true,
+            multiline: true,
+        },
+    );
+    if value.len() > 65536 {
+        let mut end = 65536;
+        while end > 0 && !value.is_char_boundary(end) {
+            end -= 1;
+        }
+        value.truncate(end);
+    }
+    if response.changed && value != before {
+        app.library.settings.custom_css = value.clone();
+        app.mark_dirty();
+    }
+    ry += 130.0 + 8.0;
+    let count = tf("settings.cssCount", &[("n", &value.len().to_string())]);
+    ui.text_left(
+        Rect::new(x + CPX, ry, inner_w(w) - 220.0, 18.0),
+        0.0,
+        &count,
+        12.0,
+        Weight::Regular,
+        theme.text_faint,
+    );
+    ry += 18.0 + 10.0;
+    let reset_label = tr("settings.cssReset");
+    let reset_w = button_w(ui, reset_label, ButtonStyle::Secondary, None);
+    let apply_label = tr("settings.cssApply");
+    let apply_w = button_w(ui, apply_label, ButtonStyle::Secondary, Some(Icon::Check));
+    let mut reset = false;
+    let mut apply = false;
+    if ui.button(
+        "settings.customCss.reset",
+        Rect::new(x + CPX, ry, reset_w, SMALL_BTN_H),
+        reset_label,
+        ButtonStyle::Secondary,
+    ) {
+        reset = true;
+    }
+    if ui.button_icon(
+        "settings.customCss.apply",
+        Rect::new(x + CPX + reset_w + 8.0, ry, apply_w, SMALL_BTN_H),
+        Icon::Check,
+        apply_label,
+        ButtonStyle::Secondary,
+    ) {
+        apply = true;
+    }
+    if reset {
+        app.library.settings.custom_css.clear();
+        app.mark_dirty();
+        app.toast(tr("settings.cssResetDone"), false);
+    } else if apply {
+        app.library.settings.custom_css = value;
+        app.mark_dirty();
+        let _ = app.save_now();
+        app.toast(tr("toast.saved"), false);
+    }
+    h
+}
+
+fn general_extra_h(ui: &Ui, w: f32) -> f32 {
+    header_h(ui, w, "")
+        + row_h(ui, w, tr("settings.deckHint"), ROW_CTL_H)
+        + row_h(ui, w, tr("settings.consoleHint"), 22.0)
+        + row_h(ui, w, tr("settings.trayHint"), 22.0)
+        + row_h(ui, w, tr("settings.protonAutoHint"), 22.0)
+        + CPB
+}
+
+fn card_general_extra(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 {
+    let h = general_extra_h(ui, w);
+    card_bg(ui, x, y, w, h);
+    let mut ry = card_header(ui, x, y, w, tr("settings.deckTitle"), "");
+    let deck_options = vec![
+        ("auto".to_string(), tr("settings.deckAuto").to_string()),
+        ("on".to_string(), tr("settings.deckOn").to_string()),
+        ("off".to_string(), tr("settings.deckOff").to_string()),
+    ];
+    let deck_current = match app.library.settings.deck_mode {
+        DeckMode::Auto => "auto",
+        DeckMode::On => "on",
+        DeckMode::Off => "off",
+    };
+    let (rh, deck_choice) = row_select(
+        ui,
+        x,
+        ry,
+        w,
+        "settings.deckMode",
+        tr("deck.mode"),
+        tr("settings.deckHint"),
+        deck_current,
+        &deck_options,
+        true,
+    );
+    if let Some(choice) = deck_choice {
+        app.library.settings.deck_mode = match choice.as_str() {
+            "on" => DeckMode::On,
+            "off" => DeckMode::Off,
+            _ => DeckMode::Auto,
+        };
+        app.mark_dirty();
+    }
+    ry += rh;
+    let mut console = app.library.settings.console_mode;
+    let (rh, changed) = row_toggle(
+        ui,
+        x,
+        ry,
+        w,
+        "settings.consoleMode",
+        tr("settings.console"),
+        tr("settings.consoleHint"),
+        &mut console,
+        false,
+    );
+    if changed {
+        app.library.settings.console_mode = console;
+        app.console_mode = console;
+        app.mark_dirty();
+    }
+    ry += rh;
+    let mut tray = app.library.settings.tray_icon;
+    let (rh, changed) = row_toggle(
+        ui,
+        x,
+        ry,
+        w,
+        "settings.trayIcon",
+        tr("settings.tray"),
+        tr("settings.trayHint"),
+        &mut tray,
+        false,
+    );
+    if changed {
+        app.library.settings.tray_icon = tray;
+        app.mark_dirty();
+    }
+    ry += rh;
+    let mut proton_auto = app.library.settings.proton_auto_update;
+    let (_, changed) = row_toggle(
+        ui,
+        x,
+        ry,
+        w,
+        "settings.protonAutoUpdate",
+        tr("settings.protonAuto"),
+        tr("settings.protonAutoHint"),
+        &mut proton_auto,
+        false,
+    );
+    if changed {
+        app.library.settings.proton_auto_update = proton_auto;
+        app.mark_dirty();
+    }
+    h
+}
+
+fn general_shot_h(ui: &Ui, w: f32) -> f32 {
+    header_h(ui, w, "") + row_h(ui, w, tr("settings.screenshotKeyHint"), ROW_CTL_H) + CPB
+}
+
+fn card_general_shot(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 {
+    let h = general_shot_h(ui, w);
+    card_bg(ui, x, y, w, h);
+    let ry = card_header(ui, x, y, w, tr("settings.screenshotsTitle"), "");
+    let mut value = app.library.settings.screenshot_key.clone();
+    let (_, changed) = row_field(
+        ui,
+        x,
+        ry,
+        w,
+        "settings.screenshotKey",
+        tr("settings.screenshotKey"),
+        tr("settings.screenshotKeyHint"),
+        &mut value,
+        "F12",
+        true,
+    );
+    if changed {
+        let trimmed = value.trim();
+        app.library.settings.screenshot_key = if trimmed.is_empty() {
+            "F12".to_string()
+        } else {
+            trimmed.chars().take(32).collect()
+        };
+        app.mark_dirty();
+    }
+    h
+}
+
+fn system_h(ui: &Ui, w: f32) -> f32 {
+    header_h(ui, w, "") + row_h(ui, w, tr("settings.startLoginHint"), 22.0) + CPB
+}
+
+fn card_system(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 {
+    let h = system_h(ui, w);
+    card_bg(ui, x, y, w, h);
+    let ry = card_header(ui, x, y, w, tr("settings.startupCard"), "");
+    let mut value = app.library.settings.start_at_login;
+    let (_, changed) = row_toggle(
+        ui,
+        x,
+        ry,
+        w,
         "settings.startLogin",
         tr("settings.startLogin"),
         tr("settings.startLoginHint"),
-        &mut login,
+        &mut value,
+        true,
     );
     if changed {
-        app.library.settings.start_at_login = login;
+        app.library.settings.start_at_login = value;
         app.mark_dirty();
         app.sync_autostart();
     }
-    y += h;
-    let mut notify_session = app.library.settings.notify_session_done;
-    let (h, changed) = row_toggle(
-        ui,
-        x,
-        y,
-        width,
-        "settings.notifySession",
-        tr("settings.notifySession"),
-        tr("settings.notifySessionHint"),
-        &mut notify_session,
-    );
-    if changed {
-        app.library.settings.notify_session_done = notify_session;
-        app.mark_dirty();
-    }
-    y += h;
-    let mut notify_save = app.library.settings.notify_save_done;
-    let (h, changed) = row_toggle(
-        ui,
-        x,
-        y,
-        width,
-        "settings.notifySaveDone",
-        tr("settings.notifySaveDone"),
-        tr("settings.notifySaveDoneHint"),
-        &mut notify_save,
-    );
-    if changed {
-        app.library.settings.notify_save_done = notify_save;
-        app.mark_dirty();
-    }
-    y += h;
-    let mut debug = app.library.settings.debug_logging;
-    let (h, changed) = row_toggle(
-        ui,
-        x,
-        y,
-        width,
-        "settings.debug",
-        tr("settings.debug"),
-        tr("settings.debugHint"),
-        &mut debug,
-    );
-    if changed {
-        app.library.settings.debug_logging = debug;
-        app.mark_dirty();
-    }
-    y += h;
-    let mut cloud = app.library.settings.cloud_saves;
-    let (h, changed) = row_toggle(
-        ui,
-        x,
-        y,
-        width,
-        "settings.cloudSaves",
-        tr("settings.cloudSaves"),
-        tr("settings.cloudSavesHint"),
-        &mut cloud,
-    );
-    if changed {
-        app.library.settings.cloud_saves = cloud;
-        app.mark_dirty();
-    }
-    y += h + 18.0;
+    h
+}
 
-    // Profils.
-    group_caption(ui, x, y, tr("settings.profilesTitle"));
-    y += 24.0;
-    ui.paragraph(
-        tr("settings.profilesHint"),
-        x,
-        y,
-        width - 20.0,
-        11.5,
-        Weight::Regular,
-        theme.text_dim,
-        17.0,
-        0,
+fn tab_general(ui: &mut Ui, app: &mut App, area: Rect) {
+    let x = area.x;
+    let w = area.w - 10.0;
+    let heights = [
+        lang_theme_h(ui, w),
+        startup_h(ui, w),
+        library_h(ui, w),
+        game_page_h(ui, w),
+        home_card_h(ui, w),
+        general_css_h(ui, w),
+        general_extra_h(ui, w),
+        general_shot_h(ui, w),
+        debug_h(ui, w),
+        system_h(ui, w),
+    ];
+    let content_h = heights.iter().sum::<f32>() + CARD_GAP * (heights.len() as f32 - 1.0) + 24.0;
+    let top = ui.begin_scroll(
+        "settings.general",
+        area,
+        content_h,
+        &mut app.scroll_settings,
     );
-    y += 44.0;
-    let mut export_profile = false;
-    let mut import_profile = false;
-    if ui.button(
-        "settings.profile.export",
-        Rect::new(x, y, 190.0, 36.0),
-        tr("profile.export"),
-        ButtonStyle::Secondary,
-    ) {
-        export_profile = true;
-    }
-    if ui.button(
-        "settings.profile.import",
-        Rect::new(x + 202.0, y, 190.0, 36.0),
-        tr("profile.import"),
-        ButtonStyle::Secondary,
-    ) {
-        import_profile = true;
-    }
+    let mut y = top;
+    let (h, lang) = card_lang_theme(ui, app, x, y, w);
+    y += h + CARD_GAP;
+    y += card_startup(ui, app, x, y, w) + CARD_GAP;
+    y += card_library(ui, app, x, y, w) + CARD_GAP;
+    y += card_game_page(ui, app, x, y, w) + CARD_GAP;
+    y += card_home(ui, app, x, y, w) + CARD_GAP;
+    y += card_general_css(ui, app, x, y, w) + CARD_GAP;
+    y += card_general_extra(ui, app, x, y, w) + CARD_GAP;
+    y += card_general_shot(ui, app, x, y, w) + CARD_GAP;
+    y += card_debug(ui, app, x, y, w) + CARD_GAP;
+    y += card_system(ui, app, x, y, w);
+    let _ = y;
     ui.end_scroll(area, content_h, app.scroll_settings);
-    if export_profile {
-        app.export_profile();
-    }
-    if import_profile {
-        app.open_profile_import_picker();
-    }
-    if let Some(id) = chosen_theme {
-        app.change_theme(&id);
+    if let Some(language) = lang {
+        app.change_language(language);
     }
 }
 
 // ---------------------------------------------------------------------------
-// Valeurs par défaut
+// En jeu
 // ---------------------------------------------------------------------------
 
 fn position_options() -> Vec<(String, String)> {
@@ -655,56 +1387,375 @@ fn pos_key(position: &str) -> &'static str {
     }
 }
 
-fn tab_defaults(ui: &mut Ui, app: &mut App, area: Rect) {
-    let theme = ui.theme.clone();
+fn ingame_overlay_h(ui: &Ui, w: f32) -> f32 {
+    header_h(ui, w, "")
+        + row_h(ui, w, tr("settings.fpsHint"), 22.0)
+        + row_h(ui, w, tr("settings.fpsToggleHint"), ROW_CTL_H)
+        + row_h(ui, w, "", ROW_CTL_H)
+        + row_h(ui, w, tr("settings.fpsFontHint"), 26.0)
+        + row_h(ui, w, tr("settings.fpsColorHint"), ROW_CTL_H)
+        + CPB
+}
+
+fn card_fps_overlay(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 {
+    let h = ingame_overlay_h(ui, w);
+    card_bg(ui, x, y, w, h);
+    let mut ry = card_header(ui, x, y, w, tr("settings.fpsOverlay"), "");
+    let mut overlay = app.library.settings.fps_overlay.clone();
+    let mut dirty = false;
+
+    let (rh, changed) = row_toggle(
+        ui,
+        x,
+        ry,
+        w,
+        "settings.fps.enabled",
+        tr("settings.fpsShow"),
+        tr("settings.fpsHint"),
+        &mut overlay.enabled,
+        true,
+    );
+    dirty |= changed;
+    ry += rh;
+
+    let (rh, changed) = row_field(
+        ui,
+        x,
+        ry,
+        w,
+        "settings.fps.toggleKey",
+        tr("settings.toggleKey"),
+        tr("settings.fpsToggleHint"),
+        &mut overlay.toggle_key,
+        "F8",
+        false,
+    );
+    dirty |= changed;
+    ry += rh;
+
+    let (rh, choice) = row_select(
+        ui,
+        x,
+        ry,
+        w,
+        "settings.fps.position",
+        tr("settings.position"),
+        "",
+        &overlay.position,
+        &position_options(),
+        false,
+    );
+    if let Some(choice) = choice {
+        overlay.position = choice;
+        dirty = true;
+    }
+    ry += rh;
+
+    let mut font = overlay.font_size as f32;
+    let (rh, changed) = row_slider(
+        ui,
+        x,
+        ry,
+        w,
+        "settings.fps.font",
+        tr("settings.fontSize"),
+        tr("settings.fpsFontHint"),
+        &mut font,
+        8.0,
+        72.0,
+        1.0,
+        " px",
+        false,
+    );
+    if changed {
+        overlay.font_size = font.round() as u32;
+        dirty = true;
+    }
+    ry += rh;
+
+    let (_, changed) = row_field(
+        ui,
+        x,
+        ry,
+        w,
+        "settings.fps.color",
+        tr("settings.fpsColor"),
+        tr("settings.fpsColorHint"),
+        &mut overlay.color,
+        "#00ff00",
+        false,
+    );
+    dirty |= changed;
+
+    if dirty {
+        app.library.settings.fps_overlay = overlay;
+        app.mark_dirty();
+    }
+    h
+}
+
+fn ingame_notify_h(ui: &Ui, w: f32) -> f32 {
+    header_h(ui, w, "")
+        + row_h(ui, w, tr("settings.notifySessionHint"), 22.0)
+        + row_h(ui, w, tr("settings.notifySaveDoneHint"), 22.0)
+        + row_h(ui, w, tr("settings.notifyInstallDoneHint"), 22.0)
+        + row_h(ui, w, tr("settings.notifySaveSummaryHint"), 22.0)
+        + CPB
+}
+
+fn card_notifications(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 {
+    let h = ingame_notify_h(ui, w);
+    card_bg(ui, x, y, w, h);
+    let mut ry = card_header(ui, x, y, w, "Notifications", "");
+    let mut session = app.library.settings.notify_session_done;
+    let (rh, changed) = row_toggle(
+        ui,
+        x,
+        ry,
+        w,
+        "settings.notifySession",
+        tr("settings.notifySession"),
+        tr("settings.notifySessionHint"),
+        &mut session,
+        true,
+    );
+    if changed {
+        app.library.settings.notify_session_done = session;
+        app.mark_dirty();
+    }
+    ry += rh;
+    let mut save = app.library.settings.notify_save_done;
+    let (rh, changed) = row_toggle(
+        ui,
+        x,
+        ry,
+        w,
+        "settings.notifySaveDone",
+        tr("settings.notifySaveDone"),
+        tr("settings.notifySaveDoneHint"),
+        &mut save,
+        false,
+    );
+    if changed {
+        app.library.settings.notify_save_done = save;
+        app.mark_dirty();
+    }
+    ry += rh;
+    let mut install = app.library.settings.notify_install_done;
+    let (rh, changed) = row_toggle(
+        ui,
+        x,
+        ry,
+        w,
+        "settings.notifyInstallDone",
+        tr("settings.notifyInstallDone"),
+        tr("settings.notifyInstallDoneHint"),
+        &mut install,
+        false,
+    );
+    if changed {
+        app.library.settings.notify_install_done = install;
+        app.mark_dirty();
+    }
+    ry += rh;
+    let mut summary = app.library.settings.notify_save_summary;
+    let (_, changed) = row_toggle(
+        ui,
+        x,
+        ry,
+        w,
+        "settings.notifySaveSummary",
+        tr("settings.notifySaveSummary"),
+        tr("settings.notifySaveSummaryHint"),
+        &mut summary,
+        false,
+    );
+    if changed {
+        app.library.settings.notify_save_summary = summary;
+        app.mark_dirty();
+    }
+    h
+}
+
+fn ingame_cloud_h(ui: &Ui, w: f32) -> f32 {
+    header_h(ui, w, "") + row_h(ui, w, tr("settings.cloudSyncHint"), 22.0) + CPB
+}
+
+fn card_cloud(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 {
+    let h = ingame_cloud_h(ui, w);
+    card_bg(ui, x, y, w, h);
+    let ry = card_header(ui, x, y, w, tr("settings.cloudCard"), "");
+    let mut value = app.library.settings.cloud_saves;
+    let (_, changed) = row_toggle(
+        ui,
+        x,
+        ry,
+        w,
+        "settings.cloudSaves",
+        tr("settings.cloudSync"),
+        tr("settings.cloudSyncHint"),
+        &mut value,
+        true,
+    );
+    if changed {
+        app.library.settings.cloud_saves = value;
+        app.mark_dirty();
+    }
+    h
+}
+
+fn tab_ingame(ui: &mut Ui, app: &mut App, area: Rect) {
     let x = area.x;
-    let width = area.w - 10.0;
+    let w = area.w - 10.0;
+    let heights = [
+        ingame_overlay_h(ui, w),
+        ingame_notify_h(ui, w),
+        ingame_cloud_h(ui, w),
+    ];
+    let content_h = heights.iter().sum::<f32>() + CARD_GAP * (heights.len() as f32 - 1.0) + 24.0;
+    let top = ui.begin_scroll("settings.ingame", area, content_h, &mut app.scroll_settings);
+    let mut y = top;
+    y += card_fps_overlay(ui, app, x, y, w) + CARD_GAP;
+    y += card_notifications(ui, app, x, y, w) + CARD_GAP;
+    y += card_cloud(ui, app, x, y, w);
+    let _ = y;
+    ui.end_scroll(area, content_h, app.scroll_settings);
+}
+
+// ---------------------------------------------------------------------------
+// Valeurs par défaut
+// ---------------------------------------------------------------------------
+
+fn defaults_main_h(ui: &Ui, w: f32) -> f32 {
+    let hint = tr("settings.defaultsCardHint");
+    header_h(ui, w, hint)
+        + row_h(ui, w, tr("settings.defaultPrefixHint"), ROW_CTL_H)
+        + row_h(ui, w, tr("settings.defaultInstallDirHint"), ROW_CTL_H)
+        + row_h(ui, w, "", ROW_CTL_H)
+        + row_h(ui, w, "", ROW_CTL_H)
+        + row_h(ui, w, "", ROW_CTL_H)
+        + CPB
+}
+
+fn card_defaults_main(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 {
     if app.lib_runtimes.is_empty() {
         app.lib_runtimes = quark::proton::detect_runtimes();
     }
     let runtimes = app.lib_runtimes.clone();
-
-    let content_h = 1200.0;
-    let top = ui.begin_scroll(
-        "settings.defaults",
-        area,
-        content_h,
-        &mut app.scroll_settings,
-    );
-    let mut y = top;
-    let hint = tr("settings.defaultsHint");
-    y += ui.paragraph(
-        hint,
-        x,
-        y,
-        width - 20.0,
-        12.0,
-        Weight::Regular,
-        theme.text_dim,
-        18.0,
-        0,
-    ) + 14.0;
-
-    // Arguments.
-    let mut args = app.library.settings.default_args.clone();
-    let (h, changed) = row_field(
+    let h = defaults_main_h(ui, w);
+    card_bg(ui, x, y, w, h);
+    let mut ry = card_header(
         ui,
         x,
         y,
-        width,
+        w,
+        tr("settings.defaultsTitle"),
+        tr("settings.defaultsCardHint"),
+    );
+
+    let mut prefix = app
+        .library
+        .settings
+        .default_prefix
+        .clone()
+        .unwrap_or_default();
+    let (rh, changed) = row_field(
+        ui,
+        x,
+        ry,
+        w,
+        "settings.defaultPrefix",
+        tr("settings.defaultPrefix"),
+        tr("settings.defaultPrefixHint"),
+        &mut prefix,
+        "~/.local/share/quark/prefixes/<jeu>",
+        true,
+    );
+    if changed {
+        app.library.settings.default_prefix = if prefix.trim().is_empty() {
+            None
+        } else {
+            Some(prefix.clone())
+        };
+        app.mark_dirty();
+    }
+    ry += rh;
+
+    let mut install_dir = app
+        .library
+        .settings
+        .default_install_dir
+        .clone()
+        .unwrap_or_default();
+    let (rh, changed) = row_field(
+        ui,
+        x,
+        ry,
+        w,
+        "settings.defaultInstallDir",
+        tr("settings.defaultInstallDir"),
+        tr("settings.defaultInstallDirHint"),
+        &mut install_dir,
+        "~/Games",
+        false,
+    );
+    if changed {
+        app.library.settings.default_install_dir = if install_dir.trim().is_empty() {
+            None
+        } else {
+            Some(install_dir.clone())
+        };
+        app.mark_dirty();
+    }
+    ry += rh;
+
+    let mut args = app.library.settings.default_args.clone();
+    let (rh, changed) = row_field(
+        ui,
+        x,
+        ry,
+        w,
         "settings.defaultArgs",
-        tr("settings.defaultArgs"),
-        tr("settings.defaultArgsHint"),
+        tr("settings.args"),
+        "",
         &mut args,
         tr("add.argsPlaceholder"),
+        false,
     );
     if changed {
         app.library.settings.default_args = args;
         app.mark_dirty();
     }
-    y += h;
+    ry += rh;
 
-    // Anti-triche.
+    let mut proton_options = vec![("auto".to_string(), tr("launch.automatic").to_string())];
+    for runtime in &runtimes {
+        proton_options.push((runtime.key.clone(), runtime.label()));
+    }
+    let proton_current = app
+        .library
+        .settings
+        .default_proton
+        .clone()
+        .unwrap_or_else(|| "auto".to_string());
+    let (rh, choice) = row_select(
+        ui,
+        x,
+        ry,
+        w,
+        "settings.defaultProton",
+        tr("settings.defaultProton"),
+        "",
+        &proton_current,
+        &proton_options,
+        false,
+    );
+    if let Some(choice) = choice {
+        app.library.settings.default_proton = if choice == "auto" { None } else { Some(choice) };
+        app.mark_dirty();
+    }
+    ry += rh;
+
     let ac_options = vec![
         ("none".to_string(), tr("launch.none").to_string()),
         ("battleye".to_string(), "BattlEye".to_string()),
@@ -717,16 +1768,17 @@ fn tab_defaults(ui: &mut Ui, app: &mut App, area: Rect) {
         config::AnticheatMode::EasyAntiCheat => "eac",
         config::AnticheatMode::Both => "both",
     };
-    let (h, choice) = row_select(
+    let (_, choice) = row_select(
         ui,
         x,
-        y,
-        width,
+        ry,
+        w,
         "settings.defaultAnticheat",
-        tr("settings.defaultAnticheat"),
+        tr("launch.anticheat"),
         "",
         ac_current,
         &ac_options,
+        false,
     );
     if let Some(choice) = choice {
         app.library.settings.default_anticheat = match choice.as_str() {
@@ -737,195 +1789,456 @@ fn tab_defaults(ui: &mut Ui, app: &mut App, area: Rect) {
         };
         app.mark_dirty();
     }
-    y += h;
+    h
+}
 
-    // Runtime Proton par défaut.
-    let mut proton_options = vec![("auto".to_string(), tr("launch.automatic").to_string())];
-    for runtime in &runtimes {
-        proton_options.push((runtime.key.clone(), runtime.label()));
+struct CheckLayout {
+    widths: Vec<f32>,
+    positions: Vec<(f32, f32)>,
+    height: f32,
+}
+
+fn checkbox_layout(ui: &Ui, labels: &[String], inner: f32) -> CheckLayout {
+    let widths: Vec<f32> = labels
+        .iter()
+        .map(|label| 18.0 + 7.0 + ui.measure(label, 12.5, Weight::Medium))
+        .collect();
+    let (positions, height) = flow_layout(&widths, inner, 14.0, 6.0, 26.0);
+    CheckLayout {
+        widths,
+        positions,
+        height,
     }
-    let proton_current = app
-        .library
-        .settings
-        .default_proton
-        .clone()
-        .unwrap_or_else(|| "auto".to_string());
-    let (h, choice) = row_select(
+}
+
+fn defaults_tabs_h(ui: &Ui, w: f32) -> f32 {
+    let labels: Vec<String> = DetailTab::ALL
+        .iter()
+        .map(|tab| tr(detail_tab_label_key(*tab)).to_string())
+        .collect();
+    let layout = checkbox_layout(ui, &labels, inner_w(w));
+    header_h(ui, w, tr("settings.tabsHint")) + 14.0 + layout.height + CPB
+}
+
+fn card_default_tabs(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 {
+    let labels: Vec<String> = DetailTab::ALL
+        .iter()
+        .map(|tab| tr(detail_tab_label_key(*tab)).to_string())
+        .collect();
+    let layout = checkbox_layout(ui, &labels, inner_w(w));
+    let h = header_h(ui, w, tr("settings.tabsHint")) + 14.0 + layout.height + CPB;
+    card_bg(ui, x, y, w, h);
+    let ry = card_header(
         ui,
         x,
         y,
-        width,
-        "settings.defaultProton",
-        tr("settings.defaultProton"),
-        "",
-        &proton_current,
-        &proton_options,
+        w,
+        tr("settings.tabsCard"),
+        tr("settings.tabsHint"),
     );
-    if let Some(choice) = choice {
-        app.library.settings.default_proton = if choice == "auto" { None } else { Some(choice) };
+    let origin_y = ry + 14.0;
+    let theme = ui.theme.clone();
+    let mut changes: Vec<(DetailTab, bool)> = Vec::new();
+    for (index, tab) in DetailTab::ALL.iter().enumerate() {
+        let (cx, cy) = layout.positions[index];
+        let rect = Rect::new(x + CPX + cx, origin_y + cy, layout.widths[index], 26.0);
+        let mut value = app.library.settings.default_tabs.contains(tab);
+        if ui.checkbox(
+            &format!("settings.defaultTab.{}", tab.id()),
+            rect,
+            &mut value,
+        ) {
+            changes.push((*tab, value));
+        }
+        ui.text_left(
+            Rect::new(rect.x + 25.0, rect.y, rect.w - 25.0, rect.h),
+            0.0,
+            &labels[index],
+            12.5,
+            Weight::Medium,
+            theme.text_dim,
+        );
+    }
+    if !changes.is_empty() {
+        for (tab, enabled) in changes {
+            if enabled {
+                if !app.library.settings.default_tabs.contains(&tab) {
+                    app.library.settings.default_tabs.push(tab);
+                }
+            } else {
+                app.library
+                    .settings
+                    .default_tabs
+                    .retain(|item| *item != tab);
+            }
+        }
+        app.library.settings.default_tabs.sort_by_key(|tab| {
+            DetailTab::ALL
+                .iter()
+                .position(|item| item == tab)
+                .unwrap_or(0)
+        });
         app.mark_dirty();
     }
-    y += h;
+    h
+}
 
-    // Préfixe par défaut.
-    let mut prefix = app
-        .library
-        .settings
-        .default_prefix
-        .clone()
-        .unwrap_or_default();
-    let (h, changed) = row_field(
+fn defaults_options_h(ui: &Ui, w: f32) -> f32 {
+    header_h(ui, w, "")
+        + 7.0 * row_h(ui, w, "", 22.0)
+        + 2.0 * row_h(ui, w, "", ROW_CTL_H)
+        + row_h(ui, w, tr("settings.preLaunchScriptHint"), ROW_CTL_H)
+        + row_h(ui, w, "", ROW_CTL_H)
+        + 2.0 * row_h(ui, w, "", 22.0)
+        + CPB
+}
+
+fn card_default_options(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 {
+    let h = defaults_options_h(ui, w);
+    card_bg(ui, x, y, w, h);
+    let ry = card_header(ui, x, y, w, tr("launch.options"), "");
+    let mut opts = app.library.settings.default_launch.clone();
+    let mut dirty = false;
+    let mut row_y = ry;
+    let mut first = true;
+
+    let (rh, changed) = row_toggle(
         ui,
         x,
-        y,
-        width,
-        "settings.defaultPrefix",
-        tr("settings.defaultPrefix"),
-        tr("settings.defaultPrefixHint"),
-        &mut prefix,
-        "~/.local/share/quark/prefixes/…",
+        row_y,
+        w,
+        "settings.gamemode",
+        "GameMode",
+        "",
+        &mut opts.gamemode,
+        first,
+    );
+    dirty |= changed;
+    row_y += rh;
+    first = false;
+    let (rh, changed) = row_toggle(
+        ui,
+        x,
+        row_y,
+        w,
+        "settings.mangohud",
+        "MangoHud",
+        "",
+        &mut opts.mangohud,
+        first,
+    );
+    dirty |= changed;
+    row_y += rh;
+    let (rh, changed) = row_toggle(
+        ui,
+        x,
+        row_y,
+        w,
+        "settings.prime",
+        "PRIME",
+        "",
+        &mut opts.prime,
+        false,
+    );
+    dirty |= changed;
+    row_y += rh;
+    let (rh, changed) = row_toggle(
+        ui,
+        x,
+        row_y,
+        w,
+        "settings.gamescope",
+        "gamescope",
+        "",
+        &mut opts.gamescope,
+        false,
+    );
+    dirty |= changed;
+    row_y += rh;
+    let (rh, changed) = row_toggle(
+        ui,
+        x,
+        row_y,
+        w,
+        "settings.gamescope.fsr",
+        "gamescope FSR",
+        "",
+        &mut opts.gamescope_fsr,
+        false,
+    );
+    dirty |= changed;
+    row_y += rh;
+    let (rh, changed) = row_toggle(
+        ui,
+        x,
+        row_y,
+        w,
+        "settings.gamescope.hdr",
+        "gamescope HDR",
+        "",
+        &mut opts.gamescope_hdr,
+        false,
+    );
+    dirty |= changed;
+    row_y += rh;
+    let (rh, changed) = row_toggle(
+        ui,
+        x,
+        row_y,
+        w,
+        "settings.gamescope.vrr",
+        "gamescope VRR",
+        "",
+        &mut opts.gamescope_vrr,
+        false,
+    );
+    dirty |= changed;
+    row_y += rh;
+
+    let mut width_buf = opts.gamescope_width.to_string();
+    let (rh, changed) = row_field(
+        ui,
+        x,
+        row_y,
+        w,
+        "settings.gamescope.width",
+        "gamescope · L",
+        "",
+        &mut width_buf,
+        "0",
+        false,
     );
     if changed {
-        app.library.settings.default_prefix = if prefix.trim().is_empty() {
-            None
-        } else {
-            Some(prefix.clone())
-        };
-        app.mark_dirty();
+        opts.gamescope_width = width_buf.trim().parse::<u32>().unwrap_or(0);
+        dirty = true;
     }
-    y += h;
+    row_y += rh;
 
-    // Dossier d'installation des boutiques.
-    let mut install_dir = app
-        .library
-        .settings
-        .default_install_dir
-        .clone()
-        .unwrap_or_default();
-    let (h, changed) = row_field(
+    let mut height_buf = opts.gamescope_height.to_string();
+    let (rh, changed) = row_field(
         ui,
         x,
-        y,
-        width,
-        "settings.defaultInstallDir",
-        tr("settings.defaultInstallDir"),
-        tr("settings.defaultInstallDirHint"),
-        &mut install_dir,
-        "~/Games",
+        row_y,
+        w,
+        "settings.gamescope.height",
+        "gamescope · H",
+        "",
+        &mut height_buf,
+        "0",
+        false,
     );
     if changed {
-        app.library.settings.default_install_dir = if install_dir.trim().is_empty() {
-            None
-        } else {
-            Some(install_dir.clone())
-        };
-        app.mark_dirty();
+        opts.gamescope_height = height_buf.trim().parse::<u32>().unwrap_or(0);
+        dirty = true;
     }
-    y += h;
+    row_y += rh;
 
-    // Affichage de la bibliothèque.
-    let view_options = vec![
-        ("list".to_string(), tr("library.listView").to_string()),
-        ("grid".to_string(), tr("library.gridView").to_string()),
-    ];
-    let view_current = match app.library.settings.view {
-        config::ViewMode::List => "list",
-        config::ViewMode::Grid => "grid",
-    };
-    let (h, choice) = row_select(
+    let (rh, changed) = row_field(
         ui,
         x,
-        y,
-        width,
-        "settings.defaultView",
-        tr("settings.defaultView"),
+        row_y,
+        w,
+        "settings.defaultWrapper",
+        tr("launch.wrapper"),
         "",
-        view_current,
-        &view_options,
+        &mut opts.wrapper,
+        "",
+        false,
     );
-    if let Some(choice) = choice {
-        app.library.settings.view = if choice == "grid" {
-            config::ViewMode::Grid
-        } else {
-            config::ViewMode::List
-        };
-        app.mark_dirty();
-    }
-    y += h;
+    dirty |= changed;
+    row_y += rh;
 
-    // umu et journal Proton.
-    let mut umu = app.library.settings.default_umu;
-    let (h, changed) = row_toggle(
+    let (rh, changed) = row_field(
         ui,
         x,
-        y,
-        width,
-        "settings.defaultUmu",
-        tr("settings.umu"),
-        "",
-        &mut umu,
+        row_y,
+        w,
+        "settings.defaultPreLaunch",
+        tr("edit.preLaunch"),
+        tr("settings.preLaunchScriptHint"),
+        &mut opts.pre_launch_script,
+        "setxkbmap fr",
+        false,
     );
-    if changed {
-        app.library.settings.default_umu = umu;
-        app.mark_dirty();
-    }
-    y += h;
+    dirty |= changed;
+    row_y += rh;
+
     let mut proton_log = app.library.settings.default_proton_log;
-    let (h, changed) = row_toggle(
+    let (rh, changed) = row_toggle(
         ui,
         x,
-        y,
-        width,
+        row_y,
+        w,
         "settings.defaultProtonLog",
-        tr("settings.protonLog"),
+        "PROTON_LOG",
         "",
         &mut proton_log,
+        false,
     );
     if changed {
         app.library.settings.default_proton_log = proton_log;
+        dirty = true;
+    }
+    row_y += rh;
+
+    let mut umu = app.library.settings.default_umu;
+    let (_, changed) = row_toggle(
+        ui,
+        x,
+        row_y,
+        w,
+        "settings.defaultUmu",
+        "umu",
+        "",
+        &mut umu,
+        false,
+    );
+    if changed {
+        app.library.settings.default_umu = umu;
+        dirty = true;
+    }
+    if dirty {
+        app.library.settings.default_launch = opts;
         app.mark_dirty();
     }
-    y += h + 12.0;
+    h
+}
 
-    // MangoHud par défaut.
-    section_title(ui, x, y, tr("settings.mangohudDefaults"));
-    y += 24.0;
-    ui.paragraph(
-        tr("settings.mangohudHint"),
-        x,
-        y,
-        width - 20.0,
-        11.5,
-        Weight::Regular,
-        theme.text_dim,
-        17.0,
-        0,
+fn defaults_env_h(ui: &Ui, w: f32, count: usize) -> f32 {
+    let rows_h = if count == 0 {
+        20.0
+    } else {
+        count as f32 * ROW_CTL_H + (count as f32 - 1.0) * 8.0
+    };
+    header_h(ui, w, "") + 12.0 + rows_h + 12.0 + SMALL_BTN_H + CPB
+}
+
+fn card_default_env(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 {
+    let count = app.library.settings.default_env.len();
+    let h = defaults_env_h(ui, w, count);
+    card_bg(ui, x, y, w, h);
+    let ry = card_header(ui, x, y, w, tr("launch.env"), "");
+    let theme = ui.theme.clone();
+    let inner = inner_w(w);
+    let rows_top = ry + 12.0;
+    let mut envs = app.library.settings.default_env.clone();
+    let mut dirty = false;
+    let mut remove: Option<usize> = None;
+    if envs.is_empty() {
+        ui.text(
+            tr("x.noEnv"),
+            x + CPX,
+            rows_top,
+            12.5,
+            Weight::Regular,
+            theme.text_faint,
+        );
+    }
+    let field_w = ((inner - 34.0 - 8.0 - 8.0) / 2.0).max(60.0);
+    for (index, env) in envs.iter_mut().enumerate() {
+        let row_y = rows_top + index as f32 * (ROW_CTL_H + 8.0);
+        let name_rect = Rect::new(x + CPX, row_y, field_w, ROW_CTL_H);
+        let value_rect = Rect::new(x + CPX + field_w + 8.0, row_y, field_w, ROW_CTL_H);
+        let name_resp = ui.field(
+            &format!("settings.env.name.{index}"),
+            name_rect,
+            &mut env.name,
+            "NAME",
+        );
+        let value_resp = ui.field(
+            &format!("settings.env.value.{index}"),
+            value_rect,
+            &mut env.value,
+            "value",
+        );
+        dirty |= name_resp.changed || value_resp.changed;
+        let delete_rect = Rect::new(value_rect.right() + 8.0, row_y, 34.0, ROW_CTL_H);
+        if ui.icon_button_tinted(
+            &format!("settings.env.remove.{index}"),
+            delete_rect,
+            Icon::Close,
+            tr("detail.remove"),
+            None,
+            true,
+        ) {
+            remove = Some(index);
+        }
+    }
+    let button_y = rows_top
+        + if envs.is_empty() {
+            20.0
+        } else {
+            envs.len() as f32 * ROW_CTL_H + (envs.len() as f32 - 1.0) * 8.0
+        }
+        + 12.0;
+    let add_label = tr("x.addVar");
+    let add_w = button_w(ui, add_label, ButtonStyle::Secondary, Some(Icon::Plus));
+    let add_rect = Rect::new(x + CPX, button_y, add_w, SMALL_BTN_H);
+    let add = ui.button_icon(
+        "settings.env.add",
+        add_rect,
+        Icon::Plus,
+        add_label,
+        ButtonStyle::Secondary,
     );
-    y += 34.0;
-    let mut hud = app.library.settings.default_launch.mangohud_options.clone();
-    let mut dirty_hud = false;
-    let (h, choice) = row_select(
+    if let Some(index) = remove {
+        envs.remove(index);
+        dirty = true;
+    }
+    if add {
+        envs.push(quark::config::EnvVar::new("", ""));
+        dirty = true;
+    }
+    if dirty {
+        app.library.settings.default_env = envs;
+        app.mark_dirty();
+    }
+    h
+}
+
+fn defaults_mangohud_h(ui: &Ui, w: f32) -> f32 {
+    header_h(ui, w, tr("settings.mangohudHint"))
+        + row_h(ui, w, "", ROW_CTL_H)
+        + 3.0 * row_h(ui, w, "", 26.0)
+        + CPB
+}
+
+fn card_mangohud_defaults(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 {
+    let h = defaults_mangohud_h(ui, w);
+    card_bg(ui, x, y, w, h);
+    let mut ry = card_header(
         ui,
         x,
         y,
-        width,
+        w,
+        tr("settings.mangohudDefaults"),
+        tr("settings.mangohudHint"),
+    );
+    let mut hud = app.library.settings.default_launch.mangohud_options.clone();
+    let mut dirty = false;
+    let (rh, choice) = row_select(
+        ui,
+        x,
+        ry,
+        w,
         "settings.mh.position",
         tr("settings.position"),
         "",
         &hud.position,
         &position_options(),
+        true,
     );
     if let Some(choice) = choice {
         hud.position = choice;
-        dirty_hud = true;
+        dirty = true;
     }
-    y += h;
+    ry += rh;
     let mut font = hud.font_size as f32;
-    let (h, changed) = row_slider(
+    let (rh, changed) = row_slider(
         ui,
         x,
-        y,
-        width,
+        ry,
+        w,
         "settings.mh.font",
         tr("settings.mangohudFont"),
         "",
@@ -934,18 +2247,19 @@ fn tab_defaults(ui: &mut Ui, app: &mut App, area: Rect) {
         48.0,
         1.0,
         " px",
+        false,
     );
     if changed {
         hud.font_size = font.round() as u32;
-        dirty_hud = true;
+        dirty = true;
     }
-    y += h;
+    ry += rh;
     let mut alpha = hud.background_alpha as f32;
-    let (h, changed) = row_slider(
+    let (rh, changed) = row_slider(
         ui,
         x,
-        y,
-        width,
+        ry,
+        w,
         "settings.mh.alpha",
         tr("settings.mangohudBg"),
         "",
@@ -954,18 +2268,19 @@ fn tab_defaults(ui: &mut Ui, app: &mut App, area: Rect) {
         100.0,
         5.0,
         " %",
+        false,
     );
     if changed {
         hud.background_alpha = alpha.round() as u32;
-        dirty_hud = true;
+        dirty = true;
     }
-    y += h;
+    ry += rh;
     let mut limit = hud.fps_limit as f32;
-    let (h, changed) = row_slider(
+    let (_, changed) = row_slider(
         ui,
         x,
-        y,
-        width,
+        ry,
+        w,
         "settings.mh.limit",
         tr("settings.mangohudFpsLimit"),
         "",
@@ -974,234 +2289,330 @@ fn tab_defaults(ui: &mut Ui, app: &mut App, area: Rect) {
         240.0,
         10.0,
         "",
+        false,
     );
     if changed {
         hud.fps_limit = limit.round() as u32;
-        dirty_hud = true;
+        dirty = true;
     }
-    if dirty_hud {
+    if dirty {
         app.library.settings.default_launch.mangohud_options = hud;
         app.mark_dirty();
     }
-    y += h;
-    ui.end_scroll(area, content_h.max(y - top + 20.0), app.scroll_settings);
+    h
+}
+
+fn defaults_runtimes_h(ui: &Ui, w: f32, names: &[String]) -> f32 {
+    let widths: Vec<f32> = names
+        .iter()
+        .map(|name| ui.measure(name, 12.5, Weight::Medium) + 22.0)
+        .collect();
+    let (_, chips_h) = flow_layout(&widths, inner_w(w), 6.0, 6.0, 26.0);
+    let chips_h = if names.is_empty() { 20.0 } else { chips_h };
+    header_h(ui, w, "") + chips_h + 12.0 + SMALL_BTN_H + CPB
+}
+
+fn card_runtimes(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 {
+    if app.lib_runtimes.is_empty() {
+        app.lib_runtimes = quark::proton::detect_runtimes();
+    }
+    let names: Vec<String> = app
+        .lib_runtimes
+        .iter()
+        .map(|runtime| runtime.label())
+        .collect();
+    let h = defaults_runtimes_h(ui, w, &names);
+    card_bg(ui, x, y, w, h);
+    let ry = card_header(ui, x, y, w, tr("settings.runtimesCard"), "");
+    let theme = ui.theme.clone();
+    if names.is_empty() {
+        ui.text("—", x + CPX, ry, 12.5, Weight::Regular, theme.text_faint);
+    } else {
+        let widths: Vec<f32> = names
+            .iter()
+            .map(|name| ui.measure(name, 12.5, Weight::Medium) + 22.0)
+            .collect();
+        let (positions, _) = flow_layout(&widths, inner_w(w), 6.0, 6.0, 26.0);
+        for ((name, width), (cx, cy)) in names.iter().zip(widths.iter()).zip(positions.iter()) {
+            let rect = Rect::new(x + CPX + *cx, ry + *cy, *width, 26.0);
+            ui.canvas.fill_round_rect(rect, 13.0, theme.surface_hover);
+            ui.text_mid(rect, name, 12.5, Weight::Medium, theme.text_dim);
+        }
+    }
+    let chips_h = if names.is_empty() {
+        20.0
+    } else {
+        defaults_runtimes_h(ui, w, &names) - header_h(ui, w, "") - 12.0 - SMALL_BTN_H - CPB
+    };
+    let button_y = ry + chips_h + 12.0;
+    let label = tr("settings.detectAgain");
+    let bw = button_w(ui, label, ButtonStyle::Secondary, Some(Icon::Refresh));
+    if ui.button_icon(
+        "settings.runtimes.redo",
+        Rect::new(x + CPX, button_y, bw, SMALL_BTN_H),
+        Icon::Refresh,
+        label,
+        ButtonStyle::Secondary,
+    ) {
+        app.lib_runtimes = quark::proton::detect_runtimes();
+    }
+    h
+}
+
+fn tab_defaults(ui: &mut Ui, app: &mut App, area: Rect) {
+    if app.lib_runtimes.is_empty() {
+        app.lib_runtimes = quark::proton::detect_runtimes();
+    }
+    let runtimes_names: Vec<String> = app
+        .lib_runtimes
+        .iter()
+        .map(|runtime| runtime.label())
+        .collect();
+    let x = area.x;
+    let w = area.w - 10.0;
+    let env_count = app.library.settings.default_env.len();
+    let heights = [
+        defaults_main_h(ui, w),
+        defaults_tabs_h(ui, w),
+        defaults_options_h(ui, w),
+        defaults_env_h(ui, w, env_count),
+        defaults_mangohud_h(ui, w),
+        defaults_runtimes_h(ui, w, &runtimes_names),
+    ];
+    let content_h = heights.iter().sum::<f32>() + CARD_GAP * (heights.len() as f32 - 1.0) + 24.0;
+    let top = ui.begin_scroll(
+        "settings.defaults",
+        area,
+        content_h,
+        &mut app.scroll_settings,
+    );
+    let mut y = top;
+    y += card_defaults_main(ui, app, x, y, w) + CARD_GAP;
+    y += card_default_tabs(ui, app, x, y, w) + CARD_GAP;
+    y += card_default_options(ui, app, x, y, w) + CARD_GAP;
+    y += card_default_env(ui, app, x, y, w) + CARD_GAP;
+    y += card_mangohud_defaults(ui, app, x, y, w) + CARD_GAP;
+    y += card_runtimes(ui, app, x, y, w);
+    let _ = y;
+    ui.end_scroll(area, content_h, app.scroll_settings);
 }
 
 // ---------------------------------------------------------------------------
-// En jeu
+// Illustrations et métadonnées
 // ---------------------------------------------------------------------------
 
-fn tab_ingame(ui: &mut Ui, app: &mut App, area: Rect) {
-    let theme = ui.theme.clone();
-    let x = area.x;
-    let width = area.w - 10.0;
-    let content_h = 980.0;
-    let top = ui.begin_scroll("settings.ingame", area, content_h, &mut app.scroll_settings);
-    let mut y = top;
-    ui.paragraph(
-        tr("settings.fpsHint"),
-        x,
-        y,
-        width - 20.0,
-        12.0,
-        Weight::Regular,
-        theme.text_dim,
-        18.0,
-        0,
-    );
-    y += 44.0;
+fn artwork_sources_h(ui: &Ui, w: f32) -> f32 {
+    header_h(ui, w, "")
+        + row_h(ui, w, tr("sgdb.keyHint"), ROW_CTL_H)
+        + row_h(ui, w, tr("rawg.keyHint"), ROW_CTL_H)
+        + 40.0
+        + row_h(ui, w, tr("igdb.clientIdHint"), ROW_CTL_H)
+        + row_h(ui, w, tr("igdb.clientSecretHint"), ROW_CTL_H)
+        + 40.0
+        + row_h(ui, w, "", ROW_CTL_H)
+        + row_h(ui, w, "", ROW_CTL_H)
+        + CPB
+}
 
-    let mut enabled = app.library.settings.fps_overlay.enabled;
-    let (h, changed) = row_toggle(
+fn card_artwork_sources(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 {
+    let h = artwork_sources_h(ui, w);
+    card_bg(ui, x, y, w, h);
+    let mut ry = card_header(ui, x, y, w, tr("settings.sourcesTitle"), "");
+    let mut dirty = false;
+
+    let (rh, changed) = row_field(
         ui,
         x,
-        y,
-        width,
-        "settings.fps.enabled",
-        tr("settings.fpsEnabled"),
-        "",
-        &mut enabled,
+        ry,
+        w,
+        "settings.sgdbKey",
+        tr("sgdb.key"),
+        tr("sgdb.keyHint"),
+        &mut app.library.settings.sgdb_api_key,
+        "••••••••",
+        true,
     );
-    if changed {
-        app.library.settings.fps_overlay.enabled = enabled;
-        app.mark_dirty();
+    dirty |= changed;
+    ry += rh;
+
+    let (rh, changed) = row_field(
+        ui,
+        x,
+        ry,
+        w,
+        "settings.rawgKey",
+        tr("rawg.key"),
+        tr("rawg.keyHint"),
+        &mut app.library.settings.rawg_api_key,
+        "••••••••",
+        false,
+    );
+    dirty |= changed;
+    ry += rh;
+    if small_link_button(ui, "settings.rawgLink", x + CPX, ry + 4.0, "RAWG API") {
+        app.open_link("https://rawg.io/apidocs");
     }
-    y += h;
+    ry += 40.0;
 
-    let position = app.library.settings.fps_overlay.position.clone();
-    let (h, choice) = row_select(
+    let (rh, changed) = row_field(
         ui,
         x,
-        y,
-        width,
-        "settings.fps.position",
-        tr("settings.position"),
+        ry,
+        w,
+        "settings.igdbId",
+        tr("igdb.clientId"),
+        tr("igdb.clientIdHint"),
+        &mut app.library.settings.igdb_client_id,
+        "twitch-app-id",
+        false,
+    );
+    dirty |= changed;
+    ry += rh;
+
+    let (rh, changed) = row_field(
+        ui,
+        x,
+        ry,
+        w,
+        "settings.igdbSecret",
+        tr("igdb.clientSecret"),
+        tr("igdb.clientSecretHint"),
+        &mut app.library.settings.igdb_client_secret,
+        "••••••••",
+        false,
+    );
+    dirty |= changed;
+    ry += rh;
+    if small_link_button(ui, "settings.igdbLink", x + CPX, ry + 4.0, "IGDB API") {
+        app.open_link("https://api-docs.igdb.com/#account-creation");
+    }
+    ry += 40.0;
+
+    let lang_options: Vec<(String, String)> = STEAM_LANGS
+        .iter()
+        .map(|(value, label)| (value.to_string(), label.to_string()))
+        .collect();
+    let lang_current = app.library.settings.language.clone();
+    let (rh, choice) = row_select(
+        ui,
+        x,
+        ry,
+        w,
+        "settings.metaLanguage",
+        tr("settings.metaLanguage"),
         "",
-        &position,
-        &position_options(),
+        &lang_current,
+        &lang_options,
+        false,
     );
     if let Some(choice) = choice {
-        app.library.settings.fps_overlay.position = choice;
-        app.mark_dirty();
+        app.library.settings.language = choice;
+        dirty = true;
     }
-    y += h;
+    ry += rh;
 
-    let mut font = app.library.settings.fps_overlay.font_size as f32;
-    let (h, changed) = row_slider(
+    let (_, changed) = row_field(
         ui,
         x,
-        y,
-        width,
-        "settings.fps.font",
-        tr("settings.fontSize"),
+        ry,
+        w,
+        "settings.storeCountry",
+        tr("settings.storeCountry"),
         "",
-        &mut font,
-        8.0,
-        72.0,
-        1.0,
-        " px",
+        &mut app.library.settings.country,
+        "FR",
+        false,
     );
-    if changed {
-        app.library.settings.fps_overlay.font_size = font.round() as u32;
+    dirty |= changed;
+    if dirty {
         app.mark_dirty();
     }
-    y += h;
+    h
+}
 
-    // Couleur hexadécimale.
-    let mut color_value = app.library.settings.fps_overlay.color.clone();
-    let input_w = 190.0;
-    let h = row_h(ui, "", width);
-    row_text(ui, x, y, width, tr("settings.color"), "");
-    let color_preview = Color::hex(&color_value);
-    let swatch = Rect::new(x + width - CTL_W, y + 15.0, 30.0, 30.0);
-    ui.canvas.fill_round_rect(swatch, 8.0, color_preview);
-    ui.canvas
-        .stroke_round_rect(swatch.inset(0.5), 8.0, 1.0, theme.border);
-    let field_rect = Rect::new(swatch.right() + 8.0, y + 12.0, input_w - 38.0, 36.0);
-    let response = ui.field(
-        "settings.fps.color",
-        field_rect,
-        &mut color_value,
-        "#00ff00",
-    );
-    if response.changed {
-        app.library.settings.fps_overlay.color = color_value.clone();
-        app.mark_dirty();
+fn small_link_button(ui: &mut Ui, id: &str, x: f32, y: f32, label: &str) -> bool {
+    let width = (ui.measure(label, 14.0, Weight::Medium) + 32.0).ceil();
+    ui.button(
+        id,
+        Rect::new(x, y, width, SMALL_BTN_H),
+        label,
+        ButtonStyle::Secondary,
+    )
+}
+
+fn artwork_cache_h(ui: &Ui, w: f32) -> f32 {
+    header_h(ui, w, "") + SMALL_BTN_H + CPB
+}
+
+fn card_artwork_cache(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 {
+    let h = artwork_cache_h(ui, w);
+    card_bg(ui, x, y, w, h);
+    let ry = card_header(ui, x, y, w, tr("settings.cache"), "");
+    let label = tr("settings.openFolder");
+    let bw = button_w(ui, label, ButtonStyle::Secondary, Some(Icon::Folder));
+    if ui.button_icon(
+        "settings.cache.open",
+        Rect::new(x + CPX, ry, bw, SMALL_BTN_H),
+        Icon::Folder,
+        label,
+        ButtonStyle::Secondary,
+    ) {
+        app.open_folder(&config::data_dir());
     }
-    divider(ui, x, y + h, width);
-    y += h;
+    h
+}
 
-    let mut toggle_key = app.library.settings.fps_overlay.toggle_key.clone();
-    let (h, changed) = row_field(
-        ui,
-        x,
-        y,
-        width,
-        "settings.fps.toggleKey",
-        tr("settings.toggleKey"),
-        "",
-        &mut toggle_key,
-        "F8",
+fn tab_artwork(ui: &mut Ui, app: &mut App, area: Rect) {
+    let x = area.x;
+    let w = area.w - 10.0;
+    let heights = [artwork_sources_h(ui, w), artwork_cache_h(ui, w)];
+    let content_h = heights.iter().sum::<f32>() + CARD_GAP + 24.0;
+    let top = ui.begin_scroll(
+        "settings.artwork",
+        area,
+        content_h,
+        &mut app.scroll_settings,
     );
-    if changed {
-        app.library.settings.fps_overlay.toggle_key = toggle_key.clone();
-        app.mark_dirty();
-    }
-    y += h + 8.0;
-
-    // Aperçu du compteur.
-    let preview = Rect::new(x, y, width.min(520.0), 168.0);
-    ui.canvas.fill_round_rect(preview, 14.0, theme.panel);
-    ui.canvas
-        .stroke_round_rect(preview.inset(0.5), 14.0, 1.0, theme.border);
-    let screen = preview.inset(14.0);
-    ui.canvas.fill_round_rect_linear(
-        screen,
-        10.0,
-        (screen.x, screen.y),
-        (screen.right(), screen.bottom()),
-        &[(0.0, Color::rgb(22, 32, 48)), (1.0, Color::rgb(52, 34, 68))],
-    );
-    let fps_size = (app.library.settings.fps_overlay.font_size as f32 * 0.85).clamp(9.0, 44.0);
-    let fps_text = "144 FPS";
-    let tw = ui.measure(fps_text, fps_size, Weight::Bold);
-    let pos = app.library.settings.fps_overlay.position.as_str();
-    let px = if pos.ends_with("left") {
-        screen.x + 12.0
-    } else if pos.ends_with("right") {
-        screen.right() - 12.0 - tw
-    } else {
-        screen.center_x() - tw * 0.5
-    };
-    let py = if pos.starts_with("top") {
-        screen.y + 10.0
-    } else if pos.starts_with("bottom") {
-        screen.bottom() - fps_size * 1.3 - 10.0
-    } else {
-        screen.center_y() - fps_size * 0.7
-    };
-    ui.text(fps_text, px, py, fps_size, Weight::Bold, color_preview);
-    ui.text(
-        tr("settings.preview"),
-        preview.x + 16.0,
-        preview.bottom() - 22.0,
-        10.5,
-        Weight::Medium,
-        theme.text_faint,
-    );
-    y += 168.0 + 20.0;
-
-    ui.end_scroll(area, content_h.max(y - top + 20.0), app.scroll_settings);
+    let mut y = top;
+    y += card_artwork_sources(ui, app, x, y, w) + CARD_GAP;
+    y += card_artwork_cache(ui, app, x, y, w);
+    let _ = y;
+    ui.end_scroll(area, content_h, app.scroll_settings);
 }
 
 // ---------------------------------------------------------------------------
 // Sauvegardes
 // ---------------------------------------------------------------------------
 
-fn tab_saves(ui: &mut Ui, app: &mut App, area: Rect) {
+fn saves_ludusavi_h(ui: &Ui, w: f32) -> f32 {
+    header_h(ui, w, tr("saves.hint"))
+        + row_h(ui, w, tr("saves.rootHint"), ROW_CTL_H)
+        + 4.0
+        + SMALL_BTN_H
+        + 10.0
+        + 18.0
+        + CPB
+}
+
+fn card_saves_ludusavi(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 {
     let theme = ui.theme.clone();
-    let x = area.x;
-    let width = area.w - 10.0;
-    let content_h = 760.0;
-    let top = ui.begin_scroll("settings.saves", area, content_h, &mut app.scroll_settings);
-    let mut y = top;
-
-    ui.paragraph(
-        tr("saves.hint"),
-        x,
-        y,
-        width - 20.0,
-        12.0,
-        Weight::Regular,
-        theme.text_dim,
-        18.0,
-        0,
-    );
-    y += 44.0;
-
-    section_title(ui, x, y, tr("settings.savesTitle"));
-    y += 28.0;
-
-    // Dossier central des sauvegardes.
+    let h = saves_ludusavi_h(ui, w);
+    card_bg(ui, x, y, w, h);
+    let mut ry = card_header(ui, x, y, w, "Ludusavi", tr("saves.hint"));
     let mut root = app.library.settings.save_root.clone().unwrap_or_default();
-    let h = 78.0;
-    row_text(
+    let (rh, changed) = row_field(
         ui,
         x,
-        y,
-        width,
-        tr("settings.saveRoot"),
-        tr("settings.saveRootHint"),
-    );
-    let field_w = CTL_W - 122.0;
-    let field_rect = Rect::new(x + width - CTL_W, y + 12.0, field_w, 36.0);
-    let response = ui.field(
+        ry,
+        w,
         "settings.saveRoot",
-        field_rect,
+        tr("saves.root"),
+        tr("saves.rootHint"),
         &mut root,
         tr("saves.notSet"),
+        true,
     );
-    if response.changed {
+    if changed {
         app.library.settings.save_root = if root.trim().is_empty() {
             None
         } else {
@@ -1209,13 +2620,26 @@ fn tab_saves(ui: &mut Ui, app: &mut App, area: Rect) {
         };
         app.mark_dirty();
     }
-    if ui.button_icon(
+    ry += rh + 4.0;
+    let pick_label = tr("saves.pickFolder");
+    let pick_w = button_w(ui, pick_label, ButtonStyle::Secondary, Some(Icon::Folder));
+    let pick = ui.button_icon(
         "settings.saveRoot.browse",
-        Rect::new(field_rect.right() + 8.0, y + 12.0, 114.0, 36.0),
+        Rect::new(x + CPX, ry, pick_w, SMALL_BTN_H),
         Icon::Folder,
-        tr("saves.pickFolder"),
+        pick_label,
         ButtonStyle::Secondary,
-    ) {
+    );
+    let clear_label = tr("saves.clear");
+    let clear_w = button_w(ui, clear_label, ButtonStyle::Secondary, None);
+    let clear = ui.button_enabled(
+        "settings.saveRoot.clear",
+        Rect::new(x + CPX + pick_w + 8.0, ry, clear_w, SMALL_BTN_H),
+        clear_label,
+        ButtonStyle::Secondary,
+        app.library.settings.save_root.is_some(),
+    );
+    if pick {
         let start = app
             .library
             .settings
@@ -1223,83 +2647,884 @@ fn tab_saves(ui: &mut Ui, app: &mut App, area: Rect) {
             .as_ref()
             .map(std::path::PathBuf::from)
             .filter(|path| path.is_dir());
-        app.open_pick_file(
-            crate::app::PickPurpose::Folder(crate::app::PickTarget::SettingsSaveRoot),
-            start,
-        );
+        app.open_pick_file(PickPurpose::Folder(PickTarget::SettingsSaveRoot), start);
     }
-    divider(ui, x, y + h, width);
-    y += h;
-
-    let ludusavi_path = ManagedToolId::Ludusavi.installed_path();
-    let ludusavi_ok = ludusavi_path.is_file();
-    let status_rect = Rect::new(x, y, width, 64.0);
-    card(ui, status_rect, 12.0);
+    if clear {
+        app.library.settings.save_root = None;
+        app.mark_dirty();
+    }
+    ry += SMALL_BTN_H + 10.0;
+    let ludusavi = ManagedToolId::Ludusavi.installed_path();
+    let ok = ludusavi.is_file();
     icon(
         ui,
-        Rect::new(status_rect.x + 14.0, status_rect.y + 12.0, 18.0, 18.0),
-        if ludusavi_ok {
-            Icon::Check
-        } else {
-            Icon::Warning
-        },
-        if ludusavi_ok {
-            theme.success
-        } else {
-            theme.warning
-        },
+        Rect::new(x + CPX, ry + 1.0, 16.0, 16.0),
+        if ok { Icon::Check } else { Icon::Warning },
+        if ok { theme.success } else { theme.warning },
     );
-    ui.text(
-        if ludusavi_ok {
-            tr("saves.ludusaviDetected")
-        } else {
-            tr("saves.ludusaviMissing")
-        },
-        status_rect.x + 42.0,
-        status_rect.y + 10.0,
-        13.0,
-        Weight::Bold,
-        theme.text,
-    );
-    let path_label = ludusavi_path.display().to_string();
+    let status = if ok {
+        tr("saves.ludusaviDetected").to_string()
+    } else {
+        tr("saves.ludusaviMissing").to_string()
+    };
     ui.text_ellipsis(
-        Rect::new(
-            status_rect.x + 42.0,
-            status_rect.y + 32.0,
-            status_rect.w - 58.0,
-            18.0,
-        ),
+        Rect::new(x + CPX + 24.0, ry, inner_w(w) - 24.0, 18.0),
         0.0,
-        &path_label,
-        11.0,
+        &status,
+        12.5,
         Weight::Regular,
         theme.text_dim,
     );
-    y += 64.0 + 16.0;
+    h
+}
 
-    ui.paragraph(
-        tr("gs.savesLocalHint"),
+fn saves_auto_backup_h(ui: &Ui, w: f32) -> f32 {
+    header_h(ui, w, tr("settings.autoBackupHint"))
+        + row_h(ui, w, "", 22.0)
+        + row_h(ui, w, "", ROW_CTL_H)
+        + row_h(ui, w, "", ROW_CTL_H)
+        + row_h(ui, w, tr("settings.autoBackupDirHint"), ROW_CTL_H)
+        + 8.0
+        + SMALL_BTN_H
+        + row_h(ui, w, "", ROW_CTL_H)
+        + row_h(ui, w, tr("settings.snapshotKeepHint"), ROW_CTL_H)
+        + row_h(ui, w, tr("settings.snapshotAgeHint"), ROW_CTL_H)
+        + 28.0
+        + 12.0
+        + SMALL_BTN_H
+        + CPB
+}
+
+fn card_saves_auto_backup(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 {
+    let theme = ui.theme.clone();
+    let h = saves_auto_backup_h(ui, w);
+    card_bg(ui, x, y, w, h);
+    let mut ry = card_header(
+        ui,
         x,
-        y + 8.0,
-        width - 20.0,
-        11.5,
-        Weight::Regular,
-        theme.text_faint,
-        17.0,
-        0,
+        y,
+        w,
+        tr("settings.autoBackupTitle"),
+        tr("settings.autoBackupHint"),
     );
-    y += 54.0;
-    ui.end_scroll(area, content_h.max(y - top + 16.0), app.scroll_settings);
+    let mut enabled = app.library.settings.auto_backup;
+    let (rh, changed) = row_toggle(
+        ui,
+        x,
+        ry,
+        w,
+        "settings.autoBackup",
+        tr("settings.autoBackup"),
+        "",
+        &mut enabled,
+        true,
+    );
+    if changed {
+        app.library.settings.auto_backup = enabled;
+        app.mark_dirty();
+    }
+    ry += rh;
+    let freq_options = vec![
+        ("daily".to_string(), tr("settings.backupDaily").to_string()),
+        (
+            "weekly".to_string(),
+            tr("settings.backupWeekly").to_string(),
+        ),
+    ];
+    let freq_current = match app.library.settings.auto_backup_frequency {
+        BackupFrequency::Daily => "daily",
+        BackupFrequency::Weekly => "weekly",
+    };
+    let (rh, freq) = row_select(
+        ui,
+        x,
+        ry,
+        w,
+        "settings.autoBackupFrequency",
+        tr("settings.autoBackupFrequency"),
+        "",
+        freq_current,
+        &freq_options,
+        false,
+    );
+    if let Some(choice) = freq {
+        app.library.settings.auto_backup_frequency = match choice.as_str() {
+            "weekly" => BackupFrequency::Weekly,
+            _ => BackupFrequency::Daily,
+        };
+        app.mark_dirty();
+    }
+    ry += rh;
+    let scope_options = vec![
+        (
+            "saves".to_string(),
+            tr("settings.backupScopeSaves").to_string(),
+        ),
+        (
+            "prefixes".to_string(),
+            tr("settings.backupScopePrefixes").to_string(),
+        ),
+        (
+            "both".to_string(),
+            tr("settings.backupScopeBoth").to_string(),
+        ),
+    ];
+    let scope_current = match app.library.settings.auto_backup_scope {
+        BackupScope::Saves => "saves",
+        BackupScope::Prefixes => "prefixes",
+        BackupScope::Both => "both",
+    };
+    let (rh, scope) = row_select(
+        ui,
+        x,
+        ry,
+        w,
+        "settings.autoBackupScope",
+        tr("settings.autoBackupScope"),
+        "",
+        scope_current,
+        &scope_options,
+        false,
+    );
+    if let Some(choice) = scope {
+        app.library.settings.auto_backup_scope = match choice.as_str() {
+            "prefixes" => BackupScope::Prefixes,
+            "both" => BackupScope::Both,
+            _ => BackupScope::Saves,
+        };
+        app.mark_dirty();
+    }
+    ry += rh;
+    let mut dir = app
+        .library
+        .settings
+        .auto_backup_dir
+        .clone()
+        .unwrap_or_default();
+    let (rh, changed) = row_field(
+        ui,
+        x,
+        ry,
+        w,
+        "settings.autoBackupDir",
+        tr("settings.autoBackupDir"),
+        tr("settings.autoBackupDirHint"),
+        &mut dir,
+        "~/.local/share/quark/auto-backups",
+        false,
+    );
+    if changed {
+        let trimmed = dir.trim();
+        app.library.settings.auto_backup_dir = if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_string())
+        };
+        app.mark_dirty();
+    }
+    ry += rh + 8.0;
+    let pick_label = tr("saves.pickFolder");
+    let pick_w = button_w(ui, pick_label, ButtonStyle::Secondary, Some(Icon::Folder));
+    let mut pick = false;
+    if ui.button_icon(
+        "settings.autoBackup.pick",
+        Rect::new(x + CPX, ry, pick_w, SMALL_BTN_H),
+        Icon::Folder,
+        pick_label,
+        ButtonStyle::Secondary,
+    ) {
+        pick = true;
+    }
+    let clear_label = tr("saves.clear");
+    let clear_w = button_w(ui, clear_label, ButtonStyle::Secondary, None);
+    let mut clear = false;
+    if ui.button_enabled(
+        "settings.autoBackup.clear",
+        Rect::new(x + CPX + pick_w + 8.0, ry, clear_w, SMALL_BTN_H),
+        clear_label,
+        ButtonStyle::Secondary,
+        app.library.settings.auto_backup_dir.is_some(),
+    ) {
+        clear = true;
+    }
+    if pick {
+        let start = app
+            .library
+            .settings
+            .auto_backup_dir
+            .as_ref()
+            .map(std::path::PathBuf::from)
+            .filter(|path| path.is_dir());
+        app.open_pick_file(
+            PickPurpose::Folder(PickTarget::SettingsAutoBackupDir),
+            start,
+        );
+    }
+    if clear {
+        app.library.settings.auto_backup_dir = None;
+        app.mark_dirty();
+    }
+    ry += SMALL_BTN_H;
+    let keep_options: Vec<(String, String)> = [1u32, 2, 3, 4, 5, 10, 20]
+        .into_iter()
+        .map(|value| (value.to_string(), value.to_string()))
+        .collect();
+    let keep_current = app.library.settings.auto_backup_keep.to_string();
+    let (rh, keep) = row_select(
+        ui,
+        x,
+        ry,
+        w,
+        "settings.autoBackupKeep",
+        tr("settings.autoBackupKeep"),
+        "",
+        &keep_current,
+        &keep_options,
+        false,
+    );
+    if let Some(choice) = keep
+        && let Ok(value) = choice.parse::<u32>()
+    {
+        app.library.settings.auto_backup_keep = value.clamp(1, 100);
+        app.mark_dirty();
+    }
+    ry += rh;
+    let snapshot_keep_options: Vec<(String, String)> = [5u32, 10, 20, 50, 100]
+        .into_iter()
+        .map(|value| (value.to_string(), value.to_string()))
+        .collect();
+    let snapshot_keep_current = app.library.settings.snapshot_keep.to_string();
+    let (rh, snapshot_keep) = row_select(
+        ui,
+        x,
+        ry,
+        w,
+        "settings.snapshotKeep",
+        tr("settings.snapshotKeep"),
+        tr("settings.snapshotKeepHint"),
+        &snapshot_keep_current,
+        &snapshot_keep_options,
+        false,
+    );
+    if let Some(choice) = snapshot_keep
+        && let Ok(value) = choice.parse::<u32>()
+    {
+        app.library.settings.snapshot_keep = value.clamp(1, 500);
+        app.mark_dirty();
+    }
+    ry += rh;
+    let age_options: Vec<(String, String)> = [7u32, 30, 90, 365, 0]
+        .into_iter()
+        .map(|value| {
+            let label = if value == 365 {
+                tr("settings.ageYear").to_string()
+            } else if value == 0 {
+                tr("settings.ageUnlimited").to_string()
+            } else {
+                tf("settings.ageDays", &[("n", &value.to_string())])
+            };
+            (value.to_string(), label)
+        })
+        .collect();
+    let age_current = app.library.settings.snapshot_max_age_days.to_string();
+    let (rh, age) = row_select(
+        ui,
+        x,
+        ry,
+        w,
+        "settings.snapshotAge",
+        tr("settings.snapshotAge"),
+        tr("settings.snapshotAgeHint"),
+        &age_current,
+        &age_options,
+        false,
+    );
+    if let Some(choice) = age
+        && let Ok(value) = choice.parse::<u32>()
+    {
+        app.library.settings.snapshot_max_age_days = value;
+        app.mark_dirty();
+    }
+    ry += rh;
+    ui.text_left(
+        Rect::new(x + CPX, ry, row_text_w(w), 28.0),
+        0.0,
+        tr("settings.autoBackupLast"),
+        13.0,
+        Weight::Regular,
+        theme.text_dim,
+    );
+    let last = if app.library.settings.auto_backup_last > 0 {
+        crate::app::date_label(app.library.settings.auto_backup_last)
+    } else {
+        "—".to_string()
+    };
+    ui.text_right(
+        Rect::new(x + w - CPX - CTL_W, ry, CTL_W, 28.0),
+        0.0,
+        &last,
+        12.5,
+        Weight::Medium,
+        theme.text,
+    );
+    ry += 28.0 + 12.0;
+    let run_label = tr("settings.backupNowRun");
+    let run_w = button_w(ui, run_label, ButtonStyle::Light, Some(Icon::Save));
+    let mut run = false;
+    if ui.button_icon_enabled(
+        "settings.autoBackup.run",
+        Rect::new(x + CPX, ry, run_w, SMALL_BTN_H),
+        Icon::Save,
+        run_label,
+        ButtonStyle::Light,
+        !app.backup_busy,
+    ) {
+        run = true;
+    }
+    if app.backup_busy {
+        ui.spinner(
+            Rect::new(x + CPX + run_w + 12.0, ry + 7.0, 18.0, 18.0),
+            theme.accent,
+        );
+    }
+    if run {
+        app.run_backup_now();
+    }
+    h
+}
+
+fn saves_restore_h(ui: &Ui, w: f32) -> f32 {
+    header_h(ui, w, tr("saves.restoreHint"))
+        + row_h(ui, w, "", ROW_CTL_H)
+        + 8.0
+        + SMALL_BTN_H
+        + 10.0
+        + 160.0
+        + CPB
+}
+
+fn card_saves_restore(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 {
+    let theme = ui.theme.clone();
+    let h = saves_restore_h(ui, w);
+    card_bg(ui, x, y, w, h);
+    let mut ry = card_header(
+        ui,
+        x,
+        y,
+        w,
+        tr("saves.restoreTitle"),
+        tr("saves.restoreHint"),
+    );
+    let games: Vec<(String, String)> = app
+        .library
+        .games
+        .iter()
+        .map(|game| (game.id.clone(), game.name.clone()))
+        .collect();
+    let current = if games.iter().any(|(id, _)| id == &app.restore_game_id) {
+        app.restore_game_id.clone()
+    } else {
+        String::new()
+    };
+    let (rh, chosen) = row_select(
+        ui,
+        x,
+        ry,
+        w,
+        "settings.restoreGame",
+        tr("settings.restoreGame"),
+        "",
+        &current,
+        &games,
+        true,
+    );
+    if let Some(id) = chosen {
+        app.restore_game_id = id;
+        app.restore_backups = None;
+        app.restore_preview = None;
+    }
+    ry += rh + 8.0;
+    let load_label = tr("saves.load");
+    let load_w = button_w(ui, load_label, ButtonStyle::Secondary, Some(Icon::Refresh));
+    let mut load = false;
+    if ui.button_icon_enabled(
+        "settings.restore.load",
+        Rect::new(x + CPX, ry, load_w, SMALL_BTN_H),
+        Icon::Refresh,
+        load_label,
+        ButtonStyle::Secondary,
+        !app.restore_game_id.is_empty() && !app.restore_busy,
+    ) {
+        load = true;
+    }
+    if app.restore_busy {
+        ui.spinner(
+            Rect::new(x + CPX + load_w + 12.0, ry + 7.0, 18.0, 18.0),
+            theme.accent,
+        );
+    }
+    if load {
+        app.load_restore_backups();
+    }
+    ry += SMALL_BTN_H + 10.0;
+    let list_rect = Rect::new(x + CPX, ry, inner_w(w), 160.0);
+    let backups: Vec<quark::ludusavi::BackupEntry> = app
+        .restore_backups
+        .as_ref()
+        .and_then(|result| result.as_ref().ok())
+        .cloned()
+        .unwrap_or_default();
+    let error = app
+        .restore_backups
+        .as_ref()
+        .and_then(|result| result.as_ref().err())
+        .cloned();
+    let preview_text = app.restore_preview.as_ref().map(|result| match result {
+        Ok(text) => text.clone(),
+        Err(error) => error.clone(),
+    });
+    let preview_err = matches!(app.restore_preview, Some(Err(_)));
+    if app.restore_game_id.is_empty() {
+        ui.text(
+            tr("saves.restorePickGame"),
+            list_rect.x,
+            list_rect.y,
+            12.0,
+            Weight::Regular,
+            theme.text_faint,
+        );
+    } else if let Some(error) = error {
+        let message = format!("{} : {error}", tr("toast.error"));
+        ui.text_ellipsis(
+            Rect::new(list_rect.x, list_rect.y, list_rect.w, 22.0),
+            0.0,
+            &message,
+            12.0,
+            Weight::Regular,
+            theme.danger,
+        );
+    } else if app.restore_backups.is_none() {
+        ui.text(
+            tr("saves.restoreLoadHint"),
+            list_rect.x,
+            list_rect.y,
+            12.0,
+            Weight::Regular,
+            theme.text_faint,
+        );
+    } else if backups.is_empty() {
+        ui.text(
+            tr("saves.noBackups"),
+            list_rect.x,
+            list_rect.y,
+            12.0,
+            Weight::Regular,
+            theme.text_faint,
+        );
+    } else {
+        let row_h = 36.0;
+        let content_h = backups.len() as f32 * row_h + 4.0;
+        let mut scroll = 0.0_f32;
+        let top = ui.begin_scroll("settings.restore.list", list_rect, content_h, &mut scroll);
+        let mut preview_id: Option<String> = None;
+        let mut restore_id: Option<String> = None;
+        let mut export_id: Option<String> = None;
+        for (index, entry) in backups.iter().enumerate() {
+            let row_y = top + index as f32 * row_h;
+            if row_y + row_h < list_rect.y || row_y > list_rect.bottom() {
+                continue;
+            }
+            let row = Rect::new(list_rect.x, row_y, list_rect.w - 10.0, row_h - 4.0);
+            subcard(ui, row, 9.0);
+            let when_raw = entry.when.replace('T', " ");
+            let when: String = when_raw.chars().take(16).collect();
+            let when = if when.trim().is_empty() {
+                tr("date.unknown").to_string()
+            } else {
+                when
+            };
+            ui.text_ellipsis(
+                Rect::new(row.x + 10.0, row.y, (row.w * 0.40).max(70.0), row.h),
+                0.0,
+                &when,
+                12.0,
+                Weight::Medium,
+                theme.text,
+            );
+            let size_label = quark::disk::format_bytes(entry.size);
+            ui.text_ellipsis(
+                Rect::new(row.x + 10.0 + (row.w * 0.40).max(70.0), row.y, 64.0, row.h),
+                0.0,
+                &size_label,
+                11.5,
+                Weight::Regular,
+                theme.text_dim,
+            );
+            let btn_w = 60.0;
+            let export_x = row.right() - 6.0 - btn_w;
+            let restore_x = export_x - 6.0 - btn_w;
+            let preview_x = restore_x - 6.0 - btn_w;
+            if ui.button_enabled(
+                &format!("settings.restore.preview.{index}"),
+                Rect::new(preview_x, row.y + 1.0, btn_w, row.h - 2.0),
+                tr("saves.preview"),
+                ButtonStyle::Secondary,
+                !app.restore_busy,
+            ) {
+                preview_id = Some(entry.id.clone());
+            }
+            if ui.button_enabled(
+                &format!("settings.restore.apply.{index}"),
+                Rect::new(restore_x, row.y + 1.0, btn_w, row.h - 2.0),
+                tr("saves.restore"),
+                ButtonStyle::Secondary,
+                !app.restore_busy,
+            ) {
+                restore_id = Some(entry.id.clone());
+            }
+            if ui.button_enabled(
+                &format!("settings.restore.export.{index}"),
+                Rect::new(export_x, row.y + 1.0, btn_w, row.h - 2.0),
+                tr("saves.export"),
+                ButtonStyle::Secondary,
+                !app.restore_busy,
+            ) {
+                export_id = Some(entry.id.clone());
+            }
+        }
+        ui.end_scroll(list_rect, content_h, scroll);
+        if let Some(id) = preview_id {
+            app.preview_restore_backup(&id);
+        } else if let Some(id) = restore_id {
+            app.request_restore_ludusavi(&id);
+        } else if let Some(id) = export_id {
+            app.begin_export_backup(&id);
+        }
+    }
+    if let Some(text) = preview_text {
+        let line: String = text.lines().next().unwrap_or("").to_string();
+        ui.text_ellipsis(
+            Rect::new(x + CPX, ry + 166.0, inner_w(w), 18.0),
+            0.0,
+            &line,
+            11.5,
+            Weight::Regular,
+            if preview_err {
+                theme.danger
+            } else {
+                theme.text_dim
+            },
+        );
+    }
+    h
+}
+fn saves_profiles_h(ui: &Ui, w: f32) -> f32 {
+    header_h(ui, w, tr("settings.profilesHint")) + SMALL_BTN_H + 8.0 + SMALL_BTN_H + CPB
+}
+
+fn card_saves_profiles(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 {
+    let h = saves_profiles_h(ui, w);
+    card_bg(ui, x, y, w, h);
+    let ry = card_header(
+        ui,
+        x,
+        y,
+        w,
+        tr("settings.profilesTitle"),
+        tr("settings.profilesHint"),
+    );
+    let export_label = tr("profile.export");
+    let export_w = button_w(ui, export_label, ButtonStyle::Secondary, Some(Icon::Save));
+    let export = ui.button_icon(
+        "settings.profile.export",
+        Rect::new(x + CPX, ry, export_w, SMALL_BTN_H),
+        Icon::Save,
+        export_label,
+        ButtonStyle::Secondary,
+    );
+    let import_label = tr("profile.import");
+    let import_w = button_w(ui, import_label, ButtonStyle::Secondary, Some(Icon::Folder));
+    let import = ui.button_icon(
+        "settings.profile.import",
+        Rect::new(x + CPX + export_w + 8.0, ry, import_w, SMALL_BTN_H),
+        Icon::Folder,
+        import_label,
+        ButtonStyle::Secondary,
+    );
+    let ry2 = ry + SMALL_BTN_H + 8.0;
+    let export_m_label = tr("profile.exportMigration");
+    let export_m_w = button_w(ui, export_m_label, ButtonStyle::Secondary, Some(Icon::Save));
+    let export_m = ui.button_icon(
+        "settings.profile.exportMigration",
+        Rect::new(x + CPX, ry2, export_m_w, SMALL_BTN_H),
+        Icon::Save,
+        export_m_label,
+        ButtonStyle::Secondary,
+    );
+    let import_m_label = tr("profile.importMigration");
+    let import_m_w = button_w(
+        ui,
+        import_m_label,
+        ButtonStyle::Secondary,
+        Some(Icon::Folder),
+    );
+    let import_m = ui.button_icon(
+        "settings.profile.importMigration",
+        Rect::new(x + CPX + export_m_w + 8.0, ry2, import_m_w, SMALL_BTN_H),
+        Icon::Folder,
+        import_m_label,
+        ButtonStyle::Secondary,
+    );
+    if export {
+        app.export_profile();
+    }
+    if import {
+        app.open_profile_import_picker();
+    }
+    if export_m {
+        app.export_migration();
+    }
+    if import_m {
+        app.open_migration_import_picker();
+    }
+    h
+}
+
+fn tab_saves(ui: &mut Ui, app: &mut App, area: Rect) {
+    let x = area.x;
+    let w = area.w - 10.0;
+    let heights = [
+        saves_auto_backup_h(ui, w),
+        saves_restore_h(ui, w),
+        saves_ludusavi_h(ui, w),
+        saves_profiles_h(ui, w),
+    ];
+    let content_h = heights.iter().sum::<f32>() + CARD_GAP * (heights.len() as f32 - 1.0) + 24.0;
+    let top = ui.begin_scroll("settings.saves", area, content_h, &mut app.scroll_settings);
+    let mut y = top;
+    y += card_saves_auto_backup(ui, app, x, y, w) + CARD_GAP;
+    y += card_saves_restore(ui, app, x, y, w) + CARD_GAP;
+    y += card_saves_ludusavi(ui, app, x, y, w) + CARD_GAP;
+    y += card_saves_profiles(ui, app, x, y, w);
+    let _ = y;
+    ui.end_scroll(area, content_h, app.scroll_settings);
 }
 
 // ---------------------------------------------------------------------------
 // Boutiques & outils
 // ---------------------------------------------------------------------------
 
+fn accounts_h(ui: &Ui, w: f32) -> f32 {
+    header_h(ui, w, tr("pv.accountsHint")) + 3.0 * 56.0 + 2.0 * 8.0 + 8.0 + SMALL_BTN_H + CPB
+}
+
+fn overlay_card_h(ui: &Ui, w: f32) -> f32 {
+    header_h(ui, w, tr("pv.overlayHint")) + 28.0 + 12.0 + SMALL_BTN_H + CPB
+}
+
+fn card_stores_overlay(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 {
+    let theme = ui.theme.clone();
+    let h = overlay_card_h(ui, w);
+    card_bg(ui, x, y, w, h);
+    let mut ry = card_header(ui, x, y, w, tr("pv.overlayLabel"), tr("pv.overlayHint"));
+    if app.overlay_loading || app.overlay_busy {
+        ui.spinner(Rect::new(x + CPX, ry + 4.0, 18.0, 18.0), theme.accent);
+        ui.text_left(
+            Rect::new(x + CPX + 26.0, ry, 300.0, 26.0),
+            0.0,
+            if app.overlay_busy {
+                tr("log.loading")
+            } else {
+                tr("pv.overlayChecking")
+            },
+            12.5,
+            Weight::Medium,
+            theme.text_dim,
+        );
+    } else if let Some(status) = app.overlay_status.clone() {
+        icon(
+            ui,
+            Rect::new(x + CPX, ry + 5.0, 16.0, 16.0),
+            if status.installed {
+                Icon::Check
+            } else {
+                Icon::Warning
+            },
+            if status.installed {
+                theme.success
+            } else {
+                theme.warning
+            },
+        );
+        let label = if status.installed {
+            match status.path.as_deref() {
+                Some(path) => format!("{} · {path}", tr("pv.overlayReady")),
+                None => tr("pv.overlayReady").to_string(),
+            }
+        } else {
+            tr("pv.overlayMissing").to_string()
+        };
+        ui.text_ellipsis(
+            Rect::new(x + CPX + 24.0, ry, inner_w(w) - 24.0, 26.0),
+            0.0,
+            &label,
+            12.5,
+            Weight::Regular,
+            theme.text_dim,
+        );
+    } else {
+        ui.text_left(
+            Rect::new(x + CPX, ry, 300.0, 26.0),
+            0.0,
+            tr("pv.overlayMissing"),
+            12.5,
+            Weight::Regular,
+            theme.text_dim,
+        );
+    }
+    ry += 28.0 + 12.0;
+    let installed = app
+        .overlay_status
+        .as_ref()
+        .is_some_and(|status| status.installed);
+    if !installed {
+        let label = tr("pv.overlayInstall");
+        let bw = button_w(ui, label, ButtonStyle::Secondary, Some(Icon::Download));
+        let mut install = false;
+        if ui.button_icon_enabled(
+            "settings.stores.overlayInstall",
+            Rect::new(x + CPX, ry, bw, SMALL_BTN_H),
+            Icon::Download,
+            label,
+            ButtonStyle::Secondary,
+            !app.overlay_busy,
+        ) {
+            install = true;
+        }
+        if install {
+            app.install_epic_overlay();
+        }
+    }
+    h
+}
+
+fn creds_card_h(ui: &Ui, w: f32) -> f32 {
+    header_h(ui, w, tr("pv.testCredsHint")) + 28.0 + 10.0 + SMALL_BTN_H + CPB
+}
+
+fn card_stores_creds(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 {
+    let theme = ui.theme.clone();
+    let h = creds_card_h(ui, w);
+    card_bg(ui, x, y, w, h);
+    let mut ry = card_header(ui, x, y, w, tr("pv.testCreds"), tr("pv.testCredsHint"));
+    let creds =
+        quark::providers::credentials::load(&config::credentials_path()).unwrap_or_default();
+    let key = creds.itch_api_key.clone().unwrap_or_default();
+    let has_key = !key.trim().is_empty();
+    let status = if app.provider_creds_testing {
+        tr("ext.testing").to_string()
+    } else if let Some(result) = &app.provider_test_result {
+        match result {
+            Ok(message) => message.clone(),
+            Err(error) => format!("{} : {error}", tr("toast.error")),
+        }
+    } else if has_key {
+        tr("pv.testCredsReady").to_string()
+    } else {
+        tr("pv.testCredsNoKey").to_string()
+    };
+    let failed = !app.provider_creds_testing && matches!(app.provider_test_result, Some(Err(_)));
+    ui.text_ellipsis(
+        Rect::new(x + CPX, ry, inner_w(w), 28.0),
+        0.0,
+        &status,
+        12.5,
+        Weight::Regular,
+        if failed { theme.danger } else { theme.text_dim },
+    );
+    ry += 28.0 + 10.0;
+    let label = tr("ext.test");
+    let bw = button_w(ui, label, ButtonStyle::Secondary, None);
+    let mut test = false;
+    if ui.button_enabled(
+        "settings.stores.testCreds",
+        Rect::new(x + CPX, ry, bw, SMALL_BTN_H),
+        label,
+        ButtonStyle::Secondary,
+        has_key && !app.provider_creds_testing,
+    ) {
+        test = true;
+    }
+    if app.provider_creds_testing {
+        ui.spinner(
+            Rect::new(x + CPX + bw + 12.0, ry + 7.0, 18.0, 18.0),
+            theme.accent,
+        );
+    }
+    if test {
+        app.provider_creds_testing = true;
+        app.provider_test_result = None;
+        app.jobs.provider_test_credentials(Provider::Itch, key);
+    }
+    h
+}
+
+fn tools_h(ui: &Ui, w: f32) -> f32 {
+    let count = ManagedToolId::ALL.len() as f32;
+    header_h(ui, w, tr("pv.toolsHint")) + count * 52.0 + (count - 1.0) * 8.0 + CPB
+}
+
+fn steam_card_h(ui: &Ui, w: f32) -> f32 {
+    let hint = format!("{} {}", tr("pv.importSteamHint"), tr("pv.steamLaunchHint"));
+    header_h(ui, w, &hint)
+        + row_h(ui, w, tr("settings.steamAutoImportHint"), 22.0)
+        + 12.0
+        + SMALL_BTN_H
+        + CPB
+}
+
+fn mods_card_h(ui: &Ui, w: f32) -> f32 {
+    header_h(ui, w, tr("settings.modsHint"))
+        + row_h(ui, w, tr("settings.nexusHint"), ROW_CTL_H)
+        + 12.0
+        + SMALL_BTN_H
+        + CPB
+}
+
+fn proton_card_h(ui: &Ui, w: f32) -> f32 {
+    header_h(ui, w, tr("settings.protonHint")) + SMALL_BTN_H + CPB
+}
+
+fn sync_card_h(ui: &Ui, w: f32) -> f32 {
+    header_h(ui, w, tr("pv.syncHint")) + SMALL_BTN_H + CPB
+}
+
 fn tab_stores(ui: &mut Ui, app: &mut App, area: Rect) {
     let theme = ui.theme.clone();
+    app.ensure_overlay_status();
     let x = area.x;
-    let width = area.w - 10.0;
+    let w = area.w - 10.0;
+    let heights = [
+        accounts_h(ui, w),
+        overlay_card_h(ui, w),
+        sync_card_h(ui, w),
+        creds_card_h(ui, w),
+        tools_h(ui, w),
+        steam_card_h(ui, w),
+        mods_card_h(ui, w),
+        proton_card_h(ui, w),
+    ];
+    let content_h = heights.iter().sum::<f32>() + CARD_GAP * (heights.len() as f32 - 1.0) + 24.0;
+    let top = ui.begin_scroll("settings.stores", area, content_h, &mut app.scroll_settings);
+    let mut y = top;
+    let mut sync_all = false;
+    let mut import_steam = false;
+    let mut link_open: Option<&'static str> = None;
+    let mut login: Option<Provider> = None;
+    let mut disconnect: Option<Provider> = None;
+    let mut install_tool: Option<ManagedToolId> = None;
+    let mut check_updates = false;
+
     let creds =
         quark::providers::credentials::load(&config::credentials_path()).unwrap_or_default();
     let epic_ok = quark::providers::epic_bridge::is_logged_in();
@@ -1308,445 +3533,950 @@ fn tab_stores(ui: &mut Ui, app: &mut App, area: Rect) {
         .itch_api_key
         .as_deref()
         .is_some_and(|key| !key.trim().is_empty());
-    let rows = [
+    let accounts = [
         (Provider::Epic, "Epic Games", epic_ok, "mygames.epicHint"),
         (Provider::Gog, "GOG", gog_ok, "mygames.gogHint"),
         (Provider::Itch, "itch.io", itch_ok, "mygames.itchHint"),
     ];
-    let content_h = 880.0;
-    let top = ui.begin_scroll("settings.stores", area, content_h, &mut app.scroll_settings);
-    let mut y = top;
 
-    section_title(ui, x, y, tr("settings.storesTitle"));
-    y += 24.0;
-    ui.text_ellipsis(
-        Rect::new(x, y, width - 10.0, 20.0),
-        0.0,
-        tr("settings.storesHint"),
-        12.0,
-        Weight::Regular,
-        theme.text_dim,
-    );
-    y += 34.0;
-    for (provider, name, connected, hint_key) in rows {
-        let rect = Rect::new(x, y, width, 66.0);
-        card(ui, rect, 13.0);
-        icon(
-            ui,
-            Rect::new(rect.x + 14.0, rect.y + 15.0, 22.0, 22.0),
-            Icon::Globe,
-            if connected {
-                theme.accent_hover
+    // Comptes.
+    {
+        let h = accounts_h(ui, w);
+        card_bg(ui, x, y, w, h);
+        let ry = card_header(ui, x, y, w, tr("pv.accounts"), tr("pv.accountsHint"));
+        let mut sy = ry;
+        let sub_w = w - 2.0 * CPX;
+        for (provider, name, connected, hint_key) in accounts {
+            let rect = Rect::new(x + CPX, sy, sub_w, 56.0);
+            subcard(ui, rect, 12.0);
+            ui.canvas.fill_circle(
+                rect.x + 16.0,
+                rect.center_y(),
+                4.0,
+                if connected {
+                    theme.success
+                } else {
+                    theme.text_faint
+                },
+            );
+            ui.text(
+                name,
+                rect.x + 28.0,
+                rect.y + 8.0,
+                13.5,
+                Weight::Bold,
+                theme.text,
+            );
+            let hint = if connected {
+                tr("pv.connected").to_string()
             } else {
-                theme.text_faint
-            },
-        );
-        ui.text(
-            name,
-            rect.x + 46.0,
-            rect.y + 11.0,
-            13.5,
-            Weight::Bold,
-            theme.text,
-        );
-        let label = if connected {
-            tr("settings.connected")
-        } else {
-            tr("settings.disconnected")
-        };
-        let badge_w = ui.measure(label, 11.0, Weight::Medium) + 18.0;
-        pill(
-            ui,
-            rect.right() - badge_w - 14.0,
-            rect.y + 22.0,
-            label,
-            if connected {
-                theme.success
+                tr(hint_key).to_string()
+            };
+            let slug = crate::backend::provider_slug(provider);
+            let action_label = if connected {
+                tr("pv.disconnect")
+            } else if provider == Provider::Itch {
+                tr("pv.itchKey")
             } else {
-                theme.text_faint
-            },
-        );
-        let action_label = if connected {
-            tr("pv.disconnect")
-        } else {
-            tr("pv.connect")
-        };
-        let action_w = (ui.measure(action_label, 14.0, Weight::Medium) + 28.0).max(100.0);
-        let action_rect = Rect::new(
-            rect.right() - badge_w - 14.0 - 8.0 - action_w,
-            rect.y + 17.0,
-            action_w,
-            32.0,
-        );
-        let hint = tr(hint_key);
-        let hint_w = (action_rect.x - 10.0 - (rect.x + 46.0)).max(80.0);
-        ui.text_ellipsis(
-            Rect::new(rect.x + 46.0, rect.y + 34.0, hint_w, 18.0),
-            0.0,
-            hint,
-            11.0,
-            Weight::Regular,
-            theme.text_dim,
-        );
-        let slug = crate::backend::provider_slug(provider);
-        if connected {
-            if ui.button(
-                &format!("settings.store.disconnect.{slug}"),
+                tr("pv.connect")
+            };
+            let action_w = button_w(ui, action_label, ButtonStyle::Secondary, None);
+            let action_rect = Rect::new(
+                rect.right() - 10.0 - action_w,
+                rect.center_y() - SMALL_BTN_H * 0.5,
+                action_w,
+                SMALL_BTN_H,
+            );
+            let mut text_right = action_rect.x - 8.0;
+            if connected && provider == Provider::Itch {
+                let key_label = tr("pv.itchKey");
+                let key_w = button_w(ui, key_label, ButtonStyle::Secondary, None);
+                let key_rect = Rect::new(
+                    action_rect.x - 6.0 - key_w,
+                    action_rect.y,
+                    key_w,
+                    SMALL_BTN_H,
+                );
+                if ui.button(
+                    "settings.store.itchKey",
+                    key_rect,
+                    key_label,
+                    ButtonStyle::Secondary,
+                ) {
+                    login = Some(Provider::Itch);
+                }
+                text_right = key_rect.x - 8.0;
+            }
+            if connected {
+                if ui.button(
+                    &format!("settings.store.disconnect.{slug}"),
+                    action_rect,
+                    action_label,
+                    ButtonStyle::Secondary,
+                ) {
+                    disconnect = Some(provider);
+                }
+            } else if ui.button(
+                &format!("settings.store.connect.{slug}"),
                 action_rect,
                 action_label,
                 ButtonStyle::Secondary,
             ) {
-                app.request_provider_disconnect(provider);
+                login = Some(provider);
             }
-        } else if ui.button(
-            &format!("settings.store.connect.{slug}"),
-            action_rect,
-            action_label,
-            ButtonStyle::Primary,
-        ) {
-            app.open_provider_login(provider);
+            let text_w = (text_right - (rect.x + 28.0)).max(60.0);
+            ui.text_ellipsis(
+                Rect::new(rect.x + 28.0, rect.y + 28.0, text_w, 18.0),
+                0.0,
+                &hint,
+                12.0,
+                Weight::Regular,
+                if connected {
+                    theme.success
+                } else {
+                    theme.text_dim
+                },
+            );
+            sy += 56.0 + 8.0;
         }
-        y += 74.0;
+        let check_label = tr("settings.checkUpdates");
+        let check_w = button_w(ui, check_label, ButtonStyle::Secondary, Some(Icon::Refresh));
+        if ui.button_icon(
+            "settings.stores.checkUpdates",
+            Rect::new(x + CPX, sy + 8.0, check_w, SMALL_BTN_H),
+            Icon::Refresh,
+            check_label,
+            ButtonStyle::Secondary,
+        ) {
+            check_updates = true;
+        }
+        y += h + CARD_GAP;
     }
-    y += 10.0;
+
+    // Overlay Epic.
+    {
+        let h = overlay_card_h(ui, w);
+        y += card_stores_overlay(ui, app, x, y, w) + CARD_GAP;
+        let _ = h;
+    }
+
+    // Synchronisation.
+    {
+        let h = sync_card_h(ui, w);
+        card_bg(ui, x, y, w, h);
+        let ry = card_header(ui, x, y, w, tr("pv.sync"), tr("pv.syncHint"));
+        let label = tr("pv.syncAll");
+        let bw = button_w(ui, label, ButtonStyle::Light, Some(Icon::Refresh));
+        if ui.button_icon(
+            "settings.stores.syncAll",
+            Rect::new(x + CPX, ry, bw, SMALL_BTN_H),
+            Icon::Refresh,
+            label,
+            ButtonStyle::Light,
+        ) {
+            sync_all = true;
+        }
+        y += h + CARD_GAP;
+    }
+
+    // Vérification des identifiants itch.io.
+    {
+        y += card_stores_creds(ui, app, x, y, w) + CARD_GAP;
+    }
 
     // Outils gérés.
-    section_title(ui, x, y, tr("settings.tools"));
-    y += 26.0;
-    for tool in ManagedToolId::ALL {
-        let path = tool.installed_path();
-        let installed = path.is_file();
-        let busy = app.tool_busy.contains(&tool);
-        let rect = Rect::new(x, y, width, 64.0);
-        card(ui, rect, 13.0);
-        icon(
-            ui,
-            Rect::new(rect.x + 14.0, rect.y + 14.0, 20.0, 20.0),
-            if installed {
-                Icon::Check
-            } else {
-                Icon::Warning
-            },
-            if installed {
-                theme.success
-            } else {
-                theme.warning
-            },
-        );
-        let label = tool.label();
-        ui.text(
-            label,
-            rect.x + 44.0,
-            rect.y + 10.0,
-            13.0,
-            Weight::Bold,
-            theme.text,
-        );
-        let badge = if installed {
-            tr("settings.found")
-        } else {
-            tr("settings.missing")
-        };
-        let badge_w = ui.measure(badge, 11.0, Weight::Medium) + 18.0;
-        pill(
-            ui,
-            rect.right() - badge_w - 14.0,
-            rect.y + 21.0,
-            badge,
-            if installed {
-                theme.success
-            } else {
-                theme.warning
-            },
-        );
-        let mut reserved = badge_w + 24.0;
-        if !installed {
-            let install_label = tr("pv.installTool");
-            let install_w = (ui.measure(install_label, 14.0, Weight::Medium) + 28.0).max(100.0);
-            let install_rect = Rect::new(
-                rect.right() - badge_w - 14.0 - 8.0 - install_w,
-                rect.y + 16.0,
-                install_w,
-                32.0,
+    {
+        let h = tools_h(ui, w);
+        card_bg(ui, x, y, w, h);
+        let mut sy = card_header(ui, x, y, w, tr("pv.tools"), tr("pv.toolsHint"));
+        let sub_w = w - 2.0 * CPX;
+        for tool in ManagedToolId::ALL {
+            let rect = Rect::new(x + CPX, sy, sub_w, 52.0);
+            subcard(ui, rect, 12.0);
+            let installed = tool.installed_path().is_file();
+            let busy = app.tool_busy.contains(&tool);
+            ui.text(
+                tool.label(),
+                rect.x + 12.0,
+                rect.y + 7.0,
+                13.0,
+                Weight::Bold,
+                theme.text,
             );
-            reserved = badge_w + 14.0 + 8.0 + install_w + 12.0;
-            if busy {
+            let detail = if installed {
+                tr("pv.toolReady").to_string()
+            } else {
+                tr("pv.toolMissing").to_string()
+            };
+            ui.text_ellipsis(
+                Rect::new(rect.x + 12.0, rect.y + 25.0, sub_w - 24.0, 18.0),
+                0.0,
+                &detail,
+                12.0,
+                Weight::Regular,
+                if installed {
+                    theme.success
+                } else {
+                    theme.text_dim
+                },
+            );
+            if installed {
+                ui.text_right(
+                    Rect::new(rect.right() - 36.0, rect.y, 26.0, rect.h),
+                    0.0,
+                    "✓",
+                    14.0,
+                    Weight::Bold,
+                    theme.success,
+                );
+            } else if busy {
                 ui.spinner(
-                    Rect::new(
-                        install_rect.center_x() - 11.0,
-                        install_rect.center_y() - 11.0,
-                        22.0,
-                        22.0,
-                    ),
+                    Rect::new(rect.right() - 34.0, rect.center_y() - 9.0, 18.0, 18.0),
                     theme.accent,
                 );
-                ui.tooltip(
-                    &format!("settings.tool.busy.{}", tool.label()),
-                    install_rect,
-                    tr("pv.toolInstalling"),
-                );
-            } else if ui.button(
-                &format!("settings.tool.{}", tool.label()),
-                install_rect,
-                install_label,
-                ButtonStyle::Primary,
-            ) {
-                app.install_tool(tool);
+            } else {
+                let label = tr("pv.installTool");
+                let bw = button_w(ui, label, ButtonStyle::Secondary, Some(Icon::Download));
+                if ui.button_icon(
+                    &format!("settings.tool.{}", tool.label()),
+                    Rect::new(
+                        rect.right() - 10.0 - bw,
+                        rect.center_y() - SMALL_BTN_H * 0.5,
+                        bw,
+                        SMALL_BTN_H,
+                    ),
+                    Icon::Download,
+                    label,
+                    ButtonStyle::Secondary,
+                ) {
+                    install_tool = Some(tool);
+                }
             }
+            sy += 52.0 + 8.0;
         }
-        let path_label = if installed {
-            path.display().to_string()
-        } else {
-            tr("settings.toolMissing").to_string()
-        };
-        let text_w = (rect.w - reserved - 44.0).max(80.0);
-        ui.text_ellipsis(
-            Rect::new(rect.x + 44.0, rect.y + 32.0, text_w, 18.0),
+        y += h + CARD_GAP;
+    }
+
+    // Steam.
+    {
+        let h = steam_card_h(ui, w);
+        card_bg(ui, x, y, w, h);
+        let hint = format!("{} {}", tr("pv.importSteamHint"), tr("pv.steamLaunchHint"));
+        let mut ry = card_header(ui, x, y, w, "Steam", &hint);
+        let mut auto_import = app.library.settings.steam_auto_import;
+        let (rh, changed) = row_toggle(
+            ui,
+            x,
+            ry,
+            w,
+            "settings.steamAutoImport",
+            tr("settings.steamAutoImport"),
+            tr("settings.steamAutoImportHint"),
+            &mut auto_import,
+            true,
+        );
+        if changed {
+            app.library.settings.steam_auto_import = auto_import;
+            app.mark_dirty();
+        }
+        ry += rh + 12.0;
+        let label = tr("pv.importSteam");
+        let bw = button_w(ui, label, ButtonStyle::Light, Some(Icon::Download));
+        if ui.button_icon(
+            "settings.steam.import",
+            Rect::new(x + CPX, ry, bw, SMALL_BTN_H),
+            Icon::Download,
+            label,
+            ButtonStyle::Light,
+        ) {
+            import_steam = true;
+        }
+        y += h + CARD_GAP;
+    }
+
+    // Mods.
+    {
+        let h = mods_card_h(ui, w);
+        card_bg(ui, x, y, w, h);
+        let mut ry = card_header(ui, x, y, w, "Mods", tr("settings.modsHint"));
+        let (rh, changed) = row_field(
+            ui,
+            x,
+            ry,
+            w,
+            "settings.nexusKey",
+            tr("settings.nexusKey"),
+            tr("settings.nexusHint"),
+            &mut app.library.settings.nexus_api_key,
+            "••••••••",
+            true,
+        );
+        if changed {
+            app.mark_dirty();
+        }
+        ry += rh + 12.0;
+        let label = "Nexus API";
+        let bw = button_w(ui, label, ButtonStyle::Secondary, None);
+        if ui.button(
+            "settings.nexus.link",
+            Rect::new(x + CPX, ry, bw, SMALL_BTN_H),
+            label,
+            ButtonStyle::Secondary,
+        ) {
+            link_open = Some("https://www.nexusmods.com/users/myaccount?tab=api");
+        }
+        y += h + CARD_GAP;
+    }
+
+    // Proton.
+    {
+        let h = proton_card_h(ui, w);
+        card_bg(ui, x, y, w, h);
+        let ry = card_header(ui, x, y, w, tr("proton.title"), tr("settings.protonHint"));
+        let label = tr("settings.protonBuilds");
+        let bw = button_w(ui, label, ButtonStyle::Secondary, Some(Icon::Download));
+        if ui.button_icon(
+            "settings.stores.proton",
+            Rect::new(x + CPX, ry, bw, SMALL_BTN_H),
+            Icon::Download,
+            label,
+            ButtonStyle::Secondary,
+        ) {
+            app.navigate(crate::app::View::Downloads);
+        }
+    }
+    ui.end_scroll(area, content_h, app.scroll_settings);
+
+    if let Some(provider) = login {
+        app.open_provider_login(provider);
+    }
+    if let Some(provider) = disconnect {
+        app.request_provider_disconnect(provider);
+    }
+    if let Some(tool) = install_tool {
+        app.install_tool(tool);
+    }
+    if sync_all {
+        app.sync_all_providers();
+    }
+    if import_steam {
+        app.import_steam_now();
+    }
+    if let Some(url) = link_open {
+        app.open_link(url);
+    }
+    if check_updates {
+        app.check_provider_updates();
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Extensions
+// ---------------------------------------------------------------------------
+
+fn extensions_meta(status: &quark::extensions::ExtensionStatus) -> String {
+    let mut parts = Vec::new();
+    if !status.version.is_empty() {
+        parts.push(format!("v{}", status.version));
+    }
+    parts.push(tf("ext.sites", &[("n", &status.site_count.to_string())]));
+    if status.theme_count > 0 {
+        parts.push(tf("ext.themes", &[("n", &status.theme_count.to_string())]));
+    }
+    parts.join(" · ")
+}
+
+fn extension_card_h(ui: &Ui, card_w: f32, status: &quark::extensions::ExtensionStatus) -> f32 {
+    let content_w = card_w - 2.0 * CPX - 28.0;
+    let err_h = status
+        .error
+        .as_deref()
+        .map(|error| small_h(ui, error, content_w) + 4.0)
+        .unwrap_or(0.0);
+    let sites_h = if status.sites.is_empty() {
+        0.0
+    } else {
+        6.0 + status.sites.len() as f32 * 30.0
+    };
+    12.0 + 36.0 + 18.0 + 18.0 + err_h + sites_h + 12.0
+}
+
+fn extensions_list_h(ui: &Ui, w: f32, statuses: &[quark::extensions::ExtensionStatus]) -> f32 {
+    if statuses.is_empty() {
+        return 22.0;
+    }
+    let card_w = w - 2.0 * CPX;
+    let mut h = 0.0;
+    for (index, status) in statuses.iter().enumerate() {
+        if index > 0 {
+            h += 10.0;
+        }
+        h += extension_card_h(ui, card_w, status);
+    }
+    h
+}
+
+fn extensions_card_h(
+    ui: &Ui,
+    w: f32,
+    statuses: &[quark::extensions::ExtensionStatus],
+    busy: bool,
+) -> f32 {
+    header_h(ui, w, tr("ext.hint"))
+        + 38.0
+        + 8.0
+        + SMALL_BTN_H
+        + 10.0
+        + small_h(ui, tr("ext.template"), inner_w(w))
+        + if busy { 8.0 + 24.0 } else { 0.0 }
+        + 12.0
+        + extensions_list_h(ui, w, statuses)
+        + CPB
+}
+
+fn tab_extensions(ui: &mut Ui, app: &mut App, area: Rect) {
+    let theme = ui.theme.clone();
+    let x = area.x;
+    let w = area.w - 10.0;
+    let sources = app.library.settings.extension_sources.clone();
+    let disabled = app.library.settings.disabled_sites.clone();
+    let statuses = quark::extensions::statuses(&app.extension_cache, &sources, &disabled);
+    let busy = app.extension_busy;
+    let h = extensions_card_h(ui, w, &statuses, busy);
+    let content_h = h + 24.0;
+    let top = ui.begin_scroll(
+        "settings.extensions",
+        area,
+        content_h,
+        &mut app.scroll_settings,
+    );
+    let cy = top;
+    card_bg(ui, x, cy, w, h);
+    let mut ry = card_header(ui, x, cy, w, tr("settings.extensions"), tr("ext.hint"));
+
+    let add_label = tr("ext.add");
+    let add_w = button_w(ui, add_label, ButtonStyle::Light, Some(Icon::Plus));
+    let field_w = (inner_w(w) - add_w - 8.0).max(120.0);
+    let mut add = false;
+    let response = ui.field(
+        "settings.ext.url",
+        Rect::new(x + CPX, ry, field_w, ROW_CTL_H),
+        &mut app.extension_url,
+        tr("ext.urlPlaceholder"),
+    );
+    if response.submitted {
+        add = true;
+    }
+    let can_add = !busy && !app.extension_url.trim().is_empty();
+    if ui.button_icon_enabled(
+        "settings.ext.add",
+        Rect::new(x + CPX + field_w + 8.0, ry, add_w, ROW_CTL_H),
+        Icon::Plus,
+        add_label,
+        ButtonStyle::Light,
+        can_add,
+    ) {
+        add = true;
+    }
+    ry += 38.0 + 8.0;
+    let import_label = tr("ext.import");
+    let import_w = button_w(ui, import_label, ButtonStyle::Secondary, Some(Icon::Folder));
+    let mut import_file = false;
+    if ui.button_icon_enabled(
+        "settings.ext.import",
+        Rect::new(x + CPX, ry, import_w, SMALL_BTN_H),
+        Icon::Folder,
+        import_label,
+        ButtonStyle::Secondary,
+        !busy,
+    ) {
+        import_file = true;
+    }
+    ry += SMALL_BTN_H + 10.0;
+
+    let template = tr("ext.template");
+    let template_h = small_h(ui, template, inner_w(w));
+    ui.paragraph(
+        template,
+        x + CPX,
+        ry,
+        inner_w(w),
+        SMALL_SIZE,
+        Weight::Regular,
+        theme.text_faint,
+        SMALL_LH,
+        0,
+    );
+    ry += template_h.max(17.0);
+    if busy {
+        ry += 8.0;
+        ui.spinner(Rect::new(x + CPX, ry + 2.0, 18.0, 18.0), theme.accent);
+        ui.text_left(
+            Rect::new(x + CPX + 26.0, ry, 260.0, 24.0),
             0.0,
-            &path_label,
-            11.0,
+            tr("ext.refreshing"),
+            12.5,
+            Weight::Medium,
+            theme.text_dim,
+        );
+        ry += 24.0;
+    }
+    ry += 12.0;
+
+    let card_w = w - 2.0 * CPX;
+    let content_w = card_w - 28.0;
+    let mut refresh = false;
+    let mut remove: Option<String> = None;
+    let mut toggle: Option<(String, bool)> = None;
+    let mut test_site: Option<String> = None;
+    if statuses.is_empty() {
+        ui.text(
+            tr("ext.empty"),
+            x + CPX,
+            ry + 4.0,
+            12.5,
             Weight::Regular,
             theme.text_dim,
         );
-        y += 72.0;
+    } else {
+        for (index, status) in statuses.iter().enumerate() {
+            if index > 0 {
+                ry += 10.0;
+            }
+            let card_h = extension_card_h(ui, card_w, status);
+            let rect = Rect::new(x + CPX, ry, card_w, card_h);
+            subcard(ui, rect, 12.0);
+            let ix = rect.x + 14.0;
+            let name = if status.name.is_empty() {
+                tr("ext.unknown").to_string()
+            } else {
+                status.name.clone()
+            };
+            let meta = extensions_meta(status);
+            let url_w = (content_w - 200.0).max(80.0);
+            ui.text_ellipsis(
+                Rect::new(ix, rect.y + 12.0, url_w, 19.0),
+                0.0,
+                &name,
+                14.0,
+                Weight::Bold,
+                theme.text,
+            );
+            ui.text_ellipsis(
+                Rect::new(ix, rect.y + 31.0, url_w, 17.0),
+                0.0,
+                &meta,
+                12.0,
+                Weight::Regular,
+                theme.text_dim,
+            );
+            let refresh_label = tr("ext.refresh");
+            let refresh_w = button_w(
+                ui,
+                refresh_label,
+                ButtonStyle::Secondary,
+                Some(Icon::Refresh),
+            );
+            let remove_label = tr("ext.remove");
+            let remove_w = button_w(ui, remove_label, ButtonStyle::Secondary, Some(Icon::Trash));
+            let remove_rect = Rect::new(
+                rect.right() - 14.0 - remove_w,
+                rect.y + 10.0,
+                remove_w,
+                SMALL_BTN_H,
+            );
+            let refresh_rect = Rect::new(
+                remove_rect.x - 6.0 - refresh_w,
+                rect.y + 10.0,
+                refresh_w,
+                SMALL_BTN_H,
+            );
+            if ui.button_icon(
+                &format!("settings.ext.refresh.{index}"),
+                refresh_rect,
+                Icon::Refresh,
+                refresh_label,
+                ButtonStyle::Secondary,
+            ) {
+                refresh = true;
+            }
+            if ui.button_icon(
+                &format!("settings.ext.remove.{index}"),
+                remove_rect,
+                Icon::Trash,
+                remove_label,
+                ButtonStyle::Secondary,
+            ) {
+                remove = Some(status.url.clone());
+            }
+            ui.text_ellipsis(
+                Rect::new(ix, rect.y + 48.0, content_w, 18.0),
+                0.0,
+                &status.url,
+                11.5,
+                Weight::Mono,
+                theme.text_faint,
+            );
+            let updated = if status.fetched_at != 0 {
+                tf(
+                    "ext.updated",
+                    &[("date", &crate::app::date_label(status.fetched_at))],
+                )
+            } else {
+                String::new()
+            };
+            let stale = if status.stale { tr("ext.stale") } else { "" };
+            let meta2 = [updated.as_str(), stale]
+                .into_iter()
+                .filter(|part| !part.is_empty())
+                .collect::<Vec<_>>()
+                .join(" · ");
+            ui.text_ellipsis(
+                Rect::new(ix, rect.y + 66.0, content_w, 18.0),
+                0.0,
+                &meta2,
+                12.0,
+                Weight::Regular,
+                if status.stale {
+                    theme.danger
+                } else {
+                    theme.text_faint
+                },
+            );
+            let mut sy = rect.y + 84.0;
+            if let Some(error) = &status.error {
+                let err_h = small_h(ui, error, content_w);
+                ui.paragraph(
+                    error,
+                    ix,
+                    sy,
+                    content_w,
+                    SMALL_SIZE,
+                    Weight::Regular,
+                    theme.danger,
+                    SMALL_LH,
+                    0,
+                );
+                sy += err_h + 4.0;
+            }
+            if !status.sites.is_empty() {
+                sy += 6.0;
+                for site in &status.sites {
+                    let site_rect = Rect::new(ix, sy, content_w, 30.0);
+                    let mut enabled = site.enabled;
+                    if ui.checkbox(
+                        &format!("settings.ext.site.{index}.{}", site.id),
+                        site_rect,
+                        &mut enabled,
+                    ) {
+                        toggle = Some((site.uid.clone(), enabled));
+                    }
+                    let test_label = tr("ext.test");
+                    let test_w =
+                        (button_w(ui, test_label, ButtonStyle::Secondary, None) * 0.82).max(48.0);
+                    let test_rect =
+                        Rect::new(site_rect.right() - test_w, site_rect.y + 3.0, test_w, 24.0);
+                    if ui.button_enabled(
+                        &format!("settings.ext.siteTest.{index}.{}", site.id),
+                        test_rect,
+                        test_label,
+                        ButtonStyle::Secondary,
+                        !busy,
+                    ) {
+                        test_site = Some(site.uid.clone());
+                    }
+                    ui.text_left(
+                        Rect::new(
+                            site_rect.x + 25.0,
+                            site_rect.y,
+                            (site_rect.w - 25.0 - test_w - 8.0).max(60.0),
+                            site_rect.h,
+                        ),
+                        0.0,
+                        &site.label,
+                        12.5,
+                        Weight::Medium,
+                        if site.enabled {
+                            theme.text
+                        } else {
+                            theme.text_faint
+                        },
+                    );
+                    sy += 30.0;
+                }
+            }
+            ry += card_h;
+        }
     }
-    y += 8.0;
+    ui.end_scroll(area, content_h, app.scroll_settings);
+    if add {
+        app.extension_add();
+    }
+    if refresh {
+        app.extensions_refresh();
+    }
+    if let Some(url) = remove {
+        app.extension_remove(&url);
+    }
+    if let Some((uid, enabled)) = toggle {
+        app.extension_toggle_site(&uid, enabled);
+    }
+    if import_file {
+        app.import_extension_file();
+    }
+    if let Some(uid) = test_site {
+        app.test_extension_site(&uid);
+    }
+}
 
-    // Gestionnaire Proton.
-    section_title(ui, x, y, tr("proton.title"));
-    y += 26.0;
-    ui.text_ellipsis(
-        Rect::new(x, y, width - 10.0, 20.0),
-        0.0,
-        tr("settings.protonHint"),
-        12.0,
-        Weight::Regular,
-        theme.text_dim,
-    );
-    y += 32.0;
-    if ui.button_icon(
-        "settings.stores.proton",
-        Rect::new(x, y, 200.0, 38.0),
-        Icon::Download,
-        tr("settings.protonBuilds"),
-        ButtonStyle::Secondary,
-    ) {
-        app.navigate(crate::app::View::Downloads);
-    }
-    y += 58.0;
-    ui.paragraph(
-        tr("settings.storesFootnote"),
-        x,
-        y,
-        width - 20.0,
-        11.5,
-        Weight::Regular,
-        theme.text_faint,
-        17.0,
-        0,
-    );
-    y += 60.0;
-    ui.end_scroll(area, content_h.max(y - top + 16.0), app.scroll_settings);
+fn subcard(ui: &mut Ui, rect: Rect, radius: f32) {
+    let theme = ui.theme.clone();
+    ui.canvas
+        .fill_round_rect(rect, radius, theme.surface.mix(theme.text, 0.05));
 }
 
 // ---------------------------------------------------------------------------
 // Statistiques
 // ---------------------------------------------------------------------------
 
+const STATS_OVERVIEW_H: f32 = 116.0;
+const STATS_WEEKS_H: f32 = 132.0;
+const STATS_HEAT_H: f32 = 170.0;
+const STATS_WRAPPED_H: f32 = 74.0;
+
+fn stats_top_h(ui: &Ui, w: f32, rows: usize) -> f32 {
+    header_h(ui, w, "") + if rows == 0 { 18.0 } else { rows as f32 * 31.0 } + CPB
+}
+
 fn tab_stats(ui: &mut Ui, app: &mut App, area: Rect) {
     let theme = ui.theme.clone();
     let x = area.x;
-    let width = area.w - 10.0;
-    let library = &app.library;
-    let sessions: Vec<config::PlaySession> = library
+    let w = area.w - 10.0;
+    let sessions: Vec<config::PlaySession> = app
+        .library
         .games
         .iter()
         .flat_map(|game| game.sessions.iter().cloned())
         .collect();
-    let heat = quark::stats::heatmap(&sessions, 12);
+    let per = quark::stats::per_day(&sessions);
+    let today = quark::stats::day_of(config::now_ts());
+    let week_secs = |n: i64| {
+        (0..7)
+            .map(|i| per.get(&(today - n * 7 - i)).copied().unwrap_or(0))
+            .sum::<u64>()
+    };
     let total: u64 = sessions.iter().map(|session| session.secs).sum();
-    let played_games = library
-        .games
-        .iter()
-        .filter(|game| game.playtime_secs > 0)
-        .count();
-    let days = quark::stats::per_day(&sessions).len();
+    let weeks: Vec<u64> = (0..12).map(|i| week_secs(11 - i)).collect();
+    let max_week = weeks.iter().copied().max().unwrap_or(1).max(1);
     let streak = quark::stats::streak(&sessions);
-    let top_games = quark::stats::top_games(library, 5);
-    let content_h = 78.0 + 16.0 + 204.0 + 20.0 + 30.0 + 5.0 * 44.0 + 70.0 + 30.0;
+    let top_games = quark::stats::top_games(&app.library, 8);
+    let top_h = stats_top_h(ui, w, top_games.len());
+    let heights = [
+        STATS_OVERVIEW_H,
+        STATS_WEEKS_H,
+        STATS_HEAT_H,
+        STATS_WRAPPED_H,
+        top_h,
+    ];
+    let content_h = heights.iter().sum::<f32>() + CARD_GAP * (heights.len() as f32 - 1.0) + 24.0;
     let top = ui.begin_scroll("settings.stats", area, content_h, &mut app.scroll_settings);
     let mut y = top;
 
-    let stats_labels = [
-        (tr("settings.totalPlaytime"), human_secs(total)),
-        (tr("settings.gamesPlayed"), played_games.to_string()),
-        (tr("settings.daysPlayed"), days.to_string()),
-        (
-            tr("settings.bestStreak"),
-            tf("stats.daysCount", &[("n", &streak.to_string())]),
-        ),
-    ];
-    let gap = 12.0;
-    let card_w = ((width - gap * 3.0) / 4.0).max(90.0);
-    for (index, (label, value)) in stats_labels.iter().enumerate() {
-        let rect = Rect::new(x + index as f32 * (card_w + gap), y, card_w, 78.0);
-        card(ui, rect, 13.0);
-        ui.text_ellipsis(
-            Rect::new(rect.x + 14.0, rect.y + 11.0, card_w - 28.0, 18.0),
-            0.0,
-            label,
-            11.0,
-            Weight::Medium,
-            theme.text_dim,
-        );
-        ui.text_ellipsis(
-            Rect::new(rect.x + 14.0, rect.y + 34.0, card_w - 28.0, 30.0),
-            0.0,
-            value,
-            19.0,
+    // Vue d'ensemble.
+    {
+        let h = STATS_OVERVIEW_H;
+        card_bg(ui, x, y, w, h);
+        let ry = card_header(ui, x, y, w, tr("settings.overview"), "");
+        let stats = [
+            (human_secs(total), tr("settings.totalPlaytime").to_string()),
+            (
+                human_secs(week_secs(0)),
+                tr("settings.thisWeek").to_string(),
+            ),
+            (
+                tf("settings.streakDays", &[("n", &streak.to_string())]),
+                tr("settings.streakLabel").to_string(),
+            ),
+        ];
+        let mut sx = x + CPX;
+        for (value, label) in &stats {
+            ui.text(value, sx, ry, 26.0, Weight::Bold, theme.text);
+            ui.text(
+                label,
+                sx,
+                ry + 35.0,
+                12.0,
+                Weight::Regular,
+                theme.text_faint,
+            );
+            sx += ui.measure(value, 26.0, Weight::Bold).max(120.0) + 46.0;
+        }
+        y += h + CARD_GAP;
+    }
+
+    // 12 dernières semaines.
+    {
+        let h = STATS_WEEKS_H;
+        card_bg(ui, x, y, w, h);
+        let ry = card_header(ui, x, y, w, tr("x.weeks"), "");
+        let inner = inner_w(w);
+        let bar_w = ((inner - 11.0 * 6.0) / 12.0).max(6.0);
+        for (index, value) in weeks.iter().enumerate() {
+            let ratio = *value as f32 / max_week as f32;
+            let bar_h = (ratio * 70.0).max(4.0);
+            let rect = Rect::new(
+                x + CPX + index as f32 * (bar_w + 6.0),
+                ry + 70.0 - bar_h,
+                bar_w,
+                bar_h,
+            );
+            let color = if index == 11 {
+                theme.accent
+            } else if *value > 0 {
+                theme.accent.mix(theme.surface, 0.35)
+            } else {
+                theme.surface_hover
+            };
+            ui.canvas.fill_round_rect(rect, 4.0, color);
+            if *value > 0 {
+                ui.tooltip(&format!("stats.bar.{index}"), rect, &human_secs(*value));
+            }
+        }
+        y += h + CARD_GAP;
+    }
+
+    // 26 dernières semaines.
+    {
+        let h = STATS_HEAT_H;
+        card_bg(ui, x, y, w, h);
+        let ry = card_header(ui, x, y, w, tr("settings.heatmapHalf"), "");
+        let inner = inner_w(w);
+        let mut values: Vec<u64> = per.values().copied().collect();
+        values.sort_unstable();
+        let quantile = |p: f32| -> u64 {
+            if values.is_empty() {
+                1
+            } else {
+                let index = (p * (values.len() as f32 - 1.0)).floor() as usize;
+                values[index.min(values.len() - 1)].max(1)
+            }
+        };
+        let q1 = quantile(0.33);
+        let q2 = quantile(0.66);
+        let grid_w = 26.0 * 12.0 + 25.0 * 4.0;
+        let grid_x = x + CPX + ((inner - grid_w) * 0.5).max(0.0);
+        for column in 0..26 {
+            for row in 0..7 {
+                let day = today - column as i64 * 7 - (6 - row as i64);
+                let value = per.get(&day).copied().unwrap_or(0);
+                let rect = Rect::new(
+                    grid_x + column as f32 * 16.0,
+                    ry + row as f32 * 16.0,
+                    12.0,
+                    12.0,
+                );
+                let color = if value == 0 {
+                    theme.surface_hover
+                } else if value <= q1 {
+                    theme.surface.mix(theme.accent, 0.35)
+                } else if value <= q2 {
+                    theme.surface.mix(theme.accent, 0.65)
+                } else {
+                    theme.accent
+                };
+                ui.canvas.fill_round_rect(rect, 3.0, color);
+                if value > 0 {
+                    ui.tooltip(
+                        &format!("stats.heat.{column}.{row}"),
+                        rect,
+                        &format!("{} · {}", quark::stats::date_label(day), human_secs(value)),
+                    );
+                }
+            }
+        }
+        y += h + CARD_GAP;
+    }
+
+    // Quark Wrapped.
+    {
+        let h = STATS_WRAPPED_H;
+        card_bg(ui, x, y, w, h);
+        ui.text(
+            "Quark Wrapped",
+            x + CPX,
+            y + CPT,
+            15.0,
             Weight::Bold,
             theme.text,
         );
-    }
-    y += 78.0 + 16.0;
-
-    // Carte de chaleur.
-    let heat_rect = Rect::new(x, y, width, 204.0);
-    card(ui, heat_rect, 14.0);
-    ui.text(
-        tr("settings.heatmap"),
-        heat_rect.x + 16.0,
-        heat_rect.y + 14.0,
-        13.0,
-        Weight::Bold,
-        theme.text,
-    );
-    let cell = 16.0_f32;
-    let cell_gap = 4.0;
-    let grid_x = heat_rect.x + 42.0;
-    let grid_y = heat_rect.y + 54.0;
-    for weekday_index in 0..7 {
-        let text = quark::stats::weekday_label(weekday_index);
         ui.text(
-            text,
-            grid_x - 18.0,
-            grid_y + weekday_index as f32 * (cell + cell_gap) + 2.0,
-            9.5,
+            tr("wrapped.hint"),
+            x + CPX,
+            y + CPT + 24.0,
+            12.5,
             Weight::Regular,
             theme.text_faint,
         );
-    }
-    let mut last_month = String::new();
-    for (week_index, week) in heat.cells.iter().enumerate() {
-        let day = heat.first_day + week_index as i64 * 7;
-        let month = quark::stats::month_short(day);
-        if week_index == 0 || month != last_month && week_index % 2 == 0 {
-            // N'affiche le libellé que s'il reste de la place à droite.
-            if grid_x + week_index as f32 * (cell + cell_gap) + 62.0 < heat_rect.right() - 8.0 {
-                ui.text(
-                    &month,
-                    grid_x + week_index as f32 * (cell + cell_gap),
-                    grid_y - 18.0,
-                    9.5,
-                    Weight::Regular,
-                    theme.text_faint,
-                );
-                last_month = month;
-            }
+        let label = tr("wrapped.open");
+        let bw = button_w(ui, label, ButtonStyle::Light, None);
+        if ui.button(
+            "settings.openWrapped",
+            Rect::new(
+                x + w - CPX - bw,
+                y + (h - SMALL_BTN_H) * 0.5,
+                bw,
+                SMALL_BTN_H,
+            ),
+            label,
+            ButtonStyle::Light,
+        ) {
+            app.open_wrapped();
         }
-        for (weekday_index, secs) in week.iter().enumerate() {
-            let rect = Rect::new(
-                grid_x + week_index as f32 * (cell + cell_gap),
-                grid_y + weekday_index as f32 * (cell + cell_gap),
-                cell,
-                cell,
-            );
-            let color = if *secs == 0 || heat.max == 0 {
-                theme.surface
-            } else {
-                let ratio = (*secs as f32 / heat.max as f32).clamp(0.15, 1.0);
-                theme.bg.mix(theme.accent, 0.25 + 0.75 * ratio)
-            };
-            ui.canvas.fill_round_rect(rect, 4.0, color);
-            let day_number = day + weekday_index as i64;
-            let hovered = ui.hovered(rect);
-            if hovered && *secs > 0 {
-                ui.tooltip(
-                    &format!("heat.{week_index}.{weekday_index}"),
-                    rect,
-                    &format!(
-                        "{} · {}",
-                        quark::stats::date_label(day_number),
-                        human_secs(*secs)
-                    ),
-                );
-            }
-        }
+        y += h + CARD_GAP;
     }
-    let legend_y = heat_rect.bottom() - 22.0;
-    ui.text_right(
-        Rect::new(heat_rect.right() - 190.0, legend_y - 6.0, 174.0, 18.0),
-        0.0,
-        tr("settings.statsHint"),
-        10.0,
-        Weight::Regular,
-        theme.text_faint,
-    );
-    y += 204.0 + 20.0;
 
     // Jeux les plus joués.
-    section_title(ui, x, y, tr("settings.topGames"));
-    y += 30.0;
-    if top_games.is_empty() {
-        ui.text(
-            tr("settings.noStats"),
-            x,
-            y,
-            12.5,
-            Weight::Regular,
-            theme.text_dim,
-        );
-        y += 40.0;
-    } else {
-        let max = top_games.first().map(|(_, secs)| *secs).unwrap_or(0).max(1);
-        let bar_w = width - 320.0;
-        for (name, secs) in &top_games {
-            ui.text_ellipsis(
-                Rect::new(x, y, 200.0, 24.0),
-                0.0,
-                name,
+    {
+        let h = top_h;
+        card_bg(ui, x, y, w, h);
+        let mut ry = card_header(ui, x, y, w, tr("settings.topGames"), "");
+        if top_games.is_empty() {
+            ui.text(
+                tr("settings.noStats"),
+                x + CPX,
+                ry,
                 12.5,
-                Weight::Medium,
-                theme.text,
+                Weight::Regular,
+                theme.text_dim,
             );
-            let track = Rect::new(x + 212.0, y + 8.0, bar_w.max(80.0), 8.0);
-            ui.canvas.fill_round_rect(track, 4.0, theme.surface);
-            let ratio = (*secs as f32 / max as f32).clamp(0.02, 1.0);
-            ui.canvas.fill_round_rect(
-                Rect::new(track.x, track.y, track.w * ratio, track.h),
-                4.0,
-                theme.accent,
-            );
-            ui.text_right(
-                Rect::new(x + width - 100.0, y, 96.0, 24.0),
-                0.0,
-                &human_secs(*secs),
-                12.0,
-                Weight::Bold,
-                theme.text,
-            );
-            y += 40.0;
+        } else {
+            let max = top_games.first().map(|(_, secs)| *secs).unwrap_or(0).max(1);
+            let inner = inner_w(w);
+            let bar_span = inner * 0.60;
+            for (name, secs) in &top_games {
+                ui.text_ellipsis(
+                    Rect::new(x + CPX, ry, 200.0, 31.0),
+                    0.0,
+                    name,
+                    13.5,
+                    Weight::Medium,
+                    theme.text,
+                );
+                let ratio = (*secs as f32 / max as f32).clamp(0.0, 1.0);
+                let bar = Rect::new(x + CPX + 214.0, ry + 12.5, (bar_span * ratio).max(2.0), 6.0);
+                ui.canvas.fill_round_rect(bar, 4.0, theme.accent);
+                ui.text_right(
+                    Rect::new(x + w - CPX - 90.0, ry, 90.0, 31.0),
+                    0.0,
+                    &human_secs(*secs),
+                    13.0,
+                    Weight::Medium,
+                    theme.text_dim,
+                );
+                ry += 31.0;
+            }
         }
-    }
-    y += 16.0;
-    if ui.button_icon(
-        "settings.openWrapped",
-        Rect::new(x, y, 220.0, 40.0),
-        Icon::Zap,
-        tr("wrapped.open"),
-        ButtonStyle::Primary,
-    ) {
-        app.open_wrapped();
+        let _ = h;
     }
     ui.end_scroll(area, content_h, app.scroll_settings);
 }
@@ -1755,87 +4485,522 @@ fn tab_stats(ui: &mut Ui, app: &mut App, area: Rect) {
 // Disque
 // ---------------------------------------------------------------------------
 
-fn tab_disk(ui: &mut Ui, app: &mut App, area: Rect) {
-    let theme = ui.theme.clone();
-    let x = area.x;
-    let width = area.w - 10.0;
-    let rows = app
-        .disk
-        .as_ref()
-        .map(|report| report.rows.len())
-        .unwrap_or(0);
-    let content_h = 110.0 + rows as f32 * 58.0 + 40.0;
-    let top = ui.begin_scroll("settings.disk", area, content_h, &mut app.scroll_settings);
-    let mut y = top;
-    section_title(ui, x, y, tr("settings.diskTitle"));
-    let mut rescan = false;
-    if ui.button_icon_enabled(
-        "settings.disk.rescan",
-        Rect::new(x + width - 142.0, y - 8.0, 142.0, 36.0),
-        Icon::Refresh,
-        tr("settings.recalculate"),
+fn maint_title_btn(ui: &mut Ui, id: &str, x: f32, y: f32, w: f32) -> bool {
+    let label = tr("common.refresh");
+    let bw = button_w(ui, label, ButtonStyle::Secondary, None);
+    ui.button(
+        id,
+        Rect::new(x + w - CPX - bw, y + 10.0, bw, SMALL_BTN_H),
+        label,
         ButtonStyle::Secondary,
-        !app.disk_loading,
-    ) {
-        rescan = true;
-    }
-    y += 26.0;
-    ui.text_ellipsis(
-        Rect::new(x, y, width - 10.0, 20.0),
-        0.0,
-        tr("settings.diskHint"),
-        12.0,
-        Weight::Regular,
-        theme.text_dim,
-    );
-    y += 30.0;
+    )
+}
 
-    if app.disk_loading {
-        ui.spinner(Rect::new(x, y + 8.0, 22.0, 22.0), theme.accent);
+fn disk_maintenance_h(ui: &Ui, app: &App, w: f32) -> f32 {
+    let mut h = header_h(ui, w, tr("settings.maintenanceHint"));
+    if app.maintenance_loading {
+        return h + 28.0 + CPB;
+    }
+    match &app.maintenance {
+        None => h += 28.0,
+        Some(Err(_)) => h += 28.0,
+        Some(Ok(report)) => {
+            h += 24.0;
+            h += if report.prefixes.is_empty() {
+                24.0
+            } else {
+                report.prefixes.len() as f32 * 40.0
+            };
+            h += 12.0 + 24.0;
+            h += if report.missing.is_empty() {
+                24.0
+            } else {
+                report.missing.len() as f32 * 32.0
+            };
+            h += 12.0 + 24.0;
+            h += if report.caches.is_empty() {
+                24.0
+            } else {
+                report.caches.len() as f32 * 40.0
+            };
+            h += 10.0 + 24.0;
+        }
+    }
+    h + CPB
+}
+
+fn card_disk_maintenance(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 {
+    let theme = ui.theme.clone();
+    let h = disk_maintenance_h(ui, app, w);
+    card_bg(ui, x, y, w, h);
+    let mut ry = card_header(
+        ui,
+        x,
+        y,
+        w,
+        tr("maint.title"),
+        tr("settings.maintenanceHint"),
+    );
+    let refresh = maint_title_btn(ui, "settings.maint.refresh", x, y, w);
+    let mut remove_prefix: Option<String> = None;
+    let mut clear_cache: Option<String> = None;
+    if app.maintenance_loading {
+        ui.spinner(Rect::new(x + CPX, ry + 4.0, 18.0, 18.0), theme.accent);
         ui.text_left(
-            Rect::new(x + 32.0, y + 2.0, 300.0, 34.0),
+            Rect::new(x + CPX + 26.0, ry, 300.0, 26.0),
             0.0,
             tr("settings.calculating"),
             12.5,
             Weight::Medium,
             theme.text_dim,
         );
-    } else if let Some(error) = app.disk_error.clone() {
-        let rect = Rect::new(x, y, width, 60.0);
-        card(ui, rect, 12.0);
+    } else {
+        match &app.maintenance {
+            None => {
+                ui.text(
+                    tr("settings.maintenanceNone"),
+                    x + CPX,
+                    ry,
+                    12.0,
+                    Weight::Regular,
+                    theme.text_faint,
+                );
+            }
+            Some(Err(error)) => {
+                let message = format!("{} : {error}", tr("toast.error"));
+                ui.text_ellipsis(
+                    Rect::new(x + CPX, ry, inner_w(w), 22.0),
+                    0.0,
+                    &message,
+                    12.0,
+                    Weight::Regular,
+                    theme.danger,
+                );
+            }
+            Some(Ok(report)) => {
+                ui.text(
+                    tr("maint.orphans"),
+                    x + CPX,
+                    ry,
+                    13.0,
+                    Weight::Bold,
+                    theme.text,
+                );
+                ry += 24.0;
+                if report.prefixes.is_empty() {
+                    ui.text(
+                        tr("maint.noOrphans"),
+                        x + CPX,
+                        ry,
+                        12.0,
+                        Weight::Regular,
+                        theme.text_faint,
+                    );
+                    ry += 24.0;
+                } else {
+                    for (index, entry) in report.prefixes.iter().enumerate() {
+                        let row = Rect::new(x + CPX, ry, inner_w(w), 36.0);
+                        subcard(ui, row, 9.0);
+                        ui.text_ellipsis(
+                            Rect::new(row.x + 10.0, row.y + 3.0, row.w - 260.0, 16.0),
+                            0.0,
+                            &entry.path,
+                            11.5,
+                            Weight::Mono,
+                            theme.text_dim,
+                        );
+                        let meta = format!("{} · {} j", entry.human, entry.age_days);
+                        ui.text_right(
+                            Rect::new(row.right() - 196.0, row.y, 100.0, row.h),
+                            0.0,
+                            &meta,
+                            11.5,
+                            Weight::Regular,
+                            if entry.old {
+                                theme.warning
+                            } else {
+                                theme.text_faint
+                            },
+                        );
+                        let label = tr("maint.deletePrefix");
+                        let bw = button_w(ui, label, ButtonStyle::Secondary, None);
+                        if ui.button(
+                            &format!("settings.maint.orphan.{index}"),
+                            Rect::new(row.right() - 8.0 - bw, row.y + 2.0, bw, row.h - 4.0),
+                            label,
+                            ButtonStyle::Secondary,
+                        ) {
+                            remove_prefix = Some(entry.path.clone());
+                        }
+                        ry += 40.0;
+                    }
+                }
+                ry += 12.0;
+                ui.text(
+                    tr("maint.missing"),
+                    x + CPX,
+                    ry,
+                    13.0,
+                    Weight::Bold,
+                    theme.text,
+                );
+                ry += 24.0;
+                if report.missing.is_empty() {
+                    ui.text(
+                        tr("maint.noMissing"),
+                        x + CPX,
+                        ry,
+                        12.0,
+                        Weight::Regular,
+                        theme.text_faint,
+                    );
+                    ry += 24.0;
+                } else {
+                    for entry in &report.missing {
+                        ui.text_ellipsis(
+                            Rect::new(x + CPX, ry, inner_w(w) * 0.45, 28.0),
+                            0.0,
+                            &entry.name,
+                            12.5,
+                            Weight::Medium,
+                            theme.text,
+                        );
+                        ui.text_ellipsis(
+                            Rect::new(x + CPX + inner_w(w) * 0.45, ry, inner_w(w) * 0.55, 28.0),
+                            0.0,
+                            &entry.reason,
+                            11.5,
+                            Weight::Regular,
+                            theme.text_faint,
+                        );
+                        ry += 32.0;
+                    }
+                }
+                ry += 12.0;
+                ui.text(
+                    tr("maint.caches"),
+                    x + CPX,
+                    ry,
+                    13.0,
+                    Weight::Bold,
+                    theme.text,
+                );
+                ry += 24.0;
+                if report.caches.is_empty() {
+                    ui.text(
+                        tr("maint.noCaches"),
+                        x + CPX,
+                        ry,
+                        12.0,
+                        Weight::Regular,
+                        theme.text_faint,
+                    );
+                    ry += 24.0;
+                } else {
+                    for (index, entry) in report.caches.iter().enumerate() {
+                        let row = Rect::new(x + CPX, ry, inner_w(w), 36.0);
+                        subcard(ui, row, 9.0);
+                        ui.text_ellipsis(
+                            Rect::new(row.x + 10.0, row.y + 2.0, row.w - 180.0, 17.0),
+                            0.0,
+                            &entry.name,
+                            12.5,
+                            Weight::Medium,
+                            theme.text,
+                        );
+                        ui.text_ellipsis(
+                            Rect::new(row.x + 10.0, row.y + 18.0, row.w - 180.0, 15.0),
+                            0.0,
+                            &entry.path,
+                            10.5,
+                            Weight::Mono,
+                            theme.text_faint,
+                        );
+                        ui.text_right(
+                            Rect::new(row.right() - 172.0, row.y, 70.0, row.h),
+                            0.0,
+                            &entry.human,
+                            11.5,
+                            Weight::Regular,
+                            theme.text_dim,
+                        );
+                        let label = tr("maint.clearCache");
+                        let bw = button_w(ui, label, ButtonStyle::Secondary, None);
+                        if ui.button(
+                            &format!("settings.maint.cache.{index}"),
+                            Rect::new(row.right() - 8.0 - bw, row.y + 2.0, bw, row.h - 4.0),
+                            label,
+                            ButtonStyle::Secondary,
+                        ) {
+                            clear_cache = Some(entry.id.clone());
+                        }
+                        ry += 40.0;
+                    }
+                }
+                ry += 10.0;
+                let total = format!("{} : {}", tr("settings.diskTotal"), report.human);
+                ui.text(&total, x + CPX, ry, 12.5, Weight::Medium, theme.text_dim);
+            }
+        }
+    }
+    if refresh {
+        app.maintenance = None;
+        app.ensure_maintenance();
+    }
+    if let Some(path) = remove_prefix {
+        app.request_confirm(crate::app::ConfirmState {
+            title: tr("maint.deletePrefix").to_string(),
+            body: tr("maint.confirmPrefix").to_string(),
+            confirm_label: tr("maint.deletePrefix").to_string(),
+            danger: true,
+            action: crate::app::ConfirmAction::RemoveOrphanPrefix(path),
+        });
+    }
+    if let Some(id) = clear_cache {
+        app.request_confirm(crate::app::ConfirmState {
+            title: tr("maint.clearCache").to_string(),
+            body: tr("maint.confirmCache").to_string(),
+            confirm_label: tr("maint.clearCache").to_string(),
+            danger: false,
+            action: crate::app::ConfirmAction::ClearGameCache(id),
+        });
+    }
+    h
+}
+
+fn disk_duplicates_h(ui: &Ui, app: &App, w: f32) -> f32 {
+    let mut h = header_h(ui, w, tr("maint.duplicatesHint"));
+    match &app.duplicates {
+        None => h += 26.0,
+        Some(groups) if groups.is_empty() => h += 26.0,
+        Some(groups) => {
+            for group in groups {
+                h += 34.0 + group.games.len() as f32 * 28.0 + 10.0;
+            }
+        }
+    }
+    h + CPB
+}
+
+fn card_disk_duplicates(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 {
+    let theme = ui.theme.clone();
+    let h = disk_duplicates_h(ui, app, w);
+    card_bg(ui, x, y, w, h);
+    let mut ry = card_header(
+        ui,
+        x,
+        y,
+        w,
+        tr("maint.duplicates"),
+        tr("maint.duplicatesHint"),
+    );
+    let scan_label = tr("settings.analyze");
+    let scan_w = button_w(ui, scan_label, ButtonStyle::Secondary, None);
+    let mut rescan = false;
+    if ui.button(
+        "settings.dup.scan",
+        Rect::new(x + w - CPX - scan_w, y + 10.0, scan_w, SMALL_BTN_H),
+        scan_label,
+        ButtonStyle::Secondary,
+    ) {
+        rescan = true;
+    }
+    let mut merge: Option<(usize, String)> = None;
+    match &app.duplicates {
+        None => {
+            ui.text(
+                tr("settings.duplicatesNone"),
+                x + CPX,
+                ry,
+                12.0,
+                Weight::Regular,
+                theme.text_faint,
+            );
+        }
+        Some(groups) if groups.is_empty() => {
+            ui.text(
+                tr("maint.noDuplicates"),
+                x + CPX,
+                ry,
+                12.0,
+                Weight::Regular,
+                theme.text_faint,
+            );
+        }
+        Some(groups) => {
+            let groups = groups.clone();
+            for (index, group) in groups.iter().enumerate() {
+                let chosen = app
+                    .duplicate_choice
+                    .get(&index)
+                    .cloned()
+                    .or_else(|| group.games.first().map(|game| game.id.clone()))
+                    .unwrap_or_default();
+                ui.text_ellipsis(
+                    Rect::new(x + CPX, ry, inner_w(w) - 130.0, 22.0),
+                    0.0,
+                    &group.label,
+                    12.5,
+                    Weight::Medium,
+                    theme.text,
+                );
+                let reason = if group.reason == "steam" {
+                    tr("maint.dupSteam")
+                } else {
+                    tr("maint.dupExe")
+                };
+                ui.text_left(
+                    Rect::new(x + CPX + inner_w(w) - 120.0, ry, 112.0, 22.0),
+                    0.0,
+                    reason,
+                    11.5,
+                    Weight::Regular,
+                    theme.text_faint,
+                );
+                ry += 28.0;
+                for game in &group.games {
+                    let row = Rect::new(x + CPX, ry, inner_w(w), 26.0);
+                    let selected = chosen == game.id;
+                    if ui.click_region(&format!("settings.dup.keep.{index}.{}", game.id), row) {
+                        app.duplicate_choice.insert(index, game.id.clone());
+                    }
+                    ui.canvas.fill_circle(
+                        row.x + 10.0,
+                        row.center_y(),
+                        6.0,
+                        if selected { theme.accent } else { theme.border },
+                    );
+                    if selected {
+                        ui.canvas
+                            .fill_circle(row.x + 10.0, row.center_y(), 3.0, theme.text);
+                    }
+                    ui.text_ellipsis(
+                        Rect::new(row.x + 26.0, row.y, row.w - 26.0, row.h),
+                        0.0,
+                        &game.name,
+                        12.5,
+                        if selected {
+                            Weight::Medium
+                        } else {
+                            Weight::Regular
+                        },
+                        theme.text,
+                    );
+                    ry += 28.0;
+                }
+                let merge_label = tr("maint.merge");
+                let bw = button_w(ui, merge_label, ButtonStyle::Secondary, None);
+                if ui.button_enabled(
+                    &format!("settings.dup.merge.{index}"),
+                    Rect::new(x + w - CPX - bw, ry - 2.0, bw, SMALL_BTN_H),
+                    merge_label,
+                    ButtonStyle::Secondary,
+                    group.games.len() >= 2,
+                ) {
+                    merge = Some((index, chosen));
+                }
+                ry += 10.0;
+            }
+        }
+    }
+    if rescan {
+        app.scan_duplicates();
+    }
+    if let Some((index, keep)) = merge {
+        app.request_merge_duplicate(index, &keep);
+    }
+    h
+}
+
+fn disk_card_h(app: &App) -> f32 {
+    let body = if app.disk_loading {
+        26.0
+    } else if app.disk_error.is_some() {
+        36.0
+    } else if let Some(report) = &app.disk {
+        30.0 + 8.0 + report.rows.len() as f32 * 44.0
+    } else {
+        26.0
+    };
+    16.0 + 34.0 + 10.0 + body + CPB
+}
+
+fn tab_disk(ui: &mut Ui, app: &mut App, area: Rect) {
+    if app.maintenance.is_none() && !app.maintenance_loading {
+        app.ensure_maintenance();
+    }
+    if app.duplicates.is_none() {
+        app.scan_duplicates();
+    }
+    let theme = ui.theme.clone();
+    let x = area.x;
+    let w = area.w - 10.0;
+    let h = disk_card_h(app);
+    let maint_h = disk_maintenance_h(ui, app, w);
+    let dup_h = disk_duplicates_h(ui, app, w);
+    let content_h = h + CARD_GAP + maint_h + CARD_GAP + dup_h + 24.0;
+    let top = ui.begin_scroll("settings.disk", area, content_h, &mut app.scroll_settings);
+    let cy = top;
+    card_bg(ui, x, cy, w, h);
+    ui.text(
+        tr("settings.diskTitle"),
+        x + CPX,
+        cy + CPT,
+        15.0,
+        Weight::Bold,
+        theme.text,
+    );
+    let analyze_label = tr("settings.analyze");
+    let analyze_w = button_w(ui, analyze_label, ButtonStyle::Light, None);
+    let mut rescan = false;
+    if ui.button_enabled(
+        "settings.disk.rescan",
+        Rect::new(x + w - CPX - analyze_w, cy + 10.0, analyze_w, SMALL_BTN_H),
+        analyze_label,
+        ButtonStyle::Light,
+        !app.disk_loading,
+    ) {
+        rescan = true;
+    }
+    let mut ry = cy + 16.0 + 34.0 + 10.0;
+    let mut open_path: Option<std::path::PathBuf> = None;
+    if app.disk_loading {
+        ui.spinner(Rect::new(x + CPX, ry + 2.0, 18.0, 18.0), theme.accent);
         ui.text_left(
-            Rect::new(rect.x + 16.0, rect.y, rect.w - 32.0, rect.h),
+            Rect::new(x + CPX + 28.0, ry, 300.0, 24.0),
             0.0,
-            &error,
-            12.0,
-            Weight::Regular,
-            theme.danger,
-        );
-    } else if let Some(report) = app.disk.as_ref() {
-        let total_rect = Rect::new(x, y, width, 66.0);
-        card(ui, total_rect, 13.0);
-        ui.text_left(
-            Rect::new(total_rect.x + 16.0, total_rect.y, 220.0, total_rect.h),
-            0.0,
-            tr("settings.diskTotal"),
+            tr("settings.calculating"),
             12.5,
             Weight::Medium,
             theme.text_dim,
         );
+    } else if let Some(error) = &app.disk_error {
+        ui.text_ellipsis(
+            Rect::new(x + CPX, ry, inner_w(w), 24.0),
+            0.0,
+            error,
+            12.5,
+            Weight::Regular,
+            theme.danger,
+        );
+    } else if let Some(report) = &app.disk {
+        ui.text_left(
+            Rect::new(x + CPX, ry, 200.0, 26.0),
+            0.0,
+            tr("settings.diskTotal"),
+            13.0,
+            Weight::Regular,
+            theme.text_dim,
+        );
         ui.text_right(
-            Rect::new(
-                total_rect.right() - 200.0,
-                total_rect.y,
-                184.0,
-                total_rect.h,
-            ),
+            Rect::new(x + w - CPX - 220.0, ry, 220.0, 26.0),
             0.0,
             &quark::disk::format_bytes(report.total),
             19.0,
             Weight::Bold,
             theme.text,
         );
-        y += 78.0;
+        ry += 30.0 + 8.0;
         let max = report
             .rows
             .iter()
@@ -1843,57 +5008,87 @@ fn tab_disk(ui: &mut Ui, app: &mut App, area: Rect) {
             .max()
             .unwrap_or(1)
             .max(1);
-        for row in &report.rows {
-            let rect = Rect::new(x, y, width, 52.0);
-            ui.canvas.fill_round_rect(rect, 12.0, theme.panel);
-            ui.canvas
-                .stroke_round_rect(rect.inset(0.5), 12.0, 1.0, theme.border);
+        let value_w = 74.0;
+        let bar_w = 140.0;
+        let button_w = 28.0;
+        for (index, row) in report.rows.iter().enumerate() {
+            let row_rect = Rect::new(x + CPX, ry, inner_w(w), 44.0);
+            let button_rect = Rect::new(
+                row_rect.right() - button_w,
+                row_rect.center_y() - button_w * 0.5,
+                button_w,
+                button_w,
+            );
+            let value_rect = Rect::new(button_rect.x - 6.0 - value_w, row_rect.y, value_w, 44.0);
+            let bar_rect = Rect::new(
+                value_rect.x - 6.0 - bar_w,
+                row_rect.center_y() - 3.0,
+                bar_w,
+                6.0,
+            );
+            let text_w = (bar_rect.x - 14.0 - row_rect.x).max(80.0);
             ui.text_ellipsis(
-                Rect::new(rect.x + 14.0, rect.y + 6.0, 220.0, 20.0),
+                Rect::new(row_rect.x, row_rect.y + 4.0, text_w, 18.0),
                 0.0,
                 &row.label,
-                12.5,
-                Weight::Bold,
+                13.0,
+                Weight::Medium,
                 theme.text,
             );
             let detail = format!("{} · {}", row.detail, row.path.display());
             ui.text_ellipsis(
-                Rect::new(
-                    rect.x + 14.0,
-                    rect.y + 25.0,
-                    (rect.w - 130.0).max(80.0),
-                    18.0,
-                ),
+                Rect::new(row_rect.x, row_rect.y + 22.0, text_w, 17.0),
                 0.0,
                 &detail,
-                10.5,
+                12.0,
                 Weight::Regular,
                 theme.text_faint,
             );
+            let ratio = (row.bytes as f32 / max as f32).clamp(0.0, 1.0);
+            if ratio > 0.0 {
+                ui.canvas.fill_round_rect(
+                    Rect::new(bar_rect.x, bar_rect.y, (bar_w * ratio).max(3.0), 6.0),
+                    4.0,
+                    theme.accent,
+                );
+            }
             ui.text_right(
-                Rect::new(rect.right() - 114.0, rect.y, 100.0, rect.h),
+                value_rect,
                 0.0,
                 &quark::disk::format_bytes(row.bytes),
                 13.0,
-                Weight::Bold,
-                theme.text,
+                Weight::Regular,
+                theme.text_dim,
             );
-            let ratio = (row.bytes as f32 / max as f32).clamp(0.0, 1.0);
-            if ratio > 0.0 {
-                let bar = Rect::new(
-                    rect.x + 14.0,
-                    rect.bottom() - 4.0,
-                    (rect.w - 28.0) * ratio,
-                    2.0,
-                );
-                ui.canvas.fill_round_rect(bar, 1.0, theme.accent.alpha(190));
+            if ui.icon_button(
+                &format!("settings.disk.folder.{index}"),
+                button_rect,
+                Icon::Folder,
+                tr("settings.openFolder"),
+            ) {
+                open_path = Some(row.path.clone());
             }
-            y += 58.0;
+            ui.canvas.line(
+                row_rect.x,
+                row_rect.bottom() - 0.5,
+                row_rect.right(),
+                row_rect.bottom() - 0.5,
+                1.0,
+                theme.border.alpha(140),
+            );
+            ry += 44.0;
         }
     }
+    let mut card_y = cy + h + CARD_GAP;
+    card_y += card_disk_maintenance(ui, app, x, card_y, w) + CARD_GAP;
+    card_y += card_disk_duplicates(ui, app, x, card_y, w);
+    let _ = card_y;
     ui.end_scroll(area, content_h, app.scroll_settings);
     if rescan {
         app.rescan_disk();
+    }
+    if let Some(path) = open_path {
+        app.open_folder(&path);
     }
 }
 
@@ -1901,345 +5096,913 @@ fn tab_disk(ui: &mut Ui, app: &mut App, area: Rect) {
 // À propos
 // ---------------------------------------------------------------------------
 
-fn tab_about(ui: &mut Ui, app: &mut App, area: Rect) {
-    let theme = ui.theme.clone();
-    let x = area.x;
-    let width = area.w - 10.0;
-    let mut check_updates = false;
-    let mut install_update = false;
-    let mut open_url: Option<String> = None;
-    let mut copy_report: Option<String> = None;
-    let mut refresh_doctor = false;
-    let content_h = 1780.0;
-    let top = ui.begin_scroll("settings.about", area, content_h, &mut app.scroll_settings);
-    let mut y = top;
+struct UpdateBlock {
+    height: f32,
+    newer: bool,
+    latest: String,
+    summary: Option<String>,
+    summary_h: f32,
+}
 
-    // Carte de présentation.
-    let card_rect = Rect::new(x, y, width, 148.0);
-    card(ui, card_rect, 16.0);
-    draw_brand(
-        &mut ui.canvas,
-        card_rect.x + 20.0,
-        card_rect.y + 22.0,
-        36.0,
-        theme.accent,
-    );
-    ui.text(
-        "Quark",
-        card_rect.x + 68.0,
-        card_rect.y + 18.0,
-        24.0,
-        Weight::Bold,
-        theme.text,
-    );
-    ui.text(
-        &format!("{} {}", tr("settings.version"), env!("CARGO_PKG_VERSION")),
-        card_rect.x + 68.0,
-        card_rect.y + 50.0,
-        12.0,
-        Weight::Medium,
-        theme.text_dim,
-    );
-    ui.paragraph(
-        tr("settings.aboutHint"),
-        card_rect.x + 20.0,
-        card_rect.y + 84.0,
-        card_rect.w - 40.0,
-        12.5,
-        Weight::Regular,
-        theme.text_dim,
-        19.0,
-        0,
-    );
-    y += 148.0 + 16.0;
-
-    // Technologie.
-    section_title(ui, x, y, tr("settings.technology"));
-    y += 24.0;
-    let tech = tr("settings.techBody");
-    let tech_h = ui
-        .text
-        .paragraph_height(tech, width - 36.0, 12.0, Weight::Regular, 19.0);
-    let tech_rect = Rect::new(x, y, width, tech_h + 28.0);
-    card(ui, tech_rect, 13.0);
-    ui.paragraph(
-        tech,
-        tech_rect.x + 18.0,
-        tech_rect.y + 14.0,
-        tech_rect.w - 36.0,
-        12.0,
-        Weight::Regular,
-        theme.text,
-        19.0,
-        0,
-    );
-    y += tech_h + 28.0 + 18.0;
-
-    // Mises à jour.
-    section_title(ui, x, y, tr("settings.checkUpdates"));
-    y += 26.0;
-    let update_rect = Rect::new(x, y, width, 146.0);
-    card(ui, update_rect, 13.0);
-    ui.text(
-        &format!("{} : {}", tr("settings.version"), env!("CARGO_PKG_VERSION")),
-        update_rect.x + 18.0,
-        update_rect.y + 16.0,
-        12.5,
-        Weight::Medium,
-        theme.text,
-    );
+fn update_block_metrics(ui: &Ui, app: &App, w: f32) -> UpdateBlock {
+    let current = env!("CARGO_PKG_VERSION");
     match &app.update_state {
-        UpdateState::Idle => {
-            if ui.button_icon(
-                "settings.update.check",
-                Rect::new(update_rect.x + 18.0, update_rect.y + 52.0, 220.0, 38.0),
-                Icon::Refresh,
-                tr("settings.checkUpdates"),
-                ButtonStyle::Secondary,
-            ) {
-                check_updates = true;
+        UpdateState::Idle => UpdateBlock {
+            height: 0.0,
+            newer: false,
+            latest: String::new(),
+            summary: None,
+            summary_h: 0.0,
+        },
+        UpdateState::Checking => UpdateBlock {
+            height: 24.0,
+            newer: false,
+            latest: String::new(),
+            summary: None,
+            summary_h: 0.0,
+        },
+        UpdateState::Error(_) => UpdateBlock {
+            height: 24.0 + 8.0 + SMALL_BTN_H,
+            newer: false,
+            latest: String::new(),
+            summary: None,
+            summary_h: 0.0,
+        },
+        UpdateState::Latest(release) => {
+            let latest = release
+                .tag_name
+                .trim()
+                .trim_start_matches(['v', 'V'])
+                .to_string();
+            let newer = quark::update::is_newer(&latest, current);
+            let body = quark::update::sanitize_release_html(&release.body);
+            let text: String = body.chars().take(260).collect();
+            let (summary, summary_h) = if text.trim().is_empty() {
+                (None, 0.0)
+            } else {
+                let raw = ui
+                    .text
+                    .paragraph_height(&text, inner_w(w), 11.5, Weight::Regular, 16.0);
+                let h = raw.min(32.0) + 4.0;
+                (Some(text), h)
+            };
+            let tail = if app.update_installing {
+                8.0 + 24.0
+            } else {
+                8.0 + SMALL_BTN_H
+            };
+            UpdateBlock {
+                height: 22.0 + summary_h + tail,
+                newer,
+                latest,
+                summary,
+                summary_h,
             }
         }
-        UpdateState::Checking => {
-            ui.spinner(
-                Rect::new(update_rect.x + 18.0, update_rect.y + 58.0, 22.0, 22.0),
-                theme.accent,
+    }
+}
+
+fn about_card_h(ui: &Ui, app: &App, w: f32) -> f32 {
+    let kv_rows = if app.demo { 5.0 } else { 4.0 };
+    let toggle_h = row_h(ui, w, tr("settings.autoUpdateHint"), 22.0);
+    let block = update_block_metrics(ui, app, w);
+    let block_part = if block.height > 0.0 {
+        10.0 + block.height + 10.0
+    } else {
+        0.0
+    };
+    header_h(ui, w, "") + kv_rows * 28.0 + toggle_h + block_part + 14.0 + SMALL_BTN_H + CPB
+}
+
+fn about_tech_h(ui: &Ui, w: f32) -> f32 {
+    let tech = tr("settings.techBody");
+    header_h(ui, w, "")
+        + ui.text
+            .paragraph_height(tech, inner_w(w), 12.5, Weight::Regular, 19.0)
+        + CPB
+}
+
+fn about_diag_text(app: &App) -> Option<String> {
+    app.doctor.as_ref().map(doctor_summary)
+}
+
+fn about_diag_box_h(ui: &Ui, app: &App, w: f32) -> f32 {
+    if app.doctor_loading {
+        return 46.0;
+    }
+    match about_diag_text(app) {
+        Some(text) => {
+            let th = ui.text.paragraph_height(
+                &text,
+                (inner_w(w) - 28.0).max(80.0),
+                11.5,
+                Weight::Mono,
+                17.0,
+            );
+            th + 24.0
+        }
+        None => 46.0,
+    }
+}
+
+fn about_diag_h(ui: &Ui, app: &App, w: f32) -> f32 {
+    header_h(ui, w, tr("settings.diagnosticsHint"))
+        + about_diag_box_h(ui, app, w)
+        + 12.0
+        + SMALL_BTN_H
+        + CPB
+}
+
+fn process_rss_kb() -> u64 {
+    if let Ok(text) = std::fs::read_to_string("/proc/self/status") {
+        for line in text.lines() {
+            if let Some(rest) = line.strip_prefix("VmRSS:")
+                && let Some(number) = rest.split_whitespace().next()
+            {
+                return number.parse::<u64>().unwrap_or(0);
+            }
+        }
+    }
+    0
+}
+
+fn about_tools_widths(ui: &Ui) -> [f32; 4] {
+    [
+        button_w(
+            ui,
+            tr("settings.guide"),
+            ButtonStyle::Secondary,
+            Some(Icon::Info),
+        ),
+        button_w(
+            ui,
+            tr("settings.reload"),
+            ButtonStyle::Secondary,
+            Some(Icon::Refresh),
+        ),
+        button_w(
+            ui,
+            tr("settings.saveDiagnostics"),
+            ButtonStyle::Secondary,
+            Some(Icon::Save),
+        ),
+        button_w(
+            ui,
+            tr("settings.healthCheck"),
+            ButtonStyle::Secondary,
+            Some(Icon::Check),
+        ),
+    ]
+}
+
+fn about_tools_h(ui: &Ui, w: f32) -> f32 {
+    let widths = about_tools_widths(ui);
+    let (_, flow_h) = flow_layout(&widths, inner_w(w), 8.0, 8.0, SMALL_BTN_H);
+    header_h(ui, w, "") + flow_h + CPB
+}
+
+fn card_about_tools(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 {
+    let h = about_tools_h(ui, w);
+    card_bg(ui, x, y, w, h);
+    let ry = card_header(ui, x, y, w, tr("settings.tools"), "");
+    let widths = about_tools_widths(ui);
+    let (positions, _) = flow_layout(&widths, inner_w(w), 8.0, 8.0, SMALL_BTN_H);
+    let items = [
+        (
+            "settings.about.guide",
+            tr("settings.guide"),
+            ButtonStyle::Secondary,
+            Some(Icon::Info),
+        ),
+        (
+            "settings.about.reload",
+            tr("settings.reload"),
+            ButtonStyle::Secondary,
+            Some(Icon::Refresh),
+        ),
+        (
+            "settings.about.saveDoctor",
+            tr("settings.saveDiagnostics"),
+            ButtonStyle::Secondary,
+            Some(Icon::Save),
+        ),
+        (
+            "settings.about.health",
+            tr("settings.healthCheck"),
+            ButtonStyle::Secondary,
+            Some(Icon::Check),
+        ),
+    ];
+    let mut guide = false;
+    let mut reload = false;
+    let mut save_doctor = false;
+    let mut health = false;
+    for (index, (id, label, style, icon_kind)) in items.into_iter().enumerate() {
+        let (ox, oy) = positions[index];
+        let rect = Rect::new(x + CPX + ox, ry + oy, widths[index], SMALL_BTN_H);
+        let hit = match icon_kind {
+            Some(kind) => ui.button_icon(id, rect, kind, label, style),
+            None => ui.button(id, rect, label, style),
+        };
+        if hit {
+            match index {
+                0 => guide = true,
+                1 => reload = true,
+                2 => save_doctor = true,
+                _ => health = true,
+            }
+        }
+    }
+    if guide {
+        app.onboarding_pending = true;
+        app.startup_dialogs();
+    }
+    if reload {
+        let fresh = quark::config::Library::load();
+        if app.replace_library(fresh) {
+            app.toast(tr("settings.reloaded"), false);
+        }
+    }
+    if save_doctor {
+        app.export_doctor_report();
+    }
+    if health {
+        app.run_health_check();
+    }
+    h
+}
+
+fn about_health_h(ui: &Ui, app: &App, w: f32) -> f32 {
+    let mut h = header_h(ui, w, tr("settings.healthHint"));
+    if app.health_loading {
+        h += 28.0;
+    } else if let Some(report) = &app.health {
+        if report.issues.is_empty() {
+            h += 24.0;
+        } else {
+            for issue in &report.issues {
+                h += 22.0 + small_h(ui, &issue.detail, inner_w(w) - 24.0);
+                if !issue.fix.as_deref().unwrap_or("").trim().is_empty() {
+                    h += 18.0;
+                }
+                h += 10.0;
+            }
+        }
+    } else {
+        h += 24.0;
+    }
+    h + CPB
+}
+
+fn card_about_health(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 {
+    let theme = ui.theme.clone();
+    let h = about_health_h(ui, app, w);
+    card_bg(ui, x, y, w, h);
+    let mut ry = card_header(
+        ui,
+        x,
+        y,
+        w,
+        tr("settings.health"),
+        tr("settings.healthHint"),
+    );
+    let refresh_label = tr("common.refresh");
+    let refresh_w = button_w(ui, refresh_label, ButtonStyle::Secondary, None);
+    let mut refresh = false;
+    if ui.button(
+        "settings.health.refresh",
+        Rect::new(x + w - CPX - refresh_w, y + 10.0, refresh_w, SMALL_BTN_H),
+        refresh_label,
+        ButtonStyle::Secondary,
+    ) {
+        refresh = true;
+    }
+    if app.health_loading {
+        ui.spinner(Rect::new(x + CPX, ry + 4.0, 18.0, 18.0), theme.accent);
+        ui.text_left(
+            Rect::new(x + CPX + 26.0, ry, 300.0, 26.0),
+            0.0,
+            tr("settings.calculating"),
+            12.5,
+            Weight::Medium,
+            theme.text_dim,
+        );
+    } else if let Some(report) = &app.health {
+        if report.issues.is_empty() {
+            icon(
+                ui,
+                Rect::new(x + CPX, ry + 4.0, 16.0, 16.0),
+                Icon::Check,
+                theme.success,
             );
             ui.text_left(
-                Rect::new(update_rect.x + 50.0, update_rect.y + 52.0, 300.0, 34.0),
+                Rect::new(x + CPX + 24.0, ry, inner_w(w) - 24.0, 24.0),
                 0.0,
-                tr("settings.checkingUpdates"),
+                tr("about.healthOk"),
                 12.5,
                 Weight::Medium,
                 theme.text_dim,
             );
-        }
-        UpdateState::Latest(release) => {
-            let latest = release.tag_name.trim().trim_start_matches('v');
-            let current = env!("CARGO_PKG_VERSION");
-            let newer = quark::update::is_newer(latest, current);
-            let label = if newer {
-                tf("settings.latest", &[("version", latest)])
-            } else {
-                tr("settings.upToDate").to_string()
-            };
-            ui.text(
-                &label,
-                update_rect.x + 18.0,
-                update_rect.y + 42.0,
-                13.0,
-                Weight::Bold,
-                if newer {
-                    theme.accent_hover
+        } else {
+            for issue in &report.issues {
+                let color = if issue.severity == "warning" {
+                    theme.warning
                 } else {
-                    theme.success
-                },
-            );
-            let summary = quark::update::sanitize_release_html(&release.body);
-            let summary: String = summary.chars().take(260).collect();
-            if !summary.trim().is_empty() {
+                    theme.danger
+                };
+                icon(
+                    ui,
+                    Rect::new(x + CPX, ry + 3.0, 16.0, 16.0),
+                    Icon::Warning,
+                    color,
+                );
+                let detail_h = small_h(ui, &issue.detail, inner_w(w) - 24.0);
                 ui.paragraph(
-                    &summary,
-                    update_rect.x + 18.0,
-                    update_rect.y + 66.0,
-                    update_rect.w - 36.0,
-                    11.0,
-                    Weight::Regular,
-                    theme.text_dim,
-                    16.5,
-                    2,
-                );
-            }
-            if app.update_installing {
-                ui.spinner(
-                    Rect::new(update_rect.x + 18.0, update_rect.y + 102.0, 22.0, 22.0),
-                    theme.accent,
-                );
-                ui.text_left(
-                    Rect::new(update_rect.x + 48.0, update_rect.y + 96.0, 320.0, 34.0),
-                    0.0,
-                    tr("settings.installingUpdate"),
+                    &issue.detail,
+                    x + CPX + 24.0,
+                    ry,
+                    inner_w(w) - 24.0,
                     12.5,
                     Weight::Medium,
-                    theme.text_dim,
+                    theme.text,
+                    17.0,
+                    0,
                 );
-            } else {
-                if ui.button_icon(
-                    "settings.update.open",
-                    Rect::new(update_rect.x + 18.0, update_rect.y + 96.0, 168.0, 34.0),
-                    Icon::External,
-                    tr("settings.openRelease"),
-                    ButtonStyle::Secondary,
-                ) {
-                    open_url = Some(release.html_url.clone());
+                ry += detail_h.max(22.0);
+                if let Some(fix) = issue.fix.as_deref().filter(|fix| !fix.trim().is_empty()) {
+                    ui.text_ellipsis(
+                        Rect::new(x + CPX + 24.0, ry, inner_w(w) - 24.0, 18.0),
+                        0.0,
+                        fix,
+                        11.5,
+                        Weight::Regular,
+                        theme.text_faint,
+                    );
+                    ry += 18.0;
                 }
-                if ui.button(
-                    "settings.update.recheck",
-                    Rect::new(update_rect.x + 194.0, update_rect.y + 96.0, 140.0, 34.0),
-                    tr("settings.recheck"),
-                    ButtonStyle::Ghost,
-                ) {
-                    check_updates = true;
-                }
-                if newer
-                    && ui.button_icon(
-                        "settings.update.install",
-                        Rect::new(update_rect.x + 342.0, update_rect.y + 96.0, 208.0, 34.0),
-                        Icon::Download,
-                        tr("settings.installUpdate"),
-                        ButtonStyle::Primary,
-                    )
-                {
-                    install_update = true;
-                }
+                ry += 10.0;
             }
         }
-        UpdateState::Error(error) => {
-            let message = tf("update.error", &[("detail", error)]);
-            ui.text_ellipsis(
-                Rect::new(
-                    update_rect.x + 18.0,
-                    update_rect.y + 44.0,
-                    update_rect.w - 36.0,
-                    22.0,
-                ),
-                0.0,
-                &message,
-                12.0,
-                Weight::Medium,
-                theme.danger,
-            );
-            if ui.button_icon(
-                "settings.update.retry",
-                Rect::new(update_rect.x + 18.0, update_rect.y + 78.0, 140.0, 36.0),
-                Icon::Refresh,
-                tr("common.retry"),
-                ButtonStyle::Secondary,
-            ) {
-                check_updates = true;
+    } else {
+        ui.text(
+            tr("about.healthNone"),
+            x + CPX,
+            ry,
+            12.0,
+            Weight::Regular,
+            theme.text_faint,
+        );
+    }
+    if refresh {
+        app.run_health_check();
+    }
+    h
+}
+
+fn about_sysdeps_h(ui: &Ui, app: &App, w: f32) -> f32 {
+    let mut h = header_h(ui, w, tr("settings.sysdepsHint"));
+    if app.sysdeps_loading {
+        h += 28.0;
+    } else {
+        match &app.sysdeps {
+            Some(Ok(report)) => {
+                h += 24.0 + report.dependencies.len() as f32 * 28.0;
             }
+            _ => h += 24.0,
         }
     }
-    y += 146.0 + 8.0;
+    h + CPB
+}
 
-    // Mises à jour automatiques.
-    let mut auto_update = app.library.settings.auto_update;
-    let (h, changed) = row_toggle(
+fn card_about_sysdeps(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 {
+    let theme = ui.theme.clone();
+    let h = about_sysdeps_h(ui, app, w);
+    card_bg(ui, x, y, w, h);
+    let mut ry = card_header(
         ui,
         x,
         y,
-        width,
-        "settings.autoUpdate",
-        tr("settings.autoUpdate"),
-        tr("settings.autoUpdateHint"),
-        &mut auto_update,
+        w,
+        tr("settings.sysdeps"),
+        tr("settings.sysdepsHint"),
     );
-    if changed {
-        app.library.settings.auto_update = auto_update;
-        app.mark_dirty();
+    let refresh_label = tr("common.refresh");
+    let refresh_w = button_w(ui, refresh_label, ButtonStyle::Secondary, None);
+    let mut refresh = false;
+    if ui.button(
+        "settings.sysdeps.refresh",
+        Rect::new(x + w - CPX - refresh_w, y + 10.0, refresh_w, SMALL_BTN_H),
+        refresh_label,
+        ButtonStyle::Secondary,
+    ) {
+        refresh = true;
     }
-    y += h + 12.0;
-
-    // Liens.
-    section_title(ui, x, y, tr("settings.links"));
-    y += 26.0;
-    let links = [
-        (tr("settings.repo"), "https://github.com/Matheotaku4/Quark"),
-        (
-            tr("settings.issues"),
-            "https://github.com/Matheotaku4/Quark/issues",
-        ),
-    ];
-    let half = (width - 12.0) * 0.5;
-    let mut link_clicked: Option<String> = None;
-    for (index, (label, url)) in links.iter().enumerate() {
-        let rect = Rect::new(x + index as f32 * (half + 12.0), y, half, 40.0);
-        if ui.button_icon(
-            &format!("settings.link.{index}"),
-            rect,
-            Icon::External,
-            label,
-            ButtonStyle::Secondary,
-        ) {
-            link_clicked = Some((*url).to_string());
+    if app.sysdeps_loading {
+        ui.spinner(Rect::new(x + CPX, ry + 4.0, 18.0, 18.0), theme.accent);
+        ui.text_left(
+            Rect::new(x + CPX + 26.0, ry, 300.0, 26.0),
+            0.0,
+            tr("settings.calculating"),
+            12.5,
+            Weight::Medium,
+            theme.text_dim,
+        );
+    } else {
+        match &app.sysdeps {
+            None => {
+                ui.text(
+                    tr("about.sysdepsNone"),
+                    x + CPX,
+                    ry,
+                    12.0,
+                    Weight::Regular,
+                    theme.text_faint,
+                );
+            }
+            Some(Err(error)) => {
+                let message = format!("{} : {error}", tr("toast.error"));
+                ui.text_ellipsis(
+                    Rect::new(x + CPX, ry, inner_w(w), 22.0),
+                    0.0,
+                    &message,
+                    12.0,
+                    Weight::Regular,
+                    theme.danger,
+                );
+            }
+            Some(Ok(report)) => {
+                let summary = tf(
+                    "about.sysdepsSummary",
+                    &[
+                        ("family", &report.label),
+                        ("missing", &report.missing.to_string()),
+                        ("total", &report.dependencies.len().to_string()),
+                    ],
+                );
+                ui.text_ellipsis(
+                    Rect::new(x + CPX, ry, inner_w(w), 24.0),
+                    0.0,
+                    &summary,
+                    12.5,
+                    Weight::Medium,
+                    if report.missing > 0 {
+                        theme.warning
+                    } else {
+                        theme.success
+                    },
+                );
+                ry += 24.0;
+                for dep in &report.dependencies {
+                    let color = if dep.found {
+                        theme.success
+                    } else if dep.essential {
+                        theme.danger
+                    } else {
+                        theme.warning
+                    };
+                    icon(
+                        ui,
+                        Rect::new(x + CPX, ry + 5.0, 14.0, 14.0),
+                        if dep.found {
+                            Icon::Check
+                        } else {
+                            Icon::Warning
+                        },
+                        color,
+                    );
+                    ui.text_ellipsis(
+                        Rect::new(x + CPX + 22.0, ry, 190.0, 28.0),
+                        0.0,
+                        &dep.name,
+                        12.0,
+                        Weight::Medium,
+                        theme.text,
+                    );
+                    let detail = if dep.found {
+                        dep.path.clone().unwrap_or_default()
+                    } else {
+                        dep.purpose.clone()
+                    };
+                    ui.text_ellipsis(
+                        Rect::new(x + CPX + 218.0, ry, inner_w(w) - 218.0, 28.0),
+                        0.0,
+                        &detail,
+                        11.5,
+                        Weight::Regular,
+                        if dep.found { theme.text_faint } else { color },
+                    );
+                    ry += 28.0;
+                }
+            }
         }
     }
-    y += 56.0;
-
-    // Diagnostic.
-    section_title(ui, x, y, tr("settings.diagnostics"));
-    if ui.button_icon(
-        "settings.doctor.refresh",
-        Rect::new(x + width - 140.0, y - 8.0, 140.0, 34.0),
-        Icon::Refresh,
-        tr("common.refresh"),
-        ButtonStyle::Ghost,
-    ) {
-        refresh_doctor = true;
+    if refresh {
+        app.sysdeps = None;
+        app.load_sysdeps();
     }
-    y += 26.0;
-    ui.text_ellipsis(
-        Rect::new(x, y, width - 10.0, 20.0),
-        0.0,
-        tr("settings.diagnosticsHint"),
-        12.0,
-        Weight::Regular,
-        theme.text_dim,
-    );
-    y += 30.0;
-    if app.doctor_loading {
-        ui.spinner(Rect::new(x, y + 6.0, 22.0, 22.0), theme.accent);
-        y += 40.0;
-    } else if let Some(report) = &app.doctor {
-        let text = doctor_summary(report);
-        let text_h = ui
-            .text
-            .paragraph_height(&text, width - 36.0, 11.0, Weight::Mono, 17.0);
-        let panel_h = text_h + 28.0;
-        let panel = Rect::new(x, y, width, panel_h);
-        ui.canvas.fill_round_rect(panel, 12.0, theme.panel);
-        ui.canvas
-            .stroke_round_rect(panel.inset(0.5), 12.0, 1.0, theme.border);
+    h
+}
+fn tab_about(ui: &mut Ui, app: &mut App, area: Rect) {
+    if app.health.is_none() && !app.health_loading {
+        app.run_health_check();
+    }
+    if app.sysdeps.is_none() && !app.sysdeps_loading {
+        app.load_sysdeps();
+    }
+    let theme = ui.theme.clone();
+    let x = area.x;
+    let w = area.w - 10.0;
+    let credits = tr("settings.credits");
+    let credits_h = small_h(ui, credits, inner_w(w)) + 4.0;
+    let heights = [
+        about_card_h(ui, app, w),
+        about_tools_h(ui, w),
+        about_tech_h(ui, w),
+        about_diag_h(ui, app, w),
+        about_health_h(ui, app, w),
+        about_sysdeps_h(ui, app, w),
+        credits_h,
+    ];
+    let content_h = heights.iter().sum::<f32>() + CARD_GAP * (heights.len() as f32 - 1.0) + 24.0;
+    let top = ui.begin_scroll("settings.about", area, content_h, &mut app.scroll_settings);
+    let mut y = top;
+    let mut check_updates = false;
+    let mut install_update = false;
+    let mut open_url: Option<String> = None;
+    let mut open_folder: Option<std::path::PathBuf> = None;
+    let mut copy_report: Option<String> = None;
+    let mut refresh_doctor = false;
+
+    // À propos de Quark.
+    {
+        let h = heights[0];
+        card_bg(ui, x, y, w, h);
+        let mut ry = card_header(ui, x, y, w, tr("settings.about"), "");
+        let inner = inner_w(w);
+        let config_path = config::config_path().display().to_string();
+        let data_path = config::data_dir().display().to_string();
+        let mut kv: Vec<(&str, String, bool)> = vec![
+            (
+                tr("settings.version"),
+                env!("CARGO_PKG_VERSION").to_string(),
+                false,
+            ),
+            (tr("settings.configPath"), config_path, true),
+            (tr("settings.dataDir"), data_path, true),
+        ];
+        kv.push((
+            tr("settings.memory"),
+            format!("{:.1} Mo", process_rss_kb() as f64 / 1024.0),
+            false,
+        ));
+        if app.demo {
+            kv.push((tr("settings.demo"), "✓".to_string(), false));
+        }
+        for (label, value, is_path) in &kv {
+            ui.text_left(
+                Rect::new(x + CPX, ry, inner * 0.36, 28.0),
+                0.0,
+                label,
+                13.0,
+                Weight::Regular,
+                theme.text_dim,
+            );
+            let value_w = inner * 0.62;
+            ui.text_right(
+                Rect::new(x + CPX + inner - value_w, ry, value_w, 28.0),
+                0.0,
+                &ui.text.ellipsize(
+                    value,
+                    value_w,
+                    if *is_path { 11.5 } else { 13.0 },
+                    Weight::Medium,
+                ),
+                if *is_path { 11.5 } else { 13.0 },
+                Weight::Medium,
+                theme.text,
+            );
+            ry += 28.0;
+        }
+        let mut auto_update = app.library.settings.auto_update;
+        let (rh, changed) = row_toggle(
+            ui,
+            x,
+            ry,
+            w,
+            "settings.autoUpdate",
+            tr("settings.autoUpdate"),
+            tr("settings.autoUpdateHint"),
+            &mut auto_update,
+            false,
+        );
+        if changed {
+            app.library.settings.auto_update = auto_update;
+            app.mark_dirty();
+        }
+        ry += rh;
+        let block = update_block_metrics(ui, app, w);
+        if block.height > 0.0 {
+            ry += 10.0;
+            match &app.update_state {
+                UpdateState::Checking => {
+                    ui.spinner(Rect::new(x + CPX, ry + 2.0, 18.0, 18.0), theme.accent);
+                    ui.text_left(
+                        Rect::new(x + CPX + 28.0, ry, 320.0, 24.0),
+                        0.0,
+                        tr("settings.checkingUpdates"),
+                        12.5,
+                        Weight::Medium,
+                        theme.text_dim,
+                    );
+                }
+                UpdateState::Error(error) => {
+                    let message = tf("update.error", &[("detail", error)]);
+                    ui.text_ellipsis(
+                        Rect::new(x + CPX, ry, inner, 24.0),
+                        0.0,
+                        &message,
+                        12.5,
+                        Weight::Medium,
+                        theme.danger,
+                    );
+                    let label = tr("common.retry");
+                    let bw = button_w(ui, label, ButtonStyle::Secondary, Some(Icon::Refresh));
+                    if ui.button_icon(
+                        "settings.update.retry",
+                        Rect::new(x + CPX, ry + 32.0, bw, SMALL_BTN_H),
+                        Icon::Refresh,
+                        label,
+                        ButtonStyle::Secondary,
+                    ) {
+                        check_updates = true;
+                    }
+                }
+                UpdateState::Latest(_) => {
+                    let label = if block.newer {
+                        tf("settings.latest", &[("version", &block.latest)])
+                    } else {
+                        tr("settings.upToDate").to_string()
+                    };
+                    ui.text(
+                        &label,
+                        x + CPX,
+                        ry,
+                        13.0,
+                        Weight::Bold,
+                        if block.newer {
+                            theme.accent_hover
+                        } else {
+                            theme.success
+                        },
+                    );
+                    let mut by = ry + 22.0;
+                    if let Some(summary) = &block.summary {
+                        ui.paragraph(
+                            summary,
+                            x + CPX,
+                            by,
+                            inner,
+                            11.5,
+                            Weight::Regular,
+                            theme.text_dim,
+                            16.0,
+                            2,
+                        );
+                        by += block.summary_h;
+                    }
+                    if app.update_installing {
+                        by += 8.0;
+                        ui.spinner(Rect::new(x + CPX, by + 2.0, 18.0, 18.0), theme.accent);
+                        ui.text_left(
+                            Rect::new(x + CPX + 28.0, by, 320.0, 24.0),
+                            0.0,
+                            tr("settings.installingUpdate"),
+                            12.5,
+                            Weight::Medium,
+                            theme.text_dim,
+                        );
+                    } else {
+                        by += 8.0;
+                        let buttons = [
+                            (
+                                "settings.update.open",
+                                tr("settings.openRelease"),
+                                ButtonStyle::Secondary,
+                                Some(Icon::External),
+                            ),
+                            (
+                                "settings.update.recheck",
+                                tr("settings.recheck"),
+                                ButtonStyle::Secondary,
+                                Some(Icon::Refresh),
+                            ),
+                            (
+                                "settings.update.install",
+                                tr("settings.installUpdate"),
+                                ButtonStyle::Light,
+                                Some(Icon::Download),
+                            ),
+                        ];
+                        let mut bx = x + CPX;
+                        for (id, label, style, icon_kind) in buttons {
+                            if id == "settings.update.install" && !block.newer {
+                                continue;
+                            }
+                            let bw = button_w(ui, label, style, icon_kind);
+                            let rect = Rect::new(bx, by, bw, SMALL_BTN_H);
+                            let hit = match icon_kind {
+                                Some(kind) => ui.button_icon(id, rect, kind, label, style),
+                                None => ui.button(id, rect, label, style),
+                            };
+                            if hit {
+                                if id == "settings.update.open" {
+                                    if let UpdateState::Latest(release) = &app.update_state {
+                                        open_url = Some(release.html_url.clone());
+                                    }
+                                } else if id == "settings.update.install" {
+                                    install_update = true;
+                                } else {
+                                    check_updates = true;
+                                }
+                            }
+                            bx += bw + 8.0;
+                        }
+                    }
+                }
+                UpdateState::Idle => {}
+            }
+            ry += block.height + 10.0;
+        }
+        ry += 14.0;
+        let buttons = [
+            ("settings.about.updates", tr("x.updates")),
+            ("settings.about.folder", tr("settings.openFolder")),
+            ("settings.about.github", "GitHub"),
+            ("settings.about.issues", tr("settings.issues")),
+        ];
+        let mut bx = x + CPX;
+        for (id, label) in buttons {
+            let bw = button_w(ui, label, ButtonStyle::Secondary, None);
+            if ui.button(
+                id,
+                Rect::new(bx, ry, bw, SMALL_BTN_H),
+                label,
+                ButtonStyle::Secondary,
+            ) {
+                match id {
+                    "settings.about.updates" => check_updates = true,
+                    "settings.about.folder" => open_folder = Some(config::config_dir()),
+                    "settings.about.github" => {
+                        open_url = Some("https://github.com/Matheotaku4/Quark".to_string())
+                    }
+                    _ => open_url = Some("https://github.com/Matheotaku4/Quark/issues".to_string()),
+                }
+            }
+            bx += bw + 8.0;
+        }
+        y += h + CARD_GAP;
+    }
+
+    // Outils.
+    {
+        let _ = heights[1];
+        y += card_about_tools(ui, app, x, y, w) + CARD_GAP;
+    }
+
+    // Technologie.
+    {
+        let h = heights[2];
+        card_bg(ui, x, y, w, h);
+        let ry = card_header(ui, x, y, w, tr("settings.technology"), "");
         ui.paragraph(
-            &text,
-            panel.x + 18.0,
-            panel.y + 14.0,
-            panel.w - 36.0,
-            11.0,
-            Weight::Mono,
+            tr("settings.techBody"),
+            x + CPX,
+            ry,
+            inner_w(w),
+            12.5,
+            Weight::Regular,
             theme.text_dim,
-            17.0,
+            19.0,
             0,
         );
-        y += panel_h + 12.0;
-        if ui.button_icon(
-            "settings.doctor.copy",
-            Rect::new(x, y, 174.0, 36.0),
-            Icon::Copy,
-            tr("settings.copyReport"),
-            ButtonStyle::Secondary,
-        ) {
-            copy_report = Some(report.render_text());
-        }
-        y += 52.0;
+        y += h + CARD_GAP;
     }
 
+    // Diagnostic.
+    {
+        let h = heights[3];
+        card_bg(ui, x, y, w, h);
+        let mut ry = card_header(
+            ui,
+            x,
+            y,
+            w,
+            tr("settings.diagnostics"),
+            tr("settings.diagnosticsHint"),
+        );
+        let box_h = about_diag_box_h(ui, app, w);
+        let log_rect = Rect::new(x + CPX, ry, inner_w(w), box_h);
+        ui.canvas.fill_round_rect(log_rect, 12.0, theme.panel);
+        if app.doctor_loading {
+            ui.spinner(
+                Rect::new(log_rect.x + 14.0, log_rect.center_y() - 9.0, 18.0, 18.0),
+                theme.accent,
+            );
+            ui.text_left(
+                Rect::new(log_rect.x + 40.0, log_rect.y, 300.0, log_rect.h),
+                0.0,
+                tr("settings.calculating"),
+                12.5,
+                Weight::Medium,
+                theme.text_dim,
+            );
+        } else if let Some(text) = about_diag_text(app) {
+            ui.paragraph(
+                &text,
+                log_rect.x + 14.0,
+                log_rect.y + 12.0,
+                (log_rect.w - 28.0).max(80.0),
+                11.5,
+                Weight::Mono,
+                theme.text_dim,
+                17.0,
+                0,
+            );
+        } else {
+            ui.text_left(
+                Rect::new(log_rect.x + 14.0, log_rect.y, log_rect.w - 28.0, log_rect.h),
+                0.0,
+                tr("settings.noReport"),
+                12.5,
+                Weight::Regular,
+                theme.text_faint,
+            );
+        }
+        ry += box_h + 12.0;
+        let copy_label = tr("settings.copyReport");
+        let copy_w = button_w(ui, copy_label, ButtonStyle::Secondary, Some(Icon::Copy));
+        if ui.button_icon_enabled(
+            "settings.doctor.copy",
+            Rect::new(x + CPX, ry, copy_w, SMALL_BTN_H),
+            Icon::Copy,
+            copy_label,
+            ButtonStyle::Secondary,
+            !app.doctor_loading && app.doctor.is_some(),
+        ) && let Some(report) = &app.doctor
+        {
+            copy_report = Some(report.render_text());
+        }
+        let refresh_label = tr("common.refresh");
+        let refresh_w = button_w(
+            ui,
+            refresh_label,
+            ButtonStyle::Secondary,
+            Some(Icon::Refresh),
+        );
+        if ui.button_icon(
+            "settings.doctor.refresh",
+            Rect::new(x + CPX + copy_w + 8.0, ry, refresh_w, SMALL_BTN_H),
+            Icon::Refresh,
+            refresh_label,
+            ButtonStyle::Secondary,
+        ) {
+            refresh_doctor = true;
+        }
+        y += h + CARD_GAP;
+    }
+
+    // Santé de la configuration.
+    {
+        let _ = heights[4];
+        y += card_about_health(ui, app, x, y, w) + CARD_GAP;
+    }
+
+    // Dépendances système.
+    {
+        let _ = heights[5];
+        y += card_about_sysdeps(ui, app, x, y, w) + CARD_GAP;
+    }
+
+    // Crédits.
     ui.paragraph(
-        tr("settings.credits"),
-        x,
+        credits,
+        x + CPX,
         y,
-        width - 20.0,
-        11.0,
+        inner_w(w),
+        SMALL_SIZE,
         Weight::Regular,
         theme.text_faint,
-        17.0,
+        SMALL_LH,
         0,
     );
-    y += 44.0;
-    ui.end_scroll(area, content_h.max(y - top + 16.0), app.scroll_settings);
+    let _ = y;
+    ui.end_scroll(area, content_h, app.scroll_settings);
 
-    if let Some(url) = open_url.or(link_clicked) {
-        open_external(&url);
+    if let Some(url) = open_url {
+        app.open_link(&url);
+    }
+    if let Some(path) = open_folder {
+        app.open_folder(&path);
     }
     if check_updates {
         app.check_updates();
@@ -2256,325 +6019,6 @@ fn tab_about(ui: &mut Ui, app: &mut App, area: Rect) {
         } else {
             app.toast(tr("settings.copyFailed"), true);
         }
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Illustrations et métadonnées
-// ---------------------------------------------------------------------------
-
-fn tab_artwork(ui: &mut Ui, app: &mut App, area: Rect) {
-    let theme = ui.theme.clone();
-    let x = area.x;
-    let width = area.w - 10.0;
-    let hint = tr("settings.artworkHint").to_string();
-    let hint_h = ui
-        .text
-        .paragraph_height(&hint, width - 24.0, 11.5, Weight::Regular, 17.0);
-    let content_h = 24.0
-        + hint_h
-        + 20.0
-        + row_h(ui, tr("sgdb.keyHint"), width)
-        + row_h(ui, tr("rawg.keyHint"), width)
-        + row_h(ui, tr("igdb.clientIdHint"), width)
-        + row_h(ui, tr("igdb.clientSecretHint"), width)
-        + 24.0;
-    let top = ui.begin_scroll(
-        "settings.artwork",
-        area,
-        content_h,
-        &mut app.scroll_settings,
-    );
-    let mut y = top;
-    ui.text(
-        tr("settings.artworkTitle"),
-        x,
-        y,
-        15.0,
-        Weight::Bold,
-        theme.text,
-    );
-    y += 26.0;
-    ui.paragraph(
-        &hint,
-        x,
-        y,
-        width - 24.0,
-        11.5,
-        Weight::Regular,
-        theme.text_dim,
-        17.0,
-        0,
-    );
-    y += hint_h + 14.0;
-    let (h, changed) = row_field(
-        ui,
-        x,
-        y,
-        width,
-        "settings.sgdbKey",
-        tr("sgdb.key"),
-        tr("sgdb.keyHint"),
-        &mut app.library.settings.sgdb_api_key,
-        "••••••••",
-    );
-    if changed {
-        app.mark_dirty();
-    }
-    y += h;
-    let (h, changed) = row_field(
-        ui,
-        x,
-        y,
-        width,
-        "settings.rawgKey",
-        tr("rawg.key"),
-        tr("rawg.keyHint"),
-        &mut app.library.settings.rawg_api_key,
-        "••••••••",
-    );
-    if changed {
-        app.mark_dirty();
-    }
-    y += h;
-    let (h, changed) = row_field(
-        ui,
-        x,
-        y,
-        width,
-        "settings.igdbId",
-        tr("igdb.clientId"),
-        tr("igdb.clientIdHint"),
-        &mut app.library.settings.igdb_client_id,
-        "twitch-app-id",
-    );
-    if changed {
-        app.mark_dirty();
-    }
-    y += h;
-    let (h, changed) = row_field(
-        ui,
-        x,
-        y,
-        width,
-        "settings.igdbSecret",
-        tr("igdb.clientSecret"),
-        tr("igdb.clientSecretHint"),
-        &mut app.library.settings.igdb_client_secret,
-        "••••••••",
-    );
-    if changed {
-        app.mark_dirty();
-    }
-    y += h;
-    ui.end_scroll(area, content_h.max(y - top + 12.0), app.scroll_settings);
-}
-
-// ---------------------------------------------------------------------------
-// Extensions de recherche
-// ---------------------------------------------------------------------------
-
-fn tab_extensions(ui: &mut Ui, app: &mut App, area: Rect) {
-    let theme = ui.theme.clone();
-    let x = area.x;
-    let width = area.w - 10.0;
-    let sources = app.library.settings.extension_sources.clone();
-    let disabled = app.library.settings.disabled_sites.clone();
-    let statuses = quark::extensions::statuses(&app.extension_cache, &sources, &disabled);
-    let hint = tr("ext.hint");
-    let hint_h = ui
-        .text
-        .paragraph_height(hint, width - 24.0, 11.5, Weight::Regular, 17.0);
-    let mut content_h = 24.0 + hint_h + 20.0 + 48.0 + 46.0 + 40.0;
-    for status in &statuses {
-        content_h += 92.0 + status.sites.len() as f32 * 40.0 + 12.0;
-        if status.error.is_some() {
-            content_h += 22.0;
-        }
-    }
-    content_h += 40.0;
-    let top = ui.begin_scroll(
-        "settings.extensions",
-        area,
-        content_h,
-        &mut app.scroll_settings,
-    );
-    let mut y = top;
-    ui.text(tr("ext.title"), x, y, 15.0, Weight::Bold, theme.text);
-    y += 24.0;
-    ui.paragraph(
-        hint,
-        x,
-        y,
-        width - 24.0,
-        11.5,
-        Weight::Regular,
-        theme.text_dim,
-        17.0,
-        0,
-    );
-    y += hint_h + 16.0;
-
-    let field_w = (width - 130.0).max(160.0);
-    let mut add = false;
-    let response = ui.field(
-        "settings.ext.url",
-        Rect::new(x, y, field_w, 38.0),
-        &mut app.extension_url,
-        tr("ext.urlPlaceholder"),
-    );
-    if response.submitted {
-        add = true;
-    }
-    let can_add = !app.extension_busy && !app.extension_url.trim().is_empty();
-    if ui.button_enabled(
-        "settings.ext.add",
-        Rect::new(x + field_w + 10.0, y, 110.0, 38.0),
-        tr("ext.add"),
-        ButtonStyle::Primary,
-        can_add,
-    ) {
-        add = true;
-    }
-    y += 48.0;
-
-    let mut refresh = false;
-    if !sources.is_empty() {
-        if app.extension_busy {
-            ui.spinner(Rect::new(x, y + 6.0, 20.0, 20.0), theme.accent);
-            ui.text_left(
-                Rect::new(x + 28.0, y, 240.0, 32.0),
-                0.0,
-                tr("ext.refreshing"),
-                12.0,
-                Weight::Medium,
-                theme.text_dim,
-            );
-        } else if ui.button_icon(
-            "settings.ext.refresh",
-            Rect::new(x, y, 170.0, 34.0),
-            Icon::Refresh,
-            tr("ext.refresh"),
-            ButtonStyle::Secondary,
-        ) {
-            refresh = true;
-        }
-    }
-    y += 46.0;
-
-    if statuses.is_empty() {
-        ui.text(tr("ext.empty"), x, y, 12.5, Weight::Regular, theme.text_dim);
-        y += 24.0;
-    }
-    let mut remove: Option<String> = None;
-    let mut toggle: Option<(String, bool)> = None;
-    for (index, status) in statuses.iter().enumerate() {
-        let sites_h = status.sites.len() as f32 * 40.0;
-        let has_err = status.error.is_some();
-        let card_h = 92.0 + sites_h + if has_err { 22.0 } else { 0.0 };
-        let rect = Rect::new(x, y, width, card_h);
-        card(ui, rect, 14.0);
-        let title = if status.name.is_empty() {
-            tr("ext.unknown")
-        } else {
-            status.name.as_str()
-        };
-        ui.text(
-            title,
-            rect.x + 16.0,
-            rect.y + 14.0,
-            14.0,
-            Weight::Bold,
-            theme.text,
-        );
-        let meta = if status.version.is_empty() {
-            status.url.clone()
-        } else {
-            format!("v{} · {}", status.version, status.url)
-        };
-        ui.text_ellipsis(
-            Rect::new(rect.x + 16.0, rect.y + 38.0, rect.w - 130.0, 18.0),
-            0.0,
-            &meta,
-            11.0,
-            Weight::Regular,
-            theme.text_faint,
-        );
-        let mut stats = format!(
-            "{} · {}",
-            tf("ext.sites", &[("n", &status.site_count.to_string())]),
-            tf("ext.themes", &[("n", &status.theme_count.to_string())])
-        );
-        if status.stale {
-            stats.push_str(&format!(" · {}", tr("ext.stale")));
-        }
-        ui.text_ellipsis(
-            Rect::new(rect.x + 16.0, rect.y + 58.0, rect.w - 130.0, 18.0),
-            0.0,
-            &stats,
-            11.5,
-            Weight::Medium,
-            if status.stale {
-                theme.accent_hover
-            } else {
-                theme.text_dim
-            },
-        );
-        if ui.button(
-            &format!("settings.ext.remove.{index}"),
-            Rect::new(rect.right() - 104.0, rect.y + 14.0, 90.0, 32.0),
-            tr("ext.remove"),
-            ButtonStyle::Ghost,
-        ) {
-            remove = Some(status.url.clone());
-        }
-        let mut sy = rect.y + 82.0;
-        if let Some(error) = &status.error {
-            ui.text_ellipsis(
-                Rect::new(rect.x + 16.0, sy, rect.w - 32.0, 18.0),
-                0.0,
-                error,
-                11.0,
-                Weight::Regular,
-                theme.danger,
-            );
-            sy += 22.0;
-        }
-        for site in &status.sites {
-            divider(ui, rect.x + 16.0, sy - 2.0, rect.w - 32.0);
-            ui.text_ellipsis(
-                Rect::new(rect.x + 18.0, sy, rect.w - 100.0, 24.0),
-                0.0,
-                &site.label,
-                12.0,
-                Weight::Medium,
-                theme.text,
-            );
-            let mut enabled = site.enabled;
-            if ui.toggle(
-                &format!("settings.ext.site.{index}.{}", site.id),
-                Rect::new(rect.right() - 68.0, sy + 2.0, 52.0, 30.0),
-                &mut enabled,
-            ) {
-                toggle = Some((site.uid.clone(), enabled));
-            }
-            sy += 40.0;
-        }
-        y += card_h + 12.0;
-    }
-    y += 10.0;
-    ui.end_scroll(area, content_h.max(y - top + 12.0), app.scroll_settings);
-    if add {
-        app.extension_add();
-    }
-    if refresh {
-        app.extensions_refresh();
-    }
-    if let Some(url) = remove {
-        app.extension_remove(&url);
-    }
-    if let Some((uid, enabled)) = toggle {
-        app.extension_toggle_site(&uid, enabled);
     }
 }
 

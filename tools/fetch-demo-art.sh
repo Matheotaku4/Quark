@@ -55,6 +55,8 @@ store_apps=(
   2379780 # Balatro
   2246340 # Monster Hunter Wilds
   1903340 # Clair Obscur: Expedition 33
+  1145350 # Hades II
+  1030300 # Hollow Knight: Silksong
 )
 
 mkdir -p "$out"

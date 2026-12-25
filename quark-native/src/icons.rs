@@ -39,7 +39,6 @@ pub enum Icon {
     Info,
     Warning,
     Clock,
-    Globe,
     Terminal,
     Copy,
     Zap,
@@ -420,12 +419,6 @@ pub fn draw_icon(canvas: &mut Canvas, icon: Icon, rect: Rect, color: Color) {
         Icon::Clock => {
             d.circle(12.0, 12.0, 8.8, false);
             d.polyline(&[(12.0, 7.0), (12.0, 12.0), (15.5, 14.2)], false, false);
-        }
-        Icon::Globe => {
-            d.circle(12.0, 12.0, 8.8, false);
-            d.curve((12.0, 3.2), &[(7.5, 7.5, 7.5, 16.5)], (12.0, 20.8));
-            d.curve((12.0, 3.2), &[(16.5, 7.5, 16.5, 16.5)], (12.0, 20.8));
-            d.polyline(&[(3.5, 12.0), (20.5, 12.0)], false, false);
         }
         Icon::Terminal => {
             d.rect(3.5, 4.5, 17.0, 15.0, 2.0, false);

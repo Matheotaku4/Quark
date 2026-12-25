@@ -357,6 +357,7 @@ impl Theme {
         }
     }
 
+    #[cfg(test)]
     pub fn text_on_accent(&self) -> Color {
         self.on_color(self.accent)
     }

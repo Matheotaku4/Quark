@@ -432,6 +432,7 @@ fn store_item(
     initial: u64,
     final_price: u64,
     discount: Option<u8>,
+    players_peak: u32,
 ) -> StoreItem {
     StoreItem {
         app_id,
@@ -446,14 +447,19 @@ fn store_item(
         store_url: format!("https://store.steampowered.com/app/{app_id}/"),
         linux_available: Some(true),
         is_free: false,
-        players_peak: None,
+        players_peak: Some(players_peak),
     }
 }
 
 /// Catalogue de démonstration hors ligne (mode `--demo`).
 pub fn demo_store(now: i64) -> StoreSnapshot {
     let art_dir = demo_art_dir();
-    let item = |app_id: u32, name: &str, initial: u64, final_price: u64, discount: Option<u8>| {
+    let item = |app_id: u32,
+                name: &str,
+                initial: u64,
+                final_price: u64,
+                discount: Option<u8>,
+                players_peak: u32| {
         store_item(
             art_dir.as_deref(),
             app_id,
@@ -461,6 +467,7 @@ pub fn demo_store(now: i64) -> StoreSnapshot {
             initial,
             final_price,
             discount,
+            players_peak,
         )
     };
     StoreSnapshot {
@@ -469,34 +476,43 @@ pub fn demo_store(now: i64) -> StoreSnapshot {
             StoreSection {
                 title: "Offres spéciales".to_string(),
                 items: vec![
-                    item(1086940, "Baldur's Gate 3", 5999, 5399, Some(10)),
-                    item(367520, "Hollow Knight", 1499, 749, Some(50)),
-                    item(504230, "Celeste", 1999, 399, Some(80)),
-                    item(1145360, "Hades", 2499, 999, Some(60)),
-                    item(413150, "Stardew Valley", 1499, 899, Some(40)),
-                    item(588650, "Dead Cells", 2499, 1249, Some(50)),
+                    item(1086940, "Baldur's Gate 3", 5999, 5399, Some(10), 120_000),
+                    item(367520, "Hollow Knight", 1499, 749, Some(50), 18_000),
+                    item(504230, "Celeste", 1999, 399, Some(80), 6_000),
+                    item(1145360, "Hades", 2499, 999, Some(60), 24_000),
+                    item(413150, "Stardew Valley", 1499, 899, Some(40), 52_000),
+                    item(588650, "Dead Cells", 2499, 1249, Some(50), 15_000),
                 ],
             },
             StoreSection {
                 title: "Tendances".to_string(),
                 items: vec![
-                    item(1245620, "Elden Ring", 5999, 5999, None),
-                    item(1091500, "Cyberpunk 2077", 5999, 2999, Some(50)),
-                    item(427520, "Factorio", 3200, 3200, None),
-                    item(646570, "Slay the Spire", 2499, 1249, Some(50)),
-                    item(632360, "Risk of Rain 2", 2499, 1249, Some(50)),
-                    item(322330, "Don't Starve Together", 1499, 749, Some(50)),
+                    item(1245620, "Elden Ring", 5999, 5999, None, 38_000),
+                    item(1091500, "Cyberpunk 2077", 5999, 2999, Some(50), 45_000),
+                    item(427520, "Factorio", 3200, 3200, None, 14_000),
+                    item(646570, "Slay the Spire", 2499, 1249, Some(50), 12_000),
+                    item(632360, "Risk of Rain 2", 2499, 1249, Some(50), 31_000),
+                    item(322330, "Don't Starve Together", 1499, 749, Some(50), 46_000),
                 ],
             },
             StoreSection {
                 title: "Nouveautés".to_string(),
                 items: vec![
-                    item(1966720, "Lethal Company", 999, 999, None),
-                    item(2358720, "Black Myth: Wukong", 5999, 5999, None),
-                    item(526870, "Satisfactory", 2999, 2999, None),
-                    item(2379780, "Balatro", 1499, 1499, None),
-                    item(2246340, "Monster Hunter Wilds", 6999, 6999, None),
-                    item(1903340, "Clair Obscur: Expedition 33", 4999, 4999, None),
+                    item(1966720, "Lethal Company", 999, 999, None, 55_000),
+                    item(2358720, "Black Myth: Wukong", 5999, 5999, None, 90_000),
+                    item(526870, "Satisfactory", 2999, 2999, None, 20_000),
+                    item(2379780, "Balatro", 1499, 1499, None, 24_000),
+                    item(2246340, "Monster Hunter Wilds", 6999, 6999, None, 110_000),
+                    item(
+                        1903340,
+                        "Clair Obscur: Expedition 33",
+                        4999,
+                        4999,
+                        None,
+                        35_000,
+                    ),
+                    item(1145350, "Hades II", 2999, 2999, None, 30_000),
+                    item(1030300, "Hollow Knight: Silksong", 1999, 1999, None, 52_000),
                 ],
             },
         ],
@@ -790,6 +806,117 @@ pub fn demo_mods(game: &quark::config::Game) -> quark::mods::Report {
         items,
         installed,
         errors: Vec::new(),
+    }
+}
+
+/// Catalogue RecompLauncher hors ligne pour le mode rendu.
+pub fn demo_recomp() -> quark::recomp::Snapshot {
+    use quark::recomp::{RecompApp, Snapshot};
+    let entries = [
+        (
+            "sm64",
+            "Super Mario 64",
+            "Nintendo 64",
+            "n64-recomp",
+            "1.2.0",
+            "12.4 Mo",
+            "Plateforme 3D culte, portage natif avec rendu 60 i/s, caméra libre et support des manettes modernes.",
+            48200,
+            12,
+        ),
+        (
+            "oot",
+            "The Legend of Zelda: Ocarina of Time",
+            "Nintendo 64",
+            "zelda-recomp",
+            "1.0.4",
+            "18.1 Mo",
+            "Aventure emblématique de Hyrule, portée avec textures HD optionnelles et sauvegardes par emplacement.",
+            39100,
+            8,
+        ),
+        (
+            "mariokart64",
+            "Mario Kart 64",
+            "Nintendo 64",
+            "mk64-recomp",
+            "1.1.0",
+            "9.8 Mo",
+            "Courses à quatre en écran partagé, réseau local et 16 circuits classiques.",
+            21800,
+            4,
+        ),
+        (
+            "paper-mario",
+            "Paper Mario",
+            "Nintendo 64",
+            "paper-mario-recomp",
+            "0.9.2",
+            "14.7 Mo",
+            "RPG au style papier avec modes 16:9 et accélération du texte.",
+            15400,
+            6,
+        ),
+        (
+            "sonic-adventure",
+            "Sonic Adventure",
+            "Dreamcast",
+            "sa-recomp",
+            "1.0.0",
+            "22.3 Mo",
+            "Portage Dreamcast avec réécriture du moteur de rendu et 60 i/s.",
+            12300,
+            2,
+        ),
+    ];
+    let apps = entries
+        .into_iter()
+        .enumerate()
+        .map(|(index, (id, name, origin, repo, version, size, blurb, downloads, stars))| {
+            let mut assets = std::collections::BTreeMap::new();
+            if index % 3 != 2 {
+                assets.insert(
+                    "linux".to_string(),
+                    format!("https://github.com/recomplauncher/{repo}/releases/download/v{version}/{repo}-linux-x86_64.tar.gz"),
+                );
+            }
+            RecompApp {
+                id: id.to_string(),
+                name: name.to_string(),
+                game: name.to_string(),
+                origin: origin.to_string(),
+                repo: format!("recomplauncher/{repo}"),
+                version: version.to_string(),
+                released: "2026-11-18".to_string(),
+                size: size.to_string(),
+                blurb: blurb.to_string(),
+                author: "RecompLauncher".to_string(),
+                cover: None,
+                hero: None,
+                icon: None,
+                logo: None,
+                systems: vec![origin.to_string()],
+                tags: vec!["recomp".to_string(), "natif".to_string()],
+                features: Vec::new(),
+                genre: "Classique".to_string(),
+                players: 1,
+                downloads,
+                stars,
+                needs: String::new(),
+                license: "MIT".to_string(),
+                url: format!("https://github.com/recomplauncher/{repo}"),
+                assets,
+                files: std::collections::BTreeMap::new(),
+                boot_start: None,
+            }
+        })
+        .collect();
+    Snapshot {
+        updated: "2026-12-20".to_string(),
+        fetched_at: quark::config::now_ts(),
+        stale: false,
+        error: None,
+        apps,
     }
 }
 

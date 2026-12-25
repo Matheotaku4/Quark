@@ -34,6 +34,8 @@ into the ignored `artifacts/steam/` folder and passes it to the app through
 | ![Store](docs/screenshots/store.png)<br>**Store**: deals, trends and in-app Steam search; a result opens its Steam page in the browser. | ![Settings](docs/screenshots/settings.png)<br>**Settings**: theme gallery, language, start page and display options. |
 | ![Stores and tools](docs/screenshots/stores.png)<br>**Stores and tools**: connect Epic Games, GOG and itch.io, install managed tools. | ![Provider login](docs/screenshots/provider-login.png)<br>**Provider login**: authorization code form for Epic Games. |
 | ![Command palette](docs/screenshots/palette.png)<br>**Command palette** (`Ctrl+K`): jump to a view, a setting or a game. | ![Extensions](docs/screenshots/extensions.png)<br>**Extensions**: add HTTPS manifests, refresh sources and toggle sites. |
+| ![Media](docs/screenshots/detail-media.png)<br>**Media**: trailers and screenshot gallery, opened on Steam. | ![Recomp](docs/screenshots/store-recomp.png)<br>**Recomp store**: native port catalog with search, Linux filter and install. |
+| ![Cloud saves](docs/screenshots/detail-saves.png)<br>**Saves**: GOG and Epic cloud sync, journal, local snapshots and Ludusavi backups. | |
 
 ## Build and run
 
@@ -67,14 +69,17 @@ run it from your desktop session.
 | Area | Highlights |
 | --- | --- |
 | **Libraries** | Local games and Epic Games, GOG and itch.io in one library. Installed Steam games are imported from local Steam libraries and stay launched by Steam. One entry per game with covers, notes, tags, status, favorite flag, playtime and statistics. |
-| **Views** | Home with hero carousel and continue-playing rail, library in list or grid, My games by store, store discovery and search, downloads and Proton builds, game detail with overview, activity, notes, launch options, log, news, saves, achievements, screenshots and mods, Quark Wrapped. |
-| **Accounts and tools** | Connect and disconnect Epic Games, GOG and itch.io accounts from Settings, with the same local credentials format as before. Install the managed tools (gogdl, Ludusavi) from their official GitHub releases with SHA-256 verification. |
+| **Views** | Home with hero carousel and continue-playing rail, library in list or grid, My games by store, Steam store discovery and search plus the Recomp port catalog, downloads with the provider transfer queue, game detail with overview, media, activity, notes, launch options, DLL overrides and Winetricks, log, news, saves and cloud saves, achievements, screenshots and mods, Quark Wrapped. |
+| **Accounts and tools** | Connect and disconnect Epic Games, GOG and itch.io accounts from Settings, with the same local credentials format as before. Install, update, repair and uninstall Epic, GOG and itch.io games with a persistent single-download queue, language and DLC choices, cover backfill and the Epic overlay installer. Install the managed tools (gogdl, Ludusavi) from their official GitHub releases with SHA-256 verification. |
+| **Metadata and media** | Steam metadata, RAWG/IGDB identifiers, HowLongToBeat times, ProtonDB rating, store playtime, extension metadata providers, library recommendations, online artwork candidates and local illustration import, trailer links and screenshot gallery, Steam add-search with live preview. |
+| **Saves and cloud** | Local Ludusavi backups and restore, GOG and Epic save detection, cloud sync with conflict choices (local, cloud, both), per-game cloud journal and local snapshots with restore, scheduled backups (saves and prefixes, kept copies, max age), Ludusavi backup export. |
+| **Maintenance** | Health check, system dependencies report, diagnostics export, orphan prefixes, shader caches, games to verify, duplicate entry merge, debug log, profile and migration export/import, user guide and what's new. |
 | **Achievements** | Local cache read from the core format and remote lists from Epic Games and GOG with cached icons, unlocked and locked rows, rarity and progress bars. |
 | **Screenshots** | Per-game gallery stored in `~/.local/share/quark/screenshots/<game>/`, capture of the current screen including the Quark window (Wayland tools when available, direct X11 capture otherwise), open a capture or its folder, `F12` while Quark is focused (no global shortcut). |
 | **Mods** | Installed mods kept by Quark (enable, disable, uninstall, modified files preserved), update check and one-click update, per-game mod source overrides, and a local catalog from Thunderstore, GameBanana and Nexus Mods (optional API key stored in the local settings). |
-| **Launch** | Native or Proton modes with a global default and a per-game override, Wine prefixes, GameMode, MangoHud, gamescope, umu-launcher, launch arguments, wrapper and pre-launch script, executable and prefix pickers. |
+| **Launch** | Native or Proton modes with a global default and a per-game override, Wine prefixes, GameMode, MangoHud, gamescope (size, frames, FSR, HDR, VRR), Wine sync backend, umu-launcher and GAMEID, launch arguments, wrapper, pre-launch script, per-game environment variables and DLL overrides, installations switching, executable and prefix pickers. |
 | **Game management** | Add, edit, remove games, executable verification, playtime sessions, favorites, sorting and filters. |
-| **Settings** | 13 themes, six languages (de, en, es, fr, pt, ru), start page and carousel, autostart (XDG `.desktop`), desktop notifications (`notify-send`), profile export/import, default launch values, in-game FPS settings, illustrations keys (SteamGridDB, RAWG, IGDB), save options, store tools, search extensions (HTTPS manifests, refresh, site toggles), statistics with heatmap, disk usage, about, update check at startup when the automatic-update setting is on, and in-app update install. |
+| **Settings** | 13 themes, six languages (de, en, es, fr, pt, ru), start page and carousel, autostart (XDG `.desktop`), desktop notifications (`notify-send`), custom CSS storage, Deck/console/tray/Proton/update toggles, screenshot key, debug log viewer, profile and migration export/import, default launch values, in-game FPS and notification settings, illustrations keys (SteamGridDB, RAWG, IGDB), scheduled backups, snapshot retention, Ludusavi restore/export, store tools, overlay, credentials test, search extensions (HTTPS manifests, local file import, refresh, site toggles, site test), statistics with heatmap, disk usage, maintenance and duplicates, health, system dependencies, about, update check at startup when the automatic-update setting is on, and in-app update install. |
 | **Interface** | Custom-drawn window with client-side decorations, draggable top bar, resize (minimum 1024x680), minimize/maximize/close, Wayland backend with automatic X11 fallback, `Ctrl+K` command palette, keyboard shortcuts (arrows, Enter, Escape, Ctrl+1..6, Ctrl+F, Ctrl+N, F5, F12 screenshot while focused), mouse navigation, toasts, demo mode. |
 | **Privacy** | Credentials stay local, no telemetry. |
 
@@ -83,13 +88,31 @@ The configuration file format and data locations are unchanged:
 for local data. The core crate `quark` (`src/`) still exposes parsers, launch
 planning, stores and helpers to the native application.
 
-Scope of the native rewrite: cloud save sync execution, RAWG/IGDB/SGDB
-metadata and illustration search, recompilation, the tray icon area, gamepad/Deck
-mode, Steam cloud, named launch profiles in Settings (profile export/import is
-available), local extension manifest import and install/uninstall of provider
-games from the store are not part of `quark-native` yet. Their core logic and
-configuration fields remain in the core crate and existing configuration files
-stay readable.
+Scope of the native rewrite: the business logic stays in the core crate and
+the native crate drives the same configuration fields. Remaining differences
+from the old Tauri interface: the tray icon area (the setting is stored but
+there is no tray icon), gamepad navigation and the Big Picture console screen
+(the Deck/console settings are stored, the native app keeps its desktop
+interface), custom CSS injection (the rules are stored in the configuration but
+no web engine applies them), global shortcuts (F12 screenshot works while Quark
+is focused), integrated HLS trailer playback (trailers open on Steam), detailed
+MangoHud options per game, MSI installers (the installer runner accepts
+executables only), the provider download queue is kept in memory (it is not
+restored after a restart; pause/resume is global, not per entry), and the old
+startup background refreshes (identifier resolution, artwork backfill, periodic
+Steam library import) run only on demand or after a folder scan. Named launch
+profiles, Steam cloud, IGDB lookup from the editor, custom DLL override names
+and installation deletion from the store UI are not available in the native
+interface; their configuration fields stay preserved.
+
+Memory: the old Tauri app measured 405–413 MB idle RSS in CI (WebKitGTK
+included; the regression limit was 450 MB). The native release binary measured
+74–97 MB peak RSS in offscreen rendering of the demo views on this machine
+(median 74.1 MB settings, 88.6 MB home, 97.3 MB game detail; `ru_maxrss` of the
+process, 1440×900, Steam demo artwork loaded, five runs per view). That is about
+310–340 MB less than Tauri, roughly a 77–81 % reduction. The offscreen render
+does not allocate window buffers, so windowed idle RSS will be a little higher;
+it was not measured here because the build environment has no display server.
 
 Backend notes: the native Wayland backend draws with shared-memory buffers and
 uses client-side decorations. It does not change cursor shapes, does not support

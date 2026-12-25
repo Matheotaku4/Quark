@@ -19,8 +19,8 @@ use quark::providers::{
 };
 use quark::steam_store::{self, StoreItem, StoreSnapshot};
 use quark::{
-    achievements_file, artwork, diagnostics, disk, extensions, fps, ludusavi, maintenance,
-    mods as qmods, news, proton_manager, session, steamlib, update,
+    achievements_file, artwork, diagnostics, disk, extensions, fps, installer, ludusavi,
+    maintenance, mods as qmods, news, proton_manager, session, steamlib, update,
 };
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -80,6 +80,17 @@ pub enum BackendEvent {
         backups: Option<Vec<ludusavi::BackupEntry>>,
         created: bool,
     },
+    #[allow(dead_code)]
+    RestorePreview {
+        game_id: String,
+        backup_id: String,
+        result: Result<String, String>,
+    },
+    #[allow(dead_code)]
+    BackupExported {
+        backup_id: String,
+        result: Result<String, String>,
+    },
     SteamLaunched {
         game_id: String,
         label: String,
@@ -106,6 +117,7 @@ pub enum BackendEvent {
         secs: u64,
         fps_avg: Option<f32>,
         code: Option<i32>,
+        needs_backup: bool,
     },
     Toast {
         message: String,
@@ -158,6 +170,8 @@ pub enum BackendEvent {
         game_id: String,
         result: Result<qmods::ModUpdateReport, String>,
     },
+    /// Événement d'un module de tâches étendu (voir `extra_*.rs`).
+    Extra(Box<dyn std::any::Any + Send>),
 }
 
 /// Action demandée sur les mods d'un jeu, exécutée hors du fil d'interface.
@@ -195,7 +209,12 @@ impl Jobs {
         }
     }
 
-    fn spawn<F: FnOnce(Jobs) + Send + 'static>(&self, work: F) {
+    /// Envoie un événement typé d'un module étendu, traité par `App::handle_event`.
+    pub fn send_extra<E: Send + 'static>(&self, event: E) {
+        self.send(BackendEvent::Extra(Box::new(event)));
+    }
+
+    pub(crate) fn spawn<F: FnOnce(Jobs) + Send + 'static>(&self, work: F) {
         let jobs = self.clone();
         let _ = thread::Builder::new()
             .name("quark-job".to_string())
@@ -207,7 +226,7 @@ impl Jobs {
     // -----------------------------------------------------------------------
 
     /// Charge le cache puis actualise le catalogue en arrière-plan.
-    pub fn store_load(&self) {
+    pub fn store_load(&self, language: String, country: String) {
         let demo = self.demo;
         self.spawn(move |jobs| {
             let now = config::now_ts();
@@ -235,12 +254,12 @@ impl Jobs {
                 });
             }
             if stale {
-                jobs.store_refresh_inner();
+                jobs.store_refresh_inner(language, country);
             }
         });
     }
 
-    pub fn store_refresh(&self) {
+    pub fn store_refresh(&self, language: String, country: String) {
         if self.demo {
             self.send(BackendEvent::StoreLoaded {
                 snapshot: fixtures::demo_store(config::now_ts()),
@@ -248,13 +267,20 @@ impl Jobs {
             });
             return;
         }
-        self.spawn(|jobs| jobs.store_refresh_inner());
+        self.spawn(move |jobs| jobs.store_refresh_inner(language, country));
     }
 
-    fn store_refresh_inner(&self) {
+    fn store_refresh_inner(&self, language: String, country: String) {
         let client = http_client();
-        let language = "french";
-        let result = steam_store::fetch_all(&client, language, "fr");
+        let language = language.trim();
+        let language = if language.is_empty() {
+            "french"
+        } else {
+            language
+        };
+        let country = country.trim();
+        let country = if country.is_empty() { "fr" } else { country };
+        let result = steam_store::fetch_all(&client, language, country);
         match result {
             Ok(fetch) => {
                 let _ = steam_store::save_cache_atomic(&steam_store::cache_path(), &fetch.snapshot);
@@ -476,6 +502,45 @@ impl Jobs {
         });
     }
 
+    pub fn preview_restore(
+        &self,
+        game_id: String,
+        game: Game,
+        settings: Settings,
+        backup_id: String,
+    ) {
+        self.spawn(move |jobs| {
+            let result = if jobs.demo {
+                Err("Ludusavi est désactivé en mode démonstration.".to_string())
+            } else {
+                ludusavi::restore_preview(&game, &settings, &backup_id)
+            };
+            jobs.send(BackendEvent::RestorePreview {
+                game_id,
+                backup_id,
+                result,
+            });
+        });
+    }
+
+    pub fn export_backup(
+        &self,
+        backup_id: String,
+        game: Game,
+        settings: Settings,
+        destination: PathBuf,
+    ) {
+        self.spawn(move |jobs| {
+            let result = if jobs.demo {
+                Err("Ludusavi est désactivé en mode démonstration.".to_string())
+            } else {
+                ludusavi::export_backup(&game, &settings, &backup_id, &destination)
+                    .map(|path| path.display().to_string())
+            };
+            jobs.send(BackendEvent::BackupExported { backup_id, result });
+        });
+    }
+
     pub fn scan_disk(&self, library: Library) {
         self.spawn(move |jobs| {
             let report = disk::scan(&library);
@@ -597,6 +662,7 @@ impl Jobs {
                             secs,
                             fps_avg: None,
                             code: None,
+                            needs_backup: true,
                         });
                     } else {
                         jobs.send(BackendEvent::SessionEnded {
@@ -604,6 +670,7 @@ impl Jobs {
                             secs: 1,
                             fps_avg: None,
                             code: Some(-1),
+                            needs_backup: true,
                         });
                     }
                     return;
@@ -1062,14 +1129,19 @@ fn monitor_session(jobs: Jobs, game_id: String, handle: SessionHandle) {
             let _ = session::write_active_session(&game_id, &active);
         }
     }
-    let (code, secs) = {
+    let (code, secs, needs_backup) = {
         let session = handle.lock().unwrap();
+        let failed = session
+            .wrapper_status
+            .as_ref()
+            .is_some_and(|status| !status.success());
         (
             session
                 .wrapper_status
                 .as_ref()
                 .and_then(std::process::ExitStatus::code),
             session.started.elapsed().as_secs().max(1),
+            session.wrapped && failed,
         )
     };
     session::clear_active_session(&game_id);
@@ -1079,6 +1151,7 @@ fn monitor_session(jobs: Jobs, game_id: String, handle: SessionHandle) {
         secs,
         fps_avg,
         code,
+        needs_backup,
     });
 }
 
@@ -1194,6 +1267,87 @@ fn epic_launch_parameters(game: &Game) -> Result<Vec<String>, String> {
         .collect())
 }
 
+/// Contrôles avant lancement d'un jeu local (mêmes règles que l'ancien Tauri).
+fn prelaunch_checks(game: &Game, settings: &Settings) -> Result<Vec<(String, bool)>, String> {
+    let windows = proton::looks_windows(&game.exe_path());
+    let mut notices = Vec::new();
+    for check in maintenance::verify_game(game, settings) {
+        match (check.key, check.status) {
+            ("maint.checkExe", maintenance::CheckStatus::Fail) => {
+                return Err(format!(
+                    "{} : exécutable introuvable. Vérifie le chemin dans les paramètres du jeu.",
+                    game.name
+                ));
+            }
+            ("maint.checkInstall", maintenance::CheckStatus::Fail) => {
+                return Err(format!(
+                    "{} : dossier d'installation introuvable. Vérifie l'installation avant de jouer.",
+                    game.name
+                ));
+            }
+            ("maint.checkPrefix", maintenance::CheckStatus::Warning) if windows => notices.push((
+                "Préfixe Proton absent : Quark va l'initialiser au lancement.".to_string(),
+                false,
+            )),
+            ("maint.checkPath", maintenance::CheckStatus::Warning) => notices.push((
+                "Le chemin de l'exécutable est introuvable : le lancement peut échouer."
+                    .to_string(),
+                false,
+            )),
+            _ => {}
+        }
+    }
+    if windows && game.anticheat != quark::config::AnticheatMode::None {
+        notices.push((
+            "Anti-triche activé : sous Proton, le jeu peut refuser de démarrer. Le journal de session indiquera la cause."
+                .to_string(),
+            false,
+        ));
+    }
+    Ok(notices)
+}
+
+fn ensure_prefix_initialized(
+    game: &Game,
+    settings: &Settings,
+    runtimes: &[ProtonRuntime],
+) -> Result<(), String> {
+    let prefix = game.wine_prefix_path(settings);
+    if prefix.join("user.reg").is_file() {
+        return Ok(());
+    }
+    let _ = std::fs::create_dir_all(&prefix);
+    installer::initialize_prefix(game, settings, runtimes, &prefix)?;
+    if !prefix.join("user.reg").is_file() {
+        return Err("user.reg absent après l'initialisation".to_string());
+    }
+    Ok(())
+}
+
+/// Active l'overlay EOS dans le préfixe du jeu Epic avant le lancement.
+fn enable_epic_overlay_for_launch(game: &Game, settings: &Settings) -> Option<String> {
+    let installation = game.active_installation()?;
+    if installation.provider != Some(Provider::Epic) {
+        return None;
+    }
+    let prefix = game.wine_prefix_path(settings);
+    let installed = providers::epic_bridge::overlay_status(Some(&prefix))
+        .map(|status| status.install_path.is_some())
+        .unwrap_or(false);
+    if !installed {
+        return None;
+    }
+    if let Err(error) = ensure_prefix_initialized(game, settings, &proton::detect_runtimes()) {
+        return Some(format!(
+            "Epic · overlay EOS non activé : préfixe Wine non initialisé ({error})"
+        ));
+    }
+    Some(match providers::epic_bridge::enable_overlay(&prefix) {
+        Ok(_) => "Epic · overlay EOS activé".to_string(),
+        Err(error) => format!("Epic · overlay EOS non activé : {error}"),
+    })
+}
+
 fn prepare_launch(
     game: Game,
     settings: Settings,
@@ -1214,7 +1368,7 @@ fn prepare_launch(
         ));
     }
     let mut diagnostics = Vec::new();
-    let mut notices = Vec::new();
+    let mut notices = prelaunch_checks(&game, &settings)?;
     let (store_parameters, epic_line) = match epic_launch_parameters(&game) {
         Ok(parameters) => (parameters, None),
         Err(error) => (
@@ -1240,13 +1394,31 @@ fn prepare_launch(
         std::fs::create_dir_all(prefix).map_err(|error| format!("Préfixe Proton : {error}"))?;
     }
     diagnostics.extend(providers::connection_diagnostics(None, Some(&prefix)));
+    if settings.cloud_saves
+        && crate::extra_cloud::needs_prefix_init(&library, &game.id)
+        && let Err(error) = ensure_prefix_initialized(&game, &settings, &runtimes)
+    {
+        diagnostics.push(format!(
+            "Synchronisation cloud avant lancement ignorée : préfixe Wine non initialisé ({error})"
+        ));
+    }
+    if let Some(line) = enable_epic_overlay_for_launch(&game, &settings) {
+        diagnostics.push(line);
+    }
     diagnostics.extend(session::run_pre_launch_script(&game));
+    if settings.cloud_saves
+        && let Some(line) = crate::extra_cloud::prelaunch_sync(&library, &game.id)
+    {
+        if line.contains("impossible") || line.contains("dépassé") {
+            notices.push((line.clone(), true));
+        }
+        diagnostics.push(line);
+    }
     let (wrap, ludusavi_lines) = prepare_ludusavi(&game, &settings, &mut notices);
     diagnostics.extend(ludusavi_lines);
     if settings.fps_overlay.enabled {
         let _ = fps::prepare_log_dir(&game.id);
     }
-    let _ = library;
     Ok(LaunchPlan {
         game,
         resolved,

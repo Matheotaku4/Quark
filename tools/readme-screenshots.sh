@@ -34,6 +34,9 @@ pairs=(
   "provider-login:provider-login"
   "palette:palette"
   "settings-extensions:extensions"
+  "detail-media:detail-media"
+  "store-recomp:store-recomp"
+  "detail-saves:detail-saves"
 )
 ffmpeg_bin=""
 if command -v ffmpeg >/dev/null 2>&1; then

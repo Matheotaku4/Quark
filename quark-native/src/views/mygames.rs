@@ -1,582 +1,1052 @@
 //! Mes jeux : bibliothèques des boutiques (Epic, GOG, itch.io, Steam local),
 //! synchronisation, adoption dans Quark et lancement.
+//! Mise en page calquée sur la version Tauri (providers.js).
 
-use super::{PAD, card, empty_state, icon, pill, push_clip_round, restore_clip};
-use crate::app::{App, MyGamesFilter, open_external, provider_cover_source, relative_time};
+use super::{push_clip_round, restore_clip, tracked_measure, tracked_text};
+use crate::app::{
+    App, ConfirmAction, ConfirmState, Modal, MyGamesFilter, MyGamesSort, SettingsTab, View,
+    provider_cover_source,
+};
+use crate::extra_providers;
 use crate::gfx::{Color, Rect};
 use crate::i18n::{tf, tr};
 use crate::icons::Icon;
 use crate::images::ArtVariant;
 use crate::text::Weight;
+use crate::theme::Theme;
 use crate::ui::{ButtonStyle, Ui};
-use quark::providers::model::{InstallState, Provider, ProviderGame};
+use quark::providers::model::{InstallState, Provider, ProviderGame, ProviderGameKey};
+
+const PAD_X: f32 = 34.0;
+const ROW_H: f32 = 74.0;
+const ROW_GAP: f32 = 6.0;
+const GRID_GAP: f32 = 18.0;
+const GRID_INFO_H: f32 = 104.0;
+
+enum RowAction {
+    Play(String),
+    Open(ProviderGame),
+    Adopt(ProviderGameKey),
+    Store(ProviderGame),
+    Menu(ProviderGameKey),
+    Primary(ProviderGameKey),
+    Update(ProviderGameKey),
+    Repair(ProviderGameKey),
+    Uninstall(ProviderGameKey),
+    Cancel(ProviderGameKey),
+}
 
 pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
+    app.ensure_mygames_covers();
     let theme = ui.theme.clone();
-    let x = area.x + PAD;
-    let width = (area.w - PAD * 2.0).max(200.0);
-    let top = area.y + 24.0;
+    let x = area.x + PAD_X;
+    let width = (area.w - PAD_X * 2.0).max(240.0);
+    let top = area.y + 26.0;
 
-    ui.text(tr("nav.mygames"), x, top, 27.0, Weight::Bold, theme.text);
-    let installed = app
-        .library
-        .provider_library
-        .games
-        .iter()
-        .filter(|game| game.install_state == InstallState::Installed)
-        .count();
-    let total = app.library.provider_library.games.len();
-    let subtitle = tf(
-        "mygames.subtitle",
-        &[
-            ("total", &total.to_string()),
-            ("installed", &installed.to_string()),
-        ],
+    // -----------------------------------------------------------------------
+    // En-tête : pastille, titre, sous-titre et actions
+    // -----------------------------------------------------------------------
+    let eyebrow = tr("pv.mygames");
+    let pill_w = tracked_measure(ui, eyebrow, 11.0, Weight::Bold, 1.0) + 24.0;
+    let pill_rect = Rect::new(x, top, pill_w, 20.0);
+    ui.canvas
+        .fill_round_rect(pill_rect, 10.0, Color::rgba(0, 0, 0, 204));
+    tracked_text(
+        ui,
+        eyebrow,
+        pill_rect.x + 12.0,
+        pill_rect.y + 3.0,
+        11.0,
+        Weight::Bold,
+        theme.accent,
+        1.0,
     );
+    let title_y = top + 28.0;
+    ui.text(tr("pv.title"), x, title_y, 34.0, Weight::Bold, theme.text);
+    let subtitle_y = title_y + 40.0;
+    let header_bottom = subtitle_y + 19.0;
+
+    let button_h = 38.0;
+    let button_y = header_bottom - button_h;
+    let updates_count = app.provider_updates.len();
+    let show_queue = !app.provider_active.is_empty() || !app.provider_queue.is_empty();
+    let transfers_count = app.provider_queue.len() + usize::from(!app.provider_active.is_empty());
+    let sync_label = tr("pv.syncAll");
+    let sync_w = button_icon_width(ui, sync_label, ButtonStyle::Secondary);
+    let sync_rect = Rect::new(x + width - sync_w, button_y, sync_w, button_h);
+    let accounts_label = tr("pv.accounts");
+    let accounts_w = button_icon_width(ui, accounts_label, ButtonStyle::Secondary);
+    let accounts_rect = Rect::new(
+        sync_rect.x - 8.0 - accounts_w,
+        button_y,
+        accounts_w,
+        button_h,
+    );
+    let updates_label = tr("pv.checkUpdates");
+    let updates_w = button_icon_width(ui, updates_label, ButtonStyle::Secondary);
+    let updates_rect = Rect::new(
+        accounts_rect.x - 8.0 - updates_w,
+        button_y,
+        updates_w,
+        button_h,
+    );
+    let mut left_buttons_x = updates_rect.x;
+    let queue_rect = if show_queue {
+        let queue_label = tr("pv.transfers");
+        let queue_w = button_icon_width(ui, queue_label, ButtonStyle::Secondary);
+        let rect = Rect::new(left_buttons_x - 8.0 - queue_w, button_y, queue_w, button_h);
+        left_buttons_x = rect.x;
+        Some((rect, queue_label))
+    } else {
+        None
+    };
     ui.text_ellipsis(
-        Rect::new(x, top + 35.0, width - 200.0, 20.0),
+        Rect::new(x, subtitle_y, (left_buttons_x - 16.0 - x).max(180.0), 19.0),
         0.0,
-        &subtitle,
-        12.5,
+        tr("pv.subtitle"),
+        13.5,
         Weight::Regular,
         theme.text_dim,
     );
-
-    let sync_rect = Rect::new(x + width - 178.0, top + 2.0, 178.0, 38.0);
-    let sync_clicked = ui.button_icon_enabled(
+    let mut accounts_clicked = false;
+    let mut sync_clicked = false;
+    let mut updates_clicked = false;
+    let mut queue_clicked = false;
+    if ui.button_icon(
+        "mygames.accounts",
+        accounts_rect,
+        Icon::Settings,
+        accounts_label,
+        ButtonStyle::Secondary,
+    ) {
+        accounts_clicked = true;
+    }
+    if ui.button_icon_enabled(
         "mygames.sync",
         sync_rect,
         Icon::Refresh,
-        tr("mygames.sync"),
-        ButtonStyle::Primary,
+        sync_label,
+        ButtonStyle::Secondary,
         !app.syncing,
-    );
+    ) {
+        sync_clicked = true;
+    }
+    if ui.button_icon(
+        "mygames.updates",
+        updates_rect,
+        Icon::Download,
+        updates_label,
+        ButtonStyle::Secondary,
+    ) {
+        updates_clicked = true;
+    }
+    if updates_count > 0 {
+        let badge = updates_count.to_string();
+        let bw = ui.measure(&badge, 11.0, Weight::Medium) + 16.0;
+        ui.badge(
+            updates_rect.right() - bw + 4.0,
+            updates_rect.y - 8.0,
+            &badge,
+            theme.on_color(theme.accent),
+            theme.accent,
+        );
+    }
+    if let Some((rect, queue_label)) = queue_rect {
+        if ui.button_icon(
+            "mygames.queue",
+            rect,
+            Icon::Download,
+            queue_label,
+            ButtonStyle::Secondary,
+        ) {
+            queue_clicked = true;
+        }
+        let badge = transfers_count.to_string();
+        let bw = ui.measure(&badge, 11.0, Weight::Medium) + 16.0;
+        ui.badge(
+            rect.right() - bw + 4.0,
+            rect.y - 8.0,
+            &badge,
+            theme.on_color(theme.accent),
+            theme.accent,
+        );
+    }
     if app.syncing {
         ui.spinner(
-            Rect::new(sync_rect.x - 30.0, sync_rect.y + 8.0, 22.0, 22.0),
+            Rect::new(sync_rect.x + 12.0, sync_rect.y + 9.0, 20.0, 20.0),
             theme.accent,
         );
     }
 
-    // Filtre et bascule grille/liste.
-    let tool_y = top + 66.0;
-    let segments = [
-        (MyGamesFilter::All, tr("mygames.filterAll")),
-        (MyGamesFilter::Installed, tr("mygames.installed")),
-        (MyGamesFilter::Missing, tr("mygames.missing")),
+    // -----------------------------------------------------------------------
+    // Barre d'outils
+    // -----------------------------------------------------------------------
+    let tool_y = header_bottom + 18.0;
+    let tool_h = 52.0;
+    let bar = Rect::new(x, tool_y, width, tool_h);
+    ui.canvas.fill_round_rect(bar, 14.0, theme.surface);
+    ui.canvas
+        .stroke_round_rect(bar.inset(0.5), 14.0, 1.0, theme.border);
+    let ctl_y = tool_y + 9.0;
+
+    let reload_rect = Rect::new(x + width - 9.0 - 34.0, ctl_y, 34.0, 34.0);
+    let layout_rect = Rect::new(reload_rect.x - 8.0 - 34.0, ctl_y, 34.0, 34.0);
+    let sort_rect = Rect::new(layout_rect.x - 8.0 - 122.0, ctl_y, 122.0, 34.0);
+    let state_rect = Rect::new(sort_rect.x - 8.0 - 122.0, ctl_y, 122.0, 34.0);
+
+    let chip_items: [(&str, &str, u8); 4] = [
+        ("all", tr("pv.all"), 0),
+        ("epic", "Epic Games", 1),
+        ("gog", "GOG", 2),
+        ("itch", "itch.io", 4),
     ];
-    let selected_index = segments
+    let chip_widths: Vec<f32> = chip_items
         .iter()
-        .position(|(filter, _)| *filter == app.mygames_filter);
-    let labels: Vec<&str> = segments.iter().map(|(_, label)| *label).collect();
-    let seg_rect = Rect::new(x, tool_y, 330.0, 38.0);
-    if let Some(choice) = ui.segmented("mygames.filter", seg_rect, &labels, selected_index)
-        && let Some((filter, _)) = segments.get(choice)
-    {
-        app.mygames_filter = *filter;
+        .map(|(_, label, _)| ui.measure(label, 13.5, Weight::Medium) + 22.0)
+        .collect();
+    let chips_total: f32 = chip_widths.iter().sum::<f32>() + 4.0 * 3.0;
+    let chips_x = state_rect.x - 8.0 - chips_total;
+    let search_rect = Rect::new(
+        bar.x + 9.0,
+        ctl_y,
+        (chips_x - 8.0 - (bar.x + 9.0)).max(140.0),
+        34.0,
+    );
+
+    let response = ui.field(
+        "mygames.search",
+        search_rect,
+        &mut app.mygames_query,
+        tr("pv.search"),
+    );
+    if response.changed {
         app.scroll_mygames = 0.0;
     }
 
-    let list_mode = app.library.settings.my_games_list;
-    let toggle_x = x + width - 82.0;
-    let list_btn = Rect::new(toggle_x, tool_y, 38.0, 38.0);
-    let grid_btn = Rect::new(toggle_x + 42.0, tool_y, 38.0, 38.0);
-    for (id, rect, icon_kind, active, tip, list) in [
-        (
-            "mygames.view.list",
-            list_btn,
-            Icon::List,
-            list_mode,
-            tr("mygames.listView"),
-            true,
-        ),
-        (
-            "mygames.view.grid",
-            grid_btn,
-            Icon::Grid,
-            !list_mode,
-            tr("mygames.gridView"),
-            false,
-        ),
-    ] {
-        let hovered = ui.hovered(rect);
-        let bg = if active {
-            theme.accent
-        } else if hovered {
-            theme.surface_hover
+    let mut cx = chips_x;
+    for ((slug, label, bit), chip_w) in chip_items.iter().zip(chip_widths.iter()) {
+        let rect = Rect::new(cx, ctl_y + 1.0, *chip_w, 32.0);
+        let active = if *bit == 0 {
+            app.mygames_providers == 0
         } else {
-            theme.surface
+            app.mygames_providers & *bit != 0
         };
-        ui.canvas.fill_round_rect(rect, 10.0, bg);
-        if !active {
-            ui.canvas
-                .stroke_round_rect(rect.inset(0.5), 10.0, 1.0, theme.border);
+        let hovered = ui.hovered(rect);
+        if active {
+            ui.canvas.fill_round_rect(rect, 8.0, theme.text);
+        } else if hovered {
+            ui.canvas.fill_round_rect(rect, 8.0, theme.surface_hover);
         }
-        icon(
-            ui,
-            Rect::new(rect.x + 10.0, rect.y + 10.0, 18.0, 18.0),
-            icon_kind,
+        ui.text_mid(
+            rect,
+            label,
+            13.5,
+            Weight::Medium,
             if active {
-                theme.text_on_accent()
+                theme.on_color(theme.text)
+            } else if hovered {
+                theme.text
             } else {
                 theme.text_dim
             },
         );
-        if ui.click_region(id, rect) && app.library.settings.my_games_list != list {
-            app.library.settings.my_games_list = list;
-            app.mark_dirty();
+        if ui.click_region(&format!("mygames.chip.{slug}"), rect) {
+            if *bit == 0 {
+                app.mygames_providers = 0;
+            } else {
+                app.mygames_providers ^= *bit;
+            }
+            app.scroll_mygames = 0.0;
         }
-        ui.tooltip(id, rect, tip);
+        cx += chip_w + 4.0;
     }
 
-    let scroll_area = Rect::new(
-        area.x + PAD,
-        tool_y + 52.0,
-        area.w - PAD * 2.0,
-        (area.bottom() - tool_y - 52.0 - 16.0).max(80.0),
-    );
+    let state_options = vec![
+        ("all".to_string(), tr("pv.filter.all").to_string()),
+        (
+            "installed".to_string(),
+            tr("pv.filter.installed").to_string(),
+        ),
+        ("missing".to_string(), tr("pv.filter.missing").to_string()),
+    ];
+    let state_current = match app.mygames_filter {
+        MyGamesFilter::All => "all",
+        MyGamesFilter::Installed => "installed",
+        MyGamesFilter::Missing => "missing",
+    };
+    if let Some(choice) = ui.select("mygames.state", state_rect, state_current, &state_options) {
+        app.mygames_filter = match choice.as_str() {
+            "installed" => MyGamesFilter::Installed,
+            "missing" => MyGamesFilter::Missing,
+            _ => MyGamesFilter::All,
+        };
+        app.scroll_mygames = 0.0;
+    }
 
+    let sort_options = vec![
+        ("title".to_string(), tr("pv.sort.title").to_string()),
+        ("installed".to_string(), tr("pv.sort.installed").to_string()),
+        ("synced".to_string(), tr("pv.sort.synced").to_string()),
+    ];
+    let sort_current = match app.mygames_sort {
+        MyGamesSort::Title => "title",
+        MyGamesSort::Installed => "installed",
+        MyGamesSort::Synced => "synced",
+    };
+    if let Some(choice) = ui.select("mygames.sort", sort_rect, sort_current, &sort_options) {
+        app.mygames_sort = match choice.as_str() {
+            "installed" => MyGamesSort::Installed,
+            "synced" => MyGamesSort::Synced,
+            _ => MyGamesSort::Title,
+        };
+        app.scroll_mygames = 0.0;
+    }
+
+    let list_mode = app.library.settings.my_games_list;
+    let layout_icon = if list_mode { Icon::Grid } else { Icon::List };
+    let layout_tip = if list_mode {
+        tr("pv.layout.grid")
+    } else {
+        tr("pv.layout.list")
+    };
+    let layout_id = "mygames.layout";
+    if ui.icon_button(layout_id, layout_rect, layout_icon, layout_tip) {
+        let value = !app.library.settings.my_games_list;
+        app.library.settings.my_games_list = value;
+        app.mark_dirty();
+        app.scroll_mygames = 0.0;
+    }
+    let reload_id = "mygames.reload";
+    if ui.icon_button(reload_id, reload_rect, Icon::Refresh, tr("pv.reload")) {
+        sync_clicked = true;
+    }
+
+    // -----------------------------------------------------------------------
+    // Filtres, tri et décompte
+    // -----------------------------------------------------------------------
+    let query = app.mygames_query.trim().to_lowercase();
+    let mask = app.mygames_providers;
+    let all_games_empty = app.library.provider_library.games.is_empty();
     let mut records: Vec<ProviderGame> = app
         .library
         .provider_library
         .games
         .iter()
+        .filter(|record| provider_matches(record.key.provider, mask))
         .filter(|record| match app.mygames_filter {
             MyGamesFilter::All => true,
             MyGamesFilter::Installed => record.install_state == InstallState::Installed,
             MyGamesFilter::Missing => record.install_state != InstallState::Installed,
         })
+        .filter(|record| {
+            query.is_empty()
+                || record.title.to_lowercase().contains(&query)
+                || backend_provider_label(record.key.provider)
+                    .to_lowercase()
+                    .contains(&query)
+                || record.key.product_id.to_lowercase().contains(&query)
+        })
         .cloned()
         .collect();
-    records.sort_by(|a, b| {
-        let a_installed = a.install_state == InstallState::Installed;
-        let b_installed = b.install_state == InstallState::Installed;
-        b_installed
-            .cmp(&a_installed)
-            .then(a.title.to_lowercase().cmp(&b.title.to_lowercase()))
-    });
-
-    if records.is_empty() {
-        let any = !app.library.provider_library.games.is_empty();
-        let body = if any {
-            tr("mygames.emptyFilter")
-        } else {
-            tr("mygames.emptyBody")
-        };
-        let action = if any {
-            Some((tr("common.reset"), "mygames.empty.reset"))
-        } else if app.syncing {
-            None
-        } else {
-            Some((tr("mygames.sync"), "mygames.empty.sync"))
-        };
-        if empty_state(
-            ui,
-            scroll_area,
-            Icon::Controller,
-            tr("mygames.noGames"),
-            body,
-            action,
-        ) {
-            if any {
-                app.mygames_filter = MyGamesFilter::All;
-            } else if !app.syncing {
-                app.sync_all_providers();
-            }
-        }
-        if !any {
-            let button = Rect::new(
-                scroll_area.center_x() - 100.0,
-                scroll_area.center_y() + 124.0,
-                200.0,
-                38.0,
-            );
-            if ui.button_icon(
-                "mygames.empty.stores",
-                button,
-                Icon::Settings,
-                tr("settings.providers"),
-                ButtonStyle::Secondary,
-            ) {
-                app.open_settings_tab(crate::app::SettingsTab::Stores);
-            }
-        }
-        if sync_clicked {
-            app.sync_all_providers();
-        }
-        return;
+    match app.mygames_sort {
+        MyGamesSort::Title => records.sort_by(compare_titles),
+        MyGamesSort::Installed => records.sort_by(|a, b| {
+            let a_installed = a.install_state == InstallState::Installed;
+            let b_installed = b.install_state == InstallState::Installed;
+            b_installed
+                .cmp(&a_installed)
+                .then_with(|| compare_titles(a, b))
+        }),
+        MyGamesSort::Synced => records.sort_by(|a, b| {
+            b.last_synced
+                .unwrap_or(0)
+                .cmp(&a.last_synced.unwrap_or(0))
+                .then_with(|| compare_titles(a, b))
+        }),
     }
 
-    let mut action: Option<Action> = None;
-    let gap = 16.0_f32;
-    let inner_w = scroll_area.w - 10.0;
-    if list_mode {
-        let row_h = 70.0_f32;
-        let row_gap = 8.0_f32;
-        let content_h = records.len() as f32 * (row_h + row_gap) + 4.0;
+    let count_y = tool_y + tool_h + 10.0;
+    ui.text(
+        &tf("pv.count", &[("n", &records.len().to_string())]),
+        x + 2.0,
+        count_y,
+        12.0,
+        Weight::Regular,
+        theme.text_faint,
+    );
+    let results_top = count_y + 16.0 + 12.0;
+    let results_rect = Rect::new(
+        x,
+        results_top,
+        width,
+        (area.bottom() - results_top - 24.0).max(80.0),
+    );
+
+    let mut action: Option<RowAction> = None;
+    if records.is_empty() {
+        let message = if all_games_empty {
+            tr("pv.empty")
+        } else {
+            tr("pv.noMatch")
+        };
+        ui.text(
+            message,
+            x,
+            results_top + 28.0,
+            13.0,
+            Weight::Regular,
+            theme.text_faint,
+        );
+    } else if list_mode {
+        let n = records.len();
+        let content_h = n as f32 * ROW_H + (n as f32 - 1.0) * ROW_GAP + 8.0;
         let top_scrolled = ui.begin_scroll(
             "mygames.list",
-            scroll_area,
+            results_rect,
             content_h,
             &mut app.scroll_mygames,
         );
         for (index, record) in records.iter().enumerate() {
-            let rect = Rect::new(
-                x,
-                top_scrolled + index as f32 * (row_h + row_gap),
-                inner_w,
-                row_h,
-            );
-            if rect.bottom() < scroll_area.y || rect.y > scroll_area.bottom() {
+            let row_y = top_scrolled + index as f32 * (ROW_H + ROW_GAP);
+            if row_y + ROW_H < results_rect.y - 4.0 || row_y > results_rect.bottom() + 4.0 {
                 continue;
             }
-            let hovered = ui.hovered(rect);
-            ui.canvas.fill_round_rect(
-                rect,
-                14.0,
-                if hovered { theme.surface } else { theme.panel },
-            );
-            ui.canvas
-                .stroke_round_rect(rect.inset(0.5), 14.0, 1.0, theme.border);
-            let cover = Rect::new(rect.x + 12.0, rect.y + 9.0, 42.0, 52.0);
-            let source = provider_cover_source(&app.library, record);
-            let clip_marker = push_clip_round(ui, cover, 8.0);
-            ui.art(
-                cover,
-                0.0,
-                source.as_deref(),
-                &record.title,
-                ArtVariant::Cover,
-            );
-            restore_clip(ui, clip_marker);
-
-            let installed = record.install_state == InstallState::Installed;
+            let rect = Rect::new(x, row_y, width, ROW_H);
             let linked = record
                 .quark_game_id
                 .as_deref()
                 .is_some_and(|id| app.library.get(id).is_some());
-            let provider_color = provider_accent(&theme, record.key.provider);
-            let badge = backend_provider_label(record.key.provider);
-            let badge_w = ui.measure(badge, 10.5, Weight::Bold) + 14.0;
-            let badge_x = rect.x + 66.0;
-            let badge_rect = Rect::new(badge_x, rect.y + 13.0, badge_w, 20.0);
-            ui.canvas
-                .fill_round_rect(badge_rect, 7.0, provider_color.alpha(40));
-            ui.text_mid(badge_rect, badge, 10.5, Weight::Bold, provider_color);
-
-            let text_x = badge_rect.right() + 10.0;
-            let actions_w = if installed { 228.0 } else { 190.0 };
-            let text_w = (rect.right() - actions_w - text_x - 14.0).max(80.0);
-            let title = record.title.clone();
-            ui.text_ellipsis(
-                Rect::new(text_x, rect.y + 10.0, text_w, 22.0),
-                0.0,
-                &title,
-                14.5,
-                Weight::Bold,
-                if hovered {
-                    theme.accent_hover
-                } else {
-                    theme.text
-                },
-            );
-            let mut meta = String::new();
-            if let Some(path) = &record.install_path {
-                meta.push_str(&path.display().to_string());
-            } else {
-                meta.push_str(if installed {
-                    tr("mygames.installed")
-                } else {
-                    tr("mygames.missing")
-                });
-                if let Some(synced) = record.last_synced {
-                    meta.push_str(&format!(" · {}", relative_time(synced)));
-                }
-            }
-            if linked {
-                pill(
-                    ui,
-                    text_x,
-                    rect.y + 38.0,
-                    tr("mygames.linked"),
-                    theme.success,
-                );
-            }
-            ui.text_ellipsis(
-                Rect::new(
-                    text_x + if linked { 74.0 } else { 0.0 },
-                    rect.y + 38.0,
-                    text_w - if linked { 74.0 } else { 0.0 },
-                    20.0,
-                ),
-                0.0,
-                &meta,
-                11.5,
-                Weight::Regular,
-                theme.text_dim,
-            );
-
-            // Actions à droite.
-            let right = rect.right() - 14.0;
-            if installed {
-                let play_rect = Rect::new(right - 96.0, rect.y + 18.0, 96.0, 34.0);
-                let detail_rect = Rect::new(play_rect.x - 8.0 - 96.0, rect.y + 18.0, 96.0, 34.0);
-                if linked {
-                    if ui.button(
-                        &format!("mygames.play.{}", record.key.product_id),
-                        play_rect,
-                        tr("mygames.play"),
-                        ButtonStyle::Primary,
-                    ) {
-                        action = Some(Action::Play(
-                            record.quark_game_id.clone().unwrap_or_default(),
-                        ));
-                    }
-                    if ui.button(
-                        &format!("mygames.detail.{}", record.key.product_id),
-                        detail_rect,
-                        tr("mygames.details"),
-                        ButtonStyle::Secondary,
-                    ) {
-                        action = Some(Action::Open(record.clone()));
-                    }
-                } else {
-                    if ui.button_icon(
-                        &format!("mygames.adopt.{}", record.key.product_id),
-                        Rect::new(right - 154.0, rect.y + 18.0, 154.0, 34.0),
-                        Icon::Plus,
-                        tr("mygames.add"),
-                        ButtonStyle::Primary,
-                    ) {
-                        action = Some(Action::Adopt(record.key.clone()));
-                    }
-                }
-            } else {
-                let trash = Rect::new(right - 32.0, rect.y + 19.0, 32.0, 32.0);
-                if ui.icon_button_tinted(
-                    &format!("mygames.remove.{}", record.key.product_id),
-                    trash,
-                    Icon::Trash,
-                    tr("detail.remove"),
-                    Some(theme.danger),
-                    true,
-                ) {
-                    action = Some(Action::Remove(record.clone()));
-                }
-                if ui.button_icon(
-                    &format!("mygames.store.{}", record.key.product_id),
-                    Rect::new(right - 32.0 - 8.0 - 96.0, rect.y + 18.0, 96.0, 34.0),
-                    Icon::External,
-                    tr("mygames.store"),
-                    ButtonStyle::Secondary,
-                ) {
-                    action = Some(Action::Store(record.clone()));
-                }
-            }
-            if ui.click_region(&format!("mygames.row.{}", record.key.product_id), rect)
-                && action.is_none()
-            {
-                action = Some(Action::Open(record.clone()));
+            let source = provider_cover_source(&app.library, record);
+            let progress = record_progress(app, record);
+            let has_update = record_has_update(app, record);
+            if let Some(found) = draw_row(
+                ui,
+                &format!("mygames.row.{}", record.key.product_id),
+                &format!("mygames.act.{}", record.key.product_id),
+                rect,
+                record,
+                linked,
+                source.as_deref(),
+                progress.as_ref(),
+                has_update,
+            ) {
+                action = Some(found);
             }
         }
-        ui.end_scroll(scroll_area, content_h, app.scroll_mygames);
+        ui.end_scroll(results_rect, content_h, app.scroll_mygames);
     } else {
-        let cols = if inner_w >= 1040.0 {
-            5
-        } else if inner_w >= 760.0 {
-            4
-        } else {
-            3
-        };
-        let tile_w = ((inner_w - gap * (cols as f32 - 1.0)) / cols as f32).max(110.0);
-        let art_h = (tile_w * 1.35).round();
-        let card_h = art_h + 74.0;
+        let cols = grid_cols(width, 210.0, GRID_GAP);
+        let tile_w = grid_tile_w(width, cols, GRID_GAP);
+        let art_h = tile_w * 9.0 / 16.0;
+        let card_h = art_h + GRID_INFO_H;
         let rows = records.len().div_ceil(cols);
-        let content_h = rows as f32 * (card_h + 18.0) + 4.0;
+        let content_h = rows as f32 * card_h + (rows as f32 - 1.0) * GRID_GAP + 8.0;
         let top_scrolled = ui.begin_scroll(
             "mygames.grid",
-            scroll_area,
+            results_rect,
             content_h,
             &mut app.scroll_mygames,
         );
         for (index, record) in records.iter().enumerate() {
             let row = index / cols;
             let col = index % cols;
-            let art = Rect::new(
-                x + col as f32 * (tile_w + gap),
-                top_scrolled + row as f32 * (card_h + 18.0),
+            let rect = Rect::new(
+                x + col as f32 * (tile_w + GRID_GAP),
+                top_scrolled + row as f32 * (card_h + GRID_GAP),
                 tile_w,
-                art_h,
+                card_h,
             );
-            if art.bottom() < scroll_area.y - 4.0 || art.y > scroll_area.bottom() + 4.0 {
+            if rect.y + rect.h < results_rect.y - 4.0 || rect.y > results_rect.bottom() + 4.0 {
                 continue;
             }
-            let hovered = ui.hovered(art);
-            let source = provider_cover_source(&app.library, record);
-            let clip_marker = push_clip_round(ui, art, 14.0);
-            ui.art(
-                art,
-                0.0,
-                source.as_deref(),
-                &record.title,
-                ArtVariant::Cover,
-            );
-            if hovered {
-                ui.canvas.fill_rect(art, Color::rgba(0, 0, 0, 40));
-                ui.canvas.fill_round_rect_linear(
-                    art,
-                    0.0,
-                    (art.x, art.bottom()),
-                    (art.x, art.bottom() - 84.0),
-                    &[
-                        (0.0, Color::rgba(0, 0, 0, 185)),
-                        (1.0, Color::rgba(0, 0, 0, 0)),
-                    ],
-                );
-            }
-            restore_clip(ui, clip_marker);
-            if hovered {
-                ui.canvas.stroke_round_rect(art, 14.0, 1.5, theme.accent);
-            }
-            let installed = record.install_state == InstallState::Installed;
             let linked = record
                 .quark_game_id
                 .as_deref()
                 .is_some_and(|id| app.library.get(id).is_some());
-            let provider_color = provider_accent(&theme, record.key.provider);
-            pill(
+            let source = provider_cover_source(&app.library, record);
+            let progress = record_progress(app, record);
+            let has_update = record_has_update(app, record);
+            if let Some(found) = draw_card(
                 ui,
-                art.x + 10.0,
-                art.y + 10.0,
-                backend_provider_label(record.key.provider),
-                provider_color,
-            );
-            // Pastille d'action.
-            let action_circle = Rect::new(art.right() - 46.0, art.bottom() - 46.0, 36.0, 36.0);
-            if hovered {
-                ui.canvas.fill_circle(
-                    action_circle.center_x(),
-                    action_circle.center_y(),
-                    18.0,
-                    if installed && linked {
-                        theme.accent
-                    } else {
-                        theme.surface_hover
-                    },
-                );
-                icon(
-                    ui,
-                    Rect::new(action_circle.x + 9.0, action_circle.y + 9.0, 18.0, 18.0),
-                    if !installed {
-                        Icon::External
-                    } else if linked {
-                        Icon::Play
-                    } else {
-                        Icon::Plus
-                    },
-                    if installed && linked {
-                        theme.text_on_accent()
-                    } else {
-                        Color::WHITE
-                    },
-                );
-            }
-            if installed && linked {
-                let label = tr("mygames.linked");
-                let w = ui.measure(label, 10.5, Weight::Medium) + 16.0;
-                let badge = Rect::new(art.x + 10.0, art.bottom() - 30.0, w + 4.0, 20.0);
-                ui.canvas
-                    .fill_round_rect(badge, 6.0, Color::rgba(0, 0, 0, 175));
-                ui.text_mid(badge, label, 10.5, Weight::Medium, theme.success);
-            }
-            let title = record.title.clone();
-            ui.text_ellipsis(
-                Rect::new(art.x + 2.0, art.bottom() + 8.0, tile_w - 4.0, 20.0),
-                0.0,
-                &title,
-                13.0,
-                Weight::Bold,
-                if hovered {
-                    theme.accent_hover
-                } else {
-                    theme.text
-                },
-            );
-            let state = if installed {
-                tr("mygames.installed")
-            } else {
-                tr("mygames.missing")
-            };
-            let sub = format!("{} · {state}", backend_provider_label(record.key.provider));
-            ui.text_ellipsis(
-                Rect::new(art.x + 2.0, art.bottom() + 28.0, tile_w - 4.0, 18.0),
-                0.0,
-                &sub,
-                11.5,
-                Weight::Regular,
-                theme.text_dim,
-            );
-            let clicked = ui.click_region(&format!("mygames.card.{}", record.key.product_id), art);
-            let _ = (action_circle, installed);
-            if clicked {
-                action = Some(if installed && !linked {
-                    Action::Adopt(record.key.clone())
-                } else if !installed {
-                    Action::Store(record.clone())
-                } else {
-                    Action::Open(record.clone())
-                });
+                &format!("mygames.card.{}", record.key.product_id),
+                &format!("mygames.cact.{}", record.key.product_id),
+                rect,
+                art_h,
+                record,
+                linked,
+                source.as_deref(),
+                progress.as_ref(),
+                has_update,
+            ) {
+                action = Some(found);
             }
         }
-        ui.end_scroll(scroll_area, content_h, app.scroll_mygames);
+        ui.end_scroll(results_rect, content_h, app.scroll_mygames);
     }
 
-    if let Some(action) = action {
-        match action {
-            Action::Adopt(key) => app.adopt_provider_game(&key),
-            Action::Play(game_id) => {
-                if !game_id.is_empty() {
-                    app.play_game(&game_id);
-                }
-            }
-            Action::Open(record) => app.open_provider_game(&record),
-            Action::Store(record) => open_external(&provider_store_url(&record)),
-            Action::Remove(record) => {
-                app.request_confirm(crate::app::ConfirmState {
-                    title: tr("detail.remove").to_string(),
-                    body: tf("mygames.removeBody", &[("name", &record.title)]),
-                    confirm_label: tr("detail.remove").to_string(),
-                    danger: false,
-                    action: crate::app::ConfirmAction::RemoveProvider(record.key.clone()),
-                });
-            }
-        }
+    if accounts_clicked {
+        app.open_settings_tab(SettingsTab::Stores);
     }
     if sync_clicked {
         app.sync_all_providers();
     }
-    let _ = card;
+    if updates_clicked {
+        app.check_provider_updates();
+    }
+    if queue_clicked {
+        app.navigate(View::Downloads);
+    }
+    if let Some(action) = action {
+        match action {
+            RowAction::Play(game_id) => {
+                if !game_id.is_empty() {
+                    app.play_game(&game_id);
+                }
+            }
+            RowAction::Open(record) => app.open_provider_game(&record),
+            RowAction::Adopt(key) => app.adopt_provider_game(&key),
+            RowAction::Store(record) => {
+                let url = provider_store_url(&record);
+                app.open_link(&url);
+            }
+            RowAction::Menu(key) => {
+                app.modal = Some(Modal::ProviderMenu(key));
+            }
+            RowAction::Primary(key) => app.provider_primary_action(&key),
+            RowAction::Update(key) => app.open_provider_install(&key, true),
+            RowAction::Repair(key) => app.repair_provider_game(&key),
+            RowAction::Uninstall(key) => {
+                let title = app
+                    .provider_record(&key)
+                    .map(|record| record.title)
+                    .unwrap_or_default();
+                app.request_confirm(ConfirmState {
+                    title: tr("pv.uninstall").to_string(),
+                    body: tf("pv.uninstallBody", &[("name", &title)]),
+                    confirm_label: tr("pv.uninstall").to_string(),
+                    danger: true,
+                    action: ConfirmAction::UninstallProvider(key),
+                });
+            }
+            RowAction::Cancel(key) => app.cancel_provider_install(&key),
+        }
+    }
 }
 
-enum Action {
-    Adopt(quark::providers::model::ProviderGameKey),
+fn record_progress(app: &App, record: &ProviderGame) -> Option<(f32, String)> {
+    let job_key = extra_providers::install_job_key(&record.key);
+    app.provider_progress
+        .get(&job_key)
+        .filter(|progress| progress.state == "installing")
+        .map(|progress| {
+            (
+                progress.percent.unwrap_or(0.0).clamp(0.0, 100.0),
+                progress.stage.clone(),
+            )
+        })
+}
+
+fn record_has_update(app: &App, record: &ProviderGame) -> bool {
+    let job_key = extra_providers::install_job_key(&record.key);
+    app.provider_updates.contains_key(&job_key)
+}
+
+fn state_display(theme: &Theme, state: InstallState) -> (String, Color) {
+    let (key, color) = match state {
+        InstallState::Installed => ("pv.state.installed", theme.success),
+        InstallState::Installing => ("pv.state.installing", theme.accent),
+        InstallState::Queued => ("pv.state.queued", theme.warning),
+        InstallState::Updating => ("pv.state.updating", theme.accent),
+        InstallState::Repairing => ("pv.state.repairing", theme.accent),
+        InstallState::Failed => ("pv.state.failed", theme.danger),
+        InstallState::Unknown => ("pv.state.unknown", theme.text_dim),
+        InstallState::NotInstalled => ("pv.state.not_installed", theme.text_dim),
+    };
+    (tr(key).to_uppercase(), color)
+}
+
+fn detail_line(record: &ProviderGame, installed: bool, progress: Option<&(f32, String)>) -> String {
+    if let Some((percent, stage)) = progress {
+        if stage.trim().is_empty() {
+            return format!("{percent:.0} %");
+        }
+        return format!("{} · {percent:.0} %", stage.trim());
+    }
+    if installed {
+        return record
+            .install_path
+            .as_ref()
+            .map(|path| path.display().to_string())
+            .unwrap_or_else(|| tr("pv.state.installed").to_string());
+    }
+    if matches!(
+        record.install_state,
+        InstallState::NotInstalled | InstallState::Unknown
+    ) {
+        return tr("pv.owned").to_string();
+    }
+    tr(match record.install_state {
+        InstallState::Queued => "pv.state.queued",
+        InstallState::Installing => "pv.state.installing",
+        InstallState::Updating => "pv.state.updating",
+        InstallState::Repairing => "pv.state.repairing",
+        InstallState::Failed => "pv.state.failed",
+        _ => "pv.owned",
+    })
+    .to_string()
+}
+
+// ---------------------------------------------------------------------------
+// Lignes et cartes
+// ---------------------------------------------------------------------------
+
+#[allow(clippy::too_many_arguments)]
+fn draw_row(
+    ui: &mut Ui,
+    row_id: &str,
+    action_prefix: &str,
+    rect: Rect,
+    record: &ProviderGame,
+    linked: bool,
+    cover: Option<&str>,
+    progress: Option<&(f32, String)>,
+    has_update: bool,
+) -> Option<RowAction> {
+    let theme = ui.theme.clone();
+    let hovered = ui.hovered(rect);
+    ui.canvas.fill_round_rect(
+        rect,
+        12.0,
+        if hovered {
+            theme.surface_hover
+        } else {
+            theme.surface
+        },
+    );
+    ui.canvas.stroke_round_rect(
+        rect.inset(0.5),
+        12.0,
+        1.0,
+        if hovered {
+            theme.border.mix(theme.accent, 0.45)
+        } else {
+            theme.border
+        },
+    );
+    let cover_rect = Rect::new(rect.x + 10.0, rect.y + 8.0, 44.0, 58.0);
+    ui.art(cover_rect, 7.0, cover, &record.title, ArtVariant::Cover);
+
+    let installed = record.install_state == InstallState::Installed;
+    let mut action: Option<RowAction> = None;
+    let actions = row_actions(record, linked, has_update);
+
+    // Zone d'actions à droite : [bouton] [bouton] [···]
+    let mut right = rect.right() - 10.0;
+    let menu_rect = Rect::new(right - 30.0, rect.center_y() - 15.0, 30.0, 30.0);
+    let menu_hovered = ui.hovered(menu_rect);
+    if menu_hovered {
+        ui.canvas
+            .fill_round_rect(menu_rect, 8.0, theme.surface_hover);
+    }
+    ui.text_mid(
+        menu_rect,
+        "···",
+        15.0,
+        Weight::Bold,
+        if menu_hovered {
+            theme.text
+        } else {
+            theme.text_faint
+        },
+    );
+    if ui.click_region(&format!("{action_prefix}.menu"), menu_rect) {
+        action = Some(RowAction::Menu(record.key.clone()));
+    }
+    right = menu_rect.x - 6.0;
+    for (index, kind) in actions.iter().rev().enumerate() {
+        let w = action_width(ui, kind);
+        let btn_rect = Rect::new(right - w, rect.center_y() - 16.0, w, 32.0);
+        let id = format!("{action_prefix}.b{index}");
+        if draw_action_button(ui, &id, btn_rect, kind) {
+            action = Some(action_from_kind(kind, record));
+        }
+        right = btn_rect.x - 6.0;
+    }
+
+    // État en capitales à gauche des actions.
+    let (state_label, state_color) = state_display(&theme, record.install_state);
+    let state_w = tracked_measure(ui, &state_label, 10.0, Weight::Bold, 0.6);
+    let state_x = right - 4.0 - state_w;
+    if state_x > rect.x + 70.0 {
+        tracked_text(
+            ui,
+            &state_label,
+            state_x,
+            rect.center_y() - 6.0,
+            10.0,
+            Weight::Bold,
+            state_color,
+            0.6,
+        );
+    }
+
+    // Titre, méta et clic d'ouverture.
+    let main_x = cover_rect.right() + 12.0;
+    let main_w = (state_x.min(right) - 14.0 - main_x).max(80.0);
+    ui.text_ellipsis(
+        Rect::new(main_x, rect.y + 17.0, main_w, 21.0),
+        0.0,
+        &record.title,
+        14.0,
+        Weight::Medium,
+        theme.text,
+    );
+    let meta = format!(
+        "{} · {}",
+        backend_provider_label(record.key.provider),
+        detail_line(record, installed, progress)
+    );
+    ui.text_ellipsis(
+        Rect::new(main_x, rect.y + 38.0, main_w, 17.0),
+        0.0,
+        &meta,
+        11.5,
+        Weight::Regular,
+        theme.text_faint,
+    );
+    if let Some((percent, _)) = progress {
+        let bar = Rect::new(main_x, rect.y + 59.0, main_w.min(240.0), 4.0);
+        ui.progress(bar, percent / 100.0, theme.accent);
+    }
+    let _ = installed;
+    let main_rect = Rect::new(
+        rect.x + 4.0,
+        rect.y + 4.0,
+        (right - rect.x - 8.0).max(40.0),
+        rect.h - 8.0,
+    );
+    if action.is_none() && ui.click_region(row_id, main_rect) {
+        action = Some(RowAction::Open(record.clone()));
+    }
+    action
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_card(
+    ui: &mut Ui,
+    id: &str,
+    action_prefix: &str,
+    rect: Rect,
+    art_h: f32,
+    record: &ProviderGame,
+    linked: bool,
+    cover: Option<&str>,
+    progress: Option<&(f32, String)>,
+    has_update: bool,
+) -> Option<RowAction> {
+    let theme = ui.theme.clone();
+    let installed = record.install_state == InstallState::Installed;
+    ui.canvas.fill_round_rect(rect, 14.0, theme.surface);
+    let art = Rect::new(rect.x, rect.y, rect.w, art_h);
+    let clip = push_clip_round(ui, rect, 14.0);
+    ui.art(art, 0.0, cover, &record.title, ArtVariant::Tile);
+    restore_clip(ui, clip);
+    if let Some((percent, _)) = progress {
+        let bar = Rect::new(
+            art.x + 8.0,
+            art.bottom() - 12.0,
+            (art.w - 16.0).max(20.0),
+            4.0,
+        );
+        ui.progress(bar, percent / 100.0, theme.accent);
+    }
+
+    // Pastille fournisseur (gauche) et état (droite) sur la jaquette.
+    let provider_label = backend_provider_label(record.key.provider).to_uppercase();
+    let provider_color = provider_accent(&theme, record.key.provider);
+    let provider_w = tracked_measure(ui, &provider_label, 10.0, Weight::Bold, 0.6) + 16.0;
+    let src_rect = Rect::new(art.x + 8.0, art.y + 8.0, provider_w, 19.0);
+    ui.canvas
+        .fill_round_rect(src_rect, 10.0, Color::rgba(0, 0, 0, 204));
+    tracked_text(
+        ui,
+        &provider_label,
+        src_rect.x + 8.0,
+        src_rect.y + 4.0,
+        10.0,
+        Weight::Bold,
+        provider_color,
+        0.6,
+    );
+    let (state_label, state_color) = state_display(&theme, record.install_state);
+    let state_w = tracked_measure(ui, &state_label, 10.0, Weight::Bold, 0.6) + 16.0;
+    let state_rect = Rect::new(art.right() - 8.0 - state_w, art.y + 8.0, state_w, 19.0);
+    ui.canvas
+        .fill_round_rect(state_rect, 10.0, Color::rgba(0, 0, 0, 204));
+    tracked_text(
+        ui,
+        &state_label,
+        state_rect.x + 8.0,
+        state_rect.y + 4.0,
+        10.0,
+        Weight::Bold,
+        state_color,
+        0.6,
+    );
+    ui.canvas
+        .stroke_round_rect(rect.inset(0.5), 14.0, 1.0, theme.border);
+
+    ui.text_ellipsis(
+        Rect::new(
+            rect.x + 12.0,
+            rect.y + art_h + 9.0,
+            (rect.w - 24.0).max(20.0),
+            21.0,
+        ),
+        0.0,
+        &record.title,
+        14.0,
+        Weight::Medium,
+        theme.text,
+    );
+    let meta = format!(
+        "{} · {}",
+        backend_provider_label(record.key.provider),
+        detail_line(record, installed, progress)
+    );
+    ui.text_ellipsis(
+        Rect::new(
+            rect.x + 12.0,
+            rect.y + art_h + 32.0,
+            (rect.w - 24.0).max(20.0),
+            17.0,
+        ),
+        0.0,
+        &meta,
+        11.5,
+        Weight::Regular,
+        theme.text_faint,
+    );
+
+    let actions = row_actions(record, linked, has_update);
+    let _ = installed;
+    let actions_y = rect.y + art_h + 57.0;
+    let menu_w = 32.0;
+    let menu_rect = Rect::new(rect.right() - 12.0 - menu_w, actions_y, menu_w, 32.0);
+    let actions_limit = menu_rect.x - 6.0;
+    let mut ax = rect.x + 12.0;
+    let mut action: Option<RowAction> = None;
+    for (index, kind) in actions.iter().enumerate() {
+        let w = action_width(ui, kind);
+        if ax + w > actions_limit {
+            continue;
+        }
+        let btn_rect = Rect::new(ax, actions_y, w, 32.0);
+        let aid = format!("{action_prefix}.b{index}");
+        if draw_action_button(ui, &aid, btn_rect, kind) {
+            action = Some(action_from_kind(kind, record));
+        }
+        ax += w + 6.0;
+    }
+    let hovered = ui.hovered(menu_rect);
+    if hovered {
+        ui.canvas
+            .fill_round_rect(menu_rect, 8.0, theme.surface_hover);
+    }
+    ui.text_mid(
+        menu_rect,
+        "···",
+        15.0,
+        Weight::Bold,
+        if hovered {
+            theme.text
+        } else {
+            theme.text_faint
+        },
+    );
+    if ui.click_region(&format!("{action_prefix}.menu"), menu_rect) {
+        action = Some(RowAction::Menu(record.key.clone()));
+    }
+    // Seuls l'art, le titre et la ligne d'infos ouvrent la fiche : la bande
+    // d'actions garde ses propres zones cliquables.
+    let top_zone = Rect::new(rect.x, rect.y, rect.w, art_h + 50.0);
+    if action.is_none() && ui.click_region(id, top_zone) {
+        action = Some(RowAction::Open(record.clone()));
+    }
+    action
+}
+
+enum ActionKind {
     Play(String),
-    Open(ProviderGame),
-    Store(ProviderGame),
-    Remove(ProviderGame),
+    Detail,
+    Adopt,
+    Store,
+    Install(ProviderGameKey),
+    Update(ProviderGameKey),
+    Repair(ProviderGameKey),
+    Uninstall(ProviderGameKey),
+    Cancel(ProviderGameKey),
+}
+
+fn row_actions(record: &ProviderGame, linked: bool, has_update: bool) -> Vec<ActionKind> {
+    match record.install_state {
+        InstallState::Installed => {
+            let mut actions = Vec::new();
+            if has_update {
+                actions.push(ActionKind::Update(record.key.clone()));
+            }
+            if linked {
+                actions.push(ActionKind::Play(
+                    record.quark_game_id.clone().unwrap_or_default(),
+                ));
+                actions.push(ActionKind::Detail);
+            } else {
+                actions.push(ActionKind::Adopt);
+            }
+            if matches!(record.key.provider, Provider::Epic | Provider::Gog) {
+                actions.push(ActionKind::Repair(record.key.clone()));
+            }
+            actions.push(ActionKind::Uninstall(record.key.clone()));
+            actions
+        }
+        InstallState::Queued
+        | InstallState::Installing
+        | InstallState::Updating
+        | InstallState::Repairing => {
+            vec![ActionKind::Cancel(record.key.clone())]
+        }
+        _ => vec![ActionKind::Install(record.key.clone()), ActionKind::Store],
+    }
+}
+
+fn action_label(kind: &ActionKind) -> &'static str {
+    match kind {
+        ActionKind::Play(_) => tr("pv.open"),
+        ActionKind::Detail => tr("mygames.details"),
+        ActionKind::Adopt => tr("pv.adopt"),
+        ActionKind::Store => tr("mygames.store"),
+        ActionKind::Install(_) => tr("pv.install"),
+        ActionKind::Update(_) => tr("pv.update"),
+        ActionKind::Repair(_) => tr("pv.repair"),
+        ActionKind::Uninstall(_) => tr("pv.uninstall"),
+        ActionKind::Cancel(_) => tr("pv.cancel"),
+    }
+}
+
+fn action_style(kind: &ActionKind) -> ButtonStyle {
+    match kind {
+        ActionKind::Play(_)
+        | ActionKind::Adopt
+        | ActionKind::Install(_)
+        | ActionKind::Update(_) => ButtonStyle::Light,
+        ActionKind::Uninstall(_) => ButtonStyle::Danger,
+        ActionKind::Detail | ActionKind::Store | ActionKind::Repair(_) | ActionKind::Cancel(_) => {
+            ButtonStyle::Secondary
+        }
+    }
+}
+
+fn action_icon(kind: &ActionKind) -> Option<Icon> {
+    match kind {
+        ActionKind::Store => Some(Icon::External),
+        ActionKind::Install(_) | ActionKind::Update(_) => Some(Icon::Download),
+        ActionKind::Repair(_) => Some(Icon::Refresh),
+        ActionKind::Uninstall(_) => Some(Icon::Trash),
+        ActionKind::Cancel(_) => Some(Icon::Close),
+        _ => None,
+    }
+}
+
+fn action_width(ui: &Ui, kind: &ActionKind) -> f32 {
+    let style = action_style(kind);
+    let label = action_label(kind);
+    let weight = if style == ButtonStyle::Light {
+        Weight::Bold
+    } else {
+        Weight::Medium
+    };
+    let text_w = ui.measure(label, 14.0, weight);
+    let icon_w = if action_icon(kind).is_some() {
+        17.0 + 8.0
+    } else {
+        0.0
+    };
+    (text_w + icon_w + 28.0).ceil()
+}
+
+fn draw_action_button(ui: &mut Ui, id: &str, rect: Rect, kind: &ActionKind) -> bool {
+    let label = action_label(kind);
+    let style = action_style(kind);
+    if let Some(icon_kind) = action_icon(kind) {
+        ui.button_icon(id, rect, icon_kind, label, style)
+    } else {
+        ui.button(id, rect, label, style)
+    }
+}
+
+fn action_from_kind(kind: &ActionKind, record: &ProviderGame) -> RowAction {
+    match kind {
+        ActionKind::Play(game_id) => RowAction::Play(game_id.clone()),
+        ActionKind::Detail => RowAction::Open(record.clone()),
+        ActionKind::Adopt => RowAction::Adopt(record.key.clone()),
+        ActionKind::Store => RowAction::Store(record.clone()),
+        ActionKind::Install(key) => RowAction::Primary(key.clone()),
+        ActionKind::Update(key) => RowAction::Update(key.clone()),
+        ActionKind::Repair(key) => RowAction::Repair(key.clone()),
+        ActionKind::Uninstall(key) => RowAction::Uninstall(key.clone()),
+        ActionKind::Cancel(key) => RowAction::Cancel(key.clone()),
+    }
+}
+
+fn button_icon_width(ui: &Ui, label: &str, style: ButtonStyle) -> f32 {
+    let weight = if style == ButtonStyle::Light {
+        Weight::Bold
+    } else {
+        Weight::Medium
+    };
+    (ui.measure(label, 14.0, weight) + 17.0 + 8.0 + 32.0).ceil()
+}
+
+// ---------------------------------------------------------------------------
+// Aides
+// ---------------------------------------------------------------------------
+
+fn grid_cols(width: f32, min_w: f32, gap: f32) -> usize {
+    (((width + gap) / (min_w + gap)).floor() as usize).max(1)
+}
+
+fn grid_tile_w(width: f32, cols: usize, gap: f32) -> f32 {
+    ((width - gap * (cols as f32 - 1.0)) / cols as f32).max(120.0)
+}
+
+fn provider_bit(provider: Provider) -> u8 {
+    match provider {
+        Provider::Epic => 1,
+        Provider::Gog => 2,
+        Provider::Itch => 4,
+        Provider::Steam => 0,
+    }
+}
+
+fn provider_matches(provider: Provider, mask: u8) -> bool {
+    if mask == 0 {
+        return true;
+    }
+    let bit = provider_bit(provider);
+    bit != 0 && mask & bit != 0
+}
+
+fn provider_accent(theme: &Theme, provider: Provider) -> Color {
+    match provider {
+        Provider::Steam => theme.accent,
+        Provider::Epic => Color::rgb(216, 216, 216),
+        Provider::Gog => Color::rgb(181, 108, 255),
+        Provider::Itch => Color::rgb(250, 92, 92),
+    }
 }
 
 fn backend_provider_label(provider: Provider) -> &'static str {
     crate::backend::provider_label(provider)
-}
-
-fn provider_accent(theme: &crate::theme::Theme, provider: Provider) -> Color {
-    match provider {
-        Provider::Steam => theme.accent,
-        Provider::Epic => Color::rgb(200, 200, 210),
-        Provider::Gog => Color::rgb(160, 110, 255),
-        Provider::Itch => Color::rgb(250, 95, 120),
-    }
 }
 
 fn provider_store_url(record: &ProviderGame) -> String {
@@ -589,4 +1059,11 @@ fn provider_store_url(record: &ProviderGame) -> String {
         Provider::Gog => "https://www.gog.com/".to_string(),
         Provider::Itch => "https://itch.io/".to_string(),
     }
+}
+
+fn compare_titles(a: &ProviderGame, b: &ProviderGame) -> std::cmp::Ordering {
+    a.title
+        .to_lowercase()
+        .cmp(&b.title.to_lowercase())
+        .then_with(|| a.key.product_id.cmp(&b.key.product_id))
 }

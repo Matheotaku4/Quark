@@ -92,9 +92,11 @@ overrides automatic selection).
 | `src/i18n.rs` | Six locale catalogs. |
 | `src/ui.rs` | Immediate-mode widget toolkit. |
 | `src/app.rs` | State, actions, persistence, backend events. |
+| `src/app_extra.rs`, `app_providers.rs`, `app_metadata.rs`, `app_tools.rs` | Extended actions split by domain: startup dialogs and debug log; provider installs, queue and cloud saves; metadata, media and artwork; maintenance, backups, profiles, Recomp, installer and extensions. |
+| `src/extra_cloud.rs`, `extra_providers.rs`, `extra_metadata.rs`, `extra_maintenance.rs`, `extra_catalog.rs` | Background jobs and events for cloud saves, provider installs, metadata, maintenance and catalog tools. |
 | `src/backend.rs` | Worker threads and jobs. |
-| `src/fixtures.rs` | Demo library, offline store snapshot, demo achievements and mods. |
-| `src/views/` | Screens and modals; detail tabs for achievements (`achievements.rs`), captures (`captures.rs`) and mods (`mods.rs`). |
+| `src/fixtures.rs` | Demo library, offline store snapshot, demo achievements, mods and Recomp catalog. |
+| `src/views/` | Screens and modals (`modals.rs`, `extra_modals.rs`); detail tabs for achievements (`achievements.rs`), captures (`captures.rs`), mods (`mods.rs`) and media (`detail.rs`). |
 | `assets/fonts/` | Bundled UI fonts. |
 | `assets/locales/` | Locale catalogs (sorted keys). |
 
@@ -127,20 +129,43 @@ Implemented: Tauri-style shell (top bar tabs, icon actions, window buttons),
 home with hero and rails, library in list mode (list panel + game tab) or grid
 mode with tile slider, library management (local, Epic, GOG, itch.io, Steam
 import), launch planning and sessions (native, Proton, umu-launcher, GameMode,
-MangoHud, gamescope, wrappers), store browsing and search, store account
-connect and disconnect, managed tool install (gogdl, Ludusavi), Proton build
-management, game detail tabs (overview, activity, notes, launch preview, log,
-news, saves status, achievements, screenshots, mods), mod install, toggle,
-uninstall, update check and update, per-game mod source overrides, Nexus API
-key, settings (general, defaults, in-game, artwork keys, saves, stores,
-extensions, stats, disk, about), autostart entry, desktop notifications,
-profile export/import, update check, startup update check and in-app install,
-themes, six languages, Wayland and X11 backends, command palette, file picker,
-add/edit modals, Quark Wrapped, demo and offscreen rendering.
+MangoHud, gamescope with FSR/HDR/VRR/frame limit, Wine sync, wrappers,
+per-game environment and DLL overrides, installations switching), store
+browsing and search, Steam store and Recomp port catalog, store account
+connect and disconnect, provider install/update/repair/uninstall with queue,
+install info (size, language, DLC), covers and Epic overlay, managed tool
+install (gogdl, Ludusavi), Proton build management, game detail tabs
+(overview, media, activity, notes, launch preview with command, DLL overrides
+and Winetricks, log, news, saves with cloud panel, achievements, screenshots,
+mods), metadata actions (Steam/RAWG/IGDB, HowLongToBeat, ProtonDB, store
+playtime, extension providers, recommendations, online and local artwork),
+cloud save sync with conflicts, journal and local snapshots, scheduled backups
+and Ludusavi restore/export, mod install, toggle, uninstall, update check and
+update, per-game mod source overrides, Nexus API key, settings (general,
+defaults, in-game, artwork keys, saves, stores, extensions, stats, disk,
+about), maintenance/duplicates/health/system dependencies/diagnostics, debug
+log, onboarding and what's new, autostart entry, desktop notifications, profile
+and migration export/import, update check, startup update check and in-app
+install, themes, six languages, Wayland and X11 backends, command palette, file
+picker, add modal (Steam search, installer, scan, web search) and edit modal,
+Quark Wrapped, demo and offscreen rendering.
 
-Not ported from the old Tauri interface: cloud save sync execution,
-RAWG/IGDB/SGDB metadata and illustration search, recompilation, tray icon area,
-gamepad/Deck mode, Steam cloud, named launch profiles in Settings (export and
-import are available), local extension manifest import and provider
-install/uninstall from the store. Existing config fields for these features are
-preserved untouched.
+Remaining limits: no tray icon (the setting is stored only), no gamepad
+navigation or Big Picture screen (Deck and console settings are stored only),
+custom CSS rules are stored but not applied (no web engine), F12 screenshot
+works only while Quark is focused, trailers open on Steam instead of playing
+inline, detailed MangoHud options are not editable per game, MSI installers
+are not supported by the installer runner, provider installation deletion
+cannot remove installation folders from the store UI, the provider download
+queue is in memory only (lost on restart, global pause/resume), and named
+launch profiles, Steam cloud and IGDB lookup from the editor are not exposed.
+Existing config fields for these features are preserved untouched.
+
+Memory (release binary, this environment): offscreen demo render peak RSS
+(`ru_maxrss`, 1440×900, Steam demo artwork loaded, five runs per view) is
+74.1 MB for Settings, 85.6 MB for the Store, 88.6 MB for Home, 97.3 MB for a
+game detail page and 97.4 MB for the Media tab. The old Tauri app measured
+405–413 MB idle RSS in CI (WebKitGTK included, limit 450 MB): about 310–340 MB
+less, roughly 77–81 % saved. Windowed idle RSS was not measured here (no
+display server); it includes window buffers and should stay close to these
+values.

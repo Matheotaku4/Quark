@@ -1,10 +1,15 @@
 //! Calques : palette de commandes, formulaires, confirmations, sélecteur de
 //! fichiers intégré, Quark Wrapped et aide au lancement.
 
+use super::extra_modals::{
+    draw_artwork_candidates, draw_backup_picker, draw_cloud_conflict, draw_export_path,
+    draw_installer, draw_metadata_search, draw_onboarding, draw_profile_import,
+    draw_provider_install, draw_save_path, draw_scan, draw_text_log, draw_web_search,
+};
 use super::{icon, key_hint, section_title};
 use crate::app::{
-    App, GameTab, Modal, PaletteAction, PickPurpose, PickTarget, ProtonEdit, date_label,
-    human_secs, open_external, refresh_picker_entries,
+    App, ConfirmAction, ConfirmState, GameTab, Modal, PaletteAction, PickPurpose, PickTarget,
+    ProtonEdit, copy_text, date_label, human_secs, open_external, refresh_picker_entries,
 };
 use crate::backend::provider_label;
 use crate::gfx::{Color, Rect};
@@ -12,9 +17,9 @@ use crate::i18n::{tf, tr};
 use crate::icons::Icon;
 use crate::text::Weight;
 use crate::ui::{ButtonStyle, FieldStyle, Key, Ui};
-use quark::config::GameStatus;
-use quark::providers::model::Provider;
-use std::path::PathBuf;
+use quark::config::{DetailTab, GameStatus};
+use quark::providers::model::{InstallState, Provider};
+use std::path::{Path, PathBuf};
 
 // ---------------------------------------------------------------------------
 // Palette de commandes
@@ -236,7 +241,7 @@ fn palette_icon(action: &PaletteAction) -> Icon {
 // Cadre des modales
 // ---------------------------------------------------------------------------
 
-fn panel_rect(ui: &mut Ui, full: Rect, width: f32, height: f32) -> Rect {
+pub(crate) fn panel_rect(ui: &mut Ui, full: Rect, width: f32, height: f32) -> Rect {
     let theme = ui.theme.clone();
     let w = width.min(full.w - 36.0);
     let h = height.min(full.h - 36.0);
@@ -254,7 +259,7 @@ fn panel_rect(ui: &mut Ui, full: Rect, width: f32, height: f32) -> Rect {
     rect
 }
 
-fn modal_header(ui: &mut Ui, rect: Rect, title: &str) -> bool {
+pub(crate) fn modal_header(ui: &mut Ui, rect: Rect, title: &str) -> bool {
     let theme = ui.theme.clone();
     ui.text(
         title,
@@ -268,7 +273,7 @@ fn modal_header(ui: &mut Ui, rect: Rect, title: &str) -> bool {
     ui.icon_button("modal.close", close, Icon::Close, tr("window.close"))
 }
 
-fn field_label(ui: &mut Ui, x: f32, y: f32, label: &str) {
+pub(crate) fn field_label(ui: &mut Ui, x: f32, y: f32, label: &str) {
     let theme = ui.theme.clone();
     ui.text(label, x, y, 11.5, Weight::Medium, theme.text_dim);
 }
@@ -282,7 +287,22 @@ pub fn draw_modal(ui: &mut Ui, app: &mut App, full: Rect) {
         Some(Modal::Wrapped(_)) => 4,
         Some(Modal::LaunchHelp(_)) => 5,
         Some(Modal::ProviderLogin(_)) => 6,
-        None => 7,
+        Some(Modal::ProviderMenu(_)) => 7,
+        Some(Modal::ProviderInstall(_)) => 9,
+        Some(Modal::CloudConflict(_)) => 10,
+        Some(Modal::ArtworkCandidates(_)) => 11,
+        Some(Modal::Scan(_)) => 12,
+        Some(Modal::WebSearch(_)) => 13,
+        Some(Modal::ProfileImport(_)) => 14,
+        Some(Modal::ExportPath(_)) => 15,
+        Some(Modal::MetadataSearch(_)) => 16,
+        Some(Modal::Installer(_)) => 17,
+        Some(Modal::TextLog(_)) => 18,
+        Some(Modal::Onboarding(_)) => 19,
+        Some(Modal::BackupPicker(_)) => 20,
+        Some(Modal::SavePath(_)) => 21,
+        Some(Modal::SiteSearch(_)) => 13,
+        None => 8,
     };
     match kind {
         0 => draw_add(ui, app, full),
@@ -292,6 +312,20 @@ pub fn draw_modal(ui: &mut Ui, app: &mut App, full: Rect) {
         4 => draw_wrapped(ui, app, full),
         5 => draw_launch_help(ui, app, full),
         6 => draw_provider_login(ui, app, full),
+        7 => draw_provider_menu(ui, app, full),
+        9 => draw_provider_install(ui, app, full),
+        10 => draw_cloud_conflict(ui, app, full),
+        11 => draw_artwork_candidates(ui, app, full),
+        12 => draw_scan(ui, app, full),
+        13 => draw_web_search(ui, app, full),
+        14 => draw_profile_import(ui, app, full),
+        15 => draw_export_path(ui, app, full),
+        16 => draw_metadata_search(ui, app, full),
+        17 => draw_installer(ui, app, full),
+        18 => draw_text_log(ui, app, full),
+        19 => draw_onboarding(ui, app, full),
+        20 => draw_backup_picker(ui, app, full),
+        21 => draw_save_path(ui, app, full),
         _ => {}
     }
 }
@@ -305,60 +339,187 @@ fn draw_add(ui: &mut Ui, app: &mut App, full: Rect) {
         return;
     };
     let theme = ui.theme.clone();
-    let rect = panel_rect(ui, full, 590.0, 446.0);
+    let rect = panel_rect(ui, full, 620.0, (full.h - 46.0).min(624.0));
     let mut closed = modal_header(ui, rect, tr("add.title"));
     let x = rect.x + 26.0;
     let w = rect.w - 52.0;
 
-    field_label(ui, x, rect.y + 66.0, tr("add.name"));
-    ui.field(
+    field_label(ui, x, rect.y + 62.0, tr("add.name"));
+    let name_response = ui.field(
         "add.name",
-        Rect::new(x, rect.y + 84.0, w, 40.0),
+        Rect::new(x, rect.y + 80.0, w, 40.0),
         &mut form.name,
         tr("add.namePlaceholder"),
     );
+    let mut query_changed = name_response.changed;
+    ui.text(
+        tr("add.steamHint"),
+        x,
+        rect.y + 126.0,
+        10.5,
+        Weight::Regular,
+        theme.text_faint,
+    );
 
-    field_label(ui, x, rect.y + 138.0, tr("add.exe"));
+    // Résultats Steam sous le nom.
+    let list_rect = Rect::new(x, rect.y + 144.0, w, 118.0);
+    let mut pick_index: Option<usize> = None;
+    if form.steam_loading {
+        ui.spinner(Rect::new(x, list_rect.y + 4.0, 20.0, 20.0), theme.accent);
+        ui.text(
+            tr("log.loading"),
+            x + 28.0,
+            list_rect.y + 6.0,
+            11.5,
+            Weight::Regular,
+            theme.text_faint,
+        );
+    } else if let Some(result) = &form.steam_hits {
+        match result {
+            Ok(hits) if hits.is_empty() => {
+                ui.text(
+                    tr("steam.none"),
+                    x,
+                    list_rect.y + 4.0,
+                    11.5,
+                    Weight::Regular,
+                    theme.text_faint,
+                );
+            }
+            Ok(hits) => {
+                let row_h = 36.0;
+                let content_h = hits.len() as f32 * row_h + 4.0;
+                let mut scroll = 0.0_f32;
+                let top = ui.begin_scroll("add.steam.list", list_rect, content_h, &mut scroll);
+                for (index, hit) in hits.iter().enumerate() {
+                    let row_y = top + index as f32 * row_h;
+                    if row_y + row_h < list_rect.y || row_y > list_rect.bottom() {
+                        continue;
+                    }
+                    let row = Rect::new(x, row_y, w - 12.0, row_h - 4.0);
+                    let selected = form.selected_app == Some(hit.app_id);
+                    let hovered = ui.hovered(row);
+                    ui.canvas.fill_round_rect(
+                        row,
+                        8.0,
+                        if selected {
+                            theme.accent.alpha(46)
+                        } else if hovered {
+                            theme.surface_hover
+                        } else {
+                            theme.surface
+                        },
+                    );
+                    if selected {
+                        ui.canvas
+                            .stroke_round_rect(row.inset(0.5), 8.0, 1.0, theme.accent);
+                    }
+                    ui.text_ellipsis(
+                        Rect::new(row.x + 10.0, row.y + 7.0, row.w - 90.0, 18.0),
+                        0.0,
+                        &hit.name,
+                        12.5,
+                        Weight::Medium,
+                        theme.text,
+                    );
+                    ui.text(
+                        &format!("AppID {}", hit.app_id),
+                        row.right() - 76.0,
+                        row.y + 8.0,
+                        10.5,
+                        Weight::Regular,
+                        theme.text_faint,
+                    );
+                    let id = format!("add.steam.pick.{index}");
+                    if ui.click_region(&id, row) {
+                        pick_index = Some(index);
+                    }
+                }
+                ui.end_scroll(list_rect, content_h, scroll);
+            }
+            Err(_) => {}
+        }
+    }
+    if let Some(Ok(hits)) = &form.steam_hits
+        && let Some(index) = pick_index
+        && let Some(hit) = hits.get(index).cloned()
+    {
+        app.modal = Some(Modal::Add(form));
+        app.pick_add_steam_hit(&hit);
+        return;
+    }
+
+    field_label(ui, x, rect.y + 272.0, tr("add.exe"));
     let field_w = w - 108.0;
     ui.field(
         "add.exe",
-        Rect::new(x, rect.y + 156.0, field_w, 40.0),
+        Rect::new(x, rect.y + 290.0, field_w, 40.0),
         &mut form.exe,
         tr("add.exePlaceholder"),
     );
     let mut browse = false;
     if ui.button(
         "add.browse",
-        Rect::new(x + field_w + 8.0, rect.y + 156.0, 100.0, 40.0),
+        Rect::new(x + field_w + 8.0, rect.y + 290.0, 100.0, 40.0),
         tr("add.browse"),
         ButtonStyle::Secondary,
     ) {
         browse = true;
     }
 
-    field_label(ui, x, rect.y + 210.0, tr("add.args"));
+    field_label(ui, x, rect.y + 342.0, tr("add.args"));
     ui.field(
         "add.args",
-        Rect::new(x, rect.y + 228.0, w, 40.0),
+        Rect::new(x, rect.y + 360.0, w, 38.0),
         &mut form.args,
         tr("add.argsPlaceholder"),
     );
 
+    let tools_y = rect.y + 410.0;
+    let mut installer = false;
+    let mut scan = false;
+    let mut web = false;
+    let third = (w - 16.0) / 3.0;
+    if ui.button(
+        "add.installer",
+        Rect::new(x, tools_y, third, 34.0),
+        tr("installer.run"),
+        ButtonStyle::Secondary,
+    ) {
+        installer = true;
+    }
+    if ui.button(
+        "add.scan",
+        Rect::new(x + third + 8.0, tools_y, third, 34.0),
+        tr("scan.title"),
+        ButtonStyle::Secondary,
+    ) {
+        scan = true;
+    }
+    if ui.button(
+        "add.web",
+        Rect::new(x + (third + 8.0) * 2.0, tools_y, third, 34.0),
+        tr("web.title"),
+        ButtonStyle::Secondary,
+    ) {
+        web = true;
+    }
+
     ui.paragraph(
         tr("add.autoArtHint"),
         x,
-        rect.y + 282.0,
+        rect.y + 454.0,
         w,
-        11.5,
+        11.0,
         Weight::Regular,
         theme.text_faint,
-        17.0,
-        0,
+        16.0,
+        2,
     );
     if let Some(error) = &form.error {
         let message = format!("{} : {error}", tr("toast.error"));
         ui.text_ellipsis(
-            Rect::new(x, rect.y + 316.0, w, 22.0),
+            Rect::new(x, rect.y + 506.0, w, 22.0),
             0.0,
             &message,
             12.0,
@@ -403,16 +564,29 @@ fn draw_add(ui: &mut Ui, app: &mut App, full: Rect) {
         };
         app.modal = Some(Modal::Add(form));
         app.open_pick_file(PickPurpose::Exe(PickTarget::AddExe), start);
+    } else if installer {
+        app.modal = Some(Modal::Add(form));
+        app.begin_installer();
+    } else if scan {
+        app.modal = Some(Modal::Add(form));
+        app.open_scan_modal();
+    } else if web {
+        let query = form.name.clone();
+        app.modal = Some(Modal::Add(form));
+        app.open_web_search(query, true);
     } else if closed {
         app.modal = None;
     } else {
         app.modal = Some(Modal::Add(form));
+        if query_changed || name_response.submitted {
+            query_changed = false;
+            let _ = query_changed;
+        }
+        if name_response.changed {
+            app.add_steam_query_changed();
+        }
     }
 }
-
-// ---------------------------------------------------------------------------
-// Modifier un jeu
-// ---------------------------------------------------------------------------
 
 #[allow(clippy::too_many_arguments)]
 fn form_field(
@@ -488,6 +662,9 @@ fn draw_edit(ui: &mut Ui, app: &mut App, full: Rect) {
     let mut y = top + 4.0;
     let mut browse_exe = false;
     let mut browse_prefix = false;
+    let mut browse_dll = false;
+    let mut activate_install: Option<String> = None;
+    let game_snapshot = app.library.get(&form.game_id).cloned();
 
     // Identité.
     form_field(
@@ -708,7 +885,36 @@ fn draw_edit(ui: &mut Ui, app: &mut App, full: Rect) {
         tr("settings.protonLog"),
         &mut form.proton_log,
     );
-    y += 40.0;
+    y += 44.0;
+    form_field(
+        ui,
+        left,
+        y,
+        col_w,
+        "edit.umuGameId",
+        tr("edit.umuGameId"),
+        &mut form.umu_game_id,
+        "umu GAMEID",
+    );
+    let wine_options = vec![
+        ("auto".to_string(), tr("launch.automatic").to_string()),
+        ("esync".to_string(), "ESYNC".to_string()),
+        ("fsync".to_string(), "FSYNC".to_string()),
+        ("ntsync".to_string(), "NTSYNC".to_string()),
+    ];
+    if let Some(choice) = form_select(
+        ui,
+        right,
+        y,
+        col_w,
+        "edit.wineSync",
+        tr("edit.wineSync"),
+        &form.wine_sync,
+        &wine_options,
+    ) {
+        form.wine_sync = choice;
+    }
+    y += 66.0;
     form_bool(
         ui,
         left,
@@ -761,6 +967,45 @@ fn draw_edit(ui: &mut Ui, app: &mut App, full: Rect) {
             "1080",
         );
         y += 66.0;
+        form_field(
+            ui,
+            left,
+            y,
+            col_w,
+            "edit.gsFps",
+            tr("edit.gamescopeFps"),
+            &mut form.gamescope_fps,
+            "0",
+        );
+        form_bool(
+            ui,
+            right,
+            y + 18.0,
+            col_w,
+            "edit.gsFsr",
+            "FSR",
+            &mut form.gamescope_fsr,
+        );
+        y += 62.0;
+        form_bool(
+            ui,
+            left,
+            y,
+            col_w,
+            "edit.gsHdr",
+            "HDR",
+            &mut form.gamescope_hdr,
+        );
+        form_bool(
+            ui,
+            right,
+            y,
+            col_w,
+            "edit.gsVrr",
+            "VRR",
+            &mut form.gamescope_vrr,
+        );
+        y += 44.0;
     }
     form_field(
         ui,
@@ -821,6 +1066,240 @@ fn draw_edit(ui: &mut Ui, app: &mut App, full: Rect) {
         tr("edit.nexusDomainPlaceholder"),
     );
     y += 66.0;
+
+    // Éditions installées : bascule de l'édition active.
+    if let Some(game) = &game_snapshot
+        && !game.installations.is_empty()
+    {
+        section_title(ui, left, y, tr("edit.installations"));
+        y += 30.0;
+        let active_id = game
+            .active_installation()
+            .map(|installation| installation.id.clone());
+        for (index, installation) in game.installations.iter().enumerate() {
+            let row = Rect::new(left, y, cw, 48.0);
+            ui.canvas.fill_round_rect(row, 10.0, theme.surface);
+            let active = active_id.as_deref() == Some(installation.id.as_str());
+            let mut label = installation.label.clone();
+            if label.trim().is_empty() {
+                label = installation.id.clone();
+            }
+            ui.text_ellipsis(
+                Rect::new(row.x + 12.0, row.y + 5.0, row.w - 190.0, 18.0),
+                0.0,
+                &label,
+                12.5,
+                if active { Weight::Bold } else { Weight::Medium },
+                theme.text,
+            );
+            let detail = installation
+                .path
+                .clone()
+                .filter(|path| !path.trim().is_empty())
+                .unwrap_or_else(|| installation.exe.clone());
+            ui.text_ellipsis(
+                Rect::new(row.x + 12.0, row.y + 24.0, row.w - 190.0, 16.0),
+                0.0,
+                &detail,
+                10.5,
+                Weight::Regular,
+                theme.text_faint,
+            );
+            let button_id = format!("edit.install.{index}");
+            if active {
+                ui.text_right(
+                    Rect::new(row.right() - 168.0, row.y, 156.0, row.h),
+                    0.0,
+                    tr("edit.installationActive"),
+                    11.5,
+                    Weight::Medium,
+                    theme.accent_hover,
+                );
+            } else if ui.button(
+                &button_id,
+                Rect::new(row.right() - 168.0, row.y + 7.0, 156.0, 34.0),
+                tr("edit.installationUse"),
+                ButtonStyle::Secondary,
+            ) {
+                activate_install = Some(installation.id.clone());
+            }
+            y += 54.0;
+        }
+        y += 8.0;
+    }
+
+    // Variables d'environnement propres au jeu.
+    section_title(ui, left, y, tr("launch.env"));
+    y += 28.0;
+    ui.text(
+        tr("edit.envHint"),
+        left,
+        y,
+        10.5,
+        Weight::Regular,
+        theme.text_faint,
+    );
+    y += 20.0;
+    let mut remove_env: Option<usize> = None;
+    let env_name_w = ((cw - 48.0) * 0.36).max(120.0);
+    let env_value_w = (cw - env_name_w - 8.0 - 40.0).max(120.0);
+    for (index, variable) in form.env.iter_mut().enumerate() {
+        ui.field(
+            &format!("edit.env.name.{index}"),
+            Rect::new(left, y + 18.0, env_name_w, 36.0),
+            &mut variable.name,
+            tr("edit.envName"),
+        );
+        ui.field(
+            &format!("edit.env.value.{index}"),
+            Rect::new(left + env_name_w + 8.0, y + 18.0, env_value_w, 36.0),
+            &mut variable.value,
+            tr("edit.envValue"),
+        );
+        if ui.icon_button(
+            &format!("edit.env.remove.{index}"),
+            Rect::new(
+                left + env_name_w + 8.0 + env_value_w + 4.0,
+                y + 18.0,
+                36.0,
+                36.0,
+            ),
+            Icon::Trash,
+            tr("maint.deletePrefix"),
+        ) {
+            remove_env = Some(index);
+        }
+        y += 48.0;
+    }
+    if let Some(index) = remove_env
+        && index < form.env.len()
+    {
+        form.env.remove(index);
+    }
+    if ui.button(
+        "edit.env.add",
+        Rect::new(left, y, 172.0, 34.0),
+        tr("x.addVar"),
+        ButtonStyle::Secondary,
+    ) {
+        form.env
+            .push(quark::config::EnvVar::new(String::new(), String::new()));
+        y += 46.0;
+    }
+    y += 18.0;
+
+    // Identifiants de métadonnées.
+    section_title(ui, left, y, tr("edit.metadata"));
+    y += 30.0;
+    form_field(
+        ui,
+        left,
+        y,
+        col_w,
+        "edit.steamId",
+        "Steam AppID",
+        &mut form.steam_app_id,
+        "730",
+    );
+    form_field(
+        ui,
+        right,
+        y,
+        col_w,
+        "edit.rawgId",
+        "RAWG ID",
+        &mut form.rawg_id,
+        "3498",
+    );
+    y += 66.0;
+    form_field(
+        ui,
+        left,
+        y,
+        col_w,
+        "edit.igdbId",
+        "IGDB ID",
+        &mut form.igdb_id,
+        "1942",
+    );
+    form_field(
+        ui,
+        right,
+        y,
+        col_w,
+        "edit.sgdbId",
+        "SteamGridDB ID",
+        &mut form.sgdb_id,
+        "1234",
+    );
+    y += 70.0;
+
+    // Onglets visibles dans la fiche.
+    section_title(ui, left, y, tr("x.tabs"));
+    y += 26.0;
+    ui.text(
+        tr("edit.tabsHint"),
+        left,
+        y,
+        10.5,
+        Weight::Regular,
+        theme.text_faint,
+    );
+    y += 20.0;
+    let tab_col_w = (cw - 12.0) * 0.5;
+    let mut tab_index = 0usize;
+    for pair in DetailTab::ALL.chunks(2) {
+        for (col, tab) in pair.iter().enumerate() {
+            let checked = form.tabs.contains(tab);
+            let cell = Rect::new(left + col as f32 * (tab_col_w + 12.0), y, tab_col_w, 30.0);
+            let id = format!("edit.tab.{tab_index}");
+            let mut value = checked;
+            let changed = ui.checkbox(&id, cell, &mut value);
+            let label = tr(crate::app::detail_tab_label_key(*tab));
+            ui.text_left(
+                Rect::new(cell.x + 28.0, cell.y, cell.w - 28.0, cell.h),
+                0.0,
+                label,
+                12.5,
+                Weight::Medium,
+                theme.text,
+            );
+            if changed {
+                if value {
+                    if !form.tabs.contains(tab) {
+                        form.tabs.push(*tab);
+                    }
+                } else {
+                    form.tabs.retain(|current| current != tab);
+                }
+            }
+            tab_index += 1;
+        }
+        y += 32.0;
+    }
+    y += 14.0;
+
+    // Dossier analysé pour les overrides DLL.
+    section_title(ui, left, y, tr("x.dll"));
+    y += 28.0;
+    field_label(ui, left, y, tr("x.dllFolder"));
+    let dll_field_w = cw - 120.0;
+    ui.field(
+        "edit.dllSource",
+        Rect::new(left, y + 18.0, dll_field_w, 38.0),
+        &mut form.dll_source,
+        tr("edit.dllSourceHint"),
+    );
+    if ui.button_icon(
+        "edit.browseDll",
+        Rect::new(left + dll_field_w + 8.0, y + 18.0, 112.0, 38.0),
+        Icon::Folder,
+        tr("add.browse"),
+        ButtonStyle::Secondary,
+    ) {
+        browse_dll = true;
+    }
+    y += 66.0;
     ui.end_scroll(content, scroll_h.max(y - top + 12.0), app.scroll_edit_modal);
 
     // Pied.
@@ -860,9 +1339,33 @@ fn draw_edit(ui: &mut Ui, app: &mut App, full: Rect) {
         submit = true;
     }
 
-    if submit {
+    if let Some(id) = activate_install {
+        let mut updated: Option<(String, String)> = None;
+        if let Some(game) = app.library.get_mut(&form.game_id)
+            && game.activate_installation(&id)
+        {
+            updated = Some((game.exe.clone(), game.prefix.clone().unwrap_or_default()));
+        }
+        if let Some((exe, prefix)) = updated {
+            form.exe = exe;
+            form.prefix = prefix;
+            app.mark_dirty();
+            let _ = app.save_now();
+        }
+        app.modal = Some(Modal::Edit(form));
+    } else if submit {
         app.modal = Some(Modal::Edit(form));
         app.submit_edit();
+    } else if browse_dll {
+        let start = if form.dll_source.trim().is_empty() {
+            app.library
+                .get(&form.game_id)
+                .and_then(|game| Path::new(&game.exe).parent().map(Path::to_path_buf))
+        } else {
+            Some(PathBuf::from(form.dll_source.trim()))
+        };
+        app.modal = Some(Modal::Edit(form));
+        app.open_pick_file(PickPurpose::Folder(PickTarget::EditDllSource), start);
     } else if browse_exe {
         let start = if form.exe.trim().is_empty() {
             None
@@ -1842,6 +2345,251 @@ fn draw_launch_help(ui: &mut Ui, app: &mut App, full: Rect) {
 // ---------------------------------------------------------------------------
 // Connexion à une boutique
 // ---------------------------------------------------------------------------
+
+fn draw_provider_menu(ui: &mut Ui, app: &mut App, full: Rect) {
+    let Some(Modal::ProviderMenu(key)) = app.modal.take() else {
+        return;
+    };
+    let Some(record) = app
+        .library
+        .provider_library
+        .games
+        .iter()
+        .find(|game| game.key == key)
+        .cloned()
+    else {
+        return;
+    };
+    let theme = ui.theme.clone();
+    let path = record
+        .install_path
+        .as_ref()
+        .map(|path| path.display().to_string());
+    let can_path = record
+        .install_path
+        .as_ref()
+        .is_some_and(|path| path.exists());
+    let installed = record.install_state == InstallState::Installed;
+
+    // Actions propres à l'état du jeu de boutique.
+    let mut actions: Vec<(&str, Icon, String, bool)> = Vec::new();
+    match record.install_state {
+        InstallState::Installed => {
+            actions.push((
+                "provider.menu.update",
+                Icon::Download,
+                tr("pv.update").to_string(),
+                true,
+            ));
+            actions.push((
+                "provider.menu.repair",
+                Icon::Refresh,
+                tr("pv.repair").to_string(),
+                path.is_some(),
+            ));
+            actions.push((
+                "provider.menu.uninstall",
+                Icon::Trash,
+                tr("pv.uninstall").to_string(),
+                true,
+            ));
+        }
+        InstallState::Queued
+        | InstallState::Installing
+        | InstallState::Updating
+        | InstallState::Repairing => {
+            actions.push((
+                "provider.menu.cancel",
+                Icon::Close,
+                tr("pv.cancel").to_string(),
+                true,
+            ));
+        }
+        InstallState::NotInstalled | InstallState::Failed | InstallState::Unknown => {
+            let label = if key.provider == Provider::Steam {
+                tr("pv.installSteam").to_string()
+            } else {
+                tr("pv.install").to_string()
+            };
+            actions.push(("provider.menu.install", Icon::Download, label, true));
+        }
+    }
+    actions.push((
+        "provider.menu.folder",
+        Icon::Folder,
+        tr("pv.menu.openFolder").to_string(),
+        can_path,
+    ));
+    actions.push((
+        "provider.menu.copy",
+        Icon::Copy,
+        tr("pv.menu.copyPath").to_string(),
+        path.is_some(),
+    ));
+    actions.push((
+        "provider.menu.remove",
+        Icon::Trash,
+        tr("detail.remove").to_string(),
+        true,
+    ));
+
+    let height = (204.0 + actions.len() as f32 * 44.0 + 74.0).min(full.h - 40.0);
+    let rect = panel_rect(ui, full, 540.0, height);
+    let x = rect.x + 24.0;
+    let w = rect.w - 48.0;
+    let close_rect = Rect::new(rect.right() - 46.0, rect.y + 14.0, 32.0, 32.0);
+    let mut closed = ui.icon_button("modal.close", close_rect, Icon::Close, tr("window.close"));
+    ui.text_ellipsis(
+        Rect::new(x, rect.y + 17.0, w - 44.0, 30.0),
+        0.0,
+        &record.title,
+        19.0,
+        Weight::Bold,
+        theme.text,
+    );
+    let provider = provider_label(key.provider);
+    let desc = format!(
+        "{provider} · {}",
+        if installed {
+            path.clone()
+                .unwrap_or_else(|| tr("pv.state.installed").to_string())
+        } else {
+            tr("pv.owned").to_string()
+        }
+    );
+    ui.text_ellipsis(
+        Rect::new(x, rect.y + 52.0, w, 20.0),
+        0.0,
+        &desc,
+        12.5,
+        Weight::Regular,
+        theme.text_dim,
+    );
+
+    let state = match record.install_state {
+        InstallState::Installed => tr("pv.state.installed"),
+        InstallState::NotInstalled => tr("pv.state.not_installed"),
+        InstallState::Queued => tr("pv.state.queued"),
+        InstallState::Installing => tr("pv.state.installing"),
+        InstallState::Updating => tr("pv.state.updating"),
+        InstallState::Repairing => tr("pv.state.repairing"),
+        InstallState::Failed => tr("pv.state.failed"),
+        InstallState::Unknown => tr("pv.state.unknown"),
+    };
+    let rows = [
+        (tr("pv.provider"), provider.to_string()),
+        (tr("pv.productId"), key.product_id.clone()),
+        (tr("pv.stateLabel"), state.to_string()),
+        (
+            tr("pv.path"),
+            path.clone().unwrap_or_else(|| "—".to_string()),
+        ),
+    ];
+    let mut ry = rect.y + 86.0;
+    for (label, value) in &rows {
+        ui.text(label, x, ry + 4.0, 13.0, Weight::Regular, theme.text_dim);
+        let value_w = w * 0.62;
+        let clipped = ui.text.ellipsize(value, value_w, 13.0, Weight::Medium);
+        ui.text_right(
+            Rect::new(x + w - value_w, ry, value_w, 26.0),
+            0.0,
+            &clipped,
+            13.0,
+            Weight::Medium,
+            theme.text,
+        );
+        ry += 27.0;
+    }
+
+    let mut by = rect.y + 204.0;
+    let mut choice: Option<&str> = None;
+    for (id, icon_kind, label, enabled) in &actions {
+        if ui.button_icon_enabled(
+            id,
+            Rect::new(x, by, w, 36.0),
+            *icon_kind,
+            label,
+            ButtonStyle::Secondary,
+            *enabled,
+        ) {
+            choice = Some(id);
+        }
+        by += 44.0;
+    }
+    if ui.button(
+        "provider.menu.close",
+        Rect::new(
+            rect.right() - 24.0 - 112.0,
+            rect.bottom() - 24.0 - 38.0,
+            112.0,
+            38.0,
+        ),
+        tr("x.close"),
+        ButtonStyle::Light,
+    ) {
+        closed = true;
+    }
+
+    match choice {
+        Some("provider.menu.folder") => {
+            if let Some(path) = record.install_path.as_ref() {
+                app.open_folder(path);
+            }
+            app.modal = Some(Modal::ProviderMenu(key));
+        }
+        Some("provider.menu.copy") => {
+            if let Some(path) = path {
+                if app.demo {
+                    app.toast(tr("toast.demoDisabled"), false);
+                    app.modal = Some(Modal::ProviderMenu(key));
+                } else if copy_text(&path) {
+                    app.toast(tr("pv.copied"), false);
+                } else {
+                    app.toast(tr("settings.copyFailed"), true);
+                }
+            }
+        }
+        Some("provider.menu.remove") => {
+            let confirm = ConfirmState {
+                title: tr("detail.remove").to_string(),
+                body: tf("mygames.removeBody", &[("name", &record.title)]),
+                confirm_label: tr("detail.remove").to_string(),
+                danger: false,
+                action: ConfirmAction::RemoveProvider(key),
+            };
+            app.request_confirm(confirm);
+        }
+        Some("provider.menu.uninstall") => {
+            let confirm = ConfirmState {
+                title: tr("pv.uninstall").to_string(),
+                body: tf("pv.uninstallBody", &[("name", &record.title)]),
+                confirm_label: tr("pv.uninstall").to_string(),
+                danger: true,
+                action: ConfirmAction::UninstallProvider(key),
+            };
+            app.request_confirm(confirm);
+        }
+        Some("provider.menu.install") => {
+            app.open_provider_install(&key, false);
+        }
+        Some("provider.menu.update") => {
+            app.open_provider_install(&key, true);
+        }
+        Some("provider.menu.repair") => {
+            app.modal = None;
+            app.repair_provider_game(&key);
+        }
+        Some("provider.menu.cancel") => {
+            app.modal = None;
+            app.cancel_provider_install(&key);
+        }
+        _ => {
+            if !closed {
+                app.modal = Some(Modal::ProviderMenu(key));
+            }
+        }
+    }
+}
 
 fn draw_provider_login(ui: &mut Ui, app: &mut App, full: Rect) {
     let Some(Modal::ProviderLogin(mut form)) = app.modal.take() else {
