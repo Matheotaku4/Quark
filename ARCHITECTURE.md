@@ -11,13 +11,16 @@ The core crate has no UI toolkit. `quark-native` is a standalone cargo
 workspace with its own lockfile and uses only low-level crates:
 `wayland-client` and `wayland-protocols` for Wayland, `x11rb` for the X11
 protocol, `tiny-skia` for rasterization, `fontdue` for glyphs, `image` for
-decoding, `reqwest` for HTTP and `serde`/`serde_json` for data.
+decoding, `reqwest` for HTTP, `serde`/`serde_json` for data and `ksni` for the
+D-Bus StatusNotifierItem tray icon (`zbus`/`zvariant` are test-only
+dependencies for the live tray test).
 
 ## Native crate modules
 
 | Module | Role |
 | --- | --- |
-| `main.rs` | Command line (`--demo`, `--demo-empty`, `--wayland`, `--x11`, `--render`, `--version`, `--help`), windowed event loop, offscreen render mode. |
+| `main.rs` | Command line (`--demo`, `--demo-empty`, `--tray`, `--wayland`, `--x11`, `--render`, `--version`, `--help`), windowed event loop (close-to-tray, hide/show on tray actions), offscreen render mode. |
+| `tray.rs` | StatusNotifierItem tray icon over D-Bus (`ksni`): icon, localized menu (open, recent games, quit), actions sent as `BackendEvent::Tray`, readiness tracking, live D-Bus test. |
 | `window.rs` | Backend selection (`--wayland`, `--x11`, `QUARK_BACKEND`, automatic) and the `Window` wrapper used by the loop. |
 | `wayland.rs` | Wayland connection and window: `xdg-shell` toplevel, client-side decorations, `wl_shm` buffers (`memfd` + `mmap`), pointer, edge resize, maximize/minimize/close, XKB keyboard through runtime-loaded `libxkbcommon`. |
 | `x11.rs` | X11 connection and window: client-side decorated toplevel, EWMH move/maximize/minimize, `WM_DELETE_WINDOW`, motif hints, pointer, wheel, drag, double-click and cursors. |
@@ -32,7 +35,7 @@ decoding, `reqwest` for HTTP and `serde`/`serde_json` for data.
 | `ui.rs` | Immediate-mode toolkit: ids, hit regions, clicks/double-clicks, focus and keyboard editing, text fields (single and multi-line), buttons, toggles, sliders, selects, scroll areas, modals, tooltips, animation clock. |
 | `app.rs` | Application state (`App`), navigation, library mutations, modals, palette, picker, jobs, toasts, settings, persistence, backend event handling, provider login forms, mods and screenshot actions. |
 | `app_extra.rs` | Dispatch of extended backend events, startup dialogs (onboarding, what's new) and debug log actions. |
-| `app_providers.rs` | Provider install/update/repair/uninstall, transfer queue, covers, overlay, cloud saves and save-folder panel actions. |
+| `app_providers.rs` | Provider install/update/repair/uninstall, persistent transfer queue (`quark::download_queue`, pause/resume per entry, retry, priority, restored at startup), covers, overlay, cloud saves and save-folder panel actions. |
 | `app_metadata.rs` | Media, HowLongToBeat, ProtonDB, store playtime, extended metadata, recommendations, identifier resolution, metadata search and online artwork candidates. |
 | `app_tools.rs` | Maintenance, health, system dependencies, diagnostics, scheduled backups, Ludusavi restore/export, profiles and migration, scans, sites, Recomp, installer, extensions, DLL scan and Winetricks. |
 | `extra_cloud.rs` | Cloud save jobs and hooks: pre-launch sync, conflict resolution, post-session backup, snapshot restore, journal. |
@@ -74,9 +77,23 @@ action, modal close) is visible immediately.
 Views never block on stores or processes. User actions in `App` enqueue jobs
 (`Jobs`) that worker threads execute; workers send `BackendEvent` values on an
 `mpsc` channel and signal the `eventfd`. The main loop drains events, updates
-`App` (library, running sessions, toasts, store results, download progress),
-marks the app dirty and schedules repaint. Pending changes are saved at most
-every few seconds and on exit (`flush_all`).
+`App` (library, running sessions, toasts, store results, download progress,
+tray actions), marks the app dirty and schedules repaint. Pending changes are
+saved at most every few seconds and on exit (`flush_all`).
+
+The provider download queue is a core value (`quark::download_queue::QueueEntry`)
+stored atomically in `~/.local/share/quark/downloads-queue.json`. The native app
+rebuilds provider install requests from it at pump time, so entries keep their
+state, priority and pause/resume flag across restarts. On startup the app also
+schedules the old background tasks: identifier resolution (2.5 s), artwork
+backfill (5 s) and a health check whose important issues show a banner.
+
+The tray icon (`tray.rs`) runs on a dedicated thread through `ksni` and sends
+`TrayAction` values through the backend channel. Closing the window hides it
+when the tray icon is active; without a tray, a running game or installer
+opens the quit confirmation and brings the window back. A tray click restores
+a hidden or minimized (X11) window and focuses it, otherwise hides it;
+`--tray` starts hidden when the desktop hosts StatusNotifierItem.
 
 Launching resolves the command line with the core planner (`quark::proton`),
 spawns the process group, tracks the session, updates playtime and statistics
@@ -87,7 +104,8 @@ toast and persistence is off.
 
 - `~/.config/quark/config.json`: settings and library, same schema as before
   (read through the core `quark::config` types).
-- `~/.local/share/quark/`: prefixes, Proton builds, tools, caches.
+- `~/.local/share/quark/`: prefixes, Proton builds, tools, caches, and
+  `downloads-queue.json` for the persistent provider download queue.
 - `quark-native/assets/fonts/`: bundled UI fonts.
 - `quark-native/assets/locales/`: the six locale catalogs, one key per string,
   sorted keys.
@@ -96,7 +114,9 @@ toast and persistence is off.
 
 - `quark-native`: `cargo test` covers graphics primitives, text layout, icons,
   themes, toolkit focus/escape/selectors/scrolling, locales, fixtures, backend
-  jobs and filtering.
+  jobs and filtering, the download queue and startup flows (identifiers,
+  artwork, health banner, quit confirmation) and the tray icon (live D-Bus test
+  when a session bus is available, e.g. under `dbus-run-session`).
 - Core: `cargo test` at the repository root runs the core suite.
 - Visual check without X: `quark-native --render <view> out.png` renders any
   screen with the demo library; `tools/visual-captures.sh` renders the whole

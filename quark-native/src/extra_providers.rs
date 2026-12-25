@@ -625,7 +625,7 @@ impl Jobs {
         }
         let guard = ActiveJob(job_key.clone());
         self.spawn(move |jobs| {
-            let _guard = guard;
+            let guard = guard;
             let notify_done = request.settings.notify_install_done;
             let progress = Arc::new(Mutex::new(InstallProgress::default()));
             jobs.send_extra(ProviderEvent::Progress(progress_event(
@@ -660,6 +660,9 @@ impl Jobs {
             let result = run_install_request(request, Arc::clone(&progress), cancel);
             done.store(true, Ordering::Relaxed);
             let _ = poller.join();
+            // Libère le créneau avant d'annoncer la fin : la file peut ainsi
+            // enchaîner immédiatement sans « téléchargement déjà en cours ».
+            drop(guard);
             match result {
                 Ok(outcome) => {
                     let mut final_progress = lock(&progress).clone();

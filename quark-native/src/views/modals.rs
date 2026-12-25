@@ -1473,6 +1473,7 @@ fn draw_confirm(ui: &mut Ui, app: &mut App, full: Rect) {
         app.confirm_action();
     } else if closed {
         app.modal = None;
+        app.dismiss_modal();
     } else {
         app.modal = Some(Modal::Confirm(confirm));
     }

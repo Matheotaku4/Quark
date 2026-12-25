@@ -24,6 +24,7 @@ Wayland window is skipped and X11 is used.
 | `quark-native` | Normal start with `~/.config/quark/config.json`. |
 | `quark-native --demo` | Offline demo library with procedural artwork (or Steam artwork from `QUARK_DEMO_ART`). Launching, installs and account changes are disabled (toast) and nothing is written. |
 | `quark-native --demo-empty` | Empty demo library. |
+| `quark-native --tray` | Start in the notification area only (autostart entry); falls back to a visible window when no tray host answers. |
 | `quark-native --wayland` / `--x11` | Force the window backend. By default Wayland is used when `WAYLAND_DISPLAY` is set, then X11 when `DISPLAY` is set. |
 | `quark-native --render <view> <png> [--width W] [--height H]` | Render one view offscreen to a PNG, no display server needed. |
 | `quark-native --version` / `--help` | Version and usage. |
@@ -32,9 +33,9 @@ Render views: `home`, `library`, `library-grid`, `mygames`, `mygames-grid`,
 `store`, `downloads`, `settings`, `settings-defaults`, `settings-ingame`,
 `settings-artwork`, `settings-saves`, `settings-stores`, `settings-extensions`,
 `settings-stats`, `settings-disk`, `settings-about`, `detail`, `detail-overview`,
-`detail-activity`, `detail-notes`, `detail-launch`, `detail-log`, `detail-news`,
-`detail-saves`, `detail-ach`, `detail-shots`, `detail-mods`, `wrapped`,
-`palette`, `add`, `edit`, `picker`, `provider-login`. Default size is 1440x900.
+`detail-grid`, `detail-beside`, `detail-activity`, `detail-notes`, `detail-launch`, `detail-log`, `detail-news`,
+`detail-saves`, `detail-ach`, `detail-shots`, `detail-mods`, `store-recomp`,
+`wrapped`, `palette`, `add`, `edit`, `picker`, `provider-login`. Default size is 1440x900.
 
 Environment: `QUARK_DEMO_LANG` (`fr`, `en`, `es`, `de`, `pt`, `ru`),
 `QUARK_DEMO_THEME` (theme name, for example `dracula`), `QUARK_DEMO_ART` (folder
@@ -62,7 +63,19 @@ overrides automatic selection).
   `WM_DELETE_WINDOW`, motif hints, manual drag and maximize fallback without a
   window manager, keymap with modifiers/AltGr/dead keys/AZERTY shortcuts.
 - Minimum size 1024x680; the detail tab bar tightens its spacing on narrow
-  windows so all ten tabs stay visible.
+  windows so all eleven tabs stay visible, and the overview toolbar and
+  illustration cards switch to two columns / stacked cards when the column is
+  narrow (list mode).
+- Tray icon (`tray.rs`): StatusNotifierItem registered over the session D-Bus
+  through `ksni`, with icon, menu (open, recent games, quit) and localized
+  labels. Closing the window hides it in the tray immediately when the setting
+  is on; without a tray, a running game or installer opens the quit
+  confirmation and brings the window back. A click on the icon restores a
+  hidden or minimized (X11) window and focuses it, otherwise hides it. `--tray`
+  (autostart) starts hidden when a tray host is present. On Wayland the
+  minimized state is not exposed by xdg-shell: a click hides the window and the
+  next click shows it again. While hidden the loop no longer polls the window
+  descriptor.
 - Keyboard: arrows, `Enter`, `Escape` (closes overlays even when a field has
   focus), `Ctrl+A` in fields, `Ctrl+K` palette, `Ctrl+F` search in Library and
   Store, `Ctrl+1`..`Ctrl+6` views, `Ctrl+N` add game (not in demo), `F5`
@@ -82,7 +95,8 @@ overrides automatic selection).
 | `src/x11.rs` | X11 window, pointer, keymap and window management. |
 | `src/keys.rs` | Shared keysym translation (special keys, dead keys, Cyrillic, keypad, AZERTY digits). |
 | `src/shots.rs` | Per-game screenshot folder, listing, capture (compositor tools, X11 root image). |
-| `src/autostart.rs` | XDG autostart entry (`~/.config/autostart/quark-native.desktop`): quoting, sync, tests. |
+| `src/autostart.rs` | XDG autostart entry (`~/.config/autostart/quark-native.desktop`, runs `--tray`): quoting, sync, tests. |
+| `src/tray.rs` | StatusNotifierItem tray icon over D-Bus (`ksni`), menu actions to `BackendEvent::Tray`, tests including a live session-bus test. |
 | `src/notify.rs` | Desktop notifications through `notify-send` (session end, save backup). |
 | `src/gfx.rs` | CPU canvas backed by `tiny-skia`, BGRX output for both backends. |
 | `src/text.rs` | Fonts, measuring, wrapping, ellipsis, alignment. |
@@ -132,8 +146,10 @@ import), launch planning and sessions (native, Proton, umu-launcher, GameMode,
 MangoHud, gamescope with FSR/HDR/VRR/frame limit, Wine sync, wrappers,
 per-game environment and DLL overrides, installations switching), store
 browsing and search, Steam store and Recomp port catalog, store account
-connect and disconnect, provider install/update/repair/uninstall with queue,
-install info (size, language, DLC), covers and Epic overlay, managed tool
+connect and disconnect, provider install/update/repair/uninstall with the
+persistent download queue (`~/.local/share/quark/downloads-queue.json`,
+per-entry pause/resume, retry, priority, restored at startup), install info
+(size, language, DLC), covers and Epic overlay, managed tool
 install (gogdl, Ludusavi), Proton build management, game detail tabs
 (overview, media, activity, notes, launch preview with command, DLL overrides
 and Winetricks, log, news, saves with cloud panel, achievements, screenshots,
@@ -144,20 +160,25 @@ and Ludusavi restore/export, mod install, toggle, uninstall, update check and
 update, per-game mod source overrides, Nexus API key, settings (general,
 defaults, in-game, artwork keys, saves, stores, extensions, stats, disk,
 about), maintenance/duplicates/health/system dependencies/diagnostics, debug
-log, onboarding and what's new, autostart entry, desktop notifications, profile
+log, onboarding and what's new, autostart entry, tray icon (StatusNotifierItem
+over D-Bus, menu open/recent/quit, close-to-tray hiding, quit confirmation,
+`--tray` start),
+startup tasks (identifier resolution, artwork backfill, health check with a
+banner on important issues), desktop notifications, profile
 and migration export/import, update check, startup update check and in-app
 install, themes, six languages, Wayland and X11 backends, command palette, file
 picker, add modal (Steam search, installer, scan, web search) and edit modal,
 Quark Wrapped, demo and offscreen rendering.
 
-Remaining limits: no tray icon (the setting is stored only), no gamepad
-navigation or Big Picture screen (Deck and console settings are stored only),
-custom CSS rules are stored but not applied (no web engine), F12 screenshot
-works only while Quark is focused, trailers open on Steam instead of playing
-inline, detailed MangoHud options are not editable per game, MSI installers
-are not supported by the installer runner, provider installation deletion
-cannot remove installation folders from the store UI, the provider download
-queue is in memory only (lost on restart, global pause/resume), and named
+Remaining limits: the tray icon needs a StatusNotifierItem host (for example
+KDE Plasma, XFCE or a GNOME extension); without one the window opens normally.
+No gamepad navigation or Big Picture screen (Deck and console settings are
+stored only), custom CSS rules are stored but not applied (no web engine), F12
+screenshot works only while Quark is focused, trailers open on Steam instead of
+playing inline, detailed MangoHud options are not editable per game, MSI
+installers are not supported by the installer runner, provider installation
+deletion cannot remove installation folders from the store UI, the periodic
+Steam library import runs only on demand or after a folder scan, and named
 launch profiles, Steam cloud and IGDB lookup from the editor are not exposed.
 Existing config fields for these features are preserved untouched.
 

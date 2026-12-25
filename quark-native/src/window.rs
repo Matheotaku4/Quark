@@ -147,6 +147,49 @@ impl Window {
         }
     }
 
+    /// Consomme la demande de fermeture de la fenêtre (croix, WM) pour que la
+    /// boucle principale puisse choisir entre masquer et quitter.
+    pub fn clear_close_request(&mut self) {
+        match self {
+            Window::X11(window) => window.clear_close_request(),
+            Window::Wayland(window) => window.clear_close_request(),
+        }
+    }
+
+    /// Masque la fenêtre dans la zone de notification (sans la détruire).
+    pub fn hide(&mut self) -> Result<(), String> {
+        match self {
+            Window::X11(window) => {
+                window.hide();
+                Ok(())
+            }
+            Window::Wayland(window) => window.hide(),
+        }
+    }
+
+    /// Ramène la fenêtre au premier plan : restaure une fenêtre masquée ou
+    /// réduite et lui rend le focus. En Wayland, la surface est recréée si
+    /// elle avait été détruite ; l'état « réduite » n'est pas exposé par
+    /// xdg-shell, un clic sur l'icône masque donc puis réaffiche.
+    pub fn activate(&mut self) -> Result<(), String> {
+        match self {
+            Window::X11(window) => {
+                window.activate();
+                Ok(())
+            }
+            Window::Wayland(window) => window.show(),
+        }
+    }
+
+    /// La fenêtre est réduite (X11 avec gestionnaire de fenêtres). En Wayland
+    /// l'état est géré par le compositeur et ne peut pas être interrogé.
+    pub fn is_minimized(&mut self) -> bool {
+        match self {
+            Window::X11(window) => window.is_minimized(),
+            Window::Wayland(_) => false,
+        }
+    }
+
     pub fn next_deadline(&self) -> Option<Instant> {
         match self {
             Window::X11(_) => None,

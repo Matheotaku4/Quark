@@ -1229,6 +1229,9 @@ fn card_general_extra(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32
     if changed {
         app.library.settings.tray_icon = tray;
         app.mark_dirty();
+        if app.sync_tray().is_err() {
+            app.toast(tr("x.trayUnavailable"), true);
+        }
     }
     ry += rh;
     let mut proton_auto = app.library.settings.proton_auto_update;
@@ -1307,6 +1310,11 @@ fn card_system(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 {
         app.library.settings.start_at_login = value;
         app.mark_dirty();
         app.sync_autostart();
+        // Comme Tauri, l'icône reste disponible quand le démarrage à la
+        // connexion est actif.
+        if app.sync_tray().is_err() {
+            app.toast(tr("x.trayUnavailable"), true);
+        }
     }
     h
 }

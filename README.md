@@ -60,6 +60,7 @@ run it from your desktop session.
 | `quark-native --demo` | Offline demo library, screenshots-friendly. Launching is disabled and nothing is saved. |
 | `QUARK_DEMO_ART=artifacts/steam quark-native --demo` | Demo with real Steam artwork (covers, heroes, logos, store posters) read from a local folder. `tools/fetch-demo-art.sh` fills that folder; the app itself uses no network. |
 | `quark-native --demo-empty` | Empty demo library. |
+| `quark-native --tray` | Start in the notification area (used by the autostart entry); the window stays hidden while a tray host is available, otherwise it opens normally. |
 | `quark-native --wayland`, `--x11` | Force the Wayland or X11 window backend. By default Quark uses Wayland when `WAYLAND_DISPLAY` is set, then falls back to X11. |
 | `quark-native --render <view> <png> [--width W] [--height H]` | Render a view offscreen to a PNG without an X server. |
 | `quark-native --version`, `--help` | Version and usage. |
@@ -69,7 +70,7 @@ run it from your desktop session.
 | Area | Highlights |
 | --- | --- |
 | **Libraries** | Local games and Epic Games, GOG and itch.io in one library. Installed Steam games are imported from local Steam libraries and stay launched by Steam. One entry per game with covers, notes, tags, status, favorite flag, playtime and statistics. |
-| **Views** | Home with hero carousel and continue-playing rail, library in list or grid, My games by store, Steam store discovery and search plus the Recomp port catalog, downloads with the provider transfer queue, game detail with overview, media, activity, notes, launch options, DLL overrides and Winetricks, log, news, saves and cloud saves, achievements, screenshots and mods, Quark Wrapped. |
+| **Views** | Home with hero carousel and continue-playing rail, library in list or grid, My games by store, Steam store discovery and search plus the Recomp port catalog, downloads with the persistent provider transfer queue (pause/resume per entry, retry, priority), game detail with the Tauri page layout (hero, actions, save banner, tabs, overview aside with playtime, installations and HowLongToBeat), overview, media, activity, notes, launch options, DLL overrides and Winetricks, log, news, saves and cloud saves, achievements, screenshots and mods, Quark Wrapped. |
 | **Accounts and tools** | Connect and disconnect Epic Games, GOG and itch.io accounts from Settings, with the same local credentials format as before. Install, update, repair and uninstall Epic, GOG and itch.io games with a persistent single-download queue, language and DLC choices, cover backfill and the Epic overlay installer. Install the managed tools (gogdl, Ludusavi) from their official GitHub releases with SHA-256 verification. |
 | **Metadata and media** | Steam metadata, RAWG/IGDB identifiers, HowLongToBeat times, ProtonDB rating, store playtime, extension metadata providers, library recommendations, online artwork candidates and local illustration import, trailer links and screenshot gallery, Steam add-search with live preview. |
 | **Saves and cloud** | Local Ludusavi backups and restore, GOG and Epic save detection, cloud sync with conflict choices (local, cloud, both), per-game cloud journal and local snapshots with restore, scheduled backups (saves and prefixes, kept copies, max age), Ludusavi backup export. |
@@ -79,7 +80,7 @@ run it from your desktop session.
 | **Mods** | Installed mods kept by Quark (enable, disable, uninstall, modified files preserved), update check and one-click update, per-game mod source overrides, and a local catalog from Thunderstore, GameBanana and Nexus Mods (optional API key stored in the local settings). |
 | **Launch** | Native or Proton modes with a global default and a per-game override, Wine prefixes, GameMode, MangoHud, gamescope (size, frames, FSR, HDR, VRR), Wine sync backend, umu-launcher and GAMEID, launch arguments, wrapper, pre-launch script, per-game environment variables and DLL overrides, installations switching, executable and prefix pickers. |
 | **Game management** | Add, edit, remove games, executable verification, playtime sessions, favorites, sorting and filters. |
-| **Settings** | 13 themes, six languages (de, en, es, fr, pt, ru), start page and carousel, autostart (XDG `.desktop`), desktop notifications (`notify-send`), custom CSS storage, Deck/console/tray/Proton/update toggles, screenshot key, debug log viewer, profile and migration export/import, default launch values, in-game FPS and notification settings, illustrations keys (SteamGridDB, RAWG, IGDB), scheduled backups, snapshot retention, Ludusavi restore/export, store tools, overlay, credentials test, search extensions (HTTPS manifests, local file import, refresh, site toggles, site test), statistics with heatmap, disk usage, maintenance and duplicates, health, system dependencies, about, update check at startup when the automatic-update setting is on, and in-app update install. |
+| **Settings** | 13 themes, six languages (de, en, es, fr, pt, ru), start page and carousel, autostart (XDG `.desktop`, starts with `--tray`), desktop notifications (`notify-send`), custom CSS storage, Deck/console/tray/Proton/update toggles, notification-area icon (StatusNotifierItem over D-Bus: open, recent games, quit; closing hides in the tray when active; a running game or installer without tray asks quit confirmation), startup tasks (identifier resolution, artwork backfill, health check banner), screenshot key, debug log viewer, profile and migration export/import, default launch values, in-game FPS and notification settings, illustrations keys (SteamGridDB, RAWG, IGDB), scheduled backups, snapshot retention, Ludusavi restore/export, store tools, overlay, credentials test, search extensions (HTTPS manifests, local file import, refresh, site toggles, site test), statistics with heatmap, disk usage, maintenance and duplicates, health, system dependencies, about, update check at startup when the automatic-update setting is on, and in-app update install. |
 | **Interface** | Custom-drawn window with client-side decorations, draggable top bar, resize (minimum 1024x680), minimize/maximize/close, Wayland backend with automatic X11 fallback, `Ctrl+K` command palette, keyboard shortcuts (arrows, Enter, Escape, Ctrl+1..6, Ctrl+F, Ctrl+N, F5, F12 screenshot while focused), mouse navigation, toasts, demo mode. |
 | **Privacy** | Credentials stay local, no telemetry. |
 
@@ -89,18 +90,19 @@ for local data. The core crate `quark` (`src/`) still exposes parsers, launch
 planning, stores and helpers to the native application.
 
 Scope of the native rewrite: the business logic stays in the core crate and
-the native crate drives the same configuration fields. Remaining differences
-from the old Tauri interface: the tray icon area (the setting is stored but
-there is no tray icon), gamepad navigation and the Big Picture console screen
-(the Deck/console settings are stored, the native app keeps its desktop
-interface), custom CSS injection (the rules are stored in the configuration but
-no web engine applies them), global shortcuts (F12 screenshot works while Quark
-is focused), integrated HLS trailer playback (trailers open on Steam), detailed
-MangoHud options per game, MSI installers (the installer runner accepts
-executables only), the provider download queue is kept in memory (it is not
-restored after a restart; pause/resume is global, not per entry), and the old
-startup background refreshes (identifier resolution, artwork backfill, periodic
-Steam library import) run only on demand or after a folder scan. Named launch
+the native crate drives the same configuration fields. The notification-area
+icon (StatusNotifierItem over D-Bus), the persistent provider download queue
+(`downloads-queue.json`, per-entry pause/resume, retry, priority), the startup
+tasks (identifier resolution, artwork backfill, health check banner),
+close-to-tray hiding, quit confirmation and the Tauri game page layout are implemented.
+Remaining differences from the old Tauri interface: gamepad navigation and the
+Big Picture console screen (the Deck/console settings are stored, the native
+app keeps its desktop interface), custom CSS injection (the rules are stored in
+the configuration but no web engine applies them), global shortcuts (F12
+screenshot works while Quark is focused), integrated HLS trailer playback
+(trailers open on Steam), detailed MangoHud options per game, MSI installers
+(the installer runner accepts executables only), and the periodic Steam
+library import (still run on demand or after a folder scan). Named launch
 profiles, Steam cloud, IGDB lookup from the editor, custom DLL override names
 and installation deletion from the store UI are not available in the native
 interface; their configuration fields stay preserved.
@@ -128,10 +130,13 @@ compositor. X11 stays available with `--x11` or `QUARK_BACKEND=x11`.
 - **Tests**: `cargo test` in `quark-native` covers rendering primitives, layout
   and text, the widget toolkit (focus, selectors, scrolling, overlays), locale
   catalogs, fixtures, backend jobs, key translation (including Cyrillic, dead
-  keys and AZERTY digits) and store filtering. The core crate keeps its own test
-  suite.
+  keys and AZERTY digits), store filtering, the download queue and startup
+  flows, and the tray icon (including a live D-Bus StatusNotifierItem test when
+  a session bus is available, for example under `dbus-run-session`). The core
+  crate keeps its own test suite.
 - **Dependencies**: low-level crates only (`wayland-client`, `wayland-protocols`,
-  `x11rb`, `tiny-skia`, `fontdue`, `image`, `reqwest`, `serde`, `libc`). See
+  `x11rb`, `tiny-skia`, `fontdue`, `image`, `reqwest`, `serde`, `libc`, `ksni`
+  for the D-Bus StatusNotifierItem tray; `zbus` is a test-only dependency). See
   [`deny.toml`](deny.toml).
 - **Unsafe code**: the event loop (`eventfd`, `poll`), the runtime XKB FFI and
   the shared-memory buffers of the Wayland backend, documented in

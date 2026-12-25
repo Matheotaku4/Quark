@@ -80,6 +80,8 @@ pub enum BackendEvent {
         backups: Option<Vec<ludusavi::BackupEntry>>,
         created: bool,
     },
+    /// Action choisie dans le menu de l'icône de notification.
+    Tray(crate::tray::TrayAction),
     #[allow(dead_code)]
     RestorePreview {
         game_id: String,

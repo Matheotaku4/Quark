@@ -2,21 +2,32 @@
 
 use super::{PAD, card, icon, pill};
 use crate::app::{App, ConfirmAction, ConfirmState, clock_secs, format_bytes};
-use crate::extra_providers::{ProviderInstallProgress, ProviderInstallRequest, install_job_key};
+use crate::extra_providers::{ProviderInstallProgress, install_job_key};
 use crate::gfx::Rect;
 use crate::i18n::{tf, tr};
 use crate::icons::Icon;
 use crate::text::Weight;
 use crate::ui::{ButtonStyle, Ui};
+use quark::download_queue::{PRIORITY_MAX, PRIORITY_MIN, QueueEntry, QueueState};
 use quark::proton_manager::{ChannelStatus, InstallProgress};
 use quark::providers::model::ProviderGameKey;
 
-enum TransferAction {
+enum QueueAction {
+    Pause(ProviderGameKey),
+    Resume(ProviderGameKey),
     Cancel(ProviderGameKey),
-    Remove(ProviderGameKey),
-    Pause,
-    Resume,
+    CancelLive(ProviderGameKey),
+    Dismiss(ProviderGameKey),
+    Bump(ProviderGameKey, i32),
     ClearFinished,
+}
+
+fn transfer_row_height(entry: &QueueEntry) -> f32 {
+    if entry.state == QueueState::Failed {
+        140.0
+    } else {
+        124.0
+    }
 }
 
 pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
@@ -50,31 +61,37 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
         .collect();
     running.sort_by(|a, b| a.1.cmp(&b.1));
     let channels = app.proton_channels.clone();
-    let mut active_progress: Vec<ProviderInstallProgress> = app
+
+    // File persistante : toutes les entrées, dans leur ordre d'ajout.
+    let entries: Vec<QueueEntry> = app.provider_queue.entries().to_vec();
+    // Téléchargements en direct sans entrée dans la file (ancienne session ou
+    // entrée annulée dont l'outil n'a pas encore rendu la main).
+    let mut live: Vec<ProviderInstallProgress> = app
         .provider_progress
         .values()
-        .filter(|progress| progress.state == "installing")
+        .filter(|progress| {
+            progress.state == "installing"
+                && app
+                    .provider_queue
+                    .get(progress.provider, &progress.product_id)
+                    .is_none()
+        })
         .cloned()
         .collect();
-    active_progress.sort_by_key(|a| a.title.to_lowercase());
-    let queued: Vec<ProviderInstallRequest> = app.provider_queue.clone();
-    let paused = app.provider_queue_paused;
-    let has_finished = app
-        .provider_progress
-        .values()
-        .any(|progress| progress.state != "installing");
-    let transfers_empty = active_progress.is_empty() && queued.is_empty();
-    let transfers_h =
-        30.0 + if transfers_empty {
-            62.0
-        } else {
-            44.0 + active_progress.len() as f32 * 90.0
-                + if queued.is_empty() {
-                    0.0
-                } else {
-                    24.0 + queued.len() as f32 * 54.0
-                }
-        } + 20.0;
+    live.sort_by_key(|progress| progress.title.to_lowercase());
+
+    let has_finished = entries.iter().any(|entry| entry.state == QueueState::Done);
+    let transfers_empty = entries.is_empty() && live.is_empty();
+    let rows_h = if transfers_empty {
+        62.0
+    } else {
+        live.len() as f32 * 104.0
+            + entries
+                .iter()
+                .map(|entry| transfer_row_height(entry) + 8.0)
+                .sum::<f32>()
+    };
+    let transfers_h = 50.0 + rows_h + 20.0;
 
     let sessions_h = 32.0
         + if running.is_empty() {
@@ -95,209 +112,35 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
     let mut confirm: Option<ConfirmState> = None;
     let mut install_channel: Option<String> = None;
     let mut repair_channel: Option<String> = None;
-    let mut transfer_action: Option<TransferAction> = None;
+    let mut queue_action: Option<QueueAction> = None;
 
     // -----------------------------------------------------------------------
     // Téléchargements des boutiques (file d'attente)
     // -----------------------------------------------------------------------
     ui.text(tr("pv.transfers"), x, y, 16.0, Weight::Bold, theme.text);
-    if !transfers_empty && paused {
-        pill(
-            ui,
-            x + 118.0,
-            y + 2.0,
-            tr("downloads.paused"),
-            theme.warning,
-        );
-    }
-    y += 30.0;
-    if !transfers_empty {
-        let mut bx = x + width - 10.0;
-        if has_finished {
-            let label = tr("downloads.clearFinished");
-            let w = (ui.measure(label, 12.5, Weight::Medium) + 28.0).max(110.0);
-            bx -= w;
-            if ui.button(
-                "downloads.provider.clear",
-                Rect::new(bx, y, w, 34.0),
-                label,
-                ButtonStyle::Secondary,
-            ) {
-                transfer_action = Some(TransferAction::ClearFinished);
-            }
-            bx -= 8.0;
-        }
-        let (label, action) = if paused {
-            (tr("downloads.resume"), TransferAction::Resume)
-        } else {
-            (tr("downloads.pause"), TransferAction::Pause)
-        };
+    if !transfers_empty && has_finished {
+        let label = tr("downloads.clearFinished");
         let w = (ui.measure(label, 12.5, Weight::Medium) + 28.0).max(110.0);
-        bx -= w;
         if ui.button(
-            "downloads.provider.pauseResume",
-            Rect::new(bx, y, w, 34.0),
+            "downloads.queue.clear",
+            Rect::new(x + width - 10.0 - w, y - 5.0, w, 32.0),
             label,
             ButtonStyle::Secondary,
         ) {
-            transfer_action = Some(action);
+            queue_action = Some(QueueAction::ClearFinished);
         }
-        y += 44.0;
+    }
+    ui.text_ellipsis(
+        Rect::new(x, y + 24.0, width - 10.0, 18.0),
+        0.0,
+        tr("pv.queueHint"),
+        11.5,
+        Weight::Regular,
+        theme.text_faint,
+    );
+    y += 50.0;
 
-        for progress in &active_progress {
-            let rect = Rect::new(x, y, width - 10.0, 82.0);
-            ui.canvas.fill_round_rect(rect, 14.0, theme.panel);
-            ui.canvas
-                .stroke_round_rect(rect.inset(0.5), 14.0, 1.0, theme.border);
-            let circle = Rect::new(rect.x + 14.0, rect.y + 18.0, 36.0, 36.0);
-            ui.canvas.fill_circle(
-                circle.center_x(),
-                circle.center_y(),
-                18.0,
-                theme.accent.alpha(38),
-            );
-            ui.spinner(
-                Rect::new(circle.x + 9.0, circle.y + 9.0, 18.0, 18.0),
-                theme.accent_hover,
-            );
-            let cancel_w = 102.0;
-            let text_x = rect.x + 62.0;
-            let text_w = (rect.right() - 14.0 - cancel_w - 12.0 - text_x).max(120.0);
-            ui.text_ellipsis(
-                Rect::new(text_x, rect.y + 10.0, text_w - 62.0, 22.0),
-                0.0,
-                &progress.title,
-                14.5,
-                Weight::Bold,
-                theme.text,
-            );
-            let percent = progress.percent.unwrap_or(0.0).clamp(0.0, 100.0);
-            if let Some(percent_text) = progress.percent {
-                let label = format!("{:.0} %", percent_text.clamp(0.0, 100.0));
-                ui.text_right(
-                    Rect::new(text_x + text_w - 60.0, rect.y + 11.0, 60.0, 20.0),
-                    0.0,
-                    &label,
-                    12.0,
-                    Weight::Mono,
-                    theme.text_dim,
-                );
-            }
-            let bar = Rect::new(text_x, rect.y + 36.0, text_w, 6.0);
-            ui.progress(bar, percent / 100.0, theme.accent);
-            let mut info: Vec<String> = Vec::new();
-            if !progress.stage.trim().is_empty() {
-                info.push(progress.stage.clone());
-            }
-            if let Some(speed) = progress.speed.clone().filter(|s| !s.trim().is_empty()) {
-                info.push(speed);
-            }
-            if let Some(eta) = progress.eta.clone().filter(|s| !s.trim().is_empty()) {
-                info.push(eta);
-            }
-            if let (Some(written), Some(total)) = (progress.written, progress.total)
-                && total > 0
-            {
-                info.push(format!(
-                    "{} / {}",
-                    format_bytes(written),
-                    format_bytes(total)
-                ));
-            }
-            let line = info.join(" · ");
-            ui.text_ellipsis(
-                Rect::new(text_x, rect.y + 50.0, text_w, 20.0),
-                0.0,
-                &line,
-                10.5,
-                Weight::Regular,
-                theme.text_faint,
-            );
-            let key = ProviderGameKey {
-                provider: progress.provider,
-                product_id: progress.product_id.clone(),
-            };
-            if ui.button_enabled(
-                &format!("downloads.provider.cancel.{}", install_job_key(&key)),
-                Rect::new(
-                    rect.right() - 14.0 - cancel_w,
-                    rect.y + 24.0,
-                    cancel_w,
-                    34.0,
-                ),
-                tr("pv.cancel"),
-                ButtonStyle::Danger,
-                !app.demo,
-            ) {
-                transfer_action = Some(TransferAction::Cancel(key));
-            }
-            y += 90.0;
-        }
-
-        if !queued.is_empty() {
-            ui.text(
-                &tf("downloads.queued", &[("n", &queued.len().to_string())]),
-                x,
-                y,
-                12.5,
-                Weight::Medium,
-                theme.text_dim,
-            );
-            y += 24.0;
-            for request in &queued {
-                let rect = Rect::new(x, y, width - 10.0, 48.0);
-                ui.canvas.fill_round_rect(rect, 11.0, theme.panel);
-                ui.canvas
-                    .stroke_round_rect(rect.inset(0.5), 11.0, 1.0, theme.border);
-                icon(
-                    ui,
-                    Rect::new(rect.x + 14.0, rect.y + 15.0, 18.0, 18.0),
-                    Icon::Clock,
-                    theme.text_faint,
-                );
-                ui.text_ellipsis(
-                    Rect::new(rect.x + 42.0, rect.y + 5.0, rect.w - 220.0, 19.0),
-                    0.0,
-                    &request.record.title,
-                    13.0,
-                    Weight::Medium,
-                    theme.text,
-                );
-                let marker = if request.repair {
-                    tr("pv.repair")
-                } else if request.update {
-                    tr("pv.update")
-                } else {
-                    tr("pv.install")
-                };
-                let meta = format!(
-                    "{} · {}",
-                    crate::backend::provider_label(request.key.provider),
-                    marker
-                );
-                ui.text_ellipsis(
-                    Rect::new(rect.x + 42.0, rect.y + 24.0, rect.w - 220.0, 17.0),
-                    0.0,
-                    &meta,
-                    11.0,
-                    Weight::Regular,
-                    theme.text_faint,
-                );
-                if ui.button(
-                    &format!(
-                        "downloads.provider.remove.{}",
-                        install_job_key(&request.key)
-                    ),
-                    Rect::new(rect.right() - 106.0, rect.y + 8.0, 94.0, 32.0),
-                    tr("downloads.remove"),
-                    ButtonStyle::Secondary,
-                ) {
-                    transfer_action = Some(TransferAction::Remove(request.key.clone()));
-                }
-                y += 54.0;
-            }
-        }
-    } else {
+    if transfers_empty {
         let rect = Rect::new(x, y, width - 10.0, 54.0);
         card(ui, rect, 13.0);
         icon(
@@ -315,6 +158,354 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
             theme.text_dim,
         );
         y += 62.0;
+    }
+
+    for entry in &entries {
+        let key = ProviderGameKey {
+            provider: entry.provider,
+            product_id: entry.product_id.clone(),
+        };
+        let job_key = install_job_key(&key);
+        let h = transfer_row_height(entry);
+        let rect = Rect::new(x, y, width - 10.0, h);
+        ui.canvas.fill_round_rect(rect, 14.0, theme.panel);
+        ui.canvas
+            .stroke_round_rect(rect.inset(0.5), 14.0, 1.0, theme.border);
+
+        // Titre.
+        ui.text_ellipsis(
+            Rect::new(rect.x + 16.0, rect.y + 10.0, rect.w - 150.0, 21.0),
+            0.0,
+            &entry.title,
+            14.5,
+            Weight::Bold,
+            theme.text,
+        );
+        let progress = app
+            .provider_progress
+            .get(&job_key)
+            .filter(|progress| progress.state == "installing");
+        let percent = match entry.state {
+            QueueState::Running | QueueState::Pausing => progress.and_then(|p| p.percent),
+            QueueState::Done | QueueState::Failed => Some(100.0),
+            _ => None,
+        };
+        // Badge de priorité et pourcentage, alignés à droite.
+        let mut right = rect.right() - 16.0;
+        if entry.priority != 0 {
+            let label = format!(
+                "P{}{}",
+                if entry.priority > 0 { "+" } else { "" },
+                entry.priority
+            );
+            let w = ui.measure(&label, 11.0, Weight::Bold) + 14.0;
+            let chip = Rect::new(right - w, rect.y + 10.0, w, 20.0);
+            ui.canvas.fill_round_rect(chip, 7.0, theme.surface);
+            ui.text_mid(chip, &label, 11.0, Weight::Bold, theme.text_dim);
+            right -= w + 8.0;
+        }
+        if let Some(value) = percent {
+            let label = format!("{:.0} %", value.clamp(0.0, 100.0));
+            ui.text_right(
+                Rect::new(right - 56.0, rect.y + 11.0, 56.0, 20.0),
+                0.0,
+                &label,
+                12.0,
+                Weight::Mono,
+                theme.text_dim,
+            );
+        }
+        // Boutique et type d'opération.
+        let mut source = crate::backend::provider_label(entry.provider).to_string();
+        if entry.repair {
+            source.push_str(" · ");
+            source.push_str(tr("pv.repair"));
+        } else if entry.update {
+            source.push_str(" · ");
+            source.push_str(tr("pv.updateShort"));
+        }
+        ui.text_ellipsis(
+            Rect::new(rect.x + 16.0, rect.y + 31.0, rect.w - 32.0, 17.0),
+            0.0,
+            &source,
+            11.0,
+            Weight::Regular,
+            theme.text_faint,
+        );
+
+        // Barre de progression : pourcentage réel, sinon barre indéterminée.
+        let bar_color = match entry.state {
+            QueueState::Done => theme.success,
+            QueueState::Failed => theme.danger,
+            _ => theme.accent,
+        };
+        let bar = Rect::new(rect.x + 16.0, rect.y + 52.0, rect.w - 32.0, 6.0);
+        ui.progress(
+            bar,
+            percent.unwrap_or(35.0).clamp(0.0, 100.0) / 100.0,
+            if percent.is_some() {
+                bar_color
+            } else {
+                theme.text_faint
+            },
+        );
+
+        // Détail : étape, débit, temps restant, taille ou état.
+        let meta = if let Some(progress) = progress
+            && matches!(entry.state, QueueState::Running | QueueState::Pausing)
+        {
+            let mut info: Vec<String> = Vec::new();
+            if !progress.stage.trim().is_empty() {
+                info.push(progress.stage.clone());
+            }
+            if let Some(speed) = progress.speed.clone().filter(|s| !s.trim().is_empty()) {
+                info.push(speed);
+            }
+            if let Some(eta) = progress.eta.clone().filter(|s| !s.trim().is_empty()) {
+                info.push(if eta.starts_with("ETA") {
+                    eta
+                } else {
+                    format!("ETA {eta}")
+                });
+            }
+            if let (Some(written), Some(total)) = (progress.written, progress.total)
+                && total > 0
+            {
+                info.push(format!(
+                    "{} / {}",
+                    format_bytes(written),
+                    format_bytes(total)
+                ));
+            }
+            if info.is_empty() {
+                tr("pv.preparing").to_string()
+            } else {
+                info.join(" · ")
+            }
+        } else {
+            match entry.state {
+                QueueState::Running | QueueState::Pausing => tr("pv.preparing").to_string(),
+                QueueState::Queued => tr("pv.queued").to_string(),
+                QueueState::Paused => tr("pv.paused").to_string(),
+                QueueState::Done => tr("pv.installDone").to_string(),
+                QueueState::Failed => String::new(),
+            }
+        };
+        ui.text_ellipsis(
+            Rect::new(rect.x + 16.0, rect.y + 64.0, rect.w - 32.0, 18.0),
+            0.0,
+            &meta,
+            11.0,
+            Weight::Regular,
+            if entry.state == QueueState::Done {
+                theme.success
+            } else {
+                theme.text_dim
+            },
+        );
+        if entry.state == QueueState::Failed {
+            let message = if entry.error.trim().is_empty() {
+                tr("pv.installFailed").to_string()
+            } else {
+                entry.error.clone()
+            };
+            ui.text_ellipsis(
+                Rect::new(rect.x + 16.0, rect.y + 82.0, rect.w - 32.0, 18.0),
+                0.0,
+                &message,
+                11.5,
+                Weight::Medium,
+                theme.danger,
+            );
+        }
+
+        // Actions, dans l'ordre de l'ancienne interface : priorité, pause ou
+        // reprise, puis annulation ou fermeture.
+        let mut bx = rect.x + 16.0;
+        let by = rect.bottom() - 40.0;
+        let add_button = |ui: &mut Ui,
+                          bx: &mut f32,
+                          id: &str,
+                          label: &str,
+                          style: ButtonStyle,
+                          enabled: bool|
+         -> bool {
+            let w = (ui.measure(label, 12.0, Weight::Medium) + 24.0).max(44.0);
+            let clicked = ui.button_enabled(
+                &format!("downloads.queue.{id}.{job_key}"),
+                Rect::new(*bx, by, w, 30.0),
+                label,
+                style,
+                enabled,
+            );
+            *bx += w + 6.0;
+            clicked
+        };
+        if matches!(
+            entry.state,
+            QueueState::Queued | QueueState::Paused | QueueState::Failed
+        ) {
+            if add_button(
+                ui,
+                &mut bx,
+                "up",
+                "↑",
+                ButtonStyle::Secondary,
+                entry.priority < PRIORITY_MAX,
+            ) {
+                queue_action = Some(QueueAction::Bump(key.clone(), 1));
+            }
+            if add_button(
+                ui,
+                &mut bx,
+                "down",
+                "↓",
+                ButtonStyle::Secondary,
+                entry.priority > PRIORITY_MIN,
+            ) {
+                queue_action = Some(QueueAction::Bump(key.clone(), -1));
+            }
+        }
+        match entry.state {
+            QueueState::Running | QueueState::Pausing => {
+                if add_button(
+                    ui,
+                    &mut bx,
+                    "pause",
+                    tr("pv.pause"),
+                    ButtonStyle::Secondary,
+                    entry.state == QueueState::Running,
+                ) {
+                    queue_action = Some(QueueAction::Pause(key.clone()));
+                }
+            }
+            QueueState::Paused => {
+                if add_button(
+                    ui,
+                    &mut bx,
+                    "resume",
+                    tr("pv.resume"),
+                    ButtonStyle::Secondary,
+                    true,
+                ) {
+                    queue_action = Some(QueueAction::Resume(key.clone()));
+                }
+            }
+            QueueState::Failed => {
+                if add_button(
+                    ui,
+                    &mut bx,
+                    "retry",
+                    tr("pv.retry"),
+                    ButtonStyle::Secondary,
+                    true,
+                ) {
+                    queue_action = Some(QueueAction::Resume(key.clone()));
+                }
+            }
+            _ => {}
+        }
+        if entry.state == QueueState::Done {
+            if add_button(
+                ui,
+                &mut bx,
+                "dismiss",
+                tr("x.close"),
+                ButtonStyle::Secondary,
+                true,
+            ) {
+                queue_action = Some(QueueAction::Dismiss(key.clone()));
+            }
+        } else if add_button(
+            ui,
+            &mut bx,
+            "cancel",
+            tr("pv.cancel"),
+            ButtonStyle::Danger,
+            true,
+        ) {
+            queue_action = Some(QueueAction::Cancel(key.clone()));
+        }
+        y += h + 8.0;
+    }
+
+    // Téléchargements en direct sans entrée dans la file.
+    for progress in &live {
+        let key = ProviderGameKey {
+            provider: progress.provider,
+            product_id: progress.product_id.clone(),
+        };
+        let job_key = install_job_key(&key);
+        let rect = Rect::new(x, y, width - 10.0, 96.0);
+        ui.canvas.fill_round_rect(rect, 14.0, theme.panel);
+        ui.canvas
+            .stroke_round_rect(rect.inset(0.5), 14.0, 1.0, theme.border);
+        ui.text_ellipsis(
+            Rect::new(rect.x + 16.0, rect.y + 10.0, rect.w - 150.0, 21.0),
+            0.0,
+            &progress.title,
+            14.5,
+            Weight::Bold,
+            theme.text,
+        );
+        if let Some(value) = progress.percent {
+            let label = format!("{:.0} %", value.clamp(0.0, 100.0));
+            ui.text_right(
+                Rect::new(rect.right() - 16.0 - 56.0, rect.y + 11.0, 56.0, 20.0),
+                0.0,
+                &label,
+                12.0,
+                Weight::Mono,
+                theme.text_dim,
+            );
+        }
+        ui.text_ellipsis(
+            Rect::new(rect.x + 16.0, rect.y + 31.0, rect.w - 32.0, 17.0),
+            0.0,
+            crate::backend::provider_label(progress.provider),
+            11.0,
+            Weight::Regular,
+            theme.text_faint,
+        );
+        let bar = Rect::new(rect.x + 16.0, rect.y + 52.0, rect.w - 32.0, 6.0);
+        let percent = progress.percent.unwrap_or(0.0).clamp(0.0, 100.0);
+        ui.progress(bar, percent / 100.0, theme.accent);
+        let mut info: Vec<String> = Vec::new();
+        if !progress.stage.trim().is_empty() {
+            info.push(progress.stage.clone());
+        }
+        if let Some(speed) = progress.speed.clone().filter(|s| !s.trim().is_empty()) {
+            info.push(speed);
+        }
+        if let Some(eta) = progress.eta.clone().filter(|s| !s.trim().is_empty()) {
+            info.push(if eta.starts_with("ETA") {
+                eta
+            } else {
+                format!("ETA {eta}")
+            });
+        }
+        let line = if info.is_empty() {
+            tr("pv.preparing").to_string()
+        } else {
+            info.join(" · ")
+        };
+        ui.text_ellipsis(
+            Rect::new(rect.x + 16.0, rect.y + 64.0, rect.w - 32.0, 18.0),
+            0.0,
+            &line,
+            11.0,
+            Weight::Regular,
+            theme.text_dim,
+        );
+        if ui.button(
+            &format!("downloads.live.cancel.{job_key}"),
+            Rect::new(rect.x + 16.0, rect.bottom() - 38.0, 96.0, 28.0),
+            tr("pv.cancel"),
+            ButtonStyle::Danger,
+        ) {
+            queue_action = Some(QueueAction::CancelLive(key));
+        }
+        y += 104.0;
     }
     y += 20.0;
 
@@ -473,16 +664,15 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
     }
     ui.end_scroll(scroll, content_h, app.scroll_downloads);
 
-    match transfer_action {
-        Some(TransferAction::Cancel(key)) => app.cancel_provider_install(&key),
-        Some(TransferAction::Remove(key)) => app.remove_queued_provider(&key),
-        Some(TransferAction::Pause) => app.pause_provider_queue(),
-        Some(TransferAction::Resume) => app.resume_provider_queue(),
-        Some(TransferAction::ClearFinished) => {
-            app.provider_progress
-                .retain(|_, progress| progress.state == "installing");
-            app.clear_finished_queue();
+    match queue_action {
+        Some(QueueAction::Pause(key)) => app.pause_provider_entry(&key),
+        Some(QueueAction::Resume(key)) => app.resume_provider_entry(&key),
+        Some(QueueAction::Cancel(key)) | Some(QueueAction::CancelLive(key)) => {
+            app.cancel_provider_install(&key)
         }
+        Some(QueueAction::Dismiss(key)) => app.dismiss_provider_entry(&key),
+        Some(QueueAction::Bump(key, delta)) => app.bump_provider_priority(&key, delta),
+        Some(QueueAction::ClearFinished) => app.clear_finished_queue(),
         None => {}
     }
     if let Some(confirm) = confirm {

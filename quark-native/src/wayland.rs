@@ -838,6 +838,34 @@ impl Drop for ShmBuffer {
 // Fenêtre
 // ---------------------------------------------------------------------------
 
+/// Crée une surface de haut niveau avec son titre et sa décoration côté
+/// client. Utilisé à l'ouverture et pour réafficher une fenêtre masquée.
+fn create_toplevel(
+    compositor: &wl_compositor::WlCompositor,
+    wm_base: &xdg_wm_base::XdgWmBase,
+    decoration_manager: Option<&zxdg_decoration_manager_v1::ZxdgDecorationManagerV1>,
+    qh: &QueueHandle<WlState>,
+) -> (
+    wl_surface::WlSurface,
+    xdg_surface::XdgSurface,
+    xdg_toplevel::XdgToplevel,
+    Option<zxdg_toplevel_decoration_v1::ZxdgToplevelDecorationV1>,
+) {
+    let surface = compositor.create_surface(qh, ());
+    let xdg_surface = wm_base.get_xdg_surface(&surface, qh, ());
+    let toplevel = xdg_surface.get_toplevel(qh, ());
+    toplevel.set_title("Quark".to_string());
+    toplevel.set_app_id("quark-native".to_string());
+    toplevel.set_min_size(i32::from(MIN_WIDTH), i32::from(MIN_HEIGHT));
+    let decoration = decoration_manager.map(|manager| {
+        let decoration = manager.get_toplevel_decoration(&toplevel, qh, ());
+        decoration.set_mode(zxdg_toplevel_decoration_v1::Mode::ClientSide);
+        decoration
+    });
+    surface.commit();
+    (surface, xdg_surface, toplevel, decoration)
+}
+
 pub struct WaylandWindow {
     conn: Connection,
     queue: EventQueue<WlState>,
@@ -846,9 +874,13 @@ pub struct WaylandWindow {
     read_guard: Option<ReadEventsGuard>,
     width: u16,
     height: u16,
-    surface: wl_surface::WlSurface,
-    xdg_surface: xdg_surface::XdgSurface,
-    toplevel: xdg_toplevel::XdgToplevel,
+    compositor: wl_compositor::WlCompositor,
+    wm_base: xdg_wm_base::XdgWmBase,
+    decoration_manager: Option<zxdg_decoration_manager_v1::ZxdgDecorationManagerV1>,
+    /// Absents tant que la fenêtre est masquée dans la zone de notification.
+    surface: Option<wl_surface::WlSurface>,
+    xdg_surface: Option<xdg_surface::XdgSurface>,
+    toplevel: Option<xdg_toplevel::XdgToplevel>,
     shm: wl_shm::WlShm,
     seat: Option<wl_seat::WlSeat>,
     #[allow(dead_code)]
@@ -882,18 +914,8 @@ impl WaylandWindow {
         let decoration_manager: Option<zxdg_decoration_manager_v1::ZxdgDecorationManagerV1> =
             globals.bind(&qh, 1..=1, ()).ok();
 
-        let surface = compositor.create_surface(&qh, ());
-        let xdg_surface = wm_base.get_xdg_surface(&surface, &qh, ());
-        let toplevel = xdg_surface.get_toplevel(&qh, ());
-        toplevel.set_title("Quark".to_string());
-        toplevel.set_app_id("quark-native".to_string());
-        toplevel.set_min_size(i32::from(MIN_WIDTH), i32::from(MIN_HEIGHT));
-        let decoration = decoration_manager.map(|manager| {
-            let decoration = manager.get_toplevel_decoration(&toplevel, &qh, ());
-            decoration.set_mode(zxdg_toplevel_decoration_v1::Mode::ClientSide);
-            decoration
-        });
-        surface.commit();
+        let (surface, xdg_surface, toplevel, decoration) =
+            create_toplevel(&compositor, &wm_base, decoration_manager.as_ref(), &qh);
 
         let mut wl = WlState::new();
         let mut guard = 0u32;
@@ -920,9 +942,12 @@ impl WaylandWindow {
             read_guard: None,
             width,
             height,
-            surface,
-            xdg_surface,
-            toplevel,
+            compositor,
+            wm_base,
+            decoration_manager,
+            surface: Some(surface),
+            xdg_surface: Some(xdg_surface),
+            toplevel: Some(toplevel),
             shm,
             seat,
             decoration,
@@ -989,7 +1014,8 @@ impl WaylandWindow {
         if self.wl.close {
             self.close_requested = true;
         }
-        if self.wl.width != self.width || self.wl.height != self.height {
+        if self.surface.is_some() && (self.wl.width != self.width || self.wl.height != self.height)
+        {
             self.width = self.wl.width;
             self.height = self.wl.height;
             dirty = true;
@@ -1012,14 +1038,16 @@ impl WaylandWindow {
         }
         if let Some(serial) = self.wl.start_move.take()
             && let Some(seat) = &self.seat
+            && let Some(toplevel) = &self.toplevel
         {
-            self.toplevel._move(seat, serial);
+            toplevel._move(seat, serial);
             dirty = true;
         }
         if let Some((serial, edge)) = self.wl.start_resize.take()
             && let Some(seat) = &self.seat
+            && let Some(toplevel) = &self.toplevel
         {
-            self.toplevel.resize(seat, serial, edge);
+            toplevel.resize(seat, serial, edge);
             dirty = true;
         }
 
@@ -1111,6 +1139,10 @@ impl WaylandWindow {
     pub fn present(&mut self, pixels: &[u8]) -> Result<(), String> {
         let width = i32::from(self.width);
         let height = i32::from(self.height);
+        let (Some(surface), Some(xdg_surface)) = (self.surface.clone(), self.xdg_surface.clone())
+        else {
+            return Ok(());
+        };
         if width <= 0 || height <= 0 {
             return Ok(());
         }
@@ -1146,10 +1178,10 @@ impl WaylandWindow {
             }
             buffer.busy = true;
         }
-        self.xdg_surface.set_window_geometry(0, 0, width, height);
-        self.surface.attach(Some(&self.buffers[index].buffer), 0, 0);
-        self.surface.damage_buffer(0, 0, width, height);
-        self.surface.commit();
+        xdg_surface.set_window_geometry(0, 0, width, height);
+        surface.attach(Some(&self.buffers[index].buffer), 0, 0);
+        surface.damage_buffer(0, 0, width, height);
+        surface.commit();
         self.queue
             .flush()
             .map_err(|error| wayland_err("vidage", error))?;
@@ -1161,22 +1193,104 @@ impl WaylandWindow {
     pub fn apply_cursor(&mut self, _cursor: Cursor) {}
 
     pub fn minimize(&mut self) {
-        self.toplevel.set_minimized();
-        let _ = self.queue.flush();
+        if let Some(toplevel) = &self.toplevel {
+            toplevel.set_minimized();
+            let _ = self.queue.flush();
+        }
     }
 
     pub fn request_close(&mut self) {
         self.close_requested = true;
     }
 
+    /// Consomme une demande de fermeture (croix de la fenêtre).
+    pub fn clear_close_request(&mut self) {
+        self.close_requested = false;
+        self.wl.close = false;
+    }
+
+    /// Détruit la surface de haut niveau : la fenêtre disparaît de l'écran
+    /// mais la connexion, le clavier et les tampons restent prêts.
+    pub fn hide(&mut self) -> Result<(), String> {
+        let Some(surface) = self.surface.take() else {
+            return Ok(());
+        };
+        // Destruction dans l'ordre inverse de la création.
+        if let Some(decoration) = self.decoration.take() {
+            decoration.destroy();
+        }
+        if let Some(toplevel) = self.toplevel.take() {
+            toplevel.destroy();
+        }
+        if let Some(xdg_surface) = self.xdg_surface.take() {
+            xdg_surface.destroy();
+        }
+        surface.destroy();
+        for buffer in &mut self.buffers {
+            buffer.busy = false;
+        }
+        self.wl.configured = false;
+        self.wl.close = false;
+        self.wl.start_move = None;
+        self.wl.start_resize = None;
+        self.close_requested = false;
+        self.queue
+            .flush()
+            .map_err(|error| wayland_err("vidage", error))?;
+        Ok(())
+    }
+
+    /// Recrée la surface de haut niveau et attend la configuration du
+    /// compositeur avant de réafficher.
+    pub fn show(&mut self) -> Result<(), String> {
+        if self.surface.is_some() {
+            return Ok(());
+        }
+        let (surface, xdg_surface, toplevel, decoration) = create_toplevel(
+            &self.compositor,
+            &self.wm_base,
+            self.decoration_manager.as_ref(),
+            &self.qh,
+        );
+        self.surface = Some(surface);
+        self.xdg_surface = Some(xdg_surface);
+        self.toplevel = Some(toplevel);
+        self.decoration = decoration;
+        self.wl.configured = false;
+        self.wl.close = false;
+        self.wl.maximized = false;
+        self.wl.fullscreen = false;
+        let mut guard = 0u32;
+        while !self.wl.configured && !self.wl.close {
+            self.queue
+                .blocking_dispatch(&mut self.wl)
+                .map_err(|error| wayland_err("configuration", error))?;
+            guard += 1;
+            if guard > 10_000 {
+                return Err("Wayland : le compositeur n'a pas configuré la fenêtre".to_string());
+            }
+        }
+        self.wl.close = false;
+        self.close_requested = false;
+        self.width = self.wl.width.max(MIN_WIDTH);
+        self.height = self.wl.height.max(MIN_HEIGHT);
+        self.queue
+            .flush()
+            .map_err(|error| wayland_err("vidage", error))?;
+        Ok(())
+    }
+
     pub fn toggle_maximize(&mut self) {
+        let Some(toplevel) = &self.toplevel else {
+            return;
+        };
         if self.wl.maximized || self.wl.fullscreen {
-            self.toplevel.unset_maximized();
+            toplevel.unset_maximized();
             if self.wl.fullscreen {
-                self.toplevel.unset_fullscreen();
+                toplevel.unset_fullscreen();
             }
         } else {
-            self.toplevel.set_maximized();
+            toplevel.set_maximized();
         }
         let _ = self.queue.flush();
     }

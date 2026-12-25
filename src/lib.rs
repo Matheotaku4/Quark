@@ -11,6 +11,7 @@ pub mod backups;
 pub mod config;
 pub mod diagnostics;
 pub mod disk;
+pub mod download_queue;
 pub mod extensions;
 pub mod fps;
 pub mod game_search;

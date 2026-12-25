@@ -10,12 +10,17 @@ use crate::extra_providers::{
 };
 use crate::i18n::{tf, tr};
 use quark::config;
+use quark::download_queue::{
+    CancelOutcome, DownloadQueue, FinishOutcome, PauseOutcome, QueueEntry, QueueState,
+    RESTART_PUMP_MS,
+};
 use quark::gog_saves;
 use quark::providers::{
     cloud_saves, covers,
     model::{InstallState, Provider, ProviderGame, ProviderGameKey},
 };
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 impl App {
     // -----------------------------------------------------------------------
@@ -182,126 +187,313 @@ impl App {
             self.toast(tr("toast.error"), true);
             return;
         };
-        let request = ProviderInstallRequest {
-            key: key.clone(),
-            record,
-            settings: self.library.settings.clone(),
+        let entry = QueueEntry {
+            provider: key.provider,
+            product_id: key.product_id.clone(),
+            title: record.title.clone(),
             destination,
+            steam_app_id: (key.provider == Provider::Steam)
+                .then(|| key.product_id.parse::<u32>().ok())
+                .flatten(),
             update,
             repair,
             language,
             dlcs,
+            priority: 0,
+            state: QueueState::Queued,
+            error: String::new(),
+            added_at: config::now_ts(),
+            started_at: None,
         };
-        if self.provider_queue_paused {
-            self.provider_queue_paused = false;
+        self.provider_queue.enqueue(entry);
+        let Some(stored) = self.provider_queue.get(key.provider, &key.product_id) else {
+            self.toast(tr("toast.error"), true);
+            return;
+        };
+        let active = stored.is_active();
+        if !active {
+            self.set_record_state(&key, InstallState::Queued);
         }
-        self.provider_queue.push(request);
-        self.set_record_state(
-            &key,
-            if repair {
-                InstallState::Repairing
-            } else if update {
-                InstallState::Updating
+        self.save_download_queue();
+        self.toast(
+            tr(if repair {
+                "pv.repairQueued"
             } else {
-                InstallState::Queued
-            },
+                "pv.queuedToast"
+            }),
+            false,
         );
         self.pump_provider_queue();
     }
 
-    /// Démarre la demande suivante si aucun téléchargement n'est actif.
-    pub fn pump_provider_queue(&mut self) {
-        if self.provider_queue_paused || !self.provider_active.is_empty() {
+    fn save_download_queue(&mut self) {
+        if self.demo {
             return;
         }
-        if self.provider_queue.is_empty() {
+        if let Err(error) = self.provider_queue.save() {
+            if !self.queue_save_failed {
+                self.queue_save_failed = true;
+                self.toast(format!("{} : {error}", tr("toast.error")), true);
+            }
+        } else {
+            self.queue_save_failed = false;
+        }
+    }
+
+    /// Charge la file persistante au démarrage et remet en attente les entrées
+    /// restées actives après une fermeture brutale.
+    pub fn load_download_queue(&mut self) {
+        if self.demo {
             return;
         }
-        let request = self.provider_queue.remove(0);
-        let job_key = extra_providers::install_job_key(&request.key);
-        self.provider_active = job_key.clone();
-        self.provider_progress.insert(
-            job_key,
-            ProviderInstallProgress {
-                key: extra_providers::install_job_key(&request.key),
-                provider: request.key.provider,
-                product_id: request.key.product_id.clone(),
-                state: "installing".to_string(),
-                title: request.record.title.clone(),
-                percent: Some(0.0),
-                stage: String::new(),
-                speed: None,
-                eta: None,
-                written: None,
-                total: None,
-            },
-        );
-        self.set_record_state(
-            &request.key,
-            if request.repair {
-                InstallState::Repairing
-            } else if request.update {
-                InstallState::Updating
-            } else {
-                InstallState::Installing
-            },
-        );
-        self.jobs.provider_install(request);
-    }
-
-    pub fn pause_provider_queue(&mut self) {
-        self.provider_queue_paused = true;
-    }
-
-    pub fn resume_provider_queue(&mut self) {
-        self.provider_queue_paused = false;
-        self.pump_provider_queue();
-    }
-
-    pub fn clear_finished_queue(&mut self) {
-        self.provider_queue_open = false;
-    }
-
-    /// Retire une demande encore en attente (pas le téléchargement actif).
-    pub fn remove_queued_provider(&mut self, key: &ProviderGameKey) {
-        let before = self.provider_queue.len();
-        self.provider_queue.retain(|request| &request.key != key);
-        if self.provider_queue.len() == before {
-            return;
+        let mut queue = DownloadQueue::load();
+        let rewritten = queue.resume_after_restart();
+        self.provider_queue = queue;
+        self.sync_provider_queue_records();
+        let has_queued = self
+            .provider_queue
+            .entries()
+            .iter()
+            .any(|entry| entry.state == QueueState::Queued);
+        if has_queued {
+            self.provider_pump_at = Some(Instant::now() + Duration::from_millis(RESTART_PUMP_MS));
         }
-        let job_key = extra_providers::install_job_key(key);
-        if self
-            .provider_progress
-            .get(&job_key)
-            .is_some_and(|p| p.state == "installing")
+        if rewritten {
+            self.save_download_queue();
+        }
+    }
+
+    /// Aligne l'état affiché des fiches de boutique sur la file chargée.
+    pub fn sync_provider_queue_records(&mut self) {
+        let entries = self.provider_queue.entries().to_vec();
+        let mut changed = false;
+        for entry in entries {
+            let Some(record) = self
+                .library
+                .provider_library
+                .games
+                .iter_mut()
+                .find(|record| {
+                    record.key.provider == entry.provider
+                        && record.key.product_id == entry.product_id
+                })
+            else {
+                continue;
+            };
+            let installed = record.install_path.as_deref().is_some_and(Path::is_dir);
+            let target = match entry.state {
+                QueueState::Queued => InstallState::Queued,
+                QueueState::Running | QueueState::Pausing => InstallState::Installing,
+                QueueState::Paused => {
+                    if installed {
+                        InstallState::Installed
+                    } else {
+                        InstallState::NotInstalled
+                    }
+                }
+                QueueState::Failed => {
+                    if installed {
+                        InstallState::Installed
+                    } else {
+                        InstallState::Failed
+                    }
+                }
+                QueueState::Done => {
+                    if installed {
+                        InstallState::Installed
+                    } else {
+                        record.install_state
+                    }
+                }
+            };
+            if record.install_state != target {
+                record.install_state = target;
+                changed = true;
+            }
+        }
+        if changed {
+            self.mark_dirty();
+        }
+    }
+
+    /// Démarre la file une fois le délai de reprise écoulé (appelé par `tick`).
+    pub fn queue_tick(&mut self) {
+        if let Some(due) = self.provider_pump_at
+            && Instant::now() >= due
         {
-            self.provider_progress.remove(&job_key);
+            self.provider_pump_at = None;
+            self.pump_provider_queue();
         }
-        let installed = self
-            .provider_record(key)
-            .is_some_and(|record| record.install_path.as_deref().is_some_and(Path::is_dir));
-        self.set_record_state(
-            key,
-            if installed {
-                InstallState::Installed
-            } else {
-                InstallState::NotInstalled
-            },
-        );
+    }
+
+    fn provider_installed(&self, key: &ProviderGameKey) -> bool {
+        self.provider_record(key)
+            .is_some_and(|record| record.install_path.as_deref().is_some_and(Path::is_dir))
+    }
+
+    /// Démarre la demande la plus prioritaire si aucun téléchargement n'est
+    /// actif. La demande d'installation est reconstruite depuis la fiche et les
+    /// réglages courants.
+    pub fn pump_provider_queue(&mut self) {
+        if !self.provider_active.is_empty() || self.provider_queue.is_busy() {
+            return;
+        }
+        loop {
+            let Some(entry) = self.provider_queue.start_next(config::now_ts()) else {
+                return;
+            };
+            self.provider_pump_at = None;
+            let key = ProviderGameKey {
+                provider: entry.provider,
+                product_id: entry.product_id.clone(),
+            };
+            let Some(record) = self.provider_record(&key) else {
+                self.provider_queue.finish(
+                    entry.provider,
+                    &entry.product_id,
+                    Err(tr("pv.installFailed").to_string()),
+                );
+                self.save_download_queue();
+                continue;
+            };
+            let request = ProviderInstallRequest {
+                key: key.clone(),
+                record: record.clone(),
+                settings: self.library.settings.clone(),
+                destination: entry.destination.clone(),
+                update: entry.update,
+                repair: entry.repair,
+                language: entry.language.clone(),
+                dlcs: entry.dlcs.clone(),
+            };
+            let job_key = extra_providers::install_job_key(&key);
+            self.provider_active = job_key.clone();
+            self.provider_progress.insert(
+                job_key.clone(),
+                ProviderInstallProgress {
+                    key: job_key,
+                    provider: entry.provider,
+                    product_id: entry.product_id.clone(),
+                    state: "installing".to_string(),
+                    title: record.title.clone(),
+                    percent: Some(0.0),
+                    stage: String::new(),
+                    speed: None,
+                    eta: None,
+                    written: None,
+                    total: None,
+                },
+            );
+            self.set_record_state(
+                &key,
+                if entry.repair {
+                    InstallState::Repairing
+                } else if entry.update {
+                    InstallState::Updating
+                } else {
+                    InstallState::Installing
+                },
+            );
+            self.save_download_queue();
+            self.jobs.provider_install(request);
+            return;
+        }
+    }
+
+    /// Pause par entrée : un téléchargement actif est annulé puis rangé en
+    /// pause à sa fin ; une entrée en attente ou en échec passe en pause.
+    pub fn pause_provider_entry(&mut self, key: &ProviderGameKey) {
+        match self.provider_queue.pause(key.provider, &key.product_id) {
+            PauseOutcome::CancelRunning => {
+                self.save_download_queue();
+                self.jobs.provider_cancel(key.clone());
+            }
+            PauseOutcome::Paused => {
+                self.save_download_queue();
+                let installed = self.provider_installed(key);
+                self.set_record_state(
+                    key,
+                    if installed {
+                        InstallState::Installed
+                    } else {
+                        InstallState::NotInstalled
+                    },
+                );
+                let _ = self.save_now();
+            }
+            PauseOutcome::Unchanged => {}
+        }
+    }
+
+    /// Reprend une entrée en pause ou réessaie une entrée en échec.
+    pub fn resume_provider_entry(&mut self, key: &ProviderGameKey) {
+        if !self.provider_queue.resume(key.provider, &key.product_id) {
+            return;
+        }
+        self.set_record_state(key, InstallState::Queued);
+        self.save_download_queue();
+        self.pump_provider_queue();
+    }
+
+    /// Change la priorité d'une entrée (-10 à 10) et relance la file si elle
+    /// était libre.
+    pub fn bump_provider_priority(&mut self, key: &ProviderGameKey, delta: i32) {
+        if self
+            .provider_queue
+            .bump(key.provider, &key.product_id, delta)
+            .is_some()
+        {
+            self.save_download_queue();
+            self.provider_pump_at = None;
+            self.pump_provider_queue();
+        }
+    }
+
+    /// Ferme uniquement la ligne terminée demandée.
+    pub fn dismiss_provider_entry(&mut self, key: &ProviderGameKey) {
+        if self.provider_queue.dismiss(key.provider, &key.product_id) {
+            self.save_download_queue();
+        }
+    }
+
+    /// Efface toutes les lignes terminées.
+    pub fn clear_finished_queue(&mut self) {
+        if self.provider_queue.clear_done() {
+            self.save_download_queue();
+        }
     }
 
     /// Annule le téléchargement actif ou retire la demande en attente.
     pub fn cancel_provider_install(&mut self, key: &ProviderGameKey) {
-        if self.demo {
-            self.toast(tr("toast.demoDisabled"), false);
-            return;
-        }
-        let job_key = extra_providers::install_job_key(key);
-        if self.provider_active == job_key {
-            self.jobs.provider_cancel(key.clone());
-        } else {
-            self.remove_queued_provider(key);
-            self.toast(tr("pv.cancelled"), false);
+        match self.provider_queue.cancel(key.provider, &key.product_id) {
+            CancelOutcome::CancelledRunning => {
+                self.save_download_queue();
+                self.jobs.provider_cancel(key.clone());
+            }
+            CancelOutcome::Removed => {
+                self.save_download_queue();
+                let installed = self.provider_installed(key);
+                self.set_record_state(
+                    key,
+                    if installed {
+                        InstallState::Installed
+                    } else {
+                        InstallState::NotInstalled
+                    },
+                );
+                let _ = self.save_now();
+                self.toast(tr("pv.cancelled"), false);
+            }
+            CancelOutcome::Missing => {
+                if self.demo {
+                    self.toast(tr("toast.demoDisabled"), false);
+                    return;
+                }
+                let job_key = extra_providers::install_job_key(key);
+                if self.provider_active == job_key {
+                    self.jobs.provider_cancel(key.clone());
+                }
+            }
         }
     }
 
@@ -326,7 +518,10 @@ impl App {
                 .is_some_and(|game| {
                     matches!(
                         game.install_state,
-                        InstallState::Installing | InstallState::Updating | InstallState::Repairing
+                        InstallState::Queued
+                            | InstallState::Installing
+                            | InstallState::Updating
+                            | InstallState::Repairing
                     )
                 });
         if record.install_state == InstallState::Installed {
@@ -336,10 +531,6 @@ impl App {
             return;
         }
         if busy {
-            if let Some(record) = self.provider_record(key) {
-                self.provider_queue_open = true;
-                let _ = record;
-            }
             return;
         }
         if record.key.provider == Provider::Steam {
@@ -456,6 +647,69 @@ impl App {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn on_provider_install_ok(
+        &mut self,
+        key: &ProviderGameKey,
+        title: String,
+        repair: bool,
+        update: bool,
+        record: ProviderGame,
+        note: Option<String>,
+        steam_app_id: Option<u32>,
+    ) {
+        self.replace_provider_record(record);
+        let linked = extra_providers::adopt_provider_game(&mut self.library, key);
+        match linked {
+            Ok(game_id) => {
+                // Comme Tauri : après une installation réussie (pas une
+                // réparation), l'AppID Steam choisi pour l'entrée est lié à
+                // la fiche Quark adoptée, puis la fiche Steam est chargée.
+                let mut linked_app = None;
+                if !repair
+                    && let Some(app_id) = steam_app_id
+                    && let Some(game) = self.library.get_mut(&game_id)
+                    && game.steam_app_id != Some(app_id)
+                {
+                    game.steam_app_id = Some(app_id);
+                    linked_app = Some(app_id);
+                }
+                self.mark_dirty();
+                let _ = self.save_now();
+                if let Some(app_id) = linked_app
+                    && let Some(game) = self.library.get(&game_id).cloned()
+                {
+                    self.jobs.game_link_steam(
+                        game_id.clone(),
+                        game,
+                        app_id,
+                        self.library.settings.clone(),
+                    );
+                }
+                let message = tf(
+                    if repair {
+                        "pv.repairDone"
+                    } else if update {
+                        "pv.updateDone"
+                    } else {
+                        "pv.installDone"
+                    },
+                    &[("name", &title)],
+                );
+                self.toast(message, false);
+                if let Some(note) = note {
+                    self.toast(note, false);
+                }
+                extra_cloud::sync_after_install(&self.jobs, &self.library, &game_id);
+            }
+            Err(error) => {
+                self.mark_dirty();
+                let _ = self.save_now();
+                self.toast(format!("{} : {error}", tr("toast.error")), true);
+            }
+        }
+    }
+
     pub fn on_provider_event(&mut self, event: ProviderEvent) {
         match event {
             ProviderEvent::InstallInfo { key, result } => {
@@ -492,58 +746,74 @@ impl App {
                 if self.provider_active == job_key {
                     self.provider_active.clear();
                 }
+                let steam_app_id = self
+                    .provider_queue
+                    .get(key.provider, &key.product_id)
+                    .and_then(|entry| entry.steam_app_id);
+                let outcome = self.provider_queue.finish(
+                    key.provider,
+                    &key.product_id,
+                    result.as_ref().map(|_| ()).map_err(|error| error.clone()),
+                );
                 match result {
                     Ok(ProviderInstallOutcome { record, note }) => {
-                        self.replace_provider_record(record);
-                        let linked = extra_providers::adopt_provider_game(&mut self.library, &key);
-                        match linked {
-                            Ok(game_id) => {
-                                self.mark_dirty();
-                                let _ = self.save_now();
-                                let message = tf(
-                                    if repair {
-                                        "pv.repairDone"
-                                    } else if update {
-                                        "pv.updateDone"
-                                    } else {
-                                        "pv.installDone"
-                                    },
-                                    &[("name", &title)],
-                                );
-                                self.toast(message, false);
-                                if let Some(note) = note {
-                                    self.toast(note, false);
-                                }
-                                extra_cloud::sync_after_install(
-                                    &self.jobs,
-                                    &self.library,
-                                    &game_id,
-                                );
-                            }
-                            Err(error) => {
-                                self.mark_dirty();
-                                let _ = self.save_now();
-                                self.toast(format!("{} : {error}", tr("toast.error")), true);
-                            }
+                        self.on_provider_install_ok(
+                            &key,
+                            title,
+                            repair,
+                            update,
+                            record,
+                            note,
+                            steam_app_id,
+                        );
+                        if outcome.is_some() {
+                            self.save_download_queue();
                         }
                     }
                     Err(error) => {
-                        let installed = self.provider_record(&key).is_some_and(|record| {
-                            record.install_path.as_deref().is_some_and(Path::is_dir)
-                        });
-                        self.set_record_state(
-                            &key,
-                            if installed {
-                                InstallState::Installed
-                            } else {
-                                InstallState::Failed
-                            },
-                        );
-                        let _ = self.save_now();
-                        if error.contains("déjà en cours") && !self.provider_queue.is_empty() {
-                            self.toast(error, true);
-                        } else {
-                            self.toast(format!("{} : {error}", tr("toast.error")), true);
+                        let installed = self.provider_installed(&key);
+                        match outcome {
+                            Some(FinishOutcome::Paused) => {
+                                // Pause demandée : pas d'erreur, la fiche revient à
+                                // son état réel.
+                                self.set_record_state(
+                                    &key,
+                                    if installed {
+                                        InstallState::Installed
+                                    } else {
+                                        InstallState::NotInstalled
+                                    },
+                                );
+                                let _ = self.save_now();
+                                self.save_download_queue();
+                            }
+                            Some(FinishOutcome::Failed) => {
+                                self.set_record_state(
+                                    &key,
+                                    if installed {
+                                        InstallState::Installed
+                                    } else {
+                                        InstallState::Failed
+                                    },
+                                );
+                                let _ = self.save_now();
+                                self.toast(format!("{} : {error}", tr("toast.error")), true);
+                                self.save_download_queue();
+                            }
+                            _ => {
+                                // Entrée retirée pendant le téléchargement
+                                // (annulation) : remettre la fiche dans son état
+                                // réel, sans message d'erreur.
+                                self.set_record_state(
+                                    &key,
+                                    if installed {
+                                        InstallState::Installed
+                                    } else {
+                                        InstallState::NotInstalled
+                                    },
+                                );
+                                let _ = self.save_now();
+                            }
                         }
                     }
                 }
@@ -1055,5 +1325,536 @@ impl App {
         let _ = self.save_now();
         self.modal = None;
         self.toast(tr("toast.saved"), false);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::backend::{BackendEvent, Jobs};
+    use std::sync::Arc;
+    use std::sync::mpsc::{self, Receiver};
+
+    fn app_for_tests() -> (App, Receiver<BackendEvent>) {
+        let (tx, rx) = mpsc::channel();
+        let jobs = Jobs::new(tx, Arc::new(|| {}), true);
+        (App::new(true, false, jobs), rx)
+    }
+
+    fn provider_events(rx: &Receiver<BackendEvent>) -> Vec<ProviderEvent> {
+        let mut events = Vec::new();
+        while let Ok(event) = rx.try_recv() {
+            if let BackendEvent::Extra(boxed) = event
+                && let Ok(provider) = boxed.downcast::<ProviderEvent>()
+            {
+                events.push(*provider);
+            }
+        }
+        events
+    }
+
+    fn key_of(provider: Provider, id: &str) -> ProviderGameKey {
+        ProviderGameKey {
+            provider,
+            product_id: id.to_string(),
+        }
+    }
+
+    fn install_done(events: &[ProviderEvent], key: &ProviderGameKey) -> bool {
+        events
+            .iter()
+            .any(|event| matches!(event, ProviderEvent::InstallDone { key: k, .. } if k == key))
+    }
+
+    fn done_event(
+        key: &ProviderGameKey,
+        title: &str,
+        update: bool,
+        result: Result<ProviderInstallOutcome, String>,
+    ) -> ProviderEvent {
+        ProviderEvent::InstallDone {
+            key: key.clone(),
+            title: title.to_string(),
+            repair: false,
+            update,
+            result,
+        }
+    }
+
+    #[test]
+    fn file_pause_reprise_priorite_et_reessai() {
+        let (mut app, rx) = app_for_tests();
+        let k1 = key_of(Provider::Epic, "demo-9");
+        let k2 = key_of(Provider::Gog, "demo-10");
+        let k3 = key_of(Provider::Itch, "demo-11");
+        for key in [&k1, &k2, &k3] {
+            assert_eq!(
+                app.provider_record(key).unwrap().install_state,
+                InstallState::NotInstalled
+            );
+        }
+
+        // 1. Premier ajout : démarre tout de suite.
+        app.enqueue_provider_action(k1.clone(), false, false, None, None, None);
+        assert_eq!(
+            app.provider_queue.state(k1.provider, &k1.product_id),
+            Some(QueueState::Running)
+        );
+        assert_eq!(app.provider_active, extra_providers::install_job_key(&k1));
+        assert_eq!(
+            app.provider_record(&k1).unwrap().install_state,
+            InstallState::Installing
+        );
+        assert!(install_done(&provider_events(&rx), &k1));
+
+        // 2. Deux autres demandes attendent ; la priorité décide de l'ordre.
+        app.enqueue_provider_action(k2.clone(), false, false, None, None, None);
+        app.enqueue_provider_action(k3.clone(), true, false, None, None, None);
+        assert_eq!(
+            app.provider_queue.state(k2.provider, &k2.product_id),
+            Some(QueueState::Queued)
+        );
+        assert_eq!(
+            app.provider_queue.state(k3.provider, &k3.product_id),
+            Some(QueueState::Queued)
+        );
+        assert!(provider_events(&rx).is_empty());
+        // Une demande en attente est « occupée » : pas de nouvelle boîte.
+        assert!(app.modal.is_none());
+        app.provider_primary_action(&k2);
+        assert!(app.modal.is_none());
+        app.bump_provider_priority(&k3, 5);
+        assert_eq!(
+            app.provider_queue
+                .get(Provider::Itch, "demo-11")
+                .unwrap()
+                .priority,
+            5
+        );
+
+        // 3. Pause d'une entrée en attente, puis reprise.
+        app.pause_provider_entry(&k2);
+        assert_eq!(
+            app.provider_queue.state(k2.provider, &k2.product_id),
+            Some(QueueState::Paused)
+        );
+        assert_eq!(
+            app.provider_record(&k2).unwrap().install_state,
+            InstallState::NotInstalled
+        );
+        app.resume_provider_entry(&k2);
+        assert_eq!(
+            app.provider_queue.state(k2.provider, &k2.product_id),
+            Some(QueueState::Queued)
+        );
+        assert_eq!(
+            app.provider_record(&k2).unwrap().install_state,
+            InstallState::Queued
+        );
+
+        // 4. Pause de l'entrée active : annulation demandée, la file attend.
+        app.pause_provider_entry(&k1);
+        assert_eq!(
+            app.provider_queue.state(k1.provider, &k1.product_id),
+            Some(QueueState::Pausing)
+        );
+        let events = provider_events(&rx);
+        assert!(
+            events
+                .iter()
+                .any(|event| matches!(event, ProviderEvent::Cancelled { key, .. } if key == &k1))
+        );
+        assert_eq!(
+            app.provider_record(&k1).unwrap().install_state,
+            InstallState::Installing
+        );
+        app.pause_provider_entry(&k1);
+        assert_eq!(
+            app.provider_queue.state(k1.provider, &k1.product_id),
+            Some(QueueState::Pausing)
+        );
+
+        // 5. Fin de l'annulation : pause sans erreur, la plus prioritaire part.
+        app.on_provider_event(done_event(
+            &k1,
+            "Hollow Knight",
+            false,
+            Err("annulé".into()),
+        ));
+        assert_eq!(
+            app.provider_queue.state(k1.provider, &k1.product_id),
+            Some(QueueState::Paused)
+        );
+        assert!(
+            app.provider_queue
+                .get(k1.provider, &k1.product_id)
+                .unwrap()
+                .error
+                .is_empty()
+        );
+        assert_eq!(
+            app.provider_record(&k1).unwrap().install_state,
+            InstallState::NotInstalled
+        );
+        assert_eq!(app.provider_active, extra_providers::install_job_key(&k3));
+        assert_eq!(
+            app.provider_queue.state(k3.provider, &k3.product_id),
+            Some(QueueState::Running)
+        );
+        assert_eq!(
+            app.provider_queue.state(k2.provider, &k2.product_id),
+            Some(QueueState::Queued)
+        );
+        assert!(install_done(&provider_events(&rx), &k3));
+
+        // 6. Échec de k3 : erreur gardée, k2 démarre, k3 peut être réessayé.
+        app.on_provider_event(done_event(&k3, "Celeste", true, Err("réseau coupé".into())));
+        assert_eq!(
+            app.provider_queue.state(k3.provider, &k3.product_id),
+            Some(QueueState::Failed)
+        );
+        assert_eq!(
+            app.provider_queue
+                .get(k3.provider, &k3.product_id)
+                .unwrap()
+                .error,
+            "réseau coupé"
+        );
+        assert_eq!(
+            app.provider_record(&k3).unwrap().install_state,
+            InstallState::Failed
+        );
+        assert_eq!(app.provider_active, extra_providers::install_job_key(&k2));
+        assert_eq!(
+            app.provider_queue.state(k2.provider, &k2.product_id),
+            Some(QueueState::Running)
+        );
+        assert!(install_done(&provider_events(&rx), &k2));
+        app.resume_provider_entry(&k3);
+        assert_eq!(
+            app.provider_queue.state(k3.provider, &k3.product_id),
+            Some(QueueState::Queued)
+        );
+        assert_eq!(
+            app.provider_record(&k3).unwrap().install_state,
+            InstallState::Queued
+        );
+        assert!(
+            app.provider_queue
+                .get(k3.provider, &k3.product_id)
+                .unwrap()
+                .error
+                .is_empty()
+        );
+        // k2 tourne encore : k3 reste en attente.
+        assert_eq!(app.provider_active, extra_providers::install_job_key(&k2));
+
+        // 7. Fin réussie de k2 : ligne terminée, k3 retente.
+        let mut record = app.provider_record(&k2).unwrap();
+        record.install_state = InstallState::Installed;
+        let title = record.title.clone();
+        app.on_provider_event(done_event(
+            &k2,
+            &title,
+            false,
+            Ok(ProviderInstallOutcome { record, note: None }),
+        ));
+        assert_eq!(
+            app.provider_queue.state(k2.provider, &k2.product_id),
+            Some(QueueState::Done)
+        );
+        assert_eq!(
+            app.provider_queue.state(k3.provider, &k3.product_id),
+            Some(QueueState::Running)
+        );
+        assert_eq!(app.provider_active, extra_providers::install_job_key(&k3));
+        assert!(install_done(&provider_events(&rx), &k3));
+
+        // La ligne terminée se ferme seule ; les autres restent.
+        app.dismiss_provider_entry(&k2);
+        assert!(
+            app.provider_queue
+                .get(k2.provider, &k2.product_id)
+                .is_none()
+        );
+        assert_eq!(app.provider_queue.len(), 2);
+        app.dismiss_provider_entry(&k1);
+        assert!(
+            app.provider_queue
+                .get(k1.provider, &k1.product_id)
+                .is_some()
+        );
+
+        // 8. Fin réussie de k3 puis effacement des lignes terminées.
+        let mut record = app.provider_record(&k3).unwrap();
+        record.install_state = InstallState::Installed;
+        let title = record.title.clone();
+        app.on_provider_event(done_event(
+            &k3,
+            &title,
+            true,
+            Ok(ProviderInstallOutcome { record, note: None }),
+        ));
+        assert_eq!(
+            app.provider_queue.state(k3.provider, &k3.product_id),
+            Some(QueueState::Done)
+        );
+        assert_eq!(app.provider_active, "");
+        app.clear_finished_queue();
+        assert!(
+            app.provider_queue
+                .get(k3.provider, &k3.product_id)
+                .is_none()
+        );
+        assert_eq!(
+            app.provider_queue.state(k1.provider, &k1.product_id),
+            Some(QueueState::Paused)
+        );
+    }
+
+    #[test]
+    fn arret_brutal_reprise_differee_et_alignement_des_fiches() {
+        let (mut app, rx) = app_for_tests();
+        let k1 = key_of(Provider::Epic, "demo-9");
+        let k2 = key_of(Provider::Gog, "demo-10");
+        app.enqueue_provider_action(k1.clone(), false, false, None, None, None);
+        let _ = provider_events(&rx);
+        app.enqueue_provider_action(k2.clone(), false, false, None, None, None);
+        let _ = provider_events(&rx);
+
+        // Fermeture brutale : la file enregistrée garde k1 « running ».
+        let mut saved = app.provider_queue.clone();
+        assert!(saved.resume_after_restart());
+        assert_eq!(
+            saved.state(k1.provider, &k1.product_id),
+            Some(QueueState::Queued)
+        );
+        assert_eq!(
+            saved.state(k2.provider, &k2.product_id),
+            Some(QueueState::Queued)
+        );
+        assert!(
+            saved
+                .get(k1.provider, &k1.product_id)
+                .unwrap()
+                .started_at
+                .is_none()
+        );
+        assert!(!saved.resume_after_restart());
+
+        // Au redémarrage : fiches alignées et démarrage différé.
+        app.provider_queue = saved;
+        app.provider_active.clear();
+        app.sync_provider_queue_records();
+        assert_eq!(
+            app.provider_record(&k1).unwrap().install_state,
+            InstallState::Queued
+        );
+        assert_eq!(
+            app.provider_record(&k2).unwrap().install_state,
+            InstallState::Queued
+        );
+        app.provider_pump_at = Some(Instant::now() + Duration::from_millis(RESTART_PUMP_MS));
+        app.queue_tick();
+        assert!(app.provider_queue.active().is_none());
+        assert_eq!(app.provider_active, "");
+        assert!(provider_events(&rx).is_empty());
+
+        // Délai écoulé : la file reprend, l'ajout le plus ancien d'abord.
+        app.provider_pump_at = Some(Instant::now());
+        app.queue_tick();
+        assert!(app.provider_pump_at.is_none());
+        assert_eq!(
+            app.provider_queue.state(k1.provider, &k1.product_id),
+            Some(QueueState::Running)
+        );
+        assert_eq!(
+            app.provider_record(&k1).unwrap().install_state,
+            InstallState::Installing
+        );
+        assert!(install_done(&provider_events(&rx), &k1));
+    }
+
+    #[test]
+    fn annulation_et_evenements_tardifs() {
+        let (mut app, rx) = app_for_tests();
+        let k1 = key_of(Provider::Epic, "demo-9");
+        let k2 = key_of(Provider::Gog, "demo-10");
+        app.enqueue_provider_action(k1.clone(), false, false, None, None, None);
+        app.enqueue_provider_action(k2.clone(), false, false, None, None, None);
+        let _ = provider_events(&rx);
+
+        // Entrée en attente annulée : retirée, fiche remise à « non installé ».
+        app.cancel_provider_install(&k2);
+        assert!(
+            app.provider_queue
+                .get(k2.provider, &k2.product_id)
+                .is_none()
+        );
+        assert_eq!(
+            app.provider_record(&k2).unwrap().install_state,
+            InstallState::NotInstalled
+        );
+
+        // Entrée active annulée : retirée, annulation demandée.
+        app.cancel_provider_install(&k1);
+        assert!(app.provider_queue.is_empty());
+        let events = provider_events(&rx);
+        assert!(
+            events
+                .iter()
+                .any(|event| matches!(event, ProviderEvent::Cancelled { key, .. } if key == &k1))
+        );
+
+        // Fin tardive : la fiche est remise dans son état réel, sans relance.
+        app.on_provider_event(done_event(
+            &k1,
+            "Hollow Knight",
+            false,
+            Err("annulé".into()),
+        ));
+        assert_eq!(app.provider_active, "");
+        assert_eq!(
+            app.provider_record(&k1).unwrap().install_state,
+            InstallState::NotInstalled
+        );
+        assert!(app.provider_queue.is_empty());
+
+        // Annuler un actif libère la suite après la fin de l'annulation.
+        app.enqueue_provider_action(k1.clone(), false, false, None, None, None);
+        app.enqueue_provider_action(k2.clone(), false, false, None, None, None);
+        let _ = provider_events(&rx);
+        app.cancel_provider_install(&k1);
+        assert_eq!(app.provider_active, extra_providers::install_job_key(&k1));
+        app.on_provider_event(done_event(
+            &k1,
+            "Hollow Knight",
+            false,
+            Err("annulé".into()),
+        ));
+        assert_eq!(
+            app.provider_queue.state(k2.provider, &k2.product_id),
+            Some(QueueState::Running)
+        );
+        assert_eq!(app.provider_active, extra_providers::install_job_key(&k2));
+        assert!(install_done(&provider_events(&rx), &k2));
+    }
+
+    #[test]
+    fn entree_sans_fiche_et_operations_sans_effet() {
+        let (mut app, _rx) = app_for_tests();
+        let ghost = key_of(Provider::Gog, "inconnu");
+        app.provider_queue.enqueue(QueueEntry {
+            provider: ghost.provider,
+            product_id: ghost.product_id.clone(),
+            title: "Fantôme".to_string(),
+            destination: None,
+            steam_app_id: None,
+            update: false,
+            repair: false,
+            language: None,
+            dlcs: None,
+            priority: 0,
+            state: QueueState::Queued,
+            error: String::new(),
+            added_at: 1,
+            started_at: None,
+        });
+        app.pump_provider_queue();
+        let entry = app
+            .provider_queue
+            .get(ghost.provider, &ghost.product_id)
+            .unwrap();
+        assert_eq!(entry.state, QueueState::Failed);
+        assert!(!entry.error.is_empty());
+        assert_eq!(app.provider_active, "");
+
+        // Mettre en pause une entrée en échec puis la reprendre sans fiche :
+        // elle repart en attente et échoue de nouveau, sans paniquer.
+        app.pause_provider_entry(&ghost);
+        assert_eq!(
+            app.provider_queue.state(ghost.provider, &ghost.product_id),
+            Some(QueueState::Paused)
+        );
+        app.resume_provider_entry(&ghost);
+        assert_eq!(
+            app.provider_queue.state(ghost.provider, &ghost.product_id),
+            Some(QueueState::Failed)
+        );
+        app.bump_provider_priority(&ghost, 3);
+        assert_eq!(
+            app.provider_queue
+                .get(ghost.provider, &ghost.product_id)
+                .unwrap()
+                .priority,
+            3
+        );
+
+        // Fermer ou effacer une ligne en échec ne fait rien.
+        app.dismiss_provider_entry(&ghost);
+        app.clear_finished_queue();
+        assert!(
+            app.provider_queue
+                .get(ghost.provider, &ghost.product_id)
+                .is_some()
+        );
+
+        // Annuler la retire ; les opérations suivantes sont sans effet.
+        app.cancel_provider_install(&ghost);
+        assert!(
+            app.provider_queue
+                .get(ghost.provider, &ghost.product_id)
+                .is_none()
+        );
+        app.pause_provider_entry(&ghost);
+        app.resume_provider_entry(&ghost);
+        app.bump_provider_priority(&ghost, 3);
+        app.cancel_provider_install(&ghost);
+        app.dismiss_provider_entry(&ghost);
+        app.clear_finished_queue();
+        assert!(app.provider_queue.is_empty());
+    }
+
+    #[test]
+    fn installation_steam_lie_le_jeu_adopte() {
+        let (mut app, rx) = app_for_tests();
+        let key = key_of(Provider::Steam, "440");
+        app.library.provider_library.games.push(ProviderGame {
+            key: key.clone(),
+            title: "Steam Test".to_string(),
+            owned: true,
+            install_root: Some(PathBuf::from("/home/demo/Games/steam-test")),
+            install_path: Some(PathBuf::from("/home/demo/Games/steam-test")),
+            install_exe: Some(PathBuf::from("/home/demo/Games/steam-test/game.exe")),
+            install_state: InstallState::NotInstalled,
+            ..ProviderGame::default()
+        });
+        app.enqueue_provider_action(key.clone(), false, false, None, None, None);
+        assert_eq!(
+            app.provider_queue
+                .get(key.provider, &key.product_id)
+                .unwrap()
+                .steam_app_id,
+            Some(440)
+        );
+        let _ = provider_events(&rx);
+
+        let mut record = app.provider_record(&key).unwrap();
+        record.install_state = InstallState::Installed;
+        app.on_provider_event(done_event(
+            &key,
+            "Steam Test",
+            false,
+            Ok(ProviderInstallOutcome { record, note: None }),
+        ));
+        let game_id = app
+            .provider_record(&key)
+            .and_then(|record| record.quark_game_id.clone())
+            .expect("fiche Quark adoptée");
+        assert_eq!(
+            app.library.get(&game_id).unwrap().steam_app_id,
+            Some(440),
+            "l'AppID Steam de l'entrée est lié après l'installation"
+        );
     }
 }

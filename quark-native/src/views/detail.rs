@@ -2,25 +2,37 @@
 //! lancement, journal, actualités, sauvegardes).
 
 use super::{
-    PAD, card, cover_art, game_accent, icon, push_clip_round, restore_clip, section_title,
-    status_color, tracked_text,
+    card, cover_art, game_accent, icon, push_clip_round, restore_clip, section_title, tracked_text,
 };
 use crate::app::{
-    App, ConfirmAction, ConfirmState, GameTab, clock_secs, date_label, format_bytes,
-    game_hero_source, human_secs, open_external, open_folder_path, relative_time,
+    App, ConfirmAction, ConfirmState, GameTab, SettingsTab, View, clock_secs, date_label,
+    format_bytes, game_hero_source, human_secs, open_external, open_folder_path, relative_time,
 };
 use crate::extra_metadata;
 use crate::gfx::{Color, Rect};
 use crate::i18n::{tf, tr};
 use crate::icons::Icon;
 use crate::images::ArtVariant;
-use crate::text::Weight;
+use crate::text::{TextEngine, Weight};
 use crate::ui::{ButtonStyle, FieldStyle, Ui, display_args};
-use quark::config::{self, AssetKind, Game, GameStatus};
+use quark::config::{self, AssetKind, Game, ViewMode};
 use quark::ludusavi::BackupEntry;
 use quark::maintenance::{Check, CheckStatus};
 use quark::news::NewsItem;
 use quark::providers::model::Provider;
+
+/// Marges et tailles de la fiche, alignées sur l'ancienne version Tauri
+/// (`.gh` 400 px, `.gb` 44 px / 300 px / 34 px, onglets de 40 px).
+const DETAIL_PAD: f32 = 44.0;
+const ASIDE_W: f32 = 300.0;
+const ASIDE_GAP: f32 = 34.0;
+const TAB_H: f32 = 40.0;
+const TAB_GAP: f32 = 4.0;
+const SECTION_GAP: f32 = 26.0;
+const HEADING_H: f32 = 26.0;
+const HLTB_BLUE: Color = Color::rgb(46, 155, 255);
+const HLTB_YELLOW: Color = Color::rgb(255, 201, 77);
+const HLTB_GREEN: Color = Color::rgb(76, 208, 125);
 
 struct DetailSnap {
     verifying: bool,
@@ -67,9 +79,10 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
     };
     let theme = ui.theme.clone();
     let accent = game_accent(&game);
-    let hero_h = (area.h * 0.45)
-        .clamp(240.0, 400.0)
-        .min((area.h - 140.0).max(180.0));
+    let meta = meta_snap(app, &game_id);
+    let pad = if area.w >= 760.0 { DETAIL_PAD } else { 24.0 };
+    // Bannière de 400 px comme `.gh`, réduite seulement si la fenêtre est basse.
+    let hero_h = 400.0_f32.min((area.h - 200.0).max(220.0));
     let hero = Rect::new(area.x, area.y, area.w, hero_h);
 
     // -----------------------------------------------------------------------
@@ -108,50 +121,70 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
     );
     restore_clip(ui, clip_marker);
 
-    // Retour, en haut à gauche.
-    let back_label = tr("detail.back");
-    let back_w = 12.0 + 14.0 + 6.0 + ui.measure(back_label, 12.5, Weight::Medium) + 28.0;
-    let back = Rect::new(hero.x + 22.0, hero.y + 16.0, back_w, 32.0);
-    let back_hovered = ui.hovered(back);
-    ui.canvas.fill_round_rect(
-        back,
-        9.0,
-        if back_hovered {
-            Color::rgba(32, 32, 32, 215)
-        } else {
-            Color::rgba(13, 13, 13, 180)
-        },
-    );
-    ui.canvas.stroke_round_rect(
-        back.inset(0.5),
-        9.0,
-        1.0,
-        if back_hovered {
-            theme.accent
-        } else {
-            Color::rgba(255, 255, 255, 46)
-        },
-    );
-    icon(
-        ui,
-        Rect::new(back.x + 12.0, back.y + 9.0, 14.0, 14.0),
-        Icon::ChevronLeft,
-        Color::WHITE,
-    );
-    ui.text_left(
-        Rect::new(back.x + 32.0, back.y, back.w - 40.0, back.h),
-        0.0,
-        back_label,
-        12.5,
-        Weight::Medium,
-        Color::rgba(255, 255, 255, 220),
-    );
-    if ui.click_region("detail.back", back) {
-        app.close_detail();
-        return;
+    // Barre haute `.gh-top` : retour (grille seulement), badge ProtonDB, actions.
+    let left = hero.x + pad;
+    let right_edge = hero.right() - 24.0;
+    let top_y = hero.y + 16.0;
+    let mut top_x = left;
+    if app.library.settings.view == ViewMode::Grid {
+        let back_label = tr("detail.back");
+        let back_w = 12.0 + 14.0 + 6.0 + ui.measure(back_label, 12.5, Weight::Medium) + 28.0;
+        let back = Rect::new(top_x, top_y, back_w, 32.0);
+        let back_hovered = ui.hovered(back);
+        ui.canvas.fill_round_rect(
+            back,
+            9.0,
+            if back_hovered {
+                Color::rgba(32, 32, 32, 215)
+            } else {
+                Color::rgba(13, 13, 13, 180)
+            },
+        );
+        ui.canvas.stroke_round_rect(
+            back.inset(0.5),
+            9.0,
+            1.0,
+            if back_hovered {
+                theme.accent
+            } else {
+                Color::rgba(255, 255, 255, 46)
+            },
+        );
+        icon(
+            ui,
+            Rect::new(back.x + 12.0, back.y + 9.0, 14.0, 14.0),
+            Icon::ChevronLeft,
+            Color::WHITE,
+        );
+        ui.text_left(
+            Rect::new(back.x + 32.0, back.y, back.w - 40.0, back.h),
+            0.0,
+            back_label,
+            12.5,
+            Weight::Medium,
+            Color::rgba(255, 255, 255, 220),
+        );
+        if ui.click_region("detail.back", back) {
+            app.close_detail();
+            return;
+        }
+        top_x = back.right() + 10.0;
+    }
+    if let Some(protondb) = &meta.protondb {
+        let tier_color = Color::hex(&protondb.color);
+        let label = format!("{} · ProtonDB", protondb.tier).to_uppercase();
+        let badge_w = ui.measure(&label, 11.5, Weight::Bold) + 24.0;
+        let badge = Rect::new(top_x, top_y + 7.0, badge_w, 24.0);
+        ui.canvas
+            .fill_round_rect(badge, 12.0, tier_color.mix(Color::rgba(0, 0, 0, 204), 0.68));
+        ui.text_mid(badge, &label, 11.5, Weight::Bold, Color::WHITE);
+        if ui.hovered(badge) && !protondb.label.trim().is_empty() {
+            ui.tooltip("detail.protondb.badge", badge, &protondb.label);
+        }
     }
 
-    // Actions rondes, en haut à droite.
+    // Actions rondes, comme `.acts` / `.ib` : favori, réglages, personnaliser,
+    // journal, retrait. Elles passent à droite de Jouer si le réglage le demande.
     let round_actions: [(&str, Icon, Color, bool, &str); 5] = [
         (
             "detail.fav",
@@ -168,55 +201,71 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
                 tr("detail.favorite")
             },
         ),
-        ("detail.edit", Icon::Edit, accent, false, tr("detail.edit")),
         (
-            "detail.folder",
-            Icon::Folder,
+            "detail.settings",
+            Icon::Settings,
             theme.accent,
             false,
-            tr("detail.openFolder"),
+            tr("x.settingsGame"),
         ),
         (
-            "detail.verify",
-            Icon::Check,
-            theme.success,
+            "detail.customize",
+            Icon::Edit,
+            Color::rgb(255, 201, 77),
             false,
-            tr("maint.verify"),
+            tr("x.customize"),
+        ),
+        (
+            "detail.log",
+            Icon::Terminal,
+            HLTB_GREEN,
+            false,
+            tr("x.logBtn"),
         ),
         (
             "detail.remove",
             Icon::Trash,
             theme.danger,
             false,
-            tr("detail.remove"),
+            tr("x.remove"),
         ),
     ];
     let button_size = 38.0;
     let button_gap = 8.0;
-    let count = round_actions.len() as f32;
-    let mut bx = hero.right() - 24.0 - (count * button_size + (count - 1.0) * button_gap);
+    let beside_play = app.library.settings.game_actions == config::GameActionPlacement::BesidePlay;
     let mut clicked_action: Option<&str> = None;
-    for (id, kind, color, active, tip) in &round_actions {
-        let rect = Rect::new(bx, hero.y + 16.0, button_size, button_size);
-        if round_action(ui, id, rect, *kind, *color, *active, tip) {
-            clicked_action = Some(id);
+    if !beside_play {
+        let count = round_actions.len() as f32;
+        let mut bx = right_edge - (count * button_size + (count - 1.0) * button_gap);
+        for (id, kind, color, active, tip) in &round_actions {
+            let rect = Rect::new(bx, top_y, button_size, button_size);
+            if round_action(ui, id, rect, *kind, *color, *active, tip) {
+                clicked_action = Some(id);
+            }
+            bx += button_size + button_gap;
         }
-        bx += button_size + button_gap;
     }
 
-    // Logo du jeu (ou titre en texte), sous-titre puis bouton Jouer.
-    let left = hero.x + PAD;
-    let title_y = hero.bottom() - 172.0;
-    let title_size = 46.0_f32;
+    // Logo ou titre puis bouton Jouer, directement l'un sous l'autre (`.gh-main`).
+    let running = app
+        .running
+        .get(&game_id)
+        .map(|info| (info.secs, info.stopping));
+    let launching = app.launching.contains(&game_id);
+    let warn_missing = game.exe_missing() && !game.launches_via_steam();
+    let play_h = 46.0;
+    let play_y = hero.bottom() - 26.0 - play_h - if warn_missing { 26.0 } else { 0.0 };
     let title = game.name.clone();
-    let meta_y = title_y + 58.0;
-    if !super::hero_logo(ui, hero, left, back.bottom() + 12.0, meta_y, &game) {
+    let title_size = 46.0_f32;
+    let title_line = TextEngine::line_height(title_size);
+    let title_top = play_y - 8.0 - title_line;
+    if !super::hero_logo(ui, hero, left, top_y + 50.0, play_y - 2.0, &game) {
         ui.text_ellipsis(
             Rect::new(
                 left,
-                title_y,
-                (hero.w - PAD * 2.0).max(200.0),
-                title_size * 1.2,
+                title_top,
+                (hero.w - pad - 44.0).max(200.0),
+                title_line,
             ),
             0.0,
             &title,
@@ -226,60 +275,6 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
         );
     }
 
-    let running = app
-        .running
-        .get(&game_id)
-        .map(|info| (info.secs, info.stopping));
-    let launching = app.launching.contains(&game_id);
-    let mut meta: Vec<(String, Color)> = Vec::new();
-    if game.status != GameStatus::None {
-        meta.push((game.status.label(), status_color(&theme, game.status)));
-    }
-    if !game.developer.trim().is_empty() {
-        meta.push((game.developer.clone(), Color::rgba(255, 255, 255, 190)));
-    }
-    if !game.genres.is_empty() {
-        meta.push((game.genres.join(" · "), Color::rgba(255, 255, 255, 190)));
-    }
-    if let Some((secs, _)) = running {
-        meta.push((
-            tf("detail.runningFor", &[("t", &clock_secs(secs))]),
-            theme.success,
-        ));
-    } else {
-        meta.push((
-            if game.playtime_secs > 0 {
-                human_secs(game.playtime_secs)
-            } else {
-                tr("detail.never").to_string()
-            },
-            Color::rgba(255, 255, 255, 190),
-        ));
-    }
-    let mut meta_x = left;
-    let meta_limit = hero.right() - PAD;
-    for (index, (part, color)) in meta.iter().enumerate() {
-        if index > 0 {
-            let sep = " · ";
-            let sep_w = ui.measure(sep, 13.5, Weight::Medium);
-            if meta_x + sep_w > meta_limit {
-                break;
-            }
-            ui.text(sep, meta_x, meta_y, 13.5, Weight::Medium, theme.text_faint);
-            meta_x += sep_w;
-        }
-        let part_w = ui.measure(part, 13.5, Weight::Medium);
-        if meta_x + part_w > meta_limit {
-            let room = (meta_limit - meta_x).max(0.0);
-            let shown = ui.text.ellipsize(part, room, 13.5, Weight::Medium);
-            ui.text(&shown, meta_x, meta_y, 13.5, Weight::Medium, *color);
-            break;
-        }
-        ui.text(part, meta_x, meta_y, 13.5, Weight::Medium, *color);
-        meta_x += part_w;
-    }
-
-    let actions_y = hero.bottom() - 76.0;
     let play_label = if running.is_some() {
         tr("detail.stop")
     } else if launching {
@@ -289,7 +284,7 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
     };
     let label_w = ui.measure(play_label, 15.0, Weight::Bold);
     let play_w = (24.0 + 18.0 + 9.0 + label_w + 30.0).max(118.0);
-    let play_btn = Rect::new(left, actions_y, play_w, 46.0);
+    let play_btn = Rect::new(left, play_y, play_w, play_h);
     let play_hover = ui.hovered(play_btn);
     let (play_bg, play_fg, play_border) = if launching {
         (accent.alpha(130), Color::rgb(5, 7, 10), Color::TRANSPARENT)
@@ -343,31 +338,69 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
         play_fg,
     );
 
+    // Chronomètre de session (`.clock`) puis actions si « à droite de Jouer ».
+    if let Some((secs, stopping)) = running {
+        let label = if stopping {
+            tr("detail.stopping").to_string()
+        } else {
+            clock_secs(secs)
+        };
+        ui.text_left(
+            Rect::new(play_btn.right() + 12.0, play_y, 180.0, play_h),
+            0.0,
+            &label,
+            15.0,
+            Weight::Medium,
+            if stopping {
+                theme.text_dim
+            } else {
+                theme.success
+            },
+        );
+    }
+    if beside_play {
+        let count = round_actions.len() as f32;
+        let total_w = count * button_size + (count - 1.0) * button_gap;
+        let mut bx = hero.right() - pad - total_w;
+        for (id, kind, color, active, tip) in &round_actions {
+            let rect = Rect::new(
+                bx,
+                play_y + (play_h - button_size) * 0.5,
+                button_size,
+                button_size,
+            );
+            if round_action(ui, id, rect, *kind, *color, *active, tip) {
+                clicked_action = Some(id);
+            }
+            bx += button_size + button_gap;
+        }
+    }
+    if warn_missing {
+        let warn_y = play_y + play_h + 8.0;
+        icon(
+            ui,
+            Rect::new(left, warn_y + 2.0, 13.0, 13.0),
+            Icon::Warning,
+            Color::rgb(255, 180, 84),
+        );
+        ui.text_ellipsis(
+            Rect::new(left + 19.0, warn_y, (hero.w - pad - 44.0).max(100.0), 18.0),
+            0.0,
+            tr("detail.exeMissing"),
+            13.0,
+            Weight::Regular,
+            Color::rgb(255, 180, 84),
+        );
+    }
+
     // -----------------------------------------------------------------------
-    // Actions (favori, réglages, dossier, vérification, retrait)
+    // Actions (favori, réglages, personnalisation, journal, retrait)
     // -----------------------------------------------------------------------
     match clicked_action {
         Some("detail.fav") => app.toggle_favorite(&game_id),
-        Some("detail.edit") => app.open_edit_modal(&game_id),
-        Some("detail.folder") => {
-            let path: std::path::PathBuf = game
-                .active_installation()
-                .and_then(|installation| installation.path.clone())
-                .map(std::path::PathBuf::from)
-                .filter(|path| path.is_dir())
-                .or_else(|| {
-                    let exe = game.exe_path();
-                    exe.parent()
-                        .filter(|parent| parent.is_dir())
-                        .map(|parent| parent.to_path_buf())
-                })
-                .unwrap_or_else(|| game.prefix_path(&app.library.settings));
-            open_folder_path(&path);
-        }
-        Some("detail.verify") => {
-            app.verify_current();
-            app.set_detail_tab(GameTab::Overview);
-        }
+        Some("detail.settings") => app.set_detail_tab(GameTab::Launch),
+        Some("detail.customize") => app.open_edit_modal(&game_id),
+        Some("detail.log") => app.set_detail_tab(GameTab::Log),
         Some("detail.remove") => {
             app.request_confirm(ConfirmState {
                 title: tr("detail.remove").to_string(),
@@ -395,31 +428,73 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
             app.play_game(&game_id);
         }
     }
-    if let Some((secs, stopping)) = running {
-        let label = if stopping {
-            tr("detail.stopping").to_string()
-        } else {
-            tf("detail.runningFor", &[("t", &clock_secs(secs))])
-        };
-        ui.text_left(
-            Rect::new(play_btn.right() + 14.0, play_btn.y, 300.0, play_btn.h),
-            0.0,
-            &label,
-            12.5,
-            Weight::Medium,
-            theme.success,
-        );
-    }
 
     // -----------------------------------------------------------------------
-    // Onglets (soulignement accent comme `.tabs` de la version Tauri)
+    // Bandeau de sauvegardes désactivées (`.savebanner`), puis `.gb` :
+    // onglets + contenu à gauche, carte APERÇU de 300 px à droite.
     // -----------------------------------------------------------------------
-    let tab_bar = Rect::new(area.x, hero.bottom(), area.w, 46.0);
-    ui.canvas.fill_rect(tab_bar, theme.bg);
+    let save_banner = app
+        .library
+        .settings
+        .save_root
+        .as_deref()
+        .unwrap_or("")
+        .trim()
+        .is_empty();
+    let banner_h = 36.0;
+    let gb_top = hero.bottom() + if save_banner { banner_h + 10.0 } else { 0.0 };
+    if save_banner {
+        let banner = Rect::new(
+            area.x + 18.0,
+            hero.bottom(),
+            (area.w - 36.0).max(120.0),
+            banner_h,
+        );
+        ui.canvas.fill_round_rect(banner, 9.0, theme.surface);
+        ui.canvas
+            .stroke_round_rect(banner.inset(0.5), 9.0, 1.0, theme.border);
+        icon(
+            ui,
+            Rect::new(
+                banner.x + 12.0,
+                banner.y + (banner_h - 15.0) * 0.5,
+                15.0,
+                15.0,
+            ),
+            Icon::Folder,
+            theme.text_dim,
+        );
+        ui.text_left(
+            Rect::new(banner.x + 35.0, banner.y, banner.w - 47.0, banner_h),
+            0.0,
+            tr("saves.disabled"),
+            12.0,
+            Weight::Regular,
+            theme.text_dim,
+        );
+    }
+    let gb = Rect::new(
+        area.x + pad,
+        gb_top + 8.0,
+        (area.w - pad * 2.0).max(120.0),
+        (area.bottom() - gb_top - 16.0).max(80.0),
+    );
+    let show_aside = gb.w >= ASIDE_W + ASIDE_GAP + 340.0;
+    let (col, aside) = if show_aside {
+        (
+            Rect::new(gb.x, gb.y, gb.w - ASIDE_W - ASIDE_GAP, gb.h),
+            Some(Rect::new(gb.right() - ASIDE_W, gb.y, ASIDE_W, gb.h)),
+        )
+    } else {
+        (gb, None)
+    };
+
+    // Onglets dans la colonne gauche (`.tabs`), soulignement accent.
+    let tab_bar = Rect::new(col.x, col.y, col.w, TAB_H);
     ui.canvas.line(
-        tab_bar.x + PAD,
+        col.x,
         tab_bar.bottom() - 0.5,
-        tab_bar.right() - PAD,
+        col.right(),
         tab_bar.bottom() - 0.5,
         1.0,
         theme.border,
@@ -429,20 +504,19 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
         .iter()
         .map(|label| ui.measure(label, 13.0, Weight::Medium))
         .collect();
-    let available = (area.w - (PAD - 10.0) * 2.0).max(120.0);
-    let labels_total: f32 = label_widths.iter().sum();
-    let padding = if labels_total + labels.len() as f32 * 20.0 > available {
-        ((available - labels_total) / labels.len() as f32)
-            .clamp(4.0, 20.0)
+    let labels_total: f32 =
+        label_widths.iter().sum::<f32>() + TAB_GAP * labels.len().saturating_sub(1) as f32;
+    let tab_pad = if labels_total + labels.len() as f32 * 20.0 > col.w {
+        ((col.w - labels_total) / labels.len() as f32 * 0.5)
+            .clamp(4.0, 10.0)
             .floor()
     } else {
-        20.0
+        10.0
     };
-    let mut tab_x = area.x + PAD - 10.0;
+    let mut tab_x = col.x;
     for (index, item) in tabs.iter().copied().enumerate() {
-        let label = labels[index];
-        let width = label_widths[index] + padding;
-        let rect = Rect::new(tab_x, tab_bar.y, width, tab_bar.h);
+        let width = label_widths[index] + tab_pad * 2.0;
+        let rect = Rect::new(tab_x, tab_bar.y, width, TAB_H - 1.0);
         let active = item == tab;
         let hovered = ui.hovered(rect);
         let color = if active || hovered {
@@ -450,14 +524,13 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
         } else {
             theme.text_dim
         };
-        ui.text_mid(rect, label, 13.0, Weight::Medium, color);
+        ui.text_mid(rect, labels[index], 13.0, Weight::Medium, color);
         if active {
-            let line_w = (width - 20.0).max(10.0);
             ui.canvas.fill_round_rect(
                 Rect::new(
-                    rect.center_x() - line_w * 0.5,
-                    rect.bottom() - 3.0,
-                    line_w,
+                    rect.x + tab_pad,
+                    tab_bar.bottom() - 2.5,
+                    (width - tab_pad * 2.0).max(8.0),
                     2.0,
                 ),
                 1.0,
@@ -467,52 +540,19 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
         if ui.click_region(&format!("detail.tab.{}", item.label()), rect) {
             app.set_detail_tab(item);
         }
-        tab_x += width;
+        tab_x += width + TAB_GAP;
     }
 
-    // -----------------------------------------------------------------------
-    // Contenu : colonne principale + carte APERÇU à droite
-    // -----------------------------------------------------------------------
-    let below = Rect::new(
-        area.x,
-        tab_bar.bottom() + 4.0,
-        area.w,
-        (area.bottom() - tab_bar.bottom() - 4.0).max(60.0),
+    let content = Rect::new(
+        col.x,
+        tab_bar.bottom() + 18.0,
+        col.w,
+        (col.bottom() - tab_bar.bottom() - 18.0).max(60.0),
     );
-    let show_aside = below.w >= 980.0;
-    let (content, aside) = if show_aside {
-        let content_w = (below.w - PAD * 2.0 - 300.0 - 34.0).max(300.0);
-        (
-            Rect::new(
-                area.x + PAD,
-                below.y + 8.0,
-                content_w,
-                (below.h - 12.0).max(60.0),
-            ),
-            Some(Rect::new(
-                area.right() - PAD - 300.0,
-                below.y + 8.0,
-                300.0,
-                below.h - 16.0,
-            )),
-        )
-    } else {
-        (
-            Rect::new(
-                area.x + PAD,
-                below.y + 8.0,
-                (below.w - PAD * 2.0).max(200.0),
-                (below.h - 12.0).max(60.0),
-            ),
-            None,
-        )
-    };
-    let running_secs = app.running.get(&game_id).map(|info| info.secs);
-    if let Some(aside_rect) = aside {
-        draw_aside(ui, &game, running_secs, aside_rect);
-    }
     let tab = app.detail.as_ref().map(|detail| detail.tab).unwrap_or(tab);
-
+    if let Some(aside_rect) = aside {
+        draw_aside(ui, app, &game, &meta, running, aside_rect);
+    }
     match tab {
         GameTab::Overview => tab_overview(ui, app, &game, &snap, content),
         GameTab::Media => tab_media(ui, app, &game, content),
@@ -560,99 +600,6 @@ fn round_action(
     }
     clicked
 }
-
-/// Carte APERÇU de la colonne de droite : temps de jeu, sessions, genres,
-/// développeur, sortie et source.
-fn draw_aside(ui: &mut Ui, game: &Game, running_secs: Option<u64>, rect: Rect) {
-    let theme = ui.theme.clone();
-    let mut rows: Vec<(String, String)> = Vec::new();
-    rows.push((
-        tr("overview.playtime").to_string(),
-        human_secs(game.playtime_secs + running_secs.unwrap_or(0)),
-    ));
-    let last = if running_secs.is_some() {
-        tr("detail.playingNow").to_string()
-    } else {
-        game.last_played
-            .map(relative_time)
-            .unwrap_or_else(|| tr("detail.never").to_string())
-    };
-    rows.push((tr("overview.lastPlayed").to_string(), last));
-    if !game.sessions.is_empty() {
-        rows.push((
-            tr("activity.sessions").to_string(),
-            game.sessions.len().to_string(),
-        ));
-    }
-    if let Some(fps) = game.average_fps() {
-        let label = if (fps.fract()).abs() < 0.05 {
-            format!("{fps:.0} FPS")
-        } else {
-            format!("{fps:.1} FPS")
-        };
-        rows.push((tr("overview.fpsAvg").to_string(), label));
-    }
-    if !game.genres.is_empty() {
-        rows.push((tr("overview.genres").to_string(), game.genres.join(" · ")));
-    }
-    if !game.developer.trim().is_empty() {
-        rows.push((tr("overview.developer").to_string(), game.developer.clone()));
-    }
-    if !game.released.trim().is_empty() {
-        rows.push((tr("overview.released").to_string(), game.released.clone()));
-    }
-    rows.push((
-        tr("overview.source").to_string(),
-        if game.steam_app_id.is_some() {
-            "Steam".to_string()
-        } else {
-            tr("source.local").to_string()
-        },
-    ));
-    let height = 48.0 + rows.len() as f32 * 27.0 + 12.0;
-    let card_rect = Rect::new(rect.x, rect.y, rect.w, height);
-    ui.canvas.fill_round_rect(card_rect, 16.0, theme.surface);
-    ui.canvas
-        .stroke_round_rect(card_rect.inset(0.5), 16.0, 1.0, theme.border);
-    tracked_text(
-        ui,
-        &tr("x.overview").to_uppercase(),
-        card_rect.x + 18.0,
-        card_rect.y + 16.0,
-        10.5,
-        Weight::Bold,
-        theme.text_faint,
-        1.4,
-    );
-    let mut y = card_rect.y + 46.0;
-    for (label, value) in &rows {
-        ui.text_left(
-            Rect::new(card_rect.x + 18.0, y, 132.0, 24.0),
-            0.0,
-            label,
-            13.0,
-            Weight::Regular,
-            theme.text_dim,
-        );
-        let label_w = ui.measure(label, 13.0, Weight::Regular);
-        let max_w = (card_rect.w - 36.0 - label_w - 14.0).max(60.0);
-        let shown = ui.text.ellipsize(value, max_w, 13.0, Weight::Medium);
-        let w = ui.measure(&shown, 13.0, Weight::Medium);
-        ui.text(
-            &shown,
-            card_rect.right() - 18.0 - w,
-            y,
-            13.0,
-            Weight::Medium,
-            theme.text,
-        );
-        y += 27.0;
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Aperçu
-// ---------------------------------------------------------------------------
 
 fn stat_cards(ui: &mut Ui, x: f32, y: f32, width: f32, stats: &[(&str, String)]) {
     let theme = ui.theme.clone();
@@ -706,6 +653,504 @@ fn kv_rows(ui: &mut Ui, x: f32, y: f32, width: f32, rows: &[(String, String)]) -
     cy
 }
 
+/// Carte APERÇU de la colonne de droite (`.ov` de la version Tauri) : temps
+/// de jeu, sessions, genres, développeur, sortie, source, installations et
+/// barre HowLongToBeat. La carte défile seule si la fenêtre est basse.
+fn draw_aside(
+    ui: &mut Ui,
+    app: &mut App,
+    game: &Game,
+    meta: &MetaSnap,
+    running: Option<(u64, bool)>,
+    rect: Rect,
+) {
+    let theme = ui.theme.clone();
+    let running_secs = running.map(|(secs, _)| secs);
+    let inner_w = rect.w - 36.0;
+    let mut rows: Vec<(String, String)> = Vec::new();
+    rows.push((
+        tr("overview.playtime").to_string(),
+        human_secs(game.playtime_secs + running_secs.unwrap_or(0)),
+    ));
+    if let Some(secs) = meta.store_playtime {
+        rows.push((tr("meta.storePlaytime").to_string(), human_secs(secs)));
+    }
+    let last = if running_secs.is_some() {
+        tr("detail.playingNow").to_string()
+    } else {
+        game.last_played
+            .map(relative_time)
+            .unwrap_or_else(|| tr("detail.never").to_string())
+    };
+    rows.push((tr("overview.lastPlayed").to_string(), last));
+    if !game.sessions.is_empty() {
+        rows.push((
+            tr("activity.sessions").to_string(),
+            game.sessions.len().to_string(),
+        ));
+    }
+    if let Some(fps) = game.average_fps() {
+        rows.push((tr("overview.fpsAvg").to_string(), fps_label(fps)));
+    }
+    if !game.genres.is_empty() {
+        rows.push((tr("overview.genres").to_string(), game.genres.join(" · ")));
+    }
+    if !game.developer.trim().is_empty() {
+        rows.push((tr("overview.developer").to_string(), game.developer.clone()));
+    }
+    if !game.released.trim().is_empty() {
+        rows.push((tr("overview.released").to_string(), game.released.clone()));
+    }
+    rows.push((tr("overview.source").to_string(), game_source_label(game)));
+
+    // HowLongToBeat : barre à trois segments et repère du temps joué.
+    let hltb = meta.hltb.as_ref();
+    let (main_h, extra_h, total_h) = hltb.map(hltb_values).unwrap_or((0.0, 0.0, 0.0));
+    let playtime_hours = (game.playtime_secs + running_secs.unwrap_or(0)) as f64 / 3600.0;
+    let legend_entries: Vec<(String, Color)> = if hltb.is_some() && total_h > 0.0 {
+        vec![
+            (
+                format!("{} · {}", tr("x.main"), hltb_hours(main_h)),
+                HLTB_BLUE,
+            ),
+            (
+                format!("{} · {}", tr("x.extra"), hltb_hours(extra_h)),
+                HLTB_YELLOW,
+            ),
+            (
+                format!("{} · {}", tr("x.compl"), hltb_hours(total_h)),
+                HLTB_GREEN,
+            ),
+            (
+                format!("{} · {}", tr("hltb.you"), hltb_hours(playtime_hours)),
+                Color::WHITE,
+            ),
+        ]
+    } else {
+        Vec::new()
+    };
+    let legend = legend_rows(ui, &legend_entries, inner_w);
+    let hltb_body_h = if hltb.is_some() && total_h > 0.0 {
+        12.0 + 5.0 + 14.0 + 9.0 + legend.len() as f32 * 17.0 + 8.0 + 20.0
+    } else {
+        20.0
+    };
+
+    const RULE_H: f32 = 10.0 + 1.0 + 10.0;
+    let with_installs = has_installations(game);
+    let mut content_h =
+        14.0 + HEADING_H + rows.len() as f32 * 25.0 + RULE_H + HEADING_H + hltb_body_h + 14.0;
+    if with_installs {
+        content_h += HEADING_H + installations_height(game) + RULE_H;
+    }
+
+    let scroll = app.scroll_detail_aside;
+    let top = ui.begin_scroll(
+        "detail.aside",
+        rect,
+        content_h,
+        &mut app.scroll_detail_aside,
+    );
+    let card_rect = Rect::new(rect.x, top, rect.w, content_h);
+    ui.canvas.fill_round_rect(card_rect, 16.0, theme.surface);
+    ui.canvas
+        .stroke_round_rect(card_rect.inset(0.5), 16.0, 1.0, theme.border);
+    tracked_text(
+        ui,
+        &tr("x.overview").to_uppercase(),
+        card_rect.x + 18.0,
+        top + 14.0,
+        10.5,
+        Weight::Bold,
+        theme.text_faint,
+        1.4,
+    );
+    let mut cy = top + 14.0 + HEADING_H;
+    for (label, value) in &rows {
+        ui.text_left(
+            Rect::new(card_rect.x + 18.0, cy, 132.0, 22.0),
+            0.0,
+            label,
+            13.0,
+            Weight::Regular,
+            theme.text_dim,
+        );
+        let label_w = ui.measure(label, 13.0, Weight::Regular);
+        let max_w = (inner_w - label_w - 14.0).max(60.0);
+        let shown = ui.text.ellipsize(value, max_w, 13.0, Weight::Medium);
+        let w = ui.measure(&shown, 13.0, Weight::Medium);
+        ui.text(
+            &shown,
+            card_rect.right() - 18.0 - w,
+            cy + 3.0,
+            13.0,
+            Weight::Medium,
+            theme.text,
+        );
+        cy += 25.0;
+    }
+    cy += 10.0;
+    ui.canvas.line(
+        card_rect.x + 18.0,
+        cy,
+        card_rect.right() - 18.0,
+        cy,
+        1.0,
+        theme.border,
+    );
+    cy += 1.0 + 10.0;
+
+    let mut clicked_install: Option<String> = None;
+    let mut clicked_link: Option<String> = None;
+    let mut clicked_retry = false;
+    if with_installs {
+        tracked_text(
+            ui,
+            &tr("installs.title").to_uppercase(),
+            card_rect.x + 18.0,
+            cy,
+            10.5,
+            Weight::Bold,
+            theme.text_faint,
+            1.4,
+        );
+        cy += HEADING_H;
+        for installation in &game.installations {
+            let active = game.active_installation.as_deref() == Some(installation.id.as_str());
+            let row = Rect::new(card_rect.x + 10.0, cy, card_rect.w - 20.0, 44.0);
+            let hovered = ui.hovered(row);
+            if active || hovered {
+                ui.canvas.fill_round_rect(row, 8.0, theme.surface_hover);
+            }
+            if active {
+                ui.canvas.fill_round_rect(
+                    Rect::new(row.x, row.y + 4.0, 2.0, row.h - 8.0),
+                    1.0,
+                    theme.accent,
+                );
+            }
+            ui.text_ellipsis(
+                Rect::new(row.x + 10.0, row.y + 4.0, row.w - 20.0, 18.0),
+                0.0,
+                &installation.label,
+                12.5,
+                Weight::Medium,
+                if active { theme.text } else { theme.text_dim },
+            );
+            let sub = installation
+                .path
+                .clone()
+                .filter(|path| !path.trim().is_empty())
+                .unwrap_or_else(|| installation.exe.clone());
+            ui.text_ellipsis(
+                Rect::new(row.x + 10.0, row.y + 22.0, row.w - 20.0, 16.0),
+                0.0,
+                &sub,
+                10.5,
+                Weight::Regular,
+                theme.text_faint,
+            );
+            if ui.click_region(&format!("detail.installation.{}", installation.id), row) && !active
+            {
+                clicked_install = Some(installation.id.clone());
+            }
+            cy += 44.0 + 2.0;
+        }
+        cy -= 2.0;
+        cy += 10.0;
+        ui.canvas.line(
+            card_rect.x + 18.0,
+            cy,
+            card_rect.right() - 18.0,
+            cy,
+            1.0,
+            theme.border,
+        );
+        cy += 1.0 + 10.0;
+    }
+
+    tracked_text(
+        ui,
+        "HOWLONGTOBEAT",
+        card_rect.x + 18.0,
+        cy,
+        10.5,
+        Weight::Bold,
+        theme.accent,
+        1.4,
+    );
+    cy += HEADING_H;
+    if let Some(data) = hltb {
+        if total_h > 0.0 {
+            let bar = Rect::new(card_rect.x + 18.0, cy, inner_w, 12.0);
+            ui.canvas.fill_round_rect(bar, 6.0, theme.surface_hover);
+            let clip = push_clip_round(ui, bar, 6.0);
+            let pct = |value: f64| ((value / total_h) * 100.0).clamp(0.0, 100.0) as f32;
+            let main_pct = pct(main_h);
+            let extra_pct = pct(extra_h);
+            let main_w = bar.w * main_pct / 100.0;
+            let extra_w = bar.w * (extra_pct - main_pct).max(0.0) / 100.0;
+            let compl_w = bar.w * (100.0 - extra_pct).max(0.0) / 100.0;
+            if main_w > 0.0 {
+                ui.canvas
+                    .fill_rect(Rect::new(bar.x, bar.y, main_w, bar.h), HLTB_BLUE);
+            }
+            if extra_w > 0.0 {
+                ui.canvas.fill_rect(
+                    Rect::new(bar.x + main_w, bar.y, extra_w, bar.h),
+                    HLTB_YELLOW,
+                );
+            }
+            if compl_w > 0.0 {
+                ui.canvas.fill_rect(
+                    Rect::new(bar.x + main_w + extra_w, bar.y, compl_w, bar.h),
+                    HLTB_GREEN,
+                );
+            }
+            // Repère du temps joué (`.hltb-dot`), borné aux bords de la barre.
+            let current_pct = pct(playtime_hours);
+            let dot_x = (bar.x + bar.w * current_pct / 100.0).clamp(bar.x + 6.0, bar.right() - 6.0);
+            ui.canvas
+                .fill_circle(dot_x, bar.center_y(), 7.0, Color::WHITE);
+            ui.canvas
+                .stroke_circle(dot_x, bar.center_y(), 7.0, 2.0, theme.bg);
+            restore_clip(ui, clip);
+            if ui.hovered(bar) {
+                let current = tf("hltb.current", &[("hours", &hltb_hours(playtime_hours))]);
+                ui.tooltip("detail.hltb.bar", bar, &current);
+            }
+            cy += 12.0 + 5.0;
+            ui.text("0 h", bar.x, cy, 10.0, Weight::Regular, theme.text_faint);
+            let total_label = hltb_hours(total_h);
+            let total_w = ui.measure(&total_label, 10.0, Weight::Regular);
+            ui.text(
+                &total_label,
+                bar.right() - total_w,
+                cy,
+                10.0,
+                Weight::Regular,
+                theme.text_faint,
+            );
+            cy += 14.0 + 9.0;
+            for row_items in &legend {
+                let mut lx = bar.x;
+                for (label, color) in row_items {
+                    ui.canvas.fill_circle(lx + 4.0, cy + 9.0, 3.5, *color);
+                    let w = ui.measure(label, 11.0, Weight::Regular);
+                    ui.text(
+                        label,
+                        lx + 12.0,
+                        cy + 1.0,
+                        11.0,
+                        Weight::Regular,
+                        theme.text_dim,
+                    );
+                    lx += 12.0 + w + 12.0;
+                }
+                cy += 17.0;
+            }
+            cy += 8.0;
+            let link_label = format!("{} →", tr("x.hltbLink"));
+            let link_w = ui.measure(&link_label, 12.5, Weight::Medium);
+            let link_rect = Rect::new(bar.x, cy, link_w + 4.0, 20.0);
+            let hovered = ui.hovered(link_rect);
+            ui.text_left(
+                link_rect,
+                0.0,
+                &link_label,
+                12.5,
+                Weight::Medium,
+                if hovered {
+                    theme.accent_hover
+                } else {
+                    theme.accent
+                },
+            );
+            if hovered {
+                ui.canvas.fill_rect(
+                    Rect::new(link_rect.x, link_rect.bottom() - 1.0, link_w, 1.0),
+                    theme.accent,
+                );
+            }
+            if ui.click_region("detail.hltb.open", link_rect) {
+                clicked_link = Some(data.url.clone());
+            }
+        } else {
+            ui.text_left(
+                Rect::new(card_rect.x + 18.0, cy, inner_w, 20.0),
+                0.0,
+                "—",
+                12.0,
+                Weight::Regular,
+                theme.text_faint,
+            );
+        }
+    } else if meta.hltb_done {
+        ui.text_left(
+            Rect::new(card_rect.x + 18.0, cy, 40.0, 20.0),
+            0.0,
+            "—",
+            12.0,
+            Weight::Regular,
+            theme.text_faint,
+        );
+        let retry = tr("common.retry");
+        let retry_w = ui.measure(retry, 11.5, Weight::Medium);
+        let retry_rect = Rect::new(
+            card_rect.right() - 18.0 - retry_w - 4.0,
+            cy,
+            retry_w + 4.0,
+            20.0,
+        );
+        let hovered = ui.hovered(retry_rect);
+        ui.text(
+            retry,
+            retry_rect.x,
+            cy + 2.0,
+            11.5,
+            Weight::Medium,
+            if hovered {
+                theme.accent_hover
+            } else {
+                theme.accent
+            },
+        );
+        if ui.click_region("detail.hltb.retry", retry_rect) {
+            clicked_retry = true;
+        }
+    } else {
+        ui.text_left(
+            Rect::new(card_rect.x + 18.0, cy, inner_w, 20.0),
+            0.0,
+            "…",
+            12.0,
+            Weight::Regular,
+            theme.text_faint,
+        );
+    }
+
+    ui.end_scroll(rect, content_h, scroll);
+    if let Some(id) = clicked_install {
+        app.activate_installation(&game.id, &id);
+    }
+    if clicked_retry {
+        app.retry_hltb();
+    }
+    if let Some(url) = clicked_link {
+        app.open_link(&url);
+    }
+}
+
+/// Libellé de source localisé, comme `srcLabel` de la version Tauri.
+fn game_source_label(game: &Game) -> String {
+    let raw = game
+        .active_installation()
+        .map(|installation| installation.source_label())
+        .unwrap_or("Locale");
+    match raw {
+        "Locale" | "Local" => {
+            if game.steam_app_id.is_some() {
+                "Steam".to_string()
+            } else {
+                tr("source.local").to_string()
+            }
+        }
+        "Plusieurs" | "Multiple" => tr("source.multiple").to_string(),
+        other => other.to_string(),
+    }
+}
+
+fn fps_label(fps: f64) -> String {
+    if (fps.fract()).abs() < 0.05 {
+        format!("{fps:.0} FPS")
+    } else {
+        format!("{fps:.1} FPS")
+    }
+}
+
+fn hltb_values(data: &extra_metadata::HltbData) -> (f64, f64, f64) {
+    let main = data.main.unwrap_or(0.0).max(0.0);
+    let extra = match data.main_extra {
+        Some(value) if value > 0.0 => value.max(0.0),
+        _ => main,
+    };
+    let total = match data.completionist {
+        Some(value) if value > 0.0 => value.max(0.0),
+        _ => {
+            if extra > 0.0 {
+                extra
+            } else {
+                main
+            }
+        }
+    };
+    (main, extra, total)
+}
+
+fn hltb_hours(hours: f64) -> String {
+    if (hours.fract()).abs() < 0.05 {
+        format!("{hours:.0} h")
+    } else {
+        format!("{hours:.1} h")
+    }
+}
+
+/// Répartit la légende HowLongToBeat en lignes qui tiennent dans la largeur.
+fn legend_rows(ui: &Ui, entries: &[(String, Color)], width: f32) -> Vec<Vec<(String, Color)>> {
+    let mut rows: Vec<Vec<(String, Color)>> = Vec::new();
+    let mut current: Vec<(String, Color)> = Vec::new();
+    let mut x = 0.0_f32;
+    for (label, color) in entries {
+        let w = 12.0 + ui.measure(label, 11.0, Weight::Regular);
+        if !current.is_empty() && x + w > width {
+            rows.push(std::mem::take(&mut current));
+            x = 0.0;
+        }
+        x += w + 12.0;
+        current.push((label.clone(), *color));
+    }
+    if !current.is_empty() {
+        rows.push(current);
+    }
+    rows
+}
+
+fn has_installations(game: &Game) -> bool {
+    game.installations.len() > 1
+}
+
+fn installations_height(game: &Game) -> f32 {
+    let count = game.installations.len() as f32;
+    count * 44.0 + (count - 1.0).max(0.0) * 2.0
+}
+
+fn tag_rows(ui: &Ui, tags: &[String], width: f32) -> Vec<Vec<(String, f32)>> {
+    let mut rows: Vec<Vec<(String, f32)>> = Vec::new();
+    let mut current: Vec<(String, f32)> = Vec::new();
+    let mut x = 0.0_f32;
+    for tag in tags {
+        let w = ui.measure(tag, 12.0, Weight::Regular) + 20.0;
+        if !current.is_empty() && x + w > width {
+            rows.push(std::mem::take(&mut current));
+            x = 0.0;
+        }
+        x += w + 6.0;
+        current.push((tag.clone(), w));
+    }
+    if !current.is_empty() {
+        rows.push(current);
+    }
+    rows
+}
+
+fn tags_height(rows: &[Vec<(String, f32)>]) -> f32 {
+    if rows.is_empty() {
+        0.0
+    } else {
+        rows.len() as f32 * 24.0 + rows.len().saturating_sub(1) as f32 * 6.0
+    }
+}
+
 const META_BLOCK_GAP: f32 = 12.0;
 const RECO_CARD_H: f32 = 84.0;
 
@@ -716,8 +1161,10 @@ struct MetaSnap {
     protondb_done: bool,
     store_playtime: Option<u64>,
     extmeta: Option<Vec<extra_metadata::ProviderResult>>,
+    extmeta_done: bool,
     extmeta_loading: bool,
     reco: Option<Vec<extra_metadata::RecoItem>>,
+    reco_done: bool,
     meta_refreshing: bool,
 }
 
@@ -733,57 +1180,41 @@ fn meta_snap(app: &App, game_id: &str) -> MetaSnap {
         protondb_done: detail.is_some_and(|detail| detail.protondb_done),
         store_playtime: detail.and_then(|detail| detail.store_playtime),
         extmeta: detail.and_then(|detail| detail.extmeta.clone()),
+        extmeta_done: detail.is_some_and(|detail| detail.extmeta_done),
         extmeta_loading: detail.is_some_and(|detail| detail.extmeta_loading),
         reco: detail.and_then(|detail| detail.reco.clone()),
+        reco_done: detail.is_some_and(|detail| detail.reco_done),
         meta_refreshing: detail.is_some_and(|detail| detail.meta_refreshing),
     }
 }
 
-fn format_hours(value: Option<f64>) -> String {
-    match value {
-        Some(hours) if hours > 0.0 => {
-            if (hours.fract()).abs() < 0.05 {
-                format!("{hours:.0} h")
-            } else {
-                format!("{hours:.1} h")
-            }
-        }
-        _ => "—".to_string(),
-    }
+fn meta_toolbar_height(meta: &MetaSnap, width: f32) -> f32 {
+    let refresh_extra = if meta.meta_refreshing { 26.0 } else { 0.0 };
+    let cols = if width < 720.0 { 2usize } else { 3usize };
+    let rows = 6usize.div_ceil(cols);
+    let btn_h = 38.0;
+    14.0 + rows as f32 * btn_h + rows.saturating_sub(1) as f32 * 8.0 + 12.0 + refresh_extra
 }
 
-fn hltb_block_height(meta: &MetaSnap) -> f32 {
-    if meta.hltb.is_some() {
-        122.0
-    } else if meta.hltb_done {
-        48.0
-    } else {
-        0.0
-    }
-}
-
-fn protondb_block_height(meta: &MetaSnap, has_app_id: bool) -> f32 {
+fn proton_block_height(meta: &MetaSnap, has_app_id: bool) -> f32 {
     if meta.protondb.is_some() {
-        94.0
+        94.0 + META_BLOCK_GAP
     } else if meta.protondb_done && has_app_id {
-        48.0
+        48.0 + META_BLOCK_GAP
     } else {
         0.0
     }
 }
 
-fn store_playtime_height(meta: &MetaSnap) -> f32 {
-    if meta.store_playtime.is_some() {
-        48.0
-    } else {
-        0.0
-    }
+fn extmeta_has_cards(meta: &MetaSnap) -> bool {
+    meta.extmeta.as_ref().is_some_and(|results| {
+        results
+            .iter()
+            .any(|result| !result.items.is_empty() || result.error.is_some())
+    })
 }
 
 fn extmeta_blocks_height(meta: &MetaSnap) -> f32 {
-    if meta.extmeta_loading {
-        return 50.0;
-    }
     let Some(results) = &meta.extmeta else {
         return 0.0;
     };
@@ -807,11 +1238,36 @@ fn extmeta_blocks_height(meta: &MetaSnap) -> f32 {
     }
 }
 
+fn extmeta_hint_height(ui: &Ui, meta: &MetaSnap, width: f32) -> f32 {
+    if meta.extmeta_loading {
+        return 50.0 + META_BLOCK_GAP;
+    }
+    if extmeta_has_cards(meta) {
+        return extmeta_blocks_height(meta) + META_BLOCK_GAP;
+    }
+    if meta.extmeta_done {
+        let hint = tr("meta.extmetaEmpty");
+        let text_h = ui
+            .text
+            .paragraph_height(hint, width, 12.5, Weight::Regular, 18.0);
+        return text_h + 12.0 + 34.0 + META_BLOCK_GAP;
+    }
+    0.0
+}
+
+fn meta_section_height(ui: &Ui, meta: &MetaSnap, width: f32, has_app_id: bool) -> f32 {
+    HEADING_H
+        + meta_toolbar_height(meta, width)
+        + 18.0
+        + proton_block_height(meta, has_app_id)
+        + extmeta_hint_height(ui, meta, width)
+}
+
 fn reco_cols(width: f32) -> usize {
     ((width / 230.0).floor() as usize).max(1)
 }
 
-fn reco_block_height(meta: &MetaSnap, width: f32) -> f32 {
+fn reco_cards_height(meta: &MetaSnap, width: f32) -> f32 {
     let Some(items) = &meta.reco else {
         return 0.0;
     };
@@ -820,30 +1276,15 @@ fn reco_block_height(meta: &MetaSnap, width: f32) -> f32 {
     }
     let cols = reco_cols(width);
     let rows = items.len().div_ceil(cols);
-    28.0 + rows as f32 * RECO_CARD_H + rows.saturating_sub(1) as f32 * 10.0
+    rows as f32 * RECO_CARD_H + rows.saturating_sub(1) as f32 * 10.0
 }
 
-fn meta_extra_height(meta: &MetaSnap, width: f32, has_app_id: bool) -> f32 {
-    let blocks = [
-        hltb_block_height(meta),
-        protondb_block_height(meta, has_app_id),
-        store_playtime_height(meta),
-        extmeta_blocks_height(meta),
-        reco_block_height(meta, width),
-    ];
-    let mut height = 0.0;
-    let mut count = 0usize;
-    for block in blocks {
-        if block > 0.0 {
-            height += block;
-            count += 1;
-        }
-    }
-    if count > 0 {
-        height + count as f32 * META_BLOCK_GAP
-    } else {
-        height
-    }
+fn reco_section_height(meta: &MetaSnap, width: f32) -> f32 {
+    let body = match &meta.reco {
+        Some(items) if !items.is_empty() => reco_cards_height(meta, width),
+        _ => 22.0,
+    };
+    HEADING_H + body + SECTION_GAP
 }
 
 fn encode_query(value: &str) -> String {
@@ -860,8 +1301,22 @@ fn encode_query(value: &str) -> String {
     out
 }
 
-/// Dessine le bloc « Métadonnées » (actions puis données étendues) et renvoie
-/// l'ordonnée suivante. Les hauteurs correspondent à [`meta_extra_height`].
+fn detail_heading(ui: &mut Ui, x: f32, y: f32, title: &str, color: Color) {
+    tracked_text(
+        ui,
+        &title.to_uppercase(),
+        x,
+        y,
+        10.5,
+        Weight::Bold,
+        color,
+        1.4,
+    );
+}
+
+/// Dessine la section « Métadonnées étendues » : barre d'actions, note
+/// ProtonDB, résultats des extensions (ou invitation à en ajouter), et renvoie
+/// l'ordonnée suivante. Les hauteurs correspondent à [`meta_section_height`].
 fn draw_meta_section(
     ui: &mut Ui,
     app: &mut App,
@@ -872,25 +1327,26 @@ fn draw_meta_section(
     width: f32,
 ) -> f32 {
     let theme = ui.theme.clone();
-    section_title(ui, x, y, tr("customize.metadata"));
-    let mut cy = y + 28.0;
+    detail_heading(ui, x, y, tr("overview.extmeta"), theme.text_faint);
+    let mut cy = y + HEADING_H;
 
-    let refresh_extra = if meta.meta_refreshing { 26.0 } else { 0.0 };
-    let toolbar_h = 14.0 + (38.0 * 2.0 + 8.0) + 12.0 + refresh_extra;
+    let cols = if width < 720.0 { 2usize } else { 3usize };
+    let rows = 6usize.div_ceil(cols);
+    let toolbar_h = meta_toolbar_height(meta, width);
     let toolbar = Rect::new(x, cy, width, toolbar_h);
     card(ui, toolbar, 14.0);
     let inner_x = toolbar.x + 14.0;
     let col_gap = 8.0;
     let btn_h = 38.0;
-    let btn_w = ((toolbar.w - 28.0 - col_gap * 2.0) / 3.0).max(90.0);
+    let btn_w = ((toolbar.w - 28.0 - col_gap * (cols as f32 - 1.0)) / cols as f32).max(90.0);
     let row1 = toolbar.y + 14.0;
-    let row2 = row1 + btn_h + 8.0;
-    let col_x = |index: usize| inner_x + index as f32 * (btn_w + col_gap);
+    let col_x = |index: usize| inner_x + (index % cols) as f32 * (btn_w + col_gap);
+    let row_y = |index: usize| row1 + (index / cols) as f32 * (btn_h + 8.0);
 
     let refreshing = meta.meta_refreshing;
     if ui.button_icon_enabled(
         "detail.meta.complete",
-        Rect::new(col_x(0), row1, btn_w, btn_h),
+        Rect::new(col_x(0), row_y(0), btn_w, btn_h),
         Icon::Refresh,
         tr("meta.complete"),
         ButtonStyle::Primary,
@@ -900,7 +1356,7 @@ fn draw_meta_section(
     }
     if ui.button_icon_enabled(
         "detail.meta.artworks",
-        Rect::new(col_x(1), row1, btn_w, btn_h),
+        Rect::new(col_x(1), row_y(1), btn_w, btn_h),
         Icon::Image,
         tr("meta.artworks"),
         ButtonStyle::Secondary,
@@ -910,7 +1366,7 @@ fn draw_meta_section(
     }
     if ui.button_icon(
         "detail.meta.candidates",
-        Rect::new(col_x(2), row1, btn_w, btn_h),
+        Rect::new(col_x(2), row_y(2), btn_w, btn_h),
         Icon::Search,
         tr("meta.candidates"),
         ButtonStyle::Secondary,
@@ -919,7 +1375,7 @@ fn draw_meta_section(
     }
     if ui.button_icon(
         "detail.meta.steam",
-        Rect::new(col_x(0), row2, btn_w, btn_h),
+        Rect::new(col_x(3), row_y(3), btn_w, btn_h),
         Icon::Search,
         tr("steam.search"),
         ButtonStyle::Secondary,
@@ -928,7 +1384,7 @@ fn draw_meta_section(
     }
     if ui.button_icon(
         "detail.meta.rawg",
-        Rect::new(col_x(1), row2, btn_w, btn_h),
+        Rect::new(col_x(4), row_y(4), btn_w, btn_h),
         Icon::Search,
         tr("rawg.search"),
         ButtonStyle::Secondary,
@@ -937,7 +1393,7 @@ fn draw_meta_section(
     }
     if ui.button_icon(
         "detail.meta.ids",
-        Rect::new(col_x(2), row2, btn_w, btn_h),
+        Rect::new(col_x(5), row_y(5), btn_w, btn_h),
         Icon::List,
         tr("meta.resolveIds"),
         ButtonStyle::Secondary,
@@ -945,14 +1401,12 @@ fn draw_meta_section(
         app.resolve_this_game_ids(&game.id);
     }
     if refreshing {
-        ui.spinner(
-            Rect::new(inner_x, row2 + btn_h + 8.0, 20.0, 20.0),
-            theme.accent,
-        );
+        let status_y = row1 + rows as f32 * btn_h + rows.saturating_sub(1) as f32 * 8.0 + 8.0;
+        ui.spinner(Rect::new(inner_x, status_y, 20.0, 20.0), theme.accent);
         ui.text(
             tr("meta.fetching"),
             inner_x + 28.0,
-            row2 + btn_h + 11.0,
+            status_y + 3.0,
             11.5,
             Weight::Regular,
             theme.text_dim,
@@ -960,69 +1414,7 @@ fn draw_meta_section(
     }
     cy += toolbar_h + 18.0;
 
-    // HowLongToBeat.
-    if let Some(hltb) = &meta.hltb {
-        let rect = Rect::new(x, cy, width, 122.0);
-        card(ui, rect, 14.0);
-        ui.text(
-            "HowLongToBeat",
-            rect.x + 18.0,
-            rect.y + 12.0,
-            14.0,
-            Weight::Bold,
-            theme.text,
-        );
-        let col_w = ((rect.w - 36.0) / 3.0).max(80.0);
-        let stats = [
-            (tr("x.main"), format_hours(hltb.main)),
-            (tr("x.extra"), format_hours(hltb.main_extra)),
-            (tr("x.compl"), format_hours(hltb.completionist)),
-        ];
-        for (index, (label, value)) in stats.iter().enumerate() {
-            let sx = rect.x + 18.0 + index as f32 * col_w;
-            ui.text_ellipsis(
-                Rect::new(sx, rect.y + 38.0, col_w - 10.0, 18.0),
-                0.0,
-                label,
-                11.5,
-                Weight::Medium,
-                theme.text_dim,
-            );
-            ui.text(value, sx, rect.y + 56.0, 17.0, Weight::Bold, theme.text);
-        }
-        if ui.button_icon(
-            "detail.hltb.open",
-            Rect::new(rect.x + 18.0, rect.bottom() - 44.0, 230.0, 32.0),
-            Icon::External,
-            tr("x.hltbLink"),
-            ButtonStyle::Secondary,
-        ) {
-            app.open_link(&hltb.url);
-        }
-        cy += 122.0 + META_BLOCK_GAP;
-    } else if meta.hltb_done {
-        let rect = Rect::new(x, cy, width, 48.0);
-        card(ui, rect, 12.0);
-        ui.text_ellipsis(
-            Rect::new(rect.x + 16.0, rect.y + 13.0, rect.w - 140.0, 22.0),
-            0.0,
-            tr("meta.hltbNone"),
-            12.0,
-            Weight::Regular,
-            theme.text_dim,
-        );
-        if ui.button(
-            "detail.hltb.retry",
-            Rect::new(rect.right() - 112.0, rect.y + 9.0, 96.0, 30.0),
-            tr("common.retry"),
-            ButtonStyle::Secondary,
-        ) {
-            app.retry_hltb();
-        }
-        cy += 48.0 + META_BLOCK_GAP;
-    }
-
-    // ProtonDB.
+    // ProtonDB (la pastille est déjà affichée dans la bannière).
     let has_app_id = game.steam_app_id.is_some();
     if let Some(protondb) = &meta.protondb {
         let rect = Rect::new(x, cy, width, 94.0);
@@ -1107,31 +1499,7 @@ fn draw_meta_section(
         cy += 48.0 + META_BLOCK_GAP;
     }
 
-    // Temps de jeu de la boutique liée.
-    if let Some(secs) = meta.store_playtime {
-        let rect = Rect::new(x, cy, width, 48.0);
-        card(ui, rect, 12.0);
-        ui.text_left(
-            Rect::new(rect.x + 16.0, rect.y, rect.w - 140.0, rect.h),
-            0.0,
-            tr("meta.storePlaytime"),
-            12.0,
-            Weight::Medium,
-            theme.text_dim,
-        );
-        let value = human_secs(secs);
-        ui.text_right(
-            Rect::new(rect.right() - 180.0, rect.y, 164.0, rect.h),
-            0.0,
-            &value,
-            13.0,
-            Weight::Bold,
-            theme.text,
-        );
-        cy += 48.0 + META_BLOCK_GAP;
-    }
-
-    // Métadonnées étendues des extensions.
+    // Métadonnées des extensions.
     if meta.extmeta_loading {
         let rect = Rect::new(x, cy, width, 50.0);
         card(ui, rect, 12.0);
@@ -1148,238 +1516,314 @@ fn draw_meta_section(
             theme.text_dim,
         );
         cy += 50.0 + META_BLOCK_GAP;
-    } else if let Some(results) = &meta.extmeta {
-        let mut first = true;
-        for result in results {
-            if result.items.is_empty() && result.error.is_none() {
-                continue;
-            }
-            let mut card_h = 14.0 + 22.0 + result.items.len() as f32 * 26.0 + 10.0;
-            if result.error.is_some() {
-                card_h += 20.0;
-            }
-            if !first {
-                cy += 10.0;
-            }
-            first = false;
-            let rect = Rect::new(x, cy, width, card_h);
-            card(ui, rect, 14.0);
-            ui.text_ellipsis(
-                Rect::new(rect.x + 18.0, rect.y + 12.0, rect.w - 36.0, 22.0),
-                0.0,
-                &result.provider_name,
-                13.0,
-                Weight::Bold,
-                theme.text,
-            );
-            let mut row_y = rect.y + 36.0;
-            for (index, item) in result.items.iter().enumerate() {
+    } else if extmeta_has_cards(meta) {
+        if let Some(results) = &meta.extmeta {
+            let mut first = true;
+            for result in results {
+                if result.items.is_empty() && result.error.is_none() {
+                    continue;
+                }
+                let mut card_h = 14.0 + 22.0 + result.items.len() as f32 * 26.0 + 10.0;
+                if result.error.is_some() {
+                    card_h += 20.0;
+                }
+                if !first {
+                    cy += 10.0;
+                }
+                first = false;
+                let rect = Rect::new(x, cy, width, card_h);
+                card(ui, rect, 14.0);
                 ui.text_ellipsis(
-                    Rect::new(rect.x + 18.0, row_y, 150.0, 22.0),
+                    Rect::new(rect.x + 18.0, rect.y + 12.0, rect.w - 36.0, 22.0),
                     0.0,
-                    &item.title,
-                    11.5,
-                    Weight::Medium,
-                    theme.text_dim,
-                );
-                let link_w = if item.link.trim().is_empty() {
-                    0.0
-                } else {
-                    30.0
-                };
-                ui.text_ellipsis(
-                    Rect::new(
-                        rect.x + 176.0,
-                        row_y,
-                        (rect.w - 194.0 - link_w).max(60.0),
-                        22.0,
-                    ),
-                    0.0,
-                    &item.value,
-                    12.0,
-                    Weight::Regular,
+                    &result.provider_name,
+                    13.0,
+                    Weight::Bold,
                     theme.text,
                 );
-                if !item.link.trim().is_empty()
-                    && ui.icon_button(
-                        &format!("detail.extmeta.link.{}.{}", result.provider_id, index),
-                        Rect::new(rect.right() - 18.0 - 28.0, row_y - 1.0, 28.0, 22.0),
-                        Icon::External,
-                        tr("meta.openLink"),
-                    )
-                {
-                    app.open_link(&item.link);
+                let mut row_y = rect.y + 36.0;
+                for (index, item) in result.items.iter().enumerate() {
+                    ui.text_ellipsis(
+                        Rect::new(rect.x + 18.0, row_y, 150.0, 22.0),
+                        0.0,
+                        &item.title,
+                        11.5,
+                        Weight::Medium,
+                        theme.text_dim,
+                    );
+                    let link_w = if item.link.trim().is_empty() {
+                        0.0
+                    } else {
+                        30.0
+                    };
+                    ui.text_ellipsis(
+                        Rect::new(
+                            rect.x + 176.0,
+                            row_y,
+                            (rect.w - 194.0 - link_w).max(60.0),
+                            22.0,
+                        ),
+                        0.0,
+                        &item.value,
+                        12.0,
+                        Weight::Regular,
+                        theme.text,
+                    );
+                    if !item.link.trim().is_empty()
+                        && ui.icon_button(
+                            &format!("detail.extmeta.link.{}.{}", result.provider_id, index),
+                            Rect::new(rect.right() - 18.0 - 28.0, row_y - 1.0, 28.0, 22.0),
+                            Icon::External,
+                            tr("meta.openLink"),
+                        )
+                    {
+                        app.open_link(&item.link);
+                    }
+                    row_y += 26.0;
                 }
-                row_y += 26.0;
+                if let Some(error) = &result.error {
+                    let message = format!("{} : {error}", tr("toast.error"));
+                    ui.text_ellipsis(
+                        Rect::new(rect.x + 18.0, row_y, rect.w - 36.0, 20.0),
+                        0.0,
+                        &message,
+                        11.0,
+                        Weight::Regular,
+                        theme.danger,
+                    );
+                }
+                cy += card_h;
             }
-            if let Some(error) = &result.error {
-                let message = format!("{} : {error}", tr("toast.error"));
-                ui.text_ellipsis(
-                    Rect::new(rect.x + 18.0, row_y, rect.w - 36.0, 20.0),
-                    0.0,
-                    &message,
-                    11.0,
-                    Weight::Regular,
-                    theme.danger,
-                );
+            if !first {
+                cy += META_BLOCK_GAP;
             }
-            cy += card_h;
         }
-        if !first {
-            cy += META_BLOCK_GAP;
-        }
-    }
-
-    // Recommandations.
-    if let Some(items) = &meta.reco
-        && !items.is_empty()
-    {
-        ui.text(
-            tr("meta.recommendations"),
+    } else if meta.extmeta_done {
+        let hint = tr("meta.extmetaEmpty");
+        cy += ui.paragraph(
+            hint,
             x,
-            cy + 2.0,
-            15.0,
-            Weight::Bold,
-            theme.text,
+            cy,
+            width,
+            12.5,
+            Weight::Regular,
+            theme.text_faint,
+            18.0,
+            0,
         );
-        cy += 28.0;
-        let cols = reco_cols(width);
-        let gap = 10.0;
-        let card_w = ((width - gap * (cols as f32 - 1.0)) / cols as f32).max(120.0);
-        let mut clicked_url: Option<String> = None;
-        for (index, item) in items.iter().enumerate() {
-            let col = index % cols;
-            let row = index / cols;
-            let rect = Rect::new(
-                x + col as f32 * (card_w + gap),
-                cy + row as f32 * (RECO_CARD_H + gap),
-                card_w,
-                RECO_CARD_H,
-            );
-            let hovered = ui.hovered(rect);
-            ui.canvas.fill_round_rect(
-                rect,
-                12.0,
-                if hovered {
-                    theme.surface_hover
-                } else {
-                    theme.panel
-                },
-            );
-            ui.canvas
-                .stroke_round_rect(rect.inset(0.5), 12.0, 1.0, theme.border);
-            ui.text_ellipsis(
-                Rect::new(rect.x + 12.0, rect.y + 10.0, rect.w - 24.0, 22.0),
-                0.0,
-                &item.name,
-                12.5,
-                Weight::Bold,
-                theme.text,
-            );
-            let score = tf("meta.recoScore", &[("score", &item.score.to_string())]);
-            ui.text(
-                &score,
-                rect.x + 12.0,
-                rect.y + 34.0,
-                11.5,
-                Weight::Medium,
-                theme.accent_hover,
-            );
-            let mut shared: Vec<String> = item.shared_genres.clone();
-            shared.extend(item.shared_tags.iter().map(|tag| format!("#{tag}")));
-            if item.session_bonus {
-                shared.push(tr("meta.recoSession").to_string());
-            }
-            let shared_text = if shared.is_empty() {
-                tr("meta.recoNoShared").to_string()
-            } else {
-                tf("meta.recoShared", &[("list", &shared.join(" · "))])
-            };
-            ui.text_ellipsis(
-                Rect::new(rect.x + 12.0, rect.y + 54.0, rect.w - 24.0, 18.0),
-                0.0,
-                &shared_text,
-                11.0,
-                Weight::Regular,
-                theme.text_dim,
-            );
-            if ui.click_region(&format!("detail.reco.{index}"), rect) {
-                clicked_url = Some(format!(
-                    "https://store.steampowered.com/search/?term={}",
-                    encode_query(&item.name)
-                ));
-            }
+        cy += 12.0;
+        let label = tr("settings.extensions");
+        let btn_w = (ui.measure(label, 13.0, Weight::Medium) + 64.0).max(140.0);
+        if ui.button_icon(
+            "detail.extmeta.settings",
+            Rect::new(x, cy, btn_w, 34.0),
+            Icon::Settings,
+            label,
+            ButtonStyle::Secondary,
+        ) {
+            app.navigate(View::Settings);
+            app.set_settings_tab(SettingsTab::Extensions);
         }
-        if let Some(url) = clicked_url {
-            app.open_link(&url);
-        }
-        let rows = items.len().div_ceil(cols);
-        cy += rows as f32 * RECO_CARD_H + rows.saturating_sub(1) as f32 * gap;
-        cy += META_BLOCK_GAP;
+        cy += 34.0 + META_BLOCK_GAP;
     }
 
     cy
 }
 
+/// Section « Jeux proches dans ta bibliothèque » : cartes de recommandation ou
+/// message d'attente / d'absence, comme `#reco-list` de la version Tauri.
+fn draw_reco_section(
+    ui: &mut Ui,
+    app: &mut App,
+    meta: &MetaSnap,
+    x: f32,
+    y: f32,
+    width: f32,
+) -> f32 {
+    let theme = ui.theme.clone();
+    detail_heading(ui, x, y, tr("overview.similar"), theme.text_faint);
+    let mut cy = y + HEADING_H;
+    match &meta.reco {
+        Some(items) if !items.is_empty() => {
+            let cols = reco_cols(width);
+            let gap = 10.0;
+            let card_w = ((width - gap * (cols as f32 - 1.0)) / cols as f32).max(120.0);
+            let mut clicked_url: Option<String> = None;
+            for (index, item) in items.iter().enumerate() {
+                let col = index % cols;
+                let row = index / cols;
+                let rect = Rect::new(
+                    x + col as f32 * (card_w + gap),
+                    cy + row as f32 * (RECO_CARD_H + gap),
+                    card_w,
+                    RECO_CARD_H,
+                );
+                let hovered = ui.hovered(rect);
+                ui.canvas.fill_round_rect(
+                    rect,
+                    12.0,
+                    if hovered {
+                        theme.surface_hover
+                    } else {
+                        theme.panel
+                    },
+                );
+                ui.canvas
+                    .stroke_round_rect(rect.inset(0.5), 12.0, 1.0, theme.border);
+                ui.text_ellipsis(
+                    Rect::new(rect.x + 12.0, rect.y + 10.0, rect.w - 24.0, 22.0),
+                    0.0,
+                    &item.name,
+                    12.5,
+                    Weight::Bold,
+                    theme.text,
+                );
+                let score = tf("meta.recoScore", &[("score", &item.score.to_string())]);
+                ui.text(
+                    &score,
+                    rect.x + 12.0,
+                    rect.y + 34.0,
+                    11.5,
+                    Weight::Medium,
+                    theme.accent_hover,
+                );
+                let mut shared: Vec<String> = item.shared_genres.clone();
+                shared.extend(item.shared_tags.iter().map(|tag| format!("#{tag}")));
+                if item.session_bonus {
+                    shared.push(tr("meta.recoSession").to_string());
+                }
+                let shared_text = if shared.is_empty() {
+                    tr("meta.recoNoShared").to_string()
+                } else {
+                    tf("meta.recoShared", &[("list", &shared.join(" · "))])
+                };
+                ui.text_ellipsis(
+                    Rect::new(rect.x + 12.0, rect.y + 54.0, rect.w - 24.0, 18.0),
+                    0.0,
+                    &shared_text,
+                    11.0,
+                    Weight::Regular,
+                    theme.text_dim,
+                );
+                if ui.click_region(&format!("detail.reco.{index}"), rect) {
+                    clicked_url = Some(format!(
+                        "https://store.steampowered.com/search/?term={}",
+                        encode_query(&item.name)
+                    ));
+                }
+            }
+            if let Some(url) = clicked_url {
+                app.open_link(&url);
+            }
+            let rows = items.len().div_ceil(cols);
+            cy += rows as f32 * RECO_CARD_H + rows.saturating_sub(1) as f32 * gap;
+        }
+        _ => {
+            let text = if meta.reco_done {
+                tr("meta.recoEmpty")
+            } else {
+                tr("log.loading")
+            };
+            ui.text_left(
+                Rect::new(x, cy, width, 22.0),
+                0.0,
+                text,
+                12.0,
+                Weight::Regular,
+                theme.text_faint,
+            );
+            cy += 22.0;
+        }
+    }
+    cy + SECTION_GAP
+}
+
 fn tab_overview(ui: &mut Ui, app: &mut App, game: &Game, snap: &DetailSnap, area: Rect) {
     let theme = ui.theme.clone();
     let x = area.x;
-    let width = area.w - 10.0;
-    let gap = 14.0;
+    // Marge à droite pour la barre de défilement propre à la colonne.
+    let width = (area.w - 24.0).max(120.0);
     let meta = meta_snap(app, &game.id);
-    let meta_toolbar_h = 28.0
-        + 14.0
-        + (38.0 * 2.0 + 8.0)
-        + 12.0
-        + if meta.meta_refreshing { 26.0 } else { 0.0 }
-        + 18.0;
-    let meta_extra_h = meta_extra_height(&meta, width, game.steam_app_id.is_some());
     let desc = if game.description.trim().is_empty() {
         tr("detail.noDescription").to_string()
     } else {
         game.description.clone()
     };
+    let about_w = width.min(640.0);
     let desc_h = ui
         .text
-        .paragraph_height(&desc, width - 36.0, 13.0, Weight::Regular, 20.0);
-    let mut info_rows: Vec<(String, String)> = Vec::new();
-    if !game.developer.trim().is_empty() {
-        info_rows.push((tr("detail.developer").to_string(), game.developer.clone()));
-    }
-    if !game.genres.is_empty() {
-        info_rows.push((tr("detail.genres").to_string(), game.genres.join(" · ")));
-    }
-    if !game.released.trim().is_empty() {
-        info_rows.push((tr("detail.released").to_string(), game.released.clone()));
-    }
-    let tags_h = if game.tags.is_empty() { 0.0 } else { 34.0 };
-    let about_h = 18.0 + desc_h + 12.0 + info_rows.len() as f32 * 27.0 + tags_h + 14.0;
-    let verify_h = if snap.checks.is_some() {
-        20.0 + snap.checks.as_ref().map(|checks| checks.len()).unwrap_or(0) as f32 * 32.0 + 20.0
+        .paragraph_height(&desc, about_w, 13.0, Weight::Regular, 22.0);
+    let tags = tag_rows(ui, &game.tags, width);
+    let tags_block = if tags.is_empty() {
+        0.0
+    } else {
+        12.0 + tags_height(&tags)
+    };
+    let about_h = HEADING_H + desc_h + tags_block + SECTION_GAP;
+
+    let info_rows: Vec<(String, String)> = vec![
+        (
+            tr("overview.developer").to_string(),
+            if game.developer.trim().is_empty() {
+                "—".to_string()
+            } else {
+                game.developer.clone()
+            },
+        ),
+        (
+            tr("overview.genres").to_string(),
+            if game.genres.is_empty() {
+                "—".to_string()
+            } else {
+                game.genres.join(" · ")
+            },
+        ),
+        (
+            tr("overview.released").to_string(),
+            if game.released.trim().is_empty() {
+                "—".to_string()
+            } else {
+                game.released.clone()
+            },
+        ),
+        (tr("overview.added").to_string(), date_label(game.added_at)),
+        (tr("overview.source").to_string(), game_source_label(game)),
+    ];
+    let kv_h = info_rows.len() as f32 * 27.0;
+    let tools_h = 12.0 + 34.0;
+    let details_h = HEADING_H + kv_h + tools_h + SECTION_GAP;
+
+    let verify_card_h = snap
+        .checks
+        .as_ref()
+        .map(|checks| 40.0 + checks.len() as f32 * 32.0 + 8.0);
+    let verify_h = if let Some(card_h) = verify_card_h {
+        card_h + 18.0
     } else if snap.verifying {
-        46.0
+        34.0 + 12.0
     } else {
         0.0
     };
+    let reco_h = reco_section_height(&meta, width);
+    let meta_h = meta_section_height(ui, &meta, width, game.steam_app_id.is_some());
     let art_h = 232.0;
+    let art_gap = 14.0;
     let logo_card_h = 140.0;
-    let content_h = 78.0
-        + 16.0
-        + about_h
-        + 22.0
-        + meta_toolbar_h
-        + meta_extra_h
-        + 28.0
-        + art_h
-        + gap
-        + logo_card_h
-        + verify_h
-        + 24.0
-        + 20.0;
+    // En colonne étroite (vue liste), les cartes d'illustrations s'empilent
+    // pour laisser toute la place aux libellés des boutons.
+    let stacked_art = width < 720.0;
+    let art_cards_h = if stacked_art {
+        art_h * 2.0 + art_gap
+    } else {
+        art_h
+    };
+    let art_section_h = HEADING_H + art_cards_h + art_gap + logo_card_h;
+    let content_h = verify_h + about_h + details_h + reco_h + meta_h + art_section_h + 28.0;
+
     let top = ui.begin_scroll("detail.overview", area, content_h, &mut app.scroll_detail);
     let mut y = top;
 
-    // Vérification (si lancée).
+    // Vérification (si lancée) — fonction native.
     if snap.verifying {
         ui.spinner(Rect::new(x, y + 4.0, 20.0, 20.0), theme.accent);
         ui.text_left(
@@ -1390,9 +1834,10 @@ fn tab_overview(ui: &mut Ui, app: &mut App, game: &Game, snap: &DetailSnap, area
             Weight::Medium,
             theme.text_dim,
         );
-        y += 34.0;
+        y += 34.0 + 12.0;
     } else if let Some(checks) = &snap.checks {
-        let rect = Rect::new(x, y, width, verify_h - 12.0);
+        let card_h = verify_card_h.unwrap_or(40.0 + checks.len() as f32 * 32.0 + 8.0);
+        let rect = Rect::new(x, y, width, card_h);
         card(ui, rect, 14.0);
         ui.text_left(
             Rect::new(rect.x + 16.0, rect.y + 8.0, 300.0, 26.0),
@@ -1435,79 +1880,127 @@ fn tab_overview(ui: &mut Ui, app: &mut App, game: &Game, snap: &DetailSnap, area
             );
             row_y += 32.0;
         }
-        y += verify_h;
+        y += card_h + 18.0;
     }
 
-    // Statistiques rapides.
-    let fps_label = game
-        .average_fps()
-        .map(|fps| format!("{fps:.0}"))
-        .unwrap_or_else(|| "—".to_string());
-    let total_label = if game.playtime_secs > 0 {
-        human_secs(game.playtime_secs)
-    } else {
-        tr("detail.noPlaytime").to_string()
-    };
-    let last_label = game
-        .last_played
-        .map(relative_time)
-        .unwrap_or_else(|| tr("detail.never").to_string());
-    let stats = [
-        (tr("activity.total"), total_label),
-        (tr("activity.last"), last_label),
-        (tr("activity.sessions"), game.sessions.len().to_string()),
-        (tr("activity.fpsAvg"), fps_label),
-    ];
-    stat_cards(ui, x, y, width, &stats);
-    y += 78.0 + 16.0;
-
-    // À propos.
-    let about_rect = Rect::new(x, y, width, about_h);
-    card(ui, about_rect, 14.0);
-    let mut cy = about_rect.y + 16.0;
-    cy += ui.paragraph(
+    // À propos : description, tags (`.abouttext`, `.taglist`).
+    detail_heading(ui, x, y, tr("overview.about"), theme.text_faint);
+    y += HEADING_H;
+    y += ui.paragraph(
         &desc,
-        about_rect.x + 18.0,
-        cy,
-        about_rect.w - 36.0,
+        x,
+        y,
+        about_w,
         13.0,
         Weight::Regular,
         if game.description.trim().is_empty() {
             theme.text_faint
         } else {
-            theme.text
+            theme.text_dim
         },
-        20.0,
+        22.0,
         0,
     );
-    cy += 10.0;
-    cy = kv_rows(ui, about_rect.x + 18.0, cy, about_rect.w - 36.0, &info_rows);
-    if !game.tags.is_empty() {
-        let mut tag_x = about_rect.x + 18.0;
-        for tag in &game.tags {
-            let label = format!("#{tag}");
-            let w = ui.measure(&label, 11.5, Weight::Medium) + 18.0;
-            if tag_x + w > about_rect.right() - 16.0 {
-                break;
+    if !tags.is_empty() {
+        y += 12.0;
+        for row in &tags {
+            let mut tx = x;
+            for (tag, w) in row {
+                let chip = Rect::new(tx, y, *w, 24.0);
+                ui.canvas.fill_round_rect(chip, 12.0, theme.surface);
+                ui.text_mid(chip, tag, 12.0, Weight::Regular, theme.text_dim);
+                tx += *w + 6.0;
             }
-            let rect = Rect::new(tag_x, cy + 2.0, w, 24.0);
-            ui.canvas.fill_round_rect(rect, 12.0, theme.surface);
-            ui.text_mid(rect, &label, 11.5, Weight::Medium, theme.text_dim);
-            tag_x += w + 6.0;
+            y += 24.0 + 6.0;
         }
+        y -= 6.0;
     }
-    y += about_h + 22.0;
+    y += SECTION_GAP;
 
-    // Métadonnées : actions, temps de jeu, notes et recommandations.
+    // Détails : cinq lignes clé/valeur alignées à droite (`.kv`), puis les
+    // outils natifs (dossier, vérification).
+    detail_heading(ui, x, y, tr("overview.details"), theme.text_faint);
+    y += HEADING_H;
+    for (label, value) in &info_rows {
+        ui.text_left(
+            Rect::new(x, y, 160.0, 26.0),
+            0.0,
+            label,
+            13.0,
+            Weight::Regular,
+            theme.text_dim,
+        );
+        let label_w = ui.measure(label, 13.0, Weight::Regular);
+        let max_w = (width - label_w - 14.0).max(60.0);
+        let shown = ui.text.ellipsize(value, max_w, 13.0, Weight::Medium);
+        let w = ui.measure(&shown, 13.0, Weight::Medium);
+        ui.text(
+            &shown,
+            x + width - w,
+            y + 4.0,
+            13.0,
+            Weight::Medium,
+            theme.text,
+        );
+        y += 27.0;
+    }
+    y += 12.0;
+    let folder_label = tr("detail.openFolder");
+    let folder_w = (ui.measure(folder_label, 13.0, Weight::Medium) + 62.0).max(116.0);
+    if ui.button_icon(
+        "detail.folder",
+        Rect::new(x, y, folder_w, 34.0),
+        Icon::Folder,
+        folder_label,
+        ButtonStyle::Secondary,
+    ) {
+        let path: std::path::PathBuf = game
+            .active_installation()
+            .and_then(|installation| installation.path.clone())
+            .map(std::path::PathBuf::from)
+            .filter(|path| path.is_dir())
+            .or_else(|| {
+                let exe = game.exe_path();
+                exe.parent()
+                    .filter(|parent| parent.is_dir())
+                    .map(|parent| parent.to_path_buf())
+            })
+            .unwrap_or_else(|| game.prefix_path(&app.library.settings));
+        open_folder_path(&path);
+    }
+    let verify_label = tr("maint.verify");
+    let verify_w = (ui.measure(verify_label, 13.0, Weight::Medium) + 62.0).max(116.0);
+    if ui.button_icon(
+        "detail.verify",
+        Rect::new(x + folder_w + 8.0, y, verify_w, 34.0),
+        Icon::Check,
+        verify_label,
+        ButtonStyle::Secondary,
+    ) {
+        app.verify_current();
+        app.set_detail_tab(GameTab::Overview);
+    }
+    y += 34.0 + SECTION_GAP;
+
+    // Jeux proches puis métadonnées étendues, dans l'ordre de l'ancienne fiche.
+    y = draw_reco_section(ui, app, &meta, x, y, width);
     y = draw_meta_section(ui, app, game, &meta, x, y, width);
 
     // Illustrations.
-    section_title(ui, x, y, tr("detail.artwork"));
-    y += 28.0;
-    let art_gap = 14.0;
-    let art_w = (width - art_gap) * 0.5;
-    let cover_card = Rect::new(x, y, art_w, art_h);
-    let hero_card = Rect::new(x + art_w + art_gap, y, art_w, art_h);
+    detail_heading(ui, x, y, tr("detail.artwork"), theme.text_faint);
+    y += HEADING_H;
+    let (cover_card, hero_card) = if stacked_art {
+        (
+            Rect::new(x, y, width, art_h),
+            Rect::new(x, y + art_h + art_gap, width, art_h),
+        )
+    } else {
+        let art_w = (width - art_gap) * 0.5;
+        (
+            Rect::new(x, y, art_w, art_h),
+            Rect::new(x + art_w + art_gap, y, art_w, art_h),
+        )
+    };
     card(ui, cover_card, 14.0);
     card(ui, hero_card, 14.0);
 
@@ -1529,7 +2022,12 @@ fn tab_overview(ui: &mut Ui, app: &mut App, game: &Game, snap: &DetailSnap, area
     };
     let cover_state = cover_state.to_string();
     ui.text_ellipsis(
-        Rect::new(cover_text_x, cover_card.y + 44.0, art_w - 166.0, 18.0),
+        Rect::new(
+            cover_text_x,
+            cover_card.y + 44.0,
+            (cover_card.right() - 16.0 - cover_text_x).max(80.0),
+            18.0,
+        ),
         0.0,
         &cover_state,
         11.5,
@@ -1619,7 +2117,7 @@ fn tab_overview(ui: &mut Ui, app: &mut App, game: &Game, snap: &DetailSnap, area
     }
 
     // Logo (affiché dans les héros de l'accueil et de la fiche).
-    let logo_card = Rect::new(x, y + art_h + art_gap, width, logo_card_h);
+    let logo_card = Rect::new(x, y + art_cards_h + art_gap, width, logo_card_h);
     card(ui, logo_card, 14.0);
     let logo_thumb = Rect::new(
         logo_card.x + 16.0,

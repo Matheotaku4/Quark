@@ -1085,6 +1085,14 @@ impl App {
                     && state.game_id == game_id
                 {
                     state.running = false;
+                    state.result = Some(result.clone());
+                }
+                // Confirmation de sortie empilée au-dessus de l'installateur.
+                if let Some(previous) = self.return_modal.as_deref_mut()
+                    && let Modal::Installer(state) = previous
+                    && state.game_id == game_id
+                {
+                    state.running = false;
                     state.result = Some(result);
                 }
             }

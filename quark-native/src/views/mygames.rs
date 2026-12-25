@@ -69,8 +69,10 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
     let button_h = 38.0;
     let button_y = header_bottom - button_h;
     let updates_count = app.provider_updates.len();
+    let active_in_queue = app.provider_queue.active().is_some();
     let show_queue = !app.provider_active.is_empty() || !app.provider_queue.is_empty();
-    let transfers_count = app.provider_queue.len() + usize::from(!app.provider_active.is_empty());
+    let transfers_count =
+        app.provider_queue.len() + usize::from(!app.provider_active.is_empty() && !active_in_queue);
     let sync_label = tr("pv.syncAll");
     let sync_w = button_icon_width(ui, sync_label, ButtonStyle::Secondary);
     let sync_rect = Rect::new(x + width - sync_w, button_y, sync_w, button_h);

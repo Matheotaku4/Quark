@@ -92,7 +92,7 @@ pub fn entry_contents(exec: &Path) -> String {
          Type=Application\n\
          Name=Quark\n\
          Comment=Game launcher\n\
-         Exec={}\n\
+         Exec={} --tray\n\
          Icon=quark\n\
          Terminal=false\n\
          X-GNOME-Autostart-enabled=true\n",
@@ -173,7 +173,7 @@ mod tests {
         assert!(text.starts_with("[Desktop Entry]\n"));
         assert!(text.contains("Type=Application\n"));
         assert!(text.contains("Name=Quark\n"));
-        assert!(text.contains("Exec=\"/opt/quark native/quark-native\"\n"));
+        assert!(text.contains("Exec=\"/opt/quark native/quark-native\" --tray\n"));
         assert!(text.contains("Terminal=false\n"));
         assert!(text.contains("X-GNOME-Autostart-enabled=true\n"));
         assert!(text.ends_with('\n'));
