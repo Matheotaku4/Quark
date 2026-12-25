@@ -87,8 +87,9 @@ overrides automatic selection).
 - Keyboard: arrows, `Enter`, `Escape` (closes overlays even when a field has
   focus), `Ctrl+A` in fields, `Ctrl+K` palette, `Ctrl+F` search in Library and
   Store, `Ctrl+1`..`Ctrl+6` views, `Ctrl+N` add game (not in demo), `F5`
-  refresh on Store, My games and a few settings tabs, `F12` screenshot on a game while Quark is focused (captures the current screen, Quark window included)
-  detail page (not in demo). Text fields support typing and cursor movement;
+  refresh on Store, My games and a few settings tabs, `F12` screenshot during a
+  running game (global on X11, while Quark is focused on Wayland; captures the
+  current screen, Quark window included). Text fields support typing and cursor movement;
   clipboard shortcuts and Tab focus traversal are not implemented yet.
 - Pointer: clicks, double-click, wheel scrolling, sliders, selects, window drag
   and title double-click.
@@ -98,11 +99,12 @@ overrides automatic selection).
 | Path | Contents |
 | --- | --- |
 | `src/main.rs` | CLI, windowed loop (`poll` + `eventfd`), offscreen render mode. |
-| `src/window.rs` | Backend choice and `Window` wrapper (X11 or Wayland). |
-| `src/wayland.rs` | Wayland connection, xdg-shell window, shared-memory buffers, pointer, XKB keyboard, runtime FFI to `libxkbcommon`. |
-| `src/x11.rs` | X11 window, pointer, keymap and window management. |
-| `src/keys.rs` | Shared keysym translation (special keys, dead keys, Cyrillic, keypad, AZERTY digits). |
-| `src/shots.rs` | Per-game screenshot folder, listing, capture (compositor tools, X11 root image). |
+| `src/window.rs` | Backend choice and `Window` wrapper (X11 or Wayland), full screen, focus and global screenshot shortcut hooks. |
+| `src/wayland.rs` | Wayland connection, xdg-shell window, shared-memory buffers, pointer, XKB keyboard, runtime FFI to `libxkbcommon`, xdg-toplevel full screen. |
+| `src/x11.rs` | X11 window, pointer, keymap and window management, EWMH full screen, focus tracking and root-window shortcut grab. |
+| `src/keys.rs` | Shared keysym translation (special keys, dead keys, Cyrillic, keypad, AZERTY digits) and configurable shortcut parsing. |
+| `src/gamepad.rs` | Joystick API (`/dev/input/js*`) reading, pad families, Deck/Steam Deck/gamescope detection, repeat and axis/hat mapping. |
+| `src/shots.rs` | Per-game screenshot folder, listing, capture (compositor tools, X11 root image), shutter sound. |
 | `src/single_instance.rs` | Single-instance socket (`~/.config/quark/quark.sock`): a second launch requests the window, stale socket replacement, tests. |
 | `src/autostart.rs` | XDG autostart entry (`~/.config/autostart/quark-native.desktop`, runs `--tray`): quoting, sync, tests. |
 | `src/tray.rs` | StatusNotifierItem tray icon over D-Bus (`ksni`), menu actions to `BackendEvent::Tray`, host readiness (late arrival, restart), tests including live session-bus tests. |
@@ -115,11 +117,12 @@ overrides automatic selection).
 | `src/i18n.rs` | Six locale catalogs. |
 | `src/ui.rs` | Immediate-mode widget toolkit. |
 | `src/app.rs` | State, actions, persistence, backend events. |
+| `src/app_deck.rs` | Deck mode, Big Picture actions, on-screen keyboard, Deck menu, gamepad focus navigation and screenshot shortcut target. |
 | `src/app_extra.rs`, `app_providers.rs`, `app_metadata.rs`, `app_tools.rs` | Extended actions split by domain: startup dialogs and debug log; provider installs, queue and cloud saves; metadata, media and artwork; maintenance, backups, profiles, Recomp, installer and extensions. |
 | `src/extra_cloud.rs`, `extra_providers.rs`, `extra_metadata.rs`, `extra_maintenance.rs`, `extra_catalog.rs` | Background jobs and events for cloud saves, provider installs, metadata, maintenance and catalog tools. |
 | `src/backend.rs` | Worker threads and jobs. |
 | `src/fixtures.rs` | Demo library, offline store snapshot, demo achievements, mods and Recomp catalog. |
-| `src/views/` | Screens and modals (`modals.rs`, `extra_modals.rs`); detail tabs for achievements (`achievements.rs`), captures (`captures.rs`), mods (`mods.rs`) and media (`detail.rs`). |
+| `src/views/` | Screens and modals (`modals.rs`, `extra_modals.rs`), Big Picture console view (`bigpicture.rs`); detail tabs for achievements (`achievements.rs`), captures (`captures.rs`), mods (`mods.rs`) and media (`detail.rs`). |
 | `assets/fonts/` | Bundled UI fonts. |
 | `assets/locales/` | Locale catalogs (sorted keys). |
 
@@ -190,21 +193,36 @@ legacy screenshot folders migrated to the stable game id, interrupted update
 leftovers cleaned), desktop notifications, profile
 and migration export/import, update check, startup update check and in-app
 install, themes, six languages, Wayland and X11 backends, command palette, file
-picker, add modal (Steam search, installer, scan, web search) and edit modal,
-Quark Wrapped, demo and offscreen rendering.
+picker, add modal (Steam search, installer, scan, web search) and edit modal
+(with inline Steam/RAWG search, IGDB resolution, MangoHud options and the
+DLL override editor), configurable screenshot shortcut with shutter sound, Deck
+mode, Big Picture console view with on-screen keyboard and gamepad navigation
+(joystick API), Quark Wrapped, demo and offscreen rendering.
 
-Remaining limits: the tray icon needs a StatusNotifierItem host (for example
-KDE Plasma, XFCE or a GNOME extension); without one the window opens normally
-and closes without hiding, and the icon appears if a host starts later.
-No gamepad navigation or Big Picture screen (Deck and console settings are
-stored only), custom CSS rules are stored but not applied (no web engine), F12
-screenshot works only while Quark is focused, trailers open on Steam instead of
-playing inline, detailed MangoHud options are not editable per game, MSI
-installers are not supported by the installer runner, provider installation
-deletion cannot remove installation folders from the store UI, the periodic
-Steam library import runs only on demand or after a folder scan, and named
-launch profiles, Steam cloud and IGDB lookup from the editor are not exposed.
-Existing config fields for these features are preserved untouched.
+Gamepad navigation, the Big Picture console screen, the on-screen keyboard,
+Deck mode and full screen, per-game MangoHud options, inline Steam/RAWG search
+and IGDB resolution in the edit modal, active DLL overrides (native/builtin
+flags and custom names), the periodic Steam import (removed Steam games stay
+ignored in automatic mode), Proton auto-update, extension refresh and the
+configurable screenshot shortcut are implemented with the same behaviour as
+the old Tauri interface. The Deck menu's "Téléchargements" item opens the
+Downloads view (queue, sessions, Proton) instead of Tauri's transfers modal
+window. Remaining limits: the tray
+icon needs a StatusNotifierItem host (for example KDE Plasma, XFCE or a GNOME
+extension); without one the window opens normally and closes without hiding,
+and the icon appears if a host starts later. Gamepads are read through the
+joystick API (`/dev/input/js*`), so evdev-only pads are not detected. Custom
+CSS applies only the main theme colour variables (`--bg`, `--panel`,
+`--surface`, `--surface-hover`, `--border`/`--line`, `--row-selected`,
+`--text`, `--text-dim`, `--text-faint`, `--accent`, `--accent-hover`,
+`--accent-pressed`, `--danger`, `--header`, `--input`) from `:root`, `html`
+or `body`, as hex values; other rules and tokens are stored but ignored (no
+web engine). The screenshot shortcut is
+global on X11 (root-window grab) and works only while Quark is focused on
+Wayland. Trailers play inline in Tauri (HLS); here MP4/WebM trailers open in
+the system video player and the others on their Steam/RAWG page. Named launch
+profiles have no interface in either version; their config field is preserved
+untouched.
 
 Memory (release binary, this environment): offscreen demo render peak RSS
 (`ru_maxrss`, 1440×900, Steam demo artwork loaded, five runs per view) is

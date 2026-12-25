@@ -19,22 +19,24 @@ dependencies for the live tray test).
 
 | Module | Role |
 | --- | --- |
-| `main.rs` | Command line (`--demo`, `--demo-empty`, `--tray`, `--wayland`, `--x11`, `--render`, `--version`, `--help`), windowed event loop (close-to-tray, hide/show on tray actions, single-instance show requests), offscreen render mode. |
+| `main.rs` | Command line (`--demo`, `--demo-empty`, `--tray`, `--deck`, `--wayland`, `--x11`, `--render`, `--width`, `--height`, `--version`, `--help`), windowed event loop (close-to-tray, hide/show on tray actions, single-instance show requests, full screen and global screenshot shortcut), offscreen render mode, startup jobs (periodic Steam import, Proton auto-update, extension refresh, gamepad watch). |
 | `tray.rs` | StatusNotifierItem tray icon over D-Bus (`ksni`): icon, localized menu (open, recent games, quit), actions sent as `BackendEvent::Tray`, host readiness (late arrival, restart, loss), live D-Bus tests. |
 | `single_instance.rs` | Single-instance socket (`~/.config/quark/quark.sock`, mode 0600): a second launch sends `show` and exits, the first instance restores its window; stale socket replacement. |
-| `window.rs` | Backend selection (`--wayland`, `--x11`, `QUARK_BACKEND`, automatic) and the `Window` wrapper used by the loop. |
-| `wayland.rs` | Wayland connection and window: `xdg-shell` toplevel, client-side decorations, `wl_shm` buffers (`memfd` + `mmap`), pointer, edge resize, maximize/minimize/close, XKB keyboard through runtime-loaded `libxkbcommon`. |
-| `x11.rs` | X11 connection and window: client-side decorated toplevel, EWMH move/maximize/minimize, `WM_DELETE_WINDOW`, motif hints, pointer, wheel, drag, double-click and cursors. |
-| `keys.rs` | Shared keysym translation for both backends: special keys, dead keys, Cyrillic table, keypad, AZERTY digits, control characters. |
-| `shots.rs` | Screenshot folder per game (`screenshots/<game>/`), listing, capture through compositor tools on Wayland and direct root image on X11, migration of legacy name-based folders to the stable game id. |
+| `window.rs` | Backend selection (`--wayland`, `--x11`, `QUARK_BACKEND`, automatic) and the `Window` wrapper used by the loop: full screen, focus and global screenshot shortcut hooks. |
+| `wayland.rs` | Wayland connection and window: `xdg-shell` toplevel, client-side decorations, `wl_shm` buffers (`memfd` + `mmap`), pointer, edge resize, maximize/minimize/close, full screen request, keyboard focus, XKB keyboard through runtime-loaded `libxkbcommon`. |
+| `x11.rs` | X11 connection and window: client-side decorated toplevel, EWMH move/maximize/minimize, EWMH full screen (manual resize without a window manager), `WM_DELETE_WINDOW`, motif hints, pointer, wheel, drag, double-click, cursors, focus tracking and root-window grab of the screenshot shortcut. |
+| `keys.rs` | Shared keysym translation for both backends: special keys, dead keys, Cyrillic table, keypad, AZERTY digits, control characters; parsing and matching of the configurable shortcut (`Ctrl+…`, `Alt+…`, `Shift+…`, F1–F12, Impr. écran, named keys). |
+| `gamepad.rs` | Joystick API (`/dev/input/js*`) polling: pad families, button/axis/hat mapping, repeat, Steam Deck/gamescope detection from the environment, status (`DeckStatus`). |
+| `shots.rs` | Screenshot folder per game (`screenshots/<game>/`), listing, capture through compositor tools on Wayland and direct root image on X11, shutter sound, migration of legacy name-based folders to the stable game id. |
 | `gfx.rs` | CPU canvas (`tiny-skia` pixmap): rectangles, rounded rectangles, circles, borders, gradients, clipping, text and image blitting, BGRX conversion for both backends. |
 | `text.rs` | Font database and shaping fallback, measuring, wrapping, ellipsis, alignment. |
 | `icons.rs` | Vector icon paths rasterized to the canvas. |
 | `images.rs` | Asynchronous image loading and cache, procedural fallback artwork. |
-| `theme.rs` | 13 dark themes: colors, radii, spacing, preview palette. |
+| `theme.rs` | 13 dark themes: colors, radii, spacing, preview palette; custom CSS colour variables (`:root`/`html`/`body`, hex values) applied over the palette. |
 | `i18n.rs` | Catalog loader for de, en, es, fr, pt, ru (`assets/locales/*.json`) and core language sync. |
-| `ui.rs` | Immediate-mode toolkit: ids, hit regions, clicks/double-clicks, focus and keyboard editing, text fields (single and multi-line), buttons, toggles, sliders, selects, scroll areas, modals, tooltips, animation clock. |
-| `app.rs` | Application state (`App`), navigation, library mutations, modals, palette, picker, jobs, toasts, settings, persistence, backend event handling, startup recovery (sessions, Steam playtime, interrupted provider installs, legacy screenshot folders, update leftovers), provider login forms, mods and screenshot actions. |
+| `ui.rs` | Immediate-mode toolkit: ids, hit regions, clicks/double-clicks, focus and keyboard editing, text fields (single and multi-line), buttons, toggles, sliders, selects, scroll areas, modals, tooltips, animation clock; Deck focusables, spatial navigation (`spatial_next`), key capture and focus ring. |
+| `app.rs` | Application state (`App`), navigation, library mutations, modals (edit form with MangoHud options, inline metadata search and DLL overrides), palette, picker, jobs, toasts, settings, persistence, backend event handling, startup recovery (sessions, Steam playtime, interrupted provider installs, legacy screenshot folders, update leftovers), provider login forms, mods and screenshot actions. |
+| `app_deck.rs` | Deck mode (auto/on/off, console mode, exit latch), pad actions, Deck menu, on-screen keyboard, Big Picture hero/recent selection, navigation actions and screenshot shortcut target. |
 | `app_extra.rs` | Dispatch of extended backend events, startup dialogs (onboarding, what's new) and debug log actions. |
 | `app_providers.rs` | Provider install/update/repair/uninstall, persistent transfer queue (`quark::download_queue`, pause/resume per entry, retry, priority, restored at startup), covers, overlay, cloud saves and save-folder panel actions. |
 | `app_metadata.rs` | Media, HowLongToBeat, ProtonDB, store playtime, extended metadata, recommendations, identifier resolution, metadata search and online artwork candidates. |
@@ -46,7 +48,7 @@ dependencies for the live tray test).
 | `extra_catalog.rs` | Catalog jobs: folder scan, site search, Recomp catalog/install, installer runner, extension import, site test. |
 | `backend.rs` | Background worker threads and `mpsc` channel: store queries, launches and process tracking, Proton builds, art downloads, provider login/logout, managed tool install, achievements, mods, screenshots, sync; wakes the UI through an `eventfd`. |
 | `fixtures.rs` | Offline demo library, store snapshot, demo achievements, demo mods and demo Recomp catalog for `--demo` and `--render`. |
-| `views/` | One module per screen: `home`, `library`, `mygames`, `store`, `downloads`, `detail`, `settings`, `modals` (add, edit, provider menu/login, palette, file picker, wrapped, confirm), `extra_modals` (provider install, cloud conflict, artwork candidates, scan, site search, profile import, export path, metadata search, installer, text log, onboarding, save path, backup picker); detail tabs `achievements`, `captures`, `mods` and the media tab in `detail.rs`; shared helpers in `mod.rs`. |
+| `views/` | One module per screen: `home`, `library`, `mygames`, `store`, `downloads`, `detail`, `settings`, `bigpicture` (console home, Deck menu, hints, on-screen keyboard), `modals` (add, edit, provider menu/login, palette, file picker, wrapped, confirm), `extra_modals` (provider install, cloud conflict, artwork candidates, scan, site search, profile import, export path, metadata search, installer, text log, onboarding, save path, backup picker); detail tabs `achievements`, `captures`, `mods` and the media tab in `detail.rs`; shared helpers in `mod.rs`. |
 
 ## Rendering and input
 
@@ -121,6 +123,28 @@ and the loop restores or focuses the window through the same path as a tray
 left by a dead process is replaced, and the file is removed on normal exit.
 `--demo` and `--render` never claim the socket.
 
+Deck mode follows `ui/deck.js`: it activates when console mode (setting or
+`--deck`), `deck_mode = on`, or `deck_mode = auto` with Steam Deck, gamescope
+or a gamepad detected; it requests full screen while active (restoring the
+previous state on exit) and an explicit exit latches until the setting changes.
+Pad events come from `gamepad.rs` on a backend thread polling `/dev/input/js*`;
+they are ignored while a game runs, drive spatial focus navigation, the Deck
+menu (Start) and the on-screen keyboard opened on text fields. The Big Picture
+screen hides the top bar, follows the Tauri layout (hero, recent tiles, six
+navigation tiles) and accepts mouse clicks, keyboard arrows and pad input.
+
+A backend thread runs the periodic Steam library import (first pass after
+20 s, then every 10 min, only when `steam_auto_import` is on), the Proton
+auto-update (`proton_manager::available_updates`, refreshing the runtime list
+and toast labels) and, at startup, a silent refresh of extension sources that
+need it. The screenshot shortcut is parsed from `settings.screenshot_key`
+(default F12, empty disables); on X11 it is grabbed on the root window with
+lock/modifier variants so it fires while another window has focus, on Wayland
+it only matches in-app key presses. In both cases the shortcut captures only
+while a game is running (regular session first, then Steam run). A capture
+plays the shutter sound through `canberra-gtk-play` or `paplay` when available
+and toasts the saved path.
+
 Launching resolves the command line with the core planner (`quark::proton`),
 spawns the process group, tracks the session, updates playtime and statistics
 and records sessions in the log. In demo mode launching is disabled with a
@@ -145,9 +169,15 @@ toast and persistence is off.
   jobs and filtering, the download queue and startup flows (identifiers,
   artwork, health banner, quit confirmation, startup repair), screenshot
   folder naming and legacy migration, the
-  single-instance socket (second launch request, stale socket replacement) and
+  single-instance socket (second launch request, stale socket replacement),
   the tray icon (late host arrival, host restart, menu and actions; live D-Bus
-  tests when a session bus is available, e.g. under `dbus-run-session`).
+  tests when a session bus is available, e.g. under `dbus-run-session`), Deck
+  mode rules, spatial navigation, on-screen keyboard, Big Picture hero/recent
+  selection, shortcut parsing, MangoHud form presets/preview, DLL overrides,
+  inline metadata search/IGDB routing in the edit modal, custom CSS colour
+  variables and direct trailer URL detection. Gamepad parsing and status
+  detection have unit tests; physical pads, a Wayland compositor and a game
+  launch are not available in this build environment.
 - Core: `cargo test` at the repository root runs the core suite.
 - Visual check without X: `quark-native --render <view> out.png` renders any
   screen with the demo library; `tools/visual-captures.sh` renders the whole

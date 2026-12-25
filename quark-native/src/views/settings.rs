@@ -1193,6 +1193,8 @@ fn card_general_extra(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32
             "off" => DeckMode::Off,
             _ => DeckMode::Auto,
         };
+        app.deck_exited = false;
+        app.apply_deck_mode();
         app.mark_dirty();
     }
     ry += rh;
@@ -1211,6 +1213,12 @@ fn card_general_extra(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32
     if changed {
         app.library.settings.console_mode = console;
         app.console_mode = console;
+        if console {
+            app.view = crate::app::View::BigPicture;
+            app.detail = None;
+        }
+        app.deck_exited = false;
+        app.apply_deck_mode();
         app.mark_dirty();
     }
     ry += rh;
@@ -1281,6 +1289,7 @@ fn card_general_shot(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 
         } else {
             trimmed.chars().take(32).collect()
         };
+        app.shortcut_dirty = true;
         app.mark_dirty();
     }
     h

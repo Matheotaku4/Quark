@@ -1,6 +1,7 @@
 //! Coquille de l'application : barre supérieure, navigation, vues et calques.
 
 pub mod achievements;
+pub mod bigpicture;
 pub mod captures;
 pub mod detail;
 pub mod downloads;
@@ -277,6 +278,7 @@ pub fn empty_state(
 // ---------------------------------------------------------------------------
 
 pub fn draw(ui: &mut Ui, app: &mut App, width: u32, height: u32) -> Vec<WindowCommand> {
+    app.prepare_deck(ui);
     let theme = app.theme();
     ui.begin_frame(width, height, theme.clone());
     ui.set_escape_closes(app.modal.is_some() || app.palette.is_some());
@@ -285,17 +287,27 @@ pub fn draw(ui: &mut Ui, app: &mut App, width: u32, height: u32) -> Vec<WindowCo
     let w = width as f32;
     let h = height as f32;
     let overlay_open = app.modal.is_some() || app.palette.is_some();
+    let deck_menu_open = app.deck_menu && app.deck_active;
 
     ui.canvas.clear(theme.bg);
     let mut commands = Vec::new();
 
-    // Sous un voile (modale, palette), la barre du haut et la barre latérale
-    // sont inertes : seuls les boutons de fenêtre et le voile restent actifs.
-    ui.set_interactive(!overlay_open);
-    draw_topbar(ui, app, w, &mut commands);
+    // Sous un voile (modale, palette, menu Deck), la barre du haut et la barre
+    // latérale sont inertes : seuls les boutons de fenêtre et le voile restent
+    // actifs. En Big Picture, la barre du haut et le bandeau disparaissent,
+    // comme dans l'interface Tauri (`body[data-view=bigpicture] #top`).
+    let bigpicture = app.view == View::BigPicture && app.detail.is_none();
+    ui.set_interactive(!overlay_open && !deck_menu_open);
+    if !bigpicture {
+        draw_topbar(ui, app, w, &mut commands);
+    }
 
     // Bandeau de santé, sous la barre du haut et au-dessus de la vue.
-    let banner = app.health_banner();
+    let banner = if bigpicture {
+        None
+    } else {
+        app.health_banner()
+    };
     let banner_h = if banner.is_some() {
         HEALTH_BANNER_H
     } else {
@@ -304,12 +316,16 @@ pub fn draw(ui: &mut Ui, app: &mut App, width: u32, height: u32) -> Vec<WindowCo
     if let Some((count, critical, _)) = banner {
         draw_health_banner(ui, app, w, TOPBAR_H, count, critical);
     }
-    let content = Rect::new(
-        0.0,
-        TOPBAR_H + banner_h,
-        w.max(10.0),
-        (h - TOPBAR_H - banner_h).max(10.0),
-    );
+    let content = if bigpicture {
+        Rect::new(0.0, 0.0, w.max(10.0), h.max(10.0))
+    } else {
+        Rect::new(
+            0.0,
+            TOPBAR_H + banner_h,
+            w.max(10.0),
+            (h - TOPBAR_H - banner_h).max(10.0),
+        )
+    };
 
     if app.detail.is_some() || app.view == View::Library {
         library::draw(ui, app, content);
@@ -321,6 +337,7 @@ pub fn draw(ui: &mut Ui, app: &mut App, width: u32, height: u32) -> Vec<WindowCo
             View::Downloads => downloads::draw(ui, app, content),
             View::Settings => settings::draw(ui, app, content),
             View::Library => library::draw(ui, app, content),
+            View::BigPicture => bigpicture::draw(ui, app, content),
         }
     }
 
@@ -337,10 +354,14 @@ pub fn draw(ui: &mut Ui, app: &mut App, width: u32, height: u32) -> Vec<WindowCo
     }
 
     ui.set_interactive(true);
+    // Calques du mode Deck : menu, barre d'aide, clavier à l'écran et anneau
+    // de focus, dessinés par-dessus le contenu et les modales.
+    app.draw_deck_overlays(ui, w, h);
     draw_toasts(ui, app, w, h);
 
     let keys = ui.take_remaining_keys();
     app.handle_global_keys(&keys);
+    app.handle_deck_frame(ui);
 
     ui.end_frame();
     commands
@@ -700,6 +721,7 @@ fn view_label_id(view: View) -> &'static str {
         View::Library => "library",
         View::Downloads => "downloads",
         View::Settings => "settings",
+        View::BigPicture => "bigpicture",
     }
 }
 

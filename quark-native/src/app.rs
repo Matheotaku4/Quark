@@ -7,7 +7,9 @@ use crate::extra_maintenance;
 use crate::extra_metadata;
 use crate::extra_providers;
 use crate::fixtures;
+use crate::gamepad::{DeckStatus, PadAction};
 use crate::i18n::{self, tf, tr};
+use crate::keys;
 use crate::shots::Shot;
 use crate::theme::Theme;
 use crate::tray::{TrayAction, TrayService};
@@ -46,6 +48,8 @@ pub enum View {
     Library,
     Downloads,
     Settings,
+    /// Accueil console (Big Picture) : hors barre d'onglets.
+    BigPicture,
 }
 
 impl View {
@@ -66,6 +70,7 @@ impl View {
             View::Library => "nav.library",
             View::Downloads => "nav.downloads",
             View::Settings => "nav.settings",
+            View::BigPicture => "bp.consoleHome",
         })
     }
 }
@@ -338,6 +343,161 @@ pub struct AddGameForm {
     pub preview_loading: bool,
 }
 
+/// Interrupteurs MangoHud, dans l'ordre de `MangoHudOptions` et de l'ancienne
+/// interface Tauri (`MANGO_TOGGLES`).
+pub const MANGO_TOGGLE_COUNT: usize = 20;
+
+/// Champs texte du formulaire MangoHud de la modale d'édition. Les nombres
+/// restent des chaînes pour laisser l'utilisateur taper librement ; ils sont
+/// bornés à l'enregistrement, comme dans le cœur.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MangoHudForm {
+    pub position: String,
+    pub font_size: String,
+    pub background_alpha: String,
+    pub toggle_key: String,
+    pub fps_limit: String,
+    pub fps_color: String,
+    pub flags: [bool; MANGO_TOGGLE_COUNT],
+}
+
+/// Préréglages MangoHud de l'ancienne interface Tauri.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MangoPreset {
+    Minimal,
+    Detailed,
+    Performance,
+}
+
+impl MangoHudForm {
+    pub fn from_options(options: &quark::config::MangoHudOptions) -> Self {
+        Self {
+            position: options.position.clone(),
+            font_size: options.font_size.to_string(),
+            background_alpha: options.background_alpha.to_string(),
+            toggle_key: options.toggle_key.clone(),
+            fps_limit: options.fps_limit.to_string(),
+            fps_color: options.fps_color.clone(),
+            flags: [
+                options.fps,
+                options.frame_time,
+                options.gpu_stats,
+                options.cpu_stats,
+                options.gpu_temp,
+                options.cpu_temp,
+                options.gpu_load,
+                options.cpu_load,
+                options.ram,
+                options.vram,
+                options.battery,
+                options.network,
+                options.fan,
+                options.resolution,
+                options.engine,
+                options.api,
+                options.refresh_rate,
+                options.gpu_name,
+                options.vulkan_driver,
+                options.wine,
+            ],
+        }
+    }
+
+    pub fn to_options(&self) -> quark::config::MangoHudOptions {
+        let defaults = quark::config::MangoHudOptions::default();
+        let position = self.position.trim();
+        let font_size = self
+            .font_size
+            .trim()
+            .parse::<u32>()
+            .unwrap_or(defaults.font_size)
+            .clamp(8, 72);
+        let background_alpha = self
+            .background_alpha
+            .trim()
+            .parse::<u32>()
+            .unwrap_or(defaults.background_alpha)
+            .min(100);
+        let fps_limit = self.fps_limit.trim().parse::<u32>().unwrap_or(0).min(1000);
+        let mut options = quark::config::MangoHudOptions {
+            position: if position.is_empty() {
+                defaults.position
+            } else {
+                position.to_string()
+            },
+            font_size,
+            background_alpha,
+            toggle_key: self.toggle_key.trim().to_string(),
+            fps_limit,
+            fps_color: self.fps_color.trim().to_string(),
+            ..defaults
+        };
+        let f = &self.flags;
+        options.fps = f[0];
+        options.frame_time = f[1];
+        options.gpu_stats = f[2];
+        options.cpu_stats = f[3];
+        options.gpu_temp = f[4];
+        options.cpu_temp = f[5];
+        options.gpu_load = f[6];
+        options.cpu_load = f[7];
+        options.ram = f[8];
+        options.vram = f[9];
+        options.battery = f[10];
+        options.network = f[11];
+        options.fan = f[12];
+        options.resolution = f[13];
+        options.engine = f[14];
+        options.api = f[15];
+        options.refresh_rate = f[16];
+        options.gpu_name = f[17];
+        options.vulkan_driver = f[18];
+        options.wine = f[19];
+        options
+    }
+
+    /// Aperçu de `MANGOHUD_CONFIG`, ou `None` pour les valeurs par défaut.
+    pub fn config_preview(&self) -> Option<String> {
+        self.to_options().config()
+    }
+
+    pub fn apply_preset(&mut self, preset: MangoPreset) {
+        let mut flags = [false; MANGO_TOGGLE_COUNT];
+        match preset {
+            MangoPreset::Minimal => {
+                for index in [0, 2, 3, 4, 5] {
+                    flags[index] = true;
+                }
+            }
+            MangoPreset::Detailed => {
+                for index in [
+                    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18,
+                ] {
+                    flags[index] = true;
+                }
+            }
+            MangoPreset::Performance => {
+                for index in [0, 1, 2, 3, 6, 7, 8, 9, 14, 16] {
+                    flags[index] = true;
+                }
+            }
+        }
+        self.flags = flags;
+    }
+}
+
+/// État passager de la recherche de métadonnées dans la modale d'édition
+/// (résultats Steam/RAWG en ligne et résolution IGDB), comme dans Tauri.
+#[derive(Clone, Debug, Default)]
+pub struct EditMetaState {
+    pub kind: Option<MetadataSearchKind>,
+    pub query: String,
+    pub loading: bool,
+    pub steam: Option<Result<Vec<extra_metadata::SteamHitItem>, String>>,
+    pub rawg: Option<Result<Vec<extra_metadata::RawgHitItem>, String>>,
+    pub igdb_busy: bool,
+}
+
 pub struct EditGameForm {
     pub game_id: String,
     pub name: String,
@@ -357,6 +517,7 @@ pub struct EditGameForm {
     pub anticheat: quark::config::AnticheatMode,
     pub gamemode: bool,
     pub mangohud: bool,
+    pub mangohud_options: MangoHudForm,
     pub gamescope: bool,
     pub gamescope_width: String,
     pub gamescope_height: String,
@@ -374,6 +535,11 @@ pub struct EditGameForm {
     pub wine_sync: String,
     pub env: Vec<quark::config::EnvVar>,
     pub dll_source: String,
+    pub dll_overrides: Vec<quark::config::DllOverride>,
+    pub dll_input: String,
+    pub dlls: Option<Result<Vec<extra_maintenance::DllCandidate>, String>>,
+    pub dlls_loading: bool,
+    pub meta: EditMetaState,
     pub steam_app_id: String,
     pub rawg_id: String,
     pub igdb_id: String,
@@ -755,6 +921,8 @@ pub struct DetailState {
     pub cloud_busy: bool,
     pub dlls: Option<Result<Vec<extra_maintenance::DllCandidate>, String>>,
     pub dlls_loading: bool,
+    /// Saisie de l'ajout d'un override DLL personnalisé (onglet Lancement).
+    pub dll_new: String,
     pub winetricks_out: Option<Result<String, String>>,
     pub winetricks_busy: bool,
     pub meta_refreshing: bool,
@@ -805,6 +973,7 @@ impl DetailState {
             cloud_busy: false,
             dlls: None,
             dlls_loading: false,
+            dll_new: String::new(),
             winetricks_out: None,
             winetricks_busy: false,
             meta_refreshing: false,
@@ -894,6 +1063,8 @@ pub struct App {
     /// Défilement propre à la carte APERÇU de la fiche.
     pub scroll_detail_aside: f32,
     pub scroll_edit_modal: f32,
+    /// Hauteur mesurée du contenu de la modale d'édition (dernière image).
+    pub scroll_edit_content: f32,
 
     // Boutique
     pub store: Option<StoreSnapshot>,
@@ -907,6 +1078,8 @@ pub struct App {
     pub store_focus_pending: bool,
     pub store_results: Option<(String, Result<Vec<StoreItem>, String>)>,
     pub scroll_store: f32,
+    /// Défilement de l'accueil console (Big Picture).
+    pub scroll_bigpicture: f32,
 
     // Mes jeux
     pub mygames_filter: MyGamesFilter,
@@ -943,7 +1116,27 @@ pub struct App {
 
     // Réglages temporaires
     pub lib_runtimes: Vec<proton::ProtonRuntime>,
-    pub steam_import_done: bool,
+
+    // Mode Deck, manette, plein écran, raccourci de capture
+    pub deck_active: bool,
+    pub deck_console: bool,
+    pub deck_flag: bool,
+    pub deck_status: DeckStatus,
+    pub deck_focus: Option<String>,
+    pub deck_osk: Option<crate::app_deck::OskState>,
+    pub deck_menu: bool,
+    pub deck_fullscreen: bool,
+    pub deck_prev_fullscreen: bool,
+    /// La fenêtre a le focus clavier (les appuis manette sont ignorés sinon).
+    pub window_focused: bool,
+    /// Le raccourci de capture ou le plein écran doivent être réappliqués.
+    pub shortcut_dirty: bool,
+    /// Actions manette en attente de traitement pendant le rendu.
+    pub deck_pad_pending: Vec<PadAction>,
+    /// Le champ focalisé doit être relâché au prochain rendu.
+    pub deck_blur: bool,
+    /// Mode Deck quitté à la main : ne se réactive pas sans changement.
+    pub deck_exited: bool,
 
     // Mises à jour, extensions, illustrations
     pub settings_search: String,
@@ -1117,6 +1310,7 @@ impl App {
             scroll_detail: 0.0,
             scroll_detail_aside: 0.0,
             scroll_edit_modal: 0.0,
+            scroll_edit_content: 1240.0,
             store: None,
             store_loading: false,
             store_refreshing: false,
@@ -1128,6 +1322,7 @@ impl App {
             store_focus_pending: false,
             store_results: None,
             scroll_store: 0.0,
+            scroll_bigpicture: 0.0,
             mygames_filter: MyGamesFilter::All,
             mygames_query: String::new(),
             mygames_providers: 0,
@@ -1153,7 +1348,20 @@ impl App {
             running: HashMap::new(),
             launching: HashSet::new(),
             lib_runtimes: Vec::new(),
-            steam_import_done: false,
+            deck_active: false,
+            deck_console: false,
+            deck_flag: false,
+            deck_status: DeckStatus::default(),
+            deck_focus: None,
+            deck_osk: None,
+            deck_menu: false,
+            deck_fullscreen: false,
+            deck_prev_fullscreen: false,
+            window_focused: true,
+            shortcut_dirty: false,
+            deck_pad_pending: Vec::new(),
+            deck_blur: false,
+            deck_exited: false,
             settings_search: String::new(),
             update_installing: false,
             extension_cache,
@@ -1249,7 +1457,13 @@ impl App {
     }
 
     pub fn theme(&self) -> Theme {
-        Theme::from_id(&self.library.settings.theme)
+        let base = Theme::from_id(&self.library.settings.theme);
+        let css = &self.library.settings.custom_css;
+        if css.trim().is_empty() {
+            base
+        } else {
+            base.with_css(css)
+        }
     }
 
     pub fn mark_dirty(&mut self) {
@@ -1400,6 +1614,7 @@ impl App {
             View::MyGames => self.scroll_mygames = 0.0,
             View::Downloads => self.scroll_downloads = 0.0,
             View::Settings => self.scroll_settings = 0.0,
+            View::BigPicture => self.scroll_bigpicture = 0.0,
         }
     }
 
@@ -1923,6 +2138,16 @@ impl App {
             .extensions_refresh(self.library.settings.extension_sources.clone());
     }
 
+    /// Rafraîchissement silencieux des extensions au démarrage (sources dont
+    /// le cache a expiré), sans témoin ni message.
+    pub fn extensions_refresh_startup(&mut self) {
+        if self.demo {
+            return;
+        }
+        self.jobs
+            .extensions_refresh_missing(self.library.settings.extension_sources.clone());
+    }
+
     pub fn extension_remove(&mut self, url: &str) {
         self.remove_extension(url);
     }
@@ -2183,6 +2408,7 @@ impl App {
             ProtonMode::Runtime(key) => ProtonEdit::Runtime(key.clone()),
         };
         self.scroll_edit_modal = 0.0;
+        self.scroll_edit_content = 1240.0;
         let form = EditGameForm {
             game_id: game.id.clone(),
             name: game.name.clone(),
@@ -2202,6 +2428,7 @@ impl App {
             anticheat: game.anticheat,
             gamemode: game.launch.gamemode,
             mangohud: game.launch.mangohud,
+            mangohud_options: MangoHudForm::from_options(&game.launch.mangohud_options),
             gamescope: game.launch.gamescope,
             gamescope_width: game.launch.gamescope_width.to_string(),
             gamescope_height: game.launch.gamescope_height.to_string(),
@@ -2228,6 +2455,11 @@ impl App {
                 .cloned()
                 .collect(),
             dll_source: game.dll_source.clone().unwrap_or_default(),
+            dll_overrides: config::dll_overrides_from_env(&game.env),
+            dll_input: String::new(),
+            dlls: None,
+            dlls_loading: false,
+            meta: EditMetaState::default(),
             steam_app_id: game
                 .steam_app_id
                 .map(|value| value.to_string())
@@ -2252,6 +2484,11 @@ impl App {
             error: None,
         };
         self.modal = Some(Modal::Edit(Box::new(form)));
+        // Comme Tauri à l'ouverture de l'onglet DLL : analyse automatique du
+        // dossier source (hors démo, où les chemins sont fictifs).
+        if !self.demo {
+            self.edit_scan_dlls();
+        }
     }
 
     pub fn submit_add(&mut self) {
@@ -2335,6 +2572,7 @@ impl App {
             anticheat: form.anticheat,
             gamemode: form.gamemode,
             mangohud: form.mangohud,
+            mangohud_options: form.mangohud_options.clone(),
             gamescope: form.gamescope,
             gamescope_width: form.gamescope_width.clone(),
             gamescope_height: form.gamescope_height.clone(),
@@ -2352,6 +2590,11 @@ impl App {
             wine_sync: form.wine_sync.clone(),
             env: form.env.clone(),
             dll_source: form.dll_source.clone(),
+            dll_overrides: form.dll_overrides.clone(),
+            dll_input: String::new(),
+            dlls: None,
+            dlls_loading: false,
+            meta: EditMetaState::default(),
             steam_app_id: form.steam_app_id.clone(),
             rawg_id: form.rawg_id.clone(),
             igdb_id: form.igdb_id.clone(),
@@ -2442,6 +2685,7 @@ impl App {
         game.anticheat = form_data.anticheat;
         game.launch.gamemode = form_data.gamemode;
         game.launch.mangohud = form_data.mangohud;
+        game.launch.mangohud_options = form_data.mangohud_options.to_options();
         game.launch.gamescope = form_data.gamescope;
         game.launch.gamescope_width = form_data
             .gamescope_width
@@ -2501,6 +2745,8 @@ impl App {
                 env.push(quark::config::EnvVar::new(name, value));
             }
         }
+        // Les overrides DLL édités dans la modale remplacent WINEDLLOVERRIDES.
+        config::set_dll_overrides(&mut env, &form_data.dll_overrides);
         game.env = env;
         game.dll_source = if form_data.dll_source.trim().is_empty() {
             None
@@ -2530,6 +2776,10 @@ impl App {
             (
                 "launch.mangohud",
                 before.launch.mangohud != game.launch.mangohud,
+            ),
+            (
+                "launch.mangohud_options",
+                before.launch.mangohud_options != game.launch.mangohud_options,
             ),
             (
                 "launch.gamescope",
@@ -3404,12 +3654,18 @@ impl App {
         }
         match backend::import_steam_installed(&mut self.library) {
             Ok(report) => {
-                let count = report.added + report.updated;
-                if count > 0 {
-                    self.mark_dirty();
-                    self.toast(tf("pv.imported", &[("n", &count.to_string())]), false);
-                } else {
+                if report.found == 0 {
                     self.toast(tr("pv.noSteam"), false);
+                    return;
+                }
+                if report.changed() {
+                    self.mark_dirty();
+                }
+                let count = report.added + report.updated;
+                if count == 0 {
+                    self.toast(tr("pv.already"), false);
+                } else {
+                    self.toast(tf("pv.imported", &[("n", &count.to_string())]), false);
                 }
             }
             Err(error) => self.toast(error, true),
@@ -3426,7 +3682,7 @@ impl App {
         if !self.demo {
             match backend::import_steam_installed(&mut self.library) {
                 Ok(report) => {
-                    if report.added > 0 || report.updated > 0 {
+                    if report.changed() {
                         self.mark_dirty();
                     }
                 }
@@ -4009,16 +4265,26 @@ impl App {
                     && detail.game_id == game_id
                 {
                     detail.shots_capturing = false;
-                    match result {
-                        Ok(shot) => {
+                }
+                match result {
+                    Ok(shot) => {
+                        if let Some(detail) = self.detail.as_mut()
+                            && detail.game_id == game_id
+                        {
                             let list = detail.shots.get_or_insert_with(Vec::new);
                             list.retain(|existing| existing.path != shot.path);
-                            list.insert(0, shot);
-                            self.toast(tr("shots.saved"), false);
+                            list.insert(0, shot.clone());
                         }
-                        Err(error) => {
-                            self.toast(format!("{} : {}", tr("toast.error"), error), true);
-                        }
+                        self.toast(
+                            tf(
+                                "toast.screenshot",
+                                &[("path", &shot.path.display().to_string())],
+                            ),
+                            false,
+                        );
+                    }
+                    Err(error) => {
+                        self.toast(format!("{} : {}", tr("toast.error"), error), true);
                     }
                 }
             }
@@ -4109,6 +4375,64 @@ impl App {
                     self.toast(format!("{} : {}", tr("toast.error"), error), true);
                 }
             }
+            BackendEvent::SteamAutoImport {
+                installed,
+                playtimes,
+            } => {
+                if !self.demo && self.library.settings.steam_auto_import {
+                    let report = backend::import_steam_installed_with(
+                        &mut self.library,
+                        &installed,
+                        &playtimes,
+                        true,
+                    );
+                    if report.added + report.updated > 0 {
+                        self.mark_dirty();
+                    }
+                    if report.added > 0 {
+                        self.toast(
+                            tf("toast.steamImported", &[("n", &report.added.to_string())]),
+                            false,
+                        );
+                    }
+                }
+            }
+            BackendEvent::ProtonAutoUpdated { updated, failed } => {
+                if !updated.is_empty() {
+                    self.toast(
+                        tf("proton.autoUpdated", &[("names", &updated.join(", "))]),
+                        false,
+                    );
+                    self.lib_runtimes = proton::detect_runtimes();
+                    self.proton_loaded = false;
+                    self.jobs.proton_status();
+                }
+                if !failed.is_empty() {
+                    let names = failed
+                        .iter()
+                        .map(|(label, _)| label.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    let detail = failed
+                        .iter()
+                        .map(|(label, error)| format!("{label} : {error}"))
+                        .collect::<Vec<_>>()
+                        .join(" · ");
+                    self.toast(
+                        format!(
+                            "{} ({detail})",
+                            tf("proton.autoUpdateFailed", &[("names", &names)])
+                        ),
+                        true,
+                    );
+                }
+            }
+            BackendEvent::Pad { action, pressed } => {
+                if self.window_focused {
+                    self.on_pad(action, pressed);
+                }
+            }
+            BackendEvent::DeckStatus(status) => self.on_deck_status(status),
             BackendEvent::ModUpdates { game_id, result } => {
                 if let Some(detail) = self.detail.as_mut()
                     && detail.game_id == game_id
@@ -4143,15 +4467,6 @@ impl App {
             }
         } else if hero_count > 0 {
             self.hero_index %= hero_count;
-        }
-        if !self.steam_import_done && !self.demo {
-            self.steam_import_done = true;
-            if self.library.settings.steam_auto_import
-                && let Ok(report) = backend::import_steam_installed(&mut self.library)
-                && (report.added > 0 || report.updated > 0)
-            {
-                self.mark_dirty();
-            }
         }
         if let Some(due) = self.store_search_due
             && Instant::now() >= due
@@ -4460,8 +4775,14 @@ impl App {
             if press.ctrl && press.key == Key::Char('n') && !self.demo {
                 self.open_add_modal();
             }
-            if press.key == Key::F12 && self.detail.is_some() {
-                self.take_screenshot();
+            let shortcut_spec = self.library.settings.screenshot_key.trim().to_string();
+            if !shortcut_spec.is_empty()
+                && let Some(shortcut) =
+                    keys::parse_shortcut(&shortcut_spec).or_else(|| keys::parse_shortcut("F12"))
+                && keys::shortcut_matches(press, &shortcut)
+            {
+                self.on_screenshot_shortcut();
+                continue;
             }
             if press.key == Key::F5 {
                 match self.view {
@@ -5161,5 +5482,270 @@ mod tests {
         assert!(app.pending_quit);
         assert!(matches!(app.modal, Some(Modal::Confirm(_))));
         assert!(app.window_show_requested);
+    }
+
+    #[test]
+    fn mangohud_formulaire_presets_et_apercu() {
+        let defaults = quark::config::MangoHudOptions::default();
+        let mut form = MangoHudForm::from_options(&defaults);
+        assert_eq!(form.to_options(), defaults);
+        assert_eq!(form.config_preview(), defaults.config());
+
+        form.apply_preset(MangoPreset::Minimal);
+        let minimal = form.to_options();
+        assert!(
+            minimal.fps
+                && minimal.gpu_stats
+                && minimal.cpu_stats
+                && minimal.gpu_temp
+                && minimal.cpu_temp
+        );
+        assert!(!minimal.frame_time && !minimal.ram && !minimal.wine);
+        let preview = form.config_preview().unwrap();
+        assert!(
+            preview.contains("fps")
+                && preview.contains("gpu_stats")
+                && preview.contains("position=top-left")
+        );
+
+        form.apply_preset(MangoPreset::Detailed);
+        let detailed = form.to_options();
+        assert!(detailed.frame_time && detailed.vulkan_driver && detailed.ram && !detailed.wine);
+
+        form.apply_preset(MangoPreset::Performance);
+        let performance = form.to_options();
+        assert!(
+            performance.fps
+                && performance.frame_time
+                && performance.gpu_load
+                && performance.engine
+                && performance.refresh_rate
+        );
+        assert!(
+            !performance.gpu_temp
+                && !performance.cpu_temp
+                && !performance.battery
+                && !performance.network
+                && !performance.wine
+        );
+
+        // Bornes et validation à l'enregistrement, comme le cœur.
+        let mut custom = MangoHudForm::from_options(&defaults);
+        custom.font_size = "500".to_string();
+        custom.background_alpha = "150".to_string();
+        custom.fps_limit = "9999".to_string();
+        custom.fps_color = "#00ff00".to_string();
+        custom.toggle_key = "F11".to_string();
+        let options = custom.to_options();
+        assert_eq!(options.font_size, 72);
+        assert_eq!(options.background_alpha, 100);
+        assert_eq!(options.fps_limit, 1000);
+        let preview = custom.config_preview().unwrap();
+        assert!(
+            preview.contains("font_size=72")
+                && preview.contains("background_alpha=1.00")
+                && preview.contains("fps_limit=1000")
+                && preview.contains("fps_color=#00ff00")
+                && preview.contains("toggle_hud=F11")
+        );
+    }
+
+    #[test]
+    fn mode_deck_activation_console_et_sortie() {
+        let (mut app, _rx) = demo_app();
+        app.library.settings.deck_mode = quark::config::DeckMode::Off;
+        app.library.settings.console_mode = false;
+        app.deck_status = crate::gamepad::DeckStatus::default();
+        app.apply_deck_mode();
+        assert!(!app.deck_active);
+
+        // Mode Auto avec manette détectée : activé et plein écran.
+        app.library.settings.deck_mode = quark::config::DeckMode::Auto;
+        app.deck_status.gamepad = true;
+        app.apply_deck_mode();
+        assert!(app.deck_active);
+        assert!(app.deck_fullscreen);
+
+        // Sortie explicite : désactivé, puis bloqué jusqu'à un changement de
+        // réglage même si le statut reste favorable.
+        app.run_deck_menu_action("exit");
+        assert!(!app.deck_active);
+        assert!(app.deck_exited);
+        app.on_deck_status(crate::gamepad::DeckStatus {
+            gamepad: true,
+            ..Default::default()
+        });
+        assert!(!app.deck_active);
+
+        // Mode console : réactive et bascule sur l'accueil console (la bascule
+        // de vue est faite par le réglage, comme dans Tauri).
+        app.library.settings.console_mode = true;
+        app.view = View::BigPicture;
+        app.deck_exited = false;
+        app.apply_deck_mode();
+        assert!(app.deck_active);
+        assert!(app.deck_console);
+        assert_eq!(app.view, View::BigPicture);
+
+        // Retour en mode normal : désactivé.
+        app.library.settings.console_mode = false;
+        app.library.settings.deck_mode = quark::config::DeckMode::Off;
+        app.apply_deck_mode();
+        assert!(!app.deck_active);
+    }
+
+    #[test]
+    fn accueil_console_choisit_heros_et_recents() {
+        let (app, _rx) = demo_app();
+        let hero = app.bp_hero().cloned().expect("un jeu en démo");
+        let recent = app.bp_recent(Some(&hero.id));
+        assert!(recent.len() <= 8);
+        assert!(recent.iter().all(|game| game.id != hero.id));
+        // Le héros est le jeu le plus récemment joué (ou ajouté).
+        for game in &recent {
+            assert!(
+                (game.last_played.unwrap_or(0), game.added_at)
+                    <= (hero.last_played.unwrap_or(0), hero.added_at)
+            );
+        }
+        // Sans héros, les récents ne dépendent que du tri.
+        assert!(app.bp_recent(None).len() <= 8);
+        assert_eq!(app.bp_hero().map(|game| game.id.clone()), Some(hero.id));
+    }
+
+    #[test]
+    fn clavier_a_l_ecran_modifie_le_champ() {
+        let (mut app, _rx) = demo_app();
+        let theme = app.theme();
+        let mut ui = crate::ui::Ui::new(theme.clone(), 800, 600, None);
+        ui.begin_frame(800, 600, theme);
+        let rect = crate::gfx::Rect::new(20.0, 20.0, 200.0, 36.0);
+        let mut value = String::from("Ab");
+        let _ = ui.field("palette.query", rect, &mut value, "");
+        app.deck_osk = Some(crate::app_deck::OskState {
+            field: "palette.query".to_string(),
+            value: "Ab".to_string(),
+        });
+        app.osk_key_clicked(&mut ui, "osk.c");
+        assert_eq!(app.deck_osk.as_ref().unwrap().value, "Abc");
+        app.osk_key_clicked(&mut ui, "osk.space");
+        assert_eq!(app.deck_osk.as_ref().unwrap().value, "Abc ");
+        app.osk_key_clicked(&mut ui, "osk.back");
+        assert_eq!(app.deck_osk.as_ref().unwrap().value, "Abc");
+        app.osk_key_clicked(&mut ui, "osk.clear");
+        assert_eq!(app.deck_osk.as_ref().unwrap().value, "");
+        app.osk_key_clicked(&mut ui, "osk.done");
+        assert!(app.deck_osk.is_none());
+        assert_eq!(app.deck_focus.as_deref(), Some("palette.query"));
+        ui.end_frame();
+    }
+
+    #[test]
+    fn edition_enregistre_mangohud_et_overrides_dll() {
+        let (mut app, _rx) = demo_app();
+        let game_id = app.library.games[0].id.clone();
+        app.open_edit_modal(&game_id);
+        if let Some(Modal::Edit(form)) = app.modal.as_mut() {
+            form.mangohud = true;
+            form.mangohud_options.apply_preset(MangoPreset::Minimal);
+            form.mangohud_options.fps_limit = "120".to_string();
+            form.dll_overrides = vec![
+                quark::config::DllOverride {
+                    name: "winmm".to_string(),
+                    native: true,
+                    builtin: false,
+                },
+                quark::config::DllOverride {
+                    name: "d3d11".to_string(),
+                    native: false,
+                    builtin: true,
+                },
+            ];
+        } else {
+            panic!("modale d'édition attendue");
+        }
+        app.submit_edit();
+        let game = app.library.get(&game_id).unwrap();
+        assert!(game.launch.mangohud);
+        assert!(game.launch.mangohud_options.fps);
+        assert_eq!(game.launch.mangohud_options.fps_limit, 120);
+        assert!(!game.launch.mangohud_options.ram);
+        let overrides = quark::config::dll_overrides_from_env(&game.env);
+        assert_eq!(
+            quark::config::dll_overrides_value(&overrides),
+            "winmm=n;d3d11=b"
+        );
+        assert!(app.modal.is_none());
+    }
+
+    #[test]
+    fn recherche_de_metadonnees_dans_la_modale_d_edition() {
+        let (mut app, _rx) = demo_app();
+        let game_id = app.library.games[0].id.clone();
+        app.open_edit_modal(&game_id);
+        if let Some(Modal::Edit(form)) = app.modal.as_mut() {
+            form.name = "Hollow Knight".to_string();
+            form.meta.kind = Some(MetadataSearchKind::Steam);
+            form.meta.query = "Hollow Knight".to_string();
+            form.meta.loading = true;
+        }
+        app.on_metadata_event(MetadataEvent::SteamSearch {
+            query: "Hollow Knight".to_string(),
+            result: Ok(vec![crate::extra_metadata::SteamHitItem {
+                app_id: 367520,
+                name: "Hollow Knight".to_string(),
+                image: None,
+            }]),
+        });
+        if let Some(Modal::Edit(form)) = app.modal.as_ref() {
+            assert!(!form.meta.loading);
+            let hits = form.meta.steam.as_ref().unwrap().as_ref().unwrap();
+            assert_eq!(hits[0].app_id, 367520);
+        } else {
+            panic!("modale d'édition attendue");
+        }
+        app.edit_meta_pick_steam(367520);
+        if let Some(Modal::Edit(form)) = app.modal.as_ref() {
+            assert_eq!(form.steam_app_id, "367520");
+            assert!(form.meta.kind.is_none());
+            assert!(form.meta.steam.is_none());
+        } else {
+            panic!("modale d'édition attendue");
+        }
+
+        // Résolution IGDB : Tauri persiste l'IGDB ID tout de suite et met à
+        // jour le champ IGDB du formulaire, sans toucher au champ Steam.
+        let before = app.library.get(&game_id).unwrap().clone();
+        if let Some(Modal::Edit(form)) = app.modal.as_mut() {
+            form.meta.igdb_busy = true;
+        }
+        let mut fetched = before.clone();
+        fetched.igdb_id = Some(1942);
+        fetched.steam_app_id = Some(999);
+        app.on_metadata_event(MetadataEvent::GameUpdated {
+            game_id: game_id.clone(),
+            result: Ok(crate::extra_metadata::GameDelta {
+                original: Some(before.clone()),
+                fetched,
+                mode: crate::extra_metadata::MergeMode::IdsOnly,
+                warnings: Vec::new(),
+            }),
+        });
+        if let Some(Modal::Edit(form)) = app.modal.as_ref() {
+            assert!(!form.meta.igdb_busy);
+            assert_eq!(form.igdb_id, "1942");
+            // L'AppID déjà choisi dans le formulaire n'est pas écrasé.
+            assert_eq!(form.steam_app_id, "367520");
+        } else {
+            panic!("modale d'édition attendue");
+        }
+        let after = app.library.get(&game_id).unwrap();
+        assert_eq!(after.igdb_id, Some(1942));
+        // L'AppID Steam de la fiche n'est rempli que s'il manquait.
+        if before.steam_app_id.is_none() {
+            assert_eq!(after.steam_app_id, Some(999));
+        } else {
+            assert_eq!(after.steam_app_id, before.steam_app_id);
+        }
     }
 }

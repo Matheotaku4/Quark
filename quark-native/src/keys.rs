@@ -5,7 +5,7 @@
 //! ce module le convertit en [`Key`] ou en caractère, avec la composition des
 //! touches mortes et les chiffres AZERTY pour les raccourcis.
 
-use crate::ui::Key;
+use crate::ui::{Key, KeyPress};
 
 pub const DEAD_GRAVE: u32 = 0xfe50;
 pub const DEAD_ACUTE: u32 = 0xfe51;
@@ -41,6 +41,7 @@ pub fn special_key(sym: u32) -> Option<Key> {
         0xffc7 => Some(Key::F10),
         0xffc8 => Some(Key::F11),
         0xffc9 => Some(Key::F12),
+        0xff61 => Some(Key::Print),
         _ => None,
     }
 }
@@ -318,6 +319,173 @@ pub fn dead_spacing(dead: u32) -> Option<char> {
     }
 }
 
+/// Raccourci clavier global ou dans l'application (capture d'écran).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shortcut {
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+    pub key: ShortcutKey,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShortcutKey {
+    Function(u8),
+    Print,
+    Named(Key),
+    Char(char),
+}
+
+fn named_key(token: &str) -> Option<ShortcutKey> {
+    let lower = token.to_lowercase();
+    let named = match lower.as_str() {
+        "print" | "printscreen" | "impr. écran" | "impr. ecran" | "impr.ecran" | "impr écran"
+        | "imprécran" => Some(ShortcutKey::Print),
+        "space" | "espace" => Some(ShortcutKey::Named(Key::Char(' '))),
+        "backspace" | "retour arrière" | "retour arriere" => {
+            Some(ShortcutKey::Named(Key::Backspace))
+        }
+        "tab" | "tabulation" => Some(ShortcutKey::Named(Key::Tab)),
+        "enter" | "return" | "entrée" | "entree" => Some(ShortcutKey::Named(Key::Enter)),
+        "escape" | "esc" | "échap" | "echap" => Some(ShortcutKey::Named(Key::Escape)),
+        "home" | "début" | "debut" => Some(ShortcutKey::Named(Key::Home)),
+        "end" | "fin" => Some(ShortcutKey::Named(Key::End)),
+        "pageup" => Some(ShortcutKey::Named(Key::PageUp)),
+        "pagedown" => Some(ShortcutKey::Named(Key::PageDown)),
+        "delete" | "suppr" | "supprime" => Some(ShortcutKey::Named(Key::Delete)),
+        "left" | "gauche" => Some(ShortcutKey::Named(Key::Left)),
+        "right" | "droite" => Some(ShortcutKey::Named(Key::Right)),
+        "up" | "haut" => Some(ShortcutKey::Named(Key::Up)),
+        "down" | "bas" => Some(ShortcutKey::Named(Key::Down)),
+        _ => None,
+    };
+    if named.is_some() {
+        return named;
+    }
+    if let Some(rest) = lower.strip_prefix('f')
+        && let Ok(number) = rest.parse::<u8>()
+        && (1..=12).contains(&number)
+    {
+        return Some(ShortcutKey::Function(number));
+    }
+    let mut chars = token.chars();
+    let (first, rest) = (chars.next()?, chars.next());
+    if rest.is_none() && !first.is_control() {
+        return Some(ShortcutKey::Char(first));
+    }
+    None
+}
+
+/// Analyse un raccourci textuel : « F12 », « Ctrl+Shift+S », « Impr. écran »…
+/// Renvoie `None` si la spécification est vide ou invalide.
+pub fn parse_shortcut(spec: &str) -> Option<Shortcut> {
+    let normalized = spec
+        .trim()
+        .replace("Retour arrière", "Backspace")
+        .replace("Retour arriere", "Backspace")
+        .replace("Maj", "Shift");
+    if normalized.is_empty() {
+        return None;
+    }
+    let mut ctrl = false;
+    let mut alt = false;
+    let mut shift = false;
+    let parts: Vec<&str> = normalized.split('+').map(str::trim).collect();
+    let (key_token, modifiers) = parts.split_last()?;
+    if key_token.is_empty() {
+        return None;
+    }
+    for modifier in modifiers {
+        match modifier.to_lowercase().as_str() {
+            "ctrl" | "control" | "contrôle" | "controle" => ctrl = true,
+            "alt" | "option" => alt = true,
+            "shift" | "maj" => shift = true,
+            "" => return None,
+            _ => return None,
+        }
+    }
+    Some(Shortcut {
+        ctrl,
+        alt,
+        shift,
+        key: named_key(key_token)?,
+    })
+}
+
+/// Vrai si l'appui clavier correspond au raccourci. Le modificateur Maj n'est
+/// visible que par la casse du caractère produit ; les autres touches ne
+/// peuvent pas le distinguer avec [`KeyPress`].
+pub fn shortcut_matches(press: &KeyPress, shortcut: &Shortcut) -> bool {
+    if press.ctrl != shortcut.ctrl || press.alt != shortcut.alt {
+        return false;
+    }
+    match (shortcut.key, &press.key) {
+        (ShortcutKey::Function(number), key) => function_number(*key) == Some(number),
+        (ShortcutKey::Print, Key::Print) => true,
+        (ShortcutKey::Named(expected), actual) => *actual == expected,
+        (ShortcutKey::Char(expected), Key::Char(actual)) => {
+            if expected.is_ascii_alphabetic() {
+                if shortcut.shift || expected.is_uppercase() {
+                    *actual == expected.to_ascii_uppercase()
+                } else {
+                    *actual == expected.to_ascii_lowercase()
+                }
+            } else {
+                *actual == expected
+            }
+        }
+        _ => false,
+    }
+}
+
+fn function_number(key: Key) -> Option<u8> {
+    Some(match key {
+        Key::F1 => 1,
+        Key::F2 => 2,
+        Key::F3 => 3,
+        Key::F4 => 4,
+        Key::F5 => 5,
+        Key::F6 => 6,
+        Key::F7 => 7,
+        Key::F8 => 8,
+        Key::F9 => 9,
+        Key::F10 => 10,
+        Key::F11 => 11,
+        Key::F12 => 12,
+        _ => return None,
+    })
+}
+
+/// Keysym X11 d'un raccourci (pour la capture globale XGrabKey).
+pub fn shortcut_keysym(shortcut: &Shortcut) -> Option<u32> {
+    Some(match shortcut.key {
+        ShortcutKey::Function(number) => 0xffbe + u32::from(number.saturating_sub(1)),
+        ShortcutKey::Print => 0xff61,
+        ShortcutKey::Named(Key::Char(' ')) => 0x20,
+        ShortcutKey::Named(Key::Backspace) => 0xff08,
+        ShortcutKey::Named(Key::Tab) => 0xff09,
+        ShortcutKey::Named(Key::Enter) => 0xff0d,
+        ShortcutKey::Named(Key::Escape) => 0xff1b,
+        ShortcutKey::Named(Key::Home) => 0xff50,
+        ShortcutKey::Named(Key::End) => 0xff57,
+        ShortcutKey::Named(Key::PageUp) => 0xff55,
+        ShortcutKey::Named(Key::PageDown) => 0xff56,
+        ShortcutKey::Named(Key::Left) => 0xff51,
+        ShortcutKey::Named(Key::Up) => 0xff52,
+        ShortcutKey::Named(Key::Right) => 0xff53,
+        ShortcutKey::Named(Key::Down) => 0xff54,
+        ShortcutKey::Named(Key::Delete) => 0xffff,
+        ShortcutKey::Named(_) => return None,
+        ShortcutKey::Char(ch) => {
+            if ch.is_ascii() {
+                u32::from(ch)
+            } else {
+                return None;
+            }
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -351,5 +519,46 @@ mod tests {
         assert_eq!(dead_compose(DEAD_CIRCUMFLEX, 'e'), Some('ê'));
         assert_eq!(dead_compose(DEAD_DIAERESIS, 'U'), Some('Ü'));
         assert_eq!(dead_spacing(DEAD_GRAVE), Some('`'));
+    }
+
+    #[test]
+    fn raccourci_f12_et_modificateurs() {
+        let f12 = parse_shortcut("F12").unwrap();
+        assert!(!f12.ctrl && !f12.alt && !f12.shift);
+        assert_eq!(f12.key, ShortcutKey::Function(12));
+        let press = KeyPress {
+            key: Key::F12,
+            ctrl: false,
+            alt: false,
+        };
+        assert!(shortcut_matches(&press, &f12));
+        let combined = parse_shortcut("Ctrl+Maj+S").unwrap();
+        assert!(combined.ctrl && combined.shift && !combined.alt);
+        assert_eq!(combined.key, ShortcutKey::Char('S'));
+        let ctrl_s = KeyPress {
+            key: Key::Char('s'),
+            ctrl: true,
+            alt: false,
+        };
+        assert!(!shortcut_matches(&ctrl_s, &combined));
+        let ctrl_shift_s = KeyPress {
+            key: Key::Char('S'),
+            ctrl: true,
+            alt: false,
+        };
+        assert!(shortcut_matches(&ctrl_shift_s, &combined));
+        assert_eq!(shortcut_keysym(&combined), Some(u32::from('S')));
+        assert_eq!(shortcut_keysym(&f12), Some(0xffc9));
+    }
+
+    #[test]
+    fn raccourci_impression_ecran_et_invalide() {
+        let print = parse_shortcut("Impr. écran").unwrap();
+        assert_eq!(print.key, ShortcutKey::Print);
+        assert_eq!(shortcut_keysym(&print), Some(0xff61));
+        assert!(parse_shortcut("").is_none());
+        assert!(parse_shortcut("Hyper+F12").is_none());
+        assert!(parse_shortcut("F13").is_none());
+        assert!(parse_shortcut("Ctrl+").is_none());
     }
 }

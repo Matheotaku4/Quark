@@ -48,6 +48,7 @@ pub enum Key {
     F10,
     F11,
     F12,
+    Print,
     Char(char),
 }
 
@@ -65,6 +66,8 @@ pub enum InputEvent {
     MouseUp(MouseButton),
     Wheel(f32),
     Key(KeyPress),
+    /// Touche injectée par la navigation Deck : elle n'est jamais interceptée.
+    RawKey(KeyPress),
     Text(String),
 }
 
@@ -100,6 +103,115 @@ pub struct TextResponse {
     pub clicked: bool,
 }
 
+/// Nature d'un élément atteignable à la manette.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FocusKind {
+    Button,
+    Field,
+    /// Curseur (volume, largeur des vignettes…) : gauche/droite ajuste la
+    /// valeur au lieu de déplacer le focus, comme `input[type=range]` chez Tauri.
+    Slider,
+}
+
+/// Élément interactif dessiné pendant l'image : la navigation Deck s'en sert
+/// pour déplacer le curseur de focus et activer l'élément choisi.
+#[derive(Clone, Debug)]
+pub struct Focusable {
+    pub id: String,
+    pub rect: Rect,
+    pub kind: FocusKind,
+    /// Contenu actuel d'un champ (pour initialiser le clavier à l'écran).
+    pub text: Option<String>,
+}
+
+/// Capture des touches de navigation par le mode Deck.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DeckCapture {
+    #[default]
+    Off,
+    /// Flèches, Entrée, Échap et Début : Échap seul quand un champ ou un menu
+    /// déroulant a le focus.
+    Nav,
+    /// Toutes les touches de navigation (clavier à l'écran ouvert).
+    All,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NavDir {
+    Up,
+    Down,
+    Left,
+    Right,
+}
+
+/// Élément suivant dans une direction donnée : score spatial (distance
+/// principale, écart secondaire, recouvrement) comme la navigation Tauri.
+pub fn spatial_next(
+    focusables: &[Focusable],
+    current: Option<&str>,
+    dir: NavDir,
+) -> Option<String> {
+    if focusables.is_empty() {
+        return None;
+    }
+    let Some(current) = current.and_then(|id| focusables.iter().find(|item| item.id == id)) else {
+        return focusables
+            .iter()
+            .min_by(|a, b| {
+                (a.rect.y.round() as i32, a.rect.x.round() as i32)
+                    .cmp(&(b.rect.y.round() as i32, b.rect.x.round() as i32))
+            })
+            .map(|item| item.id.clone());
+    };
+    let base = current.rect;
+    let bx = base.x + base.w / 2.0;
+    let by = base.y + base.h / 2.0;
+    let mut best: Option<(&Focusable, f32)> = None;
+    for item in focusables {
+        if item.id == current.id {
+            continue;
+        }
+        let rect = item.rect;
+        let x = rect.x + rect.w / 2.0;
+        let y = rect.y + rect.h / 2.0;
+        let dx = x - bx;
+        let dy = y - by;
+        let primary = match dir {
+            NavDir::Up => -dy,
+            NavDir::Down => dy,
+            NavDir::Left => -dx,
+            NavDir::Right => dx,
+        };
+        if primary < 8.0 {
+            continue;
+        }
+        let secondary = match dir {
+            NavDir::Up | NavDir::Down => dx.abs(),
+            NavDir::Left | NavDir::Right => dy.abs(),
+        };
+        let overlap = match dir {
+            NavDir::Up | NavDir::Down => {
+                (base.x + base.w).min(rect.x + rect.w) - base.x.max(rect.x)
+            }
+            NavDir::Left | NavDir::Right => {
+                (base.y + base.h).min(rect.y + rect.h) - base.y.max(rect.y)
+            }
+        };
+        let score = primary + secondary * 1.45 - overlap.max(0.0) * 0.28;
+        if best.is_none_or(|(_, best_score)| score < best_score) {
+            best = Some((item, score));
+        }
+    }
+    best.map(|(item, _)| item.id.clone())
+}
+
+fn deck_navigation_key(key: Key) -> bool {
+    matches!(
+        key,
+        Key::Up | Key::Down | Key::Left | Key::Right | Key::Enter | Key::Escape | Key::Home
+    )
+}
+
 struct Frame {
     mouse_x: f32,
     mouse_y: f32,
@@ -109,6 +221,7 @@ struct Frame {
     right_pressed: bool,
     wheel: f32,
     keys: Vec<KeyPress>,
+    deck_keys: Vec<KeyPress>,
     text: String,
     block_clicks: bool,
     focus_click_consumed: bool,
@@ -132,6 +245,7 @@ pub struct Ui {
     pub theme: Theme,
     pub text: TextEngine,
     pub images: Images,
+    wake: Option<Waker>,
     pending_events: VecDeque<InputEvent>,
     mouse_x: f32,
     mouse_y: f32,
@@ -159,6 +273,14 @@ pub struct Ui {
     started: Instant,
     animating: bool,
     escape_closes: bool,
+    deck_capture: DeckCapture,
+    /// Numéro d'image, pour dater les ajustements de curseur d'une image.
+    frame_number: u64,
+    /// Ajustements gauche/droite en attente d'être appliqués à l'image suivante :
+    /// (identifiant du curseur, pas, numéro d'image cible).
+    slider_pending: Vec<(String, f32, u64)>,
+    /// Éléments interactifs de l'image en cours (rempli par les widgets).
+    pub focusables: Vec<Focusable>,
 }
 
 impl Ui {
@@ -167,12 +289,14 @@ impl Ui {
             canvas: Canvas::new(width, height).expect("canvas"),
             theme,
             text: TextEngine::new(),
-            images: Images::new(wake),
+            images: Images::new(wake.clone()),
+            wake,
             pending_events: VecDeque::new(),
             mouse_x: 0.0,
             mouse_y: 0.0,
             mouse_down: false,
             frame: Frame {
+                deck_keys: Vec::new(),
                 mouse_x: 0.0,
                 mouse_y: 0.0,
                 mouse_down: false,
@@ -207,11 +331,117 @@ impl Ui {
             started: Instant::now(),
             animating: false,
             escape_closes: false,
+            deck_capture: DeckCapture::Off,
+            frame_number: 0,
+            slider_pending: Vec::new(),
+            focusables: Vec::new(),
         }
     }
 
     pub fn queue_event(&mut self, event: InputEvent) {
         self.pending_events.push_back(event);
+    }
+
+    /// Réveille la boucle principale pour traiter les événements en attente.
+    fn wake(&self) {
+        if let Some(wake) = &self.wake {
+            wake();
+        }
+    }
+
+    /// Active la capture Deck : les touches de navigation ne vont plus aux
+    /// champs de texte mais à la navigation (voir [`Self::take_deck_keys`]).
+    pub fn set_deck_capture(&mut self, value: DeckCapture) {
+        self.deck_capture = value;
+    }
+
+    pub fn focus_id(&self) -> Option<&str> {
+        self.focus.as_deref()
+    }
+
+    pub fn popup_open(&self) -> bool {
+        self.popup.is_some()
+    }
+
+    /// Touches de navigation capturées pour la manette et le mode Deck.
+    pub fn take_deck_keys(&mut self) -> Vec<KeyPress> {
+        std::mem::take(&mut self.frame.deck_keys)
+    }
+
+    /// Touche injectée qui traverse la capture Deck (Échap, flèches d'un menu
+    /// déroulant, saisie au clavier à l'écran…).
+    pub fn queue_raw_key(&mut self, key: KeyPress) {
+        self.pending_events.push_back(InputEvent::RawKey(key));
+        self.wake();
+    }
+
+    /// Clic synthétique au centre d'un élément : active les widgets dessinés
+    /// (boutons, cases, sélecteurs, lignes cliquables) sans souris.
+    pub fn queue_click_at(&mut self, x: f32, y: f32) {
+        self.pending_events.push_back(InputEvent::MouseMove(x, y));
+        self.pending_events
+            .push_back(InputEvent::MouseDown(MouseButton::Left));
+        self.pending_events
+            .push_back(InputEvent::MouseUp(MouseButton::Left));
+        self.wake();
+    }
+
+    /// Molette virtuelle à une position : sert à faire défiler la zone sous
+    /// l'élément focalisé quand la navigation atteint son bord.
+    pub fn queue_wheel_at(&mut self, x: f32, y: f32, delta: f32) {
+        self.pending_events.push_back(InputEvent::MouseMove(x, y));
+        self.pending_events.push_back(InputEvent::Wheel(delta));
+        self.wake();
+    }
+
+    /// Texte injecté dans le champ qui a le focus (clavier à l'écran).
+    pub fn queue_text(&mut self, text: &str) {
+        self.pending_events
+            .push_back(InputEvent::Text(text.to_string()));
+        self.wake();
+    }
+
+    /// Ajoute un élément atteignable s'il est visible dans la zone découpée.
+    pub fn register_focusable(&mut self, id: &str, rect: Rect, kind: FocusKind) {
+        if !self.interactive || self.popup_covering || rect.w <= 1.0 || rect.h <= 1.0 {
+            return;
+        }
+        let clip = self.canvas.clip();
+        if !clip.contains(rect.x + rect.w / 2.0, rect.y + rect.h / 2.0) {
+            return;
+        }
+        if self.focusables.iter().any(|item| item.id == id) {
+            return;
+        }
+        self.focusables.push(Focusable {
+            id: id.to_string(),
+            rect,
+            kind,
+            text: None,
+        });
+    }
+
+    /// Retient le texte affiché d'un champ pour le clavier à l'écran.
+    pub fn set_focusable_text(&mut self, id: &str, text: &str) {
+        if let Some(item) = self.focusables.iter_mut().rev().find(|item| item.id == id) {
+            item.text = Some(text.to_string());
+        }
+    }
+
+    /// Élément focalisé par la navigation Deck.
+    pub fn focusable(&self, id: &str) -> Option<&Focusable> {
+        self.focusables.iter().find(|item| item.id == id)
+    }
+
+    /// Anneau de focus autour de l'élément actif du mode Deck.
+    pub fn draw_focus_ring(&mut self, id: &str) -> bool {
+        let Some(item) = self.focusables.iter().find(|item| item.id == id).cloned() else {
+            return false;
+        };
+        let accent = self.theme.accent_hover;
+        let ring = item.rect.inset(-3.0);
+        self.canvas.stroke_round_rect(ring, 12.0, 2.5, accent);
+        true
     }
 
     /// Vrai si des entrées attendent d'être traitées à la prochaine image.
@@ -243,6 +473,15 @@ impl Ui {
         self.focus = Some(id.to_string());
         self.edit_select_all = true;
         self.edit_cursor = 0;
+        self.edit_scroll = 0.0;
+    }
+
+    /// Donne le focus à un champ sans sélectionner son contenu, curseur à la
+    /// fin (clavier à l'écran : la saisie s'ajoute au texte existant).
+    pub fn focus_end(&mut self, id: &str, text_len: usize) {
+        self.focus = Some(id.to_string());
+        self.edit_select_all = false;
+        self.edit_cursor = text_len;
         self.edit_scroll = 0.0;
     }
 
@@ -282,6 +521,9 @@ impl Ui {
 
     pub fn begin_frame(&mut self, width: u32, height: u32, theme: Theme) {
         self.theme = theme;
+        self.frame_number = self.frame_number.wrapping_add(1);
+        let target = self.frame_number;
+        self.slider_pending.retain(|(_, _, frame)| *frame == target);
         self.canvas = Canvas::new(width.max(640), height.max(480)).expect("canvas");
         self.interactive = true;
         self.cursor = Cursor::Default;
@@ -293,6 +535,7 @@ impl Ui {
         self.popup_close = false;
         self.popup_covering = false;
         self.scroll_stack.clear();
+        self.focusables.clear();
 
         let mut frame = Frame {
             mouse_x: self.mouse_x,
@@ -303,6 +546,7 @@ impl Ui {
             right_pressed: false,
             wheel: 0.0,
             keys: Vec::new(),
+            deck_keys: Vec::new(),
             text: String::new(),
             block_clicks: false,
             focus_click_consumed: false,
@@ -324,7 +568,23 @@ impl Ui {
                 InputEvent::MouseDown(MouseButton::Right) => frame.right_pressed = true,
                 InputEvent::MouseUp(_) => {}
                 InputEvent::Wheel(delta) => frame.wheel += delta,
-                InputEvent::Key(key) => frame.keys.push(key),
+                InputEvent::Key(key) => {
+                    let capture = match self.deck_capture {
+                        DeckCapture::Off => false,
+                        DeckCapture::All => deck_navigation_key(key.key),
+                        DeckCapture::Nav => {
+                            deck_navigation_key(key.key)
+                                && ((self.focus.is_none() && self.popup.is_none())
+                                    || key.key == Key::Escape)
+                        }
+                    };
+                    if capture {
+                        frame.deck_keys.push(key);
+                    } else {
+                        frame.keys.push(key);
+                    }
+                }
+                InputEvent::RawKey(key) => frame.keys.push(key),
                 InputEvent::Text(text) => frame.text.push_str(&text),
             }
         }
@@ -439,6 +699,7 @@ impl Ui {
         if !enabled || !self.interactive || self.popup_covering {
             return (false, false, false);
         }
+        self.register_focusable(id, rect, FocusKind::Button);
         let hovered = self.is_hovered(rect);
         if hovered && self.frame.pressed && !self.frame.block_clicks {
             self.active = Some(id.to_string());
@@ -843,6 +1104,24 @@ impl Ui {
         clicked
     }
 
+    /// Zone cliquable qui ne rejoint pas la navigation Deck (par exemple
+    /// l'engrenage de Big Picture, hors focus comme dans Tauri).
+    pub fn click_region_plain(&mut self, id: &str, rect: Rect) -> bool {
+        if !self.interactive || self.popup_covering {
+            return false;
+        }
+        let hovered = self.is_hovered(rect);
+        if hovered && self.frame.pressed && !self.frame.block_clicks {
+            self.active = Some(id.to_string());
+        }
+        let is_active = self.active.as_deref() == Some(id);
+        let clicked = is_active && hovered && self.frame.released && !self.frame.block_clicks;
+        if hovered {
+            self.cursor = Cursor::Pointer;
+        }
+        clicked
+    }
+
     /// Vrai si le pointeur survole la zone (et qu'aucun menu ne la couvre).
     pub fn hovered(&self, rect: Rect) -> bool {
         self.is_hovered(rect)
@@ -985,6 +1264,21 @@ impl Ui {
         }
     }
 
+    /// Demande d'ajuster le curseur focalisé au prochain dessin (Deck :
+    /// gauche/droite). Vrai si l'élément focalisé est bien un curseur visible.
+    pub fn queue_slider_nudge(&mut self, id: &str, delta: f32) -> bool {
+        if !self
+            .focusables
+            .iter()
+            .any(|item| item.id == id && item.kind == FocusKind::Slider)
+        {
+            return false;
+        }
+        self.slider_pending
+            .push((id.to_string(), delta, self.frame_number + 1));
+        true
+    }
+
     pub fn slider(
         &mut self,
         id: &str,
@@ -1004,17 +1298,36 @@ impl Ui {
                 .contains(self.frame.mouse_x, self.frame.mouse_y)
             && rect.contains(self.frame.mouse_x, self.frame.mouse_y);
         let slider_id = format!("slider:{id}");
+        self.register_focusable(&slider_id, rect, FocusKind::Slider);
         if hovered && self.frame.pressed && !self.frame.block_clicks {
             self.active = Some(slider_id.clone());
         }
         let dragging = self.active.as_deref() == Some(slider_id.as_str()) && self.frame.mouse_down;
+        let mut changed = false;
+        let mut nudge = 0.0_f32;
+        let current = self.frame_number;
+        self.slider_pending.retain(|(target, delta, frame)| {
+            if *frame == current && target == &slider_id {
+                nudge += *delta;
+                false
+            } else {
+                true
+            }
+        });
+        if nudge != 0.0 {
+            let step = if step > 0.0 { step } else { (max - min) / 20.0 };
+            let next = (*value + nudge * step).clamp(min, max);
+            if (next - *value).abs() > f32::EPSILON {
+                *value = next;
+                changed = true;
+            }
+        }
         let track = Rect::new(
             rect.x + 9.0,
             rect.center_y() - 2.0,
             (rect.w - 18.0).max(1.0),
             4.0,
         );
-        let mut changed = false;
         if dragging {
             let t = ((self.frame.mouse_x - track.x) / track.w).clamp(0.0, 1.0);
             let raw = min + (max - min) * t;
@@ -1172,6 +1485,8 @@ impl Ui {
         style: FieldStyle,
     ) -> TextResponse {
         let theme = self.theme.clone();
+        self.register_focusable(id, rect, FocusKind::Field);
+        self.set_focusable_text(id, value);
         let focused = self.focus.as_deref() == Some(id);
         let hovered = self.is_hovered(rect);
         if hovered {
@@ -2234,5 +2549,79 @@ mod tests {
         let clicked = ui.button("fond", rect, "OK", ButtonStyle::Primary);
         ui.end_frame();
         assert!(!clicked);
+    }
+
+    #[test]
+    fn la_navigation_spatiale_choisit_le_voisin_le_plus_proche() {
+        let item = |id: &str, x: f32, y: f32| Focusable {
+            id: id.to_string(),
+            rect: Rect::new(x, y, 100.0, 40.0),
+            kind: FocusKind::Button,
+            text: None,
+        };
+        let list = vec![
+            item("haut-gauche", 0.0, 0.0),
+            item("haut-droite", 200.0, 0.0),
+            item("bas-gauche", 0.0, 100.0),
+            item("bas-droite", 200.0, 100.0),
+            item("bas-centre", 100.0, 100.0),
+        ];
+        // Sans focus : premier élément en haut à gauche.
+        assert_eq!(
+            spatial_next(&list, None, NavDir::Right).as_deref(),
+            Some("haut-gauche")
+        );
+        // Droite : même ligne d'abord.
+        assert_eq!(
+            spatial_next(&list, Some("haut-gauche"), NavDir::Right).as_deref(),
+            Some("haut-droite")
+        );
+        // Bas : le voisin aligné (bas-gauche) plutôt que le diagonal.
+        assert_eq!(
+            spatial_next(&list, Some("haut-gauche"), NavDir::Down).as_deref(),
+            Some("bas-gauche")
+        );
+        assert_eq!(
+            spatial_next(&list, Some("bas-droite"), NavDir::Left).as_deref(),
+            Some("bas-centre")
+        );
+        assert_eq!(spatial_next(&list, Some("haut-droite"), NavDir::Up), None);
+        assert_eq!(spatial_next(&[], None, NavDir::Down), None);
+        // Un focus inconnu repart du premier élément.
+        assert_eq!(
+            spatial_next(&list, Some("absent"), NavDir::Down).as_deref(),
+            Some("haut-gauche")
+        );
+    }
+
+    #[test]
+    fn le_curseur_se_focalise_et_s_ajuste_par_pas() {
+        let mut ui = test_ui();
+        let theme = ui.theme.clone();
+        let rect = Rect::new(20.0, 20.0, 200.0, 26.0);
+        let mut value = 50.0_f32;
+        ui.begin_frame(800, 600, theme.clone());
+        assert!(!ui.slider("volume", rect, &mut value, 0.0, 100.0, 5.0));
+        assert!(
+            ui.focusables
+                .iter()
+                .any(|item| { item.id == "slider:volume" && item.kind == FocusKind::Slider })
+        );
+        assert!(!ui.queue_slider_nudge("slider:autre", 1.0));
+        assert!(ui.queue_slider_nudge("slider:volume", 1.0));
+        ui.end_frame();
+        // Image suivante : l'ajustement est appliqué.
+        ui.begin_frame(800, 600, theme.clone());
+        assert!(ui.slider("volume", rect, &mut value, 0.0, 100.0, 5.0));
+        assert_eq!(value, 55.0);
+        assert!(ui.queue_slider_nudge("slider:volume", 1.0));
+        ui.end_frame();
+        // Curseur non redessiné à l'image suivante : l'ajustement expire.
+        ui.begin_frame(800, 600, theme.clone());
+        ui.end_frame();
+        ui.begin_frame(800, 600, theme);
+        assert!(!ui.slider("volume", rect, &mut value, 0.0, 100.0, 5.0));
+        assert_eq!(value, 55.0);
+        ui.end_frame();
     }
 }
