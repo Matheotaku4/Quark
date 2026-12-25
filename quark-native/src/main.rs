@@ -26,6 +26,7 @@ mod notify;
 mod shots;
 mod text;
 mod theme;
+mod tray;
 mod ui;
 mod views;
 mod wayland;
@@ -54,6 +55,7 @@ fn print_help() {
          \x20   --demo-empty         Démarre en démo avec une bibliothèque vide\n\
          \x20   --wayland            Force le fenêtrage Wayland natif\n\
          \x20   --x11                Force le fenêtrage X11\n\
+         \x20   --tray               Démarre en icône de notification seule (sans fenêtre)\n\
          \x20   --render <VUE> <PNG>  Rend une vue hors écran dans un fichier PNG\n\
          \x20   --width <N>          Largeur du rendu hors écran (défaut : 1440)\n\
          \x20   --height <N>         Hauteur du rendu hors écran (défaut : 900)\n\
@@ -63,10 +65,10 @@ fn print_help() {
          VUES POUR --render :\n\
          \x20   home, store, mygames, mygames-grid, library, library-grid, downloads, settings, settings-defaults,\n\
          \x20   settings-ingame, settings-saves, settings-stores, settings-stats,\n\
-         \x20   settings-disk, settings-about, detail, detail-activity, detail-notes,\n\
-         \x20   detail-launch, detail-log, detail-news, detail-saves, detail-ach,\n\
-         \x20   detail-shots, detail-mods, detail-media, store-recomp, wrapped, palette,\n\
-         \x20   add, edit, picker, provider-login\n\
+         \x20   settings-disk, settings-about, detail, detail-overview, detail-grid,\n\
+         \x20   detail-beside, detail-activity, detail-notes, detail-launch, detail-log,\n\
+         \x20   detail-news, detail-saves, detail-ach, detail-shots, detail-mods, detail-media,\n\
+         \x20   store-recomp, wrapped, palette, add, edit, picker, provider-login\n\
          \n\
          VARIABLES :\n\
          \x20   QUARK_DEMO_LANG     Langue de la démo (fr, en, es, de, pt, ru)\n\
@@ -91,6 +93,7 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut demo = false;
     let mut empty_demo = false;
+    let mut tray_only = false;
     let mut backend = BackendChoice::Auto;
     let mut render: Option<(String, String)> = None;
     let mut width: u32 = 1440;
@@ -122,6 +125,10 @@ fn main() {
             }
             "--x11" => {
                 backend = BackendChoice::X11;
+                index += 1;
+            }
+            "--tray" => {
+                tray_only = true;
                 index += 1;
             }
             "--width" => {
@@ -175,7 +182,7 @@ fn main() {
         return;
     }
 
-    if let Err(error) = run_windowed(demo, empty_demo, backend) {
+    if let Err(error) = run_windowed(demo, empty_demo, backend, tray_only) {
         eprintln!("Quark n'a pas pu démarrer : {error}");
         std::process::exit(1);
     }
@@ -205,7 +212,45 @@ fn create_waker() -> Result<(i32, images::Waker), String> {
     Ok((fd, waker))
 }
 
-fn run_windowed(demo: bool, empty_demo: bool, backend: BackendChoice) -> Result<(), String> {
+/// Traite une demande de fermeture de fenêtre : masquer dans la zone de
+/// notification, demander confirmation, ou quitter. Renvoie `true` si la
+/// boucle principale doit sortir.
+fn handle_close_request(
+    app: &mut App,
+    window: &mut Window,
+    hidden: &mut bool,
+    dirty: &mut bool,
+) -> Result<bool, String> {
+    if !window.close_requested() {
+        return Ok(false);
+    }
+    window.clear_close_request();
+    match app.on_window_close_request() {
+        app::CloseRequest::HideToTray => {
+            if !*hidden {
+                window.hide()?;
+                *hidden = true;
+            }
+            *dirty = true;
+            Ok(false)
+        }
+        app::CloseRequest::ConfirmQuit => {
+            *dirty = true;
+            Ok(false)
+        }
+        app::CloseRequest::Quit => {
+            app.quitting = true;
+            Ok(true)
+        }
+    }
+}
+
+fn run_windowed(
+    demo: bool,
+    empty_demo: bool,
+    backend: BackendChoice,
+    tray_only: bool,
+) -> Result<(), String> {
     let (wake_fd, waker) = create_waker()?;
     let (tx, rx) = mpsc::channel();
     let jobs = Jobs::new(tx, waker.clone(), demo);
@@ -217,6 +262,14 @@ fn run_windowed(demo: bool, empty_demo: bool, backend: BackendChoice) -> Result<
         if app.library.settings.auto_update {
             app.check_updates();
         }
+    }
+    app.start_tray(tray_only && !demo);
+    // Démarrage à la connexion (`--tray`) : icône seule si le bureau peut
+    // l'héberger ; sinon la fenêtre reste le recours, comme dans Tauri.
+    let mut hidden = false;
+    if tray_only && !demo && app.tray_ready() {
+        window.hide()?;
+        hidden = true;
     }
     let mut ui = Ui::new(
         app.theme(),
@@ -230,17 +283,41 @@ fn run_windowed(demo: bool, empty_demo: bool, backend: BackendChoice) -> Result<
 
     'main: loop {
         // 1. Événements de fenêtre disponibles (X11 ou Wayland).
-        if window.pump(&mut ui) {
+        if !hidden && window.pump(&mut ui) {
             dirty = true;
         }
-        if window.close_requested() {
+        if handle_close_request(&mut app, &mut window, &mut hidden, &mut dirty)? {
             break 'main;
         }
 
-        // 2. Événements des tâches de fond.
+        // 2. Événements des tâches de fond (dont les actions de l'icône).
         while let Ok(event) = rx.try_recv() {
             app.handle_event(event);
             dirty = true;
+        }
+        if app.window_show_requested {
+            app.window_show_requested = false;
+            // Affiche la fenêtre, la restaure si elle est réduite et la
+            // ramène au premier plan (confirmation de sortie, jeu récent).
+            window.activate()?;
+            hidden = false;
+            let _ = window.pump(&mut ui);
+            dirty = true;
+        }
+        if app.window_toggle_requested {
+            app.window_toggle_requested = false;
+            if !hidden && !window.is_minimized() {
+                window.hide()?;
+                hidden = true;
+            } else {
+                window.activate()?;
+                hidden = false;
+            }
+            let _ = window.pump(&mut ui);
+            dirty = true;
+        }
+        if app.quitting {
+            break 'main;
         }
 
         // 3. Échéance (infobulle, carrousel, roue de chargement…).
@@ -263,17 +340,30 @@ fn run_windowed(demo: bool, empty_demo: bool, backend: BackendChoice) -> Result<
             );
             for command in commands {
                 match command {
-                    views::WindowCommand::Minimize => window.minimize(),
-                    views::WindowCommand::ToggleMaximize => window.toggle_maximize(),
+                    views::WindowCommand::Minimize => {
+                        if !hidden {
+                            window.minimize();
+                        }
+                    }
+                    views::WindowCommand::ToggleMaximize => {
+                        if !hidden {
+                            window.toggle_maximize();
+                        }
+                    }
                     views::WindowCommand::Close => window.request_close(),
                 }
             }
-            if window.close_requested() {
+            if handle_close_request(&mut app, &mut window, &mut hidden, &mut dirty)? {
                 break 'main;
             }
-            let pixels = ui.canvas.bgrx_pixels();
-            window.present(&pixels)?;
-            window.apply_cursor(ui.cursor());
+            if app.quitting {
+                break 'main;
+            }
+            if !hidden {
+                let pixels = ui.canvas.bgrx_pixels();
+                window.present(&pixels)?;
+                window.apply_cursor(ui.cursor());
+            }
 
             let now = Instant::now();
             next_deadline = [
@@ -288,11 +378,14 @@ fn run_windowed(demo: bool, empty_demo: bool, backend: BackendChoice) -> Result<
                 let soon = now + Duration::from_millis(33);
                 next_deadline = Some(next_deadline.map_or(soon, |deadline| deadline.min(soon)));
             }
-            dirty = had_input;
+            dirty = had_input && !hidden;
         }
 
         // 5. Attente : entrées de fenêtre, réveil des tâches de fond, ou échéance.
-        let window_fd = window.poll_fd();
+        // Fenêtre masquée dans la zone de notification : on ne surveille plus
+        // son descripteur, sinon des événements en attente feraient tourner
+        // la boucle sans fin (pump est sauté).
+        let window_fd = if hidden { -1 } else { window.poll_fd() };
         let now = Instant::now();
         let timeout_ms: i32 = match next_deadline {
             Some(deadline) => {
@@ -328,7 +421,7 @@ fn run_windowed(demo: bool, empty_demo: bool, backend: BackendChoice) -> Result<
             }
             dirty = true;
         }
-        if fds[0].revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR) != 0 {
+        if fds[0].fd >= 0 && fds[0].revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR) != 0 {
             // Les événements seront lus en tête de boucle. Si la connexion
             // est fermée, poll_event ne renvoie rien : on vérifie l'état.
             if fds[0].revents & (libc::POLLHUP | libc::POLLERR) != 0 {
@@ -337,6 +430,7 @@ fn run_windowed(demo: bool, empty_demo: bool, backend: BackendChoice) -> Result<
         }
     }
 
+    app.shutdown_tray();
     app.flush_all();
     // Le descripteur de réveil reste ouvert jusqu'à la fin du processus : des
     // threads de fond peuvent encore le signaler pendant la sortie.
@@ -438,7 +532,12 @@ fn run_render(view: &str, output: &str, width: u32, height: u32) -> Result<(), S
             app.set_settings_tab(SettingsTab::About);
             wait_events(&mut app, &rx, Duration::from_millis(600));
         }
-        "detail" | "detail-overview" => {
+        "detail" | "detail-overview" | "detail-grid" | "detail-beside" => {
+            if view == "detail-grid" {
+                app.library.settings.view = quark::config::ViewMode::Grid;
+            } else if view == "detail-beside" {
+                app.library.settings.game_actions = quark::config::GameActionPlacement::BesidePlay;
+            }
             app.open_detail(&first_game);
             wait_events(&mut app, &rx, Duration::from_millis(150));
             use crate::extra_metadata::{

@@ -1,6 +1,8 @@
 [advisories]
 version = 2
-ignore = []
+ignore = [
+  { id = "RUSTSEC-2026-0370", reason = "zvariant 5 est tire par ksni 0.3 (zbus 5) ; il est fusionne dans zbus 6, sans vulnerabilite connue" },
+]
 
 [licenses]
 version = 2
@@ -17,6 +19,7 @@ allow = [
   "CC0-1.0",
   "OFL-1.1",
   "CDLA-Permissive-2.0",
+  "Unlicense",
 ]
 
 [bans]

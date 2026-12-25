@@ -24,6 +24,8 @@ use quark::config::Game;
 use std::sync::atomic::Ordering;
 
 pub const TOPBAR_H: f32 = 50.0;
+/// Hauteur du bandeau de santé quand il est visible.
+pub const HEALTH_BANNER_H: f32 = 40.0;
 /// Largeur de la zone droite de la barre du haut : cinq icônes, un séparateur
 /// et les trois boutons de fenêtre.
 pub const TOPBAR_ICONS_W: f32 = 5.0 * 38.0 + 17.0 + 3.0 * 44.0;
@@ -292,7 +294,22 @@ pub fn draw(ui: &mut Ui, app: &mut App, width: u32, height: u32) -> Vec<WindowCo
     ui.set_interactive(!overlay_open);
     draw_topbar(ui, app, w, &mut commands);
 
-    let content = Rect::new(0.0, TOPBAR_H, w.max(10.0), (h - TOPBAR_H).max(10.0));
+    // Bandeau de santé, sous la barre du haut et au-dessus de la vue.
+    let banner = app.health_banner();
+    let banner_h = if banner.is_some() {
+        HEALTH_BANNER_H
+    } else {
+        0.0
+    };
+    if let Some((count, critical, _)) = banner {
+        draw_health_banner(ui, app, w, TOPBAR_H, count, critical);
+    }
+    let content = Rect::new(
+        0.0,
+        TOPBAR_H + banner_h,
+        w.max(10.0),
+        (h - TOPBAR_H - banner_h).max(10.0),
+    );
 
     if app.detail.is_some() || app.view == View::Library {
         library::draw(ui, app, content);
@@ -327,6 +344,72 @@ pub fn draw(ui: &mut Ui, app: &mut App, width: u32, height: u32) -> Vec<WindowCo
 
     ui.end_frame();
     commands
+}
+
+/// Bandeau « Bilan de santé » avec « Voir » (réglages, onglet À propos) et
+/// « Masquer », comme l'ancienne interface Tauri.
+fn draw_health_banner(ui: &mut Ui, app: &mut App, w: f32, top: f32, count: usize, critical: usize) {
+    let theme = ui.theme.clone();
+    let rect = Rect::new(0.0, top, w, HEALTH_BANNER_H);
+    ui.canvas.fill_rect(rect, theme.surface);
+    ui.canvas.fill_rect(
+        Rect::new(0.0, top, 3.0, HEALTH_BANNER_H),
+        if critical > 0 {
+            theme.danger
+        } else {
+            theme.warning
+        },
+    );
+    ui.canvas.line(
+        0.0,
+        rect.bottom() - 0.5,
+        w,
+        rect.bottom() - 0.5,
+        1.0,
+        theme.border,
+    );
+    ui.canvas.fill_circle(
+        21.0,
+        top + HEALTH_BANNER_H * 0.5,
+        4.5,
+        if critical > 0 {
+            theme.danger
+        } else {
+            theme.warning
+        },
+    );
+    let main = tf("health.banner", &[("n", &count.to_string())]);
+    ui.text(&main, 36.0, top + 11.0, 12.5, Weight::Medium, theme.text);
+    if critical > 0 {
+        let x = 36.0 + ui.measure(&main, 12.5, Weight::Medium) + 8.0;
+        let crit = tf("health.bannerCritical", &[("n", &critical.to_string())]);
+        ui.text(&crit, x, top + 11.5, 11.5, Weight::Regular, theme.text_dim);
+    }
+    let dismiss_label = tr("health.dismiss");
+    let dismiss_w = (ui.measure(dismiss_label, 12.0, Weight::Medium) + 24.0).max(74.0);
+    let dismiss_rect = Rect::new(w - 18.0 - dismiss_w, top + 6.0, dismiss_w, 28.0);
+    let view_label = tr("health.view");
+    let view_w = (ui.measure(view_label, 12.0, Weight::Medium) + 24.0).max(64.0);
+    let view_rect = Rect::new(dismiss_rect.x - 8.0 - view_w, top + 6.0, view_w, 28.0);
+    let mut view = false;
+    let mut dismiss = false;
+    if ui.button("health.view", view_rect, view_label, ButtonStyle::Secondary) {
+        view = true;
+    }
+    if ui.button(
+        "health.dismiss",
+        dismiss_rect,
+        dismiss_label,
+        ButtonStyle::Secondary,
+    ) {
+        dismiss = true;
+    }
+    if view {
+        app.open_health_issues();
+    }
+    if dismiss {
+        app.dismiss_health_banner();
+    }
 }
 
 fn draw_topbar(ui: &mut Ui, app: &mut App, w: f32, commands: &mut Vec<WindowCommand>) {
@@ -399,6 +482,11 @@ fn draw_topbar(ui: &mut Ui, app: &mut App, w: f32, commands: &mut Vec<WindowComm
             color,
             tracking,
         );
+        if *view == View::Downloads && app.provider_queue.has_active_work() {
+            let label_w = tracked_measure(ui, label, tab_size, Weight::Bold, tracking);
+            ui.canvas
+                .fill_circle(rect.x + pad + label_w + 5.0, 18.0, 3.0, theme.accent);
+        }
         if selected {
             ui.canvas.fill_round_rect(
                 Rect::new(rect.x + 12.0, TOPBAR_H - 3.0, (rect.w - 24.0).max(4.0), 2.0),
@@ -475,7 +563,8 @@ fn draw_topbar(ui: &mut Ui, app: &mut App, w: f32, commands: &mut Vec<WindowComm
     let busy = !app.proton_busy.is_empty()
         || !app.tool_busy.is_empty()
         || app.syncing
-        || !app.launching.is_empty();
+        || !app.launching.is_empty()
+        || app.provider_queue.has_active_work();
     if topbar_icon(
         ui,
         "topbar.downloads",

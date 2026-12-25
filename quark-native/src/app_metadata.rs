@@ -546,6 +546,7 @@ impl App {
                     let _ = self.save_now();
                 }
             }
+            MetadataEvent::ArtworkBackfillDone => {}
         }
     }
 

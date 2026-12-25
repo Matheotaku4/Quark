@@ -241,6 +241,8 @@ pub enum MetadataEvent {
         filled: Game,
         kinds: Vec<AssetKind>,
     },
+    /// Fin de la passe d'illustrations de démarrage (éventuellement vide).
+    ArtworkBackfillDone,
 }
 
 // ---------------------------------------------------------------------------
@@ -1351,6 +1353,7 @@ impl Jobs {
     /// événement [`MetadataEvent::ArtworkFilled`].
     pub fn backfill_artwork(&self, games: Vec<Game>, settings: Settings) {
         if self.demo {
+            self.send_extra(MetadataEvent::ArtworkBackfillDone);
             return;
         }
         let targets: Vec<Game> = games
@@ -1358,6 +1361,7 @@ impl Jobs {
             .filter(|game| !artwork::missing_kinds(game).is_empty())
             .collect();
         if targets.is_empty() {
+            self.send_extra(MetadataEvent::ArtworkBackfillDone);
             return;
         }
         self.spawn(move |jobs| {
@@ -1390,6 +1394,7 @@ impl Jobs {
                     kinds: missing,
                 });
             }
+            jobs.send_extra(MetadataEvent::ArtworkBackfillDone);
         });
     }
 

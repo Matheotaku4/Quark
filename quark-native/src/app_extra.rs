@@ -111,6 +111,7 @@ impl App {
         self.navigate(view);
         self.mark_dirty();
         let _ = self.save_now();
+        self.refresh_tray();
         self.toast(tr("toast.saved"), false);
     }
 

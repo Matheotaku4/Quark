@@ -72,6 +72,7 @@ pub struct X11Window {
     net_wm_state: Atom,
     net_wm_state_max_h: Atom,
     net_wm_state_max_v: Atom,
+    net_wm_state_hidden: Atom,
     net_wm_moveresize: Atom,
     manual_max: Option<(i16, i16, u16, u16)>,
     drag_start: Option<(i32, i32, i16, i16)>,
@@ -79,6 +80,8 @@ pub struct X11Window {
     cursor_ids: [u32; 5],
     current_cursor: usize,
     keymap: KeyMap,
+    visible: bool,
+    minimized: bool,
     pub close_requested: bool,
 }
 
@@ -191,6 +194,7 @@ impl X11Window {
         let net_wm_state = intern(&conn, "_NET_WM_STATE");
         let net_wm_state_max_h = intern(&conn, "_NET_WM_STATE_MAXIMIZED_HORZ");
         let net_wm_state_max_v = intern(&conn, "_NET_WM_STATE_MAXIMIZED_VERT");
+        let net_wm_state_hidden = intern(&conn, "_NET_WM_STATE_HIDDEN");
         let wm_protocols = intern(&conn, "WM_PROTOCOLS");
         let wm_delete = intern(&conn, "WM_DELETE_WINDOW");
 
@@ -328,6 +332,7 @@ impl X11Window {
             net_wm_state,
             net_wm_state_max_h,
             net_wm_state_max_v,
+            net_wm_state_hidden,
             net_wm_moveresize,
             manual_max: None,
             drag_start: None,
@@ -335,6 +340,8 @@ impl X11Window {
             cursor_ids,
             current_cursor: usize::MAX,
             keymap,
+            visible: true,
+            minimized: false,
             close_requested: false,
         })
     }
@@ -405,10 +412,69 @@ impl X11Window {
             event,
         );
         let _ = self.conn.flush();
+        self.minimized = true;
+    }
+
+    /// La fenêtre est réduite (icône) : `_NET_WM_STATE_HIDDEN` quand un
+    /// gestionnaire de fenêtres répond, sinon le dernier état connu.
+    pub fn is_minimized(&mut self) -> bool {
+        if !self.has_wm {
+            return self.minimized;
+        }
+        get_prop_u32(
+            &self.conn,
+            self.window,
+            self.net_wm_state,
+            AtomEnum::ATOM.into(),
+            64,
+        )
+        .map(|values| values.contains(&self.net_wm_state_hidden))
+        .unwrap_or(self.minimized)
     }
 
     pub fn request_close(&mut self) {
         self.close_requested = true;
+    }
+
+    /// Consomme une demande de fermeture (croix de la fenêtre) : la boucle
+    /// principale décide de masquer la fenêtre ou de quitter.
+    pub fn clear_close_request(&mut self) {
+        self.close_requested = false;
+    }
+
+    /// Retire la fenêtre de l'écran sans la détruire (icône de notification).
+    pub fn hide(&mut self) {
+        if !self.visible {
+            return;
+        }
+        let _ = self.conn.unmap_window(self.window);
+        let _ = self.conn.flush();
+        self.visible = false;
+        self.drag_start = None;
+    }
+
+    /// Ramène la fenêtre au premier plan, qu'elle soit masquée, réduite ou
+    /// derrière une autre fenêtre (même logique que `show_main_window` Tauri :
+    /// `show`, `unminimize`, `set_focus`).
+    pub fn activate(&mut self) {
+        let _ = self.conn.map_window(self.window);
+        self.visible = true;
+        self.minimized = false;
+        if self.has_wm {
+            let active_window = intern(&self.conn, "_NET_ACTIVE_WINDOW");
+            let event = ClientMessageEvent::new(32, self.window, active_window, [2u32, 0, 0, 0, 0]);
+            let _ = self.conn.send_event(
+                false,
+                self.root,
+                EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
+                event,
+            );
+        } else {
+            let _ = self
+                .conn
+                .set_input_focus(InputFocus::POINTER_ROOT, self.window, 0u32);
+        }
+        let _ = self.conn.flush();
     }
 
     pub fn toggle_maximize(&mut self) {

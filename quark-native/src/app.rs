@@ -10,11 +10,13 @@ use crate::fixtures;
 use crate::i18n::{self, tf, tr};
 use crate::shots::Shot;
 use crate::theme::Theme;
+use crate::tray::{TrayAction, TrayService};
 use quark::config::{
     self, AssetKind, DetailTab, Game, GameStatus, HomeSort, Library, ProtonMode, UiLanguage,
 };
 use quark::diagnostics::DoctorReport;
 use quark::disk::DiskReport;
+use quark::download_queue::DownloadQueue;
 use quark::ludusavi::BackupEntry;
 use quark::maintenance::Check;
 use quark::news::NewsItem;
@@ -112,6 +114,10 @@ impl SettingsTab {
     }
 }
 
+/// Délais des tâches de démarrage, comme l'ancienne interface Tauri.
+pub const STARTUP_IDS_DELAY: Duration = Duration::from_millis(2500);
+pub const STARTUP_ARTWORK_DELAY: Duration = Duration::from_secs(5);
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GameTab {
     Overview,
@@ -128,17 +134,19 @@ pub enum GameTab {
 }
 
 impl GameTab {
+    /// Même ordre que les onglets de l'ancienne fiche Tauri ; l'onglet
+    /// Sauvegardes (propre à la version native) s'intercale avant les mods.
     pub const ALL: [GameTab; 11] = [
         GameTab::Overview,
         GameTab::Media,
+        GameTab::Shots,
+        GameTab::Achievements,
+        GameTab::News,
         GameTab::Activity,
         GameTab::Notes,
         GameTab::Launch,
         GameTab::Log,
-        GameTab::News,
         GameTab::Saves,
-        GameTab::Achievements,
-        GameTab::Shots,
         GameTab::Mods,
     ];
 
@@ -527,6 +535,18 @@ pub enum ConfirmAction {
     ImportMigrationBundle,
     RemoveOrphanPrefix(String),
     ClearGameCache(String),
+    Quit,
+}
+
+/// Décision prise quand l'utilisateur ferme la fenêtre.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CloseRequest {
+    /// L'icône de notification est active : la fenêtre disparaît, Quark reste.
+    HideToTray,
+    /// Une partie ou un installateur tourne : demander confirmation.
+    ConfirmQuit,
+    /// Rien ne bloque : quitter.
+    Quit,
 }
 
 /// Formulaire de connexion à une boutique (code d'autorisation ou clé API).
@@ -871,6 +891,8 @@ pub struct App {
     pub lib_focus_pending: bool,
     pub scroll_library: f32,
     pub scroll_detail: f32,
+    /// Défilement propre à la carte APERÇU de la fiche.
+    pub scroll_detail_aside: f32,
     pub scroll_edit_modal: f32,
 
     // Boutique
@@ -934,9 +956,11 @@ pub struct App {
     pub provider_progress: HashMap<String, extra_providers::ProviderInstallProgress>,
     pub provider_updates: HashMap<String, extra_providers::ProviderUpdate>,
     pub provider_active: String,
-    pub provider_queue: Vec<extra_providers::ProviderInstallRequest>,
-    pub provider_queue_paused: bool,
-    pub provider_queue_open: bool,
+    /// File persistante des installations de boutiques.
+    pub provider_queue: DownloadQueue,
+    /// Démarrage différé de la file (reprise après redémarrage).
+    pub provider_pump_at: Option<Instant>,
+    pub queue_save_failed: bool,
     pub provider_covers_asked: HashSet<String>,
     pub provider_covers_busy: bool,
     pub provider_updates_checked: bool,
@@ -958,6 +982,22 @@ pub struct App {
     // Entretien, sauvegardes planifiées, santé, profil
     pub health: Option<extra_maintenance::HealthReport>,
     pub health_loading: bool,
+    /// Signature des problèmes masqués dans le bandeau de santé (session).
+    pub health_dismissed: Option<String>,
+    /// Tâches de démarrage : résolution des identifiants et illustrations.
+    pub startup_ids_at: Option<Instant>,
+    pub startup_artwork_at: Option<Instant>,
+    /// Fermeture : confirmation en cours ou sortie autorisée.
+    pub pending_quit: bool,
+    pub quitting: bool,
+    /// La boucle principale doit afficher ou basculer la fenêtre.
+    pub window_show_requested: bool,
+    pub window_toggle_requested: bool,
+    /// Icône de notification et démarrage en mode icône seule (`--tray`).
+    pub tray: Option<TrayService>,
+    pub tray_only: bool,
+    pub tray_visible: bool,
+    pub tray_failures: u32,
     pub sysdeps: Option<Result<sysdeps::SystemDepsReport, String>>,
     pub sysdeps_loading: bool,
     pub maintenance: Option<Result<extra_maintenance::MaintenanceReportVm, String>>,
@@ -1043,6 +1083,7 @@ impl App {
             lib_focus_pending: false,
             scroll_library: 0.0,
             scroll_detail: 0.0,
+            scroll_detail_aside: 0.0,
             scroll_edit_modal: 0.0,
             store: None,
             store_loading: false,
@@ -1089,9 +1130,9 @@ impl App {
             provider_progress: HashMap::new(),
             provider_updates: HashMap::new(),
             provider_active: String::new(),
-            provider_queue: Vec::new(),
-            provider_queue_paused: false,
-            provider_queue_open: false,
+            provider_queue: DownloadQueue::new(),
+            provider_pump_at: None,
+            queue_save_failed: false,
             provider_covers_asked: HashSet::new(),
             provider_covers_busy: false,
             provider_updates_checked: false,
@@ -1107,6 +1148,17 @@ impl App {
             artwork_seq: 0,
             health: None,
             health_loading: false,
+            health_dismissed: None,
+            startup_ids_at: None,
+            startup_artwork_at: None,
+            pending_quit: false,
+            quitting: false,
+            window_show_requested: false,
+            window_toggle_requested: false,
+            tray: None,
+            tray_only: false,
+            tray_visible: false,
+            tray_failures: 0,
             sysdeps: None,
             sysdeps_loading: false,
             maintenance: None,
@@ -1161,6 +1213,10 @@ impl App {
             }
         }
         app.startup_dialogs();
+        if !demo {
+            app.load_download_queue();
+            app.schedule_startup_tasks(Instant::now());
+        }
         app
     }
 
@@ -1235,6 +1291,15 @@ impl App {
             consider(self.hero_last + delay);
         }
         if let Some(due) = self.store_search_due {
+            consider(due);
+        }
+        if let Some(due) = self.provider_pump_at {
+            consider(due);
+        }
+        if let Some(due) = self.startup_ids_at {
+            consider(due);
+        }
+        if let Some(due) = self.startup_artwork_at {
             consider(due);
         }
         next
@@ -1464,6 +1529,7 @@ impl App {
         let from = self.view;
         self.detail = Some(DetailState::new(game_id.to_string(), from));
         self.scroll_detail = 0.0;
+        self.scroll_detail_aside = 0.0;
         let wanted = game_tab_from_detail(self.library.settings.detail_tab);
         let visible = self
             .library
@@ -1485,6 +1551,7 @@ impl App {
         if let Some(detail) = self.detail.take() {
             self.view = detail.from;
             self.scroll_reset();
+            self.scroll_detail_aside = 0.0;
         }
     }
 
@@ -1497,7 +1564,20 @@ impl App {
         }
         detail.tab = tab;
         self.scroll_detail = 0.0;
+        self.scroll_detail_aside = 0.0;
         self.load_detail_for_tab();
+    }
+
+    /// Bascule le jeu vers une autre édition installée (carte APERÇU).
+    pub fn activate_installation(&mut self, game_id: &str, install_id: &str) {
+        let changed = self
+            .library
+            .get_mut(game_id)
+            .is_some_and(|game| game.activate_installation(install_id));
+        if changed {
+            self.mark_dirty();
+            let _ = self.save_now();
+        }
     }
 
     fn load_detail_for_tab(&mut self) {
@@ -2480,11 +2560,313 @@ impl App {
         self.modal = Some(Modal::Confirm(confirm));
     }
 
+    /// Ferme la modale courante et restaure celle qui était empilée (par
+    /// exemple l'installateur derrière la confirmation de sortie).
+    pub fn dismiss_modal(&mut self) {
+        self.modal = self.return_modal.take().map(|previous| *previous);
+        if self.pending_quit && !matches!(self.modal, Some(Modal::Confirm(_))) {
+            self.pending_quit = false;
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Fermeture : confirmation de sortie
+    // -----------------------------------------------------------------------
+
+    /// Parties et installateurs qui seraient interrompus par une sortie.
+    pub fn quit_blockers(&self) -> (usize, usize) {
+        let sessions = self.running.len();
+        let installers = usize::from(
+            matches!(&self.modal, Some(Modal::Installer(state)) if state.running)
+                || matches!(
+                    &self.return_modal.as_deref(),
+                    Some(Modal::Installer(state)) if state.running
+                ),
+        );
+        (sessions, installers)
+    }
+
+    /// Demande de sortie (Ctrl+Q, menu de l'icône, mode sans icône). Renvoie
+    /// `true` quand une confirmation est affichée.
+    pub fn request_quit(&mut self) -> bool {
+        let (sessions, installers) = self.quit_blockers();
+        if sessions == 0 && installers == 0 {
+            self.quitting = true;
+            return false;
+        }
+        self.show_quit_confirm(sessions, installers);
+        true
+    }
+
+    /// Affiche la confirmation de sortie sans perdre la modale en cours.
+    pub fn show_quit_confirm(&mut self, sessions: usize, installers: usize) {
+        self.pending_quit = true;
+        self.window_show_requested = true;
+        if matches!(self.modal, Some(Modal::Confirm(_))) {
+            return;
+        }
+        if !matches!(self.modal, Some(Modal::PickFile(_)))
+            && let Some(previous) = self.modal.take()
+        {
+            self.return_modal = Some(Box::new(previous));
+        }
+        self.modal = Some(Modal::Confirm(ConfirmState {
+            title: tr("quit.title").to_string(),
+            body: tf(
+                "quit.body",
+                &[
+                    ("sessions", &sessions.to_string()),
+                    ("installers", &installers.to_string()),
+                ],
+            ),
+            confirm_label: tr("quit.confirm").to_string(),
+            danger: true,
+            action: ConfirmAction::Quit,
+        }));
+    }
+
+    /// Croix de la fenêtre : masquer dans la zone de notification, demander
+    /// confirmation, ou quitter, comme l'ancienne version Tauri.
+    pub fn on_window_close_request(&mut self) -> CloseRequest {
+        let tray_on = (self.library.settings.tray_icon || self.tray_only) && self.tray_ready();
+        self.close_request(tray_on)
+    }
+
+    fn close_request(&mut self, tray_on: bool) -> CloseRequest {
+        if tray_on {
+            return CloseRequest::HideToTray;
+        }
+        let (sessions, installers) = self.quit_blockers();
+        if sessions > 0 || installers > 0 {
+            self.show_quit_confirm(sessions, installers);
+            return CloseRequest::ConfirmQuit;
+        }
+        self.quitting = true;
+        CloseRequest::Quit
+    }
+
+    // -----------------------------------------------------------------------
+    // Bilan de santé : bandeau
+    // -----------------------------------------------------------------------
+
+    /// Problèmes importants du dernier bilan de santé : nombre total, nombre
+    /// de critiques et signature (pour ne pas réafficher un bandeau masqué
+    /// tant que la liste n'a pas changé).
+    pub fn health_banner(&self) -> Option<(usize, usize, String)> {
+        let report = self.health.as_ref()?;
+        let important: Vec<&extra_maintenance::HealthIssue> = report
+            .issues
+            .iter()
+            .filter(|issue| issue.severity == "critical" || issue.severity == "warning")
+            .collect();
+        if important.is_empty() {
+            return None;
+        }
+        let mut ids: Vec<&str> = important
+            .iter()
+            .map(|issue| {
+                if issue.id.trim().is_empty() {
+                    issue.code.as_str()
+                } else {
+                    issue.id.as_str()
+                }
+            })
+            .collect();
+        ids.sort_unstable();
+        ids.dedup();
+        let signature = ids.join(",");
+        if self.health_dismissed.as_deref() == Some(signature.as_str()) {
+            return None;
+        }
+        let critical = important
+            .iter()
+            .filter(|issue| issue.severity == "critical")
+            .count();
+        Some((important.len(), critical, signature))
+    }
+
+    pub fn dismiss_health_banner(&mut self) {
+        if let Some((_, _, signature)) = self.health_banner() {
+            self.health_dismissed = Some(signature);
+        }
+    }
+
+    pub fn open_health_issues(&mut self) {
+        self.settings_search.clear();
+        self.navigate(View::Settings);
+        self.set_settings_tab(SettingsTab::About);
+    }
+
+    // -----------------------------------------------------------------------
+    // Tâches de démarrage (identifiants, illustrations, santé)
+    // -----------------------------------------------------------------------
+
+    /// Planifie les tâches de démarrage comme l'ancienne interface :
+    /// identifiants à 2,5 s, illustrations à 5 s, bilan de santé tout de suite.
+    pub fn schedule_startup_tasks(&mut self, now: Instant) {
+        self.startup_ids_at = Some(now + STARTUP_IDS_DELAY);
+        self.startup_artwork_at = Some(now + STARTUP_ARTWORK_DELAY);
+        self.health_loading = true;
+        self.jobs.health_check(self.library.clone());
+    }
+
+    fn startup_tick(&mut self) {
+        self.run_startup_tasks(Instant::now(), !self.demo);
+    }
+
+    /// Exécute les tâches de démarrage échues. `run_jobs` est faux en démo
+    /// (aucune écriture, aucun accès réseau) mais vrai dans les tests qui
+    /// vérifient l'envoi des tâches.
+    fn run_startup_tasks(&mut self, now: Instant, run_jobs: bool) {
+        if self.startup_ids_at.is_some_and(|due| now >= due) {
+            self.startup_ids_at = None;
+            if run_jobs {
+                self.jobs
+                    .resolve_missing_ids(self.library.games.clone(), self.library.settings.clone());
+            }
+        }
+        if self.startup_artwork_at.is_some_and(|due| now >= due) {
+            self.startup_artwork_at = None;
+            if run_jobs {
+                self.jobs
+                    .backfill_artwork(self.library.games.clone(), self.library.settings.clone());
+            }
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Icône de notification (zone de notification)
+    // -----------------------------------------------------------------------
+
+    /// L'icône est enregistrée auprès du bureau et répond encore.
+    pub fn tray_ready(&self) -> bool {
+        self.tray.as_ref().is_some_and(TrayService::is_ready)
+    }
+
+    /// Icône demandée : réglage actif, démarrage à la connexion (comme Tauri)
+    /// ou mode `--tray`.
+    pub fn tray_desired(&self) -> bool {
+        !self.demo
+            && (self.library.settings.tray_icon
+                || self.library.settings.start_at_login
+                || self.tray_only)
+    }
+
+    fn tray_recent(&self) -> Vec<(String, String)> {
+        self.library
+            .recent_games(5)
+            .into_iter()
+            .map(|game| (game.id.clone(), game.name.clone()))
+            .collect()
+    }
+
+    /// Démarre en mode icône seule (`--tray`) et crée l'icône si demandée.
+    pub fn start_tray(&mut self, tray_only: bool) {
+        self.tray_only = tray_only;
+        let _ = self.sync_tray();
+    }
+
+    /// Applique les réglages à l'icône : création, statut actif/passif, langue
+    /// et jeux récents. Renvoie une erreur seulement si la création échoue.
+    pub fn sync_tray(&mut self) -> Result<(), String> {
+        if self.demo {
+            return Ok(());
+        }
+        let visible = self.tray_desired();
+        self.tray_visible = visible;
+        if self.tray.is_none() {
+            if !(visible && crate::tray::available()) {
+                return Ok(());
+            }
+            let state = crate::tray::TrayState {
+                language: self.library.settings.ui_language,
+                visible,
+                recent: self.tray_recent(),
+            };
+            match TrayService::spawn(self.jobs.clone(), state) {
+                Ok(service) => {
+                    self.tray = Some(service);
+                    self.tray_failures = 0;
+                }
+                Err(error) => {
+                    self.tray_failures = self.tray_failures.saturating_add(1);
+                    eprintln!("{error}");
+                    return Err(error);
+                }
+            }
+        }
+        if let Some(tray) = &self.tray {
+            tray.update(
+                self.library.settings.ui_language,
+                visible,
+                self.tray_recent(),
+            );
+        }
+        Ok(())
+    }
+
+    /// Met à jour le menu de l'icône (langue, jeux récents) sans la créer.
+    pub fn refresh_tray(&mut self) {
+        if let Some(tray) = &self.tray {
+            tray.update(
+                self.library.settings.ui_language,
+                self.tray_visible,
+                self.tray_recent(),
+            );
+        }
+    }
+
+    fn tray_tick(&mut self) {
+        if self.tray.is_some() {
+            self.refresh_tray();
+        } else if self.tray_desired()
+            && crate::tray::available()
+            && self.tray_failures == 0
+            && !self.library.settings.tray_icon
+            && !self.tray_only
+        {
+            // Démarrage à la connexion activé après coup : une seule tentative.
+            let _ = self.sync_tray();
+        }
+    }
+
+    pub fn shutdown_tray(&mut self) {
+        if let Some(tray) = self.tray.take() {
+            tray.shutdown();
+        }
+    }
+
+    pub fn handle_tray_action(&mut self, action: TrayAction) {
+        match action {
+            TrayAction::ToggleWindow => self.toggle_window_from_tray(self.tray_ready()),
+            TrayAction::OpenWindow => self.window_show_requested = true,
+            TrayAction::LaunchRecent(id) => {
+                self.window_show_requested = true;
+                self.play_game(&id);
+            }
+            TrayAction::QuitRequest => {
+                self.request_quit();
+            }
+        }
+    }
+
+    fn toggle_window_from_tray(&mut self, tray_ready: bool) {
+        if self.tray_visible && tray_ready {
+            self.window_toggle_requested = true;
+        } else {
+            self.window_show_requested = true;
+        }
+    }
+
     pub fn confirm_action(&mut self) {
         let Some(Modal::Confirm(confirm)) = self.modal.take() else {
             return;
         };
         match confirm.action {
+            ConfirmAction::Quit => {
+                self.pending_quit = false;
+                self.quitting = true;
+            }
             ConfirmAction::RemoveGame(id) => {
                 if self.running.contains_key(&id) || self.launching.contains(&id) {
                     self.toast(tr("detail.playingNow"), true);
@@ -3707,6 +4089,7 @@ impl App {
                 }
             }
             BackendEvent::Toast { message, error } => self.toast(message, error),
+            BackendEvent::Tray(action) => self.handle_tray_action(action),
             BackendEvent::Extra(event) => self.handle_extra(event),
         }
     }
@@ -3749,6 +4132,9 @@ impl App {
                 self.store_search_now();
             }
         }
+        self.queue_tick();
+        self.startup_tick();
+        self.tray_tick();
     }
 
     pub fn on_store_query_changed(&mut self) {
@@ -3878,6 +4264,7 @@ impl App {
         self.library.settings.ui_language = language;
         i18n::set_language(language);
         self.mark_dirty();
+        self.refresh_tray();
     }
 
     pub fn open_wrapped(&mut self) {
@@ -4003,7 +4390,7 @@ impl App {
                     // Le guide de démarrage se termine par ses boutons.
                 } else if self.modal.is_some() {
                     // Une confirmation ou un formulaire se ferme avec Échap.
-                    self.modal = None;
+                    self.dismiss_modal();
                 } else if self.detail.is_some() {
                     self.close_detail();
                 }
@@ -4018,6 +4405,10 @@ impl App {
                 } else if self.view == View::Store {
                     self.store_focus_pending();
                 }
+            }
+            if press.ctrl && matches!(press.key, Key::Char('q') | Key::Char('Q')) && !self.demo {
+                self.request_quit();
+                continue;
             }
             if press.ctrl && press.key == Key::Char('1') {
                 self.navigate(View::Home);
@@ -4313,4 +4704,355 @@ pub fn copy_text(text: &str) -> bool {
 
 pub fn open_folder_path(path: &Path) {
     let _ = session::open_folder(path);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::extra_maintenance::{HealthIssue, HealthReport, MaintenanceEvent};
+    use crate::extra_metadata::MetadataEvent;
+    use std::sync::Arc;
+    use std::sync::mpsc::{self, Receiver};
+
+    fn demo_app() -> (App, Receiver<BackendEvent>) {
+        let (tx, rx) = mpsc::channel();
+        let jobs = Jobs::new(tx, Arc::new(|| {}), true);
+        (App::new(true, false, jobs), rx)
+    }
+
+    fn metadata_events(rx: &Receiver<BackendEvent>) -> Vec<MetadataEvent> {
+        let mut events = Vec::new();
+        while let Ok(event) = rx.try_recv() {
+            if let BackendEvent::Extra(boxed) = event
+                && let Ok(metadata) = boxed.downcast::<MetadataEvent>()
+            {
+                events.push(*metadata);
+            }
+        }
+        events
+    }
+
+    fn health_issue(id: &str, severity: &str) -> HealthIssue {
+        HealthIssue {
+            id: id.to_string(),
+            severity: severity.to_string(),
+            code: format!("code-{id}"),
+            detail: "détail".to_string(),
+            fix: None,
+        }
+    }
+
+    fn health_report(issues: Vec<HealthIssue>) -> HealthReport {
+        HealthReport {
+            checked_at: 0,
+            issues,
+        }
+    }
+
+    fn running_installer() -> Modal {
+        Modal::Installer(InstallerState {
+            game_id: "hollow-knight".to_string(),
+            title: "Hollow Knight".to_string(),
+            path: "/tmp/jeu.exe".to_string(),
+            running: true,
+            result: None,
+        })
+    }
+
+    #[test]
+    fn onglets_de_fiche_dans_l_ordre_tauri() {
+        assert_eq!(
+            GameTab::ALL,
+            [
+                GameTab::Overview,
+                GameTab::Media,
+                GameTab::Shots,
+                GameTab::Achievements,
+                GameTab::News,
+                GameTab::Activity,
+                GameTab::Notes,
+                GameTab::Launch,
+                GameTab::Log,
+                GameTab::Saves,
+                GameTab::Mods,
+            ]
+        );
+    }
+
+    #[test]
+    fn taches_de_demarrage_planifiees_puis_executees() {
+        let (mut app, rx) = demo_app();
+        assert!(app.startup_ids_at.is_none());
+        assert!(app.startup_artwork_at.is_none());
+        assert!(!app.health_loading);
+        let base = Instant::now();
+        app.schedule_startup_tasks(base);
+        assert_eq!(app.startup_ids_at, Some(base + STARTUP_IDS_DELAY));
+        assert_eq!(app.startup_artwork_at, Some(base + STARTUP_ARTWORK_DELAY));
+        assert!(app.health_loading);
+
+        // Rien n'est lancé avant l'échéance.
+        app.run_startup_tasks(base + STARTUP_IDS_DELAY - Duration::from_millis(1), true);
+        assert!(app.startup_ids_at.is_some());
+        assert!(app.startup_artwork_at.is_some());
+        assert!(metadata_events(&rx).is_empty());
+
+        // À 2,5 s : identifiants seulement.
+        app.run_startup_tasks(base + STARTUP_IDS_DELAY, true);
+        assert!(app.startup_ids_at.is_none());
+        assert!(app.startup_artwork_at.is_some());
+        let events = metadata_events(&rx);
+        assert!(
+            events
+                .iter()
+                .any(|event| matches!(event, MetadataEvent::IdsResolved { .. }))
+        );
+
+        // À 5 s : illustrations (la passe se termine, même vide en démo).
+        app.run_startup_tasks(base + STARTUP_ARTWORK_DELAY, true);
+        assert!(app.startup_artwork_at.is_none());
+        let events = metadata_events(&rx);
+        assert!(
+            events
+                .iter()
+                .any(|event| matches!(event, MetadataEvent::ArtworkBackfillDone))
+        );
+
+        // Un second passage ne relance rien.
+        app.run_startup_tasks(base + STARTUP_ARTWORK_DELAY + Duration::from_secs(30), true);
+        assert!(metadata_events(&rx).is_empty());
+
+        // `tick` exécute aussi les tâches échues (en démo, sans tâche).
+        app.schedule_startup_tasks(Instant::now() - Duration::from_secs(30));
+        app.tick();
+        assert!(app.startup_ids_at.is_none());
+        assert!(app.startup_artwork_at.is_none());
+        assert!(metadata_events(&rx).is_empty());
+    }
+
+    #[test]
+    fn bandeau_de_sante_affiche_masque_puis_rouvert() {
+        let (mut app, _rx) = demo_app();
+        assert_eq!(app.health_banner(), None);
+
+        // Un bilan sans problème important n'affiche rien.
+        app.handle_event(BackendEvent::Extra(Box::new(MaintenanceEvent::Health(
+            health_report(vec![health_issue("info", "info")]),
+        ))));
+        assert!(!app.health_loading);
+        assert_eq!(app.health_banner(), None);
+
+        // Avertissement + critique + information : deux problèmes, un critique.
+        app.handle_event(BackendEvent::Extra(Box::new(MaintenanceEvent::Health(
+            health_report(vec![
+                health_issue("w1", "warning"),
+                health_issue("crit", "critical"),
+                health_issue("info", "info"),
+            ]),
+        ))));
+        let (count, critical, signature) = app.health_banner().unwrap();
+        assert_eq!((count, critical), (2, 1));
+        assert_eq!(signature, "crit,w1");
+
+        // Masqué : il reste caché tant que la liste n'a pas changé.
+        app.dismiss_health_banner();
+        assert_eq!(app.health_banner(), None);
+        app.handle_event(BackendEvent::Extra(Box::new(MaintenanceEvent::Health(
+            health_report(vec![
+                health_issue("w1", "warning"),
+                health_issue("crit", "critical"),
+                health_issue("info", "info"),
+            ]),
+        ))));
+        assert_eq!(app.health_banner(), None);
+
+        // Nouveau problème : le bandeau revient, les identifiants sont dédupliqués.
+        app.handle_event(BackendEvent::Extra(Box::new(MaintenanceEvent::Health(
+            health_report(vec![
+                health_issue("w1", "warning"),
+                health_issue("w1", "warning"),
+                health_issue("w2", "warning"),
+                health_issue("crit", "critical"),
+            ]),
+        ))));
+        let (count, critical, signature) = app.health_banner().unwrap();
+        assert_eq!((count, critical), (4, 1));
+        assert_eq!(signature, "crit,w1,w2");
+
+        // Les problèmes sans identifiant utilisent leur code comme signature.
+        app.health = Some(health_report(vec![
+            health_issue("", "warning"),
+            health_issue("", "warning"),
+        ]));
+        assert_eq!(app.health_banner(), Some((2, 0, "code-".to_string())));
+
+        // « Voir » ouvre les réglages sur À propos, sans filtre de recherche.
+        app.settings_search = "proton".to_string();
+        app.view = View::Home;
+        app.settings_tab = SettingsTab::General;
+        app.open_health_issues();
+        assert_eq!(app.view, View::Settings);
+        assert_eq!(app.settings_tab, SettingsTab::About);
+        assert!(app.settings_search.is_empty());
+    }
+
+    #[test]
+    fn confirmation_de_fermeture_et_sortie() {
+        // Rien ne bloque : sortie immédiate.
+        let (mut app, _rx) = demo_app();
+        assert_eq!(app.quit_blockers(), (0, 0));
+        assert!(!app.request_quit());
+        assert!(app.quitting);
+        assert!(!app.pending_quit);
+
+        // Sans icône, la croix quitte directement.
+        let (mut app, _rx) = demo_app();
+        assert_eq!(app.on_window_close_request(), CloseRequest::Quit);
+        assert!(app.quitting);
+
+        // Un installateur tourne : confirmation, la modale en cours est empilée.
+        let (mut app, _rx) = demo_app();
+        app.modal = Some(running_installer());
+        assert_eq!(app.quit_blockers(), (0, 1));
+        assert!(app.request_quit());
+        assert!(app.pending_quit);
+        assert!(!app.quitting);
+        assert!(app.window_show_requested);
+        match &app.modal {
+            Some(Modal::Confirm(confirm)) => {
+                assert!(matches!(confirm.action, ConfirmAction::Quit));
+                assert!(confirm.danger);
+            }
+            _ => panic!("confirmation de sortie attendue"),
+        }
+        assert!(
+            matches!(app.return_modal.as_deref(), Some(Modal::Installer(state)) if state.running)
+        );
+
+        // Fermer la confirmation (Échap) : l'installateur revient, on reste.
+        app.dismiss_modal();
+        assert!(!app.pending_quit);
+        assert!(!app.quitting);
+        assert!(matches!(app.modal, Some(Modal::Installer(_))));
+        assert!(app.return_modal.is_none());
+
+        // Confirmation acceptée : sortie.
+        assert!(app.request_quit());
+        app.confirm_action();
+        assert!(app.quitting);
+        assert!(!app.pending_quit);
+        assert!(app.modal.is_none());
+
+        // Partie en cours : la croix demande confirmation.
+        let (mut app, _rx) = demo_app();
+        app.running.insert(
+            "hollow-knight".to_string(),
+            RunningInfo {
+                label: "Hollow Knight".to_string(),
+                started_ts: 0,
+                secs: 0,
+                stopping: false,
+                handle: None,
+                steam_app_id: None,
+                name: "Hollow Knight".to_string(),
+            },
+        );
+        assert_eq!(app.quit_blockers(), (1, 0));
+        assert_eq!(app.on_window_close_request(), CloseRequest::ConfirmQuit);
+        assert!(app.pending_quit);
+        assert!(!app.quitting);
+        app.confirm_action();
+        assert!(app.quitting);
+
+        // Partie + installateur : les deux sont comptés.
+        let (mut app, _rx) = demo_app();
+        app.modal = Some(running_installer());
+        app.running.insert(
+            "hollow-knight".to_string(),
+            RunningInfo {
+                label: "Hollow Knight".to_string(),
+                started_ts: 0,
+                secs: 0,
+                stopping: false,
+                handle: None,
+                steam_app_id: None,
+                name: "Hollow Knight".to_string(),
+            },
+        );
+        assert_eq!(app.quit_blockers(), (1, 1));
+        app.show_quit_confirm(1, 1);
+        let body = match &app.modal {
+            Some(Modal::Confirm(confirm)) => confirm.body.clone(),
+            _ => panic!("confirmation attendue"),
+        };
+        assert!(body.contains('1'));
+        assert!(app.modal.is_some());
+    }
+
+    #[test]
+    fn icone_notification_actions_et_masquage() {
+        // Icône active : la croix masque la fenêtre sans quitter ni demander.
+        let (mut app, _rx) = demo_app();
+        assert_eq!(app.close_request(true), CloseRequest::HideToTray);
+        assert!(!app.quitting);
+        assert!(!app.pending_quit);
+        assert!(app.modal.is_none());
+
+        // Un installateur tournant n'empêche pas de masquer dans l'icône.
+        app.modal = Some(running_installer());
+        assert_eq!(app.close_request(true), CloseRequest::HideToTray);
+
+        // Sans icône prête, l'installateur bloque : confirmation.
+        app.modal = Some(running_installer());
+        assert_eq!(app.close_request(false), CloseRequest::ConfirmQuit);
+        assert!(app.pending_quit);
+
+        // En démo, l'icône n'est jamais demandée ni créée.
+        let (mut app, _rx) = demo_app();
+        assert!(!app.tray_desired());
+        app.start_tray(true);
+        assert!(app.tray.is_none());
+        assert!(!app.tray_ready());
+
+        // Menu de l'icône : ouvrir affiche la fenêtre.
+        app.handle_tray_action(TrayAction::OpenWindow);
+        assert!(app.window_show_requested);
+        assert!(!app.window_toggle_requested);
+        app.window_show_requested = false;
+
+        // Jeu récent : affiche la fenêtre et lance le jeu (simulé en démo).
+        app.handle_tray_action(TrayAction::LaunchRecent("hollow-knight".to_string()));
+        assert!(app.window_show_requested);
+        assert!(!app.toasts.is_empty());
+        app.window_show_requested = false;
+
+        // Clic sur l'icône : bascule si l'icône est prête et visible.
+        app.tray_visible = true;
+        app.toggle_window_from_tray(true);
+        assert!(app.window_toggle_requested);
+        assert!(!app.window_show_requested);
+        app.window_toggle_requested = false;
+        app.toggle_window_from_tray(false);
+        assert!(app.window_show_requested);
+        assert!(!app.window_toggle_requested);
+        app.window_show_requested = false;
+        app.tray_visible = false;
+        app.toggle_window_from_tray(true);
+        assert!(app.window_show_requested);
+        assert!(!app.window_toggle_requested);
+
+        // Quitter depuis l'icône : direct sans blocage.
+        app.handle_tray_action(TrayAction::QuitRequest);
+        assert!(app.quitting);
+        assert!(!app.pending_quit);
+
+        // Avec un blocage : confirmation au lieu de quitter.
+        let (mut app, _rx) = demo_app();
+        app.modal = Some(running_installer());
+        app.handle_tray_action(TrayAction::QuitRequest);
+        assert!(!app.quitting);
+        assert!(app.pending_quit);
+        assert!(matches!(app.modal, Some(Modal::Confirm(_))));
+        assert!(app.window_show_requested);
+    }
 }

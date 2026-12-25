@@ -21,6 +21,13 @@ serde_json = "1"
 libc = "0.2"
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "unstable"] }
+# Icône de notification StatusNotifierItem (D-Bus), comme la version Tauri.
+ksni = { version = "0.3", default-features = false, features = ["blocking", "async-io"] }
+
+[dev-dependencies]
+# Bureau D-Bus simulé pour tester l'icône de notification de bout en bout.
+zbus = "5"
+zvariant = "5"
 
 [profile.release]
 opt-level = "s"
