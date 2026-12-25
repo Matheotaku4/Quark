@@ -5,8 +5,17 @@
 //! cœur métier reste le crate `quark`.
 
 mod app;
+mod app_extra;
+mod app_metadata;
+mod app_providers;
+mod app_tools;
 mod autostart;
 mod backend;
+mod extra_catalog;
+mod extra_cloud;
+mod extra_maintenance;
+mod extra_metadata;
+mod extra_providers;
 mod fixtures;
 mod gfx;
 mod i18n;
@@ -56,7 +65,8 @@ fn print_help() {
          \x20   settings-ingame, settings-saves, settings-stores, settings-stats,\n\
          \x20   settings-disk, settings-about, detail, detail-activity, detail-notes,\n\
          \x20   detail-launch, detail-log, detail-news, detail-saves, detail-ach,\n\
-         \x20   detail-shots, detail-mods, wrapped, palette, add, edit, picker, provider-login\n\
+         \x20   detail-shots, detail-mods, detail-media, store-recomp, wrapped, palette,\n\
+         \x20   add, edit, picker, provider-login\n\
          \n\
          VARIABLES :\n\
          \x20   QUARK_DEMO_LANG     Langue de la démo (fr, en, es, de, pt, ru)\n\
@@ -430,6 +440,71 @@ fn run_render(view: &str, output: &str, width: u32, height: u32) -> Result<(), S
         }
         "detail" | "detail-overview" => {
             app.open_detail(&first_game);
+            wait_events(&mut app, &rx, Duration::from_millis(150));
+            use crate::extra_metadata::{
+                HltbData, ProtonDbData, ProviderItem, ProviderResult, RecoItem,
+            };
+            if let Some(detail) = app.detail.as_mut() {
+                detail.hltb = Some(HltbData {
+                    url: "https://howlongtobeat.com/".to_string(),
+                    main: Some(12.5),
+                    main_extra: Some(18.0),
+                    completionist: Some(34.0),
+                });
+                detail.hltb_done = true;
+                detail.protondb = Some(ProtonDbData {
+                    tier: "gold".to_string(),
+                    tier_key: "gold".to_string(),
+                    label: "Gold".to_string(),
+                    color: "#e8b64c".to_string(),
+                    total: 1284,
+                    confidence: "high".to_string(),
+                });
+                detail.protondb_done = true;
+                detail.store_playtime = Some(12 * 3600);
+                detail.store_playtime_done = true;
+                detail.extmeta = Some(vec![ProviderResult {
+                    provider_id: "demo".to_string(),
+                    provider_name: "Steam".to_string(),
+                    extension_name: "Steam".to_string(),
+                    kind: "metadata".to_string(),
+                    items: vec![ProviderItem {
+                        title: "Succès".to_string(),
+                        value: "42 / 60".to_string(),
+                        link: "https://store.steampowered.com/".to_string(),
+                    }],
+                    error: None,
+                }]);
+                detail.extmeta_done = true;
+                detail.extmeta_loading = false;
+                detail.reco = Some(vec![
+                    RecoItem {
+                        id: "reco-1".to_string(),
+                        name: "Hades".to_string(),
+                        score: 82,
+                        shared_genres: vec!["Action".to_string()],
+                        shared_tags: vec!["rogue-lite".to_string()],
+                        session_bonus: false,
+                    },
+                    RecoItem {
+                        id: "reco-2".to_string(),
+                        name: "Celeste".to_string(),
+                        score: 74,
+                        shared_genres: vec!["Plateforme".to_string()],
+                        shared_tags: vec![],
+                        session_bonus: true,
+                    },
+                    RecoItem {
+                        id: "reco-3".to_string(),
+                        name: "Hollow Knight".to_string(),
+                        score: 68,
+                        shared_genres: vec!["Metroidvania".to_string()],
+                        shared_tags: vec!["difficile".to_string()],
+                        session_bonus: false,
+                    },
+                ]);
+                detail.reco_done = true;
+            }
         }
         "detail-activity" => {
             app.open_detail(&first_game);
@@ -464,9 +539,75 @@ fn run_render(view: &str, output: &str, width: u32, height: u32) -> Result<(), S
             wait_events(&mut app, &rx, Duration::from_millis(150));
         }
         "detail-saves" => {
-            app.open_detail(&first_game);
+            // Choisit un jeu relié à une boutique GOG/Epic pour montrer le panneau cloud.
+            let cloud_game = app
+                .library
+                .provider_library
+                .games
+                .iter()
+                .find(|record| {
+                    matches!(
+                        record.key.provider,
+                        quark::providers::model::Provider::Gog
+                            | quark::providers::model::Provider::Epic
+                    ) && record.quark_game_id.is_some()
+                })
+                .and_then(|record| record.quark_game_id.clone())
+                .unwrap_or(first_game);
+            app.open_detail(&cloud_game);
+            if let Some(game) = app.library.get_mut(&cloud_game)
+                && let Some(installation) = game.installations.first_mut()
+            {
+                installation.save_path = Some("/home/demo/.config/Epic/SaveGames".to_string());
+                installation.last_synced = Some(quark::config::now_ts() - 3600);
+            }
             if let Some(detail) = app.detail.as_mut() {
                 detail.tab = GameTab::Saves;
+                use quark::providers::cloud_saves::{JournalEntry, SaveSnapshot};
+                let now = quark::config::now_ts();
+                detail.cloud_busy = false;
+                detail.cloud_journal = Some(vec![
+                    JournalEntry {
+                        id: "j1".to_string(),
+                        game_id: cloud_game.clone(),
+                        game_name: String::new(),
+                        provider: "gog".to_string(),
+                        message: "Synchronisation cloud réussie".to_string(),
+                        outcome: "ok".to_string(),
+                        at: now - 3600,
+                        snapshot: Some("20261224-120000".to_string()),
+                    },
+                    JournalEntry {
+                        id: "j2".to_string(),
+                        game_id: cloud_game.clone(),
+                        game_name: String::new(),
+                        provider: "gog".to_string(),
+                        message: "Conflit résolu : sauvegarde locale gardée".to_string(),
+                        outcome: "conflict".to_string(),
+                        at: now - 86_400,
+                        snapshot: None,
+                    },
+                ]);
+                detail.cloud_snapshots = Some(vec![
+                    SaveSnapshot {
+                        id: "20261224-120000".to_string(),
+                        path: "/home/demo/.local/share/quark/cloud-snapshots/demo".to_string(),
+                        created_at: now - 3600,
+                        files: 14,
+                        bytes: 4_812_000,
+                        verified: true,
+                        protected: false,
+                    },
+                    SaveSnapshot {
+                        id: "20261221-090000".to_string(),
+                        path: "/home/demo/.local/share/quark/cloud-snapshots/demo-old".to_string(),
+                        created_at: now - 3 * 86_400,
+                        files: 12,
+                        bytes: 4_210_000,
+                        verified: true,
+                        protected: true,
+                    },
+                ]);
             }
             wait_events(&mut app, &rx, Duration::from_millis(150));
         }
@@ -484,6 +625,52 @@ fn run_render(view: &str, output: &str, width: u32, height: u32) -> Result<(), S
             app.open_detail(&first_game);
             app.set_detail_tab(GameTab::Mods);
             wait_events(&mut app, &rx, Duration::from_millis(250));
+        }
+        "detail-media" => {
+            app.open_detail(&first_game);
+            app.set_detail_tab(GameTab::Media);
+            wait_events(&mut app, &rx, Duration::from_millis(150));
+            if let Some(detail) = app.detail.as_mut() {
+                use crate::extra_metadata::{MediaData, MediaPhoto, MediaTrailer};
+                detail.media_loading = false;
+                detail.media = Some(Ok(MediaData {
+                    trailers: vec![
+                        MediaTrailer {
+                            title: "Bande-annonce officielle".to_string(),
+                            thumbnail: String::new(),
+                            video: String::new(),
+                            page: "https://store.steampowered.com/".to_string(),
+                        },
+                        MediaTrailer {
+                            title: "Présentation du gameplay".to_string(),
+                            thumbnail: String::new(),
+                            video: String::new(),
+                            page: "https://store.steampowered.com/".to_string(),
+                        },
+                    ],
+                    screenshots: (0..6)
+                        .map(|index| MediaPhoto {
+                            thumbnail: String::new(),
+                            full: format!("https://store.steampowered.com/screenshot/{index}"),
+                        })
+                        .collect(),
+                    source: "Steam".to_string(),
+                    attribution: Some("Steam".to_string()),
+                    attribution_url: None,
+                    rawg_id: None,
+                    igdb_id: None,
+                    steam_app_id: app
+                        .library
+                        .get(&first_game)
+                        .and_then(|game| game.steam_app_id),
+                }));
+            }
+        }
+        "store-recomp" => {
+            app.navigate(View::Store);
+            app.store_tab = app::StoreTab::Recomp;
+            app.recomp_loaded = true;
+            app.recomp = Some(Ok(crate::fixtures::demo_recomp()));
         }
         "provider-login" => {
             app.navigate(View::Settings);

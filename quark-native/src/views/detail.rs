@@ -6,9 +6,10 @@ use super::{
     status_color, tracked_text,
 };
 use crate::app::{
-    App, ConfirmAction, ConfirmState, GameTab, clock_secs, date_label, game_hero_source,
-    human_secs, open_external, open_folder_path, relative_time,
+    App, ConfirmAction, ConfirmState, GameTab, clock_secs, date_label, format_bytes,
+    game_hero_source, human_secs, open_external, open_folder_path, relative_time,
 };
+use crate::extra_metadata;
 use crate::gfx::{Color, Rect};
 use crate::i18n::{tf, tr};
 use crate::icons::Icon;
@@ -19,6 +20,7 @@ use quark::config::{self, AssetKind, Game, GameStatus};
 use quark::ludusavi::BackupEntry;
 use quark::maintenance::{Check, CheckStatus};
 use quark::news::NewsItem;
+use quark::providers::model::Provider;
 
 struct DetailSnap {
     verifying: bool,
@@ -39,8 +41,16 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
         app.detail = None;
         return;
     };
-    let Some(tab) = app.detail.as_ref().map(|detail| detail.tab) else {
+    let Some(current) = app.detail.as_ref().map(|detail| detail.tab) else {
         return;
+    };
+    let tabs = crate::app::visible_game_tabs(&game);
+    let tab = if tabs.contains(&current) {
+        current
+    } else {
+        let first = tabs.first().copied().unwrap_or(GameTab::Overview);
+        app.set_detail_tab(first);
+        first
     };
     let snap = {
         let detail = app.detail.as_ref().expect("détail");
@@ -414,7 +424,7 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
         1.0,
         theme.border,
     );
-    let labels: Vec<&str> = GameTab::ALL.iter().map(|item| item.label()).collect();
+    let labels: Vec<&str> = tabs.iter().map(|item| item.label()).collect();
     let label_widths: Vec<f32> = labels
         .iter()
         .map(|label| ui.measure(label, 13.0, Weight::Medium))
@@ -429,7 +439,7 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
         20.0
     };
     let mut tab_x = area.x + PAD - 10.0;
-    for (index, item) in GameTab::ALL.into_iter().enumerate() {
+    for (index, item) in tabs.iter().copied().enumerate() {
         let label = labels[index];
         let width = label_widths[index] + padding;
         let rect = Rect::new(tab_x, tab_bar.y, width, tab_bar.h);
@@ -505,6 +515,7 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
 
     match tab {
         GameTab::Overview => tab_overview(ui, app, &game, &snap, content),
+        GameTab::Media => tab_media(ui, app, &game, content),
         GameTab::Activity => tab_activity(ui, app, &game, content),
         GameTab::Notes => tab_notes(ui, app, &game, &snap, content),
         GameTab::Launch => tab_launch(ui, app, &game, content),
@@ -695,11 +706,634 @@ fn kv_rows(ui: &mut Ui, x: f32, y: f32, width: f32, rows: &[(String, String)]) -
     cy
 }
 
+const META_BLOCK_GAP: f32 = 12.0;
+const RECO_CARD_H: f32 = 84.0;
+
+struct MetaSnap {
+    hltb: Option<extra_metadata::HltbData>,
+    hltb_done: bool,
+    protondb: Option<extra_metadata::ProtonDbData>,
+    protondb_done: bool,
+    store_playtime: Option<u64>,
+    extmeta: Option<Vec<extra_metadata::ProviderResult>>,
+    extmeta_loading: bool,
+    reco: Option<Vec<extra_metadata::RecoItem>>,
+    meta_refreshing: bool,
+}
+
+fn meta_snap(app: &App, game_id: &str) -> MetaSnap {
+    let detail = app
+        .detail
+        .as_ref()
+        .filter(|detail| detail.game_id == game_id);
+    MetaSnap {
+        hltb: detail.and_then(|detail| detail.hltb.clone()),
+        hltb_done: detail.is_some_and(|detail| detail.hltb_done),
+        protondb: detail.and_then(|detail| detail.protondb.clone()),
+        protondb_done: detail.is_some_and(|detail| detail.protondb_done),
+        store_playtime: detail.and_then(|detail| detail.store_playtime),
+        extmeta: detail.and_then(|detail| detail.extmeta.clone()),
+        extmeta_loading: detail.is_some_and(|detail| detail.extmeta_loading),
+        reco: detail.and_then(|detail| detail.reco.clone()),
+        meta_refreshing: detail.is_some_and(|detail| detail.meta_refreshing),
+    }
+}
+
+fn format_hours(value: Option<f64>) -> String {
+    match value {
+        Some(hours) if hours > 0.0 => {
+            if (hours.fract()).abs() < 0.05 {
+                format!("{hours:.0} h")
+            } else {
+                format!("{hours:.1} h")
+            }
+        }
+        _ => "—".to_string(),
+    }
+}
+
+fn hltb_block_height(meta: &MetaSnap) -> f32 {
+    if meta.hltb.is_some() {
+        122.0
+    } else if meta.hltb_done {
+        48.0
+    } else {
+        0.0
+    }
+}
+
+fn protondb_block_height(meta: &MetaSnap, has_app_id: bool) -> f32 {
+    if meta.protondb.is_some() {
+        94.0
+    } else if meta.protondb_done && has_app_id {
+        48.0
+    } else {
+        0.0
+    }
+}
+
+fn store_playtime_height(meta: &MetaSnap) -> f32 {
+    if meta.store_playtime.is_some() {
+        48.0
+    } else {
+        0.0
+    }
+}
+
+fn extmeta_blocks_height(meta: &MetaSnap) -> f32 {
+    if meta.extmeta_loading {
+        return 50.0;
+    }
+    let Some(results) = &meta.extmeta else {
+        return 0.0;
+    };
+    let mut height = 0.0;
+    let mut count = 0usize;
+    for result in results {
+        if result.items.is_empty() && result.error.is_none() {
+            continue;
+        }
+        let mut card_h = 14.0 + 22.0 + result.items.len() as f32 * 26.0 + 10.0;
+        if result.error.is_some() {
+            card_h += 20.0;
+        }
+        height += card_h;
+        count += 1;
+    }
+    if count > 0 {
+        height + (count - 1) as f32 * 10.0
+    } else {
+        0.0
+    }
+}
+
+fn reco_cols(width: f32) -> usize {
+    ((width / 230.0).floor() as usize).max(1)
+}
+
+fn reco_block_height(meta: &MetaSnap, width: f32) -> f32 {
+    let Some(items) = &meta.reco else {
+        return 0.0;
+    };
+    if items.is_empty() {
+        return 0.0;
+    }
+    let cols = reco_cols(width);
+    let rows = items.len().div_ceil(cols);
+    28.0 + rows as f32 * RECO_CARD_H + rows.saturating_sub(1) as f32 * 10.0
+}
+
+fn meta_extra_height(meta: &MetaSnap, width: f32, has_app_id: bool) -> f32 {
+    let blocks = [
+        hltb_block_height(meta),
+        protondb_block_height(meta, has_app_id),
+        store_playtime_height(meta),
+        extmeta_blocks_height(meta),
+        reco_block_height(meta, width),
+    ];
+    let mut height = 0.0;
+    let mut count = 0usize;
+    for block in blocks {
+        if block > 0.0 {
+            height += block;
+            count += 1;
+        }
+    }
+    if count > 0 {
+        height + count as f32 * META_BLOCK_GAP
+    } else {
+        height
+    }
+}
+
+fn encode_query(value: &str) -> String {
+    let mut out = String::new();
+    for byte in value.trim().bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char);
+            }
+            b' ' => out.push('+'),
+            other => out.push_str(&format!("%{other:02X}")),
+        }
+    }
+    out
+}
+
+/// Dessine le bloc « Métadonnées » (actions puis données étendues) et renvoie
+/// l'ordonnée suivante. Les hauteurs correspondent à [`meta_extra_height`].
+fn draw_meta_section(
+    ui: &mut Ui,
+    app: &mut App,
+    game: &Game,
+    meta: &MetaSnap,
+    x: f32,
+    y: f32,
+    width: f32,
+) -> f32 {
+    let theme = ui.theme.clone();
+    section_title(ui, x, y, tr("customize.metadata"));
+    let mut cy = y + 28.0;
+
+    let refresh_extra = if meta.meta_refreshing { 26.0 } else { 0.0 };
+    let toolbar_h = 14.0 + (38.0 * 2.0 + 8.0) + 12.0 + refresh_extra;
+    let toolbar = Rect::new(x, cy, width, toolbar_h);
+    card(ui, toolbar, 14.0);
+    let inner_x = toolbar.x + 14.0;
+    let col_gap = 8.0;
+    let btn_h = 38.0;
+    let btn_w = ((toolbar.w - 28.0 - col_gap * 2.0) / 3.0).max(90.0);
+    let row1 = toolbar.y + 14.0;
+    let row2 = row1 + btn_h + 8.0;
+    let col_x = |index: usize| inner_x + index as f32 * (btn_w + col_gap);
+
+    let refreshing = meta.meta_refreshing;
+    if ui.button_icon_enabled(
+        "detail.meta.complete",
+        Rect::new(col_x(0), row1, btn_w, btn_h),
+        Icon::Refresh,
+        tr("meta.complete"),
+        ButtonStyle::Primary,
+        !refreshing,
+    ) {
+        app.refresh_game_metadata(&game.id);
+    }
+    if ui.button_icon_enabled(
+        "detail.meta.artworks",
+        Rect::new(col_x(1), row1, btn_w, btn_h),
+        Icon::Image,
+        tr("meta.artworks"),
+        ButtonStyle::Secondary,
+        !refreshing,
+    ) {
+        app.fetch_game_artwork(&game.id, None);
+    }
+    if ui.button_icon(
+        "detail.meta.candidates",
+        Rect::new(col_x(2), row1, btn_w, btn_h),
+        Icon::Search,
+        tr("meta.candidates"),
+        ButtonStyle::Secondary,
+    ) {
+        app.open_artwork_candidates(&game.id, None, None);
+    }
+    if ui.button_icon(
+        "detail.meta.steam",
+        Rect::new(col_x(0), row2, btn_w, btn_h),
+        Icon::Search,
+        tr("steam.search"),
+        ButtonStyle::Secondary,
+    ) {
+        app.open_metadata_search(&game.id, crate::app::MetadataSearchKind::Steam);
+    }
+    if ui.button_icon(
+        "detail.meta.rawg",
+        Rect::new(col_x(1), row2, btn_w, btn_h),
+        Icon::Search,
+        tr("rawg.search"),
+        ButtonStyle::Secondary,
+    ) {
+        app.open_metadata_search(&game.id, crate::app::MetadataSearchKind::Rawg);
+    }
+    if ui.button_icon(
+        "detail.meta.ids",
+        Rect::new(col_x(2), row2, btn_w, btn_h),
+        Icon::List,
+        tr("meta.resolveIds"),
+        ButtonStyle::Secondary,
+    ) {
+        app.resolve_this_game_ids(&game.id);
+    }
+    if refreshing {
+        ui.spinner(
+            Rect::new(inner_x, row2 + btn_h + 8.0, 20.0, 20.0),
+            theme.accent,
+        );
+        ui.text(
+            tr("meta.fetching"),
+            inner_x + 28.0,
+            row2 + btn_h + 11.0,
+            11.5,
+            Weight::Regular,
+            theme.text_dim,
+        );
+    }
+    cy += toolbar_h + 18.0;
+
+    // HowLongToBeat.
+    if let Some(hltb) = &meta.hltb {
+        let rect = Rect::new(x, cy, width, 122.0);
+        card(ui, rect, 14.0);
+        ui.text(
+            "HowLongToBeat",
+            rect.x + 18.0,
+            rect.y + 12.0,
+            14.0,
+            Weight::Bold,
+            theme.text,
+        );
+        let col_w = ((rect.w - 36.0) / 3.0).max(80.0);
+        let stats = [
+            (tr("x.main"), format_hours(hltb.main)),
+            (tr("x.extra"), format_hours(hltb.main_extra)),
+            (tr("x.compl"), format_hours(hltb.completionist)),
+        ];
+        for (index, (label, value)) in stats.iter().enumerate() {
+            let sx = rect.x + 18.0 + index as f32 * col_w;
+            ui.text_ellipsis(
+                Rect::new(sx, rect.y + 38.0, col_w - 10.0, 18.0),
+                0.0,
+                label,
+                11.5,
+                Weight::Medium,
+                theme.text_dim,
+            );
+            ui.text(value, sx, rect.y + 56.0, 17.0, Weight::Bold, theme.text);
+        }
+        if ui.button_icon(
+            "detail.hltb.open",
+            Rect::new(rect.x + 18.0, rect.bottom() - 44.0, 230.0, 32.0),
+            Icon::External,
+            tr("x.hltbLink"),
+            ButtonStyle::Secondary,
+        ) {
+            app.open_link(&hltb.url);
+        }
+        cy += 122.0 + META_BLOCK_GAP;
+    } else if meta.hltb_done {
+        let rect = Rect::new(x, cy, width, 48.0);
+        card(ui, rect, 12.0);
+        ui.text_ellipsis(
+            Rect::new(rect.x + 16.0, rect.y + 13.0, rect.w - 140.0, 22.0),
+            0.0,
+            tr("meta.hltbNone"),
+            12.0,
+            Weight::Regular,
+            theme.text_dim,
+        );
+        if ui.button(
+            "detail.hltb.retry",
+            Rect::new(rect.right() - 112.0, rect.y + 9.0, 96.0, 30.0),
+            tr("common.retry"),
+            ButtonStyle::Secondary,
+        ) {
+            app.retry_hltb();
+        }
+        cy += 48.0 + META_BLOCK_GAP;
+    }
+
+    // ProtonDB.
+    let has_app_id = game.steam_app_id.is_some();
+    if let Some(protondb) = &meta.protondb {
+        let rect = Rect::new(x, cy, width, 94.0);
+        card(ui, rect, 14.0);
+        let tier_color = Color::hex(&protondb.color);
+        let tier_text = protondb.tier.to_uppercase();
+        let badge_w = (ui.measure(&tier_text, 12.0, Weight::Bold) + 24.0).max(54.0);
+        let badge = Rect::new(rect.x + 18.0, rect.y + 14.0, badge_w, 28.0);
+        ui.canvas.fill_round_rect(badge, 9.0, tier_color.alpha(50));
+        ui.canvas
+            .stroke_round_rect(badge.inset(0.5), 9.0, 1.0, tier_color);
+        ui.text_mid(badge, &tier_text, 12.0, Weight::Bold, tier_color);
+        let info_x = badge.right() + 12.0;
+        let reports = tf(
+            "meta.protondbReports",
+            &[("n", &protondb.total.to_string())],
+        );
+        let subtitle = if protondb.confidence.trim().is_empty() {
+            reports
+        } else {
+            format!("{} · {}", reports, protondb.confidence)
+        };
+        let info_w = (rect.right() - 18.0 - info_x).max(80.0);
+        ui.text_ellipsis(
+            Rect::new(info_x, rect.y + 13.0, info_w, 22.0),
+            0.0,
+            &protondb.label,
+            13.0,
+            Weight::Bold,
+            theme.text,
+        );
+        ui.text_ellipsis(
+            Rect::new(info_x, rect.y + 36.0, info_w, 18.0),
+            0.0,
+            &subtitle,
+            11.5,
+            Weight::Regular,
+            theme.text_dim,
+        );
+        if ui.button_icon(
+            "detail.protondb.open",
+            Rect::new(
+                rect.right() - 18.0 - 150.0,
+                rect.bottom() - 42.0,
+                150.0,
+                30.0,
+            ),
+            Icon::External,
+            "ProtonDB",
+            ButtonStyle::Secondary,
+        ) {
+            let url = if let Some(app_id) = game.steam_app_id {
+                format!("https://www.protondb.com/app/{app_id}")
+            } else {
+                format!(
+                    "https://www.protondb.com/search?q={}",
+                    encode_query(&game.name)
+                )
+            };
+            app.open_link(&url);
+        }
+        cy += 94.0 + META_BLOCK_GAP;
+    } else if meta.protondb_done && has_app_id {
+        let rect = Rect::new(x, cy, width, 48.0);
+        card(ui, rect, 12.0);
+        ui.text_ellipsis(
+            Rect::new(rect.x + 16.0, rect.y + 13.0, rect.w - 140.0, 22.0),
+            0.0,
+            tr("meta.protondbNone"),
+            12.0,
+            Weight::Regular,
+            theme.text_dim,
+        );
+        if ui.button(
+            "detail.protondb.retry",
+            Rect::new(rect.right() - 112.0, rect.y + 9.0, 96.0, 30.0),
+            tr("common.retry"),
+            ButtonStyle::Secondary,
+        ) {
+            app.retry_protondb();
+        }
+        cy += 48.0 + META_BLOCK_GAP;
+    }
+
+    // Temps de jeu de la boutique liée.
+    if let Some(secs) = meta.store_playtime {
+        let rect = Rect::new(x, cy, width, 48.0);
+        card(ui, rect, 12.0);
+        ui.text_left(
+            Rect::new(rect.x + 16.0, rect.y, rect.w - 140.0, rect.h),
+            0.0,
+            tr("meta.storePlaytime"),
+            12.0,
+            Weight::Medium,
+            theme.text_dim,
+        );
+        let value = human_secs(secs);
+        ui.text_right(
+            Rect::new(rect.right() - 180.0, rect.y, 164.0, rect.h),
+            0.0,
+            &value,
+            13.0,
+            Weight::Bold,
+            theme.text,
+        );
+        cy += 48.0 + META_BLOCK_GAP;
+    }
+
+    // Métadonnées étendues des extensions.
+    if meta.extmeta_loading {
+        let rect = Rect::new(x, cy, width, 50.0);
+        card(ui, rect, 12.0);
+        ui.spinner(
+            Rect::new(rect.x + 16.0, rect.y + 14.0, 22.0, 22.0),
+            theme.accent,
+        );
+        ui.text(
+            tr("log.loading"),
+            rect.x + 46.0,
+            rect.y + 16.0,
+            12.0,
+            Weight::Regular,
+            theme.text_dim,
+        );
+        cy += 50.0 + META_BLOCK_GAP;
+    } else if let Some(results) = &meta.extmeta {
+        let mut first = true;
+        for result in results {
+            if result.items.is_empty() && result.error.is_none() {
+                continue;
+            }
+            let mut card_h = 14.0 + 22.0 + result.items.len() as f32 * 26.0 + 10.0;
+            if result.error.is_some() {
+                card_h += 20.0;
+            }
+            if !first {
+                cy += 10.0;
+            }
+            first = false;
+            let rect = Rect::new(x, cy, width, card_h);
+            card(ui, rect, 14.0);
+            ui.text_ellipsis(
+                Rect::new(rect.x + 18.0, rect.y + 12.0, rect.w - 36.0, 22.0),
+                0.0,
+                &result.provider_name,
+                13.0,
+                Weight::Bold,
+                theme.text,
+            );
+            let mut row_y = rect.y + 36.0;
+            for (index, item) in result.items.iter().enumerate() {
+                ui.text_ellipsis(
+                    Rect::new(rect.x + 18.0, row_y, 150.0, 22.0),
+                    0.0,
+                    &item.title,
+                    11.5,
+                    Weight::Medium,
+                    theme.text_dim,
+                );
+                let link_w = if item.link.trim().is_empty() {
+                    0.0
+                } else {
+                    30.0
+                };
+                ui.text_ellipsis(
+                    Rect::new(
+                        rect.x + 176.0,
+                        row_y,
+                        (rect.w - 194.0 - link_w).max(60.0),
+                        22.0,
+                    ),
+                    0.0,
+                    &item.value,
+                    12.0,
+                    Weight::Regular,
+                    theme.text,
+                );
+                if !item.link.trim().is_empty()
+                    && ui.icon_button(
+                        &format!("detail.extmeta.link.{}.{}", result.provider_id, index),
+                        Rect::new(rect.right() - 18.0 - 28.0, row_y - 1.0, 28.0, 22.0),
+                        Icon::External,
+                        tr("meta.openLink"),
+                    )
+                {
+                    app.open_link(&item.link);
+                }
+                row_y += 26.0;
+            }
+            if let Some(error) = &result.error {
+                let message = format!("{} : {error}", tr("toast.error"));
+                ui.text_ellipsis(
+                    Rect::new(rect.x + 18.0, row_y, rect.w - 36.0, 20.0),
+                    0.0,
+                    &message,
+                    11.0,
+                    Weight::Regular,
+                    theme.danger,
+                );
+            }
+            cy += card_h;
+        }
+        if !first {
+            cy += META_BLOCK_GAP;
+        }
+    }
+
+    // Recommandations.
+    if let Some(items) = &meta.reco
+        && !items.is_empty()
+    {
+        ui.text(
+            tr("meta.recommendations"),
+            x,
+            cy + 2.0,
+            15.0,
+            Weight::Bold,
+            theme.text,
+        );
+        cy += 28.0;
+        let cols = reco_cols(width);
+        let gap = 10.0;
+        let card_w = ((width - gap * (cols as f32 - 1.0)) / cols as f32).max(120.0);
+        let mut clicked_url: Option<String> = None;
+        for (index, item) in items.iter().enumerate() {
+            let col = index % cols;
+            let row = index / cols;
+            let rect = Rect::new(
+                x + col as f32 * (card_w + gap),
+                cy + row as f32 * (RECO_CARD_H + gap),
+                card_w,
+                RECO_CARD_H,
+            );
+            let hovered = ui.hovered(rect);
+            ui.canvas.fill_round_rect(
+                rect,
+                12.0,
+                if hovered {
+                    theme.surface_hover
+                } else {
+                    theme.panel
+                },
+            );
+            ui.canvas
+                .stroke_round_rect(rect.inset(0.5), 12.0, 1.0, theme.border);
+            ui.text_ellipsis(
+                Rect::new(rect.x + 12.0, rect.y + 10.0, rect.w - 24.0, 22.0),
+                0.0,
+                &item.name,
+                12.5,
+                Weight::Bold,
+                theme.text,
+            );
+            let score = tf("meta.recoScore", &[("score", &item.score.to_string())]);
+            ui.text(
+                &score,
+                rect.x + 12.0,
+                rect.y + 34.0,
+                11.5,
+                Weight::Medium,
+                theme.accent_hover,
+            );
+            let mut shared: Vec<String> = item.shared_genres.clone();
+            shared.extend(item.shared_tags.iter().map(|tag| format!("#{tag}")));
+            if item.session_bonus {
+                shared.push(tr("meta.recoSession").to_string());
+            }
+            let shared_text = if shared.is_empty() {
+                tr("meta.recoNoShared").to_string()
+            } else {
+                tf("meta.recoShared", &[("list", &shared.join(" · "))])
+            };
+            ui.text_ellipsis(
+                Rect::new(rect.x + 12.0, rect.y + 54.0, rect.w - 24.0, 18.0),
+                0.0,
+                &shared_text,
+                11.0,
+                Weight::Regular,
+                theme.text_dim,
+            );
+            if ui.click_region(&format!("detail.reco.{index}"), rect) {
+                clicked_url = Some(format!(
+                    "https://store.steampowered.com/search/?term={}",
+                    encode_query(&item.name)
+                ));
+            }
+        }
+        if let Some(url) = clicked_url {
+            app.open_link(&url);
+        }
+        let rows = items.len().div_ceil(cols);
+        cy += rows as f32 * RECO_CARD_H + rows.saturating_sub(1) as f32 * gap;
+        cy += META_BLOCK_GAP;
+    }
+
+    cy
+}
+
 fn tab_overview(ui: &mut Ui, app: &mut App, game: &Game, snap: &DetailSnap, area: Rect) {
     let theme = ui.theme.clone();
     let x = area.x;
     let width = area.w - 10.0;
     let gap = 14.0;
+    let meta = meta_snap(app, &game.id);
+    let meta_toolbar_h = 28.0
+        + 14.0
+        + (38.0 * 2.0 + 8.0)
+        + 12.0
+        + if meta.meta_refreshing { 26.0 } else { 0.0 }
+        + 18.0;
+    let meta_extra_h = meta_extra_height(&meta, width, game.steam_app_id.is_some());
     let desc = if game.description.trim().is_empty() {
         tr("detail.noDescription").to_string()
     } else {
@@ -729,8 +1363,19 @@ fn tab_overview(ui: &mut Ui, app: &mut App, game: &Game, snap: &DetailSnap, area
     };
     let art_h = 232.0;
     let logo_card_h = 140.0;
-    let content_h =
-        78.0 + 16.0 + about_h + 22.0 + 28.0 + art_h + gap + logo_card_h + verify_h + 24.0 + 20.0;
+    let content_h = 78.0
+        + 16.0
+        + about_h
+        + 22.0
+        + meta_toolbar_h
+        + meta_extra_h
+        + 28.0
+        + art_h
+        + gap
+        + logo_card_h
+        + verify_h
+        + 24.0
+        + 20.0;
     let top = ui.begin_scroll("detail.overview", area, content_h, &mut app.scroll_detail);
     let mut y = top;
 
@@ -853,6 +1498,9 @@ fn tab_overview(ui: &mut Ui, app: &mut App, game: &Game, snap: &DetailSnap, area
     }
     y += about_h + 22.0;
 
+    // Métadonnées : actions, temps de jeu, notes et recommandations.
+    y = draw_meta_section(ui, app, game, &meta, x, y, width);
+
     // Illustrations.
     section_title(ui, x, y, tr("detail.artwork"));
     y += 28.0;
@@ -888,14 +1536,11 @@ fn tab_overview(ui: &mut Ui, app: &mut App, game: &Game, snap: &DetailSnap, area
         Weight::Regular,
         theme.text_dim,
     );
+    let cover_text_w = (cover_card.right() - 16.0 - cover_text_x).max(100.0);
+    let cover_choose_w = (cover_text_w - 42.0).max(96.0);
     if ui.button_enabled(
         "detail.cover.choose",
-        Rect::new(
-            cover_text_x,
-            cover_card.y + 92.0,
-            (art_w - 166.0).max(120.0),
-            34.0,
-        ),
+        Rect::new(cover_text_x, cover_card.y + 92.0, cover_choose_w, 34.0),
         if game.artwork.get(AssetKind::Cover).is_some() {
             tr("detail.changeCover")
         } else {
@@ -906,15 +1551,23 @@ fn tab_overview(ui: &mut Ui, app: &mut App, game: &Game, snap: &DetailSnap, area
     ) {
         app.open_artwork_picker(&game.id, AssetKind::Cover);
     }
+    if ui.icon_button(
+        "detail.cover.candidates",
+        Rect::new(
+            cover_text_x + cover_choose_w + 8.0,
+            cover_card.y + 92.0,
+            34.0,
+            34.0,
+        ),
+        Icon::Search,
+        tr("meta.candidates"),
+    ) {
+        app.open_artwork_candidates(&game.id, None, Some(AssetKind::Cover));
+    }
     if game.artwork.get(AssetKind::Cover).is_some()
         && ui.button(
             "detail.cover.clear",
-            Rect::new(
-                cover_text_x,
-                cover_card.y + 134.0,
-                (art_w - 166.0).max(120.0),
-                34.0,
-            ),
+            Rect::new(cover_text_x, cover_card.y + 134.0, cover_text_w, 34.0),
             tr("detail.artworkClear"),
             ButtonStyle::Ghost,
         )
@@ -930,14 +1583,13 @@ fn tab_overview(ui: &mut Ui, app: &mut App, game: &Game, snap: &DetailSnap, area
     );
     cover_art(ui, hero_preview, 10.0, game, ArtVariant::Hero);
     let hero_buttons_y = hero_preview.bottom() + 14.0;
+    let hero_usable = (hero_card.w - 32.0 - 50.0).max(150.0);
+    let hero_choose_w = (hero_usable * 0.56).max(90.0);
+    let hero_clear_w = (hero_usable - hero_choose_w).max(60.0);
+    let hero_cand_x = hero_card.x + 16.0 + hero_choose_w + 8.0;
     if ui.button(
         "detail.hero.choose",
-        Rect::new(
-            hero_card.x + 16.0,
-            hero_buttons_y,
-            ((hero_card.w - 46.0) * 0.56).max(110.0),
-            34.0,
-        ),
+        Rect::new(hero_card.x + 16.0, hero_buttons_y, hero_choose_w, 34.0),
         if game.artwork.get(AssetKind::Hero).is_some() {
             tr("detail.changeHero")
         } else {
@@ -947,15 +1599,18 @@ fn tab_overview(ui: &mut Ui, app: &mut App, game: &Game, snap: &DetailSnap, area
     ) {
         app.open_artwork_picker(&game.id, AssetKind::Hero);
     }
+    if ui.icon_button(
+        "detail.hero.candidates",
+        Rect::new(hero_cand_x, hero_buttons_y, 34.0, 34.0),
+        Icon::Search,
+        tr("meta.candidates"),
+    ) {
+        app.open_artwork_candidates(&game.id, None, Some(AssetKind::Hero));
+    }
     if game.artwork.get(AssetKind::Hero).is_some()
         && ui.button(
             "detail.hero.clear",
-            Rect::new(
-                hero_card.x + 24.0 + (hero_card.w - 46.0) * 0.56,
-                hero_buttons_y,
-                ((hero_card.w - 46.0) * 0.44).max(90.0),
-                34.0,
-            ),
+            Rect::new(hero_cand_x + 34.0 + 8.0, hero_buttons_y, hero_clear_w, 34.0),
             tr("detail.artworkClear"),
             ButtonStyle::Ghost,
         )
@@ -1005,7 +1660,10 @@ fn tab_overview(ui: &mut Ui, app: &mut App, game: &Game, snap: &DetailSnap, area
         Weight::Regular,
         theme.text_dim,
     );
-    let choose_w = (logo_text_w * 0.56).max(110.0);
+    let logo_usable = (logo_text_w - 50.0).max(150.0);
+    let choose_w = (logo_usable * 0.56).max(90.0);
+    let logo_clear_w = (logo_usable - choose_w).max(60.0);
+    let logo_cand_x = logo_text_x + choose_w + 8.0;
     if ui.button(
         "detail.logo.choose",
         Rect::new(logo_text_x, logo_card.y + 82.0, choose_w, 34.0),
@@ -1018,13 +1676,21 @@ fn tab_overview(ui: &mut Ui, app: &mut App, game: &Game, snap: &DetailSnap, area
     ) {
         app.open_artwork_picker(&game.id, AssetKind::Logo);
     }
+    if ui.icon_button(
+        "detail.logo.candidates",
+        Rect::new(logo_cand_x, logo_card.y + 82.0, 34.0, 34.0),
+        Icon::Search,
+        tr("meta.candidates"),
+    ) {
+        app.open_artwork_candidates(&game.id, None, Some(AssetKind::Logo));
+    }
     if logo_source.is_some()
         && ui.button(
             "detail.logo.clear",
             Rect::new(
-                logo_text_x + choose_w + 8.0,
+                logo_cand_x + 34.0 + 8.0,
                 logo_card.y + 82.0,
-                (logo_text_w - choose_w - 8.0).max(90.0),
+                logo_clear_w,
                 34.0,
             ),
             tr("detail.artworkClear"),
@@ -1442,7 +2108,40 @@ fn tab_launch(ui: &mut Ui, app: &mut App, game: &Game, area: Rect) {
     };
     let preview_h = 16.0 + preview_rows.len() as f32 * 27.0 + 16.0 + warn_h;
     let game_h = 16.0 + game_rows.len() as f32 * 27.0 + 16.0;
-    let content_h = 22.0 + preview_h + 20.0 + 22.0 + game_h + 18.0 + 44.0 + 20.0;
+    let (dll_h, wt_h) = match app.detail.as_ref() {
+        Some(detail) if detail.game_id == game.id => {
+            let dll_h = if detail.dlls_loading {
+                70.0
+            } else {
+                match &detail.dlls {
+                    Some(Ok(rows)) => 72.0 + (rows.len() as f32).min(8.0) * 40.0,
+                    _ => 96.0,
+                }
+            };
+            let wt_h = 80.0
+                + if detail.winetricks_out.is_some() {
+                    120.0
+                } else {
+                    0.0
+                };
+            (dll_h, wt_h)
+        }
+        _ => (96.0, 80.0),
+    };
+    let content_h = 22.0
+        + preview_h
+        + 20.0
+        + 22.0
+        + game_h
+        + 18.0
+        + 44.0
+        + 22.0
+        + 22.0
+        + dll_h
+        + 22.0
+        + 22.0
+        + wt_h
+        + 20.0;
     let top = ui.begin_scroll("detail.launch", area, content_h, &mut app.scroll_detail);
     let mut y = top;
 
@@ -1486,6 +2185,257 @@ fn tab_launch(ui: &mut Ui, app: &mut App, game: &Game, area: Rect) {
         ButtonStyle::Secondary,
     ) {
         app.open_edit_modal(&game.id);
+    }
+    y += 44.0 + 22.0;
+
+    // Overrides DLL : dossier analysé et bascule dans WINEDLLOVERRIDES.
+    section_title(ui, x, y, tr("x.dll"));
+    y += 24.0;
+    let (dlls, dlls_loading) = app
+        .detail
+        .as_ref()
+        .filter(|detail| detail.game_id == game.id)
+        .map(|detail| (detail.dlls.clone(), detail.dlls_loading))
+        .unwrap_or((None, false));
+    let dll_rect = Rect::new(x, y, width, dll_h);
+    card(ui, dll_rect, 14.0);
+    let folder_label = game
+        .dll_source
+        .clone()
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| tr("edit.dllSourceHint").to_string());
+    ui.text_ellipsis(
+        Rect::new(
+            dll_rect.x + 18.0,
+            dll_rect.y + 12.0,
+            dll_rect.w - 160.0,
+            20.0,
+        ),
+        0.0,
+        &folder_label,
+        11.5,
+        Weight::Regular,
+        theme.text_dim,
+    );
+    if ui.button_icon(
+        "detail.dll.scan",
+        Rect::new(dll_rect.right() - 132.0, dll_rect.y + 10.0, 114.0, 32.0),
+        Icon::Refresh,
+        tr("x.dllScan"),
+        ButtonStyle::Secondary,
+    ) {
+        app.detect_game_dlls(&game.id);
+    }
+    let mut active_overrides: Vec<String> = game
+        .env
+        .iter()
+        .find(|variable| variable.name == "WINEDLLOVERRIDES")
+        .map(|variable| {
+            variable
+                .value
+                .split(';')
+                .filter_map(|item| item.split('=').next())
+                .map(|name| name.trim().to_ascii_lowercase())
+                .filter(|name| !name.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut toggle_dll: Option<String> = None;
+    if dlls_loading {
+        ui.spinner(
+            Rect::new(dll_rect.x + 18.0, dll_rect.y + 52.0, 20.0, 20.0),
+            theme.accent,
+        );
+        ui.text(
+            tr("log.loading"),
+            dll_rect.x + 46.0,
+            dll_rect.y + 55.0,
+            12.0,
+            Weight::Regular,
+            theme.text_faint,
+        );
+    } else {
+        match &dlls {
+            Some(Ok(rows)) if !rows.is_empty() => {
+                let mut ry = dll_rect.y + 50.0;
+                for (index, row) in rows.iter().take(8).enumerate() {
+                    let mut on = active_overrides
+                        .iter()
+                        .any(|name| name == &row.name.to_ascii_lowercase());
+                    let cell = Rect::new(dll_rect.x + 18.0, ry, dll_rect.w - 36.0, 34.0);
+                    let cid = format!("detail.dll.{index}");
+                    if ui.checkbox(&cid, cell, &mut on) {
+                        toggle_dll = Some(row.name.clone());
+                    }
+                    ui.text(
+                        &format!("{}.dll", row.name),
+                        cell.x + 30.0,
+                        cell.y + 3.0,
+                        12.0,
+                        Weight::Medium,
+                        theme.text,
+                    );
+                    ui.text_ellipsis(
+                        Rect::new(cell.x + 150.0, cell.y + 4.0, cell.w - 156.0, 18.0),
+                        0.0,
+                        &row.relative,
+                        11.0,
+                        Weight::Regular,
+                        theme.text_faint,
+                    );
+                    ry += 40.0;
+                }
+            }
+            Some(Err(error)) => {
+                let message = format!("{} : {error}", tr("toast.error"));
+                ui.text_ellipsis(
+                    Rect::new(
+                        dll_rect.x + 18.0,
+                        dll_rect.y + 54.0,
+                        dll_rect.w - 36.0,
+                        20.0,
+                    ),
+                    0.0,
+                    &message,
+                    11.5,
+                    Weight::Regular,
+                    theme.danger,
+                );
+            }
+            _ => {
+                ui.text(
+                    tr("x.dllNone"),
+                    dll_rect.x + 18.0,
+                    dll_rect.y + 54.0,
+                    12.0,
+                    Weight::Regular,
+                    theme.text_faint,
+                );
+            }
+        }
+    }
+    if let Some(name) = toggle_dll {
+        let lower = name.to_ascii_lowercase();
+        if let Some(position) = active_overrides.iter().position(|item| item == &lower) {
+            active_overrides.remove(position);
+        } else {
+            active_overrides.push(lower);
+        }
+        if let Some(target) = app.library.get_mut(&game.id) {
+            let value = active_overrides
+                .iter()
+                .map(|item| format!("{item}=n,b"))
+                .collect::<Vec<_>>()
+                .join(";");
+            target
+                .env
+                .retain(|variable| variable.name != "WINEDLLOVERRIDES");
+            if !value.is_empty() {
+                target
+                    .env
+                    .push(quark::config::EnvVar::new("WINEDLLOVERRIDES", value));
+            }
+            app.mark_dirty();
+            let _ = app.save_now();
+        }
+    }
+    y += dll_h + 22.0;
+
+    // Winetricks : verbes courants appliqués au préfixe du jeu.
+    section_title(ui, x, y, "Winetricks");
+    y += 24.0;
+    let wt_rect = Rect::new(x, y, width, wt_h);
+    card(ui, wt_rect, 14.0);
+    let (wt_busy, wt_out) = app
+        .detail
+        .as_ref()
+        .filter(|detail| detail.game_id == game.id)
+        .map(|detail| (detail.winetricks_busy, detail.winetricks_out.clone()))
+        .unwrap_or((false, None));
+    let verbs = [
+        "corefonts",
+        "vcrun2019",
+        "vcrun2022",
+        "dotnet48",
+        "d3dx9",
+        "dxvk",
+        "d3dcompiler_47",
+        "faudio",
+        "openal",
+        "physx",
+    ];
+    let mut clicked_verb: Option<&str> = None;
+    let mut vx = wt_rect.x + 18.0;
+    for (index, verb) in verbs.iter().enumerate() {
+        let w = ui.measure(verb, 11.0, Weight::Medium) + 24.0;
+        if vx + w > wt_rect.right() - 14.0 {
+            break;
+        }
+        if ui.button_enabled(
+            &format!("detail.winetricks.{index}"),
+            Rect::new(vx, wt_rect.y + 14.0, w, 30.0),
+            verb,
+            ButtonStyle::Secondary,
+            !wt_busy,
+        ) {
+            clicked_verb = Some(verb);
+        }
+        vx += w + 6.0;
+    }
+    if let Some(verb) = clicked_verb {
+        app.run_winetricks_game(&game.id, verb);
+    } else if wt_busy {
+        ui.spinner(
+            Rect::new(wt_rect.x + 18.0, wt_rect.y + 54.0, 18.0, 18.0),
+            theme.accent,
+        );
+        ui.text(
+            tr("log.loading"),
+            wt_rect.x + 42.0,
+            wt_rect.y + 55.0,
+            11.5,
+            Weight::Regular,
+            theme.text_faint,
+        );
+    } else if let Some(Ok(output)) = &wt_out {
+        let line: String = output
+            .chars()
+            .rev()
+            .take(400)
+            .collect::<String>()
+            .chars()
+            .rev()
+            .collect();
+        ui.paragraph(
+            &line,
+            wt_rect.x + 18.0,
+            wt_rect.y + 52.0,
+            wt_rect.w - 36.0,
+            10.5,
+            Weight::Regular,
+            theme.text_dim,
+            15.0,
+            5,
+        );
+    } else if let Some(Err(error)) = &wt_out {
+        let message = format!("{} : {error}", tr("toast.error"));
+        ui.text_ellipsis(
+            Rect::new(wt_rect.x + 18.0, wt_rect.y + 54.0, wt_rect.w - 36.0, 20.0),
+            0.0,
+            &message,
+            11.5,
+            Weight::Regular,
+            theme.danger,
+        );
+    } else {
+        ui.text(
+            tr("installer.hint"),
+            wt_rect.x + 18.0,
+            wt_rect.y + 54.0,
+            11.0,
+            Weight::Regular,
+            theme.text_faint,
+        );
     }
     ui.end_scroll(area, content_h, app.scroll_detail);
 }
@@ -1763,8 +2713,433 @@ fn tab_saves(ui: &mut Ui, app: &mut App, game: &Game, snap: &DetailSnap, area: R
     let x = area.x;
     let width = area.w - 10.0;
     let settings = app.library.settings.clone();
-    if quark::ludusavi::installed().is_none() {
-        let rect = Rect::new(x, area.y, width, 132.0);
+
+    // -----------------------------------------------------------------------
+    // Sauvegarde cloud (GOG / Epic uniquement)
+    // -----------------------------------------------------------------------
+    let cloud_record = app
+        .active_provider_record(&game.id)
+        .filter(|record| matches!(record.key.provider, Provider::Gog | Provider::Epic))
+        .or_else(|| {
+            app.library
+                .provider_library
+                .games
+                .iter()
+                .find(|record| {
+                    record.quark_game_id.as_deref() == Some(game.id.as_str())
+                        && matches!(record.key.provider, Provider::Gog | Provider::Epic)
+                })
+                .cloned()
+        });
+    let (cloud_journal, cloud_snapshots, cloud_busy) = app
+        .detail
+        .as_ref()
+        .filter(|detail| detail.game_id == game.id)
+        .map(|detail| {
+            (
+                detail.cloud_journal.clone(),
+                detail.cloud_snapshots.clone(),
+                detail.cloud_busy,
+            )
+        })
+        .unwrap_or((None, None, false));
+    let save_path = game
+        .active_installation()
+        .and_then(|installation| installation.save_path.clone());
+    let last_synced = game
+        .active_installation()
+        .and_then(|installation| installation.last_synced);
+    let has_cloud = cloud_record.is_some();
+    let journal_shown: Vec<&quark::providers::cloud_saves::JournalEntry> = cloud_journal
+        .as_ref()
+        .map(|entries| entries.iter().rev().take(8).collect())
+        .unwrap_or_default();
+    let journal_h = if has_cloud {
+        if cloud_journal.is_some() {
+            26.0 + if journal_shown.is_empty() {
+                24.0
+            } else {
+                journal_shown.len() as f32 * 30.0 + 6.0
+            } + 10.0
+        } else {
+            26.0 + 24.0 + 10.0
+        }
+    } else {
+        0.0
+    };
+    let snapshots_list: &[quark::providers::cloud_saves::SaveSnapshot] =
+        cloud_snapshots.as_deref().unwrap_or(&[]);
+    let snapshots_h = if has_cloud {
+        if cloud_snapshots.is_some() {
+            26.0 + if snapshots_list.is_empty() {
+                24.0
+            } else {
+                snapshots_list.len() as f32 * 48.0 + 4.0
+            } + 10.0
+        } else {
+            26.0 + 24.0 + 10.0
+        }
+    } else {
+        0.0
+    };
+    let cloud_h = if has_cloud {
+        158.0 + 12.0 + journal_h + snapshots_h + 18.0
+    } else {
+        0.0
+    };
+
+    // -----------------------------------------------------------------------
+    // Sauvegardes locales (Ludusavi)
+    // -----------------------------------------------------------------------
+    let ludusavi_installed = quark::ludusavi::installed().is_some();
+    let has_root = settings
+        .save_root
+        .as_deref()
+        .is_some_and(|root| !root.trim().is_empty());
+    let backups: &[BackupEntry] = snap
+        .backups
+        .as_ref()
+        .and_then(|result| result.as_ref().ok())
+        .map(|list| list.as_slice())
+        .unwrap_or(&[]);
+    let local_h = if !ludusavi_installed {
+        132.0
+    } else if !has_root {
+        150.0
+    } else {
+        let list_area_h = if matches!(&snap.backups, Some(Err(_))) {
+            58.0
+        } else if snap.backups.is_none() && snap.backups_loading {
+            50.0
+        } else if backups.is_empty() {
+            58.0
+        } else {
+            backups.len() as f32 * 54.0
+        };
+        50.0 + list_area_h + 20.0
+    };
+    let content_h = cloud_h + local_h;
+    let top = ui.begin_scroll("detail.saves", area, content_h, &mut app.scroll_detail);
+    let mut y = top;
+
+    if let Some(record) = &cloud_record {
+        let card_rect = Rect::new(x, y, width, 158.0);
+        card(ui, card_rect, 14.0);
+        ui.text(
+            tr("gs.savesCloudTitle"),
+            card_rect.x + 18.0,
+            card_rect.y + 12.0,
+            14.0,
+            Weight::Bold,
+            theme.text,
+        );
+        let provider_label = match record.key.provider {
+            Provider::Gog => "GOG",
+            Provider::Epic => "Epic Games",
+            _ => "",
+        };
+        ui.text_right(
+            Rect::new(card_rect.right() - 218.0, card_rect.y + 10.0, 140.0, 22.0),
+            0.0,
+            provider_label,
+            11.5,
+            Weight::Medium,
+            theme.text_dim,
+        );
+        if cloud_busy {
+            ui.spinner(
+                Rect::new(card_rect.right() - 62.0, card_rect.y + 10.0, 22.0, 22.0),
+                theme.accent,
+            );
+        }
+        ui.text_ellipsis(
+            Rect::new(
+                card_rect.x + 18.0,
+                card_rect.y + 34.0,
+                card_rect.w - 36.0,
+                16.0,
+            ),
+            0.0,
+            tr("gs.savesCloudHint"),
+            11.5,
+            Weight::Regular,
+            theme.text_dim,
+        );
+        ui.text_ellipsis(
+            Rect::new(card_rect.x + 18.0, card_rect.y + 56.0, 160.0, 22.0),
+            0.0,
+            tr("saves.currentPath"),
+            11.5,
+            Weight::Medium,
+            theme.text_dim,
+        );
+        let (path_label, path_color) = match &save_path {
+            Some(path) if !path.trim().is_empty() => (path.clone(), theme.text),
+            _ => (tr("saves.notSet").to_string(), theme.text_faint),
+        };
+        ui.text_ellipsis(
+            Rect::new(
+                card_rect.x + 182.0,
+                card_rect.y + 56.0,
+                (card_rect.w - 200.0).max(60.0),
+                22.0,
+            ),
+            0.0,
+            &path_label,
+            12.0,
+            Weight::Medium,
+            path_color,
+        );
+        ui.text_ellipsis(
+            Rect::new(card_rect.x + 18.0, card_rect.y + 80.0, 160.0, 22.0),
+            0.0,
+            tr("gs.savesLastSync"),
+            11.5,
+            Weight::Medium,
+            theme.text_dim,
+        );
+        let sync_label = last_synced
+            .map(relative_time)
+            .unwrap_or_else(|| "—".to_string());
+        ui.text_ellipsis(
+            Rect::new(
+                card_rect.x + 182.0,
+                card_rect.y + 80.0,
+                (card_rect.w - 200.0).max(60.0),
+                22.0,
+            ),
+            0.0,
+            &sync_label,
+            12.0,
+            Weight::Regular,
+            theme.text,
+        );
+
+        let buttons_y = card_rect.y + 108.0;
+        let gap = 8.0;
+        let avail = (card_rect.w - 36.0 - gap * 3.0).max(240.0);
+        let sync_w = (avail * 0.34).max(120.0);
+        let refresh_w = 112.0;
+        let remaining = (avail - sync_w - refresh_w).max(120.0);
+        let (choose_w, clear_w) = if save_path.is_some() {
+            let choose = (remaining * 0.48).max(96.0);
+            (choose, (remaining - choose).max(80.0))
+        } else {
+            (remaining, 0.0)
+        };
+        let mut bx = card_rect.x + 18.0;
+        if ui.button_icon(
+            "detail.cloud.choose",
+            Rect::new(bx, buttons_y, choose_w, 36.0),
+            Icon::Folder,
+            tr("saves.pickFolder"),
+            ButtonStyle::Secondary,
+        ) {
+            app.open_save_path_modal(&game.id);
+        }
+        bx += choose_w + gap;
+        if save_path.is_some() {
+            if ui.button(
+                "detail.cloud.clear",
+                Rect::new(bx, buttons_y, clear_w, 36.0),
+                tr("saves.clearPath"),
+                ButtonStyle::Secondary,
+            ) {
+                app.clear_save_path(&game.id);
+            }
+            bx += clear_w + gap;
+        }
+        if ui.button_icon_enabled(
+            "detail.cloud.sync",
+            Rect::new(bx, buttons_y, sync_w, 36.0),
+            Icon::Refresh,
+            tr("saves.cloud"),
+            ButtonStyle::Primary,
+            !cloud_busy,
+        ) {
+            app.cloud_sync_now(&game.id);
+        }
+        bx += sync_w + gap;
+        if ui.button_icon(
+            "detail.cloud.refresh",
+            Rect::new(bx, buttons_y, refresh_w, 36.0),
+            Icon::Refresh,
+            tr("gs.savesRefresh"),
+            ButtonStyle::Secondary,
+        ) {
+            app.refresh_cloud_panels(&game.id);
+        }
+        y = card_rect.bottom() + 12.0;
+
+        // Journal de synchronisation.
+        ui.text(
+            tr("cloud.journalTitle"),
+            x,
+            y,
+            13.0,
+            Weight::Bold,
+            theme.text,
+        );
+        y += 26.0;
+        match &cloud_journal {
+            None => {
+                ui.text(
+                    tr("log.loading"),
+                    x,
+                    y + 2.0,
+                    12.0,
+                    Weight::Regular,
+                    theme.text_dim,
+                );
+                y += 24.0 + 10.0;
+            }
+            Some(entries) if entries.is_empty() => {
+                ui.text(
+                    tr("cloud.noJournal"),
+                    x,
+                    y + 2.0,
+                    12.0,
+                    Weight::Regular,
+                    theme.text_dim,
+                );
+                y += 24.0 + 10.0;
+            }
+            Some(_) => {
+                for entry in &journal_shown {
+                    let color = match entry.outcome.as_str() {
+                        "ok" => theme.success,
+                        "conflict" => theme.warning,
+                        "error" => theme.danger,
+                        _ => theme.text_dim,
+                    };
+                    ui.canvas
+                        .fill_round_rect(Rect::new(x + 4.0, y + 7.0, 8.0, 8.0), 4.0, color);
+                    let when = date_label(entry.at);
+                    ui.text_ellipsis(
+                        Rect::new(x + 20.0, y, 100.0, 22.0),
+                        0.0,
+                        &when,
+                        11.5,
+                        Weight::Regular,
+                        theme.text_dim,
+                    );
+                    let outcome = match entry.outcome.as_str() {
+                        "ok" => tr("cloud.outcomeOk"),
+                        "conflict" => tr("cloud.outcomeConflict"),
+                        "error" => tr("cloud.outcomeError"),
+                        other => other,
+                    };
+                    ui.text_ellipsis(
+                        Rect::new(x + 126.0, y, 88.0, 22.0),
+                        0.0,
+                        outcome,
+                        11.5,
+                        Weight::Medium,
+                        color,
+                    );
+                    ui.text_ellipsis(
+                        Rect::new(x + 220.0, y, (width - 228.0).max(80.0), 22.0),
+                        0.0,
+                        &entry.message,
+                        12.0,
+                        Weight::Regular,
+                        theme.text,
+                    );
+                    y += 30.0;
+                }
+                y += 6.0 + 10.0;
+            }
+        }
+
+        // Instantanés locaux.
+        ui.text(
+            tr("cloud.snapshotsTitle"),
+            x,
+            y,
+            13.0,
+            Weight::Bold,
+            theme.text,
+        );
+        y += 26.0;
+        match &cloud_snapshots {
+            None => {
+                ui.text(
+                    tr("log.loading"),
+                    x,
+                    y + 2.0,
+                    12.0,
+                    Weight::Regular,
+                    theme.text_dim,
+                );
+                y += 24.0 + 10.0;
+            }
+            Some(list) if list.is_empty() => {
+                ui.text(
+                    tr("cloud.noSnapshots"),
+                    x,
+                    y + 2.0,
+                    12.0,
+                    Weight::Regular,
+                    theme.text_dim,
+                );
+                y += 24.0 + 10.0;
+            }
+            Some(list) => {
+                for (index, snap_entry) in list.iter().enumerate() {
+                    let rect = Rect::new(x, y, width, 44.0);
+                    ui.canvas.fill_round_rect(rect, 11.0, theme.panel);
+                    ui.canvas
+                        .stroke_round_rect(rect.inset(0.5), 11.0, 1.0, theme.border);
+                    let when = date_label(snap_entry.created_at);
+                    ui.text_left(
+                        Rect::new(rect.x + 14.0, rect.y, 170.0, rect.h),
+                        0.0,
+                        &when,
+                        12.0,
+                        Weight::Medium,
+                        theme.text,
+                    );
+                    let mut meta = format!(
+                        "{} · {}",
+                        tf(
+                            "cloud.snapshotFiles",
+                            &[("n", &snap_entry.files.to_string())]
+                        ),
+                        format_bytes(snap_entry.bytes)
+                    );
+                    if snap_entry.verified {
+                        meta.push_str(&format!(" · {}", tr("cloud.verified")));
+                    }
+                    if snap_entry.protected {
+                        meta.push_str(&format!(" · {}", tr("cloud.protected")));
+                    }
+                    ui.text_ellipsis(
+                        Rect::new(rect.x + 190.0, rect.y, (rect.w - 310.0).max(80.0), rect.h),
+                        0.0,
+                        &meta,
+                        11.5,
+                        Weight::Regular,
+                        theme.text_dim,
+                    );
+                    if ui.button_enabled(
+                        &format!("detail.cloud.snapshot.{index}"),
+                        Rect::new(rect.right() - 108.0, rect.y + 7.0, 96.0, 30.0),
+                        tr("saves.restore"),
+                        ButtonStyle::Secondary,
+                        !cloud_busy,
+                    ) {
+                        app.request_restore_cloud_snapshot(&game.id, &snap_entry.id);
+                    }
+                    y += 48.0;
+                }
+                y += 4.0 + 10.0;
+            }
+        }
+        y += 18.0;
+    }
+
+    if !ludusavi_installed {
+        let rect = Rect::new(x, y, width, 132.0);
         card(ui, rect, 14.0);
         ui.text_left(
             Rect::new(rect.x + 18.0, rect.y + 12.0, rect.w - 36.0, 24.0),
@@ -1782,14 +3157,8 @@ fn tab_saves(ui: &mut Ui, app: &mut App, game: &Game, snap: &DetailSnap, area: R
         ) {
             app.open_settings_tab(crate::app::SettingsTab::Stores);
         }
-        return;
-    }
-    let has_root = settings
-        .save_root
-        .as_deref()
-        .is_some_and(|root| !root.trim().is_empty());
-    if !has_root {
-        let rect = Rect::new(x, area.y, width, 150.0);
+    } else if !has_root {
+        let rect = Rect::new(x, y, width, 150.0);
         card(ui, rect, 14.0);
         ui.text_left(
             Rect::new(rect.x + 18.0, rect.y + 12.0, rect.w - 36.0, 24.0),
@@ -1817,143 +3186,299 @@ fn tab_saves(ui: &mut Ui, app: &mut App, game: &Game, snap: &DetailSnap, area: R
         ) {
             app.open_settings_tab(crate::app::SettingsTab::Saves);
         }
-        return;
-    }
-
-    let backups: &[BackupEntry] = snap
-        .backups
-        .as_ref()
-        .and_then(|result| result.as_ref().ok())
-        .map(|list| list.as_slice())
-        .unwrap_or(&[]);
-    let list_h = if snap.backups.is_none() && snap.backups_loading {
-        70.0
-    } else if backups.is_empty() {
-        64.0
     } else {
-        backups.len() as f32 * 54.0 + 6.0
-    };
-    let error_h = match &snap.backups {
-        Some(Err(_)) => 70.0,
-        _ => 0.0,
-    };
-    let content_h = 50.0 + list_h + error_h + 30.0;
-    let top = ui.begin_scroll("detail.saves", area, content_h, &mut app.scroll_detail);
-    let mut y = top;
-    if ui.button_enabled(
-        "detail.saves.backup",
-        Rect::new(x, y, 186.0, 36.0),
-        tr("gs.savesBackupNow"),
-        ButtonStyle::Primary,
-        !snap.backups_loading,
-    ) {
-        app.backup_current();
-    }
-    if ui.button_icon(
-        "detail.saves.refresh",
-        Rect::new(x + 196.0, y, 112.0, 36.0),
-        Icon::Refresh,
-        tr("gs.savesRefresh"),
-        ButtonStyle::Secondary,
-    ) {
-        if let Some(detail) = app.detail.as_mut() {
-            detail.backups_loading = true;
+        if ui.button_enabled(
+            "detail.saves.backup",
+            Rect::new(x, y, 186.0, 36.0),
+            tr("gs.savesBackupNow"),
+            ButtonStyle::Primary,
+            !snap.backups_loading,
+        ) {
+            app.backup_current();
         }
-        let settings = app.library.settings.clone();
-        app.jobs
-            .list_backups(game.id.clone(), game.clone(), settings);
-    }
-    if snap.backups_loading {
-        ui.spinner(Rect::new(x + 320.0, y + 7.0, 22.0, 22.0), theme.accent);
-    }
-    y += 50.0;
+        if ui.button_icon(
+            "detail.saves.refresh",
+            Rect::new(x + 196.0, y, 112.0, 36.0),
+            Icon::Refresh,
+            tr("gs.savesRefresh"),
+            ButtonStyle::Secondary,
+        ) {
+            if let Some(detail) = app.detail.as_mut() {
+                detail.backups_loading = true;
+            }
+            let settings = app.library.settings.clone();
+            app.jobs
+                .list_backups(game.id.clone(), game.clone(), settings);
+        }
+        if snap.backups_loading {
+            ui.spinner(Rect::new(x + 320.0, y + 7.0, 22.0, 22.0), theme.accent);
+        }
+        y += 50.0;
 
-    if let Some(Err(error)) = &snap.backups {
-        let rect = Rect::new(x, y, width, 58.0);
-        card(ui, rect, 12.0);
-        let message = format!("{} : {error}", tr("toast.error"));
-        ui.text_left(
-            Rect::new(rect.x + 16.0, rect.y, rect.w - 32.0, rect.h),
-            0.0,
-            &message,
-            12.0,
-            Weight::Regular,
-            theme.danger,
-        );
-    } else if snap.backups.is_none() && snap.backups_loading {
-        ui.text_left(
-            Rect::new(x, y, 300.0, 50.0),
-            0.0,
-            tr("saves.loading"),
-            12.5,
-            Weight::Regular,
-            theme.text_dim,
-        );
-    } else if backups.is_empty() {
-        let rect = Rect::new(x, y, width, 58.0);
-        card(ui, rect, 12.0);
-        ui.text_left(
-            Rect::new(rect.x + 16.0, rect.y, rect.w - 32.0, rect.h),
-            0.0,
-            tr("saves.noBackups"),
-            12.5,
-            Weight::Regular,
-            theme.text_dim,
-        );
-    } else {
-        for (index, entry) in backups.iter().enumerate() {
-            let rect = Rect::new(x, y + index as f32 * 54.0, width, 48.0);
-            ui.canvas.fill_round_rect(rect, 11.0, theme.panel);
-            ui.canvas
-                .stroke_round_rect(rect.inset(0.5), 11.0, 1.0, theme.border);
-            icon(
-                ui,
-                Rect::new(rect.x + 14.0, rect.y + 15.0, 18.0, 18.0),
-                Icon::Save,
-                theme.accent_hover,
-            );
-            let when_raw = entry.when.replace('T', " ");
-            let when: String = when_raw.chars().take(16).collect();
-            let when = if when.trim().is_empty() {
-                tr("date.unknown").to_string()
-            } else {
-                when
-            };
+        if let Some(Err(error)) = &snap.backups {
+            let rect = Rect::new(x, y, width, 58.0);
+            card(ui, rect, 12.0);
+            let message = format!("{} : {error}", tr("toast.error"));
             ui.text_left(
-                Rect::new(rect.x + 42.0, rect.y, (rect.w * 0.5).max(140.0), rect.h),
+                Rect::new(rect.x + 16.0, rect.y, rect.w - 32.0, rect.h),
                 0.0,
-                &when,
-                12.5,
-                Weight::Medium,
-                theme.text,
-            );
-            let size_label = quark::disk::format_bytes(entry.size);
-            ui.text_right(
-                Rect::new(rect.right() - 260.0, rect.y, 140.0, rect.h),
-                0.0,
-                &size_label,
+                &message,
                 12.0,
+                Weight::Regular,
+                theme.danger,
+            );
+        } else if snap.backups.is_none() && snap.backups_loading {
+            ui.text_left(
+                Rect::new(x, y, 300.0, 50.0),
+                0.0,
+                tr("saves.loading"),
+                12.5,
                 Weight::Regular,
                 theme.text_dim,
             );
-            if ui.button_enabled(
-                &format!("detail.saves.restore.{index}"),
-                Rect::new(rect.right() - 108.0, rect.y + 8.0, 96.0, 32.0),
-                tr("saves.restore"),
-                ButtonStyle::Secondary,
-                !snap.backups_loading,
-            ) {
-                app.request_confirm(ConfirmState {
-                    title: tr("saves.restoreTitle").to_string(),
-                    body: tr("saves.restoreConfirm").to_string(),
-                    confirm_label: tr("saves.restore").to_string(),
-                    danger: true,
-                    action: ConfirmAction::RestoreBackup {
-                        game_id: game.id.clone(),
-                        backup_id: entry.id.clone(),
-                    },
-                });
+        } else if backups.is_empty() {
+            let rect = Rect::new(x, y, width, 58.0);
+            card(ui, rect, 12.0);
+            ui.text_left(
+                Rect::new(rect.x + 16.0, rect.y, rect.w - 32.0, rect.h),
+                0.0,
+                tr("saves.noBackups"),
+                12.5,
+                Weight::Regular,
+                theme.text_dim,
+            );
+        } else {
+            for (index, entry) in backups.iter().enumerate() {
+                let rect = Rect::new(x, y + index as f32 * 54.0, width, 48.0);
+                ui.canvas.fill_round_rect(rect, 11.0, theme.panel);
+                ui.canvas
+                    .stroke_round_rect(rect.inset(0.5), 11.0, 1.0, theme.border);
+                icon(
+                    ui,
+                    Rect::new(rect.x + 14.0, rect.y + 15.0, 18.0, 18.0),
+                    Icon::Save,
+                    theme.accent_hover,
+                );
+                let when_raw = entry.when.replace('T', " ");
+                let when: String = when_raw.chars().take(16).collect();
+                let when = if when.trim().is_empty() {
+                    tr("date.unknown").to_string()
+                } else {
+                    when
+                };
+                ui.text_left(
+                    Rect::new(rect.x + 42.0, rect.y, (rect.w * 0.5).max(140.0), rect.h),
+                    0.0,
+                    &when,
+                    12.5,
+                    Weight::Medium,
+                    theme.text,
+                );
+                let size_label = quark::disk::format_bytes(entry.size);
+                ui.text_right(
+                    Rect::new(rect.right() - 260.0, rect.y, 140.0, rect.h),
+                    0.0,
+                    &size_label,
+                    12.0,
+                    Weight::Regular,
+                    theme.text_dim,
+                );
+                if ui.button_enabled(
+                    &format!("detail.saves.restore.{index}"),
+                    Rect::new(rect.right() - 108.0, rect.y + 8.0, 96.0, 32.0),
+                    tr("saves.restore"),
+                    ButtonStyle::Secondary,
+                    !snap.backups_loading,
+                ) {
+                    app.request_confirm(ConfirmState {
+                        title: tr("saves.restoreTitle").to_string(),
+                        body: tr("saves.restoreConfirm").to_string(),
+                        confirm_label: tr("saves.restore").to_string(),
+                        danger: true,
+                        action: ConfirmAction::RestoreBackup {
+                            game_id: game.id.clone(),
+                            backup_id: entry.id.clone(),
+                        },
+                    });
+                }
             }
+        }
+    }
+    ui.end_scroll(area, content_h, app.scroll_detail);
+}
+
+fn tab_media(ui: &mut Ui, app: &mut App, _game: &Game, area: Rect) {
+    let theme = ui.theme.clone();
+    let Some(detail) = app.detail.as_ref() else {
+        return;
+    };
+    let media = detail.media.clone();
+    let loading = detail.media_loading;
+    let mut scroll = app.scroll_detail;
+    let x = area.x;
+    let w = area.w;
+    let cols = ((w / 260.0).floor() as usize).max(1);
+    let gap = 12.0;
+    let cell_w = (w - gap * (cols as f32 - 1.0)) / cols as f32;
+    let cell_h = cell_w * 9.0 / 16.0;
+    let mut content_h = area.h.max(240.0);
+    if let Some(Ok(data)) = &media {
+        let shots_rows = data.screenshots.len().div_ceil(cols);
+        content_h = 60.0
+            + data.trailers.len() as f32 * 190.0
+            + if data.screenshots.is_empty() {
+                0.0
+            } else {
+                36.0 + shots_rows as f32 * (cell_h + gap)
+            }
+            + 36.0;
+        content_h = content_h.max(area.h);
+    }
+    let top = ui.begin_scroll("detail.media", area, content_h, &mut scroll);
+    app.scroll_detail = scroll;
+    let mut y = top + 6.0;
+    if loading {
+        ui.spinner(Rect::new(x, y + 4.0, 22.0, 22.0), theme.accent);
+        ui.text(
+            tr("log.loading"),
+            x + 30.0,
+            y + 7.0,
+            13.0,
+            Weight::Regular,
+            theme.text_faint,
+        );
+        ui.end_scroll(area, content_h, app.scroll_detail);
+        return;
+    }
+    match media {
+        None => {
+            ui.text(
+                tr("x.noMedia"),
+                x,
+                y,
+                13.0,
+                Weight::Regular,
+                theme.text_faint,
+            );
+        }
+        Some(Err(error)) => {
+            let message = format!("{} : {error}", tr("toast.error"));
+            ui.text(&message, x, y, 13.0, Weight::Regular, theme.text_faint);
+        }
+        Some(Ok(data)) => {
+            if data.trailers.is_empty() && data.screenshots.is_empty() {
+                ui.text(
+                    tr("x.noMedia"),
+                    x,
+                    y,
+                    13.0,
+                    Weight::Regular,
+                    theme.text_faint,
+                );
+            }
+            for (index, trailer) in data.trailers.iter().enumerate() {
+                let card = Rect::new(x, y, w, 178.0);
+                ui.canvas.fill_round_rect(card, 14.0, theme.surface);
+                let poster = Rect::new(card.x + 10.0, card.y + 10.0, 280.0, 158.0);
+                let source = if app.demo || trailer.thumbnail.trim().is_empty() {
+                    None
+                } else {
+                    Some(trailer.thumbnail.as_str())
+                };
+                ui.art(
+                    poster,
+                    10.0,
+                    source,
+                    &trailer.title,
+                    crate::images::ArtVariant::Tile,
+                );
+                let tx = poster.right() + 18.0;
+                let tw = (card.right() - 18.0 - tx).max(120.0);
+                ui.text_ellipsis(
+                    Rect::new(tx, card.y + 20.0, tw, 22.0),
+                    0.0,
+                    &trailer.title,
+                    15.0,
+                    Weight::Bold,
+                    theme.text,
+                );
+                ui.text(
+                    tr("x.trailer"),
+                    tx,
+                    card.y + 48.0,
+                    11.5,
+                    Weight::Regular,
+                    theme.text_faint,
+                );
+                ui.paragraph(
+                    tr("x.trailerUnavailable"),
+                    tx,
+                    card.y + 70.0,
+                    tw,
+                    11.5,
+                    Weight::Regular,
+                    theme.text_faint,
+                    16.0,
+                    2,
+                );
+                let id = format!("media.trailer.{index}");
+                if ui.button(
+                    &id,
+                    Rect::new(tx, card.bottom() - 52.0, 190.0, 36.0),
+                    tr("media.watch"),
+                    ButtonStyle::Secondary,
+                ) {
+                    app.open_link(&trailer.page);
+                }
+                y += 190.0;
+            }
+            if !data.screenshots.is_empty() {
+                y += 6.0;
+                ui.text(tr("x.shots"), x, y, 15.0, Weight::Bold, theme.text);
+                y += 30.0;
+                for (index, shot) in data.screenshots.iter().enumerate() {
+                    let col = index % cols;
+                    let row = index / cols;
+                    let rect = Rect::new(
+                        x + col as f32 * (cell_w + gap),
+                        y + row as f32 * (cell_h + gap),
+                        cell_w,
+                        cell_h,
+                    );
+                    let source = if app.demo || shot.thumbnail.trim().is_empty() {
+                        None
+                    } else {
+                        Some(shot.thumbnail.as_str())
+                    };
+                    ui.art(
+                        rect,
+                        10.0,
+                        source,
+                        &data.source,
+                        crate::images::ArtVariant::Tile,
+                    );
+                    let id = format!("media.shot.{index}");
+                    if ui.click_region(&id, rect) {
+                        app.open_link(&shot.full);
+                    }
+                }
+                y += data.screenshots.len().div_ceil(cols) as f32 * (cell_h + gap) + 4.0;
+            }
+            if let Some(attribution) = &data.attribution {
+                let mut line = attribution.clone();
+                if let Some(url) = &data.attribution_url {
+                    line.push_str(&format!(" · {url}"));
+                }
+                ui.text_ellipsis(
+                    Rect::new(x, y + 4.0, w, 18.0),
+                    0.0,
+                    &line,
+                    11.5,
+                    Weight::Regular,
+                    theme.text_faint,
+                );
+            }
+            let _ = &data.source;
         }
     }
     ui.end_scroll(area, content_h, app.scroll_detail);

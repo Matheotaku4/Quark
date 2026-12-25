@@ -81,6 +81,8 @@ pub enum ButtonStyle {
     Secondary,
     Ghost,
     Danger,
+    /// Action principale claire : fond texte, texte fond, gras (`.btn` Tauri).
+    Light,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -634,18 +636,45 @@ impl Ui {
                 };
                 (bg, fg, bg)
             }
+            ButtonStyle::Light => {
+                let bg = if !enabled {
+                    theme.surface.mix(theme.text, 0.22)
+                } else if held {
+                    theme.text.darken(0.14)
+                } else if hovered {
+                    theme.text.darken(0.07)
+                } else {
+                    theme.text
+                };
+                let fg = if enabled {
+                    theme.on_color(theme.text)
+                } else {
+                    theme.text_dim
+                };
+                (bg, fg, bg)
+            }
         };
         if bg.a > 0 {
             self.canvas.fill_round_rect(rect, 10.0, bg);
         }
-        if border.a > 0 && style != ButtonStyle::Primary && style != ButtonStyle::Danger {
+        if border.a > 0
+            && !matches!(
+                style,
+                ButtonStyle::Primary | ButtonStyle::Danger | ButtonStyle::Light
+            )
+        {
             self.canvas.stroke_round_rect(rect, 10.0, 1.0, border);
         }
+        let weight = if style == ButtonStyle::Light {
+            Weight::Bold
+        } else {
+            Weight::Medium
+        };
         let label = self
             .text
-            .ellipsize(label, (rect.w - 20.0).max(0.0), 14.0, Weight::Medium);
+            .ellipsize(label, (rect.w - 20.0).max(0.0), 14.0, weight);
         self.text
-            .draw_centered(&mut self.canvas, &label, rect, 14.0, Weight::Medium, fg);
+            .draw_centered(&mut self.canvas, &label, rect, 14.0, weight, fg);
         if hovered && enabled {
             self.cursor = Cursor::Pointer;
         }
@@ -740,15 +769,42 @@ impl Ui {
                 };
                 (bg, theme.text, Color::TRANSPARENT)
             }
+            ButtonStyle::Light => {
+                let bg = if !enabled {
+                    theme.surface.mix(theme.text, 0.22)
+                } else if held {
+                    theme.text.darken(0.14)
+                } else if hovered {
+                    theme.text.darken(0.07)
+                } else {
+                    theme.text
+                };
+                let fg = if enabled {
+                    theme.on_color(theme.text)
+                } else {
+                    theme.text_dim
+                };
+                (bg, fg, bg)
+            }
         };
         if bg.a > 0 {
             self.canvas.fill_round_rect(rect, 10.0, bg);
         }
-        if border.a > 0 && !matches!(style, ButtonStyle::Primary | ButtonStyle::Danger) {
+        if border.a > 0
+            && !matches!(
+                style,
+                ButtonStyle::Primary | ButtonStyle::Danger | ButtonStyle::Light
+            )
+        {
             self.canvas.stroke_round_rect(rect, 10.0, 1.0, border);
         }
+        let weight = if style == ButtonStyle::Light {
+            Weight::Bold
+        } else {
+            Weight::Medium
+        };
         let icon_size = 17.0;
-        let text_width = self.text.measure(label, 14.0, Weight::Medium);
+        let text_width = self.text.measure(label, 14.0, weight);
         let gap = 8.0;
         let total = icon_size + gap + text_width;
         let start = rect.x + ((rect.w - total) * 0.5).max(10.0);
@@ -769,7 +825,7 @@ impl Ui {
             Rect::new(start + icon_size + gap - 4.0, rect.y, rect.w, rect.h),
             0.0,
             14.0,
-            Weight::Medium,
+            weight,
             fg,
         );
         if hovered && enabled {
@@ -927,62 +983,6 @@ impl Ui {
         } else {
             false
         }
-    }
-
-    /// Contrôle segmenté : renvoie l'index choisi si l'utilisateur change de
-    /// segment. `selected` est l'index actif (ou `None`).
-    pub fn segmented(
-        &mut self,
-        id: &str,
-        rect: Rect,
-        labels: &[&str],
-        selected: Option<usize>,
-    ) -> Option<usize> {
-        if labels.is_empty() {
-            return None;
-        }
-        let theme = self.theme.clone();
-        self.canvas.fill_round_rect(rect, 11.0, theme.panel);
-        self.canvas.stroke_round_rect(rect, 11.0, 1.0, theme.border);
-        let count = labels.len() as f32;
-        let width = rect.w / count;
-        let mut changed = None;
-        for (index, label) in labels.iter().enumerate() {
-            let item = Rect::new(rect.x + index as f32 * width, rect.y, width, rect.h).inset(3.0);
-            let item_id = format!("{id}:{index}");
-            let (hovered, clicked, _) = self.widget_response(&item_id, item, true);
-            let active = selected == Some(index);
-            if active {
-                self.canvas
-                    .fill_round_rect(item, 8.0, theme.surface_hover.mix(theme.accent, 0.12));
-            } else if hovered {
-                self.canvas.fill_round_rect(item, 8.0, theme.surface);
-            }
-            let color = if active || hovered {
-                theme.text
-            } else {
-                theme.text_dim
-            };
-            self.text.draw_centered(
-                &mut self.canvas,
-                label,
-                item,
-                13.0,
-                if active {
-                    Weight::Medium
-                } else {
-                    Weight::Regular
-                },
-                color,
-            );
-            if hovered {
-                self.cursor = Cursor::Pointer;
-            }
-            if clicked && !active {
-                changed = Some(index);
-            }
-        }
-        changed
     }
 
     pub fn slider(

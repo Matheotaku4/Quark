@@ -1,16 +1,24 @@
 //! État de l'application et actions (hors rendu des vues).
 
 use crate::backend::{self, BackendEvent, Jobs, ModAction, SessionHandle};
+use crate::extra_catalog;
+use crate::extra_cloud;
+use crate::extra_maintenance;
+use crate::extra_metadata;
+use crate::extra_providers;
 use crate::fixtures;
 use crate::i18n::{self, tf, tr};
 use crate::shots::Shot;
 use crate::theme::Theme;
-use quark::config::{self, AssetKind, Game, GameStatus, Library, ProtonMode, UiLanguage};
+use quark::config::{
+    self, AssetKind, DetailTab, Game, GameStatus, HomeSort, Library, ProtonMode, UiLanguage,
+};
 use quark::diagnostics::DoctorReport;
 use quark::disk::DiskReport;
 use quark::ludusavi::BackupEntry;
 use quark::maintenance::Check;
 use quark::news::NewsItem;
+use quark::profile::ImportCategories;
 use quark::proton;
 use quark::proton_manager::{ChannelStatus, InstallProgress};
 use quark::providers::{
@@ -19,7 +27,7 @@ use quark::providers::{
     tools as provider_tools,
 };
 use quark::steam_store::{StoreItem, StoreSnapshot};
-use quark::{session, steamlib, update};
+use quark::{recomp, session, steamlib, sysdeps, update, winetricks};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -77,8 +85,8 @@ pub enum SettingsTab {
 impl SettingsTab {
     pub const ALL: [SettingsTab; 10] = [
         SettingsTab::General,
-        SettingsTab::Defaults,
         SettingsTab::InGame,
+        SettingsTab::Defaults,
         SettingsTab::Artwork,
         SettingsTab::Saves,
         SettingsTab::Stores,
@@ -107,6 +115,7 @@ impl SettingsTab {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GameTab {
     Overview,
+    Media,
     Activity,
     Notes,
     Launch,
@@ -119,8 +128,9 @@ pub enum GameTab {
 }
 
 impl GameTab {
-    pub const ALL: [GameTab; 10] = [
+    pub const ALL: [GameTab; 11] = [
         GameTab::Overview,
+        GameTab::Media,
         GameTab::Activity,
         GameTab::Notes,
         GameTab::Launch,
@@ -135,6 +145,7 @@ impl GameTab {
     pub fn label(self) -> &'static str {
         tr(match self {
             GameTab::Overview => "tab.overview",
+            GameTab::Media => "tab.media",
             GameTab::Activity => "tab.activity",
             GameTab::Notes => "tab.notes",
             GameTab::Launch => "tab.launch",
@@ -226,6 +237,83 @@ pub enum MyGamesFilter {
     Missing,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum MyGamesSort {
+    #[default]
+    Title,
+    Installed,
+    Synced,
+}
+
+/// Onglets de fiche visibles pour un jeu, dans l'ordre de l'application.
+pub fn visible_game_tabs(game: &Game) -> Vec<GameTab> {
+    if game.tabs.is_empty() {
+        return GameTab::ALL.to_vec();
+    }
+    let tabs: Vec<GameTab> = GameTab::ALL
+        .into_iter()
+        .filter(|tab| match detail_tab_for_game_tab(*tab) {
+            Some(detail) => game.tabs.contains(&detail),
+            // L'onglet Sauvegardes n'a pas d'équivalent dans les onglets par défaut.
+            None => true,
+        })
+        .collect();
+    if tabs.is_empty() {
+        GameTab::ALL.to_vec()
+    } else {
+        tabs
+    }
+}
+
+/// Onglet de fiche natif correspondant à un onglet par défaut de configuration.
+pub fn game_tab_from_detail(tab: DetailTab) -> GameTab {
+    match tab {
+        DetailTab::Media => GameTab::Media,
+        DetailTab::Notes => GameTab::Notes,
+        DetailTab::Launch => GameTab::Launch,
+        DetailTab::Log => GameTab::Log,
+        DetailTab::News => GameTab::News,
+        DetailTab::History => GameTab::Activity,
+        DetailTab::Screenshots => GameTab::Shots,
+        DetailTab::Achievements => GameTab::Achievements,
+        DetailTab::Mods => GameTab::Mods,
+        _ => GameTab::Overview,
+    }
+}
+
+/// Onglet par défaut correspondant à un onglet de fiche natif.
+pub fn detail_tab_for_game_tab(tab: GameTab) -> Option<DetailTab> {
+    match tab {
+        GameTab::Overview => Some(DetailTab::Overview),
+        GameTab::Media => Some(DetailTab::Media),
+        GameTab::Activity => Some(DetailTab::History),
+        GameTab::Notes => Some(DetailTab::Notes),
+        GameTab::Launch => Some(DetailTab::Launch),
+        GameTab::Log => Some(DetailTab::Log),
+        GameTab::News => Some(DetailTab::News),
+        GameTab::Saves => None,
+        GameTab::Achievements => Some(DetailTab::Achievements),
+        GameTab::Shots => Some(DetailTab::Screenshots),
+        GameTab::Mods => Some(DetailTab::Mods),
+    }
+}
+
+/// Clé de traduction du libellé d'un onglet par défaut.
+pub fn detail_tab_label_key(tab: DetailTab) -> &'static str {
+    match tab {
+        DetailTab::Overview => "tab.overview",
+        DetailTab::Media => "x.media",
+        DetailTab::Screenshots => "x.shots",
+        DetailTab::Achievements => "x.ach",
+        DetailTab::News => "news.title",
+        DetailTab::History => "x.hist",
+        DetailTab::Notes => "tab.notes",
+        DetailTab::Launch => "tab.launch",
+        DetailTab::Log => "tab.log",
+        DetailTab::Mods => "x.mods",
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Modales et formulaires
 // ---------------------------------------------------------------------------
@@ -235,6 +323,11 @@ pub struct AddGameForm {
     pub exe: String,
     pub args: String,
     pub error: Option<String>,
+    pub steam_hits: Option<Result<Vec<extra_metadata::SteamHitItem>, String>>,
+    pub steam_loading: bool,
+    pub selected_app: Option<u32>,
+    pub steam_preview: Option<Result<extra_metadata::SteamPreviewData, String>>,
+    pub preview_loading: bool,
 }
 
 pub struct EditGameForm {
@@ -265,6 +358,19 @@ pub struct EditGameForm {
     pub thunderstore: String,
     pub gamebanana: String,
     pub nexus: String,
+    pub umu_game_id: String,
+    pub gamescope_fsr: bool,
+    pub gamescope_hdr: bool,
+    pub gamescope_vrr: bool,
+    pub gamescope_fps: String,
+    pub wine_sync: String,
+    pub env: Vec<quark::config::EnvVar>,
+    pub dll_source: String,
+    pub steam_app_id: String,
+    pub rawg_id: String,
+    pub igdb_id: String,
+    pub sgdb_id: String,
+    pub tabs: Vec<DetailTab>,
     pub error: Option<String>,
 }
 
@@ -306,12 +412,55 @@ impl ProtonEdit {
     }
 }
 
+/// Valeur de formulaire de la synchronisation Wine d'un jeu.
+fn wine_sync_value(sync: quark::config::WineSync) -> String {
+    if sync.esync {
+        "esync".to_string()
+    } else if sync.fsync {
+        "fsync".to_string()
+    } else if sync.ntsync {
+        "ntsync".to_string()
+    } else {
+        "auto".to_string()
+    }
+}
+
+/// Synchronisation Wine choisie dans le formulaire d'édition.
+fn parse_wine_sync(value: &str) -> quark::config::WineSync {
+    match value {
+        "esync" => quark::config::WineSync::esync(),
+        "fsync" => quark::config::WineSync::fsync(),
+        "ntsync" => quark::config::WineSync::ntsync(),
+        _ => quark::config::WineSync::none(),
+    }
+}
+
+/// Identifiant numérique facultatif du formulaire d'édition.
+fn parse_optional_id<T: std::str::FromStr>(value: &str) -> Result<Option<T>, ()> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    trimmed.parse::<T>().map(Some).map_err(|_| ())
+}
+
+#[derive(Clone)]
 pub enum PickTarget {
     AddExe,
     EditExe,
     EditPrefix,
+    EditDllSource,
     SettingsSaveRoot,
+    SettingsAutoBackupDir,
     ProfileImport,
+    ScanFolder,
+    Installer,
+    ProfileExport,
+    MigrationExport,
+    MigrationImport,
+    ExtensionFile,
+    InstallerExe(String),
+    LudusaviExportDir,
 }
 
 pub enum PickPurpose {
@@ -345,14 +494,39 @@ pub struct ConfirmState {
     pub action: ConfirmAction,
 }
 
+#[allow(dead_code)]
 pub enum ConfirmAction {
     RemoveGame(String),
+    RemoveGameFolder(String),
+    RemoveMissingGames(Vec<String>),
     StopGame(String),
     RemoveProvider(ProviderGameKey),
-    ProtonRemove { channel: String, label: String },
-    RestoreBackup { game_id: String, backup_id: String },
+    UninstallProvider(ProviderGameKey),
+    UninstallProviders(Vec<ProviderGameKey>),
+    MergeDuplicates {
+        keep: String,
+        remove: String,
+    },
+    ProtonRemove {
+        channel: String,
+        label: String,
+    },
+    RestoreBackup {
+        game_id: String,
+        backup_id: String,
+    },
+    RestoreCloudSnapshot {
+        game_id: String,
+        snapshot_id: String,
+    },
     DisconnectProvider(Provider),
-    UninstallMod { game_id: String, mod_id: String },
+    UninstallMod {
+        game_id: String,
+        mod_id: String,
+    },
+    ImportMigrationBundle,
+    RemoveOrphanPrefix(String),
+    ClearGameCache(String),
 }
 
 /// Formulaire de connexion à une boutique (code d'autorisation ou clé API).
@@ -374,6 +548,121 @@ pub struct LaunchHelpState {
     pub message: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StoreTab {
+    Steam,
+    Recomp,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExportKind {
+    Profile,
+    Migration,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MetadataSearchKind {
+    Steam,
+    Rawg,
+}
+
+pub struct ProviderInstallState {
+    pub key: ProviderGameKey,
+    pub title: String,
+    pub update: bool,
+    pub destination: String,
+    pub language: String,
+    pub info: Option<Result<extra_providers::ProviderInstallInfo, String>>,
+    pub info_loading: bool,
+    /// `None` = sélection par défaut (tous les DLC d'un nouveau jeu).
+    pub dlcs: Option<HashSet<String>>,
+}
+
+pub struct CloudConflictState {
+    pub game_id: String,
+    pub job: extra_cloud::CloudJob,
+    pub message: String,
+}
+
+pub struct ArtworkCandidatesState {
+    pub game_id: String,
+    pub request_id: u64,
+    pub query: String,
+    pub loading: bool,
+    pub result: Option<Result<extra_metadata::ArtworkCandidates, String>>,
+    pub kind: Option<AssetKind>,
+}
+
+pub struct ScanState {
+    pub folder: String,
+    pub loading: bool,
+    pub result: Option<Result<extra_catalog::ScanOutcome, String>>,
+    pub chosen: HashSet<String>,
+}
+
+pub struct SiteSearchState {
+    pub query: String,
+    pub loading: bool,
+    pub result: Option<extra_catalog::SiteSearchOutcome>,
+    pub filter: Option<String>,
+}
+
+pub struct ProfileImportState {
+    pub path: PathBuf,
+    pub preview: Result<quark::profile::ProfilePreview, String>,
+    pub categories: ImportCategories,
+    pub replace: bool,
+    pub busy: bool,
+}
+
+pub struct ExportPathState {
+    pub kind: ExportKind,
+    pub value: String,
+    pub error: Option<String>,
+}
+
+pub struct MetadataSearchState {
+    pub game_id: String,
+    pub kind: MetadataSearchKind,
+    pub query: String,
+    pub loading: bool,
+    pub steam: Option<Result<Vec<extra_metadata::SteamHitItem>, String>>,
+    pub rawg: Option<Result<Vec<extra_metadata::RawgHitItem>, String>>,
+}
+
+pub struct InstallerState {
+    pub game_id: String,
+    pub title: String,
+    pub path: String,
+    pub running: bool,
+    pub result: Option<Result<extra_catalog::InstallerResult, String>>,
+}
+
+pub struct TextLogState {
+    pub title: String,
+    pub text: String,
+}
+
+pub struct OnboardingState {
+    pub language: UiLanguage,
+    pub theme: String,
+    pub start_page: quark::config::StartPage,
+    pub install_dir: String,
+    pub save_root: String,
+    pub auto_update: bool,
+}
+
+pub struct SavePathState {
+    pub game_id: String,
+    pub name: String,
+    pub current: Option<String>,
+    pub candidates: Vec<(String, String)>,
+    pub input: String,
+    pub message: Option<String>,
+    pub prefix_missing: bool,
+}
+
+#[allow(dead_code, clippy::large_enum_variant)]
 pub enum Modal {
     Add(AddGameForm),
     Edit(Box<EditGameForm>),
@@ -382,6 +671,21 @@ pub enum Modal {
     Wrapped(WrappedState),
     LaunchHelp(LaunchHelpState),
     ProviderLogin(ProviderLoginForm),
+    ProviderMenu(ProviderGameKey),
+    ProviderInstall(Box<ProviderInstallState>),
+    CloudConflict(CloudConflictState),
+    ArtworkCandidates(Box<ArtworkCandidatesState>),
+    Scan(ScanState),
+    SiteSearch(SiteSearchState),
+    ProfileImport(ProfileImportState),
+    ExportPath(ExportPathState),
+    MetadataSearch(Box<MetadataSearchState>),
+    Installer(InstallerState),
+    TextLog(TextLogState),
+    Onboarding(OnboardingState),
+    BackupPicker(PickTarget),
+    SavePath(SavePathState),
+    WebSearch(SiteSearchState),
 }
 
 // ---------------------------------------------------------------------------
@@ -413,6 +717,27 @@ pub struct DetailState {
     pub shots_capturing: bool,
     pub mod_updates: Option<Result<quark::mods::ModUpdateReport, String>>,
     pub mod_updates_loading: bool,
+    pub media: Option<Result<extra_metadata::MediaData, String>>,
+    pub media_loading: bool,
+    pub hltb: Option<extra_metadata::HltbData>,
+    pub hltb_done: bool,
+    pub protondb: Option<extra_metadata::ProtonDbData>,
+    pub protondb_done: bool,
+    pub store_playtime: Option<u64>,
+    pub store_playtime_done: bool,
+    pub reco: Option<Vec<extra_metadata::RecoItem>>,
+    pub reco_done: bool,
+    pub extmeta: Option<Vec<extra_metadata::ProviderResult>>,
+    pub extmeta_done: bool,
+    pub extmeta_loading: bool,
+    pub cloud_journal: Option<Vec<quark::providers::cloud_saves::JournalEntry>>,
+    pub cloud_snapshots: Option<Vec<quark::providers::cloud_saves::SaveSnapshot>>,
+    pub cloud_busy: bool,
+    pub dlls: Option<Result<Vec<extra_maintenance::DllCandidate>, String>>,
+    pub dlls_loading: bool,
+    pub winetricks_out: Option<Result<String, String>>,
+    pub winetricks_busy: bool,
+    pub meta_refreshing: bool,
 }
 
 impl DetailState {
@@ -442,6 +767,27 @@ impl DetailState {
             shots_capturing: false,
             mod_updates: None,
             mod_updates_loading: false,
+            media: None,
+            media_loading: false,
+            hltb: None,
+            hltb_done: false,
+            protondb: None,
+            protondb_done: false,
+            store_playtime: None,
+            store_playtime_done: false,
+            reco: None,
+            reco_done: false,
+            extmeta: None,
+            extmeta_done: false,
+            extmeta_loading: false,
+            cloud_journal: None,
+            cloud_snapshots: None,
+            cloud_busy: false,
+            dlls: None,
+            dlls_loading: false,
+            winetricks_out: None,
+            winetricks_busy: false,
+            meta_refreshing: false,
         }
     }
 }
@@ -542,6 +888,10 @@ pub struct App {
 
     // Mes jeux
     pub mygames_filter: MyGamesFilter,
+    pub mygames_query: String,
+    /// Bits 0..=2 : Epic, GOG, itch.io (0 = tous les fournisseurs).
+    pub mygames_providers: u8,
+    pub mygames_sort: MyGamesSort,
     pub scroll_mygames: f32,
     pub sync_pending: usize,
     pub sync_errors: Vec<String>,
@@ -579,6 +929,69 @@ pub struct App {
     pub extension_cache: quark::extensions::ExtensionCache,
     pub extension_url: String,
     pub extension_busy: bool,
+
+    // Fournisseurs : installation, mises à jour, files, couvertures, overlay
+    pub provider_progress: HashMap<String, extra_providers::ProviderInstallProgress>,
+    pub provider_updates: HashMap<String, extra_providers::ProviderUpdate>,
+    pub provider_active: String,
+    pub provider_queue: Vec<extra_providers::ProviderInstallRequest>,
+    pub provider_queue_paused: bool,
+    pub provider_queue_open: bool,
+    pub provider_covers_asked: HashSet<String>,
+    pub provider_covers_busy: bool,
+    pub provider_updates_checked: bool,
+    pub overlay_status: Option<extra_providers::EpicOverlayStatus>,
+    pub overlay_loading: bool,
+    pub overlay_busy: bool,
+    pub provider_creds_testing: bool,
+    pub provider_test_result: Option<Result<String, String>>,
+
+    // Cloud des sauvegardes
+    pub cloud_jobs: HashMap<String, extra_cloud::CloudJob>,
+    pub conflict_job: Option<extra_cloud::CloudJob>,
+    pub conflict_game: Option<String>,
+    pub conflict_message: String,
+
+    // Métadonnées, médias, illustrations
+    pub artwork_seq: u64,
+
+    // Entretien, sauvegardes planifiées, santé, profil
+    pub health: Option<extra_maintenance::HealthReport>,
+    pub health_loading: bool,
+    pub sysdeps: Option<Result<sysdeps::SystemDepsReport, String>>,
+    pub sysdeps_loading: bool,
+    pub maintenance: Option<Result<extra_maintenance::MaintenanceReportVm, String>>,
+    pub maintenance_loading: bool,
+    pub duplicates: Option<Vec<extra_maintenance::DuplicateGroupVm>>,
+    pub duplicate_choice: HashMap<usize, String>,
+    pub backup_busy: bool,
+    pub backup_last_check: Option<Instant>,
+    pub restore_game_id: String,
+    pub restore_export_id: Option<String>,
+    pub restore_backups: Option<Result<Vec<BackupEntry>, String>>,
+    pub restore_preview: Option<Result<String, String>>,
+    pub restore_busy: bool,
+    pub winetricks_status: Option<winetricks::Status>,
+    pub winetricks_status_loading: bool,
+    pub profile_preview_pending: bool,
+
+    // Catalogue : analyse, sites, Recomp, installateur
+    pub store_tab: StoreTab,
+    pub recomp: Option<Result<recomp::Snapshot, String>>,
+    pub recomp_loading: bool,
+    pub recomp_loaded: bool,
+    pub recomp_query: String,
+    pub recomp_linux: bool,
+    pub recomp_installing: Option<String>,
+    pub recomp_install_status: Option<(String, u64, u64)>,
+    pub recomp_error: Option<String>,
+    pub installer_result: Option<Result<extra_catalog::InstallerResult, String>>,
+
+    // Capture, mode console, onboarding, journal de débogage
+    pub onboarding_pending: bool,
+    pub whats_new_pending: bool,
+    pub console_mode: bool,
+    pub debug_errors: Vec<String>,
 }
 
 impl App {
@@ -643,6 +1056,9 @@ impl App {
             store_results: None,
             scroll_store: 0.0,
             mygames_filter: MyGamesFilter::All,
+            mygames_query: String::new(),
+            mygames_providers: 0,
+            mygames_sort: MyGamesSort::Title,
             scroll_mygames: 0.0,
             sync_pending: 0,
             sync_errors: Vec::new(),
@@ -670,6 +1086,57 @@ impl App {
             extension_cache,
             extension_url: String::new(),
             extension_busy: false,
+            provider_progress: HashMap::new(),
+            provider_updates: HashMap::new(),
+            provider_active: String::new(),
+            provider_queue: Vec::new(),
+            provider_queue_paused: false,
+            provider_queue_open: false,
+            provider_covers_asked: HashSet::new(),
+            provider_covers_busy: false,
+            provider_updates_checked: false,
+            overlay_status: None,
+            overlay_loading: false,
+            overlay_busy: false,
+            provider_creds_testing: false,
+            provider_test_result: None,
+            cloud_jobs: HashMap::new(),
+            conflict_job: None,
+            conflict_game: None,
+            conflict_message: String::new(),
+            artwork_seq: 0,
+            health: None,
+            health_loading: false,
+            sysdeps: None,
+            sysdeps_loading: false,
+            maintenance: None,
+            maintenance_loading: false,
+            duplicates: None,
+            duplicate_choice: HashMap::new(),
+            backup_busy: false,
+            backup_last_check: None,
+            restore_game_id: String::new(),
+            restore_export_id: None,
+            restore_backups: None,
+            restore_preview: None,
+            restore_busy: false,
+            winetricks_status: None,
+            winetricks_status_loading: false,
+            profile_preview_pending: false,
+            store_tab: StoreTab::Steam,
+            recomp: None,
+            recomp_loading: false,
+            recomp_loaded: false,
+            recomp_query: String::new(),
+            recomp_linux: false,
+            recomp_installing: None,
+            recomp_install_status: None,
+            recomp_error: None,
+            installer_result: None,
+            onboarding_pending: false,
+            whats_new_pending: false,
+            console_mode: false,
+            debug_errors: Vec::new(),
         };
         if demo && app.library.load_error.is_none() {
             // La démo n'écrit rien : rien à sauvegarder.
@@ -683,6 +1150,17 @@ impl App {
                 let _ = app.save_now();
             }
         }
+        if !demo {
+            let version = env!("CARGO_PKG_VERSION");
+            if !app.library.settings.onboarding_done && app.library.load_error.is_none() {
+                app.onboarding_pending = true;
+            } else if !app.library.settings.last_seen_version.is_empty()
+                && app.library.settings.last_seen_version != version
+            {
+                app.whats_new_pending = true;
+            }
+        }
+        app.startup_dialogs();
         app
     }
 
@@ -763,11 +1241,24 @@ impl App {
     }
 
     pub fn toast(&mut self, message: impl Into<String>, error: bool) {
+        let message = message.into();
+        if error {
+            if self.debug_errors.len() >= 200 {
+                let excess = self.debug_errors.len() - 199;
+                self.debug_errors.drain(0..excess);
+            }
+            self.debug_errors
+                .push(format!("[{}] {}", date_label(config::now_ts()), message));
+        }
+        self.toast_inner(message, error);
+    }
+
+    fn toast_inner(&mut self, message: String, error: bool) {
         let id = self.next_toast_id;
         self.next_toast_id += 1;
         self.toasts.push(Toast {
             id,
-            message: message.into(),
+            message,
             error,
             at: Instant::now(),
         });
@@ -846,6 +1337,24 @@ impl App {
         self.ensure_settings_tab();
     }
 
+    /// Ouvre un lien hors de l'application ; en démo, affiche seulement un message.
+    pub fn open_link(&mut self, url: &str) {
+        if self.demo {
+            self.toast(tr("toast.demoDisabled"), false);
+            return;
+        }
+        open_external(url);
+    }
+
+    /// Ouvre un dossier dans le gestionnaire de fichiers ; bloqué en démo.
+    pub fn open_folder(&mut self, path: &Path) {
+        if self.demo {
+            self.toast(tr("toast.demoDisabled"), false);
+            return;
+        }
+        open_folder_path(path);
+    }
+
     pub fn set_settings_tab(&mut self, tab: SettingsTab) {
         if self.settings_tab != tab {
             self.settings_tab = tab;
@@ -873,7 +1382,9 @@ impl App {
     pub fn ensure_store(&mut self) {
         if self.store.is_none() && !self.store_loading && !self.store_refreshing {
             self.store_loading = true;
-            self.jobs.store_load();
+            let language = self.library.settings.language.clone();
+            let country = self.library.settings.country.clone();
+            self.jobs.store_load(language, country);
         }
     }
 
@@ -882,7 +1393,9 @@ impl App {
             return;
         }
         self.store_refreshing = true;
-        self.jobs.store_refresh();
+        let language = self.library.settings.language.clone();
+        let country = self.library.settings.country.clone();
+        self.jobs.store_refresh(language, country);
     }
 
     pub fn ensure_proton(&mut self) {
@@ -951,16 +1464,21 @@ impl App {
         let from = self.view;
         self.detail = Some(DetailState::new(game_id.to_string(), from));
         self.scroll_detail = 0.0;
+        let wanted = game_tab_from_detail(self.library.settings.detail_tab);
+        let visible = self
+            .library
+            .get(game_id)
+            .map(visible_game_tabs)
+            .unwrap_or_else(|| GameTab::ALL.to_vec());
         let detail = self.detail.as_mut().expect("détail");
-        detail.tab = match self.library.settings.detail_tab {
-            quark::config::DetailTab::Notes => GameTab::Notes,
-            quark::config::DetailTab::Launch => GameTab::Launch,
-            quark::config::DetailTab::Log => GameTab::Log,
-            quark::config::DetailTab::News => GameTab::News,
-            quark::config::DetailTab::History => GameTab::Activity,
-            _ => GameTab::Overview,
+        detail.tab = if visible.contains(&wanted) {
+            wanted
+        } else {
+            visible.first().copied().unwrap_or(GameTab::Overview)
         };
         self.load_detail_for_tab();
+        self.load_detail_metadata(game_id);
+        self.load_cloud_panels_if_available(game_id);
     }
 
     pub fn close_detail(&mut self) {
@@ -989,6 +1507,9 @@ impl App {
         let game_id = detail.game_id.clone();
         let tab = detail.tab;
         match tab {
+            GameTab::Media => {
+                self.ensure_media(&game_id);
+            }
             GameTab::News => {
                 if let Some(game) = self.library.get(&game_id).cloned()
                     && let Some(app_id) = game.steam_app_id
@@ -1294,100 +1815,11 @@ impl App {
     }
 
     pub fn extension_remove(&mut self, url: &str) {
-        let before = self.library.settings.extension_sources.len();
-        self.library
-            .settings
-            .extension_sources
-            .retain(|source| source != url);
-        if self.library.settings.extension_sources.len() != before {
-            self.mark_dirty();
-            let sources = self.library.settings.extension_sources.clone();
-            self.extension_cache = if self.demo {
-                quark::extensions::ExtensionCache::default()
-            } else {
-                quark::extensions::load_cache(&sources)
-            };
-            self.toast(tr("ext.removed"), false);
-        }
+        self.remove_extension(url);
     }
 
     pub fn extension_toggle_site(&mut self, uid: &str, enabled: bool) {
-        let disabled = &mut self.library.settings.disabled_sites;
-        if enabled {
-            disabled.retain(|site| site != uid);
-        } else if !disabled.iter().any(|site| site == uid) {
-            disabled.push(uid.to_string());
-        }
-        self.mark_dirty();
-    }
-
-    pub fn export_profile(&mut self) {
-        if self.demo {
-            self.toast(tr("toast.demoDisabled"), false);
-            return;
-        }
-        let directory = config::data_dir().join("profiles");
-        if let Err(error) = std::fs::create_dir_all(&directory) {
-            self.toast(format!("{} : {error}", tr("toast.error")), true);
-            return;
-        }
-        let path = directory.join(format!("quark-profile-{}.json", config::now_ts()));
-        let profile = quark::profile::Profile::from_library(&self.library);
-        match profile.write(&path) {
-            Ok(()) => {
-                let message = tf("profile.exported", &[("path", &path.display().to_string())]);
-                self.toast(message, false);
-            }
-            Err(error) => self.toast(format!("{} : {error}", tr("toast.error")), true),
-        }
-    }
-
-    pub fn open_profile_import_picker(&mut self) {
-        if self.demo {
-            self.toast(tr("toast.demoDisabled"), false);
-            return;
-        }
-        let directory = config::data_dir().join("profiles");
-        let _ = std::fs::create_dir_all(&directory);
-        let start = directory.is_dir().then_some(directory);
-        self.open_pick_file(PickPurpose::Exe(PickTarget::ProfileImport), start);
-    }
-
-    pub fn import_profile(&mut self, path: &Path) {
-        if self.demo {
-            self.toast(tr("toast.demoDisabled"), false);
-            return;
-        }
-        let profile = match quark::profile::Profile::load(path) {
-            Ok(profile) => profile,
-            Err(error) => {
-                self.toast(format!("{} : {error}", tr("toast.error")), true);
-                return;
-            }
-        };
-        let mut library = self.library.clone();
-        let report = match profile.apply(
-            &mut library,
-            quark::profile::ImportMode::Merge,
-            quark::profile::ImportCategories::default(),
-        ) {
-            Ok(report) => report,
-            Err(error) => {
-                self.toast(format!("{} : {error}", tr("toast.error")), true);
-                return;
-            }
-        };
-        let previous = std::mem::replace(&mut self.library, library);
-        i18n::set_language(self.library.settings.ui_language);
-        self.mark_dirty();
-        if let Err(error) = self.save_now() {
-            self.library = previous;
-            i18n::set_language(self.library.settings.ui_language);
-            self.toast(format!("{} : {error}", tr("toast.error")), true);
-            return;
-        }
-        let message = tf("profile.imported", &[("n", &report.matched.to_string())]);
-        self.toast(message, false);
+        self.toggle_extension_site(uid, enabled);
     }
 
     pub fn check_mod_updates(&mut self) {
@@ -1624,6 +2056,11 @@ impl App {
             exe: String::new(),
             args: self.library.settings.default_args.clone(),
             error: None,
+            steam_hits: None,
+            steam_loading: false,
+            selected_app: None,
+            steam_preview: None,
+            preview_loading: false,
         }));
     }
 
@@ -1665,6 +2102,44 @@ impl App {
             thunderstore: game.mod_sources.thunderstore.clone(),
             gamebanana: game.mod_sources.gamebanana.clone(),
             nexus: game.mod_sources.nexus.clone(),
+            umu_game_id: game.umu_game_id.clone(),
+            gamescope_fsr: game.launch.gamescope_fsr,
+            gamescope_hdr: game.launch.gamescope_hdr,
+            gamescope_vrr: game.launch.gamescope_vrr,
+            gamescope_fps: game.launch.gamescope_fps.to_string(),
+            wine_sync: wine_sync_value(game.launch.wine_sync),
+            env: game
+                .env
+                .iter()
+                .filter(|variable| {
+                    !variable
+                        .name
+                        .eq_ignore_ascii_case(config::DLL_OVERRIDES_VAR)
+                })
+                .cloned()
+                .collect(),
+            dll_source: game.dll_source.clone().unwrap_or_default(),
+            steam_app_id: game
+                .steam_app_id
+                .map(|value| value.to_string())
+                .unwrap_or_default(),
+            rawg_id: game
+                .rawg_id
+                .map(|value| value.to_string())
+                .unwrap_or_default(),
+            igdb_id: game
+                .igdb_id
+                .map(|value| value.to_string())
+                .unwrap_or_default(),
+            sgdb_id: game
+                .sgdb_id
+                .map(|value| value.to_string())
+                .unwrap_or_default(),
+            tabs: if game.tabs.is_empty() {
+                DetailTab::ALL.to_vec()
+            } else {
+                game.tabs.clone()
+            },
             error: None,
         };
         self.modal = Some(Modal::Edit(Box::new(form)));
@@ -1690,33 +2165,42 @@ impl App {
             return;
         }
         let settings = self.library.settings.clone();
-        let mut game = Game::new(name, exe);
+        let selected = form.selected_app;
+        let preview = form.steam_preview.clone();
+        let mut game = self.build_default_game(&name, &exe, &settings);
         game.args = args;
-        game.proton = settings
-            .default_proton
-            .clone()
-            .map(ProtonMode::Runtime)
-            .unwrap_or_default();
-        game.prefix = settings.default_prefix.clone();
-        game.anticheat = settings.default_anticheat;
-        game.launch = settings.default_launch.clone();
-        game.proton_log = settings.default_proton_log;
-        game.umu = settings.default_umu;
-        game.env = settings
-            .default_env
-            .iter()
-            .filter(|variable| variable.name != config::DLL_OVERRIDES_VAR)
-            .cloned()
-            .collect();
-        game.tabs = settings.default_tabs.clone();
-        game.refresh_inherited(&settings);
-        game.normalize_installations();
+        if let Some(app_id) = selected {
+            game.steam_app_id = Some(app_id);
+            if let Some(Ok(data)) = preview {
+                if game.developer.trim().is_empty() {
+                    game.developer = data.developer;
+                }
+                if game.released.trim().is_empty() {
+                    game.released = data.released;
+                }
+                if game.genres.is_empty() {
+                    game.genres = data.genres;
+                }
+                if game.description.trim().is_empty() {
+                    game.description = data.description;
+                }
+            }
+        }
         let id = game.id.clone();
-        self.library.games.push(game);
+        self.library.games.push(game.clone());
         self.modal = None;
         self.mark_dirty();
+        let _ = self.save_now();
         self.toast(tr("toast.added"), false);
         self.open_detail(&id);
+        if let Some(app_id) = selected {
+            self.jobs
+                .game_link_steam(id.clone(), game.clone(), app_id, settings.clone());
+        } else {
+            self.jobs
+                .artwork_fetch(id.clone(), game.clone(), settings.clone(), None);
+        }
+        self.jobs.resolve_game_ids(id, game, settings);
     }
 
     pub fn submit_edit(&mut self) {
@@ -1751,6 +2235,19 @@ impl App {
             thunderstore: form.thunderstore.clone(),
             gamebanana: form.gamebanana.clone(),
             nexus: form.nexus.clone(),
+            umu_game_id: form.umu_game_id.clone(),
+            gamescope_fsr: form.gamescope_fsr,
+            gamescope_hdr: form.gamescope_hdr,
+            gamescope_vrr: form.gamescope_vrr,
+            gamescope_fps: form.gamescope_fps.clone(),
+            wine_sync: form.wine_sync.clone(),
+            env: form.env.clone(),
+            dll_source: form.dll_source.clone(),
+            steam_app_id: form.steam_app_id.clone(),
+            rawg_id: form.rawg_id.clone(),
+            igdb_id: form.igdb_id.clone(),
+            sgdb_id: form.sgdb_id.clone(),
+            tabs: form.tabs.clone(),
             error: form.error.clone(),
         };
         if form_data.name.trim().is_empty() {
@@ -1759,11 +2256,48 @@ impl App {
             }
             return;
         }
+        let steam_app_id = match parse_optional_id::<u32>(&form_data.steam_app_id) {
+            Ok(value) => value.filter(|id| *id > 0),
+            Err(()) => {
+                if let Some(Modal::Edit(form)) = self.modal.as_mut() {
+                    form.error = Some(tr("edit.invalidId").to_string());
+                }
+                return;
+            }
+        };
+        let rawg_id = match parse_optional_id::<u64>(&form_data.rawg_id) {
+            Ok(value) => value.filter(|id| *id > 0),
+            Err(()) => {
+                if let Some(Modal::Edit(form)) = self.modal.as_mut() {
+                    form.error = Some(tr("edit.invalidId").to_string());
+                }
+                return;
+            }
+        };
+        let igdb_id = match parse_optional_id::<u64>(&form_data.igdb_id) {
+            Ok(value) => value.filter(|id| *id > 0),
+            Err(()) => {
+                if let Some(Modal::Edit(form)) = self.modal.as_mut() {
+                    form.error = Some(tr("edit.invalidId").to_string());
+                }
+                return;
+            }
+        };
+        let sgdb_id = match parse_optional_id::<u64>(&form_data.sgdb_id) {
+            Ok(value) => value.filter(|id| *id > 0),
+            Err(()) => {
+                if let Some(Modal::Edit(form)) = self.modal.as_mut() {
+                    form.error = Some(tr("edit.invalidId").to_string());
+                }
+                return;
+            }
+        };
         let settings = self.library.settings.clone();
         let Some(game) = self.library.get_mut(&form_data.game_id) else {
             self.modal = None;
             return;
         };
+        let before = game.clone();
         let old_exe = game.exe.clone();
         game.name = form_data.name.trim().to_string();
         game.exe = form_data.exe.trim().to_string();
@@ -1820,7 +2354,123 @@ impl App {
             gamebanana: form_data.gamebanana.trim().to_string(),
             nexus: form_data.nexus.trim().to_string(),
         };
-        game.refresh_inherited_touched(&settings, &[]);
+        game.umu_game_id = form_data.umu_game_id.trim().to_string();
+        game.launch.gamescope_fsr = form_data.gamescope_fsr;
+        game.launch.gamescope_hdr = form_data.gamescope_hdr;
+        game.launch.gamescope_vrr = form_data.gamescope_vrr;
+        game.launch.gamescope_fps = form_data
+            .gamescope_fps
+            .trim()
+            .parse::<u32>()
+            .unwrap_or(game.launch.gamescope_fps)
+            .min(1000);
+        game.launch.wine_sync = parse_wine_sync(&form_data.wine_sync);
+        // Les overrides DLL (WINEDLLOVERRIDES) restent gérés par leur propre
+        // éditeur : on les conserve tels quels pendant l'édition des variables.
+        let mut env: Vec<quark::config::EnvVar> = before
+            .env
+            .iter()
+            .filter(|variable| {
+                variable
+                    .name
+                    .eq_ignore_ascii_case(config::DLL_OVERRIDES_VAR)
+            })
+            .cloned()
+            .collect();
+        for variable in &form_data.env {
+            let name = variable.name.trim();
+            if name.is_empty() || name.eq_ignore_ascii_case(config::DLL_OVERRIDES_VAR) {
+                continue;
+            }
+            let value = variable.value.trim().to_string();
+            if let Some(existing) = env
+                .iter_mut()
+                .find(|current| current.name.eq_ignore_ascii_case(name))
+            {
+                existing.value = value;
+            } else {
+                env.push(quark::config::EnvVar::new(name, value));
+            }
+        }
+        game.env = env;
+        game.dll_source = if form_data.dll_source.trim().is_empty() {
+            None
+        } else {
+            Some(form_data.dll_source.trim().to_string())
+        };
+        game.steam_app_id = steam_app_id;
+        game.rawg_id = rawg_id;
+        game.igdb_id = igdb_id;
+        game.sgdb_id = sgdb_id;
+        game.tabs = DetailTab::ALL
+            .iter()
+            .copied()
+            .filter(|tab| form_data.tabs.contains(tab))
+            .collect();
+        let touched: Vec<String> = [
+            ("args", before.args.trim() != game.args.trim()),
+            ("proton", before.proton != game.proton),
+            ("prefix", before.prefix != game.prefix),
+            ("anticheat", before.anticheat != game.anticheat),
+            ("umu", before.umu != game.umu),
+            ("proton_log", before.proton_log != game.proton_log),
+            (
+                "launch.gamemode",
+                before.launch.gamemode != game.launch.gamemode,
+            ),
+            (
+                "launch.mangohud",
+                before.launch.mangohud != game.launch.mangohud,
+            ),
+            (
+                "launch.gamescope",
+                before.launch.gamescope != game.launch.gamescope,
+            ),
+            (
+                "launch.gamescope_width",
+                before.launch.gamescope_width != game.launch.gamescope_width,
+            ),
+            (
+                "launch.gamescope_height",
+                before.launch.gamescope_height != game.launch.gamescope_height,
+            ),
+            (
+                "launch.gamescope_fsr",
+                before.launch.gamescope_fsr != game.launch.gamescope_fsr,
+            ),
+            (
+                "launch.gamescope_hdr",
+                before.launch.gamescope_hdr != game.launch.gamescope_hdr,
+            ),
+            (
+                "launch.gamescope_vrr",
+                before.launch.gamescope_vrr != game.launch.gamescope_vrr,
+            ),
+            (
+                "launch.gamescope_fps",
+                before.launch.gamescope_fps != game.launch.gamescope_fps,
+            ),
+            ("launch.prime", before.launch.prime != game.launch.prime),
+            (
+                "launch.wrapper",
+                before.launch.wrapper != game.launch.wrapper,
+            ),
+            (
+                "launch.pre_launch_script",
+                before.launch.pre_launch_script != game.launch.pre_launch_script,
+            ),
+            (
+                "launch.wine_sync",
+                before.launch.wine_sync != game.launch.wine_sync,
+            ),
+            ("env", before.env != game.env),
+            ("tabs", before.tabs != game.tabs),
+        ]
+        .into_iter()
+        .filter(|(_, changed)| *changed)
+        .map(|(key, _)| key.to_string())
+        .collect();
+        game.refresh_inherited_touched(&settings, &touched);
         self.modal = None;
         self.mark_dirty();
         self.toast(tr("toast.saved"), false);
@@ -1841,6 +2491,13 @@ impl App {
                     return;
                 }
                 let before = self.library.games.len();
+                let removed: Vec<Game> = self
+                    .library
+                    .games
+                    .iter()
+                    .filter(|game| game.id == id)
+                    .cloned()
+                    .collect();
                 self.library.games.retain(|game| game.id != id);
                 if self.library.games.len() != before {
                     for record in &mut self.library.provider_library.games {
@@ -1855,10 +2512,154 @@ impl App {
                     {
                         self.detail = None;
                     }
+                    remember_ignored_steam_apps(&mut self.library, &removed);
                     self.mark_dirty();
+                    let _ = self.save_now();
                     self.toast(tr("toast.removed"), false);
                 }
             }
+            ConfirmAction::RemoveGameFolder(id) => {
+                if self.running.contains_key(&id) || self.launching.contains(&id) {
+                    self.toast(tr("detail.playingNow"), true);
+                    return;
+                }
+                if self.demo {
+                    self.toast(tr("toast.demoDisabled"), true);
+                    return;
+                }
+                let Some(game) = self.library.get(&id).cloned() else {
+                    return;
+                };
+                if game.launches_via_steam() {
+                    self.toast(tr("remove.steamManaged"), true);
+                    return;
+                }
+                if let Some(folder) = extra_catalog::game_folder_target(&game, None) {
+                    let root = self
+                        .library
+                        .provider_library
+                        .games
+                        .iter()
+                        .find(|record| record.quark_game_id.as_deref() == Some(id.as_str()))
+                        .and_then(|record| record.install_root.clone());
+                    let mut other_games: Vec<PathBuf> = Vec::new();
+                    for other in self.library.games.iter().filter(|other| other.id != id) {
+                        let exe = other.exe_path();
+                        if exe.is_absolute() {
+                            other_games.push(exe);
+                        }
+                        other_games.extend(
+                            other
+                                .installations
+                                .iter()
+                                .filter_map(|installation| installation.path.as_deref())
+                                .map(PathBuf::from)
+                                .filter(|path| path.is_absolute()),
+                        );
+                    }
+                    let settings = self.library.settings.clone();
+                    if let Err(error) = extra_catalog::remove_game_folder(
+                        &folder,
+                        root.as_ref().and_then(|path| path.to_str()),
+                        &settings,
+                        &other_games,
+                    ) {
+                        self.toast(format!("{} : {error}", tr("toast.error")), true);
+                        return;
+                    }
+                }
+                let removed: Vec<Game> = self
+                    .library
+                    .games
+                    .iter()
+                    .filter(|game| game.id == id)
+                    .cloned()
+                    .collect();
+                self.library.games.retain(|game| game.id != id);
+                for record in &mut self.library.provider_library.games {
+                    if record.quark_game_id.as_deref() == Some(id.as_str()) {
+                        record.quark_game_id = None;
+                    }
+                }
+                if self
+                    .detail
+                    .as_ref()
+                    .is_some_and(|detail| detail.game_id == id)
+                {
+                    self.detail = None;
+                }
+                remember_ignored_steam_apps(&mut self.library, &removed);
+                self.mark_dirty();
+                let _ = self.save_now();
+                self.toast(tr("toast.removed"), false);
+            }
+            ConfirmAction::RemoveMissingGames(ids) => {
+                let targets: HashSet<String> = ids.into_iter().collect();
+                let mut removed: Vec<Game> = Vec::new();
+                self.library.games.retain(|game| {
+                    let keep = !targets.contains(&game.id)
+                        || self.running.contains_key(&game.id)
+                        || self.launching.contains(&game.id);
+                    if !keep {
+                        removed.push(game.clone());
+                    }
+                    keep
+                });
+                let count = removed.len();
+                if count > 0 {
+                    let gone: HashSet<String> =
+                        removed.iter().map(|game| game.id.clone()).collect();
+                    for record in &mut self.library.provider_library.games {
+                        if record
+                            .quark_game_id
+                            .as_deref()
+                            .is_some_and(|id| gone.contains(id))
+                        {
+                            record.quark_game_id = None;
+                        }
+                    }
+                    if self
+                        .detail
+                        .as_ref()
+                        .is_some_and(|detail| gone.contains(&detail.game_id))
+                    {
+                        self.detail = None;
+                    }
+                    remember_ignored_steam_apps(&mut self.library, &removed);
+                    self.mark_dirty();
+                    let _ = self.save_now();
+                    let message = format!("{} · {}", tr("toast.removed"), count);
+                    self.toast(message, false);
+                }
+            }
+            ConfirmAction::UninstallProvider(key) => {
+                self.uninstall_provider(&key);
+            }
+            ConfirmAction::UninstallProviders(keys) => {
+                for key in keys {
+                    self.uninstall_provider(&key);
+                }
+            }
+            ConfirmAction::MergeDuplicates { keep, remove } => {
+                if self.running.contains_key(&keep)
+                    || self.running.contains_key(&remove)
+                    || self.launching.contains(&keep)
+                    || self.launching.contains(&remove)
+                {
+                    self.toast(tr("maint.mergeRunning"), true);
+                    return;
+                }
+                self.merge_duplicates(&keep, &remove);
+            }
+            ConfirmAction::RestoreCloudSnapshot {
+                game_id,
+                snapshot_id,
+            } => {
+                self.restore_cloud_snapshot(&game_id, &snapshot_id);
+            }
+            ConfirmAction::ImportMigrationBundle => {}
+            ConfirmAction::RemoveOrphanPrefix(path) => self.remove_orphan_prefix(&path),
+            ConfirmAction::ClearGameCache(game_id) => self.clear_game_cache(&game_id),
             ConfirmAction::StopGame(id) => self.stop_game(&id),
             ConfirmAction::RemoveProvider(key) => {
                 let record = self
@@ -1941,7 +2742,8 @@ impl App {
     pub fn open_pick_file(&mut self, purpose: PickPurpose, start: Option<PathBuf>) {
         // Un sélecteur ouvert depuis un formulaire (ajout, édition) le met de
         // côté pour le restaurer tel quel à la validation ou à l'annulation.
-        if matches!(self.modal, Some(Modal::Add(_)) | Some(Modal::Edit(_)))
+        if self.modal.is_some()
+            && !matches!(self.modal, Some(Modal::PickFile(_)))
             && let Some(previous) = self.modal.take()
         {
             self.return_modal = Some(Box::new(previous));
@@ -1997,15 +2799,8 @@ impl App {
                 game_id: game_id.clone(),
                 kind: *kind,
             },
-            PickPurpose::Exe(target) => PickPurpose::Exe(match target {
-                PickTarget::AddExe => PickTarget::AddExe,
-                PickTarget::ProfileImport => PickTarget::ProfileImport,
-                _ => PickTarget::EditExe,
-            }),
-            PickPurpose::Folder(target) => PickPurpose::Folder(match target {
-                PickTarget::EditPrefix => PickTarget::EditPrefix,
-                _ => PickTarget::SettingsSaveRoot,
-            }),
+            PickPurpose::Exe(target) => PickPurpose::Exe(target.clone()),
+            PickPurpose::Folder(target) => PickPurpose::Folder(target.clone()),
         };
         // Restaure le formulaire d'origine s'il y en avait un.
         self.modal = self.return_modal.take().map(|previous| *previous);
@@ -2048,6 +2843,11 @@ impl App {
                     form.prefix = value;
                 }
             }
+            PickTarget::EditDllSource => {
+                if let Some(Modal::Edit(form)) = self.modal.as_mut() {
+                    form.dll_source = value;
+                }
+            }
             PickTarget::SettingsSaveRoot => {
                 self.library.settings.save_root = if value.trim().is_empty() {
                     None
@@ -2058,6 +2858,69 @@ impl App {
             }
             PickTarget::ProfileImport => {
                 self.import_profile(Path::new(&value));
+            }
+            PickTarget::SettingsAutoBackupDir => {
+                self.library.settings.auto_backup_dir = if value.trim().is_empty() {
+                    None
+                } else {
+                    Some(value)
+                };
+                self.mark_dirty();
+            }
+            PickTarget::ScanFolder => {
+                self.start_scan(value);
+            }
+            PickTarget::Installer => {
+                self.start_installer(&value);
+            }
+            PickTarget::ProfileExport => {
+                if let Some(Modal::ExportPath(state)) = self.modal.as_mut() {
+                    state.value = Path::new(&value)
+                        .join("quark-profile.quarkprofile")
+                        .display()
+                        .to_string();
+                    state.error = None;
+                }
+            }
+            PickTarget::MigrationExport => {
+                if let Some(Modal::ExportPath(state)) = self.modal.as_mut() {
+                    state.value = Path::new(&value)
+                        .join("quark-migration.quarkbundle")
+                        .display()
+                        .to_string();
+                    state.error = None;
+                }
+            }
+            PickTarget::MigrationImport => {
+                self.import_migration(Path::new(&value));
+            }
+            PickTarget::LudusaviExportDir => {
+                if let Some(backup_id) = self.restore_export_id.take()
+                    && let Some(game) = self.library.get(&self.restore_game_id).cloned()
+                {
+                    self.restore_busy = true;
+                    self.jobs.export_backup(
+                        backup_id,
+                        game,
+                        self.library.settings.clone(),
+                        PathBuf::from(&value),
+                    );
+                }
+            }
+            PickTarget::ExtensionFile => {
+                self.extension_busy = true;
+                self.jobs.extensions_import_file(
+                    PathBuf::from(&value),
+                    self.library.settings.extension_sources.clone(),
+                    self.library.settings.disabled_sites.clone(),
+                );
+            }
+            PickTarget::InstallerExe(game_id) => {
+                if let Some(game) = self.library.get_mut(&game_id) {
+                    game.exe = value;
+                    game.normalize_installations();
+                }
+                self.mark_dirty();
             }
         }
     }
@@ -2122,6 +2985,25 @@ impl App {
     // -----------------------------------------------------------------------
     // Mes jeux / boutique
     // -----------------------------------------------------------------------
+
+    pub fn import_steam_now(&mut self) {
+        if self.demo {
+            self.toast(tr("toast.demoDisabled"), false);
+            return;
+        }
+        match backend::import_steam_installed(&mut self.library) {
+            Ok(report) => {
+                let count = report.added + report.updated;
+                if count > 0 {
+                    self.mark_dirty();
+                    self.toast(tf("pv.imported", &[("n", &count.to_string())]), false);
+                } else {
+                    self.toast(tr("pv.noSteam"), false);
+                }
+            }
+            Err(error) => self.toast(error, true),
+        }
+    }
 
     pub fn sync_all_providers(&mut self) {
         if self.syncing {
@@ -2331,10 +3213,10 @@ impl App {
 
     pub fn store_search_now(&mut self) {
         let query = self.store_query.trim().to_string();
-        if query.is_empty() {
+        if query.chars().count() < 2 {
             self.store_results = None;
-            self.store_searching = false;
             self.store_query_sent.clear();
+            self.store_searching = false;
             return;
         }
         self.store_query_sent = query.clone();
@@ -2471,11 +3353,34 @@ impl App {
                 Err(error) => self.update_state = UpdateState::Error(error),
             },
             BackendEvent::Backups { game_id, result } => {
+                if self.restore_game_id == game_id {
+                    self.on_restore_backups_listed(result.clone());
+                }
                 if let Some(detail) = self.detail.as_mut()
                     && detail.game_id == game_id
                 {
                     detail.backups_loading = false;
                     detail.backups = Some(result);
+                }
+            }
+            BackendEvent::RestorePreview {
+                game_id,
+                backup_id: _,
+                result,
+            } => {
+                if self.restore_game_id == game_id {
+                    self.restore_busy = false;
+                    self.restore_preview = Some(result);
+                }
+            }
+            BackendEvent::BackupExported {
+                backup_id: _,
+                result,
+            } => {
+                self.restore_busy = false;
+                match result {
+                    Ok(path) => self.toast(tf("saves.exported", &[("path", &path)]), false),
+                    Err(error) => self.toast(format!("{} : {error}", tr("toast.error")), true),
                 }
             }
             BackendEvent::BackupDone {
@@ -2491,6 +3396,13 @@ impl App {
                     detail.backups_loading = false;
                     if let Some(list) = backups {
                         detail.backups = Some(Ok(list));
+                    }
+                }
+                if self.restore_game_id == game_id && !created {
+                    if error {
+                        self.on_restore_backup_finished(Err(message.clone()));
+                    } else {
+                        self.on_restore_backup_finished(Ok(message.clone()));
                     }
                 }
                 if created && !error && !self.demo && self.library.settings.notify_save_done {
@@ -2579,6 +3491,7 @@ impl App {
                 secs,
                 fps_avg,
                 code,
+                needs_backup,
             } => {
                 self.launching.remove(&game_id);
                 let running = self.running.remove(&game_id);
@@ -2611,6 +3524,12 @@ impl App {
                 } else {
                     self.toast(tf("toast.stopped", &[("name", &name)]), false);
                 }
+                crate::extra_cloud::after_session(
+                    &self.jobs,
+                    &self.library,
+                    &game_id,
+                    needs_backup,
+                );
                 if !self.demo && self.library.settings.notify_session_done {
                     let body = tf(
                         "notify.sessionDone",
@@ -2788,12 +3707,18 @@ impl App {
                 }
             }
             BackendEvent::Toast { message, error } => self.toast(message, error),
+            BackendEvent::Extra(event) => self.handle_extra(event),
         }
+    }
+
+    fn handle_extra(&mut self, event: Box<dyn std::any::Any + Send>) {
+        self.dispatch_extra(event);
     }
 
     /// Travail périodique : sauvegarde différée, carrousel, recherche, etc.
     pub fn tick(&mut self) {
         self.flush_if_due();
+        self.auto_backup_tick();
         self.toasts
             .retain(|toast| toast.at.elapsed() < Duration::from_secs(6));
         let settings = &self.library.settings;
@@ -2828,7 +3753,7 @@ impl App {
 
     pub fn on_store_query_changed(&mut self) {
         let query = self.store_query.trim().to_string();
-        if query.is_empty() {
+        if query.chars().count() < 2 {
             self.store_search_due = None;
             self.store_results = None;
             self.store_searching = false;
@@ -2844,15 +3769,30 @@ impl App {
 
     pub fn hero_games(&self) -> Vec<&Game> {
         let mut games: Vec<&Game> = self.library.games.iter().collect();
-        games.sort_by(|a, b| {
-            let a_has = a.last_played.unwrap_or(0);
-            let b_has = b.last_played.unwrap_or(0);
-            b.favorite
-                .cmp(&a.favorite)
-                .then(b_has.cmp(&a_has))
-                .then(b.playtime_secs.cmp(&a.playtime_secs))
-        });
-        games.truncate(5);
+        let by_name = |a: &&Game, b: &&Game| a.name.to_lowercase().cmp(&b.name.to_lowercase());
+        match self.library.settings.home_sort {
+            HomeSort::Recent => games.sort_by(|a, b| {
+                b.last_played
+                    .unwrap_or(0)
+                    .cmp(&a.last_played.unwrap_or(0))
+                    .then_with(|| by_name(a, b))
+            }),
+            HomeSort::Added => {
+                games.sort_by(|a, b| b.added_at.cmp(&a.added_at).then_with(|| by_name(a, b)))
+            }
+            HomeSort::Playtime => games.sort_by(|a, b| {
+                b.playtime_secs
+                    .cmp(&a.playtime_secs)
+                    .then_with(|| by_name(a, b))
+            }),
+            HomeSort::Favorites => games.sort_by(|a, b| {
+                b.favorite
+                    .cmp(&a.favorite)
+                    .then(b.last_played.unwrap_or(0).cmp(&a.last_played.unwrap_or(0)))
+                    .then_with(|| by_name(a, b))
+            }),
+        }
+        games.truncate(HomeSort::CAROUSEL);
         games
     }
 
@@ -3057,6 +3997,10 @@ impl App {
                     self.cancel_picker();
                 } else if matches!(&self.modal, Some(Modal::ProviderLogin(form)) if form.busy) {
                     // Connexion en cours : laisser la tâche se terminer.
+                } else if matches!(&self.modal, Some(Modal::Installer(state)) if state.running) {
+                    // Installation en cours : Échap ne doit pas perdre la modale.
+                } else if matches!(self.modal, Some(Modal::Onboarding(_))) {
+                    // Le guide de démarrage se termine par ses boutons.
                 } else if self.modal.is_some() {
                     // Une confirmation ou un formulaire se ferme avec Échap.
                     self.modal = None;
@@ -3131,6 +4075,38 @@ impl App {
     }
 }
 
+/// Retient les identifiants Steam des jeux retirés manuellement pour que
+/// l'import automatique ne les réajoute pas au prochain passage.
+pub fn remember_ignored_steam_apps(library: &mut Library, removed: &[Game]) -> bool {
+    use quark::providers::model::Provider;
+    let mut changed = false;
+    for game in removed {
+        let mut ids: Vec<u32> = Vec::new();
+        if let Some(id) = game.steam_app_id {
+            ids.push(id);
+        }
+        for installation in &game.installations {
+            if installation.provider != Some(Provider::Steam) {
+                continue;
+            }
+            if let Some(id) = installation
+                .product_id
+                .as_deref()
+                .and_then(|value| value.parse::<u32>().ok())
+            {
+                ids.push(id);
+            }
+        }
+        for id in ids {
+            if !library.settings.steam_auto_import_ignored.contains(&id) {
+                library.settings.steam_auto_import_ignored.push(id);
+                changed = true;
+            }
+        }
+    }
+    changed
+}
+
 fn split_list(value: &str) -> Vec<String> {
     value
         .split(',')
@@ -3183,6 +4159,26 @@ pub fn refresh_picker_entries(picker: &mut FilePicker) {
     });
     entries.truncate(800);
     picker.entries = entries;
+}
+
+/// Taille lisible (unités binaires, comme l'ancienne interface).
+pub fn format_bytes(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["o", "Ko", "Mo", "Go", "To"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1024.0 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{bytes} o")
+    } else if value >= 100.0 {
+        format!("{value:.0} {}", UNITS[unit])
+    } else if value >= 10.0 {
+        format!("{value:.1} {}", UNITS[unit])
+    } else {
+        format!("{value:.2} {}", UNITS[unit])
+    }
 }
 
 pub fn human_secs(secs: u64) -> String {

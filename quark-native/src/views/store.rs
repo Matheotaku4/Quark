@@ -1,79 +1,137 @@
-//! Boutique Steam : catalogue mis en cache, actualisation et recherche.
+//! Boutique Steam : catalogue mis en cache, actualisation, recherche, à la une,
+//! tendances, meilleures offres, recommandations et sections payantes.
+//! Mise en page calquée sur la version Tauri (store.js).
 
 use super::{
-    PAD, card, format_initial_price, format_price, icon, pill, push_clip_round, restore_clip,
+    format_initial_price, format_price, push_clip_round, restore_clip, tracked_measure,
+    tracked_text,
 };
-use crate::app::{App, open_external, relative_time};
+use crate::app::{App, StoreTab};
 use crate::gfx::{Color, Rect};
-use crate::i18n::{tf, tr};
+use crate::i18n::{language, tf, tr};
 use crate::icons::Icon;
 use crate::images::ArtVariant;
 use crate::text::Weight;
 use crate::ui::{ButtonStyle, FieldStyle, Ui};
-use quark::steam_store::StoreItem;
+use quark::config::UiLanguage;
+use quark::steam_store::{StoreItem, StorePrice, StoreSnapshot};
+use std::collections::HashSet;
 
-const GAP: f32 = 18.0;
+const PAD: f32 = 40.0;
+const GAP: f32 = 20.0;
+const RAIL_GAP: f32 = 16.0;
+const HERO_H: f32 = 340.0;
+const TREND_W: f32 = 300.0;
+const TREND_ART_H: f32 = TREND_W * 9.0 / 16.0;
+const TREND_INFO_H: f32 = 96.0;
+const TREND_H: f32 = TREND_ART_H + TREND_INFO_H;
+const DEAL_W: f32 = 240.0;
+const DEAL_ART_H: f32 = DEAL_W * 215.0 / 460.0;
+const DEAL_INFO_H: f32 = 74.0;
+const DEAL_H: f32 = DEAL_ART_H + DEAL_INFO_H;
+const CARD_INFO_H: f32 = 74.0;
+/// Hauteur d'un en-tête de section : titre, légende, filet et marge basse.
+const HEAD_H: f32 = 54.0;
+/// Marge haute d'un en-tête de section (`.shead{margin-top:38px}`).
+const HEAD_TOP: f32 = 38.0;
+
+struct Chips {
+    items: Vec<(String, String)>,
+    positions: Vec<(f32, f32)>,
+    height: f32,
+}
 
 pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
     let theme = ui.theme.clone();
-    let x = area.x + PAD;
-    let width = (area.w - PAD * 2.0).max(200.0);
-    let top = area.y + 24.0;
-    let mut refresh_clicked = false;
+    let content_x = area.x + PAD;
+    let content_w = (area.w - PAD * 2.0).clamp(220.0, 1360.0);
 
-    ui.text(tr("store.title"), x, top, 27.0, Weight::Bold, theme.text);
-    let subtitle = match (&app.store, &app.store_error) {
-        (Some(snapshot), None) if snapshot.fetched_at > 0 => tf(
-            "store.cached",
-            &[("time", &relative_time(snapshot.fetched_at))],
-        ),
-        (Some(snapshot), None) => {
-            let _ = snapshot;
-            tr("store.subtitle").to_string()
-        }
-        (_, Some(_)) => tr("store.subtitle").to_string(),
-        (None, None) => tr("store.loading").to_string(),
-    };
-    ui.text_ellipsis(
-        Rect::new(x, top + 35.0, width - 180.0, 20.0),
-        0.0,
-        &subtitle,
-        12.5,
-        Weight::Regular,
-        theme.text_dim,
-    );
-
-    let refresh_rect = Rect::new(x + width - 138.0, top + 2.0, 138.0, 38.0);
-    if ui.button_icon_enabled(
-        "store.refresh",
-        refresh_rect,
-        Icon::Refresh,
-        tr("store.refresh"),
-        ButtonStyle::Secondary,
-        !app.store_refreshing && !app.store_loading,
-    ) {
-        refresh_clicked = true;
-    }
-    if app.store_refreshing {
-        ui.spinner(
-            Rect::new(refresh_rect.x - 30.0, refresh_rect.y + 8.0, 22.0, 22.0),
-            theme.accent,
+    // Onglets « Boutique Steam » / « Recomp ».
+    let tabs_y = area.y + 26.0;
+    let tabs: [(StoreTab, &str); 2] = [
+        (StoreTab::Steam, tr("store.tabSteam")),
+        (StoreTab::Recomp, "Recomp"),
+    ];
+    let mut tab_x = content_x;
+    let mut switch_tab: Option<StoreTab> = None;
+    for (tab, label) in tabs {
+        let tab_w = ui.measure(label, 13.0, Weight::Medium) + 20.0;
+        let active = app.store_tab == tab;
+        ui.text_left(
+            Rect::new(tab_x + 10.0, tabs_y, tab_w - 20.0, 39.0),
+            0.0,
+            label,
+            13.0,
+            Weight::Medium,
+            if active { theme.text } else { theme.text_dim },
         );
+        if active {
+            ui.canvas.fill_round_rect(
+                Rect::new(tab_x + 10.0, tabs_y + 39.0 - 2.5, tab_w - 20.0, 2.0),
+                1.0,
+                theme.accent,
+            );
+        }
+        let id = if tab == StoreTab::Steam {
+            "store.tab.steam"
+        } else {
+            "store.tab.recomp"
+        };
+        if ui.click_region(id, Rect::new(tab_x, tabs_y, tab_w, 39.0)) && !active {
+            switch_tab = Some(tab);
+        }
+        tab_x += tab_w + 6.0;
+    }
+    ui.canvas.line(
+        content_x,
+        tabs_y + 39.0,
+        content_x + content_w,
+        tabs_y + 39.0,
+        1.0,
+        theme.border,
+    );
+    if let Some(tab) = switch_tab {
+        app.store_tab = tab;
+        app.scroll_store = 0.0;
+    }
+    let mut y = tabs_y + 39.0 + 18.0;
+    if app.store_tab == StoreTab::Recomp {
+        draw_recomp(ui, app, content_x, content_w, y, area);
+        return;
     }
 
-    // Recherche.
-    let search_rect = Rect::new(x, top + 66.0, 380.0_f32.min(width * 0.5), 38.0);
+    app.ensure_store();
+    let mut refresh_clicked = false;
+    let mut open_url: Option<String> = None;
+    let mut site_query: Option<String> = None;
+
+    // -----------------------------------------------------------------------
+    // Barre de recherche
+    // -----------------------------------------------------------------------
+    let search_h = 42.0;
+    let refresh_label = tr("store.refresh");
+    let refresh_w = ui.measure(refresh_label, 14.0, Weight::Bold) + 17.0 + 8.0 + 36.0;
+    let search_label = tr("store.search");
+    let search_w = ui.measure(search_label, 14.0, Weight::Medium) + 40.0;
+    let refresh_rect = Rect::new(content_x + content_w - refresh_w, y, refresh_w, search_h);
+    let search_rect = Rect::new(refresh_rect.x - 10.0 - search_w, y, search_w, search_h);
+    let input_rect = Rect::new(
+        content_x,
+        y,
+        (search_rect.x - 10.0 - content_x).max(120.0),
+        search_h,
+    );
     if app.store_focus_pending {
         ui.focus("store.search");
         app.store_focus_pending = false;
     }
     let response = ui.field_styled(
         "store.search",
-        search_rect,
+        input_rect,
         &mut app.store_query,
         tr("store.searchPlaceholder"),
         FieldStyle {
-            icon: Some(Icon::Search),
+            icon: None,
             mono: false,
             multiline: false,
         },
@@ -82,298 +140,1301 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
         app.on_store_query_changed();
         app.scroll_store = 0.0;
     }
-    if response.submitted {
+    let query = app.store_query.trim().to_string();
+    let can_search = query.chars().count() >= 2 && !app.store_searching;
+    let mut search_clicked = response.submitted;
+    if ui.button_enabled(
+        "store.search.button",
+        search_rect,
+        search_label,
+        ButtonStyle::Secondary,
+        can_search,
+    ) {
+        search_clicked = true;
+    }
+    if ui.button_icon_enabled(
+        "store.refresh",
+        refresh_rect,
+        Icon::Refresh,
+        refresh_label,
+        ButtonStyle::Light,
+        !app.store_refreshing && !app.store_loading,
+    ) {
+        refresh_clicked = true;
+    }
+    if app.store_loading || app.store_refreshing {
+        ui.spinner(
+            Rect::new(input_rect.right() - 32.0, y + 10.0, 22.0, 22.0),
+            theme.accent,
+        );
+    }
+    if search_clicked && can_search {
         app.store_search_now();
     }
-    let _ = search_rect;
 
-    let scroll_area = Rect::new(
-        area.x + PAD,
-        top + 120.0,
-        area.w - PAD * 2.0,
-        (area.bottom() - top - 120.0 - 16.0).max(100.0),
+    // -----------------------------------------------------------------------
+    // Phrase d'introduction
+    // -----------------------------------------------------------------------
+    y += search_h + 12.0;
+    ui.text(
+        tr("store.lead"),
+        content_x,
+        y,
+        13.0,
+        Weight::Regular,
+        theme.text_faint,
+    );
+    let scroll_top = y + 18.0 + 18.0;
+    let scroll_rect = Rect::new(
+        content_x,
+        scroll_top,
+        content_w,
+        (area.bottom() - scroll_top - 8.0).max(80.0),
     );
 
-    let query = app.store_query.trim().to_string();
-    if !query.is_empty() {
-        draw_search(ui, app, &query, scroll_area);
+    // -----------------------------------------------------------------------
+    // Données (clones pour dessiner sans emprunter App)
+    // -----------------------------------------------------------------------
+    let snapshot = app.store.clone();
+    let results_ready = if query.is_empty() {
+        None
     } else {
-        draw_catalogue(ui, app, scroll_area);
-    }
-    if refresh_clicked {
-        app.refresh_store();
-    }
-    let _ = card;
-}
-
-fn draw_search(ui: &mut Ui, app: &mut App, query: &str, area: Rect) {
-    let theme = ui.theme.clone();
-    let ready = app
-        .store_results
+        app.store_results
+            .as_ref()
+            .filter(|(sent, _)| *sent == query)
+            .cloned()
+    };
+    let searching = !query.is_empty() && app.store_searching && results_ready.is_none();
+    let loading = app.store_loading && snapshot.is_none();
+    let catalog = snapshot
         .as_ref()
-        .is_some_and(|(sent, _)| sent == query);
-    if !ready {
-        ui.spinner(Rect::new(area.x, area.y + 8.0, 22.0, 22.0), theme.accent);
+        .map(|snapshot| Catalog::new(snapshot, &app.library.games))
+        .unwrap_or_else(Catalog::empty);
+    let stale = snapshot
+        .as_ref()
+        .is_some_and(|snapshot| snapshot.is_stale(quark::config::now_ts()) && !app.store_loading);
+
+    // Grille standard.
+    let cols = grid_cols(content_w, 230.0, GAP);
+    let tile_w = grid_tile_w(content_w, cols, GAP);
+    let card_h = tile_w * 215.0 / 460.0 + CARD_INFO_H;
+
+    // Chips de saut.
+    let chip_labels = catalog.chips();
+    let chips = layout_chips(ui, &chip_labels, content_w);
+
+    // Hauteur du contenu (même découpage que le dessin ci-dessous).
+    let mut content_h = 0.0_f32;
+    if searching {
+        content_h += 16.0 + 18.0 + 4.0;
+    }
+    if let Some((_, result)) = &results_ready {
+        match result {
+            Ok(items) => {
+                content_h += HEAD_TOP + HEAD_H;
+                content_h += if items.is_empty() {
+                    18.0
+                } else {
+                    grid_height(items.len(), cols, card_h, GAP)
+                };
+                content_h += 4.0;
+            }
+            Err(_) => content_h += 40.0,
+        }
+    }
+    if loading {
+        content_h += 16.0 + 18.0 + 4.0;
+    }
+    if snapshot.is_some() && app.store_error.is_some() {
+        content_h += 16.0 + 18.0 + 4.0;
+    }
+    if stale {
+        content_h += 16.0 + 18.0 + 4.0;
+    }
+    if snapshot.is_none() && !app.store_loading {
+        content_h += 16.0 + 18.0 + 4.0;
+    }
+    if snapshot.is_some() {
+        if !chips.items.is_empty() {
+            content_h += 18.0 + chips.height + 4.0;
+        }
+        if catalog.hero.is_some() {
+            content_h += 20.0 + HERO_H;
+        }
+        for (_, items) in &catalog.sections {
+            content_h += HEAD_TOP + HEAD_H + grid_height(items.len(), cols, card_h, GAP);
+        }
+        if !catalog.trends.is_empty() {
+            let trends_cols = grid_cols(content_w, TREND_W, RAIL_GAP);
+            content_h += HEAD_TOP
+                + HEAD_H
+                + grid_height(catalog.trends.len(), trends_cols, TREND_H, RAIL_GAP);
+        }
+        if !catalog.deals.is_empty() {
+            let deals_cols = grid_cols(content_w, DEAL_W, RAIL_GAP);
+            content_h +=
+                HEAD_TOP + HEAD_H + grid_height(catalog.deals.len(), deals_cols, DEAL_H, RAIL_GAP);
+        }
+        if !catalog.reco.is_empty() {
+            content_h += HEAD_TOP + HEAD_H + grid_height(catalog.reco.len(), cols, card_h, GAP);
+        }
+        if catalog.is_empty() {
+            content_h += 16.0 + 18.0;
+        }
+    }
+    content_h += 16.0;
+
+    let top = ui.begin_scroll(
+        "store.scroll",
+        scroll_rect,
+        content_h,
+        &mut app.scroll_store,
+    );
+    let mut rel = 0.0_f32;
+    let mut jump_clicked: Option<String> = None;
+    let mut offsets: Vec<(String, f32)> = Vec::new();
+
+    // Lignes d'état et résultats de recherche, au-dessus du catalogue.
+    if searching {
+        ui.spinner(
+            Rect::new(content_x, top + rel + 18.0, 16.0, 16.0),
+            theme.accent,
+        );
         ui.text_left(
-            Rect::new(area.x + 32.0, area.y + 2.0, 320.0, 34.0),
+            Rect::new(content_x + 24.0, top + rel + 12.0, content_w - 24.0, 28.0),
             0.0,
             tr("store.searching"),
-            12.5,
-            Weight::Medium,
-            theme.text_dim,
+            13.0,
+            Weight::Regular,
+            theme.text_faint,
         );
-        return;
+        rel += 16.0 + 18.0 + 4.0;
     }
-    let Some((_, result)) = app.store_results.as_ref() else {
-        return;
-    };
-    match result {
-        Err(error) => {
-            let rect = Rect::new(area.x, area.y + 6.0, area.w - 10.0, 110.0);
-            card(ui, rect, 14.0);
-            let message = tf("store.error", &[("detail", error)]);
-            ui.text_ellipsis(
-                Rect::new(rect.x + 18.0, rect.y + 16.0, rect.w - 36.0, 24.0),
-                0.0,
-                &message,
-                12.5,
-                Weight::Medium,
-                theme.text,
-            );
-            if ui.button_icon(
-                "store.search.retry",
-                Rect::new(rect.x + 18.0, rect.y + 56.0, 130.0, 36.0),
-                Icon::Refresh,
-                tr("common.retry"),
-                ButtonStyle::Secondary,
-            ) {
-                app.store_search_now();
+    if let Some((_, result)) = &results_ready {
+        match result {
+            Ok(items) => {
+                let head_y = top + rel + HEAD_TOP;
+                let caption = tf("store.resultsCount", &[("n", &items.len().to_string())]);
+                section_head(
+                    ui,
+                    content_x,
+                    head_y,
+                    content_w,
+                    &tr("store.resultsTitle").to_uppercase(),
+                    &caption,
+                );
+                rel += HEAD_TOP + HEAD_H;
+                if items.is_empty() {
+                    ui.text(
+                        tr("store.searchEmpty"),
+                        content_x,
+                        top + rel,
+                        13.0,
+                        Weight::Regular,
+                        theme.text_faint,
+                    );
+                    rel += 18.0;
+                } else {
+                    for (index, item) in items.iter().enumerate() {
+                        let row = index / cols;
+                        let col = index % cols;
+                        let rect = Rect::new(
+                            content_x + col as f32 * (tile_w + GAP),
+                            top + rel + row as f32 * (card_h + GAP),
+                            tile_w,
+                            card_h,
+                        );
+                        if store_card(ui, &format!("store.result.{index}"), rect, item)
+                            && site_query.is_none()
+                        {
+                            site_query = Some(item.name.clone());
+                        }
+                    }
+                    rel += grid_height(items.len(), cols, card_h, GAP);
+                }
+                rel += 4.0;
+            }
+            Err(error) => {
+                ui.text_ellipsis(
+                    Rect::new(content_x, top + rel + 14.0, content_w, 22.0),
+                    0.0,
+                    &tf("store.searchFailed", &[("detail", error)]),
+                    13.0,
+                    Weight::Regular,
+                    theme.danger,
+                );
+                rel += 40.0;
             }
         }
-        Ok(items) => {
-            let heading = tf("store.results", &[("query", query)]);
-            ui.text(
-                &heading,
-                area.x,
-                area.y + 4.0,
-                16.0,
-                Weight::Bold,
-                theme.text,
-            );
-            if items.is_empty() {
-                let rect = Rect::new(area.x, area.y + 46.0, area.w - 10.0, 80.0);
-                card(ui, rect, 14.0);
-                ui.text_left(
-                    Rect::new(rect.x + 18.0, rect.y, rect.w - 36.0, rect.h),
-                    0.0,
-                    tr("store.noResults"),
-                    12.5,
-                    Weight::Regular,
-                    theme.text_dim,
+    }
+    if loading {
+        ui.text(
+            tr("store.loading"),
+            content_x,
+            top + rel + 14.0,
+            13.0,
+            Weight::Regular,
+            theme.text_faint,
+        );
+        rel += 16.0 + 18.0 + 4.0;
+    }
+    if let (Some(_), Some(error)) = (&snapshot, &app.store_error) {
+        ui.text_ellipsis(
+            Rect::new(content_x, top + rel + 14.0, content_w, 22.0),
+            0.0,
+            &tf("store.cacheNotice", &[("detail", error)]),
+            13.0,
+            Weight::Regular,
+            theme.text_faint,
+        );
+        rel += 16.0 + 18.0 + 4.0;
+    }
+    if stale {
+        ui.text(
+            tr("store.stale"),
+            content_x,
+            top + rel + 14.0,
+            13.0,
+            Weight::Regular,
+            theme.text_faint,
+        );
+        rel += 16.0 + 18.0 + 4.0;
+    }
+    if snapshot.is_none() && !app.store_loading {
+        let label = if app.store_error.is_some() {
+            tr("store.catalogUnavailable")
+        } else {
+            tr("store.catalogEmpty")
+        };
+        ui.text(
+            label,
+            content_x,
+            top + rel + 14.0,
+            13.0,
+            Weight::Regular,
+            theme.text_faint,
+        );
+        rel += 16.0 + 18.0 + 4.0;
+    }
+
+    if let Some(snapshot) = &snapshot {
+        // Chips de saut vers les sections.
+        if !chips.items.is_empty() {
+            let chips_top = top + rel + 18.0;
+            for ((id, label), (cx, cy)) in chips.items.iter().zip(chips.positions.iter()) {
+                let w = ui.measure(label, 13.0, Weight::Medium) + 30.0;
+                let rect = Rect::new(content_x + *cx, chips_top + *cy, w, 32.0);
+                let hovered = ui.hovered(rect);
+                ui.canvas.stroke_round_rect(
+                    rect.inset(0.5),
+                    16.0,
+                    1.0,
+                    if hovered { theme.accent } else { theme.border },
                 );
-                return;
+                if hovered {
+                    ui.canvas.fill_round_rect(rect, 16.0, theme.surface);
+                }
+                ui.text_mid(
+                    rect,
+                    label,
+                    13.0,
+                    Weight::Medium,
+                    if hovered { theme.text } else { theme.text_dim },
+                );
+                if ui.click_region(&format!("store.chip.{id}"), rect) {
+                    jump_clicked = Some(id.clone());
+                }
             }
-            let items = items.clone();
-            let inner_w = area.w - 12.0;
-            let cols = if inner_w >= 980.0 { 4 } else { 3 };
-            let tile_w = (inner_w - GAP * (cols as f32 - 1.0)) / cols as f32;
-            let art_h = (tile_w * 0.47).round();
-            let card_h = art_h + 64.0;
-            let rows = items.len().div_ceil(cols);
-            let content_h = 44.0 + rows as f32 * (card_h + GAP) + 8.0;
-            let scroll = Rect::new(area.x, area.y, area.w, area.h);
-            let top = ui.begin_scroll(
-                "store.search.scroll",
-                scroll,
-                content_h,
-                &mut app.scroll_store,
+            rel += 18.0 + chips.height + 4.0;
+        }
+
+        // À la une.
+        if let Some(hero) = catalog.hero {
+            rel += 20.0;
+            let rect = Rect::new(content_x, top + rel, content_w, HERO_H);
+            if draw_hero(ui, rect, hero) {
+                open_url = Some(hero.store_url.clone());
+            }
+            rel += HERO_H;
+        }
+
+        // Tendances.
+        if !catalog.trends.is_empty() {
+            let trends_cols = grid_cols(content_w, TREND_W, RAIL_GAP);
+            let head_y = top + rel + HEAD_TOP;
+            offsets.push(("st-trends".to_string(), rel + HEAD_TOP));
+            section_head(
+                ui,
+                content_x,
+                head_y,
+                content_w,
+                &tr("st.trending").to_uppercase(),
+                tr("store.trendingHint"),
             );
-            let mut open_url: Option<String> = None;
+            rel += HEAD_TOP + HEAD_H;
+            for (index, item) in catalog.trends.iter().enumerate() {
+                let row = index / trends_cols;
+                let col = index % trends_cols;
+                let rect = Rect::new(
+                    content_x + col as f32 * (TREND_W + RAIL_GAP),
+                    top + rel + row as f32 * (TREND_H + RAIL_GAP),
+                    TREND_W,
+                    TREND_H,
+                );
+                if trend_card(ui, &format!("store.trend.{index}"), rect, item, index + 1)
+                    && site_query.is_none()
+                {
+                    site_query = Some(item.name.clone());
+                }
+            }
+            rel += grid_height(catalog.trends.len(), trends_cols, TREND_H, RAIL_GAP);
+        }
+
+        // Meilleures offres.
+        if !catalog.deals.is_empty() {
+            let deals_cols = grid_cols(content_w, DEAL_W, RAIL_GAP);
+            let head_y = top + rel + HEAD_TOP;
+            offsets.push(("st-deals".to_string(), rel + HEAD_TOP));
+            section_head(
+                ui,
+                content_x,
+                head_y,
+                content_w,
+                &tr("store.bestDeals").to_uppercase(),
+                tr("store.bestDealsHint"),
+            );
+            rel += HEAD_TOP + HEAD_H;
+            for (index, item) in catalog.deals.iter().enumerate() {
+                let row = index / deals_cols;
+                let col = index % deals_cols;
+                let rect = Rect::new(
+                    content_x + col as f32 * (DEAL_W + RAIL_GAP),
+                    top + rel + row as f32 * (DEAL_H + RAIL_GAP),
+                    DEAL_W,
+                    DEAL_H,
+                );
+                if store_card(ui, &format!("store.deal.{index}"), rect, item)
+                    && site_query.is_none()
+                {
+                    site_query = Some(item.name.clone());
+                }
+            }
+            rel += grid_height(catalog.deals.len(), deals_cols, DEAL_H, RAIL_GAP);
+        }
+
+        // Recommandé pour vous.
+        if !catalog.reco.is_empty() {
+            let head_y = top + rel + HEAD_TOP;
+            offsets.push(("st-reco".to_string(), rel + HEAD_TOP));
+            let caption = tf("st.recoHint", &[("source", tr("store.recoSource"))]);
+            section_head(
+                ui,
+                content_x,
+                head_y,
+                content_w,
+                &tr("store.recommended").to_uppercase(),
+                &caption,
+            );
+            rel += HEAD_TOP + HEAD_H;
+            for (index, item) in catalog.reco.iter().enumerate() {
+                let row = index / cols;
+                let col = index % cols;
+                let rect = Rect::new(
+                    content_x + col as f32 * (tile_w + GAP),
+                    top + rel + row as f32 * (card_h + GAP),
+                    tile_w,
+                    card_h,
+                );
+                if store_card(ui, &format!("store.reco.{index}"), rect, item)
+                    && site_query.is_none()
+                {
+                    site_query = Some(item.name.clone());
+                }
+            }
+            rel += grid_height(catalog.reco.len(), cols, card_h, GAP);
+        }
+
+        // Sections du catalogue (hors Tendances).
+        for (section_index, (title, items)) in catalog.sections.iter().enumerate() {
+            let head_y = top + rel + HEAD_TOP;
+            offsets.push((format!("st-s{section_index}"), rel + HEAD_TOP));
+            let localized = localized_section_title(title);
+            let caption = tf("store.gamesCount", &[("n", &items.len().to_string())]);
+            section_head(ui, content_x, head_y, content_w, &localized, &caption);
+            rel += HEAD_TOP + HEAD_H;
             for (index, item) in items.iter().enumerate() {
                 let row = index / cols;
                 let col = index % cols;
                 let rect = Rect::new(
-                    area.x + col as f32 * (tile_w + GAP),
-                    top + 44.0 + row as f32 * (card_h + GAP),
+                    content_x + col as f32 * (tile_w + GAP),
+                    top + rel + row as f32 * (card_h + GAP),
                     tile_w,
                     card_h,
                 );
-                if draw_card(ui, &format!("store.result.{index}"), rect, art_h, item) {
-                    open_url = Some(item.store_url.clone());
+                if store_card(
+                    ui,
+                    &format!("store.section.{section_index}.{index}"),
+                    rect,
+                    item,
+                ) && site_query.is_none()
+                {
+                    site_query = Some(item.name.clone());
                 }
             }
-            ui.end_scroll(scroll, content_h, app.scroll_store);
-            if let Some(url) = open_url {
-                open_external(&url);
-            }
+            rel += grid_height(items.len(), cols, card_h, GAP);
         }
+
+        if catalog.is_empty() {
+            ui.text(
+                tr("store.catalogEmpty"),
+                content_x,
+                top + rel + 14.0,
+                13.0,
+                Weight::Regular,
+                theme.text_faint,
+            );
+        }
+        let _ = snapshot;
+    }
+
+    ui.end_scroll(scroll_rect, content_h, app.scroll_store);
+
+    if let Some(id) = jump_clicked
+        && let Some((_, target)) = offsets.iter().find(|(key, _)| *key == id)
+    {
+        let max = (content_h - scroll_rect.h).max(0.0);
+        app.scroll_store = (*target - 10.0).clamp(0.0, max);
+    }
+    if let Some(name) = site_query {
+        app.open_web_search(name, false);
+    }
+    if let Some(url) = open_url {
+        app.open_link(&url);
+    }
+    if refresh_clicked {
+        app.refresh_store();
     }
 }
 
-fn draw_catalogue(ui: &mut Ui, app: &mut App, area: Rect) {
+// ---------------------------------------------------------------------------
+// Onglet « Recomp »
+// ---------------------------------------------------------------------------
+
+const RECOMP_INFO_H: f32 = 142.0;
+
+fn recomp_image(url: &str) -> Option<String> {
+    let trimmed = url.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        Some(trimmed.to_string())
+    } else {
+        Some(format!(
+            "https://recomplauncher.com/{}",
+            trimmed.trim_start_matches('/')
+        ))
+    }
+}
+
+fn draw_recomp(ui: &mut Ui, app: &mut App, content_x: f32, content_w: f32, y: f32, area: Rect) {
+    app.ensure_recomp();
     let theme = ui.theme.clone();
-    if app.store.is_none() {
-        if let Some(error) = app.store_error.clone() {
-            let rect = Rect::new(area.x, area.y + 6.0, area.w - 12.0, 130.0);
-            card(ui, rect, 14.0);
-            icon(
-                ui,
-                Rect::new(rect.x + 18.0, rect.y + 18.0, 20.0, 20.0),
-                Icon::Warning,
-                theme.warning,
-            );
-            let message = tf("store.error", &[("detail", &error)]);
-            ui.text_ellipsis(
-                Rect::new(rect.x + 48.0, rect.y + 14.0, rect.w - 70.0, 28.0),
-                0.0,
-                &message,
-                13.0,
-                Weight::Medium,
-                theme.text,
-            );
-            let hint = tr("store.offlineHint").to_string();
-            ui.text_ellipsis(
-                Rect::new(rect.x + 18.0, rect.y + 48.0, rect.w - 36.0, 20.0),
-                0.0,
-                &hint,
-                12.0,
-                Weight::Regular,
-                theme.text_dim,
-            );
-            if ui.button_icon(
-                "store.retry",
-                Rect::new(rect.x + 18.0, rect.y + 80.0, 130.0, 36.0),
-                Icon::Refresh,
-                tr("common.retry"),
-                ButtonStyle::Secondary,
-            ) {
-                app.refresh_store();
+    let search_h = 42.0;
+    let refresh_label = tr("store.refresh");
+    let refresh_w = ui.measure(refresh_label, 14.0, Weight::Bold) + 17.0 + 8.0 + 36.0;
+    let refresh_rect = Rect::new(content_x + content_w - refresh_w, y, refresh_w, search_h);
+    let linux_w = 84.0;
+    let linux_rect = Rect::new(refresh_rect.x - 10.0 - linux_w, y + 9.0, linux_w, 24.0);
+    let input_rect = Rect::new(
+        content_x,
+        y,
+        (linux_rect.x - 10.0 - content_x).max(120.0),
+        search_h,
+    );
+    let response = ui.field_styled(
+        "recomp.search",
+        input_rect,
+        &mut app.recomp_query,
+        tr("recomp.searchPlaceholder"),
+        FieldStyle {
+            icon: None,
+            mono: false,
+            multiline: false,
+        },
+    );
+    if response.changed {
+        app.scroll_store = 0.0;
+    }
+    let mut linux_only = app.recomp_linux;
+    if ui.checkbox(
+        "recomp.linux",
+        Rect::new(linux_rect.x, linux_rect.y, 24.0, 24.0),
+        &mut linux_only,
+    ) {
+        app.recomp_linux = linux_only;
+        app.scroll_store = 0.0;
+    }
+    ui.text(
+        "Linux",
+        linux_rect.x + 30.0,
+        linux_rect.y + 3.0,
+        13.0,
+        Weight::Medium,
+        theme.text,
+    );
+    if ui.button_icon_enabled(
+        "recomp.refresh",
+        refresh_rect,
+        Icon::Refresh,
+        refresh_label,
+        ButtonStyle::Light,
+        !app.recomp_loading,
+    ) {
+        app.refresh_recomp();
+    }
+    if app.recomp_loading {
+        ui.spinner(
+            Rect::new(input_rect.right() - 32.0, y + 10.0, 22.0, 22.0),
+            theme.accent,
+        );
+    }
+
+    let scroll_top = y + search_h + 18.0;
+    let scroll_rect = Rect::new(
+        content_x,
+        scroll_top,
+        content_w,
+        (area.bottom() - scroll_top - 8.0).max(80.0),
+    );
+
+    let snapshot = app.recomp.clone();
+    let loading = app.recomp_loading;
+    let error = app.recomp_error.clone();
+    let installing = app.recomp_installing.clone();
+    let install_status = app.recomp_install_status.clone();
+    let query = app.recomp_query.trim().to_lowercase();
+    let demo = app.demo;
+
+    let mut apps: Vec<quark::recomp::RecompApp> = Vec::new();
+    let mut total = 0usize;
+    let mut snap_updated = String::new();
+    let mut snap_stale = false;
+    let mut snap_error: Option<String> = None;
+    if let Some(Ok(snap)) = &snapshot {
+        total = snap.apps.len();
+        snap_updated = snap.updated.clone();
+        snap_stale = snap.stale;
+        snap_error = snap.error.clone();
+        for item in &snap.apps {
+            let linux = item
+                .systems
+                .iter()
+                .any(|system| system.eq_ignore_ascii_case("linux"));
+            if linux_only && !linux {
+                continue;
             }
-        } else {
-            ui.spinner(Rect::new(area.x, area.y + 8.0, 22.0, 22.0), theme.accent);
-            ui.text_left(
-                Rect::new(area.x + 32.0, area.y + 2.0, 320.0, 34.0),
-                0.0,
-                tr("store.loading"),
-                12.5,
-                Weight::Medium,
-                theme.text_dim,
-            );
+            let haystack = format!("{} {} {} {}", item.name, item.game, item.origin, item.blurb)
+                .to_lowercase();
+            if !query.is_empty() && !haystack.contains(&query) {
+                continue;
+            }
+            apps.push(item.clone());
         }
-        return;
     }
-    let Some(snapshot) = app.store.as_ref() else {
-        return;
-    };
-    let inner_w = area.w - 12.0;
-    let cols = if inner_w >= 980.0 { 4 } else { 3 };
-    let tile_w = (inner_w - GAP * (cols as f32 - 1.0)) / cols as f32;
-    let art_h = (tile_w * 0.47).round();
-    let card_h = art_h + 64.0;
-    let mut content_h = 12.0;
-    if let Some(_error) = &app.store_error {
-        content_h += 46.0;
+    let catalog_empty = snapshot.as_ref().is_none_or(|result| result.is_err());
+
+    let cols = grid_cols(content_w, 230.0, GAP);
+    let tile_w = grid_tile_w(content_w, cols, GAP);
+    let art_h = tile_w * 9.0 / 16.0;
+    let card_h = art_h + RECOMP_INFO_H;
+
+    let mut content_h = 0.0_f32;
+    if loading {
+        content_h += 34.0;
     }
-    for section in &snapshot.sections {
-        content_h += 40.0 + section.items.len().div_ceil(cols) as f32 * (card_h + GAP) + 22.0;
+    if installing.is_some() {
+        content_h += 38.0;
+    }
+    if error.is_some() {
+        content_h += 34.0;
+    }
+    if snap_error.is_some() && error.is_none() {
+        content_h += 34.0;
+    }
+    if snapshot.is_some() && !catalog_empty {
+        content_h += 34.0;
+    }
+    if apps.is_empty() {
+        content_h += 30.0;
+    } else {
+        content_h += grid_height(apps.len(), cols, card_h, GAP);
     }
     content_h += 16.0;
-    let scroll = Rect::new(area.x, area.y, area.w, area.h);
+
     let top = ui.begin_scroll(
         "store.scroll",
-        scroll,
-        content_h.max(area.h),
+        scroll_rect,
+        content_h,
         &mut app.scroll_store,
     );
-    let mut y = top + 10.0;
-    if let Some(error) = &app.store_error {
-        let rect = Rect::new(area.x, y, inner_w, 38.0);
-        ui.canvas
-            .fill_round_rect(rect, 10.0, theme.warning.alpha(28));
-        icon(
-            ui,
-            Rect::new(rect.x + 12.0, rect.y + 11.0, 16.0, 16.0),
-            Icon::Warning,
-            theme.warning,
+    let mut rel = 0.0_f32;
+
+    if loading {
+        ui.spinner(
+            Rect::new(content_x, top + rel + 8.0, 16.0, 16.0),
+            theme.accent,
         );
-        let text = error.clone();
-        ui.text_ellipsis(
-            Rect::new(rect.x + 36.0, rect.y, rect.w - 48.0, rect.h),
-            0.0,
-            &text,
-            11.5,
-            Weight::Medium,
-            theme.warning,
-        );
-        y += 46.0;
-    }
-    let mut open_url: Option<String> = None;
-    for (s_index, section) in snapshot.sections.iter().enumerate() {
-        let title = localized_section_title(&section.title);
-        ui.text(&title, area.x, y + 4.0, 17.0, Weight::Bold, theme.text);
-        let count_label = section.items.len().to_string();
         ui.text_left(
-            Rect::new(
-                area.x + ui.measure(&title, 17.0, Weight::Bold) + 12.0,
-                y + 2.0,
-                60.0,
-                24.0,
-            ),
+            Rect::new(content_x + 24.0, top + rel + 2.0, content_w - 24.0, 28.0),
             0.0,
-            &count_label,
-            11.5,
-            Weight::Medium,
+            tr("recomp.loading"),
+            13.0,
+            Weight::Regular,
             theme.text_faint,
         );
-        y += 40.0;
-        for (index, item) in section.items.iter().enumerate() {
+        rel += 34.0;
+    }
+    if installing.is_some() {
+        ui.spinner(
+            Rect::new(content_x, top + rel + 8.0, 16.0, 16.0),
+            theme.accent,
+        );
+        let mut text = tr("recomp.installing").to_string();
+        if let Some((name, done, size)) = &install_status
+            && *size > 0
+        {
+            text.push_str(&format!(
+                " · {} ({:.0} %)",
+                name,
+                (*done as f64 / *size as f64 * 100.0).clamp(0.0, 100.0)
+            ));
+        }
+        ui.text_ellipsis(
+            Rect::new(content_x + 24.0, top + rel + 2.0, content_w - 24.0, 28.0),
+            0.0,
+            &text,
+            13.0,
+            Weight::Medium,
+            theme.accent_hover,
+        );
+        rel += 38.0;
+    }
+    if let Some(error) = &error {
+        let message = tf("store.error", &[("detail", error)]);
+        ui.text_ellipsis(
+            Rect::new(content_x, top + rel + 4.0, content_w, 22.0),
+            0.0,
+            &message,
+            13.0,
+            Weight::Regular,
+            theme.danger,
+        );
+        rel += 34.0;
+    }
+    if let Some(snap_msg) = &snap_error
+        && error.is_none()
+    {
+        let message = tf("store.error", &[("detail", snap_msg)]);
+        ui.text_ellipsis(
+            Rect::new(content_x, top + rel + 4.0, content_w, 22.0),
+            0.0,
+            &message,
+            13.0,
+            Weight::Regular,
+            theme.danger,
+        );
+        rel += 34.0;
+    }
+    if snapshot.is_some() && !catalog_empty {
+        let mut cx = content_x;
+        let ports = tf(
+            "st.ports",
+            &[
+                ("n", &apps.len().to_string()),
+                ("total", &total.to_string()),
+            ],
+        );
+        cx += ui.badge(cx, top + rel + 4.0, &ports, theme.text_dim, theme.surface) + 8.0;
+        if !snap_updated.is_empty() {
+            let date = tf("recomp.catalogDate", &[("date", &snap_updated)]);
+            cx += ui.badge(cx, top + rel + 4.0, &date, theme.text_dim, theme.surface) + 8.0;
+        }
+        if snap_stale {
+            cx += ui.badge(
+                cx,
+                top + rel + 4.0,
+                tr("recomp.localCache"),
+                theme.text_dim,
+                theme.surface,
+            );
+        }
+        let _ = cx;
+        rel += 34.0;
+    }
+
+    let mut open_url: Option<String> = None;
+    let mut install_id: Option<String> = None;
+    if apps.is_empty() {
+        let label = if loading {
+            ""
+        } else if catalog_empty {
+            tr("recomp.unavailable")
+        } else {
+            tr("recomp.empty")
+        };
+        if !label.is_empty() {
+            ui.text(
+                label,
+                content_x,
+                top + rel + 4.0,
+                13.0,
+                Weight::Regular,
+                theme.text_faint,
+            );
+        }
+    } else {
+        for (index, item) in apps.iter().enumerate() {
             let row = index / cols;
             let col = index % cols;
             let rect = Rect::new(
-                area.x + col as f32 * (tile_w + GAP),
-                y + row as f32 * (card_h + GAP),
+                content_x + col as f32 * (tile_w + GAP),
+                top + rel + row as f32 * (card_h + GAP),
                 tile_w,
                 card_h,
             );
-            if rect.bottom() < area.y - 10.0 || rect.y > area.bottom() + 10.0 {
-                continue;
-            }
-            if draw_card(
+            let cover = if demo {
+                None
+            } else {
+                item.cover
+                    .as_deref()
+                    .or(item.hero.as_deref())
+                    .and_then(recomp_image)
+            };
+            let status = install_status
+                .as_ref()
+                .filter(|_| installing.as_deref() == Some(item.id.as_str()));
+            let (open, install) = recomp_card(
                 ui,
-                &format!("store.item.{s_index}.{index}"),
+                &format!("recomp.card.{index}"),
                 rect,
                 art_h,
                 item,
-            ) {
-                open_url = Some(item.store_url.clone());
+                cover.as_deref(),
+                installing.as_deref(),
+                status,
+            );
+            if open && open_url.is_none() {
+                open_url = Some(item.url.clone());
+            }
+            if install {
+                install_id = Some(item.id.clone());
             }
         }
-        let rows = section.items.len().div_ceil(cols);
-        y += rows as f32 * (card_h + GAP) + 22.0;
     }
-    ui.end_scroll(scroll, content_h.max(area.h), app.scroll_store);
+    ui.end_scroll(scroll_rect, content_h, app.scroll_store);
+
+    if let Some(id) = install_id {
+        app.install_recomp(&id);
+    }
     if let Some(url) = open_url {
-        open_external(&url);
+        app.open_link(&url);
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn recomp_card(
+    ui: &mut Ui,
+    id: &str,
+    rect: Rect,
+    art_h: f32,
+    item: &quark::recomp::RecompApp,
+    cover: Option<&str>,
+    installing: Option<&str>,
+    status: Option<&(String, u64, u64)>,
+) -> (bool, bool) {
+    let theme = ui.theme.clone();
+    let hovered = ui.hovered(rect);
+    ui.canvas.fill_round_rect(rect, 12.0, theme.surface);
+    let art = Rect::new(rect.x, rect.y, rect.w, art_h);
+    let clip = push_clip_round(ui, rect, 12.0);
+    ui.art(art, 0.0, cover, &item.name, ArtVariant::Tile);
+    restore_clip(ui, clip);
+    let linux = item
+        .systems
+        .iter()
+        .any(|system| system.eq_ignore_ascii_case("linux"));
+    let installable = linux
+        && item
+            .assets
+            .get("linux")
+            .is_some_and(|value| !value.trim().is_empty());
+    if linux {
+        let label = tr("store.linux");
+        let w = ui.measure(label, 11.0, Weight::Medium) + 16.0;
+        let badge = Rect::new(art.x + 8.0, art.bottom() - 8.0 - 19.0, w, 19.0);
+        ui.canvas
+            .fill_round_rect(badge, 7.0, Color::rgba(0, 0, 0, 187));
+        ui.text_mid(badge, label, 11.0, Weight::Medium, Color::WHITE);
+    }
+    if let Some((_, done, total)) = status
+        && *total > 0
+    {
+        let bar = Rect::new(
+            art.x + 8.0,
+            art.bottom() - 8.0,
+            (art.w - 16.0).max(20.0),
+            4.0,
+        );
+        ui.progress(bar, *done as f32 / *total as f32, theme.accent);
+    }
+    ui.canvas.stroke_round_rect(
+        rect.inset(0.5),
+        12.0,
+        if hovered { 1.5 } else { 1.0 },
+        if hovered { theme.accent } else { theme.border },
+    );
+
+    let inner_x = rect.x + 12.0;
+    let inner_w = (rect.w - 24.0).max(20.0);
+    let title_y = rect.y + art_h + 10.0;
+    ui.text_ellipsis(
+        Rect::new(inner_x, title_y, inner_w, 20.0),
+        0.0,
+        &item.name,
+        14.5,
+        Weight::Medium,
+        theme.text,
+    );
+    let meta_parts: Vec<String> = [
+        item.game.clone(),
+        item.origin.clone(),
+        if item.version.trim().is_empty() {
+            String::new()
+        } else {
+            format!("v{}", item.version.trim())
+        },
+    ]
+    .into_iter()
+    .filter(|part| !part.trim().is_empty())
+    .collect();
+    let meta = meta_parts.join(" · ");
+    ui.text_ellipsis(
+        Rect::new(inner_x, title_y + 22.0, inner_w, 17.0),
+        0.0,
+        &meta,
+        11.5,
+        Weight::Regular,
+        theme.text_faint,
+    );
+    if !item.blurb.trim().is_empty() {
+        ui.paragraph(
+            item.blurb.trim(),
+            inner_x,
+            title_y + 42.0,
+            inner_w,
+            11.0,
+            Weight::Regular,
+            theme.text_dim,
+            15.0,
+            2,
+        );
+    }
+    if item.downloads > 0 {
+        let label = tf(
+            "recomp.downloads",
+            &[("n", &thousands(item.downloads.min(u32::MAX as u64) as u32))],
+        );
+        ui.text_ellipsis(
+            Rect::new(inner_x, title_y + 76.0, inner_w, 16.0),
+            0.0,
+            &label,
+            11.0,
+            Weight::Regular,
+            theme.text_faint,
+        );
+    }
+
+    let busy = installing == Some(item.id.as_str());
+    let button_rect = Rect::new(inner_x, rect.bottom() - 38.0, inner_w, 30.0);
+    let mut install = false;
+    if installable {
+        let label = if busy {
+            tr("recomp.installingButton")
+        } else {
+            tr("recomp.install")
+        };
+        if ui.button_icon_enabled(
+            &format!("{id}.install"),
+            button_rect,
+            Icon::Download,
+            label,
+            ButtonStyle::Light,
+            installing.is_none(),
+        ) {
+            install = true;
+        }
+    } else if ui.button_icon(
+        &format!("{id}.open"),
+        button_rect,
+        Icon::External,
+        tr("recomp.viewProject"),
+        ButtonStyle::Secondary,
+    ) {
+        return (true, false);
+    }
+    let open = if install {
+        false
+    } else {
+        let zone = Rect::new(rect.x, rect.y, rect.w, art_h);
+        ui.click_region(&format!("{id}.art"), zone)
+    };
+    (open, install)
+}
+
+// ---------------------------------------------------------------------------
+// Catalogue
+// ---------------------------------------------------------------------------
+
+struct Catalog<'a> {
+    hero: Option<&'a StoreItem>,
+    deals: Vec<&'a StoreItem>,
+    trends: Vec<&'a StoreItem>,
+    reco: Vec<StoreItem>,
+    sections: Vec<(&'a str, Vec<&'a StoreItem>)>,
+}
+
+impl<'a> Catalog<'a> {
+    fn empty() -> Self {
+        Self {
+            hero: None,
+            deals: Vec::new(),
+            trends: Vec::new(),
+            reco: Vec::new(),
+            sections: Vec::new(),
+        }
+    }
+
+    fn new(snapshot: &'a StoreSnapshot, games: &[quark::config::Game]) -> Self {
+        let all_paid: Vec<&StoreItem> = snapshot
+            .sections
+            .iter()
+            .flat_map(|section| section.items.iter())
+            .filter(|item| is_paid(item))
+            .collect();
+        let mut hero_candidates: Vec<&StoreItem> = all_paid
+            .iter()
+            .copied()
+            .filter(|item| item.artwork_url.is_some())
+            .collect();
+        hero_candidates.sort_by_key(|a| std::cmp::Reverse(discount(a)));
+        let hero = hero_candidates.first().copied();
+
+        let mut deals_source: Vec<&StoreItem> = all_paid
+            .iter()
+            .copied()
+            .filter(|item| discount(item) > 0)
+            .collect();
+        deals_source.sort_by_key(|a| std::cmp::Reverse(discount(a)));
+        let mut deals = unique(deals_source);
+        deals.truncate(10);
+
+        let mut trends = snapshot
+            .sections
+            .iter()
+            .find(|section| is_trending_section(&section.title))
+            .map(|section| {
+                unique(
+                    section
+                        .items
+                        .iter()
+                        .filter(|item| is_paid(item))
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .unwrap_or_default();
+        if trends.len() < 3 {
+            let mut by_peak: Vec<&StoreItem> = all_paid
+                .iter()
+                .copied()
+                .filter(|item| item.players_peak.is_some())
+                .collect();
+            by_peak.sort_by(|a, b| {
+                b.players_peak
+                    .unwrap_or(0)
+                    .cmp(&a.players_peak.unwrap_or(0))
+            });
+            trends = unique(by_peak);
+        }
+        trends.truncate(12);
+
+        let (reco, _source) = quark::steam_store::recommendations_for(Some(snapshot), games);
+        let reco: Vec<StoreItem> = reco.into_iter().filter(is_paid).take(12).collect();
+
+        let sections: Vec<(&'a str, Vec<&'a StoreItem>)> = snapshot
+            .sections
+            .iter()
+            .filter(|section| !is_trending_section(&section.title))
+            .map(|section| {
+                (
+                    section.title.as_str(),
+                    section
+                        .items
+                        .iter()
+                        .filter(|item| is_paid(item))
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .filter(|(_, items)| !items.is_empty())
+            .collect();
+
+        Self {
+            hero,
+            deals,
+            trends,
+            reco,
+            sections,
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.hero.is_none()
+            && self.deals.is_empty()
+            && self.trends.is_empty()
+            && self.reco.is_empty()
+            && self.sections.is_empty()
+    }
+
+    fn chips(&self) -> Vec<(String, String)> {
+        let mut chips = Vec::new();
+        if !self.trends.is_empty() {
+            chips.push(("st-trends".to_string(), tr("st.trending").to_string()));
+        }
+        if !self.deals.is_empty() {
+            chips.push(("st-deals".to_string(), tr("store.bestDeals").to_string()));
+        }
+        if !self.reco.is_empty() {
+            chips.push(("st-reco".to_string(), tr("store.recommended").to_string()));
+        }
+        for (index, (title, _)) in self.sections.iter().enumerate() {
+            chips.push((format!("st-s{index}"), localized_section_title(title)));
+        }
+        chips
+    }
+}
+
+fn is_paid(item: &StoreItem) -> bool {
+    if item.is_free {
+        return false;
+    }
+    item.price
+        .as_ref()
+        .is_none_or(|price| price.final_price > 0 || price.initial > 0)
+}
+
+fn discount(item: &StoreItem) -> u8 {
+    item.price
+        .as_ref()
+        .and_then(|price| price.discount_percent)
+        .unwrap_or(0)
+}
+
+fn unique(items: Vec<&StoreItem>) -> Vec<&StoreItem> {
+    let mut seen = HashSet::new();
+    items
+        .into_iter()
+        .filter(|item| seen.insert(item.app_id))
+        .collect()
+}
+
+fn is_trending_section(title: &str) -> bool {
+    let lower = title.to_lowercase();
+    lower.contains("tendance") || lower.contains("populaire") || lower.contains("trending")
 }
 
 fn localized_section_title(raw: &str) -> String {
-    match raw {
-        "Offres spéciales" => tr("store.sectionSpecials").to_string(),
-        "Tendances" => tr("store.trending").to_string(),
-        "Meilleures ventes" => tr("store.sectionTopSellers").to_string(),
-        "Nouveautés" => tr("store.sectionNewReleases").to_string(),
-        "Prochainement" => tr("store.sectionComingSoon").to_string(),
-        other => other.to_string(),
+    let key = match raw {
+        "Offres spéciales" => Some("st.specials"),
+        "Meilleures ventes" => Some("st.topSellers"),
+        "Nouveautés" => Some("st.newReleases"),
+        "Prochainement" => Some("st.comingSoon"),
+        "Populaires sur Steam" | "Tendances" => Some("st.trending"),
+        _ => None,
+    };
+    if let Some(key) = key {
+        match key {
+            "st.trending" if language() == UiLanguage::French => "Tendances".to_string(),
+            _ => tr(key).to_string(),
+        }
+    } else {
+        raw.to_string()
     }
 }
 
-/// Dessine une carte de jeu de la boutique. Renvoie vrai si cliquée.
-fn draw_card(ui: &mut Ui, id: &str, rect: Rect, art_h: f32, item: &StoreItem) -> bool {
+// ---------------------------------------------------------------------------
+// Mise en page
+// ---------------------------------------------------------------------------
+
+fn grid_cols(width: f32, min_w: f32, gap: f32) -> usize {
+    (((width + gap) / (min_w + gap)).floor() as usize).max(1)
+}
+
+fn grid_tile_w(width: f32, cols: usize, gap: f32) -> f32 {
+    ((width - gap * (cols as f32 - 1.0)) / cols as f32).max(60.0)
+}
+
+fn grid_height(count: usize, cols: usize, card_h: f32, gap: f32) -> f32 {
+    if count == 0 {
+        return 0.0;
+    }
+    let rows = count.div_ceil(cols);
+    rows as f32 * card_h + (rows as f32 - 1.0) * gap
+}
+
+fn flow_positions(widths: &[f32], max_w: f32, gap_x: f32, gap_y: f32) -> (Vec<(f32, f32)>, f32) {
+    let mut positions = Vec::with_capacity(widths.len());
+    let mut x = 0.0_f32;
+    let mut y = 0.0_f32;
+    for width in widths {
+        if x > 0.0 && x + width > max_w {
+            x = 0.0;
+            y += 32.0 + gap_y;
+        }
+        positions.push((x, y));
+        x += width + gap_x;
+    }
+    let height = if widths.is_empty() { 0.0 } else { y + 32.0 };
+    (positions, height)
+}
+
+fn layout_chips(ui: &Ui, items: &[(String, String)], width: f32) -> Chips {
+    let widths: Vec<f32> = items
+        .iter()
+        .map(|(_, label)| ui.measure(label, 13.0, Weight::Medium) + 30.0)
+        .collect();
+    let (positions, height) = flow_positions(&widths, width, 8.0, 8.0);
+    Chips {
+        items: items.to_vec(),
+        positions,
+        height,
+    }
+}
+
+fn section_head(ui: &mut Ui, x: f32, y: f32, width: f32, title: &str, caption: &str) {
     let theme = ui.theme.clone();
-    let art = Rect::new(rect.x, rect.y, rect.w, art_h);
+    ui.text(title, x, y, 21.0, Weight::Bold, theme.text);
+    let title_w = ui.measure(title, 21.0, Weight::Bold);
+    if !caption.is_empty() {
+        ui.text_ellipsis(
+            Rect::new(
+                x + title_w + 14.0,
+                y + 5.0,
+                (width - title_w - 14.0).max(60.0),
+                20.0,
+            ),
+            0.0,
+            caption,
+            12.5,
+            Weight::Regular,
+            theme.text_faint,
+        );
+    }
+    ui.canvas
+        .line(x, y + 38.5, x + width, y + 38.5, 1.0, theme.border);
+}
+
+// ---------------------------------------------------------------------------
+// Cartes
+// ---------------------------------------------------------------------------
+
+fn price_line(ui: &mut Ui, x: f32, y: f32, price: &StorePrice, big: bool) -> f32 {
+    let theme = ui.theme.clone();
+    let final_size = if big { 18.0 } else { 14.0 };
+    let disc_size = if big { 15.0 } else { 13.0 };
+    let old_size = if big { 13.0 } else { 12.0 };
+    let line_h = f32::ceil(final_size * 1.32);
+    let mut cx = x;
+    let discount = price.discount_percent.unwrap_or(0);
+    if discount > 0 {
+        let label = format!("-{discount} %");
+        let w = ui.measure(&label, disc_size, Weight::Bold);
+        ui.text(
+            &label,
+            cx,
+            y + line_h - f32::ceil(disc_size * 1.32),
+            disc_size,
+            Weight::Bold,
+            theme.accent,
+        );
+        cx += w + 9.0;
+    }
+    let final_label = if price.final_price == 0 && price.initial == 0 {
+        tr("store.free").to_string()
+    } else {
+        format_price(price)
+    };
+    let w = ui.measure(&final_label, final_size, Weight::Bold);
+    ui.text(&final_label, cx, y, final_size, Weight::Bold, theme.text);
+    cx += w;
+    if discount > 0 {
+        let old = format_initial_price(price);
+        let w = ui.measure(&old, old_size, Weight::Regular);
+        let old_y = y + line_h - f32::ceil(old_size * 1.32);
+        ui.text(
+            &old,
+            cx + 9.0,
+            old_y,
+            old_size,
+            Weight::Regular,
+            theme.text_faint,
+        );
+        let strike_y = old_y + old_size * 0.66;
+        ui.canvas.line(
+            cx + 9.0,
+            strike_y,
+            cx + 9.0 + w,
+            strike_y,
+            1.0,
+            theme.text_faint,
+        );
+        cx += 9.0 + w;
+    }
+    cx - x
+}
+
+fn draw_badges(ui: &mut Ui, art: Rect, item: &StoreItem) {
+    let theme = ui.theme.clone();
+    let d = discount(item);
+    if d > 0 {
+        let label = format!("-{d}%");
+        let w = ui.measure(&label, 11.5, Weight::Bold) + 16.0;
+        let rect = Rect::new(art.right() - 8.0 - w, art.y + 8.0, w, 19.0);
+        ui.canvas.fill_round_rect(rect, 7.0, theme.accent);
+        ui.text_mid(
+            rect,
+            &label,
+            11.5,
+            Weight::Bold,
+            theme.on_color(theme.accent),
+        );
+    }
+    if item.linux_available == Some(true) {
+        let label = tr("store.linux");
+        let w = ui.measure(label, 11.0, Weight::Medium) + 16.0;
+        let rect = Rect::new(art.x + 8.0, art.bottom() - 8.0 - 19.0, w, 19.0);
+        ui.canvas
+            .fill_round_rect(rect, 7.0, Color::rgba(0, 0, 0, 187));
+        ui.text_mid(rect, label, 11.0, Weight::Medium, Color::WHITE);
+    }
+}
+
+fn store_card(ui: &mut Ui, id: &str, rect: Rect, item: &StoreItem) -> bool {
+    let theme = ui.theme.clone();
     let hovered = ui.hovered(rect);
-    let clip_marker = push_clip_round(ui, art, 14.0);
+    ui.canvas.fill_round_rect(rect, 12.0, theme.surface);
+    let art_h = rect.w * 215.0 / 460.0;
+    let art = Rect::new(rect.x, rect.y, rect.w, art_h);
+    let clip = push_clip_round(ui, rect, 12.0);
     ui.art(
         art,
         0.0,
@@ -381,105 +1442,176 @@ fn draw_card(ui: &mut Ui, id: &str, rect: Rect, art_h: f32, item: &StoreItem) ->
         &item.name,
         ArtVariant::Tile,
     );
-    if hovered {
-        ui.canvas.fill_rect(art, Color::rgba(0, 0, 0, 45));
-        ui.canvas.fill_round_rect_linear(
-            art,
-            0.0,
-            (art.x, art.bottom()),
-            (art.x, art.bottom() - 84.0),
-            &[
-                (0.0, Color::rgba(0, 0, 0, 175)),
-                (1.0, Color::rgba(0, 0, 0, 0)),
-            ],
-        );
-    }
-    restore_clip(ui, clip_marker);
-    if hovered {
-        ui.canvas.stroke_round_rect(art, 14.0, 1.5, theme.accent);
-        let circle = Rect::new(art.right() - 42.0, art.y + 10.0, 32.0, 32.0);
-        ui.canvas
-            .fill_circle(circle.center_x(), circle.center_y(), 16.0, theme.accent);
-        icon(
-            ui,
-            Rect::new(circle.x + 8.0, circle.y + 8.0, 16.0, 16.0),
-            Icon::External,
-            theme.text_on_accent(),
-        );
-    }
-    // Réduction et Linux.
-    if let Some(price) = &item.price
-        && let Some(discount) = price.discount_percent.filter(|discount| *discount > 0)
-    {
-        let label = format!("-{discount} %");
-        let w = ui.measure(&label, 11.0, Weight::Bold) + 16.0;
-        let badge = Rect::new(art.x + 10.0, art.y + 10.0, w, 22.0);
-        ui.canvas
-            .fill_round_rect(badge, 7.0, Color::rgba(0, 0, 0, 190));
-        ui.text_mid(badge, &label, 11.0, Weight::Bold, theme.success);
-    }
-    if item.linux_available == Some(true) {
-        let label = tr("store.linux");
-        let w = ui.measure(label, 10.5, Weight::Medium) + 14.0;
-        let badge = Rect::new(art.x + 10.0, art.bottom() - 30.0, w, 20.0);
-        ui.canvas
-            .fill_round_rect(badge, 6.0, Color::rgba(0, 0, 0, 175));
-        ui.text_mid(badge, label, 10.5, Weight::Medium, Color::WHITE);
-    }
-    // Titre.
+    restore_clip(ui, clip);
+    draw_badges(ui, art, item);
+    ui.canvas.stroke_round_rect(
+        rect.inset(0.5),
+        12.0,
+        if hovered { 1.5 } else { 1.0 },
+        if hovered { theme.accent } else { theme.border },
+    );
+    let title_y = rect.y + art_h + 13.0;
     ui.text_ellipsis(
-        Rect::new(rect.x + 2.0, art.bottom() + 8.0, rect.w - 4.0, 20.0),
+        Rect::new(rect.x + 15.0, title_y, (rect.w - 30.0).max(20.0), 21.0),
         0.0,
         &item.name,
-        13.5,
-        Weight::Bold,
-        if hovered {
-            theme.accent_hover
-        } else {
-            theme.text
-        },
+        14.5,
+        Weight::Medium,
+        theme.text,
     );
-    // Prix.
-    let price_y = art.bottom() + 32.0;
     if let Some(price) = &item.price {
-        let final_label = format_price(price);
-        let mut px = rect.x + 2.0;
-        if price.discount_percent.is_some_and(|discount| discount > 0) {
-            let initial = format_initial_price(price);
-            let iw = ui.measure(&initial, 11.0, Weight::Regular);
-            ui.text(
-                &initial,
-                px,
-                price_y + 2.0,
-                11.0,
-                Weight::Regular,
-                theme.text_faint,
-            );
-            ui.canvas.line(
-                px,
-                price_y + 10.0,
-                px + iw,
-                price_y + 10.0,
-                1.0,
-                theme.text_faint.alpha(190),
-            );
-            px += iw + 8.0;
-            ui.text(&final_label, px, price_y, 13.0, Weight::Bold, theme.success);
-        } else {
-            ui.text(&final_label, px, price_y, 13.0, Weight::Bold, theme.text);
-        }
-    } else if item.is_free {
-        ui.text(
-            tr("store.free"),
-            rect.x + 2.0,
-            price_y,
-            13.0,
-            Weight::Bold,
-            theme.text,
+        price_line(ui, rect.x + 15.0, title_y + 21.0 + 5.0, price, false);
+    }
+    ui.click_region(id, rect)
+}
+
+fn trend_card(ui: &mut Ui, id: &str, rect: Rect, item: &StoreItem, rank: usize) -> bool {
+    let theme = ui.theme.clone();
+    let hovered = ui.hovered(rect);
+    ui.canvas.fill_round_rect(rect, 12.0, theme.surface);
+    let art = Rect::new(rect.x, rect.y, rect.w, TREND_ART_H);
+    let clip = push_clip_round(ui, rect, 12.0);
+    ui.art(
+        art,
+        0.0,
+        item.artwork_url.as_deref(),
+        &item.name,
+        ArtVariant::Tile,
+    );
+    restore_clip(ui, clip);
+    draw_badges(ui, art, item);
+    let rank_label = rank.to_string();
+    let rank_w = ui.measure(&rank_label, 15.0, Weight::Bold) + 16.0;
+    let rank_rect = Rect::new(
+        art.right() - 10.0 - rank_w.max(30.0),
+        art.bottom() - 10.0 - 30.0,
+        rank_w.max(30.0),
+        30.0,
+    );
+    ui.canvas
+        .fill_round_rect(rank_rect, 9.0, Color::rgba(0, 0, 0, 204));
+    ui.text_mid(rank_rect, &rank_label, 15.0, Weight::Bold, Color::WHITE);
+    ui.canvas.stroke_round_rect(
+        rect.inset(0.5),
+        12.0,
+        if hovered { 1.5 } else { 1.0 },
+        if hovered { theme.accent } else { theme.border },
+    );
+    let title_y = rect.y + TREND_ART_H + 13.0;
+    ui.text_ellipsis(
+        Rect::new(rect.x + 15.0, title_y, (rect.w - 30.0).max(20.0), 21.0),
+        0.0,
+        &item.name,
+        14.5,
+        Weight::Medium,
+        theme.text,
+    );
+    if let Some(price) = &item.price {
+        price_line(ui, rect.x + 15.0, title_y + 21.0 + 5.0, price, false);
+    }
+    if let Some(peak) = item.players_peak {
+        let label = tf("store.playersPeak", &[("n", &thousands(peak))]);
+        ui.text_ellipsis(
+            Rect::new(
+                rect.x + 15.0,
+                title_y + 21.0 + 5.0 + 19.0 + 5.0,
+                rect.w - 30.0,
+                17.0,
+            ),
+            0.0,
+            &label,
+            12.0,
+            Weight::Regular,
+            theme.text_faint,
         );
     }
-    let clicked = ui.click_region(id, rect);
-    ui.tooltip(id, art, &format!("{} · {}", tr("store.view"), item.name));
-    let _ = pill;
-    clicked
+    ui.click_region(id, rect)
+}
+
+fn draw_hero(ui: &mut Ui, rect: Rect, item: &StoreItem) -> bool {
+    let theme = ui.theme.clone();
+    ui.art(
+        rect,
+        18.0,
+        item.artwork_url.as_deref(),
+        &item.name,
+        ArtVariant::Tile,
+    );
+    let bg = theme.bg;
+    ui.canvas.fill_round_rect_linear(
+        rect,
+        18.0,
+        (rect.x, rect.bottom()),
+        (rect.x, rect.bottom() - rect.h * 0.75),
+        &[(0.0, bg), (0.60, bg.alpha(102)), (1.0, bg.alpha(0))],
+    );
+    ui.canvas.fill_round_rect_linear(
+        rect,
+        18.0,
+        (rect.x, rect.y),
+        (rect.x + rect.w * 0.55, rect.y),
+        &[(0.0, bg.alpha(178)), (1.0, bg.alpha(0))],
+    );
+    ui.canvas
+        .stroke_round_rect(rect.inset(0.5), 18.0, 1.0, theme.border);
+
+    let left = rect.x + 32.0;
+    let view_label = tr("store.view");
+    let view_w = ui.measure(view_label, 14.0, Weight::Bold) + 36.0;
+    let button_rect = Rect::new(left, rect.bottom() - 28.0 - 38.0, view_w, 38.0);
+    let price_y = button_rect.y - 13.0 - 24.0;
+    let has_price = item.price.is_some();
+    if let Some(price) = &item.price {
+        price_line(ui, left, price_y, price, true);
+    }
+    let title_y = (if has_price { price_y } else { button_rect.y }) - 13.0 - 45.0;
+    let max_w = (rect.w * 0.68).max(120.0);
+    ui.text_ellipsis(
+        Rect::new(left, title_y, max_w, 45.0),
+        0.0,
+        &item.name,
+        34.0,
+        Weight::Bold,
+        Color::WHITE,
+    );
+    let pill_text = tr("store.featured").to_uppercase();
+    let pill_w = tracked_measure(ui, &pill_text, 11.0, Weight::Bold, 1.1) + 24.0;
+    let pill_rect = Rect::new(left, title_y - 13.0 - 20.0, pill_w, 20.0);
+    ui.canvas
+        .fill_round_rect(pill_rect, 10.0, Color::rgba(0, 0, 0, 204));
+    tracked_text(
+        ui,
+        &pill_text,
+        pill_rect.x + 12.0,
+        pill_rect.y + 3.0,
+        11.0,
+        Weight::Bold,
+        theme.accent,
+        1.1,
+    );
+    ui.button(
+        "store.hero.open",
+        button_rect,
+        view_label,
+        ButtonStyle::Light,
+    )
+}
+
+fn thousands(n: u32) -> String {
+    let digits = n.to_string();
+    let separator = if language() == UiLanguage::English {
+        ','
+    } else if language() == UiLanguage::French {
+        '\u{202f}'
+    } else {
+        ' '
+    };
+    let mut out = String::new();
+    for (index, ch) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            out.push(separator);
+        }
+        out.push(ch);
+    }
+    out
 }

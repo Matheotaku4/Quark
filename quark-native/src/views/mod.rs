@@ -4,6 +4,7 @@ pub mod achievements;
 pub mod captures;
 pub mod detail;
 pub mod downloads;
+pub mod extra_modals;
 pub mod home;
 pub mod library;
 pub mod modals;

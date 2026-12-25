@@ -1,0 +1,1155 @@
+//! Actions et événements : entretien, santé, sauvegardes planifiées,
+//! Winetricks, profils/migration, analyse, sites, Recomp et installateur.
+
+use crate::app::{
+    App, ConfirmAction, ConfirmState, ExportKind, ExportPathState, InstallerState, Modal,
+    PickPurpose, PickTarget, ProfileImportState, ScanState, SiteSearchState,
+};
+use crate::extra_catalog::{self, CatalogEvent, RecompPhase, SiteHit};
+use crate::extra_maintenance::{self, MaintenanceEvent};
+use crate::i18n::{tf, tr};
+use quark::config::{self, Game};
+use quark::diagnostics::DoctorReport;
+use quark::profile::{ImportCategories, ImportMode};
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+impl App {
+    // -----------------------------------------------------------------------
+    // Entretien, santé, dépendances
+    // -----------------------------------------------------------------------
+
+    pub fn detect_game_dlls(&mut self, game_id: &str) {
+        let Some(game) = self.library.get(game_id).cloned() else {
+            return;
+        };
+        if let Some(detail) = self.detail.as_mut()
+            && detail.game_id == game_id
+        {
+            detail.dlls_loading = true;
+            detail.dlls = None;
+        }
+        let folder = game.dll_source.clone();
+        self.jobs
+            .detect_game_dlls(game_id.to_string(), game, folder);
+    }
+
+    pub fn run_winetricks_game(&mut self, game_id: &str, verb: &str) {
+        let Some(game) = self.library.get(game_id).cloned() else {
+            return;
+        };
+        if let Some(detail) = self.detail.as_mut()
+            && detail.game_id == game_id
+        {
+            if detail.winetricks_busy {
+                return;
+            }
+            detail.winetricks_busy = true;
+            detail.winetricks_out = None;
+        }
+        self.jobs.winetricks_run(
+            game_id.to_string(),
+            game,
+            self.library.settings.clone(),
+            vec![verb.to_string()],
+        );
+    }
+
+    pub fn ensure_maintenance(&mut self) {
+        if self.maintenance_loading {
+            return;
+        }
+        self.maintenance_loading = true;
+        self.jobs.maintenance_report(self.library.clone());
+    }
+
+    pub fn remove_orphan_prefix(&mut self, path: &str) {
+        if self.demo {
+            self.toast(tr("toast.demoDisabled"), false);
+            return;
+        }
+        self.toast(tr("maint.removingPrefix"), false);
+        self.jobs
+            .maintenance_remove_prefix(path.to_string(), self.library.clone());
+    }
+
+    pub fn clear_game_cache(&mut self, game_id: &str) {
+        let Some(game) = self.library.get(game_id).cloned() else {
+            return;
+        };
+        if self.demo {
+            self.toast(tr("toast.demoDisabled"), false);
+            return;
+        }
+        self.jobs
+            .maintenance_clear_cache(game_id.to_string(), game, self.library.settings.clone());
+    }
+
+    pub fn scan_duplicates(&mut self) {
+        let groups = extra_maintenance::duplicate_groups(&self.library);
+        self.duplicate_choice = groups
+            .iter()
+            .enumerate()
+            .filter_map(|(index, group)| group.games.first().map(|game| (index, game.id.clone())))
+            .collect();
+        self.duplicates = Some(groups);
+    }
+
+    pub fn request_merge_duplicate(&mut self, index: usize, keep_id: &str) {
+        let Some(groups) = self.duplicates.as_ref() else {
+            return;
+        };
+        let Some(group) = groups.get(index) else {
+            return;
+        };
+        let Some(remove) = group.games.iter().find(|game| game.id != keep_id) else {
+            self.toast(tr("maint.dupNeedTwo"), true);
+            return;
+        };
+        let Some(keep) = group.games.iter().find(|game| game.id == keep_id) else {
+            return;
+        };
+        self.request_confirm(ConfirmState {
+            title: tr("maint.merge").to_string(),
+            body: tf(
+                "maint.mergeBody",
+                &[("keep", &keep.name), ("remove", &remove.name)],
+            ),
+            confirm_label: tr("maint.merge").to_string(),
+            danger: true,
+            action: ConfirmAction::MergeDuplicates {
+                keep: keep_id.to_string(),
+                remove: remove.id.clone(),
+            },
+        });
+    }
+
+    pub fn merge_duplicates(&mut self, keep: &str, remove: &str) {
+        match extra_maintenance::merge_into_library(&mut self.library, keep, remove) {
+            Ok(()) => {
+                if self
+                    .detail
+                    .as_ref()
+                    .is_some_and(|detail| detail.game_id == remove)
+                {
+                    self.detail = None;
+                }
+                self.mark_dirty();
+                let _ = self.save_now();
+                self.duplicates = None;
+                self.scan_duplicates();
+                self.toast(tr("toast.saved"), false);
+            }
+            Err(error) => self.toast(format!("{} : {error}", tr("toast.error")), true),
+        }
+    }
+
+    pub fn run_health_check(&mut self) {
+        if self.health_loading {
+            return;
+        }
+        self.health_loading = true;
+        self.jobs.health_check(self.library.clone());
+    }
+
+    pub fn load_sysdeps(&mut self) {
+        if self.sysdeps_loading {
+            return;
+        }
+        self.sysdeps_loading = true;
+        self.jobs.system_dependencies();
+    }
+
+    pub fn export_doctor_report(&mut self) {
+        if self.demo {
+            self.toast(tr("toast.demoDisabled"), false);
+            return;
+        }
+        let path = config::data_dir()
+            .join("exports")
+            .join(format!("quark-diagnostic-{}.txt", config::now_ts()));
+        let report = self
+            .doctor
+            .clone()
+            .unwrap_or_else(|| DoctorReport::from_library(&self.library));
+        let text = report.render_text();
+        self.jobs.doctor_save(path.display().to_string(), text);
+    }
+
+    // -----------------------------------------------------------------------
+    // Sauvegardes planifiées et Ludusavi (restauration)
+    // -----------------------------------------------------------------------
+
+    pub fn run_backup_now(&mut self) {
+        if self.backup_busy {
+            return;
+        }
+        self.backup_busy = true;
+        self.toast(tr("backup.running"), false);
+        self.jobs.backup_run_now(
+            self.library.settings.clone(),
+            self.library.games.clone(),
+            config::now_ts(),
+        );
+    }
+
+    /// Vérification périodique de la sauvegarde planifiée (toutes les 60 s).
+    pub fn auto_backup_tick(&mut self) {
+        if self.demo {
+            return;
+        }
+        if self.library.settings.auto_backup
+            && !self.backup_busy
+            && self
+                .backup_last_check
+                .is_none_or(|last| last.elapsed().as_secs() >= 60)
+        {
+            self.backup_busy = true;
+            self.backup_last_check = Some(Instant::now());
+            self.jobs.auto_backup_check(
+                self.library.settings.clone(),
+                self.library.games.clone(),
+                config::now_ts(),
+            );
+        }
+    }
+
+    pub fn load_restore_backups(&mut self) {
+        if self.restore_busy {
+            return;
+        }
+        let game_id = self.restore_game_id.clone();
+        let Some(game) = self.library.get(&game_id).cloned() else {
+            return;
+        };
+        if self.demo {
+            self.restore_backups = Some(Ok(Vec::new()));
+            return;
+        }
+        self.restore_busy = true;
+        self.restore_backups = None;
+        self.restore_preview = None;
+        self.jobs
+            .list_backups(game_id, game, self.library.settings.clone());
+    }
+
+    pub fn preview_restore_backup(&mut self, backup_id: &str) {
+        let game_id = self.restore_game_id.clone();
+        let Some(game) = self.library.get(&game_id).cloned() else {
+            return;
+        };
+        if self.demo {
+            self.restore_preview = Some(Err(tr("toast.demoDisabled").to_string()));
+            return;
+        }
+        self.restore_busy = true;
+        self.restore_preview = None;
+        self.jobs.preview_restore(
+            game_id,
+            game,
+            self.library.settings.clone(),
+            backup_id.to_string(),
+        );
+    }
+
+    pub fn begin_export_backup(&mut self, backup_id: &str) {
+        if self.restore_game_id.is_empty() {
+            return;
+        }
+        self.restore_export_id = Some(backup_id.to_string());
+        self.open_pick_file(PickPurpose::Folder(PickTarget::LudusaviExportDir), None);
+    }
+
+    pub fn request_restore_ludusavi(&mut self, backup_id: &str) {
+        let game_id = self.restore_game_id.clone();
+        let Some(game) = self.library.get(&game_id).cloned() else {
+            return;
+        };
+        let _ = game;
+        self.request_confirm(ConfirmState {
+            title: tr("saves.restore").to_string(),
+            body: tr("saves.restoreConfirm").to_string(),
+            confirm_label: tr("saves.restore").to_string(),
+            danger: true,
+            action: ConfirmAction::RestoreBackup {
+                game_id,
+                backup_id: backup_id.to_string(),
+            },
+        });
+    }
+
+    /// Le panneau de restauration réutilise les événements de la fiche
+    /// (BackupsListed / BackupRestored) : on recopie le résultat ici.
+    pub fn on_restore_backups_listed(
+        &mut self,
+        result: Result<Vec<quark::ludusavi::BackupEntry>, String>,
+    ) {
+        self.restore_busy = false;
+        self.restore_backups = Some(result);
+    }
+
+    pub fn on_restore_backup_finished(&mut self, result: Result<String, String>) {
+        self.restore_busy = false;
+        self.restore_preview = Some(result);
+    }
+
+    // -----------------------------------------------------------------------
+    // Profils et migration
+    // -----------------------------------------------------------------------
+
+    pub fn export_profile(&mut self) {
+        self.open_export_modal(ExportKind::Profile);
+    }
+
+    pub fn export_migration(&mut self) {
+        self.open_export_modal(ExportKind::Migration);
+    }
+
+    fn open_export_modal(&mut self, kind: ExportKind) {
+        if self.demo {
+            self.toast(tr("toast.demoDisabled"), false);
+            return;
+        }
+        let filename = match kind {
+            ExportKind::Profile => "quark-profile.quarkprofile",
+            ExportKind::Migration => "quark-migration.quarkbundle",
+        };
+        let directory = config::data_dir().join("exports");
+        let value = directory.join(filename).display().to_string();
+        self.modal = Some(Modal::ExportPath(ExportPathState {
+            kind,
+            value,
+            error: None,
+        }));
+    }
+
+    pub fn confirm_export_path(&mut self) {
+        let Some(Modal::ExportPath(state)) = self.modal.take() else {
+            return;
+        };
+        let path = config::expand_tilde(state.value.trim());
+        if path.trim().is_empty() {
+            self.modal = Some(Modal::ExportPath(ExportPathState {
+                error: Some(tr("profile.pathRequired").to_string()),
+                ..state
+            }));
+            return;
+        }
+        let expanded = Path::new(&path);
+        if let Some(parent) = expanded.parent()
+            && !parent.as_os_str().is_empty()
+            && let Err(error) = std::fs::create_dir_all(parent)
+        {
+            self.modal = Some(Modal::ExportPath(ExportPathState {
+                error: Some(format!("{} : {error}", tr("toast.error"))),
+                ..state
+            }));
+            return;
+        }
+        match state.kind {
+            ExportKind::Profile => self.jobs.profile_export(path, self.library.clone()),
+            ExportKind::Migration => self.jobs.migration_export(path, self.library.clone()),
+        }
+    }
+
+    pub fn pick_export_folder(&mut self) {
+        let start = self
+            .library
+            .settings
+            .default_install_dir
+            .as_ref()
+            .map(PathBuf::from)
+            .filter(|path| path.is_dir());
+        let target = match self.modal.as_ref() {
+            Some(Modal::ExportPath(state)) => match state.kind {
+                ExportKind::Profile => PickTarget::ProfileExport,
+                ExportKind::Migration => PickTarget::MigrationExport,
+            },
+            _ => return,
+        };
+        self.open_pick_file(PickPurpose::Folder(target), start);
+    }
+
+    pub fn open_profile_import_picker(&mut self) {
+        if self.demo {
+            self.toast(tr("toast.demoDisabled"), false);
+            return;
+        }
+        let directory = config::data_dir().join("profiles");
+        let _ = std::fs::create_dir_all(&directory);
+        let start = directory.is_dir().then_some(directory);
+        self.open_pick_file(PickPurpose::Exe(PickTarget::ProfileImport), start);
+    }
+
+    pub fn open_migration_import_picker(&mut self) {
+        if self.demo {
+            self.toast(tr("toast.demoDisabled"), false);
+            return;
+        }
+        let start = config::data_dir().join("exports");
+        let start = start.is_dir().then_some(start);
+        self.open_pick_file(PickPurpose::Exe(PickTarget::MigrationImport), start);
+    }
+
+    pub fn import_profile(&mut self, path: &Path) {
+        if self.demo {
+            self.toast(tr("toast.demoDisabled"), false);
+            return;
+        }
+        if self.profile_preview_pending {
+            return;
+        }
+        self.profile_preview_pending = true;
+        self.jobs
+            .profile_preview(path.display().to_string(), self.library.clone());
+    }
+
+    pub fn import_migration(&mut self, path: &Path) {
+        if self.demo {
+            self.toast(tr("toast.demoDisabled"), false);
+            return;
+        }
+        if self.profile_preview_pending {
+            return;
+        }
+        self.profile_preview_pending = true;
+        self.toast(tr("profile.importing"), false);
+        self.jobs
+            .migration_import(path.display().to_string(), self.library.clone());
+    }
+
+    pub fn confirm_profile_import(&mut self) {
+        let Some(Modal::ProfileImport(state)) = self.modal.take() else {
+            return;
+        };
+        if state.busy || self.profile_preview_pending {
+            return;
+        }
+        self.profile_preview_pending = true;
+        self.toast(tr("profile.importing"), false);
+        let mode = if state.replace {
+            ImportMode::Replace
+        } else {
+            ImportMode::Merge
+        };
+        self.jobs.profile_import(
+            state.path.display().to_string(),
+            mode,
+            state.categories,
+            self.library.clone(),
+        );
+    }
+
+    // -----------------------------------------------------------------------
+    // Catalogue : analyse, sites, Recomp, installateur
+    // -----------------------------------------------------------------------
+
+    pub fn open_scan_modal(&mut self) {
+        let folder = self
+            .library
+            .settings
+            .default_install_dir
+            .clone()
+            .filter(|folder| !folder.trim().is_empty())
+            .unwrap_or_else(|| config::home_dir().join("Games").display().to_string());
+        self.modal = Some(Modal::Scan(ScanState {
+            folder,
+            loading: false,
+            result: None,
+            chosen: HashSet::new(),
+        }));
+        self.start_scan_current();
+    }
+
+    pub fn start_scan(&mut self, folder: String) {
+        self.modal = Some(Modal::Scan(ScanState {
+            folder,
+            loading: false,
+            result: None,
+            chosen: HashSet::new(),
+        }));
+        self.start_scan_current();
+    }
+
+    pub fn pick_scan_folder(&mut self) {
+        self.open_pick_file(PickPurpose::Folder(PickTarget::ScanFolder), None);
+    }
+
+    pub fn start_scan_current(&mut self) {
+        let Some(Modal::Scan(state)) = self.modal.as_mut() else {
+            return;
+        };
+        let folder = state.folder.trim().to_string();
+        if folder.is_empty() {
+            return;
+        }
+        state.loading = true;
+        state.result = None;
+        self.jobs.scan_folder(self.library.clone(), folder, 3, 50);
+    }
+
+    pub fn submit_scan(&mut self) {
+        let Some(Modal::Scan(state)) = self.modal.as_ref() else {
+            return;
+        };
+        let Some(Ok(outcome)) = state.result.as_ref() else {
+            return;
+        };
+        let outcome = outcome.clone();
+        let chosen: Vec<String> = state.chosen.iter().cloned().collect();
+        if chosen.is_empty() {
+            self.start_scan_current();
+            return;
+        }
+        let settings = self.library.settings.clone();
+        let mut added: Vec<Game> = Vec::new();
+        let mut last_id = None;
+        for hit in outcome.items.iter().filter(|hit| chosen.contains(&hit.exe)) {
+            if extra_catalog::duplicate_game(&self.library, Path::new(&hit.exe)).is_some() {
+                continue;
+            }
+            let game = self.build_default_game(&hit.title, &hit.exe, &settings);
+            last_id = Some(game.id.clone());
+            added.push(game);
+        }
+        let count = added.len();
+        let games_for_jobs: Vec<Game> = added.clone();
+        self.library.games.extend(added);
+        self.modal = None;
+        if count > 0 {
+            self.mark_dirty();
+            let _ = self.save_now();
+            self.toast(tf("scan.added", &[("n", &count.to_string())]), false);
+            self.jobs
+                .resolve_missing_ids(games_for_jobs.clone(), settings.clone());
+            self.jobs.backfill_artwork(games_for_jobs, settings);
+            if let Some(id) = last_id {
+                self.open_detail(&id);
+            }
+        } else {
+            self.toast(tr("scan.noneAdded"), false);
+        }
+    }
+
+    /// Construit un jeu avec les valeurs par défaut des réglages (même
+    /// comportement que l'ancien `add_game`).
+    pub fn build_default_game(
+        &self,
+        name: &str,
+        exe: &str,
+        settings: &quark::config::Settings,
+    ) -> Game {
+        let mut game = Game::new(name.trim().to_string(), exe.trim().to_string());
+        game.proton = settings
+            .default_proton
+            .clone()
+            .map(quark::config::ProtonMode::Runtime)
+            .unwrap_or_default();
+        game.prefix = settings.default_prefix.clone();
+        game.anticheat = settings.default_anticheat;
+        game.launch = settings.default_launch.clone();
+        game.proton_log = settings.default_proton_log;
+        game.umu = settings.default_umu;
+        game.env = settings
+            .default_env
+            .iter()
+            .filter(|variable| variable.name != config::DLL_OVERRIDES_VAR)
+            .cloned()
+            .collect();
+        game.tabs = settings.default_tabs.clone();
+        game.refresh_inherited(settings);
+        game.normalize_installations();
+        game
+    }
+
+    // --- Sites de recherche ---
+
+    pub fn open_web_search(&mut self, query: String, _for_add: bool) {
+        let query = query.trim().to_string();
+        let has_sources = !self.library.settings.extension_sources.is_empty();
+        let state = SiteSearchState {
+            loading: has_sources && query.chars().count() >= 2,
+            query: query.clone(),
+            result: None,
+            filter: None,
+        };
+        self.modal = Some(Modal::WebSearch(state));
+        self.run_site_search_query(query);
+    }
+
+    pub fn run_site_search(&mut self) {
+        let Some(Modal::WebSearch(state)) = self.modal.as_mut() else {
+            return;
+        };
+        let query = state.query.trim().to_string();
+        if query.chars().count() < 2 {
+            return;
+        }
+        state.loading = true;
+        state.filter = None;
+        state.result = None;
+        self.run_site_search_query(query);
+    }
+
+    fn run_site_search_query(&mut self, query: String) {
+        if query.chars().count() < 2 || self.library.settings.extension_sources.is_empty() {
+            if let Some(Modal::WebSearch(state)) = self.modal.as_mut() {
+                state.loading = false;
+            }
+            return;
+        }
+        self.jobs.site_search(
+            self.library.settings.extension_sources.clone(),
+            self.library.settings.disabled_sites.clone(),
+            query,
+        );
+    }
+
+    pub fn use_site_hit(&mut self, hit: &SiteHit) {
+        let title = hit.title.clone();
+        self.open_add_modal();
+        if let Some(Modal::Add(form)) = self.modal.as_mut() {
+            form.name = title;
+        }
+        self.add_steam_query_changed();
+    }
+
+    // --- Recomp ---
+
+    pub fn ensure_recomp(&mut self) {
+        if self.recomp_loaded {
+            return;
+        }
+        self.recomp_loaded = true;
+        self.recomp_loading = true;
+        self.recomp_error = None;
+        self.jobs.recomp_catalog(false);
+    }
+
+    pub fn refresh_recomp(&mut self) {
+        if self.recomp_loading {
+            return;
+        }
+        self.recomp_loading = true;
+        self.recomp_error = None;
+        self.jobs.recomp_catalog(true);
+    }
+
+    pub fn install_recomp(&mut self, app_id: &str) {
+        if self.recomp_installing.is_some() {
+            return;
+        }
+        if self.demo {
+            self.toast(tr("toast.demoDisabled"), false);
+            return;
+        }
+        self.recomp_installing = Some(app_id.to_string());
+        self.jobs.recomp_install(app_id.to_string());
+    }
+
+    // --- Installateur ---
+
+    /// Ouvre le sélecteur d'installateur puis crée la fiche temporaire.
+    pub fn begin_installer(&mut self) {
+        self.open_pick_file(PickPurpose::Exe(PickTarget::Installer), None);
+    }
+
+    /// Appelé après le choix du fichier d'installation : la fiche est créée
+    /// avec les valeurs par défaut, puis l'installateur démarre.
+    pub fn start_installer(&mut self, path: &str) {
+        let Some(Modal::Add(form)) = self.modal.take() else {
+            return;
+        };
+        let Some(Modal::Add(form)) = Some(Modal::Add(form)) else {
+            return;
+        };
+        let title = form.name.trim().to_string();
+        let title = if title.is_empty() {
+            Path::new(path)
+                .file_stem()
+                .map(|stem| stem.to_string_lossy().to_string())
+                .unwrap_or_else(|| "Installation".to_string())
+        } else {
+            title
+        };
+        let settings = self.library.settings.clone();
+        let game = self.build_default_game(&title, "", &settings);
+        let game_id = game.id.clone();
+        if self.demo {
+            self.modal = Some(Modal::Installer(InstallerState {
+                game_id,
+                title,
+                path: path.to_string(),
+                running: false,
+                result: Some(Err(tr("toast.demoDisabled").to_string())),
+            }));
+            return;
+        }
+        self.library.games.push(game.clone());
+        self.mark_dirty();
+        self.modal = Some(Modal::Installer(InstallerState {
+            game_id: game_id.clone(),
+            title,
+            path: path.to_string(),
+            running: true,
+            result: None,
+        }));
+        self.jobs
+            .installer_run(game_id, game, settings, PathBuf::from(path));
+    }
+
+    pub fn cancel_installer(&mut self) {
+        let Some(Modal::Installer(state)) = self.modal.as_ref() else {
+            return;
+        };
+        if !state.running {
+            return;
+        }
+        self.jobs.installer_cancel(state.game_id.clone());
+    }
+
+    pub fn installer_open_log(&mut self) {
+        let Some(Modal::Installer(state)) = self.modal.as_ref() else {
+            return;
+        };
+        let Some(Ok(result)) = state.result.as_ref() else {
+            return;
+        };
+        let log = result.log.clone();
+        if self.demo {
+            self.toast(tr("toast.demoDisabled"), false);
+            return;
+        }
+        crate::app::open_external(&log);
+    }
+
+    pub fn installer_choose_exe(&mut self) {
+        let Some(Modal::Installer(state)) = self.modal.as_ref() else {
+            return;
+        };
+        let game_id = state.game_id.clone();
+        self.open_pick_file(PickPurpose::Exe(PickTarget::InstallerExe(game_id)), None);
+    }
+
+    /// Ferme le résultat de l'installateur. Succès : la fiche reste et s'ouvre.
+    /// Échec ou annulation : la fiche temporaire est retirée.
+    pub fn close_installer(&mut self) {
+        let Some(Modal::Installer(state)) = self.modal.take() else {
+            return;
+        };
+        let success = state
+            .result
+            .as_ref()
+            .is_some_and(|result| result.as_ref().is_ok_and(|r| r.exit_code == 0));
+        if state.running {
+            // Pendant l'installation, fermer demande seulement l'annulation.
+            self.modal = Some(Modal::Installer(InstallerState {
+                running: true,
+                ..state
+            }));
+            self.cancel_installer();
+            return;
+        }
+        let title = state.title;
+        if success {
+            self.mark_dirty();
+            let _ = self.save_now();
+            self.open_detail(&state.game_id);
+            if let Some(game) = self.library.get(&state.game_id).cloned() {
+                self.jobs.resolve_game_ids(
+                    state.game_id.clone(),
+                    game,
+                    self.library.settings.clone(),
+                );
+            }
+        } else {
+            self.library.games.retain(|game| game.id != state.game_id);
+            self.mark_dirty();
+            let _ = self.save_now();
+            self.open_add_modal();
+            if let Some(Modal::Add(form)) = self.modal.as_mut() {
+                form.name = title;
+            }
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Événements
+    // -----------------------------------------------------------------------
+
+    pub fn on_maintenance_event(&mut self, event: MaintenanceEvent) {
+        match event {
+            MaintenanceEvent::Report(result) => {
+                self.maintenance_loading = false;
+                self.maintenance = Some(result);
+            }
+            MaintenanceEvent::OrphansQuick(_result) => {}
+            MaintenanceEvent::CacheCleared { game_id, result } => {
+                if let Some(detail) = self.detail.as_mut()
+                    && detail.game_id == game_id
+                {
+                    detail.verifying = false;
+                }
+                match result {
+                    Ok(bytes) => self.toast(
+                        tf(
+                            "maint.cacheCleared",
+                            &[("size", &crate::app::format_bytes(bytes))],
+                        ),
+                        false,
+                    ),
+                    Err(error) => self.toast(format!("{} : {error}", tr("toast.error")), true),
+                }
+                self.maintenance = None;
+                if self.settings_tab == crate::app::SettingsTab::Disk {
+                    self.ensure_maintenance();
+                }
+            }
+            MaintenanceEvent::PrefixRemoved { path: _, result } => {
+                match result {
+                    Ok(bytes) => self.toast(
+                        tf(
+                            "maint.prefixRemoved",
+                            &[("size", &crate::app::format_bytes(bytes))],
+                        ),
+                        false,
+                    ),
+                    Err(error) => self.toast(format!("{} : {error}", tr("toast.error")), true),
+                }
+                self.maintenance = None;
+                if self.settings_tab == crate::app::SettingsTab::Disk {
+                    self.ensure_maintenance();
+                }
+            }
+            MaintenanceEvent::Health(report) => {
+                self.health_loading = false;
+                self.health = Some(report);
+            }
+            MaintenanceEvent::SysDeps(result) => {
+                self.sysdeps_loading = false;
+                self.sysdeps = Some(result);
+            }
+            MaintenanceEvent::BackupCheckIdle => {
+                self.backup_busy = false;
+            }
+            MaintenanceEvent::BackupRun {
+                automatic,
+                at,
+                result,
+            } => {
+                self.backup_busy = false;
+                match result {
+                    Ok(report) => {
+                        self.library.settings.auto_backup_last = at;
+                        self.mark_dirty();
+                        let _ = self.save_now();
+                        if !automatic {
+                            self.toast(
+                                tf(
+                                    "backup.done",
+                                    &[
+                                        ("games", &report.games.to_string()),
+                                        ("files", &report.files.to_string()),
+                                        ("size", &crate::app::format_bytes(report.bytes)),
+                                    ],
+                                ),
+                                false,
+                            );
+                        }
+                    }
+                    Err(error) => {
+                        self.toast(format!("{} : {error}", tr("toast.error")), true);
+                    }
+                }
+            }
+            MaintenanceEvent::Dlls { game_id, result } => {
+                if let Some(detail) = self.detail.as_mut()
+                    && detail.game_id == game_id
+                {
+                    detail.dlls_loading = false;
+                    detail.dlls = Some(result);
+                }
+            }
+            MaintenanceEvent::WinetricksStatus(status) => {
+                self.winetricks_status_loading = false;
+                self.winetricks_status = Some(status);
+            }
+            MaintenanceEvent::WinetricksRun { game_id, result } => {
+                if let Some(detail) = self.detail.as_mut()
+                    && detail.game_id == game_id
+                {
+                    detail.winetricks_busy = false;
+                    detail.winetricks_out = Some(result);
+                }
+            }
+            MaintenanceEvent::DoctorSaved { path, result } => match result {
+                Ok(()) => self.toast(tf("about.doctorSaved", &[("path", &path)]), false),
+                Err(error) => self.toast(format!("{} : {error}", tr("toast.error")), true),
+            },
+            MaintenanceEvent::ProfilePreview { path, result } => {
+                self.profile_preview_pending = false;
+                match result {
+                    Ok(preview) => {
+                        self.modal = Some(Modal::ProfileImport(ProfileImportState {
+                            path: PathBuf::from(path),
+                            preview: Ok(preview),
+                            categories: ImportCategories::default(),
+                            replace: false,
+                            busy: false,
+                        }));
+                    }
+                    Err(error) => {
+                        self.toast(format!("{} : {error}", tr("toast.error")), true);
+                    }
+                }
+            }
+            MaintenanceEvent::ProfileExported { path: _, result } => match result {
+                Ok(report) => self.toast(
+                    tf(
+                        "profile.exportedGames",
+                        &[("games", &report.games.to_string())],
+                    ),
+                    false,
+                ),
+                Err(error) => self.toast(format!("{} : {error}", tr("toast.error")), true),
+            },
+            MaintenanceEvent::MigrationExported { path: _, result } => match result {
+                Ok(report) => self.toast(
+                    tf(
+                        "profile.migrationExported",
+                        &[("games", &report.games.to_string())],
+                    ),
+                    false,
+                ),
+                Err(error) => self.toast(format!("{} : {error}", tr("toast.error")), true),
+            },
+            MaintenanceEvent::ProfileImported { result, library }
+            | MaintenanceEvent::MigrationImported { result, library } => {
+                self.profile_preview_pending = false;
+                match result {
+                    Ok(report) => {
+                        if let Some(library) = library
+                            && self.replace_library(library)
+                        {
+                            let message = tf(
+                                "profile.importedMatched",
+                                &[("n", &report.matched.to_string())],
+                            );
+                            self.toast(message, false);
+                        }
+                    }
+                    Err(error) => {
+                        self.toast(format!("{} : {error}", tr("toast.error")), true);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Remplace la bibliothèque après un import ou un rechargement, sauvegarde
+    /// et applique la langue. En cas d'échec de sauvegarde, l'ancienne revient.
+    pub fn replace_library(&mut self, library: quark::config::Library) -> bool {
+        let previous = std::mem::replace(&mut self.library, library);
+        crate::i18n::set_language(self.library.settings.ui_language);
+        self.mark_dirty();
+        if let Err(error) = self.save_now() {
+            self.library = previous;
+            crate::i18n::set_language(self.library.settings.ui_language);
+            self.toast(format!("{} : {error}", tr("toast.error")), true);
+            return false;
+        }
+        self.extension_cache = if self.demo {
+            quark::extensions::ExtensionCache::default()
+        } else {
+            quark::extensions::load_cache(&self.library.settings.extension_sources)
+        };
+        if let Some(detail) = self.detail.as_ref()
+            && self.library.get(&detail.game_id).is_none()
+        {
+            self.detail = None;
+        }
+        true
+    }
+
+    pub fn on_catalog_event(&mut self, event: CatalogEvent) {
+        match event {
+            CatalogEvent::ScanDone { folder, result } => {
+                if let Some(Modal::Scan(state)) = self.modal.as_mut()
+                    && state.folder.trim() == folder.trim()
+                {
+                    state.loading = false;
+                    if let Ok(outcome) = &result {
+                        state.chosen = outcome
+                            .items
+                            .iter()
+                            .filter(|hit| !hit.already_added)
+                            .map(|hit| hit.exe.clone())
+                            .collect();
+                    }
+                    state.result = Some(result);
+                }
+            }
+            CatalogEvent::SiteSearched { query, result } => {
+                if let Some(Modal::WebSearch(state)) = self.modal.as_mut()
+                    && state.query.trim() == query.trim()
+                {
+                    state.loading = false;
+                    state.result = Some(result);
+                }
+            }
+            CatalogEvent::ExtensionsChanged {
+                sources,
+                cache,
+                disabled_sites,
+                message,
+                error,
+            } => {
+                self.extension_busy = false;
+                if self.library.settings.extension_sources != sources {
+                    self.library.settings.extension_sources = sources;
+                    self.mark_dirty();
+                }
+                if let Some(disabled) = disabled_sites
+                    && self.library.settings.disabled_sites != disabled
+                {
+                    self.library.settings.disabled_sites = disabled;
+                    self.mark_dirty();
+                }
+                self.extension_cache = cache;
+                if let Some(message) = message {
+                    self.toast(message, false);
+                }
+                if let Some(error) = error {
+                    self.toast(format!("{} : {error}", tr("toast.error")), true);
+                }
+            }
+            CatalogEvent::SiteTested { uid: _, result } => {
+                self.extension_busy = false;
+                match result {
+                    Ok(test) => self.toast(test.message, !test.ok),
+                    Err(error) => self.toast(format!("{} : {error}", tr("toast.error")), true),
+                }
+            }
+            CatalogEvent::RecompCatalog { refresh, result } => {
+                self.recomp_loading = false;
+                match result {
+                    Ok(snapshot) => {
+                        let stale = snapshot.stale;
+                        self.recomp = Some(Ok(snapshot));
+                        self.recomp_error = None;
+                        if !refresh && stale && !self.recomp_loading {
+                            self.refresh_recomp();
+                        }
+                    }
+                    Err(error) => {
+                        if self.recomp.as_ref().is_none_or(|cached| cached.is_err()) {
+                            self.recomp = Some(Err(error.clone()));
+                        }
+                        self.recomp_error = Some(error);
+                    }
+                }
+            }
+            CatalogEvent::RecompInstall { app_id, phase } => match phase {
+                RecompPhase::Download { name, .. } => {
+                    self.recomp_installing = Some(app_id);
+                    self.recomp_install_status = Some((name, 0, 0));
+                }
+                RecompPhase::Done {
+                    id: _,
+                    name: _,
+                    app,
+                    executable,
+                    install_dir: _,
+                } => {
+                    self.recomp_installing = None;
+                    self.recomp_install_status = None;
+                    let game =
+                        extra_catalog::build_recomp_game(&app, &executable, &self.library.settings);
+                    let id = game.id.clone();
+                    self.library.games.push(game);
+                    self.mark_dirty();
+                    let _ = self.save_now();
+                    self.toast(tr("store.portInstalled"), false);
+                    self.open_detail(&id);
+                }
+                RecompPhase::Error { message, .. } => {
+                    self.recomp_installing = None;
+                    self.recomp_install_status = None;
+                    self.toast(message, true);
+                }
+            },
+            CatalogEvent::InstallerDone { game_id, result } => {
+                self.installer_result = Some(result.clone());
+                if let Some(Modal::Installer(state)) = self.modal.as_mut()
+                    && state.game_id == game_id
+                {
+                    state.running = false;
+                    state.result = Some(result);
+                }
+            }
+        }
+    }
+
+    pub fn import_extension_file(&mut self) {
+        if self.demo {
+            self.toast(tr("toast.demoDisabled"), false);
+            return;
+        }
+        self.open_pick_file(PickPurpose::Exe(PickTarget::ExtensionFile), None);
+    }
+
+    pub fn remove_extension(&mut self, url: &str) {
+        if self.demo {
+            self.toast(tr("toast.demoDisabled"), false);
+            return;
+        }
+        if self.extension_busy {
+            return;
+        }
+        self.extension_busy = true;
+        self.jobs.extensions_remove(
+            url.to_string(),
+            self.library.settings.extension_sources.clone(),
+            self.library.settings.disabled_sites.clone(),
+        );
+    }
+
+    pub fn toggle_extension_site(&mut self, uid: &str, enabled: bool) {
+        if self.demo {
+            let disabled = &mut self.library.settings.disabled_sites;
+            if enabled {
+                disabled.retain(|site| site != uid);
+            } else if !disabled.iter().any(|site| site == uid) {
+                disabled.push(uid.to_string());
+            }
+            self.mark_dirty();
+            return;
+        }
+        if self.extension_busy {
+            return;
+        }
+        self.extension_busy = true;
+        self.jobs.extensions_site_enabled(
+            uid.to_string(),
+            enabled,
+            self.library.settings.extension_sources.clone(),
+            self.library.settings.disabled_sites.clone(),
+        );
+    }
+
+    pub fn test_extension_site(&mut self, uid: &str) {
+        if self.demo {
+            self.toast(tr("toast.demoDisabled"), false);
+            return;
+        }
+        if self.extension_busy {
+            return;
+        }
+        self.extension_busy = true;
+        self.jobs.extensions_test_site(
+            self.library.settings.extension_sources.clone(),
+            uid.to_string(),
+        );
+    }
+}

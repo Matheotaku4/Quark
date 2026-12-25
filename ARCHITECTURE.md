@@ -31,9 +31,18 @@ decoding, `reqwest` for HTTP and `serde`/`serde_json` for data.
 | `i18n.rs` | Catalog loader for de, en, es, fr, pt, ru (`assets/locales/*.json`) and core language sync. |
 | `ui.rs` | Immediate-mode toolkit: ids, hit regions, clicks/double-clicks, focus and keyboard editing, text fields (single and multi-line), buttons, toggles, sliders, selects, scroll areas, modals, tooltips, animation clock. |
 | `app.rs` | Application state (`App`), navigation, library mutations, modals, palette, picker, jobs, toasts, settings, persistence, backend event handling, provider login forms, mods and screenshot actions. |
+| `app_extra.rs` | Dispatch of extended backend events, startup dialogs (onboarding, what's new) and debug log actions. |
+| `app_providers.rs` | Provider install/update/repair/uninstall, transfer queue, covers, overlay, cloud saves and save-folder panel actions. |
+| `app_metadata.rs` | Media, HowLongToBeat, ProtonDB, store playtime, extended metadata, recommendations, identifier resolution, metadata search and online artwork candidates. |
+| `app_tools.rs` | Maintenance, health, system dependencies, diagnostics, scheduled backups, Ludusavi restore/export, profiles and migration, scans, sites, Recomp, installer, extensions, DLL scan and Winetricks. |
+| `extra_cloud.rs` | Cloud save jobs and hooks: pre-launch sync, conflict resolution, post-session backup, snapshot restore, journal. |
+| `extra_providers.rs` | Provider job requests and events: install info, install/update/repair/uninstall, queue progress, covers, overlay, update check. |
+| `extra_metadata.rs` | Metadata jobs: media, HLTB, ProtonDB, RAWG/Steam search, IGDB/RAWG IDs, provider metadata, recommendations, artwork candidates and downloads. |
+| `extra_maintenance.rs` | Maintenance jobs: health, system dependencies, diagnostics export, backups, duplicate scan/merge, DLL scan, Winetricks, profiles and migration. |
+| `extra_catalog.rs` | Catalog jobs: folder scan, site search, Recomp catalog/install, installer runner, extension import, site test. |
 | `backend.rs` | Background worker threads and `mpsc` channel: store queries, launches and process tracking, Proton builds, art downloads, provider login/logout, managed tool install, achievements, mods, screenshots, sync; wakes the UI through an `eventfd`. |
-| `fixtures.rs` | Offline demo library, store snapshot, demo achievements and demo mods for `--demo` and `--render`. |
-| `views/` | One module per screen: `home`, `library`, `mygames`, `store`, `downloads`, `detail`, `settings`, `modals` (add, edit, provider login, palette, file picker, wrapped, confirm, onboarding); detail tabs `achievements`, `captures` and `mods`; shared helpers in `mod.rs`. |
+| `fixtures.rs` | Offline demo library, store snapshot, demo achievements, demo mods and demo Recomp catalog for `--demo` and `--render`. |
+| `views/` | One module per screen: `home`, `library`, `mygames`, `store`, `downloads`, `detail`, `settings`, `modals` (add, edit, provider menu/login, palette, file picker, wrapped, confirm), `extra_modals` (provider install, cloud conflict, artwork candidates, scan, site search, profile import, export path, metadata search, installer, text log, onboarding, save path, backup picker); detail tabs `achievements`, `captures`, `mods` and the media tab in `detail.rs`; shared helpers in `mod.rs`. |
 
 ## Rendering and input
 
