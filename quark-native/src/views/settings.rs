@@ -1,5 +1,5 @@
 //! Paramètres : chrome Tauri (barre latérale à icônes, cartes) et dix onglets :
-//! général, en jeu, valeurs par défaut, illustrations, sauvegardes, boutiques,
+//! général, valeurs par défaut, en jeu, illustrations, sauvegardes, boutiques,
 //! extensions, statistiques, disque et à propos.
 
 use super::icon;
@@ -1156,7 +1156,6 @@ fn general_extra_h(ui: &Ui, w: f32) -> f32 {
     header_h(ui, w, "")
         + row_h(ui, w, tr("settings.deckHint"), ROW_CTL_H)
         + row_h(ui, w, tr("settings.consoleHint"), 22.0)
-        + row_h(ui, w, tr("settings.trayHint"), 22.0)
         + row_h(ui, w, tr("settings.protonAutoHint"), 22.0)
         + CPB
 }
@@ -1222,26 +1221,6 @@ fn card_general_extra(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32
         app.mark_dirty();
     }
     ry += rh;
-    let mut tray = app.library.settings.tray_icon;
-    let (rh, changed) = row_toggle(
-        ui,
-        x,
-        ry,
-        w,
-        "settings.trayIcon",
-        tr("settings.tray"),
-        tr("settings.trayHint"),
-        &mut tray,
-        false,
-    );
-    if changed {
-        app.library.settings.tray_icon = tray;
-        app.mark_dirty();
-        if app.sync_tray().is_err() {
-            app.toast(tr("x.trayUnavailable"), true);
-        }
-    }
-    ry += rh;
     let mut proton_auto = app.library.settings.proton_auto_update;
     let (_, changed) = row_toggle(
         ui,
@@ -1296,13 +1275,36 @@ fn card_general_shot(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 
 }
 
 fn system_h(ui: &Ui, w: f32) -> f32 {
-    header_h(ui, w, "") + row_h(ui, w, tr("settings.startLoginHint"), 22.0) + CPB
+    header_h(ui, w, "")
+        + row_h(ui, w, tr("settings.trayHint"), 22.0)
+        + row_h(ui, w, tr("settings.startLoginHint"), 22.0)
+        + CPB
 }
 
 fn card_system(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 {
     let h = system_h(ui, w);
     card_bg(ui, x, y, w, h);
-    let ry = card_header(ui, x, y, w, tr("settings.startupCard"), "");
+    let mut ry = card_header(ui, x, y, w, tr("settings.startupCard"), "");
+    let mut tray = app.library.settings.tray_icon;
+    let (rh, changed) = row_toggle(
+        ui,
+        x,
+        ry,
+        w,
+        "settings.trayIcon",
+        tr("settings.tray"),
+        tr("settings.trayHint"),
+        &mut tray,
+        false,
+    );
+    if changed {
+        app.library.settings.tray_icon = tray;
+        app.mark_dirty();
+        if app.sync_tray().is_err() {
+            app.toast(tr("x.trayUnavailable"), true);
+        }
+    }
+    ry += rh;
     let mut value = app.library.settings.start_at_login;
     let (_, changed) = row_toggle(
         ui,
@@ -1333,14 +1335,13 @@ fn tab_general(ui: &mut Ui, app: &mut App, area: Rect) {
     let w = area.w - 10.0;
     let heights = [
         lang_theme_h(ui, w),
+        general_css_h(ui, w),
         startup_h(ui, w),
         library_h(ui, w),
+        general_extra_h(ui, w),
+        debug_h(ui, w),
         game_page_h(ui, w),
         home_card_h(ui, w),
-        general_css_h(ui, w),
-        general_extra_h(ui, w),
-        general_shot_h(ui, w),
-        debug_h(ui, w),
         system_h(ui, w),
     ];
     let content_h = heights.iter().sum::<f32>() + CARD_GAP * (heights.len() as f32 - 1.0) + 24.0;
@@ -1353,14 +1354,13 @@ fn tab_general(ui: &mut Ui, app: &mut App, area: Rect) {
     let mut y = top;
     let (h, lang) = card_lang_theme(ui, app, x, y, w);
     y += h + CARD_GAP;
+    y += card_general_css(ui, app, x, y, w) + CARD_GAP;
     y += card_startup(ui, app, x, y, w) + CARD_GAP;
     y += card_library(ui, app, x, y, w) + CARD_GAP;
+    y += card_general_extra(ui, app, x, y, w) + CARD_GAP;
+    y += card_debug(ui, app, x, y, w) + CARD_GAP;
     y += card_game_page(ui, app, x, y, w) + CARD_GAP;
     y += card_home(ui, app, x, y, w) + CARD_GAP;
-    y += card_general_css(ui, app, x, y, w) + CARD_GAP;
-    y += card_general_extra(ui, app, x, y, w) + CARD_GAP;
-    y += card_general_shot(ui, app, x, y, w) + CARD_GAP;
-    y += card_debug(ui, app, x, y, w) + CARD_GAP;
     y += card_system(ui, app, x, y, w);
     let _ = y;
     ui.end_scroll(area, content_h, app.scroll_settings);
@@ -1626,6 +1626,7 @@ fn tab_ingame(ui: &mut Ui, app: &mut App, area: Rect) {
     let w = area.w - 10.0;
     let heights = [
         ingame_overlay_h(ui, w),
+        general_shot_h(ui, w),
         ingame_notify_h(ui, w),
         ingame_cloud_h(ui, w),
     ];
@@ -1633,6 +1634,7 @@ fn tab_ingame(ui: &mut Ui, app: &mut App, area: Rect) {
     let top = ui.begin_scroll("settings.ingame", area, content_h, &mut app.scroll_settings);
     let mut y = top;
     y += card_fps_overlay(ui, app, x, y, w) + CARD_GAP;
+    y += card_general_shot(ui, app, x, y, w) + CARD_GAP;
     y += card_notifications(ui, app, x, y, w) + CARD_GAP;
     y += card_cloud(ui, app, x, y, w);
     let _ = y;

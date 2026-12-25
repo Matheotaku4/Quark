@@ -558,7 +558,7 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
         GameTab::Media => tab_media(ui, app, &game, content),
         GameTab::Activity => tab_activity(ui, app, &game, content),
         GameTab::Notes => tab_notes(ui, app, &game, &snap, content),
-        GameTab::Launch => tab_launch(ui, app, &game, content),
+        GameTab::Launch => tab_launch(ui, app, &game, &snap, content),
         GameTab::Log => tab_log(ui, app, &snap, content),
         GameTab::News => tab_news(ui, app, &game, &snap, content),
         GameTab::Saves => tab_saves(ui, app, &game, &snap, content),
@@ -2436,7 +2436,7 @@ fn tab_notes(ui: &mut Ui, app: &mut App, game: &Game, snap: &DetailSnap, area: R
 // Lancement
 // ---------------------------------------------------------------------------
 
-fn tab_launch(ui: &mut Ui, app: &mut App, game: &Game, area: Rect) {
+fn tab_launch(ui: &mut Ui, app: &mut App, game: &Game, snap: &DetailSnap, area: Rect) {
     let theme = ui.theme.clone();
     if app.lib_runtimes.is_empty() {
         app.lib_runtimes = quark::proton::detect_runtimes();
@@ -2642,6 +2642,7 @@ fn tab_launch(ui: &mut Ui, app: &mut App, game: &Game, area: Rect) {
             (190.0 + active_h, 80.0)
         }
     };
+    let saves_h = saves_panel_height(app, game, snap);
     let content_h = 22.0
         + preview_h
         + 20.0
@@ -2655,6 +2656,9 @@ fn tab_launch(ui: &mut Ui, app: &mut App, game: &Game, area: Rect) {
         + 22.0
         + 22.0
         + wt_h
+        + 22.0
+        + 24.0
+        + saves_h
         + 20.0;
     let top = ui.begin_scroll("detail.launch", area, content_h, &mut app.scroll_detail);
     let mut y = top;
@@ -3066,6 +3070,11 @@ fn tab_launch(ui: &mut Ui, app: &mut App, game: &Game, area: Rect) {
             theme.text_faint,
         );
     }
+    y += wt_h + 22.0;
+    // Panneau Sauvegardes intégré à Lancement, comme dans la fiche Tauri.
+    section_title(ui, x, y, tr("gs.savesTab"));
+    y += 24.0;
+    let _ = draw_saves_panel(ui, app, game, snap, x, width, y);
     ui.end_scroll(area, content_h, app.scroll_detail);
 }
 
@@ -3337,10 +3346,99 @@ fn tab_news(ui: &mut Ui, app: &mut App, game: &Game, snap: &DetailSnap, area: Re
 // Sauvegardes
 // ---------------------------------------------------------------------------
 
+fn saves_panel_height(app: &App, game: &Game, snap: &DetailSnap) -> f32 {
+    let has_cloud = app
+        .active_provider_record(&game.id)
+        .filter(|record| matches!(record.key.provider, Provider::Gog | Provider::Epic))
+        .is_some()
+        || app.library.provider_library.games.iter().any(|record| {
+            record.quark_game_id.as_deref() == Some(game.id.as_str())
+                && matches!(record.key.provider, Provider::Gog | Provider::Epic)
+        });
+    let (journal_count, snapshots_count) = app
+        .detail
+        .as_ref()
+        .filter(|detail| detail.game_id == game.id)
+        .map(|detail| {
+            (
+                detail
+                    .cloud_journal
+                    .as_ref()
+                    .map(|entries| entries.len().min(8)),
+                detail.cloud_snapshots.as_ref().map(|list| list.len()),
+            )
+        })
+        .unwrap_or((None, None));
+    let journal_h = if has_cloud {
+        match journal_count {
+            Some(n) if n > 0 => 26.0 + n as f32 * 30.0 + 6.0 + 10.0,
+            _ => 26.0 + 24.0 + 10.0,
+        }
+    } else {
+        0.0
+    };
+    let snapshots_h = if has_cloud {
+        match snapshots_count {
+            Some(n) if n > 0 => 26.0 + n as f32 * 48.0 + 4.0 + 10.0,
+            _ => 26.0 + 24.0 + 10.0,
+        }
+    } else {
+        0.0
+    };
+    let cloud_h = if has_cloud {
+        158.0 + 12.0 + journal_h + snapshots_h + 18.0
+    } else {
+        0.0
+    };
+    let ludusavi_installed = quark::ludusavi::installed().is_some();
+    let has_root = app
+        .library
+        .settings
+        .save_root
+        .as_deref()
+        .is_some_and(|root| !root.trim().is_empty());
+    let backups_len = snap
+        .backups
+        .as_ref()
+        .and_then(|result| result.as_ref().ok())
+        .map(|list| list.len())
+        .unwrap_or(0);
+    let local_h = if !ludusavi_installed {
+        132.0
+    } else if !has_root {
+        150.0
+    } else {
+        let list_area_h = if matches!(&snap.backups, Some(Err(_))) {
+            58.0
+        } else if snap.backups.is_none() && snap.backups_loading {
+            50.0
+        } else if backups_len == 0 {
+            58.0
+        } else {
+            backups_len as f32 * 54.0
+        };
+        50.0 + list_area_h + 20.0
+    };
+    cloud_h + local_h
+}
+
 fn tab_saves(ui: &mut Ui, app: &mut App, game: &Game, snap: &DetailSnap, area: Rect) {
+    let content_h = saves_panel_height(app, game, snap);
+    let top = ui.begin_scroll("detail.saves", area, content_h, &mut app.scroll_detail);
+    let _ = draw_saves_panel(ui, app, game, snap, area.x, area.w - 10.0, top);
+    ui.end_scroll(area, content_h, app.scroll_detail);
+}
+
+fn draw_saves_panel(
+    ui: &mut Ui,
+    app: &mut App,
+    game: &Game,
+    snap: &DetailSnap,
+    x: f32,
+    width: f32,
+    top: f32,
+) -> f32 {
     let theme = ui.theme.clone();
-    let x = area.x;
-    let width = area.w - 10.0;
     let settings = app.library.settings.clone();
 
     // -----------------------------------------------------------------------
@@ -3448,7 +3546,6 @@ fn tab_saves(ui: &mut Ui, app: &mut App, game: &Game, snap: &DetailSnap, area: R
         50.0 + list_area_h + 20.0
     };
     let content_h = cloud_h + local_h;
-    let top = ui.begin_scroll("detail.saves", area, content_h, &mut app.scroll_detail);
     let mut y = top;
 
     if let Some(record) = &cloud_record {
@@ -3933,7 +4030,7 @@ fn tab_saves(ui: &mut Ui, app: &mut App, game: &Game, snap: &DetailSnap, area: R
             }
         }
     }
-    ui.end_scroll(area, content_h, app.scroll_detail);
+    content_h
 }
 
 /// Vrai si l'URL de la bande-annonce pointe vers un fichier lisible par le
@@ -3955,26 +4052,34 @@ fn tab_media(ui: &mut Ui, app: &mut App, _game: &Game, area: Rect) {
     };
     let media = detail.media.clone();
     let loading = detail.media_loading;
-    let mut scroll = app.scroll_detail;
     let x = area.x;
     let w = area.w;
-    let cols = ((w / 260.0).floor() as usize).max(1);
-    let gap = 12.0;
-    let cell_w = (w - gap * (cols as f32 - 1.0)) / cols as f32;
+    // Grille `.shots` Tauri : auto-fill minmax(220px, 1fr), écart 10 px.
+    let shot_gap = 10.0;
+    let cols = (((w + shot_gap) / (220.0 + shot_gap)).floor() as usize).max(1);
+    let cell_w = (w - shot_gap * (cols as f32 - 1.0)) / cols as f32;
     let cell_h = cell_w * 9.0 / 16.0;
-    let mut content_h = area.h.max(240.0);
+    let poster_h = w * 9.0 / 16.0;
+    let bar_h = 46.0;
+    let mut content_h = area.h;
     if let Some(Ok(data)) = &media {
-        let shots_rows = data.screenshots.len().div_ceil(cols);
-        content_h = 60.0
-            + data.trailers.len() as f32 * 190.0
-            + if data.screenshots.is_empty() {
-                0.0
-            } else {
-                36.0 + shots_rows as f32 * (cell_h + gap)
-            }
-            + 36.0;
-        content_h = content_h.max(area.h);
+        let mut h = 6.0;
+        h += if data.trailers.is_empty() {
+            34.0
+        } else {
+            poster_h + bar_h + 16.0
+        };
+        if !data.screenshots.is_empty() {
+            let rows = data.screenshots.len().div_ceil(cols);
+            h += rows as f32 * cell_h + (rows as f32 - 1.0) * shot_gap + 8.0;
+        }
+        if data.attribution.is_some() {
+            h += 26.0;
+        }
+        h += 24.0;
+        content_h = h.max(area.h);
     }
+    let mut scroll = app.scroll_detail;
     let top = ui.begin_scroll("detail.media", area, content_h, &mut scroll);
     app.scroll_detail = scroll;
     let mut y = top + 6.0;
@@ -4017,10 +4122,12 @@ fn tab_media(ui: &mut Ui, app: &mut App, _game: &Game, area: Rect) {
                     theme.text_faint,
                 );
             }
-            for (index, trailer) in data.trailers.iter().enumerate() {
-                let card = Rect::new(x, y, w, 178.0);
-                ui.canvas.fill_round_rect(card, 14.0, theme.surface);
-                let poster = Rect::new(card.x + 10.0, card.y + 10.0, 280.0, 158.0);
+            if let Some(trailer) = data.trailers.first() {
+                // Bande-annonce pleine largeur (`.trailerwrap` Tauri) : affiche
+                // 16:9, gros bouton lecture centré, barre de titre et d'actions.
+                let card = Rect::new(x, y, w, poster_h + bar_h);
+                let clip = push_clip_round(ui, card, 14.0);
+                let poster = Rect::new(x, y, w, poster_h);
                 let source = if app.demo || trailer.thumbnail.trim().is_empty() {
                     None
                 } else {
@@ -4028,76 +4135,102 @@ fn tab_media(ui: &mut Ui, app: &mut App, _game: &Game, area: Rect) {
                 };
                 ui.art(
                     poster,
-                    10.0,
+                    0.0,
                     source,
                     &trailer.title,
                     crate::images::ArtVariant::Tile,
                 );
-                let tx = poster.right() + 18.0;
-                let tw = (card.right() - 18.0 - tx).max(120.0);
-                ui.text_ellipsis(
-                    Rect::new(tx, card.y + 20.0, tw, 22.0),
+                let cx = poster.center_x();
+                let cy = poster.center_y();
+                ui.canvas
+                    .fill_circle(cx, cy, 32.5, Color::rgba(255, 255, 255, 48));
+                ui.canvas
+                    .fill_circle(cx, cy, 31.5, Color::rgba(0, 0, 0, 166));
+                icon(
+                    ui,
+                    Rect::new(cx - 13.0, cy - 13.0, 26.0, 26.0),
+                    Icon::Play,
+                    Color::rgb(255, 255, 255),
+                );
+                let bar = Rect::new(x, poster.bottom(), w, bar_h);
+                ui.canvas.fill_rect(bar, theme.surface);
+                restore_clip(ui, clip);
+                let direct = trailer_direct_video(&trailer.video);
+                let page_label = if data.source == "RAWG" {
+                    tr("rawg.openPage")
+                } else {
+                    "Steam"
+                };
+                let page_w = (ui.measure(page_label, 13.0, Weight::Medium) + 17.0 + 8.0 + 32.0)
+                    .ceil()
+                    .max(86.0);
+                let page_rect = Rect::new(
+                    bar.right() - 12.0 - page_w,
+                    bar.y + (bar_h - 30.0) * 0.5,
+                    page_w,
+                    30.0,
+                );
+                let volume_w = 16.0 + 7.0 + 96.0;
+                let vol_x = page_rect.x - 10.0 - volume_w;
+                let icon_y = bar.y + (bar_h - 16.0) * 0.5;
+                icon(
+                    ui,
+                    Rect::new(vol_x, icon_y, 16.0, 16.0),
+                    Icon::Volume,
+                    theme.text_dim,
+                );
+                let mut volume = app.library.settings.media_volume.clamp(0.0, 1.0);
+                if ui.slider(
+                    "media.volume",
+                    Rect::new(vol_x + 23.0, bar.y + (bar_h - 18.0) * 0.5, 96.0, 18.0),
+                    &mut volume,
                     0.0,
-                    &trailer.title,
-                    15.0,
-                    Weight::Bold,
+                    1.0,
+                    0.01,
+                ) {
+                    app.library.settings.media_volume = volume;
+                    app.mark_dirty();
+                }
+                ui.text_ellipsis(
+                    Rect::new(bar.x + 12.0, bar.y, (vol_x - 20.0 - bar.x).max(80.0), bar_h),
+                    0.0,
+                    if trailer.title.trim().is_empty() {
+                        tr("x.trailer")
+                    } else {
+                        &trailer.title
+                    },
+                    13.0,
+                    Weight::Medium,
                     theme.text,
                 );
-                ui.text(
-                    tr("x.trailer"),
-                    tx,
-                    card.y + 48.0,
-                    11.5,
-                    Weight::Regular,
-                    theme.text_faint,
-                );
-                let direct = trailer_direct_video(&trailer.video);
-                ui.paragraph(
-                    tr(if direct {
-                        "x.trailerDirect"
-                    } else {
-                        "x.trailerUnavailable"
-                    }),
-                    tx,
-                    card.y + 70.0,
-                    tw,
-                    11.5,
-                    Weight::Regular,
-                    theme.text_faint,
-                    16.0,
-                    2,
-                );
-                let id = format!("media.trailer.{index}");
-                if ui.button(
-                    &id,
-                    Rect::new(tx, card.bottom() - 52.0, 190.0, 36.0),
-                    tr(if direct {
-                        "media.watchDirect"
-                    } else {
-                        "media.watch"
-                    }),
+                if ui.button_icon(
+                    "media.page",
+                    page_rect,
+                    Icon::External,
+                    page_label,
                     ButtonStyle::Secondary,
-                ) {
+                ) && !trailer.page.trim().is_empty()
+                {
+                    app.open_link(&trailer.page);
+                }
+                if ui.click_region("media.trailer.0", poster) {
                     // MP4/WebM : ouverture directe dans le lecteur du système ;
                     // sinon repli sur la page du trailer (Steam/RAWG).
                     if direct && !trailer.video.trim().is_empty() {
                         app.open_link(&trailer.video);
-                    } else {
+                    } else if !trailer.page.trim().is_empty() {
                         app.open_link(&trailer.page);
                     }
                 }
-                y += 190.0;
+                y = card.bottom() + 16.0;
             }
             if !data.screenshots.is_empty() {
-                y += 6.0;
-                ui.text(tr("x.shots"), x, y, 15.0, Weight::Bold, theme.text);
-                y += 30.0;
                 for (index, shot) in data.screenshots.iter().enumerate() {
                     let col = index % cols;
                     let row = index / cols;
                     let rect = Rect::new(
-                        x + col as f32 * (cell_w + gap),
-                        y + row as f32 * (cell_h + gap),
+                        x + col as f32 * (cell_w + shot_gap),
+                        y + row as f32 * (cell_h + shot_gap),
                         cell_w,
                         cell_h,
                     );
@@ -4115,10 +4248,11 @@ fn tab_media(ui: &mut Ui, app: &mut App, _game: &Game, area: Rect) {
                     );
                     let id = format!("media.shot.{index}");
                     if ui.click_region(&id, rect) {
-                        app.open_link(&shot.full);
+                        app.open_shot_lightbox(shot.full.clone());
                     }
                 }
-                y += data.screenshots.len().div_ceil(cols) as f32 * (cell_h + gap) + 4.0;
+                let rows = data.screenshots.len().div_ceil(cols);
+                y += rows as f32 * cell_h + (rows as f32 - 1.0) * shot_gap + 8.0;
             }
             if let Some(attribution) = &data.attribution {
                 let mut line = attribution.clone();
@@ -4126,7 +4260,7 @@ fn tab_media(ui: &mut Ui, app: &mut App, _game: &Game, area: Rect) {
                     line.push_str(&format!(" · {url}"));
                 }
                 ui.text_ellipsis(
-                    Rect::new(x, y + 4.0, w, 18.0),
+                    Rect::new(x, y, w, 18.0),
                     0.0,
                     &line,
                     11.5,
@@ -4134,7 +4268,6 @@ fn tab_media(ui: &mut Ui, app: &mut App, _game: &Game, area: Rect) {
                     theme.text_faint,
                 );
             }
-            let _ = &data.source;
         }
     }
     ui.end_scroll(area, content_h, app.scroll_detail);

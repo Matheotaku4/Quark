@@ -42,6 +42,8 @@ pub enum Icon {
     Terminal,
     Copy,
     Zap,
+    Wine,
+    Volume,
     Palette,
     List,
     Grid,
@@ -452,6 +454,42 @@ pub fn draw_icon(canvas: &mut Canvas, icon: Icon, rect: Rect, color: Color) {
                 true,
                 false,
             );
+        }
+        Icon::Wine => {
+            d.polyline(&[(8.0, 21.5), (16.0, 21.5)], false, false);
+            d.polyline(&[(7.0, 10.0), (17.0, 10.0)], false, false);
+            d.polyline(&[(12.0, 15.0), (12.0, 21.5)], false, false);
+            d.polyline(
+                &[
+                    (7.0, 10.0),
+                    (7.2, 12.2),
+                    (8.2, 14.0),
+                    (9.8, 14.9),
+                    (12.0, 15.2),
+                    (14.2, 14.9),
+                    (15.8, 14.0),
+                    (16.8, 12.2),
+                    (17.0, 10.0),
+                ],
+                false,
+                false,
+            );
+        }
+        Icon::Volume => {
+            d.polyline(
+                &[
+                    (3.5, 9.5),
+                    (7.0, 9.5),
+                    (11.0, 6.0),
+                    (11.0, 18.0),
+                    (7.0, 14.5),
+                    (3.5, 14.5),
+                ],
+                true,
+                false,
+            );
+            d.curve((14.0, 9.0), &[(16.5, 9.0, 16.5, 15.0)], (14.0, 15.0));
+            d.curve((16.5, 6.0), &[(21.0, 8.0, 21.0, 16.0)], (16.5, 18.0));
         }
         Icon::Palette => {
             d.curve((12.0, 3.5), &[(19.5, 3.5, 21.0, 11.5)], (16.5, 15.0));

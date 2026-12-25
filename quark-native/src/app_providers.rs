@@ -561,13 +561,14 @@ impl App {
         self.jobs.provider_check_updates(records);
     }
 
-    /// Demande les couvertures manquantes des jeux de boutique visibles.
-    pub fn ensure_mygames_covers(&mut self) {
+    /// Demande les couvertures manquantes des jeux de boutique visibles
+    /// (page courante seulement, comme la file Tauri).
+    pub fn ensure_mygames_covers(&mut self, visible: &[ProviderGame]) {
         if self.demo || self.provider_covers_busy {
             return;
         }
         let mut records = Vec::new();
-        for record in &self.library.provider_library.games {
+        for record in visible {
             if covers::cached(&record.key).is_some() {
                 continue;
             }
