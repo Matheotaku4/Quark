@@ -54,7 +54,7 @@ pub enum BackendEvent {
     },
     ProtonRepaired {
         channel: String,
-        result: Result<String, String>,
+        result: Result<usize, String>,
     },
     ProviderSynced {
         provider: Provider,
@@ -97,13 +97,11 @@ pub enum BackendEvent {
     },
     SteamLaunched {
         game_id: String,
-        label: String,
         started_ts: i64,
         app_id: u32,
     },
     SessionLaunched {
         game_id: String,
-        label: String,
         started_ts: i64,
         handle: SessionHandle,
     },
@@ -381,6 +379,9 @@ impl Jobs {
     }
 
     pub fn proton_install(&self, channel: String) {
+        if self.demo {
+            return;
+        }
         self.spawn(move |jobs| {
             let channel_for_progress = channel.clone();
             let progress = Arc::new(Mutex::new(proton_manager::InstallProgress {
@@ -434,6 +435,9 @@ impl Jobs {
     }
 
     pub fn proton_remove(&self, channel: String) {
+        if self.demo {
+            return;
+        }
         self.spawn(move |jobs| {
             let result = proton_manager::remove(&channel);
             jobs.send(BackendEvent::ProtonRemoved { channel, result });
@@ -441,9 +445,11 @@ impl Jobs {
     }
 
     pub fn proton_repair(&self, channel: String) {
+        if self.demo {
+            return;
+        }
         self.spawn(move |jobs| {
-            let result =
-                proton_manager::repair(&channel).map(|count| format!("{count} lien(s) réparé(s)."));
+            let result = proton_manager::repair(&channel);
             jobs.send(BackendEvent::ProtonRepaired { channel, result });
         });
     }
@@ -802,12 +808,10 @@ impl Jobs {
                     return;
                 }
             };
-            let label = plan.resolved.label();
             let started_ts = session.started_ts;
             let handle: SessionHandle = Arc::new(Mutex::new(session));
             jobs.send(BackendEvent::SessionLaunched {
                 game_id: game_id.clone(),
-                label,
                 started_ts,
                 handle: Arc::clone(&handle),
             });
@@ -833,7 +837,6 @@ impl Jobs {
             let started_ts = config::now_ts();
             jobs.send(BackendEvent::SteamLaunched {
                 game_id: game_id.clone(),
-                label: "Steam".to_string(),
                 started_ts,
                 app_id,
             });

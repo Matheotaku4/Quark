@@ -879,6 +879,8 @@ pub enum Modal {
     SavePath(SavePathState),
     WebSearch(SiteSearchState),
     ShotLightbox(String),
+    Updates(UpdatesModalState),
+    Proton(Box<ProtonModalState>),
 }
 
 // ---------------------------------------------------------------------------
@@ -927,12 +929,6 @@ pub struct DetailState {
     pub cloud_journal: Option<Vec<quark::providers::cloud_saves::JournalEntry>>,
     pub cloud_snapshots: Option<Vec<quark::providers::cloud_saves::SaveSnapshot>>,
     pub cloud_busy: bool,
-    pub dlls: Option<Result<Vec<extra_maintenance::DllCandidate>, String>>,
-    pub dlls_loading: bool,
-    /// Saisie de l'ajout d'un override DLL personnalisé (onglet Lancement).
-    pub dll_new: String,
-    pub winetricks_out: Option<Result<String, String>>,
-    pub winetricks_busy: bool,
     pub meta_refreshing: bool,
 }
 
@@ -980,18 +976,12 @@ impl DetailState {
             cloud_journal: None,
             cloud_snapshots: None,
             cloud_busy: false,
-            dlls: None,
-            dlls_loading: false,
-            dll_new: String::new(),
-            winetricks_out: None,
-            winetricks_busy: false,
             meta_refreshing: false,
         }
     }
 }
 
 pub struct RunningInfo {
-    pub label: String,
     pub started_ts: i64,
     pub secs: u64,
     pub stopping: bool,
@@ -1039,6 +1029,36 @@ pub enum UpdateState {
     Checking,
     Latest(update::Release),
     Error(String),
+}
+
+/// Verbes Winetricks proposés dans le gestionnaire Proton, dans l'ordre Tauri.
+pub const WINETRICKS_VERBS: [&str; 8] = [
+    "corefonts",
+    "vcrun2022",
+    "dotnet48",
+    "d3dx9",
+    "xact",
+    "faudio",
+    "dxvk",
+    "vkd3d",
+];
+
+/// État de la modale « Mises à jour » (défilement des notes de version).
+#[derive(Default)]
+pub struct UpdatesModalState {
+    pub scroll_notes: f32,
+}
+
+/// État de la modale « Gestionnaire Proton » et de sa section Winetricks.
+#[derive(Default)]
+pub struct ProtonModalState {
+    pub game_id: String,
+    pub custom_verbs: String,
+    pub verbs: [bool; WINETRICKS_VERBS.len()],
+    pub scroll: f32,
+    pub winetricks_busy: bool,
+    pub winetricks_out: Option<Result<String, String>>,
+    pub log_scroll: f32,
 }
 
 pub struct App {
@@ -1116,6 +1136,11 @@ pub struct App {
     pub doctor: Option<DoctorReport>,
     pub doctor_loading: bool,
     pub update_state: UpdateState,
+    /// Dernière erreur du gestionnaire Proton, affichée dans la modale.
+    pub proton_error: Option<String>,
+    /// Réparation Proton en cours : canal et nombre de liens réparés, pour le
+    /// message affiché une fois le statut rechargé.
+    pub proton_repair_pending: Option<(String, u32)>,
     pub disk: Option<DiskReport>,
     pub disk_error: Option<String>,
     pub disk_loading: bool,
@@ -1353,6 +1378,8 @@ impl App {
             doctor: None,
             doctor_loading: false,
             update_state: UpdateState::Idle,
+            proton_error: None,
+            proton_repair_pending: None,
             disk: None,
             disk_error: None,
             disk_loading: false,
@@ -1770,6 +1797,34 @@ impl App {
         }
         self.update_state = UpdateState::Checking;
         self.jobs.check_update();
+    }
+
+    /// Vrai si la dernière vérification a trouvé une version plus récente.
+    pub fn update_newer(&self) -> bool {
+        match &self.update_state {
+            UpdateState::Latest(release) => {
+                update::is_newer(&release.tag_name, update::current_version())
+            }
+            _ => false,
+        }
+    }
+
+    /// Vrai pour un Flatpak ou un paquet système : la mise à jour intégrée est
+    /// désactivée, comme dans la version Tauri.
+    pub fn update_managed(&self) -> bool {
+        update::running_flatpak() || update::running_system_package()
+    }
+
+    /// Ouvre la modale « Mises à jour » et relance une vérification fraîche,
+    /// comme le bouton de la barre du haut Tauri.
+    pub fn open_updates_modal(&mut self) {
+        self.modal = Some(Modal::Updates(UpdatesModalState::default()));
+        if self.demo {
+            self.update_state = UpdateState::Error(tr("toast.demoDisabled").to_string());
+            return;
+        }
+        self.update_state = UpdateState::Idle;
+        self.check_updates();
     }
 
     // -----------------------------------------------------------------------
@@ -3338,13 +3393,18 @@ impl App {
                 }
             }
             ConfirmAction::ProtonRemove { channel, label } => {
-                if self.proton_busy.contains(&channel) {
-                    return;
+                if self.demo {
+                    self.toast(tr("toast.demoDisabled"), false);
+                } else if !self.proton_busy.contains(&channel) {
+                    self.proton_error = None;
+                    self.proton_busy.insert(channel.clone());
+                    let message = tf("proton.removing", &[("name", &label)]);
+                    self.toast(message, false);
+                    self.jobs.proton_remove(channel);
                 }
-                self.proton_busy.insert(channel.clone());
-                let message = tf("proton.removing", &[("name", &label)]);
-                self.toast(message, false);
-                self.jobs.proton_remove(channel);
+                // La confirmation de suppression est ouverte depuis la modale
+                // Proton : on la retrouve une fois la suppression lancée.
+                self.modal = self.return_modal.take().map(|previous| *previous);
             }
             ConfirmAction::RestoreBackup { game_id, backup_id } => {
                 let Some(game) = self.library.get(&game_id).cloned() else {
@@ -3927,6 +3987,23 @@ impl App {
             BackendEvent::ProtonStatus(channels) => {
                 self.proton_channels = channels;
                 self.proton_loaded = true;
+                if let Some((channel, repaired)) = self.proton_repair_pending.take() {
+                    let row = self.proton_channels.iter().find(|row| row.id == channel);
+                    let message = match row {
+                        Some(row) if row.broken => {
+                            (tr("proton.repairIncomplete").to_string(), true)
+                        }
+                        Some(row) if row.needs_update => {
+                            (tr("proton.repairPartial").to_string(), true)
+                        }
+                        _ if repaired > 0 => (
+                            tf("proton.repaired", &[("n", &repaired.to_string())]),
+                            false,
+                        ),
+                        _ => (tr("proton.repairNone").to_string(), false),
+                    };
+                    self.toast(message.0, message.1);
+                }
             }
             BackendEvent::ProtonProgress(progress) => {
                 if progress.done {
@@ -3943,7 +4020,10 @@ impl App {
                 self.jobs.proton_status();
                 match result {
                     Ok(()) => self.toast(tr("proton.done"), false),
-                    Err(error) => self.toast(format!("{} : {error}", tr("toast.error")), true),
+                    Err(error) => {
+                        self.proton_error = Some(error.clone());
+                        self.toast(format!("{} : {error}", tr("toast.error")), true);
+                    }
                 }
             }
             BackendEvent::ProtonRemoved { channel, result } => {
@@ -3953,16 +4033,25 @@ impl App {
                 self.jobs.proton_status();
                 match result {
                     Ok(()) => self.toast(tr("proton.removed"), false),
-                    Err(error) => self.toast(format!("{} : {error}", tr("toast.error")), true),
+                    Err(error) => {
+                        self.proton_error = Some(error.clone());
+                        self.toast(format!("{} : {error}", tr("toast.error")), true);
+                    }
                 }
             }
             BackendEvent::ProtonRepaired { channel, result } => {
                 self.proton_busy.remove(&channel);
+                self.proton_progress.remove(&channel);
                 self.proton_loaded = false;
                 self.jobs.proton_status();
                 match result {
-                    Ok(message) => self.toast(message, false),
-                    Err(error) => self.toast(format!("{} : {error}", tr("toast.error")), true),
+                    Ok(repaired) => {
+                        self.proton_repair_pending = Some((channel, repaired as u32));
+                    }
+                    Err(error) => {
+                        self.proton_error = Some(error.clone());
+                        self.toast(format!("{} : {error}", tr("toast.error")), true);
+                    }
                 }
             }
             BackendEvent::ProviderSynced { provider, result } => {
@@ -4082,7 +4171,6 @@ impl App {
             }
             BackendEvent::SteamLaunched {
                 game_id,
-                label,
                 started_ts,
                 app_id,
             } => {
@@ -4095,7 +4183,6 @@ impl App {
                 self.running.insert(
                     game_id.clone(),
                     RunningInfo {
-                        label,
                         started_ts,
                         secs: 0,
                         stopping: false,
@@ -4108,7 +4195,6 @@ impl App {
             }
             BackendEvent::SessionLaunched {
                 game_id,
-                label,
                 started_ts,
                 handle,
             } => {
@@ -4121,7 +4207,6 @@ impl App {
                 self.running.insert(
                     game_id.clone(),
                     RunningInfo {
-                        label,
                         started_ts,
                         secs: 0,
                         stopping: false,
@@ -5378,7 +5463,6 @@ mod tests {
         app.running.insert(
             "hollow-knight".to_string(),
             RunningInfo {
-                label: "Hollow Knight".to_string(),
                 started_ts: 0,
                 secs: 0,
                 stopping: false,
@@ -5400,7 +5484,6 @@ mod tests {
         app.running.insert(
             "hollow-knight".to_string(),
             RunningInfo {
-                label: "Hollow Knight".to_string(),
                 started_ts: 0,
                 secs: 0,
                 stopping: false,

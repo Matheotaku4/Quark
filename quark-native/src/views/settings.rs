@@ -4,8 +4,7 @@
 
 use super::icon;
 use crate::app::{
-    App, PickPurpose, PickTarget, SettingsTab, UpdateState, copy_text, detail_tab_label_key,
-    human_secs,
+    App, PickPurpose, PickTarget, SettingsTab, copy_text, detail_tab_label_key, human_secs,
 };
 use crate::gfx::{Color, Rect};
 use crate::i18n::{code, from_code, languages, tf, tr};
@@ -5115,90 +5114,124 @@ fn tab_disk(ui: &mut Ui, app: &mut App, area: Rect) {
 // À propos
 // ---------------------------------------------------------------------------
 
-struct UpdateBlock {
-    height: f32,
-    newer: bool,
-    latest: String,
-    summary: Option<String>,
-    summary_h: f32,
+fn about_kv_entries(app: &App) -> Vec<(String, String, bool)> {
+    let mut rows = vec![
+        (
+            tr("settings.version").to_string(),
+            env!("CARGO_PKG_VERSION").to_string(),
+            false,
+        ),
+        (
+            tr("settings.memory").to_string(),
+            format!("{} MB", (process_rss_kb() as f64 / 1024.0).round() as u64),
+            false,
+        ),
+        (
+            tr("settings.configPath").to_string(),
+            config::config_path().display().to_string(),
+            true,
+        ),
+        (
+            tr("settings.dataDir").to_string(),
+            config::data_dir().display().to_string(),
+            true,
+        ),
+    ];
+    if app.demo {
+        rows.push((tr("settings.demo").to_string(), "✓".to_string(), false));
+    }
+    rows
 }
 
-fn update_block_metrics(ui: &Ui, app: &App, w: f32) -> UpdateBlock {
-    let current = env!("CARGO_PKG_VERSION");
-    match &app.update_state {
-        UpdateState::Idle => UpdateBlock {
-            height: 0.0,
-            newer: false,
-            latest: String::new(),
-            summary: None,
-            summary_h: 0.0,
-        },
-        UpdateState::Checking => UpdateBlock {
-            height: 24.0,
-            newer: false,
-            latest: String::new(),
-            summary: None,
-            summary_h: 0.0,
-        },
-        UpdateState::Error(_) => UpdateBlock {
-            height: 24.0 + 8.0 + SMALL_BTN_H,
-            newer: false,
-            latest: String::new(),
-            summary: None,
-            summary_h: 0.0,
-        },
-        UpdateState::Latest(release) => {
-            let latest = release
-                .tag_name
-                .trim()
-                .trim_start_matches(['v', 'V'])
-                .to_string();
-            let newer = quark::update::is_newer(&latest, current);
-            let body = quark::update::sanitize_release_html(&release.body);
-            let text: String = body.chars().take(260).collect();
-            let (summary, summary_h) = if text.trim().is_empty() {
-                (None, 0.0)
-            } else {
-                let raw = ui
-                    .text
-                    .paragraph_height(&text, inner_w(w), 11.5, Weight::Regular, 16.0);
-                let h = raw.min(32.0) + 4.0;
-                (Some(text), h)
-            };
-            let tail = if app.update_installing {
-                8.0 + 24.0
-            } else {
-                8.0 + SMALL_BTN_H
-            };
-            UpdateBlock {
-                height: 22.0 + summary_h + tail,
-                newer,
-                latest,
-                summary,
-                summary_h,
-            }
-        }
+fn about_kv_metrics(path: bool, width: f32) -> (f32, f32, f32) {
+    let max_w = (width * 0.62).max(80.0);
+    if path {
+        (12.0, 17.4, max_w)
+    } else {
+        (13.0, 18.85, max_w)
     }
 }
 
-fn about_card_h(ui: &Ui, app: &App, w: f32) -> f32 {
-    let kv_rows = if app.demo { 5.0 } else { 4.0 };
-    let toggle_h = row_h(ui, w, tr("settings.autoUpdateHint"), 22.0);
-    let block = update_block_metrics(ui, app, w);
-    let block_part = if block.height > 0.0 {
-        10.0 + block.height + 10.0
-    } else {
-        0.0
-    };
-    header_h(ui, w, "") + kv_rows * 28.0 + toggle_h + block_part + 14.0 + SMALL_BTN_H + CPB
+fn about_kv_heights(ui: &Ui, width: f32, rows: &[(String, String, bool)]) -> Vec<f32> {
+    rows.iter()
+        .map(|(_, value, path)| {
+            let (size, line_h, max_w) = about_kv_metrics(*path, width);
+            let lines = ui
+                .text
+                .wrap(value, max_w, size, Weight::Medium)
+                .len()
+                .max(1) as f32;
+            (lines * line_h + 2.0).max(18.85) + 10.0
+        })
+        .collect()
 }
 
-fn about_tech_h(ui: &Ui, w: f32) -> f32 {
-    let tech = tr("settings.techBody");
-    header_h(ui, w, "")
-        + ui.text
-            .paragraph_height(tech, inner_w(w), 12.5, Weight::Regular, 19.0)
-        + CPB
+fn about_kv_rows(ui: &mut Ui, x: f32, y: f32, inner: f32, rows: &[(String, String, bool)]) -> f32 {
+    let theme = ui.theme.clone();
+    let mut cy = y;
+    for (label, value, path) in rows {
+        let (size, line_h, max_w) = about_kv_metrics(*path, inner);
+        let mut lines = ui.text.wrap(value, max_w, size, Weight::Medium);
+        if lines.is_empty() {
+            lines.push(String::new());
+        }
+        ui.text(
+            label,
+            x + CPX,
+            cy + 5.0,
+            13.0,
+            Weight::Regular,
+            theme.text_dim,
+        );
+        let mut ly = cy + 5.0;
+        for line in &lines {
+            let line_w = ui.measure(line, size, Weight::Medium);
+            ui.text(
+                line,
+                x + CPX + inner - line_w,
+                ly,
+                size,
+                Weight::Medium,
+                theme.text,
+            );
+            ly += line_h;
+        }
+        let value_h = lines.len() as f32 * line_h;
+        cy += (value_h + 2.0).max(18.85) + 10.0;
+    }
+    cy
+}
+
+fn about_foot_buttons(ui: &Ui) -> Vec<(&'static str, String, f32)> {
+    [
+        ("about.updates", tr("x.updates").to_string()),
+        ("about.folder", tr("settings.openFolder").to_string()),
+        ("about.reload", tr("settings.reload").to_string()),
+        ("about.guide", tr("settings.reviewGuide").to_string()),
+        ("about.github", "GitHub".to_string()),
+    ]
+    .into_iter()
+    .map(|(id, label)| {
+        let width = button_w(ui, &label, ButtonStyle::Secondary, None);
+        (id, label, width)
+    })
+    .collect()
+}
+
+fn about_foot_height(ui: &Ui, w: f32) -> f32 {
+    let widths: Vec<f32> = about_foot_buttons(ui)
+        .iter()
+        .map(|(_, _, width)| *width)
+        .collect();
+    let (_, flow_h) = flow_layout(&widths, inner_w(w), 8.0, 8.0, SMALL_BTN_H);
+    flow_h
+}
+
+fn about_card_h(ui: &Ui, app: &App, w: f32) -> f32 {
+    let rows = about_kv_entries(app);
+    let kv_h: f32 = about_kv_heights(ui, inner_w(w), &rows).iter().sum();
+    let toggle_h = row_h(ui, w, tr("settings.autoUpdateHint"), 22.0);
+    header_h(ui, w, "") + kv_h + toggle_h + 14.0 + about_foot_height(ui, w) + CPB
 }
 
 fn about_diag_text(app: &App) -> Option<String> {
@@ -5224,11 +5257,51 @@ fn about_diag_box_h(ui: &Ui, app: &App, w: f32) -> f32 {
     }
 }
 
+fn about_diag_buttons(ui: &Ui) -> Vec<(&'static str, String, ButtonStyle, Icon, f32)> {
+    [
+        (
+            "settings.doctor.quick",
+            tr("settings.exportQuick").to_string(),
+            ButtonStyle::Light,
+            Icon::Download,
+        ),
+        (
+            "settings.doctor.run",
+            tr("settings.generateReport").to_string(),
+            ButtonStyle::Secondary,
+            Icon::List,
+        ),
+        (
+            "settings.doctor.copy",
+            tr("settings.copy").to_string(),
+            ButtonStyle::Secondary,
+            Icon::Copy,
+        ),
+        (
+            "settings.doctor.save",
+            tr("settings.save").to_string(),
+            ButtonStyle::Secondary,
+            Icon::Save,
+        ),
+    ]
+    .into_iter()
+    .map(|(id, label, style, icon_kind)| {
+        let width = button_w(ui, &label, style, Some(icon_kind));
+        (id, label, style, icon_kind, width)
+    })
+    .collect()
+}
+
 fn about_diag_h(ui: &Ui, app: &App, w: f32) -> f32 {
+    let widths: Vec<f32> = about_diag_buttons(ui)
+        .iter()
+        .map(|(_, _, _, _, width)| *width)
+        .collect();
+    let (_, foot_h) = flow_layout(&widths, inner_w(w), 8.0, 8.0, SMALL_BTN_H);
     header_h(ui, w, tr("settings.diagnosticsHint"))
         + about_diag_box_h(ui, app, w)
         + 12.0
-        + SMALL_BTN_H
+        + foot_h
         + CPB
 }
 
@@ -5243,112 +5316,6 @@ fn process_rss_kb() -> u64 {
         }
     }
     0
-}
-
-fn about_tools_widths(ui: &Ui) -> [f32; 4] {
-    [
-        button_w(
-            ui,
-            tr("settings.guide"),
-            ButtonStyle::Secondary,
-            Some(Icon::Info),
-        ),
-        button_w(
-            ui,
-            tr("settings.reload"),
-            ButtonStyle::Secondary,
-            Some(Icon::Refresh),
-        ),
-        button_w(
-            ui,
-            tr("settings.saveDiagnostics"),
-            ButtonStyle::Secondary,
-            Some(Icon::Save),
-        ),
-        button_w(
-            ui,
-            tr("settings.healthCheck"),
-            ButtonStyle::Secondary,
-            Some(Icon::Check),
-        ),
-    ]
-}
-
-fn about_tools_h(ui: &Ui, w: f32) -> f32 {
-    let widths = about_tools_widths(ui);
-    let (_, flow_h) = flow_layout(&widths, inner_w(w), 8.0, 8.0, SMALL_BTN_H);
-    header_h(ui, w, "") + flow_h + CPB
-}
-
-fn card_about_tools(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 {
-    let h = about_tools_h(ui, w);
-    card_bg(ui, x, y, w, h);
-    let ry = card_header(ui, x, y, w, tr("settings.tools"), "");
-    let widths = about_tools_widths(ui);
-    let (positions, _) = flow_layout(&widths, inner_w(w), 8.0, 8.0, SMALL_BTN_H);
-    let items = [
-        (
-            "settings.about.guide",
-            tr("settings.guide"),
-            ButtonStyle::Secondary,
-            Some(Icon::Info),
-        ),
-        (
-            "settings.about.reload",
-            tr("settings.reload"),
-            ButtonStyle::Secondary,
-            Some(Icon::Refresh),
-        ),
-        (
-            "settings.about.saveDoctor",
-            tr("settings.saveDiagnostics"),
-            ButtonStyle::Secondary,
-            Some(Icon::Save),
-        ),
-        (
-            "settings.about.health",
-            tr("settings.healthCheck"),
-            ButtonStyle::Secondary,
-            Some(Icon::Check),
-        ),
-    ];
-    let mut guide = false;
-    let mut reload = false;
-    let mut save_doctor = false;
-    let mut health = false;
-    for (index, (id, label, style, icon_kind)) in items.into_iter().enumerate() {
-        let (ox, oy) = positions[index];
-        let rect = Rect::new(x + CPX + ox, ry + oy, widths[index], SMALL_BTN_H);
-        let hit = match icon_kind {
-            Some(kind) => ui.button_icon(id, rect, kind, label, style),
-            None => ui.button(id, rect, label, style),
-        };
-        if hit {
-            match index {
-                0 => guide = true,
-                1 => reload = true,
-                2 => save_doctor = true,
-                _ => health = true,
-            }
-        }
-    }
-    if guide {
-        app.onboarding_pending = true;
-        app.startup_dialogs();
-    }
-    if reload {
-        let fresh = quark::config::Library::load();
-        if app.replace_library(fresh) {
-            app.toast(tr("settings.reloaded"), false);
-        }
-    }
-    if save_doctor {
-        app.export_doctor_report();
-    }
-    if health {
-        app.run_health_check();
-    }
-    h
 }
 
 fn about_health_h(ui: &Ui, app: &App, w: f32) -> f32 {
@@ -5370,7 +5337,7 @@ fn about_health_h(ui: &Ui, app: &App, w: f32) -> f32 {
     } else {
         h += 24.0;
     }
-    h + CPB
+    h + 12.0 + SMALL_BTN_H + CPB
 }
 
 fn card_about_health(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 {
@@ -5385,17 +5352,6 @@ fn card_about_health(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 
         tr("settings.health"),
         tr("settings.healthHint"),
     );
-    let refresh_label = tr("common.refresh");
-    let refresh_w = button_w(ui, refresh_label, ButtonStyle::Secondary, None);
-    let mut refresh = false;
-    if ui.button(
-        "settings.health.refresh",
-        Rect::new(x + w - CPX - refresh_w, y + 10.0, refresh_w, SMALL_BTN_H),
-        refresh_label,
-        ButtonStyle::Secondary,
-    ) {
-        refresh = true;
-    }
     if app.health_loading {
         ui.spinner(Rect::new(x + CPX, ry + 4.0, 18.0, 18.0), theme.accent);
         ui.text_left(
@@ -5406,6 +5362,7 @@ fn card_about_health(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 
             Weight::Medium,
             theme.text_dim,
         );
+        ry += 28.0;
     } else if let Some(report) = &app.health {
         if report.issues.is_empty() {
             icon(
@@ -5422,6 +5379,7 @@ fn card_about_health(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 
                 Weight::Medium,
                 theme.text_dim,
             );
+            ry += 24.0;
         } else {
             for issue in &report.issues {
                 let color = if issue.severity == "warning" {
@@ -5471,51 +5429,39 @@ fn card_about_health(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 
             Weight::Regular,
             theme.text_faint,
         );
+        ry += 24.0;
     }
-    if refresh {
+    let label = tr("settings.healthRun");
+    let bw = button_w(ui, label, ButtonStyle::Secondary, Some(Icon::Refresh));
+    if ui.button_icon(
+        "settings.health.refresh",
+        Rect::new(x + CPX, ry + 12.0, bw, SMALL_BTN_H),
+        Icon::Refresh,
+        label,
+        ButtonStyle::Secondary,
+    ) {
         app.run_health_check();
     }
     h
 }
 
 fn about_sysdeps_h(ui: &Ui, app: &App, w: f32) -> f32 {
-    let mut h = header_h(ui, w, tr("settings.sysdepsHint"));
-    if app.sysdeps_loading {
-        h += 28.0;
+    let body = if app.sysdeps_loading {
+        28.0
     } else {
         match &app.sysdeps {
-            Some(Ok(report)) => {
-                h += 24.0 + report.dependencies.len() as f32 * 28.0;
-            }
-            _ => h += 24.0,
+            Some(Ok(report)) => 24.0 + report.dependencies.len() as f32 * 28.0,
+            _ => 24.0,
         }
-    }
-    h + CPB
+    };
+    header_h(ui, w, "") + body + 12.0 + SMALL_BTN_H + CPB
 }
 
 fn card_about_sysdeps(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 {
     let theme = ui.theme.clone();
     let h = about_sysdeps_h(ui, app, w);
     card_bg(ui, x, y, w, h);
-    let mut ry = card_header(
-        ui,
-        x,
-        y,
-        w,
-        tr("settings.sysdeps"),
-        tr("settings.sysdepsHint"),
-    );
-    let refresh_label = tr("common.refresh");
-    let refresh_w = button_w(ui, refresh_label, ButtonStyle::Secondary, None);
-    let mut refresh = false;
-    if ui.button(
-        "settings.sysdeps.refresh",
-        Rect::new(x + w - CPX - refresh_w, y + 10.0, refresh_w, SMALL_BTN_H),
-        refresh_label,
-        ButtonStyle::Secondary,
-    ) {
-        refresh = true;
-    }
+    let mut ry = card_header(ui, x, y, w, tr("settings.sysdeps"), "");
     if app.sysdeps_loading {
         ui.spinner(Rect::new(x + CPX, ry + 4.0, 18.0, 18.0), theme.accent);
         ui.text_left(
@@ -5526,6 +5472,7 @@ fn card_about_sysdeps(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32
             Weight::Medium,
             theme.text_dim,
         );
+        ry += 28.0;
     } else {
         match &app.sysdeps {
             None => {
@@ -5537,6 +5484,7 @@ fn card_about_sysdeps(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32
                     Weight::Regular,
                     theme.text_faint,
                 );
+                ry += 24.0;
             }
             Some(Err(error)) => {
                 let message = format!("{} : {error}", tr("toast.error"));
@@ -5548,6 +5496,7 @@ fn card_about_sysdeps(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32
                     Weight::Regular,
                     theme.danger,
                 );
+                ry += 24.0;
             }
             Some(Ok(report)) => {
                 let summary = tf(
@@ -5615,7 +5564,15 @@ fn card_about_sysdeps(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32
             }
         }
     }
-    if refresh {
+    let label = tr("settings.checkAgain");
+    let bw = button_w(ui, label, ButtonStyle::Secondary, Some(Icon::Refresh));
+    if ui.button_icon(
+        "settings.sysdeps.refresh",
+        Rect::new(x + CPX, ry + 12.0, bw, SMALL_BTN_H),
+        Icon::Refresh,
+        label,
+        ButtonStyle::Secondary,
+    ) {
         app.sysdeps = None;
         app.load_sysdeps();
     }
@@ -5631,77 +5588,32 @@ fn tab_about(ui: &mut Ui, app: &mut App, area: Rect) {
     let theme = ui.theme.clone();
     let x = area.x;
     let w = area.w - 10.0;
-    let credits = tr("settings.credits");
-    let credits_h = small_h(ui, credits, inner_w(w)) + 4.0;
     let heights = [
         about_card_h(ui, app, w),
-        about_tools_h(ui, w),
-        about_tech_h(ui, w),
-        about_diag_h(ui, app, w),
         about_health_h(ui, app, w),
         about_sysdeps_h(ui, app, w),
-        credits_h,
+        about_diag_h(ui, app, w),
     ];
-    let content_h = heights.iter().sum::<f32>() + CARD_GAP * (heights.len() as f32 - 1.0) + 24.0;
+    let content_h = heights.iter().sum::<f32>() + CARD_GAP * 3.0 + 24.0;
     let top = ui.begin_scroll("settings.about", area, content_h, &mut app.scroll_settings);
     let mut y = top;
     let mut check_updates = false;
-    let mut install_update = false;
     let mut open_url: Option<String> = None;
     let mut open_folder: Option<std::path::PathBuf> = None;
+    let mut reload_library = false;
+    let mut open_guide = false;
     let mut copy_report: Option<String> = None;
     let mut refresh_doctor = false;
+    let mut export_report = false;
 
-    // À propos de Quark.
+    // Carte À propos : KV, case de mise à jour automatique, pied de boutons.
     {
         let h = heights[0];
         card_bg(ui, x, y, w, h);
         let mut ry = card_header(ui, x, y, w, tr("settings.about"), "");
         let inner = inner_w(w);
-        let config_path = config::config_path().display().to_string();
-        let data_path = config::data_dir().display().to_string();
-        let mut kv: Vec<(&str, String, bool)> = vec![
-            (
-                tr("settings.version"),
-                env!("CARGO_PKG_VERSION").to_string(),
-                false,
-            ),
-            (tr("settings.configPath"), config_path, true),
-            (tr("settings.dataDir"), data_path, true),
-        ];
-        kv.push((
-            tr("settings.memory"),
-            format!("{:.1} Mo", process_rss_kb() as f64 / 1024.0),
-            false,
-        ));
-        if app.demo {
-            kv.push((tr("settings.demo"), "✓".to_string(), false));
-        }
-        for (label, value, is_path) in &kv {
-            ui.text_left(
-                Rect::new(x + CPX, ry, inner * 0.36, 28.0),
-                0.0,
-                label,
-                13.0,
-                Weight::Regular,
-                theme.text_dim,
-            );
-            let value_w = inner * 0.62;
-            ui.text_right(
-                Rect::new(x + CPX + inner - value_w, ry, value_w, 28.0),
-                0.0,
-                &ui.text.ellipsize(
-                    value,
-                    value_w,
-                    if *is_path { 11.5 } else { 13.0 },
-                    Weight::Medium,
-                ),
-                if *is_path { 11.5 } else { 13.0 },
-                Weight::Medium,
-                theme.text,
-            );
-            ry += 28.0;
-        }
+        let rows = about_kv_entries(app);
+        ry = about_kv_rows(ui, x, ry, inner, &rows);
         let mut auto_update = app.library.settings.auto_update;
         let (rh, changed) = row_toggle(
             ui,
@@ -5718,196 +5630,33 @@ fn tab_about(ui: &mut Ui, app: &mut App, area: Rect) {
             app.library.settings.auto_update = auto_update;
             app.mark_dirty();
         }
-        ry += rh;
-        let block = update_block_metrics(ui, app, w);
-        if block.height > 0.0 {
-            ry += 10.0;
-            match &app.update_state {
-                UpdateState::Checking => {
-                    ui.spinner(Rect::new(x + CPX, ry + 2.0, 18.0, 18.0), theme.accent);
-                    ui.text_left(
-                        Rect::new(x + CPX + 28.0, ry, 320.0, 24.0),
-                        0.0,
-                        tr("settings.checkingUpdates"),
-                        12.5,
-                        Weight::Medium,
-                        theme.text_dim,
-                    );
-                }
-                UpdateState::Error(error) => {
-                    let message = tf("update.error", &[("detail", error)]);
-                    ui.text_ellipsis(
-                        Rect::new(x + CPX, ry, inner, 24.0),
-                        0.0,
-                        &message,
-                        12.5,
-                        Weight::Medium,
-                        theme.danger,
-                    );
-                    let label = tr("common.retry");
-                    let bw = button_w(ui, label, ButtonStyle::Secondary, Some(Icon::Refresh));
-                    if ui.button_icon(
-                        "settings.update.retry",
-                        Rect::new(x + CPX, ry + 32.0, bw, SMALL_BTN_H),
-                        Icon::Refresh,
-                        label,
-                        ButtonStyle::Secondary,
-                    ) {
-                        check_updates = true;
-                    }
-                }
-                UpdateState::Latest(_) => {
-                    let label = if block.newer {
-                        tf("settings.latest", &[("version", &block.latest)])
-                    } else {
-                        tr("settings.upToDate").to_string()
-                    };
-                    ui.text(
-                        &label,
-                        x + CPX,
-                        ry,
-                        13.0,
-                        Weight::Bold,
-                        if block.newer {
-                            theme.accent_hover
-                        } else {
-                            theme.success
-                        },
-                    );
-                    let mut by = ry + 22.0;
-                    if let Some(summary) = &block.summary {
-                        ui.paragraph(
-                            summary,
-                            x + CPX,
-                            by,
-                            inner,
-                            11.5,
-                            Weight::Regular,
-                            theme.text_dim,
-                            16.0,
-                            2,
-                        );
-                        by += block.summary_h;
-                    }
-                    if app.update_installing {
-                        by += 8.0;
-                        ui.spinner(Rect::new(x + CPX, by + 2.0, 18.0, 18.0), theme.accent);
-                        ui.text_left(
-                            Rect::new(x + CPX + 28.0, by, 320.0, 24.0),
-                            0.0,
-                            tr("settings.installingUpdate"),
-                            12.5,
-                            Weight::Medium,
-                            theme.text_dim,
-                        );
-                    } else {
-                        by += 8.0;
-                        let buttons = [
-                            (
-                                "settings.update.open",
-                                tr("settings.openRelease"),
-                                ButtonStyle::Secondary,
-                                Some(Icon::External),
-                            ),
-                            (
-                                "settings.update.recheck",
-                                tr("settings.recheck"),
-                                ButtonStyle::Secondary,
-                                Some(Icon::Refresh),
-                            ),
-                            (
-                                "settings.update.install",
-                                tr("settings.installUpdate"),
-                                ButtonStyle::Light,
-                                Some(Icon::Download),
-                            ),
-                        ];
-                        let mut bx = x + CPX;
-                        for (id, label, style, icon_kind) in buttons {
-                            if id == "settings.update.install" && !block.newer {
-                                continue;
-                            }
-                            let bw = button_w(ui, label, style, icon_kind);
-                            let rect = Rect::new(bx, by, bw, SMALL_BTN_H);
-                            let hit = match icon_kind {
-                                Some(kind) => ui.button_icon(id, rect, kind, label, style),
-                                None => ui.button(id, rect, label, style),
-                            };
-                            if hit {
-                                if id == "settings.update.open" {
-                                    if let UpdateState::Latest(release) = &app.update_state {
-                                        open_url = Some(release.html_url.clone());
-                                    }
-                                } else if id == "settings.update.install" {
-                                    install_update = true;
-                                } else {
-                                    check_updates = true;
-                                }
-                            }
-                            bx += bw + 8.0;
-                        }
-                    }
-                }
-                UpdateState::Idle => {}
-            }
-            ry += block.height + 10.0;
-        }
-        ry += 14.0;
-        let buttons = [
-            ("settings.about.updates", tr("x.updates")),
-            ("settings.about.folder", tr("settings.openFolder")),
-            ("settings.about.github", "GitHub"),
-            ("settings.about.issues", tr("settings.issues")),
-        ];
-        let mut bx = x + CPX;
-        for (id, label) in buttons {
-            let bw = button_w(ui, label, ButtonStyle::Secondary, None);
-            if ui.button(
-                id,
-                Rect::new(bx, ry, bw, SMALL_BTN_H),
-                label,
-                ButtonStyle::Secondary,
-            ) {
-                match id {
-                    "settings.about.updates" => check_updates = true,
-                    "settings.about.folder" => open_folder = Some(config::config_dir()),
-                    "settings.about.github" => {
-                        open_url = Some("https://github.com/Matheotaku4/Quark".to_string())
-                    }
-                    _ => open_url = Some("https://github.com/Matheotaku4/Quark/issues".to_string()),
+        ry += rh + 14.0;
+        let buttons = about_foot_buttons(ui);
+        let widths: Vec<f32> = buttons.iter().map(|(_, _, width)| *width).collect();
+        let (positions, _) = flow_layout(&widths, inner, 8.0, 8.0, SMALL_BTN_H);
+        for (index, (id, label, width)) in buttons.iter().enumerate() {
+            let (ox, oy) = positions[index];
+            let rect = Rect::new(x + CPX + ox, ry + oy, *width, SMALL_BTN_H);
+            if ui.button(id, rect, label, ButtonStyle::Secondary) {
+                match *id {
+                    "about.updates" => check_updates = true,
+                    "about.folder" => open_folder = Some(config::config_path()),
+                    "about.reload" => reload_library = true,
+                    "about.guide" => open_guide = true,
+                    _ => open_url = Some("https://github.com/Matheotaku4/Quark".to_string()),
                 }
             }
-            bx += bw + 8.0;
         }
         y += h + CARD_GAP;
     }
 
-    // Outils.
-    {
-        let _ = heights[1];
-        y += card_about_tools(ui, app, x, y, w) + CARD_GAP;
-    }
+    // Bilan de santé.
+    y += card_about_health(ui, app, x, y, w) + CARD_GAP;
 
-    // Technologie.
-    {
-        let h = heights[2];
-        card_bg(ui, x, y, w, h);
-        let ry = card_header(ui, x, y, w, tr("settings.technology"), "");
-        ui.paragraph(
-            tr("settings.techBody"),
-            x + CPX,
-            ry,
-            inner_w(w),
-            12.5,
-            Weight::Regular,
-            theme.text_dim,
-            19.0,
-            0,
-        );
-        y += h + CARD_GAP;
-    }
+    // Dépendances système.
+    y += card_about_sysdeps(ui, app, x, y, w) + CARD_GAP;
 
-    // Diagnostic.
+    // Diagnostic : rapport, export, génération, copie, enregistrement.
     {
         let h = heights[3];
         card_bg(ui, x, y, w, h);
@@ -5958,63 +5707,31 @@ fn tab_about(ui: &mut Ui, app: &mut App, area: Rect) {
             );
         }
         ry += box_h + 12.0;
-        let copy_label = tr("settings.copyReport");
-        let copy_w = button_w(ui, copy_label, ButtonStyle::Secondary, Some(Icon::Copy));
-        if ui.button_icon_enabled(
-            "settings.doctor.copy",
-            Rect::new(x + CPX, ry, copy_w, SMALL_BTN_H),
-            Icon::Copy,
-            copy_label,
-            ButtonStyle::Secondary,
-            !app.doctor_loading && app.doctor.is_some(),
-        ) && let Some(report) = &app.doctor
-        {
-            copy_report = Some(report.render_text());
+        let buttons = about_diag_buttons(ui);
+        let widths: Vec<f32> = buttons.iter().map(|(_, _, _, _, width)| *width).collect();
+        let (positions, _) = flow_layout(&widths, inner_w(w), 8.0, 8.0, SMALL_BTN_H);
+        for (index, (id, label, style, icon_kind, width)) in buttons.iter().enumerate() {
+            let (ox, oy) = positions[index];
+            let enabled = match *id {
+                "settings.doctor.copy" | "settings.doctor.save" => {
+                    app.doctor.is_some() && !app.doctor_loading
+                }
+                _ => true,
+            };
+            let rect = Rect::new(x + CPX + ox, ry + oy, *width, SMALL_BTN_H);
+            if ui.button_icon_enabled(id, rect, *icon_kind, label, *style, enabled) {
+                match *id {
+                    "settings.doctor.quick" | "settings.doctor.save" => export_report = true,
+                    "settings.doctor.run" => refresh_doctor = true,
+                    _ => {
+                        if let Some(report) = &app.doctor {
+                            copy_report = Some(report.render_text());
+                        }
+                    }
+                }
+            }
         }
-        let refresh_label = tr("common.refresh");
-        let refresh_w = button_w(
-            ui,
-            refresh_label,
-            ButtonStyle::Secondary,
-            Some(Icon::Refresh),
-        );
-        if ui.button_icon(
-            "settings.doctor.refresh",
-            Rect::new(x + CPX + copy_w + 8.0, ry, refresh_w, SMALL_BTN_H),
-            Icon::Refresh,
-            refresh_label,
-            ButtonStyle::Secondary,
-        ) {
-            refresh_doctor = true;
-        }
-        y += h + CARD_GAP;
     }
-
-    // Santé de la configuration.
-    {
-        let _ = heights[4];
-        y += card_about_health(ui, app, x, y, w) + CARD_GAP;
-    }
-
-    // Dépendances système.
-    {
-        let _ = heights[5];
-        y += card_about_sysdeps(ui, app, x, y, w) + CARD_GAP;
-    }
-
-    // Crédits.
-    ui.paragraph(
-        credits,
-        x + CPX,
-        y,
-        inner_w(w),
-        SMALL_SIZE,
-        Weight::Regular,
-        theme.text_faint,
-        SMALL_LH,
-        0,
-    );
-    let _ = y;
     ui.end_scroll(area, content_h, app.scroll_settings);
 
     if let Some(url) = open_url {
@@ -6024,13 +5741,27 @@ fn tab_about(ui: &mut Ui, app: &mut App, area: Rect) {
         app.open_folder(&path);
     }
     if check_updates {
-        app.check_updates();
+        app.open_updates_modal();
     }
-    if install_update {
-        app.install_update();
+    if reload_library {
+        if app.demo {
+            app.toast(tr("toast.demoDisabled"), false);
+        } else {
+            let fresh = quark::config::Library::load();
+            if app.replace_library(fresh) {
+                app.toast(tr("toast.saved"), false);
+            }
+        }
+    }
+    if open_guide {
+        app.onboarding_pending = true;
+        app.startup_dialogs();
     }
     if refresh_doctor {
         app.refresh_doctor();
+    }
+    if export_report {
+        app.export_doctor_report();
     }
     if let Some(text) = copy_report {
         if copy_text(&text) {

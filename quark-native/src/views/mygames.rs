@@ -15,6 +15,7 @@ use crate::images::ArtVariant;
 use crate::text::Weight;
 use crate::theme::Theme;
 use crate::ui::{ButtonStyle, Ui};
+use quark::download_queue::QueueState;
 use quark::providers::model::{InstallState, Provider, ProviderGame, ProviderGameKey};
 
 const PAD_X: f32 = 34.0;
@@ -433,6 +434,7 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
             let source = provider_cover_source(&app.library, record);
             let progress = record_progress(app, record);
             let has_update = record_has_update(app, record);
+            let wait = waiting_label(app, record);
             if let Some(found) = draw_row(
                 ui,
                 rect,
@@ -441,6 +443,7 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
                 source.as_deref(),
                 progress.as_ref(),
                 has_update,
+                wait,
             ) {
                 action = Some(found);
             }
@@ -466,7 +469,8 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
                     .as_deref()
                     .is_some_and(|id| app.library.get(id).is_some());
                 let has_update = record_has_update(app, record);
-                card_info_height(ui, tile_w, record, linked, has_update)
+                let wait = waiting_label(app, record);
+                card_info_height(ui, tile_w, record, linked, has_update, wait)
             })
             .collect();
         let mut row_tops = Vec::with_capacity(rows);
@@ -508,6 +512,7 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
             let source = provider_cover_source(&app.library, record);
             let progress = record_progress(app, record);
             let has_update = record_has_update(app, record);
+            let wait = waiting_label(app, record);
             if let Some(found) = draw_card(
                 ui,
                 art_h,
@@ -517,6 +522,7 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
                 source.as_deref(),
                 progress.as_ref(),
                 has_update,
+                wait,
             ) {
                 action = Some(found);
             }
@@ -645,6 +651,38 @@ fn detail_line(record: &ProviderGame, installed: bool, progress: Option<&(f32, S
 // Lignes et cartes
 // ---------------------------------------------------------------------------
 
+fn waiting_label(app: &App, record: &ProviderGame) -> Option<&'static str> {
+    let queue_state = app
+        .provider_queue
+        .state(record.key.provider, &record.key.product_id);
+    let queue_entry = app
+        .provider_queue
+        .get(record.key.provider, &record.key.product_id);
+    let waiting = matches!(
+        record.install_state,
+        InstallState::Queued
+            | InstallState::Installing
+            | InstallState::Updating
+            | InstallState::Repairing
+    ) || matches!(
+        queue_state,
+        Some(QueueState::Running | QueueState::Queued | QueueState::Pausing)
+    );
+    if !waiting {
+        return None;
+    }
+    if queue_entry.is_some_and(|entry| entry.repair)
+        || record.install_state == InstallState::Repairing
+    {
+        Some("pv.repairing")
+    } else if record.install_state == InstallState::Updating {
+        Some("pv.updating")
+    } else {
+        Some("pv.installing")
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn draw_row(
     ui: &mut Ui,
     rect: Rect,
@@ -653,6 +691,7 @@ fn draw_row(
     cover: Option<&str>,
     progress: Option<&(f32, String)>,
     has_update: bool,
+    wait: Option<&str>,
 ) -> Option<RowAction> {
     let theme = ui.theme.clone();
     let action_prefix = format!("mygames.act.{}", record.key.product_id);
@@ -716,6 +755,22 @@ fn draw_row(
         right = btn_rect.x - 6.0;
     }
 
+    // Texte d'attente (`.pvwait` Tauri) juste avant le menu `···`.
+    if let Some(label) = wait {
+        let wait_label = tr(label);
+        let wait_w = ui.measure(wait_label, 12.0, Weight::Regular).ceil();
+        let wait_rect = Rect::new(right - wait_w, rect.center_y() - 9.0, wait_w, 18.0);
+        ui.text_left(
+            wait_rect,
+            0.0,
+            wait_label,
+            12.0,
+            Weight::Regular,
+            theme.text_dim,
+        );
+        right = wait_rect.x - 6.0;
+    }
+
     // État en capitales à gauche des actions.
     let (state_label, state_color) = state_display(&theme, record.install_state);
     let state_w = tracked_measure(ui, &state_label, 10.0, Weight::Bold, 0.6);
@@ -775,6 +830,7 @@ fn draw_card(
     cover: Option<&str>,
     progress: Option<&(f32, String)>,
     has_update: bool,
+    wait: Option<&str>,
 ) -> Option<RowAction> {
     let theme = ui.theme.clone();
     let action_prefix = format!("mygames.cact.{}", record.key.product_id);
@@ -864,13 +920,28 @@ fn draw_card(
     let actions = row_actions(record, linked, has_update);
     let _ = installed;
     let actions_y = rect.y + art_h + 57.0;
-    let flow = card_action_rows(ui, (rect.w - 24.0).max(20.0), &actions, has_update);
+    let flow = card_action_rows(ui, (rect.w - 24.0).max(20.0), &actions, has_update, wait);
     let mut action: Option<RowAction> = None;
     for (row_index, row_items) in flow.iter().enumerate() {
         let row_y = actions_y + row_index as f32 * 38.0;
         let mut ax = rect.x + 12.0;
         for item in row_items {
             match item {
+                Some(usize::MAX) => {
+                    if let Some(label) = wait {
+                        let wait_label = tr(label);
+                        let wait_w = ui.measure(wait_label, 12.0, Weight::Regular).ceil();
+                        ui.text_left(
+                            Rect::new(ax, row_y, wait_w, 32.0),
+                            0.0,
+                            wait_label,
+                            12.0,
+                            Weight::Regular,
+                            theme.text_dim,
+                        );
+                        ax += wait_w + 6.0;
+                    }
+                }
                 Some(index) => {
                     let kind = &actions[*index];
                     let w = action_width(ui, kind, has_update);
@@ -917,9 +988,17 @@ fn card_action_rows(
     max_w: f32,
     actions: &[ActionKind],
     has_update: bool,
+    wait: Option<&str>,
 ) -> Vec<Vec<Option<usize>>> {
     let mut rows: Vec<Vec<Option<usize>>> = vec![Vec::new()];
     let mut x = 0.0;
+    if let Some(label) = wait {
+        let w = ui.measure(tr(label), 12.0, Weight::Regular).ceil();
+        if let Some(row) = rows.last_mut() {
+            row.push(Some(usize::MAX));
+        }
+        x = w + 6.0;
+    }
     for (index, kind) in actions.iter().enumerate() {
         let w = action_width(ui, kind, has_update);
         if x > 0.0 && x + w > max_w {
@@ -946,9 +1025,11 @@ fn card_info_height(
     record: &ProviderGame,
     linked: bool,
     has_update: bool,
+    wait: Option<&str>,
 ) -> f32 {
     let actions = row_actions(record, linked, has_update);
-    let rows = card_action_rows(ui, (card_w - 24.0).max(20.0), &actions, has_update).len() as f32;
+    let rows =
+        card_action_rows(ui, (card_w - 24.0).max(20.0), &actions, has_update, wait).len() as f32;
     57.0 + rows * 32.0 + (rows - 1.0) * 6.0 + 15.0
 }
 

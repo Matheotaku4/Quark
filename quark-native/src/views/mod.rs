@@ -27,10 +27,15 @@ use std::sync::atomic::Ordering;
 pub const TOPBAR_H: f32 = 50.0;
 /// Hauteur du bandeau de santé quand il est visible.
 pub const HEALTH_BANNER_H: f32 = 40.0;
-/// Largeur de la zone droite de la barre du haut : cinq icônes, un séparateur
-/// et les trois boutons de fenêtre.
+/// Largeur de la zone droite de la barre du haut sans le bouton Deck :
+/// cinq icônes, un séparateur et les trois boutons de fenêtre.
 pub const TOPBAR_ICONS_W: f32 = 5.0 * 38.0 + 17.0 + 3.0 * 44.0;
-pub const PAD: f32 = 28.0;
+/// Largeur de la zone droite avec le bouton Deck (six icônes).
+pub fn topbar_icons_w(with_deck: bool) -> f32 {
+    TOPBAR_ICONS_W + if with_deck { 38.0 } else { 0.0 }
+}
+
+static TOPBAR_ICONS_CURRENT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WindowCommand {
@@ -204,7 +209,9 @@ pub fn topbar_drag_at(x: f32, y: f32, width: f32) -> bool {
     if y >= TOPBAR_H {
         return false;
     }
-    let icons_left = width - TOPBAR_ICONS_W;
+    let stored = f32::from_bits(TOPBAR_ICONS_CURRENT.load(Ordering::Relaxed));
+    let icons_w = if stored > 0.0 { stored } else { TOPBAR_ICONS_W };
+    let icons_left = width - icons_w;
     let tabs_end = TOPBAR_TABS_END.load(Ordering::Relaxed);
     let drag_start = f32::from_bits(tabs_end).max(128.0);
     (16.0..128.0).contains(&x) || (x >= drag_start && x < icons_left - 6.0)
@@ -469,7 +476,10 @@ fn draw_topbar(ui: &mut Ui, app: &mut App, w: f32, commands: &mut Vec<WindowComm
         .map(|label| tracked_measure(ui, label, tab_size, Weight::Bold, tracking))
         .sum();
     let tabs_x = 52.0 + brand_w + 22.0;
-    let icons_left = w - TOPBAR_ICONS_W;
+    let deck_available = app.deck_available();
+    let icons_w = topbar_icons_w(deck_available);
+    TOPBAR_ICONS_CURRENT.store(icons_w.to_bits(), Ordering::Relaxed);
+    let icons_left = w - icons_w;
     let demo_label = if app.demo { tr("settings.demo") } else { "" };
     let demo_w = if app.demo {
         ui.measure(demo_label, 11.0, Weight::Medium) + 16.0 + 12.0
@@ -534,8 +544,8 @@ fn draw_topbar(ui: &mut Ui, app: &mut App, w: f32, commands: &mut Vec<WindowComm
     }
 
     // Icônes de droite : gestionnaire Proton, bascule liste/grille, palette,
-    // téléchargements, réglages — puis séparateur et boutons de fenêtre,
-    // comme la barre du haut Tauri.
+    // mises à jour, Deck (si disponible), réglages — puis séparateur et
+    // boutons de fenêtre, comme la barre du haut Tauri.
     let icon_y = (TOPBAR_H - 36.0) * 0.5;
     let mut ix = icons_left.max(tabs_x);
     let grid_mode = app.library.settings.view == quark::config::ViewMode::Grid;
@@ -549,10 +559,7 @@ fn draw_topbar(ui: &mut Ui, app: &mut App, w: f32, commands: &mut Vec<WindowComm
         false,
         false,
     ) {
-        // Le gestionnaire Proton de la version native vit dans la vue
-        // Téléchargements : on l'ouvre en bas de page, sur ses builds.
-        app.navigate(View::Downloads);
-        app.scroll_downloads = f32::MAX;
+        app.open_proton_modal();
     }
     ix += 38.0;
     if topbar_icon(
@@ -585,24 +592,34 @@ fn draw_topbar(ui: &mut Ui, app: &mut App, w: f32, commands: &mut Vec<WindowComm
         });
     }
     ix += 38.0;
-    let busy = !app.proton_busy.is_empty()
-        || !app.tool_busy.is_empty()
-        || app.syncing
-        || !app.launching.is_empty()
-        || app.provider_queue.has_active_work();
     if topbar_icon(
         ui,
-        "topbar.downloads",
+        "topbar.updates",
         ix,
         icon_y,
         Icon::Download,
-        tr("nav.downloads"),
-        app.view == View::Downloads && app.detail.is_none(),
-        busy,
+        tr("x.updates"),
+        false,
+        app.update_newer(),
     ) {
-        app.navigate(View::Downloads);
+        app.open_updates_modal();
     }
     ix += 38.0;
+    if deck_available {
+        if topbar_icon(
+            ui,
+            "topbar.deck",
+            ix,
+            icon_y,
+            Icon::Controller,
+            tr("deck.mode"),
+            app.deck_active,
+            false,
+        ) {
+            app.toggle_deck();
+        }
+        ix += 38.0;
+    }
     let settings_active = app.view == View::Settings && app.detail.is_none();
     if topbar_icon(
         ui,

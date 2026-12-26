@@ -14,7 +14,7 @@ use crate::i18n::{tf, tr};
 use crate::icons::Icon;
 use crate::images::ArtVariant;
 use crate::text::{TextEngine, Weight};
-use crate::ui::{ButtonStyle, FieldStyle, Ui, display_args};
+use crate::ui::{ButtonStyle, FieldStyle, Ui};
 use quark::config::{self, AssetKind, Game, ViewMode};
 use quark::ludusavi::BackupEntry;
 use quark::maintenance::{Check, CheckStatus};
@@ -626,31 +626,6 @@ fn stat_cards(ui: &mut Ui, x: f32, y: f32, width: f32, stats: &[(&str, String)])
             theme.text,
         );
     }
-}
-
-fn kv_rows(ui: &mut Ui, x: f32, y: f32, width: f32, rows: &[(String, String)]) -> f32 {
-    let theme = ui.theme.clone();
-    let mut cy = y;
-    for (label, value) in rows {
-        ui.text_ellipsis(
-            Rect::new(x, cy, 168.0, 26.0),
-            0.0,
-            label,
-            12.0,
-            Weight::Medium,
-            theme.text_dim,
-        );
-        ui.text_ellipsis(
-            Rect::new(x + 172.0, cy, (width - 172.0).max(60.0), 26.0),
-            0.0,
-            value,
-            12.0,
-            Weight::Regular,
-            theme.text,
-        );
-        cy += 27.0;
-    }
-    cy
 }
 
 /// Carte APERÇU de la colonne de droite (`.ov` de la version Tauri) : temps
@@ -2436,646 +2411,328 @@ fn tab_notes(ui: &mut Ui, app: &mut App, game: &Game, snap: &DetailSnap, area: R
 // Lancement
 // ---------------------------------------------------------------------------
 
+fn launch_kv_metrics(path: bool, width: f32) -> (f32, Weight, f32, f32) {
+    if path {
+        (12.0, Weight::Medium, 17.4, (width * 0.62).max(80.0))
+    } else {
+        (13.0, Weight::Medium, 18.85, (width - 190.0).max(80.0))
+    }
+}
+
+fn launch_kv_height(ui: &Ui, width: f32, rows: &[(String, String, bool)]) -> f32 {
+    let mut total = 0.0_f32;
+    for (_, value, path) in rows {
+        let (size, weight, line_h, max_w) = launch_kv_metrics(*path, width);
+        let lines = ui.text.wrap(value, max_w, size, weight).len().max(1) as f32;
+        total += (lines * line_h + 2.0).max(18.85) + 10.0;
+    }
+    total
+}
+
+fn launch_kv_rows(ui: &mut Ui, x: f32, y: f32, width: f32, rows: &[(String, String, bool)]) -> f32 {
+    let theme = ui.theme.clone();
+    let mut cy = y;
+    for (label, value, path) in rows {
+        let (size, weight, line_h, max_w) = launch_kv_metrics(*path, width);
+        let mut lines = ui.text.wrap(value, max_w, size, weight);
+        if lines.is_empty() {
+            lines.push(String::new());
+        }
+        ui.text(label, x, cy + 5.0, 13.0, Weight::Regular, theme.text_dim);
+        let mut ly = cy + 5.0;
+        for line in &lines {
+            let line_w = ui.measure(line, size, weight);
+            ui.text(line, x + width - line_w, ly, size, weight, theme.text);
+            ly += line_h;
+        }
+        let value_h = lines.len() as f32 * line_h;
+        cy += (value_h + 2.0).max(18.85) + 10.0;
+    }
+    cy
+}
+
+/// Valeur brute de l'anti-triche, sérialisée comme dans la fiche Tauri
+/// (`snake_case` de `AnticheatMode`).
+fn anticheat_value(mode: quark::config::AnticheatMode) -> &'static str {
+    match mode {
+        quark::config::AnticheatMode::None => "none",
+        quark::config::AnticheatMode::BattlEye => "battl_eye",
+        quark::config::AnticheatMode::EasyAntiCheat => "easy_anti_cheat",
+        quark::config::AnticheatMode::Both => "both",
+    }
+}
+
+fn launch_check_height(ui: &Ui, check: &Check, width: f32) -> f32 {
+    let detail_w = (width - 143.0).max(60.0);
+    let detail = if check.detail.trim().is_empty() {
+        "—"
+    } else {
+        check.detail.as_str()
+    };
+    let detail_h = ui
+        .text
+        .paragraph_height(detail, detail_w, 13.0, Weight::Regular, 18.85);
+    (detail_h.max(18.85) + 16.0).max(34.0)
+}
+
 fn tab_launch(ui: &mut Ui, app: &mut App, game: &Game, snap: &DetailSnap, area: Rect) {
     let theme = ui.theme.clone();
-    if app.lib_runtimes.is_empty() {
-        app.lib_runtimes = quark::proton::detect_runtimes();
-    }
-    let settings = app.library.settings.clone();
-    let resolved = quark::proton::resolve(game, &settings, &app.lib_runtimes);
     let x = area.x;
     let width = area.w - 10.0;
+    let settings = app.library.settings.clone();
 
-    let mut preview_rows: Vec<(String, String)> = Vec::new();
-    let mut warnings: Vec<String> = Vec::new();
-    match &resolved {
-        Ok(resolved) => {
-            preview_rows.push((tr("launch.mode").to_string(), resolved.label()));
-            preview_rows.push((
-                tr("launch.executable").to_string(),
-                resolved.spec.program.display().to_string(),
-            ));
-            let args_text = resolved
-                .spec
-                .args
-                .iter()
-                .map(|arg| arg.to_string_lossy().into_owned())
-                .collect::<Vec<_>>()
-                .join(" ");
-            let args = display_args(&args_text);
-            preview_rows.push((
-                tr("launch.args").to_string(),
-                if args.is_empty() {
-                    tr("launch.none").to_string()
-                } else {
-                    args_text
-                },
-            ));
-            preview_rows.push((
-                tr("launch.prefix").to_string(),
-                resolved
-                    .prefix
-                    .as_ref()
-                    .map(|path| path.display().to_string())
-                    .unwrap_or_else(|| "—".to_string()),
-            ));
-            if !resolved.spec.env.is_empty() {
-                preview_rows.push((
-                    tr("launch.env").to_string(),
-                    resolved
-                        .spec
-                        .env
-                        .iter()
-                        .map(|(name, _)| name.clone())
-                        .collect::<Vec<_>>()
-                        .join(", "),
-                ));
-            }
-            if let Some(runtime) = &resolved.runtime {
-                preview_rows.push(("Runtime".to_string(), runtime.label()));
-            }
-            warnings.extend(resolved.warnings.clone());
-        }
-        Err(error) => preview_rows.push((
-            tr("launch.mode").to_string(),
-            if app.demo {
-                tr("launch.automatic").to_string()
-            } else {
-                error.clone()
-            },
-        )),
-    }
-
-    let prefix = game.wine_prefix_path(&settings);
-    let exe_effective = game
-        .active_installation()
-        .map(|installation| installation.exe.clone())
-        .filter(|exe| !exe.trim().is_empty())
-        .unwrap_or_else(|| game.exe.clone());
-    let mut game_rows: Vec<(String, String)> = Vec::new();
-    game_rows.push((
-        tr("launch.executable").to_string(),
-        if exe_effective.trim().is_empty() {
-            tr("detail.exeMissing").to_string()
-        } else {
-            exe_effective
-        },
-    ));
-    game_rows.push((
-        tr("launch.args").to_string(),
-        if game.args.trim().is_empty() {
-            tr("launch.none").to_string()
-        } else {
-            game.args.clone()
-        },
-    ));
-    game_rows.push((
-        tr("launch.mode").to_string(),
-        match &game.proton {
-            quark::config::ProtonMode::Default => tr("launch.automatic").to_string(),
-            quark::config::ProtonMode::Native => tr("launch.native").to_string(),
-            quark::config::ProtonMode::Runtime(key) => key.clone(),
-        },
-    ));
-    game_rows.push((
-        tr("launch.prefix").to_string(),
-        if game
-            .prefix
-            .as_deref()
-            .is_some_and(|value| !value.trim().is_empty())
-        {
-            game.prefix.clone().unwrap_or_default()
-        } else {
-            format!("{} ({})", prefix.display(), tr("launch.automatic"))
-        },
-    ));
-    game_rows.push((
-        tr("launch.anticheat").to_string(),
-        game.anticheat.label().to_string(),
-    ));
-    game_rows.push((
-        tr("launch.umu").to_string(),
-        if game.umu {
-            tr("common.enabled")
-        } else {
-            tr("common.disabled")
-        }
-        .to_string(),
-    ));
-    game_rows.push((
-        tr("settings.protonLog").to_string(),
-        if game.proton_log {
-            tr("common.enabled")
-        } else {
-            tr("common.disabled")
-        }
-        .to_string(),
-    ));
-    let mut options: Vec<&str> = Vec::new();
+    // Lignes `.kv` de `renderLaunchTab` (Tauri) : Runtime, préfixe, arguments,
+    // options, anti-triche et variables d'environnement.
+    let proton_value = match &game.proton {
+        quark::config::ProtonMode::Default => "Auto".to_string(),
+        quark::config::ProtonMode::Native => "Natif".to_string(),
+        quark::config::ProtonMode::Runtime(key) => key.clone(),
+    };
+    let mut option_labels: Vec<String> = Vec::new();
     if game.launch.gamemode {
-        options.push("GameMode");
+        option_labels.push("GameMode".to_string());
     }
     if game.launch.mangohud {
-        options.push("MangoHud");
+        option_labels.push("MangoHud".to_string());
     }
     if game.launch.gamescope {
-        options.push("gamescope");
+        option_labels.push(format!(
+            "gamescope {}×{}",
+            game.launch.gamescope_width, game.launch.gamescope_height
+        ));
+    }
+    if game.launch.gamescope_fps > 0 {
+        option_labels.push(format!("{} Hz", game.launch.gamescope_fps));
     }
     if game.launch.prime {
-        options.push("PRIME");
+        option_labels.push("PRIME".to_string());
     }
-    if !game.launch.wrapper.trim().is_empty() {
-        options.push("wrapper");
+    if game.launch.gamescope_fsr {
+        option_labels.push("FSR".to_string());
     }
-    if !game.launch.pre_launch_script.trim().is_empty() {
-        options.push("script");
+    if game.launch.gamescope_hdr {
+        option_labels.push("HDR".to_string());
     }
-    game_rows.push((
-        tr("launch.options").to_string(),
-        if options.is_empty() {
-            tr("launch.none").to_string()
-        } else {
-            options.join(" · ")
-        },
-    ));
-
-    let warn_h = if warnings.is_empty() {
-        0.0
+    if game.launch.gamescope_vrr {
+        option_labels.push("VRR".to_string());
+    }
+    if game.umu {
+        option_labels.push("umu".to_string());
+    }
+    let env_names = game
+        .env
+        .iter()
+        .map(|variable| variable.name.clone())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let rows: Vec<(String, String, bool)> = vec![
+        ("Runtime".to_string(), proton_value, false),
+        (
+            tr("launch.prefix").to_string(),
+            game.prefix_path(&settings).display().to_string(),
+            true,
+        ),
+        (
+            tr("add.args").to_string(),
+            if game.args.trim().is_empty() {
+                "—".to_string()
+            } else {
+                game.args.clone()
+            },
+            false,
+        ),
+        (
+            tr("launch.options").to_string(),
+            if option_labels.is_empty() {
+                "—".to_string()
+            } else {
+                option_labels.join(" · ")
+            },
+            false,
+        ),
+        (
+            tr("launch.anticheat").to_string(),
+            anticheat_value(game.anticheat).to_string(),
+            false,
+        ),
+        (
+            tr("launch.env").to_string(),
+            if env_names.is_empty() {
+                "—".to_string()
+            } else {
+                env_names
+            },
+            false,
+        ),
+    ];
+    let kv_h = launch_kv_height(ui, width, &rows);
+    let checks = snap.checks.clone();
+    let verify_rows_h: f32 = checks
+        .as_ref()
+        .map(|list| {
+            list.iter()
+                .map(|check| launch_check_height(ui, check, width))
+                .sum::<f32>()
+                + list.len().saturating_sub(1) as f32 * 6.0
+        })
+        .unwrap_or(0.0);
+    let verify_h = if snap.verifying {
+        10.0 + 22.0
+    } else if checks.is_some() {
+        10.0 + verify_rows_h
     } else {
-        16.0 + warnings.len() as f32 * 20.0 + 8.0
-    };
-    let preview_h = 16.0 + preview_rows.len() as f32 * 27.0 + 16.0 + warn_h;
-    let game_h = 16.0 + game_rows.len() as f32 * 27.0 + 16.0;
-    // Carte DLL : dossier + analyse, DLL trouvées, overrides actifs, ajout.
-    let active_rows = quark::config::dll_overrides_from_env(&game.env);
-    let (dll_h, wt_h) = match app.detail.as_ref() {
-        Some(detail) if detail.game_id == game.id => {
-            let found_h = if detail.dlls_loading {
-                40.0
-            } else {
-                match &detail.dlls {
-                    Some(Ok(rows)) if rows.is_empty() => 32.0,
-                    Some(Ok(rows)) => (rows.len() as f32).min(8.0) * 40.0,
-                    _ => 34.0,
-                }
-            };
-            let active_h = if active_rows.is_empty() {
-                30.0
-            } else {
-                active_rows.len() as f32 * 42.0
-            };
-            let dll_h = 58.0 + found_h + 34.0 + active_h + 50.0;
-            let wt_h = 80.0
-                + if detail.winetricks_out.is_some() {
-                    120.0
-                } else {
-                    0.0
-                };
-            (dll_h, wt_h)
-        }
-        _ => {
-            let active_h = if active_rows.is_empty() {
-                30.0
-            } else {
-                active_rows.len() as f32 * 42.0
-            };
-            (190.0 + active_h, 80.0)
-        }
+        0.0
     };
     let saves_h = saves_panel_height(app, game, snap);
-    let content_h = 22.0
-        + preview_h
-        + 20.0
-        + 22.0
-        + game_h
-        + 18.0
-        + 44.0
-        + 22.0
-        + 22.0
-        + dll_h
-        + 22.0
-        + 22.0
-        + wt_h
-        + 22.0
-        + 24.0
-        + saves_h
-        + 20.0;
+    let content_h = 4.0 + 26.0 + kv_h + 20.0 + 32.0 + verify_h + 26.0 + 26.0 + saves_h + 12.0;
+
     let top = ui.begin_scroll("detail.launch", area, content_h, &mut app.scroll_detail);
-    let mut y = top;
+    let mut y = top + 4.0;
+    detail_heading(ui, x, y, tr("tab.launch"), theme.text_faint);
+    y += 26.0;
+    y = launch_kv_rows(ui, x, y, width, &rows);
+    y += 20.0;
 
-    section_title(ui, x, y, tr("detail.commandPreview"));
-    y += 24.0;
-    let rect = Rect::new(x, y, width, preview_h);
-    card(ui, rect, 14.0);
-    let mut cy = rect.y + 16.0;
-    cy = kv_rows(ui, rect.x + 18.0, cy, rect.w - 36.0, &preview_rows);
-    for warning in &warnings {
-        icon(
-            ui,
-            Rect::new(rect.x + 18.0, cy + 2.0, 15.0, 15.0),
-            Icon::Warning,
-            theme.warning,
-        );
-        let text = warning.clone();
-        ui.text_ellipsis(
-            Rect::new(rect.x + 40.0, cy, rect.w - 58.0, 20.0),
-            0.0,
-            &text,
-            11.5,
-            Weight::Regular,
-            theme.warning,
-        );
-        cy += 20.0;
-    }
-    y += preview_h + 20.0;
-
-    section_title(ui, x, y, tr("launch.options"));
-    y += 24.0;
-    let rect = Rect::new(x, y, width, game_h);
-    card(ui, rect, 14.0);
-    kv_rows(ui, rect.x + 18.0, rect.y + 16.0, rect.w - 36.0, &game_rows);
-    y += game_h + 18.0;
-    if ui.button_icon(
-        "detail.launch.edit",
-        Rect::new(x, y, 150.0, 42.0),
-        Icon::Edit,
-        tr("detail.edit"),
-        ButtonStyle::Secondary,
-    ) {
-        app.open_edit_modal(&game.id);
-    }
-    y += 44.0 + 22.0;
-
-    // Overrides DLL : dossier analysé, DLL trouvées, overrides actifs (natifs
-    // et intégrés) et ajout manuel, comme la section DLL de Tauri.
-    section_title(ui, x, y, tr("x.dll"));
-    y += 24.0;
-    let (dlls, dlls_loading) = app
-        .detail
-        .as_ref()
-        .filter(|detail| detail.game_id == game.id)
-        .map(|detail| (detail.dlls.clone(), detail.dlls_loading))
-        .unwrap_or((None, false));
-    let mut overrides = active_rows.clone();
-    let dll_rect = Rect::new(x, y, width, dll_h);
-    card(ui, dll_rect, 14.0);
-    let folder_label = game
-        .dll_source
-        .clone()
-        .filter(|value| !value.trim().is_empty())
-        .unwrap_or_else(|| tr("edit.dllSourceHint").to_string());
-    ui.text_ellipsis(
-        Rect::new(
-            dll_rect.x + 18.0,
-            dll_rect.y + 12.0,
-            dll_rect.w - 160.0,
-            20.0,
+    // Boutons `.foot.l` : réglages du jeu, dossier, vérification, cache.
+    let buttons: [(&str, Icon, String); 4] = [
+        (
+            "detail.launch.settings",
+            Icon::Settings,
+            tr("x.settingsGame").to_string(),
         ),
-        0.0,
-        &folder_label,
-        11.5,
-        Weight::Regular,
-        theme.text_dim,
-    );
-    if ui.button_icon(
-        "detail.dll.scan",
-        Rect::new(dll_rect.right() - 132.0, dll_rect.y + 10.0, 114.0, 32.0),
-        Icon::Refresh,
-        tr("x.dllScan"),
-        ButtonStyle::Secondary,
-    ) {
-        app.detect_game_dlls(&game.id);
+        (
+            "detail.launch.folder",
+            Icon::Folder,
+            tr("detail.openFolder").to_string(),
+        ),
+        (
+            "detail.launch.verify",
+            Icon::Search,
+            tr("maint.verify").to_string(),
+        ),
+        (
+            "detail.launch.cache",
+            Icon::Trash,
+            tr("maint.clearCache").to_string(),
+        ),
+    ];
+    let mut open_settings = false;
+    let mut open_folder: Option<std::path::PathBuf> = None;
+    let mut verify_clicked = false;
+    let mut clear_cache = false;
+    let mut bx = x;
+    for (id, icon_kind, label) in &buttons {
+        let button_w = (17.0 + 8.0 + ui.measure(label, 14.0, Weight::Medium) + 24.0).ceil();
+        let rect = Rect::new(bx, y, button_w, 32.0);
+        if ui.button_icon(id, rect, *icon_kind, label, ButtonStyle::Secondary) {
+            match *id {
+                "detail.launch.settings" => open_settings = true,
+                "detail.launch.folder" => {
+                    open_folder = Some(
+                        game.active_installation()
+                            .and_then(|installation| installation.path.clone())
+                            .map(std::path::PathBuf::from)
+                            .filter(|path| path.is_dir())
+                            .or_else(|| {
+                                let exe = game.exe_path();
+                                exe.parent()
+                                    .filter(|parent| parent.is_dir())
+                                    .map(|parent| parent.to_path_buf())
+                            })
+                            .unwrap_or_else(|| game.prefix_path(&app.library.settings)),
+                    );
+                }
+                "detail.launch.verify" => verify_clicked = true,
+                _ => clear_cache = true,
+            }
+        }
+        bx = rect.right() + 8.0;
     }
-    let mut ry = dll_rect.y + 52.0;
-    let mut changed = false;
-    if dlls_loading {
-        ui.spinner(
-            Rect::new(dll_rect.x + 18.0, ry + 2.0, 20.0, 20.0),
-            theme.accent,
-        );
-        ui.text(
-            tr("log.loading"),
-            dll_rect.x + 46.0,
-            ry + 5.0,
-            12.0,
-            Weight::Regular,
-            theme.text_faint,
-        );
-        ry += 40.0;
-    } else {
-        match &dlls {
-            Some(Ok(rows)) if !rows.is_empty() => {
-                for (index, row) in rows.iter().take(8).enumerate() {
-                    let mut on = overrides
-                        .iter()
-                        .any(|item| quark::config::dll_name_eq(&item.name, &row.name));
-                    let cell = Rect::new(dll_rect.x + 18.0, ry, dll_rect.w - 36.0, 34.0);
-                    let cid = format!("detail.dll.{index}");
-                    if ui.checkbox(&cid, cell, &mut on) {
-                        if on {
-                            if !overrides
-                                .iter()
-                                .any(|item| quark::config::dll_name_eq(&item.name, &row.name))
-                            {
-                                overrides.push(quark::config::DllOverride {
-                                    name: row.name.clone(),
-                                    native: true,
-                                    builtin: true,
-                                });
-                            }
-                        } else {
-                            overrides
-                                .retain(|item| !quark::config::dll_name_eq(&item.name, &row.name));
-                        }
-                        changed = true;
-                    }
-                    ui.text(
-                        &format!("{}.dll", row.name),
-                        cell.x + 30.0,
-                        cell.y + 7.0,
-                        12.0,
-                        Weight::Medium,
-                        theme.text,
-                    );
-                    ui.text_ellipsis(
-                        Rect::new(cell.x + 150.0, cell.y, cell.w - 156.0, cell.h),
-                        0.0,
-                        &row.relative,
-                        11.0,
-                        Weight::Regular,
-                        theme.text_faint,
-                    );
-                    ry += 40.0;
+    y += 32.0;
+
+    // Sortie de vérification `#verify-out` (`.maintchecks` Tauri).
+    if snap.verifying || checks.is_some() {
+        y += 10.0;
+        if snap.verifying {
+            ui.spinner(Rect::new(x, y + 2.0, 18.0, 18.0), theme.accent);
+            ui.text_left(
+                Rect::new(x + 28.0, y, 320.0, 22.0),
+                0.0,
+                tr("detail.verifying"),
+                12.5,
+                Weight::Medium,
+                theme.text_dim,
+            );
+            y += 22.0;
+        } else if let Some(checks) = &checks {
+            for (index, check) in checks.iter().enumerate() {
+                let row_h = launch_check_height(ui, check, width);
+                let rect = Rect::new(x, y, width, row_h);
+                ui.canvas.fill_round_rect(rect, 8.0, theme.surface);
+                let color = match check.status {
+                    CheckStatus::Ok => theme.success,
+                    CheckStatus::Warning => theme.warning,
+                    CheckStatus::Fail => theme.danger,
+                };
+                ui.canvas
+                    .fill_round_rect(Rect::new(rect.x, rect.y, 3.0, rect.h), 1.5, color);
+                ui.text_ellipsis(
+                    Rect::new(rect.x + 13.0, rect.y + 8.0, 110.0, 19.0),
+                    0.0,
+                    tr(check.key),
+                    13.0,
+                    Weight::Bold,
+                    theme.text,
+                );
+                let detail = if check.detail.trim().is_empty() {
+                    "—".to_string()
+                } else {
+                    check.detail.clone()
+                };
+                ui.paragraph(
+                    &detail,
+                    rect.x + 133.0,
+                    rect.y + 8.0,
+                    (rect.w - 143.0).max(60.0),
+                    13.0,
+                    Weight::Regular,
+                    theme.text_dim,
+                    18.85,
+                    0,
+                );
+                y += row_h;
+                if index + 1 < checks.len() {
+                    y += 6.0;
                 }
             }
-            Some(Err(error)) => {
-                let message = format!("{} : {error}", tr("toast.error"));
-                ui.text_ellipsis(
-                    Rect::new(dll_rect.x + 18.0, ry, dll_rect.w - 36.0, 20.0),
-                    0.0,
-                    &message,
-                    11.5,
-                    Weight::Regular,
-                    theme.danger,
-                );
-                ry += 34.0;
-            }
-            _ => {
-                ui.text(
-                    tr("x.dllNone"),
-                    dll_rect.x + 18.0,
-                    ry,
-                    11.5,
-                    Weight::Regular,
-                    theme.text_faint,
-                );
-                ry += 32.0;
-            }
         }
     }
-    ui.text(
-        tr("x.dllActive"),
-        dll_rect.x + 18.0,
-        ry,
-        11.5,
-        Weight::Medium,
-        theme.text_dim,
-    );
-    ry += 22.0;
-    let mut remove_override: Option<usize> = None;
-    if overrides.is_empty() {
-        ui.text(
-            tr("x.noDll"),
-            dll_rect.x + 18.0,
-            ry,
-            11.5,
-            Weight::Regular,
-            theme.text_faint,
-        );
-        ry += 30.0;
-    } else {
-        for (index, item) in overrides.iter_mut().enumerate() {
-            let row = Rect::new(dll_rect.x + 18.0, ry, dll_rect.w - 36.0, 36.0);
-            ui.canvas.fill_round_rect(row, 8.0, theme.surface);
-            let name = item.name.clone();
-            ui.text_ellipsis(
-                Rect::new(row.x + 10.0, row.y, 200.0, row.h),
-                0.0,
-                &name,
-                12.5,
-                Weight::Bold,
-                theme.text,
-            );
-            let mut native = item.native;
-            let native_cell = Rect::new(row.x + 220.0, row.y, 86.0, row.h);
-            if ui.checkbox(
-                &format!("detail.dll.native.{index}"),
-                native_cell,
-                &mut native,
-            ) {
-                item.native = native;
-                changed = true;
-            }
-            ui.text_left(
-                Rect::new(native_cell.x + 28.0, native_cell.y, 58.0, native_cell.h),
-                0.0,
-                tr("x.native"),
-                11.5,
-                Weight::Medium,
-                theme.text_dim,
-            );
-            let mut builtin = item.builtin;
-            let builtin_cell = Rect::new(row.x + 310.0, row.y, 92.0, row.h);
-            if ui.checkbox(
-                &format!("detail.dll.builtin.{index}"),
-                builtin_cell,
-                &mut builtin,
-            ) {
-                item.builtin = builtin;
-                changed = true;
-            }
-            ui.text_left(
-                Rect::new(builtin_cell.x + 28.0, builtin_cell.y, 64.0, builtin_cell.h),
-                0.0,
-                tr("x.builtin"),
-                11.5,
-                Weight::Medium,
-                theme.text_dim,
-            );
-            if ui.icon_button(
-                &format!("detail.dll.remove.{index}"),
-                Rect::new(row.right() - 38.0, row.y + 2.0, 32.0, 32.0),
-                Icon::Trash,
-                tr("maint.deletePrefix"),
-            ) {
-                remove_override = Some(index);
-            }
-            ry += 42.0;
-        }
-    }
-    if let Some(index) = remove_override {
-        if index < overrides.len() {
-            overrides.remove(index);
-            changed = true;
-        }
-        ry -= 42.0;
-    }
-    // Saisie d'un override personnalisé : noms séparés par des virgules.
-    let add_w = 130.0;
-    let new_w = (dll_rect.w - 36.0 - add_w - 8.0).max(120.0);
-    let mut dll_new = app
-        .detail
-        .as_ref()
-        .map(|detail| detail.dll_new.clone())
-        .unwrap_or_default();
-    ui.field(
-        "detail.dllNew",
-        Rect::new(dll_rect.x + 18.0, ry, new_w, 34.0),
-        &mut dll_new,
-        tr("edit.dllNewPlaceholder"),
-    );
-    if let Some(detail) = app.detail.as_mut() {
-        detail.dll_new = dll_new.clone();
-    }
-    if ui.button(
-        "detail.dllAdd",
-        Rect::new(dll_rect.x + 18.0 + new_w + 8.0, ry, add_w, 34.0),
-        tr("x.addDll"),
-        ButtonStyle::Secondary,
-    ) {
-        let names: Vec<String> = dll_new
-            .split(',')
-            .map(|name| name.trim().to_string())
-            .filter(|name| !name.is_empty())
-            .collect();
-        for name in names {
-            if !overrides
-                .iter()
-                .any(|item| quark::config::dll_name_eq(&item.name, &name))
-            {
-                overrides.push(quark::config::DllOverride {
-                    name,
-                    native: true,
-                    builtin: true,
-                });
-            }
-        }
-        if let Some(detail) = app.detail.as_mut() {
-            detail.dll_new.clear();
-        }
-        changed = true;
-    }
-    if changed {
-        if let Some(target) = app.library.get_mut(&game.id) {
-            quark::config::set_dll_overrides(&mut target.env, &overrides);
-        }
-        app.mark_dirty();
-        let _ = app.save_now();
-    }
-    y += dll_h + 22.0;
+    y += 26.0;
 
-    // Winetricks : verbes courants appliqués au préfixe du jeu.
-    section_title(ui, x, y, "Winetricks");
-    y += 24.0;
-    let wt_rect = Rect::new(x, y, width, wt_h);
-    card(ui, wt_rect, 14.0);
-    let (wt_busy, wt_out) = app
-        .detail
-        .as_ref()
-        .filter(|detail| detail.game_id == game.id)
-        .map(|detail| (detail.winetricks_busy, detail.winetricks_out.clone()))
-        .unwrap_or((false, None));
-    let verbs = [
-        "corefonts",
-        "vcrun2019",
-        "vcrun2022",
-        "dotnet48",
-        "d3dx9",
-        "dxvk",
-        "d3dcompiler_47",
-        "faudio",
-        "openal",
-        "physx",
-    ];
-    let mut clicked_verb: Option<&str> = None;
-    let mut vx = wt_rect.x + 18.0;
-    for (index, verb) in verbs.iter().enumerate() {
-        let w = ui.measure(verb, 11.0, Weight::Medium) + 24.0;
-        if vx + w > wt_rect.right() - 14.0 {
-            break;
-        }
-        if ui.button_enabled(
-            &format!("detail.winetricks.{index}"),
-            Rect::new(vx, wt_rect.y + 14.0, w, 30.0),
-            verb,
-            ButtonStyle::Secondary,
-            !wt_busy,
-        ) {
-            clicked_verb = Some(verb);
-        }
-        vx += w + 6.0;
-    }
-    if let Some(verb) = clicked_verb {
-        app.run_winetricks_game(&game.id, verb);
-    } else if wt_busy {
-        ui.spinner(
-            Rect::new(wt_rect.x + 18.0, wt_rect.y + 54.0, 18.0, 18.0),
-            theme.accent,
-        );
-        ui.text(
-            tr("log.loading"),
-            wt_rect.x + 42.0,
-            wt_rect.y + 55.0,
-            11.5,
-            Weight::Regular,
-            theme.text_faint,
-        );
-    } else if let Some(Ok(output)) = &wt_out {
-        let line: String = output
-            .chars()
-            .rev()
-            .take(400)
-            .collect::<String>()
-            .chars()
-            .rev()
-            .collect();
-        ui.paragraph(
-            &line,
-            wt_rect.x + 18.0,
-            wt_rect.y + 52.0,
-            wt_rect.w - 36.0,
-            10.5,
-            Weight::Regular,
-            theme.text_dim,
-            15.0,
-            5,
-        );
-    } else if let Some(Err(error)) = &wt_out {
-        let message = format!("{} : {error}", tr("toast.error"));
-        ui.text_ellipsis(
-            Rect::new(wt_rect.x + 18.0, wt_rect.y + 54.0, wt_rect.w - 36.0, 20.0),
-            0.0,
-            &message,
-            11.5,
-            Weight::Regular,
-            theme.danger,
-        );
-    } else {
-        ui.text(
-            tr("installer.hint"),
-            wt_rect.x + 18.0,
-            wt_rect.y + 54.0,
-            11.0,
-            Weight::Regular,
-            theme.text_faint,
-        );
-    }
-    y += wt_h + 22.0;
-    // Panneau Sauvegardes intégré à Lancement, comme dans la fiche Tauri.
-    section_title(ui, x, y, tr("gs.savesTab"));
-    y += 24.0;
+    // Panneau Sauvegardes intégré à Lancement, comme `renderSavesPanel`.
+    detail_heading(ui, x, y, tr("saves.title"), theme.text_faint);
+    y += 26.0;
     let _ = draw_saves_panel(ui, app, game, snap, x, width, y);
     ui.end_scroll(area, content_h, app.scroll_detail);
+
+    if let Some(path) = open_folder {
+        open_folder_path(&path);
+    }
+    if open_settings {
+        app.open_edit_modal(&game.id);
+    }
+    if verify_clicked {
+        app.verify_current();
+    }
+    if clear_cache {
+        app.request_confirm(ConfirmState {
+            title: tr("maint.clearCache").to_string(),
+            body: tr("maint.confirmCache").to_string(),
+            confirm_label: tr("maint.clearCache").to_string(),
+            danger: false,
+            action: ConfirmAction::ClearGameCache(game.id.clone()),
+        });
+    }
 }
 
 // ---------------------------------------------------------------------------
