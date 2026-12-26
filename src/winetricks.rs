@@ -61,13 +61,11 @@ fn wine_binary(game: &Game, settings: &Settings) -> Option<PathBuf> {
     }
     let runtimes = crate::proton::detect_runtimes();
     let runtime = match &effective.proton {
-        ProtonMode::Runtime(key) => runtimes
-            .iter()
-            .find(|runtime| runtime.key == key.as_str())?,
+        ProtonMode::Runtime(key) => crate::proton::resolve_runtime(key, &runtimes)?,
         ProtonMode::Default => settings
             .default_proton
             .as_deref()
-            .and_then(|key| runtimes.iter().find(|runtime| runtime.key == key))
+            .and_then(|key| crate::proton::resolve_runtime(key, &runtimes))
             .or_else(|| crate::proton::suggested_default(&runtimes))?,
         ProtonMode::Native => return wine_path(),
     };

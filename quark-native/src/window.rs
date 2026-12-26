@@ -17,6 +17,9 @@ pub enum BackendChoice {
     X11,
 }
 
+// Les deux fenêtres portent leurs tampons et leur état Wayland/X11 : la
+// variante Wayland dépasse légèrement le seuil de clippy.
+#[allow(clippy::large_enum_variant)]
 pub enum Window {
     X11(X11Window),
     Wayland(WaylandWindow),

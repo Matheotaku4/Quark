@@ -230,6 +230,29 @@ impl Canvas {
         })
     }
 
+    /// Prépare le canevas pour une nouvelle image sans réallouer le pixmap
+    /// quand la taille n'a pas changé. Le contenu est effacé par la vue
+    /// (`clear`), comme avant ; seuls le découpage et le masque sont remis à
+    /// zéro.
+    pub fn reset(&mut self, width: u32, height: u32) {
+        let width = width.max(1);
+        let height = height.max(1);
+        if (self.pixmap.width() != width || self.pixmap.height() != height)
+            && let Some(pixmap) = Pixmap::new(width, height)
+        {
+            self.pixmap = pixmap;
+        }
+        // En cas d'échec d'allocation (taille démesurée), on garde les
+        // dimensions réelles du pixmap pour rester cohérent.
+        let actual_w = self.pixmap.width();
+        let actual_h = self.pixmap.height();
+        self.full = Rect::new(0.0, 0.0, actual_w as f32, actual_h as f32);
+        self.clip = self.full;
+        self.clip_radius = 0.0;
+        self.mask_dirty = false;
+        self.mask = None;
+    }
+
     pub fn width(&self) -> f32 {
         self.full.w
     }
@@ -609,19 +632,33 @@ impl Canvas {
             .map_err(|error| format!("capture PNG : {error}"))
     }
 
-    /// Pixels au format X11 ZPixmap 32 bits (BGRX sur une machine little-endian).
     /// Pixels BGRX 32 bits (XRGB8888 little-endian) pour X11 `PutImage` et
-    /// les tampons Wayland `wl_shm`.
+    /// les tampons Wayland `wl_shm`. La boucle principale utilise désormais
+    /// `write_bgrx` avec un tampon réutilisé ; cette variante reste pratique
+    /// pour les tests et les captures.
+    #[allow(dead_code)]
     pub fn bgrx_pixels(&self) -> Vec<u8> {
-        let data = self.pixmap.data();
-        let mut out = Vec::with_capacity(data.len());
-        for chunk in data.as_chunks::<4>().0 {
-            out.push(chunk[2]);
-            out.push(chunk[1]);
-            out.push(chunk[0]);
-            out.push(255);
-        }
+        let mut out = Vec::new();
+        self.write_bgrx(&mut out);
         out
+    }
+
+    /// Écrit les pixels BGRX dans `out` en réutilisant sa capacité : aucune
+    /// allocation quand le tampon est déjà assez grand, ce qui supprime le
+    /// Vec de ~4 Mo créé à chaque image auparavant.
+    pub fn write_bgrx(&self, out: &mut Vec<u8>) {
+        let data = self.pixmap.data();
+        let len = data.len();
+        out.clear();
+        // `resize` réutilise la capacité existante (aucune allocation en
+        // régime stable) ; le remplissage initial est ensuite écrasé par la
+        // conversion par blocs de 4 octets.
+        out.resize(len, 0);
+        let src = data.as_chunks::<4>().0;
+        let dst = out.as_chunks_mut::<4>().0;
+        for (pixel, source) in dst.iter_mut().zip(src.iter()) {
+            *pixel = [source[2], source[1], source[0], 255];
+        }
     }
 
     /// Pixels RGBA prémultipliés pour les tests et les vignettes.
@@ -662,6 +699,50 @@ mod tests {
         assert_eq!(Color::hex("#1a9fff"), Color::rgb(0x1a, 0x9f, 0xff));
         assert_eq!(Color::hex("fabd2f"), Color::rgb(0xfa, 0xbd, 0x2f));
         assert_eq!(Color::rgb(10, 20, 30).alpha(128).a, 128);
+    }
+
+    #[test]
+    fn reset_reutilise_le_pixmap_et_remet_le_decoupage_a_zero() {
+        let mut canvas = Canvas::new(64, 48).unwrap();
+        let before = canvas.pixmap.data().as_ptr();
+        canvas.set_clip(Rect::new(2.0, 2.0, 10.0, 10.0));
+        canvas.reset(64, 48);
+        assert_eq!(canvas.pixmap.data().as_ptr(), before);
+        assert_eq!(canvas.clip(), canvas.full_rect());
+        assert_eq!(canvas.width(), 64.0);
+        assert_eq!(canvas.height(), 48.0);
+        canvas.reset(80, 60);
+        assert_eq!(canvas.width(), 80.0);
+        assert_eq!(canvas.height(), 60.0);
+        assert_eq!(canvas.pixmap.width(), 80);
+        assert_eq!(canvas.pixmap.height(), 60);
+    }
+
+    #[test]
+    fn write_bgrx_reutilise_le_tampon_et_donne_les_memes_octets() {
+        let mut canvas = Canvas::new(4, 2).unwrap();
+        canvas.clear(Color::rgb(10, 20, 30));
+        let expected = {
+            let data = canvas.pixmap.data();
+            let mut out = Vec::with_capacity(data.len());
+            for chunk in data.as_chunks::<4>().0 {
+                out.push(chunk[2]);
+                out.push(chunk[1]);
+                out.push(chunk[0]);
+                out.push(255);
+            }
+            out
+        };
+        let mut out = Vec::new();
+        canvas.write_bgrx(&mut out);
+        assert_eq!(out, expected);
+        assert_eq!(&out[..4], &[30, 20, 10, 255]);
+        let pointer = out.as_ptr();
+        let capacity = out.capacity();
+        canvas.write_bgrx(&mut out);
+        assert_eq!(out.as_ptr(), pointer);
+        assert_eq!(out.capacity(), capacity);
+        assert_eq!(canvas.bgrx_pixels(), expected);
     }
 
     #[test]

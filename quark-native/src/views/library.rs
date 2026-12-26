@@ -8,10 +8,13 @@ use crate::i18n::tr;
 use crate::icons::Icon;
 use crate::images::ArtVariant;
 use crate::text::Weight;
-use crate::ui::{ButtonStyle, FieldStyle, Ui};
+use crate::ui::{ButtonStyle, Cursor, FieldStyle, Ui};
 use quark::config::{Game, GameStatus, ViewMode};
 
-const SIDE_W: f32 = 300.0;
+/// Bornes de la barre latérale, comme `wireSideResize` dans Tauri.
+const SIDE_MIN: f32 = 240.0;
+const SIDE_MAX: f32 = 480.0;
+const SIDE_DEFAULT: f32 = 300.0;
 const ROW_H: f32 = 54.0;
 const GROUP_H: f32 = 36.0;
 
@@ -37,7 +40,16 @@ fn filtered(app: &App) -> Vec<Game> {
 
 fn draw_split(ui: &mut Ui, app: &mut App, area: Rect) {
     let theme = ui.theme.clone();
-    let side_w = SIDE_W.min(area.w * 0.45).max(240.0);
+    // Largeur mémorisée (`sidebar_width`), bornée 240–480 px comme Tauri.
+    let configured = app.library.settings.sidebar_width;
+    let mut sidebar_width = if configured.is_finite() && configured > 0.0 {
+        configured.clamp(SIDE_MIN, SIDE_MAX)
+    } else {
+        SIDE_DEFAULT
+    };
+    // Laisse toujours de la place à la fiche à droite dans une fenêtre étroite.
+    let max_side = (area.w - 400.0).clamp(SIDE_MIN, SIDE_MAX);
+    let side_w = sidebar_width.min(max_side).max(SIDE_MIN);
     let side = Rect::new(area.x, area.y, side_w, area.h);
     ui.canvas.fill_rect(side, theme.panel);
     ui.canvas.line(
@@ -366,6 +378,23 @@ fn draw_split(ui: &mut Ui, app: &mut App, area: Rect) {
         app.open_add_modal();
     }
 
+    // Poignée de redimensionnement : 6 px centrés sur le bord droit de la
+    // barre, curseur `ew-resize`, bornes 240–480 px. Traitée avant la fiche
+    // pour que le clic ne passe pas aux widgets de droite.
+    let handle = Rect::new(side.right() - 3.0, area.y, 6.0, area.h);
+    let mut resized = ui.resize_handle(
+        "lib.sideResize",
+        handle,
+        &mut sidebar_width,
+        SIDE_MIN,
+        SIDE_MAX,
+        area.x,
+    );
+    if resized {
+        app.library.settings.sidebar_width = sidebar_width.round();
+        app.mark_dirty();
+    }
+
     // Panneau de droite : la fiche du jeu ou une invitation à en choisir un.
     let right = Rect::new(
         side.right(),
@@ -401,6 +430,26 @@ fn draw_split(ui: &mut Ui, app: &mut App, area: Rect) {
         {
             app.open_add_modal();
         }
+    }
+
+    // La fiche a pu changer le curseur pour un widget survolé pendant le
+    // glissement : on réapplique celui de la poignée.
+    resized |= ui.resize_handle(
+        "lib.sideResize",
+        handle,
+        &mut sidebar_width,
+        SIDE_MIN,
+        SIDE_MAX,
+        area.x,
+    );
+    if resized {
+        app.library.settings.sidebar_width = sidebar_width.round();
+        app.mark_dirty();
+    }
+    // Surbrillance de la poignée au survol ou pendant le glissement, comme
+    // `.side-resize:hover` (accent à 55 %) dans Tauri.
+    if ui.cursor() == Cursor::EwResize {
+        ui.canvas.fill_rect(handle, theme.accent.opacity(0.55));
     }
 }
 

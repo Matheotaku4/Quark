@@ -24,6 +24,9 @@ use wayland_client::protocol::{
     wl_surface,
 };
 use wayland_client::{Connection, Dispatch, EventQueue, QueueHandle, WEnum, delegate_noop};
+use wayland_protocols::wp::cursor_shape::v1::client::{
+    wp_cursor_shape_device_v1, wp_cursor_shape_manager_v1,
+};
 use wayland_protocols::xdg::decoration::zv1::client::{
     zxdg_decoration_manager_v1, zxdg_toplevel_decoration_v1,
 };
@@ -35,9 +38,69 @@ const INITIAL_WIDTH: u16 = 1304;
 const INITIAL_HEIGHT: u16 = 812;
 const WHEEL_NOTCH: f64 = 15.0;
 const EDGE_MARGIN: f32 = 6.0;
+const CURSOR_SIZE: i32 = 24;
 
 fn wayland_err(context: &str, error: impl std::fmt::Display) -> String {
     format!("Wayland ({context}) : {error}")
+}
+
+/// Conversion d'une molette Wayland en crans (un cran = 112 px dans `ui`).
+///
+/// Les trois sources ne sont jamais additionnées :
+/// - `axis_discrete` est exprimé en crans depuis la version 1 de `wl_pointer`
+///   (le client historique en v5 reçoit donc 1 pour un cran, pas 120) ;
+/// - `axis_value120` (v8+) est exprimé en 1/120 de cran ;
+/// - `axis` est la valeur lisse, en unités de 15 par cran.
+///
+/// Un compositeur v8+ peut envoyer `axis_value120` et `axis_discrete` pour le
+/// même mouvement : `axis_value120`, plus précis, a alors la priorité.
+fn wheel_notches(steps: f64, value120: f64, axis: f64) -> f64 {
+    if value120 != 0.0 {
+        value120 / 120.0
+    } else if steps != 0.0 {
+        steps
+    } else if axis != 0.0 {
+        axis / WHEEL_NOTCH
+    } else {
+        0.0
+    }
+}
+
+/// Forme de curseur demandée au compositeur (`wp_cursor_shape_v1`).
+fn cursor_shape(cursor: Cursor) -> wp_cursor_shape_device_v1::Shape {
+    use wp_cursor_shape_device_v1::Shape;
+    match cursor {
+        Cursor::Default => Shape::Default,
+        Cursor::Pointer => Shape::Pointer,
+        Cursor::Text => Shape::Text,
+        Cursor::EwResize => Shape::EwResize,
+        Cursor::NsResize => Shape::NsResize,
+        Cursor::NwseResize => Shape::NwseResize,
+        Cursor::NeswResize => Shape::NeswResize,
+        Cursor::ResizeN => Shape::NResize,
+        Cursor::ResizeS => Shape::SResize,
+        Cursor::ResizeE => Shape::EResize,
+        Cursor::ResizeW => Shape::WResize,
+        Cursor::ResizeNE => Shape::NeResize,
+        Cursor::ResizeNW => Shape::NwResize,
+        Cursor::ResizeSE => Shape::SeResize,
+        Cursor::ResizeSW => Shape::SwResize,
+    }
+}
+
+/// Curseur correspondant à un bord de fenêtre redimensionnable.
+fn cursor_for_edge(edge: xdg_toplevel::ResizeEdge) -> Cursor {
+    match edge {
+        xdg_toplevel::ResizeEdge::TopLeft => Cursor::ResizeNW,
+        xdg_toplevel::ResizeEdge::Top => Cursor::ResizeN,
+        xdg_toplevel::ResizeEdge::TopRight => Cursor::ResizeNE,
+        xdg_toplevel::ResizeEdge::Right => Cursor::ResizeE,
+        xdg_toplevel::ResizeEdge::BottomRight => Cursor::ResizeSE,
+        xdg_toplevel::ResizeEdge::Bottom => Cursor::ResizeS,
+        xdg_toplevel::ResizeEdge::BottomLeft => Cursor::ResizeSW,
+        xdg_toplevel::ResizeEdge::Left => Cursor::ResizeW,
+        _ => Cursor::Default,
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -252,8 +315,19 @@ struct WlState {
     ptr_y: f64,
     ptr_entered: bool,
     left_forwarded: bool,
+    /* molette : unités séparées, verticales puis horizontales */
     axis: f64,
-    axis_discrete: f64,
+    axis_steps: f64,
+    axis_value120: f64,
+    axis_h: f64,
+    axis_h_steps: f64,
+    axis_h_value120: f64,
+    /* curseur */
+    enter_serial: Option<u32>,
+    cursor_manager: Option<wp_cursor_shape_manager_v1::WpCursorShapeManagerV1>,
+    cursor_shape: Option<wp_cursor_shape_device_v1::WpCursorShapeDeviceV1>,
+    applied_cursor: Option<Cursor>,
+    resize_edge: Option<xdg_toplevel::ResizeEdge>,
     last_topbar_click: Option<(Instant, f32, f32)>,
     /* requêtes de fenêtre différées */
     start_move: Option<u32>,
@@ -287,7 +361,16 @@ impl WlState {
             ptr_entered: false,
             left_forwarded: false,
             axis: 0.0,
-            axis_discrete: 0.0,
+            axis_steps: 0.0,
+            axis_value120: 0.0,
+            axis_h: 0.0,
+            axis_h_steps: 0.0,
+            axis_h_value120: 0.0,
+            enter_serial: None,
+            cursor_manager: None,
+            cursor_shape: None,
+            applied_cursor: None,
+            resize_edge: None,
             last_topbar_click: None,
             start_move: None,
             start_resize: None,
@@ -426,21 +509,27 @@ impl WlState {
     }
 
     fn flush_wheel(&mut self) {
-        if self.axis == 0.0 && self.axis_discrete == 0.0 {
+        let notches = wheel_notches(self.axis_steps, self.axis_value120, self.axis);
+        let notches_x = wheel_notches(self.axis_h_steps, self.axis_h_value120, self.axis_h);
+        self.axis = 0.0;
+        self.axis_steps = 0.0;
+        self.axis_value120 = 0.0;
+        self.axis_h = 0.0;
+        self.axis_h_steps = 0.0;
+        self.axis_h_value120 = 0.0;
+        if notches == 0.0 && notches_x == 0.0 {
             return;
         }
-        let notches = if self.axis_discrete != 0.0 {
-            self.axis_discrete / 120.0
-        } else {
-            self.axis / WHEEL_NOTCH
-        };
-        self.axis = 0.0;
-        self.axis_discrete = 0.0;
+        self.pending_events
+            .push(InputEvent::MouseMove(self.ptr_x as f32, self.ptr_y as f32));
         if notches != 0.0 {
             self.pending_events
-                .push(InputEvent::MouseMove(self.ptr_x as f32, self.ptr_y as f32));
-            self.pending_events
                 .push(InputEvent::Wheel((-notches) as f32));
+        }
+        if notches_x != 0.0 {
+            // Positif = contenu vers la droite (la vue retire le décalage).
+            self.pending_events
+                .push(InputEvent::WheelX((-notches_x) as f32));
         }
     }
 
@@ -458,6 +547,8 @@ impl WlState {
                     && let Some(edge) = edge_at(x, y, width, height)
                 {
                     self.start_resize = Some((serial, edge));
+                    self.resize_edge = Some(edge);
+                    self.applied_cursor = None;
                     return;
                 }
                 // Reste de la barre de titre : déplacement, double-clic pour
@@ -502,10 +593,15 @@ impl WlState {
     }
 
     fn pointer_release(&mut self, button: u32) {
-        if button == 0x110 && self.left_forwarded {
-            self.left_forwarded = false;
-            self.pending_events
-                .push(InputEvent::MouseUp(MouseButton::Left));
+        if button == 0x110 {
+            if self.left_forwarded {
+                self.left_forwarded = false;
+                self.pending_events
+                    .push(InputEvent::MouseUp(MouseButton::Left));
+            }
+            if self.resize_edge.take().is_some() {
+                self.applied_cursor = None;
+            }
         }
     }
 }
@@ -550,6 +646,8 @@ delegate_noop!(WlState: ignore wl_shm_pool::WlShmPool);
 delegate_noop!(WlState: ignore wl_surface::WlSurface);
 delegate_noop!(WlState: ignore zxdg_decoration_manager_v1::ZxdgDecorationManagerV1);
 delegate_noop!(WlState: ignore zxdg_toplevel_decoration_v1::ZxdgToplevelDecorationV1);
+delegate_noop!(WlState: ignore wp_cursor_shape_manager_v1::WpCursorShapeManagerV1);
+delegate_noop!(WlState: ignore wp_cursor_shape_device_v1::WpCursorShapeDeviceV1);
 
 impl Dispatch<xdg_wm_base::XdgWmBase, ()> for WlState {
     fn event(
@@ -637,7 +735,12 @@ impl Dispatch<wl_seat::WlSeat, ()> for WlState {
                 state.keyboard = Some(seat.get_keyboard(qh, ()));
             }
             if capabilities.contains(wl_seat::Capability::Pointer) && state.pointer.is_none() {
-                state.pointer = Some(seat.get_pointer(qh, ()));
+                let pointer = seat.get_pointer(qh, ());
+                if let Some(manager) = &state.cursor_manager {
+                    state.cursor_shape = Some(manager.get_pointer(&pointer, qh, ()));
+                    state.applied_cursor = None;
+                }
+                state.pointer = Some(pointer);
             }
         }
     }
@@ -725,6 +828,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WlState {
     ) {
         match event {
             wl_pointer::Event::Enter {
+                serial,
                 surface_x,
                 surface_y,
                 ..
@@ -732,6 +836,15 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WlState {
                 state.ptr_x = surface_x;
                 state.ptr_y = surface_y;
                 state.ptr_entered = true;
+                // Le serial d'entrée est le seul accepté par set_shape : on
+                // réinitialise aussitôt la forme pour ne jamais garder le
+                // curseur d'une autre surface, puis apply_cursor ajustera.
+                state.enter_serial = Some(serial);
+                state.applied_cursor = None;
+                if let Some(device) = &state.cursor_shape {
+                    device.set_shape(serial, cursor_shape(Cursor::Default));
+                    state.applied_cursor = Some(Cursor::Default);
+                }
                 state
                     .pending_events
                     .push(InputEvent::MouseMove(surface_x as f32, surface_y as f32));
@@ -739,6 +852,12 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WlState {
             wl_pointer::Event::Leave { .. } => {
                 state.ptr_entered = false;
                 state.left_forwarded = false;
+                state.enter_serial = None;
+                state.applied_cursor = None;
+                // Un redimensionnement interactif peut faire quitter la
+                // surface au compositeur : le relâchement n'arrivera pas
+                // forcément, on ne garde donc pas la forme de resize.
+                state.resize_edge = None;
                 state
                     .pending_events
                     .push(InputEvent::MouseMove(-10000.0, -10000.0));
@@ -769,26 +888,32 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WlState {
                 _ => {}
             },
             wl_pointer::Event::Axis {
-                axis: WEnum::Value(wl_pointer::Axis::VerticalScroll),
+                axis: WEnum::Value(axis),
                 value,
                 ..
-            } => {
-                state.axis += value;
-            }
+            } => match axis {
+                wl_pointer::Axis::VerticalScroll => state.axis += value,
+                wl_pointer::Axis::HorizontalScroll => state.axis_h += value,
+                _ => {}
+            },
             wl_pointer::Event::AxisDiscrete {
-                axis: WEnum::Value(wl_pointer::Axis::VerticalScroll),
+                axis: WEnum::Value(axis),
                 discrete,
                 ..
-            } => {
-                state.axis_discrete += f64::from(discrete);
-            }
+            } => match axis {
+                wl_pointer::Axis::VerticalScroll => state.axis_steps += f64::from(discrete),
+                wl_pointer::Axis::HorizontalScroll => state.axis_h_steps += f64::from(discrete),
+                _ => {}
+            },
             wl_pointer::Event::AxisValue120 {
-                axis: WEnum::Value(wl_pointer::Axis::VerticalScroll),
+                axis: WEnum::Value(axis),
                 value120,
                 ..
-            } => {
-                state.axis_discrete += f64::from(value120);
-            }
+            } => match axis {
+                wl_pointer::Axis::VerticalScroll => state.axis_value120 += f64::from(value120),
+                wl_pointer::Axis::HorizontalScroll => state.axis_h_value120 += f64::from(value120),
+                _ => {}
+            },
             _ => {}
         }
     }
@@ -832,6 +957,210 @@ impl Drop for ShmBuffer {
             }
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// Curseur de repli (sans wp_cursor_shape_v1)
+// ---------------------------------------------------------------------------
+
+struct CursorFallback {
+    surface: wl_surface::WlSurface,
+    buffers: Vec<CursorFallbackBuffer>,
+    current: Option<Cursor>,
+}
+
+struct CursorFallbackBuffer {
+    cursor: Cursor,
+    buffer: wl_buffer::WlBuffer,
+    ptr: *mut u8,
+    len: usize,
+    size: i32,
+    hot_x: i32,
+    hot_y: i32,
+}
+
+impl Drop for CursorFallbackBuffer {
+    fn drop(&mut self) {
+        self.buffer.destroy();
+        if !self.ptr.is_null() {
+            unsafe {
+                libc::munmap(self.ptr.cast(), self.len);
+            }
+        }
+    }
+}
+
+impl Drop for CursorFallback {
+    fn drop(&mut self) {
+        self.surface.destroy();
+    }
+}
+
+fn dist_to_segment(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
+    let dx = bx - ax;
+    let dy = by - ay;
+    let len2 = dx * dx + dy * dy;
+    let t = if len2 <= f32::EPSILON {
+        0.0
+    } else {
+        (((px - ax) * dx + (py - ay) * dy) / len2).clamp(0.0, 1.0)
+    };
+    let cx = ax + t * dx;
+    let cy = ay + t * dy;
+    ((px - cx).powi(2) + (py - cy).powi(2)).sqrt()
+}
+
+/// Petit rastériseur de curseurs : blanc plein avec contour noir, en
+/// couverture anti-aliasée.
+struct CursorRaster {
+    size: i32,
+    fill: Vec<f32>,
+    outline: Vec<f32>,
+}
+
+impl CursorRaster {
+    fn new(size: i32) -> Self {
+        let len = (size * size) as usize;
+        Self {
+            size,
+            fill: vec![0.0; len],
+            outline: vec![0.0; len],
+        }
+    }
+
+    fn stroke(&mut self, a: (f32, f32), b: (f32, f32), half: f32) {
+        for y in 0..self.size {
+            for x in 0..self.size {
+                let d = dist_to_segment(x as f32 + 0.5, y as f32 + 0.5, a.0, a.1, b.0, b.1);
+                let i = (y * self.size + x) as usize;
+                self.fill[i] = self.fill[i].max((half + 0.5 - d).clamp(0.0, 1.0));
+                self.outline[i] = self.outline[i].max((half + 1.5 - d).clamp(0.0, 1.0));
+            }
+        }
+    }
+
+    fn polygon(&mut self, pts: &[(f32, f32)]) {
+        for y in 0..self.size {
+            for x in 0..self.size {
+                let px = x as f32 + 0.5;
+                let py = y as f32 + 0.5;
+                let mut inside = false;
+                let mut min_d = f32::MAX;
+                for index in 0..pts.len() {
+                    let a = pts[index];
+                    let b = pts[(index + 1) % pts.len()];
+                    if ((a.1 > py) != (b.1 > py))
+                        && (px < (b.0 - a.0) * (py - a.1) / (b.1 - a.1) + a.0)
+                    {
+                        inside = !inside;
+                    }
+                    min_d = min_d.min(dist_to_segment(px, py, a.0, a.1, b.0, b.1));
+                }
+                let i = (y * self.size + x) as usize;
+                let fill = if inside {
+                    1.0
+                } else {
+                    (0.5 - min_d).clamp(0.0, 1.0)
+                };
+                self.fill[i] = self.fill[i].max(fill);
+                self.outline[i] = self.outline[i].max((1.5 - min_d).clamp(0.0, 1.0));
+            }
+        }
+    }
+
+    /// Convertit en ARGB8888 prémultiplié (octets B, G, R, A).
+    fn into_argb(self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(self.fill.len() * 4);
+        for (fill, outline) in self.fill.iter().zip(self.outline.iter()) {
+            let af = fill.clamp(0.0, 1.0);
+            let ao = outline.clamp(0.0, 1.0);
+            let alpha = af + ao * (1.0 - af);
+            let white = (af * 255.0).round() as u8;
+            out.extend_from_slice(&[white, white, white, (alpha * 255.0).round() as u8]);
+        }
+        out
+    }
+}
+
+/// Dessine un curseur de repli 24x24 et renvoie (pixels ARGB8888, taille,
+/// point chaud x, point chaud y).
+fn cursor_bitmap(cursor: Cursor) -> (Vec<u8>, i32, i32, i32) {
+    let size = CURSOR_SIZE;
+    let mut raster = CursorRaster::new(size);
+    let (hot_x, hot_y) = match cursor {
+        Cursor::Default
+        | Cursor::EwResize
+        | Cursor::NsResize
+        | Cursor::NwseResize
+        | Cursor::NeswResize
+        | Cursor::ResizeN
+        | Cursor::ResizeS
+        | Cursor::ResizeE
+        | Cursor::ResizeW
+        | Cursor::ResizeNE
+        | Cursor::ResizeNW
+        | Cursor::ResizeSE
+        | Cursor::ResizeSW => match cursor {
+            Cursor::Default => {
+                raster.polygon(&[
+                    (3.5, 2.0),
+                    (3.5, 18.5),
+                    (7.5, 14.5),
+                    (10.5, 21.0),
+                    (13.5, 19.5),
+                    (10.5, 13.0),
+                    (16.5, 13.0),
+                ]);
+                (3, 2)
+            }
+            Cursor::EwResize | Cursor::ResizeE | Cursor::ResizeW => {
+                raster.stroke((6.0, 12.0), (18.0, 12.0), 1.2);
+                raster.stroke((6.0, 12.0), (10.0, 8.0), 1.2);
+                raster.stroke((6.0, 12.0), (10.0, 16.0), 1.2);
+                raster.stroke((18.0, 12.0), (14.0, 8.0), 1.2);
+                raster.stroke((18.0, 12.0), (14.0, 16.0), 1.2);
+                (12, 12)
+            }
+            Cursor::NsResize | Cursor::ResizeN | Cursor::ResizeS => {
+                raster.stroke((12.0, 6.0), (12.0, 18.0), 1.2);
+                raster.stroke((12.0, 6.0), (8.0, 10.0), 1.2);
+                raster.stroke((12.0, 6.0), (16.0, 10.0), 1.2);
+                raster.stroke((12.0, 18.0), (8.0, 14.0), 1.2);
+                raster.stroke((12.0, 18.0), (16.0, 14.0), 1.2);
+                (12, 12)
+            }
+            Cursor::NwseResize | Cursor::ResizeNW | Cursor::ResizeSE => {
+                raster.stroke((6.0, 6.0), (18.0, 18.0), 1.2);
+                raster.stroke((6.0, 6.0), (6.0, 11.0), 1.2);
+                raster.stroke((6.0, 6.0), (11.0, 6.0), 1.2);
+                raster.stroke((18.0, 18.0), (18.0, 13.0), 1.2);
+                raster.stroke((18.0, 18.0), (13.0, 18.0), 1.2);
+                (12, 12)
+            }
+            _ => {
+                // NeswResize et les coins NE/SW.
+                raster.stroke((18.0, 6.0), (6.0, 18.0), 1.2);
+                raster.stroke((18.0, 6.0), (18.0, 11.0), 1.2);
+                raster.stroke((18.0, 6.0), (13.0, 6.0), 1.2);
+                raster.stroke((6.0, 18.0), (6.0, 13.0), 1.2);
+                raster.stroke((6.0, 18.0), (11.0, 18.0), 1.2);
+                (12, 12)
+            }
+        },
+        Cursor::Pointer => {
+            raster.stroke((10.0, 4.0), (10.0, 12.0), 1.4);
+            raster.polygon(&[(7.5, 10.0), (13.5, 10.0), (15.0, 18.0), (7.5, 18.0)]);
+            raster.stroke((7.0, 12.5), (9.0, 17.0), 1.1);
+            (10, 3)
+        }
+        Cursor::Text => {
+            raster.stroke((12.0, 5.0), (12.0, 19.0), 1.0);
+            raster.stroke((8.5, 5.0), (15.5, 5.0), 0.9);
+            raster.stroke((8.5, 19.0), (15.5, 19.0), 0.9);
+            (12, 12)
+        }
+    };
+    (raster.into_argb(), size, hot_x, hot_y)
 }
 
 // ---------------------------------------------------------------------------
@@ -892,6 +1221,9 @@ pub struct WaylandWindow {
     frame_pending: bool,
     /// Dernier plein écran demandé, en attente de confirmation du compositeur.
     fullscreen_request: Option<bool>,
+    /// Repli sans `wp_cursor_shape_v1` : surface de curseur dessinée par
+    /// l'application et tampons partagés, créés à la demande.
+    cursor_fallback: Option<CursorFallback>,
     pub close_requested: bool,
 }
 
@@ -915,14 +1247,20 @@ impl WaylandWindow {
         let wm_base: xdg_wm_base::XdgWmBase = globals
             .bind(&qh, 1..=1, ())
             .map_err(|error| wayland_err("xdg_wm_base", error))?;
-        let seat: Option<wl_seat::WlSeat> = globals.bind(&qh, 1..=5, ()).ok();
+        // Version 8 : `axis_value120` (1/120 de cran) remplace `axis_discrete`
+        // chez les compositeurs récents ; les anciens plafonnent à leur version
+        // et envoient `axis_discrete`, exprimé en crans.
+        let seat: Option<wl_seat::WlSeat> = globals.bind(&qh, 1..=8, ()).ok();
         let decoration_manager: Option<zxdg_decoration_manager_v1::ZxdgDecorationManagerV1> =
+            globals.bind(&qh, 1..=1, ()).ok();
+        let cursor_manager: Option<wp_cursor_shape_manager_v1::WpCursorShapeManagerV1> =
             globals.bind(&qh, 1..=1, ()).ok();
 
         let (surface, xdg_surface, toplevel, decoration) =
             create_toplevel(&compositor, &wm_base, decoration_manager.as_ref(), &qh);
 
         let mut wl = WlState::new();
+        wl.cursor_manager = cursor_manager;
         let mut guard = 0u32;
         while !wl.configured && !wl.close {
             queue
@@ -960,6 +1298,7 @@ impl WaylandWindow {
             next_buffer_id: 1,
             frame_pending: false,
             fullscreen_request: None,
+            cursor_fallback: None,
             close_requested: false,
         };
         window.queue.flush().map_err(|e| wayland_err("vidage", e))?;
@@ -1205,9 +1544,149 @@ impl WaylandWindow {
         Ok(())
     }
 
-    /// Le curseur système reste celui du compositeur : Wayland n'autorise le
-    /// changement de forme que par surface de curseur, sans intérêt ici.
-    pub fn apply_cursor(&mut self, _cursor: Cursor) {}
+    /// Forme à afficher : le curseur de bord de fenêtre (marge de 6 px) ou
+    /// de redimensionnement en cours prime sur le curseur demandé par l'UI.
+    fn edge_cursor(&self, cursor: Cursor) -> Cursor {
+        if self.wl.maximized || self.wl.fullscreen {
+            return cursor;
+        }
+        if let Some(edge) = self.wl.resize_edge {
+            return cursor_for_edge(edge);
+        }
+        if !self.wl.ptr_entered {
+            return cursor;
+        }
+        match edge_at(
+            self.wl.ptr_x as f32,
+            self.wl.ptr_y as f32,
+            f32::from(self.width),
+            f32::from(self.height),
+        ) {
+            Some(edge) => cursor_for_edge(edge),
+            None => cursor,
+        }
+    }
+
+    /// Applique le curseur : `wp_cursor_shape_v1` quand le compositeur
+    /// l'offre (KWin, wlroots, Mutter récents), sinon une surface de curseur
+    /// dessinée par l'application et envoyée par `wl_pointer.set_cursor`.
+    pub fn apply_cursor(&mut self, cursor: Cursor) {
+        let desired = self.edge_cursor(cursor);
+        if self.wl.applied_cursor == Some(desired) {
+            return;
+        }
+        if let (Some(device), Some(serial)) = (self.wl.cursor_shape.clone(), self.wl.enter_serial) {
+            device.set_shape(serial, cursor_shape(desired));
+            self.wl.applied_cursor = Some(desired);
+            let _ = self.queue.flush();
+            return;
+        }
+        self.apply_fallback_cursor(desired);
+    }
+
+    fn new_cursor_buffer(&self, cursor: Cursor) -> Option<CursorFallbackBuffer> {
+        let (pixels, size, hot_x, hot_y) = cursor_bitmap(cursor);
+        let len = pixels.len();
+        let fd = unsafe { libc::memfd_create(c"quark-cursor".as_ptr(), libc::MFD_CLOEXEC) };
+        if fd < 0 {
+            return None;
+        }
+        let file = unsafe { File::from_raw_fd(fd) };
+        if unsafe { libc::ftruncate(fd, len as libc::off_t) } != 0 {
+            return None;
+        }
+        let ptr = unsafe {
+            libc::mmap(
+                ptr::null_mut(),
+                len,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_SHARED,
+                file.as_raw_fd(),
+                0,
+            )
+        };
+        if ptr == libc::MAP_FAILED {
+            return None;
+        }
+        unsafe {
+            ptr::copy_nonoverlapping(pixels.as_ptr(), ptr.cast::<u8>(), len);
+        }
+        let pool = self.shm.create_pool(file.as_fd(), len as i32, &self.qh, ());
+        let buffer = pool.create_buffer(
+            0,
+            size,
+            size,
+            size * 4,
+            wl_shm::Format::Argb8888,
+            &self.qh,
+            0u64,
+        );
+        pool.destroy();
+        Some(CursorFallbackBuffer {
+            cursor,
+            buffer,
+            ptr: ptr.cast(),
+            len,
+            size,
+            hot_x,
+            hot_y,
+        })
+    }
+
+    fn apply_fallback_cursor(&mut self, cursor: Cursor) {
+        let Some(serial) = self.wl.enter_serial else {
+            return;
+        };
+        let Some(pointer) = self.wl.pointer.clone() else {
+            return;
+        };
+        if self.cursor_fallback.is_none() {
+            let surface = self.compositor.create_surface(&self.qh, ());
+            self.cursor_fallback = Some(CursorFallback {
+                surface,
+                buffers: Vec::new(),
+                current: None,
+            });
+        }
+        if self
+            .cursor_fallback
+            .as_ref()
+            .is_some_and(|fallback| fallback.current == Some(cursor))
+        {
+            self.wl.applied_cursor = Some(cursor);
+            return;
+        }
+        let existing = self.cursor_fallback.as_ref().and_then(|fallback| {
+            fallback
+                .buffers
+                .iter()
+                .position(|buffer| buffer.cursor == cursor)
+        });
+        let index = match existing {
+            Some(index) => index,
+            None => {
+                let Some(buffer) = self.new_cursor_buffer(cursor) else {
+                    return;
+                };
+                let Some(fallback) = self.cursor_fallback.as_mut() else {
+                    return;
+                };
+                fallback.buffers.push(buffer);
+                fallback.buffers.len() - 1
+            }
+        };
+        let Some(fallback) = self.cursor_fallback.as_mut() else {
+            return;
+        };
+        let buffer = &fallback.buffers[index];
+        fallback.surface.attach(Some(&buffer.buffer), 0, 0);
+        fallback.surface.damage(0, 0, buffer.size, buffer.size);
+        fallback.surface.commit();
+        pointer.set_cursor(serial, Some(&fallback.surface), buffer.hot_x, buffer.hot_y);
+        fallback.current = Some(cursor);
+        self.wl.applied_cursor = Some(cursor);
+        let _ = self.queue.flush();
+    }
 
     pub fn minimize(&mut self) {
         if let Some(toplevel) = &self.toplevel {
@@ -1250,6 +1729,13 @@ impl WaylandWindow {
         self.wl.close = false;
         self.wl.start_move = None;
         self.wl.start_resize = None;
+        self.wl.enter_serial = None;
+        self.wl.applied_cursor = None;
+        self.wl.resize_edge = None;
+        self.wl.ptr_entered = false;
+        if let Some(fallback) = self.cursor_fallback.as_mut() {
+            fallback.current = None;
+        }
         self.close_requested = false;
         self.queue
             .flush()
@@ -1357,5 +1843,98 @@ impl WaylandWindow {
 impl Drop for WaylandWindow {
     fn drop(&mut self) {
         let _ = self.queue.flush();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn un_cran_discret_wayland_vaut_un_cran() {
+        // wl_pointer v5 (KWin mesuré) : axis_discrete = 1 pour un cran.
+        assert_eq!(wheel_notches(1.0, 0.0, 15.0), 1.0);
+        assert_eq!(wheel_notches(-1.0, 0.0, -15.0), -1.0);
+        assert_eq!(wheel_notches(3.0, 0.0, 45.0), 3.0);
+    }
+
+    #[test]
+    fn value120_est_divise_par_120() {
+        assert_eq!(wheel_notches(0.0, 120.0, 0.0), 1.0);
+        assert_eq!(wheel_notches(0.0, -240.0, 0.0), -2.0);
+        assert!((wheel_notches(0.0, 60.0, 0.0) - 0.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn axe_lisse_est_divise_par_15() {
+        assert_eq!(wheel_notches(0.0, 0.0, 15.0), 1.0);
+        assert!((wheel_notches(0.0, 0.0, 7.5) - 0.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn les_unites_ne_s_additionnent_jamais() {
+        // Un compositeur v8 qui enverrait les deux : value120 gagne, sans
+        // doubler le défilement (1 cran, pas 1 + 1/120).
+        assert_eq!(wheel_notches(1.0, 120.0, 15.0), 1.0);
+        assert_eq!(wheel_notches(0.0, 0.0, 0.0), 0.0);
+    }
+
+    #[test]
+    fn molette_horizontale_convertit_les_trois_sources() {
+        // Même conversion pour l'axe horizontal.
+        assert_eq!(wheel_notches(2.0, 0.0, 30.0), 2.0);
+        assert_eq!(wheel_notches(0.0, 120.0, 0.0), 1.0);
+        assert_eq!(wheel_notches(0.0, 0.0, -15.0), -1.0);
+    }
+
+    #[test]
+    fn les_curseurs_de_repli_sont_dessines() {
+        let cursors = [
+            Cursor::Default,
+            Cursor::Pointer,
+            Cursor::Text,
+            Cursor::EwResize,
+            Cursor::NsResize,
+            Cursor::NwseResize,
+            Cursor::NeswResize,
+            Cursor::ResizeN,
+            Cursor::ResizeS,
+            Cursor::ResizeE,
+            Cursor::ResizeW,
+            Cursor::ResizeNE,
+            Cursor::ResizeNW,
+            Cursor::ResizeSE,
+            Cursor::ResizeSW,
+        ];
+        for cursor in cursors {
+            let (pixels, size, hot_x, hot_y) = cursor_bitmap(cursor);
+            assert_eq!(size, CURSOR_SIZE);
+            assert_eq!(pixels.len(), (size * size * 4) as usize);
+            assert!((0..size).contains(&hot_x) && (0..size).contains(&hot_y));
+            let opaque = pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|px| px[3] > 128)
+                .count();
+            assert!(opaque > 12, "curseur {cursor:?} trop vide ({opaque})");
+        }
+    }
+
+    #[test]
+    fn les_formes_de_curseur_correspondent_au_protocole() {
+        use wp_cursor_shape_device_v1::Shape;
+        assert_eq!(cursor_shape(Cursor::Default), Shape::Default);
+        assert_eq!(cursor_shape(Cursor::Pointer), Shape::Pointer);
+        assert_eq!(cursor_shape(Cursor::Text), Shape::Text);
+        assert_eq!(cursor_shape(Cursor::EwResize), Shape::EwResize);
+        assert_eq!(cursor_shape(Cursor::ResizeNW), Shape::NwResize);
+        assert_eq!(cursor_shape(Cursor::ResizeSE), Shape::SeResize);
+        assert_eq!(cursor_shape(Cursor::ResizeNE), Shape::NeResize);
+        assert_eq!(cursor_shape(Cursor::ResizeSW), Shape::SwResize);
+        assert_eq!(cursor_shape(Cursor::ResizeN), Shape::NResize);
+        assert_eq!(cursor_shape(Cursor::ResizeS), Shape::SResize);
+        assert_eq!(cursor_shape(Cursor::ResizeE), Shape::EResize);
+        assert_eq!(cursor_shape(Cursor::ResizeW), Shape::WResize);
     }
 }

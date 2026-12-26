@@ -12,6 +12,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::{Duration, Instant};
 use tiny_skia::Pixmap;
 
 pub type Waker = Arc<dyn Fn() + Send + Sync>;
@@ -19,9 +20,19 @@ pub type Waker = Arc<dyn Fn() + Send + Sync>;
 const MAX_IMAGE_DIMENSION: u32 = 1100;
 const MAX_REMOTE_BYTES: usize = 12 * 1024 * 1024;
 /// Budget mémoire des images décodées (distantes et locales).
-const MAX_DECODED_BYTES: usize = 64 * 1024 * 1024;
+const MAX_DECODED_BYTES: usize = 32 * 1024 * 1024;
 /// Au-delà, les entrées locales en échec les plus anciennes sont oubliées.
-const MAX_LOCAL_ENTRIES: usize = 512;
+const MAX_LOCAL_ENTRIES: usize = 256;
+/// Intervalle minimal entre deux retours de mémoire au système (glibc).
+const TRIM_INTERVAL: Duration = Duration::from_millis(750);
+
+/// Rend au système les pages libérées par le cache (glibc uniquement).
+fn release_memory() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ArtVariant {
@@ -135,6 +146,7 @@ pub struct Images {
     local_cache: HashMap<String, LocalEntry>,
     decoded_bytes: usize,
     tick: u64,
+    last_trim: Option<Instant>,
 }
 
 impl Images {
@@ -154,6 +166,7 @@ impl Images {
             local_cache: HashMap::new(),
             decoded_bytes: 0,
             tick: 0,
+            last_trim: None,
         }
     }
 
@@ -214,7 +227,9 @@ impl Images {
 
     /// Retire les images les moins récemment utilisées pour respecter le
     /// budget mémoire. Les images en cours de dessin gardent leur `Arc`.
-    fn evict_to(&mut self, limit: usize) {
+    /// Renvoie vrai si au moins une image a été retirée.
+    fn evict_to(&mut self, limit: usize) -> bool {
+        let mut removed = false;
         while self.decoded_bytes > limit {
             let mut victim: Option<(u64, bool, String)> = None;
             for (key, entry) in &self.entries {
@@ -239,9 +254,11 @@ impl Images {
             if is_local {
                 if let Some(entry) = self.local_cache.remove(&key) {
                     self.decoded_bytes = self.decoded_bytes.saturating_sub(entry.bytes);
+                    removed = true;
                 }
             } else if let Some(Entry::Ready { pixmap, .. }) = self.entries.remove(&key) {
                 self.decoded_bytes = self.decoded_bytes.saturating_sub(pixmap_bytes(&pixmap));
+                removed = true;
             }
         }
         if self.local_cache.len() > MAX_LOCAL_ENTRIES {
@@ -258,13 +275,40 @@ impl Images {
                     break;
                 }
                 self.local_cache.remove(&key);
+                removed = true;
                 excess -= 1;
             }
         }
+        removed
     }
 
     fn evict(&mut self) {
-        self.evict_to(MAX_DECODED_BYTES);
+        if self.evict_to(MAX_DECODED_BYTES) {
+            self.trim_if_due();
+        }
+    }
+
+    fn trim_if_due(&mut self) {
+        let now = Instant::now();
+        if self
+            .last_trim
+            .is_none_or(|last| now.duration_since(last) >= TRIM_INTERVAL)
+        {
+            self.last_trim = Some(now);
+            release_memory();
+        }
+    }
+
+    /// Réduit le cache après un changement de vue et rend la mémoire au
+    /// système : la RSS ne reste plus au pic de la navigation précédente.
+    pub fn shrink(&mut self) {
+        self.shrink_to(MAX_DECODED_BYTES / 2);
+    }
+
+    fn shrink_to(&mut self, limit: usize) {
+        self.evict_to(limit);
+        self.last_trim = Some(Instant::now());
+        release_memory();
     }
 
     /// Récupère l'image prête pour une source (chemin local ou URL HTTPS).
@@ -677,5 +721,29 @@ mod tests {
             Some(Entry::Ready { .. })
         ));
         assert_eq!(images.decoded_bytes, one);
+    }
+
+    #[test]
+    fn shrink_garde_les_images_recentes_et_borne_la_memoire() {
+        let mut images = Images::new(None);
+        let sizes = 100 * 10 * 4;
+        let mut decoded = 0;
+        for index in 0..3u64 {
+            let pixmap = Arc::new(Pixmap::new(100, 10).unwrap());
+            decoded += pixmap_bytes(&pixmap);
+            images.local_cache.insert(
+                format!("/tmp/img-{index}.png"),
+                LocalEntry {
+                    pixmap: Some(pixmap),
+                    bytes: sizes,
+                    used: index + 1,
+                },
+            );
+        }
+        images.decoded_bytes = decoded;
+        images.shrink_to(sizes * 2);
+        assert!(images.decoded_bytes <= sizes * 2);
+        assert!(!images.local_cache.contains_key("/tmp/img-0.png"));
+        assert!(images.local_cache.contains_key("/tmp/img-2.png"));
     }
 }

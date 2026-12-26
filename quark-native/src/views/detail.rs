@@ -398,8 +398,8 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
     // -----------------------------------------------------------------------
     match clicked_action {
         Some("detail.fav") => app.toggle_favorite(&game_id),
-        Some("detail.settings") => app.set_detail_tab(GameTab::Launch),
-        Some("detail.customize") => app.open_edit_modal(&game_id),
+        Some("detail.settings") => app.open_edit_modal(&game_id),
+        Some("detail.customize") => app.open_customize_modal(&game_id),
         Some("detail.log") => app.set_detail_tab(GameTab::Log),
         Some("detail.remove") => {
             app.request_confirm(ConfirmState {

@@ -49,6 +49,7 @@ pub enum Icon {
     Grid,
     ArrowRight,
     Eye,
+    Lock,
 }
 
 struct Drawer<'a> {
@@ -519,6 +520,11 @@ pub fn draw_icon(canvas: &mut Canvas, icon: Icon, rect: Rect, color: Color) {
             d.curve((2.8, 12.0), &[(6.0, 6.2, 18.0, 6.2)], (21.2, 12.0));
             d.curve((21.2, 12.0), &[(18.0, 17.8, 6.0, 17.8)], (2.8, 12.0));
             d.circle(12.0, 12.0, 3.0, false);
+        }
+        Icon::Lock => {
+            d.rect(5.5, 10.5, 13.0, 9.5, 2.0, false);
+            d.curve((8.5, 10.5), &[(8.5, 3.5, 15.5, 3.5)], (15.5, 10.5));
+            d.circle(12.0, 15.0, 1.4, true);
         }
     }
 }

@@ -345,280 +345,12 @@ pub struct AddGameForm {
     pub preview_loading: bool,
 }
 
-/// Interrupteurs MangoHud, dans l'ordre de `MangoHudOptions` et de l'ancienne
-/// interface Tauri (`MANGO_TOGGLES`).
-pub const MANGO_TOGGLE_COUNT: usize = 20;
-
-/// Champs texte du formulaire MangoHud de la modale d'édition. Les nombres
-/// restent des chaînes pour laisser l'utilisateur taper librement ; ils sont
-/// bornés à l'enregistrement, comme dans le cœur.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MangoHudForm {
-    pub position: String,
-    pub font_size: String,
-    pub background_alpha: String,
-    pub toggle_key: String,
-    pub fps_limit: String,
-    pub fps_color: String,
-    pub flags: [bool; MANGO_TOGGLE_COUNT],
-}
-
-/// Préréglages MangoHud de l'ancienne interface Tauri.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MangoPreset {
-    Minimal,
-    Detailed,
-    Performance,
-}
-
-impl MangoHudForm {
-    pub fn from_options(options: &quark::config::MangoHudOptions) -> Self {
-        Self {
-            position: options.position.clone(),
-            font_size: options.font_size.to_string(),
-            background_alpha: options.background_alpha.to_string(),
-            toggle_key: options.toggle_key.clone(),
-            fps_limit: options.fps_limit.to_string(),
-            fps_color: options.fps_color.clone(),
-            flags: [
-                options.fps,
-                options.frame_time,
-                options.gpu_stats,
-                options.cpu_stats,
-                options.gpu_temp,
-                options.cpu_temp,
-                options.gpu_load,
-                options.cpu_load,
-                options.ram,
-                options.vram,
-                options.battery,
-                options.network,
-                options.fan,
-                options.resolution,
-                options.engine,
-                options.api,
-                options.refresh_rate,
-                options.gpu_name,
-                options.vulkan_driver,
-                options.wine,
-            ],
-        }
-    }
-
-    pub fn to_options(&self) -> quark::config::MangoHudOptions {
-        let defaults = quark::config::MangoHudOptions::default();
-        let position = self.position.trim();
-        let font_size = self
-            .font_size
-            .trim()
-            .parse::<u32>()
-            .unwrap_or(defaults.font_size)
-            .clamp(8, 72);
-        let background_alpha = self
-            .background_alpha
-            .trim()
-            .parse::<u32>()
-            .unwrap_or(defaults.background_alpha)
-            .min(100);
-        let fps_limit = self.fps_limit.trim().parse::<u32>().unwrap_or(0).min(1000);
-        let mut options = quark::config::MangoHudOptions {
-            position: if position.is_empty() {
-                defaults.position
-            } else {
-                position.to_string()
-            },
-            font_size,
-            background_alpha,
-            toggle_key: self.toggle_key.trim().to_string(),
-            fps_limit,
-            fps_color: self.fps_color.trim().to_string(),
-            ..defaults
-        };
-        let f = &self.flags;
-        options.fps = f[0];
-        options.frame_time = f[1];
-        options.gpu_stats = f[2];
-        options.cpu_stats = f[3];
-        options.gpu_temp = f[4];
-        options.cpu_temp = f[5];
-        options.gpu_load = f[6];
-        options.cpu_load = f[7];
-        options.ram = f[8];
-        options.vram = f[9];
-        options.battery = f[10];
-        options.network = f[11];
-        options.fan = f[12];
-        options.resolution = f[13];
-        options.engine = f[14];
-        options.api = f[15];
-        options.refresh_rate = f[16];
-        options.gpu_name = f[17];
-        options.vulkan_driver = f[18];
-        options.wine = f[19];
-        options
-    }
-
-    /// Aperçu de `MANGOHUD_CONFIG`, ou `None` pour les valeurs par défaut.
-    pub fn config_preview(&self) -> Option<String> {
-        self.to_options().config()
-    }
-
-    pub fn apply_preset(&mut self, preset: MangoPreset) {
-        let mut flags = [false; MANGO_TOGGLE_COUNT];
-        match preset {
-            MangoPreset::Minimal => {
-                for index in [0, 2, 3, 4, 5] {
-                    flags[index] = true;
-                }
-            }
-            MangoPreset::Detailed => {
-                for index in [
-                    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18,
-                ] {
-                    flags[index] = true;
-                }
-            }
-            MangoPreset::Performance => {
-                for index in [0, 1, 2, 3, 6, 7, 8, 9, 14, 16] {
-                    flags[index] = true;
-                }
-            }
-        }
-        self.flags = flags;
-    }
-}
-
-/// État passager de la recherche de métadonnées dans la modale d'édition
-/// (résultats Steam/RAWG en ligne et résolution IGDB), comme dans Tauri.
-#[derive(Clone, Debug, Default)]
-pub struct EditMetaState {
-    pub kind: Option<MetadataSearchKind>,
-    pub query: String,
-    pub loading: bool,
-    pub steam: Option<Result<Vec<extra_metadata::SteamHitItem>, String>>,
-    pub rawg: Option<Result<Vec<extra_metadata::RawgHitItem>, String>>,
-    pub igdb_busy: bool,
-}
-
-pub struct EditGameForm {
-    pub game_id: String,
-    pub name: String,
-    pub exe: String,
-    pub args: String,
-    pub developer: String,
-    pub genres: String,
-    pub released: String,
-    pub description: String,
-    pub tags: String,
-    pub status: GameStatus,
-    pub favorite: bool,
-    pub proton: ProtonEdit,
-    pub prefix: String,
-    pub umu: bool,
-    pub proton_log: bool,
-    pub anticheat: quark::config::AnticheatMode,
-    pub gamemode: bool,
-    pub mangohud: bool,
-    pub mangohud_options: MangoHudForm,
-    pub gamescope: bool,
-    pub gamescope_width: String,
-    pub gamescope_height: String,
-    pub prime: bool,
-    pub wrapper: String,
-    pub pre_launch: String,
-    pub thunderstore: String,
-    pub gamebanana: String,
-    pub nexus: String,
-    pub umu_game_id: String,
-    pub gamescope_fsr: bool,
-    pub gamescope_hdr: bool,
-    pub gamescope_vrr: bool,
-    pub gamescope_fps: String,
-    pub wine_sync: String,
-    pub env: Vec<quark::config::EnvVar>,
-    pub dll_source: String,
-    pub dll_overrides: Vec<quark::config::DllOverride>,
-    pub dll_input: String,
-    pub dlls: Option<Result<Vec<extra_maintenance::DllCandidate>, String>>,
-    pub dlls_loading: bool,
-    pub meta: EditMetaState,
-    pub steam_app_id: String,
-    pub rawg_id: String,
-    pub igdb_id: String,
-    pub sgdb_id: String,
-    pub tabs: Vec<DetailTab>,
-    pub error: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ProtonEdit {
-    Default,
-    Native,
-    Runtime(String),
-}
-
-impl ProtonEdit {
-    pub fn options(runtimes: &[proton::ProtonRuntime]) -> Vec<(String, String)> {
-        let mut options = vec![
-            ("default".to_string(), tr("launch.automatic").to_string()),
-            ("native".to_string(), tr("launch.native").to_string()),
-        ];
-        for runtime in runtimes {
-            options.push((format!("rt:{}", runtime.key), runtime.label()));
-        }
-        options
-    }
-
-    pub fn to_value(&self) -> String {
-        match self {
-            ProtonEdit::Default => "default".to_string(),
-            ProtonEdit::Native => "native".to_string(),
-            ProtonEdit::Runtime(key) => format!("rt:{key}"),
-        }
-    }
-
-    pub fn from_value(value: &str) -> Self {
-        match value {
-            "native" => ProtonEdit::Native,
-            other => other
-                .strip_prefix("rt:")
-                .map(|key| ProtonEdit::Runtime(key.to_string()))
-                .unwrap_or(ProtonEdit::Default),
-        }
-    }
-}
-
-/// Valeur de formulaire de la synchronisation Wine d'un jeu.
-fn wine_sync_value(sync: quark::config::WineSync) -> String {
-    if sync.esync {
-        "esync".to_string()
-    } else if sync.fsync {
-        "fsync".to_string()
-    } else if sync.ntsync {
-        "ntsync".to_string()
-    } else {
-        "auto".to_string()
-    }
-}
-
-/// Synchronisation Wine choisie dans le formulaire d'édition.
-fn parse_wine_sync(value: &str) -> quark::config::WineSync {
-    match value {
-        "esync" => quark::config::WineSync::esync(),
-        "fsync" => quark::config::WineSync::fsync(),
-        "ntsync" => quark::config::WineSync::ntsync(),
-        _ => quark::config::WineSync::none(),
-    }
-}
-
-/// Identifiant numérique facultatif du formulaire d'édition.
-fn parse_optional_id<T: std::str::FromStr>(value: &str) -> Result<Option<T>, ()> {
-    let trimmed = value.trim();
-    if trimmed.is_empty() {
-        return Ok(None);
-    }
-    trimmed.parse::<T>().map(Some).map_err(|_| ())
-}
+// Réglages d'un jeu et modale « Personnaliser » : l'état et les actions
+// vivent dans `app_settings.rs`, ré-exportés ici pour les vues et les tests.
+pub use crate::app_settings::{
+    CustomizeForm, CustomizeTab, EditGameForm, GameSettingsTab, MANGO_FLAG_KEYS,
+    MANGO_TOGGLE_COUNT, MangoPreset, ProtonEdit,
+};
 
 #[derive(Clone)]
 pub enum PickTarget {
@@ -626,6 +358,7 @@ pub enum PickTarget {
     EditExe,
     EditPrefix,
     EditDllSource,
+    EditSavePath,
     SettingsSaveRoot,
     SettingsAutoBackupDir,
     ProfileImport,
@@ -858,6 +591,7 @@ pub struct SavePathState {
 pub enum Modal {
     Add(AddGameForm),
     Edit(Box<EditGameForm>),
+    Customize(Box<CustomizeForm>),
     Confirm(ConfirmState),
     PickFile(FilePicker),
     Wrapped(WrappedState),
@@ -1081,6 +815,8 @@ pub struct App {
     // Accueil
     pub hero_index: usize,
     pub scroll_home: f32,
+    /// Décalage horizontal de chaque carrousel de jaquettes de l'accueil.
+    pub home_rail_scroll: [f32; 3],
 
     // Bibliothèque
     pub lib_query: String,
@@ -1337,6 +1073,7 @@ impl App {
             hero_index: 0,
             hero_last: Instant::now(),
             scroll_home,
+            home_rail_scroll: [0.0; 3],
             lib_query: String::new(),
             lib_filter: LibraryFilter::All,
             lib_sort: LibrarySort::Name,
@@ -1646,7 +1383,10 @@ impl App {
 
     fn scroll_reset(&mut self) {
         match self.view {
-            View::Home => self.scroll_home = 0.0,
+            View::Home => {
+                self.scroll_home = 0.0;
+                self.home_rail_scroll = [0.0; 3];
+            }
             View::Library => self.scroll_library = 0.0,
             View::Store => self.scroll_store = 0.0,
             View::MyGames => self.scroll_mygames = 0.0,
@@ -2442,99 +2182,6 @@ impl App {
         }));
     }
 
-    pub fn open_edit_modal(&mut self, game_id: &str) {
-        let Some(game) = self.library.get(game_id) else {
-            return;
-        };
-        let proton = match &game.proton {
-            ProtonMode::Default => ProtonEdit::Default,
-            ProtonMode::Native => ProtonEdit::Native,
-            ProtonMode::Runtime(key) => ProtonEdit::Runtime(key.clone()),
-        };
-        self.scroll_edit_modal = 0.0;
-        self.scroll_edit_content = 1240.0;
-        let form = EditGameForm {
-            game_id: game.id.clone(),
-            name: game.name.clone(),
-            exe: game.exe.clone(),
-            args: game.args.clone(),
-            developer: game.developer.clone(),
-            genres: game.genres.join(", "),
-            released: game.released.clone(),
-            description: game.description.clone(),
-            tags: game.tags.join(", "),
-            status: game.status,
-            favorite: game.favorite,
-            proton,
-            prefix: game.prefix.clone().unwrap_or_default(),
-            umu: game.umu,
-            proton_log: game.proton_log,
-            anticheat: game.anticheat,
-            gamemode: game.launch.gamemode,
-            mangohud: game.launch.mangohud,
-            mangohud_options: MangoHudForm::from_options(&game.launch.mangohud_options),
-            gamescope: game.launch.gamescope,
-            gamescope_width: game.launch.gamescope_width.to_string(),
-            gamescope_height: game.launch.gamescope_height.to_string(),
-            prime: game.launch.prime,
-            wrapper: game.launch.wrapper.clone(),
-            pre_launch: game.launch.pre_launch_script.clone(),
-            thunderstore: game.mod_sources.thunderstore.clone(),
-            gamebanana: game.mod_sources.gamebanana.clone(),
-            nexus: game.mod_sources.nexus.clone(),
-            umu_game_id: game.umu_game_id.clone(),
-            gamescope_fsr: game.launch.gamescope_fsr,
-            gamescope_hdr: game.launch.gamescope_hdr,
-            gamescope_vrr: game.launch.gamescope_vrr,
-            gamescope_fps: game.launch.gamescope_fps.to_string(),
-            wine_sync: wine_sync_value(game.launch.wine_sync),
-            env: game
-                .env
-                .iter()
-                .filter(|variable| {
-                    !variable
-                        .name
-                        .eq_ignore_ascii_case(config::DLL_OVERRIDES_VAR)
-                })
-                .cloned()
-                .collect(),
-            dll_source: game.dll_source.clone().unwrap_or_default(),
-            dll_overrides: config::dll_overrides_from_env(&game.env),
-            dll_input: String::new(),
-            dlls: None,
-            dlls_loading: false,
-            meta: EditMetaState::default(),
-            steam_app_id: game
-                .steam_app_id
-                .map(|value| value.to_string())
-                .unwrap_or_default(),
-            rawg_id: game
-                .rawg_id
-                .map(|value| value.to_string())
-                .unwrap_or_default(),
-            igdb_id: game
-                .igdb_id
-                .map(|value| value.to_string())
-                .unwrap_or_default(),
-            sgdb_id: game
-                .sgdb_id
-                .map(|value| value.to_string())
-                .unwrap_or_default(),
-            tabs: if game.tabs.is_empty() {
-                DetailTab::ALL.to_vec()
-            } else {
-                game.tabs.clone()
-            },
-            error: None,
-        };
-        self.modal = Some(Modal::Edit(Box::new(form)));
-        // Comme Tauri à l'ouverture de l'onglet DLL : analyse automatique du
-        // dossier source (hors démo, où les chemins sont fictifs).
-        if !self.demo {
-            self.edit_scan_dlls();
-        }
-    }
-
     pub fn submit_add(&mut self) {
         let Some(Modal::Add(form)) = self.modal.as_ref() else {
             return;
@@ -2591,292 +2238,6 @@ impl App {
                 .artwork_fetch(id.clone(), game.clone(), settings.clone(), None);
         }
         self.jobs.resolve_game_ids(id, game, settings);
-    }
-
-    pub fn submit_edit(&mut self) {
-        let Some(Modal::Edit(form)) = self.modal.as_ref() else {
-            return;
-        };
-        let form_data = EditGameForm {
-            game_id: form.game_id.clone(),
-            name: form.name.clone(),
-            exe: form.exe.clone(),
-            args: form.args.clone(),
-            developer: form.developer.clone(),
-            genres: form.genres.clone(),
-            released: form.released.clone(),
-            description: form.description.clone(),
-            tags: form.tags.clone(),
-            status: form.status,
-            favorite: form.favorite,
-            proton: form.proton.clone(),
-            prefix: form.prefix.clone(),
-            umu: form.umu,
-            proton_log: form.proton_log,
-            anticheat: form.anticheat,
-            gamemode: form.gamemode,
-            mangohud: form.mangohud,
-            mangohud_options: form.mangohud_options.clone(),
-            gamescope: form.gamescope,
-            gamescope_width: form.gamescope_width.clone(),
-            gamescope_height: form.gamescope_height.clone(),
-            prime: form.prime,
-            wrapper: form.wrapper.clone(),
-            pre_launch: form.pre_launch.clone(),
-            thunderstore: form.thunderstore.clone(),
-            gamebanana: form.gamebanana.clone(),
-            nexus: form.nexus.clone(),
-            umu_game_id: form.umu_game_id.clone(),
-            gamescope_fsr: form.gamescope_fsr,
-            gamescope_hdr: form.gamescope_hdr,
-            gamescope_vrr: form.gamescope_vrr,
-            gamescope_fps: form.gamescope_fps.clone(),
-            wine_sync: form.wine_sync.clone(),
-            env: form.env.clone(),
-            dll_source: form.dll_source.clone(),
-            dll_overrides: form.dll_overrides.clone(),
-            dll_input: String::new(),
-            dlls: None,
-            dlls_loading: false,
-            meta: EditMetaState::default(),
-            steam_app_id: form.steam_app_id.clone(),
-            rawg_id: form.rawg_id.clone(),
-            igdb_id: form.igdb_id.clone(),
-            sgdb_id: form.sgdb_id.clone(),
-            tabs: form.tabs.clone(),
-            error: form.error.clone(),
-        };
-        if form_data.name.trim().is_empty() {
-            if let Some(Modal::Edit(form)) = self.modal.as_mut() {
-                form.error = Some(tr("add.nameRequired").to_string());
-            }
-            return;
-        }
-        let steam_app_id = match parse_optional_id::<u32>(&form_data.steam_app_id) {
-            Ok(value) => value.filter(|id| *id > 0),
-            Err(()) => {
-                if let Some(Modal::Edit(form)) = self.modal.as_mut() {
-                    form.error = Some(tr("edit.invalidId").to_string());
-                }
-                return;
-            }
-        };
-        let rawg_id = match parse_optional_id::<u64>(&form_data.rawg_id) {
-            Ok(value) => value.filter(|id| *id > 0),
-            Err(()) => {
-                if let Some(Modal::Edit(form)) = self.modal.as_mut() {
-                    form.error = Some(tr("edit.invalidId").to_string());
-                }
-                return;
-            }
-        };
-        let igdb_id = match parse_optional_id::<u64>(&form_data.igdb_id) {
-            Ok(value) => value.filter(|id| *id > 0),
-            Err(()) => {
-                if let Some(Modal::Edit(form)) = self.modal.as_mut() {
-                    form.error = Some(tr("edit.invalidId").to_string());
-                }
-                return;
-            }
-        };
-        let sgdb_id = match parse_optional_id::<u64>(&form_data.sgdb_id) {
-            Ok(value) => value.filter(|id| *id > 0),
-            Err(()) => {
-                if let Some(Modal::Edit(form)) = self.modal.as_mut() {
-                    form.error = Some(tr("edit.invalidId").to_string());
-                }
-                return;
-            }
-        };
-        let settings = self.library.settings.clone();
-        let Some(game) = self.library.get_mut(&form_data.game_id) else {
-            self.modal = None;
-            return;
-        };
-        let before = game.clone();
-        let old_exe = game.exe.clone();
-        game.name = form_data.name.trim().to_string();
-        game.exe = form_data.exe.trim().to_string();
-        if old_exe != game.exe {
-            for installation in &mut game.installations {
-                if installation.exe == old_exe {
-                    installation.exe = game.exe.clone();
-                }
-            }
-        }
-        game.args = form_data.args.trim().to_string();
-        game.developer = form_data.developer.trim().to_string();
-        game.genres = split_list(&form_data.genres);
-        game.released = form_data.released.trim().to_string();
-        game.description = form_data.description.trim().to_string();
-        game.tags = split_list(&form_data.tags);
-        game.status = form_data.status;
-        game.favorite = form_data.favorite;
-        if game.steam_launch_app_id().is_none() {
-            game.proton = match form_data.proton {
-                ProtonEdit::Default => ProtonMode::Default,
-                ProtonEdit::Native => ProtonMode::Native,
-                ProtonEdit::Runtime(key) => ProtonMode::Runtime(key),
-            };
-        }
-        game.prefix = if form_data.prefix.trim().is_empty() {
-            None
-        } else {
-            Some(form_data.prefix.trim().to_string())
-        };
-        game.umu = form_data.umu;
-        game.proton_log = form_data.proton_log;
-        game.anticheat = form_data.anticheat;
-        game.launch.gamemode = form_data.gamemode;
-        game.launch.mangohud = form_data.mangohud;
-        game.launch.mangohud_options = form_data.mangohud_options.to_options();
-        game.launch.gamescope = form_data.gamescope;
-        game.launch.gamescope_width = form_data
-            .gamescope_width
-            .trim()
-            .parse::<u32>()
-            .unwrap_or(game.launch.gamescope_width)
-            .clamp(320, 7680);
-        game.launch.gamescope_height = form_data
-            .gamescope_height
-            .trim()
-            .parse::<u32>()
-            .unwrap_or(game.launch.gamescope_height)
-            .clamp(200, 4320);
-        game.launch.prime = form_data.prime;
-        game.launch.wrapper = form_data.wrapper.trim().to_string();
-        game.launch.pre_launch_script = form_data.pre_launch.trim().to_string();
-        game.mod_sources = quark::config::ModSources {
-            thunderstore: form_data.thunderstore.trim().to_string(),
-            gamebanana: form_data.gamebanana.trim().to_string(),
-            nexus: form_data.nexus.trim().to_string(),
-        };
-        game.umu_game_id = form_data.umu_game_id.trim().to_string();
-        game.launch.gamescope_fsr = form_data.gamescope_fsr;
-        game.launch.gamescope_hdr = form_data.gamescope_hdr;
-        game.launch.gamescope_vrr = form_data.gamescope_vrr;
-        game.launch.gamescope_fps = form_data
-            .gamescope_fps
-            .trim()
-            .parse::<u32>()
-            .unwrap_or(game.launch.gamescope_fps)
-            .min(1000);
-        game.launch.wine_sync = parse_wine_sync(&form_data.wine_sync);
-        // Les overrides DLL (WINEDLLOVERRIDES) restent gérés par leur propre
-        // éditeur : on les conserve tels quels pendant l'édition des variables.
-        let mut env: Vec<quark::config::EnvVar> = before
-            .env
-            .iter()
-            .filter(|variable| {
-                variable
-                    .name
-                    .eq_ignore_ascii_case(config::DLL_OVERRIDES_VAR)
-            })
-            .cloned()
-            .collect();
-        for variable in &form_data.env {
-            let name = variable.name.trim();
-            if name.is_empty() || name.eq_ignore_ascii_case(config::DLL_OVERRIDES_VAR) {
-                continue;
-            }
-            let value = variable.value.trim().to_string();
-            if let Some(existing) = env
-                .iter_mut()
-                .find(|current| current.name.eq_ignore_ascii_case(name))
-            {
-                existing.value = value;
-            } else {
-                env.push(quark::config::EnvVar::new(name, value));
-            }
-        }
-        // Les overrides DLL édités dans la modale remplacent WINEDLLOVERRIDES.
-        config::set_dll_overrides(&mut env, &form_data.dll_overrides);
-        game.env = env;
-        game.dll_source = if form_data.dll_source.trim().is_empty() {
-            None
-        } else {
-            Some(form_data.dll_source.trim().to_string())
-        };
-        game.steam_app_id = steam_app_id;
-        game.rawg_id = rawg_id;
-        game.igdb_id = igdb_id;
-        game.sgdb_id = sgdb_id;
-        game.tabs = DetailTab::ALL
-            .iter()
-            .copied()
-            .filter(|tab| form_data.tabs.contains(tab))
-            .collect();
-        let touched: Vec<String> = [
-            ("args", before.args.trim() != game.args.trim()),
-            ("proton", before.proton != game.proton),
-            ("prefix", before.prefix != game.prefix),
-            ("anticheat", before.anticheat != game.anticheat),
-            ("umu", before.umu != game.umu),
-            ("proton_log", before.proton_log != game.proton_log),
-            (
-                "launch.gamemode",
-                before.launch.gamemode != game.launch.gamemode,
-            ),
-            (
-                "launch.mangohud",
-                before.launch.mangohud != game.launch.mangohud,
-            ),
-            (
-                "launch.mangohud_options",
-                before.launch.mangohud_options != game.launch.mangohud_options,
-            ),
-            (
-                "launch.gamescope",
-                before.launch.gamescope != game.launch.gamescope,
-            ),
-            (
-                "launch.gamescope_width",
-                before.launch.gamescope_width != game.launch.gamescope_width,
-            ),
-            (
-                "launch.gamescope_height",
-                before.launch.gamescope_height != game.launch.gamescope_height,
-            ),
-            (
-                "launch.gamescope_fsr",
-                before.launch.gamescope_fsr != game.launch.gamescope_fsr,
-            ),
-            (
-                "launch.gamescope_hdr",
-                before.launch.gamescope_hdr != game.launch.gamescope_hdr,
-            ),
-            (
-                "launch.gamescope_vrr",
-                before.launch.gamescope_vrr != game.launch.gamescope_vrr,
-            ),
-            (
-                "launch.gamescope_fps",
-                before.launch.gamescope_fps != game.launch.gamescope_fps,
-            ),
-            ("launch.prime", before.launch.prime != game.launch.prime),
-            (
-                "launch.wrapper",
-                before.launch.wrapper != game.launch.wrapper,
-            ),
-            (
-                "launch.pre_launch_script",
-                before.launch.pre_launch_script != game.launch.pre_launch_script,
-            ),
-            (
-                "launch.wine_sync",
-                before.launch.wine_sync != game.launch.wine_sync,
-            ),
-            ("env", before.env != game.env),
-            ("tabs", before.tabs != game.tabs),
-        ]
-        .into_iter()
-        .filter(|(_, changed)| *changed)
-        .map(|(key, _)| key.to_string())
-        .collect();
-        game.refresh_inherited_touched(&settings, &touched);
-        self.modal = None;
-        self.mark_dirty();
-        self.toast(tr("toast.saved"), false);
     }
 
     pub fn request_confirm(&mut self, confirm: ConfirmState) {
@@ -3407,6 +2768,15 @@ impl App {
                 self.modal = self.return_modal.take().map(|previous| *previous);
             }
             ConfirmAction::RestoreBackup { game_id, backup_id } => {
+                // La confirmation peut venir de la modale des réglages du jeu :
+                // on la restaure pour continuer l'édition une fois la tâche
+                // lancée.
+                self.modal = self.return_modal.take().map(|previous| *previous);
+                if let Some(Modal::Edit(form)) = self.modal.as_mut()
+                    && form.game_id == game_id
+                {
+                    form.saves.busy = true;
+                }
                 let Some(game) = self.library.get(&game_id).cloned() else {
                     return;
                 };
@@ -3530,7 +2900,11 @@ impl App {
         self.modal = self.return_modal.take().map(|previous| *previous);
         match purpose {
             PickPurpose::Artwork { game_id, kind } => {
-                self.modal = None;
+                // Depuis « Personnaliser », la modale reste ouverte derrière
+                // le sélecteur d'image ; depuis la fiche, on la ferme.
+                if !matches!(self.modal, Some(Modal::Customize(_))) {
+                    self.modal = None;
+                }
                 self.apply_artwork_path(&game_id, kind, path);
             }
             other => {
@@ -3570,6 +2944,19 @@ impl App {
             PickTarget::EditDllSource => {
                 if let Some(Modal::Edit(form)) = self.modal.as_mut() {
                     form.dll_source = value;
+                    form.dlls = None;
+                    form.dlls_loading = false;
+                }
+                // Comme `dll-pick` dans Tauri : changer de dossier relance
+                // aussitôt l'analyse des DLL.
+                if !self.demo {
+                    self.edit_scan_dlls();
+                }
+            }
+            PickTarget::EditSavePath => {
+                if let Some(Modal::Edit(form)) = self.modal.as_ref() {
+                    let game_id = form.game_id.clone();
+                    self.edit_apply_save_path(&game_id, &value);
                 }
             }
             PickTarget::SettingsSaveRoot => {
@@ -3579,6 +2966,13 @@ impl App {
                     Some(value)
                 };
                 self.mark_dirty();
+                if matches!(self.modal, Some(Modal::Edit(_))) {
+                    let _ = self.save_now();
+                    self.edit_on_save_root_changed();
+                }
+                if self.health.is_some() {
+                    self.run_health_check();
+                }
             }
             PickTarget::ProfileImport => {
                 self.import_profile(Path::new(&value));
@@ -4112,6 +3506,12 @@ impl App {
                 Err(error) => self.update_state = UpdateState::Error(error),
             },
             BackendEvent::Backups { game_id, result } => {
+                if let Some(Modal::Edit(form)) = self.modal.as_mut()
+                    && form.game_id == game_id
+                {
+                    form.saves.busy = false;
+                    form.saves.entries = Some(result.clone());
+                }
                 if self.restore_game_id == game_id {
                     self.on_restore_backups_listed(result.clone());
                 }
@@ -4127,6 +3527,20 @@ impl App {
                 backup_id: _,
                 result,
             } => {
+                let edit_error = if let Some(Modal::Edit(form)) = self.modal.as_mut()
+                    && form.game_id == game_id
+                {
+                    form.saves.busy = false;
+                    if let Ok(text) = &result {
+                        form.saves.preview = text.clone();
+                    }
+                    result.as_ref().err().cloned()
+                } else {
+                    None
+                };
+                if let Some(error) = edit_error {
+                    self.toast(format!("{} : {error}", tr("toast.error")), true);
+                }
                 if self.restore_game_id == game_id {
                     self.restore_busy = false;
                     self.restore_preview = Some(result);
@@ -4137,6 +3551,9 @@ impl App {
                 result,
             } => {
                 self.restore_busy = false;
+                if let Some(Modal::Edit(form)) = self.modal.as_mut() {
+                    form.saves.busy = false;
+                }
                 match result {
                     Ok(path) => self.toast(tf("saves.exported", &[("path", &path)]), false),
                     Err(error) => self.toast(format!("{} : {error}", tr("toast.error")), true),
@@ -4149,12 +3566,38 @@ impl App {
                 backups,
                 created,
             } => {
+                if let Some(Modal::Edit(form)) = self.modal.as_mut()
+                    && form.game_id == game_id
+                {
+                    if let Some(list) = &backups {
+                        form.saves.entries = Some(Ok(list.clone()));
+                    }
+                    form.saves.busy = false;
+                    if !created && !error {
+                        form.saves.preview = message.clone();
+                    }
+                }
                 if let Some(detail) = self.detail.as_mut()
                     && detail.game_id == game_id
                 {
                     detail.backups_loading = false;
                     if let Some(list) = backups {
                         detail.backups = Some(Ok(list));
+                    }
+                }
+                let edit_open = matches!(self.modal.as_ref(), Some(Modal::Edit(form)) if form.game_id == game_id);
+                if edit_open {
+                    if created {
+                        let text = if error {
+                            format!("{} : {message}", tr("toast.error"))
+                        } else {
+                            tr("saves.backupDone").to_string()
+                        };
+                        self.toast(text, error);
+                    } else if error {
+                        self.toast(format!("{} : {message}", tr("toast.error")), true);
+                    } else {
+                        self.toast(tr("saves.restored"), false);
                     }
                 }
                 if self.restore_game_id == game_id && !created {
@@ -4167,7 +3610,9 @@ impl App {
                 if created && !error && !self.demo && self.library.settings.notify_save_done {
                     let _ = crate::notify::notify("Quark", &message);
                 }
-                self.toast(message, error);
+                if !edit_open {
+                    self.toast(message, error);
+                }
             }
             BackendEvent::SteamLaunched {
                 game_id,
@@ -4425,7 +3870,12 @@ impl App {
             BackendEvent::ToolInstalled { tool, result } => {
                 self.tool_busy.remove(&tool);
                 match result {
-                    Ok(()) => self.toast(tr("pv.toolDone"), false),
+                    Ok(()) => {
+                        self.toast(tr("pv.toolDone"), false);
+                        if self.health.is_some() {
+                            self.run_health_check();
+                        }
+                    }
                     Err(error) => {
                         self.toast(format!("{} : {}", tr("toast.error"), error), true);
                     }
@@ -4820,12 +4270,36 @@ impl App {
                     // Installation en cours : Échap ne doit pas perdre la modale.
                 } else if matches!(self.modal, Some(Modal::Onboarding(_))) {
                     // Le guide de démarrage se termine par ses boutons.
+                } else if matches!(self.modal, Some(Modal::Edit(_))) {
+                    // Recherche non vide : Échap l'efface d'abord (comme Tauri),
+                    // sinon la modale demande confirmation si elle est modifiée.
+                    let cleared = if let Some(Modal::Edit(form)) = self.modal.as_mut() {
+                        if form.search.is_empty() {
+                            false
+                        } else {
+                            form.search.clear();
+                            true
+                        }
+                    } else {
+                        false
+                    };
+                    if !cleared {
+                        self.edit_request_close();
+                    }
                 } else if self.modal.is_some() {
                     // Une confirmation ou un formulaire se ferme avec Échap.
                     self.dismiss_modal();
                 } else if self.detail.is_some() {
                     self.close_detail();
                 }
+                continue;
+            }
+            // Ctrl+S enregistre la modale des réglages du jeu.
+            if press.ctrl
+                && matches!(press.key, Key::Char('s') | Key::Char('S'))
+                && matches!(self.modal, Some(Modal::Edit(_)))
+            {
+                self.submit_edit();
                 continue;
             }
             if self.modal.is_some() || self.palette.is_some() {
@@ -4934,14 +4408,6 @@ pub fn remember_ignored_steam_apps(library: &mut Library, removed: &[Game]) -> b
         }
     }
     changed
-}
-
-fn split_list(value: &str) -> Vec<String> {
-    value
-        .split(',')
-        .map(|item| item.trim().to_string())
-        .filter(|item| !item.is_empty())
-        .collect()
 }
 
 /// Relit le dossier courant du sélecteur de fichiers.
@@ -5147,6 +4613,7 @@ pub fn open_folder_path(path: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app_settings::MangoHudForm;
     use crate::extra_maintenance::{HealthIssue, HealthReport, MaintenanceEvent};
     use crate::extra_metadata::MetadataEvent;
     use std::sync::Arc;
@@ -5832,5 +5299,111 @@ mod tests {
         } else {
             assert_eq!(after.steam_app_id, before.steam_app_id);
         }
+    }
+
+    #[test]
+    fn wine_sync_trois_interrupteurs_aller_retour() {
+        let (mut app, _rx) = demo_app();
+        let game_id = app.library.games[0].id.clone();
+        app.open_edit_modal_at(&game_id, GameSettingsTab::Graphics);
+        if let Some(Modal::Edit(form)) = app.modal.as_mut() {
+            assert_eq!(form.wine_sync, quark::config::WineSync::none());
+            form.wine_sync.esync = true;
+            form.wine_sync.fsync = true;
+            form.wine_sync.ntsync = true;
+        } else {
+            panic!("modale des réglages attendue");
+        }
+        app.submit_edit();
+        let stored = app.library.get(&game_id).unwrap().launch.wine_sync;
+        assert!(stored.esync && stored.fsync && stored.ntsync);
+        assert!(app.modal.is_none());
+
+        // Réouverture : les trois interrupteurs sont relus indépendamment.
+        app.open_edit_modal_at(&game_id, GameSettingsTab::Graphics);
+        if let Some(Modal::Edit(form)) = app.modal.as_mut() {
+            assert!(form.wine_sync.esync && form.wine_sync.fsync && form.wine_sync.ntsync);
+            form.wine_sync.esync = false;
+        } else {
+            panic!("modale des réglages attendue");
+        }
+        app.submit_edit();
+        let stored = app.library.get(&game_id).unwrap().launch.wine_sync;
+        assert!(!stored.esync && stored.fsync && stored.ntsync);
+    }
+
+    #[test]
+    fn l_engrenage_ouvre_les_reglages_meme_sans_onglet_lancement() {
+        let (mut app, _rx) = demo_app();
+        let game_id = app.library.games[0].id.clone();
+        if let Some(game) = app.library.get_mut(&game_id) {
+            game.tabs.retain(|tab| *tab != DetailTab::Launch);
+        }
+        app.open_detail(&game_id);
+        let theme = app.theme();
+        let mut ui = crate::ui::Ui::new(theme, 1440, 900, None);
+        let _ = crate::views::draw(&mut ui, &mut app, 1440, 900);
+        let rect = ui
+            .focusable("detail.settings")
+            .expect("bouton engrenage visible")
+            .rect;
+        ui.queue_click_at(rect.center_x(), rect.center_y());
+        let _ = crate::views::draw(&mut ui, &mut app, 1440, 900);
+        assert!(
+            matches!(app.modal, Some(Modal::Edit(ref form)) if form.game_id == game_id),
+            "l'engrenage doit ouvrir les réglages du jeu"
+        );
+        // La fiche n'a pas gagné l'onglet Lancement pour autant.
+        assert!(
+            !app.library
+                .get(&game_id)
+                .unwrap()
+                .tabs
+                .contains(&DetailTab::Launch)
+        );
+
+        // Fermeture puis crayon : la modale « Personnaliser » s'ouvre.
+        app.modal = None;
+        let _ = crate::views::draw(&mut ui, &mut app, 1440, 900);
+        let rect = ui
+            .focusable("detail.customize")
+            .expect("bouton Personnaliser visible")
+            .rect;
+        ui.queue_click_at(rect.center_x(), rect.center_y());
+        let _ = crate::views::draw(&mut ui, &mut app, 1440, 900);
+        assert!(
+            matches!(app.modal, Some(Modal::Customize(ref form)) if form.game_id == game_id),
+            "le crayon doit ouvrir Personnaliser"
+        );
+    }
+
+    #[test]
+    fn la_tuile_gamemode_bascule_le_formulaire_dans_l_onglet_compatibilite() {
+        let (mut app, _rx) = demo_app();
+        let game_id = app.library.games[0].id.clone();
+        app.open_edit_modal_at(&game_id, GameSettingsTab::Compatibility);
+        let before = match app.modal.as_mut() {
+            Some(Modal::Edit(form)) => {
+                form.search = "gamemode".to_string();
+                form.gamemode
+            }
+            _ => panic!("modale des réglages attendue"),
+        };
+        let theme = app.theme();
+        let mut ui = crate::ui::Ui::new(theme, 1440, 900, None);
+        let _ = crate::views::draw(&mut ui, &mut app, 1440, 900);
+        // Avec la recherche « gamemode », la carte « Performances et
+        // optimisation » est la seule visible : sa première tuile occupe
+        // x ∈ [496, 715] et y ∈ [177, 259] dans la modale 980×810 centrée.
+        ui.queue_click_at(605.0, 218.0);
+        let _ = crate::views::draw(&mut ui, &mut app, 1440, 900);
+        let after = match app.modal.as_ref() {
+            Some(Modal::Edit(form)) => form.gamemode,
+            _ => panic!("la modale doit rester ouverte"),
+        };
+        assert_ne!(
+            before, after,
+            "la tuile GameMode doit basculer l'interrupteur"
+        );
     }
 }
