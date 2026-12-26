@@ -72,7 +72,8 @@ fn print_help() {
          \x20   settings-disk, settings-about, detail, detail-overview, detail-grid,\n\
          \x20   detail-beside, detail-activity, detail-notes, detail-launch, detail-log,\n\
          \x20   detail-news, detail-saves, detail-ach, detail-shots, detail-mods, detail-media,\n\
-         \x20   detail-launch-dll, store-recomp, wrapped, palette, add, edit, edit-mangohud,\n\
+         \x20   updates, updates-loading, updates-error, proton,\n\
+         \x20   store-recomp, wrapped, palette, add, edit, edit-mangohud,\n\
          \x20   edit-meta, edit-dll, picker, provider-login, bigpicture\n\
          \n\
          VARIABLES :\n\
@@ -580,9 +581,178 @@ fn run_render(view: &str, output: &str, width: u32, height: u32) -> Result<(), S
             app.library.settings.view = quark::config::ViewMode::Grid;
         }
         "downloads" => {
+            use quark::download_queue::{QueueEntry, QueueState};
+            use quark::providers::model::Provider;
             app.navigate(View::Downloads);
-            app.ensure_proton();
-            wait_events(&mut app, &rx, Duration::from_millis(350));
+            let now = quark::config::now_ts();
+            let entry =
+                |provider, product_id: &str, title: &str, update, priority, added_at| QueueEntry {
+                    provider,
+                    product_id: product_id.to_string(),
+                    title: title.to_string(),
+                    destination: None,
+                    steam_app_id: None,
+                    update,
+                    repair: false,
+                    language: None,
+                    dlcs: None,
+                    priority,
+                    state: QueueState::Queued,
+                    error: String::new(),
+                    added_at,
+                    started_at: None,
+                };
+            app.provider_queue
+                .enqueue(entry(Provider::Gog, "hades", "Hades", false, 0, now - 300));
+            app.provider_queue.enqueue(entry(
+                Provider::Epic,
+                "celeste",
+                "Celeste",
+                true,
+                0,
+                now - 200,
+            ));
+            app.provider_queue.enqueue(entry(
+                Provider::Gog,
+                "disco-elysium",
+                "Disco Elysium",
+                false,
+                0,
+                now - 100,
+            ));
+            app.provider_queue.pause(Provider::Epic, "celeste");
+            app.provider_queue.start_next(now);
+            app.provider_queue.finish(Provider::Gog, "hades", Ok(()));
+            app.provider_queue.start_next(now);
+            app.provider_queue.finish(
+                Provider::Gog,
+                "disco-elysium",
+                Err("Espace disque insuffisant dans le dossier de destination.".to_string()),
+            );
+            app.provider_queue.enqueue(entry(
+                Provider::Gog,
+                "hollow-knight",
+                "Hollow Knight",
+                true,
+                2,
+                now - 10,
+            ));
+            app.provider_queue.start_next(now);
+            let key = crate::extra_providers::install_job_key(
+                &quark::providers::model::ProviderGameKey {
+                    provider: Provider::Gog,
+                    product_id: "hollow-knight".to_string(),
+                },
+            );
+            app.provider_progress.insert(
+                key.clone(),
+                crate::extra_providers::ProviderInstallProgress {
+                    key,
+                    provider: Provider::Gog,
+                    product_id: "hollow-knight".to_string(),
+                    state: "installing".to_string(),
+                    title: "Hollow Knight".to_string(),
+                    percent: Some(62.4),
+                    stage: "Téléchargement".to_string(),
+                    speed: Some("4,8 Mo/s".to_string()),
+                    eta: Some("2 min".to_string()),
+                    written: Some(3_200_000_000),
+                    total: Some(5_100_000_000),
+                },
+            );
+        }
+        "updates" | "updates-loading" | "updates-error" => {
+            app.navigate(View::Home);
+            app.update_state = match view {
+                "updates" => app::UpdateState::Latest(quark::update::Release {
+                    tag_name: "v3.8.0".to_string(),
+                    name: "Quark 3.8.0".to_string(),
+                    html_url: "https://github.com/Matheotaku4/Quark/releases/tag/v3.8.0"
+                        .to_string(),
+                    body: "## Nouveautés\n\n- **Gestionnaire Proton** repensé avec Winetricks intégré.\n- Nouvelles options de lancement : `gamescope`, HDR et VRR.\n- Corrections de stabilité pour les bibliothèques volumineuses.\n\n### Corrections\n\n- Défilement fluide sous Wayland.\n- Textes d'attente dans **Mes jeux**.\n"
+                        .to_string(),
+                    body_html: String::new(),
+                    published_at: "2026-12-20T10:00:00Z".to_string(),
+                    assets: Vec::new(),
+                }),
+                "updates-loading" => app::UpdateState::Checking,
+                _ => app::UpdateState::Error(
+                    "Impossible de contacter GitHub (délai dépassé).".to_string(),
+                ),
+            };
+            app.modal = Some(app::Modal::Updates(app::UpdatesModalState::default()));
+        }
+        "proton" => {
+            use quark::proton_manager::ChannelStatus;
+            use quark::proton_manager::InstallProgress;
+            app.navigate(View::Home);
+            app.proton_channels = vec![
+                ChannelStatus {
+                    id: "proton".to_string(),
+                    label: "Proton".to_string(),
+                    source: "Steam".to_string(),
+                    installed: true,
+                    version: Some("10.0".to_string()),
+                    broken: false,
+                    needs_update: false,
+                },
+                ChannelStatus {
+                    id: "experimental".to_string(),
+                    label: "Proton Experimental".to_string(),
+                    source: "Steam".to_string(),
+                    installed: true,
+                    version: Some("10.0-20261215".to_string()),
+                    broken: false,
+                    needs_update: true,
+                },
+                ChannelStatus {
+                    id: "cachyos".to_string(),
+                    label: "Proton CachyOS".to_string(),
+                    source: "GitHub".to_string(),
+                    installed: false,
+                    version: None,
+                    broken: false,
+                    needs_update: false,
+                },
+                ChannelStatus {
+                    id: "ge".to_string(),
+                    label: "GE-Proton".to_string(),
+                    source: "GitHub".to_string(),
+                    installed: false,
+                    version: None,
+                    broken: false,
+                    needs_update: false,
+                },
+            ];
+            app.proton_busy.insert("ge".to_string());
+            app.proton_progress.insert(
+                "ge".to_string(),
+                InstallProgress {
+                    channel: "ge".to_string(),
+                    stage: "Extraction".to_string(),
+                    percent: Some(64.0),
+                    done: false,
+                    error: None,
+                },
+            );
+            app.winetricks_status = Some(quark::winetricks::Status {
+                installed: true,
+                path: Some("/home/demo/.local/share/quark/tools/winetricks".to_string()),
+                wine: Some(
+                    "/home/demo/.local/share/quark/runtimes/GE-Proton10-12/files/bin/wine"
+                        .to_string(),
+                ),
+            });
+            app.winetricks_status_loading = false;
+            app.modal = Some(app::Modal::Proton(Box::new(app::ProtonModalState {
+                game_id: first_game.clone(),
+                custom_verbs: "vcrun2019 dotnet40".to_string(),
+                verbs: [true, true, false, false, false, false, true, false],
+                scroll: 0.0,
+                winetricks_busy: false,
+                winetricks_out: Some(Ok("Executing w_do_call corefonts\nExecuting w_do_call vcrun2022\nwinetricks: commande terminée".to_string())),
+                log_scroll: 0.0,
+            })));
         }
         "settings" => {
             app.navigate(View::Settings);
@@ -718,43 +888,6 @@ fn run_render(view: &str, output: &str, width: u32, height: u32) -> Result<(), S
             if let Some(detail) = app.detail.as_mut() {
                 detail.tab = GameTab::Launch;
             }
-        }
-        "detail-launch-dll" => {
-            app.open_detail(&first_game);
-            if let Some(game) = app.library.get_mut(&first_game) {
-                quark::config::set_dll_overrides(
-                    &mut game.env,
-                    &[
-                        quark::config::DllOverride {
-                            name: "winmm".to_string(),
-                            native: true,
-                            builtin: false,
-                        },
-                        quark::config::DllOverride {
-                            name: "d3d11".to_string(),
-                            native: false,
-                            builtin: true,
-                        },
-                    ],
-                );
-            }
-            if let Some(detail) = app.detail.as_mut() {
-                detail.tab = GameTab::Launch;
-                detail.dlls_loading = false;
-                detail.dlls = Some(Ok(vec![
-                    crate::extra_maintenance::DllCandidate {
-                        name: "winmm".to_string(),
-                        path: "/tmp/winmm.dll".to_string(),
-                        relative: "winmm.dll".to_string(),
-                    },
-                    crate::extra_maintenance::DllCandidate {
-                        name: "d3d11".to_string(),
-                        path: "/tmp/d3d11.dll".to_string(),
-                        relative: "d3d11.dll".to_string(),
-                    },
-                ]));
-            }
-            app.scroll_detail = 430.0;
         }
         "detail-log" => {
             app.open_detail(&first_game);

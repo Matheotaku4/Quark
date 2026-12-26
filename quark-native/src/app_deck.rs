@@ -61,6 +61,24 @@ impl App {
     // Activation du mode Deck
     // -----------------------------------------------------------------------
 
+    /// Vrai si le bouton Deck de la barre du haut doit être affiché.
+    pub fn deck_available(&self) -> bool {
+        self.deck_active
+            || self.deck_status.gamepad
+            || self.deck_status.steam_deck
+            || self.deck_status.gamescope
+    }
+
+    /// Bascule manuelle du mode Deck depuis la barre du haut.
+    pub fn toggle_deck(&mut self) {
+        if self.deck_active {
+            self.disable_deck();
+        } else {
+            self.deck_exited = false;
+            self.enable_deck();
+        }
+    }
+
     /// À appeler une fois au démarrage (après le choix de la vue initiale).
     pub fn init_deck(&mut self) {
         self.deck_exited = false;

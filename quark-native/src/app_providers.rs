@@ -457,6 +457,7 @@ impl App {
     }
 
     /// Efface toutes les lignes terminées.
+    #[allow(dead_code)]
     pub fn clear_finished_queue(&mut self) {
         if self.provider_queue.clear_done() {
             self.save_download_queue();

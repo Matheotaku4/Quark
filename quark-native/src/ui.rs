@@ -2243,11 +2243,14 @@ impl Ui {
             // une autre zone.
             self.frame.wheel = 0.0;
         }
+        let previous_clip = self.canvas.clip();
+        let previous_radius = self.canvas.clip_radius();
         self.scroll_stack.push(ScrollFrame {
-            clip: self.canvas.clip(),
-            clip_radius: self.canvas.clip_radius(),
+            clip: previous_clip,
+            clip_radius: previous_radius,
         });
-        self.canvas.set_clip(rect);
+        // Une zone défilante imbriquée ne peut pas déborder de son parent.
+        self.canvas.set_clip(previous_clip.intersect(rect));
         rect.y - *scroll
     }
 
@@ -2439,11 +2442,6 @@ fn caret_line(
     let clamped = cursor.clamp(start, end);
     let column = text.measure(&value[start..clamped], size, weight);
     (line_index, column)
-}
-
-/// Découpe les arguments d'une commande shell simple (pour l'affichage).
-pub fn display_args(args: &str) -> Vec<String> {
-    quark::proton::split_args(args)
 }
 
 #[cfg(test)]

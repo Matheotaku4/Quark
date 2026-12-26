@@ -6,11 +6,11 @@ use super::extra_modals::{
     draw_installer, draw_metadata_search, draw_onboarding, draw_profile_import,
     draw_provider_install, draw_save_path, draw_scan, draw_text_log, draw_web_search,
 };
-use super::{icon, key_hint, section_title};
+use super::{icon, key_hint, section_title, tracked_text};
 use crate::app::{
     App, ConfirmAction, ConfirmState, GameTab, MangoPreset, MetadataSearchKind, Modal,
-    PaletteAction, PickPurpose, PickTarget, ProtonEdit, copy_text, date_label, human_secs,
-    open_external, refresh_picker_entries,
+    PaletteAction, PickPurpose, PickTarget, ProtonEdit, UpdateState, WINETRICKS_VERBS, copy_text,
+    date_label, human_secs, open_external, refresh_picker_entries,
 };
 use crate::backend::provider_label;
 use crate::gfx::{Color, Rect};
@@ -19,7 +19,9 @@ use crate::icons::Icon;
 use crate::text::Weight;
 use crate::ui::{ButtonStyle, FieldStyle, Key, Ui};
 use quark::config::{DetailTab, GameStatus};
+use quark::proton_manager::{ChannelStatus, InstallProgress};
 use quark::providers::model::{InstallState, Provider};
+use quark::update;
 use std::path::{Path, PathBuf};
 
 // ---------------------------------------------------------------------------
@@ -304,6 +306,8 @@ pub fn draw_modal(ui: &mut Ui, app: &mut App, full: Rect) {
         Some(Modal::BackupPicker(_)) => 20,
         Some(Modal::SavePath(_)) => 21,
         Some(Modal::ShotLightbox(_)) => 22,
+        Some(Modal::Updates(_)) => 23,
+        Some(Modal::Proton(_)) => 24,
         Some(Modal::SiteSearch(_)) => 13,
         None => 8,
     };
@@ -330,6 +334,8 @@ pub fn draw_modal(ui: &mut Ui, app: &mut App, full: Rect) {
         20 => draw_backup_picker(ui, app, full),
         21 => draw_save_path(ui, app, full),
         22 => draw_shot_lightbox(ui, app, full),
+        23 => draw_updates_modal(ui, app, full),
+        24 => draw_proton_modal(ui, app, full),
         _ => {}
     }
 }
@@ -378,6 +384,1503 @@ fn draw_shot_lightbox(ui: &mut Ui, app: &mut App, full: Rect) {
     }
     if !closed {
         app.modal = Some(Modal::ShotLightbox(source));
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Aides communes aux modales Mises à jour et Proton
+// ---------------------------------------------------------------------------
+
+fn icon_button_w(ui: &Ui, label: &str, style: ButtonStyle) -> f32 {
+    let weight = if style == ButtonStyle::Light {
+        Weight::Bold
+    } else {
+        Weight::Medium
+    };
+    (17.0 + 8.0 + ui.measure(label, 14.0, weight) + 20.0).ceil()
+}
+
+fn text_button_w(ui: &Ui, label: &str, style: ButtonStyle) -> f32 {
+    let weight = if style == ButtonStyle::Light {
+        Weight::Bold
+    } else {
+        Weight::Medium
+    };
+    (ui.measure(label, 14.0, weight) + 24.0).max(60.0).ceil()
+}
+
+fn section_heading(ui: &mut Ui, x: f32, y: f32, label: &str) {
+    let theme = ui.theme.clone();
+    let label = label.to_uppercase();
+    tracked_text(ui, &label, x, y, 10.5, Weight::Bold, theme.text_faint, 1.47);
+}
+
+// ---------------------------------------------------------------------------
+// Mises à jour (modale Tauri)
+// ---------------------------------------------------------------------------
+
+enum UpdateView {
+    Loading,
+    Error(String),
+    Latest { latest: String, url: String },
+}
+
+enum NoteBlock {
+    Heading { level: u8, text: String },
+    Paragraph(String),
+    Bullet(String),
+    Ordered(String, String),
+    Quote(String),
+    Code(String),
+    Rule,
+}
+
+struct NotesLayout {
+    blocks: Vec<NoteBlock>,
+    heights: Vec<f32>,
+    total: f32,
+}
+
+enum ListKind {
+    Bullet,
+    Ordered(String),
+}
+
+fn heading_size(level: u8) -> f32 {
+    match level {
+        1 => 20.0,
+        2 => 17.0,
+        3 => 15.0,
+        4 => 14.0,
+        _ => 13.5,
+    }
+}
+
+fn find_char(chars: &[char], start: usize, target: char) -> Option<usize> {
+    (start..chars.len()).find(|index| chars[*index] == target)
+}
+
+fn parse_bracket_link(chars: &[char], open: usize) -> Option<(String, usize)> {
+    if chars.get(open) != Some(&'[') {
+        return None;
+    }
+    let close = find_char(chars, open + 1, ']')?;
+    if chars.get(close + 1) != Some(&'(') {
+        return None;
+    }
+    let mut depth = 0i32;
+    let mut end = None;
+    for (index, ch) in chars.iter().enumerate().skip(close + 2) {
+        match ch {
+            '(' => depth += 1,
+            ')' if depth == 0 => {
+                end = Some(index);
+                break;
+            }
+            ')' => depth -= 1,
+            _ => {}
+        }
+    }
+    let end = end?;
+    Some((chars[open + 1..close].iter().collect(), end + 1))
+}
+
+fn decode_entity(entity: &str) -> Option<&'static str> {
+    match entity {
+        "amp" => Some("&"),
+        "lt" => Some("<"),
+        "gt" => Some(">"),
+        "quot" => Some("\""),
+        "apos" | "#39" => Some("'"),
+        "nbsp" => Some(" "),
+        "mdash" => Some("—"),
+        "ndash" => Some("–"),
+        "hellip" => Some("…"),
+        "rsquo" => Some("’"),
+        "lsquo" => Some("‘"),
+        "ldquo" => Some("“"),
+        "rdquo" => Some("”"),
+        "copy" => Some("©"),
+        "times" => Some("×"),
+        _ => None,
+    }
+}
+
+/// Retire le balisage Markdown/HTML d'un fragment de texte (liens, images,
+/// emphase, entités, balises) sans dépendance externe.
+fn clean_inline(input: &str) -> String {
+    let chars: Vec<char> = input.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '<'
+            && let Some(end) = find_char(&chars, i + 1, '>')
+        {
+            let inner: String = chars[i + 1..end].iter().collect();
+            let lower = inner.trim().to_ascii_lowercase();
+            if lower.starts_with("http://")
+                || lower.starts_with("https://")
+                || lower.starts_with("mailto:")
+            {
+                out.push_str(inner.trim());
+            } else if lower.starts_with("br") {
+                out.push(' ');
+            }
+            i = end + 1;
+            continue;
+        }
+        if c == '!'
+            && chars.get(i + 1) == Some(&'[')
+            && let Some((alt, next)) = parse_bracket_link(&chars, i + 1)
+        {
+            out.push_str(&clean_inline(&alt));
+            i = next;
+            continue;
+        }
+        if c == '['
+            && let Some((label, next)) = parse_bracket_link(&chars, i)
+        {
+            out.push_str(&clean_inline(&label));
+            i = next;
+            continue;
+        }
+        if c == '&'
+            && let Some(end) = find_char(&chars, i + 1, ';')
+            && end - i <= 10
+        {
+            let entity: String = chars[i + 1..end].iter().collect();
+            if let Some(decoded) = decode_entity(&entity) {
+                out.push_str(decoded);
+                i = end + 1;
+                continue;
+            }
+        }
+        if matches!(c, '*' | '_' | '~') && chars.get(i + 1) == Some(&c) {
+            i += 2;
+            continue;
+        }
+        if c == '`' {
+            i += 1;
+            continue;
+        }
+        out.push(c);
+        i += 1;
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Convertit un corps HTML (notes GitHub) en Markdown simple, pour le même
+/// rendu que les notes Markdown.
+fn html_to_notes(html: &str) -> String {
+    let mut out = String::new();
+    let mut rest = html;
+    while let Some(start) = rest.find('<') {
+        out.push_str(&rest[..start]);
+        let Some(offset) = rest[start..].find('>') else {
+            out.push_str(&rest[start..]);
+            rest = "";
+            break;
+        };
+        let end = start + offset;
+        let tag = rest[start + 1..end].trim().to_ascii_lowercase();
+        let closing = tag.starts_with('/');
+        let name = tag
+            .trim_start_matches('/')
+            .split_whitespace()
+            .next()
+            .unwrap_or("");
+        if !closing {
+            match name {
+                "h1" => out.push_str("\n\n# "),
+                "h2" => out.push_str("\n\n## "),
+                "h3" => out.push_str("\n\n### "),
+                "h4" => out.push_str("\n\n#### "),
+                "li" => out.push_str("\n- "),
+                "br" => out.push('\n'),
+                "pre" => out.push_str("\n\n```\n"),
+                "blockquote" => out.push_str("\n> "),
+                "hr" => out.push_str("\n\n---\n\n"),
+                "td" | "th" => out.push(' '),
+                _ => {}
+            }
+        } else {
+            match name {
+                "p" | "div" | "ul" | "ol" | "table" | "tr" => out.push_str("\n\n"),
+                "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "li" | "pre" | "blockquote" => {
+                    out.push('\n')
+                }
+                "td" | "th" => out.push_str(" | "),
+                _ => {}
+            }
+        }
+        rest = &rest[end + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn flush_update_paragraph(paragraph: &mut Vec<String>, blocks: &mut Vec<NoteBlock>) {
+    if paragraph.is_empty() {
+        return;
+    }
+    let text = paragraph.join(" ");
+    paragraph.clear();
+    if !text.trim().is_empty() {
+        blocks.push(NoteBlock::Paragraph(text.trim().to_string()));
+    }
+}
+
+fn is_markdown_rule(line: &str) -> bool {
+    let compact: String = line.chars().filter(|ch| !ch.is_whitespace()).collect();
+    compact.len() >= 3
+        && (compact.chars().all(|ch| ch == '-')
+            || compact.chars().all(|ch| ch == '*')
+            || compact.chars().all(|ch| ch == '_'))
+}
+
+fn is_table_separator(line: &str) -> bool {
+    line.chars().all(|ch| matches!(ch, '|' | '-' | ':' | ' '))
+}
+
+fn update_list_marker(line: &str) -> Option<(ListKind, &str)> {
+    for marker in ["- ", "* ", "+ "] {
+        if let Some(rest) = line.strip_prefix(marker) {
+            return Some((ListKind::Bullet, rest.trim()));
+        }
+    }
+    let digits = line.chars().take_while(|ch| ch.is_ascii_digit()).count();
+    if (1..=3).contains(&digits) {
+        let rest = &line[digits..];
+        if let Some(after) = rest.strip_prefix(". ").or_else(|| rest.strip_prefix(") ")) {
+            return Some((
+                ListKind::Ordered(format!("{}.", &line[..digits])),
+                after.trim(),
+            ));
+        }
+    }
+    None
+}
+
+fn clean_list_text(text: &str) -> String {
+    let text = text.trim();
+    if let Some(rest) = text.strip_prefix("[ ] ") {
+        format!("☐ {}", clean_inline(rest))
+    } else if let Some(rest) = text
+        .strip_prefix("[x] ")
+        .or_else(|| text.strip_prefix("[X] "))
+    {
+        format!("☑ {}", clean_inline(rest))
+    } else {
+        clean_inline(text)
+    }
+}
+
+fn parse_update_notes(source: &str) -> Vec<NoteBlock> {
+    let mut blocks = Vec::new();
+    let mut paragraph: Vec<String> = Vec::new();
+    let mut in_code = false;
+    let mut code_lines: Vec<String> = Vec::new();
+    for raw in source.lines() {
+        let line = raw.trim_end_matches('\r').trim_end();
+        let trimmed = line.trim();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            if in_code {
+                let text = code_lines.join("\n");
+                if !text.trim().is_empty() {
+                    blocks.push(NoteBlock::Code(text));
+                }
+                code_lines.clear();
+                in_code = false;
+            } else {
+                flush_update_paragraph(&mut paragraph, &mut blocks);
+                in_code = true;
+            }
+            continue;
+        }
+        if in_code {
+            code_lines.push(line.to_string());
+            continue;
+        }
+        if trimmed.is_empty() {
+            flush_update_paragraph(&mut paragraph, &mut blocks);
+            continue;
+        }
+        let hashes = trimmed.chars().take_while(|ch| *ch == '#').count();
+        if (1..=6).contains(&hashes) {
+            let rest = &trimmed[hashes..];
+            if rest.is_empty() || rest.starts_with(' ') {
+                flush_update_paragraph(&mut paragraph, &mut blocks);
+                blocks.push(NoteBlock::Heading {
+                    level: hashes as u8,
+                    text: clean_inline(rest.trim()),
+                });
+                continue;
+            }
+        }
+        if is_markdown_rule(trimmed) {
+            flush_update_paragraph(&mut paragraph, &mut blocks);
+            blocks.push(NoteBlock::Rule);
+            continue;
+        }
+        if let Some((kind, rest)) = update_list_marker(trimmed) {
+            flush_update_paragraph(&mut paragraph, &mut blocks);
+            match kind {
+                ListKind::Bullet => blocks.push(NoteBlock::Bullet(clean_list_text(rest))),
+                ListKind::Ordered(number) => {
+                    blocks.push(NoteBlock::Ordered(number, clean_list_text(rest)))
+                }
+            }
+            continue;
+        }
+        if let Some(rest) = trimmed.strip_prefix('>') {
+            flush_update_paragraph(&mut paragraph, &mut blocks);
+            let text = rest.trim_start_matches('>').trim();
+            if !text.is_empty() {
+                blocks.push(NoteBlock::Quote(clean_inline(text)));
+            }
+            continue;
+        }
+        if trimmed.starts_with('|') {
+            if is_table_separator(trimmed) {
+                continue;
+            }
+            flush_update_paragraph(&mut paragraph, &mut blocks);
+            let text = trimmed.trim_matches('|');
+            let cells: Vec<String> = text
+                .split('|')
+                .map(|cell| clean_inline(cell.trim()))
+                .filter(|cell| !cell.is_empty())
+                .collect();
+            if !cells.is_empty() {
+                blocks.push(NoteBlock::Paragraph(cells.join(" · ")));
+            }
+            continue;
+        }
+        paragraph.push(clean_inline(trimmed));
+    }
+    if in_code {
+        let text = code_lines.join("\n");
+        if !text.trim().is_empty() {
+            blocks.push(NoteBlock::Code(text));
+        }
+    }
+    flush_update_paragraph(&mut paragraph, &mut blocks);
+    blocks
+}
+
+fn layout_update_notes(ui: &Ui, blocks: Vec<NoteBlock>, width: f32) -> NotesLayout {
+    let mut heights = Vec::with_capacity(blocks.len());
+    let mut total = 0.0_f32;
+    for (index, block) in blocks.iter().enumerate() {
+        let height = match block {
+            NoteBlock::Heading { level, text } => {
+                let size = heading_size(*level);
+                let top = if index == 0 { 12.0 } else { 16.0 };
+                let bottom = if *level <= 2 { 4.0 + 1.0 + 8.0 } else { 8.0 };
+                top + ui
+                    .text
+                    .paragraph_height(text, width, size, Weight::Bold, size * 1.3)
+                    + bottom
+            }
+            NoteBlock::Paragraph(text) => {
+                ui.text
+                    .paragraph_height(text, width, 13.0, Weight::Regular, 20.8)
+                    + 8.0
+            }
+            NoteBlock::Bullet(text) => {
+                ui.text.paragraph_height(
+                    text,
+                    (width - 18.0).max(20.0),
+                    13.0,
+                    Weight::Regular,
+                    20.8,
+                ) + 3.0
+            }
+            NoteBlock::Ordered(_, text) => {
+                ui.text.paragraph_height(
+                    text,
+                    (width - 24.0).max(20.0),
+                    13.0,
+                    Weight::Regular,
+                    20.8,
+                ) + 3.0
+            }
+            NoteBlock::Quote(text) => {
+                ui.text.paragraph_height(
+                    text,
+                    (width - 15.0).max(20.0),
+                    13.0,
+                    Weight::Regular,
+                    20.8,
+                ) + 14.0
+            }
+            NoteBlock::Code(text) => {
+                ui.text
+                    .paragraph_height(text, (width - 24.0).max(20.0), 11.5, Weight::Mono, 17.25)
+                    + 35.0
+            }
+            NoteBlock::Rule => 29.0,
+        };
+        heights.push(height);
+        total += height;
+    }
+    NotesLayout {
+        blocks,
+        heights,
+        total,
+    }
+}
+
+fn draw_update_notes(
+    ui: &mut Ui,
+    layout: &NotesLayout,
+    x: f32,
+    top: f32,
+    width: f32,
+    theme: &crate::theme::Theme,
+) {
+    let mut y = top;
+    for (index, block) in layout.blocks.iter().enumerate() {
+        match block {
+            NoteBlock::Heading { level, text } => {
+                let size = heading_size(*level);
+                let top_gap = if index == 0 { 12.0 } else { 16.0 };
+                y += top_gap;
+                ui.paragraph(
+                    text,
+                    x,
+                    y,
+                    width,
+                    size,
+                    Weight::Bold,
+                    theme.text,
+                    size * 1.3,
+                    0,
+                );
+                if *level <= 2 {
+                    let text_h =
+                        ui.text
+                            .paragraph_height(text, width, size, Weight::Bold, size * 1.3);
+                    let line_y = y + text_h + 4.0;
+                    ui.canvas
+                        .line(x, line_y, x + width, line_y, 1.0, theme.border);
+                }
+                y += layout.heights[index] - top_gap;
+            }
+            NoteBlock::Paragraph(text) => {
+                ui.paragraph(
+                    text,
+                    x,
+                    y,
+                    width,
+                    13.0,
+                    Weight::Regular,
+                    theme.text_dim,
+                    20.8,
+                    0,
+                );
+                y += layout.heights[index];
+            }
+            NoteBlock::Bullet(text) => {
+                ui.canvas
+                    .fill_circle(x + 5.0, y + 10.5, 2.2, theme.text_dim);
+                ui.paragraph(
+                    text,
+                    x + 18.0,
+                    y,
+                    width - 18.0,
+                    13.0,
+                    Weight::Regular,
+                    theme.text_dim,
+                    20.8,
+                    0,
+                );
+                y += layout.heights[index];
+            }
+            NoteBlock::Ordered(number, text) => {
+                ui.text(number, x, y, 13.0, Weight::Regular, theme.text_dim);
+                ui.paragraph(
+                    text,
+                    x + 24.0,
+                    y,
+                    width - 24.0,
+                    13.0,
+                    Weight::Regular,
+                    theme.text_dim,
+                    20.8,
+                    0,
+                );
+                y += layout.heights[index];
+            }
+            NoteBlock::Quote(text) => {
+                let height = layout.heights[index];
+                ui.canvas.fill_rect(
+                    Rect::new(x, y + 1.0, 3.0, (height - 14.0).max(4.0)),
+                    theme.border,
+                );
+                ui.paragraph(
+                    text,
+                    x + 15.0,
+                    y,
+                    width - 15.0,
+                    13.0,
+                    Weight::Regular,
+                    theme.text_faint,
+                    20.8,
+                    0,
+                );
+                y += height;
+            }
+            NoteBlock::Code(text) => {
+                let height = layout.heights[index];
+                let pre = Rect::new(x, y + 5.0, width, (height - 15.0).max(24.0));
+                ui.canvas.fill_round_rect(pre, 8.0, theme.bg);
+                ui.canvas
+                    .stroke_round_rect(pre.inset(0.5), 8.0, 1.0, theme.border);
+                ui.paragraph(
+                    text,
+                    x + 12.0,
+                    y + 15.0,
+                    width - 24.0,
+                    11.5,
+                    Weight::Mono,
+                    theme.text,
+                    17.25,
+                    0,
+                );
+                y += height;
+            }
+            NoteBlock::Rule => {
+                ui.canvas
+                    .line(x, y + 14.0, x + width, y + 14.0, 1.0, theme.border);
+                y += layout.heights[index];
+            }
+        }
+    }
+}
+
+fn draw_updates_modal(ui: &mut Ui, app: &mut App, full: Rect) {
+    let Some(Modal::Updates(mut state)) = app.modal.take() else {
+        return;
+    };
+    let theme = ui.theme.clone();
+    let outer_w = 520.0_f32.min(full.w - 36.0);
+    let inner_w = outer_w - 48.0;
+    let max_panel_h = (full.h * 0.8).min(full.h - 36.0);
+    let newer = app.update_newer();
+    let managed = app.update_managed();
+    let installing = app.update_installing;
+    let view = match &app.update_state {
+        UpdateState::Idle | UpdateState::Checking => UpdateView::Loading,
+        UpdateState::Error(error) => UpdateView::Error(error.clone()),
+        UpdateState::Latest(release) => UpdateView::Latest {
+            latest: if !release.tag_name.trim().is_empty() {
+                release.tag_name.clone()
+            } else if !release.name.trim().is_empty() {
+                release.name.clone()
+            } else {
+                "—".to_string()
+            },
+            url: release.html_url.clone(),
+        },
+    };
+
+    let mut notes: Option<NotesLayout> = None;
+    let mut notes_total = 0.0_f32;
+    if let UpdateState::Latest(release) = &app.update_state {
+        let source = if !release.body.trim().is_empty() {
+            release.body.clone()
+        } else if !release.body_html.trim().is_empty() {
+            html_to_notes(&update::sanitize_release_html(&release.body_html))
+        } else {
+            String::new()
+        };
+        let blocks = parse_update_notes(&source);
+        if !blocks.is_empty() {
+            let layout = layout_update_notes(ui, blocks, (inner_w - 28.0 - 6.0).max(60.0));
+            notes_total = layout.total;
+            notes = Some(layout);
+        }
+    }
+
+    let header_h = 24.0 + 26.0 + 16.0;
+    let footer_h = 20.0 + 36.0 + 24.0;
+    let grid_h = 62.0;
+    let (error_line, mut fixed) = match &view {
+        UpdateView::Loading => (String::new(), header_h + 21.0 + footer_h),
+        UpdateView::Error(error) => {
+            let line = tf("update.error", &[("detail", error)]);
+            let height = ui
+                .text
+                .paragraph_height(&line, inner_w, 13.0, Weight::Regular, 20.8);
+            (line, header_h + height + footer_h)
+        }
+        UpdateView::Latest { .. } => {
+            let mut fixed = header_h + grid_h + 16.0;
+            if notes.is_some() {
+                fixed += 22.0 + 6.0 + 4.0;
+            }
+            let actions_h = if newer && !managed {
+                20.0 + 32.0
+            } else {
+                16.0 + 21.0 + 20.0 + 32.0
+            };
+            fixed += actions_h + footer_h;
+            (String::new(), fixed)
+        }
+    };
+    let notes_cap = if notes.is_some() {
+        (0.34 * full.h).min((max_panel_h - fixed - 14.0).max(40.0))
+    } else {
+        0.0
+    };
+    let notes_box_h = if notes.is_some() {
+        (notes_total + 14.0).clamp(44.0, notes_cap.max(44.0))
+    } else {
+        0.0
+    };
+    if notes.is_some() {
+        fixed += notes_box_h;
+    }
+    let panel_h = fixed.min(max_panel_h);
+    let rect = panel_rect(ui, full, 520.0, panel_h);
+    let x = rect.x + 24.0;
+
+    ui.text(
+        tr("x.updates"),
+        x,
+        rect.y + 22.0,
+        20.0,
+        Weight::Bold,
+        theme.text,
+    );
+    let mut y = rect.y + header_h;
+    let mut install_clicked = false;
+    let mut open_url: Option<String> = None;
+    let mut closed = false;
+
+    match &view {
+        UpdateView::Loading => {
+            ui.paragraph(
+                tr("log.loading"),
+                x,
+                y,
+                inner_w,
+                13.0,
+                Weight::Regular,
+                theme.text_dim,
+                20.8,
+                0,
+            );
+        }
+        UpdateView::Error(_) => {
+            ui.paragraph(
+                &error_line,
+                x,
+                y,
+                inner_w,
+                13.0,
+                Weight::Regular,
+                theme.text_dim,
+                20.8,
+                0,
+            );
+        }
+        UpdateView::Latest { latest, url } => {
+            let surface2 = theme.surface.mix(theme.text, 0.05);
+            let gap = 10.0;
+            let box_w = (inner_w - gap) / 2.0;
+            let boxes = [
+                ("update.current", update::current_version().to_string()),
+                ("update.latest", latest.clone()),
+            ];
+            for (index, (label, value)) in boxes.iter().enumerate() {
+                let box_rect = Rect::new(x + index as f32 * (box_w + gap), y, box_w, grid_h);
+                ui.canvas.fill_round_rect(box_rect, 10.0, surface2);
+                ui.canvas
+                    .stroke_round_rect(box_rect.inset(0.5), 10.0, 1.0, theme.border);
+                let label = tr(label).to_uppercase();
+                tracked_text(
+                    ui,
+                    &label,
+                    box_rect.x + 12.0,
+                    box_rect.y + 12.0,
+                    11.0,
+                    Weight::Medium,
+                    theme.text_faint,
+                    0.88,
+                );
+                ui.text_ellipsis(
+                    Rect::new(box_rect.x + 12.0, box_rect.y + 28.0, box_w - 24.0, 22.0),
+                    0.0,
+                    value,
+                    16.0,
+                    Weight::Bold,
+                    theme.text,
+                );
+            }
+            y += grid_h + 16.0;
+            if let Some(layout) = &notes {
+                section_heading(ui, x, y, tr("update.changelog"));
+                y += 22.0 + 6.0;
+                let box_rect = Rect::new(x, y, inner_w, notes_box_h);
+                ui.canvas.fill_round_rect(box_rect, 10.0, surface2);
+                ui.canvas
+                    .stroke_round_rect(box_rect.inset(0.5), 10.0, 1.0, theme.border);
+                let content_h = notes_total + 14.0;
+                let top = ui.begin_scroll(
+                    "updates.notes",
+                    box_rect,
+                    content_h.max(box_rect.h),
+                    &mut state.scroll_notes,
+                );
+                draw_update_notes(
+                    ui,
+                    layout,
+                    x + 14.0,
+                    top + 4.0,
+                    (inner_w - 28.0 - 6.0).max(60.0),
+                    &theme,
+                );
+                ui.end_scroll(box_rect, content_h.max(box_rect.h), state.scroll_notes);
+                y += notes_box_h + 4.0;
+            }
+            if newer && !managed {
+                y += 20.0;
+                let install_label = if installing {
+                    tr("x.updateInstalling")
+                } else {
+                    tr("x.updateInstall")
+                };
+                let install_w = if installing {
+                    text_button_w(ui, install_label, ButtonStyle::Light)
+                } else {
+                    icon_button_w(ui, install_label, ButtonStyle::Light)
+                };
+                let install_rect = Rect::new(x, y, install_w, 32.0);
+                let clicked = if installing {
+                    ui.button_enabled(
+                        "updates.install",
+                        install_rect,
+                        install_label,
+                        ButtonStyle::Light,
+                        false,
+                    )
+                } else {
+                    ui.button_icon_enabled(
+                        "updates.install",
+                        install_rect,
+                        Icon::Download,
+                        install_label,
+                        ButtonStyle::Light,
+                        true,
+                    )
+                };
+                if clicked {
+                    install_clicked = true;
+                }
+                let ext_label = tr("x.updates");
+                let ext_w = icon_button_w(ui, ext_label, ButtonStyle::Secondary);
+                if ui.button_icon(
+                    "updates.release",
+                    Rect::new(install_rect.right() + 8.0, y, ext_w, 32.0),
+                    Icon::External,
+                    ext_label,
+                    ButtonStyle::Secondary,
+                ) {
+                    open_url = Some(url.clone());
+                }
+            } else {
+                y += 16.0;
+                let text = if newer {
+                    tr("update.managed")
+                } else {
+                    tr("update.upToDate")
+                };
+                ui.paragraph(
+                    text,
+                    x,
+                    y,
+                    inner_w,
+                    13.0,
+                    Weight::Regular,
+                    theme.text_dim,
+                    20.8,
+                    0,
+                );
+                y += 21.0 + 20.0;
+                let ext_label = tr("x.updates");
+                let ext_w = icon_button_w(ui, ext_label, ButtonStyle::Secondary);
+                if ui.button_icon(
+                    "updates.release",
+                    Rect::new(x, y, ext_w, 32.0),
+                    Icon::External,
+                    ext_label,
+                    ButtonStyle::Secondary,
+                ) {
+                    open_url = Some(url.clone());
+                }
+            }
+        }
+    }
+
+    let close_label = tr("settings.close");
+    let close_w = text_button_w(ui, close_label, ButtonStyle::Secondary);
+    if ui.button(
+        "updates.close",
+        Rect::new(
+            rect.right() - 24.0 - close_w,
+            rect.bottom() - 24.0 - 36.0,
+            close_w,
+            36.0,
+        ),
+        close_label,
+        ButtonStyle::Secondary,
+    ) {
+        closed = true;
+    }
+
+    if closed {
+        app.modal = None;
+    } else {
+        app.modal = Some(Modal::Updates(state));
+    }
+    if let Some(url) = open_url.filter(|url| !url.trim().is_empty()) {
+        app.open_link(&url);
+    }
+    if install_clicked {
+        app.install_update();
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Gestionnaire Proton + Winetricks (modale Tauri)
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy)]
+enum ProtonAction {
+    Install,
+    Repair,
+    Remove,
+}
+
+struct ProtonRowButton {
+    action: ProtonAction,
+    label: String,
+    icon: Icon,
+    style: ButtonStyle,
+    width: f32,
+}
+
+struct ProtonRowPlan {
+    channel: ChannelStatus,
+    detail: String,
+    buttons: Vec<ProtonRowButton>,
+    text_w: f32,
+    row_h: f32,
+}
+
+fn proton_row_detail(channel: &ChannelStatus) -> String {
+    let broken = channel.installed && channel.broken;
+    let needs_update = channel.installed && channel.needs_update;
+    if broken {
+        tr("proton.broken").to_string()
+    } else if needs_update {
+        tr("proton.needsUpdate").to_string()
+    } else if channel.installed {
+        let mut detail = tr("proton.installed").to_string();
+        if let Some(version) = channel.version.as_deref().filter(|value| !value.is_empty()) {
+            detail.push_str(" · ");
+            detail.push_str(version);
+        }
+        detail.push_str(" · ");
+        detail.push_str(&channel.source);
+        detail
+    } else {
+        tr("proton.notInstalled").to_string()
+    }
+}
+
+fn proton_row_plan(ui: &Ui, channel: &ChannelStatus, inner_w: f32) -> ProtonRowPlan {
+    let broken = channel.installed && channel.broken;
+    let needs_update = channel.installed && channel.needs_update;
+    let specs: Vec<(ProtonAction, &str, Icon, ButtonStyle)> = if broken {
+        vec![
+            (
+                ProtonAction::Repair,
+                tr("proton.repair"),
+                Icon::Refresh,
+                ButtonStyle::Light,
+            ),
+            (
+                ProtonAction::Install,
+                tr("proton.update"),
+                Icon::Download,
+                ButtonStyle::Secondary,
+            ),
+            (
+                ProtonAction::Remove,
+                tr("proton.remove"),
+                Icon::Trash,
+                ButtonStyle::Secondary,
+            ),
+        ]
+    } else if needs_update {
+        vec![
+            (
+                ProtonAction::Install,
+                tr("proton.update"),
+                Icon::Download,
+                ButtonStyle::Light,
+            ),
+            (
+                ProtonAction::Remove,
+                tr("proton.remove"),
+                Icon::Trash,
+                ButtonStyle::Secondary,
+            ),
+        ]
+    } else if channel.installed {
+        vec![
+            (
+                ProtonAction::Install,
+                tr("proton.update"),
+                Icon::Refresh,
+                ButtonStyle::Secondary,
+            ),
+            (
+                ProtonAction::Remove,
+                tr("proton.remove"),
+                Icon::Trash,
+                ButtonStyle::Secondary,
+            ),
+        ]
+    } else {
+        vec![(
+            ProtonAction::Install,
+            tr("proton.install"),
+            Icon::Download,
+            ButtonStyle::Light,
+        )]
+    };
+    let buttons: Vec<ProtonRowButton> = specs
+        .into_iter()
+        .map(|(action, label, icon, style)| ProtonRowButton {
+            action,
+            label: label.to_string(),
+            width: icon_button_w(ui, label, style),
+            icon,
+            style,
+        })
+        .collect();
+    let total_w: f32 = buttons.iter().map(|button| button.width).sum::<f32>()
+        + buttons.len().saturating_sub(1) as f32 * 4.0;
+    let text_w = (inner_w - 24.0 - 10.0 - total_w).max(40.0);
+    let detail = proton_row_detail(channel);
+    let label_h = ui
+        .text
+        .paragraph_height(&channel.label, text_w, 14.0, Weight::Medium, 20.0);
+    let detail_h = ui
+        .text
+        .paragraph_height(&detail, text_w, 11.5, Weight::Regular, 16.0);
+    let row_h = (10.0 + label_h + 2.0 + detail_h + 10.0).max(58.0);
+    ProtonRowPlan {
+        channel: channel.clone(),
+        detail,
+        buttons,
+        text_w,
+        row_h,
+    }
+}
+
+fn draw_proton_modal(ui: &mut Ui, app: &mut App, full: Rect) {
+    let Some(Modal::Proton(state)) = app.modal.take() else {
+        return;
+    };
+    let mut state = *state;
+    let theme = ui.theme.clone();
+    let outer_w = 520.0_f32.min(full.w - 36.0);
+    let inner_w = outer_w - 48.0;
+    let max_panel_h = (full.h * 0.8).min(full.h - 36.0);
+    let surface2 = theme.surface.mix(theme.text, 0.05);
+
+    // Lignes des builds Proton.
+    let channels = app.proton_channels.clone();
+    let plans: Vec<ProtonRowPlan> = channels
+        .iter()
+        .map(|channel| proton_row_plan(ui, channel, inner_w))
+        .collect();
+    let rows_h: f32 = plans.iter().map(|plan| plan.row_h).sum();
+
+    // Ligne de progression (une seule opération à la fois dans Tauri).
+    let busy_any = !app.proton_busy.is_empty();
+    let progress_text = if busy_any {
+        let id = channels
+            .iter()
+            .find(|channel| app.proton_busy.contains(&channel.id))
+            .map(|channel| channel.id.clone())
+            .or_else(|| app.proton_busy.iter().next().cloned());
+        let (stage, percent) = id
+            .as_ref()
+            .and_then(|id| app.proton_progress.get(id))
+            .filter(|progress| !progress.done)
+            .map(|progress| {
+                (
+                    if progress.stage.trim().is_empty() {
+                        tr("proton.installing").to_string()
+                    } else {
+                        progress.stage.clone()
+                    },
+                    progress.percent,
+                )
+            })
+            .unwrap_or_else(|| (tr("proton.installing").to_string(), None));
+        let pct = percent
+            .map(|value| format!(" · {} %", value.round() as i32))
+            .unwrap_or_default();
+        Some(format!("{stage}{pct}"))
+    } else {
+        None
+    };
+    let progress_h = if progress_text.is_some() { 27.0 } else { 0.0 };
+    let error_text = app.proton_error.clone();
+    let error_h = error_text
+        .as_deref()
+        .map(|error| {
+            ui.text
+                .paragraph_height(error, inner_w, 13.0, Weight::Medium, 21.0)
+        })
+        .unwrap_or(0.0);
+    let error_block = if error_text.is_some() {
+        (if progress_text.is_some() { 8.0 } else { 10.0 }) + error_h
+    } else {
+        0.0
+    };
+
+    // Bloc Winetricks.
+    let wt_title = tr("wt.title");
+    let wt_hint = tr("wt.hint");
+    let wt_hint_h = ui
+        .text
+        .paragraph_height(wt_hint, inner_w, 13.0, Weight::Regular, 20.8);
+    let status_line = match &app.winetricks_status {
+        None => String::new(),
+        Some(status) if !status.installed => tr("wt.missing").to_string(),
+        Some(status) => {
+            let path = status.path.as_deref().unwrap_or("");
+            match status.wine.as_deref() {
+                Some(wine) if !wine.is_empty() => format!("{path} · {wine}"),
+                _ => format!("{path} · {}", tr("wt.noWine")),
+            }
+        }
+    };
+    let status_h = if status_line.is_empty() {
+        0.0
+    } else {
+        ui.text
+            .paragraph_height(&status_line, inner_w, 13.0, Weight::Regular, 20.8)
+    };
+    let status_block = if status_line.is_empty() {
+        0.0
+    } else {
+        6.0 + status_h + 10.0
+    };
+    let game_options: Vec<(String, String)> = app
+        .library
+        .games
+        .iter()
+        .map(|game| (game.id.clone(), game.name.clone()))
+        .collect();
+    if !game_options.is_empty() && !game_options.iter().any(|(id, _)| *id == state.game_id) {
+        state.game_id = game_options[0].0.clone();
+    }
+    let wt_installed = matches!(&app.winetricks_status, Some(status) if status.installed);
+    let run_enabled = wt_installed && !game_options.is_empty() && !state.winetricks_busy;
+
+    let chip_h = 30.0;
+    let chip_gap = 6.0;
+    let mut chip_positions: Vec<(usize, f32, f32, f32)> = Vec::new();
+    let mut chip_x = 0.0_f32;
+    let mut chip_row = 0usize;
+    for (index, verb) in WINETRICKS_VERBS.iter().enumerate() {
+        let width = (ui.measure(verb, 12.0, Weight::Bold) + 24.0).ceil();
+        if chip_x > 0.0 && chip_x + width > inner_w {
+            chip_x = 0.0;
+            chip_row += 1;
+        }
+        chip_positions.push((index, chip_x, chip_row as f32 * (chip_h + chip_gap), width));
+        chip_x += width + chip_gap;
+    }
+    let chip_rows = chip_row + 1;
+    let chips_h =
+        10.0 + chip_rows as f32 * chip_h + chip_rows.saturating_sub(1) as f32 * chip_gap + 10.0;
+
+    let log_text = if state.winetricks_busy {
+        tr("wt.running").to_string()
+    } else {
+        match &state.winetricks_out {
+            Some(Ok(out)) => {
+                let trimmed = out.trim_end();
+                if trimmed.trim().is_empty() {
+                    tr("wt.done").to_string()
+                } else {
+                    trimmed.to_string()
+                }
+            }
+            Some(Err(error)) => error.clone(),
+            None => tr("wt.logEmpty").to_string(),
+        }
+    };
+    let log_text_w = (inner_w - 28.0 - 8.0).max(60.0);
+    let log_content_h = ui
+        .text
+        .paragraph_height(&log_text, log_text_w, 12.0, Weight::Mono, 18.0);
+    let log_box_h = (log_content_h + 24.0).clamp(42.0, 260.0);
+
+    let wt_h = 19.0
+        + 18.0
+        + 6.0
+        + wt_hint_h
+        + 10.0
+        + status_block
+        + 38.0
+        + chips_h
+        + 20.0
+        + 32.0
+        + 12.0
+        + log_box_h;
+    let desc = tr("proton.hint");
+    let desc_h = ui
+        .text
+        .paragraph_height(desc, inner_w, 13.0, Weight::Regular, 20.8);
+    let header_h = 24.0 + 26.0 + 16.0 + desc_h + 8.0;
+    let content_h = rows_h + progress_h + error_block + 24.0 + wt_h;
+    let footer_h = 20.0 + 36.0 + 24.0;
+    let natural_h = header_h + content_h + footer_h;
+    let panel_h = natural_h.min(max_panel_h);
+    let rect = panel_rect(ui, full, 520.0, panel_h);
+    let x = rect.x + 24.0;
+
+    icon(
+        ui,
+        Rect::new(x, rect.y + 27.0, 18.0, 18.0),
+        Icon::Wine,
+        theme.text,
+    );
+    ui.text(
+        tr("proton.title"),
+        x + 26.0,
+        rect.y + 22.0,
+        20.0,
+        Weight::Bold,
+        theme.text,
+    );
+    ui.paragraph(
+        desc,
+        x,
+        rect.y + 24.0 + 26.0 + 16.0,
+        inner_w,
+        13.0,
+        Weight::Regular,
+        theme.text_dim,
+        20.8,
+        0,
+    );
+
+    let body_top = rect.y + header_h;
+    let body_h = (rect.bottom() - footer_h - body_top).max(40.0);
+    let body_rect = Rect::new(x, body_top, inner_w, body_h);
+    let scroll_top = ui.begin_scroll("proton.modal.body", body_rect, content_h, &mut state.scroll);
+
+    let mut y = scroll_top;
+    let mut install_channel: Option<String> = None;
+    let mut repair_channel: Option<String> = None;
+    let mut remove_request: Option<(String, String)> = None;
+    for plan in &plans {
+        let row_rect = Rect::new(x, y, inner_w, plan.row_h);
+        ui.canvas.fill_round_rect(row_rect, 12.0, surface2);
+        ui.canvas
+            .stroke_round_rect(row_rect.inset(0.5), 12.0, 1.0, theme.border);
+        let label_h =
+            ui.text
+                .paragraph_height(&plan.channel.label, plan.text_w, 14.0, Weight::Medium, 20.0);
+        ui.paragraph(
+            &plan.channel.label,
+            row_rect.x + 12.0,
+            row_rect.y + 10.0,
+            plan.text_w,
+            14.0,
+            Weight::Medium,
+            theme.text,
+            20.0,
+            0,
+        );
+        ui.paragraph(
+            &plan.detail,
+            row_rect.x + 12.0,
+            row_rect.y + 10.0 + label_h + 2.0,
+            plan.text_w,
+            11.5,
+            Weight::Regular,
+            theme.text_faint,
+            16.0,
+            0,
+        );
+        let total_w: f32 = plan.buttons.iter().map(|button| button.width).sum::<f32>()
+            + plan.buttons.len().saturating_sub(1) as f32 * 4.0;
+        let mut bx = row_rect.right() - 12.0 - total_w;
+        let by = row_rect.center_y() - 15.0;
+        for (index, button) in plan.buttons.iter().enumerate() {
+            let button_rect = Rect::new(bx, by, button.width, 30.0);
+            let clicked = ui.button_icon(
+                &format!("proton.modal.{}.{}", plan.channel.id, index),
+                button_rect,
+                button.icon,
+                &button.label,
+                button.style,
+            );
+            if clicked && !busy_any {
+                match button.action {
+                    ProtonAction::Install => install_channel = Some(plan.channel.id.clone()),
+                    ProtonAction::Repair => repair_channel = Some(plan.channel.id.clone()),
+                    ProtonAction::Remove => {
+                        remove_request = Some((plan.channel.id.clone(), plan.channel.label.clone()))
+                    }
+                }
+            }
+            bx += button.width + 4.0;
+        }
+        y += plan.row_h;
+    }
+    if let Some(text) = &progress_text {
+        ui.paragraph(
+            text,
+            x,
+            y + 6.0,
+            inner_w,
+            13.0,
+            Weight::Regular,
+            theme.text_faint,
+            21.0,
+            0,
+        );
+        y += progress_h;
+    }
+    if let Some(error) = &error_text {
+        y += if progress_text.is_some() { 8.0 } else { 10.0 };
+        ui.paragraph(
+            error,
+            x,
+            y,
+            inner_w,
+            13.0,
+            Weight::Medium,
+            theme.text,
+            21.0,
+            0,
+        );
+        y += error_h;
+    }
+    y += 24.0;
+
+    // Bloc Winetricks.
+    let wt_top = y;
+    ui.canvas
+        .line(x, wt_top, x + inner_w, wt_top, 1.0, theme.border);
+    let mut wy = wt_top + 19.0;
+    section_heading(ui, x, wy, wt_title);
+    wy += 18.0;
+    wy += 6.0;
+    ui.paragraph(
+        wt_hint,
+        x,
+        wy,
+        inner_w,
+        13.0,
+        Weight::Regular,
+        theme.text_faint,
+        20.8,
+        0,
+    );
+    wy += wt_hint_h + 10.0;
+    if !status_line.is_empty() {
+        wy += 6.0;
+        ui.paragraph(
+            &status_line,
+            x,
+            wy,
+            inner_w,
+            13.0,
+            Weight::Regular,
+            theme.text_faint,
+            20.8,
+            0,
+        );
+        wy += status_h + 10.0;
+    }
+    let half = (inner_w - 8.0) / 2.0;
+    let select_rect = Rect::new(x, wy, half, 38.0);
+    let input_rect = Rect::new(x + half + 8.0, wy, half, 38.0);
+    let select_options = if game_options.is_empty() {
+        vec![(String::new(), tr("wt.noGame").to_string())]
+    } else {
+        game_options.clone()
+    };
+    if let Some(chosen) = ui.select(
+        "proton.wt.game",
+        select_rect,
+        &state.game_id,
+        &select_options,
+    ) {
+        state.game_id = chosen;
+    }
+    ui.field(
+        "proton.wt.custom",
+        input_rect,
+        &mut state.custom_verbs,
+        tr("wt.custom"),
+    );
+    wy += 38.0 + 10.0;
+    for (index, dx, dy, width) in &chip_positions {
+        let chip_rect = Rect::new(x + *dx, wy + *dy, *width, chip_h);
+        let selected = state.verbs[*index];
+        let hovered = ui.hovered(chip_rect);
+        let bg = if selected {
+            surface2.mix(theme.accent, 0.22)
+        } else {
+            surface2
+        };
+        let border = if selected {
+            theme.accent
+        } else if hovered {
+            theme.text_faint
+        } else {
+            theme.border
+        };
+        let fg = if hovered || selected {
+            theme.text
+        } else {
+            theme.text_dim
+        };
+        ui.canvas.fill_round_rect(chip_rect, 15.0, bg);
+        ui.canvas
+            .stroke_round_rect(chip_rect.inset(0.5), 15.0, 1.0, border);
+        ui.text_mid(chip_rect, WINETRICKS_VERBS[*index], 12.0, Weight::Bold, fg);
+        if ui.click_region(&format!("proton.wt.verb.{index}"), chip_rect) {
+            state.verbs[*index] = !selected;
+        }
+    }
+    wy += chips_h;
+    wy += 20.0;
+    let run_label = tr("wt.run");
+    let run_w = icon_button_w(ui, run_label, ButtonStyle::Light);
+    let run_clicked = ui.button_icon_enabled(
+        "proton.wt.run",
+        Rect::new(x, wy, run_w, 32.0),
+        Icon::Play,
+        run_label,
+        ButtonStyle::Light,
+        run_enabled,
+    );
+    wy += 32.0 + 12.0;
+    let log_rect = Rect::new(x, wy, inner_w, log_box_h);
+    ui.canvas.fill_round_rect(log_rect, 12.0, theme.surface);
+    let log_top = ui.begin_scroll(
+        "proton.wt.log",
+        log_rect,
+        (log_content_h + 24.0).max(log_rect.h),
+        &mut state.log_scroll,
+    );
+    ui.paragraph(
+        &log_text,
+        x + 14.0,
+        log_top + 12.0,
+        log_text_w,
+        12.0,
+        Weight::Mono,
+        theme.text_dim,
+        18.0,
+        0,
+    );
+    ui.end_scroll(
+        log_rect,
+        (log_content_h + 24.0).max(log_rect.h),
+        state.log_scroll,
+    );
+    wy += log_box_h;
+    let _ = wy;
+    ui.end_scroll(body_rect, content_h, state.scroll);
+
+    let close_label = tr("x.close");
+    let close_w = text_button_w(ui, close_label, ButtonStyle::Secondary);
+    let mut closed = ui.button(
+        "proton.close",
+        Rect::new(
+            rect.right() - 24.0 - close_w,
+            rect.bottom() - 24.0 - 36.0,
+            close_w,
+            36.0,
+        ),
+        close_label,
+        ButtonStyle::Secondary,
+    );
+    if ui.key_pressed(Key::Escape) && !ui.popup_open() {
+        closed = true;
+    }
+    if closed {
+        app.modal = None;
+    } else if let Some((channel, label)) = remove_request {
+        app.return_modal = Some(Box::new(Modal::Proton(Box::new(state))));
+        app.request_confirm(ConfirmState {
+            title: tr("proton.remove").to_string(),
+            body: tr("proton.removeConfirm").to_string(),
+            confirm_label: tr("proton.remove").to_string(),
+            danger: true,
+            action: ConfirmAction::ProtonRemove { channel, label },
+        });
+    } else {
+        app.modal = Some(Modal::Proton(Box::new(state)));
+    }
+    if let Some(channel) = install_channel {
+        if app.demo {
+            app.toast(tr("toast.demoDisabled"), false);
+        } else if app.proton_busy.insert(channel.clone()) {
+            app.proton_error = None;
+            app.proton_progress.insert(
+                channel.clone(),
+                InstallProgress {
+                    channel: channel.clone(),
+                    stage: tr("proton.installing").to_string(),
+                    percent: Some(0.0),
+                    done: false,
+                    error: None,
+                },
+            );
+            app.toast(tr("proton.installing"), false);
+            app.jobs.proton_install(channel);
+        }
+    }
+    if let Some(channel) = repair_channel {
+        if app.demo {
+            app.toast(tr("toast.demoDisabled"), false);
+        } else if app.proton_busy.insert(channel.clone()) {
+            app.proton_error = None;
+            app.proton_progress.insert(
+                channel.clone(),
+                InstallProgress {
+                    channel: channel.clone(),
+                    stage: tr("proton.repairing").to_string(),
+                    percent: None,
+                    done: false,
+                    error: None,
+                },
+            );
+            app.jobs.proton_repair(channel);
+        }
+    }
+    if run_clicked {
+        app.run_winetricks_modal();
     }
 }
 

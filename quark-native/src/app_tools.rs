@@ -3,7 +3,8 @@
 
 use crate::app::{
     App, ConfirmAction, ConfirmState, ExportKind, ExportPathState, InstallerState, Modal,
-    PickPurpose, PickTarget, ProfileImportState, ScanState, SiteSearchState,
+    PickPurpose, PickTarget, ProfileImportState, ProtonModalState, ScanState, SiteSearchState,
+    WINETRICKS_VERBS,
 };
 use crate::extra_catalog::{self, CatalogEvent, RecompPhase, SiteHit};
 use crate::extra_maintenance::{self, MaintenanceEvent};
@@ -20,40 +21,69 @@ impl App {
     // Entretien, santé, dépendances
     // -----------------------------------------------------------------------
 
-    pub fn detect_game_dlls(&mut self, game_id: &str) {
-        let Some(game) = self.library.get(game_id).cloned() else {
-            return;
-        };
-        if let Some(detail) = self.detail.as_mut()
-            && detail.game_id == game_id
-        {
-            detail.dlls_loading = true;
-            detail.dlls = None;
-        }
-        let folder = game.dll_source.clone();
-        self.jobs
-            .detect_game_dlls(game_id.to_string(), game, folder);
+    /// Ouvre le gestionnaire Proton (modale) et relance les statuts.
+    pub fn open_proton_modal(&mut self) {
+        let game_id = self
+            .library
+            .games
+            .iter()
+            .map(|game| game.id.clone())
+            .find(|id| !id.is_empty())
+            .unwrap_or_default();
+        self.proton_error = None;
+        self.proton_loaded = false;
+        self.jobs.proton_status();
+        self.winetricks_status = None;
+        self.winetricks_status_loading = true;
+        self.jobs.winetricks_status();
+        self.modal = Some(Modal::Proton(Box::new(ProtonModalState {
+            game_id,
+            ..Default::default()
+        })));
     }
 
-    pub fn run_winetricks_game(&mut self, game_id: &str, verb: &str) {
-        let Some(game) = self.library.get(game_id).cloned() else {
+    /// Lance Winetricks depuis la modale Proton avec le jeu et les verbes choisis.
+    pub fn run_winetricks_modal(&mut self) {
+        let Some(Modal::Proton(state)) = self.modal.as_ref() else {
             return;
         };
-        if let Some(detail) = self.detail.as_mut()
-            && detail.game_id == game_id
-        {
-            if detail.winetricks_busy {
-                return;
-            }
-            detail.winetricks_busy = true;
-            detail.winetricks_out = None;
+        if state.winetricks_busy {
+            return;
         }
-        self.jobs.winetricks_run(
-            game_id.to_string(),
-            game,
-            self.library.settings.clone(),
-            vec![verb.to_string()],
+        let game_id = state.game_id.clone();
+        let custom = state.custom_verbs.clone();
+        let mut verbs: Vec<String> = WINETRICKS_VERBS
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| state.verbs[*index])
+            .map(|(_, verb)| verb.to_string())
+            .collect();
+        if game_id.is_empty() {
+            self.toast(tr("wt.noGame"), true);
+            return;
+        }
+        verbs.extend(
+            custom
+                .split(|ch: char| ch.is_whitespace() || ch == ',')
+                .map(str::trim)
+                .filter(|verb| !verb.is_empty())
+                .map(str::to_string),
         );
+        if verbs.is_empty() {
+            self.toast(tr("wt.chooseVerbs"), true);
+            return;
+        }
+        let Some(game) = self.library.get(&game_id).cloned() else {
+            self.toast(tr("wt.noGame"), true);
+            return;
+        };
+        if let Some(Modal::Proton(state)) = self.modal.as_mut() {
+            state.winetricks_busy = true;
+            state.winetricks_out = None;
+            state.log_scroll = 0.0;
+        }
+        self.jobs
+            .winetricks_run(game_id, game, self.library.settings.clone(), verbs);
     }
 
     pub fn ensure_maintenance(&mut self) {
@@ -864,33 +894,32 @@ impl App {
                 }
             }
             MaintenanceEvent::Dlls { game_id, result } => {
-                let mut handled = false;
                 if let Some(Modal::Edit(form)) = self.modal.as_mut()
                     && form.game_id == game_id
                     && form.dlls_loading
                 {
                     form.dlls_loading = false;
-                    form.dlls = Some(result.clone());
-                    handled = true;
-                }
-                if !handled
-                    && let Some(detail) = self.detail.as_mut()
-                    && detail.game_id == game_id
-                {
-                    detail.dlls_loading = false;
-                    detail.dlls = Some(result);
+                    form.dlls = Some(result);
                 }
             }
             MaintenanceEvent::WinetricksStatus(status) => {
                 self.winetricks_status_loading = false;
                 self.winetricks_status = Some(status);
             }
-            MaintenanceEvent::WinetricksRun { game_id, result } => {
-                if let Some(detail) = self.detail.as_mut()
-                    && detail.game_id == game_id
+            MaintenanceEvent::WinetricksRun { game_id: _, result } => {
+                let mut modal_result = None;
+                if let Some(Modal::Proton(state)) = self.modal.as_mut()
+                    && state.winetricks_busy
                 {
-                    detail.winetricks_busy = false;
-                    detail.winetricks_out = Some(result);
+                    state.winetricks_busy = false;
+                    state.winetricks_out = Some(result.clone());
+                    modal_result = Some(result);
+                }
+                if let Some(result) = modal_result {
+                    match result {
+                        Ok(_) => self.toast(tr("wt.done"), false),
+                        Err(error) => self.toast(format!("{} : {error}", tr("toast.error")), true),
+                    }
                 }
             }
             MaintenanceEvent::DoctorSaved { path, result } => match result {
