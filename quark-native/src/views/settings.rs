@@ -6,6 +6,7 @@ use super::icon;
 use crate::app::{
     App, PickPurpose, PickTarget, SettingsTab, copy_text, detail_tab_label_key, human_secs,
 };
+use crate::extra_maintenance::HealthIssue;
 use crate::gfx::{Color, Rect};
 use crate::i18n::{code, from_code, languages, tf, tr};
 use crate::icons::Icon;
@@ -5318,6 +5319,94 @@ fn process_rss_kb() -> u64 {
     0
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HealthFix {
+    OpenConfig,
+    OpenData,
+    PickSaveRoot,
+    InstallGogdl,
+    InstallLudusavi,
+    OpenProton,
+    OpenDisk,
+}
+
+impl HealthFix {
+    fn from_id(id: &str) -> Option<Self> {
+        match id {
+            "open-config" => Some(Self::OpenConfig),
+            "open-data" => Some(Self::OpenData),
+            "pick-save-root" => Some(Self::PickSaveRoot),
+            "install-gogdl" => Some(Self::InstallGogdl),
+            "install-ludusavi" => Some(Self::InstallLudusavi),
+            "open-proton" => Some(Self::OpenProton),
+            "open-disk" => Some(Self::OpenDisk),
+            _ => None,
+        }
+    }
+
+    fn tool(self) -> Option<ManagedToolId> {
+        match self {
+            Self::InstallGogdl => Some(ManagedToolId::Gogdl),
+            Self::InstallLudusavi => Some(ManagedToolId::Ludusavi),
+            _ => None,
+        }
+    }
+}
+
+const HEALTH_FIX_H: f32 = 28.0;
+
+fn health_severity_label(severity: &str) -> &'static str {
+    match severity {
+        "critical" => tr("health.severity.critical"),
+        "warning" => tr("health.severity.warning"),
+        _ => tr("health.severity.info"),
+    }
+}
+
+fn health_severity_color(theme: &Theme, severity: &str) -> Color {
+    match severity {
+        "critical" => theme.danger,
+        "warning" => theme.warning,
+        _ => theme.accent,
+    }
+}
+
+/// Titre et description localisés d'un point du bilan de santé, comme
+/// `healthIssueCopy` dans Tauri. Un code inconnu tombe sur un texte générique.
+fn health_issue_copy(code: &str) -> (&'static str, &'static str) {
+    let suffix = match code {
+        "config_unreadable" | "config_readonly" | "data_readonly" | "save_root_missing"
+        | "save_root_unset" | "gogdl_missing" | "ludusavi_missing" | "proton_missing"
+        | "no_proton" | "orphan_prefixes" => code,
+        _ => "default",
+    };
+    (
+        tr(&format!("health.issue.{suffix}.title")),
+        tr(&format!("health.issue.{suffix}.body")),
+    )
+}
+
+fn health_issue_h(ui: &Ui, issue: &HealthIssue, w: f32) -> f32 {
+    let text_w = (inner_w(w) - 24.0).max(60.0);
+    let (_, body) = health_issue_copy(&issue.code);
+    let mut h = 22.0;
+    if !body.trim().is_empty() {
+        h += 3.0
+            + ui.text
+                .paragraph_height(body, text_w, SMALL_SIZE, Weight::Regular, SMALL_LH);
+    }
+    let detail = issue.detail.trim();
+    if !detail.is_empty() {
+        h += 4.0
+            + ui.text
+                .paragraph_height(detail, text_w, 11.5, Weight::Regular, 16.5);
+    }
+    if issue.fix.as_deref().and_then(HealthFix::from_id).is_some() {
+        h += 8.0 + HEALTH_FIX_H;
+    }
+    h + 14.0
+}
+
 fn about_health_h(ui: &Ui, app: &App, w: f32) -> f32 {
     let mut h = header_h(ui, w, tr("settings.healthHint"));
     if app.health_loading {
@@ -5327,11 +5416,7 @@ fn about_health_h(ui: &Ui, app: &App, w: f32) -> f32 {
             h += 24.0;
         } else {
             for issue in &report.issues {
-                h += 22.0 + small_h(ui, &issue.detail, inner_w(w) - 24.0);
-                if !issue.fix.as_deref().unwrap_or("").trim().is_empty() {
-                    h += 18.0;
-                }
-                h += 10.0;
+                h += health_issue_h(ui, issue, w);
             }
         }
     } else {
@@ -5340,7 +5425,13 @@ fn about_health_h(ui: &Ui, app: &App, w: f32) -> f32 {
     h + 12.0 + SMALL_BTN_H + CPB
 }
 
-fn card_about_health(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 {
+fn card_about_health(
+    ui: &mut Ui,
+    app: &mut App,
+    x: f32,
+    y: f32,
+    w: f32,
+) -> (f32, Option<(HealthFix, String)>) {
     let theme = ui.theme.clone();
     let h = about_health_h(ui, app, w);
     card_bg(ui, x, y, w, h);
@@ -5352,6 +5443,7 @@ fn card_about_health(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 
         tr("settings.health"),
         tr("settings.healthHint"),
     );
+    let mut chosen: Option<(HealthFix, String)> = None;
     if app.health_loading {
         ui.spinner(Rect::new(x + CPX, ry + 4.0, 18.0, 18.0), theme.accent);
         ui.text_left(
@@ -5381,43 +5473,79 @@ fn card_about_health(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 
             );
             ry += 24.0;
         } else {
-            for issue in &report.issues {
-                let color = if issue.severity == "warning" {
-                    theme.warning
-                } else {
-                    theme.danger
-                };
-                icon(
-                    ui,
-                    Rect::new(x + CPX, ry + 3.0, 16.0, 16.0),
-                    Icon::Warning,
-                    color,
-                );
-                let detail_h = small_h(ui, &issue.detail, inner_w(w) - 24.0);
-                ui.paragraph(
-                    &issue.detail,
-                    x + CPX + 24.0,
-                    ry,
-                    inner_w(w) - 24.0,
-                    12.5,
-                    Weight::Medium,
+            let text_w = (inner_w(w) - 24.0).max(60.0);
+            let count = report.issues.len();
+            for (index, issue) in report.issues.iter().enumerate() {
+                let (title, body) = health_issue_copy(&issue.code);
+                let color = health_severity_color(&theme, &issue.severity);
+                let tag = health_severity_label(&issue.severity);
+                let tag_w = ui.badge(x + CPX, ry, tag, color, color.alpha(36));
+                ui.text_ellipsis(
+                    Rect::new(
+                        x + CPX + tag_w + 8.0,
+                        ry,
+                        (inner_w(w) - tag_w - 8.0).max(40.0),
+                        22.0,
+                    ),
+                    0.0,
+                    title,
+                    13.0,
+                    Weight::Bold,
                     theme.text,
-                    17.0,
-                    0,
                 );
-                ry += detail_h.max(22.0);
-                if let Some(fix) = issue.fix.as_deref().filter(|fix| !fix.trim().is_empty()) {
-                    ui.text_ellipsis(
-                        Rect::new(x + CPX + 24.0, ry, inner_w(w) - 24.0, 18.0),
-                        0.0,
-                        fix,
+                ry += 22.0;
+                if !body.trim().is_empty() {
+                    ry += 3.0;
+                    ry += ui.paragraph(
+                        body,
+                        x + CPX + 24.0,
+                        ry,
+                        text_w,
+                        SMALL_SIZE,
+                        Weight::Regular,
+                        theme.text_dim,
+                        SMALL_LH,
+                        0,
+                    );
+                }
+                let detail = issue.detail.trim();
+                if !detail.is_empty() {
+                    ry += 4.0;
+                    ry += ui.paragraph(
+                        detail,
+                        x + CPX + 24.0,
+                        ry,
+                        text_w,
                         11.5,
                         Weight::Regular,
                         theme.text_faint,
+                        16.5,
+                        0,
                     );
-                    ry += 18.0;
                 }
-                ry += 10.0;
+                if let Some(fix_id) = issue.fix.as_deref()
+                    && let Some(fix) = HealthFix::from_id(fix_id)
+                {
+                    ry += 8.0;
+                    let label = tr(&format!("health.fix.{fix_id}"));
+                    let bw = button_w(ui, label, ButtonStyle::Secondary, None);
+                    let busy = fix.tool().is_some_and(|tool| app.tool_busy.contains(&tool));
+                    if ui.button_enabled(
+                        &format!("health.fix.{index}"),
+                        Rect::new(x + CPX + 24.0, ry, bw, HEALTH_FIX_H),
+                        label,
+                        ButtonStyle::Secondary,
+                        !busy,
+                    ) {
+                        chosen = Some((fix, issue.detail.clone()));
+                    }
+                    ry += HEALTH_FIX_H;
+                }
+                ry += 14.0;
+                if index + 1 < count {
+                    ui.canvas
+                        .line(x + CPX, ry - 7.5, x + w - CPX, ry - 7.5, 1.0, theme.border);
+                }
             }
         }
     } else {
@@ -5442,7 +5570,7 @@ fn card_about_health(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 
     ) {
         app.run_health_check();
     }
-    h
+    (h, chosen)
 }
 
 fn about_sysdeps_h(ui: &Ui, app: &App, w: f32) -> f32 {
@@ -5651,7 +5779,8 @@ fn tab_about(ui: &mut Ui, app: &mut App, area: Rect) {
     }
 
     // Bilan de santé.
-    y += card_about_health(ui, app, x, y, w) + CARD_GAP;
+    let (health_h, health_fix) = card_about_health(ui, app, x, y, w);
+    y += health_h + CARD_GAP;
 
     // Dépendances système.
     y += card_about_sysdeps(ui, app, x, y, w) + CARD_GAP;
@@ -5762,6 +5891,37 @@ fn tab_about(ui: &mut Ui, app: &mut App, area: Rect) {
     }
     if export_report {
         app.export_doctor_report();
+    }
+    if let Some((fix, _detail)) = health_fix {
+        match fix {
+            HealthFix::OpenConfig => {
+                // Comme Tauri (`app.data.configPath`) : le détail peut être un
+                // message d'erreur quand la configuration est illisible.
+                app.open_folder(&config::config_dir());
+            }
+            HealthFix::OpenData => {
+                app.open_folder(&config::data_dir());
+            }
+            HealthFix::PickSaveRoot => {
+                let start = app
+                    .library
+                    .settings
+                    .save_root
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|root| !root.is_empty())
+                    .map(|root| std::path::PathBuf::from(config::expand_tilde(root)))
+                    .filter(|path| path.is_dir());
+                app.open_pick_file(PickPurpose::Folder(PickTarget::SettingsSaveRoot), start);
+            }
+            HealthFix::InstallGogdl => app.install_tool(ManagedToolId::Gogdl),
+            HealthFix::InstallLudusavi => app.install_tool(ManagedToolId::Ludusavi),
+            HealthFix::OpenProton => app.open_proton_modal(),
+            HealthFix::OpenDisk => {
+                app.set_settings_tab(SettingsTab::Disk);
+                app.rescan_disk();
+            }
+        }
     }
     if let Some(text) = copy_report {
         if copy_text(&text) {

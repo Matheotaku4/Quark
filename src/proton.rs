@@ -591,6 +591,137 @@ fn apply_wine_sync(env: &mut Vec<(String, String)>, sync: WineSync) {
 }
 
 /// Détermine le mode de lancement effectif et construit la commande.
+/// Réduit une clé ou un nom de runtime à ses lettres et chiffres en minuscules
+/// (« Proton-CachyOS Latest » → « protoncachyoslatest »).
+fn key_fold(value: &str) -> String {
+    value
+        .chars()
+        .filter(|ch| ch.is_alphanumeric())
+        .flat_map(|ch| ch.to_lowercase())
+        .collect()
+}
+
+/// Retrouve un runtime Proton à partir d'une clé de configuration.
+///
+/// La clé exacte (identifiant géré `proton`, `experimental`, `cachyos`, `ge`)
+/// est prioritaire. Les clés héritées de l'interface Tauri, qui enregistrait
+/// le nom du dossier (`Proton - Experimental`, `Proton-CachyOS Latest`,
+/// `GE-Proton9-20`, `cachyos`…), sont reconnues par le nom, la famille ou la
+/// version du runtime détecté.
+pub fn resolve_runtime<'a>(key: &str, runtimes: &'a [ProtonRuntime]) -> Option<&'a ProtonRuntime> {
+    let key = key.trim();
+    if key.is_empty() {
+        return None;
+    }
+    if let Some(exact) = runtimes
+        .iter()
+        .find(|runtime| runtime.key.eq_ignore_ascii_case(key))
+    {
+        return Some(exact);
+    }
+    // 1. Famille connue (identifiants gérés) : « Proton - Experimental »,
+    //    « Proton-CachyOS Latest », « GE-Proton9-20 », « cachyos »…
+    let lower = key.to_lowercase();
+    let family = if lower.contains("cachy") {
+        Some("cachyos")
+    } else if lower.contains("experimental") {
+        Some("experimental")
+    } else if lower == "ge"
+        || lower.starts_with("ge-proton")
+        || lower.starts_with("ge_proton")
+        || lower.starts_with("geproton")
+        || lower.contains("ge-proton")
+        || lower.contains("ge_proton")
+        || lower.starts_with("proton-ge")
+        || lower.starts_with("proton_ge")
+    {
+        Some("ge")
+    } else if lower == "proton" || lower == "proton-stable" || lower == "proton stable" {
+        Some("proton")
+    } else {
+        None
+    };
+    if let Some(id) = family {
+        // Une famille reconnue ne se rabat jamais sur un autre Proton : sans
+        // runtime de cette famille, la clé reste introuvable.
+        return runtimes.iter().find(|runtime| {
+            runtime.kind == RuntimeKind::Proton
+                && runtime.has_proton_script
+                && runtime.key.eq_ignore_ascii_case(id)
+        });
+    }
+    // 2. Nom du runtime contenu dans la clé (« Proton 9.0-4 » → Proton), du
+    //    plus long au plus court pour préférer « Proton Experimental ».
+    let folded = key_fold(key);
+    let mut by_name: Vec<&ProtonRuntime> = runtimes
+        .iter()
+        .filter(|runtime| runtime.kind == RuntimeKind::Proton && runtime.has_proton_script)
+        .filter(|runtime| {
+            let name = key_fold(&runtime.name);
+            !name.is_empty() && folded.contains(&name)
+        })
+        .collect();
+    by_name.sort_by_key(|runtime| std::cmp::Reverse(key_fold(&runtime.name).len()));
+    if let Some(found) = by_name.first() {
+        return Some(found);
+    }
+    // 3. Version exacte (« 9.0-4 », « 10.0-2 »…).
+    runtimes.iter().find(|runtime| {
+        runtime.kind == RuntimeKind::Proton
+            && runtime.has_proton_script
+            && runtime
+                .version
+                .as_deref()
+                .is_some_and(|version| version.eq_ignore_ascii_case(key))
+    })
+}
+
+/// Clé canonique à enregistrer pour un runtime : identifiant du runtime
+/// détecté qui correspond, sinon la clé nettoyée telle quelle.
+pub fn normalize_runtime_key(key: &str, runtimes: &[ProtonRuntime]) -> String {
+    resolve_runtime(key, runtimes)
+        .map(|runtime| runtime.key.clone())
+        .unwrap_or_else(|| key.trim().to_string())
+}
+
+/// Migre les clés Proton héritées de la configuration (défaut global, jeux et
+/// profils de lancement) vers les identifiants des runtimes détectés. Renvoie
+/// vrai si une clé a changé.
+pub fn migrate_proton_keys(
+    settings: &mut Settings,
+    games: &mut [Game],
+    profiles: &mut [crate::config::LaunchProfile],
+    runtimes: &[ProtonRuntime],
+) -> bool {
+    let mut changed = false;
+    if let Some(key) = settings.default_proton.as_deref() {
+        let next = normalize_runtime_key(key, runtimes);
+        if next != key {
+            settings.default_proton = Some(next);
+            changed = true;
+        }
+    }
+    for game in games {
+        if let ProtonMode::Runtime(key) = &game.proton {
+            let next = normalize_runtime_key(key, runtimes);
+            if &next != key {
+                game.proton = ProtonMode::Runtime(next);
+                changed = true;
+            }
+        }
+    }
+    for profile in profiles {
+        if let Some(key) = profile.proton.as_deref() {
+            let next = normalize_runtime_key(key, runtimes);
+            if next != key {
+                profile.proton = Some(next);
+                changed = true;
+            }
+        }
+    }
+    changed
+}
+
 pub fn resolve(
     game: &Game,
     settings: &Settings,
@@ -633,9 +764,8 @@ fn umu_runtime(
     let launchable =
         |runtime: &ProtonRuntime| runtime.kind == RuntimeKind::Proton && runtime.has_proton_script;
     let by_key = |key: &str| {
-        runtimes
-            .iter()
-            .find(|runtime| runtime.key == key && launchable(runtime))
+        resolve_runtime(key, runtimes)
+            .filter(|runtime| launchable(runtime))
             .cloned()
     };
     match &game.proton {
@@ -807,7 +937,7 @@ fn resolve_with_extra(
         umu_runtime(game, settings, runtimes, &mut warnings)
     } else {
         Some(match &game.proton {
-            ProtonMode::Runtime(key) => match runtimes.iter().find(|r| &r.key == key).cloned() {
+            ProtonMode::Runtime(key) => match resolve_runtime(key, runtimes).cloned() {
                 Some(runtime) => runtime,
                 None => {
                     // Un runtime choisi puis supprimé ou renommé par Steam ne doit
@@ -815,8 +945,8 @@ fn resolve_with_extra(
                     // disponible et on explique le changement.
                     let fallback = settings
                         .default_proton
-                        .as_ref()
-                        .and_then(|k| runtimes.iter().find(|r| &r.key == k).cloned())
+                        .as_deref()
+                        .and_then(|k| resolve_runtime(k, runtimes).cloned())
                         .filter(|r| r.kind == RuntimeKind::Proton)
                         .or_else(|| suggested_default(runtimes).cloned())
                         .ok_or_else(|| {
@@ -834,8 +964,8 @@ fn resolve_with_extra(
             _ => {
                 let chosen = settings
                     .default_proton
-                    .as_ref()
-                    .and_then(|k| runtimes.iter().find(|r| &r.key == k).cloned());
+                    .as_deref()
+                    .and_then(|k| resolve_runtime(k, runtimes).cloned());
                 chosen
                     .or_else(|| suggested_default(runtimes).cloned())
                     .ok_or_else(|| {
@@ -1874,6 +2004,135 @@ mod tests {
             ["PROTON_LOG", "WINEDEBUG"]
         );
     }
+    fn runtime_gere(root: &Path, key: &str, name: &str, version: Option<&str>) -> ProtonRuntime {
+        let dir = root.join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("proton");
+        std::fs::write(&script, "#!/bin/sh\n").unwrap();
+        ProtonRuntime {
+            key: key.to_string(),
+            name: name.to_string(),
+            version: version.map(str::to_string),
+            path: script,
+            steam_root: root.to_path_buf(),
+            kind: RuntimeKind::Proton,
+            has_proton_script: true,
+        }
+    }
+
+    #[test]
+    fn les_cles_proton_heritees_retrouvent_le_runtime_gere() {
+        let root = std::env::temp_dir().join(format!("quark-cles-proton-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let runtimes = vec![
+            runtime_gere(&root, "proton", "Proton", Some("9.0-4")),
+            runtime_gere(&root, "experimental", "Proton Experimental", None),
+            runtime_gere(&root, "cachyos", "Proton CachyOS", None),
+            runtime_gere(&root, "ge", "GE-Proton", Some("9-20")),
+        ];
+        for (legacy, attendu) in [
+            ("Proton - Experimental", "experimental"),
+            ("Proton-CachyOS Latest", "cachyos"),
+            ("Proton-CachyOS Latest-x86_64_v3", "cachyos"),
+            ("cachyos", "cachyos"),
+            ("GE-Proton9-20", "ge"),
+            ("Proton-GE-10", "ge"),
+            ("Proton 9.0-4", "proton"),
+            ("9.0-4", "proton"),
+        ] {
+            assert_eq!(
+                resolve_runtime(legacy, &runtimes).map(|runtime| runtime.key.as_str()),
+                Some(attendu),
+                "{legacy}"
+            );
+        }
+        // Clé exacte prioritaire, clé inconnue laissée telle quelle.
+        assert_eq!(
+            resolve_runtime("ge", &runtimes).map(|runtime| runtime.key.as_str()),
+            Some("ge")
+        );
+        assert!(resolve_runtime("MonRuntime", &runtimes).is_none());
+        assert_eq!(
+            normalize_runtime_key("Proton-CachyOS Latest", &runtimes),
+            "cachyos"
+        );
+        assert_eq!(normalize_runtime_key("MonRuntime", &runtimes), "MonRuntime");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn la_migration_reecrit_les_cles_proton_heritees() {
+        let root = std::env::temp_dir().join(format!("quark-migre-proton-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let runtimes = vec![
+            runtime_gere(&root, "proton", "Proton", Some("9.0-4")),
+            runtime_gere(&root, "experimental", "Proton Experimental", None),
+            runtime_gere(&root, "cachyos", "Proton CachyOS", None),
+        ];
+        let mut settings = Settings {
+            default_proton: Some("Proton - Experimental".to_string()),
+            ..Default::default()
+        };
+        let mut game = Game::new("Jeu", "/tmp/jeu.exe");
+        game.proton = ProtonMode::Runtime("Proton-CachyOS Latest-x86_64_v3".to_string());
+        let mut inconnu = Game::new("Inconnu", "/tmp/autre.exe");
+        inconnu.proton = ProtonMode::Runtime("MonRuntime".to_string());
+        let mut natif = Game::new("Natif", "/tmp/natif");
+        natif.proton = ProtonMode::Native;
+        let mut profiles = vec![crate::config::LaunchProfile {
+            proton: Some("GE-Proton9-20".to_string()),
+            ..Default::default()
+        }];
+        let mut games = vec![game, inconnu, natif];
+        let changed = migrate_proton_keys(&mut settings, &mut games, &mut profiles, &runtimes);
+        assert!(changed);
+        assert_eq!(settings.default_proton.as_deref(), Some("experimental"));
+        assert_eq!(games[0].proton, ProtonMode::Runtime("cachyos".to_string()));
+        assert_eq!(
+            games[1].proton,
+            ProtonMode::Runtime("MonRuntime".to_string())
+        );
+        assert_eq!(games[2].proton, ProtonMode::Native);
+        // GE-Proton9-20 n'a pas de runtime « ge » détecté ici : la clé reste.
+        assert_eq!(profiles[0].proton.as_deref(), Some("GE-Proton9-20"));
+        // Deuxième passage : plus rien à migrer.
+        assert!(!migrate_proton_keys(
+            &mut settings,
+            &mut games,
+            &mut profiles,
+            &runtimes
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn un_lancement_avec_cle_proton_heritee_ne_signale_plus_de_manque() {
+        let root = std::env::temp_dir().join(format!("quark-lance-herite-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let exe = root.join("jeu.exe");
+        std::fs::write(&exe, b"MZ").unwrap();
+        let runtimes = vec![
+            runtime_gere(&root, "proton", "Proton", Some("9.0-4")),
+            runtime_gere(&root, "experimental", "Proton Experimental", None),
+        ];
+        let mut game = Game::new("Jeu", exe.display().to_string());
+        game.proton = ProtonMode::Runtime("Proton - Experimental".to_string());
+        let resolu = resolve_with(
+            &game,
+            &Settings::default(),
+            &runtimes,
+            outils(false, false, false),
+        )
+        .unwrap();
+        assert_eq!(
+            resolu.runtime.as_ref().map(|runtime| runtime.key.as_str()),
+            Some("experimental")
+        );
+        assert!(resolu.warnings.is_empty(), "{:?}", resolu.warnings);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[cfg(unix)]
     #[test]
     fn un_chemin_non_utf8_reste_intact_sans_wrapper() {

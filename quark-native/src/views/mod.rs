@@ -3,9 +3,11 @@
 pub mod achievements;
 pub mod bigpicture;
 pub mod captures;
+pub mod customize;
 pub mod detail;
 pub mod downloads;
 pub mod extra_modals;
+pub mod game_settings;
 pub mod home;
 pub mod library;
 pub mod modals;

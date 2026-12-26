@@ -9,7 +9,7 @@ use super::now_ts;
 use super::paths::{config_dir, config_path, credentials_path, new_id, prefix_root};
 use super::settings::Settings;
 use super::types::{
-    DetailTab, GameGroup, GameStatus, GroupBy, HomeSort, LibrarySort, all_detail_tabs,
+    DetailTab, GameGroup, GameStatus, GroupBy, HomeSort, LibrarySort, ProtonMode, all_detail_tabs,
     detect_ui_language,
 };
 
@@ -747,6 +747,7 @@ impl Library {
         }
         self.settings.migrate_save_root();
         self.migrate_installations();
+        self.migrate_proton_keys();
         // 2.2.3 a brièvement installé une extension officielle par défaut.
         // On la retire une fois pour que 2.2.4 parte d'une recherche vide.
         const LEGACY_DEFAULT_SOURCE: &str = "https://raw.githubusercontent.com/Matheotaku4/Quark-sites-extension/main/quark-sites.json";
@@ -828,6 +829,39 @@ impl Library {
             game.refresh_inherited(&settings);
         }
         self.settings.schema_version = CURRENT_SCHEMA;
+    }
+
+    /// Fait correspondre les clés Proton historiques (noms de dossiers
+    /// enregistrés par l'interface Tauri) aux identifiants des runtimes gérés
+    /// détectés (`proton`, `experimental`, `cachyos`, `ge`). Les clés sans
+    /// runtime correspondant sont conservées telles quelles.
+    pub fn migrate_proton_keys(&mut self) -> bool {
+        let has_keys = self.settings.default_proton.is_some()
+            || self
+                .games
+                .iter()
+                .any(|game| matches!(game.proton, ProtonMode::Runtime(_)))
+            || self
+                .settings
+                .launch_profiles
+                .iter()
+                .any(|profile| profile.proton.is_some());
+        if !has_keys {
+            return false;
+        }
+        let runtimes = crate::proton::detect_runtimes();
+        if runtimes.is_empty() {
+            return false;
+        }
+        let mut profiles = std::mem::take(&mut self.settings.launch_profiles);
+        let changed = crate::proton::migrate_proton_keys(
+            &mut self.settings,
+            &mut self.games,
+            &mut profiles,
+            &runtimes,
+        );
+        self.settings.launch_profiles = profiles;
+        changed
     }
 
     /// Relie les fiches de boutique aux installations de la bibliothèque

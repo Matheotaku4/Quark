@@ -629,8 +629,24 @@ impl App {
                 {
                     detail.meta_refreshing = false;
                 }
+                // Recherche automatique d'illustrations depuis « Personnaliser ».
+                let customize_open = if let Some(Modal::Customize(form)) = self.modal.as_mut()
+                    && form.game_id == game_id
+                {
+                    form.auto_busy = false;
+                    true
+                } else {
+                    false
+                };
                 match result {
-                    Ok(delta) => self.apply_game_delta(&game_id, delta),
+                    Ok(delta) => {
+                        self.apply_game_delta(&game_id, delta);
+                        if customize_open {
+                            // Tauri affiche « Enregistré » à la fin de l'action,
+                            // même si aucune illustration n'a changé.
+                            self.toast(tr("toast.saved"), false);
+                        }
+                    }
                     Err(error) => {
                         self.toast(format!("{} : {error}", tr("toast.error")), true);
                     }
@@ -656,7 +672,13 @@ impl App {
                 query: _,
                 result,
             } => {
-                if let Some(Modal::ArtworkCandidates(state)) = self.modal.as_mut()
+                if let Some(Modal::Customize(form)) = self.modal.as_mut()
+                    && form.request_id == request_id
+                    && form.game_id == game_id
+                {
+                    form.candidates_loading = false;
+                    form.candidates = Some(result);
+                } else if let Some(Modal::ArtworkCandidates(state)) = self.modal.as_mut()
                     && state.request_id == request_id
                     && state.game_id == game_id
                 {

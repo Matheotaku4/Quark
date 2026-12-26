@@ -9,6 +9,7 @@ mod app_deck;
 mod app_extra;
 mod app_metadata;
 mod app_providers;
+mod app_settings;
 mod app_tools;
 mod autostart;
 mod backend;
@@ -73,8 +74,9 @@ fn print_help() {
          \x20   detail-beside, detail-activity, detail-notes, detail-launch, detail-log,\n\
          \x20   detail-news, detail-saves, detail-ach, detail-shots, detail-mods, detail-media,\n\
          \x20   updates, updates-loading, updates-error, proton,\n\
-         \x20   store-recomp, wrapped, palette, add, edit, edit-mangohud,\n\
-         \x20   edit-meta, edit-dll, picker, provider-login, bigpicture\n\
+         \x20   store-recomp, wrapped, palette, add, edit, edit-graphics, edit-mangohud,\n\
+         \x20   edit-sync, edit-launch, edit-saves, edit-meta, edit-dll, customize, customize-images,\n\
+         \x20   picker, provider-login, bigpicture\n\
          \n\
          VARIABLES :\n\
          \x20   QUARK_DEMO_LANG     Langue de la démo (fr, en, es, de, pt, ru)\n\
@@ -223,6 +225,31 @@ fn create_waker() -> Result<(i32, images::Waker), String> {
     Ok((fd, waker))
 }
 
+/// Décide si une image doit être dessinée pour un mouvement de souris en
+/// attente : le premier est dessiné tout de suite, les suivants au plus une
+/// fois par `interval`, sauf si l'échéance de regroupement est arrivée
+/// (`forced`).
+fn motion_frame_ready(
+    now: Instant,
+    last_motion_frame: Option<Instant>,
+    interval: Duration,
+    forced: bool,
+) -> bool {
+    forced || last_motion_frame.is_none_or(|last| now.saturating_duration_since(last) >= interval)
+}
+
+/// Délai d'attente de `poll` en millisecondes (250 ms au plus), arrondi au
+/// millième supérieur pour ne pas se réveiller juste avant l'échéance.
+fn poll_timeout_ms(now: Instant, deadlines: impl IntoIterator<Item = Option<Instant>>) -> i32 {
+    match deadlines.into_iter().flatten().min() {
+        Some(deadline) => {
+            let delta = deadline.saturating_duration_since(now);
+            (delta.as_micros().div_ceil(1_000).min(250)) as i32
+        }
+        None => 250,
+    }
+}
+
 /// Traite une demande de fermeture de fenêtre : masquer dans la zone de
 /// notification, demander confirmation, ou quitter. Renvoie `true` si la
 /// boucle principale doit sortir.
@@ -322,8 +349,29 @@ fn run_windowed(
 
     let mut dirty = true;
     let mut next_deadline: Option<Instant> = None;
+    // Tampon BGRX réutilisé à chaque image : aucune allocation de ~4 Mo par
+    // frame en régime stable (voir `Canvas::write_bgrx`).
+    let mut pixels: Vec<u8> = Vec::new();
+    // Regroupement du survol : un simple mouvement de souris redessine au
+    // plus ~30 fois par seconde, même si la souris envoie 125 événements/s.
+    // Les clics, touches, molettes et événements de fond restent immédiats.
+    const MOTION_FRAME_INTERVAL: Duration = Duration::from_millis(33);
+    // Une animation (roue de chargement) redessine tout l'écran en logiciel :
+    // ~20 images/s restent lisibles sans tenir un cœur occupé en continu.
+    const ANIMATION_INTERVAL: Duration = Duration::from_millis(50);
+    let mut last_motion_frame: Option<Instant> = None;
+    let mut motion_pending = false;
+    let mut motion_due: Option<Instant> = None;
+    // Vue précédente : le cache d'images est réduit au changement de vue.
+    let mut last_nav: Option<(View, Option<String>)> = None;
 
     'main: loop {
+        // L'échéance de regroupement du survol est arrivée : l'image suivante
+        // peut être dessinée sans attendre.
+        let motion_ready = motion_due.is_some_and(|due| Instant::now() >= due);
+        if motion_ready {
+            motion_due = None;
+        }
         // Le fil d'import Steam périodique lit le réglage sans relancer Quark.
         let auto_import = app.library.settings.steam_auto_import;
         if auto_import != steam_auto_import {
@@ -333,7 +381,13 @@ fn run_windowed(
         // 1. Événements de fenêtre disponibles (X11 ou Wayland).
         if !hidden {
             if window.pump(&mut ui) {
-                dirty = true;
+                // Seuls des déplacements de souris : on les regroupe au lieu
+                // de redessiner tout l'écran pour chaque position.
+                if ui.pending_motion_only() {
+                    motion_pending = true;
+                } else {
+                    dirty = true;
+                }
             }
             app.window_focused = window.is_focused();
             // Raccourci global de capture (X11, fenêtre visible même sans focus).
@@ -417,10 +471,20 @@ fn run_windowed(
         }
 
         // 4. Rendu et affichage.
-        if dirty {
-            // Une entrée peut modifier l'état en fin d'image (raccourci global,
-            // action de la palette) : une seconde image est alors nécessaire.
-            let had_input = ui.has_pending_events();
+        let now = Instant::now();
+        let motion_due_now = motion_pending
+            && motion_frame_ready(now, last_motion_frame, MOTION_FRAME_INTERVAL, motion_ready);
+        if !dirty && motion_pending && !motion_due_now {
+            // Seul un mouvement de souris attend : on le laisse en attente et
+            // on fixe l'échéance d'une prochaine image de survol. Les
+            // événements restent dans `ui.pending_events` jusqu'au rendu, qui
+            // utilisera la position finale.
+            motion_due = Some(last_motion_frame.unwrap_or(now) + MOTION_FRAME_INTERVAL);
+        }
+        if dirty || motion_due_now {
+            let motion_only_frame = !dirty;
+            motion_pending = false;
+            motion_due = None;
             let commands = views::draw(
                 &mut ui,
                 &mut app,
@@ -449,12 +513,26 @@ fn run_windowed(
                 break 'main;
             }
             if !hidden {
-                let pixels = ui.canvas.bgrx_pixels();
+                ui.canvas.write_bgrx(&mut pixels);
                 window.present(&pixels)?;
                 window.apply_cursor(ui.cursor());
             }
+            // Changement de vue (ou de fiche) : on réduit le cache d'images et
+            // on rend la mémoire au système pour que la RSS ne reste pas au
+            // pic de la navigation précédente.
+            let nav = (
+                app.view,
+                app.detail.as_ref().map(|detail| detail.game_id.clone()),
+            );
+            if last_nav.as_ref() != Some(&nav) {
+                last_nav = Some(nav);
+                ui.images.shrink();
+            }
 
             let now = Instant::now();
+            if motion_only_frame {
+                last_motion_frame = Some(now);
+            }
             next_deadline = [
                 ui.next_deadline(),
                 app.next_deadline(),
@@ -463,11 +541,16 @@ fn run_windowed(
             .into_iter()
             .flatten()
             .min();
-            if ui.animating() {
-                let soon = now + Duration::from_millis(33);
+            if ui.animating() && !hidden && !window.is_minimized() {
+                let soon = now + ANIMATION_INTERVAL;
                 next_deadline = Some(next_deadline.map_or(soon, |deadline| deadline.min(soon)));
             }
-            dirty = had_input && !hidden;
+            // Une entrée « commit » (clic, touche, molette, texte) peut modifier
+            // l'état en fin d'image (fermeture de modale, raccourci global,
+            // action de la palette, navigation Deck) : une seconde image est
+            // alors nécessaire. Un simple mouvement de souris ne modifie pas
+            // l'état en fin d'image et ne déclenche donc plus de seconde image.
+            dirty = ui.committed_input() && !hidden;
         }
 
         // 5. Attente : entrées de fenêtre, réveil des tâches de fond, ou échéance.
@@ -480,13 +563,7 @@ fn run_windowed(
             window.poll_fd()
         };
         let now = Instant::now();
-        let timeout_ms: i32 = match next_deadline {
-            Some(deadline) => {
-                let delta = deadline.saturating_duration_since(now);
-                (delta.as_millis().min(250)) as i32
-            }
-            None => 250,
-        };
+        let timeout_ms = poll_timeout_ms(now, [next_deadline, motion_due]);
         let mut fds = [
             libc::pollfd {
                 fd: window_fd,
@@ -1053,13 +1130,44 @@ fn run_render(view: &str, output: &str, width: u32, height: u32) -> Result<(), S
         }
         "add" => app.open_add_modal(),
         "edit" => app.open_edit_modal(&first_game),
+        "edit-sync" => {
+            app.open_edit_modal_at(&first_game, app::GameSettingsTab::Compatibility);
+            if let Some(app::Modal::Edit(form)) = app.modal.as_mut() {
+                form.search = "sync".to_string();
+            }
+        }
+        "edit-graphics" => {
+            app.open_edit_modal_at(&first_game, app::GameSettingsTab::Graphics);
+        }
         "edit-mangohud" => {
-            app.open_edit_modal(&first_game);
-            app.scroll_edit_content = 4000.0;
-            app.scroll_edit_modal = 880.0;
+            app.open_edit_modal_at(&first_game, app::GameSettingsTab::MangoHud);
+        }
+        "edit-launch" => {
+            app.open_edit_modal_at(&first_game, app::GameSettingsTab::Launch);
+        }
+        "edit-saves" => {
+            app.open_edit_modal_at(&first_game, app::GameSettingsTab::Saves);
+            if let Some(app::Modal::Edit(form)) = app.modal.as_mut() {
+                form.saves.entries = Some(Ok(vec![
+                    quark::ludusavi::BackupEntry {
+                        id: "2026-12-20_18-30-00".to_string(),
+                        when: "2026-12-20T18:30:00Z".to_string(),
+                        size: 48_211_456,
+                        locked: false,
+                    },
+                    quark::ludusavi::BackupEntry {
+                        id: "2026-12-12_09-05-00".to_string(),
+                        when: "2026-12-12T09:05:00Z".to_string(),
+                        size: 41_943_040,
+                        locked: true,
+                    },
+                ]));
+                form.saves.preview =
+                    "Sauvegardes trouvées pour Hollow Knight\n\n- 2026-12-20_18-30-00 (46,0 Mo)\n- 2026-12-12_09-05-00 (40,0 Mo, verrouillée)".to_string();
+            }
         }
         "edit-meta" => {
-            app.open_edit_modal(&first_game);
+            app.open_edit_modal_at(&first_game, app::GameSettingsTab::Data);
             if let Some(app::Modal::Edit(form)) = app.modal.as_mut() {
                 form.meta.kind = Some(app::MetadataSearchKind::Steam);
                 form.meta.loading = false;
@@ -1076,11 +1184,9 @@ fn run_render(view: &str, output: &str, width: u32, height: u32) -> Result<(), S
                     },
                 ]));
             }
-            app.scroll_edit_content = 4000.0;
-            app.scroll_edit_modal = 1740.0;
         }
         "edit-dll" => {
-            app.open_edit_modal(&first_game);
+            app.open_edit_modal_at(&first_game, app::GameSettingsTab::Dll);
             if let Some(app::Modal::Edit(form)) = app.modal.as_mut() {
                 form.dll_overrides = vec![
                     quark::config::DllOverride {
@@ -1108,8 +1214,13 @@ fn run_render(view: &str, output: &str, width: u32, height: u32) -> Result<(), S
                     },
                 ]));
             }
-            app.scroll_edit_content = 4000.0;
-            app.scroll_edit_modal = 2330.0;
+        }
+        "customize" => app.open_customize_modal(&first_game),
+        "customize-images" => {
+            app.open_customize_modal(&first_game);
+            if let Some(app::Modal::Customize(form)) = app.modal.as_mut() {
+                form.tab = app::CustomizeTab::Images;
+            }
         }
         "picker" => app.open_pick_file(
             PickPurpose::Exe(PickTarget::EditExe),
@@ -1140,4 +1251,55 @@ fn run_render(view: &str, output: &str, width: u32, height: u32) -> Result<(), S
         .map_err(|error| format!("écriture de {output} : {error}"))?;
     println!("Capture écrite : {output} ({width}×{height}, vue {view})");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests_performance {
+    use super::*;
+
+    #[test]
+    fn le_survol_n_est_dessine_qu_une_fois_par_intervalle() {
+        let interval = Duration::from_millis(33);
+        let t0 = Instant::now();
+        // Premier mouvement : immédiat.
+        assert!(motion_frame_ready(t0, None, interval, false));
+        // Mouvement suivant trop proche : regroupé.
+        let t1 = t0 + Duration::from_millis(10);
+        assert!(!motion_frame_ready(t1, Some(t0), interval, false));
+        // À l'échéance : dessiné.
+        let t2 = t0 + Duration::from_millis(33);
+        assert!(motion_frame_ready(t2, Some(t0), interval, false));
+        // Échéance atteinte pendant l'attente : forcé.
+        assert!(motion_frame_ready(t1, Some(t0), interval, true));
+    }
+
+    #[test]
+    fn le_delai_de_poll_est_borne_et_arrondi_au_millieme_superieur() {
+        let now = Instant::now();
+        assert_eq!(poll_timeout_ms(now, [None, None]), 250);
+        assert_eq!(
+            poll_timeout_ms(now, [Some(now + Duration::from_millis(33))]),
+            33
+        );
+        assert_eq!(
+            poll_timeout_ms(
+                now,
+                [
+                    Some(now + Duration::from_millis(200)),
+                    Some(now + Duration::from_millis(25))
+                ]
+            ),
+            25
+        );
+        assert_eq!(
+            poll_timeout_ms(now, [Some(now + Duration::from_micros(500))]),
+            1
+        );
+        let past = now.checked_sub(Duration::from_secs(1)).unwrap_or(now);
+        assert_eq!(poll_timeout_ms(now, [Some(past)]), 0);
+        assert_eq!(
+            poll_timeout_ms(now, [Some(now + Duration::from_secs(5))]),
+            250
+        );
+    }
 }

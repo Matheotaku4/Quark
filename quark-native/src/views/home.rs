@@ -270,8 +270,10 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
     // -----------------------------------------------------------------------
     // Carrousels de jaquettes
     // -----------------------------------------------------------------------
-    let width = area.w - PAD * 2.0;
-    let columns = ((width + TILE_GAP) / (TILE_W + TILE_GAP)).floor().max(1.0) as usize;
+    let width = (area.w - PAD * 2.0).max(10.0);
+    // Comme les `.cards` en overflow horizontal de Tauri : jusqu'à 12 jeux
+    // par rail, défilables à la molette horizontale / au trackpad.
+    let max_tiles = 12usize;
     let mut y = hero.bottom() + 8.0;
     for (rail_index, (title, games)) in rails.iter().enumerate() {
         tracked_text(
@@ -285,9 +287,31 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
             1.5,
         );
         y += 34.0;
-        for (i, game) in games.iter().take(columns).enumerate() {
+        let shown = games.len().min(max_tiles);
+        let total_w = if shown == 0 {
+            0.0
+        } else {
+            shown as f32 * TILE_W + (shown - 1) as f32 * TILE_GAP
+        };
+        let max_scroll = (total_w - width).max(0.0);
+        let rail_rect = Rect::new(area.x + PAD, y, width, TILE_W * 1.5 + 56.0);
+        let slot = rail_index.min(app.home_rail_scroll.len() - 1);
+        let mut offset = app.home_rail_scroll[slot].clamp(0.0, max_scroll);
+        if ui.hovered(rail_rect) {
+            let wheel = ui.take_wheel_x();
+            if wheel != 0.0 {
+                // Molette vers la droite = `wheel` négatif = décalage positif.
+                offset = (offset - wheel * 112.0).clamp(0.0, max_scroll);
+            }
+        }
+        app.home_rail_scroll[slot] = offset;
+        let previous_clip = ui.canvas.clip();
+        let previous_radius = ui.canvas.clip_radius();
+        ui.canvas.set_clip(previous_clip.intersect(rail_rect));
+        let rail_x = area.x + PAD - offset;
+        for (i, game) in games.iter().take(max_tiles).enumerate() {
             let cover = Rect::new(
-                area.x + PAD + i as f32 * (TILE_W + TILE_GAP),
+                rail_x + i as f32 * (TILE_W + TILE_GAP),
                 y,
                 TILE_W,
                 TILE_W * 1.5,
@@ -338,6 +362,7 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
                 app.open_detail(&game.id);
             }
         }
+        ui.canvas.set_clip_round(previous_clip, previous_radius);
         y += rail_h - 34.0;
     }
 

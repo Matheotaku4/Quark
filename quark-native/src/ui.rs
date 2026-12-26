@@ -65,6 +65,8 @@ pub enum InputEvent {
     MouseDown(MouseButton),
     MouseUp(MouseButton),
     Wheel(f32),
+    /// Molette horizontale (trackpad, inclinaison) : même unité que `Wheel`.
+    WheelX(f32),
     Key(KeyPress),
     /// Touche injectée par la navigation Deck : elle n'est jamais interceptée.
     RawKey(KeyPress),
@@ -72,10 +74,23 @@ pub enum InputEvent {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(dead_code)]
 pub enum Cursor {
     Default,
     Pointer,
     Text,
+    EwResize,
+    NsResize,
+    NwseResize,
+    NeswResize,
+    ResizeN,
+    ResizeS,
+    ResizeE,
+    ResizeW,
+    ResizeNE,
+    ResizeNW,
+    ResizeSE,
+    ResizeSW,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -220,6 +235,7 @@ struct Frame {
     released: bool,
     right_pressed: bool,
     wheel: f32,
+    wheel_x: f32,
     keys: Vec<KeyPress>,
     deck_keys: Vec<KeyPress>,
     text: String,
@@ -276,6 +292,11 @@ pub struct Ui {
     deck_capture: DeckCapture,
     /// Numéro d'image, pour dater les ajustements de curseur d'une image.
     frame_number: u64,
+    /// Vrai si l'image a reçu autre chose qu'un simple mouvement de souris.
+    committed_input: bool,
+    /// Écart entre la largeur et le pointeur au début d'un glissement de
+    /// poignée de redimensionnement.
+    resize_grab: f32,
     /// Ajustements gauche/droite en attente d'être appliqués à l'image suivante :
     /// (identifiant du curseur, pas, numéro d'image cible).
     slider_pending: Vec<(String, f32, u64)>,
@@ -304,6 +325,7 @@ impl Ui {
                 released: false,
                 right_pressed: false,
                 wheel: 0.0,
+                wheel_x: 0.0,
                 keys: Vec::new(),
                 text: String::new(),
                 block_clicks: false,
@@ -333,6 +355,8 @@ impl Ui {
             escape_closes: false,
             deck_capture: DeckCapture::Off,
             frame_number: 0,
+            committed_input: false,
+            resize_grab: 0.0,
             slider_pending: Vec::new(),
             focusables: Vec::new(),
         }
@@ -445,6 +469,7 @@ impl Ui {
     }
 
     /// Vrai si des entrées attendent d'être traitées à la prochaine image.
+    #[allow(dead_code)]
     pub fn has_pending_events(&self) -> bool {
         !self.pending_events.is_empty()
     }
@@ -461,6 +486,86 @@ impl Ui {
 
     pub fn cursor(&self) -> Cursor {
         self.cursor
+    }
+
+    /// Force la forme du curseur pour le reste de l'image (poignées de
+    /// redimensionnement notamment).
+    #[allow(dead_code)]
+    pub fn set_cursor(&mut self, cursor: Cursor) {
+        self.cursor = cursor;
+    }
+
+    /// Position courante du pointeur dans la fenêtre.
+    #[allow(dead_code)]
+    pub fn pointer_pos(&self) -> (f32, f32) {
+        (self.mouse_x, self.mouse_y)
+    }
+
+    #[allow(dead_code)]
+    pub fn pointer_down(&self) -> bool {
+        self.mouse_down
+    }
+
+    /// Vrai si les seuls événements en attente sont des déplacements de
+    /// souris : la boucle principale peut alors les regrouper sans redessiner
+    /// à chaque position intermédiaire.
+    pub fn pending_motion_only(&self) -> bool {
+        !self.pending_events.is_empty()
+            && self
+                .pending_events
+                .iter()
+                .all(|event| matches!(event, InputEvent::MouseMove(..)))
+    }
+
+    /// Vrai si l'image a reçu une touche, un clic, un texte ou une molette
+    /// (autre chose qu'un simple mouvement de souris).
+    pub fn committed_input(&self) -> bool {
+        self.committed_input
+    }
+
+    /// Molette horizontale accumulée depuis le début de l'image.
+    pub fn take_wheel_x(&mut self) -> f32 {
+        std::mem::take(&mut self.frame.wheel_x)
+    }
+
+    /// Poignée de redimensionnement horizontale : clic maintenu, curseur
+    /// `ew-resize` et largeur bornée `[min, max]`, positionnée à `origin_x`.
+    /// Renvoie vrai si la valeur a changé pendant cette image.
+    pub fn resize_handle(
+        &mut self,
+        id: &str,
+        handle: Rect,
+        value: &mut f32,
+        min: f32,
+        max: f32,
+        origin_x: f32,
+    ) -> bool {
+        if !self.interactive || self.popup_covering {
+            return false;
+        }
+        let inside = self.is_hovered(handle);
+        if inside && self.frame.pressed && !self.frame.block_clicks {
+            self.active = Some(id.to_string());
+            self.frame.block_clicks = true;
+            // Mémorise l'écart pour que le premier mouvement ne fasse pas
+            // sauter la largeur sous le pointeur.
+            self.resize_grab = *value - (self.frame.mouse_x - origin_x);
+        }
+        if self.frame.released && self.active.as_deref() == Some(id) {
+            self.active = None;
+        }
+        let dragging = self.active.as_deref() == Some(id) && self.frame.mouse_down;
+        if inside || dragging {
+            self.cursor = Cursor::EwResize;
+        }
+        if dragging {
+            let next = (self.frame.mouse_x - origin_x + self.resize_grab).clamp(min, max);
+            if (next - *value).abs() > 0.01 {
+                *value = next;
+                return true;
+            }
+        }
+        false
     }
 
     pub fn blur(&mut self) {
@@ -524,9 +629,10 @@ impl Ui {
         self.frame_number = self.frame_number.wrapping_add(1);
         let target = self.frame_number;
         self.slider_pending.retain(|(_, _, frame)| *frame == target);
-        self.canvas = Canvas::new(width.max(640), height.max(480)).expect("canvas");
+        self.canvas.reset(width.max(640), height.max(480));
         self.interactive = true;
         self.cursor = Cursor::Default;
+        self.committed_input = false;
         self.animating = false;
         self.escape_closes = false;
         self.deadlines.clear();
@@ -545,6 +651,7 @@ impl Ui {
             released: false,
             right_pressed: false,
             wheel: 0.0,
+            wheel_x: 0.0,
             keys: Vec::new(),
             deck_keys: Vec::new(),
             text: String::new(),
@@ -552,6 +659,9 @@ impl Ui {
             focus_click_consumed: false,
         };
         while let Some(event) = self.pending_events.pop_front() {
+            if !matches!(event, InputEvent::MouseMove(..)) {
+                self.committed_input = true;
+            }
             match event {
                 InputEvent::MouseMove(x, y) => {
                     self.mouse_x = x;
@@ -568,6 +678,7 @@ impl Ui {
                 InputEvent::MouseDown(MouseButton::Right) => frame.right_pressed = true,
                 InputEvent::MouseUp(_) => {}
                 InputEvent::Wheel(delta) => frame.wheel += delta,
+                InputEvent::WheelX(delta) => frame.wheel_x += delta,
                 InputEvent::Key(key) => {
                     let capture = match self.deck_capture {
                         DeckCapture::Off => false,
@@ -618,6 +729,7 @@ impl Ui {
                 }
                 self.frame.wheel = 0.0;
             }
+            self.frame.wheel_x = 0.0;
             self.handle_popup_keys();
         }
     }
@@ -1474,6 +1586,56 @@ impl Ui {
         placeholder: &str,
     ) -> TextResponse {
         self.field_styled(id, rect, value, placeholder, FieldStyle::default())
+    }
+
+    /// Champ texte actif, ou grisé et non modifiable quand `enabled` est faux.
+    pub fn field_enabled(
+        &mut self,
+        id: &str,
+        rect: Rect,
+        value: &mut String,
+        placeholder: &str,
+        enabled: bool,
+    ) -> TextResponse {
+        if enabled {
+            return self.field_styled(id, rect, value, placeholder, FieldStyle::default());
+        }
+        let theme = self.theme.clone();
+        self.canvas
+            .fill_round_rect(rect, 10.0, theme.input.mix(theme.bg, 0.45));
+        self.canvas
+            .stroke_round_rect(rect, 10.0, 1.0, theme.border.opacity(0.55));
+        let inner = Rect::new(rect.x + 12.0, rect.y, (rect.w - 22.0).max(4.0), rect.h);
+        let clip_before = self.canvas.clip();
+        let clip_radius_before = self.canvas.clip_radius();
+        let text_clip = clip_before.intersect(Rect::new(
+            inner.x,
+            rect.y + 3.0,
+            inner.w,
+            (rect.h - 6.0).max(1.0),
+        ));
+        self.canvas.set_clip(text_clip);
+        if value.trim().is_empty() {
+            self.text_ellipsis(
+                inner,
+                0.0,
+                placeholder,
+                14.0,
+                Weight::Regular,
+                theme.text_faint.opacity(0.55),
+            );
+        } else {
+            self.text_ellipsis(
+                inner,
+                0.0,
+                value,
+                14.0,
+                Weight::Regular,
+                theme.text_dim.opacity(0.75),
+            );
+        }
+        self.canvas.set_clip_round(clip_before, clip_radius_before);
+        TextResponse::default()
     }
 
     pub fn field_styled(
@@ -2470,6 +2632,79 @@ mod tests {
         let second = ui.button("b", rect, "OK", ButtonStyle::Primary);
         ui.end_frame();
         assert!(second);
+    }
+
+    #[test]
+    fn le_survol_seul_n_est_pas_une_entree_commise() {
+        let mut ui = test_ui();
+        let theme = ui.theme.clone();
+        ui.queue_event(InputEvent::MouseMove(100.0, 100.0));
+        ui.queue_event(InputEvent::MouseMove(120.0, 110.0));
+        assert!(ui.pending_motion_only());
+        ui.begin_frame(800, 600, theme.clone());
+        assert!(!ui.committed_input());
+        ui.end_frame();
+
+        ui.queue_event(InputEvent::MouseMove(130.0, 110.0));
+        ui.queue_event(InputEvent::Wheel(1.0));
+        assert!(!ui.pending_motion_only());
+        ui.begin_frame(800, 600, theme.clone());
+        assert!(ui.committed_input());
+        ui.end_frame();
+
+        ui.begin_frame(800, 600, theme);
+        assert!(!ui.committed_input());
+        ui.end_frame();
+    }
+
+    #[test]
+    fn la_molette_horizontale_est_lue_une_fois() {
+        let mut ui = test_ui();
+        let theme = ui.theme.clone();
+        ui.queue_event(InputEvent::WheelX(2.0));
+        ui.queue_event(InputEvent::WheelX(0.5));
+        ui.begin_frame(800, 600, theme.clone());
+        assert_eq!(ui.take_wheel_x(), 2.5);
+        assert_eq!(ui.take_wheel_x(), 0.0);
+        ui.end_frame();
+        ui.begin_frame(800, 600, theme);
+        assert_eq!(ui.take_wheel_x(), 0.0);
+        ui.end_frame();
+    }
+
+    #[test]
+    fn la_poignee_de_redimensionnement_glisse_sans_saut_et_se_borne() {
+        let mut ui = test_ui();
+        let theme = ui.theme.clone();
+        let handle = Rect::new(296.0, 0.0, 6.0, 600.0);
+        let mut width = 300.0_f32;
+        ui.queue_event(InputEvent::MouseMove(298.0, 300.0));
+        ui.queue_event(InputEvent::MouseDown(MouseButton::Left));
+        ui.begin_frame(800, 600, theme.clone());
+        assert!(!ui.resize_handle("h", handle, &mut width, 240.0, 480.0, 0.0));
+        assert_eq!(width, 300.0);
+        assert_eq!(ui.cursor(), Cursor::EwResize);
+        ui.end_frame();
+
+        ui.queue_event(InputEvent::MouseMove(400.0, 300.0));
+        ui.begin_frame(800, 600, theme.clone());
+        assert!(ui.resize_handle("h", handle, &mut width, 240.0, 480.0, 0.0));
+        assert_eq!(width, 402.0);
+        ui.end_frame();
+
+        ui.queue_event(InputEvent::MouseMove(790.0, 300.0));
+        ui.begin_frame(800, 600, theme.clone());
+        assert!(ui.resize_handle("h", handle, &mut width, 240.0, 480.0, 0.0));
+        assert_eq!(width, 480.0);
+        ui.end_frame();
+
+        ui.queue_event(InputEvent::MouseUp(MouseButton::Left));
+        ui.queue_event(InputEvent::MouseMove(100.0, 100.0));
+        ui.begin_frame(800, 600, theme);
+        assert!(!ui.resize_handle("h", handle, &mut width, 240.0, 480.0, 0.0));
+        assert_eq!(width, 480.0);
+        assert_eq!(ui.cursor(), Cursor::Default);
+        ui.end_frame();
     }
 
     #[test]

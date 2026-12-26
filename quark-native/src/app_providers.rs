@@ -493,6 +493,7 @@ impl App {
                 let job_key = extra_providers::install_job_key(key);
                 if self.provider_active == job_key {
                     self.jobs.provider_cancel(key.clone());
+                    self.toast(tr("pv.cancelled"), false);
                 }
             }
         }
@@ -1069,11 +1070,22 @@ impl App {
             self.mark_dirty();
             let _ = self.save_now();
         }
-        self.toast(outcome.message, false);
+        let message = if outcome.message.trim().is_empty() {
+            tr("saves.cloudDone").to_string()
+        } else {
+            outcome.message
+        };
+        self.toast(message, false);
         if let Some(detail) = self.detail.as_mut()
             && detail.game_id == game_id
         {
             detail.cloud_busy = false;
+        }
+        if let Some(Modal::Edit(form)) = self.modal.as_mut()
+            && form.game_id == game_id
+        {
+            form.saves.busy = false;
+            form.saves.conflict.clear();
         }
         self.refresh_cloud_panels(game_id);
     }
@@ -1092,8 +1104,22 @@ impl App {
             && error.to_lowercase().contains("conflit")
             && let Some(job) = job
         {
+            // Modale des réglages ouverte : le conflit s'affiche dans
+            // l'onglet Sauvegardes, sans remplacer la modale (comme Tauri).
+            if let Some(Modal::Edit(form)) = self.modal.as_mut()
+                && form.game_id == game_id
+            {
+                form.saves.busy = false;
+                form.saves.conflict = error;
+                return;
+            }
             self.open_cloud_conflict(game_id.to_string(), job, error);
             return;
+        }
+        if let Some(Modal::Edit(form)) = self.modal.as_mut()
+            && form.game_id == game_id
+        {
+            form.saves.busy = false;
         }
         self.toast(format!("{} : {error}", tr("toast.error")), true);
     }
@@ -1105,7 +1131,47 @@ impl App {
                 Err(error) => self.cloud_failure(&game_id, error, true),
             },
             CloudEvent::ConflictResolved { game_id, result } => match result {
-                Ok(outcome) => self.cloud_success(&game_id, outcome),
+                Ok(outcome) => {
+                    let edit_open = matches!(
+                        self.modal.as_ref(),
+                        Some(Modal::Edit(form)) if form.game_id == game_id
+                    );
+                    if edit_open {
+                        if let Some(job) = self
+                            .cloud_jobs
+                            .remove(&game_id)
+                            .or_else(|| self.conflict_job.take())
+                            && extra_cloud::apply_sync_success(
+                                &mut self.library,
+                                &game_id,
+                                &job.record.key,
+                                outcome.timestamp,
+                            )
+                        {
+                            self.mark_dirty();
+                            let _ = self.save_now();
+                        }
+                        if let Some(detail) = self.detail.as_mut()
+                            && detail.game_id == game_id
+                        {
+                            detail.cloud_busy = false;
+                        }
+                        if let Some(Modal::Edit(form)) = self.modal.as_mut()
+                            && form.game_id == game_id
+                        {
+                            form.saves.busy = false;
+                            form.saves.conflict.clear();
+                        }
+                        let message = match outcome.snapshot {
+                            Some(snapshot) => tf("gs.conflictResolvedPath", &[("path", &snapshot)]),
+                            None => tr("gs.conflictResolved").to_string(),
+                        };
+                        self.toast(message, false);
+                        self.refresh_cloud_panels(&game_id);
+                    } else {
+                        self.cloud_success(&game_id, outcome);
+                    }
+                }
                 Err(error) => self.cloud_failure(&game_id, error, false),
             },
             CloudEvent::Journal { game_id, entries } => {

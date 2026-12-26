@@ -19,9 +19,97 @@ const MIN_WIDTH: u16 = 1024;
 const MIN_HEIGHT: u16 = 680;
 const MAX_INITIAL_WIDTH: u16 = 1400;
 const MAX_INITIAL_HEIGHT: u16 = 900;
+/// Marge des bords/coins redimensionnables, comme les zones `.rz` de Tauri.
+const EDGE_MARGIN: f32 = 6.0;
+/// Glyphes du font « cursor » : left_ptr, hand2, xterm, sb_h_double_arrow,
+/// sb_v_double_arrow, top_left_corner, top_right_corner.
+const CURSOR_GLYPHS: [u16; 7] = [68, 60, 152, 108, 116, 134, 136];
 
 fn x_err(context: &str, error: impl std::fmt::Display) -> String {
     format!("X11 ({context}) : {error}")
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Edge {
+    TopLeft,
+    Top,
+    TopRight,
+    Right,
+    BottomRight,
+    Bottom,
+    BottomLeft,
+    Left,
+}
+
+impl Edge {
+    /// Direction `_NET_WM_MOVERESIZE` : 0=top-left … 7=left.
+    fn ewmh_direction(self) -> u32 {
+        match self {
+            Edge::TopLeft => 0,
+            Edge::Top => 1,
+            Edge::TopRight => 2,
+            Edge::Right => 3,
+            Edge::BottomRight => 4,
+            Edge::Bottom => 5,
+            Edge::BottomLeft => 6,
+            Edge::Left => 7,
+        }
+    }
+
+    fn cursor(self) -> Cursor {
+        match self {
+            Edge::TopLeft => Cursor::ResizeNW,
+            Edge::Top => Cursor::ResizeN,
+            Edge::TopRight => Cursor::ResizeNE,
+            Edge::Right => Cursor::ResizeE,
+            Edge::BottomRight => Cursor::ResizeSE,
+            Edge::Bottom => Cursor::ResizeS,
+            Edge::BottomLeft => Cursor::ResizeSW,
+            Edge::Left => Cursor::ResizeW,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct ManualResize {
+    edge: Edge,
+    root_x: i32,
+    root_y: i32,
+    win_x: i16,
+    win_y: i16,
+    width: u16,
+    height: u16,
+}
+
+fn edge_at(x: f32, y: f32, width: f32, height: f32) -> Option<Edge> {
+    let left = x < EDGE_MARGIN;
+    let right = x > width - EDGE_MARGIN;
+    let top = y < EDGE_MARGIN;
+    let bottom = y > height - EDGE_MARGIN;
+    match (top, bottom, left, right) {
+        (true, _, true, _) => Some(Edge::TopLeft),
+        (true, _, _, true) => Some(Edge::TopRight),
+        (_, true, true, _) => Some(Edge::BottomLeft),
+        (_, true, _, true) => Some(Edge::BottomRight),
+        (true, _, _, _) => Some(Edge::Top),
+        (_, true, _, _) => Some(Edge::Bottom),
+        (_, _, true, _) => Some(Edge::Left),
+        (_, _, _, true) => Some(Edge::Right),
+        _ => None,
+    }
+}
+
+/// Index dans `cursor_ids` pour chaque forme de curseur.
+fn cursor_index(cursor: Cursor) -> usize {
+    match cursor {
+        Cursor::Default => 0,
+        Cursor::Pointer => 1,
+        Cursor::Text => 2,
+        Cursor::EwResize | Cursor::ResizeE | Cursor::ResizeW => 3,
+        Cursor::NsResize | Cursor::ResizeN | Cursor::ResizeS => 4,
+        Cursor::NwseResize | Cursor::ResizeNW | Cursor::ResizeSE => 5,
+        Cursor::NeswResize | Cursor::ResizeNE | Cursor::ResizeSW => 6,
+    }
 }
 
 fn intern(conn: &RustConnection, name: &str) -> Atom {
@@ -103,8 +191,10 @@ pub struct X11Window {
     net_wm_moveresize: Atom,
     manual_max: Option<(i16, i16, u16, u16)>,
     drag_start: Option<(i32, i32, i16, i16)>,
+    manual_resize: Option<ManualResize>,
+    ptr: Option<(f32, f32)>,
     last_topbar_click: Option<(Instant, f32, f32)>,
-    cursor_ids: [u32; 5],
+    cursor_ids: [u32; CURSOR_GLYPHS.len()],
     current_cursor: usize,
     keymap: KeyMap,
     visible: bool,
@@ -298,14 +388,14 @@ impl X11Window {
         )
         .map_err(|error| x_err("protocoles", error))?;
 
-        // Curseurs du font cœur « cursor ».
+        // Curseurs du font cœur « cursor » : flèche, main, texte, resize
+        // horizontal, vertical et les deux diagonales.
         let cursor_font = conn
             .generate_id()
             .map_err(|error| x_err("identifiant", error))?;
         let _ = conn.open_font(cursor_font, b"cursor");
-        let mut cursor_ids = [0u32; 5];
-        let glyphs: [u16; 5] = [68, 60, 152, 108, 116];
-        for (index, glyph) in glyphs.iter().enumerate() {
+        let mut cursor_ids = [0u32; CURSOR_GLYPHS.len()];
+        for (index, glyph) in CURSOR_GLYPHS.iter().enumerate() {
             if let Ok(id) = conn.generate_id() {
                 let _ = conn.create_glyph_cursor(
                     id,
@@ -370,6 +460,8 @@ impl X11Window {
             net_wm_moveresize,
             manual_max: None,
             drag_start: None,
+            manual_resize: None,
+            ptr: None,
             last_topbar_click: None,
             cursor_ids,
             current_cursor: usize::MAX,
@@ -421,12 +513,35 @@ impl X11Window {
         Ok(())
     }
 
-    pub fn apply_cursor(&mut self, cursor: Cursor) {
-        let index = match cursor {
-            Cursor::Default => 0,
-            Cursor::Pointer => 1,
-            Cursor::Text => 2,
+    /// Curseur d'un bord de fenêtre sous le pointeur ou pendant un
+    /// redimensionnement manuel (sans gestionnaire de fenêtres).
+    fn edge_cursor(&self, cursor: Cursor) -> Cursor {
+        if self.fullscreen {
+            return cursor;
+        }
+        if let Some(resize) = self.manual_resize {
+            return resize.edge.cursor();
+        }
+        let Some((x, y)) = self.ptr else {
+            return cursor;
         };
+        let Some(edge) = edge_at(x, y, f32::from(self.width), f32::from(self.height)) else {
+            return cursor;
+        };
+        // La requête d'état n'est faite que dans la marge de 6 px.
+        if self.has_wm && self.is_maximized() {
+            return cursor;
+        }
+        edge.cursor()
+    }
+
+    pub fn apply_cursor(&mut self, cursor: Cursor) {
+        let wanted = self.edge_cursor(cursor);
+        let mut index = cursor_index(wanted);
+        if self.cursor_ids.get(index).copied().unwrap_or(0) == 0 {
+            // Glyphe absent du serveur : repli sur la flèche par défaut.
+            index = 0;
+        }
         if self.current_cursor == index {
             return;
         }
@@ -729,6 +844,43 @@ impl X11Window {
         values.contains(&self.net_wm_state_max_h) && values.contains(&self.net_wm_state_max_v)
     }
 
+    fn start_resize(&mut self, edge: Edge, root_x: i32, root_y: i32) {
+        if self.has_wm {
+            // Le gestionnaire de fenêtres pilote le redimensionnement
+            // interactif (KWin, Mutter, Xfwm…) comme pour la barre de titre.
+            let event = ClientMessageEvent::new(
+                32,
+                self.window,
+                self.net_wm_moveresize,
+                [
+                    root_x.max(0) as u32,
+                    root_y.max(0) as u32,
+                    edge.ewmh_direction(),
+                    1,
+                    1,
+                ],
+            );
+            let _ = self.conn.send_event(
+                false,
+                self.root,
+                EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
+                event,
+            );
+            let _ = self.conn.flush();
+        } else {
+            // Sans gestionnaire de fenêtres, on redimensionne nous-mêmes.
+            self.manual_resize = Some(ManualResize {
+                edge,
+                root_x,
+                root_y,
+                win_x: self.win_x,
+                win_y: self.win_y,
+                width: self.width,
+                height: self.height,
+            });
+        }
+    }
+
     fn start_drag(&mut self, root_x: i32, root_y: i32) {
         if self.has_wm {
             let event = ClientMessageEvent::new(
@@ -766,6 +918,9 @@ impl X11Window {
                 resized
             }
             Event::MotionNotify(ev) => {
+                let x = f32::from(ev.event_x);
+                let y = f32::from(ev.event_y);
+                self.ptr = Some((x, y));
                 if let Some((start_x, start_y, win_x, win_y)) = self.drag_start {
                     let dx = i32::from(ev.root_x) - start_x;
                     let dy = i32::from(ev.root_y) - start_y;
@@ -777,20 +932,70 @@ impl X11Window {
                     self.win_y = y;
                     let _ = self.conn.flush();
                 }
-                ui.queue_event(InputEvent::MouseMove(
-                    f32::from(ev.event_x),
-                    f32::from(ev.event_y),
-                ));
+                if let Some(resize) = self.manual_resize {
+                    let dx = i32::from(ev.root_x) - resize.root_x;
+                    let dy = i32::from(ev.root_y) - resize.root_y;
+                    let mut win_x = i32::from(resize.win_x);
+                    let mut win_y = i32::from(resize.win_y);
+                    let mut width = i32::from(resize.width);
+                    let mut height = i32::from(resize.height);
+                    let min_w = i32::from(MIN_WIDTH);
+                    let min_h = i32::from(MIN_HEIGHT);
+                    let left = matches!(resize.edge, Edge::TopLeft | Edge::BottomLeft | Edge::Left);
+                    let right = matches!(
+                        resize.edge,
+                        Edge::TopRight | Edge::BottomRight | Edge::Right
+                    );
+                    let top = matches!(resize.edge, Edge::TopLeft | Edge::TopRight | Edge::Top);
+                    let bottom = matches!(
+                        resize.edge,
+                        Edge::BottomLeft | Edge::BottomRight | Edge::Bottom
+                    );
+                    if left {
+                        let next = (width - dx).max(min_w);
+                        win_x += width - next;
+                        width = next;
+                    }
+                    if right {
+                        width = (width + dx).max(min_w);
+                    }
+                    if top {
+                        let next = (height - dy).max(min_h);
+                        win_y += height - next;
+                        height = next;
+                    }
+                    if bottom {
+                        height = (height + dy).max(min_h);
+                    }
+                    // Le bord haut/gauche ne sort pas de l'écran.
+                    if top && win_y < 0 {
+                        win_y = 0;
+                    }
+                    if left && win_x < 0 {
+                        win_x = 0;
+                    }
+                    let aux = ConfigureWindowAux::new()
+                        .x(win_x)
+                        .y(win_y)
+                        .width(width as u32)
+                        .height(height as u32);
+                    let _ = self.conn.configure_window(self.window, &aux);
+                    self.win_x = win_x as i16;
+                    self.win_y = win_y as i16;
+                    let _ = self.conn.flush();
+                }
+                ui.queue_event(InputEvent::MouseMove(x, y));
                 true
             }
             Event::EnterNotify(ev) => {
-                ui.queue_event(InputEvent::MouseMove(
-                    f32::from(ev.event_x),
-                    f32::from(ev.event_y),
-                ));
+                let x = f32::from(ev.event_x);
+                let y = f32::from(ev.event_y);
+                self.ptr = Some((x, y));
+                ui.queue_event(InputEvent::MouseMove(x, y));
                 true
             }
             Event::LeaveNotify(_) => {
+                self.ptr = None;
                 ui.queue_event(InputEvent::MouseMove(-10000.0, -10000.0));
                 true
             }
@@ -806,6 +1011,19 @@ impl X11Window {
                                 ev.time,
                             );
                             let _ = self.conn.flush();
+                        }
+                        // Bord ou coin de la fenêtre (6 px) : redimensionnement
+                        // interactif, comme les zones `.rz` de Tauri. Le clic
+                        // n'est pas transmis à l'interface.
+                        let edge = if self.fullscreen || self.manual_resize.is_some() {
+                            None
+                        } else {
+                            edge_at(x, y, f32::from(self.width), f32::from(self.height))
+                                .filter(|_| !(self.has_wm && self.is_maximized()))
+                        };
+                        if let Some(edge) = edge {
+                            self.start_resize(edge, i32::from(ev.root_x), i32::from(ev.root_y));
+                            return true;
                         }
                         ui.queue_event(InputEvent::MouseMove(x, y));
                         ui.queue_event(InputEvent::MouseDown(MouseButton::Left));
@@ -844,6 +1062,9 @@ impl X11Window {
             Event::ButtonRelease(ev) => {
                 if ev.detail == 1 {
                     self.drag_start = None;
+                    if self.manual_resize.take().is_some() {
+                        return true;
+                    }
                     ui.queue_event(InputEvent::MouseUp(MouseButton::Left));
                     return true;
                 }
@@ -873,6 +1094,7 @@ impl X11Window {
                 ui.blur();
                 ui.close_popup();
                 self.drag_start = None;
+                self.manual_resize = None;
                 true
             }
             Event::ClientMessage(ev) => {
@@ -1090,3 +1312,75 @@ impl KeyMap {
 }
 
 // (traduction des keysyms dans keys.rs)
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn les_bords_et_coins_sont_detectes() {
+        assert_eq!(edge_at(1.0, 100.0, 1000.0, 700.0), Some(Edge::Left));
+        assert_eq!(edge_at(999.0, 100.0, 1000.0, 700.0), Some(Edge::Right));
+        assert_eq!(edge_at(500.0, 1.0, 1000.0, 700.0), Some(Edge::Top));
+        assert_eq!(edge_at(500.0, 699.0, 1000.0, 700.0), Some(Edge::Bottom));
+        assert_eq!(edge_at(1.0, 1.0, 1000.0, 700.0), Some(Edge::TopLeft));
+        assert_eq!(edge_at(999.0, 1.0, 1000.0, 700.0), Some(Edge::TopRight));
+        assert_eq!(edge_at(1.0, 699.0, 1000.0, 700.0), Some(Edge::BottomLeft));
+        assert_eq!(
+            edge_at(999.0, 699.0, 1000.0, 700.0),
+            Some(Edge::BottomRight)
+        );
+        assert_eq!(edge_at(500.0, 350.0, 1000.0, 700.0), None);
+        assert_eq!(edge_at(10.0, 10.0, 1000.0, 700.0), None);
+    }
+
+    #[test]
+    fn les_directions_ewmh_suivent_la_specification() {
+        assert_eq!(Edge::TopLeft.ewmh_direction(), 0);
+        assert_eq!(Edge::Top.ewmh_direction(), 1);
+        assert_eq!(Edge::TopRight.ewmh_direction(), 2);
+        assert_eq!(Edge::Right.ewmh_direction(), 3);
+        assert_eq!(Edge::BottomRight.ewmh_direction(), 4);
+        assert_eq!(Edge::Bottom.ewmh_direction(), 5);
+        assert_eq!(Edge::BottomLeft.ewmh_direction(), 6);
+        assert_eq!(Edge::Left.ewmh_direction(), 7);
+    }
+
+    #[test]
+    fn chaque_curseur_a_un_glyphe() {
+        assert_eq!(cursor_index(Cursor::Default), 0);
+        assert_eq!(cursor_index(Cursor::Pointer), 1);
+        assert_eq!(cursor_index(Cursor::Text), 2);
+        assert_eq!(cursor_index(Cursor::EwResize), 3);
+        assert_eq!(cursor_index(Cursor::ResizeE), 3);
+        assert_eq!(cursor_index(Cursor::ResizeW), 3);
+        assert_eq!(cursor_index(Cursor::NsResize), 4);
+        assert_eq!(cursor_index(Cursor::ResizeN), 4);
+        assert_eq!(cursor_index(Cursor::ResizeS), 4);
+        assert_eq!(cursor_index(Cursor::NwseResize), 5);
+        assert_eq!(cursor_index(Cursor::ResizeNW), 5);
+        assert_eq!(cursor_index(Cursor::ResizeSE), 5);
+        assert_eq!(cursor_index(Cursor::NeswResize), 6);
+        assert_eq!(cursor_index(Cursor::ResizeNE), 6);
+        assert_eq!(cursor_index(Cursor::ResizeSW), 6);
+        for cursor in [
+            Cursor::Default,
+            Cursor::Pointer,
+            Cursor::Text,
+            Cursor::EwResize,
+            Cursor::NsResize,
+            Cursor::NwseResize,
+            Cursor::NeswResize,
+            Cursor::ResizeN,
+            Cursor::ResizeS,
+            Cursor::ResizeE,
+            Cursor::ResizeW,
+            Cursor::ResizeNE,
+            Cursor::ResizeNW,
+            Cursor::ResizeSE,
+            Cursor::ResizeSW,
+        ] {
+            assert!(cursor_index(cursor) < CURSOR_GLYPHS.len());
+        }
+    }
+}
