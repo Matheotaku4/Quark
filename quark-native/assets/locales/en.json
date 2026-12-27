@@ -1544,5 +1544,7 @@
   "gs.syncEsyncHint": "Fast, legacy",
   "gs.syncFsyncHint": "File-based sync",
   "gs.syncNtsyncHint": "Linux kernel 6.10+",
-  "gs.syncAutoHint": "No switch = Auto (recommended)."
+  "gs.syncAutoHint": "No switch = Auto (recommended).",
+  "palette.openSetting": "Open this setting",
+  "time.never": "Never"
 }

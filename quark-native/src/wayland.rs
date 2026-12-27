@@ -20,8 +20,8 @@ use std::time::{Duration, Instant};
 use wayland_client::backend::{ReadEventsGuard, WaylandError};
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
 use wayland_client::protocol::{
-    wl_buffer, wl_compositor, wl_keyboard, wl_pointer, wl_registry, wl_seat, wl_shm, wl_shm_pool,
-    wl_surface,
+    wl_buffer, wl_callback, wl_compositor, wl_keyboard, wl_pointer, wl_registry, wl_seat, wl_shm,
+    wl_shm_pool, wl_surface,
 };
 use wayland_client::{Connection, Dispatch, EventQueue, QueueHandle, WEnum, delegate_noop};
 use wayland_protocols::wp::cursor_shape::v1::client::{
@@ -185,6 +185,7 @@ struct Xkb {
     state: *mut c_void,
     ctrl_mask: u32,
     alt_mask: u32,
+    shift_mask: u32,
     pending_dead: Option<u32>,
 }
 
@@ -217,12 +218,14 @@ impl Xkb {
             let index = |name: &std::ffi::CStr| (api.keymap_mod_get_index)(keymap, name.as_ptr());
             let ctrl = index(c"Control");
             let alt = index(c"Mod1");
+            let shift = index(c"Shift");
             Some(Self {
                 context,
                 keymap,
                 state,
                 ctrl_mask: 1u32.checked_shl(ctrl).unwrap_or(0),
                 alt_mask: 1u32.checked_shl(alt).unwrap_or(0),
+                shift_mask: 1u32.checked_shl(shift).unwrap_or(0),
                 pending_dead: None,
             })
         }
@@ -241,6 +244,10 @@ impl Xkb {
 
     fn alt(&self, depressed: u32) -> bool {
         depressed & self.alt_mask != 0
+    }
+
+    fn shift(&self, depressed: u32) -> bool {
+        depressed & self.shift_mask != 0
     }
 
     fn sym(&self, keycode: u32) -> u32 {
@@ -301,6 +308,9 @@ struct WlState {
     focus_lost: bool,
     pending_events: Vec<InputEvent>,
     released: Vec<u64>,
+    /// Le callback `wl_surface.frame` de la dernière image commitée est arrivé :
+    /// le compositeur est prêt pour l'image suivante.
+    frame_done: bool,
     /* clavier */
     xkb: Option<Xkb>,
     mods_depressed: u32,
@@ -348,6 +358,7 @@ impl WlState {
             focus_lost: false,
             pending_events: Vec::new(),
             released: Vec::new(),
+            frame_done: false,
             xkb: None,
             mods_depressed: 0,
             repeat_rate: 0,
@@ -427,6 +438,7 @@ impl WlState {
         let sym = xkb.sym(keycode);
         let ctrl = xkb.ctrl(self.mods_depressed);
         let alt = xkb.alt(self.mods_depressed);
+        let shift = xkb.shift(self.mods_depressed);
 
         if let Some(special) = keys::special_key(sym) {
             xkb.pending_dead = None;
@@ -434,6 +446,7 @@ impl WlState {
                 key: special,
                 ctrl,
                 alt,
+                shift,
             }));
             if !repeat {
                 self.arm_repeat(key, now);
@@ -474,6 +487,7 @@ impl WlState {
                     key: Key::Char(ch),
                     ctrl: false,
                     alt: false,
+                    shift,
                 }));
                 if composed || text.is_empty() || text.chars().count() != 1 {
                     self.pending_events.push(InputEvent::Text(ch.to_string()));
@@ -495,6 +509,7 @@ impl WlState {
                     key: Key::Char(ch),
                     ctrl,
                     alt,
+                    shift,
                 }));
                 produced = true;
             }
@@ -538,6 +553,16 @@ impl WlState {
         let y = self.ptr_y as f32;
         let width = f32::from(self.width);
         let height = f32::from(self.height);
+        let ctrl = self
+            .xkb
+            .as_ref()
+            .is_some_and(|xkb| xkb.ctrl(self.mods_depressed));
+        let shift = self
+            .xkb
+            .as_ref()
+            .is_some_and(|xkb| xkb.shift(self.mods_depressed));
+        self.pending_events
+            .push(InputEvent::Modifiers { ctrl, shift });
         match button {
             0x110 => {
                 // Bord de fenêtre : redimensionnement interactif. Le bord
@@ -644,6 +669,21 @@ delegate_noop!(WlState: ignore wl_compositor::WlCompositor);
 delegate_noop!(WlState: ignore wl_shm::WlShm);
 delegate_noop!(WlState: ignore wl_shm_pool::WlShmPool);
 delegate_noop!(WlState: ignore wl_surface::WlSurface);
+
+impl Dispatch<wl_callback::WlCallback, ()> for WlState {
+    fn event(
+        state: &mut Self,
+        _proxy: &wl_callback::WlCallback,
+        event: wl_callback::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        if let wl_callback::Event::Done { .. } = event {
+            state.frame_done = true;
+        }
+    }
+}
 delegate_noop!(WlState: ignore zxdg_decoration_manager_v1::ZxdgDecorationManagerV1);
 delegate_noop!(WlState: ignore zxdg_toplevel_decoration_v1::ZxdgToplevelDecorationV1);
 delegate_noop!(WlState: ignore wp_cursor_shape_manager_v1::WpCursorShapeManagerV1);
@@ -1195,6 +1235,59 @@ fn create_toplevel(
     (surface, xdg_surface, toplevel, decoration)
 }
 
+/// Rectangle englobant des pixels différents entre deux images BGRX
+/// (`None` si les images sont identiques). Le damage envoyé au compositeur
+/// est réduit à ce rectangle ; les pixels hors rectangle sont inchangés.
+fn dirty_rect(previous: &[u8], current: &[u8], width: usize, height: usize) -> Option<(i32, i32, i32, i32)> {
+    if previous.len() != current.len() || previous.len() != width * height * 4 {
+        return Some((0, 0, width as i32, height as i32));
+    }
+    let stride = width * 4;
+    let mut min_x = width;
+    let mut min_y = height;
+    let mut max_x = 0usize;
+    let mut max_y = 0usize;
+    let mut changed = false;
+    for y in 0..height {
+        let row = y * stride;
+        let old_row = &previous[row..row + stride];
+        let new_row = &current[row..row + stride];
+        if old_row == new_row {
+            continue;
+        }
+        // Comparaison par pixels de 4 octets sur cette ligne modifiée.
+        let old_pixels = old_row.as_chunks::<4>().0;
+        let new_pixels = new_row.as_chunks::<4>().0;
+        let mut first = None;
+        let mut last = 0usize;
+        for (x, (old_pixel, new_pixel)) in old_pixels.iter().zip(new_pixels.iter()).enumerate() {
+            if old_pixel != new_pixel {
+                if first.is_none() {
+                    first = Some(x);
+                }
+                last = x;
+            }
+        }
+        let Some(first) = first else {
+            continue;
+        };
+        changed = true;
+        min_x = min_x.min(first);
+        max_x = max_x.max(last);
+        min_y = min_y.min(y);
+        max_y = max_y.max(y);
+    }
+    if !changed {
+        return None;
+    }
+    Some((
+        min_x as i32,
+        min_y as i32,
+        (max_x - min_x + 1) as i32,
+        (max_y - min_y + 1) as i32,
+    ))
+}
+
 pub struct WaylandWindow {
     conn: Connection,
     queue: EventQueue<WlState>,
@@ -1219,6 +1312,21 @@ pub struct WaylandWindow {
     /// Vrai quand la dernière image n'a pas pu être présentée faute de
     /// tampon libre : `wl_buffer.release` devra alors relancer un rendu.
     frame_pending: bool,
+    /// Callback `wl_surface.frame` de l'image en vol, pour synchroniser les
+    /// images suivantes sur le balayage du compositeur.
+    frame_callback: Option<wl_callback::WlCallback>,
+    /// Vrai tant que le callback de l'image en vol n'est pas revenu : les
+    /// images suivantes sont regroupées dans `pending_pixels`.
+    frame_waiting: bool,
+    /// Dernière image dessinée pendant l'attente du callback.
+    pending_pixels: Vec<u8>,
+    pending_size: (i32, i32),
+    /// Pixels de la dernière image réellement présentée : sert à calculer la
+    /// région endommagée (`damage_buffer` partiel).
+    last_pixels: Vec<u8>,
+    /// Force un damage plein écran (première image, réaffichage, changement
+    /// de taille).
+    needs_full_damage: bool,
     /// Dernier plein écran demandé, en attente de confirmation du compositeur.
     fullscreen_request: Option<bool>,
     /// Repli sans `wp_cursor_shape_v1` : surface de curseur dessinée par
@@ -1297,6 +1405,12 @@ impl WaylandWindow {
             buffers: Vec::new(),
             next_buffer_id: 1,
             frame_pending: false,
+            frame_callback: None,
+            frame_waiting: false,
+            pending_pixels: Vec::new(),
+            pending_size: (0, 0),
+            last_pixels: Vec::new(),
+            needs_full_damage: true,
             fullscreen_request: None,
             cursor_fallback: None,
             close_requested: false,
@@ -1380,6 +1494,29 @@ impl WaylandWindow {
             if released_any && self.frame_pending {
                 self.frame_pending = false;
                 dirty = true;
+            }
+        }
+        // Callback de balayage : si une image plus récente attendait, elle est
+        // présentée maintenant (une image par rafraîchissement d'écran).
+        if self.wl.frame_done {
+            self.wl.frame_done = false;
+            if self.frame_waiting {
+                let width = i32::from(self.width);
+                let height = i32::from(self.height);
+                let expected = width.max(0) as usize * height.max(0) as usize * 4;
+                if !self.pending_pixels.is_empty()
+                    && self.pending_size == (width, height)
+                    && self.pending_pixels.len() == expected
+                {
+                    let pixels = std::mem::take(&mut self.pending_pixels);
+                    self.frame_waiting = false;
+                    let _ = self.present_now(&pixels);
+                    self.pending_pixels = pixels;
+                    self.pending_pixels.clear();
+                } else {
+                    self.pending_pixels.clear();
+                    self.frame_waiting = false;
+                }
             }
         }
         if self.wl.toggle_maximize {
@@ -1489,8 +1626,50 @@ impl WaylandWindow {
         Ok(self.buffers.len() - 1)
     }
 
-    /// Envoie l'image complète de la fenêtre (format BGRX 32 bits).
+    /// Demandes d'affichage (format BGRX 32 bits).
+    ///
+    /// Synchronisation verticale : chaque image commitée crée un callback
+    /// `wl_surface.frame`. Tant qu'il n'est pas revenu, les images suivantes
+    /// sont regroupées (seule la plus récente est gardée) et présentées au
+    /// retour du callback : une image par balayage, sans boucle à vide.
     pub fn present(&mut self, pixels: &[u8]) -> Result<(), String> {
+        let width = i32::from(self.width);
+        let height = i32::from(self.height);
+        if self.surface.is_none() || width <= 0 || height <= 0 {
+            return Ok(());
+        }
+        let expected = width as usize * height as usize * 4;
+        if pixels.len() < expected {
+            return Err(format!(
+                "tampon de pixels trop petit : {} octets au lieu de {expected}",
+                pixels.len()
+            ));
+        }
+        if self.frame_waiting {
+            let latest = &pixels[..expected];
+            // Rien de neuf par rapport à l'image en attente : inutile de la
+            // recopier. (Si aucune image n'attend et que l'écran affiche déjà
+            // ces pixels, présent_now l'écartera de la même façon.)
+            if self.pending_pixels.len() == expected && self.pending_pixels.as_slice() == latest {
+                return Ok(());
+            }
+            if self.pending_pixels.is_empty()
+                && self.last_pixels.len() == expected
+                && self.last_pixels.as_slice() == latest
+            {
+                return Ok(());
+            }
+            self.pending_pixels.clear();
+            self.pending_pixels.extend_from_slice(latest);
+            self.pending_size = (width, height);
+            return Ok(());
+        }
+        self.present_now(pixels)
+    }
+
+    /// Présente immédiatement une image, avec damage partiel si seul un
+    /// rectangle a changé depuis la dernière image présentée.
+    fn present_now(&mut self, pixels: &[u8]) -> Result<(), String> {
         let width = i32::from(self.width);
         let height = i32::from(self.height);
         let (Some(surface), Some(xdg_surface)) = (self.surface.clone(), self.xdg_surface.clone())
@@ -1507,6 +1686,17 @@ impl WaylandWindow {
                 pixels.len()
             ));
         }
+        let current = &pixels[..expected];
+        let damage = if self.needs_full_damage || self.last_pixels.len() != expected {
+            Some((0, 0, width, height))
+        } else {
+            dirty_rect(&self.last_pixels, current, width as usize, height as usize)
+        };
+        let Some((damage_x, damage_y, damage_w, damage_h)) = damage else {
+            // Image identique à la précédente : aucun commit, aucun callback.
+            self.frame_waiting = false;
+            return Ok(());
+        };
         // Libère les tampons hors taille et garde au plus quatre tampons.
         self.buffers
             .retain(|buffer| buffer.busy || (buffer.width == width && buffer.height == height));
@@ -1519,6 +1709,7 @@ impl WaylandWindow {
                 // Le compositeur n'a pas encore rendu ses tampons : l'image
                 // sera refaite quand `wl_buffer.release` arrivera.
                 self.frame_pending = true;
+                self.frame_waiting = false;
                 return Ok(());
             }
             index = Some(self.new_buffer(width, height)?);
@@ -1530,17 +1721,29 @@ impl WaylandWindow {
         {
             let buffer = &mut self.buffers[index];
             unsafe {
-                ptr::copy_nonoverlapping(pixels.as_ptr(), buffer.ptr, expected);
+                ptr::copy_nonoverlapping(current.as_ptr(), buffer.ptr, expected);
             }
             buffer.busy = true;
         }
         xdg_surface.set_window_geometry(0, 0, width, height);
         surface.attach(Some(&self.buffers[index].buffer), 0, 0);
-        surface.damage_buffer(0, 0, width, height);
+        // Seule la région modifiée est déclarée au compositeur ; le tampon
+        // choisi contient néanmoins l'image complète.
+        surface.damage_buffer(damage_x, damage_y, damage_w, damage_h);
+        // Callback de balayage créé avant le commit, comme le recommande le
+        // protocole ; `wl_callback` n'a pas de requête de destruction : le
+        // compositeur le libère en envoyant `done`, sinon le proxy tombe au
+        // remplacement.
+        self.frame_callback = None;
+        self.frame_callback = Some(surface.frame(&self.qh, ()));
+        self.frame_waiting = true;
         surface.commit();
         self.queue
             .flush()
             .map_err(|error| wayland_err("vidage", error))?;
+        self.last_pixels.clear();
+        self.last_pixels.extend_from_slice(current);
+        self.needs_full_damage = false;
         Ok(())
     }
 
@@ -1725,6 +1928,11 @@ impl WaylandWindow {
         for buffer in &mut self.buffers {
             buffer.busy = false;
         }
+        self.frame_callback = None;
+        self.frame_waiting = false;
+        self.pending_pixels.clear();
+        self.last_pixels.clear();
+        self.needs_full_damage = true;
         self.wl.configured = false;
         self.wl.close = false;
         self.wl.start_move = None;
@@ -1773,6 +1981,12 @@ impl WaylandWindow {
                 return Err("Wayland : le compositeur n'a pas configuré la fenêtre".to_string());
             }
         }
+        self.frame_callback = None;
+        self.frame_waiting = false;
+        self.pending_pixels.clear();
+        self.last_pixels.clear();
+        self.needs_full_damage = true;
+        self.wl.frame_done = false;
         self.wl.close = false;
         self.close_requested = false;
         self.width = self.wl.width.max(MIN_WIDTH);
@@ -1842,6 +2056,7 @@ impl WaylandWindow {
 
 impl Drop for WaylandWindow {
     fn drop(&mut self) {
+        self.frame_callback = None;
         let _ = self.queue.flush();
     }
 }

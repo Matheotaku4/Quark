@@ -121,24 +121,36 @@ fn tab_keywords(tab: SettingsTab) -> &'static str {
     }
 }
 
-/// Clé de recherche : minuscules et accents latins retirés pour que
-/// « demarrage » trouve « Démarrage ».
+/// Clé de recherche commune (NFD sans diacritiques, minuscules) : « demarrage »
+/// trouve « Démarrage », comme la fonction `norm()` de Tauri.
 fn search_key(text: &str) -> String {
-    text.to_lowercase()
-        .chars()
-        .map(|c| match c {
-            'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' => 'a',
-            'ç' => 'c',
-            'è' | 'é' | 'ê' | 'ë' => 'e',
-            'ì' | 'í' | 'î' | 'ï' => 'i',
-            'ñ' => 'n',
-            'ò' | 'ó' | 'ô' | 'õ' | 'ö' => 'o',
-            'ù' | 'ú' | 'û' | 'ü' => 'u',
-            'ý' | 'ÿ' => 'y',
-            'ё' => 'е',
-            other => other,
-        })
-        .collect()
+    crate::app::normalize_search(text)
+}
+
+/// Correspondances de sections pour la palette de commandes, dans l'ordre des
+/// onglets : chaque mot de la requête doit apparaître dans le libellé, les
+/// mots-clés ou la clé du libellé.
+pub fn palette_matches(query: &str) -> Vec<(SettingsTab, String)> {
+    let tokens: Vec<String> = crate::app::normalize_search(query)
+        .split_whitespace()
+        .map(str::to_string)
+        .collect();
+    if tokens.is_empty() {
+        return Vec::new();
+    }
+    let mut hits = Vec::new();
+    for tab in SettingsTab::ALL {
+        let hay = crate::app::normalize_search(&format!(
+            "{} {} {}",
+            tab.label(),
+            crate::i18n::tr(tab.label()),
+            tab_keywords(tab)
+        ));
+        if tokens.iter().all(|token| hay.contains(token)) {
+            hits.push((tab, crate::i18n::tr(tab.label()).to_string()));
+        }
+    }
+    hits
 }
 
 fn tab_matches(tab: SettingsTab, needle: &str) -> bool {

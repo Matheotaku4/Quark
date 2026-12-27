@@ -526,10 +526,10 @@ mod tests {
         let f12 = parse_shortcut("F12").unwrap();
         assert!(!f12.ctrl && !f12.alt && !f12.shift);
         assert_eq!(f12.key, ShortcutKey::Function(12));
-        let press = KeyPress {
-            key: Key::F12,
+        let press = KeyPress {            key: Key::F12,
             ctrl: false,
             alt: false,
+            shift: false,
         };
         assert!(shortcut_matches(&press, &f12));
         let combined = parse_shortcut("Ctrl+Maj+S").unwrap();
@@ -539,12 +539,14 @@ mod tests {
             key: Key::Char('s'),
             ctrl: true,
             alt: false,
+            shift: false,
         };
         assert!(!shortcut_matches(&ctrl_s, &combined));
         let ctrl_shift_s = KeyPress {
             key: Key::Char('S'),
             ctrl: true,
             alt: false,
+            shift: true,
         };
         assert!(shortcut_matches(&ctrl_shift_s, &combined));
         assert_eq!(shortcut_keysym(&combined), Some(u32::from('S')));

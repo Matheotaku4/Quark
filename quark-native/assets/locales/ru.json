@@ -1544,5 +1544,7 @@
   "gs.syncEsyncHint": "Быстрый, старый",
   "gs.syncFsyncHint": "Файловая синхронизация",
   "gs.syncNtsyncHint": "Ядро Linux 6.10+",
-  "gs.syncAutoHint": "Без переключателей = Авто (рекомендуется)."
+  "gs.syncAutoHint": "Без переключателей = Авто (рекомендуется).",
+  "palette.openSetting": "Открыть эту настройку",
+  "time.never": "Никогда"
 }

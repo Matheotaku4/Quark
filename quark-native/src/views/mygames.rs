@@ -330,7 +330,7 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
     // -----------------------------------------------------------------------
     // Filtres, tri et décompte
     // -----------------------------------------------------------------------
-    let query = app.mygames_query.trim().to_lowercase();
+    let query = crate::app::normalize_search(app.mygames_query.trim());
     let mask = app.mygames_providers;
     let all_games_empty = app.library.provider_library.games.is_empty();
     let mut records: Vec<ProviderGame> = app
@@ -345,12 +345,16 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
             MyGamesFilter::Missing => record.install_state != InstallState::Installed,
         })
         .filter(|record| {
-            query.is_empty()
-                || record.title.to_lowercase().contains(&query)
-                || backend_provider_label(record.key.provider)
-                    .to_lowercase()
-                    .contains(&query)
-                || record.key.product_id.to_lowercase().contains(&query)
+            if query.is_empty() {
+                return true;
+            }
+            let hay = crate::app::normalize_search(&format!(
+                "{} {} {}",
+                record.title,
+                backend_provider_label(record.key.provider),
+                record.key.product_id
+            ));
+            hay.contains(&query)
         })
         .cloned()
         .collect();
@@ -1204,8 +1208,6 @@ fn backend_provider_label(provider: Provider) -> &'static str {
 }
 
 fn compare_titles(a: &ProviderGame, b: &ProviderGame) -> std::cmp::Ordering {
-    a.title
-        .to_lowercase()
-        .cmp(&b.title.to_lowercase())
+    crate::app::locale_compare(&a.title, &b.title)
         .then_with(|| a.key.product_id.cmp(&b.key.product_id))
 }

@@ -1544,5 +1544,7 @@
   "gs.syncEsyncHint": "Rápido, clásico",
   "gs.syncFsyncHint": "Sincronización por archivo",
   "gs.syncNtsyncHint": "Núcleo Linux 6.10+",
-  "gs.syncAutoHint": "Sin interruptores = Auto (recomendado)."
+  "gs.syncAutoHint": "Sin interruptores = Auto (recomendado).",
+  "palette.openSetting": "Abrir este ajuste",
+  "time.never": "Nunca"
 }

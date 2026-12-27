@@ -11,6 +11,7 @@ use crate::text::{TextEngine, Weight};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 use tiny_skia::Pixmap;
@@ -25,6 +26,10 @@ const MAX_DECODED_BYTES: usize = 32 * 1024 * 1024;
 const MAX_LOCAL_ENTRIES: usize = 256;
 /// Intervalle minimal entre deux retours de mémoire au système (glibc).
 const TRIM_INTERVAL: Duration = Duration::from_millis(750);
+
+/// Compteurs de décodage (diagnostic `QUARK_FRAME_STATS=1` et tests de cache).
+static DECODE_COUNT: AtomicU64 = AtomicU64::new(0);
+static DECODE_NANOS: AtomicU64 = AtomicU64::new(0);
 
 /// Rend au système les pages libérées par le cache (glibc uniquement).
 fn release_memory() {
@@ -96,6 +101,8 @@ fn premultiply(rgba: image::RgbaImage) -> Option<Pixmap> {
 }
 
 fn decode_image(bytes: &[u8]) -> Result<Arc<Pixmap>, String> {
+    let started = Instant::now();
+    DECODE_COUNT.fetch_add(1, Ordering::Relaxed);
     let decoded = image::load_from_memory(bytes).map_err(|error| error.to_string())?;
     let mut rgba = decoded.to_rgba8();
     let (width, height) = rgba.dimensions();
@@ -111,7 +118,17 @@ fn decode_image(bytes: &[u8]) -> Result<Arc<Pixmap>, String> {
         );
     }
     let pixmap = premultiply(rgba).ok_or_else(|| "dimensions d'image invalides".to_string())?;
+    DECODE_NANOS.fetch_add(started.elapsed().as_nanos() as u64, Ordering::Relaxed);
     Ok(Arc::new(pixmap))
+}
+
+/// Nombre total de décodages d'images depuis le démarrage et temps cumulé
+/// passé à décoder (nanosecondes).
+pub fn decode_stats() -> (u64, u64) {
+    (
+        DECODE_COUNT.load(Ordering::Relaxed),
+        DECODE_NANOS.load(Ordering::Relaxed),
+    )
 }
 
 fn download_remote(client: &reqwest::blocking::Client, key: &str) -> Result<Arc<Pixmap>, String> {
@@ -299,10 +316,16 @@ impl Images {
         }
     }
 
-    /// Réduit le cache après un changement de vue et rend la mémoire au
-    /// système : la RSS ne reste plus au pic de la navigation précédente.
+    /// Réduit le cache et rend la mémoire au système. Réservé aux cas de
+    /// pression mémoire (RSS élevée) ou d'inactivité prolongée : la navigation
+    /// entre vues ne doit plus évincer les jaquettes déjà décodées.
     pub fn shrink(&mut self) {
         self.shrink_to(MAX_DECODED_BYTES / 2);
+    }
+
+    /// Octets actuellement retenus par les images décodées.
+    pub fn decoded_bytes(&self) -> usize {
+        self.decoded_bytes
     }
 
     fn shrink_to(&mut self, limit: usize) {

@@ -290,12 +290,23 @@ pub fn draw(ui: &mut Ui, app: &mut App, width: u32, height: u32) -> Vec<WindowCo
     app.prepare_deck(ui);
     let theme = app.theme();
     ui.begin_frame(width, height, theme.clone());
-    ui.set_escape_closes(app.modal.is_some() || app.palette.is_some());
+    ui.set_escape_closes(
+        app.modal.is_some()
+            || app.palette.is_some()
+            || app.ctx_menu.is_some()
+            || !app.lib_query.is_empty()
+            || app.view == View::Settings,
+    );
     app.tick();
+    // Resets de scroll demandés par l'application (recherche, tri, onglets…).
+    for id in std::mem::take(&mut app.pending_scroll_cancels) {
+        ui.cancel_scroll(id);
+    }
 
     let w = width as f32;
     let h = height as f32;
     let overlay_open = app.modal.is_some() || app.palette.is_some();
+    app.frame_overlay_before = (app.ctx_menu.is_some(), app.palette.is_some(), app.modal.is_some());
     let deck_menu_open = app.deck_menu && app.deck_active;
 
     ui.canvas.clear(theme.bg);
@@ -306,7 +317,9 @@ pub fn draw(ui: &mut Ui, app: &mut App, width: u32, height: u32) -> Vec<WindowCo
     // actifs. En Big Picture, la barre du haut et le bandeau disparaissent,
     // comme dans l'interface Tauri (`body[data-view=bigpicture] #top`).
     let bigpicture = app.view == View::BigPicture && app.detail.is_none();
-    ui.set_interactive(!overlay_open && !deck_menu_open);
+    // Le menu contextuel bloque aussi le fond : seul son overlay est actif.
+    let ctx_open = app.ctx_menu.is_some();
+    ui.set_interactive(!overlay_open && !deck_menu_open && !ctx_open);
     if !bigpicture {
         draw_topbar(ui, app, w, &mut commands);
     }
@@ -362,6 +375,12 @@ pub fn draw(ui: &mut Ui, app: &mut App, width: u32, height: u32) -> Vec<WindowCo
         }
     }
 
+    // Menu contextuel : par-dessus la vue, sous les modales et la palette.
+    if app.ctx_menu.is_some() && !overlay_open {
+        ui.set_interactive(true);
+        modals::draw_context_menu(ui, app, Rect::new(0.0, 0.0, w, h));
+    }
+
     ui.set_interactive(true);
     // Calques du mode Deck : menu, barre d'aide, clavier à l'écran et anneau
     // de focus, dessinés par-dessus le contenu et les modales.
@@ -369,7 +388,8 @@ pub fn draw(ui: &mut Ui, app: &mut App, width: u32, height: u32) -> Vec<WindowCo
     draw_toasts(ui, app, w, h);
 
     let keys = ui.take_remaining_keys();
-    app.handle_global_keys(&keys);
+    let typing = ui.focus_id().is_some();
+    app.handle_global_keys(&keys, typing);
     app.handle_deck_frame(ui);
 
     ui.end_frame();
@@ -590,6 +610,7 @@ fn draw_topbar(ui: &mut Ui, app: &mut App, w: f32, commands: &mut Vec<WindowComm
         app.palette = Some(crate::app::PaletteState {
             query: String::new(),
             selected: 0,
+            scroll: 0,
             focus_pending: true,
         });
     }

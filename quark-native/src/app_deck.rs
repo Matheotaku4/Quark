@@ -49,10 +49,10 @@ fn raw_key_for_pad(action: PadAction) -> Option<KeyPress> {
         PadAction::Back => Key::Escape,
         _ => return None,
     };
-    Some(KeyPress {
-        key,
+    Some(KeyPress {        key,
         ctrl: false,
         alt: false,
+        shift: false,
     })
 }
 
@@ -494,6 +494,7 @@ impl App {
                     self.palette = Some(crate::app::PaletteState {
                         query: String::new(),
                         selected: 0,
+                        scroll: 0,
                         focus_pending: true,
                     });
                     self.deck_focus = None;
@@ -632,6 +633,7 @@ impl App {
                     key: Key::Backspace,
                     ctrl: false,
                     alt: false,
+                    shift: false,
                 });
             }
             "space" => {
@@ -640,15 +642,16 @@ impl App {
             }
             "clear" => {
                 osk.value.clear();
-                ui.queue_raw_key(KeyPress {
-                    key: Key::Char('a'),
+                ui.queue_raw_key(KeyPress {                    key: Key::Char('a'),
                     ctrl: true,
                     alt: false,
+                    shift: false,
                 });
                 ui.queue_raw_key(KeyPress {
                     key: Key::Backspace,
                     ctrl: false,
                     alt: false,
+                    shift: false,
                 });
             }
             ch if ch.chars().count() == 1 => {

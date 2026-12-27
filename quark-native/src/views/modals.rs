@@ -8,9 +8,9 @@ use super::extra_modals::{
 };
 use super::{icon, key_hint, tracked_text};
 use crate::app::{
-    App, ConfirmAction, ConfirmState, GameTab, Modal, PaletteAction, PickPurpose, PickTarget,
-    UpdateState, WINETRICKS_VERBS, copy_text, date_label, human_secs, open_external,
-    refresh_picker_entries,
+    App, ConfirmAction, ConfirmState, CtxAction, GameTab, Modal, PaletteIcon, PickPurpose,
+    PickTarget, ST_ORDER, UpdateState, WINETRICKS_VERBS, copy_text, date_label, human_secs,
+    open_external, refresh_picker_entries, status_label,
 };
 use crate::backend::provider_label;
 use crate::gfx::{Color, Rect};
@@ -32,11 +32,7 @@ pub fn draw_palette(ui: &mut Ui, app: &mut App, full: Rect) {
     let Some(mut palette) = app.palette.take() else {
         return;
     };
-    if palette.focus_pending {
-        ui.focus("palette.query");
-        palette.focus_pending = false;
-    }
-    let width = 620.0_f32.min(full.w - 48.0);
+    let width = 580.0_f32.min(full.w - 48.0);
     let height = 430.0_f32.min(full.h - 80.0);
     let panel = Rect::new(
         full.x + (full.w - width) * 0.5,
@@ -44,50 +40,57 @@ pub fn draw_palette(ui: &mut Ui, app: &mut App, full: Rect) {
         width,
         height,
     );
+    // Clic hors du panneau : fermer (le fond est inerte sous la palette).
+    let (mouse_x, mouse_y) = ui.pointer_pos();
+    if ui.pressed() && !panel.contains(mouse_x, mouse_y) {
+        app.palette = None;
+        return;
+    }
+    if palette.focus_pending {
+        ui.focus("palette.query");
+        palette.focus_pending = false;
+    }
     ui.canvas
-        .fill_round_rect(panel.offset(0.0, 10.0), 18.0, Color::rgba(0, 0, 0, 110));
-    ui.canvas.fill_round_rect(panel, 18.0, theme.panel);
+        .fill_round_rect(panel.offset(0.0, 14.0), 16.0, Color::rgba(0, 0, 0, 120));
+    ui.canvas.fill_round_rect(panel, 16.0, theme.panel);
     ui.canvas
-        .stroke_round_rect(panel.inset(0.5), 18.0, 1.0, theme.border);
+        .stroke_round_rect(panel.inset(0.5), 16.0, 1.0, theme.border);
 
-    let field_rect = Rect::new(panel.x + 16.0, panel.y + 14.0, panel.w - 32.0, 42.0);
+    let field_rect = Rect::new(panel.x + 12.0, panel.y + 10.0, panel.w - 24.0, 44.0);
     let response = ui.field_styled(
         "palette.query",
         field_rect,
         &mut palette.query,
-        tr("palette.placeholder"),
+        tr("x.palette"),
         FieldStyle {
-            icon: Some(Icon::Search),
+            icon: None,
             mono: false,
             multiline: false,
         },
     );
     if response.changed {
         palette.selected = 0;
+        palette.scroll = 0;
     }
-    ui.canvas.line(
-        panel.x,
-        field_rect.bottom() + 12.0,
-        panel.right(),
-        field_rect.bottom() + 12.0,
-        1.0,
-        theme.border,
-    );
+    let separator_y = field_rect.bottom() + 10.0;
+    ui.canvas
+        .line(panel.x, separator_y, panel.right(), separator_y, 1.0, theme.border);
 
     let items = app.palette_items(&palette.query);
     let rows_area = Rect::new(
-        panel.x + 8.0,
-        field_rect.bottom() + 18.0,
-        panel.w - 16.0,
-        panel.h - (field_rect.bottom() + 18.0 - panel.y) - 36.0,
+        panel.x + 6.0,
+        separator_y + 6.0,
+        panel.w - 12.0,
+        (panel.h - (separator_y + 6.0 - panel.y) - 36.0).max(40.0),
     );
-    let row_h = 44.0_f32;
+    let row_h = 40.0_f32;
     let max_rows = ((rows_area.h / row_h).floor() as usize).max(1);
     if items.is_empty() {
-        let label = tr("palette.noResults");
+        let label = tr("x.none");
+        let label_w = ui.measure(label, 13.0, Weight::Regular);
         ui.text(
             label,
-            rows_area.center_x() - ui.measure(label, 13.0, Weight::Regular) * 0.5,
+            rows_area.center_x() - label_w * 0.5,
             rows_area.y + 36.0,
             13.0,
             Weight::Regular,
@@ -97,8 +100,12 @@ pub fn draw_palette(ui: &mut Ui, app: &mut App, full: Rect) {
     if !items.is_empty() && palette.selected >= items.len() {
         palette.selected = items.len() - 1;
     }
+    let max_start = items.len().saturating_sub(max_rows);
+    palette.scroll = palette.scroll.min(max_start);
+    let mut moved_by_keys = false;
     if ui.key_pressed(Key::Down) && !items.is_empty() {
         palette.selected = (palette.selected + 1) % items.len();
+        moved_by_keys = true;
     }
     if ui.key_pressed(Key::Up) && !items.is_empty() {
         palette.selected = if palette.selected == 0 {
@@ -106,14 +113,31 @@ pub fn draw_palette(ui: &mut Ui, app: &mut App, full: Rect) {
         } else {
             palette.selected - 1
         };
+        moved_by_keys = true;
+    }
+    // La sélection clavier reste toujours visible.
+    if !items.is_empty() && (moved_by_keys || palette.selected < palette.scroll) {
+        if palette.selected < palette.scroll {
+            palette.scroll = palette.selected;
+        }
+    }
+    if !items.is_empty() && palette.selected >= palette.scroll + max_rows {
+        palette.scroll = palette.selected + 1 - max_rows;
+    }
+    palette.scroll = palette.scroll.min(max_start);
+    // Molette sur la liste : fait défiler les résultats (comme `.pal .res`).
+    let (mouse_x, mouse_y) = ui.pointer_pos();
+    if rows_area.contains(mouse_x, mouse_y) {
+        let wheel = ui.take_wheel();
+        if wheel != 0.0 && max_start > 0 {
+            let step = (-wheel).round() as i32;
+            palette.scroll = (palette.scroll as i32 + step).clamp(0, max_start as i32) as usize;
+        }
     }
     let mut chosen: Option<usize> = None;
+    let mut chosen_play = false;
     if !items.is_empty() {
-        let start = if palette.selected >= max_rows {
-            palette.selected + 1 - max_rows
-        } else {
-            0
-        };
+        let start = palette.scroll.min(max_start);
         let prev_clip = (ui.canvas.clip(), ui.canvas.clip_radius());
         ui.canvas.set_clip(rows_area);
         for (visible, (index, item)) in items
@@ -124,54 +148,60 @@ pub fn draw_palette(ui: &mut Ui, app: &mut App, full: Rect) {
             .enumerate()
         {
             let rect = Rect::new(
-                rows_area.x + 4.0,
+                rows_area.x,
                 rows_area.y + visible as f32 * row_h,
-                rows_area.w - 8.0,
-                row_h - 4.0,
+                rows_area.w,
+                row_h,
             );
             let hovered = ui.hovered(rect);
             let active = index == palette.selected;
             if active {
-                ui.canvas.fill_round_rect(rect, 11.0, theme.row_selected);
+                ui.canvas
+                    .fill_round_rect(rect.inset(1.0), 9.0, theme.surface_hover);
             } else if hovered {
-                ui.canvas.fill_round_rect(rect, 11.0, theme.surface);
+                ui.canvas
+                    .fill_round_rect(rect.inset(1.0), 9.0, theme.surface);
             }
             icon(
                 ui,
-                Rect::new(rect.x + 12.0, rect.y + 10.0, 18.0, 18.0),
-                palette_icon(&item.action),
-                if active {
-                    theme.accent
+                Rect::new(rect.x + 12.0, rect.y + (row_h - 17.0) * 0.5, 17.0, 17.0),
+                palette_item_icon(item.icon),
+                if active || hovered {
+                    theme.text
                 } else {
-                    theme.text_faint
+                    theme.text_dim
                 },
             );
             let label = item.label.clone();
             ui.text_ellipsis(
-                Rect::new(rect.x + 42.0, rect.y, rect.w - 160.0, rect.h),
+                Rect::new(rect.x + 41.0, rect.y, rect.w - 150.0, row_h),
                 0.0,
                 &label,
-                13.0,
+                13.5,
                 if active { Weight::Bold } else { Weight::Medium },
                 theme.text,
             );
-            ui.text_right(
-                Rect::new(rect.right() - 128.0, rect.y, 116.0, rect.h),
-                0.0,
-                &item.hint,
-                10.5,
-                Weight::Regular,
-                theme.text_faint,
-            );
+            let hint = item.hint.clone();
+            if !hint.is_empty() {
+                ui.text_right(
+                    Rect::new(rect.right() - 126.0, rect.y, 114.0, row_h),
+                    0.0,
+                    &hint,
+                    10.5,
+                    Weight::Regular,
+                    theme.text_faint,
+                );
+            }
             if ui.click_region(&format!("palette.item.{index}"), rect) {
                 chosen = Some(index);
+                chosen_play = false;
             }
         }
         ui.canvas.set_clip_round(prev_clip.0, prev_clip.1);
     }
 
     // Pied : raccourcis.
-    let hint_y = panel.bottom() - 28.0;
+    let hint_y = panel.bottom() - 26.0;
     let mut hx = panel.x + 20.0;
     hx += key_hint(ui, hx, hint_y, "↑↓") + 5.0;
     let label = tr("palette.move");
@@ -206,37 +236,376 @@ pub fn draw_palette(ui: &mut Ui, app: &mut App, full: Rect) {
         theme.text_faint,
     );
 
-    // Validation clavier (Entrée) ou clic.
+    // Validation clavier (Entrée, Maj+Entrée pour lancer) ou clic.
     if response.submitted && !items.is_empty() {
         chosen = Some(palette.selected.min(items.len() - 1));
+        chosen_play = response.submitted_shift;
     }
     if let Some(index) = chosen {
         let action = items[index].action.clone();
-        app.run_palette_action(action);
+        app.run_palette_action(action, chosen_play);
     } else {
         app.palette = Some(palette);
     }
 }
 
-fn palette_icon(action: &PaletteAction) -> Icon {
-    match action {
-        PaletteAction::Navigate(view) => match view {
-            crate::app::View::Home => Icon::Home,
-            crate::app::View::Store => Icon::Store,
-            crate::app::View::MyGames => Icon::Controller,
-            crate::app::View::Library => Icon::Library,
-            crate::app::View::Downloads => Icon::Download,
-            crate::app::View::Settings => Icon::Settings,
-            crate::app::View::BigPicture => Icon::Home,
-        },
-        PaletteAction::OpenSettings(_) => Icon::Settings,
-        PaletteAction::OpenGame(_) => Icon::Eye,
-        PaletteAction::PlayGame(_) => Icon::Play,
-        PaletteAction::AddGame => Icon::Plus,
-        PaletteAction::RefreshStore => Icon::Refresh,
-        PaletteAction::CheckUpdates => Icon::Download,
-        PaletteAction::CycleTheme => Icon::Palette,
-        PaletteAction::OpenWrapped => Icon::Zap,
+fn palette_item_icon(kind: PaletteIcon) -> Icon {
+    match kind {
+        PaletteIcon::Game => Icon::Play,
+        PaletteIcon::Provider => Icon::Grid,
+        PaletteIcon::Settings => Icon::Settings,
+        PaletteIcon::Add => Icon::Plus,
+        PaletteIcon::Transfers => Icon::Download,
+        PaletteIcon::Home => Icon::Home,
+        PaletteIcon::Library => Icon::Grid,
+        PaletteIcon::Web => Icon::Search,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Menu contextuel (clic droit sur une ligne, une vignette ou la fiche)
+// ---------------------------------------------------------------------------
+
+/// Largeur du menu, comme `.ctxmenu` Tauri.
+const CTX_W: f32 = 232.0;
+const CTX_ITEM_H: f32 = 33.0;
+const CTX_HEAD_H: f32 = 32.0;
+const CTX_SEP_H: f32 = 11.0;
+const CTX_SUB_W: f32 = 192.0;
+const CTX_SUB_ITEM_H: f32 = 30.0;
+
+enum CtxRow {
+    Header,
+    Action {
+        action: CtxAction,
+        icon: Icon,
+        label: String,
+        color: Color,
+    },
+    Status,
+    Sep,
+}
+
+impl CtxRow {
+    fn height(&self) -> f32 {
+        match self {
+            CtxRow::Header => CTX_HEAD_H,
+            CtxRow::Action { .. } | CtxRow::Status => CTX_ITEM_H,
+            CtxRow::Sep => CTX_SEP_H,
+        }
+    }
+}
+
+/// Dessine le menu contextuel ouvert par `app.open_context_menu` par-dessus
+/// la vue, sans voile. Échap est géré par `app.handle_global_keys`.
+pub fn draw_context_menu(ui: &mut Ui, app: &mut App, full: Rect) {
+    let theme = ui.theme.clone();
+    let Some(menu) = app.ctx_menu.clone() else {
+        return;
+    };
+    let Some(game) = app.library.get(&menu.game_id).cloned() else {
+        app.ctx_menu = None;
+        return;
+    };
+    let yellow = Color::rgb(255, 201, 77);
+    let green = Color::rgb(76, 208, 125);
+
+    let running = app.running.contains_key(&game.id);
+    let multi = app.lib_marked.contains(&game.id) && app.lib_marked.len() > 1;
+    let provider_key = app.context_provider_key(&game.id);
+
+    let mut rows = vec![CtxRow::Header];
+    rows.push(CtxRow::Action {
+        action: CtxAction::Play,
+        icon: if running { Icon::Stop } else { Icon::Play },
+        label: tr(if running { "detail.stop" } else { "detail.play" }).to_string(),
+        color: theme.accent,
+    });
+    rows.push(CtxRow::Action {
+        action: CtxAction::Settings,
+        icon: Icon::Settings,
+        label: tr("x.settingsGame").to_string(),
+        color: theme.accent,
+    });
+    rows.push(CtxRow::Action {
+        action: CtxAction::Customize,
+        icon: Icon::Edit,
+        label: tr("x.customize").to_string(),
+        color: yellow,
+    });
+    rows.push(CtxRow::Action {
+        action: CtxAction::Log,
+        icon: Icon::List,
+        label: tr("x.logBtn").to_string(),
+        color: green,
+    });
+    rows.push(CtxRow::Action {
+        action: CtxAction::OpenFolder,
+        icon: Icon::Folder,
+        label: tr("detail.openFolder").to_string(),
+        color: theme.text_dim,
+    });
+    rows.push(CtxRow::Sep);
+    rows.push(CtxRow::Action {
+        action: CtxAction::ToggleFavorite,
+        icon: Icon::Star,
+        label: tr(if game.favorite {
+            "detail.unfavorite"
+        } else {
+            "detail.favorite"
+        })
+        .to_string(),
+        color: yellow,
+    });
+    rows.push(CtxRow::Sep);
+    rows.push(CtxRow::Status);
+    rows.push(CtxRow::Sep);
+    if multi {
+        rows.push(CtxRow::Action {
+            action: CtxAction::RemoveMarked,
+            icon: Icon::Trash,
+            label: format!("{} · {}", tr("batch.remove"), app.lib_marked.len()),
+            color: theme.danger,
+        });
+    } else if let Some(key) = provider_key {
+        rows.push(CtxRow::Action {
+            action: CtxAction::UninstallProvider(key),
+            icon: Icon::Trash,
+            label: tr("pv.uninstall").to_string(),
+            color: theme.danger,
+        });
+    } else {
+        rows.push(CtxRow::Action {
+            action: CtxAction::Remove,
+            icon: Icon::Trash,
+            label: tr("x.remove").to_string(),
+            color: theme.danger,
+        });
+    }
+
+    let content_h: f32 = rows.iter().map(CtxRow::height).sum();
+    let height = content_h + 12.0;
+    let menu_x = menu
+        .x
+        .clamp(full.x + 8.0, (full.right() - CTX_W - 8.0).max(full.x + 8.0));
+    let menu_y = menu
+        .y
+        .clamp(full.y + 8.0, (full.bottom() - height - 8.0).max(full.y + 8.0));
+    let rect = Rect::new(menu_x, menu_y, CTX_W, height);
+
+    // Position du groupe « Statut » et du sous-menu, calculée avant le dessin
+    // pour pouvoir détecter les clics hors menu.
+    let mut cursor = rect.y + 6.0;
+    let mut group_top = cursor;
+    for row in &rows {
+        if matches!(row, CtxRow::Status) {
+            group_top = cursor;
+        }
+        cursor += row.height();
+    }
+    let sub_h = 12.0 + 5.0 * CTX_SUB_ITEM_H;
+    let sub_right_x = rect.right() - 6.0;
+    let sub_x = if sub_right_x + CTX_SUB_W <= full.right() - 8.0 {
+        sub_right_x
+    } else {
+        (rect.x - CTX_SUB_W + 6.0).max(full.x + 8.0)
+    };
+    let sub_y = group_top.clamp(
+        full.y + 8.0,
+        (full.bottom() - sub_h - 8.0).max(full.y + 8.0),
+    );
+    let sub_rect = Rect::new(sub_x, sub_y, CTX_SUB_W, sub_h);
+
+    // Clic hors du menu et du sous-menu : fermer sans rien déclencher.
+    let (mouse_x, mouse_y) = ui.pointer_pos();
+    let inside_menu = rect.contains(mouse_x, mouse_y);
+    let inside_sub = menu.sub_open && sub_rect.contains(mouse_x, mouse_y);
+    if ui.pressed() && !inside_menu && !inside_sub {
+        app.ctx_menu = None;
+        return;
+    }
+
+    ui.canvas
+        .fill_round_rect(rect.offset(0.0, 10.0), 12.0, Color::rgba(0, 0, 0, 110));
+    ui.canvas.fill_round_rect(rect, 12.0, theme.surface);
+    ui.canvas
+        .stroke_round_rect(rect.inset(0.5), 12.0, 1.0, theme.border);
+
+    let header_label = if multi {
+        tf("batch.selected", &[("n", &app.lib_marked.len().to_string())])
+    } else {
+        game.name.clone()
+    };
+    let mut activate: Option<CtxAction> = None;
+    let mut show_sub = menu.sub_open;
+    let mut row_cursor = rect.y + 6.0;
+    for (index, row) in rows.iter().enumerate() {
+        match row {
+            CtxRow::Header => {
+                ui.text_ellipsis(
+                    Rect::new(rect.x + 10.0, row_cursor, CTX_W - 20.0, CTX_HEAD_H),
+                    0.0,
+                    &header_label,
+                    13.0,
+                    Weight::Bold,
+                    theme.text,
+                );
+                row_cursor += CTX_HEAD_H;
+            }
+            CtxRow::Sep => {
+                ui.canvas.line(
+                    rect.x + 12.0,
+                    row_cursor + 5.5,
+                    rect.right() - 12.0,
+                    row_cursor + 5.5,
+                    1.0,
+                    theme.border,
+                );
+                row_cursor += CTX_SEP_H;
+            }
+            CtxRow::Action {
+                action,
+                icon: kind,
+                label,
+                color,
+            } => {
+                let item = Rect::new(rect.x + 6.0, row_cursor, CTX_W - 12.0, CTX_ITEM_H);
+                let hovered = ui.hovered(item);
+                if hovered {
+                    ui.canvas
+                        .fill_round_rect(item.inset(0.5), 8.0, theme.surface_hover);
+                }
+                icon(
+                    ui,
+                    Rect::new(
+                        item.x + 10.0,
+                        item.y + (CTX_ITEM_H - 15.0) * 0.5,
+                        15.0,
+                        15.0,
+                    ),
+                    *kind,
+                    *color,
+                );
+                ui.text_left(
+                    Rect::new(item.x + 35.0, item.y, item.w - 43.0, CTX_ITEM_H),
+                    0.0,
+                    label,
+                    13.0,
+                    if hovered { Weight::Medium } else { Weight::Regular },
+                    if hovered { theme.text } else { *color },
+                );
+                if ui.click_region(&format!("ctx.item.{index}"), item) {
+                    activate = Some(action.clone());
+                }
+                row_cursor += CTX_ITEM_H;
+            }
+            CtxRow::Status => {
+                let item = Rect::new(rect.x + 6.0, row_cursor, CTX_W - 12.0, CTX_ITEM_H);
+                let hovered = ui.hovered(item) || show_sub;
+                if hovered {
+                    ui.canvas
+                        .fill_round_rect(item.inset(0.5), 8.0, theme.surface_hover);
+                }
+                let dot_color = if game.status == quark::config::GameStatus::None {
+                    theme.text_faint
+                } else {
+                    let (r, g, b) = game.status.color();
+                    Color::rgb(r, g, b)
+                };
+                ui.canvas
+                    .fill_circle(item.x + 17.5, item.center_y(), 3.5, dot_color);
+                ui.text_left(
+                    Rect::new(item.x + 35.0, item.y, item.w - 110.0, CTX_ITEM_H),
+                    0.0,
+                    tr("status.menu"),
+                    13.0,
+                    if hovered { Weight::Medium } else { Weight::Regular },
+                    if hovered { theme.text } else { theme.text_dim },
+                );
+                ui.text_right(
+                    Rect::new(item.right() - 92.0, item.y, 70.0, CTX_ITEM_H),
+                    0.0,
+                    &status_label(game.status),
+                    11.0,
+                    Weight::Regular,
+                    theme.text_faint,
+                );
+                icon(
+                    ui,
+                    Rect::new(
+                        item.right() - 20.0,
+                        item.y + (CTX_ITEM_H - 14.0) * 0.5,
+                        14.0,
+                        14.0,
+                    ),
+                    Icon::ChevronRight,
+                    theme.text_faint,
+                );
+                if ui.click_region("ctx.status", item) {
+                    show_sub = !show_sub;
+                    if let Some(open) = app.ctx_menu.as_mut() {
+                        open.sub_open = show_sub;
+                    }
+                }
+                row_cursor += CTX_ITEM_H;
+            }
+        }
+    }
+
+    if show_sub {
+        ui.canvas
+            .fill_round_rect(sub_rect.offset(0.0, 10.0), 10.0, Color::rgba(0, 0, 0, 110));
+        ui.canvas.fill_round_rect(sub_rect, 10.0, theme.surface);
+        ui.canvas
+            .stroke_round_rect(sub_rect.inset(0.5), 10.0, 1.0, theme.border);
+        for (index, status) in ST_ORDER.iter().enumerate() {
+            let option = Rect::new(
+                sub_rect.x + 6.0,
+                sub_rect.y + 6.0 + index as f32 * CTX_SUB_ITEM_H,
+                CTX_SUB_W - 12.0,
+                CTX_SUB_ITEM_H,
+            );
+            let hovered = ui.hovered(option);
+            let current = game.status == *status;
+            if hovered {
+                ui.canvas
+                    .fill_round_rect(option.inset(0.5), 8.0, theme.surface_hover);
+            }
+            ui.text_left(
+                Rect::new(option.x + 8.0, option.y, option.w - 34.0, CTX_SUB_ITEM_H),
+                0.0,
+                &status_label(*status),
+                13.0,
+                if current { Weight::Medium } else { Weight::Regular },
+                if current {
+                    theme.accent
+                } else if hovered {
+                    theme.text
+                } else {
+                    theme.text_dim
+                },
+            );
+            if current {
+                icon(
+                    ui,
+                    Rect::new(
+                        option.right() - 24.0,
+                        option.y + (CTX_SUB_ITEM_H - 14.0) * 0.5,
+                        14.0,
+                        14.0,
+                    ),
+                    Icon::Check,
+                    theme.accent,
+                );
+            }
+            if ui.click_region(&format!("ctx.status.option.{index}"), option) {
+                activate = Some(CtxAction::Status(*status));
+            }
+        }
+    }
+
+    if let Some(action) = activate {
+        app.apply_context_action(action);
     }
 }
 
@@ -308,6 +677,7 @@ pub fn draw_modal(ui: &mut Ui, app: &mut App, full: Rect) {
         Some(Modal::ShotLightbox(_)) => 22,
         Some(Modal::Updates(_)) => 23,
         Some(Modal::Proton(_)) => 24,
+        Some(Modal::BatchStatus(_)) => 26,
         Some(Modal::SiteSearch(_)) => 13,
         None => 8,
     };
@@ -337,7 +707,80 @@ pub fn draw_modal(ui: &mut Ui, app: &mut App, full: Rect) {
         22 => draw_shot_lightbox(ui, app, full),
         23 => draw_updates_modal(ui, app, full),
         24 => draw_proton_modal(ui, app, full),
+        26 => draw_batch_status(ui, app, full),
         _ => {}
+    }
+}
+
+/// Choix du statut pour tous les jeux marqués (`batchStatusModal` Tauri).
+fn draw_batch_status(ui: &mut Ui, app: &mut App, full: Rect) {
+    if !matches!(app.modal, Some(Modal::BatchStatus(_))) {
+        return;
+    }
+    let theme = ui.theme.clone();
+    let rect = panel_rect(ui, full, 500.0, 244.0);
+    let closed = modal_header(ui, rect, tr("batch.status"));
+    let mut chosen: Option<quark::config::GameStatus> = None;
+    let mut x = rect.x + 24.0;
+    let mut y = rect.y + 78.0;
+    for status in ST_ORDER {
+        let label = status_label(status);
+        let width = (ui.measure(&label, 13.0, Weight::Medium) + 28.0).ceil();
+        // Retour à la ligne sur une deuxième rangée si la langue est longue
+        // (allemand, russe…) au lieu d'omettre les statuts suivants.
+        if x + width > rect.right() - 24.0 && x > rect.x + 24.0 {
+            x = rect.x + 24.0;
+            y += 38.0;
+        }
+        let width = width.min(rect.w - 48.0);
+        let pill = Rect::new(x, y, width, 32.0);
+        let hovered = ui.hovered(pill);
+        ui.canvas.fill_round_rect(
+            pill,
+            16.0,
+            if hovered { theme.surface_hover } else { theme.surface },
+        );
+        ui.canvas.stroke_round_rect(
+            pill.inset(0.5),
+            16.0,
+            1.0,
+            if hovered {
+                theme.border.mix(theme.accent, 0.4)
+            } else {
+                theme.border
+            },
+        );
+        ui.text_mid(
+            pill,
+            &label,
+            13.0,
+            Weight::Medium,
+            if hovered { theme.text } else { theme.text_dim },
+        );
+        if ui.click_region(
+            &format!("batch.status.{}", crate::app::status_key(status)),
+            pill,
+        ) {
+            chosen = Some(status);
+        }
+        x += width + 6.0;
+    }
+    let close_w = (ui.measure(tr("x.close"), 13.0, Weight::Medium) + 36.0).max(88.0);
+    let mut close_clicked = ui.button(
+        "batch.status.close",
+        Rect::new(rect.right() - 24.0 - close_w, rect.bottom() - 58.0, close_w, 38.0),
+        tr("x.close"),
+        ButtonStyle::Secondary,
+    );
+    if closed {
+        close_clicked = true;
+    }
+    if let Some(status) = chosen {
+        // `batch_set_status` applique aux jeux marqués, vide la sélection et
+        // ferme la modale.
+        app.batch_set_status(status);
+    } else if close_clicked {
+        app.modal = None;
     }
 }
 
@@ -2156,7 +2599,12 @@ fn draw_confirm(ui: &mut Ui, app: &mut App, full: Rect) {
     let body_h = ui
         .text
         .paragraph_height(&body_measure, 420.0, 12.5, Weight::Regular, 20.0);
-    let height = (196.0 + body_h).clamp(210.0, full.h - 60.0);
+    let hint =
+        matches!(&confirm.action, ConfirmAction::RemoveGames(_)).then(|| tr("remove.batchNote"));
+    let hint_h = hint
+        .map(|text| ui.text.paragraph_height(text, 420.0, 11.5, Weight::Regular, 17.0) + 6.0)
+        .unwrap_or(0.0);
+    let height = (196.0 + body_h + hint_h).clamp(210.0, full.h - 60.0);
     let rect = panel_rect(ui, full, 492.0, height);
     let mut closed = modal_header(ui, rect, &confirm.title);
     let icon_circle = Rect::new(rect.x + 26.0, rect.y + 70.0, 38.0, 38.0);
@@ -2195,6 +2643,19 @@ fn draw_confirm(ui: &mut Ui, app: &mut App, full: Rect) {
         20.0,
         0,
     );
+    if let Some(text) = hint {
+        ui.paragraph(
+            text,
+            rect.x + 78.0,
+            rect.y + 72.0 + body_h + 6.0,
+            420.0_f32.min(rect.w - 104.0),
+            11.5,
+            Weight::Regular,
+            theme.text_faint,
+            17.0,
+            0,
+        );
+    }
     let buttons_y = rect.bottom() - 58.0;
     let mut confirm_clicked = false;
     if ui.button(

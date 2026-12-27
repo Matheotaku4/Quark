@@ -1400,7 +1400,7 @@
   "x.filters": "Filtres",
   "x.fullscreen": "Plein écran",
   "x.general": "Général",
-  "x.groupBy": "Regrouper par",
+  "x.groupBy": "Grouper",
   "x.hist": "Historique",
   "x.hltbLink": "Ouvrir sur HowLongToBeat",
   "x.home": "Accueil",
@@ -1544,5 +1544,7 @@
   "gs.syncEsyncHint": "Rapide, historique",
   "gs.syncFsyncHint": "Synchronisation par fichier",
   "gs.syncNtsyncHint": "Noyau Linux 6.10+",
-  "gs.syncAutoHint": "Aucun interrupteur = Auto (recommandé)."
+  "gs.syncAutoHint": "Aucun interrupteur = Auto (recommandé).",
+  "palette.openSetting": "Ouvrir ce réglage",
+  "time.never": "Jamais"
 }

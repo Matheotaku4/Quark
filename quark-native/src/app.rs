@@ -14,7 +14,8 @@ use crate::shots::Shot;
 use crate::theme::Theme;
 use crate::tray::{TrayAction, TrayService};
 use quark::config::{
-    self, AssetKind, DetailTab, Game, GameStatus, HomeSort, Library, ProtonMode, UiLanguage,
+    self, AssetKind, DetailTab, Game, GameStatus, GroupBy, HomeSort, Library, LibrarySort,
+    ProtonMode, UiLanguage,
 };
 use quark::diagnostics::DoctorReport;
 use quark::disk::DiskReport;
@@ -174,74 +175,185 @@ impl GameTab {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum LibraryFilter {
-    #[default]
-    All,
-    Favorites,
-    Playing,
-    Backlog,
-    Finished,
+/// Filtres combinables de la bibliothèque (état de session, comme Tauri).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LibFilters {
+    /// `None` = tous les statuts ; `Some(GameStatus::None)` = jeux sans statut.
+    pub status: Option<GameStatus>,
+    /// Genre exact, ou chaîne vide pour tous.
+    pub genre: String,
+    /// Tag exact, ou chaîne vide pour tous.
+    pub tag: String,
+    /// Favoris uniquement.
+    pub fav: bool,
 }
 
-impl LibraryFilter {
-    pub const ALL: [LibraryFilter; 5] = [
-        LibraryFilter::All,
-        LibraryFilter::Favorites,
-        LibraryFilter::Playing,
-        LibraryFilter::Backlog,
-        LibraryFilter::Finished,
-    ];
-
-    pub fn label(self) -> &'static str {
-        tr(match self {
-            LibraryFilter::All => "filter.all",
-            LibraryFilter::Favorites => "filter.favorites",
-            LibraryFilter::Playing => "filter.playing",
-            LibraryFilter::Backlog => "filter.backlog",
-            LibraryFilter::Finished => "filter.finished",
-        })
+impl LibFilters {
+    pub fn is_active(&self) -> bool {
+        self.status.is_some() || !self.genre.is_empty() || !self.tag.is_empty() || self.fav
     }
 
-    pub fn matches(self, game: &Game) -> bool {
-        match self {
-            LibraryFilter::All => true,
-            LibraryFilter::Favorites => game.favorite,
-            LibraryFilter::Playing => game.status == GameStatus::Playing,
-            LibraryFilter::Backlog => game.status == GameStatus::Backlog,
-            LibraryFilter::Finished => game.status == GameStatus::Finished,
-        }
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    pub fn matches(&self, game: &Game) -> bool {
+        self.status.is_none_or(|status| game.status == status)
+            && (self.genre.is_empty() || game.genres.iter().any(|genre| genre == &self.genre))
+            && (self.tag.is_empty() || game.tags.iter().any(|tag| tag == &self.tag))
+            && (!self.fav || game.favorite)
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum LibrarySort {
-    #[default]
-    Name,
-    Playtime,
-    Recent,
-    Added,
-    Favorite,
+/// Ordre des statuts dans les groupes et les menus, comme `ST_ORDER` Tauri.
+pub const ST_ORDER: [GameStatus; 5] = [
+    GameStatus::Playing,
+    GameStatus::Backlog,
+    GameStatus::Finished,
+    GameStatus::Dropped,
+    GameStatus::None,
+];
+
+/// Clé technique d'un statut (valeur snake_case de la configuration Tauri).
+pub fn status_key(status: GameStatus) -> &'static str {
+    match status {
+        GameStatus::Playing => "playing",
+        GameStatus::Backlog => "backlog",
+        GameStatus::Finished => "finished",
+        GameStatus::Dropped => "dropped",
+        GameStatus::None => "none",
+    }
 }
 
-impl LibrarySort {
-    pub const ALL: [LibrarySort; 5] = [
-        LibrarySort::Name,
-        LibrarySort::Playtime,
-        LibrarySort::Recent,
-        LibrarySort::Added,
-        LibrarySort::Favorite,
-    ];
-
-    pub fn label(self) -> &'static str {
-        tr(match self {
-            LibrarySort::Name => "sort.name",
-            LibrarySort::Playtime => "sort.playtime",
-            LibrarySort::Recent => "sort.recent",
-            LibrarySort::Added => "sort.added",
-            LibrarySort::Favorite => "sort.favorite",
-        })
+pub fn status_from_key(key: &str) -> Option<GameStatus> {
+    match key {
+        "playing" => Some(GameStatus::Playing),
+        "backlog" => Some(GameStatus::Backlog),
+        "finished" => Some(GameStatus::Finished),
+        "dropped" => Some(GameStatus::Dropped),
+        "none" => Some(GameStatus::None),
+        _ => None,
     }
+}
+
+pub fn status_label(status: GameStatus) -> String {
+    tr(match status {
+        GameStatus::Playing => "status.playing",
+        GameStatus::Backlog => "status.backlog",
+        GameStatus::Finished => "status.finished",
+        GameStatus::Dropped => "status.dropped",
+        GameStatus::None => "status.none",
+    })
+    .to_string()
+}
+
+/// Ordre des tris dans le sélecteur, comme Tauri (`PICK_DEFS`).
+pub const LIB_SORT_ORDER: [LibrarySort; 5] = [
+    LibrarySort::Recent,
+    LibrarySort::Name,
+    LibrarySort::Playtime,
+    LibrarySort::Added,
+    LibrarySort::Favorites,
+];
+
+pub fn lib_sort_label(sort: LibrarySort) -> &'static str {
+    tr(match sort {
+        LibrarySort::Recent => "sort.recent",
+        LibrarySort::Name => "sort.name",
+        LibrarySort::Playtime => "sort.playtime",
+        LibrarySort::Added => "sort.added",
+        LibrarySort::Favorites => "detail.favorite",
+    })
+}
+
+/// Libellé du sélecteur de regroupement : « Statut · Grouper », etc.
+pub fn lib_group_label(group: GroupBy) -> String {
+    let label = match group {
+        GroupBy::Status => tr("status.label"),
+        GroupBy::Store => tr("overview.source"),
+        GroupBy::Genre => tr("overview.genres"),
+        GroupBy::Year => tr("overview.released"),
+        GroupBy::None => "—",
+    };
+    format!("{} · {}", label, tr("x.groupBy"))
+}
+
+/// Normalisation de recherche commune, identique à `norm()` Tauri :
+/// décomposition NFD, retrait des diacritiques U+0300..U+036F, minuscules.
+/// « Pokémon » et « pokemon » donnent la même clé ; « œ » reste « œ ».
+pub fn normalize_search(text: &str) -> String {
+    use unicode_normalization::UnicodeNormalization;
+    text.nfd()
+        .filter(|ch| !('\u{0300}'..='\u{036F}').contains(ch))
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// Comparaison alphabétique insensible à la casse et aux accents, comme
+/// `localeCompare(locale())` : clé NFD normalisée, puis départage stable sur
+/// la casse et la forme d'origine.
+pub fn locale_compare(a: &str, b: &str) -> std::cmp::Ordering {
+    normalize_search(a)
+        .cmp(&normalize_search(b))
+        .then_with(|| a.to_lowercase().cmp(&b.to_lowercase()))
+        .then_with(|| a.cmp(b))
+}
+
+/// Libellé de source localisé, comme `srcLabel` Tauri.
+pub fn source_label(game: &Game) -> String {
+    let raw = game
+        .active_installation()
+        .map(|installation| installation.source_label())
+        .unwrap_or("Locale");
+    match raw {
+        "Locale" | "Local" => tr("source.local").to_string(),
+        "Plusieurs" | "Multiple" => tr("source.multiple").to_string(),
+        other => other.to_string(),
+    }
+}
+
+/// Entrée de la liste de la bibliothèque : en-tête de groupe ou ligne de jeu.
+#[derive(Clone, Debug, PartialEq)]
+pub enum LibEntry {
+    Group {
+        key: String,
+        label: String,
+        count: usize,
+        color: Option<(u8, u8, u8)>,
+        dot: bool,
+        collapsed: bool,
+    },
+    Row { game_id: String },
+}
+
+/// Sélecteur du pied de la barre latérale actuellement ouvert.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LibPicker {
+    Sort,
+    Group,
+}
+
+/// Menu contextuel ouvert (clic droit sur une ligne ou une vignette).
+#[derive(Clone, Debug, PartialEq)]
+pub struct CtxMenu {
+    pub game_id: String,
+    pub x: f32,
+    pub y: f32,
+    pub sub_open: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CtxAction {
+    Play,
+    Settings,
+    Customize,
+    Log,
+    OpenFolder,
+    ToggleFavorite,
+    Status(GameStatus),
+    Remove,
+    UninstallProvider(ProviderGameKey),
+    RemoveMarked,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -406,6 +518,7 @@ pub struct ConfirmState {
 #[allow(dead_code)]
 pub enum ConfirmAction {
     RemoveGame(String),
+    RemoveGames(Vec<String>),
     RemoveGameFolder(String),
     RemoveMissingGames(Vec<String>),
     StopGame(String),
@@ -593,6 +706,7 @@ pub enum Modal {
     Edit(Box<EditGameForm>),
     Customize(Box<CustomizeForm>),
     Confirm(ConfirmState),
+    BatchStatus(Vec<String>),
     PickFile(FilePicker),
     Wrapped(WrappedState),
     LaunchHelp(LaunchHelpState),
@@ -734,26 +848,39 @@ pub struct Toast {
 pub struct PaletteState {
     pub query: String,
     pub selected: usize,
+    /// Première ligne affichée dans la liste défilante (molette).
+    pub scroll: usize,
     pub focus_pending: bool,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub enum PaletteAction {
     Navigate(View),
     OpenSettings(SettingsTab),
-    OpenGame(String),
-    PlayGame(String),
+    OpenGame { id: String },
+    ProviderGame { title: String },
     AddGame,
-    RefreshStore,
-    CheckUpdates,
-    CycleTheme,
-    OpenWrapped,
+    WebSearch { query: String },
+}
+
+/// Icône affichée devant un résultat de la palette.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PaletteIcon {
+    Game,
+    Provider,
+    Settings,
+    Add,
+    Transfers,
+    Home,
+    Library,
+    Web,
 }
 
 pub struct PaletteItem {
     pub label: String,
     pub hint: String,
     pub action: PaletteAction,
+    pub icon: PaletteIcon,
 }
 
 #[derive(Default)]
@@ -816,13 +943,36 @@ pub struct App {
     pub hero_index: usize,
     pub scroll_home: f32,
     /// Décalage horizontal de chaque carrousel de jaquettes de l'accueil.
-    pub home_rail_scroll: [f32; 3],
+    pub home_rail_scroll: [f32; 4],
+    /// Pool mélangé du rail « Découvrir » (clés de jeux de boutique, session).
+    pub home_discover: Option<Vec<ProviderGameKey>>,
 
     // Bibliothèque
     pub lib_query: String,
-    pub lib_filter: LibraryFilter,
-    pub lib_sort: LibrarySort,
+    /// Texte effectivement appliqué au filtrage (debounce de 90 ms).
+    pub lib_query_applied: String,
+    pub lib_query_due: Option<Instant>,
+    pub lib_filters: LibFilters,
     pub lib_focus_pending: bool,
+    pub lib_filter_open: bool,
+    pub lib_picker: Option<LibPicker>,
+    /// Groupes repliés (clés de groupe, session seulement).
+    pub lib_collapsed: HashSet<String>,
+    /// Jeux marqués pour la sélection multiple (session seulement).
+    pub lib_marked: HashSet<String>,
+    pub ctx_menu: Option<CtxMenu>,
+    /// Overlays ouverts au début de la frame (ctx, palette, modale) : une
+    /// seule touche Échap ne doit fermer qu'un seul niveau.
+    pub frame_overlay_before: (bool, bool, bool),
+    /// Zones dont le tween de scroll doit être annulé à la prochaine frame
+    /// (resets applicatifs faits hors de la vue : recherche, tri, onglets…).
+    pub pending_scroll_cancels: Vec<&'static str>,
+    /// Dernier clic (double-clic < 360 ms sur une ligne ou une vignette).
+    pub last_click: Option<(String, Instant)>,
+    /// Clic simple en attente sur une vignette (pour laisser le double-clic).
+    pub grid_click_pending: Option<(String, Instant)>,
+    /// Dernière zone visible de la liste (pour amener la sélection à l'écran).
+    pub lib_list_viewport: f32,
     pub scroll_library: f32,
     pub scroll_detail: f32,
     /// Défilement propre à la carte APERÇU de la fiche.
@@ -1073,11 +1223,23 @@ impl App {
             hero_index: 0,
             hero_last: Instant::now(),
             scroll_home,
-            home_rail_scroll: [0.0; 3],
+            home_rail_scroll: [0.0; 4],
+            home_discover: None,
             lib_query: String::new(),
-            lib_filter: LibraryFilter::All,
-            lib_sort: LibrarySort::Name,
+            lib_query_applied: String::new(),
+            lib_query_due: None,
+            lib_filters: LibFilters::default(),
             lib_focus_pending: false,
+            lib_filter_open: false,
+            lib_picker: None,
+            lib_collapsed: HashSet::new(),
+            lib_marked: HashSet::new(),
+            ctx_menu: None,
+            frame_overlay_before: (false, false, false),
+            pending_scroll_cancels: Vec::new(),
+            last_click: None,
+            grid_click_pending: None,
+            lib_list_viewport: 400.0,
             scroll_library: 0.0,
             scroll_detail: 0.0,
             scroll_detail_aside: 0.0,
@@ -1310,6 +1472,12 @@ impl App {
         if let Some(due) = self.store_search_due {
             consider(due);
         }
+        if let Some(due) = self.lib_query_due {
+            consider(due);
+        }
+        if let Some((_, due)) = &self.grid_click_pending {
+            consider(*due);
+        }
         if let Some(due) = self.provider_pump_at {
             consider(due);
         }
@@ -1381,13 +1549,52 @@ impl App {
         }
     }
 
+    /// Demande l'annulation du tween d'une zone à la prochaine image.
+    pub fn cancel_scroll_id(&mut self, id: &'static str) {
+        if !self.pending_scroll_cancels.contains(&id) {
+            self.pending_scroll_cancels.push(id);
+        }
+    }
+
+    /// Identifiants de scroll de la fiche (tous onglets et panneau latéral).
+    pub fn cancel_detail_scrolls(&mut self) {
+        for id in [
+            "detail.overview",
+            "detail.activity",
+            "detail.launch",
+            "detail.log",
+            "detail.news",
+            "detail.saves",
+            "detail.media",
+            "detail.aside",
+            "detail.ach",
+            "detail.shots",
+        ] {
+            self.cancel_scroll_id(id);
+        }
+    }
+
     fn scroll_reset(&mut self) {
         match self.view {
             View::Home => {
                 self.scroll_home = 0.0;
-                self.home_rail_scroll = [0.0; 3];
+                self.home_rail_scroll = [0.0; 4];
+                self.cancel_scroll_id("home.scroll");
+                for slot in 0..4 {
+                    let id = match slot {
+                        0 => "home.rail.0",
+                        1 => "home.rail.1",
+                        2 => "home.rail.2",
+                        _ => "home.rail.3",
+                    };
+                    self.cancel_scroll_id(id);
+                }
             }
-            View::Library => self.scroll_library = 0.0,
+            View::Library => {
+                self.scroll_library = 0.0;
+                self.cancel_scroll_id("library.list");
+                self.cancel_scroll_id("library.grid");
+            }
             View::Store => self.scroll_store = 0.0,
             View::MyGames => self.scroll_mygames = 0.0,
             View::Downloads => self.scroll_downloads = 0.0,
@@ -1406,8 +1613,12 @@ impl App {
             quark::config::ViewMode::Grid
         };
         self.mark_dirty();
+        self.scroll_library = 0.0;
+        self.cancel_scroll_id("library.list");
+        self.cancel_scroll_id("library.grid");
         if !grid {
             self.detail = None;
+            self.cancel_detail_scrolls();
         }
         if self.view != View::Library {
             self.navigate(View::Library);
@@ -1579,6 +1790,7 @@ impl App {
         self.detail = Some(DetailState::new(game_id.to_string(), from));
         self.scroll_detail = 0.0;
         self.scroll_detail_aside = 0.0;
+        self.cancel_detail_scrolls();
         let wanted = game_tab_from_detail(self.library.settings.detail_tab);
         let visible = self
             .library
@@ -1601,6 +1813,7 @@ impl App {
             self.view = detail.from;
             self.scroll_reset();
             self.scroll_detail_aside = 0.0;
+            self.cancel_detail_scrolls();
         }
     }
 
@@ -1614,6 +1827,7 @@ impl App {
         detail.tab = tab;
         self.scroll_detail = 0.0;
         self.scroll_detail_aside = 0.0;
+        self.cancel_detail_scrolls();
         self.load_detail_for_tab();
     }
 
@@ -2566,6 +2780,7 @@ impl App {
                     .collect();
                 self.library.games.retain(|game| game.id != id);
                 if self.library.games.len() != before {
+                    self.lib_marked.remove(&id);
                     for record in &mut self.library.provider_library.games {
                         if record.quark_game_id.as_deref() == Some(id.as_str()) {
                             record.quark_game_id = None;
@@ -2578,6 +2793,49 @@ impl App {
                     {
                         self.detail = None;
                     }
+                    remember_ignored_steam_apps(&mut self.library, &removed);
+                    self.mark_dirty();
+                    let _ = self.save_now();
+                    self.toast(tr("toast.removed"), false);
+                }
+            }
+            ConfirmAction::RemoveGames(ids) => {
+                let removable: Vec<String> = ids
+                    .into_iter()
+                    .filter(|id| !self.running.contains_key(id) && !self.launching.contains(id))
+                    .collect();
+                if removable.is_empty() {
+                    self.toast(tr("detail.playingNow"), true);
+                    return;
+                }
+                let before = self.library.games.len();
+                let removed: Vec<Game> = self
+                    .library
+                    .games
+                    .iter()
+                    .filter(|game| removable.contains(&game.id))
+                    .cloned()
+                    .collect();
+                self.library.games.retain(|game| !removable.contains(&game.id));
+                let removed_count = before - self.library.games.len();
+                for record in &mut self.library.provider_library.games {
+                    if record
+                        .quark_game_id
+                        .as_deref()
+                        .is_some_and(|id| removable.iter().any(|gone| gone == id))
+                    {
+                        record.quark_game_id = None;
+                    }
+                }
+                if self
+                    .detail
+                    .as_ref()
+                    .is_some_and(|detail| removable.contains(&detail.game_id))
+                {
+                    self.detail = None;
+                }
+                self.lib_marked.clear();
+                if removed_count > 0 {
                     remember_ignored_steam_apps(&mut self.library, &removed);
                     self.mark_dirty();
                     let _ = self.save_now();
@@ -4014,6 +4272,19 @@ impl App {
                 self.store_search_now();
             }
         }
+        if let Some(due) = self.lib_query_due
+            && Instant::now() >= due
+        {
+            self.apply_lib_query();
+        }
+        if let Some((id, due)) = self.grid_click_pending.clone()
+            && Instant::now() >= due
+        {
+            self.grid_click_pending = None;
+            if self.detail.is_none() {
+                self.open_detail(&id);
+            }
+        }
         self.queue_tick();
         self.startup_tick();
         self.tray_tick();
@@ -4064,52 +4335,623 @@ impl App {
         games
     }
 
+    /// Jeux filtrés (filtres combinables + recherche normalisée) et triés
+    /// exactement comme la version Tauri (`filtered()` de library.js).
     pub fn filtered_games(&self) -> Vec<&Game> {
-        let query = self.lib_query.trim().to_lowercase();
+        let query = normalize_search(self.lib_query_applied.trim());
         let mut games: Vec<&Game> = self
             .library
             .games
             .iter()
-            .filter(|game| self.lib_filter.matches(game))
+            .filter(|game| self.lib_filters.matches(game))
             .filter(|game| {
-                query.is_empty()
-                    || game.name.to_lowercase().contains(&query)
-                    || game.developer.to_lowercase().contains(&query)
-                    || game
-                        .tags
-                        .iter()
-                        .any(|tag| tag.to_lowercase().contains(&query))
-                    || game
-                        .genres
-                        .iter()
-                        .any(|genre| genre.to_lowercase().contains(&query))
+                if query.is_empty() {
+                    return true;
+                }
+                // Chaîne unique nom + développeur + tags + genres, comme
+                // `[g.name, g.developer, ...g.tags, ...g.genres].join(" ")`.
+                let mut parts: Vec<&str> = Vec::with_capacity(2 + game.tags.len() + game.genres.len());
+                parts.push(game.name.as_str());
+                parts.push(game.developer.as_str());
+                parts.extend(game.tags.iter().map(String::as_str));
+                parts.extend(game.genres.iter().map(String::as_str));
+                normalize_search(&parts.join(" ")).contains(&query)
             })
             .collect();
-        match self.lib_sort {
-            LibrarySort::Name => games.sort_by_key(|game| game.name.to_lowercase()),
-            LibrarySort::Playtime => games.sort_by(|a, b| {
-                b.playtime_secs
-                    .cmp(&a.playtime_secs)
-                    .then(a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-            }),
+        let sort = self.library.settings.library_sort;
+        match sort {
+            LibrarySort::Name => games.sort_by(|a, b| locale_compare(&a.name, &b.name)),
             LibrarySort::Recent => games.sort_by(|a, b| {
                 b.last_played
                     .unwrap_or(0)
                     .cmp(&a.last_played.unwrap_or(0))
-                    .then(a.name.to_lowercase().cmp(&b.name.to_lowercase()))
             }),
-            LibrarySort::Added => games.sort_by(|a, b| {
-                b.added_at
-                    .cmp(&a.added_at)
-                    .then(a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-            }),
-            LibrarySort::Favorite => games.sort_by(|a, b| {
+            LibrarySort::Added => games.sort_by(|a, b| b.added_at.cmp(&a.added_at)),
+            LibrarySort::Playtime => games.sort_by(|a, b| b.playtime_secs.cmp(&a.playtime_secs)),
+            LibrarySort::Favorites => games.sort_by(|a, b| {
                 b.favorite
                     .cmp(&a.favorite)
-                    .then(a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+                    .then_with(|| {
+                        b.last_played
+                            .unwrap_or(0)
+                            .cmp(&a.last_played.unwrap_or(0))
+                    })
             }),
         }
         games
+    }
+
+    /// Entrées de la liste groupée (en-têtes + lignes, groupes repliés
+    /// exclus), dans l'ordre d'affichage Tauri.
+    pub fn library_entries(&self) -> Vec<LibEntry> {
+        let games = self.filtered_games();
+        let group_by = self.library.settings.group_by;
+        if group_by == GroupBy::None {
+            return games
+                .into_iter()
+                .map(|game| LibEntry::Row {
+                    game_id: game.id.clone(),
+                })
+                .collect();
+        }
+        struct Group {
+            key: String,
+            label: String,
+            count: usize,
+            color: Option<(u8, u8, u8)>,
+            dot: bool,
+            ids: Vec<String>,
+        }
+        let mut groups: Vec<Group> = Vec::new();
+        for game in games {
+            let (key, label, color, dot) = match group_by {
+                GroupBy::Status => (
+                    status_key(game.status).to_string(),
+                    status_label(game.status),
+                    (game.status != GameStatus::None).then(|| game.status.color()),
+                    game.status != GameStatus::None,
+                ),
+                GroupBy::Store => {
+                    let label = source_label(game);
+                    (label.clone(), label, None, false)
+                }
+                GroupBy::Genre => {
+                    let label = game
+                        .genres
+                        .first()
+                        .cloned()
+                        .unwrap_or_else(|| "—".to_string());
+                    (label.clone(), label, None, false)
+                }
+                GroupBy::Year => {
+                    let label = year_group_label(&game.released);
+                    (label.clone(), label, None, false)
+                }
+                GroupBy::None => unreachable!(),
+            };
+            if let Some(group) = groups.iter_mut().find(|group| group.key == key) {
+                group.count += 1;
+                group.ids.push(game.id.clone());
+            } else {
+                groups.push(Group {
+                    key,
+                    label,
+                    count: 1,
+                    color,
+                    dot,
+                    ids: vec![game.id.clone()],
+                });
+            }
+        }
+        match group_by {
+            GroupBy::Status => groups.sort_by_key(|group| {
+                ST_ORDER
+                    .iter()
+                    .position(|status| status_key(*status) == group.key)
+                    .unwrap_or(usize::MAX)
+            }),
+            GroupBy::Year => groups.sort_by(|a, b| b.key.cmp(&a.key)),
+            _ => groups.sort_by(|a, b| locale_compare(&a.key, &b.key)),
+        }
+        let mut entries = Vec::new();
+        for group in groups {
+            let collapsed = self.lib_collapsed.contains(&group.key);
+            entries.push(LibEntry::Group {
+                key: group.key,
+                label: group.label,
+                count: group.count,
+                color: group.color,
+                dot: group.dot,
+                collapsed,
+            });
+            if !collapsed {
+                for game_id in group.ids {
+                    entries.push(LibEntry::Row { game_id });
+                }
+            }
+        }
+        entries
+    }
+
+    /// Genres et tags uniques de la bibliothèque, triés (contenu du popover
+    /// de filtres).
+    pub fn library_filter_choices(&self) -> (Vec<String>, Vec<String>) {
+        let mut genres: Vec<String> = self
+            .library
+            .games
+            .iter()
+            .flat_map(|game| game.genres.iter().cloned())
+            .collect();
+        genres.sort();
+        genres.dedup();
+        let mut tags: Vec<String> = self
+            .library
+            .games
+            .iter()
+            .flat_map(|game| game.tags.iter().cloned())
+            .collect();
+        tags.sort();
+        tags.dedup();
+        (genres, tags)
+    }
+
+    /// La frappe dans la recherche de la bibliothèque est différée de 90 ms
+    /// comme dans Tauri ; la liste reste sur l'ancien filtre en attendant.
+    pub fn on_lib_query_changed(&mut self) {
+        self.lib_query_due = Some(Instant::now() + Duration::from_millis(90));
+    }
+
+    pub fn apply_lib_query(&mut self) {
+        self.lib_query_due = None;
+        if self.lib_query_applied != self.lib_query {
+            self.lib_query_applied = self.lib_query.clone();
+            self.scroll_library = 0.0;
+            self.cancel_scroll_id("library.list");
+            self.cancel_scroll_id("library.grid");
+        }
+    }
+
+    pub fn clear_library_search(&mut self) {
+        self.lib_query.clear();
+        self.lib_query_applied.clear();
+        self.lib_query_due = None;
+        self.scroll_library = 0.0;
+        self.cancel_scroll_id("library.list");
+        self.cancel_scroll_id("library.grid");
+    }
+
+    pub fn set_library_sort(&mut self, sort: LibrarySort) {
+        if self.library.settings.library_sort != sort {
+            self.library.settings.library_sort = sort;
+            self.mark_dirty();
+            let _ = self.save_now();
+            self.scroll_library = 0.0;
+            self.cancel_scroll_id("library.list");
+            self.cancel_scroll_id("library.grid");
+        }
+        self.lib_picker = None;
+    }
+
+    pub fn set_group_by(&mut self, group: GroupBy) {
+        if self.library.settings.group_by != group {
+            self.library.settings.group_by = group;
+            self.mark_dirty();
+            let _ = self.save_now();
+            self.scroll_library = 0.0;
+            self.cancel_scroll_id("library.list");
+            self.cancel_scroll_id("library.grid");
+        }
+        self.lib_picker = None;
+    }
+
+    pub fn reset_library_filters(&mut self) {
+        self.lib_filters.reset();
+        self.scroll_library = 0.0;
+        self.cancel_scroll_id("library.list");
+        self.cancel_scroll_id("library.grid");
+    }
+
+    pub fn toggle_marked(&mut self, game_id: &str) {
+        if !self.lib_marked.remove(game_id) {
+            self.lib_marked.insert(game_id.to_string());
+        }
+    }
+
+    pub fn mark_all_filtered(&mut self) {
+        self.lib_marked = self
+            .filtered_games()
+            .into_iter()
+            .map(|game| game.id.clone())
+            .collect();
+    }
+
+    pub fn clear_marked(&mut self) {
+        self.lib_marked.clear();
+    }
+
+    /// Favori en lot : active si au moins un jeu marqué n'est pas favori.
+    pub fn batch_favorite(&mut self) {
+        let ids: Vec<String> = self.lib_marked.iter().cloned().collect();
+        if ids.is_empty() {
+            return;
+        }
+        let enable = ids
+            .iter()
+            .any(|id| self.library.get(id).is_some_and(|game| !game.favorite));
+        for id in &ids {
+            if let Some(game) = self.library.get_mut(id) {
+                game.favorite = enable;
+            }
+        }
+        self.lib_marked.clear();
+        self.mark_dirty();
+        let _ = self.save_now();
+        self.toast(tr("toast.saved"), false);
+    }
+
+    pub fn open_batch_status_modal(&mut self) {
+        let ids: Vec<String> = self.lib_marked.iter().cloned().collect();
+        if ids.is_empty() {
+            return;
+        }
+        self.modal = Some(Modal::BatchStatus(ids));
+    }
+
+    pub fn batch_set_status(&mut self, status: GameStatus) {
+        let ids: Vec<String> = self.lib_marked.iter().cloned().collect();
+        for id in &ids {
+            if let Some(game) = self.library.get_mut(id) {
+                game.status = status;
+            }
+        }
+        self.lib_marked.clear();
+        self.mark_dirty();
+        let _ = self.save_now();
+        self.toast(tr("toast.saved"), false);
+    }
+
+    pub fn open_batch_remove_confirm(&mut self) {
+        let count = self.lib_marked.len();
+        if count == 0 {
+            return;
+        }
+        let ids: Vec<String> = self.lib_marked.iter().cloned().collect();
+        self.request_confirm(ConfirmState {
+            title: tr("batch.remove").to_string(),
+            body: tf("batch.removeBody", &[("n", &count.to_string())]),
+            confirm_label: tr("batch.remove").to_string(),
+            danger: true,
+            action: ConfirmAction::RemoveGames(ids),
+        });
+    }
+
+    // -----------------------------------------------------------------------
+    // Clic, double-clic, menu contextuel et sélection au clavier
+    // -----------------------------------------------------------------------
+
+    pub fn library_item_clicked(&mut self, game_id: &str, ctrl: bool) {
+        if ctrl {
+            self.toggle_marked(game_id);
+            return;
+        }
+        let now = Instant::now();
+        let double = self.last_click.as_ref().is_some_and(|(previous, at)| {
+            previous == game_id && now.duration_since(*at) < Duration::from_millis(360)
+        });
+        if double {
+            self.last_click = None;
+            self.grid_click_pending = None;
+            if self.detail.as_ref().map(|detail| detail.game_id.as_str()) != Some(game_id) {
+                self.open_detail(game_id);
+            }
+            self.request_play_toggle(game_id);
+            return;
+        }
+        self.last_click = Some((game_id.to_string(), now));
+        if self.library.settings.view == quark::config::ViewMode::Grid {
+            // Laisse 360 ms au second clic pour lancer le jeu ; le clic
+            // simple ouvre la fiche à l'échéance.
+            self.grid_click_pending = Some((game_id.to_string(), now + Duration::from_millis(360)));
+        } else {
+            self.grid_click_pending = None;
+            self.open_detail(game_id);
+        }
+    }
+
+    /// Annule un clic simple de vignette en attente (curseur, bouton…).
+    pub fn cancel_pending_library_open(&mut self) {
+        self.grid_click_pending = None;
+        self.last_click = None;
+    }
+
+    pub fn request_play_toggle(&mut self, game_id: &str) {
+        if self.running.contains_key(game_id) {
+            self.request_stop_game(game_id);
+        } else {
+            self.play_game(game_id);
+        }
+    }
+
+    pub fn request_stop_game(&mut self, game_id: &str) {
+        let stopping = self
+            .running
+            .get(game_id)
+            .is_some_and(|info| info.stopping);
+        if stopping {
+            return;
+        }
+        if let Some(game) = self.library.get(game_id).cloned() {
+            self.request_confirm(ConfirmState {
+                title: tr("detail.stop").to_string(),
+                body: tf("detail.stopBody", &[("name", &game.name)]),
+                confirm_label: tr("detail.stop").to_string(),
+                danger: true,
+                action: ConfirmAction::StopGame(game_id.to_string()),
+            });
+        }
+    }
+
+    pub fn confirm_remove_game(&mut self, game_id: &str) {
+        if let Some(game) = self.library.get(game_id).cloned() {
+            self.request_confirm(ConfirmState {
+                title: tr("x.remove").to_string(),
+                body: tf("detail.removeBody", &[("name", &game.name)]),
+                confirm_label: tr("x.remove").to_string(),
+                danger: true,
+                action: ConfirmAction::RemoveGame(game_id.to_string()),
+            });
+        }
+    }
+
+    pub fn open_context_menu(&mut self, game_id: &str, x: f32, y: f32) {
+        if self.library.get(game_id).is_none() {
+            return;
+        }
+        if !self.lib_marked.contains(game_id) {
+            self.lib_marked.clear();
+        }
+        let changed = self.detail.as_ref().map(|detail| detail.game_id.as_str()) != Some(game_id);
+        if changed {
+            self.open_detail(game_id);
+        }
+        self.lib_picker = None;
+        self.lib_filter_open = false;
+        self.ctx_menu = Some(CtxMenu {
+            game_id: game_id.to_string(),
+            x,
+            y,
+            sub_open: false,
+        });
+    }
+
+    /// Clé de jeu de boutique à désinstaller pour une fiche Quark, si elle
+    /// provient d'Epic ou GOG avec un identifiant produit.
+    pub fn context_provider_key(&self, game_id: &str) -> Option<ProviderGameKey> {
+        if let Some(record) = self
+            .library
+            .provider_library
+            .games
+            .iter()
+            .find(|record| record.quark_game_id.as_deref() == Some(game_id))
+        {
+            // Seules les boutiques Epic et GOG savent désinstaller un jeu ;
+            // un jeu Steam ou itch.io lié reste un simple « Retirer ».
+            if matches!(record.key.provider, Provider::Epic | Provider::Gog)
+                && !record.key.product_id.is_empty()
+            {
+                return Some(record.key.clone());
+            }
+        }
+        let game = self.library.get(game_id)?;
+        game.installations.iter().find_map(|installation| {
+            let provider = installation.provider?;
+            if !matches!(provider, Provider::Epic | Provider::Gog) {
+                return None;
+            }
+            let product_id = installation.product_id.clone()?;
+            Some(ProviderGameKey {
+                provider,
+                product_id,
+            })
+        })
+    }
+
+    pub fn game_folder_path(&self, game_id: &str) -> Option<PathBuf> {
+        let game = self.library.get(game_id)?;
+        Some(
+            game.active_installation()
+                .and_then(|installation| installation.path.clone())
+                .map(PathBuf::from)
+                .filter(|path| path.is_dir())
+                .or_else(|| {
+                    let exe = game.exe_path();
+                    exe.parent()
+                        .filter(|parent| parent.is_dir())
+                        .map(|parent| parent.to_path_buf())
+                })
+                .unwrap_or_else(|| game.prefix_path(&self.library.settings)),
+        )
+    }
+
+    pub fn apply_context_action(&mut self, action: CtxAction) {
+        let Some(menu) = self.ctx_menu.take() else {
+            return;
+        };
+        let id = menu.game_id;
+        match action {
+            CtxAction::Play => self.request_play_toggle(&id),
+            CtxAction::Settings => self.open_edit_modal(&id),
+            CtxAction::Customize => self.open_customize_modal(&id),
+            CtxAction::Log => {
+                if self.detail.as_ref().map(|detail| detail.game_id.as_str()) != Some(id.as_str()) {
+                    self.open_detail(&id);
+                }
+                self.set_detail_tab(GameTab::Log);
+            }
+            CtxAction::OpenFolder => {
+                if let Some(path) = self.game_folder_path(&id) {
+                    self.open_folder(&path);
+                }
+            }
+            CtxAction::ToggleFavorite => {
+                self.toggle_favorite(&id);
+                let _ = self.save_now();
+            }
+            CtxAction::Status(status) => {
+                if let Some(game) = self.library.get_mut(&id) {
+                    game.status = status;
+                }
+                self.mark_dirty();
+                let _ = self.save_now();
+            }
+            CtxAction::Remove => self.confirm_remove_game(&id),
+            CtxAction::UninstallProvider(key) => {
+                // Confirmation obligatoire avant de toucher aux fichiers,
+                // comme `confirmUninstall` dans Tauri.
+                let title = self
+                    .library
+                    .provider_library
+                    .games
+                    .iter()
+                    .find(|record| record.key == key)
+                    .map(|record| record.title.clone())
+                    .or_else(|| self.library.get(&id).map(|game| game.name.clone()))
+                    .unwrap_or_default();
+                self.request_confirm(ConfirmState {
+                    title: tr("pv.uninstall").to_string(),
+                    body: tf("pv.uninstallBody", &[("name", &title)]),
+                    confirm_label: tr("pv.uninstall").to_string(),
+                    danger: true,
+                    action: ConfirmAction::UninstallProvider(key),
+                });
+            }
+            CtxAction::RemoveMarked => self.open_batch_remove_confirm(),
+        }
+    }
+
+    /// Amène une ligne de la bibliothèque dans la zone visible (flèches).
+    pub fn reveal_library_id(&mut self, game_id: &str) {
+        const ROW_H: f32 = 54.0;
+        const GROUP_H: f32 = 36.0;
+        let entries = self.library_entries();
+        let mut offset = 0.0_f32;
+        for entry in &entries {
+            match entry {
+                LibEntry::Group { .. } => offset += GROUP_H,
+                LibEntry::Row { game_id: id } => {
+                    if id == game_id {
+                        let viewport = self.lib_list_viewport.max(60.0);
+                        let top = offset;
+                        let bottom = offset + ROW_H;
+                        if top < self.scroll_library || bottom > self.scroll_library + viewport {
+                            self.scroll_library = (top - 8.0).max(0.0);
+                        }
+                        return;
+                    }
+                    offset += ROW_H;
+                }
+            }
+        }
+    }
+
+    /// Flèche haut/bas dans la liste : ouvre la fiche du jeu voisin et
+    /// l'amène à l'écran.
+    pub fn step_library_selection(&mut self, delta: i32) {
+        let rows: Vec<String> = self
+            .library_entries()
+            .into_iter()
+            .filter_map(|entry| match entry {
+                LibEntry::Row { game_id } => Some(game_id),
+                LibEntry::Group { .. } => None,
+            })
+            .collect();
+        if rows.is_empty() {
+            return;
+        }
+        let current = self.detail.as_ref().map(|detail| detail.game_id.clone());
+        let index = current
+            .as_ref()
+            .and_then(|id| rows.iter().position(|row| row == id))
+            .map(|index| index as i32)
+            .unwrap_or(-1);
+        let next = (index + delta).clamp(0, rows.len() as i32 - 1) as usize;
+        let id = rows[next].clone();
+        if current.as_deref() != Some(id.as_str()) {
+            self.open_detail(&id);
+        }
+        self.reveal_library_id(&id);
+    }
+
+    /// Jeux du rail « Découvrir » : jeux de boutique non Steam, mélangés une
+    /// fois par session (bouton shuffle pour changer).
+    pub fn discover_games(&mut self) -> Vec<quark::providers::model::ProviderGame> {
+        let mut indices: Vec<usize> = self
+            .library
+            .provider_library
+            .games
+            .iter()
+            .enumerate()
+            .filter(|(_, record)| record.key.provider != Provider::Steam)
+            .map(|(index, _)| index)
+            .collect();
+        if indices.is_empty() {
+            self.home_discover = None;
+            return Vec::new();
+        }
+        if self.home_discover.is_none() {
+            let mut seed = (config::now_ts() as u64)
+                .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                .wrapping_add(self.library.games.len() as u64);
+            for i in (1..indices.len()).rev() {
+                seed = seed
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                let j = ((seed >> 33) as usize) % (i + 1);
+                indices.swap(i, j);
+            }
+            let keys: Vec<ProviderGameKey> = indices
+                .iter()
+                .take(8)
+                .filter_map(|index| self.library.provider_library.games.get(*index))
+                .map(|record| record.key.clone())
+                .collect();
+            self.home_discover = Some(keys);
+        }
+        let keys = self.home_discover.clone().unwrap_or_default();
+        keys.into_iter()
+            .filter_map(|key| {
+                self.library
+                    .provider_library
+                    .games
+                    .iter()
+                    .find(|record| record.key == key)
+                    .cloned()
+            })
+            .collect()
+    }
+
+    pub fn shuffle_discover(&mut self) {
+        self.home_discover = None;
+    }
+
+    /// Clic sur une tuile « Découvrir » : fiche du jeu lié, sinon Mes jeux
+    /// avec la recherche préremplie sur le titre.
+    pub fn open_discover_game(&mut self, record: &quark::providers::model::ProviderGame) {
+        if let Some(id) = record.quark_game_id.clone()
+            && self.library.get(&id).is_some()
+        {
+            if self.view != View::Library {
+                self.navigate(View::Library);
+            }
+            self.open_detail(&id);
+            return;
+        }
+        self.mygames_query = record.title.clone();
+        self.mygames_filter = MyGamesFilter::All;
+        self.mygames_providers = 0;
+        self.mygames_shown = MYGAMES_PAGE;
+        self.navigate(View::MyGames);
+        self.scroll_mygames = 0.0;
     }
 
     pub fn library_grid_columns(&self, width: f32) -> usize {
@@ -4130,18 +4972,6 @@ impl App {
         self.mark_dirty();
     }
 
-    pub fn cycle_theme(&mut self) {
-        let ids = crate::theme::theme_ids();
-        let current = self.library.settings.theme.clone();
-        let index = ids
-            .iter()
-            .position(|(id, _)| *id == current)
-            .map(|index| (index + 1) % ids.len())
-            .unwrap_or(0);
-        let next = ids[index].0.to_string();
-        self.change_theme(&next);
-    }
-
     pub fn change_language(&mut self, language: UiLanguage) {
         self.library.settings.ui_language = language;
         i18n::set_language(language);
@@ -4155,141 +4985,250 @@ impl App {
     }
 
     pub fn palette_items(&self, query: &str) -> Vec<PaletteItem> {
+        let trimmed = query.trim();
+        let q = normalize_search(trimmed);
+        let matches = |text: &str| q.is_empty() || normalize_search(text).contains(&q);
         let mut items: Vec<PaletteItem> = Vec::new();
-        for view in View::ALL {
-            if view == View::Settings {
-                continue;
+        // Jeux de la bibliothèque : 8 au plus, dernière session d'abord.
+        let mut games: Vec<&Game> = self
+            .library
+            .games
+            .iter()
+            .filter(|game| matches(&game.name))
+            .collect();
+        games.sort_by(|a, b| {
+            b.last_played
+                .unwrap_or(0)
+                .cmp(&a.last_played.unwrap_or(0))
+        });
+        for game in games.into_iter().take(8) {
+            let hint = match game.last_played {
+                Some(ts) => relative_time(ts),
+                None => tr("time.never").to_string(),
+            };
+            items.push(PaletteItem {
+                label: game.name.clone(),
+                hint,
+                action: PaletteAction::OpenGame {
+                    id: game.id.clone(),
+                },
+                icon: PaletteIcon::Game,
+            });
+        }
+        // Jeux des boutiques : 6 au plus, filtre sur le titre.
+        for record in self
+            .library
+            .provider_library
+            .games
+            .iter()
+            .filter(|record| matches(&record.title))
+            .take(6)
+        {
+            items.push(PaletteItem {
+                label: record.title.clone(),
+                hint: backend::provider_label(record.key.provider).to_string(),
+                action: PaletteAction::ProviderGame {
+                    title: record.title.clone(),
+                },
+                icon: PaletteIcon::Provider,
+            });
+        }
+        // Correspondances de réglages : seulement avec une requête.
+        if !q.is_empty() {
+            for (tab, label) in crate::views::settings::palette_matches(trimmed)
+                .into_iter()
+                .take(8)
+            {
+                items.push(PaletteItem {
+                    label: format!("{} · {}", tr("settings.title"), label),
+                    hint: tr("palette.openSetting").to_string(),
+                    action: PaletteAction::OpenSettings(tab),
+                    icon: PaletteIcon::Settings,
+                });
             }
-            items.push(PaletteItem {
-                label: view.label().to_string(),
-                hint: tr("palette.navigate").to_string(),
-                action: PaletteAction::Navigate(view),
-            });
         }
-        for tab in SettingsTab::ALL {
-            items.push(PaletteItem {
-                label: format!("{} · {}", View::Settings.label(), tab.label()),
-                hint: tr("palette.navigate").to_string(),
-                action: PaletteAction::OpenSettings(tab),
-            });
+        // Actions fixes, dans l'ordre Tauri.
+        let actions: [(String, PaletteAction, PaletteIcon); 5] = [
+            (
+                tr("add.title").to_string(),
+                PaletteAction::AddGame,
+                PaletteIcon::Add,
+            ),
+            (
+                tr("settings.title").to_string(),
+                PaletteAction::OpenSettings(SettingsTab::General),
+                PaletteIcon::Settings,
+            ),
+            (
+                tr("pv.transfers").to_string(),
+                PaletteAction::Navigate(View::Downloads),
+                PaletteIcon::Transfers,
+            ),
+            (
+                tr("x.home").to_string(),
+                PaletteAction::Navigate(View::Home),
+                PaletteIcon::Home,
+            ),
+            (
+                tr("nav.library").to_string(),
+                PaletteAction::Navigate(View::Library),
+                PaletteIcon::Library,
+            ),
+        ];
+        for (label, action, icon) in actions {
+            if matches(&label) {
+                items.push(PaletteItem {
+                    label,
+                    hint: String::new(),
+                    action,
+                    icon,
+                });
+            }
         }
-        if !self.demo {
-            items.push(PaletteItem {
-                label: tr("library.add").to_string(),
-                hint: tr("palette.action").to_string(),
-                action: PaletteAction::AddGame,
-            });
+        if trimmed.chars().count() >= 2 {
+            let label = tr("web.title").to_string();
+            if matches(&label) {
+                items.push(PaletteItem {
+                    label,
+                    hint: String::new(),
+                    action: PaletteAction::WebSearch {
+                        query: trimmed.to_string(),
+                    },
+                    icon: PaletteIcon::Web,
+                });
+            }
         }
-        items.push(PaletteItem {
-            label: tr("store.refresh").to_string(),
-            hint: tr("palette.action").to_string(),
-            action: PaletteAction::RefreshStore,
-        });
-        items.push(PaletteItem {
-            label: tr("settings.checkUpdates").to_string(),
-            hint: tr("palette.action").to_string(),
-            action: PaletteAction::CheckUpdates,
-        });
-        items.push(PaletteItem {
-            label: tr("palette.cycleTheme").to_string(),
-            hint: tr("palette.action").to_string(),
-            action: PaletteAction::CycleTheme,
-        });
-        items.push(PaletteItem {
-            label: tr("wrapped.open").to_string(),
-            hint: tr("palette.action").to_string(),
-            action: PaletteAction::OpenWrapped,
-        });
-        for game in &self.library.games {
-            items.push(PaletteItem {
-                label: game.name.clone(),
-                hint: tr("palette.game").to_string(),
-                action: PaletteAction::PlayGame(game.id.clone()),
-            });
-            items.push(PaletteItem {
-                label: game.name.clone(),
-                hint: tr("palette.openGame").to_string(),
-                action: PaletteAction::OpenGame(game.id.clone()),
-            });
-        }
-        let needle = query.trim().to_lowercase();
-        if !needle.is_empty() {
-            items.retain(|item| {
-                item.label.to_lowercase().contains(&needle)
-                    || item.hint.to_lowercase().contains(&needle)
-            });
-        }
-        items.truncate(40);
         items
     }
 
-    pub fn run_palette_action(&mut self, action: PaletteAction) {
+    /// Exécute l'action choisie dans la palette. `play` (Maj+Entrée) lance le
+    /// jeu au lieu d'ouvrir sa fiche.
+    pub fn run_palette_action(&mut self, action: PaletteAction, play: bool) {
         self.palette = None;
         match action {
             PaletteAction::Navigate(view) => self.navigate(view),
-            PaletteAction::OpenSettings(tab) => self.open_settings_tab(tab),
-            PaletteAction::OpenGame(id) => self.open_detail(&id),
-            PaletteAction::PlayGame(id) => self.play_game(&id),
+            PaletteAction::OpenSettings(tab) => {
+                // Comme Tauri : la recherche de réglages en cours est effacée
+                // pour ne pas détourner l'onglet demandé.
+                self.settings_search.clear();
+                self.open_settings_tab(tab);
+            }
+            PaletteAction::OpenGame { id } => {
+                if self.view != View::Library {
+                    self.navigate(View::Library);
+                }
+                self.open_detail(&id);
+                if play {
+                    self.play_game(&id);
+                }
+            }
+            PaletteAction::ProviderGame { title } => {
+                self.mygames_query = title;
+                self.mygames_filter = MyGamesFilter::All;
+                self.mygames_providers = 0;
+                self.mygames_shown = MYGAMES_PAGE;
+                self.navigate(View::MyGames);
+                self.scroll_mygames = 0.0;
+            }
             PaletteAction::AddGame => self.open_add_modal(),
-            PaletteAction::RefreshStore => {
-                self.navigate(View::Store);
-                self.refresh_store();
-            }
-            PaletteAction::CheckUpdates => {
-                self.open_settings_tab(SettingsTab::About);
-                self.check_updates();
-            }
-            PaletteAction::CycleTheme => {
-                self.cycle_theme();
-                let label = self.theme().label;
-                self.toast(tf("palette.themeChanged", &[("name", &label)]), false);
-            }
-            PaletteAction::OpenWrapped => self.open_wrapped(),
+            PaletteAction::WebSearch { query } => self.open_web_search(query, false),
         }
     }
 
-    pub fn handle_global_keys(&mut self, keys: &[crate::ui::KeyPress]) {
+    /// Raccourcis clavier globaux, dans l'ordre de priorité Tauri.
+    /// `typing` est vrai quand un champ de texte a le focus : les raccourcis
+    /// d'une seule touche ne doivent pas voler la saisie.
+    pub fn handle_global_keys(&mut self, keys: &[crate::ui::KeyPress], typing: bool) {
         use crate::ui::Key;
         if keys.is_empty() {
             return;
         }
         let mut open_palette = false;
+        // Une fiche ouverte (même depuis l'accueil ou Mes jeux) compte comme
+        // contexte bibliothèque pour les raccourcis, comme le `#sheet` Tauri.
+        let in_library = self.view == View::Library || self.detail.is_some();
         for press in keys {
-            if press.ctrl && matches!(press.key, Key::Char('k') | Key::Char('K')) {
+            if press.ctrl
+                && matches!(
+                    press.key,
+                    Key::Char('k') | Key::Char('K') | Key::Char('f') | Key::Char('F')
+                )
+            {
                 open_palette = true;
                 continue;
             }
             if press.key == Key::Escape {
-                if self.palette.is_some() {
-                    self.palette = None;
-                } else if matches!(self.modal, Some(Modal::PickFile(_))) {
-                    self.cancel_picker();
-                } else if matches!(&self.modal, Some(Modal::ProviderLogin(form)) if form.busy) {
-                    // Connexion en cours : laisser la tâche se terminer.
-                } else if matches!(&self.modal, Some(Modal::Installer(state)) if state.running) {
-                    // Installation en cours : Échap ne doit pas perdre la modale.
-                } else if matches!(self.modal, Some(Modal::Onboarding(_))) {
-                    // Le guide de démarrage se termine par ses boutons.
-                } else if matches!(self.modal, Some(Modal::Edit(_))) {
-                    // Recherche non vide : Échap l'efface d'abord (comme Tauri),
-                    // sinon la modale demande confirmation si elle est modifiée.
-                    let cleared = if let Some(Modal::Edit(form)) = self.modal.as_mut() {
-                        if form.search.is_empty() {
-                            false
+                let (ctx_before, palette_before, modal_before) = self.frame_overlay_before;
+                // 1. Menu contextuel : fermer d'abord le sous-menu statut.
+                if ctx_before || self.ctx_menu.is_some() {
+                    if let Some(menu) = self.ctx_menu.as_mut() {
+                        if menu.sub_open {
+                            menu.sub_open = false;
                         } else {
-                            form.search.clear();
-                            true
+                            self.ctx_menu = None;
+                        }
+                    }
+                    continue;
+                }
+                // 2. Palette.
+                if palette_before || self.palette.is_some() {
+                    self.palette = None;
+                    continue;
+                }
+                // 3. Modale.
+                if modal_before || self.modal.is_some() {
+                    if self.modal.is_none() {
+                        // Déjà fermée pendant le dessin de la frame.
+                        continue;
+                    }
+                    if matches!(self.modal, Some(Modal::PickFile(_))) {
+                        self.cancel_picker();
+                    } else if matches!(&self.modal, Some(Modal::ProviderLogin(form)) if form.busy) {
+                        // Connexion en cours : laisser la tâche se terminer.
+                    } else if matches!(&self.modal, Some(Modal::Installer(state)) if state.running) {
+                        // Installation en cours : Échap ne doit pas perdre la modale.
+                    } else if matches!(self.modal, Some(Modal::Onboarding(_))) {
+                        // Le guide de démarrage se termine par ses boutons.
+                    } else if matches!(self.modal, Some(Modal::Edit(_))) {
+                        // Recherche de commandes non vide : Échap l'efface d'abord,
+                        // sinon la modale demande confirmation si elle est modifiée.
+                        let cleared = if let Some(Modal::Edit(form)) = self.modal.as_mut() {
+                            if form.search.is_empty() {
+                                false
+                            } else {
+                                form.search.clear();
+                                true
+                            }
+                        } else {
+                            false
+                        };
+                        if !cleared {
+                            self.edit_request_close();
                         }
                     } else {
-                        false
-                    };
-                    if !cleared {
-                        self.edit_request_close();
+                        // Une confirmation ou un formulaire se ferme avec Échap.
+                        self.dismiss_modal();
                     }
-                } else if self.modal.is_some() {
-                    // Une confirmation ou un formulaire se ferme avec Échap.
-                    self.dismiss_modal();
-                } else if self.detail.is_some() {
+                    continue;
+                }
+                // 3b. Sélecteur de tri/groupement ou popover de filtres.
+                if self.lib_picker.is_some() || self.lib_filter_open {
+                    self.lib_picker = None;
+                    self.lib_filter_open = false;
+                    continue;
+                }
+                // 4. Recherche de la bibliothèque non vide : l'effacer.
+                if !self.lib_query.is_empty() || !self.lib_query_applied.is_empty() {
+                    self.clear_library_search();
+                    continue;
+                }
+                // 5. Réglages : revenir à la bibliothèque.
+                if self.view == View::Settings && self.detail.is_none() {
+                    self.navigate(View::Library);
+                    continue;
+                }
+                // 6. Fiche du jeu (extension propre au natif).
+                if self.detail.is_some() {
                     self.close_detail();
                 }
                 continue;
@@ -4305,15 +5244,54 @@ impl App {
             if self.modal.is_some() || self.palette.is_some() {
                 continue;
             }
-            if press.ctrl && matches!(press.key, Key::Char('f') | Key::Char('F')) {
-                if self.view == View::Library && self.detail.is_none() {
-                    self.lib_focus_pending = true;
-                } else if self.view == View::Store {
-                    self.store_focus_pending();
-                }
-            }
             if press.ctrl && matches!(press.key, Key::Char('q') | Key::Char('Q')) && !self.demo {
                 self.request_quit();
+                continue;
+            }
+            // Ctrl+A : marquer tous les jeux filtrés de la bibliothèque.
+            if press.ctrl
+                && matches!(press.key, Key::Char('a') | Key::Char('A'))
+                && in_library
+                && !typing
+            {
+                self.mark_all_filtered();
+                continue;
+            }
+            // « / » hors saisie : palette.
+            if press.key == Key::Char('/')
+                && !press.ctrl
+                && !press.alt
+                && !typing
+                && in_library
+            {
+                open_palette = true;
+                continue;
+            }
+            // Flèches haut/bas dans la liste : jeu précédent/suivant.
+            if in_library
+                && !typing
+                && self.library.settings.view == quark::config::ViewMode::List
+                && matches!(press.key, Key::Up | Key::Down)
+            {
+                let delta = if press.key == Key::Down { 1 } else { -1 };
+                self.step_library_selection(delta);
+                continue;
+            }
+            // Entrée : lancer le jeu sélectionné (ouvre la fiche au préalable
+            // si besoin). En grille, seulement quand la fiche est ouverte.
+            if press.key == Key::Enter
+                && !press.ctrl
+                && !press.alt
+                && !typing
+                && in_library
+            {
+                let sheet_open = self.detail.is_some()
+                    || self.library.settings.view == quark::config::ViewMode::List;
+                if sheet_open
+                    && let Some(id) = self.detail.as_ref().map(|detail| detail.game_id.clone())
+                {
+                    self.request_play_toggle(&id);
+                }
                 continue;
             }
             if press.ctrl && press.key == Key::Char('1') {
@@ -4363,19 +5341,17 @@ impl App {
             if self.palette.is_some() {
                 self.palette = None;
             } else if self.modal.is_none() {
+                self.ctx_menu = None;
                 self.palette = Some(PaletteState {
                     query: String::new(),
                     selected: 0,
+                    scroll: 0,
                     focus_pending: true,
                 });
             }
         }
     }
 
-    fn store_focus_pending(&mut self) {
-        self.palette = None;
-        self.store_focus_pending = true;
-    }
 }
 
 /// Retient les identifiants Steam des jeux retirés manuellement pour que
@@ -4476,6 +5452,23 @@ pub fn format_bytes(bytes: u64) -> String {
     }
 }
 
+/// Durée au format court de Tauri (`hm` dans core.js) : « 0 min » sous une
+/// minute, « N min » sous une heure, « N.N h » à une décimale ensuite.
+pub fn playtime_hm(secs: u64) -> String {
+    if secs < 60 {
+        "0 min".to_string()
+    } else if secs < 3600 {
+        format!("{} min", secs / 60)
+    } else {
+        let hours = (secs as f64 / 3600.0 * 10.0).round() / 10.0;
+        if (hours - hours.round()).abs() < 0.05 {
+            format!("{} h", hours.round() as u64)
+        } else {
+            format!("{hours:.1} h")
+        }
+    }
+}
+
 pub fn human_secs(secs: u64) -> String {
     let hours = secs / 3600;
     let minutes = (secs % 3600) / 60;
@@ -4502,6 +5495,17 @@ pub fn clock_secs(secs: u64) -> String {
 pub fn date_label(ts: i64) -> String {
     let day = quark::stats::day_of(ts);
     quark::stats::date_label(day)
+}
+
+/// Clé de groupe « Année » : 4 premiers caractères de la date de sortie,
+/// ou « — » si vide (comme `(g.released || "").slice(0, 4) || "—"`).
+fn year_group_label(released: &str) -> String {
+    let key: String = released.chars().take(4).collect();
+    if key.is_empty() {
+        "—".to_string()
+    } else {
+        key
+    }
 }
 
 pub fn relative_time(ts: i64) -> String {
@@ -4615,6 +5619,7 @@ mod tests {
     use super::*;
     use crate::app_settings::MangoHudForm;
     use crate::extra_maintenance::{HealthIssue, HealthReport, MaintenanceEvent};
+    use crate::ui::Key;
     use crate::extra_metadata::MetadataEvent;
     use std::sync::Arc;
     use std::sync::mpsc::{self, Receiver};
@@ -5405,5 +6410,629 @@ mod tests {
             before, after,
             "la tuile GameMode doit basculer l'interrupteur"
         );
+    }
+
+    // -----------------------------------------------------------------------
+    // Bibliothèque alignée Tauri : normalisation, filtres, tris, groupes,
+    // debounce, palette, menu contextuel, lot et clavier.
+    // -----------------------------------------------------------------------
+
+    fn custom_game(base: &Game, id: &str, name: &str) -> Game {
+        let mut game = base.clone();
+        game.id = id.to_string();
+        game.name = name.to_string();
+        game.developer.clear();
+        game.genres.clear();
+        game.tags.clear();
+        game.released.clear();
+        game.status = GameStatus::None;
+        game.favorite = false;
+        game.last_played = None;
+        game.added_at = 0;
+        game.playtime_secs = 0;
+        game.installations.clear();
+        game.active_installation = None;
+        game.exe.clear();
+        game.prefix = None;
+        game.steam_app_id = None;
+        game
+    }
+
+    fn library_app() -> (App, Receiver<BackendEvent>) {
+        let (mut app, rx) = demo_app();
+        let base = app.library.games[0].clone();
+        app.library.provider_library.games.clear();
+        app.library.games.clear();
+        let mut alpha = custom_game(&base, "alpha", "Ébène");
+        alpha.developer = "Studio Alpha".into();
+        alpha.genres = vec!["Action".into(), "RPG".into()];
+        alpha.tags = vec!["coop".into()];
+        alpha.status = GameStatus::Playing;
+        alpha.favorite = false;
+        alpha.last_played = Some(100);
+        alpha.added_at = 50;
+        alpha.playtime_secs = 3600;
+        alpha.released = "2021-03-04".into();
+        let mut beta = custom_game(&base, "beta", "beta");
+        beta.developer = "Studio Beta".into();
+        beta.genres = vec!["RPG".into()];
+        beta.tags = vec!["solo".into()];
+        beta.status = GameStatus::Backlog;
+        beta.favorite = true;
+        beta.last_played = Some(300);
+        beta.added_at = 10;
+        beta.playtime_secs = 7200;
+        beta.released = "2023".into();
+        let mut gamma = custom_game(&base, "gamma", "Pokémon Légende");
+        gamma.developer = "Game Freak".into();
+        gamma.genres = vec!["Aventure".into()];
+        gamma.tags = vec!["coop".into()];
+        gamma.status = GameStatus::None;
+        gamma.favorite = false;
+        gamma.last_played = None;
+        gamma.added_at = 90;
+        gamma.playtime_secs = 0;
+        gamma.released.clear();
+        let mut delta = custom_game(&base, "delta", "Delta");
+        delta.genres = vec!["Action".into()];
+        delta.status = GameStatus::Finished;
+        delta.favorite = true;
+        delta.last_played = Some(200);
+        delta.added_at = 20;
+        delta.playtime_secs = 1800;
+        delta.released = "2019-11-01".into();
+        app.library.games.extend([alpha, beta, gamma, delta]);
+        app.library.settings.library_sort = LibrarySort::Name;
+        app.library.settings.group_by = GroupBy::Status;
+        (app, rx)
+    }
+
+    fn ids(app: &App) -> Vec<String> {
+        app.filtered_games()
+            .into_iter()
+            .map(|game| game.id.clone())
+            .collect()
+    }
+
+    #[test]
+    fn duree_courte_identique_a_hm_de_tauri() {
+        assert_eq!(playtime_hm(0), "0 min");
+        assert_eq!(playtime_hm(59), "0 min");
+        assert_eq!(playtime_hm(125), "2 min");
+        assert_eq!(playtime_hm(3600), "1 h");
+        assert_eq!(playtime_hm(42 * 3600 + 48 * 60), "42.8 h");
+        assert_eq!(human_secs(0), "0 s");
+    }
+
+    #[test]
+    fn normalisation_recherche_identique_a_tauri() {
+        assert_eq!(normalize_search("Pokémon"), normalize_search("pokemon"));
+        assert_eq!(normalize_search("É"), "e");
+        assert_eq!(normalize_search("Cœur"), "cœur");
+        assert_ne!(normalize_search("cœur"), "coeur");
+        assert_eq!(normalize_search("Légende"), "legende");
+        assert_eq!(normalize_search("  DÉJÀ  "), "  deja  ");
+    }
+
+    #[test]
+    fn filtres_combines_et_recherche_normalisee() {
+        let (mut app, _rx) = library_app();
+        app.lib_filters.status = Some(GameStatus::None);
+        assert_eq!(ids(&app), vec!["gamma"]);
+        app.lib_filters = LibFilters {
+            status: None,
+            genre: "RPG".into(),
+            tag: String::new(),
+            fav: true,
+        };
+        assert_eq!(ids(&app), vec!["beta"]);
+        app.lib_filters = LibFilters {
+            status: Some(GameStatus::Playing),
+            genre: String::new(),
+            tag: "coop".into(),
+            fav: false,
+        };
+        assert_eq!(ids(&app), vec!["alpha"]);
+        app.lib_filters.reset();
+        app.lib_query_applied = "pokemon".into();
+        assert_eq!(ids(&app), vec!["gamma"]);
+        // La recherche couvre aussi développeur, genres et tags.
+        app.lib_query_applied = "freak".into();
+        assert_eq!(ids(&app), vec!["gamma"]);
+        app.lib_query_applied = "action".into();
+        let mut found = ids(&app);
+        found.sort();
+        assert_eq!(found, vec!["alpha", "delta"]);
+        app.lib_query_applied = "inconnu".into();
+        assert!(ids(&app).is_empty());
+    }
+
+    #[test]
+    fn les_cinq_tris_correspondent_a_tauri() {
+        let (mut app, _rx) = library_app();
+        app.set_library_sort(LibrarySort::Name);
+        assert_eq!(ids(&app), vec!["beta", "delta", "alpha", "gamma"]);
+        app.set_library_sort(LibrarySort::Recent);
+        assert_eq!(ids(&app), vec!["beta", "delta", "alpha", "gamma"]);
+        app.set_library_sort(LibrarySort::Added);
+        assert_eq!(ids(&app), vec!["gamma", "alpha", "delta", "beta"]);
+        app.set_library_sort(LibrarySort::Playtime);
+        assert_eq!(ids(&app), vec!["beta", "alpha", "delta", "gamma"]);
+        app.set_library_sort(LibrarySort::Favorites);
+        assert_eq!(ids(&app), vec!["beta", "delta", "alpha", "gamma"]);
+        // Le tri par nom est insensible à la casse et aux accents.
+        assert_eq!(locale_compare("Ébène", "Eden"), std::cmp::Ordering::Less);
+        assert_eq!(app.library.settings.library_sort, LibrarySort::Favorites);
+    }
+
+    #[test]
+    fn les_cinq_groupements_et_le_repli_sont_conformes() {
+        let (mut app, _rx) = library_app();
+        app.set_library_sort(LibrarySort::Name);
+        app.set_group_by(GroupBy::Status);
+        let entries = app.library_entries();
+        let groups: Vec<(String, usize)> = entries
+            .iter()
+            .filter_map(|entry| match entry {
+                LibEntry::Group { label, count, .. } => Some((label.clone(), *count)),
+                _ => None,
+            })
+            .collect();
+        let labels: Vec<&str> = groups.iter().map(|(label, _)| label.as_str()).collect();
+        assert_eq!(labels.len(), 4);
+        assert_eq!(labels[0], tr("status.playing"));
+        assert_eq!(labels[1], tr("status.backlog"));
+        assert_eq!(labels[2], tr("status.finished"));
+        assert_eq!(labels[3], tr("status.none"));
+        assert_eq!(groups[0].1, 1);
+        // Repli d'un groupe : seules ses lignes disparaissent.
+        app.lib_collapsed.insert("backlog".into());
+        let after = app.library_entries();
+        assert!(!after.iter().any(
+            |entry| matches!(entry, LibEntry::Row { game_id } if game_id == "beta")
+        ));
+        assert!(after.iter().any(
+            |entry| matches!(entry, LibEntry::Row { game_id } if game_id == "alpha")
+        ));
+        app.lib_collapsed.clear();
+        // Année : décroissante, « — » pour une date vide.
+        app.set_group_by(GroupBy::Year);
+        let years: Vec<String> = app
+            .library_entries()
+            .into_iter()
+            .filter_map(|entry| match entry {
+                LibEntry::Group { key, .. } => Some(key),
+                _ => None,
+            })
+            .collect();
+        // Tauri trie les clés d'année par ordre lexical puis inverse : « — »
+        // (U+2014) passe donc avant les années.
+        assert_eq!(years, vec!["—", "2023", "2021", "2019"]);
+        // Genre : premier genre, groupes triés par collation.
+        app.set_group_by(GroupBy::Genre);
+        let genres: Vec<String> = app
+            .library_entries()
+            .into_iter()
+            .filter_map(|entry| match entry {
+                LibEntry::Group { label, .. } => Some(label),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(genres, vec!["Action", "Aventure", "RPG"]);
+        // Source : libellé localisé « Locale » pour une installation locale.
+        app.set_group_by(GroupBy::Store);
+        let stores: Vec<String> = app
+            .library_entries()
+            .into_iter()
+            .filter_map(|entry| match entry {
+                LibEntry::Group { label, .. } => Some(label),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(stores, vec![tr("source.local").to_string()]);
+        // Aucun : uniquement des lignes.
+        app.set_group_by(GroupBy::None);
+        assert!(app
+            .library_entries()
+            .iter()
+            .all(|entry| matches!(entry, LibEntry::Row { .. })));
+        assert_eq!(app.library.settings.group_by, GroupBy::None);
+        // Libellé du sélecteur de groupe : « Statut · Grouper » en français.
+        let label = lib_group_label(GroupBy::Status);
+        assert!(label.starts_with(tr("status.label")));
+        assert!(label.ends_with(tr("x.groupBy")));
+        assert!(label.contains(" · "));
+    }
+
+    #[test]
+    fn la_recherche_bibliotheque_est_debouncee_de_90ms() {
+        let (mut app, _rx) = library_app();
+        app.lib_query = "pokemon".into();
+        app.on_lib_query_changed();
+        assert!(app.lib_query_due.is_some());
+        assert!(app.next_deadline().is_some());
+        // La liste reste sur l'ancien texte tant que l'échéance n'est pas due.
+        assert_eq!(ids(&app).len(), 4);
+        app.apply_lib_query();
+        assert!(app.lib_query_due.is_none());
+        assert_eq!(ids(&app), vec!["gamma"]);
+        app.clear_library_search();
+        assert!(app.lib_query.is_empty());
+        assert!(app.lib_query_applied.is_empty());
+        assert_eq!(ids(&app).len(), 4);
+    }
+
+    #[test]
+    fn palette_triee_limitee_et_actions() {
+        let (mut app, _rx) = library_app();
+        // 10 jeux pour vérifier la limite de 8, triés par dernière session.
+        let base = app.library.games[0].clone();
+        for index in 0..10 {
+            let mut game = custom_game(&base, &format!("extra-{index}"), &format!("Jeu {index}"));
+            game.last_played = Some(1000 + index as i64);
+            app.library.games.push(game);
+        }
+        let mut base_record = quark::providers::model::ProviderGame::default();
+        base_record.key.provider = Provider::Epic;
+        app.library.provider_library.games.clear();
+        for index in 0..8 {
+            let mut record = base_record.clone();
+            record.key.product_id = format!("p{index}");
+            record.title = format!("Boutique {index}");
+            app.library.provider_library.games.push(record);
+        }
+        let empty = app.palette_items("");
+        let games: Vec<&PaletteItem> = empty
+            .iter()
+            .filter(|item| item.icon == PaletteIcon::Game)
+            .collect();
+        assert_eq!(games.len(), 8);
+        assert_eq!(games[0].label, "Jeu 9");
+        assert_eq!(games[0].hint, relative_time(1009));
+        let provider_count = empty
+            .iter()
+            .filter(|item| item.icon == PaletteIcon::Provider)
+            .count();
+        assert_eq!(provider_count, 6);
+        // Aucun résultat « Réglages · section » sans requête (seule l'action
+        // fixe « Paramètres » utilise l'icône Settings).
+        assert!(!empty
+            .iter()
+            .any(|item| item.hint == tr("palette.openSetting")));
+        // Recherche normalisée sur les accents.
+        app.library.games.push({
+            let mut game = custom_game(&base, "pkmn", "Pokémon");
+            game.last_played = Some(5000);
+            game
+        });
+        let hits = app.palette_items("pokemon");
+        assert_eq!(hits[0].label, "Pokémon");
+        assert!(matches!(hits[0].action, PaletteAction::OpenGame { .. }));
+        // Réglages : requête d'au moins un caractère, accents ignorés.
+        let settings = app.palette_items("demarrage");
+        assert!(
+            settings.iter().any(|item| matches!(
+                item.action,
+                PaletteAction::OpenSettings(SettingsTab::General)
+            )),
+            "la section Démarrage doit être trouvée"
+        );
+        // Recherche web seulement à partir de 2 caractères.
+        assert!(!app
+            .palette_items("a")
+            .iter()
+            .any(|item| item.icon == PaletteIcon::Web));
+        // L'action web est filtrée sur son libellé comme les autres actions.
+        let web = app.palette_items("jeu");
+        assert!(web.iter().any(|item| matches!(
+            &item.action,
+            PaletteAction::WebSearch { query } if query == "jeu"
+        )));
+        assert!(!app
+            .palette_items("zelda")
+            .iter()
+            .any(|item| item.icon == PaletteIcon::Web));
+        // Actions fixes présentes sans requête.
+        for expected in [
+            "add.title",
+            "settings.title",
+            "pv.transfers",
+            "x.home",
+            "nav.library",
+        ] {
+            assert!(
+                empty.iter().any(|item| item.label == tr(expected)),
+                "action {expected} absente"
+            );
+        }
+    }
+
+    #[test]
+    fn clavier_priorites_echap_et_raccourcis_bibliotheque() {
+        let (mut app, _rx) = library_app();
+        app.view = View::Library;
+        let press = |key: Key| crate::ui::KeyPress {
+            key,
+            ctrl: false,
+            alt: false,
+            shift: false,
+        };
+        let slash = press(Key::Char('/'));
+        // « / » en saisie ne fait rien ; hors saisie ouvre la palette.
+        app.handle_global_keys(&[slash.clone()], true);
+        assert!(app.palette.is_none());
+        app.handle_global_keys(&[slash.clone()], false);
+        assert!(app.palette.is_some());
+        // Échap ferme la palette, pas plus.
+        app.handle_global_keys(&[press(Key::Escape)], false);
+        assert!(app.palette.is_none());
+        // « / » avec fiche ouverte ouvre aussi la palette.
+        app.open_detail("alpha");
+        app.handle_global_keys(&[slash.clone()], false);
+        assert!(app.palette.is_some());
+        // Échap : palette d'abord, puis recherche, puis fiche.
+        app.lib_query = "beta".into();
+        app.lib_query_applied = "beta".into();
+        app.handle_global_keys(&[press(Key::Escape)], false);
+        assert!(app.palette.is_none());
+        assert_eq!(app.lib_query, "beta");
+        app.handle_global_keys(&[press(Key::Escape)], false);
+        assert!(app.lib_query.is_empty());
+        assert!(app.lib_query_applied.is_empty());
+        assert!(app.detail.is_some());
+        app.handle_global_keys(&[press(Key::Escape)], false);
+        assert!(app.detail.is_none());
+        // Menu contextuel prioritaire : Échap ferme le sous-menu puis le menu.
+        app.open_context_menu("alpha", 100.0, 100.0);
+        assert_eq!(
+            app.detail.as_ref().map(|detail| detail.game_id.as_str()),
+            Some("alpha")
+        );
+        app.ctx_menu.as_mut().unwrap().sub_open = true;
+        app.handle_global_keys(&[press(Key::Escape)], false);
+        assert!(app.ctx_menu.is_some());
+        assert!(!app.ctx_menu.as_ref().unwrap().sub_open);
+        app.handle_global_keys(&[press(Key::Escape)], false);
+        assert!(app.ctx_menu.is_none());
+        assert!(app.detail.is_some(), "Échap sur le menu ne ferme pas la fiche");
+        // Ctrl+F et Ctrl+K ouvrent la palette.
+        for key in [Key::Char('f'), Key::Char('k')] {
+            app.handle_global_keys(
+                &[crate::ui::KeyPress {
+                    key,
+                    ctrl: true,
+                    alt: false,
+                    shift: false,
+                }],
+                false,
+            );
+            assert!(app.palette.is_some());
+            app.handle_global_keys(&[press(Key::Escape)], false);
+        }
+        // Flèches : jeu suivant dans la liste (pas de fiche ouverte d'abord).
+        app.close_detail();
+        app.lib_query.clear();
+        app.lib_query_applied.clear();
+        app.library.settings.library_sort = LibrarySort::Name;
+        app.library.settings.group_by = GroupBy::None;
+        app.handle_global_keys(&[press(Key::Down)], false);
+        assert_eq!(
+            app.detail.as_ref().map(|detail| detail.game_id.as_str()),
+            Some("beta")
+        );
+        app.handle_global_keys(&[press(Key::Down)], false);
+        assert_eq!(
+            app.detail.as_ref().map(|detail| detail.game_id.as_str()),
+            Some("delta")
+        );
+        app.handle_global_keys(&[press(Key::Up)], false);
+        assert_eq!(
+            app.detail.as_ref().map(|detail| detail.game_id.as_str()),
+            Some("beta")
+        );
+        // Ctrl+A marque tous les jeux filtrés.
+        app.lib_filters.fav = true;
+        app.handle_global_keys(
+            &[crate::ui::KeyPress {
+                key: Key::Char('a'),
+                ctrl: true,
+                alt: false,
+                shift: false,
+            }],
+            false,
+        );
+        assert_eq!(app.lib_marked.len(), 2);
+        assert!(app.lib_marked.contains("beta"));
+        assert!(app.lib_marked.contains("delta"));
+    }
+
+    #[test]
+    fn lot_favori_statut_et_retrait_gardent_les_jeux_en_cours() {
+        let (mut app, _rx) = library_app();
+        app.lib_marked = ["alpha".to_string(), "beta".into()].into_iter().collect();
+        app.batch_favorite();
+        assert!(app.lib_marked.is_empty());
+        assert!(app.library.get("alpha").unwrap().favorite);
+        assert!(app.library.get("beta").unwrap().favorite);
+        assert!(!app.library.get("gamma").unwrap().favorite);
+        // Statut en lot : modale puis application.
+        app.lib_marked = ["alpha".to_string(), "gamma".into()].into_iter().collect();
+        app.open_batch_status_modal();
+        assert!(matches!(app.modal, Some(Modal::BatchStatus(_))));
+        app.batch_set_status(GameStatus::Dropped);
+        assert_eq!(app.library.get("alpha").unwrap().status, GameStatus::Dropped);
+        assert_eq!(app.library.get("gamma").unwrap().status, GameStatus::Dropped);
+        assert!(app.lib_marked.is_empty());
+        // Clic droit : sélection, marquage conservé si déjà marqué.
+        app.lib_marked = ["beta".to_string(), "delta".into()].into_iter().collect();
+        app.open_context_menu("beta", 50.0, 50.0);
+        assert_eq!(app.lib_marked.len(), 2);
+        app.open_context_menu("alpha", 50.0, 50.0);
+        // Hors sélection, le clic droit vide la sélection (comme Tauri).
+        assert!(app.lib_marked.is_empty());
+        // Actions du menu contextuel.
+        app.apply_context_action(CtxAction::Status(GameStatus::Backlog));
+        assert_eq!(app.library.get("alpha").unwrap().status, GameStatus::Backlog);
+        assert!(app.ctx_menu.is_none());
+        app.open_context_menu("alpha", 50.0, 50.0);
+        let before = app.library.get("alpha").unwrap().favorite;
+        app.apply_context_action(CtxAction::ToggleFavorite);
+        assert_ne!(app.library.get("alpha").unwrap().favorite, before);
+        // Retrait en lot : le jeu en cours est conservé.
+        let mut record = quark::providers::model::ProviderGame {
+            key: ProviderGameKey {
+                provider: Provider::Epic,
+                product_id: "x".into(),
+            },
+            title: "Lien".into(),
+            owned: true,
+            quark_game_id: Some("gamma".into()),
+            ..Default::default()
+        };
+        record.title = "Lien".into();
+        app.library.provider_library.games.push(record);
+        app.running.insert(
+            "beta".into(),
+            RunningInfo {
+                started_ts: 0,
+                secs: 0,
+                stopping: false,
+                handle: None,
+                steam_app_id: None,
+                name: "beta".into(),
+            },
+        );
+        app.open_detail("gamma");
+        app.lib_marked = ["beta".to_string(), "gamma".into()].into_iter().collect();
+        app.open_batch_remove_confirm();
+        match app.modal.as_ref() {
+            Some(Modal::Confirm(confirm)) => assert!(matches!(
+                confirm.action,
+                ConfirmAction::RemoveGames(_)
+            )),
+            _ => panic!("confirmation attendue"),
+        }
+        app.confirm_action();
+        assert!(app.modal.is_none());
+        assert!(app.library.get("beta").is_some(), "jeu en cours conservé");
+        assert!(app.library.get("gamma").is_none());
+        assert!(app.lib_marked.is_empty());
+        assert!(app.detail.is_none());
+        assert!(app
+            .library
+            .provider_library
+            .games
+            .iter()
+            .all(|record| record.quark_game_id.is_none()));
+    }
+
+    #[test]
+    fn menu_contextuel_filtre_les_boutiques_desinstallables() {
+        let (mut app, _rx) = library_app();
+        // Un jeu lié à une fiche Steam ne propose pas « Désinstaller ».
+        let mut steam = quark::providers::model::ProviderGame {
+            key: ProviderGameKey {
+                provider: Provider::Steam,
+                product_id: "123".into(),
+            },
+            title: "Lien Steam".into(),
+            quark_game_id: Some("alpha".into()),
+            ..Default::default()
+        };
+        let title = steam.title.clone();
+        steam.title = title;
+        app.library.provider_library.games.push(steam);
+        assert!(app.context_provider_key("alpha").is_none());
+        // Un jeu Epic avec identifiant produit le propose, avec confirmation.
+        let mut epic = quark::providers::model::ProviderGame {
+            key: ProviderGameKey {
+                provider: Provider::Epic,
+                product_id: "e1".into(),
+            },
+            title: "Lien Epic".into(),
+            quark_game_id: Some("beta".into()),
+            ..Default::default()
+        };
+        epic.title = "Lien Epic".into();
+        app.library.provider_library.games.push(epic);
+        let key = app.context_provider_key("beta").expect("clé Epic");
+        assert_eq!(key.provider, Provider::Epic);
+        app.open_context_menu("beta", 10.0, 10.0);
+        app.apply_context_action(CtxAction::UninstallProvider(key));
+        match app.modal.as_ref() {
+            Some(Modal::Confirm(confirm)) => {
+                assert!(matches!(confirm.action, ConfirmAction::UninstallProvider(_)));
+                assert!(confirm.danger);
+            }
+            _ => panic!("confirmation de désinstallation attendue"),
+        }
+        // L'action n'a pas encore supprimé : c'est la confirmation qui agit.
+        assert!(app.library.get("beta").is_some());
+    }
+
+    #[test]
+    fn la_palette_efface_la_recherche_de_reglages_avant_d_ouvrir_un_onglet() {
+        let (mut app, _rx) = library_app();
+        app.settings_search = "sauvegardes".into();
+        app.run_palette_action(
+            PaletteAction::OpenSettings(SettingsTab::General),
+            false,
+        );
+        assert!(app.settings_search.is_empty());
+        assert_eq!(app.view, View::Settings);
+        assert_eq!(app.settings_tab, SettingsTab::General);
+    }
+
+    #[test]
+    fn echap_ferme_le_picker_et_le_popover_avant_la_recherche() {
+        let (mut app, _rx) = library_app();
+        app.view = View::Library;
+        app.lib_query = "beta".into();
+        app.lib_query_applied = "beta".into();
+        app.lib_picker = Some(LibPicker::Sort);
+        let esc = crate::ui::KeyPress {
+            key: Key::Escape,
+            ctrl: false,
+            alt: false,
+            shift: false,
+        };
+        app.handle_global_keys(&[esc.clone()], false);
+        assert!(app.lib_picker.is_none());
+        assert_eq!(app.lib_query, "beta");
+        app.lib_filter_open = true;
+        app.handle_global_keys(&[esc.clone()], false);
+        assert!(!app.lib_filter_open);
+        assert_eq!(app.lib_query, "beta");
+        app.handle_global_keys(&[esc], false);
+        assert!(app.lib_query.is_empty());
+    }
+
+    #[test]
+    fn decouverte_et_ouverture_d_un_jeu_de_boutique() {
+        let (mut app, _rx) = demo_app();
+        assert!(!app.library.provider_library.games.is_empty());
+        let discover = app.discover_games();
+        assert!(discover.len() <= 8);
+        assert!(discover
+            .iter()
+            .all(|record| record.key.provider != Provider::Steam));
+        // Le pool est stable pendant la session, puis change au shuffle.
+        let first: Vec<ProviderGameKey> =
+            discover.iter().map(|record| record.key.clone()).collect();
+        let again: Vec<ProviderGameKey> = app
+            .discover_games()
+            .iter()
+            .map(|record| record.key.clone())
+            .collect();
+        assert_eq!(first, again);
+        app.shuffle_discover();
+        assert!(app.home_discover.is_none());
+        // Clic sur un jeu non lié : Mes jeux avec la recherche préremplie.
+        let mut record = discover[0].clone();
+        record.quark_game_id = None;
+        record.title = "Titre Découverte".into();
+        app.open_discover_game(&record);
+        assert_eq!(app.view, View::MyGames);
+        assert_eq!(app.mygames_query, "Titre Découverte");
     }
 }

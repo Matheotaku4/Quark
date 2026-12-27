@@ -1,8 +1,9 @@
 //! Page d'accueil : bannière plein cadre et carrousels de jaquettes, comme la
 //! version Tauri.
 
-use super::{cover_art, game_accent, hero_logo, icon, tracked_text};
-use crate::app::{App, human_secs, relative_time};
+use super::{cover_art, game_accent, hero_logo, icon, tracked_measure, tracked_text};
+use crate::app::{App, playtime_hm, provider_cover_source, relative_time};
+use crate::backend::provider_label;
 use crate::gfx::{Color, Rect};
 use crate::i18n::{tf, tr};
 use crate::icons::Icon;
@@ -10,6 +11,7 @@ use crate::images::ArtVariant;
 use crate::text::Weight;
 use crate::ui::{ButtonStyle, Ui};
 use quark::config::{Game, GameStatus};
+use quark::providers::model::ProviderGame;
 
 const PAD: f32 = 44.0;
 const TILE_W: f32 = 140.0;
@@ -23,8 +25,15 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
         .map(|game| game.id.clone())
         .collect();
     let hero_count = hero_ids.len();
+    // Rail « À découvrir dans Mes jeux » : jeux de boutique non Steam,
+    // mélangés une fois par session (bouton shuffle pour changer).
+    let discover = app.discover_games();
     if hero_count == 0 {
-        draw_empty(ui, app, area);
+        if discover.is_empty() {
+            draw_empty(ui, app, area);
+        } else {
+            draw_discover_only(ui, app, area, &discover);
+        }
         return;
     }
 
@@ -63,7 +72,9 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
 
     let hero_h = HERO_H.min((area.h * 0.66).max(300.0));
     let rail_h = 38.0 + TILE_W * 1.5 + 56.0;
-    let content_h = hero_h + rails.len() as f32 * rail_h + 22.0;
+    let has_discover = !discover.is_empty();
+    let rail_count = rails.len() + usize::from(has_discover);
+    let content_h = hero_h + rail_count as f32 * rail_h + 22.0;
 
     let top = ui.begin_scroll("home.scroll", area, content_h, &mut app.scroll_home);
 
@@ -77,15 +88,16 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
         return;
     };
     let hero_name = hero_game.name.clone();
-    let hero_meta = if hero_game.playtime_secs > 0 {
-        format!(
-            "{} · {}",
-            relative_time(hero_game.last_played.unwrap_or(hero_game.added_at)),
-            human_secs(hero_game.playtime_secs)
-        )
-    } else {
-        tr("detail.never").to_string()
-    };
+    // Comme Tauri : `rel(lastPlayed)` (« Jamais » si absent) puis le temps de
+    // jeu, toujours les deux.
+    let hero_meta = format!(
+        "{} · {}",
+        match hero_game.last_played {
+            Some(ts) => relative_time(ts),
+            None => tr("time.never").to_string(),
+        },
+        playtime_hm(hero_game.playtime_secs)
+    );
     let accent = game_accent(hero_game);
     let hero_source = crate::app::game_hero_source(hero_game);
 
@@ -296,15 +308,21 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
         let max_scroll = (total_w - width).max(0.0);
         let rail_rect = Rect::new(area.x + PAD, y, width, TILE_W * 1.5 + 56.0);
         let slot = rail_index.min(app.home_rail_scroll.len() - 1);
-        let mut offset = app.home_rail_scroll[slot].clamp(0.0, max_scroll);
-        if ui.hovered(rail_rect) {
-            let wheel = ui.take_wheel_x();
-            if wheel != 0.0 {
-                // Molette vers la droite = `wheel` négatif = décalage positif.
-                offset = (offset - wheel * 112.0).clamp(0.0, max_scroll);
-            }
-        }
-        app.home_rail_scroll[slot] = offset;
+        // Molette vers la droite = `wheel` négatif = décalage positif ;
+        // le tween (112 px par cran, constante de temps 55 ms) est géré par
+        // `ui.scroll_axis`, alimenté à chaque image même sans entrée.
+        let wheel = if ui.hovered(rail_rect) {
+            ui.take_wheel_x()
+        } else {
+            0.0
+        };
+        let rail_scroll_id = format!("home.rail.{slot}");
+        let offset = ui.scroll_axis(
+            &rail_scroll_id,
+            &mut app.home_rail_scroll[slot],
+            max_scroll,
+            -wheel * 112.0,
+        );
         let previous_clip = ui.canvas.clip();
         let previous_radius = ui.canvas.clip_radius();
         ui.canvas.set_clip(previous_clip.intersect(rail_rect));
@@ -349,7 +367,7 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
             ui.text_ellipsis(
                 Rect::new(cover.x + 2.0, cover.bottom() + 28.0, TILE_W - 4.0, 18.0),
                 0.0,
-                &human_secs(game.playtime_secs),
+                &playtime_hm(game.playtime_secs),
                 12.0,
                 Weight::Regular,
                 ui.theme.text_faint,
@@ -366,7 +384,139 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
         y += rail_h - 34.0;
     }
 
+    if has_discover {
+        // Le rail Découvrir occupe toujours le slot 3 (après les trois rails
+        // de la bibliothèque), même si certains d'entre eux sont vides.
+        draw_discover_rail(ui, app, area, y, width, 3, &discover);
+    }
+
     ui.end_scroll(area, content_h, app.scroll_home);
+}
+
+/// Accueil réduit au seul rail Découvrir (bibliothèque vide, jeux de
+/// boutique présents), comme `renderHome()` Tauri.
+fn draw_discover_only(ui: &mut Ui, app: &mut App, area: Rect, discover: &[ProviderGame]) {
+    let rail_h = 38.0 + TILE_W * 1.5 + 56.0;
+    let content_h = 18.0 + rail_h + 22.0;
+    let top = ui.begin_scroll("home.scroll", area, content_h, &mut app.scroll_home);
+    let width = (area.w - PAD * 2.0).max(10.0);
+    draw_discover_rail(ui, app, area, top + 18.0, width, 3, discover);
+    ui.end_scroll(area, content_h, app.scroll_home);
+}
+
+/// Rail horizontal « À découvrir dans Mes jeux » : en-tête avec bouton
+/// shuffle, tuiles 140 px (jaquette de boutique ou monogramme), défilement
+/// horizontal lissé, clic ouvrant la fiche liée ou Mes jeux.
+fn draw_discover_rail(
+    ui: &mut Ui,
+    app: &mut App,
+    area: Rect,
+    header_y: f32,
+    width: f32,
+    slot: usize,
+    discover: &[ProviderGame],
+) {
+    let theme = ui.theme.clone();
+    let title = tr("x.discover").to_uppercase();
+    tracked_text(
+        ui,
+        &title,
+        area.x + PAD,
+        header_y + 8.0,
+        10.5,
+        Weight::Bold,
+        theme.text_faint,
+        1.5,
+    );
+    let title_w = tracked_measure(ui, &title, 10.5, Weight::Bold, 1.5);
+    let shuffle = Rect::new(area.x + PAD + title_w + 8.0, header_y + 1.0, 24.0, 24.0);
+    if ui.icon_button(
+        &format!("home.discover.shuffle.{slot}"),
+        shuffle,
+        Icon::Refresh,
+        tr("x.shuffle"),
+    ) {
+        app.shuffle_discover();
+    }
+
+    let y = header_y + 34.0;
+    let shown = discover.len().min(8);
+    let total_w = if shown == 0 {
+        0.0
+    } else {
+        shown as f32 * TILE_W + (shown - 1) as f32 * TILE_GAP
+    };
+    let max_scroll = (total_w - width).max(0.0);
+    let rail_rect = Rect::new(area.x + PAD, y, width, TILE_W * 1.5 + 56.0);
+    let wheel = if ui.hovered(rail_rect) {
+        ui.take_wheel_x()
+    } else {
+        0.0
+    };
+    let rail_scroll_id = format!("home.rail.{slot}");
+    let offset = ui.scroll_axis(
+        &rail_scroll_id,
+        &mut app.home_rail_scroll[slot],
+        max_scroll,
+        -wheel * 112.0,
+    );
+
+    let previous_clip = ui.canvas.clip();
+    let previous_radius = ui.canvas.clip_radius();
+    ui.canvas.set_clip(previous_clip.intersect(rail_rect));
+    let rail_x = area.x + PAD - offset;
+    let mut clicked: Option<ProviderGame> = None;
+    for (i, record) in discover.iter().take(shown).enumerate() {
+        let cover = Rect::new(
+            rail_x + i as f32 * (TILE_W + TILE_GAP),
+            y,
+            TILE_W,
+            TILE_W * 1.5,
+        );
+        // Culling : une tuile hors du rail visible n'est pas dessinée.
+        if cover.right() < rail_rect.x - 40.0 || cover.x > rail_rect.right() + 40.0 {
+            continue;
+        }
+        let hovered = ui.hovered(cover);
+        if hovered {
+            ui.canvas.fill_round_rect(
+                cover.offset(0.0, 6.0).inset_xy(-2.0, -2.0),
+                14.0,
+                Color::rgba(0, 0, 0, 110),
+            );
+        }
+        let source = provider_cover_source(&app.library, record);
+        ui.art(
+            cover,
+            12.0,
+            source.as_deref(),
+            &record.title,
+            ArtVariant::Tile,
+        );
+        ui.text_ellipsis(
+            Rect::new(cover.x + 2.0, cover.bottom() + 8.0, TILE_W - 4.0, 20.0),
+            0.0,
+            &record.title,
+            13.5,
+            Weight::Medium,
+            theme.text,
+        );
+        ui.text_ellipsis(
+            Rect::new(cover.x + 2.0, cover.bottom() + 28.0, TILE_W - 4.0, 18.0),
+            0.0,
+            provider_label(record.key.provider),
+            12.0,
+            Weight::Regular,
+            theme.text_faint,
+        );
+        if ui.click_region(&format!("home.discover.{slot}.{i}"), cover) {
+            clicked = Some(record.clone());
+        }
+    }
+    ui.canvas.set_clip_round(previous_clip, previous_radius);
+    if let Some(record) = clicked {
+        app.open_discover_game(&record);
+    }
 }
 
 fn draw_empty(ui: &mut Ui, app: &mut App, area: Rect) {

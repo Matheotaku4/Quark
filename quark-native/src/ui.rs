@@ -11,7 +11,7 @@ use crate::icons::{Icon, draw_icon};
 use crate::images::{ArtVariant, Images, Waker, draw_art, draw_fit};
 use crate::text::{TextEngine, Weight, next_char_boundary, prev_char_boundary};
 use crate::theme::Theme;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 use tiny_skia::{LineCap, LineJoin, PathBuilder};
 
@@ -57,6 +57,7 @@ pub struct KeyPress {
     pub key: Key,
     pub ctrl: bool,
     pub alt: bool,
+    pub shift: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -68,6 +69,8 @@ pub enum InputEvent {
     /// Molette horizontale (trackpad, inclinaison) : même unité que `Wheel`.
     WheelX(f32),
     Key(KeyPress),
+    /// État des modificateurs (Ctrl/Shift) au moment d'un clic souris.
+    Modifiers { ctrl: bool, shift: bool },
     /// Touche injectée par la navigation Deck : elle n'est jamais interceptée.
     RawKey(KeyPress),
     Text(String),
@@ -114,6 +117,8 @@ pub struct FieldStyle {
 pub struct TextResponse {
     pub changed: bool,
     pub submitted: bool,
+    /// Entrée avec Maj enfoncée (palette : lancer le jeu).
+    pub submitted_shift: bool,
     pub blurred: bool,
     pub clicked: bool,
 }
@@ -256,6 +261,16 @@ struct ScrollFrame {
     clip_radius: f32,
 }
 
+/// Animation de défilement lissée d'une zone : `current` est la position
+/// affichée, `target` la position visée. Le lissage est exponentiel
+/// (indépendant de la fréquence d'image).
+struct ScrollAnim {
+    target: f32,
+    current: f32,
+    active: bool,
+    last_tick: Instant,
+}
+
 pub struct Ui {
     pub canvas: Canvas,
     pub theme: Theme,
@@ -280,6 +295,9 @@ pub struct Ui {
     popup_covering: bool,
     popup_wheel: f32,
     popup_close: bool,
+    mods_ctrl: bool,
+    mods_shift: bool,
+    scroll_anims: HashMap<String, ScrollAnim>,
     selection: Option<(String, String)>,
     scroll_stack: Vec<ScrollFrame>,
     cursor: Cursor,
@@ -344,6 +362,9 @@ impl Ui {
             popup_covering: false,
             popup_wheel: 0.0,
             popup_close: false,
+            mods_ctrl: false,
+            mods_shift: false,
+            scroll_anims: HashMap::new(),
             selection: None,
             scroll_stack: Vec::new(),
             cursor: Cursor::Default,
@@ -523,9 +544,43 @@ impl Ui {
         self.committed_input
     }
 
+    /// Vrai si le bouton gauche vient d'être enfoncé pendant cette image.
+    pub fn pressed(&self) -> bool {
+        self.frame.pressed
+    }
+
+    /// Vrai si Ctrl (ou Méta) est enfoncé au moment du clic.
+    pub fn ctrl_held(&self) -> bool {
+        self.mods_ctrl
+    }
+
+    /// Vrai si Maj est enfoncée au moment du clic.
+    pub fn shift_held(&self) -> bool {
+        self.mods_shift
+    }
+
+    /// Clic droit sur une zone : renvoie vrai une seule fois par clic.
+    pub fn right_click_region(&mut self, id: &str, rect: Rect) -> bool {
+        if !self.interactive || self.popup_covering || self.frame.block_clicks {
+            return false;
+        }
+        if self.frame.right_pressed && self.is_hovered(rect) {
+            self.frame.right_pressed = false;
+            let _ = id;
+            return true;
+        }
+        false
+    }
+
     /// Molette horizontale accumulée depuis le début de l'image.
     pub fn take_wheel_x(&mut self) -> f32 {
         std::mem::take(&mut self.frame.wheel_x)
+    }
+
+    /// Molette verticale accumulée depuis le début de l'image (positive = vers
+    /// le haut), pour les listes qui gèrent elles-mêmes leur défilement.
+    pub fn take_wheel(&mut self) -> f32 {
+        std::mem::take(&mut self.frame.wheel)
     }
 
     /// Poignée de redimensionnement horizontale : clic maintenu, curseur
@@ -677,9 +732,15 @@ impl Ui {
                 }
                 InputEvent::MouseDown(MouseButton::Right) => frame.right_pressed = true,
                 InputEvent::MouseUp(_) => {}
+                InputEvent::Modifiers { ctrl, shift } => {
+                    self.mods_ctrl = ctrl;
+                    self.mods_shift = shift;
+                }
                 InputEvent::Wheel(delta) => frame.wheel += delta,
                 InputEvent::WheelX(delta) => frame.wheel_x += delta,
                 InputEvent::Key(key) => {
+                    self.mods_ctrl = key.ctrl;
+                    self.mods_shift = key.shift;
                     let capture = match self.deck_capture {
                         DeckCapture::Off => false,
                         DeckCapture::All => deck_navigation_key(key.key),
@@ -1872,6 +1933,7 @@ impl Ui {
                 }
                 Key::Enter if !style.multiline => {
                     response.submitted = true;
+                    response.submitted_shift = key.shift;
                 }
                 Key::Enter => {
                     self.replace_selection(value, "\n", response);
@@ -2350,6 +2412,103 @@ impl Ui {
     // Défilement
     // -----------------------------------------------------------------------
 
+    /// Annule l'animation d'une zone et la remet à zéro sans transition
+    /// (changement de filtre, de tri, de recherche ou de vue).
+    pub fn cancel_scroll(&mut self, id: &str) {
+        let key = format!("scroll:{id}");
+        if let Some(anim) = self.scroll_anims.get_mut(&key) {
+            anim.current = 0.0;
+            anim.target = 0.0;
+            anim.active = false;
+        }
+    }
+
+    /// Avance l'animation d'une zone à l'instant `now`. `delta` est ajouté à
+    /// la cible (positif = défilement vers le bas). Renvoie la position
+    /// affichée, bornée à `[0, max]`.
+    fn scroll_step_at(
+        &mut self,
+        id: &str,
+        value: &mut f32,
+        max: f32,
+        delta: f32,
+        now: Instant,
+    ) -> f32 {
+        let max = max.max(0.0);
+        let mut anim = self
+            .scroll_anims
+            .remove(id)
+            .unwrap_or(ScrollAnim {
+                target: *value,
+                current: *value,
+                active: false,
+                last_tick: now,
+            });
+        // L'application a modifié la position directement (sélection, reset,
+        // ancrage) : on repart de cette valeur, sans animation résiduelle.
+        // Les resets à 0 passent aussi par `App::pending_scroll_cancels` et
+        // `Ui::cancel_scroll`, qui couvre le cas courant=0 avec cible déplacée.
+        if (*value - anim.current).abs() > 0.01 {
+            anim.current = value.clamp(0.0, max);
+            anim.target = anim.current;
+            anim.active = false;
+        }
+        if delta != 0.0 && max > 0.0 {
+            let next = (anim.target + delta).clamp(0.0, max);
+            if (next - anim.target).abs() > 0.001 {
+                anim.target = next;
+                if !anim.active {
+                    anim.last_tick = now;
+                }
+                anim.active = true;
+            }
+        }
+        anim.target = anim.target.clamp(0.0, max);
+        anim.current = anim.current.clamp(0.0, max);
+        if anim.active {
+            if max <= 0.0 {
+                anim.active = false;
+                anim.current = 0.0;
+                anim.target = 0.0;
+            } else {
+                let dt = now
+                    .duration_since(anim.last_tick)
+                    .as_secs_f32()
+                    .clamp(0.0, 0.05);
+                anim.last_tick = now;
+                if dt > 0.0 {
+                    // Constante de temps 55 ms : plus de 95 % de la distance en
+                    // 250 ms et arrêt à moins de 1 px à 300 ms, à 60 comme à
+                    // 120 Hz (formule exponentielle indépendante du framerate).
+                    let alpha = 1.0 - (-dt / 0.055).exp();
+                    anim.current += (anim.target - anim.current) * alpha;
+                }
+                if (anim.target - anim.current).abs() < 0.5 {
+                    anim.current = anim.target;
+                    anim.active = false;
+                } else {
+                    anim.current = anim.current.clamp(0.0, max);
+                    self.request_redraw_in(Duration::from_millis(16));
+                }
+            }
+        } else {
+            anim.current = anim.current.clamp(0.0, max);
+            anim.target = anim.current;
+        }
+        *value = anim.current;
+        let out = anim.current;
+        self.scroll_anims.insert(id.to_string(), anim);
+        out
+    }
+
+    /// Défilement lissé d'un axe libre (rails horizontaux de l'accueil) :
+    /// ajoute `delta` à la cible et avance l'animation. À appeler à chaque
+    /// image de la zone, même sans entrée.
+    pub fn scroll_axis(&mut self, id: &str, value: &mut f32, max: f32, delta: f32) -> f32 {
+        let key = format!("scroll:{id}");
+        self.scroll_step_at(&key, value, max, delta, Instant::now())
+    }
+
     /// Commence une zone défilante. Renvoie la coordonnée Y à laquelle placer
     /// le haut du contenu (déjà décalée par le défilement).
     pub fn begin_scroll(
@@ -2359,8 +2518,8 @@ impl Ui {
         content_height: f32,
         scroll: &mut f32,
     ) -> f32 {
+        let now = Instant::now();
         let max_scroll = (content_height - rect.h).max(0.0);
-        *scroll = scroll.clamp(0.0, max_scroll);
         let hovered = self.interactive
             && !self.popup_covering
             && self
@@ -2385,6 +2544,7 @@ impl Ui {
             }
             self.active_scroll = Some(scroll_id.clone());
         }
+        let mut dragging = false;
         if self.active_scroll.as_deref() == Some(scroll_id.as_str())
             && self.frame.mouse_down
             && max_scroll > 0.0
@@ -2394,16 +2554,32 @@ impl Ui {
                 let top = self.frame.mouse_y - self.scroll_grab;
                 let t = ((top - rect.y) / usable).clamp(0.0, 1.0);
                 *scroll = t * max_scroll;
+                dragging = true;
             }
-        } else if hovered && self.frame.wheel != 0.0 && max_scroll > 0.0 {
-            // Un cran de molette fait défiler environ 112 px, comme le
-            // défilement de page Tauri (au lieu de 56 px auparavant).
-            *scroll = (*scroll - self.frame.wheel * 112.0).clamp(0.0, max_scroll);
+        }
+        // Pendant le glissement de l'ascenseur, la position suit le pointeur
+        // en 1:1 : aucun lissage. Sinon la molette déplace la cible.
+        let mut delta = 0.0;
+        if !dragging && hovered && self.frame.wheel != 0.0 {
+            if max_scroll > 0.0 {
+                // Un cran de molette fait défiler environ 112 px, comme le
+                // défilement de page Tauri. La molette est toujours consommée
+                // par la zone survolée, même sans défilement possible.
+                delta = -self.frame.wheel * 112.0;
+            }
             self.frame.wheel = 0.0;
-        } else if hovered && self.frame.wheel != 0.0 {
-            // Même sans défilement possible, la molette ne doit pas fuir vers
-            // une autre zone.
-            self.frame.wheel = 0.0;
+        }
+        if dragging {
+            if let Some(anim) = self.scroll_anims.get_mut(&scroll_id) {
+                let current = scroll.clamp(0.0, max_scroll);
+                anim.current = current;
+                anim.target = current;
+                anim.active = false;
+                anim.last_tick = now;
+            }
+            *scroll = scroll.clamp(0.0, max_scroll);
+        } else {
+            *scroll = self.scroll_step_at(&scroll_id, scroll, max_scroll, delta, now);
         }
         let previous_clip = self.canvas.clip();
         let previous_radius = self.canvas.clip_radius();
@@ -2728,6 +2904,7 @@ mod tests {
             key: Key::Backspace,
             ctrl: false,
             alt: false,
+            shift: false,
         }));
         ui.begin_frame(800, 600, theme.clone());
         let response = ui.field("f", rect, &mut value, "Nom");
@@ -2791,8 +2968,127 @@ mod tests {
         let _ = ui.begin_scroll("zone", rect, 1000.0, &mut scroll);
         ui.end_scroll(rect, 1000.0, scroll);
         ui.end_frame();
+        // La molette ne déplace que la cible : la première image part de la
+        // position courante, puis le tween converge sans dépasser les bornes.
+        assert_eq!(scroll, 0.0);
+        assert!(ui.next_deadline().is_some());
+        for _ in 0..40 {
+            std::thread::sleep(std::time::Duration::from_millis(8));
+            ui.begin_frame(800, 600, theme.clone());
+            let _ = ui.begin_scroll("zone", rect, 1000.0, &mut scroll);
+            ui.end_scroll(rect, 1000.0, scroll);
+            ui.end_frame();
+            assert!(scroll >= 0.0 && scroll <= 800.0);
+        }
+        assert!(scroll > 100.0);
+        // Un cran = 112 px : 4 crans = 448 px, borné à 800 px.
+        assert!((scroll - 448.0).abs() < 2.0, "scroll = {scroll}");
+    }
+
+    fn tween_simulation(max: f32, step_ms: f32, duree_ms: f32, crans: &[(f32, f32)]) -> f32 {
+        let mut ui = test_ui();
+        let mut scroll = 0.0_f32;
+        let t0 = Instant::now();
+        let mut elapsed = 0.0_f32;
+        let mut first = true;
+        while elapsed < duree_ms {
+            let t = t0 + std::time::Duration::from_secs_f32(elapsed / 1000.0);
+            let delta = if first {
+                first = false;
+                crans.iter().map(|(at, value)| if *at == 0.0 { *value } else { 0.0 }).sum()
+            } else {
+                crans
+                    .iter()
+                    .filter(|(at, _)| *at > elapsed - step_ms && *at <= elapsed)
+                    .map(|(_, value)| *value)
+                    .sum()
+            };
+            let value = ui.scroll_step_at("scroll:zone", &mut scroll, max, delta, t);
+            assert!(value >= 0.0 && value <= max);
+            assert!(scroll >= 0.0 && scroll <= max);
+            elapsed += step_ms;
+        }
+        scroll
+    }
+
+    #[test]
+    fn le_tween_rejoint_la_cible_en_300ms_a_60_et_120_hz() {
+        let soixante = tween_simulation(800.0, 16.7, 300.0, &[(0.0, 112.0)]);
+        let cent_vingt = tween_simulation(800.0, 8.3, 300.0, &[(0.0, 112.0)]);
+        assert!((soixante - 112.0).abs() < 1.0, "60 Hz : {soixante}");
+        assert!((cent_vingt - 112.0).abs() < 1.0, "120 Hz : {cent_vingt}");
+        // Même position finale : convergence complète (arrêt au seuil 0,5 px).
+        let fin_soixante = tween_simulation(800.0, 16.7, 400.0, &[(0.0, 112.0)]);
+        let fin_cent_vingt = tween_simulation(800.0, 8.3, 400.0, &[(0.0, 112.0)]);
+        assert_eq!(fin_soixante, 112.0);
+        assert_eq!(fin_cent_vingt, 112.0);
+        // Plus de 95 % de la distance en 250 ms.
+        let a_250 = tween_simulation(800.0, 16.7, 250.0, &[(0.0, 112.0)]);
+        assert!(a_250 >= 112.0 * 0.95, "à 250 ms : {a_250}");
+    }
+
+    #[test]
+    fn le_tween_accumule_trois_crans_sans_depassement() {
+        let final_pos = tween_simulation(
+            800.0,
+            16.7,
+            500.0,
+            &[(0.0, 112.0), (20.0, 112.0), (40.0, 112.0)],
+        );
+        assert!((final_pos - 336.0).abs() < 1.0, "final = {final_pos}");
+        // Bornes dures : la cible est plafonnée à max_scroll.
+        let borne = tween_simulation(200.0, 16.7, 500.0, &[(0.0, 336.0)]);
+        assert!((borne - 200.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn le_tween_est_annule_au_reset_et_au_repos() {
+        let mut ui = test_ui();
+        let theme = ui.theme.clone();
+        let mut scroll = 0.0_f32;
+        let t0 = Instant::now();
+        ui.scroll_step_at("scroll:zone", &mut scroll, 800.0, 112.0, t0);
+        for i in 1..=5 {
+            let t = t0 + std::time::Duration::from_millis(i * 16);
+            ui.scroll_step_at("scroll:zone", &mut scroll, 800.0, 0.0, t);
+        }
         assert!(scroll > 0.0);
-        assert!(scroll <= 800.0);
+        // Reset applicatif : la position revient à 0 sans transition.
+        scroll = 0.0;
+        ui.cancel_scroll("zone");
+        ui.begin_frame(800, 600, theme.clone());
+        let t = t0 + std::time::Duration::from_millis(200);
+        let value = ui.scroll_step_at("scroll:zone", &mut scroll, 800.0, 0.0, t);
+        assert_eq!(value, 0.0);
+        assert_eq!(scroll, 0.0);
+        assert!(ui.next_deadline().is_none(), "aucune deadline au repos");
+        // Modification externe (drag 1:1) : la cible suit la position et le
+        // tween s'arrête, sans deadline résiduelle.
+        ui.begin_frame(800, 600, theme.clone());
+        let mut drag_scroll = 40.0_f32;
+        let v = ui.scroll_step_at("scroll:zone", &mut drag_scroll, 800.0, 0.0, t);
+        assert_eq!(v, 40.0);
+        assert_eq!(drag_scroll, 40.0);
+        assert!(ui.next_deadline().is_none());
+        // Reset à 0 alors que le tween vient de démarrer (courant 0, cible
+        // déplacée) : `Ui::cancel_scroll` (appelé par les vues via
+        // `App::pending_scroll_cancels`) coupe la cible.
+        ui.begin_frame(800, 600, theme.clone());
+        let mut reset_scroll = 0.0_f32;
+        let t1 = t + std::time::Duration::from_millis(16);
+        ui.scroll_step_at("scroll:reset", &mut reset_scroll, 800.0, 112.0, t1);
+        reset_scroll = 0.0;
+        ui.cancel_scroll("reset");
+        ui.begin_frame(800, 600, theme.clone());
+        let v = ui.scroll_step_at(
+            "scroll:reset",
+            &mut reset_scroll,
+            800.0,
+            0.0,
+            t1 + std::time::Duration::from_millis(16),
+        );
+        assert_eq!(v, 0.0);
+        assert!(ui.next_deadline().is_none(), "le tween remis à zéro est coupé");
     }
 
     #[test]

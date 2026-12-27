@@ -7,10 +7,12 @@
 
 use crate::keys;
 use crate::ui::{Cursor, InputEvent, Key, KeyPress, MouseButton, Ui};
+use std::ptr;
 use std::time::{Duration, Instant};
 use x11rb::connection::Connection;
 use x11rb::properties::{WmHints, WmSizeHints};
 use x11rb::protocol::Event;
+use x11rb::protocol::shm;
 use x11rb::protocol::xproto::*;
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
@@ -167,6 +169,91 @@ fn get_prop_u32(
     Some(reply.value32()?.collect())
 }
 
+/// Segment SysV partagé attaché au serveur X pour MIT-SHM (`ShmPutImage`).
+/// Le segment est marqué pour suppression dès l'attache : il disparaît à la
+/// fermeture du client ou au détachement.
+struct ShmImage {
+    seg: shm::Seg,
+    ptr: *mut libc::c_void,
+    len: usize,
+    width: u16,
+    height: u16,
+}
+
+impl ShmImage {
+    /// Crée un segment à la taille de la fenêtre et l'attache au serveur.
+    /// Renvoie `None` si l'extension MIT-SHM ou l'attache est indisponible
+    /// (serveur distant, Xvfb sans SHM…) : `PutImage` reste alors utilisé.
+    fn create(conn: &RustConnection, width: u16, height: u16) -> Option<Self> {
+        let width = width.max(1);
+        let height = height.max(1);
+        let present = conn
+            .query_extension(b"MIT-SHM")
+            .ok()?
+            .reply()
+            .ok()?
+            .present;
+        if !present {
+            return None;
+        }
+        let version = shm::query_version(conn).ok()?.reply().ok()?;
+        if version.major_version < 1 {
+            return None;
+        }
+        let len = width as usize * height as usize * 4;
+        let shmid = unsafe {
+            libc::shmget(
+                libc::IPC_PRIVATE as libc::key_t,
+                len,
+                libc::IPC_CREAT | 0o600,
+            )
+        };
+        if shmid < 0 {
+            return None;
+        }
+        let mapped = unsafe { libc::shmat(shmid, ptr::null(), 0) };
+        if mapped == (-1isize) as *mut libc::c_void {
+            unsafe {
+                libc::shmctl(shmid, libc::IPC_RMID, ptr::null_mut());
+            }
+            return None;
+        }
+        let seg = match conn.generate_id() {
+            Ok(seg) => seg,
+            Err(_) => {
+                unsafe {
+                    libc::shmdt(mapped);
+                    libc::shmctl(shmid, libc::IPC_RMID, ptr::null_mut());
+                }
+                return None;
+            }
+        };
+        // Attache vérifiée par aller-retour : si le serveur refuse (BadAccess,
+        // segment inaccessible), on libère tout et on retombe sur PutImage.
+        let attached = shm::attach(conn, seg, shmid as u32, false)
+            .ok()
+            .and_then(|cookie| cookie.check().ok());
+        if attached.is_none() {
+            unsafe {
+                libc::shmdt(mapped);
+                libc::shmctl(shmid, libc::IPC_RMID, ptr::null_mut());
+            }
+            return None;
+        }
+        // Le segment reste valide tant qu'il est attaché chez le serveur.
+        unsafe {
+            libc::shmctl(shmid, libc::IPC_RMID, ptr::null_mut());
+        }
+        Some(Self {
+            seg,
+            ptr: mapped,
+            len,
+            width,
+            height,
+        })
+    }
+}
+
 pub struct X11Window {
     pub conn: RustConnection,
     pub window: Window,
@@ -204,6 +291,9 @@ pub struct X11Window {
     focused: bool,
     shortcut_grab: Option<(u8, u16)>,
     shortcut_pressed: bool,
+    /// Segment MIT-SHM et état d'échec (repli définitif sur PutImage).
+    shm: Option<ShmImage>,
+    shm_failed: bool,
     pub close_requested: bool,
 }
 
@@ -473,6 +563,8 @@ impl X11Window {
             focused: !has_wm,
             shortcut_grab: None,
             shortcut_pressed: false,
+            shm: None,
+            shm_failed: false,
             close_requested: false,
         })
     }
@@ -486,7 +578,19 @@ impl X11Window {
         self.conn.poll_for_event().unwrap_or_default()
     }
 
-    /// Envoie l'image complète de la fenêtre (format BGRX 32 bits).
+    /// Détache et libère le segment SHM courant (redimensionnement, fermeture).
+    fn release_shm(&mut self) {
+        if let Some(shm) = self.shm.take() {
+            let _ = shm::detach(&self.conn, shm.seg).ok().and_then(|cookie| cookie.check().ok());
+            unsafe {
+                libc::shmdt(shm.ptr);
+            }
+            self.conn.flush().ok();
+        }
+    }
+
+    /// Affiche l'image (format BGRX 32 bits) via MIT-SHM (`ShmPutImage`) quand
+    /// c'est possible, avec repli `PutImage` (copie plein écran classique).
     pub fn present(&mut self, pixels: &[u8]) -> Result<(), String> {
         let expected = self.width as usize * self.height as usize * 4;
         if pixels.len() < expected {
@@ -494,6 +598,64 @@ impl X11Window {
                 "tampon de pixels trop petit : {} octets au lieu de {expected}",
                 pixels.len()
             ));
+        }
+        if !self.shm_failed {
+            // (Re)crée le segment quand la fenêtre change de taille.
+            let size_changed = self
+                .shm
+                .as_ref()
+                .is_some_and(|shm| shm.width != self.width || shm.height != self.height);
+            if size_changed {
+                self.release_shm();
+            }
+            if self.shm.is_none() {
+                self.shm = ShmImage::create(&self.conn, self.width, self.height);
+                if self.shm.is_none() {
+                    self.shm_failed = true;
+                }
+            }
+            if let Some(shm) = self.shm.as_mut() {
+                if shm.len >= expected {
+                    // Copie directe dans le segment partagé : aucun aller-retour
+                    // de données par le socket X11.
+                    unsafe {
+                        ptr::copy_nonoverlapping(pixels.as_ptr(), shm.ptr.cast::<u8>(), expected);
+                    }
+                    let seg = shm.seg;
+                    let sent = shm::put_image(
+                        &self.conn,
+                        self.window,
+                        self.gc,
+                        self.width,
+                        self.height,
+                        0,
+                        0,
+                        self.width,
+                        self.height,
+                        0,
+                        0,
+                        self.depth,
+                        2, // ZPixmap
+                        false,
+                        seg,
+                        0,
+                    )
+                    .ok()
+                    // Vérification par aller-retour : le serveur a fini de lire
+                    // le segment et aucune erreur n'a été renvoyée.
+                    .and_then(|cookie| cookie.check().ok())
+                    .is_some();
+                    if sent {
+                        self.conn
+                            .flush()
+                            .map_err(|error| x_err("vidage", error))?;
+                        return Ok(());
+                    }
+                    // Échec de ShmPutImage : on abandonne SHM et on copie via PutImage.
+                    self.release_shm();
+                    self.shm_failed = true;
+                }
+            }
         }
         self.conn
             .put_image(
@@ -1026,6 +1188,10 @@ impl X11Window {
                             return true;
                         }
                         ui.queue_event(InputEvent::MouseMove(x, y));
+                        ui.queue_event(InputEvent::Modifiers {
+                            ctrl: self.keymap.raw_ctrl(ev.state.bits()),
+                            shift: self.keymap.raw_shift(ev.state.bits()),
+                        });
                         ui.queue_event(InputEvent::MouseDown(MouseButton::Left));
                         if crate::views::topbar_drag_at(x, y, f32::from(self.width)) {
                             let now = Instant::now();
@@ -1045,6 +1211,10 @@ impl X11Window {
                     }
                     3 => {
                         ui.queue_event(InputEvent::MouseMove(x, y));
+                        ui.queue_event(InputEvent::Modifiers {
+                            ctrl: self.keymap.raw_ctrl(ev.state.bits()),
+                            shift: self.keymap.raw_shift(ev.state.bits()),
+                        });
                         ui.queue_event(InputEvent::MouseDown(MouseButton::Right));
                     }
                     4 => {
@@ -1264,7 +1434,7 @@ impl KeyMap {
         // Touches de contrôle.
         if let Some(key) = keys::special_key(sym) {
             self.pending_dead = None;
-            ui.queue_event(InputEvent::Key(KeyPress { key, ctrl, alt }));
+            ui.queue_event(InputEvent::Key(KeyPress { key, ctrl, alt, shift }));
             return;
         }
 
@@ -1301,6 +1471,7 @@ impl KeyMap {
             key: Key::Char(ch),
             ctrl,
             alt,
+            shift,
         }));
         // Le texte n'est inséré que hors raccourcis ; AltGr (niveau 3) reste
         // un caractère normal.
@@ -1312,6 +1483,12 @@ impl KeyMap {
 }
 
 // (traduction des keysyms dans keys.rs)
+
+impl Drop for X11Window {
+    fn drop(&mut self) {
+        self.release_shm();
+    }
+}
 
 #[cfg(test)]
 mod tests {

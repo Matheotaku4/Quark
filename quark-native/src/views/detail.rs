@@ -23,6 +23,7 @@ use quark::providers::model::Provider;
 
 /// Marges et tailles de la fiche, alignées sur l'ancienne version Tauri
 /// (`.gh` 400 px, `.gb` 44 px / 300 px / 34 px, onglets de 40 px).
+
 const DETAIL_PAD: f32 = 44.0;
 const ASIDE_W: f32 = 300.0;
 const ASIDE_GAP: f32 = 34.0;
@@ -33,6 +34,26 @@ const HEADING_H: f32 = 26.0;
 const HLTB_BLUE: Color = Color::rgb(46, 155, 255);
 const HLTB_YELLOW: Color = Color::rgb(255, 201, 77);
 const HLTB_GREEN: Color = Color::rgb(76, 208, 125);
+
+/// Zones défilantes de la fiche (ids passés à `ui.begin_scroll`).
+const DETAIL_SCROLL_IDS: [&str; 8] = [
+    "detail.overview",
+    "detail.activity",
+    "detail.launch",
+    "detail.log",
+    "detail.news",
+    "detail.saves",
+    "detail.media",
+    "detail.aside",
+];
+
+thread_local! {
+    /// Dernier couple (jeu, onglet) dessiné : sert à annuler les tweens de
+    /// défilement au changement d'onglet ou de fiche.
+    static DETAIL_LAST_VIEW: std::cell::RefCell<Option<(String, GameTab)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 
 struct DetailSnap {
     verifying: bool,
@@ -64,6 +85,24 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
         app.set_detail_tab(first);
         first
     };
+    // Changement de jeu ou d'onglet : les tweens de l'ancienne zone sont
+    // annulés pour que la nouvelle zone démarre à 0 sans animation résiduelle.
+    let view_key = (game_id.clone(), tab);
+    let view_changed = DETAIL_LAST_VIEW.with(|cell| {
+        let mut last = cell.borrow_mut();
+        let changed = last.as_ref() != Some(&view_key);
+        if changed {
+            *last = Some(view_key);
+        }
+        changed
+    });
+    if view_changed {
+        for id in DETAIL_SCROLL_IDS {
+            ui.cancel_scroll(id);
+        }
+        app.scroll_detail = 0.0;
+        app.scroll_detail_aside = 0.0;
+    }
     let snap = {
         let detail = app.detail.as_ref().expect("détail");
         DetailSnap {
@@ -676,7 +715,7 @@ fn draw_aside(
     if !game.released.trim().is_empty() {
         rows.push((tr("overview.released").to_string(), game.released.clone()));
     }
-    rows.push((tr("overview.source").to_string(), game_source_label(game)));
+    rows.push((tr("overview.source").to_string(), crate::app::source_label(game)));
 
     // HowLongToBeat : barre à trois segments et repère du temps joué.
     let hltb = meta.hltb.as_ref();
@@ -1013,25 +1052,6 @@ fn draw_aside(
     }
     if let Some(url) = clicked_link {
         app.open_link(&url);
-    }
-}
-
-/// Libellé de source localisé, comme `srcLabel` de la version Tauri.
-fn game_source_label(game: &Game) -> String {
-    let raw = game
-        .active_installation()
-        .map(|installation| installation.source_label())
-        .unwrap_or("Locale");
-    match raw {
-        "Locale" | "Local" => {
-            if game.steam_app_id.is_some() {
-                "Steam".to_string()
-            } else {
-                tr("source.local").to_string()
-            }
-        }
-        "Plusieurs" | "Multiple" => tr("source.multiple").to_string(),
-        other => other.to_string(),
     }
 }
 
@@ -1762,7 +1782,7 @@ fn tab_overview(ui: &mut Ui, app: &mut App, game: &Game, snap: &DetailSnap, area
             },
         ),
         (tr("overview.added").to_string(), date_label(game.added_at)),
-        (tr("overview.source").to_string(), game_source_label(game)),
+        (tr("overview.source").to_string(), crate::app::source_label(game)),
     ];
     let kv_h = info_rows.len() as f32 * 27.0;
     let tools_h = 12.0 + 34.0;

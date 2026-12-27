@@ -238,6 +238,127 @@ fn motion_frame_ready(
     forced || last_motion_frame.is_none_or(|last| now.saturating_duration_since(last) >= interval)
 }
 
+/// Vrai pour les événements de progression haute fréquence (téléchargements,
+/// installations Proton) : leur état est appliqué tout de suite, mais l'image
+/// n'est redessinée qu'au rythme plafonné `PROGRESS_INTERVAL` (≈ 15 Hz).
+fn event_is_throttled(event: &backend::BackendEvent) -> bool {
+    match event {
+        backend::BackendEvent::ProtonProgress(_) => true,
+        backend::BackendEvent::Extra(boxed) => boxed
+            .downcast_ref::<extra_providers::ProviderEvent>()
+            .is_some_and(|event| matches!(event, extra_providers::ProviderEvent::Progress(_))),
+        _ => false,
+    }
+}
+
+/// Mémoire résidente du processus (RSS) lue dans `/proc/self/statm`.
+fn process_rss_bytes() -> Option<u64> {
+    let statm = std::fs::read_to_string("/proc/self/statm").ok()?;
+    let resident: u64 = statm.split_whitespace().nth(1)?.parse().ok()?;
+    let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+    if page <= 0 {
+        return None;
+    }
+    Some(resident.saturating_mul(page as u64))
+}
+
+/// Mesures de fluidité activées par `QUARK_FRAME_STATS=1` : un résumé par
+/// seconde sur la sortie d'erreur (temps de dessin, conversion BGRX,
+/// présentation, images par seconde, décodages d'images). Aucun coût quand la
+/// variable est absente, hormis deux lectures d'horloge par image.
+struct FrameStats {
+    enabled: bool,
+    window_start: Instant,
+    frames: u32,
+    draw_ns: u64,
+    draw_max_ns: u64,
+    convert_ns: u64,
+    convert_max_ns: u64,
+    present_ns: u64,
+    present_max_ns: u64,
+    last_decode: u64,
+}
+
+impl FrameStats {
+    fn new() -> Self {
+        let enabled = std::env::var("QUARK_FRAME_STATS")
+            .is_ok_and(|value| value == "1" || value.eq_ignore_ascii_case("true"));
+        let (last_decode, _) = images::decode_stats();
+        Self {
+            enabled,
+            window_start: Instant::now(),
+            frames: 0,
+            draw_ns: 0,
+            draw_max_ns: 0,
+            convert_ns: 0,
+            convert_max_ns: 0,
+            present_ns: 0,
+            present_max_ns: 0,
+            last_decode,
+        }
+    }
+
+    fn record(&mut self, draw: Duration, convert: Duration, present: Duration) {
+        if !self.enabled {
+            return;
+        }
+        self.frames += 1;
+        let draw = draw.as_nanos() as u64;
+        let convert = convert.as_nanos() as u64;
+        let present = present.as_nanos() as u64;
+        self.draw_ns += draw;
+        self.draw_max_ns = self.draw_max_ns.max(draw);
+        self.convert_ns += convert;
+        self.convert_max_ns = self.convert_max_ns.max(convert);
+        self.present_ns += present;
+        self.present_max_ns = self.present_max_ns.max(present);
+    }
+
+    fn maybe_log(&mut self, ui: &Ui) {
+        if !self.enabled {
+            return;
+        }
+        let elapsed = self.window_start.elapsed();
+        if elapsed < Duration::from_secs(1) {
+            return;
+        }
+        let seconds = elapsed.as_secs_f64();
+        let frames = self.frames.max(1) as f64;
+        let ms = |ns: u64| ns as f64 / 1_000_000.0;
+        let (decodes, decode_ns) = images::decode_stats();
+        let new_decodes = decodes.saturating_sub(self.last_decode);
+        eprintln!(
+            "[frame-stats] fps={:.1} frames={} draw_avg={:.2}ms draw_max={:.2}ms \
+convert_avg={:.2}ms convert_max={:.2}ms present_avg={:.2}ms present_max={:.2}ms \
+decodes={} decode_avg={:.2}ms cache={}Ko",
+            self.frames as f64 / seconds,
+            self.frames,
+            ms(self.draw_ns) / frames,
+            ms(self.draw_max_ns),
+            ms(self.convert_ns) / frames,
+            ms(self.convert_max_ns),
+            ms(self.present_ns) / frames,
+            ms(self.present_max_ns),
+            new_decodes,
+            if new_decodes > 0 {
+                ms(decode_ns) / new_decodes as f64
+            } else {
+                0.0
+            },
+            ui.images.decoded_bytes() / 1024,
+        );
+        self.window_start = Instant::now();
+        self.frames = 0;
+        self.draw_ns = 0;
+        self.draw_max_ns = 0;
+        self.convert_ns = 0;
+        self.convert_max_ns = 0;
+        self.present_ns = 0;
+        self.present_max_ns = 0;
+        self.last_decode = decodes;
+    }
+}
+
 /// Délai d'attente de `poll` en millisecondes (250 ms au plus), arrondi au
 /// millième supérieur pour ne pas se réveiller juste avant l'échéance.
 fn poll_timeout_ms(now: Instant, deadlines: impl IntoIterator<Item = Option<Instant>>) -> i32 {
@@ -353,17 +474,33 @@ fn run_windowed(
     // frame en régime stable (voir `Canvas::write_bgrx`).
     let mut pixels: Vec<u8> = Vec::new();
     // Regroupement du survol : un simple mouvement de souris redessine au
-    // plus ~30 fois par seconde, même si la souris envoie 125 événements/s.
-    // Les clics, touches, molettes et événements de fond restent immédiats.
-    const MOTION_FRAME_INTERVAL: Duration = Duration::from_millis(33);
-    // Une animation (roue de chargement) redessine tout l'écran en logiciel :
-    // ~20 images/s restent lisibles sans tenir un cœur occupé en continu.
-    const ANIMATION_INTERVAL: Duration = Duration::from_millis(50);
+    // plus une fois toutes les 8 ms (125 images/s), jamais 30 fois par
+    // seconde. Les clics, touches et molettes restent immédiats.
+    const MOTION_FRAME_INTERVAL: Duration = Duration::from_millis(8);
+    // Animations (spinner, tween de scroll) : prochaine image dans ~16 ms,
+    // soit ~60 images/s, au lieu de 50 ms auparavant.
+    const ANIMATION_INTERVAL: Duration = Duration::from_millis(16);
+    // Rafraîchissement plafonné des progressions de fond (≈ 15 Hz).
+    const PROGRESS_INTERVAL: Duration = Duration::from_millis(66);
     let mut last_motion_frame: Option<Instant> = None;
+    let mut last_frame_at: Option<Instant> = None;
     let mut motion_pending = false;
     let mut motion_due: Option<Instant> = None;
-    // Vue précédente : le cache d'images est réduit au changement de vue.
-    let mut last_nav: Option<(View, Option<String>)> = None;
+    let mut progress_pending = false;
+    let mut progress_due: Option<Instant> = None;
+    // Le réveil (eventfd) est mémorisé puis interprété après lecture des
+    // événements de fond, pour ne pas redessiner sur une simple progression.
+    let mut woken = false;
+    let mut frame_stats = FrameStats::new();
+    // Cache d'images : plus d'éviction à la navigation. On ne rend la mémoire
+    // que sous pression (RSS > seuil) ou après une longue inactivité.
+    const RSS_SHRINK_THRESHOLD: u64 = 900 * 1024 * 1024;
+    const IDLE_SHRINK_DELAY: Duration = Duration::from_secs(60);
+    const MEMORY_CHECK_INTERVAL: Duration = Duration::from_secs(5);
+    const SHRINK_COOLDOWN: Duration = Duration::from_secs(10);
+    let mut last_activity = Instant::now();
+    let mut last_memory_check: Option<Instant> = None;
+    let mut last_shrink_at: Option<Instant> = None;
 
     'main: loop {
         // L'échéance de regroupement du survol est arrivée : l'image suivante
@@ -381,6 +518,7 @@ fn run_windowed(
         // 1. Événements de fenêtre disponibles (X11 ou Wayland).
         if !hidden {
             if window.pump(&mut ui) {
+                last_activity = Instant::now();
                 // Seuls des déplacements de souris : on les regroupe au lieu
                 // de redessiner tout l'écran pour chaque position.
                 if ui.pending_motion_only() {
@@ -408,9 +546,39 @@ fn run_windowed(
         }
 
         // 2. Événements des tâches de fond (dont les actions de l'icône).
+        // Chaque événement met l'état à jour immédiatement ; seuls ceux qui
+        // changent visiblement l'interface demandent une image. Les rafales
+        // de progression (téléchargements, Proton) sont plafonnées à ~15 Hz.
+        let woke_signal = std::mem::take(&mut woken);
+        let mut drained_any = false;
+        let mut visible_event = false;
+        let mut saw_progress = false;
         while let Ok(event) = rx.try_recv() {
+            drained_any = true;
+            if event_is_throttled(&event) {
+                saw_progress = true;
+            } else {
+                visible_event = true;
+            }
             app.handle_event(event);
+        }
+        if visible_event || (woke_signal && !drained_any) {
+            // Un réveil sans événement de tâche signale la fin d'un
+            // téléchargement d'image ou une instance secondaire.
             dirty = true;
+        }
+        if saw_progress {
+            let now = Instant::now();
+            if dirty
+                || last_frame_at.is_none_or(|at| now.duration_since(at) >= PROGRESS_INTERVAL)
+            {
+                dirty = true;
+            } else {
+                progress_pending = true;
+                if progress_due.is_none() {
+                    progress_due = Some(now + PROGRESS_INTERVAL);
+                }
+            }
         }
         if instance
             .as_ref()
@@ -463,11 +631,21 @@ fn run_windowed(
             dirty = true;
         }
 
-        // 3. Échéance (infobulle, carrousel, roue de chargement…).
+        // 3. Échéance (infobulle, carrousel, roue de chargement, tween de
+        // scroll, debounce de recherche, progression de fond…).
         if let Some(deadline) = next_deadline
             && Instant::now() >= deadline
         {
             dirty = true;
+        }
+        if let Some(due) = progress_due
+            && Instant::now() >= due
+        {
+            progress_due = None;
+            if progress_pending {
+                progress_pending = false;
+                dirty = true;
+            }
         }
 
         // 4. Rendu et affichage.
@@ -485,12 +663,18 @@ fn run_windowed(
             let motion_only_frame = !dirty;
             motion_pending = false;
             motion_due = None;
+            // L'image qui va être dessinée contient déjà les dernières
+            // progressions reçues : l'échéance de rafraîchissement tombe.
+            progress_pending = false;
+            progress_due = None;
+            let draw_started = Instant::now();
             let commands = views::draw(
                 &mut ui,
                 &mut app,
                 u32::from(window.width()),
                 u32::from(window.height()),
             );
+            let draw_time = draw_started.elapsed();
             for command in commands {
                 match command {
                     views::WindowCommand::Minimize => {
@@ -512,27 +696,41 @@ fn run_windowed(
             if app.quitting {
                 break 'main;
             }
+            let mut convert_time = Duration::ZERO;
+            let mut present_time = Duration::ZERO;
             if !hidden {
+                let convert_started = Instant::now();
                 ui.canvas.write_bgrx(&mut pixels);
+                convert_time = convert_started.elapsed();
+                let present_started = Instant::now();
                 window.present(&pixels)?;
+                present_time = present_started.elapsed();
                 window.apply_cursor(ui.cursor());
             }
-            // Changement de vue (ou de fiche) : on réduit le cache d'images et
-            // on rend la mémoire au système pour que la RSS ne reste pas au
-            // pic de la navigation précédente.
-            let nav = (
-                app.view,
-                app.detail.as_ref().map(|detail| detail.game_id.clone()),
-            );
-            if last_nav.as_ref() != Some(&nav) {
-                last_nav = Some(nav);
-                ui.images.shrink();
-            }
-
             let now = Instant::now();
+            last_frame_at = Some(now);
             if motion_only_frame {
                 last_motion_frame = Some(now);
             }
+            frame_stats.record(draw_time, convert_time, present_time);
+
+            // Cache d'images : uniquement sous pression mémoire (RSS élevée)
+            // ou après une longue inactivité. Revenir sur une vue déjà visitée
+            // ne redécode donc plus les jaquettes.
+            if last_memory_check.is_none_or(|at| now.duration_since(at) >= MEMORY_CHECK_INTERVAL) {
+                last_memory_check = Some(now);
+                let high_rss =
+                    process_rss_bytes().is_some_and(|rss| rss > RSS_SHRINK_THRESHOLD);
+                let idle = last_activity.elapsed() >= IDLE_SHRINK_DELAY;
+                let cooled = last_shrink_at
+                    .is_none_or(|at| now.duration_since(at) >= SHRINK_COOLDOWN);
+                if (high_rss || idle) && cooled && ui.images.decoded_bytes() > 0 {
+                    ui.images.shrink();
+                    last_shrink_at = Some(now);
+                }
+            }
+            frame_stats.maybe_log(&ui);
+
             next_deadline = [
                 ui.next_deadline(),
                 app.next_deadline(),
@@ -563,7 +761,7 @@ fn run_windowed(
             window.poll_fd()
         };
         let now = Instant::now();
-        let timeout_ms = poll_timeout_ms(now, [next_deadline, motion_due]);
+        let timeout_ms = poll_timeout_ms(now, [next_deadline, motion_due, progress_due]);
         let mut fds = [
             libc::pollfd {
                 fd: window_fd,
@@ -589,7 +787,9 @@ fn run_windowed(
             unsafe {
                 libc::read(wake_fd, buffer.as_mut_ptr().cast(), 8);
             }
-            dirty = true;
+            // Le réveil est interprété en tête de boucle, après lecture des
+            // événements de fond (pour ne pas redessiner sur une progression).
+            woken = true;
         }
         if fds[0].fd >= 0 && fds[0].revents & (libc::POLLIN | libc::POLLHUP | libc::POLLERR) != 0 {
             // Les événements seront lus en tête de boucle. Si la connexion
@@ -1125,6 +1325,7 @@ fn run_render(view: &str, output: &str, width: u32, height: u32) -> Result<(), S
             app.palette = Some(PaletteState {
                 query: String::new(),
                 selected: 0,
+                scroll: 0,
                 focus_pending: true,
             });
         }

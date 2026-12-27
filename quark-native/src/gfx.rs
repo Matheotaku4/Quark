@@ -646,18 +646,47 @@ impl Canvas {
     /// Écrit les pixels BGRX dans `out` en réutilisant sa capacité : aucune
     /// allocation quand le tampon est déjà assez grand, ce qui supprime le
     /// Vec de ~4 Mo créé à chaque image auparavant.
+    ///
+    /// Conversion vectorisable par blocs de 4 pixels (16 octets) : chaque
+    /// pixel source RGBA prémultiplié devient un mot little-endian
+    /// `[B, G, R, FF]`, écrit en un seul `u32` puis recopié par blocs.
     pub fn write_bgrx(&self, out: &mut Vec<u8>) {
         let data = self.pixmap.data();
         let len = data.len();
         out.clear();
         // `resize` réutilise la capacité existante (aucune allocation en
-        // régime stable) ; le remplissage initial est ensuite écrasé par la
-        // conversion par blocs de 4 octets.
+        // régime stable) ; le remplissage initial est ensuite écrasé.
         out.resize(len, 0);
-        let src = data.as_chunks::<4>().0;
-        let dst = out.as_chunks_mut::<4>().0;
-        for (pixel, source) in dst.iter_mut().zip(src.iter()) {
-            *pixel = [source[2], source[1], source[0], 255];
+        let mut source = 0usize;
+        let mut destination = 0usize;
+        // Blocs de 4 pixels : LLVM en tire des magasins vectoriels 128 bits.
+        while source + 16 <= len {
+            for lane in 0..4 {
+                let offset = source + lane * 4;
+                let pixel = 0xFF00_0000u32
+                    | (data[offset] as u32) << 16
+                    | (data[offset + 1] as u32) << 8
+                    | data[offset + 2] as u32;
+                out[destination + lane * 4..destination + lane * 4 + 4]
+                    .copy_from_slice(&pixel.to_le_bytes());
+            }
+            source += 16;
+            destination += 16;
+        }
+        while source + 4 <= len {
+            let pixel = 0xFF00_0000u32
+                | (data[source] as u32) << 16
+                | (data[source + 1] as u32) << 8
+                | data[source + 2] as u32;
+            out[destination..destination + 4].copy_from_slice(&pixel.to_le_bytes());
+            source += 4;
+            destination += 4;
+        }
+        // Reste éventuel (une image fait toujours un multiple de 4 octets).
+        while source < len {
+            out[destination] = data[source];
+            source += 1;
+            destination += 1;
         }
     }
 
@@ -743,6 +772,32 @@ mod tests {
         assert_eq!(out.as_ptr(), pointer);
         assert_eq!(out.capacity(), capacity);
         assert_eq!(canvas.bgrx_pixels(), expected);
+    }
+
+    #[test]
+    fn write_bgrx_convertit_par_blocs_de_quatre_pixels() {
+        // 5 pixels : un bloc complet de 4 puis un reste d'un pixel.
+        let mut canvas = Canvas::new(5, 1).unwrap();
+        let data = canvas.pixmap.data_mut();
+        let colors: [[u8; 4]; 5] = [
+            [10, 20, 30, 255],
+            [40, 50, 60, 255],
+            [70, 80, 90, 255],
+            [100, 110, 120, 255],
+            [130, 140, 150, 255],
+        ];
+        for (index, color) in colors.iter().enumerate() {
+            data[index * 4..index * 4 + 4].copy_from_slice(color);
+        }
+        let mut out = Vec::new();
+        canvas.write_bgrx(&mut out);
+        assert_eq!(
+            out,
+            vec![
+                30, 20, 10, 255, 60, 50, 40, 255, 90, 80, 70, 255, 120, 110, 100, 255, 150, 140,
+                130, 255
+            ]
+        );
     }
 
     #[test]

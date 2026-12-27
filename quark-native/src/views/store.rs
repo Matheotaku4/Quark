@@ -713,7 +713,7 @@ fn draw_recomp(ui: &mut Ui, app: &mut App, content_x: f32, content_w: f32, y: f3
     let error = app.recomp_error.clone();
     let installing = app.recomp_installing.clone();
     let install_status = app.recomp_install_status.clone();
-    let query = app.recomp_query.trim().to_lowercase();
+    let query = crate::app::normalize_search(app.recomp_query.trim());
     let demo = app.demo;
 
     let mut apps: Vec<quark::recomp::RecompApp> = Vec::new();
@@ -734,8 +734,10 @@ fn draw_recomp(ui: &mut Ui, app: &mut App, content_x: f32, content_w: f32, y: f3
             if linux_only && !linux {
                 continue;
             }
-            let haystack = format!("{} {} {} {}", item.name, item.game, item.origin, item.blurb)
-                .to_lowercase();
+            let haystack = crate::app::normalize_search(&format!(
+                "{} {} {} {}",
+                item.name, item.game, item.origin, item.blurb
+            ));
             if !query.is_empty() && !haystack.contains(&query) {
                 continue;
             }

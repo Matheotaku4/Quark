@@ -167,21 +167,10 @@ fn surface2(theme: &crate::theme::Theme) -> Color {
     theme.surface.mix(theme.text, 0.045)
 }
 
+/// Normalisation partagée avec la bibliothèque et la palette : NFD sans
+/// diacritiques puis minuscules (`norm()` Tauri). « œ » reste « œ ».
 fn norm_search(text: &str) -> String {
-    text.chars()
-        .map(|ch| match ch {
-            'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' => 'a',
-            'ç' => 'c',
-            'è' | 'é' | 'ê' | 'ë' => 'e',
-            'ì' | 'í' | 'î' | 'ï' => 'i',
-            'ñ' => 'n',
-            'ò' | 'ó' | 'ô' | 'õ' | 'ö' => 'o',
-            'ù' | 'ú' | 'û' | 'ü' => 'u',
-            'ý' | 'ÿ' => 'y',
-            'œ' => 'o',
-            other => other.to_ascii_lowercase(),
-        })
-        .collect()
+    crate::app::normalize_search(text)
 }
 
 /// Vrai si le texte correspond à la recherche (insensible aux accents et à la
