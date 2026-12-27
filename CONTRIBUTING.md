@@ -100,3 +100,10 @@ banners and logos. For interactions, run the app in a virtual X server
 - `./tools/bump-version.sh <version>` updates `Cargo.toml`,
   `quark-native/Cargo.toml`, both lockfiles and the version strings in
   `README.md` and `site/index.html`. Update `docs/release-notes.md` as well.
+
+## Commit authorship
+
+Only people author commits. The maintainer commits as
+`Matheotaku4 <matheobeucler1@gmail.com>`; any other contributor commits under
+their own name and email. Never credit an AI tool as author, co-author or
+contributor: do not add AI `Co-Authored-By` or generated-by trailers.
