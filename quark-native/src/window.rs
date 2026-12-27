@@ -8,7 +8,7 @@
 use crate::ui::{Cursor, Ui};
 use crate::wayland::WaylandWindow;
 use crate::x11::X11Window;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BackendChoice {
@@ -112,6 +112,15 @@ impl Window {
         match self {
             Window::X11(window) => window.x_fd(),
             Window::Wayland(window) => window.poll_fd(),
+        }
+    }
+
+    /// Intervalle de rafraîchissement de l'affichage : mesuré sur Wayland via
+    /// les callbacks d'image, 60 Hz par défaut sur X11.
+    pub fn frame_interval(&self) -> Duration {
+        match self {
+            Window::X11(_) => Duration::from_nanos(16_666_667),
+            Window::Wayland(window) => window.frame_interval(),
         }
     }
 

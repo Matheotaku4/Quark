@@ -1549,5 +1549,8 @@
   "gs.syncNtsyncHint": "Linux-Kernel 6.10+",
   "gs.syncAutoHint": "Kein Schalter = Auto (empfohlen).",
   "palette.openSetting": "Diese Einstellung öffnen",
-  "time.never": "Nie"
+  "time.never": "Nie",
+  "offline.title": "Offline",
+  "offline.hint": "Einige Netzwerkfunktionen sind nicht verfügbar.",
+  "offline.retry": "Erneut versuchen"
 }

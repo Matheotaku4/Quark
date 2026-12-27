@@ -1549,5 +1549,8 @@
   "gs.syncNtsyncHint": "Núcleo Linux 6.10+",
   "gs.syncAutoHint": "Sin interruptores = Auto (recomendado).",
   "palette.openSetting": "Abrir este ajuste",
-  "time.never": "Nunca"
+  "time.never": "Nunca",
+  "offline.title": "Sin conexión",
+  "offline.hint": "Algunas funciones de red no están disponibles.",
+  "offline.retry": "Reintentar"
 }

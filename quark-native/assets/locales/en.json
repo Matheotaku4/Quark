@@ -1549,5 +1549,8 @@
   "gs.syncNtsyncHint": "Linux kernel 6.10+",
   "gs.syncAutoHint": "No switch = Auto (recommended).",
   "palette.openSetting": "Open this setting",
-  "time.never": "Never"
+  "time.never": "Never",
+  "offline.title": "Offline",
+  "offline.hint": "Some network features are unavailable.",
+  "offline.retry": "Retry"
 }

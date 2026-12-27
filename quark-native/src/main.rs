@@ -477,9 +477,8 @@ fn run_windowed(
     // plus une fois toutes les 8 ms (125 images/s), jamais 30 fois par
     // seconde. Les clics, touches et molettes restent immédiats.
     const MOTION_FRAME_INTERVAL: Duration = Duration::from_millis(8);
-    // Animations (spinner, tween de scroll) : prochaine image dans ~16 ms,
-    // soit ~60 images/s, au lieu de 50 ms auparavant.
-    const ANIMATION_INTERVAL: Duration = Duration::from_millis(16);
+    // Animations (spinner) : cadence calée sur le rafraîchissement de
+    // l'affichage (mesuré sur Wayland, 60 Hz sur X11).
     // Rafraîchissement plafonné des progressions de fond (≈ 15 Hz).
     const PROGRESS_INTERVAL: Duration = Duration::from_millis(66);
     let mut last_motion_frame: Option<Instant> = None;
@@ -527,6 +526,7 @@ fn run_windowed(
                     dirty = true;
                 }
             }
+            ui.set_frame_interval(window.frame_interval());
             app.window_focused = window.is_focused();
             // Raccourci global de capture (X11, fenêtre visible même sans focus).
             if window.shortcut_pressed() {
@@ -740,7 +740,7 @@ fn run_windowed(
             .flatten()
             .min();
             if ui.animating() && !hidden && !window.is_minimized() {
-                let soon = now + ANIMATION_INTERVAL;
+                let soon = now + ui.frame_interval();
                 next_deadline = Some(next_deadline.map_or(soon, |deadline| deadline.min(soon)));
             }
             // Une entrée « commit » (clic, touche, molette, texte) peut modifier

@@ -29,6 +29,8 @@ use std::sync::atomic::Ordering;
 pub const TOPBAR_H: f32 = 50.0;
 /// Hauteur du bandeau de santé quand il est visible.
 pub const HEALTH_BANNER_H: f32 = 40.0;
+/// Hauteur du bandeau global « Hors ligne » (`.offline` Tauri).
+pub const OFFLINE_BANNER_H: f32 = 34.0;
 /// Largeur de la zone droite de la barre du haut sans le bouton Deck :
 /// cinq icônes, un séparateur et les trois boutons de fenêtre.
 pub const TOPBAR_ICONS_W: f32 = 5.0 * 38.0 + 17.0 + 3.0 * 44.0;
@@ -49,19 +51,6 @@ pub enum WindowCommand {
 // ---------------------------------------------------------------------------
 // Aides de dessin communes
 // ---------------------------------------------------------------------------
-
-pub fn status_color(theme: &crate::theme::Theme, status: quark::config::GameStatus) -> Color {
-    let (r, g, b) = status.color();
-    let color = Color::rgb(r, g, b);
-    let luminance = 0.2126 * theme.bg.r as f32 / 255.0
-        + 0.7152 * theme.bg.g as f32 / 255.0
-        + 0.0722 * theme.bg.b as f32 / 255.0;
-    if luminance > 0.6 {
-        color.darken(0.2)
-    } else {
-        color
-    }
-}
 
 pub fn section_title(ui: &mut Ui, x: f32, y: f32, title: &str) {
     let theme = ui.theme.clone();
@@ -339,7 +328,15 @@ pub fn draw(ui: &mut Ui, app: &mut App, width: u32, height: u32) -> Vec<WindowCo
         draw_topbar(ui, app, w, &mut commands);
     }
 
-    // Bandeau de santé, sous la barre du haut et au-dessus de la vue.
+    // Bandeau hors ligne, puis bilan de santé, sous la barre du haut.
+    let offline_h = if app.offline && !bigpicture {
+        OFFLINE_BANNER_H
+    } else {
+        0.0
+    };
+    if offline_h > 0.0 {
+        draw_offline_banner(ui, app, w, TOPBAR_H);
+    }
     let banner = if bigpicture {
         None
     } else {
@@ -350,17 +347,18 @@ pub fn draw(ui: &mut Ui, app: &mut App, width: u32, height: u32) -> Vec<WindowCo
     } else {
         0.0
     };
+    let top_after = TOPBAR_H + offline_h;
     if let Some((count, critical, _)) = banner {
-        draw_health_banner(ui, app, w, TOPBAR_H, count, critical);
+        draw_health_banner(ui, app, w, top_after, count, critical);
     }
     let content = if bigpicture {
         Rect::new(0.0, 0.0, w.max(10.0), h.max(10.0))
     } else {
         Rect::new(
             0.0,
-            TOPBAR_H + banner_h,
+            top_after + banner_h,
             w.max(10.0),
-            (h - TOPBAR_H - banner_h).max(10.0),
+            (h - top_after - banner_h).max(10.0),
         )
     };
 
@@ -409,6 +407,45 @@ pub fn draw(ui: &mut Ui, app: &mut App, width: u32, height: u32) -> Vec<WindowCo
 
     ui.end_frame();
     commands
+}
+
+/// Bandeau global « Hors ligne » : pastille rouge, titre, texte d'aide et
+/// bouton « Réessayer » à droite, comme `#offline` dans Tauri.
+fn draw_offline_banner(ui: &mut Ui, app: &mut App, w: f32, top: f32) {
+    let theme = ui.theme.clone();
+    let rect = Rect::new(0.0, top, w, OFFLINE_BANNER_H);
+    ui.canvas
+        .fill_rect(rect, theme.surface.mix(theme.danger, 0.12));
+    ui.canvas.line(
+        0.0,
+        rect.bottom() - 0.5,
+        w,
+        rect.bottom() - 0.5,
+        1.0,
+        theme.border,
+    );
+    ui.canvas
+        .fill_circle(20.0, top + OFFLINE_BANNER_H * 0.5, 4.0, theme.danger);
+    let title = tr("offline.title");
+    let hint = tr("offline.hint");
+    ui.text(&title, 34.0, top + 8.0, 12.5, Weight::Medium, theme.text);
+    let hint_x = 34.0 + ui.measure(&title, 12.5, Weight::Medium) + 10.0;
+    if hint_x + 60.0 < w {
+        ui.text_ellipsis(
+            Rect::new(hint_x, top + 8.0, (w - hint_x - 140.0).max(40.0), 19.0),
+            0.0,
+            &hint,
+            12.5,
+            Weight::Regular,
+            theme.text_dim,
+        );
+    }
+    let retry = tr("offline.retry");
+    let bw = (ui.measure(&retry, 12.5, Weight::Medium) + 26.0).max(76.0);
+    let button = Rect::new(w - 16.0 - bw, top + 4.0, bw, 26.0);
+    if ui.button("offline.retry", button, retry, ButtonStyle::Secondary) {
+        app.retry_network();
+    }
 }
 
 /// Bandeau « Bilan de santé » avec « Voir » (réglages, onglet À propos) et
@@ -847,8 +884,7 @@ fn draw_toasts(ui: &mut Ui, app: &mut App, w: f32, h: f32) {
     }
 }
 
-pub fn plural_games(ui: &mut Ui, count: usize) -> String {
-    let _ = ui;
+pub fn plural_games(_ui: &mut Ui, count: usize) -> String {
     if count == 1 {
         tf("library.countOne", &[("n", &count.to_string())])
     } else {

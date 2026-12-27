@@ -311,6 +311,8 @@ struct WlState {
     /// Le callback `wl_surface.frame` de la dernière image commitée est arrivé :
     /// le compositeur est prêt pour l'image suivante.
     frame_done: bool,
+    /// Horodatage (ms, horloge du compositeur) du dernier callback d'image.
+    frame_done_time: u32,
     /* clavier */
     xkb: Option<Xkb>,
     mods_depressed: u32,
@@ -359,6 +361,7 @@ impl WlState {
             pending_events: Vec::new(),
             released: Vec::new(),
             frame_done: false,
+            frame_done_time: 0,
             xkb: None,
             mods_depressed: 0,
             repeat_rate: 0,
@@ -679,8 +682,9 @@ impl Dispatch<wl_callback::WlCallback, ()> for WlState {
         _conn: &Connection,
         _qh: &QueueHandle<Self>,
     ) {
-        if let wl_callback::Event::Done { .. } = event {
+        if let wl_callback::Event::Done { callback_data } = event {
             state.frame_done = true;
+            state.frame_done_time = callback_data;
         }
     }
 }
@@ -1318,6 +1322,10 @@ pub struct WaylandWindow {
     /// Vrai tant que le callback de l'image en vol n'est pas revenu : les
     /// images suivantes sont regroupées dans `pending_pixels`.
     frame_waiting: bool,
+    /// Intervalle estimé entre deux rafraîchissements du compositeur (8 ms à
+    /// 120 Hz, 16 ms à 60 Hz), d'après les callbacks `wl_surface.frame`.
+    frame_interval: Duration,
+    last_vsync_ms: Option<u32>,
     /// Dernière image dessinée pendant l'attente du callback.
     pending_pixels: Vec<u8>,
     pending_size: (i32, i32),
@@ -1407,6 +1415,8 @@ impl WaylandWindow {
             frame_pending: false,
             frame_callback: None,
             frame_waiting: false,
+            frame_interval: Duration::from_nanos(16_666_667),
+            last_vsync_ms: None,
             pending_pixels: Vec::new(),
             pending_size: (0, 0),
             last_pixels: Vec::new(),
@@ -1425,6 +1435,11 @@ impl WaylandWindow {
 
     pub fn height(&self) -> u16 {
         self.height
+    }
+
+    /// Intervalle de rafraîchissement estimé du compositeur.
+    pub fn frame_interval(&self) -> Duration {
+        self.frame_interval
     }
 
     /// Descripteur à surveiller par `poll`. Prépare toujours une lecture
@@ -1500,6 +1515,20 @@ impl WaylandWindow {
         // présentée maintenant (une image par rafraîchissement d'écran).
         if self.wl.frame_done {
             self.wl.frame_done = false;
+            let vsync = self.wl.frame_done_time;
+            if let Some(previous) = self.last_vsync_ms {
+                let delta = vsync.wrapping_sub(previous);
+                if (3..=50).contains(&delta) {
+                    let sample = Duration::from_millis(u64::from(delta));
+                    // Moyenne glissante : évite de suivre le jitter d'un
+                    // compositeur logiciel tout en s'adaptant à 120/144 Hz.
+                    self.frame_interval = (self.frame_interval * 3 + sample) / 4;
+                    self.frame_interval = self
+                        .frame_interval
+                        .clamp(Duration::from_millis(4), Duration::from_millis(33));
+                }
+            }
+            self.last_vsync_ms = Some(vsync);
             if self.frame_waiting {
                 let width = i32::from(self.width);
                 let height = i32::from(self.height);

@@ -341,8 +341,6 @@ fn ctx_shadow(ui: &mut Ui, rect: Rect, radius: f32) {
     }
 }
 
-/// Dessine le menu contextuel ouvert par `app.open_context_menu` par-dessus
-/// la vue, sans voile. Échap est géré par `app.handle_global_keys`.
 struct CtxLayout {
     theme: crate::theme::Theme,
     menu: CtxMenu,

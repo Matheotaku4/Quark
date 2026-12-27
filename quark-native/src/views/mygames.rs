@@ -5,7 +5,7 @@
 use super::{push_clip_round, restore_clip, tracked_measure, tracked_text};
 use crate::app::{
     App, ConfirmAction, ConfirmState, MYGAMES_PAGE, Modal, MyGamesFilter, MyGamesSort, SettingsTab,
-    View, provider_cover_source,
+    View, format_bytes, provider_cover_source,
 };
 use crate::extra_providers;
 use crate::gfx::{Color, Rect};
@@ -20,6 +20,7 @@ use quark::providers::model::{InstallState, Provider, ProviderGame, ProviderGame
 
 const PAD_X: f32 = 34.0;
 const ROW_H: f32 = 74.0;
+const ROW_H_WITH_TRANSFER: f32 = 96.0;
 const ROW_GAP: f32 = 6.0;
 const GRID_GAP: f32 = 18.0;
 const MORE_H: f32 = 50.0;
@@ -34,11 +35,108 @@ enum RowAction {
     Uninstall(ProviderGameKey),
 }
 
+/// Squelette de chargement (`.pv-skeleton` Tauri) : huit cartes animées.
+fn draw_loading(ui: &mut Ui, area: Rect) {
+    let theme = ui.theme.clone();
+    let x = area.x + PAD_X;
+    let width = (area.w - PAD_X * 2.0).max(240.0);
+    let cols = grid_cols(width, 210.0, GRID_GAP);
+    let tile_w = grid_tile_w(width, cols, GRID_GAP);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs_f32())
+        .unwrap_or(0.0);
+    let phase = (now * 0.8).fract();
+    let top = area.y + 40.0;
+    for index in 0..8 {
+        let row = index / cols;
+        let col = index % cols;
+        let rect = Rect::new(
+            x + col as f32 * (tile_w + GRID_GAP),
+            top + row as f32 * (260.0 + GRID_GAP),
+            tile_w,
+            260.0,
+        );
+        if rect.y > area.bottom() {
+            break;
+        }
+        ui.canvas.fill_round_rect(rect, 14.0, theme.surface);
+        let clip = push_clip_round(ui, rect, 14.0);
+        let band_w = 70.0;
+        let band_x = rect.x - band_w + phase * (rect.w + band_w * 2.0);
+        ui.canvas.fill_rect(
+            Rect::new(band_x, rect.y, band_w, rect.h),
+            Color::rgba(255, 255, 255, 9),
+        );
+        restore_clip(ui, clip);
+    }
+    ui.request_redraw_in(std::time::Duration::from_millis(33));
+}
+
+/// État vide en erreur (`.empty` Tauri) : titre, message et bouton Actualiser.
+fn draw_error_state(ui: &mut Ui, app: &App, area: Rect) -> bool {
+    let theme = ui.theme.clone();
+    let cx = area.center_x();
+    let top = area.y + 110.0;
+    let title = tr("pv.title");
+    ui.text(
+        &title,
+        cx - ui.measure(&title, 26.0, Weight::Bold) * 0.5,
+        top,
+        26.0,
+        Weight::Bold,
+        theme.text,
+    );
+    let body = app
+        .provider_error
+        .clone()
+        .unwrap_or_else(|| tr("pv.emptyHint").to_string());
+    let body_w = 460.0_f32.min((area.w - 60.0).max(200.0));
+    let body_h = ui
+        .text
+        .paragraph_height(&body, body_w, 13.0, Weight::Regular, 19.0);
+    ui.paragraph(
+        &body,
+        cx - body_w * 0.5,
+        top + 46.0,
+        body_w,
+        13.0,
+        Weight::Regular,
+        theme.text_dim,
+        19.0,
+        0,
+    );
+    let label = tr("pv.reload");
+    let bw = (ui.measure(&label, 14.0, Weight::Bold) + 44.0).max(140.0);
+    let button = Rect::new(cx - bw * 0.5, top + 46.0 + body_h + 22.0, bw, 38.0);
+    ui.button("mygames.reload.empty", button, label, ButtonStyle::Light)
+}
+
 pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
     let theme = ui.theme.clone();
     let x = area.x + PAD_X;
     let width = (area.w - PAD_X * 2.0).max(240.0);
     let top = area.y + 26.0;
+
+    // Comme Tauri (`providersLoad`), la première visite charge la
+    // bibliothèque des boutiques ; le squelette reste visible pendant ce temps.
+    if !app.provider_loaded {
+        app.provider_loaded = true;
+        if !app.demo {
+            app.sync_all_providers();
+        }
+    }
+    let all_games_empty = app.library.provider_library.games.is_empty();
+    if all_games_empty && app.provider_loading && app.provider_error.is_none() {
+        draw_loading(ui, area);
+        return;
+    }
+    if all_games_empty && app.provider_error.is_some() && !app.provider_loading {
+        if draw_error_state(ui, app, area) {
+            app.sync_all_providers();
+        }
+        return;
+    }
 
     // -----------------------------------------------------------------------
     // En-tête : pastille, titre, sous-titre et actions
@@ -177,10 +275,42 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
         );
     }
 
+    // Erreur et avertissements (`.sline err` / `.sline warn` Tauri).
+    let mut notice_y = header_bottom + 12.0;
+    let mut has_notices = false;
+    if let Some(error) = app.provider_error.clone() {
+        ui.text_ellipsis(
+            Rect::new(x, notice_y, width, 20.0),
+            0.0,
+            &error,
+            13.0,
+            Weight::Regular,
+            theme.danger,
+        );
+        notice_y += 20.0;
+        has_notices = true;
+    }
+    for warning in app.sync_errors.clone() {
+        ui.text_ellipsis(
+            Rect::new(x, notice_y, width, 20.0),
+            0.0,
+            &warning,
+            13.0,
+            Weight::Regular,
+            Color::rgb(231, 180, 22),
+        );
+        notice_y += 20.0;
+        has_notices = true;
+    }
+
     // -----------------------------------------------------------------------
     // Barre d'outils
     // -----------------------------------------------------------------------
-    let tool_y = header_bottom + 18.0;
+    let tool_y = if has_notices {
+        notice_y + 12.0
+    } else {
+        header_bottom + 18.0
+    };
     let tool_h = 52.0;
     let bar = Rect::new(x, tool_y, width, tool_h);
     ui.canvas.fill_round_rect(bar, 14.0, theme.surface);
@@ -332,7 +462,6 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
     // -----------------------------------------------------------------------
     let query = crate::app::normalize_search(app.mygames_query.trim());
     let mask = app.mygames_providers;
-    let all_games_empty = app.library.provider_library.games.is_empty();
     let mut records: Vec<ProviderGame> = app
         .library
         .provider_library
@@ -416,8 +545,14 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
             theme.text_faint,
         );
     } else if list_mode {
+        let states: Vec<RecordState> = visible.iter().map(|record| record_state(app, record)).collect();
+        let heights: Vec<f32> = states
+            .iter()
+            .map(|state| row_height(state.transfer.is_some()))
+            .collect();
         let n = visible.len();
-        let rows_h = n as f32 * ROW_H + (n as f32 - 1.0) * ROW_GAP;
+        let rows_h: f32 = heights.iter().sum::<f32>()
+            + (n.saturating_sub(1)) as f32 * ROW_GAP;
         let content_h = rows_h + if has_more { ROW_GAP + MORE_H } else { 0.0 } + 8.0;
         let top_scrolled = ui.begin_scroll(
             "mygames.list",
@@ -425,32 +560,19 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
             content_h,
             &mut app.scroll_mygames,
         );
+        let mut row_y = top_scrolled;
         for (index, record) in visible.iter().enumerate() {
-            let row_y = top_scrolled + index as f32 * (ROW_H + ROW_GAP);
-            if row_y + ROW_H < results_rect.y - 4.0 || row_y > results_rect.bottom() + 4.0 {
-                continue;
+            let row_h = heights[index];
+            let rect = Rect::new(x, row_y, width, row_h);
+            if row_y + row_h >= results_rect.y - 4.0 && row_y <= results_rect.bottom() + 4.0 {
+                let source = provider_cover_source(&app.library, record);
+                if let Some(found) =
+                    draw_row(ui, rect, record, source.as_deref(), &states[index])
+                {
+                    action = Some(found);
+                }
             }
-            let rect = Rect::new(x, row_y, width, ROW_H);
-            let linked = record
-                .quark_game_id
-                .as_deref()
-                .is_some_and(|id| app.library.get(id).is_some());
-            let source = provider_cover_source(&app.library, record);
-            let progress = record_progress(app, record);
-            let has_update = record_has_update(app, record);
-            let wait = waiting_label(app, record);
-            if let Some(found) = draw_row(
-                ui,
-                rect,
-                record,
-                linked,
-                source.as_deref(),
-                progress.as_ref(),
-                has_update,
-                wait,
-            ) {
-                action = Some(found);
-            }
+            row_y += row_h + ROW_GAP;
         }
         if has_more {
             let more_rect = Rect::new(x, top_scrolled + rows_h + ROW_GAP, width, MORE_H);
@@ -463,19 +585,13 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
         let cols = grid_cols(width, 210.0, GRID_GAP);
         let tile_w = grid_tile_w(width, cols, GRID_GAP);
         let art_h = tile_w * 9.0 / 16.0;
+        let states: Vec<RecordState> = visible.iter().map(|record| record_state(app, record)).collect();
         let n = visible.len();
         let rows = n.div_ceil(cols);
         let infos: Vec<f32> = visible
             .iter()
-            .map(|record| {
-                let linked = record
-                    .quark_game_id
-                    .as_deref()
-                    .is_some_and(|id| app.library.get(id).is_some());
-                let has_update = record_has_update(app, record);
-                let wait = waiting_label(app, record);
-                card_info_height(ui, tile_w, record, linked, has_update, wait)
-            })
+            .enumerate()
+            .map(|(index, _)| card_info_height(ui, tile_w, &states[index]))
             .collect();
         let mut row_tops = Vec::with_capacity(rows);
         let mut row_heights = Vec::with_capacity(rows);
@@ -509,24 +625,14 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
             if rect.y + rect.h < results_rect.y - 4.0 || rect.y > results_rect.bottom() + 4.0 {
                 continue;
             }
-            let linked = record
-                .quark_game_id
-                .as_deref()
-                .is_some_and(|id| app.library.get(id).is_some());
             let source = provider_cover_source(&app.library, record);
-            let progress = record_progress(app, record);
-            let has_update = record_has_update(app, record);
-            let wait = waiting_label(app, record);
             if let Some(found) = draw_card(
                 ui,
                 art_h,
                 rect,
                 record,
-                linked,
                 source.as_deref(),
-                progress.as_ref(),
-                has_update,
-                wait,
+                &states[index],
             ) {
                 action = Some(found);
             }
@@ -588,17 +694,91 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
     }
 }
 
-fn record_progress(app: &App, record: &ProviderGame) -> Option<(f32, String)> {
+/// Transfert en cours d'un jeu de boutique (`.pvprogress` Tauri).
+#[derive(Clone)]
+struct Transfer {
+    percent: Option<f32>,
+    stage: String,
+    speed: Option<String>,
+    eta: Option<String>,
+    written: Option<u64>,
+    total: Option<u64>,
+}
+
+impl Transfer {
+    /// `étape · vitesse · ETA … · écrit / total`, comme `pvTransferLine`.
+    fn meta(&self) -> String {
+        let mut parts: Vec<String> = Vec::new();
+        let stage = self.stage.trim();
+        if !stage.is_empty() {
+            parts.push(stage.to_string());
+        }
+        if let Some(speed) = &self.speed
+            && !speed.trim().is_empty()
+        {
+            parts.push(speed.trim().to_string());
+        }
+        if let Some(eta) = &self.eta
+            && !eta.trim().is_empty()
+        {
+            parts.push(format!("ETA {}", eta.trim()));
+        }
+        if let (Some(written), Some(total)) = (self.written, self.total)
+            && total > 0
+        {
+            parts.push(format!(
+                "{} / {}",
+                format_bytes(written),
+                format_bytes(total)
+            ));
+        }
+        if parts.is_empty() {
+            tr("pv.preparing").to_string()
+        } else {
+            parts.join(" · ")
+        }
+    }
+}
+
+fn record_transfer(app: &App, record: &ProviderGame) -> Option<Transfer> {
     let job_key = extra_providers::install_job_key(&record.key);
     app.provider_progress
         .get(&job_key)
         .filter(|progress| progress.state == "installing")
-        .map(|progress| {
-            (
-                progress.percent.unwrap_or(0.0).clamp(0.0, 100.0),
-                progress.stage.clone(),
-            )
+        .map(|progress| Transfer {
+            percent: progress.percent.map(|value| value.clamp(0.0, 100.0)),
+            stage: progress.stage.clone(),
+            speed: progress.speed.clone(),
+            eta: progress.eta.clone(),
+            written: progress.written,
+            total: progress.total,
         })
+}
+
+/// État d'affichage partagé entre la ligne et la carte (une seule
+/// construction par jeu : actions, transfert, mise à jour, attente, lien).
+struct RecordState {
+    has_update: bool,
+    wait: Option<&'static str>,
+    transfer: Option<Transfer>,
+    actions: Vec<ActionKind>,
+}
+
+fn record_state(app: &App, record: &ProviderGame) -> RecordState {
+    let linked = record
+        .quark_game_id
+        .as_deref()
+        .is_some_and(|id| app.library.get(id).is_some());
+    let has_update = record_has_update(app, record);
+    let wait = waiting_label(app, record);
+    let transfer = record_transfer(app, record);
+    let actions = row_actions(record, linked, has_update);
+    RecordState {
+        has_update,
+        wait,
+        transfer,
+        actions,
+    }
 }
 
 fn record_has_update(app: &App, record: &ProviderGame) -> bool {
@@ -620,41 +800,117 @@ fn state_display(theme: &Theme, state: InstallState) -> (String, Color) {
     (tr(key).to_uppercase(), color)
 }
 
-fn detail_line(record: &ProviderGame, installed: bool, progress: Option<&(f32, String)>) -> String {
-    if let Some((percent, stage)) = progress {
-        if stage.trim().is_empty() {
-            return format!("{percent:.0} %");
-        }
-        return format!("{} · {percent:.0} %", stage.trim());
-    }
+/// Ligne de la carte (Tauri `providerCard`) : chemin installé ou « Possédé ».
+fn card_detail(record: &ProviderGame, installed: bool) -> String {
     if installed {
         let path = record
             .install_path
             .as_ref()
             .map(|path| path.display().to_string())
             .unwrap_or_else(|| "—".to_string());
-        return tf("pv.installedAt", &[("path", &path)]);
+        tf("pv.installedAt", &[("path", &path)])
+    } else {
+        tr("pv.owned").to_string()
     }
-    if matches!(
-        record.install_state,
-        InstallState::NotInstalled | InstallState::Unknown
-    ) {
-        return tr("pv.owned").to_string();
+}
+
+/// Ligne de la liste (Tauri `providerRow`) : fournisseur, puis chemin ou
+/// « Installé » / « Possédé ».
+fn row_detail(record: &ProviderGame, installed: bool) -> String {
+    if installed {
+        record
+            .install_path
+            .as_ref()
+            .map(|path| path.display().to_string())
+            .unwrap_or_else(|| tr("pv.state.installed").to_string())
+    } else {
+        tr("pv.owned").to_string()
     }
-    tr(match record.install_state {
-        InstallState::Queued => "pv.state.queued",
-        InstallState::Installing => "pv.state.installing",
-        InstallState::Updating => "pv.state.updating",
-        InstallState::Repairing => "pv.state.repairing",
-        InstallState::Failed => "pv.state.failed",
-        _ => "pv.owned",
-    })
-    .to_string()
+}
+
+/// Barre de progression et ligne d'informations d'un transfert. Renvoie la
+/// hauteur occupée (24 px).
+fn draw_transfer_line(
+    ui: &mut Ui,
+    x: f32,
+    y: f32,
+    width: f32,
+    transfer: &Transfer,
+    theme: &Theme,
+) -> f32 {
+    let bar_w = width.min(280.0).max(80.0);
+    let bar = Rect::new(x, y, bar_w, 4.0);
+    match transfer.percent {
+        Some(percent) => ui.progress(bar, percent / 100.0, theme.accent),
+        None => {
+            ui.canvas.fill_round_rect(bar, 2.0, theme.surface_hover);
+            ui.canvas.fill_round_rect(
+                Rect::new(x, y, (bar_w * 0.35).max(8.0), 4.0),
+                2.0,
+                theme.accent,
+            );
+        }
+    }
+    let percent_label = transfer.percent.map(|value| format!("{value:.0} %"));
+    let meta_w = if percent_label.is_some() {
+        (bar_w - 44.0).max(40.0)
+    } else {
+        bar_w
+    };
+    let meta = transfer.meta();
+    ui.text_ellipsis(
+        Rect::new(x, y + 8.0, meta_w, 15.0),
+        0.0,
+        &meta,
+        10.5,
+        Weight::Regular,
+        theme.text_faint,
+    );
+    if let Some(label) = percent_label {
+        ui.text_right(
+            Rect::new(x + bar_w - 42.0, y + 7.0, 42.0, 15.0),
+            0.0,
+            &label,
+            10.5,
+            Weight::Bold,
+            theme.text,
+        );
+    }
+    24.0
+}
+
+/// Bouton `···` (menu contextuel du jeu), partagé par la ligne et la carte.
+fn menu_button(ui: &mut Ui, id: &str, rect: Rect, key: &ProviderGameKey) -> Option<RowAction> {
+    let theme = ui.theme.clone();
+    let hovered = ui.hovered(rect);
+    if hovered {
+        ui.canvas.fill_round_rect(rect, 8.0, theme.surface_hover);
+    }
+    ui.text_mid(
+        rect,
+        "···",
+        15.0,
+        Weight::Bold,
+        if hovered { theme.text } else { theme.text_faint },
+    );
+    if ui.click_region(id, rect) {
+        Some(RowAction::Menu(key.clone()))
+    } else {
+        None
+    }
 }
 
 // ---------------------------------------------------------------------------
 // Lignes et cartes
 // ---------------------------------------------------------------------------
+
+fn row_height(has_transfer: bool) -> f32 {
+    if has_transfer {
+        ROW_H_WITH_TRANSFER
+    } else {
+        ROW_H
+    }
+}
 
 fn waiting_label(app: &App, record: &ProviderGame) -> Option<&'static str> {
     let queue_state = app
@@ -687,16 +943,12 @@ fn waiting_label(app: &App, record: &ProviderGame) -> Option<&'static str> {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn draw_row(
     ui: &mut Ui,
     rect: Rect,
     record: &ProviderGame,
-    linked: bool,
     cover: Option<&str>,
-    progress: Option<&(f32, String)>,
-    has_update: bool,
-    wait: Option<&str>,
+    state: &RecordState,
 ) -> Option<RowAction> {
     let theme = ui.theme.clone();
     let action_prefix = format!("mygames.act.{}", record.key.product_id);
@@ -720,48 +972,38 @@ fn draw_row(
             theme.border
         },
     );
-    let cover_rect = Rect::new(rect.x + 10.0, rect.y + 8.0, 44.0, 58.0);
+    let cover_rect = Rect::new(rect.x + 10.0, rect.y + (rect.h - 58.0) * 0.5, 44.0, 58.0);
     ui.art(cover_rect, 7.0, cover, &record.title, ArtVariant::Cover);
 
-    let installed = record.install_state == InstallState::Installed;
     let mut action: Option<RowAction> = None;
-    let actions = row_actions(record, linked, has_update);
-
     // Zone d'actions à droite : [bouton] [bouton] [···]
-    let mut right = rect.right() - 10.0;
-    let menu_rect = Rect::new(right - 30.0, rect.center_y() - 15.0, 30.0, 30.0);
-    let menu_hovered = ui.hovered(menu_rect);
-    if menu_hovered {
-        ui.canvas
-            .fill_round_rect(menu_rect, 8.0, theme.surface_hover);
-    }
-    ui.text_mid(
-        menu_rect,
-        "···",
-        15.0,
-        Weight::Bold,
-        if menu_hovered {
-            theme.text
-        } else {
-            theme.text_faint
-        },
+    let menu_rect = Rect::new(
+        rect.right() - 10.0 - 30.0,
+        rect.center_y() - 15.0,
+        30.0,
+        30.0,
     );
-    if ui.click_region(&format!("{action_prefix}.menu"), menu_rect) {
-        action = Some(RowAction::Menu(record.key.clone()));
+    if let Some(found) = menu_button(
+        ui,
+        &format!("{action_prefix}.menu"),
+        menu_rect,
+        &record.key,
+    ) {
+        action = Some(found);
     }
-    right = menu_rect.x - 6.0;
-    for (index, kind) in actions.iter().rev().enumerate() {
-        let w = action_width(ui, kind, has_update);
+    let mut right = menu_rect.x - 6.0;
+    for (index, kind) in state.actions.iter().rev().enumerate() {
+        let w = action_width(ui, kind, state.has_update);
         let btn_rect = Rect::new(right - w, rect.center_y() - 16.0, w, 32.0);
         let id = format!("{action_prefix}.b{index}");
-        if draw_action_button(ui, &id, btn_rect, kind, has_update) {
+        if draw_action_button(ui, &id, btn_rect, kind, state.has_update) {
             action = Some(action_from_kind(kind, record));
         }
         right = btn_rect.x - 6.0;
     }
 
     // Texte d'attente (`.pvwait` Tauri) juste avant le menu `···`.
-    if let Some(label) = wait {
+    if let Some(label) = state.wait {
         let wait_label = tr(label);
         let wait_w = ui.measure(wait_label, 12.0, Weight::Regular).ceil();
         let wait_rect = Rect::new(right - wait_w, rect.center_y() - 9.0, wait_w, 18.0);
@@ -793,58 +1035,46 @@ fn draw_row(
         );
     }
 
-    // Titre, méta et clic d'ouverture.
+    // Titre, méta et transfert, centrés verticalement dans la ligne.
+    let installed = record.install_state == InstallState::Installed;
     let main_x = cover_rect.right() + 12.0;
     let main_w = (state_x.min(right) - 14.0 - main_x).max(80.0);
+    let block_h = if state.transfer.is_some() { 65.0 } else { 38.0 };
+    let block_y = rect.y + (rect.h - block_h) * 0.5;
     ui.text_ellipsis(
-        Rect::new(main_x, rect.y + 17.0, main_w, 21.0),
+        Rect::new(main_x, block_y, main_w, 21.0),
         0.0,
         &record.title,
         14.0,
         Weight::Medium,
         theme.text,
     );
-    // Ligne (Tauri `providerRow`) : « Fournisseur · chemin » ou « Fournisseur · Possédé ».
-    let row_detail = if installed {
-        record
-            .install_path
-            .as_ref()
-            .map(|path| path.display().to_string())
-            .unwrap_or_else(|| tr("pv.state.installed").to_string())
-    } else {
-        tr("pv.owned").to_string()
-    };
     let meta = format!(
         "{} · {}",
         backend_provider_label(record.key.provider),
-        row_detail
+        row_detail(record, installed)
     );
     ui.text_ellipsis(
-        Rect::new(main_x, rect.y + 38.0, main_w, 17.0),
+        Rect::new(main_x, block_y + 21.0, main_w, 17.0),
         0.0,
         &meta,
         11.5,
         Weight::Regular,
         theme.text_faint,
     );
-    if let Some((percent, _)) = progress {
-        let bar = Rect::new(main_x, rect.y + 59.0, main_w.min(240.0), 4.0);
-        ui.progress(bar, percent / 100.0, theme.accent);
+    if let Some(transfer) = &state.transfer {
+        draw_transfer_line(ui, main_x, block_y + 42.0, main_w, transfer, &theme);
     }
     action
 }
 
-#[allow(clippy::too_many_arguments)]
 fn draw_card(
     ui: &mut Ui,
     art_h: f32,
     rect: Rect,
     record: &ProviderGame,
-    linked: bool,
     cover: Option<&str>,
-    progress: Option<&(f32, String)>,
-    has_update: bool,
-    wait: Option<&str>,
+    state: &RecordState,
 ) -> Option<RowAction> {
     let theme = ui.theme.clone();
     let action_prefix = format!("mygames.cact.{}", record.key.product_id);
@@ -854,15 +1084,6 @@ fn draw_card(
     let clip = push_clip_round(ui, rect, 14.0);
     ui.art(art, 0.0, cover, &record.title, ArtVariant::Tile);
     restore_clip(ui, clip);
-    if let Some((percent, _)) = progress {
-        let bar = Rect::new(
-            art.x + 8.0,
-            art.bottom() - 12.0,
-            (art.w - 16.0).max(20.0),
-            4.0,
-        );
-        ui.progress(bar, percent / 100.0, theme.accent);
-    }
 
     // Pastille fournisseur (gauche) et état (droite) sur la jaquette.
     let provider_label = backend_provider_label(record.key.provider).to_uppercase();
@@ -881,11 +1102,8 @@ fn draw_card(
         provider_color,
         0.6,
     );
-    let (state_label, state_color) = if has_update {
-        (
-            tr("pv.updateAvailable").to_uppercase(),
-            theme.warning,
-        )
+    let (state_label, state_color) = if state.has_update {
+        (tr("pv.updateAvailable").to_uppercase(), theme.warning)
     } else {
         state_display(&theme, record.install_state)
     };
@@ -919,8 +1137,7 @@ fn draw_card(
         Weight::Medium,
         theme.text,
     );
-    // Carte (Tauri `providerCard`) : le fournisseur est déjà en pastille.
-    let meta = detail_line(record, installed, progress);
+    let meta = card_detail(record, installed);
     ui.text_ellipsis(
         Rect::new(
             rect.x + 12.0,
@@ -934,14 +1151,25 @@ fn draw_card(
         Weight::Regular,
         theme.text_faint,
     );
-    if let Some((percent, _)) = progress {
-        let bar = Rect::new(rect.x + 12.0, rect.y + art_h + 52.0, (rect.w - 24.0).max(20.0).min(240.0), 4.0);
-        ui.progress(bar, percent / 100.0, theme.accent);
+    if let Some(transfer) = &state.transfer {
+        draw_transfer_line(
+            ui,
+            rect.x + 12.0,
+            rect.y + art_h + 53.0,
+            (rect.w - 24.0).max(20.0),
+            transfer,
+            &theme,
+        );
     }
 
-    let actions = row_actions(record, linked, has_update);
-    let actions_y = rect.y + art_h + 57.0;
-    let flow = card_action_rows(ui, (rect.w - 24.0).max(20.0), &actions, has_update, wait);
+    let actions_y = rect.y + art_h + if state.transfer.is_some() { 83.0 } else { 57.0 };
+    let flow = card_action_rows(
+        ui,
+        (rect.w - 24.0).max(20.0),
+        &state.actions,
+        state.has_update,
+        state.wait,
+    );
     let mut action: Option<RowAction> = None;
     for (row_index, row_items) in flow.iter().enumerate() {
         let row_y = actions_y + row_index as f32 * 38.0;
@@ -949,7 +1177,7 @@ fn draw_card(
         for item in row_items {
             match item {
                 Some(usize::MAX) => {
-                    if let Some(label) = wait {
+                    if let Some(label) = state.wait {
                         let wait_label = tr(label);
                         let wait_w = ui.measure(wait_label, 12.0, Weight::Regular).ceil();
                         ui.text_left(
@@ -964,35 +1192,24 @@ fn draw_card(
                     }
                 }
                 Some(index) => {
-                    let kind = &actions[*index];
-                    let w = action_width(ui, kind, has_update);
+                    let kind = &state.actions[*index];
+                    let w = action_width(ui, kind, state.has_update);
                     let btn_rect = Rect::new(ax, row_y, w, 32.0);
                     let aid = format!("{action_prefix}.b{index}");
-                    if draw_action_button(ui, &aid, btn_rect, kind, has_update) {
+                    if draw_action_button(ui, &aid, btn_rect, kind, state.has_update) {
                         action = Some(action_from_kind(kind, record));
                     }
                     ax += w + 6.0;
                 }
                 None => {
                     let menu_rect = Rect::new(ax, row_y, 32.0, 32.0);
-                    let hovered = ui.hovered(menu_rect);
-                    if hovered {
-                        ui.canvas
-                            .fill_round_rect(menu_rect, 8.0, theme.surface_hover);
-                    }
-                    ui.text_mid(
+                    if let Some(found) = menu_button(
+                        ui,
+                        &format!("{action_prefix}.menu"),
                         menu_rect,
-                        "···",
-                        15.0,
-                        Weight::Bold,
-                        if hovered {
-                            theme.text
-                        } else {
-                            theme.text_faint
-                        },
-                    );
-                    if ui.click_region(&format!("{action_prefix}.menu"), menu_rect) {
-                        action = Some(RowAction::Menu(record.key.clone()));
+                        &record.key,
+                    ) {
+                        action = Some(found);
                     }
                     ax += 38.0;
                 }
@@ -1040,18 +1257,21 @@ fn card_action_rows(
     rows
 }
 
-fn card_info_height(
-    ui: &Ui,
-    card_w: f32,
-    record: &ProviderGame,
-    linked: bool,
-    has_update: bool,
-    wait: Option<&str>,
-) -> f32 {
-    let actions = row_actions(record, linked, has_update);
-    let rows =
-        card_action_rows(ui, (card_w - 24.0).max(20.0), &actions, has_update, wait).len() as f32;
-    57.0 + rows * 32.0 + (rows - 1.0) * 6.0 + 15.0
+fn card_info_height(ui: &Ui, card_w: f32, state: &RecordState) -> f32 {
+    let rows = card_action_rows(
+        ui,
+        (card_w - 24.0).max(20.0),
+        &state.actions,
+        state.has_update,
+        state.wait,
+    )
+    .len() as f32;
+    let base = 57.0 + rows * 32.0 + (rows - 1.0) * 6.0 + 15.0;
+    if state.transfer.is_some() {
+        base + 26.0
+    } else {
+        base
+    }
 }
 
 enum ActionKind {

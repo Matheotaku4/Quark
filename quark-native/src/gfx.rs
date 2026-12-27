@@ -6,7 +6,7 @@
 //! entièrement définis ici.
 
 use tiny_skia::{
-    FillRule, GradientStop, LineCap, LineJoin, Mask, Paint, Path, PathBuilder, Pixmap,
+    FillRule, LineCap, LineJoin, Mask, Paint, Path, PathBuilder, Pixmap,
     Rect as SkRect, Stroke, Transform,
 };
 
@@ -161,13 +161,6 @@ fn sk_rect(rect: Rect) -> Option<SkRect> {
 
 fn sk_color(color: Color) -> tiny_skia::Color {
     tiny_skia::Color::from_rgba8(color.r, color.g, color.b, color.a)
-}
-
-fn gradient_stops(stops: &[(f32, Color)]) -> Vec<GradientStop> {
-    stops
-        .iter()
-        .map(|(offset, color)| GradientStop::new(offset.clamp(0.0, 1.0), sk_color(*color)))
-        .collect()
 }
 
 /// Chemin d'un rectangle arrondi, construit à la main avec quatre courbes
@@ -605,14 +598,14 @@ impl Canvas {
             let ix0 = (rect.x.ceil() as i32).max(x0);
             let ix1 = (rect.right().floor() as i32).min(x1);
             let cx_at = |x: i32| -> f32 {
-                ((x as f32 + 1.0 - rect.x)
+                (x as f32 + 1.0 - rect.x)
                     .min(rect.right() - x as f32)
-                    .clamp(0.0, 1.0))
+                    .clamp(0.0, 1.0)
             };
             let cy_at = |y: i32| -> f32 {
-                ((y as f32 + 1.0 - rect.y)
+                (y as f32 + 1.0 - rect.y)
                     .min(rect.bottom() - y as f32)
-                    .clamp(0.0, 1.0))
+                    .clamp(0.0, 1.0)
             };
             if vertical {
                 for y in y0..y1 {

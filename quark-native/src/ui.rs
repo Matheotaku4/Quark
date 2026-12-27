@@ -305,6 +305,9 @@ pub struct Ui {
     tooltip_hover: Option<(String, Instant)>,
     pending_tooltip: Option<(Rect, String)>,
     deadlines: Vec<Instant>,
+    /// Intervalle de rafraîchissement de l'affichage, pour cadencer les
+    /// animations sur le balayage du compositeur (60, 120 Hz…).
+    frame_interval: Duration,
     started: Instant,
     animating: bool,
     escape_closes: bool,
@@ -373,6 +376,7 @@ impl Ui {
             tooltip_hover: None,
             pending_tooltip: None,
             deadlines: Vec::new(),
+            frame_interval: Duration::from_nanos(16_666_667),
             started: Instant::now(),
             animating: false,
             escape_closes: false,
@@ -562,11 +566,6 @@ impl Ui {
         self.mods_ctrl
     }
 
-    /// Vrai si Maj est enfoncée au moment du clic.
-    pub fn shift_held(&self) -> bool {
-        self.mods_shift
-    }
-
     /// Clic droit sur une zone : renvoie vrai une seule fois par clic.
     pub fn right_click_region(&mut self, id: &str, rect: Rect) -> bool {
         if !self.interactive || self.popup_covering || self.frame.block_clicks {
@@ -665,6 +664,15 @@ impl Ui {
 
     pub fn request_redraw_in(&mut self, delay: Duration) {
         self.deadlines.push(Instant::now() + delay);
+    }
+
+    /// Règle la cadence des animations sur celle de l'affichage.
+    pub fn set_frame_interval(&mut self, interval: Duration) {
+        self.frame_interval = interval.clamp(Duration::from_millis(4), Duration::from_millis(33));
+    }
+
+    pub fn frame_interval(&self) -> Duration {
+        self.frame_interval
     }
 
     pub fn next_deadline(&self) -> Option<Instant> {
@@ -2497,7 +2505,8 @@ impl Ui {
                     anim.active = false;
                 } else {
                     anim.current = anim.current.clamp(0.0, max);
-                    self.request_redraw_in(Duration::from_millis(16));
+                    let interval = self.frame_interval;
+                    self.request_redraw_in(interval);
                 }
             }
         } else {

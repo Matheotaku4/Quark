@@ -1,7 +1,7 @@
 //! Page d'accueil : bannière plein cadre et carrousels de jaquettes, comme la
 //! version Tauri.
 
-use super::{cover_art, game_accent, hero_logo, icon, tracked_measure, tracked_text};
+use super::{cover_art, game_accent, hero_logo, icon, tracked_text};
 use crate::app::{App, playtime_hm, provider_cover_source, relative_time};
 use crate::backend::provider_label;
 use crate::gfx::{Color, Rect};
@@ -436,7 +436,6 @@ fn draw_discover_rail(
     );
     // Tauri `.rail>h3 .tb{margin-left:auto}` : le bouton est à droite de
     // l'en-tête, pas collé au titre.
-    let _ = tracked_measure(ui, &title, 10.5, Weight::Bold, 1.5);
     let shuffle = Rect::new(
         area.x + PAD + width - 24.0,
         header_y + 1.0,

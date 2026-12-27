@@ -921,6 +921,15 @@ pub struct UpdatesModalState {
     pub scroll_notes: f32,
 }
 
+/// Échantillon de progression d'un transfert de boutique.
+#[derive(Clone)]
+pub struct ProviderRate {
+    pub at: std::time::Instant,
+    pub written: Option<u64>,
+    pub speed: Option<String>,
+    pub eta: Option<String>,
+}
+
 /// État de la modale « Gestionnaire Proton » et de sa section Winetricks.
 #[derive(Default)]
 pub struct ProtonModalState {
@@ -1024,6 +1033,11 @@ pub struct App {
     pub sync_pending: usize,
     pub sync_errors: Vec<String>,
     pub syncing: bool,
+    /// Bandeau global « Hors ligne » : passe à vrai après une erreur réseau.
+    pub offline: bool,
+    /// Défilement horizontal des rails de la Boutique.
+    pub store_trends_scroll: f32,
+    pub store_deals_scroll: f32,
 
     // Téléchargements / Proton
     pub scroll_downloads: f32,
@@ -1085,6 +1099,9 @@ pub struct App {
 
     // Fournisseurs : installation, mises à jour, files, couvertures, overlay
     pub provider_progress: HashMap<String, extra_providers::ProviderInstallProgress>,
+    /// Dernier relevé d'octets par transfert, pour calculer vitesse et ETA
+    /// quand la boutique ne les publie pas (itch.io).
+    pub provider_rates: HashMap<String, ProviderRate>,
     pub provider_updates: HashMap<String, extra_providers::ProviderUpdate>,
     pub provider_active: String,
     /// File persistante des installations de boutiques.
@@ -1095,6 +1112,11 @@ pub struct App {
     pub provider_covers_asked: HashSet<String>,
     pub provider_covers_busy: bool,
     pub provider_updates_checked: bool,
+    /// Chargement initial / actualisation de la bibliothèque de boutiques.
+    pub provider_loading: bool,
+    pub provider_loaded: bool,
+    /// Erreur bloquante quand aucune donnée n'a pu être chargée.
+    pub provider_error: Option<String>,
     pub overlay_status: Option<extra_providers::EpicOverlayStatus>,
     pub overlay_loading: bool,
     pub overlay_busy: bool,
@@ -1286,6 +1308,9 @@ impl App {
             sync_pending: 0,
             sync_errors: Vec::new(),
             syncing: false,
+            offline: false,
+            store_trends_scroll: 0.0,
+            store_deals_scroll: 0.0,
             scroll_downloads: 0.0,
             proton_channels: Vec::new(),
             proton_loaded: false,
@@ -1325,6 +1350,7 @@ impl App {
             extension_url: String::new(),
             extension_busy: false,
             provider_progress: HashMap::new(),
+            provider_rates: HashMap::new(),
             provider_updates: HashMap::new(),
             provider_active: String::new(),
             provider_queue: DownloadQueue::new(),
@@ -1333,6 +1359,9 @@ impl App {
             provider_covers_asked: HashSet::new(),
             provider_covers_busy: false,
             provider_updates_checked: false,
+            provider_loading: false,
+            provider_loaded: false,
+            provider_error: None,
             overlay_status: None,
             overlay_loading: false,
             overlay_busy: false,
@@ -3404,11 +3433,62 @@ impl App {
         }
     }
 
+    /// Vrai si le message ressemble à une panne réseau (mêmes motifs que
+    /// Tauri : réseau, connexion, DNS, délai, passerelle, HTTP 5xx).
+    pub fn is_network_error(message: &str) -> bool {
+        let lower = message.to_lowercase();
+        [
+            "network",
+            "fetch",
+            "réseau",
+            "reseau",
+            "connexion",
+            "connection",
+            "connect",
+            "dns",
+            "timed out",
+            "timeout",
+            "service unavailable",
+            "bad gateway",
+            "gateway timeout",
+            "http 5",
+        ]
+        .iter()
+        .any(|needle| lower.contains(needle))
+    }
+
+    /// Signale une erreur de tâche de fond : un motif réseau allume le
+    /// bandeau « Hors ligne ».
+    pub fn note_backend_error(&mut self, error: &str) {
+        if Self::is_network_error(error) {
+            self.offline = true;
+        }
+    }
+
+    /// Bouton « Réessayer » du bandeau hors ligne : efface l'état d'erreur et
+    /// relance la requête de la vue courante.
+    pub fn retry_network(&mut self) {
+        self.offline = false;
+        self.store_error = None;
+        if self.demo {
+            return;
+        }
+        match self.view {
+            View::Store => self.refresh_store(),
+            View::MyGames => self.sync_all_providers(),
+            _ => {}
+        }
+    }
+
     pub fn sync_all_providers(&mut self) {
         if self.syncing {
             return;
         }
         self.syncing = true;
+        self.provider_error = None;
+        if !self.demo {
+            self.provider_loading = true;
+        }
         self.sync_errors.clear();
         let mut errors = Vec::new();
         if !self.demo {
@@ -3418,7 +3498,10 @@ impl App {
                         self.mark_dirty();
                     }
                 }
-                Err(error) => errors.push(format!("Steam : {error}")),
+                Err(error) => {
+                    self.note_backend_error(&error);
+                    errors.push(format!("Steam : {error}"));
+                }
             }
         }
         let creds = credentials::load(&config::credentials_path()).unwrap_or_default();
@@ -3440,6 +3523,10 @@ impl App {
         }
         if jobs.is_empty() {
             self.syncing = false;
+            self.provider_loading = false;
+            if !errors.is_empty() && self.library.provider_library.games.is_empty() {
+                self.provider_error = Some(errors.join(" · "));
+            }
             if errors.is_empty() {
                 self.toast(tr("mygames.synced"), false);
             } else {
@@ -3635,6 +3722,9 @@ impl App {
             } => {
                 self.store_loading = false;
                 self.store_refreshing = false;
+                if let Some(error) = &refresh_error {
+                    self.note_backend_error(error);
+                }
                 if snapshot.sections.is_empty() && refresh_error.is_some() {
                     self.store_error = refresh_error.clone();
                 } else {
@@ -3733,12 +3823,19 @@ impl App {
                         self.mark_dirty();
                     }
                     Err(error) => {
+                        self.note_backend_error(&error);
                         self.sync_errors.push(format!("{label} : {error}"));
                     }
                 }
                 self.sync_pending = self.sync_pending.saturating_sub(1);
                 if self.sync_pending == 0 {
                     self.syncing = false;
+                    self.provider_loading = false;
+                    if !self.sync_errors.is_empty()
+                        && self.library.provider_library.games.is_empty()
+                    {
+                        self.provider_error = Some(self.sync_errors.join(" · "));
+                    }
                     if self.sync_errors.is_empty() {
                         self.toast(tr("mygames.synced"), false);
                     } else {
@@ -5662,6 +5759,30 @@ pub fn format_bytes(bytes: u64) -> String {
         format!("{value:.1} {}", UNITS[unit])
     } else {
         format!("{value:.2} {}", UNITS[unit])
+    }
+}
+
+/// Débit lisible depuis un nombre d'octets par seconde (« 12,3 Mo/s »).
+pub fn rate_text(bytes_per_sec: f64) -> String {
+    if !bytes_per_sec.is_finite() || bytes_per_sec <= 0.0 {
+        return String::new();
+    }
+    format!("{}/s", format_bytes(bytes_per_sec.max(1.0).round() as u64))
+}
+
+/// Temps restant au format court de Tauri (`etaText`) : « 4:05 » ou « 1:04:05 ».
+pub fn eta_text(seconds: f64) -> String {
+    if !seconds.is_finite() || seconds <= 0.0 {
+        return String::new();
+    }
+    let total = seconds.round().min(359_999.0) as u64;
+    let hours = total / 3600;
+    let minutes = (total % 3600) / 60;
+    let secs = total % 60;
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{secs:02}")
+    } else {
+        format!("{minutes}:{secs:02}")
     }
 }
 

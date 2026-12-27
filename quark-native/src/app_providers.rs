@@ -631,23 +631,70 @@ impl App {
                 self.toast(tr("pv.runningUninstall"), true);
                 return;
             }
-            if let Some(path) = &record.install_path
-                && self.running.values().any(|run| run.name == record.title)
-            {
-                let _ = path;
-            }
         }
         self.jobs
             .provider_uninstall(self.library.clone(), key.clone());
     }
 
-    fn progress_patch(&mut self, progress: ProviderInstallProgress) {
-        let key = progress.key.clone();
-        let finished = progress.state != "installing";
-        self.provider_progress.insert(key.clone(), progress);
-        if finished {
-            let _ = key;
+    fn progress_patch(&mut self, mut progress: ProviderInstallProgress) {
+        // Comme Tauri (`providerProgress`), la vitesse et l'ETA sont déduites
+        // des octets écrits entre deux relevés quand la boutique ne les donne
+        // pas (itch.io). Un relevé trop rapproché conserve le précédent.
+        let now = Instant::now();
+        let previous = self.provider_rates.get(&progress.key).cloned();
+        let mut speed = progress
+            .speed
+            .clone()
+            .filter(|value| !value.trim().is_empty());
+        let mut eta = progress.eta.clone().filter(|value| !value.trim().is_empty());
+        let mut sample_due = true;
+        if let Some(prev) = &previous {
+            let elapsed = now.saturating_duration_since(prev.at).as_secs_f64();
+            if elapsed < 0.1 {
+                sample_due = false;
+            } else if elapsed < 30.0
+                && let (Some(written), Some(prev_written)) = (progress.written, prev.written)
+            {
+                let delta = written.saturating_sub(prev_written);
+                if delta > 0 {
+                    let rate = delta as f64 / elapsed;
+                    if speed.is_none() {
+                        speed = Some(crate::app::rate_text(rate));
+                    }
+                    if eta.is_none()
+                        && let Some(total) = progress.total
+                        && total > written
+                    {
+                        eta = Some(crate::app::eta_text((total - written) as f64 / rate));
+                    }
+                }
+            }
         }
+        if progress.state == "installing" {
+            if speed.is_none() {
+                speed = previous.as_ref().and_then(|prev| prev.speed.clone());
+            }
+            if eta.is_none() {
+                eta = previous.as_ref().and_then(|prev| prev.eta.clone());
+            }
+        }
+        progress.speed = speed.clone();
+        progress.eta = eta.clone();
+        if sample_due {
+            self.provider_rates.insert(
+                progress.key.clone(),
+                crate::app::ProviderRate {
+                    at: now,
+                    written: progress.written,
+                    speed,
+                    eta,
+                },
+            );
+        } else if let Some(prev) = self.provider_rates.get_mut(&progress.key) {
+            prev.speed = speed;
+            prev.eta = eta;
+        }
+        self.provider_progress.insert(progress.key.clone(), progress);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -732,9 +779,6 @@ impl App {
                         }
                     }
                     state.info = Some(result);
-                } else if let Ok(info) = &result {
-                    // Evénement arrivé après fermeture de la boîte : ignoré.
-                    let _ = info;
                 }
             }
             ProviderEvent::Progress(progress) => self.progress_patch(progress),
@@ -842,6 +886,7 @@ impl App {
                         }
                     }
                     Err(error) => {
+                        self.note_backend_error(&error);
                         self.toast(format!("{} : {error}", tr("toast.error")), true);
                     }
                 }

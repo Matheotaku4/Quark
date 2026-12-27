@@ -265,15 +265,10 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
             content_h += HEAD_TOP + HEAD_H + grid_height(items.len(), cols, card_h, GAP);
         }
         if !catalog.trends.is_empty() {
-            let trends_cols = grid_cols(content_w, TREND_W, RAIL_GAP);
-            content_h += HEAD_TOP
-                + HEAD_H
-                + grid_height(catalog.trends.len(), trends_cols, TREND_H, RAIL_GAP);
+            content_h += HEAD_TOP + HEAD_H + TREND_H + 14.0;
         }
         if !catalog.deals.is_empty() {
-            let deals_cols = grid_cols(content_w, DEAL_W, RAIL_GAP);
-            content_h +=
-                HEAD_TOP + HEAD_H + grid_height(catalog.deals.len(), deals_cols, DEAL_H, RAIL_GAP);
+            content_h += HEAD_TOP + HEAD_H + DEAL_H + 14.0;
         }
         if !catalog.reco.is_empty() {
             content_h += HEAD_TOP + HEAD_H + grid_height(catalog.reco.len(), cols, card_h, GAP);
@@ -458,9 +453,8 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
             rel += HERO_H;
         }
 
-        // Tendances.
+        // Tendances : rail horizontal `.trail` (cartes 300 px), comme Tauri.
         if !catalog.trends.is_empty() {
-            let trends_cols = grid_cols(content_w, TREND_W, RAIL_GAP);
             let head_y = top + rel + HEAD_TOP;
             offsets.push(("st-trends".to_string(), rel + HEAD_TOP));
             section_head(
@@ -472,27 +466,47 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
                 tr("store.trendingHint"),
             );
             rel += HEAD_TOP + HEAD_H;
+            let rail = Rect::new(content_x, top + rel, content_w, TREND_H + 14.0);
+            let wheel = if ui.hovered(rail) {
+                ui.take_wheel_x()
+            } else {
+                0.0
+            };
+            let n = catalog.trends.len();
+            let total_w = n as f32 * TREND_W + (n as f32 - 1.0) * RAIL_GAP;
+            let max_scroll = (total_w - content_w).max(0.0);
+            let offset = ui.scroll_axis(
+                "store.trends",
+                &mut app.store_trends_scroll,
+                max_scroll,
+                -wheel * 112.0,
+            );
+            let previous_clip = ui.canvas.clip();
+            let previous_radius = ui.canvas.clip_radius();
+            ui.canvas.set_clip(previous_clip.intersect(rail));
+            let rail_x = content_x - offset;
             for (index, item) in catalog.trends.iter().enumerate() {
-                let row = index / trends_cols;
-                let col = index % trends_cols;
                 let rect = Rect::new(
-                    content_x + col as f32 * (TREND_W + RAIL_GAP),
-                    top + rel + row as f32 * (TREND_H + RAIL_GAP),
+                    rail_x + index as f32 * (TREND_W + RAIL_GAP),
+                    rail.y + 2.0,
                     TREND_W,
                     TREND_H,
                 );
+                if rect.right() < rail.x - 40.0 || rect.x > rail.right() + 40.0 {
+                    continue;
+                }
                 if trend_card(ui, &format!("store.trend.{index}"), rect, item, index + 1)
                     && site_query.is_none()
                 {
                     site_query = Some(item.name.clone());
                 }
             }
-            rel += grid_height(catalog.trends.len(), trends_cols, TREND_H, RAIL_GAP);
+            ui.canvas.set_clip_round(previous_clip, previous_radius);
+            rel += TREND_H + 14.0;
         }
 
-        // Meilleures offres.
+        // Meilleures offres : rail horizontal `.rail2` (cartes 240 px).
         if !catalog.deals.is_empty() {
-            let deals_cols = grid_cols(content_w, DEAL_W, RAIL_GAP);
             let head_y = top + rel + HEAD_TOP;
             offsets.push(("st-deals".to_string(), rel + HEAD_TOP));
             section_head(
@@ -504,22 +518,43 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
                 tr("store.bestDealsHint"),
             );
             rel += HEAD_TOP + HEAD_H;
+            let rail = Rect::new(content_x, top + rel, content_w, DEAL_H + 14.0);
+            let wheel = if ui.hovered(rail) {
+                ui.take_wheel_x()
+            } else {
+                0.0
+            };
+            let n = catalog.deals.len();
+            let total_w = n as f32 * DEAL_W + (n as f32 - 1.0) * RAIL_GAP;
+            let max_scroll = (total_w - content_w).max(0.0);
+            let offset = ui.scroll_axis(
+                "store.deals",
+                &mut app.store_deals_scroll,
+                max_scroll,
+                -wheel * 112.0,
+            );
+            let previous_clip = ui.canvas.clip();
+            let previous_radius = ui.canvas.clip_radius();
+            ui.canvas.set_clip(previous_clip.intersect(rail));
+            let rail_x = content_x - offset;
             for (index, item) in catalog.deals.iter().enumerate() {
-                let row = index / deals_cols;
-                let col = index % deals_cols;
                 let rect = Rect::new(
-                    content_x + col as f32 * (DEAL_W + RAIL_GAP),
-                    top + rel + row as f32 * (DEAL_H + RAIL_GAP),
+                    rail_x + index as f32 * (DEAL_W + RAIL_GAP),
+                    rail.y + 2.0,
                     DEAL_W,
                     DEAL_H,
                 );
+                if rect.right() < rail.x - 40.0 || rect.x > rail.right() + 40.0 {
+                    continue;
+                }
                 if store_card(ui, &format!("store.deal.{index}"), rect, item)
                     && site_query.is_none()
                 {
                     site_query = Some(item.name.clone());
                 }
             }
-            rel += grid_height(catalog.deals.len(), deals_cols, DEAL_H, RAIL_GAP);
+            ui.canvas.set_clip_round(previous_clip, previous_radius);
+            rel += DEAL_H + 14.0;
         }
 
         // Recommandé pour vous.
@@ -1430,10 +1465,29 @@ fn draw_badges(ui: &mut Ui, art: Rect, item: &StoreItem) {
     }
 }
 
+/// Effet de survol `.scard:hover` / `.tcard:hover` : carte levée de 2 px,
+/// ombre portée et anneau d'accent.
+fn card_hover_shell(ui: &mut Ui, rect: Rect, hovered: bool, theme: &crate::theme::Theme) -> Rect {
+    let card = if hovered {
+        rect.offset(0.0, -2.0)
+    } else {
+        rect
+    };
+    if hovered {
+        ui.canvas.fill_round_rect(
+            card.offset(0.0, 8.0).inset_xy(-2.0, -2.0),
+            14.0,
+            Color::rgba(0, 0, 0, 96),
+        );
+    }
+    ui.canvas.fill_round_rect(card, 12.0, theme.surface);
+    card
+}
+
 fn store_card(ui: &mut Ui, id: &str, rect: Rect, item: &StoreItem) -> bool {
     let theme = ui.theme.clone();
     let hovered = ui.hovered(rect);
-    ui.canvas.fill_round_rect(rect, 12.0, theme.surface);
+    let rect = card_hover_shell(ui, rect, hovered, &theme);
     let art_h = rect.w * 215.0 / 460.0;
     let art = Rect::new(rect.x, rect.y, rect.w, art_h);
     let clip = push_clip_round(ui, rect, 12.0);
@@ -1470,7 +1524,7 @@ fn store_card(ui: &mut Ui, id: &str, rect: Rect, item: &StoreItem) -> bool {
 fn trend_card(ui: &mut Ui, id: &str, rect: Rect, item: &StoreItem, rank: usize) -> bool {
     let theme = ui.theme.clone();
     let hovered = ui.hovered(rect);
-    ui.canvas.fill_round_rect(rect, 12.0, theme.surface);
+    let rect = card_hover_shell(ui, rect, hovered, &theme);
     let art = Rect::new(rect.x, rect.y, rect.w, TREND_ART_H);
     let clip = push_clip_round(ui, rect, 12.0);
     ui.art(

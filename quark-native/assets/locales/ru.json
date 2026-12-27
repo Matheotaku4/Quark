@@ -1549,5 +1549,8 @@
   "gs.syncNtsyncHint": "Ядро Linux 6.10+",
   "gs.syncAutoHint": "Без переключателей = Авто (рекомендуется).",
   "palette.openSetting": "Открыть эту настройку",
-  "time.never": "Никогда"
+  "time.never": "Никогда",
+  "offline.title": "Офлайн",
+  "offline.hint": "Некоторые сетевые функции недоступны.",
+  "offline.retry": "Повторить"
 }

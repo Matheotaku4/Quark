@@ -153,11 +153,259 @@ pub fn palette_matches(query: &str) -> Vec<(SettingsTab, String)> {
     hits
 }
 
-fn tab_matches(tab: SettingsTab, needle: &str) -> bool {
-    let hay = search_key(&format!("{} {}", tab.label(), tab_keywords(tab)));
-    needle
+/// Titre et mots-clés d'une carte de réglages, pour le filtrage par
+/// recherche (équivalent des `data-s` / texte de `.card` dans Tauri).
+fn card_def(tab: SettingsTab, id: &str) -> (&'static str, &'static str) {
+    match (tab, id) {
+        (SettingsTab::General, "look") => (
+            "settings.captionLook",
+            "langue language thème theme apparence appearance",
+        ),
+        (SettingsTab::General, "css") => (
+            "settings.cssTitle",
+            "css personnalisé custom style feuille",
+        ),
+        (SettingsTab::General, "startup") => (
+            "settings.captionStartup",
+            "démarrage startup page accueil ouverture",
+        ),
+        (SettingsTab::General, "library") => (
+            "nav.library",
+            "bibliothèque library vue view liste grille compact tri actions",
+        ),
+        (SettingsTab::General, "deck") => (
+            "settings.deckTitle",
+            "deck console big picture manette gamepad steam",
+        ),
+        (SettingsTab::General, "debug") => (
+            "debug.title",
+            "débogage debugging debug journal log technique",
+        ),
+        (SettingsTab::General, "game_page") => (
+            "settings.gamePage",
+            "fiche page onglets tabs défaut default jeu",
+        ),
+        (SettingsTab::General, "home") => (
+            "x.home",
+            "accueil home carrousel carousel défilement tri",
+        ),
+        (SettingsTab::General, "system") => (
+            "settings.startupCard",
+            "système system démarrage tray notification autostart",
+        ),
+        (SettingsTab::InGame, "fps") => (
+            "settings.fpsOverlay",
+            "fps overlay compteur counter position taille police couleur",
+        ),
+        (SettingsTab::InGame, "shots") => (
+            "settings.screenshotsTitle",
+            "capture screenshot raccourci touche",
+        ),
+        (SettingsTab::InGame, "notifications") => {
+            ("Notifications", "notifications notifier notification")
+        }
+        (SettingsTab::InGame, "cloud") => (
+            "settings.cloudCard",
+            "sauvegarde cloud session synchronisation",
+        ),
+        (SettingsTab::Defaults, "main") => (
+            "settings.defaultsTitle",
+            "valeurs défaut defaults préfixe prefix proton dossier installation installer",
+        ),
+        (SettingsTab::Defaults, "tabs") => (
+            "settings.tabsCard",
+            "onglets tabs options fiche défaut",
+        ),
+        (SettingsTab::Defaults, "options") => (
+            "launch.options",
+            "arguments options lancement runtime anti-triche anticheat mangohud gamemode",
+        ),
+        (SettingsTab::Defaults, "env") => ("launch.env", "variables env environnement"),
+        (SettingsTab::Defaults, "mangohud") => (
+            "settings.mangohudDefaults",
+            "mangohud hud options",
+        ),
+        (SettingsTab::Defaults, "runtimes") => (
+            "settings.runtimesCard",
+            "runtimes proton versions",
+        ),
+        (SettingsTab::Artwork, "sources") => (
+            "settings.sourcesTitle",
+            "sources illustrations artwork steamgriddb sgdb rawg igdb clés api",
+        ),
+        (SettingsTab::Artwork, "cache") => (
+            "settings.cache",
+            "cache dossier folder miniatures images métadonnées",
+        ),
+        (SettingsTab::Saves, "auto_backup") => (
+            "settings.autoBackupTitle",
+            "sauvegardes planifiées scheduled backup automatique",
+        ),
+        (SettingsTab::Saves, "ludusavi") => (
+            "Ludusavi",
+            "sauvegardes saves dossier racine ludusavi chemin",
+        ),
+        (SettingsTab::Saves, "restore") => (
+            "saves.restoreTitle",
+            "restaurer restauration restore sauvegardes",
+        ),
+        (SettingsTab::Saves, "profiles") => (
+            "settings.profilesTitle",
+            "profils profiles exporter importer export import",
+        ),
+        (SettingsTab::Stores, "accounts") => (
+            "pv.accounts",
+            "comptes accounts epic gog itch connexion",
+        ),
+        (SettingsTab::Stores, "overlay") => (
+            "pv.overlayLabel",
+            "overlay epic eos superposition",
+        ),
+        (SettingsTab::Stores, "sync") => (
+            "pv.sync",
+            "synchronisation sync boutiques bibliothèques",
+        ),
+        (SettingsTab::Stores, "creds") => (
+            "pv.testCreds",
+            "identifiants clés creds itch test",
+        ),
+        (SettingsTab::Stores, "tools") => (
+            "pv.tools",
+            "outils tools gogdl ludusavi epicdl légendary",
+        ),
+        (SettingsTab::Stores, "steam") => (
+            "Steam",
+            "steam import automatique importation jeux",
+        ),
+        (SettingsTab::Stores, "mods") => (
+            "Mods",
+            "mods nexus thunderstore gamebanana clé api",
+        ),
+        (SettingsTab::Stores, "proton") => (
+            "proton.title",
+            "proton versions compatibilité builds",
+        ),
+        (SettingsTab::Extensions, "extensions") => (
+            "settings.extensions",
+            "extensions sites manifeste url ajouter importer",
+        ),
+        (SettingsTab::Stats, "overview") => (
+            "settings.overview",
+            "statistiques statistics vue overview temps playtime série",
+        ),
+        (SettingsTab::Stats, "weeks") => (
+            "x.weeks",
+            "semaines weeks graphique activité",
+        ),
+        (SettingsTab::Stats, "heat") => (
+            "settings.heatmapHalf",
+            "carte chaleur heatmap activité calendrier",
+        ),
+        (SettingsTab::Stats, "wrapped") => (
+            "Quark Wrapped",
+            "wrapped résumé annuel statistiques",
+        ),
+        (SettingsTab::Stats, "top_games") => (
+            "settings.topGames",
+            "jeux les plus joués top games",
+        ),
+        (SettingsTab::Disk, "maintenance") => (
+            "maint.title",
+            "disque disk espace maintenance entretien orphelins caches analyser",
+        ),
+        (SettingsTab::Disk, "duplicates") => (
+            "maint.duplicates",
+            "doublons duplicates fichiers",
+        ),
+        (SettingsTab::About, "about") => (
+            "settings.about",
+            "à propos version configuration données github guide crédits",
+        ),
+        (SettingsTab::About, "health") => (
+            "settings.health",
+            "santé health diagnostic bilan",
+        ),
+        (SettingsTab::About, "sysdeps") => (
+            "settings.sysdeps",
+            "dépendances système sysdeps paquets",
+        ),
+        (SettingsTab::About, "diag") => (
+            "settings.diagnostics",
+            "diagnostic rapport export mémoire journal",
+        ),
+        _ => ("", ""),
+    }
+}
+
+fn card_visible(tab: SettingsTab, query: &str, id: &str) -> bool {
+    if query.is_empty() {
+        return true;
+    }
+    let (title, keywords) = card_def(tab, id);
+    let title_text = if title.contains('.') {
+        tr(title).to_string()
+    } else {
+        title.to_string()
+    };
+    let hay = search_key(&format!("{title_text} {title} {keywords}"));
+    query
         .split_whitespace()
         .all(|token| hay.contains(&search_key(token)))
+}
+
+/// Identifiants des cartes de chaque onglet, dans l'ordre d'affichage.
+/// Sert à calculer les onglets « touchés » par la recherche à partir des
+/// mêmes définitions que le filtrage des cartes.
+fn tab_card_ids(tab: SettingsTab) -> &'static [&'static str] {
+    match tab {
+        SettingsTab::General => &[
+            "look",
+            "css",
+            "startup",
+            "library",
+            "deck",
+            "debug",
+            "game_page",
+            "home",
+            "system",
+        ],
+        SettingsTab::InGame => &["fps", "shots", "notifications", "cloud"],
+        SettingsTab::Defaults => &["main", "tabs", "options", "env", "mangohud", "runtimes"],
+        SettingsTab::Artwork => &["sources", "cache"],
+        SettingsTab::Saves => &["auto_backup", "ludusavi", "restore", "profiles"],
+        SettingsTab::Stores => &[
+            "accounts",
+            "overlay",
+            "sync",
+            "creds",
+            "tools",
+            "steam",
+            "mods",
+            "proton",
+        ],
+        SettingsTab::Extensions => &["extensions"],
+        SettingsTab::Stats => &["overview", "weeks", "heat", "wrapped", "top_games"],
+        SettingsTab::Disk => &["maintenance", "duplicates"],
+        SettingsTab::About => &["about", "health", "sysdeps", "diag"],
+    }
+}
+
+fn tab_has_card(tab: SettingsTab, query: &str) -> bool {
+    tab_card_ids(tab)
+        .iter()
+        .any(|id| card_visible(tab, query, id))
+}
+
+fn no_card_hit(ui: &mut Ui, area: Rect) {
+    let theme = ui.theme.clone();
+    ui.text(
+        tr("settings.searchEmpty"),
+        area.x,
+        area.y + 24.0,
+        13.0,
+        Weight::Regular,
+        theme.text_faint,
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -226,7 +474,7 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
     } else {
         SettingsTab::ALL
             .into_iter()
-            .filter(|tab| tab_matches(*tab, &query))
+            .filter(|tab| tab_has_card(*tab, &query))
             .collect()
     };
     if !query.is_empty()
@@ -326,14 +574,7 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
         (area.bottom() - body_y - 12.0).max(80.0),
     );
     if no_hits {
-        ui.text(
-            tr("settings.searchEmpty"),
-            body.x,
-            body.y + 24.0,
-            13.0,
-            Weight::Regular,
-            theme.text_faint,
-        );
+        no_card_hit(ui, body);
         return;
     }
 
@@ -1373,17 +1614,22 @@ fn card_system(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 {
 fn tab_general(ui: &mut Ui, app: &mut App, area: Rect) {
     let x = area.x;
     let w = area.w - 10.0;
-    let heights = [
-        lang_theme_h(ui, w),
-        general_css_h(ui, w),
-        startup_h(ui, w),
-        library_h(ui, w),
-        general_extra_h(ui, w),
-        debug_h(ui, w),
-        game_page_h(ui, w),
-        home_card_h(ui, w),
-        system_h(ui, w),
-    ];
+    let query = search_key(app.settings_search.trim());
+    let show = |id: &str| card_visible(SettingsTab::General, &query, id);
+    let mut heights: Vec<f32> = Vec::new();
+    if show("look") { heights.push(lang_theme_h(ui, w)); }
+    if show("css") { heights.push(general_css_h(ui, w)); }
+    if show("startup") { heights.push(startup_h(ui, w)); }
+    if show("library") { heights.push(library_h(ui, w)); }
+    if show("deck") { heights.push(general_extra_h(ui, w)); }
+    if show("debug") { heights.push(debug_h(ui, w)); }
+    if show("game_page") { heights.push(game_page_h(ui, w)); }
+    if show("home") { heights.push(home_card_h(ui, w)); }
+    if show("system") { heights.push(system_h(ui, w)); }
+    if heights.is_empty() {
+        no_card_hit(ui, area);
+        return;
+    }
     let content_h = heights.iter().sum::<f32>() + CARD_GAP * (heights.len() as f32 - 1.0) + 24.0;
     let top = ui.begin_scroll(
         "settings.general",
@@ -1392,17 +1638,20 @@ fn tab_general(ui: &mut Ui, app: &mut App, area: Rect) {
         &mut app.scroll_settings,
     );
     let mut y = top;
-    let (h, lang) = card_lang_theme(ui, app, x, y, w);
-    y += h + CARD_GAP;
-    y += card_general_css(ui, app, x, y, w) + CARD_GAP;
-    y += card_startup(ui, app, x, y, w) + CARD_GAP;
-    y += card_library(ui, app, x, y, w) + CARD_GAP;
-    y += card_general_extra(ui, app, x, y, w) + CARD_GAP;
-    y += card_debug(ui, app, x, y, w) + CARD_GAP;
-    y += card_game_page(ui, app, x, y, w) + CARD_GAP;
-    y += card_home(ui, app, x, y, w) + CARD_GAP;
-    y += card_system(ui, app, x, y, w);
-    let _ = y;
+    let mut lang = None;
+    if show("look") {
+        let (h, choice) = card_lang_theme(ui, app, x, y, w);
+        lang = choice;
+        y += h + CARD_GAP;
+    }
+    if show("css") { y += card_general_css(ui, app, x, y, w) + CARD_GAP; }
+    if show("startup") { y += card_startup(ui, app, x, y, w) + CARD_GAP; }
+    if show("library") { y += card_library(ui, app, x, y, w) + CARD_GAP; }
+    if show("deck") { y += card_general_extra(ui, app, x, y, w) + CARD_GAP; }
+    if show("debug") { y += card_debug(ui, app, x, y, w) + CARD_GAP; }
+    if show("game_page") { y += card_game_page(ui, app, x, y, w) + CARD_GAP; }
+    if show("home") { y += card_home(ui, app, x, y, w) + CARD_GAP; }
+    if show("system") { card_system(ui, app, x, y, w); }
     ui.end_scroll(area, content_h, app.scroll_settings);
     if let Some(language) = lang {
         app.change_language(language);
@@ -1664,20 +1913,24 @@ fn card_cloud(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 {
 fn tab_ingame(ui: &mut Ui, app: &mut App, area: Rect) {
     let x = area.x;
     let w = area.w - 10.0;
-    let heights = [
-        ingame_overlay_h(ui, w),
-        general_shot_h(ui, w),
-        ingame_notify_h(ui, w),
-        ingame_cloud_h(ui, w),
-    ];
+    let query = search_key(app.settings_search.trim());
+    let show = |id: &str| card_visible(SettingsTab::InGame, &query, id);
+    let mut heights: Vec<f32> = Vec::new();
+    if show("fps") { heights.push(ingame_overlay_h(ui, w)); }
+    if show("shots") { heights.push(general_shot_h(ui, w)); }
+    if show("notifications") { heights.push(ingame_notify_h(ui, w)); }
+    if show("cloud") { heights.push(ingame_cloud_h(ui, w)); }
+    if heights.is_empty() {
+        no_card_hit(ui, area);
+        return;
+    }
     let content_h = heights.iter().sum::<f32>() + CARD_GAP * (heights.len() as f32 - 1.0) + 24.0;
     let top = ui.begin_scroll("settings.ingame", area, content_h, &mut app.scroll_settings);
     let mut y = top;
-    y += card_fps_overlay(ui, app, x, y, w) + CARD_GAP;
-    y += card_general_shot(ui, app, x, y, w) + CARD_GAP;
-    y += card_notifications(ui, app, x, y, w) + CARD_GAP;
-    y += card_cloud(ui, app, x, y, w);
-    let _ = y;
+    if show("fps") { y += card_fps_overlay(ui, app, x, y, w) + CARD_GAP; }
+    if show("shots") { y += card_general_shot(ui, app, x, y, w) + CARD_GAP; }
+    if show("notifications") { y += card_notifications(ui, app, x, y, w) + CARD_GAP; }
+    if show("cloud") { card_cloud(ui, app, x, y, w); }
     ui.end_scroll(area, content_h, app.scroll_settings);
 }
 
@@ -2430,14 +2683,19 @@ fn tab_defaults(ui: &mut Ui, app: &mut App, area: Rect) {
     let x = area.x;
     let w = area.w - 10.0;
     let env_count = app.library.settings.default_env.len();
-    let heights = [
-        defaults_main_h(ui, w),
-        defaults_tabs_h(ui, w),
-        defaults_options_h(ui, w),
-        defaults_env_h(ui, w, env_count),
-        defaults_mangohud_h(ui, w),
-        defaults_runtimes_h(ui, w, &runtimes_names),
-    ];
+    let query = search_key(app.settings_search.trim());
+    let show = |id: &str| card_visible(SettingsTab::Defaults, &query, id);
+    let mut heights: Vec<f32> = Vec::new();
+    if show("main") { heights.push(defaults_main_h(ui, w)); }
+    if show("tabs") { heights.push(defaults_tabs_h(ui, w)); }
+    if show("options") { heights.push(defaults_options_h(ui, w)); }
+    if show("env") { heights.push(defaults_env_h(ui, w, env_count)); }
+    if show("mangohud") { heights.push(defaults_mangohud_h(ui, w)); }
+    if show("runtimes") { heights.push(defaults_runtimes_h(ui, w, &runtimes_names)); }
+    if heights.is_empty() {
+        no_card_hit(ui, area);
+        return;
+    }
     let content_h = heights.iter().sum::<f32>() + CARD_GAP * (heights.len() as f32 - 1.0) + 24.0;
     let top = ui.begin_scroll(
         "settings.defaults",
@@ -2446,13 +2704,12 @@ fn tab_defaults(ui: &mut Ui, app: &mut App, area: Rect) {
         &mut app.scroll_settings,
     );
     let mut y = top;
-    y += card_defaults_main(ui, app, x, y, w) + CARD_GAP;
-    y += card_default_tabs(ui, app, x, y, w) + CARD_GAP;
-    y += card_default_options(ui, app, x, y, w) + CARD_GAP;
-    y += card_default_env(ui, app, x, y, w) + CARD_GAP;
-    y += card_mangohud_defaults(ui, app, x, y, w) + CARD_GAP;
-    y += card_runtimes(ui, app, x, y, w);
-    let _ = y;
+    if show("main") { y += card_defaults_main(ui, app, x, y, w) + CARD_GAP; }
+    if show("tabs") { y += card_default_tabs(ui, app, x, y, w) + CARD_GAP; }
+    if show("options") { y += card_default_options(ui, app, x, y, w) + CARD_GAP; }
+    if show("env") { y += card_default_env(ui, app, x, y, w) + CARD_GAP; }
+    if show("mangohud") { y += card_mangohud_defaults(ui, app, x, y, w) + CARD_GAP; }
+    if show("runtimes") { card_runtimes(ui, app, x, y, w); }
     ui.end_scroll(area, content_h, app.scroll_settings);
 }
 
@@ -2624,7 +2881,15 @@ fn card_artwork_cache(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32
 fn tab_artwork(ui: &mut Ui, app: &mut App, area: Rect) {
     let x = area.x;
     let w = area.w - 10.0;
-    let heights = [artwork_sources_h(ui, w), artwork_cache_h(ui, w)];
+    let query = search_key(app.settings_search.trim());
+    let show = |id: &str| card_visible(SettingsTab::Artwork, &query, id);
+    let mut heights: Vec<f32> = Vec::new();
+    if show("sources") { heights.push(artwork_sources_h(ui, w)); }
+    if show("cache") { heights.push(artwork_cache_h(ui, w)); }
+    if heights.is_empty() {
+        no_card_hit(ui, area);
+        return;
+    }
     let content_h = heights.iter().sum::<f32>() + CARD_GAP + 24.0;
     let top = ui.begin_scroll(
         "settings.artwork",
@@ -2633,9 +2898,8 @@ fn tab_artwork(ui: &mut Ui, app: &mut App, area: Rect) {
         &mut app.scroll_settings,
     );
     let mut y = top;
-    y += card_artwork_sources(ui, app, x, y, w) + CARD_GAP;
-    y += card_artwork_cache(ui, app, x, y, w);
-    let _ = y;
+    if show("sources") { y += card_artwork_sources(ui, app, x, y, w) + CARD_GAP; }
+    if show("cache") { card_artwork_cache(ui, app, x, y, w); }
     ui.end_scroll(area, content_h, app.scroll_settings);
 }
 
@@ -3353,20 +3617,24 @@ fn tab_saves(ui: &mut Ui, app: &mut App, area: Rect) {
     let x = area.x;
     let w = area.w - 10.0;
     // Même ordre que Tauri : planifiées, Ludusavi, restaurer, profil.
-    let heights = [
-        saves_auto_backup_h(ui, w),
-        saves_ludusavi_h(ui, w),
-        saves_restore_h(ui, w),
-        saves_profiles_h(ui, w),
-    ];
+    let query = search_key(app.settings_search.trim());
+    let show = |id: &str| card_visible(SettingsTab::Saves, &query, id);
+    let mut heights: Vec<f32> = Vec::new();
+    if show("auto_backup") { heights.push(saves_auto_backup_h(ui, w)); }
+    if show("ludusavi") { heights.push(saves_ludusavi_h(ui, w)); }
+    if show("restore") { heights.push(saves_restore_h(ui, w)); }
+    if show("profiles") { heights.push(saves_profiles_h(ui, w)); }
+    if heights.is_empty() {
+        no_card_hit(ui, area);
+        return;
+    }
     let content_h = heights.iter().sum::<f32>() + CARD_GAP * (heights.len() as f32 - 1.0) + 24.0;
     let top = ui.begin_scroll("settings.saves", area, content_h, &mut app.scroll_settings);
     let mut y = top;
-    y += card_saves_auto_backup(ui, app, x, y, w) + CARD_GAP;
-    y += card_saves_ludusavi(ui, app, x, y, w) + CARD_GAP;
-    y += card_saves_restore(ui, app, x, y, w) + CARD_GAP;
-    y += card_saves_profiles(ui, app, x, y, w);
-    let _ = y;
+    if show("auto_backup") { y += card_saves_auto_backup(ui, app, x, y, w) + CARD_GAP; }
+    if show("ludusavi") { y += card_saves_ludusavi(ui, app, x, y, w) + CARD_GAP; }
+    if show("restore") { y += card_saves_restore(ui, app, x, y, w) + CARD_GAP; }
+    if show("profiles") { card_saves_profiles(ui, app, x, y, w); }
     ui.end_scroll(area, content_h, app.scroll_settings);
 }
 
@@ -3564,16 +3832,21 @@ fn tab_stores(ui: &mut Ui, app: &mut App, area: Rect) {
     app.ensure_overlay_status();
     let x = area.x;
     let w = area.w - 10.0;
-    let heights = [
-        accounts_h(ui, w),
-        overlay_card_h(ui, w),
-        sync_card_h(ui, w),
-        creds_card_h(ui, w),
-        tools_h(ui, w),
-        steam_card_h(ui, w),
-        mods_card_h(ui, w),
-        proton_card_h(ui, w),
-    ];
+    let query = search_key(app.settings_search.trim());
+    let show = |id: &str| card_visible(SettingsTab::Stores, &query, id);
+    let mut heights: Vec<f32> = Vec::new();
+    if show("accounts") { heights.push(accounts_h(ui, w)); }
+    if show("overlay") { heights.push(overlay_card_h(ui, w)); }
+    if show("sync") { heights.push(sync_card_h(ui, w)); }
+    if show("creds") { heights.push(creds_card_h(ui, w)); }
+    if show("tools") { heights.push(tools_h(ui, w)); }
+    if show("steam") { heights.push(steam_card_h(ui, w)); }
+    if show("mods") { heights.push(mods_card_h(ui, w)); }
+    if show("proton") { heights.push(proton_card_h(ui, w)); }
+    if heights.is_empty() {
+        no_card_hit(ui, area);
+        return;
+    }
     let content_h = heights.iter().sum::<f32>() + CARD_GAP * (heights.len() as f32 - 1.0) + 24.0;
     let top = ui.begin_scroll("settings.stores", area, content_h, &mut app.scroll_settings);
     let mut y = top;
@@ -3600,7 +3873,7 @@ fn tab_stores(ui: &mut Ui, app: &mut App, area: Rect) {
     ];
 
     // Comptes.
-    {
+    if show("accounts") {
         let h = accounts_h(ui, w);
         card_bg(ui, x, y, w, h);
         let ry = card_header(ui, x, y, w, tr("pv.accounts"), tr("pv.accountsHint"));
@@ -3714,14 +3987,14 @@ fn tab_stores(ui: &mut Ui, app: &mut App, area: Rect) {
     }
 
     // Overlay Epic.
-    {
+    if show("overlay") {
         let h = overlay_card_h(ui, w);
         y += card_stores_overlay(ui, app, x, y, w) + CARD_GAP;
         let _ = h;
     }
 
     // Synchronisation.
-    {
+    if show("sync") {
         let h = sync_card_h(ui, w);
         card_bg(ui, x, y, w, h);
         let ry = card_header(ui, x, y, w, tr("pv.sync"), tr("pv.syncHint"));
@@ -3740,12 +4013,12 @@ fn tab_stores(ui: &mut Ui, app: &mut App, area: Rect) {
     }
 
     // Vérification des identifiants itch.io.
-    {
+    if show("creds") {
         y += card_stores_creds(ui, app, x, y, w) + CARD_GAP;
     }
 
     // Outils gérés.
-    {
+    if show("tools") {
         let h = tools_h(ui, w);
         card_bg(ui, x, y, w, h);
         let mut sy = card_header(ui, x, y, w, tr("pv.tools"), tr("pv.toolsHint"));
@@ -3818,7 +4091,7 @@ fn tab_stores(ui: &mut Ui, app: &mut App, area: Rect) {
     }
 
     // Steam.
-    {
+    if show("steam") {
         let h = steam_card_h(ui, w);
         card_bg(ui, x, y, w, h);
         let hint = format!("{} {}", tr("pv.importSteamHint"), tr("pv.steamLaunchHint"));
@@ -3855,7 +4128,7 @@ fn tab_stores(ui: &mut Ui, app: &mut App, area: Rect) {
     }
 
     // Mods.
-    {
+    if show("mods") {
         let h = mods_card_h(ui, w);
         card_bg(ui, x, y, w, h);
         let mut ry = card_header(ui, x, y, w, "Mods", tr("settings.modsHint"));
@@ -3889,7 +4162,7 @@ fn tab_stores(ui: &mut Ui, app: &mut App, area: Rect) {
     }
 
     // Proton.
-    {
+    if show("proton") {
         let h = proton_card_h(ui, w);
         card_bg(ui, x, y, w, h);
         let ry = card_header(ui, x, y, w, tr("proton.title"), tr("settings.protonHint"));
@@ -4002,6 +4275,11 @@ fn tab_extensions(ui: &mut Ui, app: &mut App, area: Rect) {
     let disabled = app.library.settings.disabled_sites.clone();
     let statuses = quark::extensions::statuses(&app.extension_cache, &sources, &disabled);
     let busy = app.extension_busy;
+    let query = search_key(app.settings_search.trim());
+    if !card_visible(SettingsTab::Extensions, &query, "extensions") {
+        no_card_hit(ui, area);
+        return;
+    }
     let h = extensions_card_h(ui, w, &statuses, busy);
     let content_h = h + 24.0;
     let top = ui.begin_scroll(
@@ -4331,19 +4609,24 @@ fn tab_stats(ui: &mut Ui, app: &mut App, area: Rect) {
     let streak = quark::stats::streak(&sessions);
     let top_games = quark::stats::top_games(&app.library, 8);
     let top_h = stats_top_h(ui, w, top_games.len());
-    let heights = [
-        STATS_OVERVIEW_H,
-        STATS_WEEKS_H,
-        STATS_HEAT_H,
-        STATS_WRAPPED_H,
-        top_h,
-    ];
+    let query = search_key(app.settings_search.trim());
+    let show = |id: &str| card_visible(SettingsTab::Stats, &query, id);
+    let mut heights: Vec<f32> = Vec::new();
+    if show("overview") { heights.push(STATS_OVERVIEW_H); }
+    if show("weeks") { heights.push(STATS_WEEKS_H); }
+    if show("heat") { heights.push(STATS_HEAT_H); }
+    if show("wrapped") { heights.push(STATS_WRAPPED_H); }
+    if show("top_games") { heights.push(top_h); }
+    if heights.is_empty() {
+        no_card_hit(ui, area);
+        return;
+    }
     let content_h = heights.iter().sum::<f32>() + CARD_GAP * (heights.len() as f32 - 1.0) + 24.0;
     let top = ui.begin_scroll("settings.stats", area, content_h, &mut app.scroll_settings);
     let mut y = top;
 
     // Vue d'ensemble.
-    {
+    if show("overview") {
         let h = STATS_OVERVIEW_H;
         card_bg(ui, x, y, w, h);
         let ry = card_header(ui, x, y, w, tr("settings.overview"), "");
@@ -4375,7 +4658,7 @@ fn tab_stats(ui: &mut Ui, app: &mut App, area: Rect) {
     }
 
     // 12 dernières semaines.
-    {
+    if show("weeks") {
         let h = STATS_WEEKS_H;
         card_bg(ui, x, y, w, h);
         let ry = card_header(ui, x, y, w, tr("x.weeks"), "");
@@ -4406,7 +4689,7 @@ fn tab_stats(ui: &mut Ui, app: &mut App, area: Rect) {
     }
 
     // 26 dernières semaines.
-    {
+    if show("heat") {
         let h = STATS_HEAT_H;
         card_bg(ui, x, y, w, h);
         let ry = card_header(ui, x, y, w, tr("settings.heatmapHalf"), "");
@@ -4458,7 +4741,7 @@ fn tab_stats(ui: &mut Ui, app: &mut App, area: Rect) {
     }
 
     // Quark Wrapped.
-    {
+    if show("wrapped") {
         let h = STATS_WRAPPED_H;
         card_bg(ui, x, y, w, h);
         ui.text(
@@ -4496,7 +4779,7 @@ fn tab_stats(ui: &mut Ui, app: &mut App, area: Rect) {
     }
 
     // Jeux les plus joués.
-    {
+    if show("top_games") {
         let h = top_h;
         card_bg(ui, x, y, w, h);
         let mut ry = card_header(ui, x, y, w, tr("settings.topGames"), "");
@@ -4995,10 +5278,22 @@ fn tab_disk(ui: &mut Ui, app: &mut App, area: Rect) {
     let theme = ui.theme.clone();
     let x = area.x;
     let w = area.w - 10.0;
+    let query = search_key(app.settings_search.trim());
+    let show = |id: &str| card_visible(SettingsTab::Disk, &query, id);
+    let show_maintenance = show("maintenance");
+    let show_duplicates = show("duplicates");
+    if !show_maintenance && !show_duplicates {
+        no_card_hit(ui, area);
+        return;
+    }
     let h = disk_card_h(app);
     let maint_h = disk_maintenance_h(ui, app, w);
     let dup_h = disk_duplicates_h(ui, app, w);
-    let content_h = h + CARD_GAP + maint_h + CARD_GAP + dup_h + 24.0;
+    let content_h = h
+        + CARD_GAP
+        + if show_maintenance { maint_h + CARD_GAP } else { 0.0 }
+        + if show_duplicates { dup_h } else { 0.0 }
+        + 24.0;
     let top = ui.begin_scroll("settings.disk", area, content_h, &mut app.scroll_settings);
     let cy = top;
     card_bg(ui, x, cy, w, h);
@@ -5140,9 +5435,12 @@ fn tab_disk(ui: &mut Ui, app: &mut App, area: Rect) {
         }
     }
     let mut card_y = cy + h + CARD_GAP;
-    card_y += card_disk_maintenance(ui, app, x, card_y, w) + CARD_GAP;
-    card_y += card_disk_duplicates(ui, app, x, card_y, w);
-    let _ = card_y;
+    if show_maintenance {
+        card_y += card_disk_maintenance(ui, app, x, card_y, w) + CARD_GAP;
+    }
+    if show_duplicates {
+        card_disk_duplicates(ui, app, x, card_y, w);
+    }
     ui.end_scroll(area, content_h, app.scroll_settings);
     if rescan {
         app.rescan_disk();
@@ -5757,13 +6055,22 @@ fn tab_about(ui: &mut Ui, app: &mut App, area: Rect) {
     let theme = ui.theme.clone();
     let x = area.x;
     let w = area.w - 10.0;
-    let heights = [
-        about_card_h(ui, app, w),
-        about_health_h(ui, app, w),
-        about_sysdeps_h(ui, app, w),
-        about_diag_h(ui, app, w),
-    ];
-    let content_h = heights.iter().sum::<f32>() + CARD_GAP * 3.0 + 24.0;
+    let query = search_key(app.settings_search.trim());
+    let show = |id: &str| card_visible(SettingsTab::About, &query, id);
+    let about_h = about_card_h(ui, app, w);
+    let health_card_h = about_health_h(ui, app, w);
+    let sysdeps_h = about_sysdeps_h(ui, app, w);
+    let diag_h = about_diag_h(ui, app, w);
+    let mut heights: Vec<f32> = Vec::new();
+    if show("about") { heights.push(about_h); }
+    if show("health") { heights.push(health_card_h); }
+    if show("sysdeps") { heights.push(sysdeps_h); }
+    if show("diag") { heights.push(diag_h); }
+    if heights.is_empty() {
+        no_card_hit(ui, area);
+        return;
+    }
+    let content_h = heights.iter().sum::<f32>() + CARD_GAP * (heights.len() as f32 - 1.0) + 24.0;
     let top = ui.begin_scroll("settings.about", area, content_h, &mut app.scroll_settings);
     let mut y = top;
     let mut check_updates = false;
@@ -5776,8 +6083,8 @@ fn tab_about(ui: &mut Ui, app: &mut App, area: Rect) {
     let mut export_report = false;
 
     // Carte À propos : KV, case de mise à jour automatique, pied de boutons.
-    {
-        let h = heights[0];
+    if show("about") {
+        let h = about_h;
         card_bg(ui, x, y, w, h);
         let mut ry = card_header(ui, x, y, w, tr("settings.about"), "");
         let inner = inner_w(w);
@@ -5820,15 +6127,21 @@ fn tab_about(ui: &mut Ui, app: &mut App, area: Rect) {
     }
 
     // Bilan de santé.
-    let (health_h, health_fix) = card_about_health(ui, app, x, y, w);
-    y += health_h + CARD_GAP;
+    let mut health_fix = None;
+    if show("health") {
+        let (health_h, fix) = card_about_health(ui, app, x, y, w);
+        health_fix = fix;
+        y += health_h + CARD_GAP;
+    }
 
     // Dépendances système.
-    y += card_about_sysdeps(ui, app, x, y, w) + CARD_GAP;
+    if show("sysdeps") {
+        y += card_about_sysdeps(ui, app, x, y, w) + CARD_GAP;
+    }
 
     // Diagnostic : rapport, export, génération, copie, enregistrement.
-    {
-        let h = heights[3];
+    if show("diag") {
+        let h = diag_h;
         card_bg(ui, x, y, w, h);
         let mut ry = card_header(
             ui,

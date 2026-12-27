@@ -95,7 +95,7 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
     ui.canvas.fill_round_rect(logo, 8.0, theme.accent);
     ui.text_mid(logo, "Q", 17.0, Weight::Bold, theme.on_color(theme.accent));
     let brand_x = logo.right() + 10.0;
-    let brand_w = super::tracked_text(
+    super::tracked_text(
         ui,
         "QUARK",
         brand_x,
@@ -105,7 +105,6 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
         theme.text,
         0.14 * 16.0,
     );
-    let _ = brand_w;
 
     // À droite : bouton réglages (non focalisable, comme Tauri), horloge, manette.
     let gear = Rect::new(head.right() - 42.0, head.center_y() - 21.0, 42.0, 42.0);
@@ -746,8 +745,7 @@ fn osk_rows() -> Vec<Vec<OskKey>> {
     rows
 }
 
-fn osk_weight(row: usize, keys: &[OskKey]) -> Vec<f32> {
-    let _ = row;
+fn osk_weight(_row: usize, keys: &[OskKey]) -> Vec<f32> {
     keys.iter()
         .map(|key| match key.token.as_str() {
             "back" | "space" => 2.8,
