@@ -81,3 +81,10 @@ Update `docs/release-notes.md`, commit, wait for CI, then create and push the
 
 Release titles and release notes are written in English. The changelog and the
 commit messages stay in French.
+
+## Commit authorship
+
+Only people author commits. The maintainer commits as
+`Matheotaku4 <matheobeucler1@gmail.com>`; any other contributor commits under
+their own name and email. Never credit an AI tool as author, co-author or
+contributor: do not add AI `Co-Authored-By` or generated-by trailers.
