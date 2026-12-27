@@ -291,6 +291,8 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
             fg,
         );
         if ui.click_region(&format!("settings.tab.{}", tab.label()), rect) {
+            // Comme Tauri : cliquer un onglet efface la recherche en cours.
+            app.settings_search.clear();
             app.set_settings_tab(tab);
         }
         ty += 42.0;
@@ -813,7 +815,8 @@ fn card_startup(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 {
 fn library_h(ui: &Ui, w: f32) -> f32 {
     header_h(ui, w, "")
         + row_h(ui, w, "", ROW_CTL_H)
-        + row_h(ui, w, tr("settings.tileWidthHint"), 26.0)
+        + row_h(ui, w, tr("settings.compactHint"), 22.0)
+        + row_h(ui, w, tr("settings.actionsHint"), ROW_CTL_H)
         + CPB
 }
 
@@ -850,24 +853,49 @@ fn card_library(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 {
         app.mark_dirty();
     }
     ry += rh;
-    let mut tile = app.library.settings.grid_tile_width;
-    let (_, changed) = row_slider(
+    let mut compact = app.library.settings.ui_compact;
+    let (rh, changed) = row_toggle(
         ui,
         x,
         ry,
         w,
-        "settings.tileWidth",
-        tr("settings.tileWidth"),
-        tr("settings.tileWidthHint"),
-        &mut tile,
-        120.0,
-        320.0,
-        10.0,
-        " px",
+        "settings.compact",
+        tr("settings.compact"),
+        tr("settings.compactHint"),
+        &mut compact,
         false,
     );
     if changed {
-        app.library.settings.grid_tile_width = tile;
+        app.library.settings.ui_compact = compact;
+        app.mark_dirty();
+    }
+    ry += rh;
+    let action_options = vec![
+        ("top_right".to_string(), tr("settings.topRight").to_string()),
+        ("beside_play".to_string(), tr("settings.besidePlay").to_string()),
+    ];
+    let current_action = match app.library.settings.game_actions {
+        quark::config::GameActionPlacement::TopRight => "top_right",
+        quark::config::GameActionPlacement::BesidePlay => "beside_play",
+    };
+    let (_, choice) = row_select(
+        ui,
+        x,
+        ry,
+        w,
+        "settings.gameActions",
+        tr("settings.gameActions"),
+        tr("settings.actionsHint"),
+        current_action,
+        &action_options,
+        false,
+    );
+    if let Some(choice) = choice {
+        app.library.settings.game_actions = if choice == "beside_play" {
+            quark::config::GameActionPlacement::BesidePlay
+        } else {
+            quark::config::GameActionPlacement::TopRight
+        };
         app.mark_dirty();
     }
     h
@@ -3324,18 +3352,19 @@ fn card_saves_profiles(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f3
 fn tab_saves(ui: &mut Ui, app: &mut App, area: Rect) {
     let x = area.x;
     let w = area.w - 10.0;
+    // Même ordre que Tauri : planifiées, Ludusavi, restaurer, profil.
     let heights = [
         saves_auto_backup_h(ui, w),
-        saves_restore_h(ui, w),
         saves_ludusavi_h(ui, w),
+        saves_restore_h(ui, w),
         saves_profiles_h(ui, w),
     ];
     let content_h = heights.iter().sum::<f32>() + CARD_GAP * (heights.len() as f32 - 1.0) + 24.0;
     let top = ui.begin_scroll("settings.saves", area, content_h, &mut app.scroll_settings);
     let mut y = top;
     y += card_saves_auto_backup(ui, app, x, y, w) + CARD_GAP;
-    y += card_saves_restore(ui, app, x, y, w) + CARD_GAP;
     y += card_saves_ludusavi(ui, app, x, y, w) + CARD_GAP;
+    y += card_saves_restore(ui, app, x, y, w) + CARD_GAP;
     y += card_saves_profiles(ui, app, x, y, w);
     let _ = y;
     ui.end_scroll(area, content_h, app.scroll_settings);

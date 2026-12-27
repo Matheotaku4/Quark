@@ -37,26 +37,26 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
         return;
     }
 
-    // Carrousels : Continuer, Favoris puis À jouer (statut « à jouer »).
-    let mut recent: Vec<Game> = app
-        .library
-        .games
+    // Carrousels : Continuer, Favoris puis À jouer. Comme Tauri, chaque rail
+    // part des jeux triés par `home_sort` ; « Continuer » est retrié par date
+    // de dernière partie, Favoris et À jouer gardent l'ordre du tri.
+    let sorted_home: Vec<Game> = app
+        .sorted_home_games()
+        .into_iter()
+        .cloned()
+        .collect();
+    let mut recent: Vec<Game> = sorted_home
         .iter()
         .filter(|game| game.last_played.is_some())
         .cloned()
         .collect();
     recent.sort_by_key(|game| std::cmp::Reverse(game.last_played));
-    let mut favorites: Vec<Game> = app
-        .library
-        .games
+    let favorites: Vec<Game> = sorted_home
         .iter()
         .filter(|game| game.favorite)
         .cloned()
         .collect();
-    favorites.sort_by_key(|game| std::cmp::Reverse(game.last_played));
-    let backlog: Vec<Game> = app
-        .library
-        .games
+    let backlog: Vec<Game> = sorted_home
         .iter()
         .filter(|game| game.status == GameStatus::Backlog)
         .cloned()
@@ -213,6 +213,12 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
                 });
             }
         } else {
+            // Comme Tauri (`data-go="library" data-launch="1"`) : ouvre la
+            // fiche du jeu puis lance le jeu.
+            if app.view != crate::app::View::Library {
+                app.navigate(crate::app::View::Library);
+            }
+            app.open_detail(&hero_id);
             app.play_game(&hero_id);
         }
     }
@@ -428,8 +434,15 @@ fn draw_discover_rail(
         theme.text_faint,
         1.5,
     );
-    let title_w = tracked_measure(ui, &title, 10.5, Weight::Bold, 1.5);
-    let shuffle = Rect::new(area.x + PAD + title_w + 8.0, header_y + 1.0, 24.0, 24.0);
+    // Tauri `.rail>h3 .tb{margin-left:auto}` : le bouton est à droite de
+    // l'en-tête, pas collé au titre.
+    let _ = tracked_measure(ui, &title, 10.5, Weight::Bold, 1.5);
+    let shuffle = Rect::new(
+        area.x + PAD + width - 24.0,
+        header_y + 1.0,
+        24.0,
+        24.0,
+    );
     if ui.icon_button(
         &format!("home.discover.shuffle.{slot}"),
         shuffle,
@@ -523,7 +536,7 @@ fn draw_empty(ui: &mut Ui, app: &mut App, area: Rect) {
     let theme = ui.theme.clone();
     let cx = area.center_x();
     let cy = area.y + area.h * 0.38;
-    let title = tr("home.emptyTitle");
+    let title = tr("empty.title");
     ui.text(
         title,
         cx - ui.measure(title, 26.0, Weight::Bold) * 0.5,
@@ -532,7 +545,7 @@ fn draw_empty(ui: &mut Ui, app: &mut App, area: Rect) {
         Weight::Bold,
         theme.text,
     );
-    let body = tr("home.emptyBody");
+    let body = tr("empty.subtitle");
     let body_w = 440.0_f32.min(area.w - 60.0);
     let body_h = ui
         .text
@@ -549,25 +562,18 @@ fn draw_empty(ui: &mut Ui, app: &mut App, area: Rect) {
         0,
     );
     let buttons_y = cy + body_h + 30.0;
-    let add = Rect::new(cx - 190.0, buttons_y, 180.0, 42.0);
-    let store = Rect::new(cx + 10.0, buttons_y, 180.0, 42.0);
-    if ui.button_icon_enabled(
+    let add = Rect::new(cx - 90.0, buttons_y, 180.0, 42.0);
+    if ui.button_icon(
         "home.empty.add",
         add,
         Icon::Plus,
         tr("empty.add"),
         ButtonStyle::Primary,
-        !app.demo,
     ) {
-        app.open_add_modal();
-    }
-    if ui.button_icon(
-        "home.empty.store",
-        store,
-        Icon::Store,
-        tr("home.browseStore"),
-        ButtonStyle::Secondary,
-    ) {
-        app.navigate(crate::app::View::Store);
+        if app.demo {
+            app.toast(tr("toast.demoDisabled"), false);
+        } else {
+            app.open_add_modal();
+        }
     }
 }

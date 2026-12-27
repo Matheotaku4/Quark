@@ -8,7 +8,7 @@ use super::extra_modals::{
 };
 use super::{icon, key_hint, tracked_text};
 use crate::app::{
-    App, ConfirmAction, ConfirmState, CtxAction, GameTab, Modal, PaletteIcon, PickPurpose,
+    App, ConfirmAction, ConfirmState, CtxAction, CtxMenu, GameTab, Modal, PaletteIcon, PickPurpose,
     PickTarget, ST_ORDER, UpdateState, WINETRICKS_VERBS, copy_text, date_label, human_secs,
     open_external, refresh_picker_entries, status_label,
 };
@@ -266,13 +266,33 @@ fn palette_item_icon(kind: PaletteIcon) -> Icon {
 // Menu contextuel (clic droit sur une ligne, une vignette ou la fiche)
 // ---------------------------------------------------------------------------
 
-/// Largeur du menu, comme `.ctxmenu` Tauri.
+/// Métriques de `.ctxmenu` Tauri (styles.css) : largeur 232 px bordure
+/// comprise, padding 6, bordure 1, boutons 13 px/1.45 avec padding 8 px 10 px.
 const CTX_W: f32 = 232.0;
-const CTX_ITEM_H: f32 = 33.0;
-const CTX_HEAD_H: f32 = 32.0;
+const CTX_PAD: f32 = 6.0;
+const CTX_BORDER: f32 = 1.0;
+const CTX_RADIUS: f32 = 12.0;
+const CTX_INNER_W: f32 = CTX_W - 2.0 * CTX_BORDER - 2.0 * CTX_PAD;
+const CTX_FONT: f32 = 13.0;
+/// `line-height: 1.45` hérité du `body` Tauri.
+const CTX_LINE_H: f32 = CTX_FONT * 1.45;
+const CTX_ITEM_PAD_Y: f32 = 8.0;
+const CTX_ITEM_H: f32 = 2.0 * CTX_ITEM_PAD_Y + CTX_LINE_H;
+const CTX_ITEM_PAD_X: f32 = 10.0;
+const CTX_ICON: f32 = 15.0;
+const CTX_GAP: f32 = 10.0;
+const CTX_TEXT_X: f32 = CTX_ITEM_PAD_X + CTX_ICON + CTX_GAP;
+const CTX_TEXT_W: f32 = CTX_INNER_W - CTX_TEXT_X - CTX_ITEM_PAD_X;
+/// `.ctxhead` : padding 7 px 10 px 9 px, texte 14 px (hérité) en gras.
+const CTX_HEAD_FONT: f32 = 14.0;
+const CTX_HEAD_LINE_H: f32 = CTX_HEAD_FONT * 1.45;
+const CTX_HEAD_H: f32 = 7.0 + CTX_HEAD_LINE_H + 9.0;
 const CTX_SEP_H: f32 = 11.0;
-const CTX_SUB_W: f32 = 192.0;
-const CTX_SUB_ITEM_H: f32 = 30.0;
+/// `.ctxsub` : min-width 190 px bordure comprise, padding 6, rayon 10.
+const CTX_SUB_W: f32 = 190.0;
+const CTX_SUB_RADIUS: f32 = 10.0;
+const CTX_SUB_ITEM_H: f32 = CTX_ITEM_H;
+const CTX_SUB_H: f32 = 2.0 * CTX_BORDER + 2.0 * CTX_PAD + 5.0 * CTX_SUB_ITEM_H;
 
 enum CtxRow {
     Header,
@@ -286,105 +306,156 @@ enum CtxRow {
     Sep,
 }
 
-impl CtxRow {
-    fn height(&self) -> f32 {
-        match self {
-            CtxRow::Header => CTX_HEAD_H,
-            CtxRow::Action { .. } | CtxRow::Status => CTX_ITEM_H,
-            CtxRow::Sep => CTX_SEP_H,
-        }
+/// Hauteur d'un bouton `.ctxmenu button` : le texte peut passer sur plusieurs
+/// lignes (comme le `span` Tauri), ce qui agrandit le bouton au lieu de le
+/// tronquer dans les langues longues.
+fn ctx_action_height(ui: &Ui, label: &str) -> f32 {
+    let lines = ui
+        .text
+        .wrap(label, CTX_TEXT_W, CTX_FONT, Weight::Medium)
+        .len()
+        .max(1);
+    2.0 * CTX_ITEM_PAD_Y + lines as f32 * CTX_LINE_H
+}
+
+/// Ombre portée proche de `box-shadow: 0 18px 50px #000c` (Tauri) : plusieurs
+/// passes arrondies décalées vers le bas, faute de flou gaussien dans le
+/// moteur de dessin logiciel.
+fn ctx_shadow(ui: &mut Ui, rect: Rect, radius: f32) {
+    const LAYERS: [(f32, f32, u8); 5] = [
+        (30.0, 28.0, 10),
+        (22.0, 26.0, 14),
+        (15.0, 24.0, 18),
+        (9.0, 22.0, 24),
+        (4.0, 20.0, 30),
+    ];
+    for (spread, dy, alpha) in LAYERS {
+        let shadow = Rect::new(
+            rect.x - spread,
+            rect.y + dy,
+            rect.w + spread * 2.0,
+            rect.h,
+        );
+        ui.canvas
+            .fill_round_rect(shadow, radius + spread, Color::rgba(0, 0, 0, alpha));
     }
 }
 
 /// Dessine le menu contextuel ouvert par `app.open_context_menu` par-dessus
 /// la vue, sans voile. Échap est géré par `app.handle_global_keys`.
-pub fn draw_context_menu(ui: &mut Ui, app: &mut App, full: Rect) {
+struct CtxLayout {
+    theme: crate::theme::Theme,
+    menu: CtxMenu,
+    game: quark::config::Game,
+    multi: bool,
+    rows: Vec<CtxRow>,
+    row_heights: Vec<f32>,
+    rect: Rect,
+    inner_x: f32,
+    inner_y: f32,
+    sub_rect: Rect,
+}
+
+fn context_geometry(ui: &Ui, app: &App, full: Rect) -> Option<CtxLayout> {
     let theme = ui.theme.clone();
-    let Some(menu) = app.ctx_menu.clone() else {
-        return;
-    };
-    let Some(game) = app.library.get(&menu.game_id).cloned() else {
-        app.ctx_menu = None;
-        return;
-    };
+    let menu = app.ctx_menu.clone()?;
+    let game = app.library.get(&menu.game_id)?.clone();
     let yellow = Color::rgb(255, 201, 77);
     let green = Color::rgb(76, 208, 125);
-
     let running = app.running.contains_key(&game.id);
     let multi = app.lib_marked.contains(&game.id) && app.lib_marked.len() > 1;
     let provider_key = app.context_provider_key(&game.id);
 
     let mut rows = vec![CtxRow::Header];
-    rows.push(CtxRow::Action {
-        action: CtxAction::Play,
-        icon: if running { Icon::Stop } else { Icon::Play },
-        label: tr(if running { "detail.stop" } else { "detail.play" }).to_string(),
-        color: theme.accent,
-    });
-    rows.push(CtxRow::Action {
-        action: CtxAction::Settings,
-        icon: Icon::Settings,
-        label: tr("x.settingsGame").to_string(),
-        color: theme.accent,
-    });
-    rows.push(CtxRow::Action {
-        action: CtxAction::Customize,
-        icon: Icon::Edit,
-        label: tr("x.customize").to_string(),
-        color: yellow,
-    });
-    rows.push(CtxRow::Action {
-        action: CtxAction::Log,
-        icon: Icon::List,
-        label: tr("x.logBtn").to_string(),
-        color: green,
-    });
-    rows.push(CtxRow::Action {
-        action: CtxAction::OpenFolder,
-        icon: Icon::Folder,
-        label: tr("detail.openFolder").to_string(),
-        color: theme.text_dim,
-    });
-    rows.push(CtxRow::Sep);
-    rows.push(CtxRow::Action {
-        action: CtxAction::ToggleFavorite,
-        icon: Icon::Star,
-        label: tr(if game.favorite {
-            "detail.unfavorite"
-        } else {
-            "detail.favorite"
-        })
-        .to_string(),
-        color: yellow,
-    });
-    rows.push(CtxRow::Sep);
-    rows.push(CtxRow::Status);
-    rows.push(CtxRow::Sep);
-    if multi {
+    if menu.logo_only {
+        // Menu du logo (`showLogoMenu` Tauri) : une seule entrée.
         rows.push(CtxRow::Action {
-            action: CtxAction::RemoveMarked,
-            icon: Icon::Trash,
-            label: format!("{} · {}", tr("batch.remove"), app.lib_marked.len()),
-            color: theme.danger,
-        });
-    } else if let Some(key) = provider_key {
-        rows.push(CtxRow::Action {
-            action: CtxAction::UninstallProvider(key),
-            icon: Icon::Trash,
-            label: tr("pv.uninstall").to_string(),
-            color: theme.danger,
+            action: CtxAction::LogoScale,
+            icon: Icon::Image,
+            label: tr("x.logoResize").to_string(),
+            color: theme.text_dim,
         });
     } else {
         rows.push(CtxRow::Action {
-            action: CtxAction::Remove,
-            icon: Icon::Trash,
-            label: tr("x.remove").to_string(),
-            color: theme.danger,
+            action: CtxAction::Play,
+            icon: if running { Icon::Stop } else { Icon::Play },
+            label: tr(if running { "detail.stop" } else { "detail.play" }).to_string(),
+            color: theme.accent,
         });
+        rows.push(CtxRow::Action {
+            action: CtxAction::Settings,
+            icon: Icon::Settings,
+            label: tr("x.settingsGame").to_string(),
+            color: theme.accent,
+        });
+        rows.push(CtxRow::Action {
+            action: CtxAction::Customize,
+            icon: Icon::Edit,
+            label: tr("x.customize").to_string(),
+            color: yellow,
+        });
+        rows.push(CtxRow::Action {
+            action: CtxAction::Log,
+            icon: Icon::List,
+            label: tr("x.logBtn").to_string(),
+            color: green,
+        });
+        rows.push(CtxRow::Action {
+            action: CtxAction::OpenFolder,
+            icon: Icon::Folder,
+            label: tr("detail.openFolder").to_string(),
+            color: theme.text_dim,
+        });
+        rows.push(CtxRow::Sep);
+        rows.push(CtxRow::Action {
+            action: CtxAction::ToggleFavorite,
+            icon: Icon::Star,
+            label: tr(if game.favorite {
+                "detail.unfavorite"
+            } else {
+                "detail.favorite"
+            })
+            .to_string(),
+            color: yellow,
+        });
+        rows.push(CtxRow::Sep);
+        rows.push(CtxRow::Status);
+        rows.push(CtxRow::Sep);
+        if multi {
+            rows.push(CtxRow::Action {
+                action: CtxAction::RemoveMarked,
+                icon: Icon::Trash,
+                label: format!("{} · {}", tr("batch.remove"), app.lib_marked.len()),
+                color: theme.danger,
+            });
+        } else if let Some(key) = provider_key {
+            rows.push(CtxRow::Action {
+                action: CtxAction::UninstallProvider(key),
+                icon: Icon::Trash,
+                label: tr("pv.uninstall").to_string(),
+                color: theme.danger,
+            });
+        } else {
+            rows.push(CtxRow::Action {
+                action: CtxAction::Remove,
+                icon: Icon::Trash,
+                label: tr("x.remove").to_string(),
+                color: theme.danger,
+            });
+        }
     }
 
-    let content_h: f32 = rows.iter().map(CtxRow::height).sum();
-    let height = content_h + 12.0;
+    let row_heights: Vec<f32> = rows
+        .iter()
+        .map(|row| match row {
+            CtxRow::Header => CTX_HEAD_H,
+            CtxRow::Sep => CTX_SEP_H,
+            CtxRow::Status => CTX_ITEM_H,
+            CtxRow::Action { label, .. } => ctx_action_height(ui, label),
+        })
+        .collect();
+    let content_h: f32 = row_heights.iter().sum();
+    let height = content_h + 2.0 * CTX_PAD + 2.0 * CTX_BORDER;
     let menu_x = menu
         .x
         .clamp(full.x + 8.0, (full.right() - CTX_W - 8.0).max(full.x + 8.0));
@@ -392,29 +463,80 @@ pub fn draw_context_menu(ui: &mut Ui, app: &mut App, full: Rect) {
         .y
         .clamp(full.y + 8.0, (full.bottom() - height - 8.0).max(full.y + 8.0));
     let rect = Rect::new(menu_x, menu_y, CTX_W, height);
+    let inner_x = rect.x + CTX_BORDER + CTX_PAD;
+    let inner_y = rect.y + CTX_BORDER + CTX_PAD;
 
-    // Position du groupe « Statut » et du sous-menu, calculée avant le dessin
-    // pour pouvoir détecter les clics hors menu.
-    let mut cursor = rect.y + 6.0;
+    let mut cursor = inner_y;
     let mut group_top = cursor;
-    for row in &rows {
+    for (row, row_h) in rows.iter().zip(row_heights.iter()) {
         if matches!(row, CtxRow::Status) {
             group_top = cursor;
         }
-        cursor += row.height();
+        cursor += row_h;
     }
-    let sub_h = 12.0 + 5.0 * CTX_SUB_ITEM_H;
-    let sub_right_x = rect.right() - 6.0;
-    let sub_x = if sub_right_x + CTX_SUB_W <= full.right() - 8.0 {
-        sub_right_x
+    // `QuarkContextMenu.submenuSide` : à droite du groupe s'il reste 8 px de
+    // marge avant le bord de la fenêtre, sinon à gauche (`.ctxsub.left`).
+    let group_left = inner_x;
+    let group_right = inner_x + CTX_INNER_W;
+    let fits_right = group_left + CTX_INNER_W + CTX_SUB_W + 8.0 <= full.right();
+    let sub_x = if fits_right {
+        group_right
     } else {
-        (rect.x - CTX_SUB_W + 6.0).max(full.x + 8.0)
+        (group_left - CTX_SUB_W).max(full.x + 8.0)
     };
     let sub_y = group_top.clamp(
         full.y + 8.0,
-        (full.bottom() - sub_h - 8.0).max(full.y + 8.0),
+        (full.bottom() - CTX_SUB_H - 8.0).max(full.y + 8.0),
     );
-    let sub_rect = Rect::new(sub_x, sub_y, CTX_SUB_W, sub_h);
+    let sub_rect = Rect::new(sub_x, sub_y, CTX_SUB_W, CTX_SUB_H);
+    Some(CtxLayout {
+        theme,
+        menu,
+        game,
+        multi,
+        rows,
+        row_heights,
+        rect,
+        inner_x,
+        inner_y,
+        sub_rect,
+    })
+}
+
+/// Vrai si le pointeur est au-dessus du menu contextuel (ou de son sous-menu
+/// ouvert) : le fond ne doit alors pas réagir au clic.
+pub fn context_menu_hit(ui: &Ui, app: &App, full: Rect) -> bool {
+    let Some(layout) = context_geometry(ui, app, full) else {
+        return false;
+    };
+    let (mouse_x, mouse_y) = ui.pointer_pos();
+    layout.rect.contains(mouse_x, mouse_y)
+        || (layout.menu.sub_open && layout.sub_rect.contains(mouse_x, mouse_y))
+}
+
+/// Dessine le menu contextuel ouvert par `app.open_context_menu` par-dessus
+/// la vue, sans voile. Échap est géré par `app.handle_global_keys`.
+pub fn draw_context_menu(ui: &mut Ui, app: &mut App, full: Rect) {
+    let Some(layout) = context_geometry(ui, app, full) else {
+        if let Some(menu) = app.ctx_menu.as_ref()
+            && app.library.get(&menu.game_id).is_none()
+        {
+            app.ctx_menu = None;
+        }
+        return;
+    };
+    let CtxLayout {
+        theme,
+        menu,
+        game,
+        multi,
+        rows,
+        row_heights,
+        rect,
+        inner_x,
+        inner_y,
+        sub_rect,
+    } = layout;
 
     // Clic hors du menu et du sous-menu : fermer sans rien déclencher.
     let (mouse_x, mouse_y) = ui.pointer_pos();
@@ -425,11 +547,10 @@ pub fn draw_context_menu(ui: &mut Ui, app: &mut App, full: Rect) {
         return;
     }
 
+    ctx_shadow(ui, rect, CTX_RADIUS);
+    ui.canvas.fill_round_rect(rect, CTX_RADIUS, theme.surface);
     ui.canvas
-        .fill_round_rect(rect.offset(0.0, 10.0), 12.0, Color::rgba(0, 0, 0, 110));
-    ui.canvas.fill_round_rect(rect, 12.0, theme.surface);
-    ui.canvas
-        .stroke_round_rect(rect.inset(0.5), 12.0, 1.0, theme.border);
+        .stroke_round_rect(rect.inset(0.5), CTX_RADIUS, 1.0, theme.border);
 
     let header_label = if multi {
         tf("batch.selected", &[("n", &app.lib_marked.len().to_string())])
@@ -438,30 +559,38 @@ pub fn draw_context_menu(ui: &mut Ui, app: &mut App, full: Rect) {
     };
     let mut activate: Option<CtxAction> = None;
     let mut show_sub = menu.sub_open;
-    let mut row_cursor = rect.y + 6.0;
-    for (index, row) in rows.iter().enumerate() {
+    let mut row_cursor = inner_y;
+    for (index, (row, row_h)) in rows.iter().zip(row_heights.iter()).enumerate() {
+        let row_h = *row_h;
         match row {
             CtxRow::Header => {
+                // `.ctxhead` : padding 7 px 10 px 9 px, 14 px gras, texte seul
+                // (pas de fond au survol), tronqué avec ellipsis.
                 ui.text_ellipsis(
-                    Rect::new(rect.x + 10.0, row_cursor, CTX_W - 20.0, CTX_HEAD_H),
+                    Rect::new(
+                        inner_x + CTX_ITEM_PAD_X,
+                        row_cursor + 7.0,
+                        CTX_INNER_W - 2.0 * CTX_ITEM_PAD_X,
+                        CTX_HEAD_LINE_H,
+                    ),
                     0.0,
                     &header_label,
-                    13.0,
+                    CTX_HEAD_FONT,
                     Weight::Bold,
                     theme.text,
                 );
-                row_cursor += CTX_HEAD_H;
+                row_cursor += row_h;
             }
             CtxRow::Sep => {
                 ui.canvas.line(
-                    rect.x + 12.0,
+                    rect.x + CTX_BORDER + CTX_PAD + 6.0,
                     row_cursor + 5.5,
-                    rect.right() - 12.0,
+                    rect.right() - CTX_BORDER - CTX_PAD - 6.0,
                     row_cursor + 5.5,
                     1.0,
                     theme.border,
                 );
-                row_cursor += CTX_SEP_H;
+                row_cursor += row_h;
             }
             CtxRow::Action {
                 action,
@@ -469,42 +598,54 @@ pub fn draw_context_menu(ui: &mut Ui, app: &mut App, full: Rect) {
                 label,
                 color,
             } => {
-                let item = Rect::new(rect.x + 6.0, row_cursor, CTX_W - 12.0, CTX_ITEM_H);
+                let item = Rect::new(inner_x, row_cursor, CTX_INNER_W, row_h);
                 let hovered = ui.hovered(item);
                 if hovered {
                     ui.canvas
-                        .fill_round_rect(item.inset(0.5), 8.0, theme.surface_hover);
+                        .fill_round_rect(item, 8.0, theme.surface_hover);
                 }
+                // Seule l'icône porte la couleur `--c` ; le texte reste
+                // `--text-dim` puis passe à `--text` au survol (Tauri).
                 icon(
                     ui,
                     Rect::new(
-                        item.x + 10.0,
-                        item.y + (CTX_ITEM_H - 15.0) * 0.5,
-                        15.0,
-                        15.0,
+                        item.x + CTX_ITEM_PAD_X,
+                        item.y + (row_h - CTX_ICON) * 0.5,
+                        CTX_ICON,
+                        CTX_ICON,
                     ),
                     *kind,
                     *color,
                 );
-                ui.text_left(
-                    Rect::new(item.x + 35.0, item.y, item.w - 43.0, CTX_ITEM_H),
-                    0.0,
+                let text_color = if hovered {
+                    theme.text
+                } else {
+                    theme.text_dim
+                };
+                let lines = ui.text.wrap(label, CTX_TEXT_W, CTX_FONT, Weight::Medium);
+                let text_h = lines.len().max(1) as f32 * CTX_LINE_H;
+                ui.paragraph(
                     label,
-                    13.0,
-                    if hovered { Weight::Medium } else { Weight::Regular },
-                    if hovered { theme.text } else { *color },
+                    item.x + CTX_TEXT_X,
+                    item.y + (row_h - text_h) * 0.5,
+                    CTX_TEXT_W,
+                    CTX_FONT,
+                    Weight::Medium,
+                    text_color,
+                    CTX_LINE_H,
+                    0,
                 );
                 if ui.click_region(&format!("ctx.item.{index}"), item) {
                     activate = Some(action.clone());
                 }
-                row_cursor += CTX_ITEM_H;
+                row_cursor += row_h;
             }
             CtxRow::Status => {
-                let item = Rect::new(rect.x + 6.0, row_cursor, CTX_W - 12.0, CTX_ITEM_H);
-                let hovered = ui.hovered(item) || show_sub;
+                let item = Rect::new(inner_x, row_cursor, CTX_INNER_W, CTX_ITEM_H);
+                let hovered = ui.hovered(item);
                 if hovered {
                     ui.canvas
-                        .fill_round_rect(item.inset(0.5), 8.0, theme.surface_hover);
+                        .fill_round_rect(item, 8.0, theme.surface_hover);
                 }
                 let dot_color = if game.status == quark::config::GameStatus::None {
                     theme.text_faint
@@ -512,92 +653,101 @@ pub fn draw_context_menu(ui: &mut Ui, app: &mut App, full: Rect) {
                     let (r, g, b) = game.status.color();
                     Color::rgb(r, g, b)
                 };
-                ui.canvas
-                    .fill_circle(item.x + 17.5, item.center_y(), 3.5, dot_color);
+                // `.ctxdot` : 7 px, gap 10 px après le padding gauche de 10 px.
+                ui.canvas.fill_circle(
+                    item.x + CTX_ITEM_PAD_X + 3.5,
+                    item.center_y(),
+                    3.5,
+                    dot_color,
+                );
+                let text_color = if hovered {
+                    theme.text
+                } else {
+                    theme.text_dim
+                };
+                let label = tr("status.menu");
                 ui.text_left(
-                    Rect::new(item.x + 35.0, item.y, item.w - 110.0, CTX_ITEM_H),
-                    0.0,
-                    tr("status.menu"),
-                    13.0,
-                    if hovered { Weight::Medium } else { Weight::Regular },
-                    if hovered { theme.text } else { theme.text_dim },
-                );
-                ui.text_right(
-                    Rect::new(item.right() - 92.0, item.y, 70.0, CTX_ITEM_H),
-                    0.0,
-                    &status_label(game.status),
-                    11.0,
-                    Weight::Regular,
-                    theme.text_faint,
-                );
-                icon(
-                    ui,
                     Rect::new(
-                        item.right() - 20.0,
-                        item.y + (CTX_ITEM_H - 14.0) * 0.5,
-                        14.0,
-                        14.0,
+                        item.x + CTX_ITEM_PAD_X + 7.0 + CTX_GAP,
+                        item.y,
+                        item.w - CTX_ITEM_PAD_X - 7.0 - CTX_GAP,
+                        CTX_ITEM_H,
                     ),
-                    Icon::ChevronRight,
-                    theme.text_faint,
+                    0.0,
+                    label,
+                    CTX_FONT,
+                    Weight::Medium,
+                    text_color,
                 );
+                // Le statut courant suit le libellé comme le `<em>` Tauri
+                // (italique de navigateur non reproduit, même taille/couleur).
+                let label_w = ui.measure(label, CTX_FONT, Weight::Medium);
+                let status_x = item.x + CTX_ITEM_PAD_X + 7.0 + CTX_GAP + label_w + CTX_GAP;
+                let status_w = (item.right() - CTX_ITEM_PAD_X - status_x).max(0.0);
+                if status_w > 0.0 {
+                    ui.text_left(
+                        Rect::new(status_x, item.y, status_w, CTX_ITEM_H),
+                        0.0,
+                        &status_label(game.status),
+                        CTX_FONT,
+                        Weight::Medium,
+                        text_color,
+                    );
+                }
                 if ui.click_region("ctx.status", item) {
                     show_sub = !show_sub;
                     if let Some(open) = app.ctx_menu.as_mut() {
                         open.sub_open = show_sub;
                     }
                 }
-                row_cursor += CTX_ITEM_H;
+                row_cursor += row_h;
             }
         }
     }
 
     if show_sub {
+        ctx_shadow(ui, sub_rect, CTX_SUB_RADIUS);
+        ui.canvas.fill_round_rect(sub_rect, CTX_SUB_RADIUS, theme.surface);
         ui.canvas
-            .fill_round_rect(sub_rect.offset(0.0, 10.0), 10.0, Color::rgba(0, 0, 0, 110));
-        ui.canvas.fill_round_rect(sub_rect, 10.0, theme.surface);
-        ui.canvas
-            .stroke_round_rect(sub_rect.inset(0.5), 10.0, 1.0, theme.border);
+            .stroke_round_rect(sub_rect.inset(0.5), CTX_SUB_RADIUS, 1.0, theme.border);
+        let sub_inner_x = sub_rect.x + CTX_BORDER + CTX_PAD;
+        let sub_inner_y = sub_rect.y + CTX_BORDER + CTX_PAD;
+        let sub_inner_w = CTX_SUB_W - 2.0 * CTX_BORDER - 2.0 * CTX_PAD;
         for (index, status) in ST_ORDER.iter().enumerate() {
             let option = Rect::new(
-                sub_rect.x + 6.0,
-                sub_rect.y + 6.0 + index as f32 * CTX_SUB_ITEM_H,
-                CTX_SUB_W - 12.0,
+                sub_inner_x,
+                sub_inner_y + index as f32 * CTX_SUB_ITEM_H,
+                sub_inner_w,
                 CTX_SUB_ITEM_H,
             );
             let hovered = ui.hovered(option);
             let current = game.status == *status;
             if hovered {
                 ui.canvas
-                    .fill_round_rect(option.inset(0.5), 8.0, theme.surface_hover);
+                    .fill_round_rect(option, 8.0, theme.surface_hover);
             }
+            // Pas de coche dans le sous-menu Tauri : l'option courante est
+            // simplement en couleur d'accent (`.ctxsub button.on`).
+            let color = if current {
+                theme.accent
+            } else if hovered {
+                theme.text
+            } else {
+                theme.text_dim
+            };
             ui.text_left(
-                Rect::new(option.x + 8.0, option.y, option.w - 34.0, CTX_SUB_ITEM_H),
+                Rect::new(
+                    option.x + CTX_ITEM_PAD_X,
+                    option.y,
+                    option.w - 2.0 * CTX_ITEM_PAD_X,
+                    CTX_SUB_ITEM_H,
+                ),
                 0.0,
                 &status_label(*status),
-                13.0,
-                if current { Weight::Medium } else { Weight::Regular },
-                if current {
-                    theme.accent
-                } else if hovered {
-                    theme.text
-                } else {
-                    theme.text_dim
-                },
+                CTX_FONT,
+                Weight::Medium,
+                color,
             );
-            if current {
-                icon(
-                    ui,
-                    Rect::new(
-                        option.right() - 24.0,
-                        option.y + (CTX_SUB_ITEM_H - 14.0) * 0.5,
-                        14.0,
-                        14.0,
-                    ),
-                    Icon::Check,
-                    theme.accent,
-                );
-            }
             if ui.click_region(&format!("ctx.status.option.{index}"), option) {
                 activate = Some(CtxAction::Status(*status));
             }
@@ -678,6 +828,7 @@ pub fn draw_modal(ui: &mut Ui, app: &mut App, full: Rect) {
         Some(Modal::Updates(_)) => 23,
         Some(Modal::Proton(_)) => 24,
         Some(Modal::BatchStatus(_)) => 26,
+        Some(Modal::LogoResize(_)) => 27,
         Some(Modal::SiteSearch(_)) => 13,
         None => 8,
     };
@@ -708,8 +859,107 @@ pub fn draw_modal(ui: &mut Ui, app: &mut App, full: Rect) {
         23 => draw_updates_modal(ui, app, full),
         24 => draw_proton_modal(ui, app, full),
         26 => draw_batch_status(ui, app, full),
+        27 => draw_logo_resize(ui, app, full),
         _ => {}
     }
+}
+
+/// Modale « Redimensionner le logo » (`startLogoResize` Tauri) : aperçu en
+/// direct et curseur 50–200 %, enregistré dans `logo_scale`.
+fn draw_logo_resize(ui: &mut Ui, app: &mut App, full: Rect) {
+    let Some(Modal::LogoResize(state)) = app.modal.as_ref() else {
+        return;
+    };
+    let game_id = state.game_id.clone();
+    let mut value = state.value.clamp(50.0, 200.0);
+    let theme = ui.theme.clone();
+    let rect = panel_rect(ui, full, 500.0, 404.0);
+    let closed = modal_header(ui, rect, tr("x.logoResize"));
+    let hint = tr("x.logoResizeHint");
+    ui.paragraph(
+        hint,
+        rect.x + 24.0,
+        rect.y + 58.0,
+        rect.w - 48.0,
+        13.0,
+        Weight::Regular,
+        theme.text_dim,
+        19.0,
+        0,
+    );
+    // Aperçu centré dans une zone sombre, comme `.logosize` Tauri.
+    let preview = Rect::new(rect.x + 24.0, rect.y + 104.0, rect.w - 48.0, 150.0);
+    ui.canvas.fill_round_rect(preview, 12.0, theme.surface);
+    ui.canvas
+        .stroke_round_rect(preview.inset(0.5), 12.0, 1.0, theme.border);
+    if let Some(game) = app.library.get(&game_id).cloned()
+        && let Some(source) = crate::app::game_logo_source(&game)
+    {
+        let scale = value / 100.0;
+        let max_h = (130.0 * scale).min(preview.h - 24.0);
+        let max_w = (preview.w * 0.8 * scale).min(preview.w - 24.0);
+        let logo_rect = Rect::new(
+            preview.x + (preview.w - max_w) * 0.5,
+            preview.y + (preview.h - max_h) * 0.5,
+            max_w,
+            max_h,
+        );
+        ui.logo(logo_rect, Some(&source));
+    }
+    let label = tr("x.logoResize");
+    ui.text(
+        label,
+        rect.x + 24.0,
+        rect.y + 274.0,
+        12.5,
+        Weight::Medium,
+        theme.text_dim,
+    );
+    let val_label = format!("{value:.0} %");
+    let val_w = ui.measure(&val_label, 13.0, Weight::Medium);
+    ui.text(
+        &val_label,
+        rect.right() - 24.0 - val_w,
+        rect.y + 274.0,
+        13.0,
+        Weight::Medium,
+        theme.text,
+    );
+    let slider = Rect::new(rect.x + 24.0, rect.y + 298.0, rect.w - 48.0, 32.0);
+    ui.slider("logo.scale", slider, &mut value, 50.0, 200.0, 1.0);
+    let cancel_w = (ui.measure(tr("x.cancel"), 13.0, Weight::Medium) + 36.0).max(96.0);
+    let save_w = (ui.measure(tr("x.save"), 13.0, Weight::Medium) + 36.0).max(96.0);
+    let save_rect = Rect::new(
+        rect.right() - 24.0 - save_w,
+        rect.bottom() - 58.0,
+        save_w,
+        38.0,
+    );
+    let cancel_rect = Rect::new(
+        save_rect.x - 10.0 - cancel_w,
+        rect.bottom() - 58.0,
+        cancel_w,
+        38.0,
+    );
+    let mut save = ui.button("logo.save", save_rect, tr("x.save"), ButtonStyle::Primary);
+    let cancel = ui.button(
+        "logo.cancel",
+        cancel_rect,
+        tr("x.cancel"),
+        ButtonStyle::Secondary,
+    );
+    if closed || cancel {
+        app.modal = None;
+        return;
+    }
+    if let Some(Modal::LogoResize(state)) = app.modal.as_mut() {
+        state.value = value;
+    }
+    if save {
+        app.save_logo_scale(&game_id, value);
+        save = false;
+    }
+    let _ = save;
 }
 
 /// Choix du statut pour tous les jeux marqués (`batchStatusModal` Tauri).

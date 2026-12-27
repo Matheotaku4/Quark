@@ -87,21 +87,30 @@ pub fn cover_art(ui: &mut Ui, rect: Rect, radius: f32, game: &Game, variant: Art
 /// et clippé au héros. `top` borne le haut disponible (par exemple sous le
 /// bouton Retour). Renvoie faux si aucun logo n'est disponible : le titre
 /// texte sert alors de repli.
-pub fn hero_logo(ui: &mut Ui, hero: Rect, left: f32, top: f32, meta_y: f32, game: &Game) -> bool {
-    let Some(source) = crate::app::game_logo_source(game) else {
-        return false;
-    };
+/// Rectangle occupé par le logo du héros (pour le clic droit), ou `None` si
+/// le jeu n'a pas de logo ou pas assez de place.
+pub fn hero_logo_rect(hero: Rect, left: f32, top: f32, meta_y: f32, game: &Game) -> Option<Rect> {
+    crate::app::game_logo_source(game)?;
     let scale = f32::from(quark::config::clamp_logo_scale(game.logo_scale)) / 100.0;
     let bottom = meta_y - 10.0;
     let available_h = bottom - top;
     if available_h < 24.0 {
-        return false;
+        return None;
     }
     let logo_h = (130.0 * scale).min(available_h);
     let pad = (left - hero.x).max(0.0);
     let usable_w = (hero.w - pad * 2.0).max(120.0);
     let logo_w = (usable_w * 0.6 * scale).clamp(160.0_f32.min(usable_w), usable_w);
-    let rect = Rect::new(left, bottom - logo_h, logo_w, logo_h);
+    Some(Rect::new(left, bottom - logo_h, logo_w, logo_h))
+}
+
+pub fn hero_logo(ui: &mut Ui, hero: Rect, left: f32, top: f32, meta_y: f32, game: &Game) -> bool {
+    let Some(source) = crate::app::game_logo_source(game) else {
+        return false;
+    };
+    let Some(rect) = hero_logo_rect(hero, left, top, meta_y, game) else {
+        return false;
+    };
     let clip = push_clip_round(ui, hero, 0.0);
     let drawn = ui.logo(rect, Some(&source));
     restore_clip(ui, clip);
@@ -317,9 +326,15 @@ pub fn draw(ui: &mut Ui, app: &mut App, width: u32, height: u32) -> Vec<WindowCo
     // actifs. En Big Picture, la barre du haut et le bandeau disparaissent,
     // comme dans l'interface Tauri (`body[data-view=bigpicture] #top`).
     let bigpicture = app.view == View::BigPicture && app.detail.is_none();
-    // Le menu contextuel bloque aussi le fond : seul son overlay est actif.
+    // Le menu contextuel ne bloque le fond que sous le pointeur : un clic
+    // hors menu ferme le menu et agit sur l'élément visé (comme Tauri).
     let ctx_open = app.ctx_menu.is_some();
-    ui.set_interactive(!overlay_open && !deck_menu_open && !ctx_open);
+    let full_window = Rect::new(0.0, 0.0, w, h);
+    let ctx_swallow = !overlay_open
+        && ctx_open
+        && modals::context_menu_hit(ui, app, full_window);
+    ui.set_scrollbars_hidden(ctx_open);
+    ui.set_interactive(!overlay_open && !deck_menu_open && !ctx_swallow);
     if !bigpicture {
         draw_topbar(ui, app, w, &mut commands);
     }

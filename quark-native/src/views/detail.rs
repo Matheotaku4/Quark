@@ -5,8 +5,9 @@ use super::{
     card, cover_art, game_accent, icon, push_clip_round, restore_clip, section_title, tracked_text,
 };
 use crate::app::{
-    App, ConfirmAction, ConfirmState, GameTab, SettingsTab, View, clock_secs, date_label,
-    format_bytes, game_hero_source, human_secs, open_external, open_folder_path, relative_time,
+    App, ConfirmAction, ConfirmState, CustomizeTab, GameTab, Modal, SettingsTab, View, clock_secs,
+    date_label, format_bytes, game_hero_source, human_secs, open_external, open_folder_path, playtime_hm,
+    relative_time,
 };
 use crate::extra_metadata;
 use crate::gfx::{Color, Rect};
@@ -298,24 +299,47 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
     let title_size = 46.0_f32;
     let title_line = TextEngine::line_height(title_size);
     let title_top = play_y - 8.0 - title_line;
+    let logo_rect = super::hero_logo_rect(hero, left, top_y + 50.0, play_y - 2.0, &game);
     if !super::hero_logo(ui, hero, left, top_y + 50.0, play_y - 2.0, &game) {
+        let title_rect = Rect::new(
+            left,
+            title_top,
+            (hero.w - pad - 44.0).max(200.0),
+            title_line,
+        );
         ui.text_ellipsis(
-            Rect::new(
-                left,
-                title_top,
-                (hero.w - pad - 44.0).max(200.0),
-                title_line,
-            ),
+            title_rect,
             0.0,
             &title,
             title_size,
             Weight::Bold,
             Color::WHITE,
         );
+        // Clic droit sur le titre (sans logo) : ouvre « Personnaliser »
+        // directement sur l'onglet Images, comme le `contextmenu` Tauri.
+        if ui.right_click_region("detail.title", title_rect) {
+            app.open_customize_modal(&game_id);
+            if let Some(Modal::Customize(form)) = app.modal.as_mut() {
+                form.tab = CustomizeTab::Images;
+            }
+        }
     }
 
-    let play_label = if running.is_some() {
-        tr("detail.stop")
+    // Clic droit sur le logo : menu réduit « Redimensionner le logo »
+    // (`showLogoMenu` Tauri), distinct du menu complet d'une ligne.
+    if let Some(rect) = logo_rect
+        && ui.right_click_region("detail.logo", rect)
+    {
+        let (px, py) = ui.pointer_pos();
+        app.open_logo_menu(&game_id, px, py);
+    }
+
+    let play_label = if let Some((_, stopping)) = running {
+        if stopping {
+            tr("detail.stopping")
+        } else {
+            tr("detail.stop")
+        }
     } else if launching {
         tr("detail.launching")
     } else {
@@ -518,15 +542,12 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
         (area.w - pad * 2.0).max(120.0),
         (area.bottom() - gb_top - 16.0).max(80.0),
     );
-    let show_aside = gb.w >= ASIDE_W + ASIDE_GAP + 340.0;
-    let (col, aside) = if show_aside {
-        (
-            Rect::new(gb.x, gb.y, gb.w - ASIDE_W - ASIDE_GAP, gb.h),
-            Some(Rect::new(gb.right() - ASIDE_W, gb.y, ASIDE_W, gb.h)),
-        )
-    } else {
-        (gb, None)
-    };
+    // Tauri `.gb{grid-template-columns:minmax(0,1fr) 300px}` : la carte
+    // APERÇU reste toujours présente (pas de masquage selon la largeur).
+    let (col, aside) = (
+        Rect::new(gb.x, gb.y, (gb.w - ASIDE_W - ASIDE_GAP).max(120.0), gb.h),
+        Some(Rect::new(gb.right() - ASIDE_W, gb.y, ASIDE_W, gb.h)),
+    );
 
     // Onglets dans la colonne gauche (`.tabs`), soulignement accent.
     let tab_bar = Rect::new(col.x, col.y, col.w, TAB_H);
@@ -684,10 +705,10 @@ fn draw_aside(
     let mut rows: Vec<(String, String)> = Vec::new();
     rows.push((
         tr("overview.playtime").to_string(),
-        human_secs(game.playtime_secs + running_secs.unwrap_or(0)),
+        playtime_hm(game.playtime_secs + running_secs.unwrap_or(0)),
     ));
     if let Some(secs) = meta.store_playtime {
-        rows.push((tr("meta.storePlaytime").to_string(), human_secs(secs)));
+        rows.push((tr("meta.storePlaytime").to_string(), playtime_hm(secs)));
     }
     let last = if running_secs.is_some() {
         tr("detail.playingNow").to_string()
@@ -2211,12 +2232,12 @@ fn tab_activity(ui: &mut Ui, app: &mut App, game: &Game, area: Rect) {
     let mut y = top;
 
     let average = if count > 0 {
-        human_secs(game.playtime_secs / count.max(1) as u64)
+        playtime_hm(game.playtime_secs / count.max(1) as u64)
     } else {
         "—".to_string()
     };
     let stats = [
-        (tr("activity.total"), human_secs(game.playtime_secs)),
+        (tr("activity.total"), playtime_hm(game.playtime_secs)),
         (tr("activity.average"), average),
         (tr("activity.sessions"), count.to_string()),
         (

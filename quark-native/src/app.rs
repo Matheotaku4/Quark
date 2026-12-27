@@ -12,6 +12,7 @@ use crate::i18n::{self, tf, tr};
 use crate::keys;
 use crate::shots::Shot;
 use crate::theme::Theme;
+use crate::ui::Key;
 use crate::tray::{TrayAction, TrayService};
 use quark::config::{
     self, AssetKind, DetailTab, Game, GameStatus, GroupBy, HomeSort, Library, LibrarySort,
@@ -340,6 +341,8 @@ pub struct CtxMenu {
     pub x: f32,
     pub y: f32,
     pub sub_open: bool,
+    /// Menu réduit du logo (clic droit sur le logo : redimensionner seulement).
+    pub logo_only: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -354,6 +357,7 @@ pub enum CtxAction {
     Remove,
     UninstallProvider(ProviderGameKey),
     RemoveMarked,
+    LogoScale,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -729,6 +733,13 @@ pub enum Modal {
     ShotLightbox(String),
     Updates(UpdatesModalState),
     Proton(Box<ProtonModalState>),
+    LogoResize(LogoResizeState),
+}
+
+/// Modale « Redimensionner le logo » (50 à 200 %, aperçu en direct).
+pub struct LogoResizeState {
+    pub game_id: String,
+    pub value: f32,
 }
 
 // ---------------------------------------------------------------------------
@@ -956,6 +967,14 @@ pub struct App {
     pub lib_focus_pending: bool,
     pub lib_filter_open: bool,
     pub lib_picker: Option<LibPicker>,
+    /// Sélecteur ouvert par un appui encore maintenu (glisser-relâcher Tauri).
+    pub lib_picker_held: bool,
+    /// Option surlignée dans le sélecteur ouvert (appui, glisser ou clavier).
+    pub lib_picker_hot: Option<usize>,
+    /// Le pointeur a dépassé 6 px depuis l'appui qui a ouvert le sélecteur.
+    pub lib_picker_moved: bool,
+    /// Position de l'appui qui a ouvert le sélecteur.
+    pub lib_picker_press: (f32, f32),
     /// Groupes repliés (clés de groupe, session seulement).
     pub lib_collapsed: HashSet<String>,
     /// Jeux marqués pour la sélection multiple (session seulement).
@@ -969,8 +988,6 @@ pub struct App {
     pub pending_scroll_cancels: Vec<&'static str>,
     /// Dernier clic (double-clic < 360 ms sur une ligne ou une vignette).
     pub last_click: Option<(String, Instant)>,
-    /// Clic simple en attente sur une vignette (pour laisser le double-clic).
-    pub grid_click_pending: Option<(String, Instant)>,
     /// Dernière zone visible de la liste (pour amener la sélection à l'écran).
     pub lib_list_viewport: f32,
     pub scroll_library: f32,
@@ -1232,13 +1249,16 @@ impl App {
             lib_focus_pending: false,
             lib_filter_open: false,
             lib_picker: None,
+            lib_picker_held: false,
+            lib_picker_hot: None,
+            lib_picker_moved: false,
+            lib_picker_press: (0.0, 0.0),
             lib_collapsed: HashSet::new(),
             lib_marked: HashSet::new(),
             ctx_menu: None,
             frame_overlay_before: (false, false, false),
             pending_scroll_cancels: Vec::new(),
             last_click: None,
-            grid_click_pending: None,
             lib_list_viewport: 400.0,
             scroll_library: 0.0,
             scroll_detail: 0.0,
@@ -1474,9 +1494,6 @@ impl App {
         }
         if let Some(due) = self.lib_query_due {
             consider(due);
-        }
-        if let Some((_, due)) = &self.grid_click_pending {
-            consider(*due);
         }
         if let Some(due) = self.provider_pump_at {
             consider(due);
@@ -4277,14 +4294,6 @@ impl App {
         {
             self.apply_lib_query();
         }
-        if let Some((id, due)) = self.grid_click_pending.clone()
-            && Instant::now() >= due
-        {
-            self.grid_click_pending = None;
-            if self.detail.is_none() {
-                self.open_detail(&id);
-            }
-        }
         self.queue_tick();
         self.startup_tick();
         self.tray_tick();
@@ -4306,7 +4315,8 @@ impl App {
     // Accueil, bibliothèque, palette
     // -----------------------------------------------------------------------
 
-    pub fn hero_games(&self) -> Vec<&Game> {
+    /// Jeux triés selon le tri du carrousel (`home_sort`), comme Tauri.
+    pub fn sorted_home_games(&self) -> Vec<&Game> {
         let mut games: Vec<&Game> = self.library.games.iter().collect();
         let by_name = |a: &&Game, b: &&Game| a.name.to_lowercase().cmp(&b.name.to_lowercase());
         match self.library.settings.home_sort {
@@ -4331,8 +4341,24 @@ impl App {
                     .then_with(|| by_name(a, b))
             }),
         }
-        games.truncate(HomeSort::CAROUSEL);
         games
+    }
+
+    /// Jeux du carrousel : les six premiers triés ayant une illustration
+    /// (`heroUrl || coverUrl`). Sans aucune illustration, Tauri retombe sur le
+    /// premier jeu trié (bannière avec monogramme), donc sans pagination.
+    pub fn hero_games(&self) -> Vec<&Game> {
+        let sorted = self.sorted_home_games();
+        let mut with_art: Vec<&Game> = sorted
+            .iter()
+            .copied()
+            .filter(|game| game_hero_source(game).is_some() || game_cover_source(game).is_some())
+            .collect();
+        if with_art.is_empty() {
+            return sorted.into_iter().take(1).collect();
+        }
+        with_art.truncate(HomeSort::CAROUSEL);
+        with_art
     }
 
     /// Jeux filtrés (filtres combinables + recherche normalisée) et triés
@@ -4501,13 +4527,12 @@ impl App {
         self.lib_query_due = Some(Instant::now() + Duration::from_millis(90));
     }
 
+    /// Applique la recherche différée. Comme `renderList` Tauri, la position
+    /// de défilement de la liste est conservée (le navigateur la borne seul).
     pub fn apply_lib_query(&mut self) {
         self.lib_query_due = None;
         if self.lib_query_applied != self.lib_query {
             self.lib_query_applied = self.lib_query.clone();
-            self.scroll_library = 0.0;
-            self.cancel_scroll_id("library.list");
-            self.cancel_scroll_id("library.grid");
         }
     }
 
@@ -4515,9 +4540,143 @@ impl App {
         self.lib_query.clear();
         self.lib_query_applied.clear();
         self.lib_query_due = None;
-        self.scroll_library = 0.0;
-        self.cancel_scroll_id("library.list");
-        self.cancel_scroll_id("library.grid");
+    }
+
+    // -----------------------------------------------------------------------
+    // Sélecteurs « Trier par » / « Regrouper par » (qpick Tauri)
+    // -----------------------------------------------------------------------
+
+    pub const LIB_PICKER_LEN: usize = 5;
+
+    /// Ferme le sélecteur et efface son état d'appui, de survol et de glisser.
+    pub fn close_lib_picker(&mut self) {
+        self.lib_picker = None;
+        self.lib_picker_held = false;
+        self.lib_picker_hot = None;
+        self.lib_picker_moved = false;
+    }
+
+    /// Index de l'option actuellement configurée pour ce sélecteur.
+    pub fn lib_picker_current(&self, picker: LibPicker) -> usize {
+        match picker {
+            LibPicker::Sort => LIB_SORT_ORDER
+                .iter()
+                .position(|sort| *sort == self.library.settings.library_sort)
+                .unwrap_or(0),
+            LibPicker::Group => GroupBy::ALL
+                .iter()
+                .position(|group| *group == self.library.settings.group_by)
+                .unwrap_or(0),
+        }
+    }
+
+    /// Appui sur un bouton de sélecteur, comme `pointerdown` sur `.qpick-btn` :
+    /// rouvre sur la même cible pour la refermer, sinon ferme l'autre sélecteur
+    /// ou le popover de filtres et ouvre celui-ci avec l'option courante
+    /// surlignée. Le menu reste ouvert tant que le bouton n'est pas relâché.
+    pub fn press_lib_picker(&mut self, picker: LibPicker, x: f32, y: f32) -> bool {
+        if self.lib_picker == Some(picker) {
+            self.close_lib_picker();
+            return false;
+        }
+        self.close_lib_picker();
+        self.lib_filter_open = false;
+        self.lib_picker = Some(picker);
+        self.lib_picker_held = true;
+        self.lib_picker_moved = false;
+        self.lib_picker_press = (x, y);
+        self.lib_picker_hot = Some(self.lib_picker_current(picker));
+        true
+    }
+
+    /// Mouvement du pointeur pendant l'appui : au-delà de 6 px, le geste
+    /// devient un glisser ; l'option survolée est surlignée.
+    pub fn move_lib_picker(&mut self, x: f32, y: f32, hovered_option: Option<usize>) {
+        if !self.lib_picker_held {
+            return;
+        }
+        let (sx, sy) = self.lib_picker_press;
+        if (x - sx).hypot(y - sy) > 6.0 {
+            self.lib_picker_moved = true;
+        }
+        if let Some(index) = hovered_option {
+            self.lib_picker_hot = Some(index.min(Self::LIB_PICKER_LEN - 1));
+        }
+    }
+
+    /// Relâchement après un appui : une option survolée est choisie ; un
+    /// glisser sans option referme le menu ; un simple clic le laisse ouvert.
+    pub fn release_lib_picker(&mut self, hovered_option: Option<usize>) -> bool {
+        if !self.lib_picker_held {
+            return false;
+        }
+        self.lib_picker_held = false;
+        let Some(picker) = self.lib_picker else {
+            self.close_lib_picker();
+            return false;
+        };
+        if let Some(index) = hovered_option {
+            self.commit_lib_picker(picker, index);
+            return true;
+        }
+        if self.lib_picker_moved {
+            self.close_lib_picker();
+        }
+        false
+    }
+
+    /// Clavier du sélecteur ouvert, comme le gestionnaire `keydown` Tauri :
+    /// flèches (boucle), Début/Fin, Entrée/Espace valident, Tab referme.
+    /// Échap est traité par `handle_global_keys`.
+    pub fn lib_picker_key(&mut self, key: Key) -> bool {
+        let Some(picker) = self.lib_picker else {
+            return false;
+        };
+        let current = self
+            .lib_picker_hot
+            .unwrap_or_else(|| self.lib_picker_current(picker))
+            .min(Self::LIB_PICKER_LEN - 1);
+        match key {
+            Key::Down => {
+                self.lib_picker_hot = Some((current + 1) % Self::LIB_PICKER_LEN);
+                self.lib_picker_held = false;
+                true
+            }
+            Key::Up => {
+                self.lib_picker_hot =
+                    Some((current + Self::LIB_PICKER_LEN - 1) % Self::LIB_PICKER_LEN);
+                self.lib_picker_held = false;
+                true
+            }
+            Key::Home => {
+                self.lib_picker_hot = Some(0);
+                self.lib_picker_held = false;
+                true
+            }
+            Key::End => {
+                self.lib_picker_hot = Some(Self::LIB_PICKER_LEN - 1);
+                self.lib_picker_held = false;
+                true
+            }
+            Key::Enter | Key::Char(' ') => {
+                self.commit_lib_picker(picker, current);
+                true
+            }
+            Key::Tab => {
+                self.close_lib_picker();
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Valide l'option `index` du sélecteur (tri ou regroupement).
+    pub fn commit_lib_picker(&mut self, picker: LibPicker, index: usize) {
+        let index = index.min(Self::LIB_PICKER_LEN - 1);
+        match picker {
+            LibPicker::Sort => self.set_library_sort(LIB_SORT_ORDER[index]),
+            LibPicker::Group => self.set_group_by(GroupBy::ALL[index]),
+        }
     }
 
     pub fn set_library_sort(&mut self, sort: LibrarySort) {
@@ -4525,11 +4684,8 @@ impl App {
             self.library.settings.library_sort = sort;
             self.mark_dirty();
             let _ = self.save_now();
-            self.scroll_library = 0.0;
-            self.cancel_scroll_id("library.list");
-            self.cancel_scroll_id("library.grid");
         }
-        self.lib_picker = None;
+        self.close_lib_picker();
     }
 
     pub fn set_group_by(&mut self, group: GroupBy) {
@@ -4537,18 +4693,12 @@ impl App {
             self.library.settings.group_by = group;
             self.mark_dirty();
             let _ = self.save_now();
-            self.scroll_library = 0.0;
-            self.cancel_scroll_id("library.list");
-            self.cancel_scroll_id("library.grid");
         }
-        self.lib_picker = None;
+        self.close_lib_picker();
     }
 
     pub fn reset_library_filters(&mut self) {
         self.lib_filters.reset();
-        self.scroll_library = 0.0;
-        self.cancel_scroll_id("library.list");
-        self.cancel_scroll_id("library.grid");
     }
 
     pub fn toggle_marked(&mut self, game_id: &str) {
@@ -4640,7 +4790,6 @@ impl App {
         });
         if double {
             self.last_click = None;
-            self.grid_click_pending = None;
             if self.detail.as_ref().map(|detail| detail.game_id.as_str()) != Some(game_id) {
                 self.open_detail(game_id);
             }
@@ -4648,19 +4797,13 @@ impl App {
             return;
         }
         self.last_click = Some((game_id.to_string(), now));
-        if self.library.settings.view == quark::config::ViewMode::Grid {
-            // Laisse 360 ms au second clic pour lancer le jeu ; le clic
-            // simple ouvre la fiche à l'échéance.
-            self.grid_click_pending = Some((game_id.to_string(), now + Duration::from_millis(360)));
-        } else {
-            self.grid_click_pending = None;
-            self.open_detail(game_id);
-        }
+        // Comme `select()` Tauri : la fiche s'ouvre dès le premier clic, en
+        // liste comme en grille, et remplace la grille.
+        self.open_detail(game_id);
     }
 
-    /// Annule un clic simple de vignette en attente (curseur, bouton…).
+    /// Annule le double-clic en attente (clic dans le vide de la grille).
     pub fn cancel_pending_library_open(&mut self) {
-        self.grid_click_pending = None;
         self.last_click = None;
     }
 
@@ -4714,13 +4857,14 @@ impl App {
         if changed {
             self.open_detail(game_id);
         }
-        self.lib_picker = None;
+        self.close_lib_picker();
         self.lib_filter_open = false;
         self.ctx_menu = Some(CtxMenu {
             game_id: game_id.to_string(),
             x,
             y,
             sub_open: false,
+            logo_only: false,
         });
     }
 
@@ -4771,6 +4915,44 @@ impl App {
                 })
                 .unwrap_or_else(|| game.prefix_path(&self.library.settings)),
         )
+    }
+
+    /// Menu contextuel du logo (clic droit sur le logo du héros) : comme
+    /// `showLogoMenu` Tauri, il ne propose que « Redimensionner le logo ».
+    pub fn open_logo_menu(&mut self, game_id: &str, x: f32, y: f32) {
+        if self.library.get(game_id).is_none() {
+            return;
+        }
+        self.ctx_menu = Some(CtxMenu {
+            game_id: game_id.to_string(),
+            x,
+            y,
+            sub_open: false,
+            logo_only: true,
+        });
+    }
+
+    pub fn open_logo_resize(&mut self, game_id: &str) {
+        let value = self
+            .library
+            .get(game_id)
+            .map(|game| f32::from(quark::config::clamp_logo_scale(game.logo_scale)))
+            .unwrap_or(100.0);
+        self.modal = Some(Modal::LogoResize(LogoResizeState {
+            game_id: game_id.to_string(),
+            value,
+        }));
+    }
+
+    pub fn save_logo_scale(&mut self, game_id: &str, value: f32) {
+        let scale = quark::config::clamp_logo_scale(value.round().clamp(0.0, 255.0) as u8);
+        if let Some(game) = self.library.get_mut(game_id) {
+            game.logo_scale = scale;
+        }
+        self.mark_dirty();
+        let _ = self.save_now();
+        self.modal = None;
+        self.toast(tr("toast.saved"), false);
     }
 
     pub fn apply_context_action(&mut self, action: CtxAction) {
@@ -4826,12 +5008,17 @@ impl App {
                 });
             }
             CtxAction::RemoveMarked => self.open_batch_remove_confirm(),
+            CtxAction::LogoScale => self.open_logo_resize(&id),
         }
     }
 
     /// Amène une ligne de la bibliothèque dans la zone visible (flèches).
     pub fn reveal_library_id(&mut self, game_id: &str) {
-        const ROW_H: f32 = 54.0;
+        let row_h: f32 = if self.library.settings.ui_compact {
+            44.0
+        } else {
+            54.0
+        };
         const GROUP_H: f32 = 36.0;
         let entries = self.library_entries();
         let mut offset = 0.0_f32;
@@ -4842,13 +5029,13 @@ impl App {
                     if id == game_id {
                         let viewport = self.lib_list_viewport.max(60.0);
                         let top = offset;
-                        let bottom = offset + ROW_H;
+                        let bottom = offset + row_h;
                         if top < self.scroll_library || bottom > self.scroll_library + viewport {
                             self.scroll_library = (top - 8.0).max(0.0);
                         }
                         return;
                     }
-                    offset += ROW_H;
+                    offset += row_h;
                 }
             }
         }
@@ -5213,13 +5400,18 @@ impl App {
                 }
                 // 3b. Sélecteur de tri/groupement ou popover de filtres.
                 if self.lib_picker.is_some() || self.lib_filter_open {
-                    self.lib_picker = None;
+                    self.close_lib_picker();
                     self.lib_filter_open = false;
                     continue;
                 }
                 // 4. Recherche de la bibliothèque non vide : l'effacer.
                 if !self.lib_query.is_empty() || !self.lib_query_applied.is_empty() {
                     self.clear_library_search();
+                    continue;
+                }
+                // 4b. Recherche de réglages non vide : l'effacer d'abord.
+                if self.view == View::Settings && !self.settings_search.is_empty() {
+                    self.settings_search.clear();
                     continue;
                 }
                 // 5. Réglages : revenir à la bibliothèque.
@@ -5242,6 +5434,24 @@ impl App {
                 continue;
             }
             if self.modal.is_some() || self.palette.is_some() {
+                continue;
+            }
+            // Sélecteur de tri/regroupement ouvert : ses touches sont traitées
+            // ici (comme le `keydown` Tauri qui appelle preventDefault) pour ne
+            // pas déclencher en plus le lancement ou la navigation de liste.
+            if self.lib_picker.is_some()
+                && (matches!(
+                    press.key,
+                    Key::Down
+                        | Key::Up
+                        | Key::Home
+                        | Key::End
+                        | Key::Enter
+                        | Key::Tab
+                        | Key::Char(' ')
+                ))
+            {
+                self.lib_picker_key(press.key);
                 continue;
             }
             if press.ctrl && matches!(press.key, Key::Char('q') | Key::Char('Q')) && !self.demo {
@@ -5267,9 +5477,11 @@ impl App {
                 open_palette = true;
                 continue;
             }
-            // Flèches haut/bas dans la liste : jeu précédent/suivant.
+            // Flèches haut/bas dans la liste : jeu précédent/suivant. Quand un
+            // sélecteur est ouvert, ses propres flèches ont la priorité (Tauri).
             if in_library
                 && !typing
+                && self.lib_picker.is_none()
                 && self.library.settings.view == quark::config::ViewMode::List
                 && matches!(press.key, Key::Up | Key::Down)
             {
@@ -5283,6 +5495,7 @@ impl App {
                 && !press.ctrl
                 && !press.alt
                 && !typing
+                && self.lib_picker.is_none()
                 && in_library
             {
                 let sheet_open = self.detail.is_some()
@@ -7005,6 +7218,151 @@ mod tests {
         assert_eq!(app.lib_query, "beta");
         app.handle_global_keys(&[esc], false);
         assert!(app.lib_query.is_empty());
+    }
+
+    #[test]
+    fn selecteurs_glisser_relacher_et_clavier_comme_tauri() {
+        let (mut app, _rx) = library_app();
+        app.navigate(View::Library);
+        app.scroll_library = 80.0;
+        // Un appui ouvre le menu et surligne l'option courante.
+        let initial_sort = app.lib_picker_current(LibPicker::Sort);
+        assert!(app.press_lib_picker(LibPicker::Sort, 20.0, 600.0));
+        assert_eq!(app.lib_picker, Some(LibPicker::Sort));
+        assert_eq!(app.lib_picker_hot, Some(initial_sort));
+        // Simple clic (relâché sur le bouton) : le menu reste ouvert.
+        app.move_lib_picker(22.0, 601.0, None);
+        assert!(!app.lib_picker_moved);
+        assert!(!app.release_lib_picker(None));
+        assert_eq!(app.lib_picker, Some(LibPicker::Sort));
+        // Second appui sur le même bouton : ferme.
+        assert!(!app.press_lib_picker(LibPicker::Sort, 20.0, 600.0));
+        assert_eq!(app.lib_picker, None);
+        // Appui, glisser sur une option, relâcher : choisit l'option.
+        assert!(app.press_lib_picker(LibPicker::Sort, 20.0, 600.0));
+        app.move_lib_picker(20.0, 560.0, Some(1));
+        assert!(app.lib_picker_moved);
+        assert_eq!(app.lib_picker_hot, Some(1));
+        assert!(app.release_lib_picker(Some(1)));
+        assert_eq!(app.library.settings.library_sort, LibrarySort::Name);
+        assert_eq!(app.lib_picker, None);
+        // Tauri ne remet pas le défilement de la liste à zéro.
+        assert_eq!(app.scroll_library, 80.0);
+        // Glisser puis relâcher hors option : ferme sans choisir.
+        let before_group = app.library.settings.group_by;
+        assert!(app.press_lib_picker(LibPicker::Group, 20.0, 600.0));
+        app.move_lib_picker(80.0, 600.0, None);
+        assert!(!app.release_lib_picker(None));
+        assert_eq!(app.lib_picker, None);
+        assert_eq!(app.library.settings.group_by, before_group);
+        // Clavier : flèches en boucle, Début/Fin, Entrée valide.
+        assert!(app.press_lib_picker(LibPicker::Sort, 20.0, 600.0));
+        assert!(app.lib_picker_key(Key::Down));
+        assert_eq!(app.lib_picker_hot, Some(2));
+        assert!(app.lib_picker_key(Key::End));
+        assert_eq!(app.lib_picker_hot, Some(4));
+        assert!(app.lib_picker_key(Key::Up));
+        assert_eq!(app.lib_picker_hot, Some(3));
+        assert!(app.lib_picker_key(Key::Enter));
+        assert_eq!(app.library.settings.library_sort, LibrarySort::Added);
+        assert_eq!(app.lib_picker, None);
+        // Espace valide, Tab referme sans choisir.
+        assert!(app.press_lib_picker(LibPicker::Group, 20.0, 600.0));
+        assert!(app.lib_picker_key(Key::Home));
+        assert!(app.lib_picker_key(Key::Char(' ')));
+        assert_eq!(app.library.settings.group_by, GroupBy::Status);
+        assert!(app.press_lib_picker(LibPicker::Group, 20.0, 600.0));
+        assert!(app.lib_picker_key(Key::Tab));
+        assert_eq!(app.lib_picker, None);
+        assert!(!app.lib_picker_held);
+        assert_eq!(app.lib_picker_hot, None);
+        // Ouvrir un sélecteur ferme le popover de filtres.
+        app.lib_filter_open = true;
+        assert!(app.press_lib_picker(LibPicker::Sort, 20.0, 600.0));
+        assert!(!app.lib_filter_open);
+        // Échap ferme le sélecteur et efface l'état d'appui.
+        let esc = crate::ui::KeyPress {
+            key: Key::Escape,
+            ctrl: false,
+            alt: false,
+            shift: false,
+        };
+        app.handle_global_keys(&[esc], false);
+        assert_eq!(app.lib_picker, None);
+        assert!(!app.lib_picker_held);
+        assert_eq!(app.lib_picker_hot, None);
+        // Via le gestionnaire global, Entrée valide sans lancer le jeu.
+        app.lib_picker = Some(LibPicker::Sort);
+        app.lib_picker_hot = Some(3);
+        let enter = crate::ui::KeyPress {
+            key: Key::Enter,
+            ctrl: false,
+            alt: false,
+            shift: false,
+        };
+        app.handle_global_keys(&[enter], false);
+        assert_eq!(app.lib_picker, None);
+        assert_eq!(app.library.settings.library_sort, LibrarySort::Added);
+        assert!(app.modal.is_none());
+        // Flèche bas dans un sélecteur ouvert ne change pas la fiche.
+        let selected = app.detail.as_ref().map(|detail| detail.game_id.clone());
+        app.lib_picker = Some(LibPicker::Group);
+        app.lib_picker_hot = Some(0);
+        let down = crate::ui::KeyPress {
+            key: Key::Down,
+            ctrl: false,
+            alt: false,
+            shift: false,
+        };
+        app.handle_global_keys(&[down], false);
+        assert_eq!(app.lib_picker_hot, Some(1));
+        assert_eq!(
+            app.detail.as_ref().map(|detail| detail.game_id.clone()),
+            selected
+        );
+    }
+
+    #[test]
+    fn filtres_et_recherche_conservent_le_defilement_de_la_liste() {
+        let (mut app, _rx) = library_app();
+        app.navigate(View::Library);
+        app.scroll_library = 120.0;
+        app.lib_filters.fav = true;
+        app.reset_library_filters();
+        assert_eq!(app.scroll_library, 120.0);
+        app.lib_query = "beta".into();
+        app.apply_lib_query();
+        assert_eq!(app.lib_query_applied, "beta");
+        assert_eq!(app.scroll_library, 120.0);
+        app.clear_library_search();
+        assert_eq!(app.scroll_library, 120.0);
+        // Le clic droit ferme aussi sélecteur et popover.
+        app.lib_filter_open = true;
+        app.lib_picker = Some(LibPicker::Group);
+        app.open_context_menu("alpha", 10.0, 10.0);
+        assert_eq!(app.lib_picker, None);
+        assert!(!app.lib_filter_open);
+    }
+
+    #[test]
+    fn clic_simple_en_grille_ouvre_la_fiche_immediatement() {
+        let (mut app, _rx) = library_app();
+        app.navigate(View::Library);
+        app.library.settings.view = quark::config::ViewMode::Grid;
+        app.detail = None;
+        app.library_item_clicked("alpha", false);
+        assert_eq!(
+            app.detail.as_ref().map(|detail| detail.game_id.as_str()),
+            Some("alpha")
+        );
+        assert_eq!(app.view, View::Library);
+        // Ctrl+clic marque sans changer la fiche ouverte.
+        app.library_item_clicked("beta", true);
+        assert!(app.lib_marked.contains("beta"));
+        assert_eq!(
+            app.detail.as_ref().map(|detail| detail.game_id.as_str()),
+            Some("alpha")
+        );
     }
 
     #[test]

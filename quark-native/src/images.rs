@@ -39,12 +39,24 @@ fn release_memory() {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ArtVariant {
     Cover,
     Hero,
     Tile,
 }
+
+/// Cache d'illustrations déjà rasterisées à la taille d'affichage (jaquettes,
+/// vignettes, héros) : un décor ou une image redimensionnée n'est calculé
+/// qu'une fois, puis recopié par pixel à chaque image.
+struct RenderedEntry {
+    pixmap: Arc<Pixmap>,
+    bytes: usize,
+    used: u64,
+}
+
+const MAX_RENDERED_BYTES: usize = 48 * 1024 * 1024;
+const MAX_RENDERED_ENTRIES: usize = 96;
 
 enum Entry {
     Loading,
@@ -161,6 +173,8 @@ pub struct Images {
     wake: Option<Waker>,
     client: Option<reqwest::blocking::Client>,
     local_cache: HashMap<String, LocalEntry>,
+    rendered: HashMap<(String, ArtVariant, u32, u32), RenderedEntry>,
+    rendered_bytes: usize,
     decoded_bytes: usize,
     tick: u64,
     last_trim: Option<Instant>,
@@ -181,10 +195,63 @@ impl Images {
             wake,
             client,
             local_cache: HashMap::new(),
+            rendered: HashMap::new(),
+            rendered_bytes: 0,
             decoded_bytes: 0,
             tick: 0,
             last_trim: None,
         }
+    }
+
+    /// Couche rasterisée en cache pour une illustration à la taille `rect`.
+    fn rendered_layer(
+        &mut self,
+        key: (String, ArtVariant, u32, u32),
+        render: impl FnOnce(&mut Canvas, Rect),
+    ) -> Arc<Pixmap> {
+        let tick = self.next_tick();
+        if let Some(entry) = self.rendered.get_mut(&key) {
+            entry.used = tick;
+            return entry.pixmap.clone();
+        }
+        let (_, _, w, h) = key;
+        let mut canvas = match Canvas::new(w, h) {
+            Some(canvas) => canvas,
+            None => {
+                // Size impossibly large: caller will fall back to direct draw.
+                return Arc::new(Pixmap::new(1, 1).expect("1x1"));
+            }
+        };
+        render(&mut canvas, Rect::new(0.0, 0.0, w as f32, h as f32));
+        let pixmap = Arc::new(canvas.into_pixmap());
+        let bytes = pixmap_bytes(&pixmap);
+        self.rendered_bytes += bytes;
+        self.rendered.insert(
+            key,
+            RenderedEntry {
+                pixmap: pixmap.clone(),
+                bytes,
+                used: tick,
+            },
+        );
+        while self.rendered_bytes > MAX_RENDERED_BYTES || self.rendered.len() > MAX_RENDERED_ENTRIES
+        {
+            let victim = self
+                .rendered
+                .iter()
+                .filter(|(_, entry)| !Arc::ptr_eq(&entry.pixmap, &pixmap))
+                .min_by_key(|(_, entry)| entry.used)
+                .map(|(key, _)| key.clone());
+            match victim {
+                Some(key) => {
+                    if let Some(entry) = self.rendered.remove(&key) {
+                        self.rendered_bytes = self.rendered_bytes.saturating_sub(entry.bytes);
+                    }
+                }
+                None => break,
+            }
+        }
+        pixmap
     }
 
     fn next_tick(&mut self) -> u64 {
@@ -635,10 +702,29 @@ pub fn draw_art(
     title: &str,
     variant: ArtVariant,
 ) {
+    let w = rect.w.round().max(1.0) as u32;
+    let h = rect.h.round().max(1.0) as u32;
+    if w > 4096 || h > 4096 {
+        // Taille déraisonnable : dessin direct sans cache.
+        if let Some(pixmap) = source.and_then(|source| images.image_for(source)) {
+            canvas.draw_image(rect, &pixmap, radius, 1.0);
+        } else {
+            draw_fallback(canvas, text, rect, radius, title, variant);
+        }
+        return;
+    }
     if let Some(pixmap) = source.and_then(|source| images.image_for(source)) {
-        canvas.draw_image(rect, &pixmap, radius, 1.0);
+        let key = (format!("src:{}", source.unwrap_or("")), variant, w, h);
+        let layer = images.rendered_layer(key, |layer_canvas, local| {
+            layer_canvas.draw_image(local, &pixmap, radius, 1.0);
+        });
+        canvas.draw_layer(rect, &layer, 1.0);
     } else {
-        draw_fallback(canvas, text, rect, radius, title, variant);
+        let key = (format!("fb:{title}"), variant, w, h);
+        let layer = images.rendered_layer(key, |layer_canvas, local| {
+            draw_fallback(layer_canvas, text, local, radius, title, variant);
+        });
+        canvas.draw_layer(rect, &layer, 1.0);
     }
 }
 

@@ -11,24 +11,37 @@ use crate::i18n::{tf, tr};
 use crate::icons::Icon;
 use crate::images::ArtVariant;
 use crate::text::Weight;
-use crate::ui::{ButtonStyle,  Cursor,  FieldStyle,  Ui};
+use crate::ui::{ButtonStyle, Cursor, FieldStyle, Ui};
 use quark::config::{GroupBy, ViewMode};
 
 /// Bornes de la barre latérale, comme `wireSideResize` dans Tauri.
 const SIDE_MIN: f32 = 240.0;
 const SIDE_MAX: f32 = 480.0;
 const SIDE_DEFAULT: f32 = 300.0;
-const ROW_H: f32 = 54.0;
 const GROUP_H: f32 = 36.0;
 
 /// Recherche et bouton filtre (comme `.side-top` et `.srow` Tauri).
 const SEARCH_H: f32 = 36.0;
 const HEADER_BOTTOM: f32 = 52.0 + SEARCH_H + 8.0;
-/// Popover de filtres : `.pop` (largeur min 220, padding 12, radius 12).
-const FILTER_POP_W: f32 = 240.0;
+/// Popover de filtres : `.fl .pop` (min-width 220, padding 12, radius 12,
+/// grille avec écart 8 entre chaque champ).
+const FILTER_POP_W: f32 = 220.0;
 const SELECT_H: f32 = 32.0;
-const RESET_H: f32 = 32.0;
-const FILTER_POP_H: f32 = 12.0 + 3.0 * (20.0 + SELECT_H + 8.0) + (22.0 + 8.0) + RESET_H + 12.0;
+const FILTER_LABEL_H: f32 = 18.0;
+const FILTER_GAP: f32 = 8.0;
+/// Ligne `.sw` : padding 11 px haut/bas, texte 14 px (20,3 px), bord bas 1 px.
+const FILTER_SWITCH_H: f32 = 43.0;
+/// Bouton `.btn.sec.sm` : padding 6 px, texte 13 px (18,85 px).
+const FILTER_RESET_H: f32 = 31.0;
+const FILTER_POP_H: f32 = 12.0
+    + 3.0 * (FILTER_LABEL_H + SELECT_H)
+    + FILTER_GAP * 7.0
+    + FILTER_SWITCH_H
+    + FILTER_RESET_H
+    + 12.0;
+/// Menu `.qpick-menu` : bord 1 + padding 4 + cinq options de 31,4 px.
+const PICKER_OPT_H: f32 = 31.4;
+const PICKER_MENU_H: f32 = 2.0 + 8.0 + 5.0 * PICKER_OPT_H;
 /// Pied `.side-foot` : padding 8, boutons 30 px, bordure haute.
 const FOOTER_H: f32 = 46.0;
 /// Barre de sélection multiple : deux rangées compactes.
@@ -54,8 +67,24 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
 // Aides de dessin
 // ---------------------------------------------------------------------------
 
-/// Bouton compact de la barre de sélection (texte 11,5 px, radius 8).
-fn compact_button(ui: &mut Ui, id: &str, rect: Rect, label: &str, danger: bool) -> bool {
+/// Icône optionnelle des boutons de la barre de sélection (`star`, `tag`).
+#[derive(Clone, Copy)]
+enum BatchIcon {
+    None,
+    Star,
+    Tag,
+}
+
+/// Bouton compact de la barre de sélection, aux couleurs de `.btn.sec.sm` et
+/// `.btn.red.sm` Tauri (radius 11, bord intérieur, texte 700).
+fn compact_button(
+    ui: &mut Ui,
+    id: &str,
+    rect: Rect,
+    label: &str,
+    danger: bool,
+    icon_kind: BatchIcon,
+) -> bool {
     let theme = ui.theme.clone();
     let hovered = ui.hovered(rect);
     let clicked = ui.click_region(id, rect);
@@ -65,23 +94,65 @@ fn compact_button(ui: &mut Ui, id: &str, rect: Rect, label: &str, danger: bool) 
         } else {
             theme.danger
         };
-        (bg, theme.on_color(theme.danger), Color::TRANSPARENT)
+        (bg, Color::rgb(255, 255, 255), Color::TRANSPARENT)
+    } else if hovered {
+        (
+            theme.surface_hover,
+            theme.text,
+            theme.border.mix(theme.accent, 0.35),
+        )
     } else {
-        let bg = if hovered {
-            theme.surface_hover
-        } else {
-            theme.surface
-        };
-        (bg, theme.text, theme.border)
+        // color-mix(in srgb, surface 45%, transparent) posé sur la barre teintée.
+        let bar = theme.accent.mix(theme.panel, 0.86);
+        (
+            theme.surface.mix(bar, 0.45),
+            theme.text,
+            theme.border.mix(theme.text, 0.25),
+        )
     };
-    ui.canvas.fill_round_rect(rect, 8.0, bg);
+    ui.canvas.fill_round_rect(rect, 11.0, bg);
     if border.a > 0 {
-        ui.canvas.stroke_round_rect(rect, 8.0, 1.0, border);
+        ui.canvas.stroke_round_rect(rect.inset(0.5), 11.0, 1.0, border);
+    }
+    let mut text_rect = rect;
+    match icon_kind {
+        BatchIcon::None => {}
+        BatchIcon::Star => {
+            let icon_rect = Rect::new(
+                rect.x + 12.0,
+                rect.center_y() - 7.0,
+                14.0,
+                14.0,
+            );
+            icon(ui, icon_rect, Icon::Star, fg);
+            text_rect.x = icon_rect.right() + 6.0;
+            text_rect.w = (rect.right() - 10.0 - text_rect.x).max(8.0);
+        }
+        BatchIcon::Tag => {
+            // Étiquette dessinée comme l'icône `tag` Tauri (14 px).
+            let x = rect.x + 12.0;
+            let cy = rect.center_y();
+            let pts = [
+                (x + 1.0, cy - 6.0),
+                (x + 6.5, cy - 6.0),
+                (x + 13.0, cy + 0.5),
+                (x + 6.5, cy + 7.0),
+                (x + 1.0, cy + 1.5),
+            ];
+            for pair in 0..pts.len() {
+                let a = pts[pair];
+                let b = pts[(pair + 1) % pts.len()];
+                ui.canvas.line(a.0, a.1, b.0, b.1, 1.6, fg);
+            }
+            ui.canvas.fill_circle(x + 4.3, cy - 2.8, 1.2, fg);
+            text_rect.x = x + 13.0 + 6.0;
+            text_rect.w = (rect.right() - 10.0 - text_rect.x).max(8.0);
+        }
     }
     let text = ui
         .text
-        .ellipsize(label, (rect.w - 8.0).max(0.0), 11.5, Weight::Medium);
-    ui.text_mid(rect, &text, 11.5, Weight::Medium, fg);
+        .ellipsize(label, (text_rect.w - 2.0).max(0.0), 11.5, Weight::Medium);
+    ui.text_mid(text_rect, &text, 11.5, Weight::Medium, fg);
     clicked
 }
 
@@ -89,17 +160,17 @@ fn compact_button(ui: &mut Ui, id: &str, rect: Rect, label: &str, danger: bool) 
 fn empty_message(ui: &mut Ui, rect: Rect, message: &str) {
     let theme = ui.theme.clone();
     let width = (rect.w - 28.0).max(60.0);
-    let lines = ui.text.wrap(message, width, 12.5, Weight::Regular);
-    let line_h = 19.0;
+    let lines = ui.text.wrap(message, width, 14.0, Weight::Medium);
+    let line_h = 23.8;
     let mut y = rect.y + 28.0;
     for line in lines {
-        let w = ui.measure(&line, 12.5, Weight::Regular);
+        let w = ui.measure(&line, 14.0, Weight::Medium);
         ui.text(
             &line,
             rect.x + 14.0 + (width - w) * 0.5,
             y,
-            12.5,
-            Weight::Regular,
+            14.0,
+            Weight::Medium,
             theme.text_faint,
         );
         y += line_h;
@@ -108,10 +179,12 @@ fn empty_message(ui: &mut Ui, rect: Rect, message: &str) {
 
 /// Bouton de sélecteur du pied (`.qpick-btn`) : fond surface, texte 11,5 px,
 /// chevron 12 px qui pivote quand le menu est ouvert.
-fn picker_button(ui: &mut Ui, id: &str, rect: Rect, label: &str, open: bool) -> bool {
+fn picker_button(ui: &mut Ui, rect: Rect, label: &str, open: bool) {
     let theme = ui.theme.clone();
     let hovered = ui.hovered(rect);
-    let clicked = ui.click_region(id, rect);
+    if hovered {
+        ui.set_cursor(Cursor::Pointer);
+    }
     let border = if open || hovered {
         theme.border
     } else {
@@ -127,7 +200,7 @@ fn picker_button(ui: &mut Ui, id: &str, rect: Rect, label: &str, open: bool) -> 
         theme.text_dim
     };
     ui.text_ellipsis(
-        Rect::new(rect.x + 6.0, rect.y, (rect.w - 6.0 - 19.0).max(8.0), rect.h),
+        Rect::new(rect.x + 7.0, rect.y, (rect.w - 30.0).max(8.0), rect.h),
         0.0,
         label,
         11.5,
@@ -135,7 +208,7 @@ fn picker_button(ui: &mut Ui, id: &str, rect: Rect, label: &str, open: bool) -> 
         fg,
     );
     // Chevron dessiné à la main pour pouvoir le retourner (12 px).
-    let cx = rect.right() - 11.0;
+    let cx = rect.right() - 13.0;
     let cy = rect.center_y();
     let arrow = if open {
         [(cx - 4.0, cy + 2.0), (cx, cy - 2.2), (cx + 4.0, cy + 2.0)]
@@ -146,7 +219,6 @@ fn picker_button(ui: &mut Ui, id: &str, rect: Rect, label: &str, open: bool) -> 
         .line(arrow[0].0, arrow[0].1, arrow[1].0, arrow[1].1, 1.6, theme.text_faint);
     ui.canvas
         .line(arrow[1].0, arrow[1].1, arrow[2].0, arrow[2].1, 1.6, theme.text_faint);
-    clicked
 }
 
 /// Plage d'entrées visibles pour une liste virtualisée (même principe que
@@ -236,6 +308,8 @@ fn draw_grid_bar(ui: &mut Ui, app: &mut App, area: Rect, bar_y: f32) {
 // ---------------------------------------------------------------------------
 
 fn draw_split(ui: &mut Ui, app: &mut App, area: Rect) {
+    // Mode compact : lignes de 44 px au lieu de 54 px (CSS `body.compact`).
+    let row_h: f32 = if app.library.settings.ui_compact { 44.0 } else { 54.0 };
     let theme = ui.theme.clone();
     // Largeur mémorisée (`sidebar_width`), bornée 240–480 px comme Tauri.
     let configured = app.library.settings.sidebar_width;
@@ -261,12 +335,13 @@ fn draw_split(ui: &mut Ui, app: &mut App, area: Rect) {
     let x = side.x + 14.0;
     let width = side.w - 28.0;
     let search_y = side.y + 52.0;
-    let search_w = (width - 36.0).max(60.0);
+    // `.srow{gap:8px}` + `.fl>.tb{width:36px;height:36px}`.
+    let search_w = (width - 36.0 - 8.0).max(60.0);
     let search_rect = Rect::new(x, search_y, search_w, SEARCH_H);
-    let filter_btn = Rect::new(x + width - 30.0, search_y + 3.0, 30.0, 30.0);
+    let filter_btn = Rect::new(x + width - 36.0, search_y, 36.0, 36.0);
     let pop_rect = Rect::new(
         (filter_btn.right() - FILTER_POP_W).max(side.x + 6.0),
-        search_y + SEARCH_H + 8.0,
+        search_y + 44.0,
         FILTER_POP_W,
         FILTER_POP_H,
     );
@@ -277,19 +352,18 @@ fn draw_split(ui: &mut Ui, app: &mut App, area: Rect) {
     let sort_btn = Rect::new(side.x + 6.0, footer.y + 8.0, col_w, 30.0);
     let add_btn = Rect::new(sort_btn.right() + 3.0, footer.y + 8.0, 30.0, 30.0);
     let group_btn = Rect::new(add_btn.right() + 3.0, footer.y + 8.0, col_w, 30.0);
-    let picker_menu_h = 5.0 * 30.0 + 8.0;
     let picker_menu_rect = |picker: LibPicker| match picker {
         LibPicker::Sort => Rect::new(
             sort_btn.x,
-            sort_btn.y - 6.0 - picker_menu_h,
+            sort_btn.y - 6.0 - PICKER_MENU_H,
             sort_btn.w,
-            picker_menu_h,
+            PICKER_MENU_H,
         ),
         LibPicker::Group => Rect::new(
             group_btn.x,
-            group_btn.y - 6.0 - picker_menu_h,
+            group_btn.y - 6.0 - PICKER_MENU_H,
             group_btn.w,
-            picker_menu_h,
+            PICKER_MENU_H,
         ),
     };
 
@@ -304,7 +378,7 @@ fn draw_split(ui: &mut Ui, app: &mut App, area: Rect) {
             || (picker == LibPicker::Sort && sort_btn.contains(ptr_x, ptr_y))
             || (picker == LibPicker::Group && group_btn.contains(ptr_x, ptr_y));
         if !keep {
-            app.lib_picker = None;
+            app.close_lib_picker();
         }
     }
     if app.lib_filter_open
@@ -357,23 +431,25 @@ fn draw_split(ui: &mut Ui, app: &mut App, area: Rect) {
     if response.changed {
         app.on_lib_query_changed();
     }
-    let kbd = Rect::new(search_rect.right() - 24.0, search_rect.center_y() - 9.0, 16.0, 18.0);
-    ui.canvas.fill_round_rect(kbd, 5.0, theme.input);
+    let kbd = Rect::new(
+        search_rect.right() - 10.0 - 18.0,
+        search_rect.center_y() - 9.0,
+        18.0,
+        18.0,
+    );
     ui.canvas.stroke_round_rect(kbd, 5.0, 1.0, theme.border);
     ui.text_mid(kbd, "/", 11.0, Weight::Medium, theme.text_faint);
 
     let filter_active = app.lib_filters.is_active();
     let filter_hovered = ui.hovered(filter_btn);
-    if app.lib_filter_open || filter_hovered {
-        ui.canvas.fill_round_rect(
-            filter_btn,
-            8.0,
-            if app.lib_filter_open {
-                theme.surface_hover
-            } else {
-                theme.surface
-            },
-        );
+    // `.tb:hover,.tb.on` et `#fl-btn.on summary` : fond surface-hover ;
+    // `.fl[open]>.tb` : bord et icône accent.
+    if app.lib_filter_open || filter_hovered || filter_active {
+        ui.canvas.fill_round_rect(filter_btn, 10.0, theme.surface_hover);
+    }
+    if app.lib_filter_open {
+        ui.canvas
+            .stroke_round_rect(filter_btn.inset(0.5), 10.0, 1.0, theme.border);
     }
     let filter_fg = if filter_active || app.lib_filter_open {
         theme.accent
@@ -385,10 +461,10 @@ fn draw_split(ui: &mut Ui, app: &mut App, area: Rect) {
     icon(
         ui,
         Rect::new(
-            filter_btn.center_x() - 8.0,
-            filter_btn.center_y() - 8.0,
-            16.0,
-            16.0,
+            filter_btn.center_x() - 9.0,
+            filter_btn.center_y() - 9.0,
+            18.0,
+            18.0,
         ),
         Icon::Filter,
         filter_fg,
@@ -396,7 +472,7 @@ fn draw_split(ui: &mut Ui, app: &mut App, area: Rect) {
     if ui.click_region("library.filter", filter_btn) {
         app.lib_filter_open = !app.lib_filter_open;
         if app.lib_filter_open {
-            app.lib_picker = None;
+            app.close_lib_picker();
             ui.blur();
         }
     }
@@ -438,9 +514,10 @@ fn draw_split(ui: &mut Ui, app: &mut App, area: Rect) {
         if compact_button(
             ui,
             "library.batch.clear",
-            Rect::new(bx + bw - clear_w, batch.y + 7.0, clear_w, 22.0),
+            Rect::new(bx + bw - clear_w, batch.y + 6.0, clear_w, 24.0),
             clear_label,
             false,
+            BatchIcon::None,
         ) {
             app.clear_marked();
         }
@@ -448,33 +525,36 @@ fn draw_split(ui: &mut Ui, app: &mut App, area: Rect) {
         let fav_label = tr("batch.favorite");
         let status_label_txt = tr("batch.status");
         let remove_label = tr("batch.remove");
-        let fav_w = (ui.measure(fav_label, 11.5, Weight::Medium) + 18.0).max(44.0);
-        let status_w = (ui.measure(status_label_txt, 11.5, Weight::Medium) + 18.0).max(44.0);
+        let fav_w = (ui.measure(fav_label, 11.5, Weight::Medium) + 44.0).max(56.0);
+        let status_w = (ui.measure(status_label_txt, 11.5, Weight::Medium) + 44.0).max(56.0);
         let remove_w = (bw - fav_w - status_w - 12.0).max(36.0);
         if compact_button(
             ui,
             "library.batch.favorite",
-            Rect::new(bx, row_y, fav_w, 26.0),
+            Rect::new(bx, row_y, fav_w, 28.0),
             fav_label,
             false,
+            BatchIcon::Star,
         ) {
             app.batch_favorite();
         }
         if compact_button(
             ui,
             "library.batch.status",
-            Rect::new(bx + fav_w + 6.0, row_y, status_w, 26.0),
+            Rect::new(bx + fav_w + 6.0, row_y, status_w, 28.0),
             status_label_txt,
             false,
+            BatchIcon::Tag,
         ) {
             app.open_batch_status_modal();
         }
         if compact_button(
             ui,
             "library.batch.remove",
-            Rect::new(bx + fav_w + status_w + 12.0, row_y, remove_w, 26.0),
+            Rect::new(bx + fav_w + status_w + 12.0, row_y, remove_w, 28.0),
             remove_label,
             true,
+            BatchIcon::None,
         ) {
             app.open_batch_remove_confirm();
         }
@@ -509,7 +589,7 @@ fn draw_split(ui: &mut Ui, app: &mut App, area: Rect) {
             .iter()
             .map(|entry| match entry {
                 LibEntry::Group { .. } => GROUP_H,
-                LibEntry::Row { .. } => ROW_H,
+                LibEntry::Row { .. } => row_h,
             })
             .sum();
         let content_h = total_h + 16.0;
@@ -529,7 +609,7 @@ fn draw_split(ui: &mut Ui, app: &mut App, area: Rect) {
             for entry in &entries {
                 acc += match entry {
                     LibEntry::Group { .. } => GROUP_H,
-                    LibEntry::Row { .. } => ROW_H,
+                    LibEntry::Row { .. } => row_h,
                 };
                 offsets.push(acc);
             }
@@ -549,7 +629,7 @@ fn draw_split(ui: &mut Ui, app: &mut App, area: Rect) {
         for (index, entry) in entries.iter().enumerate() {
             let height = match entry {
                 LibEntry::Group { .. } => GROUP_H,
-                LibEntry::Row { .. } => ROW_H,
+                LibEntry::Row { .. } => row_h,
             };
             let entry_top = if virtualized {
                 top + offsets[index]
@@ -559,8 +639,8 @@ fn draw_split(ui: &mut Ui, app: &mut App, area: Rect) {
             let visible = if virtualized {
                 index >= window_start && index < window_end
             } else {
-                entry_top + height >= list_area.y - ROW_H
-                    && entry_top <= list_area.bottom() + ROW_H
+                entry_top + height >= list_area.y - row_h
+                    && entry_top <= list_area.bottom() + row_h
             };
             if visible {
                 match entry {
@@ -645,7 +725,7 @@ fn draw_split(ui: &mut Ui, app: &mut App, area: Rect) {
                             continue;
                         };
                         let rect =
-                            Rect::new(side.x + 8.0, entry_top, side.w - 16.0, ROW_H);
+                            Rect::new(side.x + 8.0, entry_top, side.w - 16.0, row_h);
                         let selected = selected_id.as_deref() == Some(game_id.as_str());
                         let marked = app.lib_marked.contains(game_id);
                         let hovered = ui.hovered(rect);
@@ -662,14 +742,14 @@ fn draw_split(ui: &mut Ui, app: &mut App, area: Rect) {
                         }
                         if selected {
                             ui.canvas.fill_round_rect(
-                                Rect::new(rect.x, rect.y + 13.0, 3.0, ROW_H - 26.0),
+                                Rect::new(rect.x, rect.y + 13.0, 3.0, row_h - 26.0),
                                 1.5,
                                 game_accent(game),
                             );
                         }
                         let ico = Rect::new(
                             rect.x + 10.0,
-                            rect.y + (ROW_H - 36.0) * 0.5,
+                            rect.y + (row_h - 36.0) * 0.5,
                             36.0,
                             36.0,
                         );
@@ -680,8 +760,9 @@ fn draw_split(ui: &mut Ui, app: &mut App, area: Rect) {
                         let text_w = (rect.right() - 29.0 - text_x).max(40.0);
                         let live = app.running.get(game_id);
                         let name = game.name.clone();
+                        let text_top = rect.y + (row_h - 37.0) * 0.5;
                         ui.text_ellipsis(
-                            Rect::new(text_x, rect.y + 9.0, text_w, 20.0),
+                            Rect::new(text_x, text_top, text_w, 20.0),
                             0.0,
                             &name,
                             14.0,
@@ -698,7 +779,7 @@ fn draw_split(ui: &mut Ui, app: &mut App, area: Rect) {
                             format!("{} · {}", last, playtime_hm(game.playtime_secs))
                         };
                         ui.text_ellipsis(
-                            Rect::new(text_x, rect.y + 30.0, text_w, 17.0),
+                            Rect::new(text_x, text_top + 21.0, text_w, 17.0),
                             0.0,
                             &sub,
                             12.0,
@@ -766,17 +847,20 @@ fn draw_split(ui: &mut Ui, app: &mut App, area: Rect) {
         1.0,
         theme.border,
     );
+    let (ptr_x, ptr_y) = ui.pointer_pos();
+    // Appui sur un bouton de sélecteur : ouvre au `pointerdown`, garde le menu
+    // ouvert pendant l'appui, choisit au relâchement sur une option (Tauri).
+    if ui.pressed() && ui.hovered(sort_btn) {
+        app.press_lib_picker(LibPicker::Sort, ptr_x, ptr_y);
+        ui.blur();
+    }
     let open_sort = app.lib_picker == Some(LibPicker::Sort);
     let sort_label = lib_sort_label(app.library.settings.library_sort);
-    if picker_button(ui, "library.pick.sort", sort_btn, sort_label, open_sort) {
-        app.lib_picker = if open_sort {
-            None
-        } else {
-            app.lib_filter_open = false;
-            ui.blur();
-            Some(LibPicker::Sort)
-        };
-    }
+    picker_button(ui, sort_btn, sort_label, open_sort);
+    // Enregistre le bouton pour le focus Deck et le curseur (le clic est géré
+    // au-dessus, au moment de l'appui, comme Tauri).
+    let _ = ui.click_region("library.pick.sort", sort_btn);
+
     let add_hovered = ui.hovered(add_btn);
     if add_hovered {
         ui.canvas
@@ -799,35 +883,19 @@ fn draw_split(ui: &mut Ui, app: &mut App, area: Rect) {
     );
     let add_clicked = ui.click_region("library.add", add_btn);
     ui.tooltip("library.add", add_btn, tr("add.title"));
+
+    if ui.pressed() && ui.hovered(group_btn) {
+        app.press_lib_picker(LibPicker::Group, ptr_x, ptr_y);
+        ui.blur();
+    }
     let open_group = app.lib_picker == Some(LibPicker::Group);
     let group_label = lib_group_label(app.library.settings.group_by);
-    if picker_button(
-        ui,
-        "library.pick.group",
-        group_btn,
-        &group_label,
-        open_group,
-    ) {
-        app.lib_picker = if open_group {
-            None
-        } else {
-            app.lib_filter_open = false;
-            ui.blur();
-            Some(LibPicker::Group)
-        };
-    }
+    picker_button(ui, group_btn, &group_label, open_group);
+    let _ = ui.click_region("library.pick.group", group_btn);
 
     // Menu du picker ouvert, au-dessus du bouton (`.qpick-menu`).
     if let Some(picker) = app.lib_picker {
         let menu = picker_menu_rect(picker);
-        ui.canvas.fill_round_rect(
-            menu.offset(0.0, -4.0).inset_xy(-2.0, -2.0),
-            12.0,
-            Color::rgba(0, 0, 0, 100),
-        );
-        ui.canvas.fill_round_rect(menu, 10.0, theme.surface);
-        ui.canvas
-            .stroke_round_rect(menu, 10.0, 1.0, theme.border);
         let options: Vec<(String, String)> = match picker {
             LibPicker::Sort => LIB_SORT_ORDER
                 .iter()
@@ -840,73 +908,86 @@ fn draw_split(ui: &mut Ui, app: &mut App, area: Rect) {
                 .map(|(index, group)| (index.to_string(), lib_group_label(*group)))
                 .collect(),
         };
-        let current_index = match picker {
-            LibPicker::Sort => LIB_SORT_ORDER
-                .iter()
-                .position(|sort| *sort == app.library.settings.library_sort)
-                .unwrap_or(0),
-            LibPicker::Group => GroupBy::ALL
-                .iter()
-                .position(|group| *group == app.library.settings.group_by)
-                .unwrap_or(0),
+        let current_index = app.lib_picker_current(picker);
+        let option_rect = |index: usize| {
+            Rect::new(
+                menu.x + 5.0,
+                menu.y + 5.0 + index as f32 * PICKER_OPT_H,
+                menu.w - 10.0,
+                PICKER_OPT_H,
+            )
         };
-        for (index, (_, label)) in options.iter().enumerate() {
-            let opt_rect = Rect::new(
-                menu.x + 4.0,
-                menu.y + 4.0 + index as f32 * 30.0,
-                menu.w - 8.0,
-                30.0,
-            );
-            let selected = index == current_index;
-            let hovered = ui.hovered(opt_rect);
-            if hovered {
-                ui.canvas
-                    .fill_round_rect(opt_rect, 6.0, theme.surface_hover);
-            }
-            let fg = if selected || hovered {
-                theme.text
+        let (mx, my) = ui.pointer_pos();
+        let hovered_option =
+            (0..options.len()).find(|index| option_rect(*index).contains(mx, my));
+        // Glisser-relâcher façon `pickDrag` Tauri.
+        if app.lib_picker_held {
+            if ui.pointer_down() {
+                app.move_lib_picker(mx, my, hovered_option);
             } else {
-                theme.text_dim
-            };
-            ui.text_ellipsis(
-                Rect::new(
-                    opt_rect.x + 8.0,
-                    opt_rect.y,
-                    (opt_rect.w - 8.0 - 24.0).max(8.0),
-                    30.0,
-                ),
-                0.0,
-                label,
-                12.0,
-                Weight::Regular,
-                fg,
-            );
-            if selected {
-                icon(
-                    ui,
-                    Rect::new(
-                        opt_rect.right() - 8.0 - 13.0,
-                        opt_rect.center_y() - 6.5,
-                        13.0,
-                        13.0,
-                    ),
-                    Icon::Check,
-                    theme.accent,
-                );
+                app.release_lib_picker(hovered_option);
             }
-            let opt_id = format!(
-                "library.pick.{}.opt.{index}",
-                match picker {
-                    LibPicker::Sort => "sort",
-                    LibPicker::Group => "group",
-                }
+        }
+        if let Some(picker) = app.lib_picker {
+            ui.canvas.fill_round_rect(
+                menu.offset(0.0, -6.0).inset_xy(-4.0, -4.0),
+                14.0,
+                Color::rgba(0, 0, 0, 120),
             );
-            if ui.click_region(&opt_id, opt_rect) {
-                match picker {
-                    LibPicker::Sort => app.set_library_sort(LIB_SORT_ORDER[index]),
-                    LibPicker::Group => app.set_group_by(GroupBy::ALL[index]),
+            ui.canvas.fill_round_rect(menu, 10.0, theme.surface);
+            ui.canvas
+                .stroke_round_rect(menu.inset(0.5), 10.0, 1.0, theme.border);
+            for (index, (_, label)) in options.iter().enumerate() {
+                let opt_rect = option_rect(index);
+                let selected = index == current_index;
+                let hot = app.lib_picker_hot == Some(index);
+                let hovered = ui.hovered(opt_rect) || hot;
+                if hovered {
+                    ui.canvas
+                        .fill_round_rect(opt_rect, 6.0, theme.surface_hover);
                 }
-                ui.cancel_scroll("library.list");
+                let fg = if selected || hovered {
+                    theme.text
+                } else {
+                    theme.text_dim
+                };
+                ui.text_ellipsis(
+                    Rect::new(
+                        opt_rect.x + 8.0,
+                        opt_rect.y,
+                        (opt_rect.w - 8.0 - 24.0).max(8.0),
+                        opt_rect.h,
+                    ),
+                    0.0,
+                    label,
+                    12.0,
+                    Weight::Regular,
+                    fg,
+                );
+                if selected {
+                    icon(
+                        ui,
+                        Rect::new(
+                            opt_rect.right() - 8.0 - 13.0,
+                            opt_rect.center_y() - 6.5,
+                            13.0,
+                            13.0,
+                        ),
+                        Icon::Check,
+                        theme.accent,
+                    );
+                }
+                let opt_id = format!(
+                    "library.pick.{}.opt.{index}",
+                    match picker {
+                        LibPicker::Sort => "sort",
+                        LibPicker::Group => "group",
+                    }
+                );
+                if ui.click_region(&opt_id, opt_rect) {
+                    app.commit_lib_picker(picker, index);
+                    break;
+                }
             }
         }
     }
@@ -939,10 +1020,10 @@ fn draw_split(ui: &mut Ui, app: &mut App, area: Rect) {
             px,
             py,
             12.0,
-            Weight::Regular,
+            Weight::Medium,
             theme.text_faint,
         );
-        py += 20.0;
+        py += FILTER_LABEL_H + FILTER_GAP;
         let status_current = app
             .lib_filters
             .status
@@ -965,10 +1046,8 @@ fn draw_split(ui: &mut Ui, app: &mut App, area: Rect) {
             } else {
                 status_from_key(&choice)
             };
-            app.scroll_library = 0.0;
-            ui.cancel_scroll("library.list");
         }
-        py += SELECT_H + 8.0;
+        py += SELECT_H + FILTER_GAP;
 
         // Genre.
         ui.text(
@@ -976,10 +1055,10 @@ fn draw_split(ui: &mut Ui, app: &mut App, area: Rect) {
             px,
             py,
             12.0,
-            Weight::Regular,
+            Weight::Medium,
             theme.text_faint,
         );
-        py += 20.0;
+        py += FILTER_LABEL_H + FILTER_GAP;
         let mut genre_options: Vec<(String, String)> =
             vec![(String::new(), tr("x.allGenres").to_string())];
         genre_options.extend(genres.iter().map(|genre| (genre.clone(), genre.clone())));
@@ -990,10 +1069,8 @@ fn draw_split(ui: &mut Ui, app: &mut App, area: Rect) {
             &genre_options,
         ) {
             app.lib_filters.genre = choice;
-            app.scroll_library = 0.0;
-            ui.cancel_scroll("library.list");
         }
-        py += SELECT_H + 8.0;
+        py += SELECT_H + FILTER_GAP;
 
         // Tag.
         ui.text(
@@ -1001,10 +1078,10 @@ fn draw_split(ui: &mut Ui, app: &mut App, area: Rect) {
             px,
             py,
             12.0,
-            Weight::Regular,
+            Weight::Medium,
             theme.text_faint,
         );
-        py += 20.0;
+        py += FILTER_LABEL_H + FILTER_GAP;
         let mut tag_options: Vec<(String, String)> =
             vec![(String::new(), tr("x.allTags").to_string())];
         tag_options.extend(tags.iter().map(|tag| (tag.clone(), tag.clone())));
@@ -1015,65 +1092,67 @@ fn draw_split(ui: &mut Ui, app: &mut App, area: Rect) {
             &tag_options,
         ) {
             app.lib_filters.tag = choice;
-            app.scroll_library = 0.0;
-            ui.cancel_scroll("library.list");
         }
-        py += SELECT_H + 8.0;
+        py += SELECT_H + FILTER_GAP;
 
-        // Favoris uniquement.
-        let fav_rect = Rect::new(px, py, pw, 22.0);
-        let fav_hovered = ui.hovered(fav_rect);
+        // Favoris uniquement : ligne `.sw` (texte 14 px à gauche, interrupteur
+        // 38 × 22 px à droite, padding 11 px et bord bas).
+        let sw_rect = Rect::new(px, py, pw, FILTER_SWITCH_H);
         let fav_on = app.lib_filters.fav;
-        let box_rect = Rect::new(px, py + 2.0, 18.0, 18.0);
-        if fav_on {
-            ui.canvas.fill_round_rect(box_rect, 4.0, theme.accent);
-            icon(
-                ui,
-                Rect::new(box_rect.x + 2.5, box_rect.y + 2.5, 13.0, 13.0),
-                Icon::Check,
-                theme.on_color(theme.accent),
-            );
-        } else {
-            ui.canvas.fill_round_rect(box_rect, 4.0, theme.input);
-            ui.canvas.stroke_round_rect(
-                box_rect,
-                4.0,
-                1.0,
-                if fav_hovered {
-                    theme.accent
-                } else {
-                    theme.border
-                },
-            );
-        }
+        let fav_label = tr("x.favOnly");
         ui.text_left(
-            Rect::new(px + 26.0, py, pw - 26.0, 22.0),
+            Rect::new(px, sw_rect.y, (pw - 58.0).max(20.0), sw_rect.h),
             0.0,
-            tr("x.favOnly"),
-            12.5,
-            Weight::Regular,
-            if fav_hovered {
-                theme.text
+            fav_label,
+            14.0,
+            Weight::Medium,
+            theme.text,
+        );
+        let track = Rect::new(px + pw - 38.0, sw_rect.center_y() - 11.0, 38.0, 22.0);
+        ui.canvas.fill_round_rect(
+            track,
+            11.0,
+            if fav_on {
+                theme.accent
+            } else {
+                theme.surface_hover
+            },
+        );
+        let knob_cx = if fav_on {
+            track.x + 19.0 + 8.0
+        } else {
+            track.x + 3.0 + 8.0
+        };
+        ui.canvas.fill_circle(
+            knob_cx,
+            track.center_y(),
+            8.0,
+            if fav_on {
+                theme.on_color(theme.accent)
             } else {
                 theme.text_dim
             },
         );
-        if ui.click_region("library.ffav", fav_rect) {
+        ui.canvas.line(
+            px,
+            sw_rect.bottom() - 0.5,
+            px + pw,
+            sw_rect.bottom() - 0.5,
+            1.0,
+            theme.border.opacity(0.55),
+        );
+        if ui.click_region("library.ffav", sw_rect) {
             app.lib_filters.fav = !fav_on;
-            app.scroll_library = 0.0;
-            ui.cancel_scroll("library.list");
         }
-        py += 22.0 + 8.0;
+        py += FILTER_SWITCH_H + FILTER_GAP;
 
         if ui.button(
             "library.freset",
-            Rect::new(px, py, pw, RESET_H),
+            Rect::new(px, py, pw, FILTER_RESET_H),
             tr("x.reset"),
             ButtonStyle::Secondary,
         ) {
             app.reset_library_filters();
-            app.scroll_library = 0.0;
-            ui.cancel_scroll("library.list");
         }
     }
 

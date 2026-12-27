@@ -3,7 +3,7 @@
 
 use crate::app::{
     App, EditGameForm, GameSettingsTab, MangoPreset, MetadataSearchKind, Modal, PickPurpose,
-    PickTarget, ProtonEdit, format_bytes, relative_time,
+    PickTarget, ProtonEdit, format_bytes,
 };
 use crate::gfx::{Color, Rect};
 use crate::i18n::{tf, tr};
@@ -24,7 +24,8 @@ const LABEL_H: f32 = 16.0;
 const INPUT_OFF: f32 = 22.0;
 const INPUT_H: f32 = 36.0;
 const FIELD_H: f32 = 58.0;
-const TILE_H: f32 = 82.0;
+const TILE_H: f32 = 80.0;
+const MANGO_TILE_H: f32 = 69.0;
 const SMALL_H: f32 = 30.0;
 const HINT_SIZE: f32 = 11.5;
 const HINT_LINE: f32 = 16.7;
@@ -159,6 +160,15 @@ fn draw_head(ui: &mut Ui, x: f32, y: f32, w: f32, title: &str, hint: &str) -> f3
 fn card_bg(ui: &mut Ui, rect: Rect) {
     let theme = ui.theme.clone();
     ui.canvas.fill_round_rect(rect, CARD_R, theme.surface);
+    // Reflet haut `box-shadow: 0 1px 0 #ffffff05` de `.gs-card`.
+    ui.canvas.line(
+        rect.x + CARD_R,
+        rect.y + 1.0,
+        rect.right() - CARD_R,
+        rect.y + 1.0,
+        1.0,
+        Color::rgba(255, 255, 255, 13),
+    );
     ui.canvas
         .stroke_round_rect(rect.inset(0.5), CARD_R, 1.0, theme.border);
 }
@@ -528,8 +538,89 @@ fn small_button(ui: &mut Ui, id: &str, rect: Rect, label: &str, style: ButtonSty
     ui.button_enabled(id, rect, label, style, true)
 }
 
+/// Formate une date/heure comme `Date.toLocaleString(locale())` côté Tauri.
+fn format_datetime_parts(year: i32, month: i32, day: i32, hour: i32, minute: i32, second: i32) -> String {
+    use quark::config::UiLanguage;
+    match crate::i18n::language() {
+        UiLanguage::French => {
+            format!("{day:02}/{month:02}/{year} {hour:02}:{minute:02}:{second:02}")
+        }
+        UiLanguage::English => {
+            let suffix = if hour < 12 { "AM" } else { "PM" };
+            let h12 = match hour % 12 {
+                0 => 12,
+                other => other,
+            };
+            format!("{month}/{day}/{year}, {h12}:{minute:02}:{second:02} {suffix}")
+        }
+        UiLanguage::German | UiLanguage::Russian => {
+            format!("{day:02}.{month:02}.{year}, {hour:02}:{minute:02}:{second:02}")
+        }
+        UiLanguage::Spanish | UiLanguage::Portuguese => {
+            format!("{day:02}/{month:02}/{year}, {hour:02}:{minute:02}:{second:02}")
+        }
+    }
+}
+
 fn timestamp_label(ts: Option<i64>) -> String {
-    ts.map(relative_time).unwrap_or_else(|| "—".to_string())
+    let Some(ts) = ts else {
+        return "—".to_string();
+    };
+    let time = ts as libc::time_t;
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    if unsafe { libc::localtime_r(&time, &mut tm) }.is_null() {
+        return "—".to_string();
+    }
+    format_datetime_parts(
+        tm.tm_year + 1900,
+        tm.tm_mon + 1,
+        tm.tm_mday,
+        tm.tm_hour,
+        tm.tm_min,
+        tm.tm_sec,
+    )
+}
+
+/// `svDate(entry.when)` Tauri : accepte un horodatage en secondes ou une
+/// chaîne ISO ; une chaîne ISO sans fuseau est interprétée en heure locale,
+/// comme `new Date(...)` dans WebKit.
+fn save_entry_date(when: &str) -> String {
+    let trimmed = when.trim();
+    if trimmed.is_empty() {
+        return "—".to_string();
+    }
+    if let Ok(seconds) = trimmed.parse::<i64>() {
+        let ts = if seconds > 1_000_000_000_000 {
+            seconds / 1000
+        } else {
+            seconds
+        };
+        return timestamp_label(Some(ts));
+    }
+    let (date_part, time_part) = trimmed
+        .split_once('T')
+        .or_else(|| trimmed.split_once(' '))
+        .unwrap_or((trimmed, ""));
+    let mut date = date_part.split('-');
+    let (Some(y), Some(m), Some(d)) = (date.next(), date.next(), date.next()) else {
+        return trimmed.to_string();
+    };
+    let (Ok(year), Ok(month), Ok(day)) = (
+        y.parse::<i32>(),
+        m.parse::<i32>(),
+        d[..d.len().min(2)].parse::<i32>(),
+    ) else {
+        return trimmed.to_string();
+    };
+    let time_clean = time_part.trim_end_matches('Z');
+    let mut time = time_clean.split(':');
+    let hour = time.next().and_then(|v| v.parse::<i32>().ok()).unwrap_or(0);
+    let minute = time.next().and_then(|v| v.parse::<i32>().ok()).unwrap_or(0);
+    let second = time
+        .next()
+        .and_then(|v| v.get(..2).unwrap_or(v).parse::<i32>().ok())
+        .unwrap_or(0);
+    format_datetime_parts(year, month, day, hour, minute, second)
 }
 
 // ---------------------------------------------------------------------------
@@ -571,7 +662,7 @@ pub fn draw(ui: &mut Ui, app: &mut App, full: Rect) {
     };
 
     let theme = ui.theme.clone();
-    let w = 980.0_f32.min(full.w - 20.0);
+    let w = 980.0_f32.min(full.w * 0.96);
     let h = 840.0_f32.min(full.h * 0.90).min(full.h - 16.0);
     let x = full.x + (full.w - w) * 0.5;
     let y = full.y + (full.h * 0.04).min((full.h - h).max(0.0));
@@ -639,7 +730,6 @@ pub fn draw(ui: &mut Ui, app: &mut App, full: Rect) {
         ui.art(avatar, 11.0, Some(source), &ctx.game.name, ArtVariant::Tile);
     } else {
         ui.canvas.fill_round_rect(avatar, 11.0, surface2(&theme));
-        ui.canvas.stroke_round_rect(avatar, 11.0, 1.0, theme.border);
         let monogram: String = form
             .name
             .chars()
@@ -648,6 +738,8 @@ pub fn draw(ui: &mut Ui, app: &mut App, full: Rect) {
             .unwrap_or_else(|| "?".to_string());
         ui.text_mid(avatar, &monogram, 18.0, Weight::Bold, theme.text_dim);
     }
+    ui.canvas
+        .stroke_round_rect(avatar.inset(0.5), 11.0, 1.0, theme.border);
     let title_x = avatar.right() + 12.0;
     let tools_w = (w * 0.32).clamp(140.0, 270.0) + 10.0 + 34.0 + 20.0;
     let title_w = (rect.right() - tools_w - title_x - 12.0).max(60.0);
@@ -692,7 +784,8 @@ pub fn draw(ui: &mut Ui, app: &mut App, full: Rect) {
     }
 
     let foot_confirm = form.dirty && form.confirm_discard;
-    let foot_h = 57.0 + if foot_confirm { 44.0 } else { 0.0 };
+    // `.gs-foot` : padding 11 px, boutons `.btn` hauts de 38 px.
+    let foot_h = 61.0 + if foot_confirm { 41.0 } else { 0.0 };
     let body_top = head_rect.bottom();
     let body_rect = Rect::new(
         rect.x,
@@ -703,8 +796,10 @@ pub fn draw(ui: &mut Ui, app: &mut App, full: Rect) {
 
     // Colonne de navigation.
     let nav_rect = Rect::new(body_rect.x, body_rect.y, NAV_W, body_rect.h);
-    ui.canvas
-        .fill_rect(nav_rect, theme.bg.mix(theme.panel, 0.25));
+    ui.canvas.fill_rect(
+        nav_rect,
+        theme.panel.mix(Color::rgb(6, 11, 18), 0.14),
+    );
     ui.canvas.fill_rect(
         Rect::new(nav_rect.right() - 1.0, nav_rect.y, 1.0, nav_rect.h),
         theme.border,
@@ -718,19 +813,22 @@ pub fn draw(ui: &mut Ui, app: &mut App, full: Rect) {
     let panel_clip = push_clip_round(ui, body_rect, 0.0);
 
     let needle = norm_search(form.search.trim());
-    let counts: Vec<usize> = GameSettingsTab::ALL
+    let tabs_inner_w = (content_rect.w - 40.0).max(10.0);
+    // Même règle que `filter()` Tauri : un onglet est disponible s'il reste
+    // au moins une carte ou un élément visible avec la recherche en cours.
+    let matches: Vec<bool> = GameSettingsTab::ALL
         .iter()
-        .map(|tab| tab_match_count(&form, &ctx, *tab, &needle))
+        .map(|tab| tab_has_content(ui, &form, &ctx, *tab, tabs_inner_w, &needle))
         .collect();
-    let total_matches: usize = counts.iter().sum();
+    let any_match = matches.iter().any(|found| *found);
     // Recherche : bascule sur le premier onglet qui contient un résultat.
     if !needle.is_empty() {
         let current_index = GameSettingsTab::ALL
             .iter()
             .position(|tab| *tab == form.tab)
             .unwrap_or(0);
-        if counts[current_index] == 0
-            && let Some((index, _)) = counts.iter().enumerate().find(|(_, count)| **count > 0)
+        if !matches[current_index]
+            && let Some((index, _)) = matches.iter().enumerate().find(|(_, found)| **found)
             && let Some(tab) = GameSettingsTab::ALL.get(index).copied()
         {
             form.tab = tab;
@@ -744,16 +842,13 @@ pub fn draw(ui: &mut Ui, app: &mut App, full: Rect) {
     for (index, tab) in GameSettingsTab::ALL.into_iter().enumerate() {
         let button = Rect::new(nav_rect.x + 11.0, nav_y, NAV_W - 22.0, 38.0);
         let active = tab == form.tab;
-        let empty = !needle.is_empty() && counts[index] == 0;
+        let empty = !needle.is_empty() && !matches[index];
         let hovered = ui.hovered(button) && !empty;
         if active {
             ui.canvas.fill_round_rect(
                 button,
                 9.0,
-                theme
-                    .accent
-                    .mix(surface2(&theme), 0.86)
-                    .mix(theme.accent, 0.14),
+                theme.accent.mix(theme.surface, 0.86),
             );
             ui.canvas
                 .stroke_round_rect(button, 9.0, 1.0, theme.accent.mix(theme.border, 0.62));
@@ -801,7 +896,7 @@ pub fn draw(ui: &mut Ui, app: &mut App, full: Rect) {
     let content_pad_x = 20.0;
     let inner_x = content_rect.x + content_pad_x;
     let inner_w = content_rect.w - content_pad_x * 2.0;
-    let tab_content_h = if !needle.is_empty() && total_matches == 0 {
+    let tab_content_h = if !needle.is_empty() && !any_match {
         132.0
     } else {
         tab_height(ui, &form, &ctx, form.tab, inner_w, &needle)
@@ -815,7 +910,7 @@ pub fn draw(ui: &mut Ui, app: &mut App, full: Rect) {
     );
     let content_top = top_y + 18.0;
     let bottom_y;
-    if !needle.is_empty() && total_matches == 0 {
+    if !needle.is_empty() && !any_match {
         ui.text_mid(
             Rect::new(inner_x, content_top + 24.0, inner_w, 30.0),
             tr("gs.noMatch"),
@@ -945,8 +1040,8 @@ pub fn draw(ui: &mut Ui, app: &mut App, full: Rect) {
             Weight::Regular,
             theme.text,
         );
-        let discard_rect = Rect::new(row.right() - discard_w, row.y, discard_w, 30.0);
-        let keep_rect = Rect::new(discard_rect.x - 8.0 - keep_w, row.y, keep_w, 30.0);
+        let discard_rect = Rect::new(row.right() - discard_w, row.y, discard_w, 31.0);
+        let keep_rect = Rect::new(discard_rect.x - 8.0 - keep_w, row.y, keep_w, 31.0);
         if ui.button_enabled(
             "gs.confirm.discard",
             discard_rect,
@@ -965,11 +1060,11 @@ pub fn draw(ui: &mut Ui, app: &mut App, full: Rect) {
         ) {
             actions.push(Act::Keep);
         }
-        fy += 44.0;
+        fy += 41.0;
     }
     if form.dirty {
         ui.text_ellipsis(
-            Rect::new(rect.x + 20.0, fy, 260.0, 34.0),
+            Rect::new(rect.x + 20.0, fy, 300.0, 38.0),
             0.0,
             tr("gs.unsaved"),
             11.5,
@@ -981,8 +1076,8 @@ pub fn draw(ui: &mut Ui, app: &mut App, full: Rect) {
     let cancel_label = tr("add.cancel");
     let save_w = btn_w(ui, save_label);
     let cancel_w = btn_w(ui, cancel_label);
-    let save_rect = Rect::new(rect.right() - 20.0 - save_w, fy, save_w, 34.0);
-    let cancel_rect = Rect::new(save_rect.x - 8.0 - cancel_w, fy, cancel_w, 34.0);
+    let save_rect = Rect::new(rect.right() - 20.0 - save_w, fy, save_w, 38.0);
+    let cancel_rect = Rect::new(save_rect.x - 8.0 - cancel_w, fy, cancel_w, 38.0);
     if ui.button_enabled("gs.save", save_rect, save_label, ButtonStyle::Light, true) {
         actions.push(Act::Save);
     }
@@ -1109,124 +1204,34 @@ fn run_action(app: &mut App, action: Act) {
 // Recherche : nombre d'éléments visibles par onglet
 // ---------------------------------------------------------------------------
 
-fn tab_match_count(form: &EditGameForm, ctx: &Ctx, tab: GameSettingsTab, needle: &str) -> usize {
+/// Vrai si l'onglet contient au moins une carte ou un élément visible avec la
+/// recherche en cours. Repose sur les mêmes prédicats que le dessin, comme le
+/// filtre Tauri qui interroge les éléments réellement rendus.
+fn tab_has_content(
+    ui: &Ui,
+    form: &EditGameForm,
+    ctx: &Ctx,
+    tab: GameSettingsTab,
+    w: f32,
+    needle: &str,
+) -> bool {
     if needle.is_empty() {
-        return 1;
+        return true;
     }
-    let mut items: Vec<String> = Vec::new();
     match tab {
         GameSettingsTab::Compatibility => {
-            items.push(format!(
-                "proton version runtime compatibility {}",
-                form.proton_label(&ctx.runtimes)
-            ));
-            items.push("prefix prefix path wine proton folder".to_string());
-            items.push("anticheat battle eye easy anti cheat battleye eac".to_string());
-            items.push("umu enable compatibility umu gameid compatibility launcher".to_string());
-            for (_, _, search) in COMPAT_PERF_TILES {
-                items.push(search.to_string());
-            }
-            for (_, _, search) in COMPAT_SYNC_TILES {
-                items.push(search.to_string());
-            }
-            for variable in form.env.iter() {
-                if variable
-                    .name
-                    .eq_ignore_ascii_case(config::DLL_OVERRIDES_VAR)
-                {
-                    continue;
-                }
-                items.push(format!("variable {} {}", variable.name, variable.value));
-            }
-            if form.env.is_empty() {
-                items.push(format!(
-                    "{} {} {}",
-                    tr("x.env"),
-                    tr("gs.envHint"),
-                    tr("x.noEnv")
-                ));
-            }
+            compat_card_body_h(form, ctx, needle) > 0.0
+                || env_card_h(ui, form, w, needle).is_some()
+                || compat_perf_card_h(ui, form, w, needle).is_some()
+                || compat_sync_card_h(ui, form, w, needle).is_some()
         }
-        GameSettingsTab::Graphics => {
-            items.push("gamescope enable display composer".to_string());
-            items.push("quick presets deck 40 hz 90 hdr vrr".to_string());
-            items.push("hdr gamescope".to_string());
-            items.push("vrr adaptive sync gamescope".to_string());
-            items.push("fsr upscaling gamescope".to_string());
-        }
-        GameSettingsTab::MangoHud => {
-            items.push("mangohud enable overlay mesure fps".to_string());
-            items.push("mangohud preset minimal detailed performance".to_string());
-            for search in [
-                "mangohud position emplacement",
-                "mangohud font size police",
-                "mangohud background alpha opacite",
-                "mangohud toggle key raccourci",
-                "mangohud fps limit",
-                "mangohud couleur fps color",
-            ] {
-                items.push(search.to_string());
-            }
-            for (index, key) in crate::app::MANGO_FLAG_KEYS.iter().enumerate() {
-                items.push(format!(
-                    "mangohud {} {}",
-                    key,
-                    tr(MANGO_TOGGLE_LABELS[index])
-                ));
-            }
-            items.push("mangohud config preview".to_string());
-        }
-        GameSettingsTab::Launch => {
-            items.push("name game title".to_string());
-            items.push("exe executable binary path".to_string());
-            items.push("arguments args command line".to_string());
-            items.push("wrapper command steam %command%".to_string());
-            items.push("pre launch script setxkbmap keyboard".to_string());
-            items.push("keyboard qwerty azerty setxkbmap".to_string());
-        }
-        GameSettingsTab::Saves => {
-            items.push(format!(
-                "{}{}{}",
-                tr("saves.title"),
-                tr("gs.savesLocalHint"),
-                tr("gs.savesRoot")
-            ));
-            items.push(format!(
-                "{}{}",
-                tr("gs.savesCloudTitle"),
-                tr("gs.savesCloudHint")
-            ));
-        }
-        GameSettingsTab::Data => {
-            for prompt in [
-                "Steam AppID steam_app_id metadata identifier search",
-                "SteamGridDB ID sgdb_id metadata identifier search",
-                "RAWG ID rawg_id metadata identifier search",
-                "IGDB ID igdb_id metadata identifier search",
-            ] {
-                items.push(prompt.to_string());
-            }
-            for tab_id in DetailTab::ALL {
-                items.push(tr(crate::app::detail_tab_label_key(tab_id)).to_string());
-            }
-            items.push("thunderstore mods source".to_string());
-            items.push("gamebanana mods source id".to_string());
-            items.push("nexus mods source".to_string());
-        }
-        GameSettingsTab::Dll => {
-            items.push("dll folder scan source".to_string());
-            if let Some(rows) = form.dlls.as_ref().and_then(|result| result.as_ref().ok()) {
-                for row in rows {
-                    items.push(format!("dll {} {}", row.name, row.relative));
-                }
-            }
-            for item in &form.dll_overrides {
-                items.push(format!("dll {} native builtin", item.name));
-            }
-            items.push("dll add override".to_string());
-        }
+        GameSettingsTab::Graphics => tab_graphics_h(ui, form, w, needle) > 0.0,
+        GameSettingsTab::MangoHud => tab_mangohud_h(ui, form, w, needle) > 0.0,
+        GameSettingsTab::Launch => tab_launch_h(ui, form, w, needle) > 0.0,
+        GameSettingsTab::Saves => tab_saves_h(ui, form, ctx, w, needle) > 0.0,
+        GameSettingsTab::Data => tab_data_h(ui, form, w, needle) > 0.0,
+        GameSettingsTab::Dll => tab_dll_h(ui, form, w, needle) > 0.0,
     }
-    items.iter().filter(|text| vis(needle, text)).count()
 }
 
 // ---------------------------------------------------------------------------
@@ -1258,37 +1263,118 @@ const COMPAT_SYNC_TILES: [(&str, &str, &str); 3] = [
     ("launch.wine_sync.ntsync", "NTSYNC", "wine sync ntsync"),
 ];
 
-fn compat_perf_visible(needle: &str) -> Vec<usize> {
+/// Texte « Activé » / « Désactivé » affiché par les interrupteurs Tauri ;
+/// il fait partie du `textContent` interrogé par la recherche.
+fn switch_state(on: bool) -> String {
+    if on {
+        tr("gs.on").to_string()
+    } else {
+        tr("gs.off").to_string()
+    }
+}
+
+fn compat_proton_haystack(form: &EditGameForm, ctx: &Ctx) -> String {
+    let mut text = format!(
+        "proton version runtime compatibility {} {} {} {}",
+        form.proton_label(&ctx.runtimes),
+        tr("gs.protonVersion"),
+        tr("gs.compatInfo"),
+        tr("gs.protonAuto")
+    );
+    text.push_str(tr("launch.native"));
+    for runtime in &ctx.runtimes {
+        let version = runtime.version.as_deref().map(str::trim).unwrap_or("");
+        if version.is_empty() {
+            text.push_str(&format!(" {} ", runtime.name));
+        } else {
+            text.push_str(&format!(" {} · {} ", runtime.name, version));
+        }
+    }
+    text
+}
+
+fn compat_prefix_haystack() -> String {
+    format!(
+        "{} {} {}",
+        COMPAT_SEARCH[1],
+        tr("gs.prefixPath"),
+        tr("launch.automatic")
+    )
+}
+
+fn compat_anticheat_haystack() -> String {
+    let mut text = format!("{} {}", COMPAT_SEARCH[2], tr("launch.anticheat"));
+    for (_, label) in anticheat_options() {
+        text.push(' ');
+        text.push_str(&label);
+    }
+    text
+}
+
+fn compat_umu_haystack(form: &EditGameForm) -> String {
+    format!(
+        "{} {} {} {}",
+        COMPAT_SEARCH[3],
+        tr("gs.umuCompat"),
+        tr("gs.enableUmu"),
+        switch_state(form.umu)
+    )
+}
+
+pub(crate) fn compat_perf_visible(form: &EditGameForm, needle: &str) -> Vec<usize> {
+    let states = [form.gamemode, form.prime, form.proton_log];
     COMPAT_PERF_TILES
         .iter()
         .enumerate()
-        .filter(|(_, (_, _, search))| vis(needle, search))
+        .filter(|(index, (_, label, search))| {
+            let sub = if *index == 1 { tr("gs.primeHint") } else { "" };
+            vis(needle, search)
+                || vis(needle, label)
+                || vis(needle, &sub.to_string())
+                || vis(needle, &switch_state(states[*index]))
+        })
         .map(|(index, _)| index)
         .collect()
 }
 
-fn compat_sync_visible(needle: &str) -> Vec<usize> {
+pub(crate) fn compat_sync_visible(form: &EditGameForm, needle: &str) -> Vec<usize> {
+    let states = [
+        form.wine_sync.esync,
+        form.wine_sync.fsync,
+        form.wine_sync.ntsync,
+    ];
+    let subs = [
+        tr("gs.syncEsyncHint"),
+        tr("gs.syncFsyncHint"),
+        tr("gs.syncNtsyncHint"),
+    ];
     COMPAT_SYNC_TILES
         .iter()
         .enumerate()
-        .filter(|(_, (_, _, search))| vis(needle, search))
+        .filter(|(index, (_, label, search))| {
+            vis(needle, search)
+                || vis(needle, label)
+                || vis(needle, subs[*index])
+                || vis(needle, &switch_state(states[*index]))
+        })
         .map(|(index, _)| index)
         .collect()
 }
 
-fn compat_perf_card_h(ui: &Ui, w: f32, needle: &str) -> Option<f32> {
-    let visible = compat_perf_visible(needle);
+fn compat_perf_card_h(ui: &Ui, form: &EditGameForm, w: f32, needle: &str) -> Option<f32> {
+    let visible = compat_perf_visible(form, needle);
     if visible.is_empty() {
         return None;
     }
     let inner = w - CARD_PAD_X * 2.0;
-    let rows = visible.len().div_ceil(3) as f32;
+    // `.gs-tile-grid` : quatre colonnes (la synchronisation a sa grille à 3).
+    let rows = visible.len().div_ceil(4) as f32;
     let grid_h = rows * TILE_H + (rows - 1.0) * 9.0;
     Some(CARD_PAD_Y * 2.0 + head_h(ui, "", inner) + grid_h)
 }
 
-fn compat_sync_card_h(ui: &Ui, w: f32, needle: &str) -> Option<f32> {
-    let visible = compat_sync_visible(needle);
+fn compat_sync_card_h(ui: &Ui, form: &EditGameForm, w: f32, needle: &str) -> Option<f32> {
+    let visible = compat_sync_visible(form, needle);
     if visible.is_empty() {
         return None;
     }
@@ -1344,13 +1430,10 @@ fn env_total_rows(form: &EditGameForm) -> usize {
 
 fn compat_card_body_h(form: &EditGameForm, ctx: &Ctx, needle: &str) -> f32 {
     let searches = [
-        format!(
-            "proton version runtime compatibility {}",
-            form.proton_label(&ctx.runtimes)
-        ),
-        COMPAT_SEARCH[1].to_string(),
-        COMPAT_SEARCH[2].to_string(),
-        COMPAT_SEARCH[3].to_string(),
+        compat_proton_haystack(form, ctx),
+        compat_prefix_haystack(),
+        compat_anticheat_haystack(),
+        compat_umu_haystack(form),
     ];
     let mut h = 0.0;
     let mut count = 0;
@@ -1371,11 +1454,13 @@ fn env_card_h(ui: &Ui, form: &EditGameForm, w: f32, needle: &str) -> Option<f32>
     let rows = env_visible_rows(form, needle);
     let show = if total == 0 {
         let hay = format!(
-            "{} {} {} {}",
+            "{} {} {} {} {} {}",
             tr("x.env"),
             tr("gs.envHint"),
             compat_env_hint(form),
-            tr("x.noEnv")
+            tr("x.noEnv"),
+            tr("x.useDefault"),
+            tr("x.addVar")
         );
         vis(needle, &hay) || needle.is_empty()
     } else {
@@ -1409,13 +1494,13 @@ fn tab_compatibility_h(ui: &Ui, form: &EditGameForm, ctx: &Ctx, w: f32, needle: 
         }
         total += h;
     }
-    if let Some(h) = compat_perf_card_h(ui, w, needle) {
+    if let Some(h) = compat_perf_card_h(ui, form, w, needle) {
         if total > 0.0 {
             total += CARD_GAP;
         }
         total += h;
     }
-    if let Some(h) = compat_sync_card_h(ui, w, needle) {
+    if let Some(h) = compat_sync_card_h(ui, form, w, needle) {
         if total > 0.0 {
             total += CARD_GAP;
         }
@@ -1458,10 +1543,7 @@ fn draw_compatibility(
             *cy += h;
             value
         };
-        let proton_search = format!(
-            "proton version runtime compatibility {}",
-            form.proton_label(&ctx.runtimes)
-        );
+        let proton_search = compat_proton_haystack(form, ctx);
         if vis(needle, &proton_search) {
             let fy = field(&mut cy, &mut first, FIELD_H);
             let reset = Some(("proton", form.has_default("proton")));
@@ -1539,7 +1621,7 @@ fn draw_compatibility(
                 actions.push(Act::OpenCompat);
             }
         }
-        if vis(needle, COMPAT_SEARCH[1]) {
+        if vis(needle, &compat_prefix_haystack()) {
             let fy = field(&mut cy, &mut first, FIELD_H);
             let reset = Some(("prefix", form.has_default("prefix")));
             if gs_label(ui, inner_x, fy, inner_w, tr("gs.prefixPath"), reset) {
@@ -1563,7 +1645,7 @@ fn draw_compatibility(
             if gs_icon_btn(ui, "gs.prefix.open", open_rect, Icon::External, true) {
                 actions.push(Act::OpenPrefix);
             }
-            let auto_rect = Rect::new(open_rect.right() + 8.0, fy + INPUT_OFF + 1.0, auto_w, 34.0);
+            let auto_rect = Rect::new(open_rect.right() + 8.0, fy + INPUT_OFF + 2.5, auto_w, 31.0);
             if ui.button_enabled(
                 "gs.prefix.auto",
                 auto_rect,
@@ -1574,7 +1656,7 @@ fn draw_compatibility(
                 form.prefix.clear();
             }
         }
-        if vis(needle, COMPAT_SEARCH[2]) {
+        if vis(needle, &compat_anticheat_haystack()) {
             let fy = field(&mut cy, &mut first, FIELD_H);
             let reset = Some(("anticheat", form.has_default("anticheat")));
             if gs_label(ui, inner_x, fy, inner_w, tr("launch.anticheat"), reset) {
@@ -1590,20 +1672,41 @@ fn draw_compatibility(
                 form.anticheat = anticheat_from_key(&picked);
             }
         }
-        if vis(needle, COMPAT_SEARCH[3]) {
+        if vis(needle, &compat_umu_haystack(form)) {
             let fy = field(&mut cy, &mut first, FIELD_H);
             gs_label(ui, inner_x, fy, inner_w, tr("gs.umuCompat"), None);
-            let switch_rect = Rect::new(inner_x, fy + INPUT_OFF + 7.0, 102.0, 22.0);
+            let umu_label = tr("gs.enableUmu");
+            let label_w = ui.measure(umu_label, 13.0, Weight::Medium);
+            let row_w = 36.0 + 9.0 + 52.0 + 9.0 + label_w;
+            let switch_rect = Rect::new(inner_x, fy + INPUT_OFF + 7.0, row_w, 22.0);
             let clicked = ui.click_region("gs.umu", switch_rect);
             if clicked {
                 form.umu = !form.umu;
             }
             gs_switch_visual(ui, inner_x, fy + INPUT_OFF + 8.0, form.umu);
-            switch_em(ui, inner_x, fy + INPUT_OFF + 7.0, form.umu);
-            let id_x = inner_x + 110.0;
+            let em_end = switch_em(ui, inner_x, fy + INPUT_OFF + 7.0, form.umu);
+            ui.text_ellipsis(
+                Rect::new(
+                    em_end + 9.0,
+                    fy + INPUT_OFF + 8.0,
+                    label_w + 2.0,
+                    20.0,
+                ),
+                0.0,
+                umu_label,
+                13.0,
+                Weight::Medium,
+                theme.text,
+            );
+            let id_x = inner_x + row_w + 8.0;
             ui.field(
                 "gs.umuGameId",
-                Rect::new(id_x, fy + INPUT_OFF, (inner_w - 110.0).max(80.0), INPUT_H),
+                Rect::new(
+                    id_x,
+                    fy + INPUT_OFF,
+                    (inner_w - row_w - 8.0).max(80.0),
+                    INPUT_H,
+                ),
                 &mut form.umu_game_id,
                 "umu GAMEID",
             );
@@ -1703,15 +1806,15 @@ fn draw_compat_perf(
     w: f32,
     needle: &str,
 ) -> Option<f32> {
-    let card_h = compat_perf_card_h(ui, w, needle)?;
+    let card_h = compat_perf_card_h(ui, form, w, needle)?;
     let inner_x = x + CARD_PAD_X;
     let inner_w = w - CARD_PAD_X * 2.0;
     card_bg(ui, Rect::new(x, y, w, card_h));
     let mut cy = y + CARD_PAD_Y;
     cy += draw_head(ui, inner_x, cy, inner_w, tr("gs.performanceTitle"), "");
     let gap = 9.0;
-    let col_w = (inner_w - gap * 2.0) / 3.0;
-    for (position, index) in compat_perf_visible(needle).iter().copied().enumerate() {
+    let col_w = (inner_w - gap * 3.0) / 4.0;
+    for (position, index) in compat_perf_visible(form, needle).iter().copied().enumerate() {
         let (path, label, _) = COMPAT_PERF_TILES[index];
         let icon = match index {
             0 => Icon::Zap,
@@ -1725,8 +1828,8 @@ fn draw_compat_perf(
             _ => form.proton_log,
         };
         let reset = Some((path, form.has_default(path)));
-        let col = position % 3;
-        let row = position / 3;
+        let col = position % 4;
+        let row = position / 4;
         let rect = Rect::new(
             inner_x + col as f32 * (col_w + gap),
             cy + row as f32 * (TILE_H + gap),
@@ -1764,7 +1867,7 @@ fn draw_compat_sync(
     w: f32,
     needle: &str,
 ) -> Option<f32> {
-    let card_h = compat_sync_card_h(ui, w, needle)?;
+    let card_h = compat_sync_card_h(ui, form, w, needle)?;
     let theme = ui.theme.clone();
     let inner_x = x + CARD_PAD_X;
     let inner_w = w - CARD_PAD_X * 2.0;
@@ -1784,7 +1887,7 @@ fn draw_compat_sync(
     cy += 24.0;
     let gap = 9.0;
     let col_w = (inner_w - gap * 2.0) / 3.0;
-    let visible = compat_sync_visible(needle);
+    let visible = compat_sync_visible(form, needle);
     let rows = visible.len().div_ceil(3) as f32;
     let grid_h = rows * TILE_H + (rows - 1.0) * gap;
     for (position, index) in visible.iter().copied().enumerate() {
@@ -1849,45 +1952,57 @@ const GRAPHICS_HDR: &str = "hdr gamescope";
 const GRAPHICS_VRR: &str = "vrr adaptive sync gamescope";
 const GRAPHICS_FSR: &str = "fsr upscaling gamescope";
 
-fn graphics_body_h(needle: &str) -> f32 {
+/// Visibilité des éléments filtrables de l'onglet Graphiques, avec le même
+/// texte que le `textContent` Tauri (libellés, état des interrupteurs).
+fn graphics_visibility(form: &EditGameForm, needle: &str) -> (bool, bool, [bool; 3]) {
+    let toggle = vis(needle, GRAPHICS_TOGGLE)
+        || vis(needle, tr("gs.enableGamescope"))
+        || vis(needle, &switch_state(form.gamescope));
+    let presets = vis(needle, GRAPHICS_PRESETS)
+        || vis(needle, tr("gs.quickPresets"))
+        || ["Deck 1280×800", "40 Hz", "90 Hz", "HDR", "VRR"]
+            .iter()
+            .any(|label| vis(needle, label));
+    let hdr = vis(needle, GRAPHICS_HDR)
+        || vis(needle, "HDR")
+        || vis(needle, &switch_state(form.gamescope_hdr));
+    let vrr = vis(needle, GRAPHICS_VRR)
+        || vis(needle, "VRR")
+        || vis(needle, &switch_state(form.gamescope_vrr));
+    let fsr = vis(needle, GRAPHICS_FSR)
+        || vis(needle, "FSR")
+        || vis(needle, &switch_state(form.gamescope_fsr));
+    (toggle, presets, [hdr, vrr, fsr])
+}
+
+fn graphics_body_h(form: &EditGameForm, needle: &str) -> f32 {
+    let (show_toggle, show_presets, toggles) = graphics_visibility(form, needle);
+    if !show_toggle && !show_presets && !toggles.iter().any(|visible| *visible) {
+        return 0.0;
+    }
+    // La grille de résolution n'est pas un élément filtrable dans Tauri : elle
+    // reste toujours affichée dès que la carte Graphiques est visible.
     let mut h = 0.0;
-    let mut count = 0;
-    let mut add = |visible: bool, value: f32, gap: f32| {
-        if visible {
-            if count > 0 {
-                h += gap;
-            }
-            h += value;
-            count += 1;
-        }
-    };
-    add(vis(needle, GRAPHICS_TOGGLE), 22.0, 0.0);
-    add(
-        vis(
-            needle,
-            &format!(
-                "{} {} {} {}",
-                GRAPHICS_TOGGLE,
-                tr("gs.gamescope"),
-                tr("gs.width"),
-                tr("gs.height")
-            ),
-        ),
-        56.0,
-        14.0,
-    );
-    add(vis(needle, GRAPHICS_PRESETS), 15.0 + 6.0 + SMALL_H, 14.0);
-    add(
-        vis(needle, GRAPHICS_HDR) || vis(needle, GRAPHICS_VRR) || vis(needle, GRAPHICS_FSR),
-        22.0,
-        14.0,
-    );
+    let mut first = true;
+    if show_toggle {
+        h += 22.0;
+        first = false;
+    }
+    h += if first { 2.0 } else { 14.0 } + 56.0;
+    first = false;
+    let _ = first;
+    if show_presets {
+        h += 14.0 + 15.0 + 6.0 + SMALL_H;
+    }
+    if toggles.iter().any(|visible| *visible) {
+        h += 14.0 + 22.0;
+    }
     h
 }
 
-fn tab_graphics_h(ui: &Ui, w: f32, needle: &str) -> f32 {
+fn tab_graphics_h(ui: &Ui, form: &EditGameForm, w: f32, needle: &str) -> f32 {
     let inner = w - CARD_PAD_X * 2.0;
-    let body = graphics_body_h(needle);
+    let body = graphics_body_h(form, needle);
     if body <= 0.0 {
         return 0.0;
     }
@@ -1908,15 +2023,16 @@ fn draw_graphics(
     let theme = ui.theme.clone();
     let inner_x = x + CARD_PAD_X;
     let inner_w = w - CARD_PAD_X * 2.0;
-    let body = graphics_body_h(needle);
+    let body = graphics_body_h(form, needle);
     if body <= 0.0 {
         return top;
     }
+    let (show_toggle, show_presets, toggle_flags) = graphics_visibility(form, needle);
     let head = head_h(ui, "", inner_w);
     let card_h = CARD_PAD_Y * 2.0 + head + body;
     card_bg(ui, Rect::new(x, top, w, card_h));
     let mut y = top + CARD_PAD_Y;
-    y += draw_head(ui, inner_x, y, inner_w, tr("gs.graphicsCard"), "");
+    y += draw_head(ui, inner_x, y, inner_w, tr("gs.gamescopeCard"), "");
     let mut first = true;
     let place = |y: &mut f32, first: &mut bool, h: f32, gap: f32| -> f32 {
         if !*first {
@@ -1927,7 +2043,7 @@ fn draw_graphics(
         *y += h;
         at
     };
-    if vis(needle, GRAPHICS_TOGGLE) {
+    if show_toggle {
         let py = place(&mut y, &mut first, 22.0, 0.0);
         let reset = Some(("launch.gamescope", form.has_default("launch.gamescope")));
         if let Some(path) = gs_inline_switch(
@@ -1943,16 +2059,17 @@ fn draw_graphics(
             form.apply_default(&path);
         }
     }
-    let res_search = format!(
-        "{} {} {} {}",
-        GRAPHICS_TOGGLE,
-        tr("gs.gamescope"),
-        tr("gs.width"),
-        tr("gs.height")
-    );
     let gamescope = form.gamescope;
-    if vis(needle, &res_search) {
-        let py = place(&mut y, &mut first, 56.0, 14.0);
+    {
+        // Bloc résolution toujours visible avec la carte, comme `.gs-res`.
+        let py = if first {
+            first = false;
+            let at = y + 2.0;
+            y = at + 56.0;
+            at
+        } else {
+            place(&mut y, &mut first, 56.0, 14.0)
+        };
         let dim = !gamescope;
         let gap = 8.0;
         let lock_w = 36.0;
@@ -1981,7 +2098,7 @@ fn draw_graphics(
             } else {
                 theme.text_faint
             };
-            let has_reset = form.has_default(path) && !dim;
+            let has_reset = form.has_default(path);
             let max_w = if has_reset { (w0 - 22.0).max(10.0) } else { w0 };
             ui.text_ellipsis(
                 Rect::new(x0, y0, max_w, 15.0),
@@ -1991,8 +2108,28 @@ fn draw_graphics(
                 Weight::Medium,
                 color,
             );
-            if has_reset && reset_dot(ui, &format!("gs.reset.{path}"), x0 + w0 - 18.0, y0 - 1.5) {
-                form.apply_default(path);
+            if has_reset {
+                let rr = Rect::new(x0 + w0 - 18.0, y0 - 1.5, 18.0, 18.0);
+                let hovered = !dim && ui.hovered(rr);
+                if hovered {
+                    ui.canvas.fill_round_rect(rr, 9.0, theme.surface_hover);
+                    ui.canvas.stroke_round_rect(rr, 9.0, 1.0, theme.border);
+                }
+                draw_icon(
+                    &mut ui.canvas,
+                    Icon::Refresh,
+                    Rect::new(rr.x + 3.5, rr.y + 3.5, 11.0, 11.0),
+                    if dim {
+                        theme.text_faint.opacity(0.5)
+                    } else if hovered {
+                        theme.accent
+                    } else {
+                        theme.text_faint
+                    },
+                );
+                if !dim && ui.click_region(&format!("gs.reset.{path}"), rr) {
+                    form.apply_default(path);
+                }
             }
         };
         small_label(
@@ -2025,9 +2162,16 @@ fn draw_graphics(
         } else {
             theme.text_faint
         };
-        ui.canvas.fill_round_rect(lock_rect, 8.0, surface2(&theme));
+        if gamescope {
+            ui.canvas.fill_round_rect(lock_rect, 8.0, surface2(&theme));
+        } else {
+            ui.canvas
+                .fill_round_rect(lock_rect, 8.0, surface2(&theme).opacity(0.55));
+        }
         let lock_hovered = gamescope && ui.hovered(lock_rect);
-        let lock_border = if form.ratio_locked && gamescope {
+        let lock_border = if !gamescope {
+            theme.border.opacity(0.55)
+        } else if form.ratio_locked {
             theme.accent
         } else if lock_hovered {
             theme.text_faint
@@ -2093,7 +2237,7 @@ fn draw_graphics(
             !dim,
         );
     }
-    if vis(needle, GRAPHICS_PRESETS) {
+    if show_presets {
         let py = place(&mut y, &mut first, 15.0 + 6.0 + SMALL_H, 14.0);
         ui.text(
             tr("gs.quickPresets"),
@@ -2126,8 +2270,7 @@ fn draw_graphics(
             px += width + 6.0;
         }
     }
-    let toggles_visible =
-        vis(needle, GRAPHICS_HDR) || vis(needle, GRAPHICS_VRR) || vis(needle, GRAPHICS_FSR);
+    let toggles_visible = toggle_flags.iter().any(|visible| *visible);
     if toggles_visible {
         let py = place(&mut y, &mut first, 22.0, 14.0);
         ui.canvas.fill_rect(
@@ -2135,13 +2278,13 @@ fn draw_graphics(
             theme.border.mix(theme.panel, 0.3),
         );
         let mut tx = inner_x;
-        let toggles: [(&str, &str, &str, bool); 3] = [
-            ("gs.hdr", "HDR", GRAPHICS_HDR, form.gamescope_hdr),
-            ("gs.vrr", "VRR", GRAPHICS_VRR, form.gamescope_vrr),
-            ("gs.fsr", "FSR", GRAPHICS_FSR, form.gamescope_fsr),
+        let toggles: [(&str, &str, bool); 3] = [
+            ("gs.hdr", "HDR", toggle_flags[0]),
+            ("gs.vrr", "VRR", toggle_flags[1]),
+            ("gs.fsr", "FSR", toggle_flags[2]),
         ];
-        for (id, label, search, _) in toggles {
-            if !vis(needle, search) {
+        for (id, label, visible) in toggles {
+            if !visible {
                 continue;
             }
             let reset_path = match id {
@@ -2149,17 +2292,23 @@ fn draw_graphics(
                 "gs.vrr" => "launch.gamescope_vrr",
                 _ => "launch.gamescope_fsr",
             };
-            let has_reset = form.has_default(reset_path) && gamescope;
-            let row_w = 102.0
-                + 9.0
-                + ui.measure(label, 13.0, Weight::Medium)
-                + if has_reset { 8.0 + 18.0 } else { 0.0 };
-            let row = Rect::new(tx, py, row_w, 22.0);
+            let has_reset = form.has_default(reset_path);
             let value = match id {
                 "gs.hdr" => &mut form.gamescope_hdr,
                 "gs.vrr" => &mut form.gamescope_vrr,
                 _ => &mut form.gamescope_fsr,
             };
+            let row_w = 36.0
+                + 9.0
+                + ui.measure(
+                    if *value { tr("gs.on") } else { tr("gs.off") },
+                    10.5,
+                    Weight::Medium,
+                )
+                + 9.0
+                + ui.measure(label, 13.0, Weight::Medium)
+                + if has_reset { 8.0 + 18.0 } else { 0.0 };
+            let row = Rect::new(tx, py, row_w, 22.0);
             let clicked = gamescope && ui.click_region(id, row);
             if clicked {
                 *value = !*value;
@@ -2167,14 +2316,13 @@ fn draw_graphics(
             let color_fg = if gamescope {
                 theme.text
             } else {
-                theme.text.opacity(0.5)
+                theme.text.opacity(0.55)
             };
-            let track_on = if gamescope { *value } else { false };
-            // Dessine l'interrupteur (grisé hors gamescope).
-            gs_switch_visual_disabled(ui, tx, py + 1.0, track_on, gamescope);
+            // L'état coché reste visible, simplement grisé hors gamescope.
+            gs_switch_visual_disabled(ui, tx, py + 1.0, *value, gamescope);
             let em_label = if *value { tr("gs.on") } else { tr("gs.off") };
             let em_color = if !gamescope {
-                theme.text_faint.opacity(0.5)
+                theme.text_faint.opacity(0.55)
             } else if *value {
                 theme.accent.mix(theme.text, 0.25)
             } else {
@@ -2196,15 +2344,28 @@ fn draw_graphics(
                 Weight::Medium,
                 color_fg,
             );
-            if has_reset
-                && reset_dot(
-                    ui,
-                    &format!("gs.reset.{reset_path}"),
-                    tx + row_w - 18.0,
-                    py + 2.0,
-                )
-            {
-                form.apply_default(reset_path);
+            if has_reset {
+                let rr = Rect::new(tx + row_w - 18.0, py + 2.0, 18.0, 18.0);
+                let hovered = gamescope && ui.hovered(rr);
+                if hovered {
+                    ui.canvas.fill_round_rect(rr, 9.0, theme.surface_hover);
+                    ui.canvas.stroke_round_rect(rr, 9.0, 1.0, theme.border);
+                }
+                draw_icon(
+                    &mut ui.canvas,
+                    Icon::Refresh,
+                    Rect::new(rr.x + 3.5, rr.y + 3.5, 11.0, 11.0),
+                    if !gamescope {
+                        theme.text_faint.opacity(0.55)
+                    } else if hovered {
+                        theme.accent
+                    } else {
+                        theme.text_faint
+                    },
+                );
+                if gamescope && ui.click_region(&format!("gs.reset.{reset_path}"), rr) {
+                    form.apply_default(reset_path);
+                }
             }
             tx += row_w + 18.0;
         }
@@ -2220,16 +2381,27 @@ fn gs_switch_visual_disabled(ui: &mut Ui, x: f32, y: f32, on: bool, enabled: boo
     }
     let theme = ui.theme.clone();
     let track = Rect::new(x, y, 36.0, 20.0);
-    ui.canvas
-        .fill_round_rect(track, 10.0, surface2(&theme).opacity(0.5));
-    ui.canvas
-        .stroke_round_rect(track, 10.0, 1.0, theme.border.opacity(0.5));
-    ui.canvas.fill_circle(
-        track.x + 9.0,
-        track.center_y(),
-        7.0,
-        theme.text_faint.opacity(0.4),
-    );
+    if on {
+        ui.canvas
+            .fill_round_rect(track, 10.0, theme.accent.opacity(0.55));
+        ui.canvas.fill_circle(
+            track.right() - 9.0,
+            track.center_y(),
+            7.0,
+            theme.on_color(theme.accent).opacity(0.55),
+        );
+    } else {
+        ui.canvas
+            .fill_round_rect(track, 10.0, surface2(&theme).opacity(0.55));
+        ui.canvas
+            .stroke_round_rect(track, 10.0, 1.0, theme.border.opacity(0.55));
+        ui.canvas.fill_circle(
+            track.x + 9.0,
+            track.center_y(),
+            7.0,
+            theme.text_faint.opacity(0.45),
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -2277,6 +2449,53 @@ fn mangohud_fields() -> [(&'static str, &'static str, &'static str, &'static str
     ]
 }
 
+fn mango_enable_haystack(form: &EditGameForm) -> String {
+    format!(
+        "mangohud enable overlay mesure fps {} {}",
+        tr("gs.enableMangohud"),
+        switch_state(form.mangohud)
+    )
+}
+
+fn mango_presets_haystack() -> String {
+    format!(
+        "mangohud preset minimal detailed performance {} {} {} {}",
+        tr("edit.mangoPresets"),
+        tr("edit.mangoMinimal"),
+        tr("edit.mangoDetailed"),
+        tr("edit.mangoPerformance")
+    )
+}
+
+fn mango_field_visible(label_key: &str, search: &str, needle: &str) -> bool {
+    if vis(needle, search) || vis(needle, tr(label_key)) {
+        return true;
+    }
+    // Le `<select>` de position expose aussi toutes ses options au texte.
+    if label_key == "edit.mangoPosition" {
+        return MANGO_POSITION_KEYS
+            .iter()
+            .any(|key| vis(needle, tr(key)));
+    }
+    false
+}
+
+fn mango_toggle_haystack(form: &EditGameForm, index: usize) -> String {
+    format!(
+        "mangohud {} {} {}",
+        crate::app::MANGO_FLAG_KEYS[index],
+        tr(MANGO_TOGGLE_LABELS[index]),
+        switch_state(form.mangohud_options.flags[index])
+    )
+}
+
+fn mango_preview_haystack(form: &EditGameForm) -> String {
+    format!(
+        "mangohud config preview MANGOHUD_CONFIG {}",
+        form.mangohud_options.preview_text()
+    )
+}
+
 fn mangohud_body_h(ui: &Ui, form: &EditGameForm, w: f32, needle: &str) -> f32 {
     let mut h = 0.0;
     let mut count = 0;
@@ -2289,41 +2508,32 @@ fn mangohud_body_h(ui: &Ui, form: &EditGameForm, w: f32, needle: &str) -> f32 {
             count += 1;
         }
     };
-    add(vis(needle, "mangohud enable overlay mesure fps"), 22.0, 0.0);
+    add(vis(needle, &mango_enable_haystack(form)), 22.0, 0.0);
     add(
-        vis(needle, "mangohud preset minimal detailed performance"),
+        vis(needle, &mango_presets_haystack()),
         15.0 + 6.0 + SMALL_H,
         14.0,
     );
     let fields = mangohud_fields();
     let visible_fields = fields
         .iter()
-        .filter(|(_, _, search, _)| vis(needle, search))
+        .filter(|(_, label_key, search, _)| mango_field_visible(label_key, search, needle))
         .count();
     if visible_fields > 0 {
         let rows = visible_fields.div_ceil(3) as f32;
         add(true, rows * FIELD_H + (rows - 1.0) * 10.0, 14.0);
     }
     let visible_toggles = (0..crate::app::MANGO_TOGGLE_COUNT)
-        .filter(|index| {
-            vis(
-                needle,
-                &format!(
-                    "mangohud {} {}",
-                    crate::app::MANGO_FLAG_KEYS[*index],
-                    tr(MANGO_TOGGLE_LABELS[*index])
-                ),
-            )
-        })
+        .filter(|index| vis(needle, &mango_toggle_haystack(form, *index)))
         .count();
     if visible_toggles > 0 {
         let cols = 3.0;
         let rows = (visible_toggles as f32 / cols).ceil();
-        add(true, rows * TILE_H + (rows - 1.0) * 9.0, 14.0);
+        add(true, rows * MANGO_TILE_H + (rows - 1.0) * 9.0, 14.0);
     }
-    if vis(needle, "mangohud config preview") {
+    if vis(needle, &mango_preview_haystack(form)) {
         let preview = form.mangohud_options.preview_text();
-        let box_w = w - 30.0;
+        let box_w = (w - 22.0).max(20.0);
         let text_h = ui
             .text
             .paragraph_height(&preview, box_w, 11.0, Weight::Mono, 16.5);
@@ -2375,7 +2585,7 @@ fn draw_mangohud(
         *y += h;
         at
     };
-    if vis(needle, "mangohud enable overlay mesure fps") {
+    if vis(needle, &mango_enable_haystack(form)) {
         let py = place(&mut y, &mut first, 22.0, 0.0);
         let reset = Some(("launch.mangohud", form.has_default("launch.mangohud")));
         if let Some(path) = gs_inline_switch(
@@ -2391,7 +2601,7 @@ fn draw_mangohud(
             form.apply_default(&path);
         }
     }
-    if vis(needle, "mangohud preset minimal detailed performance") {
+    if vis(needle, &mango_presets_haystack()) {
         let py = place(&mut y, &mut first, 15.0 + 6.0 + SMALL_H, 14.0);
         ui.text(
             tr("edit.mangoPresets"),
@@ -2429,7 +2639,7 @@ fn draw_mangohud(
     let fields = mangohud_fields();
     let visible_fields: Vec<&(&str, &str, &str, &str)> = fields
         .iter()
-        .filter(|(_, _, search, _)| vis(needle, search))
+        .filter(|(_, label_key, search, _)| mango_field_visible(label_key, search, needle))
         .collect();
     if !visible_fields.is_empty() {
         let rows = visible_fields.len().div_ceil(3) as f32;
@@ -2480,20 +2690,11 @@ fn draw_mangohud(
     }
     // Grille des 20 interrupteurs (3 colonnes).
     let visible_toggles: Vec<usize> = (0..crate::app::MANGO_TOGGLE_COUNT)
-        .filter(|index| {
-            vis(
-                needle,
-                &format!(
-                    "mangohud {} {}",
-                    crate::app::MANGO_FLAG_KEYS[*index],
-                    tr(MANGO_TOGGLE_LABELS[*index])
-                ),
-            )
-        })
+        .filter(|index| vis(needle, &mango_toggle_haystack(form, *index)))
         .collect();
     if !visible_toggles.is_empty() {
         let rows = visible_toggles.len().div_ceil(3) as f32;
-        let grid_h = rows * TILE_H + (rows - 1.0) * 9.0;
+        let grid_h = rows * MANGO_TILE_H + (rows - 1.0) * 9.0;
         let py = place(&mut y, &mut first, grid_h, 14.0);
         let gap = 9.0;
         let col_w = (inner_w - gap * 2.0) / 3.0;
@@ -2502,9 +2703,9 @@ fn draw_mangohud(
             let row = position / 3;
             let rect = Rect::new(
                 inner_x + col as f32 * (col_w + gap),
-                py + row as f32 * (TILE_H + 9.0),
+                py + row as f32 * (MANGO_TILE_H + 9.0),
                 col_w,
-                TILE_H,
+                MANGO_TILE_H,
             );
             let key = crate::app::MANGO_FLAG_KEYS[index];
             let path = format!("launch.mangohud_options.{key}");
@@ -2526,9 +2727,9 @@ fn draw_mangohud(
             }
         }
     }
-    if vis(needle, "mangohud config preview") {
+    if vis(needle, &mango_preview_haystack(form)) {
         let preview = form.mangohud_options.preview_text();
-        let box_w = inner_w - 30.0;
+        let box_w = (inner_w - 22.0).max(20.0);
         let text_h = ui
             .text
             .paragraph_height(&preview, box_w, 11.0, Weight::Mono, 16.5);
@@ -2568,24 +2769,50 @@ const LAUNCH_GAME_SEARCH: [&str; 3] = [
     "exe executable binary path",
     "arguments args command line",
 ];
-const LAUNCH_CMD_SEARCH: [&str; 4] = [
+const LAUNCH_CMD_SEARCH: [&str; 3] = [
     "wrapper command steam %command%",
     "pre launch script setxkbmap keyboard",
     "keyboard qwerty azerty setxkbmap",
-    "wrapper command steam %command%",
 ];
+
+/// Texte interrogé par la recherche pour un champ de l'onglet Lancement :
+/// mots-clés Tauri + libellé réellement affiché.
+fn launch_field_haystack(index: usize) -> String {
+    let label = match index {
+        0 => tr("add.name"),
+        1 => tr("add.exe"),
+        _ => tr("add.args"),
+    };
+    format!("{} {}", LAUNCH_GAME_SEARCH[index], label)
+}
+
+fn launch_cmd_haystack(index: usize) -> String {
+    match index {
+        0 => format!("{} {}", LAUNCH_CMD_SEARCH[0], tr("gs.wrapper")),
+        1 => format!(
+            "{} {} {}",
+            LAUNCH_CMD_SEARCH[1],
+            tr("edit.preLaunch"),
+            tr("gs.preLaunchHint")
+        ),
+        _ => format!(
+            "{} {} {}",
+            LAUNCH_CMD_SEARCH[2],
+            tr("gs.keyboardUs"),
+            tr("gs.keyboardFr")
+        ),
+    }
+}
 
 fn tab_launch_h(ui: &Ui, form: &EditGameForm, w: f32, needle: &str) -> f32 {
     let inner = w - CARD_PAD_X * 2.0;
     let mut total = 0.0;
     // Carte Jeu.
-    let game_body = LAUNCH_GAME_SEARCH.iter().filter(|s| vis(needle, s)).count() as f32 * FIELD_H
-        + (LAUNCH_GAME_SEARCH
-            .iter()
-            .filter(|s| vis(needle, s))
-            .count()
-            .saturating_sub(1)) as f32
-            * 12.0;
+    let visible_game = (0..LAUNCH_GAME_SEARCH.len())
+        .filter(|index| vis(needle, &launch_field_haystack(*index)))
+        .count();
+    let game_body = visible_game as f32 * FIELD_H
+        + visible_game.saturating_sub(1) as f32 * 12.0;
     if game_body > 0.0 {
         total += CARD_PAD_Y * 2.0 + head_h(ui, "", inner) + game_body;
     }
@@ -2593,20 +2820,20 @@ fn tab_launch_h(ui: &Ui, form: &EditGameForm, w: f32, needle: &str) -> f32 {
     let pre_hint = tr("gs.preLaunchHint");
     let mut cmd_body = 0.0;
     let mut count = 0;
-    if vis(needle, LAUNCH_CMD_SEARCH[0]) {
+    if vis(needle, &launch_cmd_haystack(0)) {
         cmd_body += FIELD_H;
         count += 1;
     }
-    if vis(needle, LAUNCH_CMD_SEARCH[1]) {
+    if vis(needle, &launch_cmd_haystack(1)) {
         if count > 0 {
             cmd_body += 12.0;
         }
         cmd_body += 3.0 + para_h(ui, pre_hint, inner) + FIELD_H;
         count += 1;
     }
-    if vis(needle, LAUNCH_CMD_SEARCH[2]) {
+    if vis(needle, &launch_cmd_haystack(2)) {
         if count > 0 {
-            cmd_body += if count == 1 { 12.0 } else { 14.0 } + 0.0;
+            cmd_body += if count == 1 { 12.0 } else { 6.0 };
         }
         // La rangée clavier suit le champ script avec 6 px, ou le wrapper avec 12 px.
         cmd_body += SMALL_H;
@@ -2638,10 +2865,8 @@ fn draw_launch(
     let mut y = top;
 
     // Carte « Jeu ».
-    let game_visible: Vec<&str> = LAUNCH_GAME_SEARCH
-        .iter()
-        .copied()
-        .filter(|s| vis(needle, s))
+    let game_visible: Vec<usize> = (0..LAUNCH_GAME_SEARCH.len())
+        .filter(|index| vis(needle, &launch_field_haystack(*index)))
         .collect();
     if !game_visible.is_empty() {
         let body = game_visible.len() as f32 * FIELD_H + (game_visible.len() - 1) as f32 * 12.0;
@@ -2660,7 +2885,7 @@ fn draw_launch(
             *cy += FIELD_H;
             value
         };
-        if vis(needle, LAUNCH_GAME_SEARCH[0]) {
+        if vis(needle, &launch_field_haystack(0)) {
             let fy = field(&mut cy, &mut first);
             let label = tr("add.name");
             if gs_label(ui, inner_x, fy, inner_w, label, None) {
@@ -2673,7 +2898,7 @@ fn draw_launch(
                 label,
             );
         }
-        if vis(needle, LAUNCH_GAME_SEARCH[1]) {
+        if vis(needle, &launch_field_haystack(1)) {
             let fy = field(&mut cy, &mut first);
             gs_label(ui, inner_x, fy, inner_w, tr("add.exe"), None);
             let input_w = (inner_w - 44.0).max(80.0);
@@ -2693,7 +2918,7 @@ fn draw_launch(
                 actions.push(Act::PickExe);
             }
         }
-        if vis(needle, LAUNCH_GAME_SEARCH[2]) {
+        if vis(needle, &launch_field_haystack(2)) {
             let fy = field(&mut cy, &mut first);
             let reset = Some(("args", form.has_default("args")));
             if let Some(path) = gs_text_field(
@@ -2714,9 +2939,9 @@ fn draw_launch(
     }
 
     // Carte « Arguments et commandes de lancement ».
-    let show_wrapper = vis(needle, LAUNCH_CMD_SEARCH[0]);
-    let show_pre = vis(needle, LAUNCH_CMD_SEARCH[1]);
-    let show_keyboard = vis(needle, LAUNCH_CMD_SEARCH[2]);
+    let show_wrapper = vis(needle, &launch_cmd_haystack(0));
+    let show_pre = vis(needle, &launch_cmd_haystack(1));
+    let show_keyboard = vis(needle, &launch_cmd_haystack(2));
     if show_wrapper || show_pre || show_keyboard {
         let pre_hint = tr("gs.preLaunchHint");
         let mut body = 0.0;
@@ -2862,8 +3087,14 @@ fn metadata_field_defs() -> [(
     ]
 }
 
-fn metadata_search_text(path: &str) -> String {
-    format!("{path} metadata identifier search")
+fn metadata_field_haystack(path: &str, label: &str) -> String {
+    let button = match path {
+        "steam_app_id" => tr("steam.search"),
+        "rawg_id" => tr("rawg.search"),
+        "igdb_id" => tr("igdb.search"),
+        _ => "",
+    };
+    format!("{path} metadata identifier search {label} {button}")
 }
 
 fn meta_results_height(ui: &Ui, form: &EditGameForm, w: f32) -> f32 {
@@ -2889,7 +3120,7 @@ fn meta_results_height(ui: &Ui, form: &EditGameForm, w: f32) -> f32 {
     };
     match hits {
         Some(0) => 12.0 + 24.0,
-        Some(count) => 12.0 + count as f32 * 52.0 + (count - 1) as f32 * 6.0,
+        Some(count) => 10.0 + count as f32 * 47.0 + (count - 1) as f32 * 5.0,
         None => 12.0 + para_h(ui, tr("steam.none"), w),
     }
 }
@@ -2898,7 +3129,7 @@ fn data_meta_card_h(ui: &Ui, form: &EditGameForm, w: f32, needle: &str) -> Optio
     let inner = w - CARD_PAD_X * 2.0;
     let visible: Vec<_> = metadata_field_defs()
         .into_iter()
-        .filter(|(path, _, _, _)| vis(needle, &metadata_search_text(path)))
+        .filter(|(path, label, _, _)| vis(needle, &metadata_field_haystack(path, label)))
         .collect();
     if visible.is_empty() {
         return None;
@@ -2909,13 +3140,16 @@ fn data_meta_card_h(ui: &Ui, form: &EditGameForm, w: f32, needle: &str) -> Optio
     Some(CARD_PAD_Y * 2.0 + head_h(ui, "", inner) + body)
 }
 
-fn tab_chips_layout(ui: &Ui, w: f32) -> (f32, Vec<(DetailTab, f32)>) {
+fn tab_chips_layout(ui: &Ui, w: f32, needle: &str) -> (f32, Vec<(DetailTab, f32)>) {
     let gap = 6.0;
     let mut x = 0.0;
     let mut row = 0;
     let mut items = Vec::new();
     for tab in DetailTab::ALL {
         let label = tr(crate::app::detail_tab_label_key(tab));
+        if !vis(needle, label) {
+            continue;
+        }
         let width = 38.0
             + ui.measure(label, 11.5, Weight::Regular)
                 .max(ui.measure(label, 11.5, Weight::Medium))
@@ -2933,18 +3167,13 @@ fn tab_chips_layout(ui: &Ui, w: f32) -> (f32, Vec<(DetailTab, f32)>) {
 
 fn data_tabs_card_h(ui: &Ui, w: f32, needle: &str) -> Option<f32> {
     let inner = w - CARD_PAD_X * 2.0;
-    let any = DetailTab::ALL
-        .iter()
-        .any(|tab| vis(needle, tr(crate::app::detail_tab_label_key(*tab))));
-    let header_hit = vis(
-        needle,
-        &format!("{} {}", tr("gs.tabsTitle"), tr("edit.tabsHint")),
-    );
-    if !any && !header_hit {
+    // Chaque pastille est un élément filtrable Tauri : la carte n'est visible
+    // que si au moins une pastille correspond.
+    let (chips_h, items) = tab_chips_layout(ui, inner, needle);
+    if items.is_empty() {
         return None;
     }
     let hint = tr("edit.tabsHint");
-    let (chips_h, _) = tab_chips_layout(ui, inner);
     let body = 28.0 + chips_h;
     Some(CARD_PAD_Y * 2.0 + head_h(ui, hint, inner) + body)
 }
@@ -3014,7 +3243,7 @@ fn draw_data(
         let mut first = true;
         let defs = metadata_field_defs();
         for (path, label, field_key, search_kind) in defs {
-            if !vis(needle, &metadata_search_text(path)) {
+            if !vis(needle, &metadata_field_haystack(path, label)) {
                 continue;
             }
             if !first {
@@ -3080,7 +3309,7 @@ fn draw_data(
         }
         // Résultats de recherche Steam/RAWG.
         if let Some(kind) = form.meta.kind {
-            cy += 12.0;
+            cy += 10.0;
             if form.meta.loading {
                 ui.spinner(Rect::new(inner_x, cy + 2.0, 18.0, 18.0), theme.accent);
                 ui.text(
@@ -3108,62 +3337,59 @@ fn draw_data(
                             } else {
                                 for (index, hit) in hits.iter().take(6).enumerate() {
                                     let row =
-                                        Rect::new(inner_x, cy + index as f32 * 58.0, inner_w, 52.0);
+                                        Rect::new(inner_x, cy + index as f32 * 52.0, inner_w, 47.0);
                                     let hovered = ui.hovered(row);
                                     ui.canvas.fill_round_rect(
                                         row,
-                                        9.0,
+                                        8.0,
                                         if hovered {
                                             theme.surface_hover
                                         } else {
                                             surface2(&theme)
                                         },
                                     );
-                                    ui.canvas.stroke_round_rect(row, 9.0, 1.0, theme.border);
-                                    let thumb = Rect::new(row.x + 6.0, row.y + 4.0, 72.0, 44.0);
+                                    ui.canvas.stroke_round_rect(row, 8.0, 1.0, theme.border);
+                                    let thumb = Rect::new(
+                                        row.x + 6.0,
+                                        row.center_y() - 12.0,
+                                        44.0,
+                                        24.0,
+                                    );
                                     let source = hit.image.as_deref();
                                     if let Some(image) = source {
                                         ui.art(
                                             thumb,
-                                            6.0,
+                                            4.0,
                                             Some(image),
                                             &hit.name,
                                             ArtVariant::Tile,
                                         );
                                     } else {
-                                        ui.canvas.fill_round_rect(thumb, 6.0, theme.surface);
+                                        ui.canvas.fill_round_rect(thumb, 4.0, surface2(&theme));
                                         draw_icon(
                                             &mut ui.canvas,
                                             Icon::Image,
                                             Rect::new(
-                                                thumb.center_x() - 9.0,
-                                                thumb.center_y() - 9.0,
-                                                18.0,
-                                                18.0,
+                                                thumb.center_x() - 8.0,
+                                                thumb.center_y() - 8.0,
+                                                16.0,
+                                                16.0,
                                             ),
                                             theme.text_faint,
                                         );
                                     }
+                                    let text_x = thumb.right() + 9.0;
+                                    let text_w = (row.right() - 7.0 - text_x).max(20.0);
                                     ui.text_ellipsis(
-                                        Rect::new(
-                                            thumb.right() + 10.0,
-                                            row.y + 7.0,
-                                            row.w - 96.0,
-                                            18.0,
-                                        ),
+                                        Rect::new(text_x, row.y + 5.0, text_w, 18.0),
                                         0.0,
                                         &hit.name,
-                                        12.5,
+                                        12.0,
                                         Weight::Medium,
                                         theme.text,
                                     );
                                     ui.text_ellipsis(
-                                        Rect::new(
-                                            thumb.right() + 10.0,
-                                            row.y + 27.0,
-                                            row.w - 96.0,
-                                            15.0,
-                                        ),
+                                        Rect::new(text_x, row.y + 22.0, text_w, 16.0),
                                         0.0,
                                         &hit.app_id.to_string(),
                                         10.5,
@@ -3206,61 +3432,58 @@ fn draw_data(
                             } else {
                                 for (index, hit) in hits.iter().take(6).enumerate() {
                                     let row =
-                                        Rect::new(inner_x, cy + index as f32 * 58.0, inner_w, 52.0);
+                                        Rect::new(inner_x, cy + index as f32 * 52.0, inner_w, 47.0);
                                     let hovered = ui.hovered(row);
                                     ui.canvas.fill_round_rect(
                                         row,
-                                        9.0,
+                                        8.0,
                                         if hovered {
                                             theme.surface_hover
                                         } else {
                                             surface2(&theme)
                                         },
                                     );
-                                    ui.canvas.stroke_round_rect(row, 9.0, 1.0, theme.border);
-                                    let thumb = Rect::new(row.x + 6.0, row.y + 4.0, 72.0, 44.0);
+                                    ui.canvas.stroke_round_rect(row, 8.0, 1.0, theme.border);
+                                    let thumb = Rect::new(
+                                        row.x + 6.0,
+                                        row.center_y() - 12.0,
+                                        44.0,
+                                        24.0,
+                                    );
                                     if let Some(image) = hit.background.as_deref() {
                                         ui.art(
                                             thumb,
-                                            6.0,
+                                            4.0,
                                             Some(image),
                                             &hit.name,
                                             ArtVariant::Tile,
                                         );
                                     } else {
-                                        ui.canvas.fill_round_rect(thumb, 6.0, theme.surface);
+                                        ui.canvas.fill_round_rect(thumb, 4.0, surface2(&theme));
                                         draw_icon(
                                             &mut ui.canvas,
                                             Icon::Image,
                                             Rect::new(
-                                                thumb.center_x() - 9.0,
-                                                thumb.center_y() - 9.0,
-                                                18.0,
-                                                18.0,
+                                                thumb.center_x() - 8.0,
+                                                thumb.center_y() - 8.0,
+                                                16.0,
+                                                16.0,
                                             ),
                                             theme.text_faint,
                                         );
                                     }
+                                    let text_x = thumb.right() + 9.0;
+                                    let text_w = (row.right() - 7.0 - text_x).max(20.0);
                                     ui.text_ellipsis(
-                                        Rect::new(
-                                            thumb.right() + 10.0,
-                                            row.y + 7.0,
-                                            row.w - 96.0,
-                                            18.0,
-                                        ),
+                                        Rect::new(text_x, row.y + 5.0, text_w, 18.0),
                                         0.0,
                                         &hit.name,
-                                        12.5,
+                                        12.0,
                                         Weight::Medium,
                                         theme.text,
                                     );
                                     ui.text_ellipsis(
-                                        Rect::new(
-                                            thumb.right() + 10.0,
-                                            row.y + 27.0,
-                                            row.w - 96.0,
-                                            15.0,
-                                        ),
+                                        Rect::new(text_x, row.y + 22.0, text_w, 16.0),
                                         0.0,
                                         &hit.released,
                                         10.5,
@@ -3308,14 +3531,11 @@ fn draw_data(
             form.apply_default("tabs");
         }
         cy += 24.0;
-        let (_chips_h, items) = tab_chips_layout(ui, inner_w);
+        let (_chips_h, items) = tab_chips_layout(ui, inner_w, needle);
         let mut cx = inner_x;
         let mut cy_chip = cy;
         for (tab, width) in items {
             let search = tr(crate::app::detail_tab_label_key(tab));
-            if !vis(needle, search) {
-                continue;
-            }
             if cx > inner_x && cx + width > inner_x + inner_w {
                 cx = inner_x;
                 cy_chip += 28.0 + 6.0;
@@ -3433,14 +3653,29 @@ fn draw_data(
 const DLL_FOLDER_SEARCH: &str = "dll folder scan source";
 const DLL_ADD_SEARCH: &str = "dll add override";
 
+fn dll_folder_haystack() -> String {
+    format!(
+        "{} {} {}",
+        DLL_FOLDER_SEARCH,
+        tr("x.dllFolder"),
+        tr("x.dllScan")
+    )
+}
+
+fn dll_add_haystack() -> String {
+    format!("{} {}", DLL_ADD_SEARCH, tr("x.addDll"))
+}
+
+fn dll_found_row_haystack(row: &crate::extra_maintenance::DllCandidate) -> String {
+    format!("dll {} {}.dll {}", row.name, row.name, row.relative)
+}
+
 fn dll_found_visible<'a>(
     form: &'a EditGameForm,
     needle: &str,
 ) -> Option<&'a Result<Vec<crate::extra_maintenance::DllCandidate>, String>> {
     form.dlls.as_ref().filter(|result| match result {
-        Ok(rows) => rows
-            .iter()
-            .any(|row| vis(needle, &format!("dll {} {}", row.name, row.relative))),
+        Ok(rows) => rows.iter().any(|row| vis(needle, &dll_found_row_haystack(row))),
         Err(_) => vis(
             needle,
             &format!("{} {} {}", tr("edit.dllFound"), tr("x.dllNone"), "dll"),
@@ -3452,7 +3687,17 @@ fn dll_active_visible(form: &EditGameForm, needle: &str) -> Vec<usize> {
     form.dll_overrides
         .iter()
         .enumerate()
-        .filter(|(_, item)| vis(needle, &format!("dll {} native builtin", item.name)))
+        .filter(|(_, item)| {
+            vis(
+                needle,
+                &format!(
+                    "dll {} native builtin {} {}",
+                    item.name,
+                    tr("x.native"),
+                    tr("x.builtin")
+                ),
+            )
+        })
         .map(|(index, _)| index)
         .collect()
 }
@@ -3470,7 +3715,7 @@ fn dll_found_grid(ui: &Ui, count: usize, w: f32) -> (usize, f32) {
 fn dll_cards_h(ui: &Ui, form: &EditGameForm, w: f32, needle: &str) -> (f32, f32, f32) {
     let inner = w - CARD_PAD_X * 2.0;
     let mut folder_h = 0.0;
-    if vis(needle, DLL_FOLDER_SEARCH) {
+    if vis(needle, &dll_folder_haystack()) {
         let body = 15.0 + 6.0 + INPUT_H;
         folder_h = CARD_PAD_Y * 2.0 + head_h(ui, "", inner) + body;
     }
@@ -3478,7 +3723,7 @@ fn dll_cards_h(ui: &Ui, form: &EditGameForm, w: f32, needle: &str) -> (f32, f32,
     let show_found = match &form.dlls {
         None => vis(
             needle,
-            &format!("dll {} {} loading", tr("x.dll"), tr("log.loading")),
+            &format!("{} {}", tr("edit.dllFound"), tr("log.loading")),
         ),
         Some(_) => dll_found_visible(form, needle).is_some(),
     };
@@ -3488,7 +3733,7 @@ fn dll_cards_h(ui: &Ui, form: &EditGameForm, w: f32, needle: &str) -> (f32, f32,
             Some(Ok(rows)) => {
                 let visible_count = rows
                     .iter()
-                    .filter(|row| vis(needle, &format!("dll {} {}", row.name, row.relative)))
+                    .filter(|row| vis(needle, &dll_found_row_haystack(row)))
                     .count();
                 if visible_count == 0 {
                     24.0
@@ -3502,16 +3747,12 @@ fn dll_cards_h(ui: &Ui, form: &EditGameForm, w: f32, needle: &str) -> (f32, f32,
     }
     let mut active_h = 0.0;
     let active_rows = dll_active_visible(form, needle);
-    let add_visible = vis(needle, DLL_ADD_SEARCH);
-    let header_hit = vis(
-        needle,
-        &format!("{} {} {}", tr("x.dllActive"), tr("x.noDll"), tr("x.addDll")),
-    );
-    if !active_rows.is_empty() || add_visible || (form.dll_overrides.is_empty() && header_hit) {
+    let add_visible = vis(needle, &dll_add_haystack());
+    if !active_rows.is_empty() || add_visible {
         let mut body = if active_rows.is_empty() {
             24.0
         } else {
-            active_rows.len() as f32 * 40.0 + (active_rows.len() - 1) as f32 * 6.0
+            active_rows.len() as f32 * 52.0 + (active_rows.len() - 1) as f32 * 6.0
         };
         if add_visible {
             body += 8.0 + INPUT_H;
@@ -3552,7 +3793,7 @@ fn draw_dll(
     let mut y = top;
 
     // Carte « Overrides DLL » : dossier analysé.
-    if vis(needle, DLL_FOLDER_SEARCH) {
+    if vis(needle, &dll_folder_haystack()) {
         let head = head_h(ui, "", inner_w);
         let card_h = CARD_PAD_Y * 2.0 + head + 15.0 + 6.0 + INPUT_H;
         card_bg(ui, Rect::new(x, y, w, card_h));
@@ -3565,9 +3806,9 @@ fn draw_dll(
         let input_w = (inner_w - 36.0 - 8.0 - scan_w - 8.0).max(80.0);
         // Champ en lecture seule (comme Tauri).
         let folder_rect = Rect::new(inner_x, row_y, input_w, INPUT_H);
-        ui.canvas.fill_round_rect(folder_rect, 10.0, theme.input);
+        ui.canvas.fill_round_rect(folder_rect, 8.0, surface2(&theme));
         ui.canvas
-            .stroke_round_rect(folder_rect, 10.0, 1.0, theme.border);
+            .stroke_round_rect(folder_rect, 8.0, 1.0, theme.border);
         let folder_text = if form.dll_source.trim().is_empty() {
             ctx.game
                 .exe
@@ -3584,14 +3825,14 @@ fn draw_dll(
         };
         ui.text_ellipsis(
             Rect::new(
-                folder_rect.x + 11.0,
+                folder_rect.x + 10.0,
                 folder_rect.y,
-                folder_rect.w - 22.0,
+                folder_rect.w - 20.0,
                 folder_rect.h,
             ),
             0.0,
             &folder_text,
-            14.0,
+            12.5,
             Weight::Regular,
             theme.text,
         );
@@ -3608,9 +3849,9 @@ fn draw_dll(
             "gs.dll.scan",
             Rect::new(
                 folder_rect.right() + 8.0 + 36.0 + 8.0,
-                row_y,
+                row_y + 2.5,
                 scan_w,
-                INPUT_H,
+                31.0,
             ),
             Icon::Refresh,
             scan_label,
@@ -3630,7 +3871,7 @@ fn draw_dll(
             .as_ref()
             .map(|rows| {
                 rows.iter()
-                    .filter(|row| vis(needle, &format!("dll {} {}", row.name, row.relative)))
+                    .filter(|row| vis(needle, &dll_found_row_haystack(row)))
                     .cloned()
                     .collect()
             })
@@ -3736,18 +3977,13 @@ fn draw_dll(
 
     // Carte « Overrides actifs ».
     let active_rows = dll_active_visible(form, needle);
-    let add_visible = vis(needle, DLL_ADD_SEARCH);
-    let header_hit = vis(
-        needle,
-        &format!("{} {} {}", tr("x.dllActive"), tr("x.noDll"), tr("x.addDll")),
-    );
-    let show_active =
-        !active_rows.is_empty() || add_visible || (form.dll_overrides.is_empty() && header_hit);
+    let add_visible = vis(needle, &dll_add_haystack());
+    let show_active = !active_rows.is_empty() || add_visible;
     if show_active {
         let mut body = if active_rows.is_empty() {
             24.0
         } else {
-            active_rows.len() as f32 * 40.0 + (active_rows.len() - 1) as f32 * 6.0
+            active_rows.len() as f32 * 52.0 + (active_rows.len() - 1) as f32 * 6.0
         };
         if add_visible {
             body += 8.0 + INPUT_H;
@@ -3771,40 +4007,39 @@ fn draw_dll(
         } else {
             for index in active_rows.iter().copied() {
                 let row_y = cy;
-                let row = Rect::new(inner_x, row_y, inner_w, 40.0);
+                let row = Rect::new(inner_x, row_y, inner_w, 52.0);
                 ui.canvas.fill_round_rect(row, 8.0, surface2(&theme));
                 ui.canvas.stroke_round_rect(row, 8.0, 1.0, theme.border);
-                ui.text_ellipsis(
-                    Rect::new(row.x + 10.0, row.y, (row.w - 270.0).max(70.0), row.h),
-                    0.0,
-                    &form.dll_overrides[index].name,
-                    12.0,
-                    Weight::Medium,
-                    theme.text,
-                );
+                let del_rect = Rect::new(row.right() - 9.0 - 36.0, row.center_y() - 18.0, 36.0, 36.0);
                 let native_label = tr("x.native");
                 let builtin_label = tr("x.builtin");
-                let chip_h = 24.0;
-                let native_w = 28.0
-                    + ui.measure(native_label, 11.0, Weight::Regular)
-                        .max(ui.measure(native_label, 11.0, Weight::Medium))
-                    + 6.0;
-                let builtin_w = 28.0
-                    + ui.measure(builtin_label, 11.0, Weight::Regular)
-                        .max(ui.measure(builtin_label, 11.0, Weight::Medium))
-                    + 6.0;
-                let del_x = row.right() - 30.0;
+                let chip_h = 23.0;
+                let native_w = 34.0
+                    + ui.measure(native_label, 10.5, Weight::Regular)
+                        .max(ui.measure(native_label, 10.5, Weight::Medium));
+                let builtin_w = 34.0
+                    + ui.measure(builtin_label, 10.5, Weight::Regular)
+                        .max(ui.measure(builtin_label, 10.5, Weight::Medium));
                 let builtin_rect = Rect::new(
-                    del_x - 6.0 - builtin_w,
+                    del_rect.x - 9.0 - builtin_w,
                     row.center_y() - chip_h * 0.5,
                     builtin_w,
                     chip_h,
                 );
                 let native_rect = Rect::new(
-                    builtin_rect.x - 6.0 - native_w,
+                    builtin_rect.x - 9.0 - native_w,
                     builtin_rect.y,
                     native_w,
                     chip_h,
+                );
+                let name_w = (native_rect.x - row.x - 9.0 - 9.0).max(40.0);
+                ui.text_ellipsis(
+                    Rect::new(row.x + 9.0, row.y, name_w, row.h),
+                    0.0,
+                    &form.dll_overrides[index].name,
+                    12.0,
+                    Weight::Medium,
+                    theme.text,
                 );
                 for (rect, label, active, is_native) in [
                     (
@@ -3821,18 +4056,15 @@ fn draw_dll(
                     ),
                 ] {
                     let hovered = ui.hovered(rect);
-                    ui.canvas.fill_round_rect(
-                        rect,
-                        chip_h * 0.5,
-                        if active {
-                            theme
-                                .accent
-                                .mix(surface2(&theme), 0.80)
-                                .mix(theme.accent, 0.20)
-                        } else {
-                            surface2(&theme)
-                        },
-                    );
+                    if active {
+                        ui.canvas.fill_round_rect(
+                            rect,
+                            chip_h * 0.5,
+                            theme.accent.mix(surface2(&theme), 0.80),
+                        );
+                    } else {
+                        ui.canvas.fill_round_rect(rect, chip_h * 0.5, surface2(&theme));
+                    }
                     ui.canvas.stroke_round_rect(
                         rect,
                         chip_h * 0.5,
@@ -3845,28 +4077,44 @@ fn draw_dll(
                             theme.border
                         },
                     );
-                    let dot = Rect::new(rect.x + 8.0, rect.center_y() - 6.0, 12.0, 12.0);
+                    let dot = Rect::new(rect.x + 7.0, rect.center_y() - 7.0, 14.0, 14.0);
                     ui.canvas.fill_circle(
                         dot.center_x(),
                         dot.center_y(),
-                        6.0,
-                        if active { theme.accent } else { theme.surface },
+                        7.0,
+                        if active {
+                            theme.accent
+                        } else {
+                            surface2(&theme)
+                        },
                     );
                     if !active {
                         ui.canvas.stroke_circle(
                             dot.center_x(),
                             dot.center_y(),
-                            6.0,
+                            7.0,
                             1.0,
                             theme.border,
+                        );
+                    } else {
+                        draw_icon(
+                            &mut ui.canvas,
+                            Icon::Check,
+                            Rect::new(
+                                dot.center_x() - 4.5,
+                                dot.center_y() - 4.5,
+                                9.0,
+                                9.0,
+                            ),
+                            theme.on_color(theme.accent),
                         );
                     }
                     let color = if active { theme.text } else { theme.text_dim };
                     ui.text_ellipsis(
-                        Rect::new(dot.right() + 6.0, rect.y, rect.w - 28.0, rect.h),
+                        Rect::new(dot.right() + 6.0, rect.y, rect.w - 27.0, rect.h),
                         0.0,
                         label,
-                        11.0,
+                        10.5,
                         if active {
                             Weight::Medium
                         } else {
@@ -3890,13 +4138,13 @@ fn draw_dll(
                 if gs_icon_btn(
                     ui,
                     &format!("gs.dll.del.{index}"),
-                    Rect::new(row.right() - 34.0, row.center_y() - 14.0, 28.0, 28.0),
+                    del_rect,
                     Icon::Close,
                     true,
                 ) {
                     remove = Some(index);
                 }
-                cy += 46.0;
+                cy += 58.0;
             }
             cy -= 6.0;
         }
@@ -3915,7 +4163,7 @@ fn draw_dll(
             let add_w = btn_w(ui, add_label);
             if ui.button_enabled(
                 "gs.dll.add",
-                Rect::new(inner_x + input_w + 8.0, cy + 8.0, add_w, INPUT_H),
+                Rect::new(inner_x + input_w + 8.0, cy + 8.0 + 2.5, add_w, 31.0),
                 add_label,
                 ButtonStyle::Secondary,
                 true,
@@ -3943,22 +4191,43 @@ fn self_or_demo(_form: &EditGameForm) -> bool {
 
 fn saves_card_haystack(form: &EditGameForm, ctx: &Ctx) -> String {
     let mut text = format!(
-        "sauvegardes saves ludusavi cloud gog epic backup restore dossier {} {} {}{}",
+        "sauvegardes saves ludusavi cloud gog epic backup restore dossier {} {} {} {} {}{} {} {} {} {} {} {} {} {}",
         tr("saves.title"),
         tr("gs.savesLocalHint"),
         tr("gs.savesRoot"),
-        ctx.save_root
+        tr("saves.disabled"),
+        ctx.save_root,
+        "Ludusavi",
+        tr("saves.pickFolder"),
+        tr("gs.savesBackupNow"),
+        tr("gs.savesRefresh"),
+        tr("saves.load"),
+        tr("saves.noBackups"),
+        tr("saves.preview"),
+        tr("saves.export"),
+        tr("saves.restore")
     );
     if ctx.ludusavi_installed {
         text.push_str(tr("saves.ludusaviDetected"));
     } else {
         text.push_str(tr("saves.ludusaviMissing"));
+        text.push_str(tr("gs.savesUnavailable"));
     }
     if let Some(entries) = &form.saves.entries {
         match entries {
             Ok(list) => {
                 for entry in list {
-                    text.push_str(&format!(" {} {} {}", entry.when, entry.id, entry.size));
+                    text.push_str(&format!(
+                        " {} {} {}{}",
+                        save_entry_date(&entry.when),
+                        entry.id,
+                        format_bytes(entry.size),
+                        if entry.locked {
+                            format!(" · {}", tr("saves.locked"))
+                        } else {
+                            String::new()
+                        }
+                    ));
                 }
             }
             Err(error) => text.push_str(error),
@@ -3970,18 +4239,58 @@ fn saves_card_haystack(form: &EditGameForm, ctx: &Ctx) -> String {
 
 fn cloud_card_haystack(form: &EditGameForm, ctx: &Ctx) -> String {
     let mut text = format!(
-        "sauvegardes saves ludusavi cloud gog epic backup restore dossier {} {}{}{}",
-        tr("gs.savesCloudTitle"),
-        tr("gs.savesCloudHint"),
-        tr("saves.currentPath"),
-        ctx.save_path
+        "sauvegardes saves ludusavi cloud gog epic backup restore dossier {}",
+        tr("gs.savesCloudTitle")
     );
-    if let Some(entries) = &form.saves.candidates {
-        for candidate in entries {
+    let Some(provider) = ctx.provider else {
+        text.push_str(tr("gs.savesCloudOnly"));
+        return text;
+    };
+    let provider_label = match provider {
+        Provider::Gog => "GOG",
+        _ => "Epic Games",
+    };
+    let install_label = ctx
+        .installation
+        .as_ref()
+        .map(|inst| inst.label.clone())
+        .filter(|label| !label.trim().is_empty())
+        .unwrap_or_else(|| provider_label.to_string());
+    let path_label = if ctx.save_path.trim().is_empty() {
+        tr("saves.notSet").to_string()
+    } else {
+        ctx.save_path.clone()
+    };
+    text.push_str(&format!(
+        " {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}",
+        tr("gs.savesCloudHint"),
+        provider_label,
+        install_label,
+        tr("saves.currentPath"),
+        path_label,
+        tr("gs.savesLastSync"),
+        timestamp_label(ctx.last_synced),
+        tr("saves.detect"),
+        tr("saves.pickFolder"),
+        tr("saves.clearPath"),
+        tr("saves.cloud"),
+        tr("saves.detectNone"),
+        tr("gs.keepLocal"),
+        tr("gs.keepCloud"),
+        tr("gs.keepBoth")
+    ));
+    if let Some(candidates) = &form.saves.candidates {
+        for candidate in candidates {
+            let source_label = match candidate.source {
+                quark::gog_saves::CandidateSource::Memory => tr("saves.detectMemory"),
+                quark::gog_saves::CandidateSource::Preset => tr("saves.detectPreset"),
+                quark::gog_saves::CandidateSource::Heuristic => tr("saves.detectHeuristic"),
+            };
             text.push_str(&format!(
-                " {} {}",
+                " {} {} {}",
                 candidate.path.display(),
-                candidate.source.key()
+                candidate.source.key(),
+                source_label
             ));
         }
     }
@@ -3992,7 +4301,7 @@ fn cloud_card_haystack(form: &EditGameForm, ctx: &Ctx) -> String {
 fn saves_entries_rows_height(form: &EditGameForm) -> f32 {
     match &form.saves.entries {
         Some(Ok(list)) if !list.is_empty() => {
-            list.len() as f32 * 54.0 + (list.len() - 1) as f32 * 8.0
+            list.len() as f32 * 61.0 + (list.len() - 1) as f32 * 8.0
         }
         _ => 0.0,
     }
@@ -4004,12 +4313,8 @@ fn saves_preview_h(ui: &Ui, form: &EditGameForm, inner: f32) -> f32 {
     }
     let text_h =
         ui.text
-            .paragraph_height(&form.saves.preview, inner - 24.0, 11.0, Weight::Mono, 16.5);
-    (text_h + 20.0).min(220.0)
-}
-
-fn saves_buttons_h(_ui: &Ui) -> f32 {
-    SMALL_H
+            .paragraph_height(&form.saves.preview, (inner - 28.0).max(20.0), 12.0, Weight::Mono, 18.0);
+    (text_h + 24.0).min(220.0)
 }
 
 fn saves_card_h(ui: &Ui, form: &EditGameForm, ctx: &Ctx, w: f32, needle: &str) -> Option<f32> {
@@ -4019,14 +4324,14 @@ fn saves_card_h(ui: &Ui, form: &EditGameForm, ctx: &Ctx, w: f32, needle: &str) -
     let inner = w - CARD_PAD_X * 2.0;
     let hint = tr("gs.savesLocalHint");
     let mut body = 0.0;
-    // Deux lignes clé/valeur (dossier + Ludusavi).
-    body += 26.0 * 2.0;
-    body += 12.0 + saves_buttons_h(ui);
+    // Deux lignes clé/valeur (dossier + Ludusavi), hautes de 29 px, puis
+    // `.foot` (marge haute 20 px, boutons étirés à 38 px).
+    body += 29.0 * 2.0;
+    body += 20.0 + 38.0;
     if !ctx.ludusavi_installed {
-        body += 8.0 + para_h(ui, tr("gs.savesUnavailable"), inner);
+        body += para_h(ui, tr("gs.savesUnavailable"), inner);
     }
     // Liste.
-    body += 10.0;
     match &form.saves.entries {
         None => body += 24.0,
         Some(Err(error)) => body += para_h_sized(ui, error, inner, 12.0, 18.0),
@@ -4035,7 +4340,7 @@ fn saves_card_h(ui: &Ui, form: &EditGameForm, ctx: &Ctx, w: f32, needle: &str) -
     }
     let preview = saves_preview_h(ui, form, inner);
     if preview > 0.0 {
-        body += 10.0 + preview;
+        body += preview;
     }
     Some(CARD_PAD_Y * 2.0 + head_h(ui, hint, inner) + body)
 }
@@ -4055,14 +4360,13 @@ fn cloud_card_h(ui: &Ui, form: &EditGameForm, ctx: &Ctx, w: f32, needle: &str) -
         return Some(CARD_PAD_Y * 2.0 + head_h(ui, "", inner) + 6.0 + body);
     };
     let hint = tr("gs.savesCloudHint");
-    let mut body = 26.0 * 3.0;
-    body += 12.0 + SMALL_H;
+    let mut body = 29.0 * 3.0;
+    body += 20.0 + 38.0;
     if let Some(candidates) = &form.saves.candidates {
-        body += 10.0;
         if candidates.is_empty() {
             body += para_h_sized(ui, tr("saves.detectNone"), inner, 12.0, 18.0).max(20.0);
         } else {
-            body += candidates.len() as f32 * 50.0 + (candidates.len() - 1) as f32 * 8.0;
+            body += candidates.len() as f32 * 60.0 + (candidates.len() - 1) as f32 * 8.0;
         }
     }
     if !form.saves.conflict.trim().is_empty() {
@@ -4089,23 +4393,38 @@ fn tab_saves_h(ui: &Ui, form: &EditGameForm, ctx: &Ctx, w: f32, needle: &str) ->
     total
 }
 
+/// Ligne `.kv` Tauri : libellé à gauche (13 px, `text-dim`), valeur alignée
+/// à droite (13 px, poids 500 ; chemin en 12 px, 62 % de largeur au plus).
 fn kv_row(ui: &mut Ui, x: f32, y: f32, w: f32, label: &str, value: &str, mono: bool) {
     let theme = ui.theme.clone();
-    let label_w = (w * 0.38).min(190.0);
-    ui.text_ellipsis(
-        Rect::new(x, y, label_w, 26.0),
+    let row_h = 29.0;
+    let label_size = 13.0;
+    let value_size = if mono { 12.0 } else { 13.0 };
+    let weight = if mono { Weight::Regular } else { Weight::Medium };
+    let label_max = (w * 0.38).max(60.0);
+    let shown_label = ui.text.ellipsize(label, label_max, label_size, Weight::Regular);
+    let label_w = ui.measure(&shown_label, label_size, Weight::Regular);
+    let value_max = if mono {
+        (w * 0.62).max(40.0)
+    } else {
+        (w - label_w - 14.0).max(40.0)
+    };
+    let shown_value = ui.text.ellipsize(value, value_max, value_size, weight);
+    let value_w = ui.measure(&shown_value, value_size, weight);
+    ui.text_left(
+        Rect::new(x, y, label_w + 2.0, row_h),
         0.0,
-        label,
-        11.5,
-        Weight::Medium,
+        &shown_label,
+        label_size,
+        Weight::Regular,
         theme.text_dim,
     );
-    ui.text_ellipsis(
-        Rect::new(x + label_w + 8.0, y, (w - label_w - 8.0).max(40.0), 26.0),
+    ui.text_left(
+        Rect::new(x + w - value_w, y, value_w + 1.0, row_h),
         0.0,
-        value,
-        12.0,
-        if mono { Weight::Mono } else { Weight::Regular },
+        &shown_value,
+        value_size,
+        weight,
         theme.text,
     );
 }
@@ -4146,14 +4465,14 @@ fn draw_saves(
             &root_label,
             true,
         );
-        cy += 26.0;
+        cy += 29.0;
         let ludo_label = if ctx.ludusavi_installed {
             tr("saves.ludusaviDetected")
         } else {
             tr("saves.ludusaviMissing")
         };
         kv_row(ui, inner_x, cy, inner_w, "Ludusavi", ludo_label, false);
-        cy += 26.0 + 12.0;
+        cy += 29.0 + 12.0;
         let busy = form.saves.busy;
         let root_set = !ctx.save_root.is_empty();
         let pick_label = tr("saves.pickFolder");
@@ -4162,9 +4481,10 @@ fn draw_saves(
         let pick_w = btn_icon_w(ui, pick_label);
         let backup_w = btn_icon_w(ui, backup_label);
         let refresh_w = btn_icon_w(ui, refresh_label);
+        let row_btn_h = 38.0;
         if ui.button_icon_enabled(
             "gs.saves.root",
-            Rect::new(inner_x, cy, pick_w, SMALL_H),
+            Rect::new(inner_x, cy, pick_w, row_btn_h),
             Icon::Folder,
             pick_label,
             ButtonStyle::Secondary,
@@ -4174,10 +4494,10 @@ fn draw_saves(
         }
         if ui.button_icon_enabled(
             "gs.saves.backup",
-            Rect::new(inner_x + pick_w + 8.0, cy, backup_w, SMALL_H),
+            Rect::new(inner_x + pick_w + 8.0, cy, backup_w, row_btn_h),
             Icon::Save,
             backup_label,
-            ButtonStyle::Primary,
+            ButtonStyle::Light,
             !busy && ctx.ludusavi_installed && root_set,
         ) {
             actions.push(Act::SavesBackup);
@@ -4188,7 +4508,7 @@ fn draw_saves(
                 inner_x + pick_w + 8.0 + backup_w + 8.0,
                 cy,
                 refresh_w,
-                SMALL_H,
+                row_btn_h,
             ),
             Icon::Refresh,
             refresh_label,
@@ -4197,9 +4517,8 @@ fn draw_saves(
         ) {
             actions.push(Act::SavesRefresh);
         }
-        cy += SMALL_H;
+        cy += row_btn_h;
         if !ctx.ludusavi_installed {
-            cy += 8.0;
             let text = tr("gs.savesUnavailable");
             let drawn = ui.paragraph(
                 text,
@@ -4214,7 +4533,6 @@ fn draw_saves(
             );
             cy += drawn;
         }
-        cy += 10.0;
         match &form.saves.entries {
             None => {
                 ui.text(
@@ -4255,22 +4573,19 @@ fn draw_saves(
             Some(Ok(list)) => {
                 let list = list.clone();
                 for (index, entry) in list.iter().enumerate() {
-                    let row = Rect::new(inner_x, cy + index as f32 * 62.0, inner_w, 54.0);
-                    ui.canvas
-                        .fill_round_rect(row, 10.0, theme.surface.mix(theme.panel, 0.4));
-                    ui.canvas.stroke_round_rect(row, 10.0, 1.0, theme.border);
-                    let when = entry.when.replace('T', " ");
-                    let when: String = when.chars().take(16).collect();
-                    let when = if when.trim().is_empty() {
+                    let row = Rect::new(inner_x, cy + index as f32 * 69.0, inner_w, 61.0);
+                    ui.canvas.fill_round_rect(row, 8.0, theme.surface);
+                    ui.canvas.stroke_round_rect(row, 8.0, 1.0, theme.border);
+                    let when = if entry.when.trim().is_empty() {
                         tr("date.unknown").to_string()
                     } else {
-                        when
+                        save_entry_date(&entry.when)
                     };
                     ui.text_ellipsis(
-                        Rect::new(row.x + 12.0, row.y + 8.0, (row.w * 0.45).max(120.0), 17.0),
+                        Rect::new(row.x + 12.0, row.y + 9.0, (row.w * 0.45).max(120.0), 21.0),
                         0.0,
                         &when,
-                        12.5,
+                        13.5,
                         Weight::Medium,
                         theme.text,
                     );
@@ -4280,10 +4595,10 @@ fn draw_saves(
                         small.push_str(tr("saves.locked"));
                     }
                     ui.text_ellipsis(
-                        Rect::new(row.x + 12.0, row.y + 27.0, (row.w * 0.45).max(120.0), 15.0),
+                        Rect::new(row.x + 12.0, row.y + 30.0, (row.w * 0.45).max(120.0), 17.0),
                         0.0,
                         &small,
-                        11.0,
+                        11.5,
                         Weight::Regular,
                         theme.text_faint,
                     );
@@ -4293,9 +4608,9 @@ fn draw_saves(
                     let rw = btn_w(ui, restore_label);
                     let ew = btn_w(ui, export_label);
                     let pw = btn_w(ui, preview_label);
-                    let btn_h = 30.0;
+                    let btn_h = 31.0;
                     let by = row.center_y() - btn_h * 0.5;
-                    let restore_rect = Rect::new(row.right() - 10.0 - rw, by, rw, btn_h);
+                    let restore_rect = Rect::new(row.right() - 12.0 - rw, by, rw, btn_h);
                     let export_rect = Rect::new(restore_rect.x - 6.0 - ew, by, ew, btn_h);
                     let preview_rect = Rect::new(export_rect.x - 6.0 - pw, by, pw, btn_h);
                     if small_button(
@@ -4303,7 +4618,7 @@ fn draw_saves(
                         &format!("gs.saves.restore.{index}"),
                         restore_rect,
                         restore_label,
-                        ButtonStyle::Primary,
+                        ButtonStyle::Light,
                     ) {
                         actions.push(Act::SavesRestore(entry.id.clone()));
                     }
@@ -4331,22 +4646,18 @@ fn draw_saves(
         }
         let preview = saves_preview_h(ui, form, inner_w);
         if preview > 0.0 {
-            cy += 10.0;
             let box_rect = Rect::new(inner_x, cy, inner_w, preview);
-            ui.canvas
-                .fill_round_rect(box_rect, 9.0, theme.bg.mix(theme.panel, 0.25));
-            ui.canvas
-                .stroke_round_rect(box_rect, 9.0, 1.0, theme.border);
-            let max_lines = (((box_rect.h - 20.0) / 16.5).floor() as usize).max(1);
+            ui.canvas.fill_round_rect(box_rect, 12.0, theme.surface);
+            let max_lines = (((box_rect.h - 24.0) / 18.0).floor() as usize).max(1);
             ui.paragraph(
                 &form.saves.preview,
-                box_rect.x + 12.0,
-                box_rect.y + 10.0,
-                box_rect.w - 24.0,
-                11.0,
+                box_rect.x + 14.0,
+                box_rect.y + 12.0,
+                (box_rect.w - 28.0).max(20.0),
+                12.0,
                 Weight::Mono,
                 theme.text_dim,
-                16.5,
+                18.0,
                 max_lines,
             );
         }
@@ -4394,7 +4705,7 @@ fn draw_saves(
                 &install_label,
                 false,
             );
-            cy += 26.0;
+            cy += 29.0;
             let path_label = if ctx.save_path.trim().is_empty() {
                 tr("saves.notSet").to_string()
             } else {
@@ -4409,7 +4720,7 @@ fn draw_saves(
                 &path_label,
                 true,
             );
-            cy += 26.0;
+            cy += 29.0;
             let sync_label = timestamp_label(ctx.last_synced);
             kv_row(
                 ui,
@@ -4420,7 +4731,7 @@ fn draw_saves(
                 &sync_label,
                 false,
             );
-            cy += 26.0 + 12.0;
+            cy += 29.0 + 12.0;
             let detect_label = tr("saves.detect");
             let pick_label = tr("saves.pickFolder");
             let clear_label = tr("saves.clearPath");
@@ -4431,9 +4742,10 @@ fn draw_saves(
             let clear_w = btn_w(ui, clear_label);
             let cloud_w = btn_icon_w(ui, cloud_label);
             let mut bx = inner_x;
+            let cloud_btn_h = 38.0;
             if ui.button_icon_enabled(
                 "gs.cloud.detect",
-                Rect::new(bx, cy, detect_w, SMALL_H),
+                Rect::new(bx, cy, detect_w, cloud_btn_h),
                 Icon::Search,
                 detect_label,
                 ButtonStyle::Secondary,
@@ -4444,7 +4756,7 @@ fn draw_saves(
             bx += detect_w + 8.0;
             if ui.button_icon_enabled(
                 "gs.cloud.pick",
-                Rect::new(bx, cy, pick_w, SMALL_H),
+                Rect::new(bx, cy, pick_w, cloud_btn_h),
                 Icon::Folder,
                 pick_label,
                 ButtonStyle::Secondary,
@@ -4456,7 +4768,7 @@ fn draw_saves(
             if !ctx.save_path.trim().is_empty() {
                 if ui.button_enabled(
                     "gs.cloud.clear",
-                    Rect::new(bx, cy, clear_w, SMALL_H),
+                    Rect::new(bx, cy, clear_w, cloud_btn_h),
                     clear_label,
                     ButtonStyle::Secondary,
                     !busy,
@@ -4469,19 +4781,18 @@ fn draw_saves(
                 ctx.provider == Some(Provider::Gog) && ctx.save_path.trim().is_empty();
             if ui.button_icon_enabled(
                 "gs.cloud.sync",
-                Rect::new(bx, cy, cloud_w, SMALL_H),
+                Rect::new(bx, cy, cloud_w, cloud_btn_h),
                 Icon::Refresh,
                 cloud_label,
-                ButtonStyle::Primary,
+                ButtonStyle::Light,
                 !busy && !gog_without_path,
             ) {
                 actions.push(Act::SavesCloud);
             }
-            cy += SMALL_H;
+            cy += cloud_btn_h;
 
             // Candidats de dossier détectés.
             if let Some(candidates) = form.saves.candidates.clone() {
-                cy += 10.0;
                 if candidates.is_empty() {
                     let drawn = ui.paragraph(
                         tr("saves.detectNone"),
@@ -4497,10 +4808,9 @@ fn draw_saves(
                     cy += drawn;
                 } else {
                     for (index, candidate) in candidates.iter().enumerate() {
-                        let row = Rect::new(inner_x, cy + index as f32 * 58.0, inner_w, 50.0);
-                        ui.canvas
-                            .fill_round_rect(row, 10.0, theme.surface.mix(theme.panel, 0.4));
-                        ui.canvas.stroke_round_rect(row, 10.0, 1.0, theme.border);
+                        let row = Rect::new(inner_x, cy + index as f32 * 68.0, inner_w, 60.0);
+                        ui.canvas.fill_round_rect(row, 8.0, theme.surface);
+                        ui.canvas.stroke_round_rect(row, 8.0, 1.0, theme.border);
                         let source_label = match candidate.source {
                             quark::gog_saves::CandidateSource::Memory => tr("saves.detectMemory"),
                             quark::gog_saves::CandidateSource::Preset => tr("saves.detectPreset"),
@@ -4509,15 +4819,15 @@ fn draw_saves(
                             }
                         };
                         ui.text_ellipsis(
-                            Rect::new(row.x + 12.0, row.y + 7.0, row.w - 120.0, 17.0),
+                            Rect::new(row.x + 12.0, row.y + 9.0, row.w - 150.0, 20.0),
                             0.0,
                             source_label,
-                            12.0,
+                            13.5,
                             Weight::Medium,
                             theme.text,
                         );
                         ui.text_ellipsis(
-                            Rect::new(row.x + 12.0, row.y + 26.0, row.w - 120.0, 15.0),
+                            Rect::new(row.x + 12.0, row.y + 29.0, row.w - 150.0, 17.0),
                             0.0,
                             &candidate.path.display().to_string(),
                             11.0,
@@ -4527,10 +4837,10 @@ fn draw_saves(
                         let use_label = tr("saves.detectUse");
                         let use_w = btn_w(ui, use_label);
                         let use_rect = Rect::new(
-                            row.right() - 10.0 - use_w,
-                            row.center_y() - 15.0,
+                            row.right() - 12.0 - use_w,
+                            row.center_y() - 15.5,
                             use_w,
-                            30.0,
+                            31.0,
                         );
                         if ui.button_enabled(
                             &format!("gs.cloud.candidate.{index}"),
@@ -4542,7 +4852,7 @@ fn draw_saves(
                             actions.push(Act::SavesUse(candidate.path.display().to_string()));
                         }
                     }
-                    cy += candidates.len() as f32 * 50.0 + (candidates.len() - 1) as f32 * 8.0;
+                    cy += candidates.len() as f32 * 60.0 + (candidates.len() - 1) as f32 * 8.0;
                 }
             }
 
@@ -4609,7 +4919,7 @@ fn tab_height(
 ) -> f32 {
     let cards = match tab {
         GameSettingsTab::Compatibility => tab_compatibility_h(ui, form, ctx, w, needle),
-        GameSettingsTab::Graphics => tab_graphics_h(ui, w, needle),
+        GameSettingsTab::Graphics => tab_graphics_h(ui, form, w, needle),
         GameSettingsTab::MangoHud => tab_mangohud_h(ui, form, w, needle),
         GameSettingsTab::Launch => tab_launch_h(ui, form, w, needle),
         GameSettingsTab::Saves => tab_saves_h(ui, form, ctx, w, needle),
@@ -4629,13 +4939,57 @@ mod tests {
 
     #[test]
     fn la_recherche_trouve_les_tuiles_de_performance_et_de_synchronisation() {
-        assert_eq!(compat_perf_visible(&norm_search("gamemode")), vec![0]);
-        assert_eq!(compat_perf_visible(&norm_search("performance")), vec![0]);
-        assert_eq!(compat_perf_visible(&norm_search("prime")), vec![1]);
-        assert_eq!(compat_perf_visible(&norm_search("proton log")), vec![2]);
-        assert_eq!(compat_sync_visible(&norm_search("esync")), vec![0]);
-        assert_eq!(compat_sync_visible(&norm_search("fsync")), vec![1]);
-        assert_eq!(compat_sync_visible(&norm_search("ntsync")), vec![2]);
-        assert!(compat_perf_visible(&norm_search("introuvable")).is_empty());
+        let settings = config::Settings::default();
+        let game = Game::default();
+        let form = EditGameForm::from_game(&settings, &game, GameSettingsTab::Compatibility, &[]);
+        assert_eq!(compat_perf_visible(&form, &norm_search("gamemode")), vec![0]);
+        assert_eq!(compat_perf_visible(&form, &norm_search("performance")), vec![0]);
+        assert_eq!(compat_perf_visible(&form, &norm_search("prime")), vec![1]);
+        assert_eq!(compat_perf_visible(&form, &norm_search("proton log")), vec![2]);
+        assert_eq!(compat_sync_visible(&form, &norm_search("esync")), vec![0]);
+        assert_eq!(compat_sync_visible(&form, &norm_search("fsync")), vec![1]);
+        assert_eq!(compat_sync_visible(&form, &norm_search("ntsync")), vec![2]);
+        assert!(compat_perf_visible(&form, &norm_search("introuvable")).is_empty());
+        // Les libellés traduits et l'état des interrupteurs comptent comme
+        // dans le `textContent` Tauri.
+        assert_eq!(compat_perf_visible(&form, &norm_search("gpu dédiée")), vec![1]);
+        assert_eq!(compat_sync_visible(&form, &norm_search("historique")), vec![0]);
+        // Recherche sur l'état affiché par les interrupteurs (« Désactivé »).
+        assert_eq!(
+            compat_perf_visible(&form, &norm_search("désactivé")),
+            vec![0, 1, 2]
+        );
+    }
+
+    #[test]
+    fn la_recherche_suit_le_texte_affiche_comme_dans_tauri() {
+        let settings = config::Settings::default();
+        let game = Game::default();
+        let form = EditGameForm::from_game(&settings, &game, GameSettingsTab::Compatibility, &[]);
+        // Le libellé « Activer umu » est visible dans le champ umu.
+        assert!(vis(&norm_search("activer umu"), &compat_umu_haystack(&form)));
+        // Les libellés des champs de métadonnées et des boutons comptent.
+        let hay = metadata_field_haystack("steam_app_id", "Steam AppID");
+        assert!(vis(&norm_search("steam appid"), &hay));
+        assert!(vis(&norm_search("chercher"), &hay));
+        assert!(!vis(&norm_search("chercher"), &metadata_field_haystack("sgdb_id", "SteamGridDB ID")));
+        // La rangée clavier est trouvée par son libellé français.
+        assert!(vis(&norm_search("clavier"), &launch_cmd_haystack(2)));
+        // Les champs DLL et l'ajout sont trouvés par leur libellé.
+        assert!(vis(&norm_search("dossier analysé"), &dll_folder_haystack()));
+        assert!(vis(&norm_search("ajouter une dll"), &dll_add_haystack()));
+        // Le bloc résolution ne rend pas la carte visible à lui seul.
+        let (toggle, presets, toggles) = graphics_visibility(&form, &norm_search("largeur"));
+        assert!(!toggle && !presets && !toggles.iter().any(|v| *v));
+        let (_, presets, toggles) = graphics_visibility(&form, &norm_search("hdr"));
+        assert!(presets && toggles[0] && !toggles[1] && !toggles[2]);
+        // Le texte de l'aperçu MangoHUD participe à la recherche.
+        let preview = form.mangohud_options.preview_text();
+        if !preview.is_empty() {
+            assert!(vis(
+                &norm_search(&preview.chars().take(8).collect::<String>()),
+                &mango_preview_haystack(&form)
+            ));
+        }
     }
 }

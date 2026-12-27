@@ -628,11 +628,12 @@ fn detail_line(record: &ProviderGame, installed: bool, progress: Option<&(f32, S
         return format!("{} · {percent:.0} %", stage.trim());
     }
     if installed {
-        return record
+        let path = record
             .install_path
             .as_ref()
             .map(|path| path.display().to_string())
-            .unwrap_or_else(|| tr("pv.state.installed").to_string());
+            .unwrap_or_else(|| "—".to_string());
+        return tf("pv.installedAt", &[("path", &path)]);
     }
     if matches!(
         record.install_state,
@@ -803,10 +804,20 @@ fn draw_row(
         Weight::Medium,
         theme.text,
     );
+    // Ligne (Tauri `providerRow`) : « Fournisseur · chemin » ou « Fournisseur · Possédé ».
+    let row_detail = if installed {
+        record
+            .install_path
+            .as_ref()
+            .map(|path| path.display().to_string())
+            .unwrap_or_else(|| tr("pv.state.installed").to_string())
+    } else {
+        tr("pv.owned").to_string()
+    };
     let meta = format!(
         "{} · {}",
         backend_provider_label(record.key.provider),
-        detail_line(record, installed, progress)
+        row_detail
     );
     ui.text_ellipsis(
         Rect::new(main_x, rect.y + 38.0, main_w, 17.0),
@@ -820,7 +831,6 @@ fn draw_row(
         let bar = Rect::new(main_x, rect.y + 59.0, main_w.min(240.0), 4.0);
         ui.progress(bar, percent / 100.0, theme.accent);
     }
-    let _ = installed;
     action
 }
 
@@ -871,7 +881,14 @@ fn draw_card(
         provider_color,
         0.6,
     );
-    let (state_label, state_color) = state_display(&theme, record.install_state);
+    let (state_label, state_color) = if has_update {
+        (
+            tr("pv.updateAvailable").to_uppercase(),
+            theme.warning,
+        )
+    } else {
+        state_display(&theme, record.install_state)
+    };
     let state_w = tracked_measure(ui, &state_label, 10.0, Weight::Bold, 0.6) + 16.0;
     let state_rect = Rect::new(art.right() - 8.0 - state_w, art.y + 8.0, state_w, 19.0);
     ui.canvas
@@ -902,11 +919,8 @@ fn draw_card(
         Weight::Medium,
         theme.text,
     );
-    let meta = format!(
-        "{} · {}",
-        backend_provider_label(record.key.provider),
-        detail_line(record, installed, progress)
-    );
+    // Carte (Tauri `providerCard`) : le fournisseur est déjà en pastille.
+    let meta = detail_line(record, installed, progress);
     ui.text_ellipsis(
         Rect::new(
             rect.x + 12.0,
@@ -920,9 +934,12 @@ fn draw_card(
         Weight::Regular,
         theme.text_faint,
     );
+    if let Some((percent, _)) = progress {
+        let bar = Rect::new(rect.x + 12.0, rect.y + art_h + 52.0, (rect.w - 24.0).max(20.0).min(240.0), 4.0);
+        ui.progress(bar, percent / 100.0, theme.accent);
+    }
 
     let actions = row_actions(record, linked, has_update);
-    let _ = installed;
     let actions_y = rect.y + art_h + 57.0;
     let flow = card_action_rows(ui, (rect.w - 24.0).max(20.0), &actions, has_update, wait);
     let mut action: Option<RowAction> = None;

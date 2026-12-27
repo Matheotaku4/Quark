@@ -488,7 +488,7 @@ impl HomeSort {
     ];
 
     /// Nombre de jeux montrés dans le carrousel de l'accueil.
-    pub const CAROUSEL: usize = 5;
+    pub const CAROUSEL: usize = 6;
 
     pub fn label(self) -> String {
         crate::i18n::tr(match self {

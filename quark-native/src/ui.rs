@@ -283,6 +283,7 @@ pub struct Ui {
     mouse_down: bool,
     frame: Frame,
     interactive: bool,
+    scrollbars_hidden: bool,
     focus: Option<String>,
     active: Option<String>,
     active_scroll: Option<String>,
@@ -350,6 +351,7 @@ impl Ui {
                 focus_click_consumed: false,
             },
             interactive: true,
+            scrollbars_hidden: false,
             focus: None,
             active: None,
             active_scroll: None,
@@ -503,6 +505,12 @@ impl Ui {
 
     pub fn set_interactive(&mut self, value: bool) {
         self.interactive = value;
+    }
+
+    /// Masque les barres de défilement dessinées par `end_scroll` (menu
+    /// contextuel ouvert, comme `body.ctx-open` en CSS Tauri).
+    pub fn set_scrollbars_hidden(&mut self, hidden: bool) {
+        self.scrollbars_hidden = hidden;
     }
 
     pub fn cursor(&self) -> Cursor {
@@ -2477,10 +2485,11 @@ impl Ui {
                     .clamp(0.0, 0.05);
                 anim.last_tick = now;
                 if dt > 0.0 {
-                    // Constante de temps 55 ms : plus de 95 % de la distance en
-                    // 250 ms et arrêt à moins de 1 px à 300 ms, à 60 comme à
-                    // 120 Hz (formule exponentielle indépendante du framerate).
-                    let alpha = 1.0 - (-dt / 0.055).exp();
+                    // Constante de temps 85 ms : glissement régulier sur ~300 ms
+                    // (95 % de la distance en 255 ms, arrêt complet vers 500 ms),
+                    // indépendant du framerate (60 ou 120 Hz). Assez doux pour
+                    // qu'un cran de molette ne saute pas d'un bloc.
+                    let alpha = 1.0 - (-dt / 0.085).exp();
                     anim.current += (anim.target - anim.current) * alpha;
                 }
                 if (anim.target - anim.current).abs() < 0.5 {
@@ -2598,6 +2607,9 @@ impl Ui {
             let _ = previous.clip_radius;
         } else {
             self.canvas.reset_clip();
+        }
+        if self.scrollbars_hidden {
+            return;
         }
         let theme = self.theme.clone();
         let max_scroll = content_height - rect.h;
@@ -2972,7 +2984,7 @@ mod tests {
         // position courante, puis le tween converge sans dépasser les bornes.
         assert_eq!(scroll, 0.0);
         assert!(ui.next_deadline().is_some());
-        for _ in 0..40 {
+        for _ in 0..90 {
             std::thread::sleep(std::time::Duration::from_millis(8));
             ui.begin_frame(800, 600, theme.clone());
             let _ = ui.begin_scroll("zone", rect, 1000.0, &mut scroll);
@@ -3015,16 +3027,27 @@ mod tests {
     fn le_tween_rejoint_la_cible_en_300ms_a_60_et_120_hz() {
         let soixante = tween_simulation(800.0, 16.7, 300.0, &[(0.0, 112.0)]);
         let cent_vingt = tween_simulation(800.0, 8.3, 300.0, &[(0.0, 112.0)]);
-        assert!((soixante - 112.0).abs() < 1.0, "60 Hz : {soixante}");
-        assert!((cent_vingt - 112.0).abs() < 1.0, "120 Hz : {cent_vingt}");
-        // Même position finale : convergence complète (arrêt au seuil 0,5 px).
-        let fin_soixante = tween_simulation(800.0, 16.7, 400.0, &[(0.0, 112.0)]);
-        let fin_cent_vingt = tween_simulation(800.0, 8.3, 400.0, &[(0.0, 112.0)]);
+        // Glissement doux : au moins 90 % de la distance à 300 ms, puis
+        // convergence complète et arrêt (seuil 0,5 px) avant 550 ms.
+        assert!(soixante >= 112.0 * 0.90, "60 Hz : {soixante}");
+        assert!(cent_vingt >= 112.0 * 0.90, "120 Hz : {cent_vingt}");
+        let fin_soixante = tween_simulation(800.0, 16.7, 550.0, &[(0.0, 112.0)]);
+        let fin_cent_vingt = tween_simulation(800.0, 8.3, 550.0, &[(0.0, 112.0)]);
         assert_eq!(fin_soixante, 112.0);
         assert_eq!(fin_cent_vingt, 112.0);
-        // Plus de 95 % de la distance en 250 ms.
-        let a_250 = tween_simulation(800.0, 16.7, 250.0, &[(0.0, 112.0)]);
-        assert!(a_250 >= 112.0 * 0.95, "à 250 ms : {a_250}");
+        // Le premier pas à 60 Hz ne saute pas d'un bloc : moins de 25 % du cran.
+        let mut ui = test_ui();
+        let mut scroll = 0.0_f32;
+        let t0 = Instant::now();
+        ui.scroll_step_at("scroll:doux", &mut scroll, 800.0, 112.0, t0);
+        let premier = ui.scroll_step_at(
+            "scroll:doux",
+            &mut scroll,
+            800.0,
+            0.0,
+            t0 + std::time::Duration::from_millis(17),
+        );
+        assert!(premier > 0.0 && premier < 112.0 * 0.25, "premier pas : {premier}");
     }
 
     #[test]
@@ -3032,13 +3055,13 @@ mod tests {
         let final_pos = tween_simulation(
             800.0,
             16.7,
-            500.0,
+            700.0,
             &[(0.0, 112.0), (20.0, 112.0), (40.0, 112.0)],
         );
         assert!((final_pos - 336.0).abs() < 1.0, "final = {final_pos}");
         // Bornes dures : la cible est plafonnée à max_scroll.
-        let borne = tween_simulation(200.0, 16.7, 500.0, &[(0.0, 336.0)]);
-        assert!((borne - 200.0).abs() < 0.01);
+        let borne = tween_simulation(200.0, 16.7, 800.0, &[(0.0, 336.0)]);
+        assert!((borne - 200.0).abs() < 0.01, "borne = {borne}");
     }
 
     #[test]
