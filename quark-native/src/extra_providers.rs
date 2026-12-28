@@ -400,12 +400,9 @@ impl GameDefaults {
         game.launch = settings.default_launch.clone();
         game.proton_log = settings.default_proton_log;
         game.umu = settings.default_umu;
-        game.env = settings
-            .default_env
-            .iter()
-            .filter(|variable| variable.name != config::DLL_OVERRIDES_VAR)
-            .cloned()
-            .collect();
+        // WINEDLLOVERRIDES par défaut reste dans l'environnement : la modale
+        // d'édition en dérive le menu DLL overrides du nouveau jeu.
+        game.env = settings.default_env.clone();
         game.tabs = settings.default_tabs.clone();
         game.refresh_inherited(settings);
         game

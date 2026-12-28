@@ -247,26 +247,60 @@ pub fn search(client: &Client, query: &str, s: &Settings) -> SearchOutcome {
     if query.is_empty() {
         return out;
     }
+    let sgdb_wanted = !s.sgdb_api_key.trim().is_empty();
+    let igdb_wanted = igdb::configured(s);
+    // Les trois sources sont indépendantes : interrogées en parallèle, la
+    // recherche prend le temps de la plus lente au lieu de leur somme.
+    let (steam, sgdb, igdb) = std::thread::scope(|scope| {
+        let steam_client = Client::clone(client);
+        let steam_settings = Settings::clone(s);
+        let steam_query = query.to_string();
+        let steam = scope.spawn(move || steam_search(&steam_client, &steam_query, &steam_settings));
+        let sgdb = sgdb_wanted.then(|| {
+            let client = Client::clone(client);
+            let settings = Settings::clone(s);
+            let query = query.to_string();
+            scope.spawn(move || sgdb_search(&client, &query, &settings))
+        });
+        let igdb = igdb_wanted.then(|| {
+            let client = Client::clone(client);
+            let settings = Settings::clone(s);
+            let query = crate::scan::search_title(query).to_string();
+            scope.spawn(move || igdb::search(&client, &settings, &query))
+        });
+        (
+            steam
+                .join()
+                .unwrap_or_else(|_| Err("recherche interrompue".to_string())),
+            sgdb.map(|handle| {
+                handle
+                    .join()
+                    .unwrap_or_else(|_| Err("recherche interrompue".to_string()))
+            }),
+            igdb.map(|handle| {
+                handle
+                    .join()
+                    .unwrap_or_else(|_| Err("recherche interrompue".to_string()))
+            }),
+        )
+    });
 
-    match steam_search(client, query, s) {
+    match steam {
         Ok(hits) => out.hits.extend(hits),
         Err(err) => out.warnings.push(format!("Steam : {err}")),
     }
 
-    if !s.sgdb_api_key.trim().is_empty() {
-        match sgdb_search(client, query, s) {
-            Ok(hits) => out.hits.extend(hits),
-            Err(err) => out.warnings.push(format!("SteamGridDB : {err}")),
-        }
-    } else {
-        out.warnings.push(
+    match sgdb {
+        Some(Ok(hits)) => out.hits.extend(hits),
+        Some(Err(err)) => out.warnings.push(format!("SteamGridDB : {err}")),
+        None => out.warnings.push(
             "Astuce : ajoute une clé API SteamGridDB dans les paramètres pour des artworks plus complets."
                 .to_string(),
-        );
+        ),
     }
 
-    if igdb::configured(s) {
-        match igdb::search(client, s, &crate::scan::search_title(query)) {
+    if let Some(result) = igdb {
+        match result {
             Ok(hits) => out.hits.extend(hits.into_iter().map(|hit| SearchHit {
                 source: Source::Igdb,
                 title: hit.name,
@@ -563,36 +597,103 @@ impl AssetPlan {
 pub fn build_plan(client: &Client, hit: &SearchHit, s: &Settings) -> AssetPlan {
     let mut plan = AssetPlan::default();
     let key = s.sgdb_api_key.trim();
+    let ids = match (hit.steam_app_id, hit.sgdb_id) {
+        (Some(appid), _) => Some(("steam".to_string(), appid.to_string())),
+        (None, Some(id)) => Some(("game".to_string(), id.to_string())),
+        _ => None,
+    };
+    let igdb_id = hit.igdb_id.filter(|_| igdb::configured(s));
+    let steam_appid = hit.steam_app_id;
 
-    if !key.is_empty() {
-        let ids = match (hit.steam_app_id, hit.sgdb_id) {
-            (Some(appid), _) => Some(("steam", appid.to_string())),
-            (None, Some(id)) => Some(("game", id.to_string())),
-            _ => None,
-        };
-        if let Some((id_kind, id)) = ids {
+    enum Work {
+        Sgdb(AssetKind, Result<Vec<SgdbAsset>, String>),
+        Steam(Option<SteamDetails>),
+        Igdb(Result<igdb::IgdbAssets, String>),
+    }
+
+    // Les requêtes SteamGridDB (4 types), `appdetails` Steam et IGDB sont
+    // indépendantes : lancées ensemble, la construction du plan ne subit
+    // plus la somme de leurs allers-retours réseau.
+    let work: Vec<Work> = std::thread::scope(|scope| {
+        let mut sgdb_handles = Vec::new();
+        if !key.is_empty()
+            && let Some((id_kind, id)) = ids
+        {
             for (kind, route) in [
                 (AssetKind::Cover, "grids"),
                 (AssetKind::Hero, "heroes"),
                 (AssetKind::Logo, "logos"),
                 (AssetKind::Icon, "icons"),
             ] {
-                match sgdb_assets(client, key, route, id_kind, &id, kind == AssetKind::Cover) {
-                    Ok(assets) if !assets.is_empty() => {
-                        for asset in pick_sgdb(&assets) {
-                            plan.add_with_preview(
-                                kind,
-                                asset.url.clone(),
-                                (!asset.thumb.trim().is_empty()).then(|| asset.thumb.clone()),
-                            );
-                        }
-                    }
-                    Ok(_) => {}
-                    Err(err) => plan
-                        .warnings
-                        .push(format!("SteamGridDB {} : {err}", kind.label())),
-                }
+                let client = Client::clone(client);
+                let key = key.to_string();
+                let id_kind = id_kind.clone();
+                let id = id.clone();
+                sgdb_handles.push(scope.spawn(move || {
+                    let result = sgdb_assets(
+                        &client,
+                        &key,
+                        route,
+                        &id_kind,
+                        &id,
+                        kind == AssetKind::Cover,
+                    );
+                    Work::Sgdb(kind, result)
+                }));
             }
+        }
+        let steam_handle = steam_appid.map(|appid| {
+            let client = Client::clone(client);
+            let settings = Settings::clone(s);
+            scope.spawn(move || Work::Steam(steam_details(&client, appid, &settings)))
+        });
+        let igdb_handle = igdb_id.map(|id| {
+            let client = Client::clone(client);
+            let settings = Settings::clone(s);
+            scope.spawn(move || Work::Igdb(igdb::assets(&client, &settings, id)))
+        });
+        let mut work: Vec<Work> = sgdb_handles
+            .into_iter()
+            .map(|handle| {
+                handle.join().unwrap_or_else(|_| {
+                    Work::Sgdb(AssetKind::Cover, Err("requête interrompue".to_string()))
+                })
+            })
+            .collect();
+        if let Some(handle) = steam_handle {
+            work.push(handle.join().unwrap_or(Work::Steam(None)));
+        }
+        if let Some(handle) = igdb_handle {
+            work.push(
+                handle
+                    .join()
+                    .unwrap_or_else(|_| Work::Igdb(Err("requête interrompue".to_string()))),
+            );
+        }
+        work
+    });
+
+    let mut steam_result: Option<Option<SteamDetails>> = None;
+    let mut igdb_result: Option<Result<igdb::IgdbAssets, String>> = None;
+    for item in work {
+        match item {
+            Work::Sgdb(kind, result) => match result {
+                Ok(assets) if !assets.is_empty() => {
+                    for asset in pick_sgdb(&assets) {
+                        plan.add_with_preview(
+                            kind,
+                            asset.url.clone(),
+                            (!asset.thumb.trim().is_empty()).then(|| asset.thumb.clone()),
+                        );
+                    }
+                }
+                Ok(_) => {}
+                Err(err) => plan
+                    .warnings
+                    .push(format!("SteamGridDB {} : {err}", kind.label())),
+            },
+            Work::Steam(details) => steam_result = Some(details),
+            Work::Igdb(result) => igdb_result = Some(result),
         }
     }
 
@@ -627,7 +728,7 @@ pub fn build_plan(client: &Client, hit: &SearchHit, s: &Settings) -> AssetPlan {
 
         // `appdetails` donne des URL signées qui survivent aux jeux dont les
         // fichiers `library_*` n'existent pas.
-        if let Some(details) = steam_details(client, appid, s) {
+        if let Some(details) = steam_result.flatten() {
             for (kind, url) in [
                 (AssetKind::Cover, &details.capsule_image),
                 (AssetKind::Hero, &details.background_raw),
@@ -641,8 +742,8 @@ pub fn build_plan(client: &Client, hit: &SearchHit, s: &Settings) -> AssetPlan {
         }
     }
 
-    if let Some(id) = hit.igdb_id.filter(|_| igdb::configured(s)) {
-        match igdb::assets(client, s, id) {
+    if let Some(result) = igdb_result {
+        match result {
             Ok(assets) => {
                 if let Some(cover) = assets.cover {
                     plan.add(AssetKind::Cover, cover);
@@ -940,9 +1041,10 @@ pub fn probe_cached(
     urls: &[String],
     probe: impl Fn(&str) -> bool + Sync,
 ) -> std::collections::HashSet<String> {
+    let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
     let mut unique: Vec<&String> = Vec::new();
     for url in urls {
-        if !unique.contains(&url) {
+        if seen.insert(url.as_str()) {
             unique.push(url);
         }
     }
@@ -955,16 +1057,14 @@ pub fn probe_cached(
             .collect()
     };
     if !unknown.is_empty() {
-        let mut found: Vec<(String, bool)> = Vec::with_capacity(unknown.len());
-        const PROBES: usize = 12;
-        if unknown.len() <= PROBES {
-            for url in &unknown {
-                found.push(((*url).clone(), probe(url)));
-            }
-        } else {
-            let results = std::sync::Mutex::new(found);
+        // Sonde jusqu'à 8 URL à la fois : une recherche d'images avec une
+        // trentaine de propositions ne paie plus la somme des délais réseau.
+        let found: Vec<(String, bool)> = {
+            const PROBES: usize = 8;
+            let results = std::sync::Mutex::new(Vec::with_capacity(unknown.len()));
+            let chunk_size = unknown.len().div_ceil(PROBES.min(unknown.len())).max(1);
             std::thread::scope(|scope| {
-                for chunk in unknown.chunks(unknown.len().div_ceil(PROBES)) {
+                for chunk in unknown.chunks(chunk_size) {
                     let results = &results;
                     let probe = &probe;
                     scope.spawn(move || {
@@ -979,8 +1079,8 @@ pub fn probe_cached(
                     });
                 }
             });
-            found = results.into_inner().unwrap_or_else(|e| e.into_inner());
-        }
+            results.into_inner().unwrap_or_else(|e| e.into_inner())
+        };
         let mut known = cache.lock().unwrap_or_else(|e| e.into_inner());
         for (url, ok) in found {
             known.insert(url, ok);

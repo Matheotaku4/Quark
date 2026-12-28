@@ -571,6 +571,7 @@ impl App {
         settings: &quark::config::Settings,
     ) -> Game {
         let mut game = Game::new(name.trim().to_string(), exe.trim().to_string());
+        game.args = settings.default_args.clone();
         game.proton = settings
             .default_proton
             .clone()
@@ -581,12 +582,10 @@ impl App {
         game.launch = settings.default_launch.clone();
         game.proton_log = settings.default_proton_log;
         game.umu = settings.default_umu;
-        game.env = settings
-            .default_env
-            .iter()
-            .filter(|variable| variable.name != config::DLL_OVERRIDES_VAR)
-            .cloned()
-            .collect();
+        // Toutes les variables par défaut sont copiées, y compris
+        // WINEDLLOVERRIDES : le menu DLL overrides de la fiche les relit via
+        // `dll_overrides_from_env`.
+        game.env = settings.default_env.clone();
         game.tabs = settings.default_tabs.clone();
         game.refresh_inherited(settings);
         game.normalize_installations();

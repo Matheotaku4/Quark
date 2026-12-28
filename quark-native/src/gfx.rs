@@ -2052,11 +2052,19 @@ impl Canvas {
 
     /// Écrit les pixels ARGB prémultipliés (octets B, G, R, A) pour les
     /// tampons Wayland `Argb8888` : les coins arrondis restent transparents.
+    #[cfg(test)]
     pub fn write_argb(&self, out: &mut Vec<u8>) {
-        let data = self.pixmap.data();
-        let len = data.len();
         out.clear();
-        out.resize(len, 0);
+        out.resize(self.pixmap.data().len(), 0);
+        self.write_argb_into(out);
+    }
+
+    /// Variante sans allocation : écrit directement dans le tampon fourni
+    /// (par exemple le segment partagé Wayland ou X11).
+    pub fn write_argb_into(&self, out: &mut [u8]) {
+        let data = self.pixmap.data();
+        let len = data.len().min(out.len());
+        let out = &mut out[..len];
         let mut source = 0usize;
         let mut destination = 0usize;
         while source + 16 <= len {
@@ -2115,12 +2123,19 @@ impl Canvas {
     /// pixel source RGBA prémultiplié devient un mot little-endian
     /// `[B, G, R, FF]`, écrit en un seul `u32` puis recopié par blocs.
     pub fn write_bgrx(&self, out: &mut Vec<u8>) {
-        let data = self.pixmap.data();
-        let len = data.len();
         out.clear();
         // `resize` réutilise la capacité existante (aucune allocation en
         // régime stable) ; le remplissage initial est ensuite écrasé.
-        out.resize(len, 0);
+        out.resize(self.pixmap.data().len(), 0);
+        self.write_bgrx_into(out);
+    }
+
+    /// Variante sans allocation de `write_bgrx` : écrit directement dans le
+    /// segment partagé X11 ou Wayland (format BGRX / XRGB8888).
+    pub fn write_bgrx_into(&self, out: &mut [u8]) {
+        let data = self.pixmap.data();
+        let len = data.len().min(out.len());
+        let out = &mut out[..len];
         let mut source = 0usize;
         let mut destination = 0usize;
         // Blocs de 4 pixels : LLVM en tire des magasins vectoriels 128 bits.

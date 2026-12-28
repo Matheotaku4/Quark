@@ -421,6 +421,9 @@ pub struct GameSettingsSnapshot {
     pub rawg_id: Option<i64>,
     pub igdb_id: Option<i64>,
     pub dll_source: Option<String>,
+    /// Overrides DLL sérialisés (nom=modes) : toute modification dans l'onglet
+    /// DLL marque ainsi la modale comme non enregistrée.
+    pub dll_overrides: String,
     pub tabs: Vec<DetailTab>,
     pub mod_sources: (String, String, String),
 }
@@ -650,6 +653,7 @@ impl EditGameForm {
                 rawg_id: None,
                 igdb_id: None,
                 dll_source: None,
+                dll_overrides: String::new(),
                 tabs: Vec::new(),
                 mod_sources: (String::new(), String::new(), String::new()),
             },
@@ -713,6 +717,7 @@ impl EditGameForm {
             rawg_id: snapshot_number(&self.rawg_id),
             igdb_id: snapshot_number(&self.igdb_id),
             dll_source: (!dll_source.is_empty()).then(|| dll_source.to_string()),
+            dll_overrides: config::dll_overrides_value(&self.dll_overrides),
             tabs: DetailTab::ALL
                 .iter()
                 .copied()
@@ -784,6 +789,9 @@ impl EditGameForm {
             "umu" => self.umu = defaults.umu,
             "proton_log" => self.proton_log = defaults.proton_log,
             "env" => {
+                // Le menu DLL overrides fait partie des valeurs par défaut :
+                // il est réalimenté depuis WINEDLLOVERRIDES de `default_env`.
+                self.dll_overrides = config::dll_overrides_from_env(&defaults.env);
                 self.env = defaults
                     .env
                     .into_iter()

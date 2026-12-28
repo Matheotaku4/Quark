@@ -21,8 +21,8 @@ use std::time::{Duration, Instant};
 use wayland_client::backend::{ReadEventsGuard, WaylandError};
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
 use wayland_client::protocol::{
-    wl_buffer, wl_callback, wl_compositor, wl_keyboard, wl_pointer, wl_registry, wl_seat, wl_shm,
-    wl_shm_pool, wl_surface,
+    wl_buffer, wl_callback, wl_compositor, wl_keyboard, wl_output, wl_pointer, wl_registry, wl_seat,
+    wl_shm, wl_shm_pool, wl_surface,
 };
 use wayland_client::{Connection, Dispatch, EventQueue, QueueHandle, WEnum, delegate_noop};
 use wayland_protocols::wp::cursor_shape::v1::client::{
@@ -339,6 +339,10 @@ struct WlState {
     frame_done: bool,
     /// Horodatage (ms, horloge du compositeur) du dernier callback d'image.
     frame_done_time: u32,
+    /// Sortie principale (gardée en vie pour recevoir ses modes) et résolution
+    /// physique de son mode courant.
+    output: Option<wl_output::WlOutput>,
+    output_size: Option<(u32, u32)>,
     /* clavier */
     xkb: Option<Xkb>,
     mods_depressed: u32,
@@ -388,6 +392,8 @@ impl WlState {
             released: Vec::new(),
             frame_done: false,
             frame_done_time: 0,
+            output: None,
+            output_size: None,
             xkb: None,
             mods_depressed: 0,
             repeat_rate: 0,
@@ -788,6 +794,30 @@ impl Dispatch<xdg_toplevel::XdgToplevel, ()> for WlState {
     }
 }
 
+impl Dispatch<wl_output::WlOutput, ()> for WlState {
+    fn event(
+        state: &mut Self,
+        _output: &wl_output::WlOutput,
+        event: wl_output::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        if let wl_output::Event::Mode {
+            flags: WEnum::Value(flags),
+            width,
+            height,
+            ..
+        } = event
+            && flags.contains(wl_output::Mode::Current)
+            && width > 0
+            && height > 0
+        {
+            state.output_size = Some((width as u32, height as u32));
+        }
+    }
+}
+
 impl Dispatch<wl_seat::WlSeat, ()> for WlState {
     fn event(
         state: &mut Self,
@@ -801,16 +831,32 @@ impl Dispatch<wl_seat::WlSeat, ()> for WlState {
             capabilities: WEnum::Value(capabilities),
         } = event
         {
-            if capabilities.contains(wl_seat::Capability::Keyboard) && state.keyboard.is_none() {
-                state.keyboard = Some(seat.get_keyboard(qh, ()));
-            }
-            if capabilities.contains(wl_seat::Capability::Pointer) && state.pointer.is_none() {
-                let pointer = seat.get_pointer(qh, ());
-                if let Some(manager) = &state.cursor_manager {
-                    state.cursor_shape = Some(manager.get_pointer(&pointer, qh, ()));
-                    state.applied_cursor = None;
+            if capabilities.contains(wl_seat::Capability::Keyboard) {
+                if state.keyboard.is_none() {
+                    state.keyboard = Some(seat.get_keyboard(qh, ()));
                 }
-                state.pointer = Some(pointer);
+            } else if state.keyboard.take().is_some() {
+                state.keyboard_focus = false;
+                state.xkb = None;
+                state.repeat = None;
+            }
+            if capabilities.contains(wl_seat::Capability::Pointer) {
+                if state.pointer.is_none() {
+                    let pointer = seat.get_pointer(qh, ());
+                    if let Some(manager) = &state.cursor_manager {
+                        state.cursor_shape = Some(manager.get_pointer(&pointer, qh, ()));
+                        state.applied_cursor = None;
+                    }
+                    state.pointer = Some(pointer);
+                }
+            } else if state.pointer.take().is_some() {
+                // Un pointeur recréé plus tard doit être réattaché proprement.
+                state.cursor_shape = None;
+                state.ptr_entered = false;
+                state.left_forwarded = false;
+                state.enter_serial = None;
+                state.applied_cursor = None;
+                state.resize_edge = None;
             }
         }
     }
@@ -1369,18 +1415,20 @@ pub struct WaylandWindow {
     /// images suivantes sur le balayage du compositeur.
     frame_callback: Option<wl_callback::WlCallback>,
     /// Vrai tant que le callback de l'image en vol n'est pas revenu : les
-    /// images suivantes sont regroupées dans `pending_pixels`.
+    /// images suivantes sont dessinées dans le tampon en attente.
     frame_waiting: bool,
     /// Intervalle estimé entre deux rafraîchissements du compositeur (8 ms à
     /// 120 Hz, 16 ms à 60 Hz), d'après les callbacks `wl_surface.frame`.
     frame_interval: Duration,
     last_vsync_ms: Option<u32>,
-    /// Dernière image dessinée pendant l'attente du callback.
-    pending_pixels: Vec<u8>,
-    pending_size: (i32, i32),
-    /// Pixels de la dernière image réellement présentée : sert à calculer la
-    /// région endommagée (`damage_buffer` partiel).
-    last_pixels: Vec<u8>,
+    /// Index du tampon contenant l'image dessinée en attente du callback
+    /// `wl_surface.frame` (elle sera commitée au retour du callback).
+    pending_index: Option<usize>,
+    /// Index du tampon réservé par `begin_frame` pour le dessin en cours.
+    draw_index: Option<usize>,
+    /// Index du dernier tampon réellement commité : sert de référence pour
+    /// calculer la région endommagée sans recopier l'image précédente.
+    last_index: Option<usize>,
     /// Force un damage plein écran (première image, réaffichage, changement
     /// de taille).
     needs_full_damage: bool,
@@ -1420,12 +1468,16 @@ impl WaylandWindow {
             globals.bind(&qh, 1..=1, ()).ok();
         let cursor_manager: Option<wp_cursor_shape_manager_v1::WpCursorShapeManagerV1> =
             globals.bind(&qh, 1..=1, ()).ok();
+        // Sortie principale : son mode courant donne la résolution physique de
+        // l'écran, utilisée pour adapter la qualité et les budgets d'images.
+        let output: Option<wl_output::WlOutput> = globals.bind(&qh, 1..=4, ()).ok();
 
         let (surface, xdg_surface, toplevel, decoration) =
             create_toplevel(&compositor, &wm_base, decoration_manager.as_ref(), &qh);
 
         let mut wl = WlState::new();
         wl.cursor_manager = cursor_manager;
+        wl.output = output;
         let mut guard = 0u32;
         while !wl.configured && !wl.close {
             queue
@@ -1466,9 +1518,9 @@ impl WaylandWindow {
             frame_waiting: false,
             frame_interval: Duration::from_nanos(16_666_667),
             last_vsync_ms: None,
-            pending_pixels: Vec::new(),
-            pending_size: (0, 0),
-            last_pixels: Vec::new(),
+            pending_index: None,
+            draw_index: None,
+            last_index: None,
             needs_full_damage: true,
             fullscreen_request: None,
             cursor_fallback: None,
@@ -1578,22 +1630,18 @@ impl WaylandWindow {
                 }
             }
             self.last_vsync_ms = Some(vsync);
-            if self.frame_waiting {
+            self.frame_waiting = false;
+            if let Some(index) = self.pending_index.take() {
                 let width = i32::from(self.width);
                 let height = i32::from(self.height);
-                let expected = width.max(0) as usize * height.max(0) as usize * 4;
-                if !self.pending_pixels.is_empty()
-                    && self.pending_size == (width, height)
-                    && self.pending_pixels.len() == expected
-                {
-                    let pixels = std::mem::take(&mut self.pending_pixels);
-                    self.frame_waiting = false;
-                    let _ = self.present_now(&pixels);
-                    self.pending_pixels = pixels;
-                    self.pending_pixels.clear();
+                let matches = self
+                    .buffers
+                    .get(index)
+                    .is_some_and(|buffer| buffer.width == width && buffer.height == height);
+                if matches {
+                    let _ = self.commit_buffer(index);
                 } else {
-                    self.pending_pixels.clear();
-                    self.frame_waiting = false;
+                    self.needs_full_damage = true;
                 }
             }
         }
@@ -1705,50 +1753,125 @@ impl WaylandWindow {
         Ok(self.buffers.len() - 1)
     }
 
-    /// Demandes d'affichage (format ARGB 32 bits prémultiplié).
+    /// Résolution physique de l'écran (mode courant de la sortie), ou taille
+    /// de la fenêtre si le compositeur n'a pas envoyé de mode.
+    pub fn display_size(&self) -> (u32, u32) {
+        self.wl
+            .output_size
+            .unwrap_or((u32::from(self.width), u32::from(self.height)))
+    }
+
+    fn buffer_slice(&self, index: usize) -> Option<&[u8]> {
+        let buffer = self.buffers.get(index)?;
+        if buffer.ptr.is_null() || buffer.len == 0 {
+            return None;
+        }
+        Some(unsafe { std::slice::from_raw_parts(buffer.ptr, buffer.len) })
+    }
+
+    /// Libère les tampons d'une autre taille qui ne sont ni affichés par le
+    /// compositeur, ni en attente, ni la référence de damage partiel.
+    fn retain_buffers(&mut self, width: i32, height: i32) {
+        let pending = self.pending_index;
+        let last = self.last_index;
+        let buffers = std::mem::take(&mut self.buffers);
+        let mut remap: Vec<Option<usize>> = Vec::with_capacity(buffers.len());
+        let mut kept = Vec::with_capacity(buffers.len());
+        for (index, buffer) in buffers.into_iter().enumerate() {
+            let wanted = buffer.busy
+                || Some(index) == pending
+                || Some(index) == last
+                || (buffer.width == width && buffer.height == height);
+            if wanted {
+                remap.push(Some(kept.len()));
+                kept.push(buffer);
+            } else {
+                remap.push(None);
+            }
+        }
+        self.buffers = kept;
+        self.pending_index = pending.and_then(|i| remap.get(i).copied().flatten());
+        self.last_index = last.and_then(|i| remap.get(i).copied().flatten());
+    }
+
+    /// Réserve un tampon partagé pour dessiner directement l'image (aucune
+    /// recopie intermédiaire). Renvoie faux si aucun tampon n'est libre : le
+    /// prochain `wl_buffer.release` relancera un rendu.
     ///
-    /// Synchronisation verticale : chaque image commitée crée un callback
-    /// `wl_surface.frame`. Tant qu'il n'est pas revenu, les images suivantes
-    /// sont regroupées (seule la plus récente est gardée) et présentées au
-    /// retour du callback : une image par balayage, sans boucle à vide.
-    pub fn present(&mut self, pixels: &[u8]) -> Result<(), String> {
+    /// Synchronisation verticale : une seule image est commitée par callback
+    /// `wl_surface.frame` ; les images suivantes sont dessinées dans le tampon
+    /// en attente (la plus récente gagne).
+    pub fn begin_frame(&mut self) -> Result<bool, String> {
         let width = i32::from(self.width);
         let height = i32::from(self.height);
         if self.surface.is_none() || width <= 0 || height <= 0 {
-            return Ok(());
+            return Ok(false);
         }
-        let expected = width as usize * height as usize * 4;
-        if pixels.len() < expected {
-            return Err(format!(
-                "tampon de pixels trop petit : {} octets au lieu de {expected}",
-                pixels.len()
-            ));
+        self.retain_buffers(width, height);
+        let matching = |buffer: &ShmBuffer| buffer.width == width && buffer.height == height;
+        // 1. Réutiliser le tampon en attente : il n'est pas encore affiché.
+        let mut choice = self
+            .pending_index
+            .filter(|&i| self.buffers.get(i).is_some_and(matching));
+        // 2. Sinon un tampon libre de la bonne taille, de préférence distinct
+        //    du dernier commité (référence pour le damage partiel).
+        if choice.is_none() {
+            let pending = self.pending_index.unwrap_or(usize::MAX);
+            let last = self.last_index.unwrap_or(usize::MAX);
+            choice = self.buffers.iter().enumerate().position(|(i, buffer)| {
+                !buffer.busy && i != pending && i != last && matching(buffer)
+            });
         }
-        if self.frame_waiting {
-            let latest = &pixels[..expected];
-            // Rien de neuf par rapport à l'image en attente : inutile de la
-            // recopier. (Si aucune image n'attend et que l'écran affiche déjà
-            // ces pixels, présent_now l'écartera de la même façon.)
-            if self.pending_pixels.len() == expected && self.pending_pixels.as_slice() == latest {
-                return Ok(());
-            }
-            if self.pending_pixels.is_empty()
-                && self.last_pixels.len() == expected
-                && self.last_pixels.as_slice() == latest
-            {
-                return Ok(());
-            }
-            self.pending_pixels.clear();
-            self.pending_pixels.extend_from_slice(latest);
-            self.pending_size = (width, height);
-            return Ok(());
+        if choice.is_none() {
+            let pending = self.pending_index.unwrap_or(usize::MAX);
+            choice = self
+                .buffers
+                .iter()
+                .enumerate()
+                .position(|(i, buffer)| !buffer.busy && i != pending && matching(buffer));
         }
-        self.present_now(pixels)
+        // 3. Sinon allouer un tampon (triple tamponnage, quatrième autorisé
+        //    tant qu'un ancien tampon attend sa libération).
+        if choice.is_none() && self.buffers.len() < 4 {
+            choice = Some(self.new_buffer(width, height)?);
+        }
+        let Some(index) = choice else {
+            self.frame_pending = true;
+            return Ok(false);
+        };
+        self.draw_index = Some(index);
+        Ok(true)
     }
 
-    /// Présente immédiatement une image, avec damage partiel si seul un
-    /// rectangle a changé depuis la dernière image présentée.
-    fn present_now(&mut self, pixels: &[u8]) -> Result<(), String> {
+    /// Tampon de dessin réservé par `begin_frame` (vue complète ARGB).
+    pub fn frame_buffer(&mut self) -> &mut [u8] {
+        let index = self
+            .draw_index
+            .expect("begin_frame doit précéder frame_buffer");
+        let buffer = &mut self.buffers[index];
+        unsafe { std::slice::from_raw_parts_mut(buffer.ptr, buffer.len) }
+    }
+
+    /// Termine l'image dessinée : la commit tout de suite, ou la garde pour le
+    /// prochain callback de balayage si une image est déjà en vol.
+    pub fn present_frame(&mut self) -> Result<(), String> {
+        let Some(index) = self.draw_index.take() else {
+            return Ok(());
+        };
+        if self.surface.is_none() {
+            return Ok(());
+        }
+        if self.frame_waiting {
+            self.pending_index = Some(index);
+            return Ok(());
+        }
+        self.pending_index = None;
+        self.commit_buffer(index)
+    }
+
+    /// Commit du tampon `index` avec damage partiel calculé en comparant son
+    /// contenu à celui du dernier tampon commité (sans copie de l'image).
+    fn commit_buffer(&mut self, index: usize) -> Result<(), String> {
         let width = i32::from(self.width);
         let height = i32::from(self.height);
         let (Some(surface), Some(xdg_surface)) = (self.surface.clone(), self.xdg_surface.clone())
@@ -1759,52 +1882,36 @@ impl WaylandWindow {
             return Ok(());
         }
         let expected = width as usize * height as usize * 4;
-        if pixels.len() < expected {
-            return Err(format!(
-                "tampon de pixels trop petit : {} octets au lieu de {expected}",
-                pixels.len()
-            ));
+        let valid = self.buffers.get(index).is_some_and(|buffer| {
+            buffer.width == width && buffer.height == height && buffer.len == expected
+        });
+        if !valid {
+            self.needs_full_damage = true;
+            return Ok(());
         }
-        let current = &pixels[..expected];
-        let damage = if self.needs_full_damage || self.last_pixels.len() != expected {
+        let damage = if self.needs_full_damage
+            || self.last_index.is_none()
+            || self.last_index == Some(index)
+        {
             Some((0, 0, width, height))
         } else {
-            dirty_rect(&self.last_pixels, current, width as usize, height as usize)
+            let last = self.last_index.and_then(|i| self.buffer_slice(i));
+            let current = self.buffer_slice(index);
+            match (last, current) {
+                (Some(previous), Some(current))
+                    if previous.len() == expected && current.len() == expected =>
+                {
+                    dirty_rect(previous, current, width as usize, height as usize)
+                }
+                _ => Some((0, 0, width, height)),
+            }
         };
         let Some((damage_x, damage_y, damage_w, damage_h)) = damage else {
             // Image identique à la précédente : aucun commit, aucun callback.
-            self.frame_waiting = false;
-            return Ok(());
-        };
-        // Libère les tampons hors taille et garde au plus trois tampons
-        // (triple tamponnage : un affiché, un en attente, un en préparation).
-        self.buffers
-            .retain(|buffer| buffer.busy || (buffer.width == width && buffer.height == height));
-        let mut index = self
-            .buffers
-            .iter()
-            .position(|buffer| !buffer.busy && buffer.width == width && buffer.height == height);
-        if index.is_none() {
-            if self.buffers.len() >= 3 {
-                // Le compositeur n'a pas encore rendu ses tampons : l'image
-                // sera refaite quand `wl_buffer.release` arrivera.
-                self.frame_pending = true;
-                self.frame_waiting = false;
-                return Ok(());
-            }
-            index = Some(self.new_buffer(width, height)?);
-        }
-        let Some(index) = index else {
             return Ok(());
         };
         self.frame_pending = false;
-        {
-            let buffer = &mut self.buffers[index];
-            unsafe {
-                ptr::copy_nonoverlapping(current.as_ptr(), buffer.ptr, expected);
-            }
-            buffer.busy = true;
-        }
+        self.buffers[index].busy = true;
         xdg_surface.set_window_geometry(0, 0, width, height);
         surface.attach(Some(&self.buffers[index].buffer), 0, 0);
         // Seule la région modifiée est déclarée au compositeur ; le tampon
@@ -1821,8 +1928,7 @@ impl WaylandWindow {
         self.queue
             .flush()
             .map_err(|error| wayland_err("vidage", error))?;
-        self.last_pixels.clear();
-        self.last_pixels.extend_from_slice(current);
+        self.last_index = Some(index);
         self.needs_full_damage = false;
         Ok(())
     }
@@ -2010,8 +2116,9 @@ impl WaylandWindow {
         }
         self.frame_callback = None;
         self.frame_waiting = false;
-        self.pending_pixels.clear();
-        self.last_pixels.clear();
+        self.pending_index = None;
+        self.draw_index = None;
+        self.last_index = None;
         self.needs_full_damage = true;
         self.wl.configured = false;
         self.wl.close = false;
@@ -2063,8 +2170,9 @@ impl WaylandWindow {
         }
         self.frame_callback = None;
         self.frame_waiting = false;
-        self.pending_pixels.clear();
-        self.last_pixels.clear();
+        self.pending_index = None;
+        self.draw_index = None;
+        self.last_index = None;
         self.needs_full_damage = true;
         self.wl.frame_done = false;
         self.wl.close = false;

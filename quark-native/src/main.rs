@@ -461,6 +461,10 @@ fn run_windowed(
     };
 
     let mut window = Window::open(backend)?;
+    // Qualité et budgets d'images adaptés à la résolution physique de l'écran.
+    let initial_display = window.display_size();
+    let mut current_display = initial_display;
+    images::set_display_resolution(initial_display.0, initial_display.1);
     let mut app = App::new(demo, empty_demo, jobs);
     app.deck_flag = deck;
     app.init_deck();
@@ -503,9 +507,6 @@ fn run_windowed(
 
     let mut dirty = true;
     let mut next_deadline: Option<Instant> = None;
-    // Tampon BGRX réutilisé à chaque image : aucune allocation de ~4 Mo par
-    // frame en régime stable (voir `Canvas::write_bgrx`).
-    let mut pixels: Vec<u8> = Vec::new();
     // Regroupement du survol : un simple mouvement de souris redessine au
     // plus une fois toutes les 16 ms (≈ 60 images/s, la cadence de
     // l'affichage), pas une fois par événement souris. Les clics, touches et
@@ -562,6 +563,13 @@ fn run_windowed(
             }
             ui.set_frame_interval(window.frame_interval());
             app.window_focused = window.is_focused();
+            // Le mode de sortie Wayland peut arriver après la configuration
+            // initiale : on applique le profil d'affichage dès qu'il change.
+            let display = window.display_size();
+            if display != current_display {
+                current_display = display;
+                images::set_display_resolution(display.0, display.1);
+            }
             // Raccourci global de capture (X11, fenêtre visible même sans focus).
             if window.shortcut_pressed() {
                 app.on_screenshot_shortcut();
@@ -732,6 +740,7 @@ fn run_windowed(
             }
             let mut convert_time = Duration::ZERO;
             let mut present_time = Duration::ZERO;
+            let mut presented = true;
             if !hidden {
                 const WINDOW_CORNER_RADIUS: f32 = 16.0;
                 let rounded = app.library.settings.rounded_corners
@@ -742,17 +751,27 @@ fn run_windowed(
                 if rounded {
                     ui.canvas.round_window_corners(WINDOW_CORNER_RADIUS);
                 }
-                let convert_started = Instant::now();
-                if window.uses_argb() {
-                    ui.canvas.write_argb(&mut pixels);
+                // Écriture directe dans le tampon partagé (Wayland shm ou X11
+                // MIT-SHM) : plus de Vec `pixels` ni de recopie par image.
+                if window.begin_frame()? {
+                    let argb = window.uses_argb();
+                    let convert_started = Instant::now();
+                    let target = window.frame_buffer();
+                    if argb {
+                        ui.canvas.write_argb_into(target);
+                    } else {
+                        ui.canvas.write_bgrx_into(target);
+                    }
+                    convert_time = convert_started.elapsed();
+                    let present_started = Instant::now();
+                    window.present_frame()?;
+                    present_time = present_started.elapsed();
+                    window.apply_cursor(ui.cursor());
                 } else {
-                    ui.canvas.write_bgrx(&mut pixels);
+                    // Tous les tampons sont retenus par le compositeur : le
+                    // prochain `wl_buffer.release` relancera un rendu.
+                    presented = false;
                 }
-                convert_time = convert_started.elapsed();
-                let present_started = Instant::now();
-                window.present(&pixels)?;
-                present_time = present_started.elapsed();
-                window.apply_cursor(ui.cursor());
             }
             let now = Instant::now();
             last_frame_at = Some(now);
@@ -767,6 +786,7 @@ fn run_windowed(
                 ui.next_deadline(),
                 app.next_deadline(),
                 window.next_deadline(),
+                ui.images.next_deadline(),
             ]
             .into_iter()
             .flatten()
@@ -780,7 +800,7 @@ fn run_windowed(
             // action de la palette, navigation Deck) : une seconde image est
             // alors nécessaire. Un simple mouvement de souris ne modifie pas
             // l'état en fin d'image et ne déclenche donc plus de seconde image.
-            dirty = ui.committed_input() && !hidden;
+            dirty = ui.committed_input() && !hidden && presented;
         }
 
         // Cache d'images : sous pression mémoire (RSS élevée) ou après une

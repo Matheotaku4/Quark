@@ -34,7 +34,7 @@ const HEAD_H: f32 = 77.0;
 
 /// Clés de traduction des interrupteurs MangoHud, dans l'ordre de
 /// `MangoHudForm::flags` (identique à `MANGO_TOGGLES` de Tauri).
-const MANGO_TOGGLE_LABELS: [&str; crate::app::MANGO_TOGGLE_COUNT] = [
+pub(crate) const MANGO_TOGGLE_LABELS: [&str; crate::app::MANGO_TOGGLE_COUNT] = [
     "edit.mh.fps",
     "edit.mh.frameTime",
     "edit.mh.gpuStats",

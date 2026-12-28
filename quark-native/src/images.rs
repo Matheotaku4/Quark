@@ -13,7 +13,7 @@ use crate::text::{TextEngine, Weight};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::OnceLock;
 use std::thread;
@@ -22,17 +22,82 @@ use tiny_skia::Pixmap;
 
 pub type Waker = Arc<dyn Fn() + Send + Sync>;
 
-const MAX_IMAGE_DIMENSION: u32 = 900;
+/// Palier d'affichage courant : 0 = jusqu'à 1080p, 1 = 1440p/ultrawide,
+/// 2 = 4K et plus. Déterminé par la résolution physique de l'écran.
+static DISPLAY_TIER: AtomicU32 = AtomicU32::new(0);
+
+/// Résolution écran (pixels physiques) retenue pour la qualité d'image.
+pub fn set_display_resolution(width: u32, height: u32) {
+    let pixels = u64::from(width) * u64::from(height);
+    let tier = if pixels >= 7_500_000 {
+        2
+    } else if pixels >= 3_200_000 {
+        1
+    } else {
+        0
+    };
+    DISPLAY_TIER.store(tier, Ordering::Relaxed);
+}
+
+fn display_tier() -> u32 {
+    DISPLAY_TIER.load(Ordering::Relaxed)
+}
+
+/// Facteur de détail des images décodées pour l'écran (millièmes) :
+/// 1080p = 1,00 ; 1440p = 1,10 ; 4K = 1,25 (moins de compression perçue).
+fn detail_milli() -> u32 {
+    match display_tier() {
+        2 => 1250,
+        1 => 1100,
+        _ => 1000,
+    }
+}
+
+/// Budgets mémoire proportionnels à la définition de l'écran (millièmes) :
+/// un écran 4K garde plus de détails et donc plus de cache, un écran 1080p
+/// reste sobre.
+fn cache_milli() -> u32 {
+    match display_tier() {
+        2 => 1600,
+        1 => 1250,
+        _ => 1000,
+    }
+}
+
+/// Filtre de réduction : Triangle (rapide) jusqu'à 1440p, Catmull-Rom
+/// (plus net, « moins compressé ») sur 4K.
+fn display_filter() -> image::imageops::FilterType {
+    if display_tier() >= 2 {
+        image::imageops::FilterType::CatmullRom
+    } else {
+        image::imageops::FilterType::Triangle
+    }
+}
+
+fn max_image_dimension() -> u32 {
+    (900 * detail_milli() / 1000).max(64)
+}
+
 const MAX_REMOTE_BYTES: usize = 12 * 1024 * 1024;
 /// Budget mémoire des images décodées en entier (logos, aperçus).
-const MAX_DECODED_BYTES: usize = 6 * 1024 * 1024;
+const BASE_DECODED_BYTES: usize = 4 * 1024 * 1024;
+fn max_decoded_bytes() -> usize {
+    (BASE_DECODED_BYTES as u64 * u64::from(cache_milli()) / 1000) as usize
+}
 /// Au-delà, les entrées locales en échec les plus anciennes sont oubliées.
 const MAX_LOCAL_ENTRIES: usize = 256;
 /// Budget des couches rasterisées à la taille d'affichage (jaquettes, héros,
 /// replis procéduraux). C'est le cache principal : une vignette ne garde que
 /// ses pixels visibles, pas l'image source complète.
-const MAX_RENDERED_BYTES: usize = 10 * 1024 * 1024;
+const BASE_RENDERED_BYTES: usize = 6 * 1024 * 1024;
+fn max_rendered_bytes() -> usize {
+    (BASE_RENDERED_BYTES as u64 * u64::from(cache_milli()) / 1000) as usize
+}
 const MAX_RENDERED_ENTRIES: usize = 256;
+/// Délai de stabilisation après un redimensionnement : les décodages à la
+/// nouvelle taille attendent que la fenêtre arrête de bouger. En attendant,
+/// la couche déjà en cache est simplement mise à l'échelle.
+const RESIZE_SETTLE: Duration = Duration::from_millis(140);
 /// Nombre de fils de décodage : deux pour les fichiers locaux, deux pour les
 /// images distantes (réseau puis décodage), pour ne jamais bloquer
 /// l'interface ni sérialiser les téléchargements derrière le disque.
@@ -175,8 +240,9 @@ fn decode_image(bytes: &[u8]) -> Result<Arc<Pixmap>, String> {
     // `into_rgba8` réutilise le tampon quand l'image est déjà RGBA8.
     let mut rgba = decoded.into_rgba8();
     let (width, height) = rgba.dimensions();
-    if width > MAX_IMAGE_DIMENSION || height > MAX_IMAGE_DIMENSION {
-        let scale = MAX_IMAGE_DIMENSION as f32 / width.max(height) as f32;
+    let max_dimension = max_image_dimension();
+    if width > max_dimension || height > max_dimension {
+        let scale = max_dimension as f32 / width.max(height) as f32;
         let target_w = ((width as f32 * scale).round() as u32).max(1);
         let target_h = ((height as f32 * scale).round() as u32).max(1);
         rgba = image::imageops::resize(
@@ -287,7 +353,7 @@ fn resize_layer_rgba(rgba: image::RgbaImage, width: u32, height: u32) -> Option<
             &rgba,
             resized_w,
             resized_h,
-            image::imageops::FilterType::Triangle,
+            display_filter(),
         );
         drop(rgba);
         resized
@@ -307,7 +373,7 @@ fn resize_layer_rgb(rgb: image::RgbImage, width: u32, height: u32) -> Option<Pix
             &rgb,
             resized_w,
             resized_h,
-            image::imageops::FilterType::Triangle,
+            display_filter(),
         );
         drop(rgb);
         resized
@@ -537,6 +603,16 @@ fn spawn_workers(
     senders
 }
 
+/// Décodage différé d'une couche pendant un redimensionnement.
+struct DeferredLayer {
+    key: LayerKey,
+    source: String,
+    width: u32,
+    height: u32,
+    radius: f32,
+    remote: bool,
+}
+
 pub struct Images {
     entries: HashMap<String, Entry>,
     local_cache: HashMap<String, LocalEntry>,
@@ -550,9 +626,23 @@ pub struct Images {
     next_remote: usize,
     result_rx: Receiver<DecodeResult>,
     pending_layers: HashSet<LayerKey>,
+    /// Résultats de décodages devenus obsolètes (remplacés par une autre
+    /// taille pendant un redimensionnement) : à jeter à leur arrivée.
+    discard_layers: HashSet<LayerKey>,
     pending_local: HashSet<String>,
     in_flight: usize,
     failed_sources: HashSet<String>,
+    /// Couches utilisées pendant l'image en cours et pendant la dernière
+    /// image terminée : jamais évincées par `shrink`, pour qu'une bannière ou
+    /// un logo visible ne clignote pas après une réduction de cache.
+    frame_layers: HashSet<LayerKey>,
+    protected_layers: HashSet<LayerKey>,
+    /// Valeur de `tick` au début de l'image courante : les images décodées
+    /// utilisées depuis (`used > frame_tick_start`) sont visibles et protégées.
+    frame_tick_start: u64,
+    /// Couche affichée à l'ancienne taille en attendant le décodage stable.
+    deferred: HashMap<(String, ArtVariant, u32), DeferredLayer>,
+    deferred_due: Option<Instant>,
 }
 
 impl Images {
@@ -574,10 +664,39 @@ impl Images {
             next_remote: 0,
             result_rx,
             pending_layers: HashSet::new(),
+            discard_layers: HashSet::new(),
             pending_local: HashSet::new(),
             in_flight: 0,
             failed_sources: HashSet::new(),
+            frame_layers: HashSet::new(),
+            protected_layers: HashSet::new(),
+            frame_tick_start: 0,
+            deferred: HashMap::new(),
+            deferred_due: None,
         }
+    }
+
+    /// Début d'une image : mémorise le compteur d'usage pour reconnaître les
+    /// images décodées visibles à la fin de la trame.
+    pub fn begin_frame(&mut self) {
+        self.frame_layers.clear();
+        self.frame_tick_start = self.tick;
+    }
+
+    /// Fin d'une image : les couches réellement dessinées deviennent
+    /// intouchables pour `shrink` jusqu'à la trame suivante.
+    pub fn end_frame(&mut self) {
+        std::mem::swap(&mut self.protected_layers, &mut self.frame_layers);
+        self.frame_layers.clear();
+    }
+
+    /// Échéance du prochain décodage différé (redimensionnement stabilisé).
+    pub fn next_deadline(&self) -> Option<Instant> {
+        self.deferred_due
+    }
+
+    fn layer_is_protected(&self, key: &LayerKey) -> bool {
+        self.protected_layers.contains(key) || self.frame_layers.contains(key)
     }
 
     /// Couche rasterisée en cache pour une illustration à la taille `rect`.
@@ -587,6 +706,7 @@ impl Images {
         render: impl FnOnce(&mut Canvas, Rect),
     ) -> Arc<Pixmap> {
         let tick = self.next_tick();
+        self.frame_layers.insert(key.clone());
         if let Some(entry) = self.rendered.get_mut(&key) {
             entry.used = tick;
             return entry.pixmap.clone();
@@ -651,11 +771,24 @@ impl Images {
     /// Applique les décodages et téléchargements terminés. Appelé à chaque
     /// image.
     pub fn poll(&mut self) {
+        if self
+            .deferred_due
+            .is_some_and(|due| Instant::now() >= due)
+        {
+            self.flush_deferred();
+        }
         while let Ok(result) = self.result_rx.try_recv() {
             self.in_flight = self.in_flight.saturating_sub(1);
             match result {
                 DecodeResult::Layer { key, result } => {
-                    self.pending_layers.remove(&key);
+                    let wanted = self.pending_layers.remove(&key);
+                    let discarded = self.discard_layers.remove(&key);
+                    if !wanted || discarded {
+                        // Taille dépassée pendant un redimensionnement : le
+                        // résultat n'est pas gardé, la couche finale sera
+                        // décodée une fois la fenêtre stable.
+                        continue;
+                    }
                     match result {
                         Ok(pixmap) => {
                             let bytes = pixmap_bytes(&pixmap);
@@ -770,13 +903,17 @@ impl Images {
 
     /// Retire les images les moins récemment utilisées pour respecter le
     /// budget mémoire. Les images en cours de dessin gardent leur `Arc`.
-    /// Renvoie vrai si au moins une image a été retirée.
-    fn evict_to(&mut self, limit: usize) -> bool {
+    /// `protect_after` protège les entrées utilisées après ce compteur (donc
+    /// visibles dans la dernière image). Renvoie vrai si au moins une image a
+    /// été retirée.
+    fn evict_to(&mut self, limit: usize, protect_after: Option<u64>) -> bool {
         let mut removed = false;
+        let is_protected = |used: u64| protect_after.is_some_and(|mark| used > mark);
         while self.decoded_bytes > limit {
             let mut victim: Option<(u64, bool, String)> = None;
             for (key, entry) in &self.entries {
                 if let Entry::Ready { used, .. } = entry
+                    && !is_protected(*used)
                     && victim.as_ref().is_none_or(|(oldest, _, _)| used < oldest)
                 {
                     victim = Some((*used, false, key.clone()));
@@ -784,6 +921,7 @@ impl Images {
             }
             for (key, entry) in &self.local_cache {
                 if entry.bytes > 0
+                    && !is_protected(entry.used)
                     && victim
                         .as_ref()
                         .is_none_or(|(oldest, _, _)| entry.used < *oldest)
@@ -826,20 +964,29 @@ impl Images {
     }
 
     fn evict(&mut self) {
-        self.evict_to(MAX_DECODED_BYTES);
+        self.evict_to(max_decoded_bytes(), None);
     }
 
     /// Évince les couches les moins récemment utilisées. `keep` protège la
     /// couche qui vient d'être produite (une grande bannière ne doit pas
-    /// s'auto-évincer avant d'être affichée).
+    /// s'auto-évincer avant d'être affichée). Les couches visibles de la
+    /// dernière image sont évitées en priorité.
     fn evict_rendered(&mut self, keep: Option<&Arc<Pixmap>>) {
-        while self.rendered_bytes > MAX_RENDERED_BYTES
+        while self.rendered_bytes > max_rendered_bytes()
             || self.rendered.len() > MAX_RENDERED_ENTRIES
         {
+            // Les couches affichées à la dernière image ne sont jamais
+            // évincées : si elles dépassent à elles seules le budget (grande
+            // fenêtre : bannière + grille + logos), on s'arrête au lieu de
+            // les retirer puis de les redécoder en boucle. Elles deviennent
+            // évincibles dès qu'elles quittent l'écran.
             let victim = self
                 .rendered
                 .iter()
-                .filter(|(_, entry)| keep.is_none_or(|keep| !Arc::ptr_eq(&entry.pixmap, keep)))
+                .filter(|(key, entry)| {
+                    !self.layer_is_protected(key)
+                        && keep.is_none_or(|keep| !Arc::ptr_eq(&entry.pixmap, keep))
+                })
                 .min_by_key(|(_, entry)| entry.used)
                 .map(|(key, _)| key.clone());
             match victim {
@@ -853,12 +1000,16 @@ impl Images {
         }
     }
 
-    fn evict_rendered_to(&mut self, limit: usize) -> bool {
+    /// Réduit les couches à `limit`. Avec `protect`, les couches affichées à
+    /// la dernière image ne sont jamais retirées : la bannière et les logos
+    /// restent à l'écran, sans repli ni redécodage au survol suivant.
+    fn evict_rendered_to(&mut self, limit: usize, protect: bool) -> bool {
         let mut removed = false;
         while self.rendered_bytes > limit && !self.rendered.is_empty() {
             let victim = self
                 .rendered
                 .iter()
+                .filter(|(key, _)| !protect || !self.layer_is_protected(key))
                 .min_by_key(|(_, entry)| entry.used)
                 .map(|(key, _)| key.clone());
             let Some(key) = victim else {
@@ -874,11 +1025,160 @@ impl Images {
 
     /// Réduit les caches et rend la mémoire au système. Réservé aux cas de
     /// pression mémoire (RSS élevée) ou d'inactivité prolongée : la navigation
-    /// entre vues ne doit pas évincer les jaquettes déjà décodées.
+    /// entre vues ne doit pas évincer les jaquettes déjà décodées. Les images
+    /// et couches visibles dans la dernière image sont protégées.
     pub fn shrink(&mut self) {
-        self.shrink_to(MAX_DECODED_BYTES / 2);
-        self.evict_rendered_to(MAX_RENDERED_BYTES / 3);
+        let protect_after = Some(self.frame_tick_start);
+        self.evict_to(max_decoded_bytes() / 2, protect_after);
+        self.evict_rendered_to(max_rendered_bytes() / 3, true);
         release_memory();
+    }
+
+    fn has_pending_group(&self, key: &LayerKey) -> bool {
+        self.pending_layers
+            .iter()
+            .any(|pending| pending != key && pending.0 == key.0 && pending.1 == key.1 && pending.4 == key.4)
+    }
+
+    /// Couche en cache la plus proche en taille pour la même source, variante
+    /// et rayon de coins : sert à afficher immédiatement l'ancienne taille
+    /// mise à l'échelle pendant un redimensionnement.
+    fn nearest_layer(&mut self, key: &LayerKey) -> Option<LayerKey> {
+        let tick = self.next_tick();
+        let nearest = self
+            .rendered
+            .iter()
+            .filter(|(candidate, _)| {
+                candidate.0 == key.0 && candidate.1 == key.1 && candidate.4 == key.4
+            })
+            .min_by_key(|(candidate, entry)| {
+                (
+                    candidate.2.abs_diff(key.2) + candidate.3.abs_diff(key.3),
+                    entry.bytes,
+                )
+            })
+            .map(|(candidate, _)| candidate.clone());
+        if let Some(found) = &nearest
+            && let Some(entry) = self.rendered.get_mut(found)
+        {
+            entry.used = tick;
+        }
+        nearest
+    }
+
+    /// Diffère le décodage d'une couche à la nouvelle taille : la couche
+    /// précédente reste affichée à l'échelle et la fenêtre doit rester stable
+    /// `RESIZE_SETTLE` avant de lancer un seul décodage par image.
+    fn defer_layer(
+        &mut self,
+        key: LayerKey,
+        source: String,
+        width: u32,
+        height: u32,
+        radius: f32,
+        remote: bool,
+    ) {
+        let group = (key.0.clone(), key.1, key.4);
+        if self
+            .deferred
+            .get(&group)
+            .is_some_and(|existing| existing.key == key)
+        {
+            return;
+        }
+        // Un décodage en cours pour une autre taille de la même image est
+        // désormais inutile : son résultat sera jeté. Il reste compté dans
+        // `pending_layers` jusqu'à son arrivée pour borner la file.
+        let obsolete: Vec<LayerKey> = self
+            .pending_layers
+            .iter()
+            .filter(|pending| pending.0 == key.0 && pending.1 == key.1 && pending.4 == key.4)
+            .cloned()
+            .collect();
+        for pending in obsolete {
+            self.discard_layers.insert(pending);
+        }
+        self.deferred.insert(
+            group,
+            DeferredLayer {
+                key,
+                source,
+                width,
+                height,
+                radius,
+                remote,
+            },
+        );
+        self.deferred_due = Some(Instant::now() + RESIZE_SETTLE);
+    }
+
+    /// Envoie aux fils d'images les décodages différés arrivés à échéance.
+    fn flush_deferred(&mut self) {
+        self.deferred_due = None;
+        if self.deferred.is_empty() {
+            return;
+        }
+        let entries: Vec<DeferredLayer> = self.deferred.drain().map(|(_, entry)| entry).collect();
+        let mut retry = false;
+        for entry in entries {
+            if self.rendered.contains_key(&entry.key) || self.pending_layers.contains(&entry.key) {
+                continue;
+            }
+            let pending_total = self.pending_layers.len() + self.pending_local.len();
+            if pending_total >= MAX_PENDING_DECODES {
+                self.deferred
+                    .insert((entry.key.0.clone(), entry.key.1, entry.key.4), entry);
+                retry = true;
+                continue;
+            }
+            self.pending_layers.insert(entry.key.clone());
+            let task = DecodeTask::Layer {
+                key: entry.key.clone(),
+                source: entry.source,
+                width: entry.width,
+                height: entry.height,
+                radius: entry.radius,
+            };
+            let sent = if entry.remote {
+                self.queue_remote(task)
+            } else {
+                self.queue_local(task)
+            };
+            if !sent {
+                self.pending_layers.remove(&entry.key);
+            }
+        }
+        if retry {
+            self.deferred_due = Some(Instant::now() + Duration::from_millis(40));
+        }
+    }
+
+    /// Envoie immédiatement un décodage de couche si la file le permet.
+    fn queue_layer(&mut self, key: &LayerKey, source: &str, width: u32, height: u32, radius: f32) -> bool {
+        let pending_total = self.pending_layers.len() + self.pending_local.len();
+        if pending_total >= MAX_PENDING_DECODES || self.failed_sources.contains(source) {
+            return false;
+        }
+        if !self.pending_layers.insert(key.clone()) {
+            return false;
+        }
+        let remote = source.starts_with("https://");
+        let task = DecodeTask::Layer {
+            key: key.clone(),
+            source: source.to_string(),
+            width,
+            height,
+            radius: radius.max(0.0),
+        };
+        let sent = if remote {
+            self.queue_remote(task)
+        } else {
+            self.queue_local(task)
+        };
+        if !sent {
+            self.pending_layers.remove(key);
+        }
+        sent
     }
 
     /// Octets retenus par tous les caches d'images (décodées et couches).
@@ -896,8 +1196,9 @@ impl Images {
         self.in_flight > 0
     }
 
+    #[cfg(test)]
     fn shrink_to(&mut self, limit: usize) {
-        self.evict_to(limit);
+        self.evict_to(limit, None);
         release_memory();
     }
 
@@ -1187,32 +1488,60 @@ pub fn draw_art(
             let rkey = radius_key(radius);
             let key: LayerKey = (format!("src:{source}"), variant, w, h, rkey);
             let tick = images.next_tick();
-            if let Some(entry) = images.rendered.get_mut(&key) {
+            let cached = images.rendered.get_mut(&key).map(|entry| {
                 entry.used = tick;
-                let pixmap = entry.pixmap.clone();
+                entry.pixmap.clone()
+            });
+            if let Some(pixmap) = cached {
+                images.frame_layers.insert(key);
                 canvas.draw_layer(rect, &pixmap, 1.0);
                 return;
             }
-            let pending_total = images.pending_layers.len() + images.pending_local.len();
-            if !images.failed_sources.contains(source)
-                && pending_total < MAX_PENDING_DECODES
-                && images.pending_layers.insert(key.clone())
-            {
-                let remote = source.starts_with("https://");
-                let task = DecodeTask::Layer {
-                    key: key.clone(),
-                    source: source.to_string(),
-                    width: w,
-                    height: h,
-                    radius: radius.max(0.0),
-                };
-                let sent = if remote {
-                    images.queue_remote(task)
+            let remote = source.starts_with("https://");
+            // Redimensionnement : la couche d'une taille voisine est affichée
+            // tout de suite, mise à l'échelle, et le décodage à la taille
+            // finale attend que la fenêtre soit stable.
+            if let Some(found) = images.nearest_layer(&key) {
+                let pixmap = images.rendered.get(&found).map(|entry| entry.pixmap.clone());
+                if let Some(pixmap) = pixmap {
+                    images.frame_layers.insert(found);
+                    let already_queued = images.pending_layers.contains(&key)
+                        || images.deferred.values().any(|pending| pending.key == key);
+                    if !already_queued && !images.failed_sources.contains(source) {
+                        images.defer_layer(
+                            key.clone(),
+                            source.to_string(),
+                            w,
+                            h,
+                            radius.max(0.0),
+                            remote,
+                        );
+                    }
+                    canvas.draw_layer(rect, &pixmap, 1.0);
+                    return;
+                }
+            }
+            let already_queued = images.pending_layers.contains(&key)
+                || images.deferred.values().any(|pending| pending.key == key);
+            if !already_queued && !images.failed_sources.contains(source) {
+                let other_in_progress = images.has_pending_group(&key)
+                    || images.deferred.values().any(|pending| {
+                        pending.key.0 == key.0 && pending.key.1 == key.1 && pending.key.4 == key.4
+                    });
+                if other_in_progress {
+                    // Un premier décodage est déjà en route pour cette image :
+                    // inutile d'en lancer un par taille intermédiaire, on
+                    // diffère la taille finale jusqu'à la fin du geste.
+                    images.defer_layer(
+                        key.clone(),
+                        source.to_string(),
+                        w,
+                        h,
+                        radius.max(0.0),
+                        remote,
+                    );
                 } else {
-                    images.queue_local(task)
-                };
-                if !sent {
-                    images.pending_layers.remove(&key);
+                    images.queue_layer(&key, source, w, h, radius);
                 }
             }
         }
@@ -1335,12 +1664,12 @@ mod tests {
                 used: 2,
             },
         );
-        images.evict_to(one * 2);
+        images.evict_to(one * 2, None);
         assert!(matches!(
             images.entries.get("https://a"),
             Some(Entry::Ready { .. })
         ));
-        images.evict_to(one + 1);
+        images.evict_to(one + 1, None);
         assert!(!images.entries.contains_key("https://a"));
         assert!(matches!(
             images.entries.get("https://b"),
@@ -1425,7 +1754,7 @@ mod tests {
         // ICO moderne : une entrée 32×32 dont l'image est un PNG (comme les
         // icônes de jeux Windows). Le décodage complet et la couche doivent
         // tous deux accepter le fichier.
-        let source = image::RgbaImage::from_fn(32, 32, |x, y| {
+        let source = image::RgbaImage::from_fn(32, 32, |x, _y| {
             if x < 16 {
                 image::Rgba([220, 40, 40, 255])
             } else {

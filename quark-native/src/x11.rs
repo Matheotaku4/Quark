@@ -294,6 +294,8 @@ pub struct X11Window {
     /// Segment MIT-SHM et état d'échec (repli définitif sur PutImage).
     shm: Option<ShmImage>,
     shm_failed: bool,
+    /// Tampon de repli quand MIT-SHM est indisponible (vide sinon).
+    fallback_pixels: Vec<u8>,
     /// Extension SHAPE disponible (coins arrondis de la fenêtre).
     has_shape: bool,
     rounded_radius: u16,
@@ -573,6 +575,7 @@ impl X11Window {
             shortcut_pressed: false,
             shm: None,
             shm_failed: false,
+            fallback_pixels: Vec::new(),
             has_shape,
             rounded_radius: 0,
             close_requested: false,
@@ -665,16 +668,15 @@ impl X11Window {
         }
     }
 
-    /// Affiche l'image (format BGRX 32 bits) via MIT-SHM (`ShmPutImage`) quand
-    /// c'est possible, avec repli `PutImage` (copie plein écran classique).
-    pub fn present(&mut self, pixels: &[u8]) -> Result<(), String> {
+    /// Résolution de l'écran X11 (racine), pour adapter la qualité d'image.
+    pub fn display_size(&self) -> (u32, u32) {
+        (u32::from(self.screen_w), u32::from(self.screen_h))
+    }
+
+    /// Prépare le segment partagé à la taille de la fenêtre pour dessiner
+    /// directement dedans (sans tampon intermédiaire).
+    pub fn begin_frame(&mut self) -> Result<bool, String> {
         let expected = self.width as usize * self.height as usize * 4;
-        if pixels.len() < expected {
-            return Err(format!(
-                "tampon de pixels trop petit : {} octets au lieu de {expected}",
-                pixels.len()
-            ));
-        }
         if !self.shm_failed {
             // (Re)crée le segment quand la fenêtre change de taille.
             let size_changed = self
@@ -690,48 +692,87 @@ impl X11Window {
                     self.shm_failed = true;
                 }
             }
-            if let Some(shm) = self.shm.as_mut() {
-                if shm.len >= expected {
-                    // Copie directe dans le segment partagé : aucun aller-retour
-                    // de données par le socket X11.
-                    unsafe {
-                        ptr::copy_nonoverlapping(pixels.as_ptr(), shm.ptr.cast::<u8>(), expected);
-                    }
-                    let seg = shm.seg;
-                    let sent = shm::put_image(
-                        &self.conn,
-                        self.window,
-                        self.gc,
-                        self.width,
-                        self.height,
-                        0,
-                        0,
-                        self.width,
-                        self.height,
-                        0,
-                        0,
-                        self.depth,
-                        2, // ZPixmap
-                        false,
-                        seg,
-                        0,
-                    )
-                    .ok()
-                    // Vérification par aller-retour : le serveur a fini de lire
-                    // le segment et aucune erreur n'a été renvoyée.
-                    .and_then(|cookie| cookie.check().ok())
-                    .is_some();
-                    if sent {
-                        self.conn
-                            .flush()
-                            .map_err(|error| x_err("vidage", error))?;
-                        return Ok(());
-                    }
-                    // Échec de ShmPutImage : on abandonne SHM et on copie via PutImage.
-                    self.release_shm();
-                    self.shm_failed = true;
-                }
+        }
+        if self.shm.as_ref().is_some_and(|shm| shm.len < expected) {
+            self.release_shm();
+            self.shm_failed = true;
+        }
+        if self.shm.is_none() {
+            if self.fallback_pixels.len() != expected {
+                self.fallback_pixels.resize(expected, 0);
             }
+        } else {
+            self.fallback_pixels.clear();
+            self.fallback_pixels.shrink_to_fit();
+        }
+        Ok(true)
+    }
+
+    /// Tampon de dessin BGRX : le segment MIT-SHM, ou le tampon de repli.
+    pub fn frame_buffer(&mut self) -> &mut [u8] {
+        let expected = self.width as usize * self.height as usize * 4;
+        match self.shm.as_mut() {
+            Some(shm) if shm.len >= expected => unsafe {
+                std::slice::from_raw_parts_mut(shm.ptr.cast::<u8>(), expected)
+            },
+            _ => &mut self.fallback_pixels[..expected],
+        }
+    }
+
+    /// Affiche le tampon dessiné via MIT-SHM (`ShmPutImage`) quand c'est
+    /// possible, avec repli `PutImage` (copie plein écran classique).
+    pub fn present_frame(&mut self) -> Result<(), String> {
+        let expected = self.width as usize * self.height as usize * 4;
+        if self.shm.is_some() {
+            let seg = self.shm.as_ref().map(|shm| shm.seg);
+            if let Some(seg) = seg {
+                let sent = shm::put_image(
+                    &self.conn,
+                    self.window,
+                    self.gc,
+                    self.width,
+                    self.height,
+                    0,
+                    0,
+                    self.width,
+                    self.height,
+                    0,
+                    0,
+                    self.depth,
+                    2, // ZPixmap
+                    false,
+                    seg,
+                    0,
+                )
+                .ok()
+                // Vérification par aller-retour : le serveur a fini de lire
+                // le segment et aucune erreur n'a été renvoyée.
+                .and_then(|cookie| cookie.check().ok())
+                .is_some();
+                if sent {
+                    self.conn
+                        .flush()
+                        .map_err(|error| x_err("vidage", error))?;
+                    return Ok(());
+                }
+                // Échec de ShmPutImage : on abandonne SHM et on garde l'image
+                // dessinée pour la copier via PutImage.
+                if let Some(shm) = self.shm.as_ref() {
+                    let slice = unsafe {
+                        std::slice::from_raw_parts(shm.ptr.cast::<u8>(), expected.min(shm.len))
+                    };
+                    self.fallback_pixels.clear();
+                    self.fallback_pixels.extend_from_slice(slice);
+                }
+                self.release_shm();
+                self.shm_failed = true;
+            }
+        }
+        if self.fallback_pixels.len() < expected {
+            return Err(format!(
+                "tampon de pixels trop petit : {} octets au lieu de {expected}",
+                self.fallback_pixels.len()
+            ));
         }
         self.conn
             .put_image(
@@ -744,7 +785,7 @@ impl X11Window {
                 0,
                 0,
                 self.depth,
-                &pixels[..expected],
+                &self.fallback_pixels[..expected],
             )
             .map_err(|error| x_err("affichage", error))?;
         self.conn.flush().map_err(|error| x_err("vidage", error))?;

@@ -1259,10 +1259,23 @@ impl Jobs {
                     None => AssetKind::ALL.to_vec(),
                 };
                 let hits: Vec<&artwork::SearchHit> = outcome.hits.iter().take(3).collect();
-                let plans: Vec<artwork::AssetPlan> = hits
-                    .iter()
-                    .map(|hit| artwork::build_plan(&client, hit, &settings))
-                    .collect();
+                // Les plans des trois meilleurs résultats sont construits en
+                // parallèle (chaque plan lance déjà ses requêtes en parallèle).
+                let plans: Vec<artwork::AssetPlan> = std::thread::scope(|scope| {
+                    let handles: Vec<_> = hits
+                        .iter()
+                        .map(|hit| {
+                            let client = std::clone::Clone::clone(&client);
+                            let settings = settings.clone();
+                            let hit = (*hit).clone();
+                            scope.spawn(move || artwork::build_plan(&client, &hit, &settings))
+                        })
+                        .collect();
+                    handles
+                        .into_iter()
+                        .map(|handle| handle.join().unwrap_or_default())
+                        .collect()
+                });
                 for plan in &plans {
                     warnings.extend(plan.warnings.iter().cloned());
                 }

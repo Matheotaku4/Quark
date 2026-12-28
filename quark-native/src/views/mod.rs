@@ -288,6 +288,7 @@ pub fn draw(ui: &mut Ui, app: &mut App, width: u32, height: u32) -> Vec<WindowCo
     app.prepare_deck(ui);
     let theme = app.theme();
     ui.begin_frame(width, height, theme.clone());
+    ui.images.begin_frame();
     ui.set_escape_closes(
         app.modal.is_some()
             || app.palette.is_some()
@@ -405,6 +406,7 @@ pub fn draw(ui: &mut Ui, app: &mut App, width: u32, height: u32) -> Vec<WindowCo
     app.handle_global_keys(&keys, typing);
     app.handle_deck_frame(ui);
 
+    ui.images.end_frame();
     ui.end_frame();
     commands
 }

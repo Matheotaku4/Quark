@@ -1965,6 +1965,24 @@ pub fn import_steam_installed_with(
             }
         } else {
             let mut game = Game::new(candidate.name.clone(), "");
+            // Valeurs par défaut des réglages, comme les autres ajouts de jeu
+            // (y compris WINEDLLOVERRIDES dans `env`). Le préfixe Steam du
+            // dossier compatdata reste prioritaire s'il existe.
+            game.args = settings.default_args.clone();
+            game.proton = settings
+                .default_proton
+                .clone()
+                .map(config::ProtonMode::Runtime)
+                .unwrap_or_default();
+            if prefix.is_none() {
+                game.prefix = settings.default_prefix.clone();
+            }
+            game.anticheat = settings.default_anticheat;
+            game.launch = settings.default_launch.clone();
+            game.proton_log = settings.default_proton_log;
+            game.umu = settings.default_umu;
+            game.env = settings.default_env.clone();
+            game.tabs = settings.default_tabs.clone();
             game.steam_app_id = Some(candidate.app_id);
             if let Some(stats) = stats {
                 let _ = steamlib::apply_playtime(&mut game, stats);

@@ -336,11 +336,34 @@ impl Fnv {
 /// décomposition NFD, retrait des diacritiques U+0300..U+036F, minuscules.
 /// « Pokémon » et « pokemon » donnent la même clé ; « œ » reste « œ ».
 pub fn normalize_search(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    normalize_search_into(text, &mut out);
+    out
+}
+
+/// Normalise dans `out` (vidé d'abord) en réutilisant sa capacité.
+fn normalize_search_into(text: &str, out: &mut String) {
+    out.clear();
+    push_normalized_search(text, out);
+}
+
+/// Ajoute le texte normalisé à `out` sans le vider. Chemin rapide ASCII :
+/// NFD est l'identité sur l'ASCII, seule la casse change.
+fn push_normalized_search(text: &str, out: &mut String) {
+    if text.is_ascii() {
+        if text.bytes().any(|byte| byte.is_ascii_uppercase()) {
+            out.extend(text.bytes().map(|byte| byte.to_ascii_lowercase() as char));
+        } else {
+            out.push_str(text);
+        }
+        return;
+    }
     use unicode_normalization::UnicodeNormalization;
-    text.nfd()
-        .filter(|ch| !('\u{0300}'..='\u{036F}').contains(ch))
-        .flat_map(char::to_lowercase)
-        .collect()
+    out.extend(
+        text.nfd()
+            .filter(|ch| !('\u{0300}'..='\u{036F}').contains(ch))
+            .flat_map(char::to_lowercase),
+    );
 }
 
 /// Comparaison alphabétique insensible à la casse et aux accents, comme
@@ -3896,12 +3919,9 @@ impl App {
             game.launch = settings.default_launch.clone();
             game.proton_log = settings.default_proton_log;
             game.umu = settings.default_umu;
-            game.env = settings
-                .default_env
-                .iter()
-                .filter(|variable| variable.name != config::DLL_OVERRIDES_VAR)
-                .cloned()
-                .collect();
+            // WINEDLLOVERRIDES par défaut est conservé pour préremplir le
+            // menu DLL overrides de la fiche du nouveau jeu.
+            game.env = settings.default_env.clone();
             game.tabs = settings.default_tabs.clone();
             game.refresh_inherited(&settings);
             game.normalize_installations();
@@ -4891,6 +4911,7 @@ impl App {
             None => {
                 let query = normalize_search(self.lib_query_applied.trim());
                 let games = &self.library.games;
+                let mut haystack = String::new();
                 let mut order: Vec<usize> = games
                     .iter()
                     .enumerate()
@@ -4900,14 +4921,20 @@ impl App {
                             return true;
                         }
                         // Chaîne unique nom + développeur + tags + genres, comme
-                        // `[g.name, g.developer, ...g.tags, ...g.genres].join(" ")`.
-                        let mut parts: Vec<&str> =
-                            Vec::with_capacity(2 + game.tags.len() + game.genres.len());
-                        parts.push(game.name.as_str());
-                        parts.push(game.developer.as_str());
-                        parts.extend(game.tags.iter().map(String::as_str));
-                        parts.extend(game.genres.iter().map(String::as_str));
-                        normalize_search(&parts.join(" ")).contains(&query)
+                        // `[g.name, g.developer, ...g.tags, ...g.genres].join(" ")`,
+                        // normalisée directement dans un tampon réutilisé.
+                        haystack.clear();
+                        let parts = [game.name.as_str(), game.developer.as_str()]
+                            .into_iter()
+                            .chain(game.tags.iter().map(String::as_str))
+                            .chain(game.genres.iter().map(String::as_str));
+                        for (position, part) in parts.enumerate() {
+                            if position > 0 {
+                                haystack.push(' ');
+                            }
+                            push_normalized_search(part, &mut haystack);
+                        }
+                        haystack.contains(&query)
                     })
                     .map(|(index, _)| index)
                     .collect();
@@ -5029,6 +5056,7 @@ impl App {
             };
             bit != 0 && mask & bit != 0
         };
+        let mut haystack = String::new();
         let mut keys: Vec<(usize, String, String)> = records
             .iter()
             .enumerate()
@@ -5042,13 +5070,15 @@ impl App {
                 if query.is_empty() {
                     return true;
                 }
-                let hay = normalize_search(&format!(
-                    "{} {} {}",
-                    record.title,
-                    backend::provider_label(record.key.provider),
-                    record.key.product_id
-                ));
-                hay.contains(&query)
+                // Même chaîne que `format!("{} {} {}", titre, boutique, id)`,
+                // normalisée sans allocation intermédiaire.
+                haystack.clear();
+                push_normalized_search(&record.title, &mut haystack);
+                haystack.push(' ');
+                push_normalized_search(backend::provider_label(record.key.provider), &mut haystack);
+                haystack.push(' ');
+                push_normalized_search(&record.key.product_id, &mut haystack);
+                haystack.contains(&query)
             })
             .map(|(index, record)| {
                 (
@@ -5956,7 +5986,15 @@ impl App {
     pub fn palette_items(&self, query: &str) -> Vec<PaletteItem> {
         let trimmed = query.trim();
         let q = normalize_search(trimmed);
-        let matches = |text: &str| q.is_empty() || normalize_search(text).contains(&q);
+        let empty_query = q.is_empty();
+        let mut scratch = String::new();
+        let mut matches = |text: &str| {
+            if empty_query {
+                return true;
+            }
+            normalize_search_into(text, &mut scratch);
+            scratch.contains(&q)
+        };
         let mut items: Vec<PaletteItem> = Vec::new();
         // Jeux de la bibliothèque : 8 au plus, dernière session d'abord.
         let mut games: Vec<&Game> = self

@@ -144,10 +144,38 @@ impl Window {
         }
     }
 
-    pub fn present(&mut self, pixels: &[u8]) -> Result<(), String> {
+    /// Résolution physique de l'écran (X11) ou du mode de sortie Wayland.
+    pub fn display_size(&self) -> (u32, u32) {
         match self {
-            Window::X11(window) => window.present(pixels),
-            Window::Wayland(window) => window.present(pixels),
+            Window::X11(window) => window.display_size(),
+            Window::Wayland(window) => window.display_size(),
+        }
+    }
+
+    /// Réserve le tampon de la prochaine image. Renvoie faux si le compositeur
+    /// Wayland retient encore tous les tampons (un rendu sera relancé à leur
+    /// libération).
+    pub fn begin_frame(&mut self) -> Result<bool, String> {
+        match self {
+            Window::X11(window) => window.begin_frame(),
+            Window::Wayland(window) => window.begin_frame(),
+        }
+    }
+
+    /// Tampon de dessin de la prochaine image (ARGB pour Wayland, BGRX pour
+    /// X11). Écrit directement dans le segment partagé, sans copie.
+    pub fn frame_buffer(&mut self) -> &mut [u8] {
+        match self {
+            Window::X11(window) => window.frame_buffer(),
+            Window::Wayland(window) => window.frame_buffer(),
+        }
+    }
+
+    /// Envoie au compositeur ou au serveur X l'image dessinée dans le tampon.
+    pub fn present_frame(&mut self) -> Result<(), String> {
+        match self {
+            Window::X11(window) => window.present_frame(),
+            Window::Wayland(window) => window.present_frame(),
         }
     }
 

@@ -6,6 +6,7 @@ use super::icon;
 use crate::app::{
     App, PickPurpose, PickTarget, SettingsTab, copy_text, detail_tab_label_key, human_secs,
 };
+use crate::app_settings::MangoHudForm;
 use crate::extra_maintenance::HealthIssue;
 use crate::gfx::{Color, Rect};
 use crate::i18n::{code, from_code, languages, tf, tr};
@@ -218,12 +219,13 @@ fn card_def(tab: SettingsTab, id: &str) -> (&'static str, &'static str) {
         ),
         (SettingsTab::Defaults, "options") => (
             "launch.options",
-            "arguments options lancement runtime anti-triche anticheat mangohud gamemode",
+            "arguments options lancement runtime anti-triche anticheat mangohud gamemode \
+             esync fsync ntsync sync proton_log umu wrapper script",
         ),
         (SettingsTab::Defaults, "env") => ("launch.env", "variables env environnement"),
         (SettingsTab::Defaults, "mangohud") => (
             "settings.mangohudDefaults",
-            "mangohud hud options",
+            "mangohud hud options interrupteurs toggles fps gpu couleur touche",
         ),
         (SettingsTab::Defaults, "runtimes") => (
             "settings.runtimesCard",
@@ -2219,6 +2221,9 @@ fn card_default_tabs(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 
 fn defaults_options_h(ui: &Ui, w: f32) -> f32 {
     header_h(ui, w, "")
         + 7.0 * row_h(ui, w, "", 22.0)
+        + row_h(ui, w, tr("gs.syncEsyncHint"), 22.0)
+        + row_h(ui, w, tr("gs.syncFsyncHint"), 22.0)
+        + row_h(ui, w, tr("gs.syncNtsyncHint"), 22.0)
         + 2.0 * row_h(ui, w, "", ROW_CTL_H)
         + row_h(ui, w, tr("settings.preLaunchScriptHint"), ROW_CTL_H)
         + row_h(ui, w, "", ROW_CTL_H)
@@ -2323,6 +2328,45 @@ fn card_default_options(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f
         "gamescope VRR",
         "",
         &mut opts.gamescope_vrr,
+        false,
+    );
+    dirty |= changed;
+    row_y += rh;
+    let (rh, changed) = row_toggle(
+        ui,
+        x,
+        row_y,
+        w,
+        "settings.defaultEsync",
+        "ESYNC",
+        tr("gs.syncEsyncHint"),
+        &mut opts.wine_sync.esync,
+        false,
+    );
+    dirty |= changed;
+    row_y += rh;
+    let (rh, changed) = row_toggle(
+        ui,
+        x,
+        row_y,
+        w,
+        "settings.defaultFsync",
+        "FSYNC",
+        tr("gs.syncFsyncHint"),
+        &mut opts.wine_sync.fsync,
+        false,
+    );
+    dirty |= changed;
+    row_y += rh;
+    let (rh, changed) = row_toggle(
+        ui,
+        x,
+        row_y,
+        w,
+        "settings.defaultNtsync",
+        "NTSYNC",
+        tr("gs.syncNtsyncHint"),
+        &mut opts.wine_sync.ntsync,
         false,
     );
     dirty |= changed;
@@ -2530,9 +2574,17 @@ fn card_default_env(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 {
 }
 
 fn defaults_mangohud_h(ui: &Ui, w: f32) -> f32 {
+    let labels: Vec<String> = crate::views::game_settings::MANGO_TOGGLE_LABELS
+        .iter()
+        .map(|key| tr(key).to_string())
+        .collect();
+    let layout = checkbox_layout(ui, &labels, inner_w(w));
     header_h(ui, w, tr("settings.mangohudHint"))
         + row_h(ui, w, "", ROW_CTL_H)
         + 3.0 * row_h(ui, w, "", 26.0)
+        + 2.0 * row_h(ui, w, "", ROW_CTL_H)
+        + 12.0
+        + layout.height
         + CPB
 }
 
@@ -2609,7 +2661,7 @@ fn card_mangohud_defaults(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) ->
     }
     ry += rh;
     let mut limit = hud.fps_limit as f32;
-    let (_, changed) = row_slider(
+    let (rh, changed) = row_slider(
         ui,
         x,
         ry,
@@ -2626,6 +2678,74 @@ fn card_mangohud_defaults(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) ->
     );
     if changed {
         hud.fps_limit = limit.round() as u32;
+        dirty = true;
+    }
+    ry += rh;
+    let (rh, changed) = row_field(
+        ui,
+        x,
+        ry,
+        w,
+        "settings.mh.toggleKey",
+        tr("edit.mangoToggle"),
+        "",
+        &mut hud.toggle_key,
+        "F12",
+        false,
+    );
+    if changed {
+        dirty = true;
+    }
+    ry += rh;
+    let (rh, changed) = row_field(
+        ui,
+        x,
+        ry,
+        w,
+        "settings.mh.fpsColor",
+        tr("edit.mangoFpsColor"),
+        "",
+        &mut hud.fps_color,
+        "#00ff00",
+        false,
+    );
+    if changed {
+        dirty = true;
+    }
+    ry += rh;
+    // Les 20 interrupteurs MangoHud, comme dans l'onglet MangoHud d'un jeu.
+    let labels: Vec<String> = crate::views::game_settings::MANGO_TOGGLE_LABELS
+        .iter()
+        .map(|key| tr(key).to_string())
+        .collect();
+    let layout = checkbox_layout(ui, &labels, inner_w(w));
+    let origin_y = ry + 12.0;
+    let theme = ui.theme.clone();
+    let mut flags = MangoHudForm::from_options(&hud).flags;
+    let mut flags_changed = false;
+    for (index, key) in crate::app::MANGO_FLAG_KEYS.iter().enumerate() {
+        let (cx, cy) = layout.positions[index];
+        let rect = Rect::new(x + CPX + cx, origin_y + cy, layout.widths[index], 26.0);
+        if ui.checkbox(
+            &format!("settings.defaultMango.{key}"),
+            rect,
+            &mut flags[index],
+        ) {
+            flags_changed = true;
+        }
+        ui.text_left(
+            Rect::new(rect.x + 25.0, rect.y, rect.w - 25.0, rect.h),
+            0.0,
+            &labels[index],
+            12.5,
+            Weight::Medium,
+            theme.text_dim,
+        );
+    }
+    if flags_changed {
+        let mut form = MangoHudForm::from_options(&hud);
+        form.flags = flags;
+        hud = form.to_options();
         dirty = true;
     }
     if dirty {
