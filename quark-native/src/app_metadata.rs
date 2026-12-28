@@ -417,6 +417,7 @@ impl App {
             game_id.to_string(),
             game.name.clone(),
             Some(query),
+            kind,
             self.library.settings.clone(),
         );
     }
@@ -438,11 +439,13 @@ impl App {
         state.loading = true;
         state.result = None;
         let game_id = state.game_id.clone();
+        let kind = state.kind;
         self.jobs.artwork_candidates(
             request_id,
             game_id,
             game.name,
             Some(query),
+            kind,
             self.library.settings.clone(),
         );
     }

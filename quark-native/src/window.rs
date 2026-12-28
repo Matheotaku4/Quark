@@ -124,6 +124,26 @@ impl Window {
         }
     }
 
+    /// Vrai pour les surfaces à canal alpha (Wayland ARGB8888).
+    pub fn uses_argb(&self) -> bool {
+        matches!(self, Window::Wayland(_))
+    }
+
+    /// Vrai si le backend peut réellement découper des coins arrondis.
+    pub fn supports_rounded_corners(&self) -> bool {
+        match self {
+            Window::X11(window) => window.has_shape(),
+            Window::Wayland(_) => true,
+        }
+    }
+
+    /// Applique (ou retire) le masque de coins arrondis côté fenêtre.
+    pub fn set_rounded_corners(&mut self, radius: Option<u16>) {
+        if let Window::X11(window) = self {
+            window.set_rounded_corners(radius);
+        }
+    }
+
     pub fn present(&mut self, pixels: &[u8]) -> Result<(), String> {
         match self {
             Window::X11(window) => window.present(pixels),

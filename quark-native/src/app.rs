@@ -521,31 +521,7 @@ pub use crate::app_settings::{
     MANGO_TOGGLE_COUNT, MangoPreset, ProtonEdit,
 };
 
-#[derive(Clone)]
-pub enum PickTarget {
-    AddExe,
-    EditExe,
-    EditPrefix,
-    EditDllSource,
-    EditSavePath,
-    SettingsSaveRoot,
-    SettingsAutoBackupDir,
-    ProfileImport,
-    ScanFolder,
-    Installer,
-    ProfileExport,
-    MigrationExport,
-    MigrationImport,
-    ExtensionFile,
-    InstallerExe(String),
-    LudusaviExportDir,
-}
-
-pub enum PickPurpose {
-    Artwork { game_id: String, kind: AssetKind },
-    Exe(PickTarget),
-    Folder(PickTarget),
-}
+pub use crate::native_dialog::{PickPurpose, PickTarget};
 
 #[derive(Clone)]
 pub struct PickEntry {
@@ -3389,7 +3365,40 @@ impl App {
     // Fichiers (sélecteur intégré)
     // -----------------------------------------------------------------------
 
+    /// Ouvre le sélecteur natif du bureau (kdialog KDE, zenity en secours) ;
+    /// le sélecteur intégré reste le repli quand aucun dialogue n'existe.
     pub fn open_pick_file(&mut self, purpose: PickPurpose, start: Option<PathBuf>) {
+        let default_dir = Self::picker_start_dir(start.as_deref());
+        if crate::native_dialog::available() {
+            let request =
+                crate::native_dialog::Request::for_purpose(&purpose, default_dir.clone());
+            self.jobs.spawn(move |jobs| {
+                let result = crate::native_dialog::pick(&request);
+                jobs.send(BackendEvent::NativePick {
+                    purpose,
+                    result,
+                    start: default_dir,
+                });
+            });
+            return;
+        }
+        self.open_picker_builtin(purpose, start);
+    }
+
+    fn picker_start_dir(start: Option<&Path>) -> PathBuf {
+        start
+            .filter(|path| path.is_dir())
+            .map(Path::to_path_buf)
+            .or_else(|| {
+                start
+                    .and_then(|path| path.parent().map(Path::to_path_buf))
+                    .filter(|path| path.is_dir())
+            })
+            .or_else(|| config::home_dir().is_dir().then(config::home_dir))
+            .unwrap_or_else(|| PathBuf::from("/"))
+    }
+
+    fn open_picker_builtin(&mut self, purpose: PickPurpose, start: Option<PathBuf>) {
         // Un sélecteur ouvert depuis un formulaire (ajout, édition) le met de
         // côté pour le restaurer tel quel à la validation ou à l'annulation.
         if self.modal.is_some()
@@ -3398,21 +3407,9 @@ impl App {
         {
             self.return_modal = Some(Box::new(previous));
         }
-        let default_dir = start
-            .as_ref()
-            .filter(|path| path.is_dir())
-            .cloned()
-            .or_else(|| {
-                start
-                    .as_ref()
-                    .and_then(|path| path.parent().map(Path::to_path_buf))
-                    .filter(|path| path.is_dir())
-            })
-            .or_else(|| config::home_dir().is_dir().then(config::home_dir))
-            .unwrap_or_else(|| PathBuf::from("/"));
         let mut picker = FilePicker {
             purpose,
-            dir: default_dir,
+            dir: Self::picker_start_dir(start.as_deref()),
             entries: Vec::new(),
             selected: None,
             error: None,
@@ -3420,6 +3417,37 @@ impl App {
         };
         refresh_picker_entries(&mut picker);
         self.modal = Some(Modal::PickFile(picker));
+    }
+
+    fn on_native_pick(
+        &mut self,
+        purpose: PickPurpose,
+        result: Result<Option<PathBuf>, String>,
+        start: PathBuf,
+    ) {
+        match result {
+            Ok(Some(path)) => self.finish_picked_path(purpose, path),
+            Ok(None) => {}
+            // Dialogue natif indisponible ou en échec : on garde le sélecteur
+            // intégré au lieu de perdre l'action.
+            Err(_) => self.open_picker_builtin(purpose, Some(start)),
+        }
+    }
+
+    fn finish_picked_path(&mut self, purpose: PickPurpose, path: PathBuf) {
+        match purpose {
+            PickPurpose::Artwork { game_id, kind } => {
+                // Depuis « Personnaliser », la modale reste ouverte derrière
+                // le sélecteur d'image ; depuis la fiche, on la ferme.
+                if !matches!(self.modal, Some(Modal::Customize(_))) {
+                    self.modal = None;
+                }
+                self.apply_artwork_path(&game_id, kind, path);
+            }
+            PickPurpose::Exe(target) | PickPurpose::Folder(target) => {
+                self.apply_picked_path(target, path.display().to_string());
+            }
+        }
     }
 
     pub fn cancel_picker(&mut self) {
@@ -3454,24 +3482,7 @@ impl App {
         };
         // Restaure le formulaire d'origine s'il y en avait un.
         self.modal = self.return_modal.take().map(|previous| *previous);
-        match purpose {
-            PickPurpose::Artwork { game_id, kind } => {
-                // Depuis « Personnaliser », la modale reste ouverte derrière
-                // le sélecteur d'image ; depuis la fiche, on la ferme.
-                if !matches!(self.modal, Some(Modal::Customize(_))) {
-                    self.modal = None;
-                }
-                self.apply_artwork_path(&game_id, kind, path);
-            }
-            other => {
-                let target = match other {
-                    PickPurpose::Exe(target) | PickPurpose::Folder(target) => target,
-                    _ => return,
-                };
-                let value = path.display().to_string();
-                self.apply_picked_path(target, value);
-            }
-        }
+        self.finish_picked_path(purpose, path);
     }
 
     fn apply_picked_path(&mut self, target: PickTarget, value: String) {
@@ -4651,6 +4662,11 @@ impl App {
             }
             BackendEvent::Toast { message, error } => self.toast(message, error),
             BackendEvent::Tray(action) => self.handle_tray_action(action),
+            BackendEvent::NativePick {
+                purpose,
+                result,
+                start,
+            } => self.on_native_pick(purpose, result, start),
             BackendEvent::Extra(event) => self.handle_extra(event),
         }
     }

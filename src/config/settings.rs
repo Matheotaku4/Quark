@@ -46,6 +46,9 @@ pub struct Settings {
     /// Interface resserrée : moins de marges et d'espacement, sans toucher aux
     /// tailles de police. Vrai par défaut pour une fenêtre plus dense.
     pub ui_compact: bool,
+    /// Coins arrondis de la fenêtre (désactivé par défaut).
+    #[serde(default)]
+    pub rounded_corners: bool,
     /// Position mémorisée du curseur de volume des bandes-annonces (0 à 1).
     pub media_volume: f32,
     /// Largeur de la colonne de gauche, en pixels logiques.
@@ -244,6 +247,7 @@ impl Default for Settings {
             last_seen_version: String::new(),
             my_games_list: true,
             ui_compact: true,
+            rounded_corners: false,
             media_volume: 0.8,
             sidebar_width: 252.0,
             grid_tile_width: 144.0,

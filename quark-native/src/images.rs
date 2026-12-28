@@ -21,16 +21,16 @@ use tiny_skia::Pixmap;
 
 pub type Waker = Arc<dyn Fn() + Send + Sync>;
 
-const MAX_IMAGE_DIMENSION: u32 = 1100;
+const MAX_IMAGE_DIMENSION: u32 = 900;
 const MAX_REMOTE_BYTES: usize = 12 * 1024 * 1024;
 /// Budget mémoire des images décodées en entier (logos, aperçus).
-const MAX_DECODED_BYTES: usize = 24 * 1024 * 1024;
+const MAX_DECODED_BYTES: usize = 12 * 1024 * 1024;
 /// Au-delà, les entrées locales en échec les plus anciennes sont oubliées.
 const MAX_LOCAL_ENTRIES: usize = 256;
 /// Budget des couches rasterisées à la taille d'affichage (jaquettes, héros,
 /// replis procéduraux). C'est le cache principal : une vignette ne garde que
 /// ses pixels visibles, pas l'image source complète.
-const MAX_RENDERED_BYTES: usize = 32 * 1024 * 1024;
+const MAX_RENDERED_BYTES: usize = 16 * 1024 * 1024;
 const MAX_RENDERED_ENTRIES: usize = 256;
 /// Nombre de fils de décodage : deux pour les fichiers locaux, deux pour les
 /// images distantes (réseau puis décodage), pour ne jamais bloquer
@@ -1124,6 +1124,26 @@ pub fn draw_fit(images: &mut Images, canvas: &mut Canvas, rect: Rect, source: &s
     }
     let scale = (rect.w / iw).min(rect.h / ih);
     let target = Rect::new(rect.x, rect.bottom() - ih * scale, iw * scale, ih * scale);
+    let tw = target.w.ceil().max(1.0) as u32;
+    let th = target.h.ceil().max(1.0) as u32;
+    if tw <= 2048 && th <= 2048 && (tw as u64) * (th as u64) <= 1_400_000 {
+        // Logo redimensionné une seule fois puis recopié (le bilinéaire par
+        // pixel à chaque trame coûtait plus d'une milliseconde).
+        let key: LayerKey = (format!("fit:{source}"), ArtVariant::Cover, tw, th, 0);
+        let origin_x = target.x.floor();
+        let origin_y = target.y.floor();
+        let local_target = Rect::new(target.x - origin_x, target.y - origin_y, target.w, target.h);
+        let layer = images.rendered_layer(key, |layer_canvas, local| {
+            let _ = local;
+            layer_canvas.draw_image(local_target, &pixmap, 0.0, 1.0);
+        });
+        canvas.draw_layer(
+            Rect::new(origin_x, origin_y, layer.width() as f32, layer.height() as f32),
+            &layer,
+            1.0,
+        );
+        return true;
+    }
     canvas.draw_image(target, &pixmap, 0.0, 1.0);
     true
 }

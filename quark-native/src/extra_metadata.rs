@@ -516,7 +516,8 @@ fn resolve_ids_for_game(
 // Cache des propositions d'illustrations
 // ---------------------------------------------------------------------------
 
-type CandidatesCache = Mutex<HashMap<(String, bool), (Instant, Vec<ArtworkCandidate>)>>;
+type CandidatesKey = (String, bool, Option<String>);
+type CandidatesCache = Mutex<HashMap<CandidatesKey, (Instant, Vec<ArtworkCandidate>)>>;
 
 fn candidates_cache() -> &'static CandidatesCache {
     static CACHE: OnceLock<CandidatesCache> = OnceLock::new();
@@ -525,7 +526,7 @@ fn candidates_cache() -> &'static CandidatesCache {
 
 const CANDIDATES_TTL: Duration = Duration::from_secs(300);
 
-fn candidates_cache_get(key: &(String, bool)) -> Option<Vec<ArtworkCandidate>> {
+fn candidates_cache_get(key: &CandidatesKey) -> Option<Vec<ArtworkCandidate>> {
     let cache = candidates_cache().lock().unwrap_or_else(|e| e.into_inner());
     cache
         .get(key)
@@ -533,7 +534,7 @@ fn candidates_cache_get(key: &(String, bool)) -> Option<Vec<ArtworkCandidate>> {
         .map(|(_, items)| items.clone())
 }
 
-fn candidates_cache_put(key: (String, bool), items: &[ArtworkCandidate]) {
+fn candidates_cache_put(key: CandidatesKey, items: &[ArtworkCandidate]) {
     let mut cache = candidates_cache().lock().unwrap_or_else(|e| e.into_inner());
     cache.retain(|_, (at, _)| at.elapsed() < CANDIDATES_TTL);
     cache.insert(key, (Instant::now(), items.to_vec()));
@@ -1213,6 +1214,7 @@ impl Jobs {
         game_id: String,
         game_name: String,
         query: Option<String>,
+        kind: Option<AssetKind>,
         settings: Settings,
     ) {
         if self.demo {
@@ -1232,7 +1234,11 @@ impl Jobs {
                 .map(|value| value.trim().to_string())
                 .filter(|value| !value.is_empty())
                 .unwrap_or(game_name);
-            let cache_key = (query.clone(), !settings.sgdb_api_key.trim().is_empty());
+            let cache_key = (
+                query.clone(),
+                !settings.sgdb_api_key.trim().is_empty(),
+                kind.map(|kind| kind.stem().to_string()),
+            );
             let result = (|| -> Result<ArtworkCandidates, String> {
                 if let Some(items) = candidates_cache_get(&cache_key) {
                     return Ok(ArtworkCandidates {
@@ -1244,10 +1250,14 @@ impl Jobs {
                 let outcome = artwork::search(&client, &query, &settings);
                 let mut items: Vec<ArtworkCandidate> = Vec::new();
                 let mut warnings = outcome.warnings.clone();
-                // Trente images au maximum, réparties entre les quatre types
-                // et les trois meilleures fiches.
+                // Trente images au maximum : réparties entre les quatre types
+                // (8 par type) ou toutes du type demandé (30).
                 const PICK_LIMIT: usize = 30;
-                const PER_KIND: usize = 8;
+                let per_kind_limit = if kind.is_some() { PICK_LIMIT } else { 8 };
+                let kinds: Vec<AssetKind> = match kind {
+                    Some(kind) => vec![kind],
+                    None => AssetKind::ALL.to_vec(),
+                };
                 let hits: Vec<&artwork::SearchHit> = outcome.hits.iter().take(3).collect();
                 let plans: Vec<artwork::AssetPlan> = hits
                     .iter()
@@ -1256,11 +1266,11 @@ impl Jobs {
                 for plan in &plans {
                     warnings.extend(plan.warnings.iter().cloned());
                 }
-                'kinds: for kind in AssetKind::ALL {
+                'kinds: for &kind in &kinds {
                     let mut per_kind = 0usize;
                     'hits: for (hit, plan) in hits.iter().zip(&plans) {
                         for (index, url) in plan.candidates(kind).iter().enumerate() {
-                            if per_kind >= PER_KIND {
+                            if per_kind >= per_kind_limit {
                                 break 'hits;
                             }
                             if items.len() >= PICK_LIMIT {

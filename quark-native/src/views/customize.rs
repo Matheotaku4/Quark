@@ -29,7 +29,7 @@ const TEXTAREA_FIELD_H: f32 = LABEL_H + 6.0 + TEXTAREA_H;
 const FIELD_GAP: f32 = 14.0;
 
 /// Onglets de la modale, dans l'ordre de la barre latérale.
-const TABS: [CustomizeTab; 2] = [CustomizeTab::Meta, CustomizeTab::Images];
+const TABS: [CustomizeTab; 2] = [CustomizeTab::Images, CustomizeTab::Meta];
 
 enum Act {
     Close,
@@ -124,29 +124,119 @@ fn kind_label(kind: AssetKind) -> &'static str {
     }
 }
 
+/// Zone d'aperçu des quatre emplacements : assez haute pour une jaquette
+/// portrait 2:3 en grand.
+const ART_PREVIEW_AREA_H: f32 = 282.0;
+
 /// Taille de la grille des quatre emplacements d'illustration.
 fn art_cell_w(inner_w: f32) -> f32 {
     (inner_w - 10.0 * 3.0) / 4.0
 }
 
-fn art_preview_h(cell_w: f32) -> f32 {
-    ((cell_w - 16.0) * 4.0 / 3.0).max(60.0)
+fn art_grid_h(_inner_w: f32) -> f32 {
+    ART_PREVIEW_AREA_H + 72.0
 }
 
-fn art_grid_h(inner_w: f32) -> f32 {
-    art_preview_h(art_cell_w(inner_w)) + 72.0
-}
-
-/// Dimensions de la grille de candidats (`auto-fill`, 150 px minimum).
+/// Dimensions de la grille de candidats (`auto-fill`, 190 px minimum).
 fn candidate_grid(count: usize, inner_w: f32) -> (usize, f32, f32, f32) {
-    let gap = 9.0;
-    let min_w = 150.0;
+    let gap = 10.0;
+    let min_w = 190.0;
     let cols = (((inner_w + gap) / (min_w + gap)).floor() as usize).max(2);
     let cell_w = (inner_w - gap * (cols as f32 - 1.0)) / cols as f32;
-    let cell_h = 126.0;
+    let cell_h = 200.0;
     let rows = count.div_ceil(cols);
     let h = rows as f32 * cell_h + rows.saturating_sub(1) as f32 * gap;
     (cols, cell_w, cell_h, h)
+}
+
+/// Candidats visibles pour le filtre de type courant.
+fn visible_candidates<'a>(
+    candidates: &'a ArtworkCandidates,
+    kind: Option<AssetKind>,
+) -> Vec<&'a crate::extra_metadata::ArtworkCandidate> {
+    candidates
+        .items
+        .iter()
+        .filter(|item| kind.is_none_or(|kind| item.kind == kind.stem()))
+        .collect()
+}
+
+/// Boîte d'aperçu adaptée au type : cover en portrait 2:3, héro en 16:9,
+/// logo et icône carrés, centrés dans la zone disponible.
+fn kind_preview_box(area: Rect, kind: AssetKind) -> Rect {
+    let (w, h) = match kind {
+        AssetKind::Cover => {
+            let h = area.h.min(area.w * 1.5);
+            (h * 2.0 / 3.0, h)
+        }
+        AssetKind::Hero => {
+            let w = area.w;
+            (w, w * 9.0 / 16.0)
+        }
+        AssetKind::Logo => {
+            let side = area.w.min(area.h) * 0.86;
+            (side, side)
+        }
+        AssetKind::Icon => {
+            let side = area.w.min(area.h) * 0.70;
+            (side, side)
+        }
+    };
+    Rect::new(
+        area.x + (area.w - w) * 0.5,
+        area.y + (area.h - h) * 0.5,
+        w,
+        h,
+    )
+}
+
+/// Dessine un aperçu d'illustration dans sa boîte, avec le bon cadrage.
+fn draw_art_preview(
+    ui: &mut Ui,
+    box_rect: Rect,
+    source: Option<&str>,
+    title: &str,
+    kind: AssetKind,
+    radius: f32,
+) {
+    let theme = ui.theme.clone();
+    ui.canvas.fill_round_rect(box_rect, radius, surface2(&theme));
+    ui.canvas
+        .stroke_round_rect(box_rect.inset(0.5), radius, 1.0, theme.border);
+    let Some(source) = source else {
+        draw_icon(
+            &mut ui.canvas,
+            Icon::Image,
+            Rect::new(
+                box_rect.center_x() - 10.0,
+                box_rect.center_y() - 10.0,
+                20.0,
+                20.0,
+            ),
+            theme.text_faint,
+        );
+        return;
+    };
+    match kind {
+        AssetKind::Cover => ui.art(box_rect, radius, Some(source), title, ArtVariant::Cover),
+        AssetKind::Hero => ui.art(box_rect, radius, Some(source), title, ArtVariant::Hero),
+        AssetKind::Logo | AssetKind::Icon => {
+            let inner = box_rect.inset((box_rect.w * 0.08).clamp(4.0, 14.0));
+            if !ui.image_contain(inner, source) {
+                draw_icon(
+                    &mut ui.canvas,
+                    Icon::Image,
+                    Rect::new(
+                        box_rect.center_x() - 10.0,
+                        box_rect.center_y() - 10.0,
+                        20.0,
+                        20.0,
+                    ),
+                    theme.text_faint,
+                );
+            }
+        }
+    }
 }
 
 /// Hauteur du bloc de résultats de la recherche d'illustrations.
@@ -157,10 +247,11 @@ fn results_h(ui: &Ui, form: &CustomizeForm, inner_w: f32) -> f32 {
     match &form.candidates {
         None => 0.0,
         Some(Ok(candidates)) => {
-            if candidates.items.is_empty() {
+            let count = visible_candidates(candidates, form.art_kind).len();
+            if count == 0 {
                 22.0
             } else {
-                candidate_grid(candidates.items.len(), inner_w).3
+                candidate_grid(count, inner_w).3
             }
         }
         Some(Err(error)) => ui
@@ -180,7 +271,8 @@ fn images_card1_h(ui: &Ui, inner_w: f32) -> f32 {
 fn images_card2_h(ui: &Ui, form: &CustomizeForm, inner_w: f32) -> f32 {
     let body_w = inner_w - CARD_PAD_X * 2.0;
     let title_h = 18.0 + 12.0;
-    let field_h = 6.0 + INPUT_H;
+    let chips_h = 28.0 + 10.0;
+    let field_h = chips_h + 6.0 + INPUT_H;
     let res = results_h(ui, form, body_w);
     let res_block = if res > 0.0 { 12.0 + res } else { 0.0 };
     CARD_PAD_Y + title_h + field_h + res_block + CARD_PAD_Y
@@ -225,10 +317,10 @@ pub fn draw(ui: &mut Ui, app: &mut App, full: Rect) {
     let game_ctx = game;
 
     let theme = ui.theme.clone();
-    let w = 980.0_f32.min(full.w - 20.0);
-    let h = 840.0_f32.min(full.h * 0.90).min(full.h - 16.0);
+    let w = 1180.0_f32.min(full.w - 20.0);
+    let h = 860.0_f32.min(full.h * 0.94).min(full.h - 12.0);
     let x = full.x + (full.w - w) * 0.5;
-    let y = full.y + (full.h * 0.04).min((full.h - h).max(0.0));
+    let y = full.y + (full.h - h) * 0.5;
     let rect = Rect::new(x, y, w, h);
 
     // Clic sur le fond : fermeture directe (aucune confirmation dans Tauri
@@ -649,40 +741,21 @@ fn draw_images(
         tr("customize.imagesHint"),
     );
     let cell_w = art_cell_w(inner_w);
-    let preview_h = art_preview_h(cell_w);
-    let cell_h = preview_h + 72.0;
+    let cell_h = ART_PREVIEW_AREA_H + 72.0;
     for (index, kind) in AssetKind::ALL.into_iter().enumerate() {
         let cell = Rect::new(fx + index as f32 * (cell_w + 10.0), ry, cell_w, cell_h);
         ui.canvas.fill_round_rect(cell, 10.0, surface2(&theme));
         ui.canvas
             .stroke_round_rect(cell.inset(0.5), 10.0, 1.0, theme.border);
-        let preview = Rect::new(cell.x + 8.0, cell.y + 8.0, cell.w - 16.0, preview_h);
-        ui.canvas.fill_round_rect(preview, 7.0, theme.surface);
+        let area = Rect::new(cell.x + 8.0, cell.y + 8.0, cell.w - 16.0, ART_PREVIEW_AREA_H);
+        let preview = kind_preview_box(area, kind);
         let source = game
             .artwork
             .get(kind)
             .map(|path| path.display().to_string());
-        if let Some(source) = source.as_deref() {
-            let variant = match kind {
-                AssetKind::Cover => ArtVariant::Cover,
-                _ => ArtVariant::Tile,
-            };
-            ui.art(preview, 7.0, Some(source), &game.name, variant);
-        } else {
-            draw_icon(
-                &mut ui.canvas,
-                Icon::Image,
-                Rect::new(
-                    preview.center_x() - 10.0,
-                    preview.center_y() - 10.0,
-                    20.0,
-                    20.0,
-                ),
-                theme.text_faint,
-            );
-        }
+        draw_art_preview(ui, preview, source.as_deref(), &game.name, kind, 8.0);
         ui.text_ellipsis(
-            Rect::new(cell.x + 8.0, preview.bottom() + 6.0, cell.w - 16.0, 14.0),
+            Rect::new(cell.x + 8.0, area.bottom() + 6.0, cell.w - 16.0, 14.0),
             0.0,
             kind_label(kind),
             11.0,
@@ -711,6 +784,37 @@ fn draw_images(
     let mut ry = card2.y + CARD_PAD_Y;
     ui.text(tr("art.search"), fx, ry, 15.0, Weight::Medium, theme.text);
     ry += 18.0 + 12.0;
+    // Filtre de type : Toutes, Couverture, Bannière, Logo, Icône.
+    let chip_defs: [(Option<AssetKind>, &str, &str); 5] = [
+        (None, tr("art.all"), "all"),
+        (Some(AssetKind::Cover), kind_label(AssetKind::Cover), "cover"),
+        (Some(AssetKind::Hero), kind_label(AssetKind::Hero), "hero"),
+        (Some(AssetKind::Logo), kind_label(AssetKind::Logo), "logo"),
+        (Some(AssetKind::Icon), kind_label(AssetKind::Icon), "icon"),
+    ];
+    let mut chip_x = fx;
+    for (kind, label, id) in chip_defs {
+        let chip_w = ui.measure(label, 14.0, Weight::Medium) + 36.0;
+        let chip = Rect::new(chip_x, ry, chip_w, 28.0);
+        let active = form.art_kind == kind;
+        if ui.button_enabled(
+            &format!("cust.kind.{id}"),
+            chip,
+            label,
+            if active {
+                ButtonStyle::Light
+            } else {
+                ButtonStyle::Secondary
+            },
+            true,
+        ) && form.art_kind != kind
+        {
+            form.art_kind = kind;
+            actions.push(Act::Search);
+        }
+        chip_x += chip_w + 6.0;
+    }
+    ry += 28.0 + 10.0;
     let input_y = ry + 6.0;
     let auto_label = tr("art.auto");
     let choose_label = tr("art.choose");
@@ -796,26 +900,57 @@ fn draw_images(
                 );
             }
             Ok(candidates) => {
-                picked = draw_candidates(ui, candidates, demo, fx, ry, results_w);
+                picked = draw_candidates(
+                    ui,
+                    candidates,
+                    form.art_kind,
+                    demo,
+                    fx,
+                    ry,
+                    results_w,
+                );
             }
         }
     }
     picked
 }
 
+fn kind_from_stem(stem: &str) -> AssetKind {
+    match stem {
+        "cover" => AssetKind::Cover,
+        "logo" => AssetKind::Logo,
+        "icon" => AssetKind::Icon,
+        _ => AssetKind::Hero,
+    }
+}
+
 fn draw_candidates(
     ui: &mut Ui,
     candidates: &ArtworkCandidates,
+    filter: Option<AssetKind>,
     demo: bool,
     x: f32,
     y: f32,
     w: f32,
 ) -> Option<(String, String)> {
     let theme = ui.theme.clone();
-    let gap = 9.0;
-    let (cols, cell_w, cell_h, _) = candidate_grid(candidates.items.len(), w);
+    let gap = 10.0;
+    let visible = visible_candidates(candidates, filter);
+    if visible.is_empty() {
+        ui.text(
+            tr("art.none"),
+            x,
+            y,
+            13.0,
+            Weight::Regular,
+            theme.text_faint,
+        );
+        return None;
+    }
+    let (cols, cell_w, cell_h, _) = candidate_grid(visible.len(), w);
+    const IMG_H: f32 = 170.0;
     let mut chosen: Option<(String, String)> = None;
-    for (index, item) in candidates.items.iter().enumerate() {
+    for (index, item) in visible.iter().enumerate() {
         let col = index % cols;
         let row = index / cols;
         let cell = Rect::new(
@@ -826,25 +961,33 @@ fn draw_candidates(
         );
         let id = format!("cust.cand.{index}");
         let hovered = ui.hovered(cell);
-        ui.canvas.fill_round_rect(cell, 8.0, theme.surface);
+        ui.canvas.fill_round_rect(cell, 9.0, theme.surface);
         ui.canvas.stroke_round_rect(
             cell.inset(0.5),
-            8.0,
+            9.0,
             1.0,
             if hovered { theme.accent } else { theme.border },
         );
-        let img = Rect::new(cell.x + 1.0, cell.y + 1.0, cell.w - 2.0, 104.0);
+        let img_area = Rect::new(cell.x + 6.0, cell.y + 6.0, cell.w - 12.0, IMG_H);
+        let kind = kind_from_stem(&item.kind);
+        let preview = kind_preview_box(img_area, kind);
         let source = if demo {
             None
         } else {
             Some(item.preview.as_deref().unwrap_or(item.url.as_str()))
         };
-        ui.art(img, 7.0, source, &item.title, ArtVariant::Tile);
+        draw_art_preview(ui, preview, source, &item.title, kind, 7.0);
+        let label = match kind {
+            AssetKind::Cover => tr("art.cover"),
+            AssetKind::Hero => tr("art.hero"),
+            AssetKind::Logo => tr("art.logo"),
+            AssetKind::Icon => tr("art.icon"),
+        };
         ui.text_ellipsis(
-            Rect::new(cell.x + 6.0, cell.y + 106.0, cell.w - 12.0, 16.0),
+            Rect::new(cell.x + 8.0, cell.y + IMG_H + 11.0, cell.w - 16.0, 16.0),
             0.0,
-            &item.kind,
-            9.5,
+            label,
+            10.5,
             Weight::Medium,
             theme.text_faint,
         );
@@ -853,4 +996,43 @@ fn draw_candidates(
         }
     }
     chosen
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn les_apercus_respectent_le_rapport_du_type() {
+        let area = Rect::new(0.0, 0.0, 180.0, 282.0);
+        let cover = kind_preview_box(area, AssetKind::Cover);
+        assert!(cover.h > cover.w, "la couverture doit être en portrait");
+        assert!((cover.w / cover.h - 2.0 / 3.0).abs() < 0.02);
+        let hero = kind_preview_box(area, AssetKind::Hero);
+        assert!(hero.w > hero.h, "la bannière doit être en paysage");
+        assert!((hero.w / hero.h - 16.0 / 9.0).abs() < 0.02);
+        let logo = kind_preview_box(area, AssetKind::Logo);
+        assert!((logo.w - logo.h).abs() < 0.01, "le logo est carré");
+        let icon = kind_preview_box(area, AssetKind::Icon);
+        assert!((icon.w - icon.h).abs() < 0.01, "l'icône est carrée");
+    }
+
+    #[test]
+    fn le_filtre_de_type_reduit_les_candidats() {
+        let make = |kind: &str| crate::extra_metadata::ArtworkCandidate {
+            source: "SGDB".to_string(),
+            title: "Hollow Knight".to_string(),
+            kind: kind.to_string(),
+            url: format!("https://example.test/{kind}.png"),
+            preview: None,
+        };
+        let candidates = ArtworkCandidates {
+            items: vec![make("cover"), make("logo"), make("cover"), make("icon")],
+            warnings: Vec::new(),
+        };
+        assert_eq!(visible_candidates(&candidates, None).len(), 4);
+        assert_eq!(visible_candidates(&candidates, Some(AssetKind::Cover)).len(), 2);
+        assert_eq!(visible_candidates(&candidates, Some(AssetKind::Logo)).len(), 1);
+        assert_eq!(visible_candidates(&candidates, Some(AssetKind::Hero)).len(), 0);
+    }
 }

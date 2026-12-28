@@ -241,7 +241,37 @@ fn is_unreal_asset_name(name: &str) -> bool {
     if compact == "lyra" || compact.starts_with("lyra5") || compact.starts_with("lyra4") {
         return true;
     }
-    matches!(compact.as_str(), "fab" | "bridge" | "ue4" | "ue5")
+    // Pack de contenu / maquette d'architecture / kit d'assets Fab : ces
+    // titres ne sont pas des jeux jouables.
+    if compact.starts_with("ue") && compact.as_bytes().get(2).is_some_and(u8::is_ascii_digit) {
+        return true;
+    }
+    matches!(
+        compact.as_str(),
+        "fab" | "bridge" | "ue4" | "ue5" | "unrealengine" | "unrealeditor"
+    ) || [
+        "architecture",
+        "archviz",
+        "brutalist",
+        "interior",
+        "furniturepack",
+        "officefurniture",
+        "kitbash",
+        "materialpack",
+        "texturepack",
+        "assetpack",
+        "contentpack",
+        "environmentpack",
+        "modularkit",
+        "modularbuilding",
+        "propspack",
+        "uasset",
+        "quixel",
+        "megascan",
+        "fabpack",
+    ]
+    .iter()
+    .any(|marker| compact.contains(marker))
 }
 
 /// Vrai si une fiche Epic désigne un paquet de contenu pour Unreal Engine
@@ -257,10 +287,14 @@ fn is_unreal_catalog_game(game: &epicdl::Game) -> bool {
     if is_unreal_asset_package(&game.app_name, &game.app_title) {
         return true;
     }
-    if game
-        .namespace()
-        .is_some_and(|namespace| namespace.eq_ignore_ascii_case("ue"))
-    {
+    if game.namespace().is_some_and(|namespace| {
+        let lower = namespace.to_ascii_lowercase();
+        lower == "ue"
+            || lower == "fab"
+            || lower.starts_with("ue-")
+            || lower.contains("unreal")
+            || lower == "89efe5924d3d467c839449ab6ab52e7f"
+    }) {
         return true;
     }
     if let Some(categories) = game.metadata.get("categories").and_then(|value| value.as_array())
@@ -1154,6 +1188,10 @@ mod tests {
             ("ContentExamples", "Content Examples"),
             ("StackOBot", "Stack O Bot"),
             ("GameAnimationSample", "Game Animation Sample"),
+            ("BrutalistArchitectureOffice", "Brutalist Architecture Office"),
+            ("ModernArchitecturePack", "Modern Architecture Vol. 2"),
+            ("QuixelMegascansOffice", "Quixel Megascans Office Furniture"),
+            ("UE_5.4", "Unreal Engine 5.4"),
         ] {
             assert!(
                 is_unreal_asset_package(app, title),
@@ -1189,6 +1227,15 @@ mod tests {
             "categories": [{"path": "games"}]
         });
         assert!(is_unreal_catalog_game(&plugin));
+        let mut fab_asset = epicdl::Game::default();
+        fab_asset.app_name = "BrutalistArchitectureOffice".to_string();
+        fab_asset.app_title = "Brutalist Architecture Office".to_string();
+        fab_asset.metadata = json!({"namespace": "fab-assets"});
+        assert!(is_unreal_catalog_game(&fab_asset));
+        fab_asset.metadata = json!({"namespace": "89efe5924d3d467c839449ab6ab52e7f"});
+        fab_asset.app_name = "SomeTool".to_string();
+        fab_asset.app_title = "Some Tool".to_string();
+        assert!(is_unreal_catalog_game(&fab_asset));
         let mut game = epicdl::Game::default();
         game.app_name = "RealGame".to_string();
         game.app_title = "Real Game".to_string();

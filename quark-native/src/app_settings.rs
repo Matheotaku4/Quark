@@ -966,6 +966,8 @@ pub struct CustomizeForm {
     pub description: String,
     pub notes: String,
     pub art_query: String,
+    /// Type d'illustration recherché (`None` = tous).
+    pub art_kind: Option<AssetKind>,
     pub candidates: Option<Result<ArtworkCandidates, String>>,
     pub candidates_loading: bool,
     pub request_id: u64,
@@ -976,7 +978,7 @@ impl CustomizeForm {
     pub fn from_game(game: &Game) -> Self {
         Self {
             game_id: game.id.clone(),
-            tab: CustomizeTab::Meta,
+            tab: CustomizeTab::Images,
             name: game.name.clone(),
             developer: game.developer.clone(),
             released: game.released.clone(),
@@ -985,6 +987,7 @@ impl CustomizeForm {
             description: game.description.clone(),
             notes: game.notes.clone(),
             art_query: game.name.clone(),
+            art_kind: None,
             candidates: None,
             candidates_loading: false,
             request_id: 0,
@@ -1630,11 +1633,13 @@ impl App {
         form.candidates_loading = true;
         form.candidates = None;
         let query = if query.is_empty() { None } else { Some(query) };
+        let kind = form.art_kind;
         self.jobs.artwork_candidates(
             request_id,
             form.game_id.clone(),
             game.name,
             query,
+            kind,
             self.library.settings.clone(),
         );
     }
@@ -1754,6 +1759,18 @@ mod tests {
         form.gamescope_width = "2560".to_string();
         form.width_changed();
         assert_eq!(form.gamescope_height, "1440");
+    }
+
+    #[test]
+    fn la_modale_personnaliser_ouvre_les_images_par_defaut() {
+        let mut app = demo_app();
+        let game_id = app.library.games[0].id.clone();
+        app.open_customize_modal(&game_id);
+        let Some(Modal::Customize(form)) = app.modal.as_ref() else {
+            panic!("modale Personnaliser attendue");
+        };
+        assert_eq!(form.tab, CustomizeTab::Images);
+        assert!(form.art_kind.is_none());
     }
 
     #[test]

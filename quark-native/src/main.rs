@@ -13,6 +13,8 @@ mod app_settings;
 mod app_tools;
 mod autostart;
 mod backend;
+mod bench;
+mod prof;
 mod extra_catalog;
 mod extra_cloud;
 mod extra_maintenance;
@@ -25,6 +27,7 @@ mod i18n;
 mod icons;
 mod images;
 mod keys;
+mod native_dialog;
 mod notify;
 mod shots;
 mod single_instance;
@@ -62,6 +65,7 @@ fn print_help() {
          \x20   --tray               Démarre en icône de notification seule (sans fenêtre)\n\
          \x20   --deck               Ouvre directement l'accueil console (Big Picture)\n\
          \x20   --render <VUE> <PNG>  Rend une vue hors écran dans un fichier PNG\n\
+         \x20   --bench <SCÉNARIO>   Mesure les temps d'image et la mémoire (démo, sans affichage)\n\
          \x20   --width <N>          Largeur du rendu hors écran (défaut : 1440)\n\
          \x20   --height <N>         Hauteur du rendu hors écran (défaut : 900)\n\
          \x20   -V, --version        Affiche la version\n\
@@ -117,6 +121,7 @@ fn main() {
     let mut deck = false;
     let mut backend = BackendChoice::Auto;
     let mut render: Option<(String, String)> = None;
+    let mut bench: Option<String> = None;
     let mut width: u32 = 1440;
     let mut height: u32 = 900;
     let mut index = 0;
@@ -192,6 +197,14 @@ fn main() {
                 render = Some((view.clone(), output.clone()));
                 index += 3;
             }
+            "--bench" => {
+                let Some(view) = args.get(index + 1) else {
+                    eprintln!("--bench attend <SCÉNARIO>");
+                    std::process::exit(2);
+                };
+                bench = Some(view.clone());
+                index += 2;
+            }
             other => {
                 eprintln!("option inconnue : {other} (voir --help)");
                 std::process::exit(2);
@@ -202,6 +215,14 @@ fn main() {
     if let Some((view, output)) = render {
         if let Err(error) = run_render(&view, &output, width, height) {
             eprintln!("rendu impossible : {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
+
+    if let Some(scenario) = bench {
+        if let Err(error) = bench::run(&scenario, width, height) {
+            eprintln!("mesure impossible : {error}");
             std::process::exit(1);
         }
         return;
@@ -506,8 +527,8 @@ fn run_windowed(
     let mut frame_stats = FrameStats::new();
     // Cache d'images : plus d'éviction à la navigation. On ne rend la mémoire
     // que sous pression (RSS > seuil) ou après une longue inactivité.
-    const RSS_SHRINK_THRESHOLD: u64 = 160 * 1024 * 1024;
-    const IDLE_SHRINK_DELAY: Duration = Duration::from_secs(8);
+    const RSS_SHRINK_THRESHOLD: u64 = 96 * 1024 * 1024;
+    const IDLE_SHRINK_DELAY: Duration = Duration::from_secs(4);
     const MEMORY_CHECK_INTERVAL: Duration = Duration::from_secs(2);
     const SHRINK_COOLDOWN: Duration = Duration::from_secs(5);
     let mut last_activity = Instant::now();
@@ -712,8 +733,21 @@ fn run_windowed(
             let mut convert_time = Duration::ZERO;
             let mut present_time = Duration::ZERO;
             if !hidden {
+                const WINDOW_CORNER_RADIUS: f32 = 16.0;
+                let rounded = app.library.settings.rounded_corners
+                    && window.supports_rounded_corners();
+                window.set_rounded_corners(
+                    rounded.then_some(WINDOW_CORNER_RADIUS as u16),
+                );
+                if rounded {
+                    ui.canvas.round_window_corners(WINDOW_CORNER_RADIUS);
+                }
                 let convert_started = Instant::now();
-                ui.canvas.write_bgrx(&mut pixels);
+                if window.uses_argb() {
+                    ui.canvas.write_argb(&mut pixels);
+                } else {
+                    ui.canvas.write_bgrx(&mut pixels);
+                }
                 convert_time = convert_started.elapsed();
                 let present_started = Instant::now();
                 window.present(&pixels)?;

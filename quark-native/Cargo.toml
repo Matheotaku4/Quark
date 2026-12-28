@@ -11,7 +11,7 @@ publish = false
 
 [dependencies]
 quark = { path = "..", version = "3.7.4" }
-x11rb = { version = "0.13", default-features = false, features = ["shm"] }
+x11rb = { version = "0.13", default-features = false, features = ["shm", "shape"] }
 tiny-skia = "0.11"
 fontdue = "0.9"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }

@@ -203,6 +203,12 @@ pub enum BackendEvent {
         game_id: String,
         result: Result<qmods::ModUpdateReport, String>,
     },
+    /// Résultat du dialogue natif de fichiers (kdialog/zenity).
+    NativePick {
+        purpose: crate::native_dialog::PickPurpose,
+        result: Result<Option<std::path::PathBuf>, String>,
+        start: std::path::PathBuf,
+    },
     /// Événement d'un module de tâches étendu (voir `extra_*.rs`).
     Extra(Box<dyn std::any::Any + Send>),
 }

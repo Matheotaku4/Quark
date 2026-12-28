@@ -159,7 +159,7 @@ fn card_def(tab: SettingsTab, id: &str) -> (&'static str, &'static str) {
     match (tab, id) {
         (SettingsTab::General, "look") => (
             "settings.captionLook",
-            "langue language thème theme apparence appearance",
+            "langue language thème theme apparence appearance coins arrondis rounded corners fenêtre window",
         ),
         (SettingsTab::General, "css") => (
             "settings.cssTitle",
@@ -901,7 +901,11 @@ fn theme_grid(w: f32) -> ThemeGrid {
 fn lang_theme_h(ui: &Ui, w: f32) -> f32 {
     let tg = theme_grid(w);
     let rh_theme = 2.0 * ROW_PAD + ROW_LABEL_H + 12.0 + tg.height;
-    header_h(ui, w, "") + row_h(ui, w, "", ROW_CTL_H) + rh_theme + CPB
+    header_h(ui, w, "")
+        + row_h(ui, w, "", ROW_CTL_H)
+        + rh_theme
+        + row_h(ui, w, tr("settings.roundedCornersHint"), 22.0)
+        + CPB
 }
 
 fn card_lang_theme(
@@ -1004,6 +1008,23 @@ fn card_lang_theme(
     }
     if let Some(id) = chosen_theme {
         app.change_theme(&id);
+    }
+    ry = grid_top + tg.height;
+    let mut rounded = app.library.settings.rounded_corners;
+    let (_, rounded_changed) = row_toggle(
+        ui,
+        x,
+        ry,
+        w,
+        "settings.roundedCorners",
+        tr("settings.roundedCorners"),
+        tr("settings.roundedCornersHint"),
+        &mut rounded,
+        false,
+    );
+    if rounded_changed {
+        app.library.settings.rounded_corners = rounded;
+        app.mark_dirty();
     }
     let lang = lang_choice.as_deref().map(from_code);
     (h, lang)

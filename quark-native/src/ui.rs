@@ -11,9 +11,11 @@ use crate::icons::{Icon, draw_icon};
 use crate::images::{ArtVariant, Images, Waker, draw_art, draw_fit};
 use crate::text::{TextEngine, Weight, next_char_boundary, prev_char_boundary};
 use crate::theme::Theme;
+use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tiny_skia::{LineCap, LineJoin, PathBuilder};
+use tiny_skia::Pixmap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MouseButton {
@@ -291,6 +293,9 @@ pub struct Ui {
     edit_cursor: usize,
     edit_scroll: f32,
     edit_select_all: bool,
+    /// Ancre de sélection (position où Maj a été enfoncée) ; `None` = pas de
+    /// sélection étendue. Le curseur est l'autre extrémité.
+    edit_anchor: Option<usize>,
     popup: Option<Popup>,
     popup_rect: Option<Rect>,
     popup_covering: bool,
@@ -375,6 +380,7 @@ impl Ui {
             edit_cursor: 0,
             edit_scroll: 0.0,
             edit_select_all: false,
+            edit_anchor: None,
             popup: None,
             popup_rect: None,
             popup_covering: false,
@@ -670,12 +676,14 @@ impl Ui {
     pub fn blur(&mut self) {
         self.focus = None;
         self.edit_select_all = false;
+        self.edit_anchor = None;
     }
 
     /// Donne le focus clavier à un champ et sélectionne son contenu.
     pub fn focus(&mut self, id: &str) {
         self.focus = Some(id.to_string());
         self.edit_select_all = true;
+        self.edit_anchor = Some(0);
         self.edit_cursor = 0;
         self.edit_scroll = 0.0;
     }
@@ -685,6 +693,7 @@ impl Ui {
     pub fn focus_end(&mut self, id: &str, text_len: usize) {
         self.focus = Some(id.to_string());
         self.edit_select_all = false;
+        self.edit_anchor = None;
         self.edit_cursor = text_len;
         self.edit_scroll = 0.0;
     }
@@ -1629,32 +1638,58 @@ impl Ui {
 
     pub fn spinner(&mut self, rect: Rect, color: Color) {
         self.animating = true;
+        let side = rect.w.min(rect.h).max(1.0);
         let elapsed = self.started.elapsed().as_secs_f32();
         let angle = elapsed * 3.4;
-        let radius = rect.w.min(rect.h) * 0.38;
-        let cx = rect.center_x();
-        let cy = rect.center_y();
-        let mut builder = PathBuilder::new();
-        let steps = 24;
+        let radius = side * 0.38;
+        let width = (side * 0.09).max(2.0);
+        let pixels = side.ceil().max(1.0) as u32;
+        const STEPS: u32 = 128;
+        let quantized = ((angle.rem_euclid(std::f32::consts::TAU)
+            / std::f32::consts::TAU
+            * STEPS as f32)
+            .round() as u32)
+            % STEPS;
         let sweep = 1.9_f32;
-        for i in 0..=steps {
-            let a = angle + sweep * i as f32 / steps as f32;
-            let x = cx + radius * a.cos();
-            let y = cy + radius * a.sin();
-            if i == 0 {
-                builder.move_to(x, y);
-            } else {
-                builder.line_to(x, y);
-            }
+        let start = quantized as f32 / STEPS as f32 * std::f32::consts::TAU;
+        const LIMIT: usize = 512;
+        thread_local! {
+            // Sprites d'anneaux d'attente : un par (taille, couleur, angle).
+            static SPINNERS: RefCell<HashMap<(u32, [u8; 4], u32), Arc<Pixmap>>> =
+                RefCell::new(HashMap::new());
         }
-        if let Some(path) = builder.finish() {
-            self.canvas.stroke_path(
-                &path,
-                color,
-                (rect.w * 0.09).max(2.0),
-                LineCap::Round,
-                LineJoin::Round,
-            );
+        if pixels > 1024 {
+            self.canvas
+                .arc(rect.center_x(), rect.center_y(), radius, start, sweep, width, color);
+        } else {
+            let key = (pixels, [color.r, color.g, color.b, color.a], quantized);
+            let cached = SPINNERS.with(|cell| cell.borrow().get(&key).cloned());
+            let pixmap = match cached {
+                Some(pixmap) => pixmap,
+                None => {
+                    let Some(mut tile) = Canvas::new(pixels, pixels) else {
+                        self.canvas
+                            .arc(rect.center_x(), rect.center_y(), radius, start, sweep, width, color);
+                        self.request_redraw_in(Duration::from_millis(80));
+                        return;
+                    };
+                    let c = pixels as f32 * 0.5;
+                    tile.arc(c, c, radius, start, sweep, width, color);
+                    let pixmap = Arc::new(tile.into_pixmap());
+                    SPINNERS.with(|cell| {
+                        let mut map = cell.borrow_mut();
+                        if map.len() >= LIMIT {
+                            map.clear();
+                        }
+                        map.insert(key, pixmap.clone());
+                    });
+                    pixmap
+                }
+            };
+            let x = (rect.center_x() - pixels as f32 * 0.5).round();
+            let y = (rect.center_y() - pixels as f32 * 0.5).round();
+            self.canvas
+                .draw_layer(Rect::new(x, y, pixels as f32, pixels as f32), &pixmap, 1.0);
         }
         self.request_redraw_in(Duration::from_millis(80));
     }
@@ -1861,9 +1896,11 @@ impl Ui {
             if !focused {
                 self.focus = Some(id.to_string());
                 self.edit_select_all = false;
+                self.edit_anchor = None;
                 self.edit_scroll = 0.0;
             }
             self.edit_select_all = false;
+            self.edit_anchor = None;
             response.clicked = true;
             let scroll_y = if focused { self.edit_scroll } else { 0.0 };
             self.place_cursor_from_click(value, inner, style, weight, size, scroll_y);
@@ -1961,11 +1998,7 @@ impl Ui {
                     .collect()
             };
             if !filtered.is_empty() {
-                if self.edit_select_all {
-                    value.clear();
-                    self.edit_cursor = 0;
-                    self.edit_select_all = false;
-                }
+                self.delete_selection(value, response);
                 value.insert_str(self.edit_cursor, &filtered);
                 self.edit_cursor += filtered.len();
                 response.changed = true;
@@ -1980,13 +2013,21 @@ impl Ui {
                 remaining.push(key);
                 continue;
             }
-            // Raccourcis de texte : Ctrl+A.
+            // Raccourcis de texte : Ctrl+A, et Ctrl+flèches / Retour /
+            // Suppr traités dans la boucle ci-dessous (mots entiers).
             if key.ctrl && !key.alt {
                 match key.key {
                     Key::Char('a') | Key::Char('A') => {
-                        self.edit_select_all = !value.is_empty();
+                        if value.is_empty() {
+                            self.clear_selection();
+                        } else {
+                            self.edit_select_all = true;
+                            self.edit_anchor = Some(0);
+                            self.edit_cursor = value.len();
+                        }
                         continue;
                     }
+                    Key::Backspace | Key::Delete | Key::Left | Key::Right => {}
                     _ => {
                         remaining.push(key);
                         continue;
@@ -2001,7 +2042,7 @@ impl Ui {
             match key.key {
                 Key::Escape => {
                     self.focus = None;
-                    self.edit_select_all = false;
+                    self.clear_selection();
                     response.blurred = true;
                     if self.escape_closes {
                         remaining.push(key);
@@ -2013,14 +2054,17 @@ impl Ui {
                 }
                 Key::Enter => {
                     self.replace_selection(value, "\n", response);
-                    self.edit_cursor += 1;
                 }
                 Key::Backspace => {
-                    if self.edit_select_all {
-                        value.clear();
-                        self.edit_cursor = 0;
-                        self.edit_select_all = false;
-                        response.changed = true;
+                    if self.delete_selection(value, response) {
+                        // sélection supprimée
+                    } else if key.ctrl {
+                        let previous = prev_word_boundary(value, self.edit_cursor);
+                        if previous < self.edit_cursor {
+                            value.replace_range(previous..self.edit_cursor, "");
+                            self.edit_cursor = previous;
+                            response.changed = true;
+                        }
                     } else if self.edit_cursor > 0 {
                         let previous = prev_char_boundary(value, self.edit_cursor);
                         value.replace_range(previous..self.edit_cursor, "");
@@ -2029,56 +2073,90 @@ impl Ui {
                     }
                 }
                 Key::Delete => {
-                    if self.edit_select_all {
-                        value.clear();
-                        self.edit_cursor = 0;
-                        self.edit_select_all = false;
-                        response.changed = true;
+                    if self.delete_selection(value, response) {
+                        // sélection supprimée
+                    } else if key.ctrl {
+                        let next = next_word_boundary(value, self.edit_cursor);
+                        if next > self.edit_cursor {
+                            value.replace_range(self.edit_cursor..next, "");
+                            response.changed = true;
+                        }
                     } else if self.edit_cursor < value.len() {
                         let next = next_char_boundary(value, self.edit_cursor);
                         value.replace_range(self.edit_cursor..next, "");
                         response.changed = true;
                     }
                 }
-                Key::Left => {
-                    self.edit_select_all = false;
-                    self.edit_cursor = prev_char_boundary(value, self.edit_cursor);
+                Key::Left | Key::Right => {
+                    let target = if matches!(key.key, Key::Left) {
+                        if key.ctrl {
+                            prev_word_boundary(value, self.edit_cursor)
+                        } else {
+                            prev_char_boundary(value, self.edit_cursor)
+                        }
+                    } else if key.ctrl {
+                        next_word_boundary(value, self.edit_cursor)
+                    } else {
+                        next_char_boundary(value, self.edit_cursor)
+                    };
+                    if key.shift {
+                        // Maj+flèche : étend la sélection depuis l'ancre.
+                        if self.edit_select_all {
+                            self.edit_anchor = Some(if matches!(key.key, Key::Left) {
+                                value.len()
+                            } else {
+                                0
+                            });
+                            self.edit_select_all = false;
+                        } else if self.edit_anchor.is_none() {
+                            self.edit_anchor = Some(self.edit_cursor);
+                        }
+                        self.edit_cursor = target;
+                    } else {
+                        self.clear_selection();
+                        self.edit_cursor = target;
+                    }
                 }
-                Key::Right => {
-                    self.edit_select_all = false;
-                    self.edit_cursor = next_char_boundary(value, self.edit_cursor);
-                }
-                Key::Home => {
-                    self.edit_select_all = false;
-                    if style.multiline {
+                Key::Home | Key::End => {
+                    let target = if style.multiline {
                         let ranges = self.text.line_ranges(value, inner.w, size, weight);
                         let (line_index, _) =
                             caret_line(&self.text, value, &ranges, self.edit_cursor, size, weight);
-                        self.edit_cursor =
-                            ranges.get(line_index).map(|(start, _)| *start).unwrap_or(0);
+                        if matches!(key.key, Key::Home) {
+                            ranges.get(line_index).map(|(start, _)| *start).unwrap_or(0)
+                        } else {
+                            ranges
+                                .get(line_index)
+                                .map(|(_, end)| *end)
+                                .unwrap_or(value.len())
+                        }
+                    } else if matches!(key.key, Key::Home) {
+                        0
                     } else {
-                        self.edit_cursor = 0;
-                    }
-                }
-                Key::End => {
-                    self.edit_select_all = false;
-                    if style.multiline {
-                        let ranges = self.text.line_ranges(value, inner.w, size, weight);
-                        let (line_index, _) =
-                            caret_line(&self.text, value, &ranges, self.edit_cursor, size, weight);
-                        self.edit_cursor = ranges
-                            .get(line_index)
-                            .map(|(_, end)| *end)
-                            .unwrap_or(value.len());
+                        value.len()
+                    };
+                    if key.shift {
+                        if self.edit_select_all {
+                            self.edit_anchor = Some(if matches!(key.key, Key::Home) {
+                                value.len()
+                            } else {
+                                0
+                            });
+                            self.edit_select_all = false;
+                        } else if self.edit_anchor.is_none() {
+                            self.edit_anchor = Some(self.edit_cursor);
+                        }
                     } else {
-                        self.edit_cursor = value.len();
+                        self.clear_selection();
                     }
+                    self.edit_cursor = target;
                 }
                 Key::Up | Key::Down if style.multiline => {
-                    self.edit_select_all = false;
+                    let old_cursor = self.edit_cursor;
+                    let mut new_cursor = old_cursor;
                     let ranges = self.text.line_ranges(value, inner.w, size, weight);
                     let (line_index, _) =
-                        caret_line(&self.text, value, &ranges, self.edit_cursor, size, weight);
+                        caret_line(&self.text, value, &ranges, old_cursor, size, weight);
                     let target = if matches!(key.key, Key::Up) {
                         line_index.saturating_sub(1)
                     } else {
@@ -2086,13 +2164,22 @@ impl Ui {
                     };
                     if target != line_index {
                         let current = ranges[line_index];
-                        let prefix = &value[current.0..self.edit_cursor.min(current.1)];
+                        let prefix = &value[current.0..old_cursor.min(current.1)];
                         let desired = self.text.measure(prefix, size, weight);
                         let (start, end) = ranges[target];
                         let offset =
                             cursor_from_x(&self.text, &value[start..end], desired, size, weight);
-                        self.edit_cursor = start + offset;
+                        new_cursor = start + offset;
                     }
+                    if key.shift {
+                        if self.edit_anchor.is_none() {
+                            self.edit_anchor = Some(old_cursor);
+                        }
+                        self.edit_select_all = false;
+                    } else {
+                        self.clear_selection();
+                    }
+                    self.edit_cursor = new_cursor;
                 }
                 Key::Up | Key::Down | Key::PageUp | Key::PageDown | Key::Tab => {
                     consume = false;
@@ -2108,6 +2195,17 @@ impl Ui {
         self.frame.keys = remaining;
         if response.changed {
             self.edit_cursor = self.edit_cursor.min(value.len());
+            if self.edit_anchor.is_some_and(|anchor| anchor > value.len()) {
+                self.edit_anchor = Some(value.len());
+            }
+        }
+        if self.edit_anchor == Some(self.edit_cursor) {
+            self.edit_anchor = None;
+        }
+        if value.is_empty() {
+            self.edit_select_all = false;
+            self.edit_anchor = None;
+            self.edit_cursor = 0;
         }
         let _ = (id, line_height);
         if style.multiline {
@@ -2126,18 +2224,55 @@ impl Ui {
         }
     }
 
+    fn selection(&self, value: &str) -> Option<(usize, usize)> {
+        let len = value.len();
+        if self.edit_select_all {
+            return if len == 0 { None } else { Some((0, len)) };
+        }
+        let anchor = self.edit_anchor?;
+        let a = anchor.min(len);
+        let b = self.edit_cursor.min(len);
+        if a == b {
+            None
+        } else {
+            Some((a.min(b), a.max(b)))
+        }
+    }
+
+    fn clear_selection(&mut self) {
+        self.edit_select_all = false;
+        self.edit_anchor = None;
+    }
+
+    /// Supprime la sélection courante si elle existe. Renvoie vrai si du
+    /// texte a été retiré.
+    fn delete_selection(
+        &mut self,
+        value: &mut String,
+        response: &mut TextResponse,
+    ) -> bool {
+        if let Some((start, end)) = self.selection(value) {
+            value.replace_range(start..end, "");
+            self.edit_cursor = start;
+            self.clear_selection();
+            response.changed = true;
+            true
+        } else {
+            false
+        }
+    }
+
     fn replace_selection(
         &mut self,
         value: &mut String,
         replacement: &str,
         response: &mut TextResponse,
     ) {
-        if self.edit_select_all {
-            value.clear();
-            self.edit_cursor = 0;
-            self.edit_select_all = false;
-        }
-        value.insert_str(self.edit_cursor, replacement);
+        self.delete_selection(value, response);
+        let at = self.edit_cursor.min(value.len());
+        value.insert_str(at, replacement);
+        self.edit_cursor = at + replacement.len();
+        self.clear_selection();
         response.changed = true;
     }
 
@@ -2163,6 +2298,26 @@ impl Ui {
                 self.theme.text_faint,
             );
         } else {
+            if focused && self.interactive
+                && let Some((start, end)) = self.selection(value)
+            {
+                let x1 = inner.x
+                    + self.text.measure(&value[..start], size, weight)
+                    - self.edit_scroll;
+                let x2 = inner.x
+                    + self.text.measure(&value[..end], size, weight)
+                    - self.edit_scroll;
+                let height = size * 1.35;
+                self.canvas.fill_rect(
+                    Rect::new(
+                        x1,
+                        inner.center_y() - height * 0.5,
+                        (x2 - x1).max(1.0),
+                        height,
+                    ),
+                    self.theme.accent.opacity(0.32),
+                );
+            }
             self.text.draw_line(
                 &mut self.canvas,
                 value,
@@ -2211,10 +2366,33 @@ impl Ui {
         if !focused {
             self.edit_scroll = 0.0;
         }
+        let selection = if focused && self.interactive {
+            self.selection(value)
+        } else {
+            None
+        };
+        let highlight = self.theme.accent.opacity(0.32);
         for (index, (start, end)) in ranges.iter().enumerate() {
             let y = inner.y + index as f32 * line_height - self.edit_scroll;
             if y + line_height < inner.y - 4.0 || y > inner.bottom() + 4.0 {
                 continue;
+            }
+            if let Some((sel_start, sel_end)) = selection {
+                let a = (*start).max(sel_start);
+                let b = (*end).min(sel_end);
+                if a < b {
+                    let x1 = inner.x + self.text.measure(&value[*start..a], size, weight);
+                    let x2 = inner.x + self.text.measure(&value[*start..b], size, weight);
+                    self.canvas.fill_rect(
+                        Rect::new(
+                            x1,
+                            y + (line_height - 20.0).max(2.0) * 0.5,
+                            (x2 - x1).max(2.0),
+                            20.0_f32.min(line_height - 2.0),
+                        ),
+                        highlight,
+                    );
+                }
             }
             if let Some(line) = value.get(*start..*end) {
                 self.text.draw_line(
@@ -2772,12 +2950,14 @@ impl Ui {
         if self.frame.pressed && !self.frame.focus_click_consumed {
             self.focus = None;
             self.edit_select_all = false;
+            self.edit_anchor = None;
         }
         if self.focus.is_some() && !self.focus_seen && self.focus == self.focus_at_begin {
             // Le champ focalisé n'est plus affiché (changement de vue, modale
             // fermée) : on rend le focus au lieu de capturer la saisie.
             self.focus = None;
             self.edit_select_all = false;
+            self.edit_anchor = None;
             self.carry_text.clear();
         } else if !self.frame.text.is_empty() {
             // Saisie non consommée (champ focalisé pas encore dessiné) :
@@ -2879,6 +3059,54 @@ fn caret_line(
     let clamped = cursor.clamp(start, end);
     let column = text.measure(&value[start..clamped], size, weight);
     (line_index, column)
+}
+
+fn is_word_char(ch: char) -> bool {
+    ch.is_alphanumeric() || ch == '_'
+}
+
+/// Début du mot précédant `cursor` (Ctrl+Gauche, Ctrl+Retour arrière).
+fn prev_word_boundary(value: &str, cursor: usize) -> usize {
+    let mut idx = cursor.min(value.len());
+    while idx > 0 {
+        let prev = prev_char_boundary(value, idx);
+        let ch = value[prev..idx].chars().next().unwrap_or(' ');
+        if is_word_char(ch) {
+            break;
+        }
+        idx = prev;
+    }
+    while idx > 0 {
+        let prev = prev_char_boundary(value, idx);
+        let ch = value[prev..idx].chars().next().unwrap_or(' ');
+        if !is_word_char(ch) {
+            break;
+        }
+        idx = prev;
+    }
+    idx
+}
+
+/// Fin du mot suivant `cursor` (Ctrl+Droite, Ctrl+Suppr).
+fn next_word_boundary(value: &str, cursor: usize) -> usize {
+    let mut idx = cursor.min(value.len());
+    while idx < value.len() {
+        let next = next_char_boundary(value, idx);
+        let ch = value[idx..next].chars().next().unwrap_or(' ');
+        if is_word_char(ch) {
+            break;
+        }
+        idx = next;
+    }
+    while idx < value.len() {
+        let next = next_char_boundary(value, idx);
+        let ch = value[idx..next].chars().next().unwrap_or(' ');
+        if !is_word_char(ch) {
+            break;
+        }
+        idx = next;
+    }
+    idx
 }
 
 #[cfg(test)]
@@ -3011,6 +3239,66 @@ mod tests {
         assert!(response.changed);
         assert_eq!(value, "Quar");
         assert!(ui.focus.is_some());
+    }
+
+    fn frame_field(ui: &mut Ui, rect: Rect, value: &mut String) {
+        let theme = ui.theme.clone();
+        ui.begin_frame(800, 600, theme);
+        let _ = ui.field("f", rect, value, "Nom");
+        ui.end_frame();
+    }
+
+    fn key_event(key: Key, ctrl: bool, shift: bool) -> InputEvent {
+        InputEvent::Key(KeyPress {
+            key,
+            ctrl,
+            alt: false,
+            shift,
+        })
+    }
+
+    #[test]
+    fn les_mots_entiers_se_deplacent_et_se_suppriment() {
+        assert_eq!(prev_word_boundary("Hollow Knight", 13), 7);
+        assert_eq!(prev_word_boundary("Hollow Knight", 7), 0);
+        assert_eq!(next_word_boundary("Hollow Knight", 0), 6);
+        assert_eq!(next_word_boundary("Hollow Knight", 7), 13);
+
+        let mut ui = test_ui();
+        let rect = Rect::new(50.0, 50.0, 300.0, 40.0);
+        let mut value = "one two three".to_string();
+        ui.focus_end("f", value.len());
+        ui.queue_event(key_event(Key::Backspace, true, false));
+        frame_field(&mut ui, rect, &mut value);
+        assert_eq!(value, "one two ");
+        ui.queue_event(key_event(Key::Left, true, false));
+        frame_field(&mut ui, rect, &mut value);
+        assert_eq!(ui.edit_cursor, 4);
+        ui.queue_event(key_event(Key::Right, true, true));
+        frame_field(&mut ui, rect, &mut value);
+        assert_eq!(ui.selection(&value), Some((4, 7)));
+        ui.queue_event(InputEvent::Text("2".to_string()));
+        frame_field(&mut ui, rect, &mut value);
+        assert_eq!(value, "one 2 ");
+        assert_eq!(ui.selection(&value), None);
+    }
+
+    #[test]
+    fn ctrl_maj_fleche_selectionne_un_mot_et_retour_arriere_le_supprime() {
+        let mut ui = test_ui();
+        let rect = Rect::new(50.0, 50.0, 300.0, 40.0);
+        let mut value = "Hollow Knight".to_string();
+        ui.focus_end("f", value.len());
+        ui.queue_event(key_event(Key::Left, true, true));
+        frame_field(&mut ui, rect, &mut value);
+        assert_eq!(ui.selection(&value), Some((7, 13)));
+        ui.queue_event(key_event(Key::Backspace, true, false));
+        frame_field(&mut ui, rect, &mut value);
+        assert_eq!(value, "Hollow ");
+        assert_eq!(ui.edit_cursor, 7);
+        ui.queue_event(key_event(Key::Backspace, true, false));
+        frame_field(&mut ui, rect, &mut value);
+        assert_eq!(value, "");
     }
 
     #[test]

@@ -437,6 +437,7 @@ impl TextEngine {
         weight: Weight,
         color: Color,
     ) {
+        let _prof = crate::prof::Guard::new(crate::prof::TEXT_LINE);
         if text.is_empty() || color.a == 0 {
             return;
         }

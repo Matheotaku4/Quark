@@ -61,11 +61,12 @@ le client Steam ni les autres jeux ne portent cet identifiant.
 
 ## Application native (`quark-native`)
 
-L'`unsafe` de l'application native est limité à deux modules :
-`quark-native/src/main.rs` (boucle d'événements) et
-`quark-native/src/wayland.rs` (FFI XKB et tampons partagés Wayland). Aucun autre
-module n'utilise `unsafe` ; `keys.rs`, `shots.rs` et `window.rs` n'en
-contiennent pas.
+L'`unsafe` de l'application native est limité à trois modules :
+`quark-native/src/main.rs` (boucle d'événements),
+`quark-native/src/wayland.rs` (FFI XKB et tampons partagés Wayland) et
+`quark-native/src/gfx.rs` (accélération AVX2 du rendu logiciel). Aucun autre
+module n'utilise `unsafe` ; `keys.rs`, `shots.rs`, `window.rs` et
+`native_dialog.rs` n'en contiennent pas.
 
 ### `quark-native/src/main.rs` — réveil `eventfd`
 
@@ -126,6 +127,38 @@ passée est `buffer.len()` et la valeur rendue est bornée à cette longueur ava
 - `Drop for ShmBuffer` détruit le `wl_buffer` puis appelle `libc::munmap` avec le
   même pointeur et la même longueur, seulement si le pointeur n'est pas nul. Un
   tampon n'est réutilisé qu'après `wl_buffer.release`.
+
+### `quark-native/src/gfx.rs` — accélération AVX2 du rendu
+
+Cinq fonctions AVX2 (`fill_span_opaque_avx2`, `fill_span_alpha_avx2`,
+`blend_gradient_span_avx2`, `blend_row_opaque_avx2` et
+`blend_row_translucent_avx2`) portent `#[target_feature(enable = "avx2")]` et
+ne sont appelées qu'après `simd_avx2()`, qui met en cache le résultat de
+`is_x86_feature_detected!("avx2")`. Les blocs `unsafe` correspondants sont donc
+toujours exécutés sur un processeur qui possède AVX2.
+
+- Chaque fonction reçoit des tranches Rust (`&mut [u8]`, `&[u8]`, `&[u32]`) et
+  n'obtient de pointeur que par `as_ptr()`/`as_mut_ptr()`. Les chargements et
+  magasins utilisent `_mm256_loadu_si256`/`_mm256_storeu_si256` (alignement non
+  requis) et ne dépassent jamais les tranches : la boucle vérifie la place
+  restante avant chaque bloc de 32 octets.
+- `fill_span_opaque_avx2` n'écrit que des blocs complets dans `bytes` ;
+  `fill_span_alpha_avx2` renvoie le nombre d'octets traités et l'appelant termine
+  le reliquat avec `fill_span_alpha_swar`.
+- `blend_gradient_span_avx2` lit huit couleurs empaquetées (`packed`) et écrit
+  huit pixels (`data`) seulement si `si + 8 <= packed.len()` et
+  `dp + 32 <= data.len()` ; elle renvoie la première colonne non traitée et
+  l'appelant finit la rangée en scalaire.
+- `blend_row_opaque_avx2` et `blend_row_translucent_avx2` lisent 32 octets dans
+  `src` (indice `source`) et écrivent 32 octets dans `data` (ligne `row`,
+  colonne `x`) après vérification des bornes ; elles s'arrêtent au premier pixel
+  non opaque ou en fin de rangée et renvoient la colonne atteinte. Le reliquat
+  est traité par `blend_row_slice_scalar`. La source d'une couche est une
+  tranche distincte du canevas : les zones ne se recouvrent pas.
+- Les distances, arrondis et canaux prémultipliés suivent les mêmes formules
+  que le chemin scalaire (`div255_round`), et le test
+  `les_melanges_avx2_correspondent_au_scalaire` compare les sorties AVX2 aux
+  sorties scalaires de référence sur des pixels opaques et translucides variés.
 
 ## Règle
 

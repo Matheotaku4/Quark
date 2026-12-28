@@ -545,30 +545,15 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
         }
         ui.end_scroll(results_rect, content_h, app.scroll_mygames);
     } else {
-        let cols = grid_cols(width, 210.0, GRID_GAP);
+        // Grille « Mes jeux » : jaquettes portrait 9:16 ; le titre et les
+        // actions n'apparaissent qu'au survol.
+        let cols = grid_cols(width, 200.0, GRID_GAP);
         let tile_w = grid_tile_w(width, cols, GRID_GAP);
-        let art_h = tile_w * 9.0 / 16.0;
+        let art_h = tile_w * 16.0 / 9.0;
         let states: Vec<RecordState> = visible.iter().map(|record| record_state(app, record)).collect();
         let n = visible.len();
         let rows = n.div_ceil(cols);
-        let infos: Vec<f32> = visible
-            .iter()
-            .enumerate()
-            .map(|(index, _)| card_info_height(ui, tile_w, &states[index]))
-            .collect();
-        let mut row_tops = Vec::with_capacity(rows);
-        let mut row_heights = Vec::with_capacity(rows);
-        let mut cursor = 0.0;
-        for row in 0..rows {
-            let start = row * cols;
-            let end = (start + cols).min(n);
-            let max_info = infos[start..end].iter().copied().fold(0.0_f32, f32::max);
-            row_tops.push(cursor);
-            let card_h = art_h + max_info;
-            row_heights.push(card_h);
-            cursor += card_h + GRID_GAP;
-        }
-        let grid_h = (cursor - GRID_GAP).max(0.0);
+        let grid_h = rows as f32 * art_h + rows.saturating_sub(1) as f32 * GRID_GAP;
         let content_h = grid_h + if has_more { GRID_GAP + MORE_H } else { 0.0 } + 8.0;
         let top_scrolled = ui.begin_scroll(
             "mygames.grid",
@@ -581,9 +566,9 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
             let col = index % cols;
             let rect = Rect::new(
                 x + col as f32 * (tile_w + GRID_GAP),
-                top_scrolled + row_tops[row],
+                top_scrolled + row as f32 * (art_h + GRID_GAP),
                 tile_w,
-                row_heights[row],
+                art_h,
             );
             if rect.y + rect.h < results_rect.y - 4.0 || rect.y > results_rect.bottom() + 4.0 {
                 continue;
@@ -591,7 +576,6 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
             let source = provider_cover_source(&app.library, record);
             if let Some(found) = draw_card(
                 ui,
-                art_h,
                 rect,
                 record,
                 source.as_deref(),
@@ -1032,7 +1016,6 @@ fn draw_row(
 
 fn draw_card(
     ui: &mut Ui,
-    art_h: f32,
     rect: Rect,
     record: &ProviderGame,
     cover: Option<&str>,
@@ -1041,17 +1024,17 @@ fn draw_card(
     let theme = ui.theme.clone();
     let action_prefix = format!("mygames.cact.{}", record.key.product_id);
     let installed = record.install_state == InstallState::Installed;
+    let hovered = ui.hovered(rect);
     ui.canvas.fill_round_rect(rect, 14.0, theme.surface);
-    let art = Rect::new(rect.x, rect.y, rect.w, art_h);
-    let clip = push_clip_round(ui, rect, 14.0);
-    ui.art(art, 0.0, cover, &record.title, ArtVariant::Tile);
-    restore_clip(ui, clip);
+    // La couche est rendue avec ses coins arrondis par le fil d'images :
+    // plus de clip arrondi à appliquer pixel par pixel à chaque trame.
+    ui.art(rect, 14.0, cover, &record.title, ArtVariant::Cover);
 
     // Pastille fournisseur (gauche) et état (droite) sur la jaquette.
     let provider_label = backend_provider_label(record.key.provider).to_uppercase();
     let provider_color = provider_accent(&theme, record.key.provider);
     let provider_w = tracked_measure(ui, &provider_label, 10.0, Weight::Bold, 0.6) + 16.0;
-    let src_rect = Rect::new(art.x + 8.0, art.y + 8.0, provider_w, 19.0);
+    let src_rect = Rect::new(rect.x + 8.0, rect.y + 8.0, provider_w, 19.0);
     ui.canvas
         .fill_round_rect(src_rect, 10.0, Color::rgba(0, 0, 0, 204));
     tracked_text(
@@ -1070,7 +1053,7 @@ fn draw_card(
         state_display(&theme, record.install_state)
     };
     let state_w = tracked_measure(ui, &state_label, 10.0, Weight::Bold, 0.6) + 16.0;
-    let state_rect = Rect::new(art.right() - 8.0 - state_w, art.y + 8.0, state_w, 19.0);
+    let state_rect = Rect::new(rect.right() - 8.0 - state_w, rect.y + 8.0, state_w, 19.0);
     ui.canvas
         .fill_round_rect(state_rect, 10.0, Color::rgba(0, 0, 0, 204));
     tracked_text(
@@ -1083,101 +1066,108 @@ fn draw_card(
         state_color,
         0.6,
     );
-    ui.canvas
-        .stroke_round_rect(rect.inset(0.5), 14.0, 1.0, theme.border);
 
-    ui.text_ellipsis(
-        Rect::new(
-            rect.x + 12.0,
-            rect.y + art_h + 9.0,
-            (rect.w - 24.0).max(20.0),
-            21.0,
-        ),
-        0.0,
-        &record.title,
-        14.0,
-        Weight::Medium,
-        theme.text,
-    );
-    let meta = card_detail(record, installed);
-    ui.text_ellipsis(
-        Rect::new(
-            rect.x + 12.0,
-            rect.y + art_h + 32.0,
-            (rect.w - 24.0).max(20.0),
-            17.0,
-        ),
-        0.0,
-        &meta,
-        11.5,
-        Weight::Regular,
-        theme.text_faint,
-    );
-    if let Some(transfer) = &state.transfer {
-        draw_transfer_line(
-            ui,
-            rect.x + 12.0,
-            rect.y + art_h + 53.0,
-            (rect.w - 24.0).max(20.0),
-            transfer,
-            &theme,
-        );
-    }
-
-    let actions_y = rect.y + art_h + if state.transfer.is_some() { 83.0 } else { 57.0 };
-    let flow = card_action_rows(
-        ui,
-        (rect.w - 24.0).max(20.0),
-        &state.actions,
-        state.has_update,
-        state.wait,
-    );
     let mut action: Option<RowAction> = None;
-    for (row_index, row_items) in flow.iter().enumerate() {
-        let row_y = actions_y + row_index as f32 * 38.0;
-        let mut ax = rect.x + 12.0;
-        for item in row_items {
-            match item {
-                Some(usize::MAX) => {
-                    if let Some(label) = state.wait {
-                        let wait_label = tr(label);
-                        let wait_w = ui.measure(wait_label, 12.0, Weight::Regular).ceil();
-                        ui.text_left(
-                            Rect::new(ax, row_y, wait_w, 32.0),
-                            0.0,
-                            wait_label,
-                            12.0,
-                            Weight::Regular,
-                            theme.text_dim,
-                        );
-                        ax += wait_w + 6.0;
+    if hovered {
+        let flow = card_action_rows(
+            ui,
+            (rect.w - 24.0).max(20.0),
+            &state.actions,
+            state.has_update,
+            state.wait,
+        );
+        let flow_h = flow.len() as f32 * 32.0 + (flow.len().saturating_sub(1)) as f32 * 6.0;
+        let overlay_h = 10.0 + 21.0 + 3.0 + 17.0 + 10.0 + flow_h + 10.0;
+        let overlay_h = overlay_h.min(rect.h);
+        let grad_top = rect.bottom() - overlay_h - 44.0;
+        ui.canvas.fill_round_rect_linear(
+            rect,
+            14.0,
+            (rect.x, rect.bottom()),
+            (rect.x, grad_top.max(rect.y)),
+            &[
+                (0.0, Color::rgba(0, 0, 0, 236)),
+                (0.55, Color::rgba(0, 0, 0, 190)),
+                (1.0, Color::rgba(0, 0, 0, 0)),
+            ],
+        );
+        let title_y = rect.bottom() - overlay_h + 10.0;
+        ui.text_ellipsis(
+            Rect::new(rect.x + 12.0, title_y, (rect.w - 24.0).max(20.0), 21.0),
+            0.0,
+            &record.title,
+            14.0,
+            Weight::Medium,
+            theme.text,
+        );
+        let meta = card_detail(record, installed);
+        ui.text_ellipsis(
+            Rect::new(rect.x + 12.0, title_y + 24.0, (rect.w - 24.0).max(20.0), 17.0),
+            0.0,
+            &meta,
+            11.5,
+            Weight::Regular,
+            theme.text_faint,
+        );
+        if let Some(transfer) = &state.transfer {
+            draw_transfer_line(
+                ui,
+                rect.x + 12.0,
+                title_y + 44.0,
+                (rect.w - 24.0).max(20.0),
+                transfer,
+                &theme,
+            );
+        }
+        let actions_y = title_y + 44.0 + if state.transfer.is_some() { 26.0 } else { 0.0 };
+        for (row_index, row_items) in flow.iter().enumerate() {
+            let row_y = actions_y + row_index as f32 * 38.0;
+            let mut ax = rect.x + 12.0;
+            for item in row_items {
+                match item {
+                    Some(usize::MAX) => {
+                        if let Some(label) = state.wait {
+                            let wait_label = tr(label);
+                            let wait_w = ui.measure(wait_label, 12.0, Weight::Regular).ceil();
+                            ui.text_left(
+                                Rect::new(ax, row_y, wait_w, 32.0),
+                                0.0,
+                                wait_label,
+                                12.0,
+                                Weight::Regular,
+                                theme.text_dim,
+                            );
+                            ax += wait_w + 6.0;
+                        }
                     }
-                }
-                Some(index) => {
-                    let kind = &state.actions[*index];
-                    let w = action_width(ui, kind, state.has_update);
-                    let btn_rect = Rect::new(ax, row_y, w, 32.0);
-                    let aid = format!("{action_prefix}.b{index}");
-                    if draw_action_button(ui, &aid, btn_rect, kind, state.has_update) {
-                        action = Some(action_from_kind(kind, record));
+                    Some(index) => {
+                        let kind = &state.actions[*index];
+                        let w = action_width(ui, kind, state.has_update);
+                        let btn_rect = Rect::new(ax, row_y, w, 32.0);
+                        let aid = format!("{action_prefix}.b{index}");
+                        if draw_action_button(ui, &aid, btn_rect, kind, state.has_update) {
+                            action = Some(action_from_kind(kind, record));
+                        }
+                        ax += w + 6.0;
                     }
-                    ax += w + 6.0;
-                }
-                None => {
-                    let menu_rect = Rect::new(ax, row_y, 32.0, 32.0);
-                    if let Some(found) = menu_button(
-                        ui,
-                        &format!("{action_prefix}.menu"),
-                        menu_rect,
-                        &record.key,
-                    ) {
-                        action = Some(found);
+                    None => {
+                        let menu_rect = Rect::new(ax, row_y, 32.0, 32.0);
+                        if let Some(found) = menu_button(
+                            ui,
+                            &format!("{action_prefix}.menu"),
+                            menu_rect,
+                            &record.key,
+                        ) {
+                            action = Some(found);
+                        }
+                        ax += 38.0;
                     }
-                    ax += 38.0;
                 }
             }
         }
     }
+    ui.canvas
+        .stroke_round_rect(rect.inset(0.5), 14.0, 1.0, theme.border);
     action
 }
 
@@ -1217,23 +1207,6 @@ fn card_action_rows(
         row.push(None);
     }
     rows
-}
-
-fn card_info_height(ui: &Ui, card_w: f32, state: &RecordState) -> f32 {
-    let rows = card_action_rows(
-        ui,
-        (card_w - 24.0).max(20.0),
-        &state.actions,
-        state.has_update,
-        state.wait,
-    )
-    .len() as f32;
-    let base = 57.0 + rows * 32.0 + (rows - 1.0) * 6.0 + 15.0;
-    if state.transfer.is_some() {
-        base + 26.0
-    } else {
-        base
-    }
 }
 
 enum ActionKind {

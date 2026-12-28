@@ -1688,7 +1688,7 @@ impl WaylandWindow {
             width,
             height,
             width * 4,
-            wl_shm::Format::Xrgb8888,
+            wl_shm::Format::Argb8888,
             &self.qh,
             id,
         );
@@ -1705,7 +1705,7 @@ impl WaylandWindow {
         Ok(self.buffers.len() - 1)
     }
 
-    /// Demandes d'affichage (format BGRX 32 bits).
+    /// Demandes d'affichage (format ARGB 32 bits prémultiplié).
     ///
     /// Synchronisation verticale : chaque image commitée crée un callback
     /// `wl_surface.frame`. Tant qu'il n'est pas revenu, les images suivantes

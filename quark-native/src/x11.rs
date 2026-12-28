@@ -294,6 +294,9 @@ pub struct X11Window {
     /// Segment MIT-SHM et état d'échec (repli définitif sur PutImage).
     shm: Option<ShmImage>,
     shm_failed: bool,
+    /// Extension SHAPE disponible (coins arrondis de la fenêtre).
+    has_shape: bool,
+    rounded_radius: u16,
     pub close_requested: bool,
 }
 
@@ -526,6 +529,11 @@ impl X11Window {
             let _ = conn.flush();
         }
 
+        let has_shape = conn
+            .query_extension(b"SHAPE")
+            .ok()
+            .and_then(|cookie| cookie.reply().ok())
+            .is_some_and(|reply| reply.present);
         Ok(Self {
             conn,
             window,
@@ -565,8 +573,76 @@ impl X11Window {
             shortcut_pressed: false,
             shm: None,
             shm_failed: false,
+            has_shape,
+            rounded_radius: 0,
             close_requested: false,
         })
+    }
+
+    /// Active ou retire les coins arrondis de la fenêtre via l'extension
+    /// SHAPE (masque de liaison par lignes). Sans SHAPE, ne fait rien.
+    pub fn set_rounded_corners(&mut self, radius: Option<u16>) {
+        let radius = radius.unwrap_or(0);
+        if radius == self.rounded_radius {
+            return;
+        }
+        self.rounded_radius = radius;
+        self.apply_window_shape();
+    }
+
+    fn apply_window_shape(&mut self) {
+        use x11rb::protocol::shape::{ConnectionExt as _, SK, SO};
+        use x11rb::protocol::xproto::{ClipOrdering, Rectangle};
+        if !self.has_shape {
+            return;
+        }
+        let w = self.width.max(1);
+        let h = self.height.max(1);
+        let radius = self.rounded_radius.min(w / 2).min(h / 2);
+        let mut rects: Vec<Rectangle> = Vec::with_capacity(h as usize);
+        if radius == 0 {
+            rects.push(Rectangle { x: 0, y: 0, width: w, height: h });
+        } else {
+            let r = f32::from(radius);
+            for y in 0..h {
+                let dy = if y < radius {
+                    r - (f32::from(y) + 0.5)
+                } else if y >= h - radius {
+                    r - f32::from(h - 1 - y) - 0.5
+                } else {
+                    -1.0
+                };
+                let inset = if dy > 0.0 {
+                    (r - (r * r - dy * dy).max(0.0).sqrt()).round().max(0.0) as u16
+                } else {
+                    0
+                };
+                let inset = inset.min(w / 2);
+                rects.push(Rectangle {
+                    x: inset as i16,
+                    y: y as i16,
+                    width: w - inset * 2,
+                    height: 1,
+                });
+            }
+        }
+        let cookie = self.conn.shape_rectangles(
+            SO::SET,
+            SK::BOUNDING,
+            ClipOrdering::UNSORTED,
+            self.window,
+            0,
+            0,
+            &rects,
+        );
+        if let Ok(cookie) = cookie {
+            let _ = cookie.check();
+        }
+        let _ = self.conn.flush();
+    }
+
+    pub fn has_shape(&self) -> bool {
+        self.has_shape
     }
 
     pub fn x_fd(&self) -> i32 {
@@ -1077,6 +1153,9 @@ impl X11Window {
                 self.height = ev.height.max(1);
                 self.win_x = ev.x;
                 self.win_y = ev.y;
+                if resized && self.rounded_radius > 0 {
+                    self.apply_window_shape();
+                }
                 resized
             }
             Event::MotionNotify(ev) => {

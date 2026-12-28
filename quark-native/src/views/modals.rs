@@ -2963,6 +2963,8 @@ fn picker_title(purpose: &PickPurpose) -> String {
     match purpose {
         PickPurpose::Artwork { .. } => tr("detail.artworkPick").to_string(),
         PickPurpose::Exe(PickTarget::ProfileImport) => tr("profile.importTitle").to_string(),
+        PickPurpose::Exe(PickTarget::MigrationImport) => tr("profile.importMigration").to_string(),
+        PickPurpose::Exe(PickTarget::ExtensionFile) => tr("ext.import").to_string(),
         PickPurpose::Exe(_) => tr("picker.chooseExe").to_string(),
         PickPurpose::Folder(_) => tr("saves.pickFolder").to_string(),
     }
