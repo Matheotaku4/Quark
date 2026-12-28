@@ -1166,7 +1166,13 @@ impl X11Window {
                 let y = f32::from(ev.event_y);
                 match ev.detail {
                     1 => {
-                        if !self.has_wm {
+                        // Un clic donne toujours le focus clavier à la fenêtre,
+                        // même avec un gestionnaire de fenêtres (certains WMs
+                        // ne le donnent qu'au clavier ou avec retard).
+                        if !self.focused {
+                            if self.has_wm {
+                                self.activate();
+                            }
                             let _ = self.conn.set_input_focus(
                                 InputFocus::POINTER_ROOT,
                                 self.window,
@@ -1255,16 +1261,27 @@ impl X11Window {
                 }
                 false
             }
-            Event::FocusIn(_) => {
-                self.focused = true;
+            Event::FocusIn(ev) => {
+                if matches!(ev.mode, NotifyMode::NORMAL | NotifyMode::WHILE_GRABBED) {
+                    self.focused = true;
+                }
                 false
             }
-            Event::FocusOut(_) => {
-                self.focused = false;
-                ui.blur();
-                ui.close_popup();
-                self.drag_start = None;
-                self.manual_resize = None;
+            Event::FocusOut(ev) => {
+                // Les modes Grab/Ungrab sont émis par les gestionnaires de
+                // fenêtres lors d'un raccourci ou d'un menu : ils ne retirent
+                // pas le focus clavier réel.
+                if matches!(ev.mode, NotifyMode::NORMAL | NotifyMode::WHILE_GRABBED) {
+                    self.focused = false;
+                }
+                // Le champ actif reste actif quand la fenêtre perd le focus
+                // (comportement HTML/Tauri) ; seule la perte du focus UI
+                // explicite (Échap, clic ailleurs) le vide.
+                if matches!(ev.mode, NotifyMode::NORMAL | NotifyMode::WHILE_GRABBED) {
+                    ui.close_popup();
+                    self.drag_start = None;
+                    self.manual_resize = None;
+                }
                 true
             }
             Event::ClientMessage(ev) => {

@@ -10,7 +10,7 @@ use crate::app::{
 use crate::extra_providers;
 use crate::gfx::{Color, Rect};
 use crate::i18n::{tf, tr};
-use crate::icons::Icon;
+use crate::icons::{draw_icon, Icon};
 use crate::images::ArtVariant;
 use crate::text::Weight;
 use crate::theme::Theme;
@@ -849,11 +849,10 @@ fn menu_button(ui: &mut Ui, id: &str, rect: Rect, key: &ProviderGameKey) -> Opti
     if hovered {
         ui.canvas.fill_round_rect(rect, 8.0, theme.surface_hover);
     }
-    ui.text_mid(
-        rect,
-        "···",
-        15.0,
-        Weight::Bold,
+    draw_icon(
+        &mut ui.canvas,
+        Icon::Ellipsis,
+        Rect::new(rect.center_x() - 9.0, rect.center_y() - 9.0, 18.0, 18.0),
         if hovered { theme.text } else { theme.text_faint },
     );
     if ui.click_region(id, rect) {

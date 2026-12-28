@@ -24,13 +24,13 @@ pub type Waker = Arc<dyn Fn() + Send + Sync>;
 const MAX_IMAGE_DIMENSION: u32 = 1100;
 const MAX_REMOTE_BYTES: usize = 12 * 1024 * 1024;
 /// Budget mémoire des images décodées en entier (logos, aperçus).
-const MAX_DECODED_BYTES: usize = 32 * 1024 * 1024;
+const MAX_DECODED_BYTES: usize = 24 * 1024 * 1024;
 /// Au-delà, les entrées locales en échec les plus anciennes sont oubliées.
 const MAX_LOCAL_ENTRIES: usize = 256;
 /// Budget des couches rasterisées à la taille d'affichage (jaquettes, héros,
 /// replis procéduraux). C'est le cache principal : une vignette ne garde que
 /// ses pixels visibles, pas l'image source complète.
-const MAX_RENDERED_BYTES: usize = 40 * 1024 * 1024;
+const MAX_RENDERED_BYTES: usize = 32 * 1024 * 1024;
 const MAX_RENDERED_ENTRIES: usize = 256;
 /// Nombre de fils de décodage : deux pour les fichiers locaux, deux pour les
 /// images distantes (réseau puis décodage), pour ne jamais bloquer
@@ -767,7 +767,7 @@ impl Images {
     /// entre vues ne doit pas évincer les jaquettes déjà décodées.
     pub fn shrink(&mut self) {
         self.shrink_to(MAX_DECODED_BYTES / 2);
-        self.evict_rendered_to(MAX_RENDERED_BYTES / 2);
+        self.evict_rendered_to(MAX_RENDERED_BYTES / 3);
         release_memory();
     }
 

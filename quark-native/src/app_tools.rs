@@ -166,7 +166,7 @@ impl App {
                     self.detail = None;
                 }
                 self.mark_dirty();
-                let _ = self.save_now();
+                self.save_background();
                 self.duplicates = None;
                 self.scan_duplicates();
                 self.toast(tr("toast.saved"), false);
@@ -549,7 +549,7 @@ impl App {
         self.modal = None;
         if count > 0 {
             self.mark_dirty();
-            let _ = self.save_now();
+            self.save_background();
             self.toast(tf("scan.added", &[("n", &count.to_string())]), false);
             self.jobs
                 .resolve_missing_ids(games_for_jobs.clone(), settings.clone());
@@ -784,7 +784,7 @@ impl App {
         let title = state.title;
         if success {
             self.mark_dirty();
-            let _ = self.save_now();
+            self.save_background();
             self.open_detail(&state.game_id);
             if let Some(game) = self.library.get(&state.game_id).cloned() {
                 self.jobs.resolve_game_ids(
@@ -796,7 +796,7 @@ impl App {
         } else {
             self.library.games.retain(|game| game.id != state.game_id);
             self.mark_dirty();
-            let _ = self.save_now();
+            self.save_background();
             self.open_add_modal();
             if let Some(Modal::Add(form)) = self.modal.as_mut() {
                 form.name = title;
@@ -873,7 +873,7 @@ impl App {
                     Ok(report) => {
                         self.library.settings.auto_backup_last = at;
                         self.mark_dirty();
-                        let _ = self.save_now();
+                        self.save_background();
                         if !automatic {
                             self.toast(
                                 tf(
@@ -1072,6 +1072,7 @@ impl App {
             }
             CatalogEvent::RecompCatalog { refresh, result } => {
                 self.recomp_loading = false;
+                self.recomp_rev = self.recomp_rev.wrapping_add(1);
                 match result {
                     Ok(snapshot) => {
                         let stale = snapshot.stale;
@@ -1108,7 +1109,7 @@ impl App {
                     let id = game.id.clone();
                     self.library.games.push(game);
                     self.mark_dirty();
-                    let _ = self.save_now();
+                    self.save_background();
                     self.toast(tr("store.portInstalled"), false);
                     self.open_detail(&id);
                 }

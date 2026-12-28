@@ -776,6 +776,7 @@ pub(crate) fn panel_rect(ui: &mut Ui, full: Rect, width: f32, height: f32) -> Re
     ui.canvas.fill_round_rect(rect, 20.0, theme.panel);
     ui.canvas
         .stroke_round_rect(rect.inset(0.5), 20.0, 1.0, theme.border);
+    ui.set_overlay_panel(rect);
     rect
 }
 
@@ -799,6 +800,18 @@ pub(crate) fn field_label(ui: &mut Ui, x: f32, y: f32, label: &str) {
 }
 
 pub fn draw_modal(ui: &mut Ui, app: &mut App, full: Rect) {
+    // Clic hors du panneau : même comportement qu'Échap (fermeture, ou
+    // confirmation pour l'éditeur). On se fie au panneau de l'image
+    // précédente : au premier clic d'ouverture, il n'existe pas encore.
+    if ui.pressed()
+        && !ui.popup_open()
+        && let Some(panel) = ui.prev_overlay_panel()
+    {
+        let (mouse_x, mouse_y) = ui.pointer_pos();
+        if !panel.contains(mouse_x, mouse_y) && app.handle_modal_outside_click() {
+            return;
+        }
+    }
     let kind = match &app.modal {
         Some(Modal::Add(_)) => 0,
         Some(Modal::Edit(_)) => 1,
@@ -2971,7 +2984,7 @@ fn draw_picker(ui: &mut Ui, app: &mut App, full: Rect) {
     let go_up = ui.icon_button_tinted(
         "picker.up",
         up_rect,
-        Icon::ChevronLeft,
+        Icon::ArrowLeft,
         tr("picker.parent"),
         None,
         up_enabled,
@@ -3067,7 +3080,7 @@ fn draw_picker(ui: &mut Ui, app: &mut App, full: Rect) {
             } else if matches!(picker.purpose, PickPurpose::Artwork { .. }) {
                 Icon::Image
             } else {
-                Icon::Terminal
+                Icon::FileText
             },
             icon_color,
         );
@@ -3236,7 +3249,7 @@ fn draw_wrapped(ui: &mut Ui, app: &mut App, full: Rect) {
         if ui.icon_button(
             "wrapped.prevYear",
             prev,
-            Icon::ChevronLeft,
+            Icon::ArrowLeft,
             tr("wrapped.year"),
         ) {
             let index = if pos == 0 { years.len() - 1 } else { pos - 1 };
@@ -3252,7 +3265,7 @@ fn draw_wrapped(ui: &mut Ui, app: &mut App, full: Rect) {
         if ui.icon_button(
             "wrapped.nextYear",
             next,
-            Icon::ChevronRight,
+            Icon::ArrowRight,
             tr("wrapped.year"),
         ) {
             let index = (pos + 1) % years.len();
@@ -3722,7 +3735,7 @@ fn draw_launch_help(ui: &mut Ui, app: &mut App, full: Rect) {
     if ui.button_icon(
         "launch.help.log",
         Rect::new(x, buttons_y, half, 38.0),
-        Icon::Terminal,
+        Icon::FileText,
         tr("launch.helpLog"),
         ButtonStyle::Secondary,
     ) {

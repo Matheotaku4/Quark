@@ -129,23 +129,14 @@ fn compact_button(
             text_rect.w = (rect.right() - 10.0 - text_rect.x).max(8.0);
         }
         BatchIcon::Tag => {
-            // Étiquette dessinée comme l'icône `tag` Tauri (14 px).
-            let x = rect.x + 12.0;
-            let cy = rect.center_y();
-            let pts = [
-                (x + 1.0, cy - 6.0),
-                (x + 6.5, cy - 6.0),
-                (x + 13.0, cy + 0.5),
-                (x + 6.5, cy + 7.0),
-                (x + 1.0, cy + 1.5),
-            ];
-            for pair in 0..pts.len() {
-                let a = pts[pair];
-                let b = pts[(pair + 1) % pts.len()];
-                ui.canvas.line(a.0, a.1, b.0, b.1, 1.6, fg);
-            }
-            ui.canvas.fill_circle(x + 4.3, cy - 2.8, 1.2, fg);
-            text_rect.x = x + 13.0 + 6.0;
+            let icon_rect = Rect::new(
+                rect.x + 12.0,
+                rect.center_y() - 7.0,
+                14.0,
+                14.0,
+            );
+            icon(ui, icon_rect, Icon::Tag, fg);
+            text_rect.x = icon_rect.right() + 6.0;
             text_rect.w = (rect.right() - 10.0 - text_rect.x).max(8.0);
         }
     }
@@ -621,7 +612,7 @@ fn draw_split(ui: &mut Ui, app: &mut App, area: Rect) {
         };
 
         let selected_id = app.detail.as_ref().map(|detail| detail.game_id.clone());
-        let mut opened: Option<(String, bool)> = None;
+        let mut opened: Option<(String, bool, bool)> = None;
         let mut right_clicked: Option<(String, f32, f32)> = None;
         let mut toggled_group: Option<String> = None;
         let mut y = top;
@@ -803,7 +794,7 @@ fn draw_split(ui: &mut Ui, app: &mut App, area: Rect) {
                         }
                         let row_id = format!("library.row.{game_id}");
                         if ui.click_region(&row_id, rect) {
-                            opened = Some((game_id.clone(), ui.ctrl_held()));
+                            opened = Some((game_id.clone(), ui.ctrl_held(), ui.shift_held()));
                         }
                         if ui.right_click_region(&row_id, rect) {
                             let (px, py) = ui.pointer_pos();
@@ -825,8 +816,8 @@ fn draw_split(ui: &mut Ui, app: &mut App, area: Rect) {
         }
         if let Some((id, px, py)) = right_clicked {
             app.open_context_menu(&id, px, py);
-        } else if let Some((id, ctrl)) = opened {
-            app.library_item_clicked(&id, ctrl);
+        } else if let Some((id, ctrl, shift)) = opened {
+            app.library_item_clicked(&id, ctrl, shift);
         }
     }
     if list_blocked {
@@ -1301,7 +1292,7 @@ fn draw_grid(ui: &mut Ui, app: &mut App, area: Rect) {
     };
     let last_row = ((((scroll + area.h) / pitch).ceil() as usize) + 2).min(rows);
 
-    let mut clicked_tile: Option<(String, bool)> = None;
+    let mut clicked_tile: Option<(String, bool, bool)> = None;
     let mut right_tile: Option<(String, f32, f32)> = None;
     let mut press_on_tile = false;
     let (ptr_x, ptr_y) = ui.pointer_pos();
@@ -1390,7 +1381,7 @@ fn draw_grid(ui: &mut Ui, app: &mut App, area: Rect) {
             );
             let tile_id = format!("library.tile.{}", game.id);
             if ui.click_region(&tile_id, tile_rect) {
-                clicked_tile = Some((game.id.clone(), ui.ctrl_held()));
+                clicked_tile = Some((game.id.clone(), ui.ctrl_held(), ui.shift_held()));
             }
             if ui.right_click_region(&tile_id, tile_rect) {
                 let (rx, ry) = ui.pointer_pos();
@@ -1407,7 +1398,7 @@ fn draw_grid(ui: &mut Ui, app: &mut App, area: Rect) {
     }
     if let Some((id, rx, ry)) = right_tile {
         app.open_context_menu(&id, rx, ry);
-    } else if let Some((id, ctrl)) = clicked_tile {
-        app.library_item_clicked(&id, ctrl);
+    } else if let Some((id, ctrl, shift)) = clicked_tile {
+        app.library_item_clicked(&id, ctrl, shift);
     }
 }

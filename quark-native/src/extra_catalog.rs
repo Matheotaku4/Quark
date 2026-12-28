@@ -687,9 +687,11 @@ impl Jobs {
         let demo = self.demo;
         self.spawn(move |jobs| {
             if demo {
+                // Catalogue de démonstration : l'onglet Recomp reste utile
+                // hors ligne, comme les autres vues de démo.
                 jobs.send_extra(CatalogEvent::RecompCatalog {
                     refresh,
-                    result: Ok(Snapshot::default()),
+                    result: Ok(crate::fixtures::demo_recomp()),
                 });
                 return;
             }

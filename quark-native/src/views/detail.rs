@@ -208,7 +208,7 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
         icon(
             ui,
             Rect::new(back.x + 12.0, back.y + 9.0, 14.0, 14.0),
-            Icon::ChevronLeft,
+            Icon::ArrowLeft,
             Color::WHITE,
         );
         ui.text_left(
@@ -272,7 +272,7 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
         ),
         (
             "detail.log",
-            Icon::Terminal,
+            Icon::FileText,
             HLTB_GREEN,
             false,
             tr("x.logBtn"),

@@ -193,24 +193,42 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
     );
 
     // -----------------------------------------------------------------------
-    // Données (clones pour dessiner sans emprunter App)
+    // Données : catalogue dérivé mis en cache, aucun clone de l'instantané
     // -----------------------------------------------------------------------
-    let snapshot = app.store.clone();
+    let snapshot_present = app.store.is_some();
+    if let Some(snapshot) = app.store.as_ref() {
+        let library_len = app.library.games.len();
+        let library_rev = app.library_rev;
+        let rebuild = app
+            .store_catalog_cache
+            .as_ref()
+            .is_none_or(|cache| !cache.matches(app.store_rev, library_len, library_rev));
+        if rebuild {
+            app.store_catalog_cache = Some(StoreCatalogCache::build(
+                app.store_rev,
+                library_len,
+                library_rev,
+                snapshot,
+                &app.library.games,
+            ));
+        }
+    } else {
+        app.store_catalog_cache = None;
+    }
+    let catalog_cache = app.store_catalog_cache.take();
+    let catalog = catalog_cache.as_ref().map(|cache| &cache.catalog);
+    let results_owned = app.store_results.take();
     let results_ready = if query.is_empty() {
         None
     } else {
-        app.store_results
+        results_owned
             .as_ref()
             .filter(|(sent, _)| *sent == query)
-            .cloned()
     };
     let searching = !query.is_empty() && app.store_searching && results_ready.is_none();
-    let loading = app.store_loading && snapshot.is_none();
-    let catalog = snapshot
-        .as_ref()
-        .map(|snapshot| Catalog::new(snapshot, &app.library.games))
-        .unwrap_or_else(Catalog::empty);
-    let stale = snapshot
+    let loading = app.store_loading && !snapshot_present;
+    let stale = app
+        .store
         .as_ref()
         .is_some_and(|snapshot| snapshot.is_stale(quark::config::now_ts()) && !app.store_loading);
 
@@ -220,7 +238,7 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
     let card_h = tile_w * 215.0 / 460.0 + CARD_INFO_H;
 
     // Chips de saut.
-    let chip_labels = catalog.chips();
+    let chip_labels = catalog.map(StoreCatalog::chips).unwrap_or_default();
     let chips = layout_chips(ui, &chip_labels, content_w);
 
     // Hauteur du contenu (même découpage que le dessin ci-dessous).
@@ -228,7 +246,7 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
     if searching {
         content_h += 16.0 + 18.0 + 4.0;
     }
-    if let Some((_, result)) = &results_ready {
+    if let Some((_, result)) = results_ready {
         match result {
             Ok(items) => {
                 content_h += HEAD_TOP + HEAD_H;
@@ -245,16 +263,16 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
     if loading {
         content_h += 16.0 + 18.0 + 4.0;
     }
-    if snapshot.is_some() && app.store_error.is_some() {
+    if snapshot_present && app.store_error.is_some() {
         content_h += 16.0 + 18.0 + 4.0;
     }
     if stale {
         content_h += 16.0 + 18.0 + 4.0;
     }
-    if snapshot.is_none() && !app.store_loading {
+    if !snapshot_present && !app.store_loading {
         content_h += 16.0 + 18.0 + 4.0;
     }
-    if snapshot.is_some() {
+    if let Some(catalog) = catalog {
         if !chips.items.is_empty() {
             content_h += 18.0 + chips.height + 4.0;
         }
@@ -285,49 +303,61 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
         content_h,
         &mut app.scroll_store,
     );
+    // Culling vertical : en dessous de cette marge, rien n'est dessiné ni
+    // demandé au cache d'images.
+    let cull_min = scroll_rect.y - 96.0;
+    let cull_max = scroll_rect.bottom() + 96.0;
+    let in_view = |y: f32, height: f32| top + y + height >= cull_min && top + y <= cull_max;
+    let card_visible = |rect: Rect| rect.bottom() >= cull_min && rect.y <= cull_max;
     let mut rel = 0.0_f32;
     let mut jump_clicked: Option<String> = None;
     let mut offsets: Vec<(String, f32)> = Vec::new();
 
     // Lignes d'état et résultats de recherche, au-dessus du catalogue.
     if searching {
-        ui.spinner(
-            Rect::new(content_x, top + rel + 18.0, 16.0, 16.0),
-            theme.accent,
-        );
-        ui.text_left(
-            Rect::new(content_x + 24.0, top + rel + 12.0, content_w - 24.0, 28.0),
-            0.0,
-            tr("store.searching"),
-            13.0,
-            Weight::Regular,
-            theme.text_faint,
-        );
+        if in_view(rel, 32.0) {
+            ui.spinner(
+                Rect::new(content_x, top + rel + 18.0, 16.0, 16.0),
+                theme.accent,
+            );
+            ui.text_left(
+                Rect::new(content_x + 24.0, top + rel + 12.0, content_w - 24.0, 28.0),
+                0.0,
+                tr("store.searching"),
+                13.0,
+                Weight::Regular,
+                theme.text_faint,
+            );
+        }
         rel += 16.0 + 18.0 + 4.0;
     }
-    if let Some((_, result)) = &results_ready {
+    if let Some((_, result)) = results_ready {
         match result {
             Ok(items) => {
-                let head_y = top + rel + HEAD_TOP;
-                let caption = tf("store.resultsCount", &[("n", &items.len().to_string())]);
-                section_head(
-                    ui,
-                    content_x,
-                    head_y,
-                    content_w,
-                    &tr("store.resultsTitle").to_uppercase(),
-                    &caption,
-                );
+                if in_view(rel + HEAD_TOP, HEAD_H) {
+                    let caption = tf("store.resultsCount", &[("n", &items.len().to_string())]);
+                    section_head(
+                        ui,
+                        &theme,
+                        content_x,
+                        top + rel + HEAD_TOP,
+                        content_w,
+                        &tr("store.resultsTitle").to_uppercase(),
+                        &caption,
+                    );
+                }
                 rel += HEAD_TOP + HEAD_H;
                 if items.is_empty() {
-                    ui.text(
-                        tr("store.searchEmpty"),
-                        content_x,
-                        top + rel,
-                        13.0,
-                        Weight::Regular,
-                        theme.text_faint,
-                    );
+                    if in_view(rel, 18.0) {
+                        ui.text(
+                            tr("store.searchEmpty"),
+                            content_x,
+                            top + rel,
+                            13.0,
+                            Weight::Regular,
+                            theme.text_faint,
+                        );
+                    }
                     rel += 18.0;
                 } else {
                     for (index, item) in items.iter().enumerate() {
@@ -339,8 +369,16 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
                             tile_w,
                             card_h,
                         );
-                        if store_card(ui, &format!("store.result.{index}"), rect, item)
-                            && site_query.is_none()
+                        if !card_visible(rect) {
+                            continue;
+                        }
+                        if store_card(
+                            ui,
+                            &theme,
+                            &format!("store.result.{index}"),
+                            rect,
+                            item,
+                        ) && site_query.is_none()
                         {
                             site_query = Some(item.name.clone());
                         }
@@ -350,226 +388,263 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
                 rel += 4.0;
             }
             Err(error) => {
-                ui.text_ellipsis(
-                    Rect::new(content_x, top + rel + 14.0, content_w, 22.0),
-                    0.0,
-                    &tf("store.searchFailed", &[("detail", error)]),
-                    13.0,
-                    Weight::Regular,
-                    theme.danger,
-                );
+                if in_view(rel, 40.0) {
+                    ui.text_ellipsis(
+                        Rect::new(content_x, top + rel + 14.0, content_w, 22.0),
+                        0.0,
+                        &tf("store.searchFailed", &[("detail", error)]),
+                        13.0,
+                        Weight::Regular,
+                        theme.danger,
+                    );
+                }
                 rel += 40.0;
             }
         }
     }
     if loading {
-        ui.text(
-            tr("store.loading"),
-            content_x,
-            top + rel + 14.0,
-            13.0,
-            Weight::Regular,
-            theme.text_faint,
-        );
+        if in_view(rel, 38.0) {
+            ui.text(
+                tr("store.loading"),
+                content_x,
+                top + rel + 14.0,
+                13.0,
+                Weight::Regular,
+                theme.text_faint,
+            );
+        }
         rel += 16.0 + 18.0 + 4.0;
     }
-    if let (Some(_), Some(error)) = (&snapshot, &app.store_error) {
-        ui.text_ellipsis(
-            Rect::new(content_x, top + rel + 14.0, content_w, 22.0),
-            0.0,
-            &tf("store.cacheNotice", &[("detail", error)]),
-            13.0,
-            Weight::Regular,
-            theme.text_faint,
-        );
+    if snapshot_present
+        && let Some(error) = app.store_error.as_deref()
+    {
+        if in_view(rel, 38.0) {
+            ui.text_ellipsis(
+                Rect::new(content_x, top + rel + 14.0, content_w, 22.0),
+                0.0,
+                &tf("store.cacheNotice", &[("detail", error)]),
+                13.0,
+                Weight::Regular,
+                theme.text_faint,
+            );
+        }
         rel += 16.0 + 18.0 + 4.0;
     }
     if stale {
-        ui.text(
-            tr("store.stale"),
-            content_x,
-            top + rel + 14.0,
-            13.0,
-            Weight::Regular,
-            theme.text_faint,
-        );
+        if in_view(rel, 38.0) {
+            ui.text(
+                tr("store.stale"),
+                content_x,
+                top + rel + 14.0,
+                13.0,
+                Weight::Regular,
+                theme.text_faint,
+            );
+        }
         rel += 16.0 + 18.0 + 4.0;
     }
-    if snapshot.is_none() && !app.store_loading {
-        let label = if app.store_error.is_some() {
-            tr("store.catalogUnavailable")
-        } else {
-            tr("store.catalogEmpty")
-        };
-        ui.text(
-            label,
-            content_x,
-            top + rel + 14.0,
-            13.0,
-            Weight::Regular,
-            theme.text_faint,
-        );
+    if !snapshot_present && !app.store_loading {
+        if in_view(rel, 38.0) {
+            let label = if app.store_error.is_some() {
+                tr("store.catalogUnavailable")
+            } else {
+                tr("store.catalogEmpty")
+            };
+            ui.text(
+                label,
+                content_x,
+                top + rel + 14.0,
+                13.0,
+                Weight::Regular,
+                theme.text_faint,
+            );
+        }
         rel += 16.0 + 18.0 + 4.0;
     }
 
-    if let Some(snapshot) = &snapshot {
+    if let Some(catalog) = catalog {
         // Chips de saut vers les sections.
         if !chips.items.is_empty() {
-            let chips_top = top + rel + 18.0;
-            for ((id, label), (cx, cy)) in chips.items.iter().zip(chips.positions.iter()) {
-                let w = ui.measure(label, 13.0, Weight::Medium) + 30.0;
-                let rect = Rect::new(content_x + *cx, chips_top + *cy, w, 32.0);
-                let hovered = ui.hovered(rect);
-                ui.canvas.stroke_round_rect(
-                    rect.inset(0.5),
-                    16.0,
-                    1.0,
-                    if hovered { theme.accent } else { theme.border },
-                );
-                if hovered {
-                    ui.canvas.fill_round_rect(rect, 16.0, theme.surface);
-                }
-                ui.text_mid(
-                    rect,
-                    label,
-                    13.0,
-                    Weight::Medium,
-                    if hovered { theme.text } else { theme.text_dim },
-                );
-                if ui.click_region(&format!("store.chip.{id}"), rect) {
-                    jump_clicked = Some(id.clone());
+            if in_view(rel + 18.0, chips.height) {
+                let chips_top = top + rel + 18.0;
+                for ((id, label), (cx, cy)) in chips.items.iter().zip(chips.positions.iter()) {
+                    let w = ui.measure(label, 13.0, Weight::Medium) + 30.0;
+                    let rect = Rect::new(content_x + *cx, chips_top + *cy, w, 32.0);
+                    let hovered = ui.hovered(rect);
+                    ui.canvas.stroke_round_rect(
+                        rect.inset(0.5),
+                        16.0,
+                        1.0,
+                        if hovered { theme.accent } else { theme.border },
+                    );
+                    if hovered {
+                        ui.canvas.fill_round_rect(rect, 16.0, theme.surface);
+                    }
+                    ui.text_mid(
+                        rect,
+                        label,
+                        13.0,
+                        Weight::Medium,
+                        if hovered { theme.text } else { theme.text_dim },
+                    );
+                    if ui.click_region(&format!("store.chip.{id}"), rect) {
+                        jump_clicked = Some(id.clone());
+                    }
                 }
             }
             rel += 18.0 + chips.height + 4.0;
         }
 
         // À la une.
-        if let Some(hero) = catalog.hero {
+        if let Some(hero) = &catalog.hero {
             rel += 20.0;
-            let rect = Rect::new(content_x, top + rel, content_w, HERO_H);
-            if draw_hero(ui, rect, hero) {
-                open_url = Some(hero.store_url.clone());
+            if in_view(rel, HERO_H) {
+                let rect = Rect::new(content_x, top + rel, content_w, HERO_H);
+                if draw_hero(ui, &theme, rect, hero) {
+                    open_url = Some(hero.store_url.clone());
+                }
             }
             rel += HERO_H;
         }
 
         // Tendances : rail horizontal `.trail` (cartes 300 px), comme Tauri.
         if !catalog.trends.is_empty() {
-            let head_y = top + rel + HEAD_TOP;
             offsets.push(("st-trends".to_string(), rel + HEAD_TOP));
-            section_head(
-                ui,
-                content_x,
-                head_y,
-                content_w,
-                &tr("st.trending").to_uppercase(),
-                tr("store.trendingHint"),
-            );
-            rel += HEAD_TOP + HEAD_H;
-            let rail = Rect::new(content_x, top + rel, content_w, TREND_H + 14.0);
-            let wheel = if ui.hovered(rail) {
-                ui.take_wheel_x()
-            } else {
-                0.0
-            };
-            let n = catalog.trends.len();
-            let total_w = n as f32 * TREND_W + (n as f32 - 1.0) * RAIL_GAP;
-            let max_scroll = (total_w - content_w).max(0.0);
-            let offset = ui.scroll_axis(
-                "store.trends",
-                &mut app.store_trends_scroll,
-                max_scroll,
-                -wheel * 112.0,
-            );
-            let previous_clip = ui.canvas.clip();
-            let previous_radius = ui.canvas.clip_radius();
-            ui.canvas.set_clip(previous_clip.intersect(rail));
-            let rail_x = content_x - offset;
-            for (index, item) in catalog.trends.iter().enumerate() {
-                let rect = Rect::new(
-                    rail_x + index as f32 * (TREND_W + RAIL_GAP),
-                    rail.y + 2.0,
-                    TREND_W,
-                    TREND_H,
+            if in_view(rel + HEAD_TOP, HEAD_H) {
+                section_head(
+                    ui,
+                    &theme,
+                    content_x,
+                    top + rel + HEAD_TOP,
+                    content_w,
+                    &tr("st.trending").to_uppercase(),
+                    tr("store.trendingHint"),
                 );
-                if rect.right() < rail.x - 40.0 || rect.x > rail.right() + 40.0 {
-                    continue;
-                }
-                if trend_card(ui, &format!("store.trend.{index}"), rect, item, index + 1)
-                    && site_query.is_none()
-                {
-                    site_query = Some(item.name.clone());
-                }
             }
-            ui.canvas.set_clip_round(previous_clip, previous_radius);
+            rel += HEAD_TOP + HEAD_H;
+            if in_view(rel, TREND_H + 14.0) {
+                let rail = Rect::new(content_x, top + rel, content_w, TREND_H + 14.0);
+                let wheel = if ui.hovered(rail) {
+                    ui.take_wheel_x()
+                } else {
+                    0.0
+                };
+                let n = catalog.trends.len();
+                let total_w = n as f32 * TREND_W + (n as f32 - 1.0) * RAIL_GAP;
+                let max_scroll = (total_w - content_w).max(0.0);
+                let offset = ui.scroll_axis(
+                    "store.trends",
+                    &mut app.store_trends_scroll,
+                    max_scroll,
+                    -wheel * 112.0,
+                );
+                let previous_clip = ui.canvas.clip();
+                let previous_radius = ui.canvas.clip_radius();
+                ui.canvas.set_clip(previous_clip.intersect(rail));
+                let rail_x = content_x - offset;
+                for (index, item) in catalog.trends.iter().enumerate() {
+                    let rect = Rect::new(
+                        rail_x + index as f32 * (TREND_W + RAIL_GAP),
+                        rail.y + 2.0,
+                        TREND_W,
+                        TREND_H,
+                    );
+                    if rect.right() < rail.x - 40.0 || rect.x > rail.right() + 40.0 {
+                        continue;
+                    }
+                    if trend_card(
+                        ui,
+                        &theme,
+                        &format!("store.trend.{index}"),
+                        rect,
+                        item,
+                        index + 1,
+                    ) && site_query.is_none()
+                    {
+                        site_query = Some(item.name.clone());
+                    }
+                }
+                ui.canvas.set_clip_round(previous_clip, previous_radius);
+            }
             rel += TREND_H + 14.0;
         }
 
         // Meilleures offres : rail horizontal `.rail2` (cartes 240 px).
         if !catalog.deals.is_empty() {
-            let head_y = top + rel + HEAD_TOP;
             offsets.push(("st-deals".to_string(), rel + HEAD_TOP));
-            section_head(
-                ui,
-                content_x,
-                head_y,
-                content_w,
-                &tr("store.bestDeals").to_uppercase(),
-                tr("store.bestDealsHint"),
-            );
-            rel += HEAD_TOP + HEAD_H;
-            let rail = Rect::new(content_x, top + rel, content_w, DEAL_H + 14.0);
-            let wheel = if ui.hovered(rail) {
-                ui.take_wheel_x()
-            } else {
-                0.0
-            };
-            let n = catalog.deals.len();
-            let total_w = n as f32 * DEAL_W + (n as f32 - 1.0) * RAIL_GAP;
-            let max_scroll = (total_w - content_w).max(0.0);
-            let offset = ui.scroll_axis(
-                "store.deals",
-                &mut app.store_deals_scroll,
-                max_scroll,
-                -wheel * 112.0,
-            );
-            let previous_clip = ui.canvas.clip();
-            let previous_radius = ui.canvas.clip_radius();
-            ui.canvas.set_clip(previous_clip.intersect(rail));
-            let rail_x = content_x - offset;
-            for (index, item) in catalog.deals.iter().enumerate() {
-                let rect = Rect::new(
-                    rail_x + index as f32 * (DEAL_W + RAIL_GAP),
-                    rail.y + 2.0,
-                    DEAL_W,
-                    DEAL_H,
+            if in_view(rel + HEAD_TOP, HEAD_H) {
+                section_head(
+                    ui,
+                    &theme,
+                    content_x,
+                    top + rel + HEAD_TOP,
+                    content_w,
+                    &tr("store.bestDeals").to_uppercase(),
+                    tr("store.bestDealsHint"),
                 );
-                if rect.right() < rail.x - 40.0 || rect.x > rail.right() + 40.0 {
-                    continue;
-                }
-                if store_card(ui, &format!("store.deal.{index}"), rect, item)
-                    && site_query.is_none()
-                {
-                    site_query = Some(item.name.clone());
-                }
             }
-            ui.canvas.set_clip_round(previous_clip, previous_radius);
+            rel += HEAD_TOP + HEAD_H;
+            if in_view(rel, DEAL_H + 14.0) {
+                let rail = Rect::new(content_x, top + rel, content_w, DEAL_H + 14.0);
+                let wheel = if ui.hovered(rail) {
+                    ui.take_wheel_x()
+                } else {
+                    0.0
+                };
+                let n = catalog.deals.len();
+                let total_w = n as f32 * DEAL_W + (n as f32 - 1.0) * RAIL_GAP;
+                let max_scroll = (total_w - content_w).max(0.0);
+                let offset = ui.scroll_axis(
+                    "store.deals",
+                    &mut app.store_deals_scroll,
+                    max_scroll,
+                    -wheel * 112.0,
+                );
+                let previous_clip = ui.canvas.clip();
+                let previous_radius = ui.canvas.clip_radius();
+                ui.canvas.set_clip(previous_clip.intersect(rail));
+                let rail_x = content_x - offset;
+                for (index, item) in catalog.deals.iter().enumerate() {
+                    let rect = Rect::new(
+                        rail_x + index as f32 * (DEAL_W + RAIL_GAP),
+                        rail.y + 2.0,
+                        DEAL_W,
+                        DEAL_H,
+                    );
+                    if rect.right() < rail.x - 40.0 || rect.x > rail.right() + 40.0 {
+                        continue;
+                    }
+                    if store_card(
+                        ui,
+                        &theme,
+                        &format!("store.deal.{index}"),
+                        rect,
+                        item,
+                    ) && site_query.is_none()
+                    {
+                        site_query = Some(item.name.clone());
+                    }
+                }
+                ui.canvas.set_clip_round(previous_clip, previous_radius);
+            }
             rel += DEAL_H + 14.0;
         }
 
         // Recommandé pour vous.
         if !catalog.reco.is_empty() {
-            let head_y = top + rel + HEAD_TOP;
             offsets.push(("st-reco".to_string(), rel + HEAD_TOP));
-            let caption = tf("st.recoHint", &[("source", tr("store.recoSource"))]);
-            section_head(
-                ui,
-                content_x,
-                head_y,
-                content_w,
-                &tr("store.recommended").to_uppercase(),
-                &caption,
-            );
+            if in_view(rel + HEAD_TOP, HEAD_H) {
+                let caption = tf("st.recoHint", &[("source", tr("store.recoSource"))]);
+                section_head(
+                    ui,
+                    &theme,
+                    content_x,
+                    top + rel + HEAD_TOP,
+                    content_w,
+                    &tr("store.recommended").to_uppercase(),
+                    &caption,
+                );
+            }
             rel += HEAD_TOP + HEAD_H;
             for (index, item) in catalog.reco.iter().enumerate() {
                 let row = index / cols;
@@ -580,7 +655,10 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
                     tile_w,
                     card_h,
                 );
-                if store_card(ui, &format!("store.reco.{index}"), rect, item)
+                if !card_visible(rect) {
+                    continue;
+                }
+                if store_card(ui, &theme, &format!("store.reco.{index}"), rect, item)
                     && site_query.is_none()
                 {
                     site_query = Some(item.name.clone());
@@ -591,11 +669,20 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
 
         // Sections du catalogue (hors Tendances).
         for (section_index, (title, items)) in catalog.sections.iter().enumerate() {
-            let head_y = top + rel + HEAD_TOP;
             offsets.push((format!("st-s{section_index}"), rel + HEAD_TOP));
-            let localized = localized_section_title(title);
-            let caption = tf("store.gamesCount", &[("n", &items.len().to_string())]);
-            section_head(ui, content_x, head_y, content_w, &localized, &caption);
+            if in_view(rel + HEAD_TOP, HEAD_H) {
+                let localized = localized_section_title(title);
+                let caption = tf("store.gamesCount", &[("n", &items.len().to_string())]);
+                section_head(
+                    ui,
+                    &theme,
+                    content_x,
+                    top + rel + HEAD_TOP,
+                    content_w,
+                    &localized,
+                    &caption,
+                );
+            }
             rel += HEAD_TOP + HEAD_H;
             for (index, item) in items.iter().enumerate() {
                 let row = index / cols;
@@ -606,8 +693,12 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
                     tile_w,
                     card_h,
                 );
+                if !card_visible(rect) {
+                    continue;
+                }
                 if store_card(
                     ui,
+                    &theme,
                     &format!("store.section.{section_index}.{index}"),
                     rect,
                     item,
@@ -619,7 +710,7 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
             rel += grid_height(items.len(), cols, card_h, GAP);
         }
 
-        if catalog.is_empty() {
+        if catalog.is_empty() && in_view(rel, 34.0) {
             ui.text(
                 tr("store.catalogEmpty"),
                 content_x,
@@ -629,10 +720,11 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
                 theme.text_faint,
             );
         }
-        let _ = snapshot;
     }
 
     ui.end_scroll(scroll_rect, content_h, app.scroll_store);
+    app.store_catalog_cache = catalog_cache;
+    app.store_results = results_owned;
 
     if let Some(id) = jump_clicked
         && let Some((_, target)) = offsets.iter().find(|(key, _)| *key == id)
@@ -743,43 +835,48 @@ fn draw_recomp(ui: &mut Ui, app: &mut App, content_x: f32, content_w: f32, y: f3
         (area.bottom() - scroll_top - 8.0).max(80.0),
     );
 
-    let snapshot = app.recomp.clone();
+    // L'instantané et le filtre sont pris par valeur le temps du dessin :
+    // aucun clone du catalogue (plusieurs mégaoctets) ni des fiches.
+    let snapshot = app.recomp.take();
     let loading = app.recomp_loading;
     let error = app.recomp_error.clone();
     let installing = app.recomp_installing.clone();
     let install_status = app.recomp_install_status.clone();
-    let query = crate::app::normalize_search(app.recomp_query.trim());
+    let query = if app.recomp_query.trim().is_empty() {
+        String::new()
+    } else {
+        crate::app::normalize_search(app.recomp_query.trim())
+    };
     let demo = app.demo;
-
-    let mut apps: Vec<quark::recomp::RecompApp> = Vec::new();
-    let mut total = 0usize;
-    let mut snap_updated = String::new();
-    let mut snap_stale = false;
-    let mut snap_error: Option<String> = None;
-    if let Some(Ok(snap)) = &snapshot {
-        total = snap.apps.len();
-        snap_updated = snap.updated.clone();
-        snap_stale = snap.stale;
-        snap_error = snap.error.clone();
-        for item in &snap.apps {
-            let linux = item
-                .systems
-                .iter()
-                .any(|system| system.eq_ignore_ascii_case("linux"));
-            if linux_only && !linux {
-                continue;
-            }
-            let haystack = crate::app::normalize_search(&format!(
-                "{} {} {} {}",
-                item.name, item.game, item.origin, item.blurb
-            ));
-            if !query.is_empty() && !haystack.contains(&query) {
-                continue;
-            }
-            apps.push(item.clone());
-        }
-    }
+    let snap = snapshot.as_ref().and_then(|result| result.as_ref().ok());
     let catalog_empty = snapshot.as_ref().is_none_or(|result| result.is_err());
+    let mut total = 0usize;
+    let mut snap_updated = "";
+    let mut snap_stale = false;
+    let mut snap_error: Option<&str> = None;
+    let cached_filter = app.recomp_filter_cache.take();
+    let filter_cache = if let Some(snap) = snap {
+        total = snap.apps.len();
+        snap_updated = snap.updated.as_str();
+        snap_stale = snap.stale;
+        snap_error = snap.error.as_deref();
+        match cached_filter {
+            Some(cache) if cache.matches(app.recomp_rev, &query, linux_only) => Some(cache),
+            _ => Some(RecompFilterCache::build(
+                app.recomp_rev,
+                query,
+                linux_only,
+                &snap.apps,
+            )),
+        }
+    } else {
+        cached_filter
+    };
+    let indices: &[usize] = filter_cache
+        .as_ref()
+        .map(|cache| cache.indices.as_slice())
+        .unwrap_or(&[]);
+    let filtered_count = indices.len();
 
     let cols = grid_cols(content_w, 230.0, GAP);
     let tile_w = grid_tile_w(content_w, cols, GAP);
@@ -802,10 +899,10 @@ fn draw_recomp(ui: &mut Ui, app: &mut App, content_x: f32, content_w: f32, y: f3
     if snapshot.is_some() && !catalog_empty {
         content_h += 34.0;
     }
-    if apps.is_empty() {
+    if filtered_count == 0 {
         content_h += 30.0;
     } else {
-        content_h += grid_height(apps.len(), cols, card_h, GAP);
+        content_h += grid_height(filtered_count, cols, card_h, GAP);
     }
     content_h += 16.0;
 
@@ -815,6 +912,8 @@ fn draw_recomp(ui: &mut Ui, app: &mut App, content_x: f32, content_w: f32, y: f3
         content_h,
         &mut app.scroll_store,
     );
+    let cull_min = scroll_rect.y - 96.0;
+    let cull_max = scroll_rect.bottom() + 96.0;
     let mut rel = 0.0_f32;
 
     if loading {
@@ -869,7 +968,7 @@ fn draw_recomp(ui: &mut Ui, app: &mut App, content_x: f32, content_w: f32, y: f3
         );
         rel += 34.0;
     }
-    if let Some(snap_msg) = &snap_error
+    if let Some(snap_msg) = snap_error
         && error.is_none()
     {
         let message = tf("store.error", &[("detail", snap_msg)]);
@@ -888,13 +987,13 @@ fn draw_recomp(ui: &mut Ui, app: &mut App, content_x: f32, content_w: f32, y: f3
         let ports = tf(
             "st.ports",
             &[
-                ("n", &apps.len().to_string()),
+                ("n", &filtered_count.to_string()),
                 ("total", &total.to_string()),
             ],
         );
         cx += ui.badge(cx, top + rel + 4.0, &ports, theme.text_dim, theme.surface) + 8.0;
         if !snap_updated.is_empty() {
-            let date = tf("recomp.catalogDate", &[("date", &snap_updated)]);
+            let date = tf("recomp.catalogDate", &[("date", snap_updated)]);
             cx += ui.badge(cx, top + rel + 4.0, &date, theme.text_dim, theme.surface) + 8.0;
         }
         if snap_stale {
@@ -912,7 +1011,7 @@ fn draw_recomp(ui: &mut Ui, app: &mut App, content_x: f32, content_w: f32, y: f3
 
     let mut open_url: Option<String> = None;
     let mut install_id: Option<String> = None;
-    if apps.is_empty() {
+    if filtered_count == 0 {
         let label = if loading {
             ""
         } else if catalog_empty {
@@ -930,16 +1029,23 @@ fn draw_recomp(ui: &mut Ui, app: &mut App, content_x: f32, content_w: f32, y: f3
                 theme.text_faint,
             );
         }
-    } else {
-        for (index, item) in apps.iter().enumerate() {
-            let row = index / cols;
-            let col = index % cols;
+    } else if let Some(snap) = snap {
+        // Seules les cartes visibles demandent et décodent leur couverture.
+        for (position, &item_index) in indices.iter().enumerate() {
+            let row = position / cols;
+            let col = position % cols;
             let rect = Rect::new(
                 content_x + col as f32 * (tile_w + GAP),
                 top + rel + row as f32 * (card_h + GAP),
                 tile_w,
                 card_h,
             );
+            if rect.bottom() < cull_min || rect.y > cull_max {
+                continue;
+            }
+            let Some(item) = snap.apps.get(item_index) else {
+                continue;
+            };
             let cover = if demo {
                 None
             } else {
@@ -953,7 +1059,8 @@ fn draw_recomp(ui: &mut Ui, app: &mut App, content_x: f32, content_w: f32, y: f3
                 .filter(|_| installing.as_deref() == Some(item.id.as_str()));
             let (open, install) = recomp_card(
                 ui,
-                &format!("recomp.card.{index}"),
+                &theme,
+                &format!("recomp.card.{position}"),
                 rect,
                 art_h,
                 item,
@@ -970,6 +1077,8 @@ fn draw_recomp(ui: &mut Ui, app: &mut App, content_x: f32, content_w: f32, y: f3
         }
     }
     ui.end_scroll(scroll_rect, content_h, app.scroll_store);
+    app.recomp = snapshot;
+    app.recomp_filter_cache = filter_cache;
 
     if let Some(id) = install_id {
         app.install_recomp(&id);
@@ -982,6 +1091,7 @@ fn draw_recomp(ui: &mut Ui, app: &mut App, content_x: f32, content_w: f32, y: f3
 #[allow(clippy::too_many_arguments)]
 fn recomp_card(
     ui: &mut Ui,
+    theme: &crate::theme::Theme,
     id: &str,
     rect: Rect,
     art_h: f32,
@@ -990,7 +1100,6 @@ fn recomp_card(
     installing: Option<&str>,
     status: Option<&(String, u64, u64)>,
 ) -> (bool, bool) {
-    let theme = ui.theme.clone();
     let hovered = ui.hovered(rect);
     ui.canvas.fill_round_rect(rect, 12.0, theme.surface);
     let art = Rect::new(rect.x, rect.y, rect.w, art_h);
@@ -1043,19 +1152,25 @@ fn recomp_card(
         Weight::Medium,
         theme.text,
     );
-    let meta_parts: Vec<String> = [
-        item.game.clone(),
-        item.origin.clone(),
-        if item.version.trim().is_empty() {
-            String::new()
-        } else {
-            format!("v{}", item.version.trim())
-        },
-    ]
-    .into_iter()
-    .filter(|part| !part.trim().is_empty())
-    .collect();
-    let meta = meta_parts.join(" · ");
+    let mut meta = String::with_capacity(48);
+    for part in [item.game.as_str(), item.origin.as_str()] {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        if !meta.is_empty() {
+            meta.push_str(" · ");
+        }
+        meta.push_str(part);
+    }
+    let version = item.version.trim();
+    if !version.is_empty() {
+        if !meta.is_empty() {
+            meta.push_str(" · ");
+        }
+        meta.push('v');
+        meta.push_str(version);
+    }
     ui.text_ellipsis(
         Rect::new(inner_x, title_y + 22.0, inner_w, 17.0),
         0.0,
@@ -1133,39 +1248,64 @@ fn recomp_card(
 // Catalogue
 // ---------------------------------------------------------------------------
 
-struct Catalog<'a> {
-    hero: Option<&'a StoreItem>,
-    deals: Vec<&'a StoreItem>,
-    trends: Vec<&'a StoreItem>,
+/// Catalogue dérivé d'un instantané de la boutique. Il est construit une
+/// seule fois par instantané (et non à chaque image) puis conservé dans
+/// `App::store_catalog_cache` ; toutes les données sont possédées pour être
+/// dessinées sans cloner l'instantané ni emprunter `App`.
+pub struct StoreCatalog {
+    hero: Option<StoreItem>,
+    deals: Vec<StoreItem>,
+    trends: Vec<StoreItem>,
     reco: Vec<StoreItem>,
-    sections: Vec<(&'a str, Vec<&'a StoreItem>)>,
+    sections: Vec<(String, Vec<StoreItem>)>,
 }
 
-impl<'a> Catalog<'a> {
-    fn empty() -> Self {
-        Self {
-            hero: None,
-            deals: Vec::new(),
-            trends: Vec::new(),
-            reco: Vec::new(),
-            sections: Vec::new(),
-        }
+pub struct StoreCatalogCache {
+    rev: u64,
+    library_len: usize,
+    library_rev: u64,
+    catalog: StoreCatalog,
+}
+
+impl StoreCatalogCache {
+    pub fn matches(&self, rev: u64, library_len: usize, library_rev: u64) -> bool {
+        self.rev == rev
+            && self.library_len == library_len
+            && self.library_rev == library_rev
     }
 
-    fn new(snapshot: &'a StoreSnapshot, games: &[quark::config::Game]) -> Self {
+    pub fn build(
+        rev: u64,
+        library_len: usize,
+        library_rev: u64,
+        snapshot: &StoreSnapshot,
+        games: &[quark::config::Game],
+    ) -> Self {
+        Self {
+            rev,
+            library_len,
+            library_rev,
+            catalog: StoreCatalog::build(snapshot, games),
+        }
+    }
+}
+
+impl StoreCatalog {
+    fn build(snapshot: &StoreSnapshot, games: &[quark::config::Game]) -> Self {
         let all_paid: Vec<&StoreItem> = snapshot
             .sections
             .iter()
             .flat_map(|section| section.items.iter())
             .filter(|item| is_paid(item))
             .collect();
-        let mut hero_candidates: Vec<&StoreItem> = all_paid
-            .iter()
-            .copied()
-            .filter(|item| item.artwork_url.is_some())
-            .collect();
-        hero_candidates.sort_by_key(|a| std::cmp::Reverse(discount(a)));
-        let hero = hero_candidates.first().copied();
+        let mut hero: Option<&StoreItem> = None;
+        let mut hero_discount = 0u8;
+        for item in &all_paid {
+            if item.artwork_url.is_some() && (hero.is_none() || discount(item) > hero_discount) {
+                hero = Some(item);
+                hero_discount = discount(item);
+            }
+        }
 
         let mut deals_source: Vec<&StoreItem> = all_paid
             .iter()
@@ -1173,10 +1313,13 @@ impl<'a> Catalog<'a> {
             .filter(|item| discount(item) > 0)
             .collect();
         deals_source.sort_by_key(|a| std::cmp::Reverse(discount(a)));
-        let mut deals = unique(deals_source);
-        deals.truncate(10);
+        let deals = unique(deals_source)
+            .into_iter()
+            .take(10)
+            .cloned()
+            .collect();
 
-        let mut trends = snapshot
+        let mut trends: Vec<&StoreItem> = snapshot
             .sections
             .iter()
             .find(|section| is_trending_section(&section.title))
@@ -1204,21 +1347,23 @@ impl<'a> Catalog<'a> {
             trends = unique(by_peak);
         }
         trends.truncate(12);
+        let trends: Vec<StoreItem> = trends.into_iter().cloned().collect();
 
         let (reco, _source) = quark::steam_store::recommendations_for(Some(snapshot), games);
         let reco: Vec<StoreItem> = reco.into_iter().filter(is_paid).take(12).collect();
 
-        let sections: Vec<(&'a str, Vec<&'a StoreItem>)> = snapshot
+        let sections: Vec<(String, Vec<StoreItem>)> = snapshot
             .sections
             .iter()
             .filter(|section| !is_trending_section(&section.title))
             .map(|section| {
                 (
-                    section.title.as_str(),
+                    section.title.clone(),
                     section
                         .items
                         .iter()
                         .filter(|item| is_paid(item))
+                        .cloned()
                         .collect::<Vec<_>>(),
                 )
             })
@@ -1226,7 +1371,7 @@ impl<'a> Catalog<'a> {
             .collect();
 
         Self {
-            hero,
+            hero: hero.cloned(),
             deals,
             trends,
             reco,
@@ -1257,6 +1402,62 @@ impl<'a> Catalog<'a> {
             chips.push((format!("st-s{index}"), localized_section_title(title)));
         }
         chips
+    }
+}
+
+/// Résultat filtré du catalogue RecompLauncher : seuls les indices des
+/// portages visibles sont conservés, jamais de copie des fiches.
+pub struct RecompFilterCache {
+    rev: u64,
+    query: String,
+    linux: bool,
+    pub indices: Vec<usize>,
+}
+
+impl RecompFilterCache {
+    pub fn matches(&self, rev: u64, query: &str, linux: bool) -> bool {
+        self.rev == rev && self.linux == linux && self.query == query
+    }
+
+    pub fn build(
+        rev: u64,
+        query: String,
+        linux: bool,
+        apps: &[quark::recomp::RecompApp],
+    ) -> Self {
+        let mut indices = Vec::with_capacity(apps.len().min(256));
+        let mut buffer = String::new();
+        for (index, item) in apps.iter().enumerate() {
+            if linux
+                && !item
+                    .systems
+                    .iter()
+                    .any(|system| system.eq_ignore_ascii_case("linux"))
+            {
+                continue;
+            }
+            if !query.is_empty() {
+                buffer.clear();
+                buffer.push_str(&item.name);
+                buffer.push(' ');
+                buffer.push_str(&item.game);
+                buffer.push(' ');
+                buffer.push_str(&item.origin);
+                buffer.push(' ');
+                buffer.push_str(&item.blurb);
+                let haystack = crate::app::normalize_search(&buffer);
+                if !haystack.contains(&query) {
+                    continue;
+                }
+            }
+            indices.push(index);
+        }
+        Self {
+            rev,
+            query,
+            linux,
+            indices,
+        }
     }
 }
 
@@ -1357,8 +1558,15 @@ fn layout_chips(ui: &Ui, items: &[(String, String)], width: f32) -> Chips {
     }
 }
 
-fn section_head(ui: &mut Ui, x: f32, y: f32, width: f32, title: &str, caption: &str) {
-    let theme = ui.theme.clone();
+fn section_head(
+    ui: &mut Ui,
+    theme: &crate::theme::Theme,
+    x: f32,
+    y: f32,
+    width: f32,
+    title: &str,
+    caption: &str,
+) {
     ui.text(title, x, y, 21.0, Weight::Bold, theme.text);
     let title_w = ui.measure(title, 21.0, Weight::Bold);
     if !caption.is_empty() {
@@ -1384,8 +1592,14 @@ fn section_head(ui: &mut Ui, x: f32, y: f32, width: f32, title: &str, caption: &
 // Cartes
 // ---------------------------------------------------------------------------
 
-fn price_line(ui: &mut Ui, x: f32, y: f32, price: &StorePrice, big: bool) -> f32 {
-    let theme = ui.theme.clone();
+fn price_line(
+    ui: &mut Ui,
+    theme: &crate::theme::Theme,
+    x: f32,
+    y: f32,
+    price: &StorePrice,
+    big: bool,
+) -> f32 {
     let final_size = if big { 18.0 } else { 14.0 };
     let disc_size = if big { 15.0 } else { 13.0 };
     let old_size = if big { 13.0 } else { 12.0 };
@@ -1439,8 +1653,7 @@ fn price_line(ui: &mut Ui, x: f32, y: f32, price: &StorePrice, big: bool) -> f32
     cx - x
 }
 
-fn draw_badges(ui: &mut Ui, art: Rect, item: &StoreItem) {
-    let theme = ui.theme.clone();
+fn draw_badges(ui: &mut Ui, theme: &crate::theme::Theme, art: Rect, item: &StoreItem) {
     let d = discount(item);
     if d > 0 {
         let label = format!("-{d}%");
@@ -1484,10 +1697,15 @@ fn card_hover_shell(ui: &mut Ui, rect: Rect, hovered: bool, theme: &crate::theme
     card
 }
 
-fn store_card(ui: &mut Ui, id: &str, rect: Rect, item: &StoreItem) -> bool {
-    let theme = ui.theme.clone();
+fn store_card(
+    ui: &mut Ui,
+    theme: &crate::theme::Theme,
+    id: &str,
+    rect: Rect,
+    item: &StoreItem,
+) -> bool {
     let hovered = ui.hovered(rect);
-    let rect = card_hover_shell(ui, rect, hovered, &theme);
+    let rect = card_hover_shell(ui, rect, hovered, theme);
     let art_h = rect.w * 215.0 / 460.0;
     let art = Rect::new(rect.x, rect.y, rect.w, art_h);
     let clip = push_clip_round(ui, rect, 12.0);
@@ -1499,7 +1717,7 @@ fn store_card(ui: &mut Ui, id: &str, rect: Rect, item: &StoreItem) -> bool {
         ArtVariant::Tile,
     );
     restore_clip(ui, clip);
-    draw_badges(ui, art, item);
+    draw_badges(ui, theme, art, item);
     ui.canvas.stroke_round_rect(
         rect.inset(0.5),
         12.0,
@@ -1516,15 +1734,21 @@ fn store_card(ui: &mut Ui, id: &str, rect: Rect, item: &StoreItem) -> bool {
         theme.text,
     );
     if let Some(price) = &item.price {
-        price_line(ui, rect.x + 15.0, title_y + 21.0 + 5.0, price, false);
+        price_line(ui, theme, rect.x + 15.0, title_y + 21.0 + 5.0, price, false);
     }
     ui.click_region(id, rect)
 }
 
-fn trend_card(ui: &mut Ui, id: &str, rect: Rect, item: &StoreItem, rank: usize) -> bool {
-    let theme = ui.theme.clone();
+fn trend_card(
+    ui: &mut Ui,
+    theme: &crate::theme::Theme,
+    id: &str,
+    rect: Rect,
+    item: &StoreItem,
+    rank: usize,
+) -> bool {
     let hovered = ui.hovered(rect);
-    let rect = card_hover_shell(ui, rect, hovered, &theme);
+    let rect = card_hover_shell(ui, rect, hovered, theme);
     let art = Rect::new(rect.x, rect.y, rect.w, TREND_ART_H);
     let clip = push_clip_round(ui, rect, 12.0);
     ui.art(
@@ -1535,7 +1759,7 @@ fn trend_card(ui: &mut Ui, id: &str, rect: Rect, item: &StoreItem, rank: usize) 
         ArtVariant::Tile,
     );
     restore_clip(ui, clip);
-    draw_badges(ui, art, item);
+    draw_badges(ui, theme, art, item);
     let rank_label = rank.to_string();
     let rank_w = ui.measure(&rank_label, 15.0, Weight::Bold) + 16.0;
     let rank_rect = Rect::new(
@@ -1563,7 +1787,7 @@ fn trend_card(ui: &mut Ui, id: &str, rect: Rect, item: &StoreItem, rank: usize) 
         theme.text,
     );
     if let Some(price) = &item.price {
-        price_line(ui, rect.x + 15.0, title_y + 21.0 + 5.0, price, false);
+        price_line(ui, theme, rect.x + 15.0, title_y + 21.0 + 5.0, price, false);
     }
     if let Some(peak) = item.players_peak {
         let label = tf("store.playersPeak", &[("n", &thousands(peak))]);
@@ -1584,8 +1808,12 @@ fn trend_card(ui: &mut Ui, id: &str, rect: Rect, item: &StoreItem, rank: usize) 
     ui.click_region(id, rect)
 }
 
-fn draw_hero(ui: &mut Ui, rect: Rect, item: &StoreItem) -> bool {
-    let theme = ui.theme.clone();
+fn draw_hero(
+    ui: &mut Ui,
+    theme: &crate::theme::Theme,
+    rect: Rect,
+    item: &StoreItem,
+) -> bool {
     ui.art(
         rect,
         18.0,
@@ -1618,7 +1846,7 @@ fn draw_hero(ui: &mut Ui, rect: Rect, item: &StoreItem) -> bool {
     let price_y = button_rect.y - 13.0 - 24.0;
     let has_price = item.price.is_some();
     if let Some(price) = &item.price {
-        price_line(ui, left, price_y, price, true);
+        price_line(ui, theme, left, price_y, price, true);
     }
     let title_y = (if has_price { price_y } else { button_rect.y }) - 13.0 - 45.0;
     let max_w = (rect.w * 0.68).max(120.0);

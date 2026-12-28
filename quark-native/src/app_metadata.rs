@@ -615,7 +615,7 @@ impl App {
                             }
                             if changed {
                                 self.mark_dirty();
-                                let _ = self.save_now();
+                                self.save_background();
                             }
                         }
                         Err(error) => {
@@ -663,7 +663,7 @@ impl App {
                 }
                 if changed {
                     self.mark_dirty();
-                    let _ = self.save_now();
+                    self.save_background();
                 }
             }
             MetadataEvent::ArtworkCandidates {
@@ -693,7 +693,7 @@ impl App {
                         game.artwork.set(choice.kind, choice.path);
                     }
                     self.mark_dirty();
-                    let _ = self.save_now();
+                    self.save_background();
                     self.toast(tr("detail.artworkUpdated"), false);
                 }
                 Err(error) => {
@@ -713,7 +713,7 @@ impl App {
                 }
                 if changed {
                     self.mark_dirty();
-                    let _ = self.save_now();
+                    self.save_background();
                 }
             }
             MetadataEvent::ArtworkBackfillDone => {}
@@ -728,7 +728,7 @@ impl App {
         }
         if changed {
             self.mark_dirty();
-            let _ = self.save_now();
+            self.save_background();
         }
         if changed {
             self.toast(tr("toast.saved"), false);

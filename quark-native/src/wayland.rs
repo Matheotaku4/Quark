@@ -14,6 +14,7 @@ use crate::views::TOPBAR_H;
 use std::ffi::{CString, c_char, c_int, c_void};
 use std::fs::File;
 use std::os::fd::{AsFd, AsRawFd, FromRawFd};
+use std::os::unix::fs::FileExt;
 use std::ptr;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
@@ -129,6 +130,16 @@ static XKB_API: OnceLock<Option<XkbApi>> = OnceLock::new();
 /// Charge `libxkbcommon.so.0` (ou `.so`) une seule fois. Renvoie `None` si la
 /// bibliothèque est absente : la fenêtre Wayland reste utilisable sans clavier
 /// traduit, et `window::Window::open` préfère alors X11.
+/// Lit le keymap depuis le début du descripteur, même si son offset courant a
+/// été avancé (descripteur partagé ou déjà lu).
+fn read_keymap_fd(file: &File, size: usize) -> Option<Vec<u8>> {
+    if size == 0 {
+        return None;
+    }
+    let mut text = vec![0u8; size];
+    file.read_exact_at(&mut text, 0).ok().map(|_| text)
+}
+
 fn xkb_api() -> Option<&'static XkbApi> {
     XKB_API
         .get_or_init(|| unsafe {
@@ -199,12 +210,27 @@ impl Xkb {
         };
         let text = CString::new(trimmed).ok()?;
         unsafe {
-            let context = (api.context_new)(0);
-            if context.is_null() {
-                return None;
+            // Le keymap fourni par le compositeur est complet : on essaie
+            // d'abord avec les chemins par défaut, puis sans aucun fichier
+            // d'inclusion si libxkbcommon n'arrive pas à charger xkb-data.
+            let mut context = (api.context_new)(0);
+            let mut keymap = if context.is_null() {
+                std::ptr::null_mut()
+            } else {
+                // XKB_KEYMAP_FORMAT_TEXT_V1 = 1.
+                (api.keymap_new_from_string)(context, text.as_ptr(), 1, 0)
+            };
+            if keymap.is_null() {
+                if !context.is_null() {
+                    (api.context_unref)(context);
+                }
+                // XKB_CONTEXT_NO_DEFAULT_INCLUDES = 1.
+                context = (api.context_new)(1);
+                if context.is_null() {
+                    return None;
+                }
+                keymap = (api.keymap_new_from_string)(context, text.as_ptr(), 1, 0);
             }
-            // XKB_KEYMAP_FORMAT_TEXT_V1 = 1.
-            let keymap = (api.keymap_new_from_string)(context, text.as_ptr(), 1, 0);
             if keymap.is_null() {
                 (api.context_unref)(context);
                 return None;
@@ -805,10 +831,8 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WlState {
                 fd,
                 size,
             } => {
-                let mut file = File::from(fd);
-                let mut text = vec![0u8; size as usize];
-                use std::io::Read;
-                if file.read_exact(&mut text).is_ok() {
+                let file = File::from(fd);
+                if let Some(text) = read_keymap_fd(&file, size.max(0) as usize) {
                     state.keyboard_keymap(&text);
                 }
             }
@@ -1613,7 +1637,8 @@ impl WaylandWindow {
         self.wl.flush_wheel();
         if self.wl.focus_lost {
             self.wl.focus_lost = false;
-            ui.blur();
+            // Comme dans la version Tauri (HTML), perdre le focus de fenêtre
+            // ne vide pas le champ actif : la saisie reprend au retour.
             ui.close_popup();
         }
         for event in self.wl.pending_events.drain(..) {
@@ -2234,5 +2259,25 @@ mod tests {
         assert_eq!(cursor_shape(Cursor::ResizeS), Shape::SResize);
         assert_eq!(cursor_shape(Cursor::ResizeE), Shape::EResize);
         assert_eq!(cursor_shape(Cursor::ResizeW), Shape::WResize);
+    }
+
+    #[test]
+    fn la_lecture_du_keymap_ignore_l_offset_courant() {
+        use std::io::{Seek, SeekFrom, Write};
+        let path = std::env::temp_dir().join(format!(
+            "quark-keymap-{}-{}.txt",
+            std::process::id(),
+            std::thread::current().name().unwrap_or("test")
+        ));
+        let data = b"xkb_keymap { xkb_keycodes { }; };";
+        let mut file = std::fs::File::create(&path).unwrap();
+        file.write_all(data).unwrap();
+        drop(file);
+        let mut file = std::fs::File::open(&path).unwrap();
+        // Simule un descripteur dont l'offset est déjà en fin de fichier.
+        file.seek(SeekFrom::End(0)).unwrap();
+        assert_eq!(read_keymap_fd(&file, data.len()).as_deref(), Some(&data[..]));
+        assert!(read_keymap_fd(&file, 0).is_none());
+        let _ = std::fs::remove_file(&path);
     }
 }

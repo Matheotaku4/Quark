@@ -1737,7 +1737,7 @@ pub fn draw_installer(ui: &mut Ui, app: &mut App, full: Rect) {
         if ui.button_icon(
             "installer.log",
             Rect::new(x, buttons_y, 172.0, 38.0),
-            Icon::Terminal,
+            Icon::FileText,
             tr("installer.openLog"),
             ButtonStyle::Secondary,
         ) {

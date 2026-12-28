@@ -502,6 +502,15 @@ impl Library {
                 ]
                 .iter()
                 .any(|field| text.contains(&format!("\"{field}\"")));
+                // Les paquets de contenu Unreal (MetaHuman, City Sample…) enregistrés
+                // par les anciennes versions ne sont pas des jeux jouables.
+                lib.provider_library.games.retain(|game| {
+                    game.key.provider != crate::providers::Provider::Epic
+                        || !crate::providers::epic_bridge::is_unreal_asset_package(
+                            &game.key.product_id,
+                            &game.title,
+                        )
+                });
                 let migrated = lib.migrate_defaults_at(path, backup_dir);
                 if migrated {
                     lib.migrate_screenshot_tab();

@@ -556,7 +556,7 @@ fn deck_menu_items() -> [(&'static str, String, Icon); 9] {
         ("transfers", tr("pv.transfers").to_string(), Icon::Download),
         ("updates", tr("pv.checkUpdates").to_string(), Icon::Refresh),
         ("settings", tr("settings.title").to_string(), Icon::Settings),
-        ("exit", tr("deck.exit").to_string(), Icon::ChevronLeft),
+        ("exit", tr("deck.exit").to_string(), Icon::ArrowLeft),
         ("quit", tr("deck.quit").to_string(), Icon::Close),
     ]
 }

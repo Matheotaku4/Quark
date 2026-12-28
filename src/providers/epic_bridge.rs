@@ -196,17 +196,152 @@ fn convert(game: QuarkProviderGame) -> ProviderGame {
     }
 }
 
+/// Nom compact (minuscules, alphanumérique) pour comparer les noms d'applications
+/// Epic sans dépendre de la casse, des espaces ou de la ponctuation.
+fn compact_name(value: &str) -> String {
+    value
+        .chars()
+        .filter(|ch| ch.is_ascii_alphanumeric())
+        .map(|ch| ch.to_ascii_lowercase())
+        .collect()
+}
+
+fn is_unreal_asset_name(name: &str) -> bool {
+    let compact = compact_name(name);
+    if compact.is_empty() {
+        return false;
+    }
+    // Paquets de contenu, exemples et modèles livrés pour Unreal Engine
+    // (MetaHuman, City Sample, Lyra, Content Examples…). Ces entrées ne sont
+    // pas des jeux jouables et n'ont pas leur place dans la bibliothèque.
+    const MARKERS: &[&str] = &[
+        "metahuman",
+        "citysample",
+        "lyrastartergame",
+        "contentexamples",
+        "stackobot",
+        "gameanimationsample",
+        "startercontent",
+        "enginecontent",
+        "unrealengine",
+        "unrealmarketplace",
+        "valleyoftheancient",
+        "electricdreams",
+        "quixelbridge",
+        "megascans",
+        "twinmotion",
+        "realitycapture",
+        "firstpersontemplate",
+        "thirdpersontemplate",
+    ];
+    if MARKERS.iter().any(|marker| compact.contains(marker)) {
+        return true;
+    }
+    // Lyra est publié par versions : Lyra_5.0, Lyra_5.1, Lyra_5.2…
+    if compact == "lyra" || compact.starts_with("lyra5") || compact.starts_with("lyra4") {
+        return true;
+    }
+    matches!(compact.as_str(), "fab" | "bridge" | "ue4" | "ue5")
+}
+
+/// Vrai si une fiche Epic désigne un paquet de contenu pour Unreal Engine
+/// plutôt qu'un jeu (MetaHuman, City Sample, exemples de moteur…).
+pub fn is_unreal_asset_package(product_id: &str, title: &str) -> bool {
+    is_unreal_asset_name(product_id) || is_unreal_asset_name(title)
+}
+
+/// Filtre les entrées du catalogue Epic : namespace `ue` (Fab/Unreal
+/// Marketplace), catégories sans `games` (plugins, assets, logiciels) et noms
+/// connus de paquets Unreal.
+fn is_unreal_catalog_game(game: &epicdl::Game) -> bool {
+    if is_unreal_asset_package(&game.app_name, &game.app_title) {
+        return true;
+    }
+    if game
+        .namespace()
+        .is_some_and(|namespace| namespace.eq_ignore_ascii_case("ue"))
+    {
+        return true;
+    }
+    if let Some(categories) = game.metadata.get("categories").and_then(|value| value.as_array())
+        && !categories.is_empty()
+    {
+        let paths: Vec<&str> = categories
+            .iter()
+            .filter_map(|category| category.get("path").and_then(|path| path.as_str()))
+            .collect();
+        if !paths.is_empty() && !paths.iter().any(|path| path.eq_ignore_ascii_case("games")) {
+            return true;
+        }
+    }
+    false
+}
+
+fn convert_catalog_game(
+    game: &epicdl::Game,
+    installed: Option<&epicdl::InstalledGame>,
+    fetched_at: i64,
+) -> ProviderGame {
+    let mut record = ProviderGame {
+        key: ProviderGameKey {
+            provider: Provider::Epic,
+            product_id: game.app_name.clone(),
+        },
+        title: game.app_title.clone(),
+        owned: true,
+        install_path: None,
+        install_root: None,
+        custom_save_paths: Vec::new(),
+        install_language: None,
+        install_dlcs: Vec::new(),
+        install_state: InstallState::NotInstalled,
+        cover_url: game.cover_url(),
+        install_exe: None,
+        quark_game_id: None,
+        capabilities: GameCapabilities {
+            achievements: CapabilityState::Supported,
+            cloud_saves: if game.supports_cloud_saves() {
+                CapabilityState::Supported
+            } else {
+                CapabilityState::Unsupported(
+                    "Epic publishes no cloud-save folder".to_string(),
+                )
+            },
+        },
+        last_synced: Some(fetched_at),
+    };
+    if let Some(installed) = installed {
+        record.install_state = InstallState::Installed;
+        record.install_path = Some(installed.install_path.clone());
+        record.install_root = Some(installed.install_root.clone());
+        record.install_exe = Some(installed.executable_path());
+        if let Some(save_path) = installed.save_path.clone() {
+            record.custom_save_paths = vec![save_path];
+        }
+    }
+    record
+}
+
 pub fn sync_owned(fetched_at: i64) -> Result<Vec<ProviderGame>, String> {
     let engine = engine()?;
-    let games = engine
-        .block_on(engine.provider().sync_owned(true))
-        .map_err(friendly)?;
+    let (games, installed) = engine.block_on(async {
+        let games = engine
+            .provider()
+            .api()
+            .library(true)
+            .await
+            .map_err(friendly)?;
+        let installed = engine.provider().list_installed().unwrap_or_default();
+        Ok::<_, String>((games, installed))
+    })?;
     Ok(games
-        .into_iter()
-        .map(convert)
-        .map(|mut game| {
-            game.last_synced = Some(fetched_at);
-            game
+        .iter()
+        .filter(|game| !is_unreal_catalog_game(game))
+        .map(|game| {
+            let installed = installed
+                .iter()
+                .find(|record| record.app_name == game.app_name);
+            convert_catalog_game(game, installed, fetched_at)
         })
         .collect())
 }
@@ -219,6 +354,7 @@ pub fn sync_installed(fetched_at: i64) -> Result<Vec<ProviderGame>, String> {
     Ok(games
         .into_iter()
         .map(convert)
+        .filter(|game| !is_unreal_asset_package(&game.key.product_id, &game.title))
         .map(|mut game| {
             game.last_synced = Some(fetched_at);
             game
@@ -863,7 +999,20 @@ pub fn merge_epic_with_verified_installs(
     refreshed_owned: &[ProviderGame],
     verified_installed: &[ProviderGame],
 ) -> Vec<ProviderGame> {
-    let refreshed = refreshed_owned.iter().map(|incoming| {
+    // Purge aussi les fiches Epic Unreal déjà enregistrées dans la config.
+    let existing: Vec<ProviderGame> = existing
+        .iter()
+        .filter(|game| {
+            game.key.provider != Provider::Epic
+                || !is_unreal_asset_package(&game.key.product_id, &game.title)
+        })
+        .cloned()
+        .collect();
+    let existing = existing.as_slice();
+    let refreshed = refreshed_owned
+        .iter()
+        .filter(|game| !is_unreal_asset_package(&game.key.product_id, &game.title))
+        .map(|incoming| {
         let mut game = incoming.clone();
         if let Some(previous) = existing
             .iter()
@@ -929,6 +1078,9 @@ pub fn merge_epic_with_verified_installs(
         }
     }
     for installed in verified_installed {
+        if is_unreal_asset_package(&installed.key.product_id, &installed.title) {
+            continue;
+        }
         if let Some(previous) = merged
             .iter_mut()
             .find(|previous| previous.key == installed.key)
@@ -989,6 +1141,62 @@ mod tests {
             converted.capabilities.cloud_saves,
             CapabilityState::Unsupported("none".to_string())
         );
+    }
+
+    #[test]
+    fn les_paquets_unreal_ne_sont_pas_des_jeux() {
+        for (app, title) in [
+            ("CitySample", "City Sample"),
+            ("CitySample_5.4", "City Sample 5.4"),
+            ("MetaHuman", "MetaHuman"),
+            ("MetaHuman_5.5", "MetaHuman Creator"),
+            ("Lyra_5.2", "Lyra Starter Game"),
+            ("ContentExamples", "Content Examples"),
+            ("StackOBot", "Stack O Bot"),
+            ("GameAnimationSample", "Game Animation Sample"),
+        ] {
+            assert!(
+                is_unreal_asset_package(app, title),
+                "{app} / {title} devrait être exclu"
+            );
+        }
+        for (app, title) in [
+            ("HollowKnight", "Hollow Knight"),
+            ("Fortnite", "Fortnite"),
+            ("Satisfactory", "Satisfactory"),
+            ("AlanWake2", "Alan Wake 2"),
+            ("Fable", "Fable"),
+        ] {
+            assert!(
+                !is_unreal_asset_package(app, title),
+                "{app} / {title} ne doit pas être exclu"
+            );
+        }
+    }
+
+    #[test]
+    fn le_catalogue_epic_filtre_les_categories_unreal() {
+        let mut plugin = epicdl::Game::default();
+        plugin.app_name = "SomeFabPlugin".to_string();
+        plugin.app_title = "Some Fab Plugin".to_string();
+        plugin.metadata = json!({
+            "namespace": "some-fab-ns",
+            "categories": [{"path": "plugins"}, {"path": "applications"}]
+        });
+        assert!(is_unreal_catalog_game(&plugin));
+        plugin.metadata = json!({
+            "namespace": "ue",
+            "categories": [{"path": "games"}]
+        });
+        assert!(is_unreal_catalog_game(&plugin));
+        let mut game = epicdl::Game::default();
+        game.app_name = "RealGame".to_string();
+        game.app_title = "Real Game".to_string();
+        game.metadata = json!({
+            "namespace": "real-ns",
+            "categories": [{"path": "public"}, {"path": "games"}, {"path": "applications"}]
+        });
+        assert!(!is_unreal_catalog_game(&game));
     }
 
     #[test]

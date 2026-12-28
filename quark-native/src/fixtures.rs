@@ -920,6 +920,22 @@ pub fn demo_recomp() -> quark::recomp::Snapshot {
     }
 }
 
+/// Catalogue RecompLauncher étendu pour les mesures de rendu et de défilement.
+pub fn demo_recomp_many(count: usize) -> quark::recomp::Snapshot {
+    let mut snapshot = demo_recomp();
+    let base = snapshot.apps.clone();
+    if !base.is_empty() {
+        for index in base.len()..count {
+            let mut app = base[index % base.len()].clone();
+            app.id = format!("{}-{index}", app.id);
+            app.name = format!("{} {}", app.name, index + 1);
+            app.game = app.name.clone();
+            snapshot.apps.push(app);
+        }
+    }
+    snapshot
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

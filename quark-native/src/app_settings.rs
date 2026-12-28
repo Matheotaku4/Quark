@@ -332,11 +332,11 @@ impl GameSettingsTab {
     pub fn icon(self) -> Icon {
         match self {
             GameSettingsTab::Compatibility => Icon::Wine,
-            GameSettingsTab::Graphics => Icon::Eye,
-            GameSettingsTab::MangoHud => Icon::Zap,
+            GameSettingsTab::Graphics => Icon::Scaling,
+            GameSettingsTab::MangoHud => Icon::Activity,
             GameSettingsTab::Launch => Icon::Play,
-            GameSettingsTab::Saves => Icon::Save,
-            GameSettingsTab::Data => Icon::List,
+            GameSettingsTab::Saves => Icon::Database,
+            GameSettingsTab::Data => Icon::Database,
             GameSettingsTab::Dll => Icon::Settings,
         }
     }
@@ -1284,7 +1284,7 @@ impl App {
         .collect();
         game.refresh_inherited_touched(&settings, &touched);
         self.mark_dirty();
-        let _ = self.save_now();
+        self.save_background();
         self.toast(tr("toast.saved"), false);
     }
 
@@ -1502,7 +1502,7 @@ impl App {
                 .retain(|candidate| candidate != &previous);
         }
         self.mark_dirty();
-        let _ = self.save_now();
+        self.save_background();
         if let Some(Modal::Edit(form)) = self.modal.as_mut()
             && form.game_id == game_id
         {
@@ -1542,7 +1542,7 @@ impl App {
             record.custom_save_paths.retain(|path| path != saved);
         }
         self.mark_dirty();
-        let _ = self.save_now();
+        self.save_background();
         if let Some(Modal::Edit(form)) = self.modal.as_mut()
             && form.game_id == game_id
         {
@@ -1703,7 +1703,7 @@ impl App {
         game.description = form.description;
         game.notes = form.notes;
         self.mark_dirty();
-        let _ = self.save_now();
+        self.save_background();
         self.toast(tr("toast.saved"), false);
     }
 }

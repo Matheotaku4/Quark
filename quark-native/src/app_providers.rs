@@ -154,7 +154,7 @@ impl App {
             };
         }
         self.mark_dirty();
-        let _ = self.save_now();
+        self.save_background();
         self.enqueue_provider_action(
             state.key,
             state.update,
@@ -419,7 +419,7 @@ impl App {
                         InstallState::NotInstalled
                     },
                 );
-                let _ = self.save_now();
+                self.save_background();
             }
             PauseOutcome::Unchanged => {}
         }
@@ -482,7 +482,7 @@ impl App {
                         InstallState::NotInstalled
                     },
                 );
-                let _ = self.save_now();
+                self.save_background();
                 self.toast(tr("pv.cancelled"), false);
             }
             CancelOutcome::Missing => {
@@ -728,7 +728,7 @@ impl App {
                     linked_app = Some(app_id);
                 }
                 self.mark_dirty();
-                let _ = self.save_now();
+                self.save_background();
                 if let Some(app_id) = linked_app
                     && let Some(game) = self.library.get(&game_id).cloned()
                 {
@@ -757,7 +757,7 @@ impl App {
             }
             Err(error) => {
                 self.mark_dirty();
-                let _ = self.save_now();
+                self.save_background();
                 self.toast(format!("{} : {error}", tr("toast.error")), true);
             }
         }
@@ -834,7 +834,7 @@ impl App {
                                         InstallState::NotInstalled
                                     },
                                 );
-                                let _ = self.save_now();
+                                self.save_background();
                                 self.save_download_queue();
                             }
                             Some(FinishOutcome::Failed) => {
@@ -846,7 +846,7 @@ impl App {
                                         InstallState::Failed
                                     },
                                 );
-                                let _ = self.save_now();
+                                self.save_background();
                                 self.toast(format!("{} : {error}", tr("toast.error")), true);
                                 self.save_download_queue();
                             }
@@ -862,7 +862,7 @@ impl App {
                                         InstallState::NotInstalled
                                     },
                                 );
-                                let _ = self.save_now();
+                                self.save_background();
                             }
                         }
                     }
@@ -909,7 +909,7 @@ impl App {
                     self.provider_updates
                         .remove(&extra_providers::install_job_key(&key));
                     self.mark_dirty();
-                    let _ = self.save_now();
+                    self.save_background();
                     self.toast(tr("pv.uninstalled"), false);
                 }
                 Err(error) => {
@@ -1116,7 +1116,7 @@ impl App {
             )
         {
             self.mark_dirty();
-            let _ = self.save_now();
+            self.save_background();
         }
         let message = if outcome.message.trim().is_empty() {
             tr("saves.cloudDone").to_string()
@@ -1197,7 +1197,7 @@ impl App {
                             )
                         {
                             self.mark_dirty();
-                            let _ = self.save_now();
+                            self.save_background();
                         }
                         if let Some(detail) = self.detail.as_mut()
                             && detail.game_id == game_id
@@ -1247,7 +1247,7 @@ impl App {
                         )
                     {
                         self.mark_dirty();
-                        let _ = self.save_now();
+                        self.save_background();
                     }
                     self.toast(outcome.message, false);
                     if let Some(detail) = self.detail.as_mut()
@@ -1276,7 +1276,7 @@ impl App {
                         )
                     {
                         self.mark_dirty();
-                        let _ = self.save_now();
+                        self.save_background();
                     }
                     if let Some(detail) = self.detail.as_mut()
                         && detail.game_id == game_id
@@ -1409,7 +1409,7 @@ impl App {
                 .retain(|candidate| candidate != &previous);
         }
         self.mark_dirty();
-        let _ = self.save_now();
+        self.save_background();
         self.modal = None;
         self.toast(tr("toast.saved"), false);
     }
@@ -1438,7 +1438,7 @@ impl App {
             record.custom_save_paths.retain(|path| path != saved);
         }
         self.mark_dirty();
-        let _ = self.save_now();
+        self.save_background();
         self.modal = None;
         self.toast(tr("toast.saved"), false);
     }

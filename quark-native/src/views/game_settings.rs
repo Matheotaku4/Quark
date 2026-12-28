@@ -1817,9 +1817,9 @@ fn draw_compat_perf(
     for (position, index) in compat_perf_visible(form, needle).iter().copied().enumerate() {
         let (path, label, _) = COMPAT_PERF_TILES[index];
         let icon = match index {
-            0 => Icon::Zap,
-            1 => Icon::Settings,
-            _ => Icon::Terminal,
+            0 => Icon::Controller,
+            1 => Icon::Monitor,
+            _ => Icon::FileText,
         };
         let sub = if index == 1 { tr("gs.primeHint") } else { "" };
         let mut value = match index {
@@ -2715,7 +2715,7 @@ fn draw_mangohud(
                 ui,
                 &format!("gs.mh.toggle.{key}"),
                 rect,
-                Icon::Zap,
+                Icon::Activity,
                 tr(MANGO_TOGGLE_LABELS[index]),
                 "",
                 &mut value,

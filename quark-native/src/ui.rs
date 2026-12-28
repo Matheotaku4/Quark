@@ -298,6 +298,9 @@ pub struct Ui {
     popup_close: bool,
     mods_ctrl: bool,
     mods_shift: bool,
+    /// Modificateurs au moment de l'appui (stables jusqu'au prochain clic).
+    click_ctrl: bool,
+    click_shift: bool,
     scroll_anims: HashMap<String, ScrollAnim>,
     selection: Option<(String, String)>,
     scroll_stack: Vec<ScrollFrame>,
@@ -324,6 +327,16 @@ pub struct Ui {
     slider_pending: Vec<(String, f32, u64)>,
     /// Éléments interactifs de l'image en cours (rempli par les widgets).
     pub focusables: Vec<Focusable>,
+    /// Texte saisi non consommé par un champ, reporté à l'image suivante.
+    carry_text: String,
+    /// Vrai si le champ focalisé a été dessiné pendant l'image.
+    focus_seen: bool,
+    /// Focus au début de l'image : un focus demandé pendant l'image (clic sur
+    /// un champ) n'est pas considéré comme orphelin.
+    focus_at_begin: Option<String>,
+    /// Panneau de la modale dessinée pendant l'image (et celle d'avant).
+    overlay_panel: Option<Rect>,
+    prev_overlay_panel: Option<Rect>,
 }
 
 impl Ui {
@@ -369,6 +382,8 @@ impl Ui {
             popup_close: false,
             mods_ctrl: false,
             mods_shift: false,
+            click_ctrl: false,
+            click_shift: false,
             scroll_anims: HashMap::new(),
             selection: None,
             scroll_stack: Vec::new(),
@@ -386,6 +401,11 @@ impl Ui {
             resize_grab: 0.0,
             slider_pending: Vec::new(),
             focusables: Vec::new(),
+            carry_text: String::new(),
+            focus_seen: false,
+            focus_at_begin: None,
+            overlay_panel: None,
+            prev_overlay_panel: None,
         }
     }
 
@@ -561,9 +581,26 @@ impl Ui {
         self.frame.pressed
     }
 
-    /// Vrai si Ctrl (ou Méta) est enfoncé au moment du clic.
+    /// Vrai si Ctrl (ou Méta) était enfoncé au moment de l'appui : reste
+    /// stable même si Ctrl est relâché avant le relâchement du clic.
     pub fn ctrl_held(&self) -> bool {
-        self.mods_ctrl
+        self.click_ctrl
+    }
+
+    /// Vrai si Maj était enfoncé au moment de l'appui.
+    pub fn shift_held(&self) -> bool {
+        self.click_shift
+    }
+
+    /// Enregistre le panneau de la modale en cours de dessin.
+    pub fn set_overlay_panel(&mut self, rect: Rect) {
+        self.overlay_panel = Some(rect);
+    }
+
+    /// Panneau de la modale de l'image précédente (pour détecter un clic
+    /// extérieur avant de redessiner la nouvelle modale).
+    pub fn prev_overlay_panel(&self) -> Option<Rect> {
+        self.prev_overlay_panel
     }
 
     /// Clic droit sur une zone : renvoie vrai une seule fois par clic.
@@ -696,8 +733,11 @@ impl Ui {
     }
 
     pub fn begin_frame(&mut self, width: u32, height: u32, theme: Theme) {
+        self.focus_at_begin = self.focus.clone();
         self.theme = theme;
         self.frame_number = self.frame_number.wrapping_add(1);
+        self.prev_overlay_panel = self.overlay_panel.take();
+        self.focus_seen = false;
         let target = self.frame_number;
         self.slider_pending.retain(|(_, _, frame)| *frame == target);
         self.canvas.reset(width.max(640), height.max(480));
@@ -740,6 +780,8 @@ impl Ui {
                 }
                 InputEvent::MouseDown(MouseButton::Left) => {
                     self.mouse_down = true;
+                    self.click_ctrl = self.mods_ctrl;
+                    self.click_shift = self.mods_shift;
                     frame.pressed = true;
                 }
                 InputEvent::MouseUp(MouseButton::Left) => {
@@ -751,6 +793,10 @@ impl Ui {
                 InputEvent::Modifiers { ctrl, shift } => {
                     self.mods_ctrl = ctrl;
                     self.mods_shift = shift;
+                    if frame.pressed {
+                        self.click_ctrl = ctrl;
+                        self.click_shift = shift;
+                    }
                 }
                 InputEvent::Wheel(delta) => frame.wheel += delta,
                 InputEvent::WheelX(delta) => frame.wheel_x += delta,
@@ -774,6 +820,17 @@ impl Ui {
                 }
                 InputEvent::RawKey(key) => frame.keys.push(key),
                 InputEvent::Text(text) => frame.text.push_str(&text),
+            }
+        }
+        // Reporte le texte d'une saisie arrivée juste avant que le champ ne
+        // soit dessiné (changement de vue, focus demandé en fin d'image…).
+        if !self.carry_text.is_empty() {
+            if self.focus.is_some() {
+                let mut merged = std::mem::take(&mut self.carry_text);
+                merged.push_str(&frame.text);
+                frame.text = merged;
+            } else {
+                self.carry_text.clear();
             }
         }
         frame.mouse_x = self.mouse_x;
@@ -1727,6 +1784,9 @@ impl Ui {
         self.register_focusable(id, rect, FocusKind::Field);
         self.set_focusable_text(id, value);
         let focused = self.focus.as_deref() == Some(id);
+        if focused {
+            self.focus_seen = true;
+        }
         let hovered = self.is_hovered(rect);
         if hovered {
             self.cursor = Cursor::Text;
@@ -2712,6 +2772,24 @@ impl Ui {
         if self.frame.pressed && !self.frame.focus_click_consumed {
             self.focus = None;
             self.edit_select_all = false;
+        }
+        if self.focus.is_some() && !self.focus_seen && self.focus == self.focus_at_begin {
+            // Le champ focalisé n'est plus affiché (changement de vue, modale
+            // fermée) : on rend le focus au lieu de capturer la saisie.
+            self.focus = None;
+            self.edit_select_all = false;
+            self.carry_text.clear();
+        } else if !self.frame.text.is_empty() {
+            // Saisie non consommée (champ focalisé pas encore dessiné) :
+            // reportée à l'image suivante plutôt que perdue.
+            if self.focus.is_some() {
+                if self.carry_text.len() < 512 {
+                    self.carry_text.push_str(&self.frame.text);
+                }
+                self.frame.text.clear();
+            } else {
+                self.frame.text.clear();
+            }
         }
         self.canvas.reset_clip();
         self.draw_popup();

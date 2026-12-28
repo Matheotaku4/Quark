@@ -1058,6 +1058,8 @@ pub struct App {
     pub lib_collapsed: HashSet<String>,
     /// Jeux marqués pour la sélection multiple (session seulement).
     pub lib_marked: HashSet<String>,
+    /// Ancre de la sélection par plage (Maj+clic).
+    pub lib_select_anchor: Option<String>,
     pub ctx_menu: Option<CtxMenu>,
     /// Overlays ouverts au début de la frame (ctx, palette, modale) : une
     /// seule touche Échap ne doit fermer qu'un seul niveau.
@@ -1079,6 +1081,14 @@ pub struct App {
 
     // Boutique
     pub store: Option<StoreSnapshot>,
+    /// Incrémenté à chaque nouvel instantané de la boutique.
+    pub store_rev: u64,
+    /// Incrémenté à chaque modification de la bibliothèque (nom, favori,
+    /// import, suppression…) pour invalider les dérivés de la boutique.
+    pub library_rev: u64,
+    /// Catalogue dérivé (à la une, offres, tendances, recommandations,
+    /// sections) mis en cache entre deux actualisations.
+    pub store_catalog_cache: Option<crate::views::store::StoreCatalogCache>,
     pub store_loading: bool,
     pub store_refreshing: bool,
     pub store_error: Option<String>,
@@ -1241,6 +1251,10 @@ pub struct App {
     // Catalogue : analyse, sites, Recomp, installateur
     pub store_tab: StoreTab,
     pub recomp: Option<Result<recomp::Snapshot, String>>,
+    /// Incrémenté à chaque nouveau catalogue RecompLauncher.
+    pub recomp_rev: u64,
+    /// Indices filtrés du catalogue Recomp (aucune copie des fiches).
+    pub recomp_filter_cache: Option<crate::views::store::RecompFilterCache>,
     pub recomp_loading: bool,
     pub recomp_loaded: bool,
     pub recomp_query: String,
@@ -1353,6 +1367,7 @@ impl App {
             lib_picker_press: (0.0, 0.0),
             lib_collapsed: HashSet::new(),
             lib_marked: HashSet::new(),
+            lib_select_anchor: None,
             ctx_menu: None,
             frame_overlay_before: (false, false, false),
             pending_scroll_cancels: Vec::new(),
@@ -1364,6 +1379,9 @@ impl App {
             scroll_edit_modal: 0.0,
             scroll_edit_content: 1240.0,
             store: None,
+            store_rev: 0,
+            library_rev: 0,
+            store_catalog_cache: None,
             store_loading: false,
             store_refreshing: false,
             store_error: None,
@@ -1479,6 +1497,8 @@ impl App {
             profile_preview_pending: false,
             store_tab: StoreTab::Steam,
             recomp: None,
+            recomp_rev: 0,
+            recomp_filter_cache: None,
             recomp_loading: false,
             recomp_loaded: false,
             recomp_query: String::new(),
@@ -1498,7 +1518,7 @@ impl App {
         // Travaux de démarrage : sessions et installations interrompues,
         // temps de jeu Steam, captures héritées, restes de mise à jour.
         if !demo && startup_repair(&mut app.library, &config::data_dir()) {
-            let _ = app.save_now();
+            app.save_background();
         }
         if !demo {
             let version = env!("CARGO_PKG_VERSION");
@@ -1542,6 +1562,7 @@ impl App {
     }
 
     pub fn mark_dirty(&mut self) {
+        self.library_rev = self.library_rev.wrapping_add(1);
         if self.demo || self.library.load_error.is_some() {
             return;
         }
@@ -1606,6 +1627,20 @@ impl App {
             self.dirty_since = None;
         }
         result
+    }
+
+    /// Confie la sauvegarde au fil d'écriture sans bloquer l'interface ;
+    /// repli synchrone seulement si le fil n'a pas pu être lancé.
+    pub fn save_background(&mut self) {
+        if self.demo || self.library.load_error.is_some() {
+            return;
+        }
+        if self.queue_save(self.library.clone(), None) {
+            self.dirty = false;
+            self.dirty_since = None;
+        } else {
+            let _ = self.save_now();
+        }
     }
 
     pub fn flush_if_due(&mut self) {
@@ -2044,7 +2079,7 @@ impl App {
             .is_some_and(|game| game.activate_installation(install_id));
         if changed {
             self.mark_dirty();
-            let _ = self.save_now();
+            self.save_background();
         }
     }
 
@@ -2646,7 +2681,7 @@ impl App {
         self.library.games.push(game.clone());
         self.modal = None;
         self.mark_dirty();
-        let _ = self.save_now();
+        self.save_background();
         self.toast(tr("toast.added"), false);
         self.open_detail(&id);
         if let Some(app_id) = selected {
@@ -2670,6 +2705,54 @@ impl App {
         if self.pending_quit && !matches!(self.modal, Some(Modal::Confirm(_))) {
             self.pending_quit = false;
         }
+    }
+
+    /// Ferme la modale courante comme la touche Échap. Les tâches en cours et
+    /// le guide de démarrage restent ouverts ; dans l'éditeur, une recherche
+    /// non vide est effacée d'abord, sinon la fermeture demande confirmation
+    /// s'il y a des changements.
+    pub fn handle_modal_escape(&mut self) {
+        self.handle_modal_close(true);
+    }
+
+    /// Clic en dehors du panneau : même fermeture qu'Échap, mais un clic
+    /// extérieur ferme aussi l'éditeur sans vider sa recherche au passage.
+    /// Renvoie vrai si la modale a été fermée ou remplacée (il ne faut alors
+    /// pas dessiner l'ancienne modale cette image).
+    pub fn handle_modal_outside_click(&mut self) -> bool {
+        self.handle_modal_close(false)
+    }
+
+    fn handle_modal_close(&mut self, clear_edit_search: bool) -> bool {
+        if self.modal.is_none() {
+            return false;
+        }
+        if matches!(self.modal, Some(Modal::PickFile(_))) {
+            self.cancel_picker();
+            return true;
+        }
+        if matches!(&self.modal, Some(Modal::ProviderLogin(form)) if form.busy)
+            || matches!(&self.modal, Some(Modal::Installer(state)) if state.running)
+            || matches!(self.modal, Some(Modal::Onboarding(_)))
+        {
+            // Tâche en cours ou guide de démarrage : la modale reste ouverte.
+            return false;
+        }
+        if matches!(self.modal, Some(Modal::Edit(_))) {
+            if clear_edit_search
+                && let Some(Modal::Edit(form)) = self.modal.as_mut()
+                && !form.search.is_empty()
+            {
+                form.search.clear();
+                return false;
+            }
+            self.edit_request_close();
+            // Modifié : la confirmation « abandonner » reste dans l'éditeur,
+            // qu'il faut continuer à dessiner. Sinon la modale a disparu.
+            return !matches!(self.modal, Some(Modal::Edit(_)));
+        }
+        self.dismiss_modal();
+        true
     }
 
     // -----------------------------------------------------------------------
@@ -3009,7 +3092,7 @@ impl App {
                     }
                     remember_ignored_steam_apps(&mut self.library, &removed);
                     self.mark_dirty();
-                    let _ = self.save_now();
+                    self.save_background();
                     self.toast(tr("toast.removed"), false);
                 }
             }
@@ -3049,10 +3132,11 @@ impl App {
                     self.detail = None;
                 }
                 self.lib_marked.clear();
+                self.lib_select_anchor = None;
                 if removed_count > 0 {
                     remember_ignored_steam_apps(&mut self.library, &removed);
                     self.mark_dirty();
-                    let _ = self.save_now();
+                    self.save_background();
                     self.toast(tr("toast.removed"), false);
                 }
             }
@@ -3128,7 +3212,7 @@ impl App {
                 }
                 remember_ignored_steam_apps(&mut self.library, &removed);
                 self.mark_dirty();
-                let _ = self.save_now();
+                self.save_background();
                 self.toast(tr("toast.removed"), false);
             }
             ConfirmAction::RemoveMissingGames(ids) => {
@@ -3165,7 +3249,7 @@ impl App {
                     }
                     remember_ignored_steam_apps(&mut self.library, &removed);
                     self.mark_dirty();
-                    let _ = self.save_now();
+                    self.save_background();
                     let message = format!("{} · {}", tr("toast.removed"), count);
                     self.toast(message, false);
                 }
@@ -3439,7 +3523,7 @@ impl App {
                 };
                 self.mark_dirty();
                 if matches!(self.modal, Some(Modal::Edit(_))) {
-                    let _ = self.save_now();
+                    self.save_background();
                     self.edit_on_save_root_changed();
                 }
                 if self.health.is_some() {
@@ -3906,6 +3990,7 @@ impl App {
                     self.store_error = refresh_error.clone();
                 } else {
                     self.store = Some(snapshot);
+                    self.store_rev = self.store_rev.wrapping_add(1);
                     if let Some(error) = refresh_error {
                         self.store_error =
                             Some(format!("{} : {}", tr("store.popularUnavailable"), error));
@@ -4243,7 +4328,7 @@ impl App {
                     );
                 }
                 self.mark_dirty();
-                let _ = self.save_now();
+                self.save_background();
                 if let Some(detail) = self.detail.as_mut()
                     && detail.game_id == game_id
                     && detail.tab == GameTab::Log
@@ -5260,7 +5345,7 @@ impl App {
         if self.library.settings.library_sort != sort {
             self.library.settings.library_sort = sort;
             self.mark_dirty();
-            let _ = self.save_now();
+            self.save_background();
         }
         self.close_lib_picker();
     }
@@ -5269,7 +5354,7 @@ impl App {
         if self.library.settings.group_by != group {
             self.library.settings.group_by = group;
             self.mark_dirty();
-            let _ = self.save_now();
+            self.save_background();
         }
         self.close_lib_picker();
     }
@@ -5285,15 +5370,83 @@ impl App {
     }
 
     pub fn mark_all_filtered(&mut self) {
-        self.lib_marked = self
+        // Marque tous les jeux filtrés, même ceux des groupes repliés ;
+        // l'ancre est le premier d'entre eux dans l'ordre affiché.
+        let marked: HashSet<String> = self
             .filtered_games()
             .into_iter()
             .map(|game| game.id.clone())
             .collect();
+        let anchor = self
+            .library_display_order()
+            .into_iter()
+            .find(|id| marked.contains(id))
+            .or_else(|| marked.iter().next().cloned());
+        self.lib_select_anchor = anchor;
+        self.lib_marked = marked;
+    }
+
+    /// Ordre réellement affiché dans la bibliothèque : la liste suit les
+    /// groupes (et leurs sections repliées), la grille suit le tri filtré.
+    pub fn library_display_order(&self) -> Vec<String> {
+        if self.library.settings.view == quark::config::ViewMode::List
+            && self.library.settings.group_by != GroupBy::None
+        {
+            return self
+                .library_entries()
+                .into_iter()
+                .filter_map(|entry| match entry {
+                    LibEntry::Row { game_id } => Some(game_id),
+                    LibEntry::Group { .. } => None,
+                })
+                .collect();
+        }
+        self.filtered_games()
+            .into_iter()
+            .map(|game| game.id.clone())
+            .collect()
     }
 
     pub fn clear_marked(&mut self) {
         self.lib_marked.clear();
+        self.lib_select_anchor = None;
+    }
+
+    /// Sélectionne la plage entre l'ancre et `game_id` dans l'ordre filtré
+    /// courant. `additive` (Ctrl+Maj+clic) ajoute la plage à la sélection
+    /// existante ; sinon la plage remplace la sélection.
+    pub fn select_library_range(&mut self, game_id: &str, additive: bool) {
+        let order = self.library_display_order();
+        let Some(target) = order.iter().position(|id| id == game_id) else {
+            return;
+        };
+        let anchor = self
+            .lib_select_anchor
+            .as_deref()
+            .and_then(|anchor| order.iter().position(|id| id == anchor));
+        let Some(anchor) = anchor else {
+            // Ancre absente (jeu filtré ou supprimé) : le clic devient l'ancre.
+            self.lib_select_anchor = Some(game_id.to_string());
+            if additive {
+                self.lib_marked.insert(game_id.to_string());
+            } else {
+                self.lib_marked.clear();
+                self.lib_marked.insert(game_id.to_string());
+            }
+            return;
+        };
+        let (start, end) = if anchor <= target {
+            (anchor, target)
+        } else {
+            (target, anchor)
+        };
+        if additive {
+            for id in &order[start..=end] {
+                self.lib_marked.insert(id.clone());
+            }
+        } else {
+            self.lib_marked = order[start..=end].iter().cloned().collect();
+        }
     }
 
     /// Favori en lot : active si au moins un jeu marqué n'est pas favori.
@@ -5311,8 +5464,9 @@ impl App {
             }
         }
         self.lib_marked.clear();
+        self.lib_select_anchor = None;
         self.mark_dirty();
-        let _ = self.save_now();
+        self.save_background();
         self.toast(tr("toast.saved"), false);
     }
 
@@ -5332,8 +5486,9 @@ impl App {
             }
         }
         self.lib_marked.clear();
+        self.lib_select_anchor = None;
         self.mark_dirty();
-        let _ = self.save_now();
+        self.save_background();
         self.toast(tr("toast.saved"), false);
     }
 
@@ -5356,11 +5511,19 @@ impl App {
     // Clic, double-clic, menu contextuel et sélection au clavier
     // -----------------------------------------------------------------------
 
-    pub fn library_item_clicked(&mut self, game_id: &str, ctrl: bool) {
-        if ctrl {
-            self.toggle_marked(game_id);
+    pub fn library_item_clicked(&mut self, game_id: &str, ctrl: bool, shift: bool) {
+        if shift {
+            self.select_library_range(game_id, ctrl);
+            self.last_click = None;
             return;
         }
+        if ctrl {
+            self.toggle_marked(game_id);
+            self.lib_select_anchor = Some(game_id.to_string());
+            self.last_click = None;
+            return;
+        }
+        self.lib_select_anchor = Some(game_id.to_string());
         let now = Instant::now();
         let double = self.last_click.as_ref().is_some_and(|(previous, at)| {
             previous == game_id && now.duration_since(*at) < Duration::from_millis(360)
@@ -5429,6 +5592,9 @@ impl App {
         }
         if !self.lib_marked.contains(game_id) {
             self.lib_marked.clear();
+            self.lib_select_anchor = Some(game_id.to_string());
+        } else if self.lib_select_anchor.is_none() {
+            self.lib_select_anchor = Some(game_id.to_string());
         }
         let changed = self.detail.as_ref().map(|detail| detail.game_id.as_str()) != Some(game_id);
         if changed {
@@ -5527,7 +5693,7 @@ impl App {
             game.logo_scale = scale;
         }
         self.mark_dirty();
-        let _ = self.save_now();
+        self.save_background();
         self.modal = None;
         self.toast(tr("toast.saved"), false);
     }
@@ -5554,14 +5720,14 @@ impl App {
             }
             CtxAction::ToggleFavorite => {
                 self.toggle_favorite(&id);
-                let _ = self.save_now();
+                self.save_background();
             }
             CtxAction::Status(status) => {
                 if let Some(game) = self.library.get_mut(&id) {
                     game.status = status;
                 }
                 self.mark_dirty();
-                let _ = self.save_now();
+                self.save_background();
             }
             CtxAction::Remove => self.confirm_remove_game(&id),
             CtxAction::UninstallProvider(key) => {
@@ -5966,34 +6132,7 @@ impl App {
                         // Déjà fermée pendant le dessin de la frame.
                         continue;
                     }
-                    if matches!(self.modal, Some(Modal::PickFile(_))) {
-                        self.cancel_picker();
-                    } else if matches!(&self.modal, Some(Modal::ProviderLogin(form)) if form.busy) {
-                        // Connexion en cours : laisser la tâche se terminer.
-                    } else if matches!(&self.modal, Some(Modal::Installer(state)) if state.running) {
-                        // Installation en cours : Échap ne doit pas perdre la modale.
-                    } else if matches!(self.modal, Some(Modal::Onboarding(_))) {
-                        // Le guide de démarrage se termine par ses boutons.
-                    } else if matches!(self.modal, Some(Modal::Edit(_))) {
-                        // Recherche de commandes non vide : Échap l'efface d'abord,
-                        // sinon la modale demande confirmation si elle est modifiée.
-                        let cleared = if let Some(Modal::Edit(form)) = self.modal.as_mut() {
-                            if form.search.is_empty() {
-                                false
-                            } else {
-                                form.search.clear();
-                                true
-                            }
-                        } else {
-                            false
-                        };
-                        if !cleared {
-                            self.edit_request_close();
-                        }
-                    } else {
-                        // Une confirmation ou un formulaire se ferme avec Échap.
-                        self.dismiss_modal();
-                    }
+                    self.handle_modal_escape();
                     continue;
                 }
                 // 3b. Sélecteur de tri/groupement ou popover de filtres.
@@ -7972,19 +8111,123 @@ mod tests {
         app.navigate(View::Library);
         app.library.settings.view = quark::config::ViewMode::Grid;
         app.detail = None;
-        app.library_item_clicked("alpha", false);
+        app.library_item_clicked("alpha", false, false);
         assert_eq!(
             app.detail.as_ref().map(|detail| detail.game_id.as_str()),
             Some("alpha")
         );
         assert_eq!(app.view, View::Library);
         // Ctrl+clic marque sans changer la fiche ouverte.
-        app.library_item_clicked("beta", true);
+        app.library_item_clicked("beta", true, false);
         assert!(app.lib_marked.contains("beta"));
         assert_eq!(
             app.detail.as_ref().map(|detail| detail.game_id.as_str()),
             Some("alpha")
         );
+    }
+
+    #[test]
+    fn ctrl_et_maj_clic_selectionnent_une_plage_et_gardent_l_ancre() {
+        let (mut app, _rx) = library_app();
+        app.navigate(View::Library);
+        app.library.settings.group_by = GroupBy::None;
+        app.library.settings.view = quark::config::ViewMode::List;
+        let order = ids(&app);
+        assert_eq!(order.len(), 4);
+        // Clic simple : ouvre la fiche et fixe l'ancre.
+        app.library_item_clicked(&order[1], false, false);
+        assert_eq!(app.lib_select_anchor.as_deref(), Some(order[1].as_str()));
+        // Maj+clic : sélectionne toute la plage dans l'ordre filtré.
+        app.library_item_clicked(&order[3], false, true);
+        assert_eq!(app.lib_marked.len(), 3);
+        for id in &order[1..=3] {
+            assert!(app.lib_marked.contains(id), "{id} manquant");
+        }
+        assert!(!app.lib_marked.contains(&order[0]));
+        // Ctrl+Maj+clic ajoute une plage à la sélection existante.
+        app.library_item_clicked(&order[0], true, false);
+        assert!(app.lib_marked.contains(&order[0]));
+        assert_eq!(app.lib_select_anchor.as_deref(), Some(order[0].as_str()));
+        app.library_item_clicked(&order[2], true, true);
+        assert_eq!(app.lib_marked.len(), 4);
+        // Maj+clic sans Ctrl remplace la sélection.
+        app.library_item_clicked(&order[1], false, true);
+        assert_eq!(app.lib_marked.len(), 2);
+        assert!(app.lib_marked.contains(&order[0]));
+        assert!(app.lib_marked.contains(&order[1]));
+        // Ctrl+clic bascule le jeu et déplace l'ancre.
+        app.library_item_clicked(&order[1], true, false);
+        assert!(!app.lib_marked.contains(&order[1]));
+        assert_eq!(app.lib_select_anchor.as_deref(), Some(order[1].as_str()));
+        // Une ancre disparue (filtre) ne fait pas échouer la plage.
+        app.lib_select_anchor = Some("absent".to_string());
+        app.library_item_clicked(&order[2], false, true);
+        assert_eq!(app.lib_marked.len(), 1);
+        assert!(app.lib_marked.contains(&order[2]));
+        app.clear_marked();
+        assert!(app.lib_select_anchor.is_none());
+    }
+
+    #[test]
+    fn ctrl_a_marque_tous_les_jeux_filtres_meme_groupes_replies() {
+        let (mut app, _rx) = library_app();
+        app.library.settings.group_by = GroupBy::Status;
+        let filtered = app.filtered_games().len();
+        app.lib_collapsed
+            .insert(status_key(GameStatus::Playing).to_string());
+        app.mark_all_filtered();
+        assert_eq!(filtered, 4);
+        assert_eq!(app.lib_marked.len(), filtered);
+        for game in &app.library.games {
+            assert!(app.lib_marked.contains(&game.id));
+        }
+    }
+
+    #[test]
+    fn clic_exterieur_ferme_une_modale_fermable() {
+        let (mut app, _rx) = library_app();
+        app.open_add_modal();
+        assert!(matches!(app.modal, Some(Modal::Add(_))));
+        assert!(app.handle_modal_outside_click());
+        assert!(app.modal.is_none());
+    }
+
+    #[test]
+    fn maj_clic_suit_l_ordre_affiche_des_groupes() {
+        use quark::config::ViewMode;
+        let (mut app, _rx) = library_app();
+        app.navigate(View::Library);
+        app.library.settings.view = ViewMode::List;
+        app.library.settings.group_by = GroupBy::Status;
+        let entries: Vec<String> = app
+            .library_entries()
+            .into_iter()
+            .filter_map(|entry| match entry {
+                LibEntry::Row { game_id } => Some(game_id),
+                LibEntry::Group { .. } => None,
+            })
+            .collect();
+        assert_eq!(entries.len(), 4);
+        // La plage suit l'ordre visible de la liste groupée, pas le tri global.
+        app.library_item_clicked(&entries[0], false, false);
+        app.library_item_clicked(&entries[2], false, true);
+        assert_eq!(app.lib_marked.len(), 3);
+        for id in &entries[..=2] {
+            assert!(app.lib_marked.contains(id), "{id} manquant");
+        }
+        assert!(!app.lib_marked.contains(&entries[3]));
+        // En grille (non groupée), la plage suit le tri filtré.
+        app.library.settings.view = ViewMode::Grid;
+        let grid: Vec<String> = app
+            .filtered_games()
+            .into_iter()
+            .map(|game| game.id.clone())
+            .collect();
+        app.library_item_clicked(&grid[0], false, false);
+        app.library_item_clicked(&grid[1], false, true);
+        assert_eq!(app.lib_marked.len(), 2);
+        assert!(app.lib_marked.contains(&grid[0]));
+        assert!(app.lib_marked.contains(&grid[1]));
     }
 
     #[test]

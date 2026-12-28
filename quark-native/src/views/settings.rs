@@ -1427,7 +1427,7 @@ fn card_general_css(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 {
     } else if apply {
         app.library.settings.custom_css = value;
         app.mark_dirty();
-        let _ = app.save_now();
+        app.save_background();
         app.toast(tr("toast.saved"), false);
     }
     h

@@ -74,7 +74,7 @@ fn print_help() {
          \x20   detail-beside, detail-activity, detail-notes, detail-launch, detail-log,\n\
          \x20   detail-news, detail-saves, detail-ach, detail-shots, detail-mods, detail-media,\n\
          \x20   updates, updates-loading, updates-error, proton,\n\
-         \x20   store-recomp, wrapped, palette, add, edit, edit-graphics, edit-mangohud,\n\
+         \x20   store-recomp, store-recomp-big, wrapped, palette, add, edit, edit-graphics, edit-mangohud,\n\
          \x20   edit-sync, edit-launch, edit-saves, edit-meta, edit-dll, customize, customize-images,\n\
          \x20   picker, provider-login, bigpicture\n\
          \n\
@@ -506,10 +506,10 @@ fn run_windowed(
     let mut frame_stats = FrameStats::new();
     // Cache d'images : plus d'éviction à la navigation. On ne rend la mémoire
     // que sous pression (RSS > seuil) ou après une longue inactivité.
-    const RSS_SHRINK_THRESHOLD: u64 = 220 * 1024 * 1024;
-    const IDLE_SHRINK_DELAY: Duration = Duration::from_secs(20);
-    const MEMORY_CHECK_INTERVAL: Duration = Duration::from_secs(5);
-    const SHRINK_COOLDOWN: Duration = Duration::from_secs(10);
+    const RSS_SHRINK_THRESHOLD: u64 = 160 * 1024 * 1024;
+    const IDLE_SHRINK_DELAY: Duration = Duration::from_secs(8);
+    const MEMORY_CHECK_INTERVAL: Duration = Duration::from_secs(2);
+    const SHRINK_COOLDOWN: Duration = Duration::from_secs(5);
     let mut last_activity = Instant::now();
     let mut last_memory_check: Option<Instant> = None;
     let mut last_shrink_at: Option<Instant> = None;
@@ -1344,6 +1344,12 @@ fn run_render(view: &str, output: &str, width: u32, height: u32) -> Result<(), S
             app.recomp_loaded = true;
             app.recomp = Some(Ok(crate::fixtures::demo_recomp()));
         }
+        "store-recomp-big" => {
+            app.navigate(View::Store);
+            app.store_tab = app::StoreTab::Recomp;
+            app.recomp_loaded = true;
+            app.recomp = Some(Ok(crate::fixtures::demo_recomp_many(420)));
+        }
         "provider-login" => {
             app.navigate(View::Settings);
             app.set_settings_tab(SettingsTab::Stores);
@@ -1484,13 +1490,17 @@ fn run_render(view: &str, output: &str, width: u32, height: u32) -> Result<(), S
         }
         std::thread::sleep(Duration::from_millis(5));
     }
+    let draw_start = Instant::now();
     let _ = views::draw(&mut ui, &mut app, width, height);
+    let draw_ms = draw_start.elapsed().as_secs_f64() * 1000.0;
 
     let path = std::path::Path::new(output);
     ui.canvas
         .save_png(path)
         .map_err(|error| format!("écriture de {output} : {error}"))?;
-    println!("Capture écrite : {output} ({width}×{height}, vue {view})");
+    println!(
+        "Capture écrite : {output} ({width}×{height}, vue {view}, rendu {draw_ms:.1} ms)"
+    );
     Ok(())
 }
 
