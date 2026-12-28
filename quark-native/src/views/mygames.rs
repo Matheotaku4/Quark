@@ -460,56 +460,19 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
     // -----------------------------------------------------------------------
     // Filtres, tri et décompte
     // -----------------------------------------------------------------------
-    let query = crate::app::normalize_search(app.mygames_query.trim());
-    let mask = app.mygames_providers;
-    let mut records: Vec<ProviderGame> = app
-        .library
-        .provider_library
-        .games
+    // Liste filtrée et triée mémorisée par l'application : seuls les jeux de
+    // la page visible sont clonés ici (24 par défaut au lieu des 793 jeux).
+    let order = app.mygames_order();
+    let total = order.len();
+    let shown = app.mygames_shown.min(total);
+    let visible: Vec<ProviderGame> = order[..shown]
         .iter()
-        .filter(|record| provider_matches(record.key.provider, mask))
-        .filter(|record| match app.mygames_filter {
-            MyGamesFilter::All => true,
-            MyGamesFilter::Installed => record.install_state == InstallState::Installed,
-            MyGamesFilter::Missing => record.install_state != InstallState::Installed,
-        })
-        .filter(|record| {
-            if query.is_empty() {
-                return true;
-            }
-            let hay = crate::app::normalize_search(&format!(
-                "{} {} {}",
-                record.title,
-                backend_provider_label(record.key.provider),
-                record.key.product_id
-            ));
-            hay.contains(&query)
-        })
+        .filter_map(|&index| app.library.provider_library.games.get(index))
         .cloned()
         .collect();
-    match app.mygames_sort {
-        MyGamesSort::Title => records.sort_by(compare_titles),
-        MyGamesSort::Installed => records.sort_by(|a, b| {
-            let a_installed = a.install_state == InstallState::Installed;
-            let b_installed = b.install_state == InstallState::Installed;
-            b_installed
-                .cmp(&a_installed)
-                .then_with(|| compare_titles(a, b))
-        }),
-        MyGamesSort::Synced => records.sort_by(|a, b| {
-            b.last_synced
-                .unwrap_or(0)
-                .cmp(&a.last_synced.unwrap_or(0))
-                .then_with(|| compare_titles(a, b))
-        }),
-    }
-
-    let total = records.len();
-    let shown = app.mygames_shown.min(total);
-    let visible = &records[..shown];
     let has_more = total > shown;
     if !visible.is_empty() {
-        app.ensure_mygames_covers(visible);
+        app.ensure_mygames_covers(&visible);
     }
 
     let count_y = tool_y + tool_h + 10.0;
@@ -530,7 +493,7 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
     );
 
     let mut action: Option<RowAction> = None;
-    if records.is_empty() {
+    if visible.is_empty() {
         let message = if all_games_empty {
             tr("pv.empty")
         } else {
@@ -1414,23 +1377,6 @@ fn grid_tile_w(width: f32, cols: usize, gap: f32) -> f32 {
     ((width - gap * (cols as f32 - 1.0)) / cols as f32).max(120.0)
 }
 
-fn provider_bit(provider: Provider) -> u8 {
-    match provider {
-        Provider::Epic => 1,
-        Provider::Gog => 2,
-        Provider::Itch => 4,
-        Provider::Steam => 0,
-    }
-}
-
-fn provider_matches(provider: Provider, mask: u8) -> bool {
-    if mask == 0 {
-        return true;
-    }
-    let bit = provider_bit(provider);
-    bit != 0 && mask & bit != 0
-}
-
 fn provider_accent(theme: &Theme, provider: Provider) -> Color {
     match provider {
         Provider::Steam => theme.accent,
@@ -1442,9 +1388,4 @@ fn provider_accent(theme: &Theme, provider: Provider) -> Color {
 
 fn backend_provider_label(provider: Provider) -> &'static str {
     crate::backend::provider_label(provider)
-}
-
-fn compare_titles(a: &ProviderGame, b: &ProviderGame) -> std::cmp::Ordering {
-    crate::app::locale_compare(&a.title, &b.title)
-        .then_with(|| a.key.product_id.cmp(&b.key.product_id))
 }

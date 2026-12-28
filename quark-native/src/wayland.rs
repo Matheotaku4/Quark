@@ -1251,7 +1251,7 @@ fn dirty_rect(previous: &[u8], current: &[u8], width: usize, height: usize) -> O
     let mut min_y = height;
     let mut max_x = 0usize;
     let mut max_y = 0usize;
-    let mut changed = false;
+    let remainder_pixel = width % 2 == 1;
     for y in 0..height {
         let row = y * stride;
         let old_row = &previous[row..row + stride];
@@ -1259,29 +1259,54 @@ fn dirty_rect(previous: &[u8], current: &[u8], width: usize, height: usize) -> O
         if old_row == new_row {
             continue;
         }
-        // Comparaison par pixels de 4 octets sur cette ligne modifiée.
-        let old_pixels = old_row.as_chunks::<4>().0;
-        let new_pixels = new_row.as_chunks::<4>().0;
-        let mut first = None;
-        let mut last = 0usize;
-        for (x, (old_pixel, new_pixel)) in old_pixels.iter().zip(new_pixels.iter()).enumerate() {
-            if old_pixel != new_pixel {
-                if first.is_none() {
-                    first = Some(x);
-                }
-                last = x;
-            }
+        // Comparaison par mots de 64 bits (deux pixels BGRX) : on trouve le
+        // premier et le dernier mot modifiés sans parcourir toute la ligne
+        // quand la modification est localisée.
+        let old_words = old_row.as_chunks::<8>().0;
+        let new_words = new_row.as_chunks::<8>().0;
+        let word_count = old_words.len();
+        let mut lo = 0usize;
+        while lo < word_count && old_words[lo] == new_words[lo] {
+            lo += 1;
         }
-        let Some(first) = first else {
-            continue;
+        let remainder_differs = remainder_pixel && {
+            let offset = word_count * 8;
+            old_row[offset..offset + 4] != new_row[offset..offset + 4]
         };
-        changed = true;
+        let first = if lo < word_count {
+            let old_word = &old_words[lo];
+            let new_word = &new_words[lo];
+            if old_word[..4] != new_word[..4] {
+                lo * 2
+            } else {
+                lo * 2 + 1
+            }
+        } else {
+            // Seul le pixel final (largeur impaire) diffère.
+            width - 1
+        };
+        let last = if remainder_differs {
+            width - 1
+        } else {
+            let mut hi = word_count;
+            while hi > 0 && old_words[hi - 1] == new_words[hi - 1] {
+                hi -= 1;
+            }
+            let index = hi - 1;
+            let old_word = &old_words[index];
+            let new_word = &new_words[index];
+            if old_word[4..8] != new_word[4..8] {
+                index * 2 + 1
+            } else {
+                index * 2
+            }
+        };
         min_x = min_x.min(first);
         max_x = max_x.max(last);
         min_y = min_y.min(y);
         max_y = max_y.max(y);
     }
-    if !changed {
+    if min_y >= height {
         return None;
     }
     Some((
@@ -2163,6 +2188,35 @@ mod tests {
                 .count();
             assert!(opaque > 12, "curseur {cursor:?} trop vide ({opaque})");
         }
+    }
+
+    #[test]
+    fn la_region_abimee_englobe_les_pixels_modifies() {
+        let (width, height) = (4usize, 3usize);
+        let base = vec![7u8; width * height * 4];
+        assert_eq!(dirty_rect(&base, &base, width, height), None);
+        let mut changed = base.clone();
+        let pixel = |x: usize, y: usize| (y * width + x) * 4;
+        changed[pixel(1, 1)] = 9;
+        changed[pixel(2, 2)] = 9;
+        assert_eq!(dirty_rect(&base, &changed, width, height), Some((1, 1, 2, 2)));
+        // Largeur impaire : le dernier pixel hors des mots de 64 bits.
+        let (odd_w, odd_h) = (5usize, 2usize);
+        let odd_base = vec![3u8; odd_w * odd_h * 4];
+        let mut odd_changed = odd_base.clone();
+        odd_changed[(odd_w - 1) * 4 + 3] = 4;
+        assert_eq!(
+            dirty_rect(&odd_base, &odd_changed, odd_w, odd_h),
+            Some((odd_w as i32 - 1, 0, 1, 1))
+        );
+        odd_changed[3] = 4;
+        odd_changed[(odd_w - 1) * 4 + 3] = 3;
+        assert_eq!(
+            dirty_rect(&odd_base, &odd_changed, odd_w, odd_h),
+            Some((0, 0, 1, 1))
+        );
+        // Tailles incohérentes : toute l'image est abîmée.
+        assert_eq!(dirty_rect(&base, &base[..base.len() - 4], width, height), Some((0, 0, width as i32, height as i32)));
     }
 
     #[test]

@@ -104,16 +104,31 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
         app.scroll_detail = 0.0;
         app.scroll_detail_aside = 0.0;
     }
+    // Seuls les contenus utiles à l'onglet courant sont recopiés : les
+    // journaux, actualités et sauvegardes peuvent être volumineux et n'ont
+    // pas à être clonés à chaque image sur les autres onglets.
+    let need_checks = matches!(tab, GameTab::Overview | GameTab::Launch);
+    let need_news = matches!(tab, GameTab::News);
+    let need_backups = matches!(tab, GameTab::Launch | GameTab::Saves);
+    let need_log = matches!(tab, GameTab::Log);
     let snap = {
         let detail = app.detail.as_ref().expect("détail");
         DetailSnap {
             verifying: detail.verifying,
-            checks: detail.checks.clone(),
+            checks: if need_checks {
+                detail.checks.clone()
+            } else {
+                None
+            },
             news_loading: detail.news_loading,
-            news: detail.news.clone(),
+            news: if need_news { detail.news.clone() } else { None },
             backups_loading: detail.backups_loading,
-            backups: detail.backups.clone(),
-            log: detail.log.clone(),
+            backups: if need_backups {
+                detail.backups.clone()
+            } else {
+                None
+            },
+            log: if need_log { detail.log.clone() } else { None },
             pending_focus_notes: detail.pending_focus_notes,
         }
     };

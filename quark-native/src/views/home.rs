@@ -10,7 +10,7 @@ use crate::icons::Icon;
 use crate::images::ArtVariant;
 use crate::text::Weight;
 use crate::ui::{ButtonStyle, Ui};
-use quark::config::{Game, GameStatus};
+use quark::config::GameStatus;
 use quark::providers::model::ProviderGame;
 
 const PAD: f32 = 44.0;
@@ -39,29 +39,36 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
 
     // Carrousels : Continuer, Favoris puis À jouer. Comme Tauri, chaque rail
     // part des jeux triés par `home_sort` ; « Continuer » est retrié par date
-    // de dernière partie, Favoris et À jouer gardent l'ordre du tri.
-    let sorted_home: Vec<Game> = app
+    // de dernière partie, Favoris et À jouer gardent l'ordre du tri. Seuls
+    // les identifiants sont recopiés (pas les fiches complètes) à chaque image.
+    let sorted_home: Vec<String> = app
         .sorted_home_games()
         .into_iter()
-        .cloned()
+        .map(|game| game.id.clone())
         .collect();
-    let mut recent: Vec<Game> = sorted_home
+    let mut recent: Vec<(Option<i64>, String)> = sorted_home
         .iter()
+        .filter_map(|id| app.library.get(id))
         .filter(|game| game.last_played.is_some())
-        .cloned()
+        .map(|game| (game.last_played, game.id.clone()))
         .collect();
-    recent.sort_by_key(|game| std::cmp::Reverse(game.last_played));
-    let favorites: Vec<Game> = sorted_home
+    recent.sort_by_key(|(last_played, _)| std::cmp::Reverse(*last_played));
+    let recent: Vec<String> = recent.into_iter().map(|(_, id)| id).collect();
+    let favorites: Vec<String> = sorted_home
         .iter()
-        .filter(|game| game.favorite)
+        .filter(|id| app.library.get(id).is_some_and(|game| game.favorite))
         .cloned()
         .collect();
-    let backlog: Vec<Game> = sorted_home
+    let backlog: Vec<String> = sorted_home
         .iter()
-        .filter(|game| game.status == GameStatus::Backlog)
+        .filter(|id| {
+            app.library
+                .get(id)
+                .is_some_and(|game| game.status == GameStatus::Backlog)
+        })
         .cloned()
         .collect();
-    let rails: Vec<(&str, Vec<Game>)> = [
+    let rails: Vec<(&str, Vec<String>)> = [
         (tr("x.continue"), recent),
         (tr("x.favorites"), favorites),
         (tr("x.backlog"), backlog),
@@ -333,7 +340,11 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
         let previous_radius = ui.canvas.clip_radius();
         ui.canvas.set_clip(previous_clip.intersect(rail_rect));
         let rail_x = area.x + PAD - offset;
-        for (i, game) in games.iter().take(max_tiles).enumerate() {
+        let mut rail_clicked: Option<String> = None;
+        for (i, game_id) in games.iter().take(max_tiles).enumerate() {
+            let Some(game) = app.library.get(game_id) else {
+                continue;
+            };
             let cover = Rect::new(
                 rail_x + i as f32 * (TILE_W + TILE_GAP),
                 y,
@@ -361,11 +372,10 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
                     Color::rgb(255, 201, 77),
                 );
             }
-            let name = game.name.clone();
             ui.text_ellipsis(
                 Rect::new(cover.x + 2.0, cover.bottom() + 8.0, TILE_W - 4.0, 20.0),
                 0.0,
-                &name,
+                &game.name,
                 13.5,
                 Weight::Medium,
                 ui.theme.text,
@@ -379,12 +389,15 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
                 ui.theme.text_faint,
             );
             if ui.click_region(&format!("home.rail{rail_index}.{}", game.id), cover) {
-                app.hero_index = hero_ids
-                    .iter()
-                    .position(|id| id == &game.id)
-                    .unwrap_or(app.hero_index);
-                app.open_detail(&game.id);
+                rail_clicked = Some(game.id.clone());
             }
+        }
+        if let Some(id) = rail_clicked {
+            app.hero_index = hero_ids
+                .iter()
+                .position(|hero| hero == &id)
+                .unwrap_or(app.hero_index);
+            app.open_detail(&id);
         }
         ui.canvas.set_clip_round(previous_clip, previous_radius);
         y += rail_h - 34.0;

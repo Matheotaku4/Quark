@@ -229,15 +229,23 @@ Downloads scrolled to the Proton section instead of Tauri's Proton manager
 modal. Named launch profiles have no interface in either version; their
 config field is preserved untouched.
 
-Memory (release binary, this environment): offscreen demo render peak RSS
-(`ru_maxrss`, 1440×900, Steam demo artwork loaded, five runs per view) is
-74.1 MB for Settings, 85.6 MB for the Store, 88.6 MB for Home, 97.3 MB for a
-game detail page and 97.4 MB for the Media tab. The old Tauri app measured
+Memory (release binary, this environment, before the async image pipeline,
+kept as a baseline): offscreen demo render peak RSS (`ru_maxrss`, 1440×900,
+Steam demo artwork loaded, five runs per view) is 74.1 MB for Settings,
+85.6 MB for the Store, 88.6 MB for Home, 97.3 MB for a game detail page and
+97.4 MB for the Media tab. The old Tauri app measured
 405–413 MB idle RSS in CI (WebKitGTK included, limit 450 MB): about 310–340 MB
 less, roughly 77–81 % saved. A windowed X11 release run (demo mode, 1440×900)
-measured 74.4 MB RSS and at most 1 CPU tick over 6 s at rest (≤ 0.2 %, 3 threads). Decoded
-images are capped by an LRU cache of 64 MiB across remote and local images
-(failed local lookups are capped at 512), and My games requests covers only for
-its loaded pages (24 games per page, 16 per batch). Wayland idle CPU was not
+measured 74.4 MB RSS and at most 1 CPU tick over 6 s at rest (≤ 0.2 %,
+3 threads). Images are decoded off the UI thread by persistent worker threads
+(two local, two remote). Whole images are capped by a 32 MiB LRU cache (local
+entries capped at 256), and a cover/hero layer rendered at its display size
+is cached separately in a bounded 40 MiB LRU cache; idle periods and high RSS
+shrink both caches. My games requests covers only for its loaded pages
+(24 games per page, 16 per batch). On the demo profile with demo artwork
+(Wayland backend under Weston, 1400×900), the release build measured about
+130–146 MB RSS while active and about 115 MB after 20 s idle (eight threads,
+one malloc arena), with draw_avg around 6–10 ms; the real profile (793
+provider games, 1.1 GB artwork) was not available here to re-measure. Wayland idle CPU was not
 measured here (no compositor); buffer release events no longer force a redraw,
 except one pending frame dropped because all four buffers were busy.

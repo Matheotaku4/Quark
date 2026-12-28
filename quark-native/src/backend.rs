@@ -174,11 +174,26 @@ pub enum BackendEvent {
         installed: Vec<steamlib::SteamGame>,
         playtimes: std::collections::HashMap<u32, steamlib::SteamPlaytime>,
     },
+    /// Import Steam manuel (synchronisation de « Mes jeux » ou bouton des
+    /// réglages) : les manifestes sont lus hors du fil d'interface, la fusion
+    /// se fait à la réception. `report` vrai pour le résumé des réglages.
+    SteamManualImport {
+        result: Result<
+            (
+                Vec<steamlib::SteamGame>,
+                std::collections::HashMap<u32, steamlib::SteamPlaytime>,
+            ),
+            String,
+        >,
+        report: bool,
+    },
     /// Mises à jour Proton automatiques terminées (libellé, erreur).
     ProtonAutoUpdated {
         updated: Vec<String>,
         failed: Vec<(String, String)>,
     },
+    /// Sauvegarde asynchrone de la configuration impossible.
+    SaveFailed(String),
     Pad {
         action: gamepad::PadAction,
         pressed: bool,
@@ -483,6 +498,19 @@ impl Jobs {
         });
     }
 
+    /// Lit les manifestes Steam installés en arrière-plan pour un import
+    /// manuel déclenché depuis l'interface (synchronisation « Mes jeux » avec
+    /// `report` faux, bouton des réglages avec `report` vrai).
+    pub fn steam_import_manual(&self, report: bool) {
+        if self.demo {
+            return;
+        }
+        self.spawn(move |jobs| {
+            let result = steamlib::installed().map(|installed| (installed, steamlib::playtimes()));
+            jobs.send(BackendEvent::SteamManualImport { result, report });
+        });
+    }
+
     /// Import Steam périodique : premier relevé après 20 s, puis toutes les
     /// dix minutes. Seuls les manifestes locaux sont lus.
     pub fn steam_auto_import(&self) {
@@ -631,16 +659,19 @@ impl Jobs {
     // -----------------------------------------------------------------------
 
     /// Synchronise une boutique à partir de l'état courant de la bibliothèque.
-    pub fn provider_sync_with(
+    /// Un même instantané de la bibliothèque de boutiques sert à plusieurs
+    /// synchronisations sans être recloné pour chacune.
+    pub fn provider_sync_shared(
         &self,
         provider: Provider,
-        existing: Vec<ProviderGame>,
+        existing: Arc<Vec<ProviderGame>>,
         credentials: credentials::Credentials,
     ) {
         self.spawn(move |jobs| {
             let own: Vec<ProviderGame> = existing
-                .into_iter()
+                .iter()
                 .filter(|game| game.key.provider == provider)
+                .cloned()
                 .collect();
             let result = sync_provider(provider, &own, &credentials);
             jobs.send(BackendEvent::ProviderSynced { provider, result });
@@ -1805,16 +1836,6 @@ impl SteamImportReport {
     pub fn changed(&self) -> bool {
         self.added + self.updated > 0 || self.ignored_changed
     }
-}
-
-/// Importe les jeux Steam installés dans la bibliothèque Quark et dans
-/// « Mes jeux », à partir des manifestes locaux uniquement.
-pub fn import_steam_installed(library: &mut Library) -> Result<SteamImportReport, String> {
-    let installed = steamlib::installed()?;
-    let playtimes = steamlib::playtimes();
-    Ok(import_steam_installed_with(
-        library, &installed, &playtimes, false,
-    ))
 }
 
 /// Fusionne dans la bibliothèque un relevé Steam déjà lu (voir

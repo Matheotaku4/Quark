@@ -1,18 +1,21 @@
 //! Cache d'images local et distant, et illustrations de secours.
 //!
-//! Les jaquettes et bannières sont décodées avec `image`, puis dessinées par
-//! le rastériseur de Quark. Les images distantes (boutique Steam, couvertures
-//! de boutiques) sont téléchargées dans un thread et mises en cache sur le
-//! disque. En l'absence d'image, une illustration procédurale est dessinée :
-//! dégradé teinté par le titre, anneaux et monogramme.
+//! Les jaquettes et bannières sont décodées hors du fil d'interface, à la
+//! taille d'affichage (couche prête à recopier), puis mises en cache. Les
+//! images complètes (logos, aperçus) sont décodées dans un autre cache LRU.
+//! Les images distantes (boutique Steam, couvertures de boutiques) sont
+//! téléchargées par des fils dédiés et mises en cache sur le disque. En
+//! l'absence d'image, une illustration procédurale est dessinée : dégradé
+//! teinté par le titre, anneaux et monogramme.
 
 use crate::gfx::{Canvas, Color, Rect};
 use crate::text::{TextEngine, Weight};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::thread;
 use std::time::{Duration, Instant};
 use tiny_skia::Pixmap;
 
@@ -20,12 +23,29 @@ pub type Waker = Arc<dyn Fn() + Send + Sync>;
 
 const MAX_IMAGE_DIMENSION: u32 = 1100;
 const MAX_REMOTE_BYTES: usize = 12 * 1024 * 1024;
-/// Budget mémoire des images décodées (distantes et locales).
+/// Budget mémoire des images décodées en entier (logos, aperçus).
 const MAX_DECODED_BYTES: usize = 32 * 1024 * 1024;
 /// Au-delà, les entrées locales en échec les plus anciennes sont oubliées.
 const MAX_LOCAL_ENTRIES: usize = 256;
-/// Intervalle minimal entre deux retours de mémoire au système (glibc).
-const TRIM_INTERVAL: Duration = Duration::from_millis(750);
+/// Budget des couches rasterisées à la taille d'affichage (jaquettes, héros,
+/// replis procéduraux). C'est le cache principal : une vignette ne garde que
+/// ses pixels visibles, pas l'image source complète.
+const MAX_RENDERED_BYTES: usize = 40 * 1024 * 1024;
+const MAX_RENDERED_ENTRIES: usize = 256;
+/// Nombre de fils de décodage : deux pour les fichiers locaux, deux pour les
+/// images distantes (réseau puis décodage), pour ne jamais bloquer
+/// l'interface ni sérialiser les téléchargements derrière le disque.
+const LOCAL_WORKERS: usize = 2;
+const REMOTE_WORKERS: usize = 2;
+/// Au-delà, les échecs les plus anciens sont oubliés pour retenter plus tard.
+const MAX_FAILED_SOURCES: usize = 1024;
+
+/// Plafond de tâches de décodage en attente : un redimensionnement continu
+/// (nouvelle taille à chaque image) ne peut pas accumuler une file sans fin.
+const MAX_PENDING_DECODES: usize = 32;
+/// Dimensions maximales d'une source décodée pour une couche ; au-delà, le
+/// repli procédural est gardé (protection contre les images démesurées).
+const MAX_LAYER_SOURCE_DIMENSION: u32 = 8192;
 
 /// Compteurs de décodage (diagnostic `QUARK_FRAME_STATS=1` et tests de cache).
 static DECODE_COUNT: AtomicU64 = AtomicU64::new(0);
@@ -46,6 +66,20 @@ pub enum ArtVariant {
     Tile,
 }
 
+/// Clé d'une couche : source préfixée (`src:` ou `fb:`), variante, taille et
+/// rayon des coins (quantifié au seizième de pixel).
+type LayerKey = (String, ArtVariant, u32, u32, u32);
+
+/// Rayon de coins quantifié pour la clé de couche : deux rayons proches
+/// partagent le même rendu, deux rayons différents ne se mélangent jamais.
+fn radius_key(radius: f32) -> u32 {
+    if radius <= 0.01 || !radius.is_finite() {
+        0
+    } else {
+        (radius.clamp(0.0, 4096.0) * 16.0).round() as u32
+    }
+}
+
 /// Cache d'illustrations déjà rasterisées à la taille d'affichage (jaquettes,
 /// vignettes, héros) : un décor ou une image redimensionnée n'est calculé
 /// qu'une fois, puis recopié par pixel à chaque image.
@@ -54,9 +88,6 @@ struct RenderedEntry {
     bytes: usize,
     used: u64,
 }
-
-const MAX_RENDERED_BYTES: usize = 48 * 1024 * 1024;
-const MAX_RENDERED_ENTRIES: usize = 96;
 
 enum Entry {
     Loading,
@@ -70,15 +101,38 @@ struct LocalEntry {
     used: u64,
 }
 
+/// Travail confié à un fil d'images.
+enum DecodeTask {
+    /// Décoder la source et produire directement la couche à la taille `w×h`
+    /// (recadrage « cover », coins arrondis), sans garder l'image complète.
+    Layer {
+        key: LayerKey,
+        source: String,
+        width: u32,
+        height: u32,
+        radius: f32,
+    },
+    /// Décoder l'image entière pour `image_for` (logo, aperçu).
+    Decoded { source: String },
+}
+
+/// Résultat renvoyé par un fil d'images au fil d'interface.
+enum DecodeResult {
+    Layer {
+        key: LayerKey,
+        result: Result<Pixmap, String>,
+    },
+    Decoded {
+        source: String,
+        remote: bool,
+        result: Result<Arc<Pixmap>, String>,
+    },
+}
+
 fn pixmap_bytes(pixmap: &Pixmap) -> usize {
     (pixmap.width() as usize)
         .saturating_mul(pixmap.height() as usize)
         .saturating_mul(4)
-}
-
-struct Download {
-    key: String,
-    result: Result<Arc<Pixmap>, String>,
 }
 
 fn fnv1a(text: &str) -> u64 {
@@ -134,6 +188,75 @@ fn decode_image(bytes: &[u8]) -> Result<Arc<Pixmap>, String> {
     Ok(Arc::new(pixmap))
 }
 
+/// Décode une image et la rasterise directement à la taille d'affichage
+/// `width×height` (recadrage centré « cover », coins arrondis éventuels).
+/// Le résultat est prémultiplié, prêt pour `Canvas::draw_layer`.
+fn decode_layer_from_bytes(
+    bytes: &[u8],
+    width: u32,
+    height: u32,
+    radius: f32,
+) -> Result<Pixmap, String> {
+    let started = Instant::now();
+    DECODE_COUNT.fetch_add(1, Ordering::Relaxed);
+    if width == 0 || height == 0 {
+        return Err("dimensions d'image invalides".to_string());
+    }
+    // Lit d'abord les dimensions : une image démesurée est refusée avant
+    // d'allouer son décodage complet (deux workers peuvent tourner ensemble).
+    let reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|error| error.to_string())?;
+    let (iw, ih) = reader.into_dimensions().map_err(|error| error.to_string())?;
+    if iw == 0
+        || ih == 0
+        || iw > MAX_LAYER_SOURCE_DIMENSION
+        || ih > MAX_LAYER_SOURCE_DIMENSION
+    {
+        return Err("image trop grande".to_string());
+    }
+    let decoded = image::load_from_memory(bytes).map_err(|error| error.to_string())?;
+    let rgba = decoded.to_rgba8();
+    let target_aspect = width as f32 / height as f32;
+    let source_aspect = iw as f32 / ih as f32;
+    let (crop_w, crop_h) = if source_aspect > target_aspect {
+        let crop_w = ((ih as f32 * target_aspect).round() as u32).clamp(1, iw);
+        (crop_w, ih)
+    } else {
+        let crop_h = ((iw as f32 / target_aspect).round() as u32).clamp(1, ih);
+        (iw, crop_h)
+    };
+    let crop_x = (iw - crop_w) / 2;
+    let crop_y = (ih - crop_h) / 2;
+    let cropped = if crop_x == 0 && crop_y == 0 && crop_w == iw && crop_h == ih {
+        // Recadrage inutile : ne recopie pas l'image entière.
+        rgba
+    } else {
+        image::imageops::crop_imm(&rgba, crop_x, crop_y, crop_w, crop_h).to_image()
+    };
+    let resized = if crop_w == width && crop_h == height {
+        cropped
+    } else {
+        image::imageops::resize(&cropped, width, height, image::imageops::FilterType::Triangle)
+    };
+    let pixmap = premultiply(resized).ok_or_else(|| "dimensions d'image invalides".to_string())?;
+    let pixmap = if radius > 0.01 {
+        let mut canvas =
+            Canvas::new(width, height).ok_or_else(|| "dimensions d'image invalides".to_string())?;
+        canvas.draw_image(
+            Rect::new(0.0, 0.0, width as f32, height as f32),
+            &pixmap,
+            radius,
+            1.0,
+        );
+        canvas.into_pixmap()
+    } else {
+        pixmap
+    };
+    DECODE_NANOS.fetch_add(started.elapsed().as_nanos() as u64, Ordering::Relaxed);
+    Ok(pixmap)
+}
+
 /// Nombre total de décodages d'images depuis le démarrage et temps cumulé
 /// passé à décoder (nanosecondes).
 pub fn decode_stats() -> (u64, u64) {
@@ -143,7 +266,22 @@ pub fn decode_stats() -> (u64, u64) {
     )
 }
 
-fn download_remote(client: &reqwest::blocking::Client, key: &str) -> Result<Arc<Pixmap>, String> {
+type HttpClient = reqwest::blocking::Client;
+
+fn build_client() -> Option<HttpClient> {
+    HttpClient::builder()
+        .timeout(Duration::from_secs(18))
+        .user_agent(format!("Quark/{} (native)", env!("CARGO_PKG_VERSION")))
+        .build()
+        .ok()
+}
+
+/// Télécharge les octets d'une image distante et les écrit dans le cache
+/// disque (lecture silencieuse des erreurs d'écriture).
+fn download_bytes(client: &Option<HttpClient>, key: &str) -> Result<Vec<u8>, String> {
+    let client = client
+        .as_ref()
+        .ok_or_else(|| "client HTTP indisponible".to_string())?;
     let response = client.get(key).send().map_err(|error| error.to_string())?;
     if !response.status().is_success() {
         return Err(format!("HTTP {}", response.status().as_u16()));
@@ -153,60 +291,189 @@ fn download_remote(client: &reqwest::blocking::Client, key: &str) -> Result<Arc<
     {
         return Err("image trop volumineuse".to_string());
     }
-    let bytes = response.bytes().map_err(|error| error.to_string())?;
+    let bytes = response.bytes().map_err(|error| error.to_string())?.to_vec();
     if bytes.len() > MAX_REMOTE_BYTES {
         return Err("image trop volumineuse".to_string());
     }
-    let pixmap = decode_image(&bytes)?;
     let path = cached_file(key);
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
     let _ = std::fs::write(&path, &bytes);
-    Ok(pixmap)
+    Ok(bytes)
+}
+
+fn remote_layer(
+    client: &Option<HttpClient>,
+    source: &str,
+    width: u32,
+    height: u32,
+    radius: f32,
+) -> Result<Pixmap, String> {
+    let path = cached_file(source);
+    if path.is_file()
+        && let Ok(bytes) = std::fs::read(&path)
+    {
+        match decode_layer_from_bytes(&bytes, width, height, radius) {
+            Ok(pixmap) => return Ok(pixmap),
+            Err(_) => {
+                // Cache disque corrompu ou illisible : on retire puis on
+                // retélécharge.
+                let _ = std::fs::remove_file(&path);
+            }
+        }
+    }
+    let bytes = download_bytes(client, source)?;
+    decode_layer_from_bytes(&bytes, width, height, radius)
+}
+
+fn remote_decoded(
+    client: &Option<HttpClient>,
+    source: &str,
+) -> Result<Arc<Pixmap>, String> {
+    let path = cached_file(source);
+    if path.is_file()
+        && let Ok(bytes) = std::fs::read(&path)
+    {
+        match decode_image(&bytes) {
+            Ok(pixmap) => return Ok(pixmap),
+            Err(_) => {
+                let _ = std::fs::remove_file(&path);
+            }
+        }
+    }
+    let bytes = download_bytes(client, source)?;
+    decode_image(&bytes)
+}
+
+fn local_bytes(source: &str) -> Result<Vec<u8>, String> {
+    let expanded = quark::config::expand_tilde(source);
+    std::fs::read(expanded).map_err(|error| error.to_string())
+}
+
+fn run_task(task: DecodeTask, remote: bool, client: &Option<HttpClient>) -> DecodeResult {
+    match task {
+        DecodeTask::Layer {
+            key,
+            source,
+            width,
+            height,
+            radius,
+        } => {
+            let result = if remote {
+                remote_layer(client, &source, width, height, radius)
+            } else {
+                local_bytes(&source)
+                    .and_then(|bytes| decode_layer_from_bytes(&bytes, width, height, radius))
+            };
+            DecodeResult::Layer { key, result }
+        }
+        DecodeTask::Decoded { source } => {
+            let result = if remote {
+                remote_decoded(client, &source)
+            } else {
+                local_bytes(&source).and_then(|bytes| decode_image(&bytes))
+            };
+            DecodeResult::Decoded {
+                source,
+                remote,
+                result,
+            }
+        }
+    }
+}
+
+fn spawn_worker(
+    rx: Receiver<DecodeTask>,
+    result_tx: Sender<DecodeResult>,
+    wake: Option<Waker>,
+    remote: bool,
+) {
+    let _ = thread::Builder::new()
+        .name(
+            if remote {
+                "quark-img-remote"
+            } else {
+                "quark-img-local"
+            }
+            .to_string(),
+        )
+        .spawn(move || {
+            let client = if remote { build_client() } else { None };
+            while let Ok(task) = rx.recv() {
+                let result = run_task(task, remote, &client);
+                if result_tx.send(result).is_err() {
+                    break;
+                }
+                if let Some(wake) = &wake {
+                    wake();
+                }
+            }
+        });
+}
+
+fn spawn_workers(
+    wake: &Option<Waker>,
+    result_tx: &Sender<DecodeResult>,
+    count: usize,
+    remote: bool,
+) -> Vec<Sender<DecodeTask>> {
+    let mut senders = Vec::with_capacity(count);
+    for _ in 0..count {
+        let (tx, rx) = channel();
+        senders.push(tx);
+        spawn_worker(rx, result_tx.clone(), wake.clone(), remote);
+    }
+    senders
 }
 
 pub struct Images {
     entries: HashMap<String, Entry>,
-    sender: Sender<Download>,
-    receiver: Receiver<Download>,
-    wake: Option<Waker>,
-    client: Option<reqwest::blocking::Client>,
     local_cache: HashMap<String, LocalEntry>,
-    rendered: HashMap<(String, ArtVariant, u32, u32), RenderedEntry>,
+    rendered: HashMap<LayerKey, RenderedEntry>,
     rendered_bytes: usize,
     decoded_bytes: usize,
     tick: u64,
-    last_trim: Option<Instant>,
+    local_workers: Vec<Sender<DecodeTask>>,
+    remote_workers: Vec<Sender<DecodeTask>>,
+    next_local: usize,
+    next_remote: usize,
+    result_rx: Receiver<DecodeResult>,
+    pending_layers: HashSet<LayerKey>,
+    pending_local: HashSet<String>,
+    in_flight: usize,
+    failed_sources: HashSet<String>,
 }
 
 impl Images {
     pub fn new(wake: Option<Waker>) -> Self {
-        let (sender, receiver) = channel();
-        let client = reqwest::blocking::Client::builder()
-            .timeout(std::time::Duration::from_secs(18))
-            .user_agent(format!("Quark/{} (native)", env!("CARGO_PKG_VERSION")))
-            .build()
-            .ok();
+        let (result_tx, result_rx) = channel();
+        let local_workers = spawn_workers(&wake, &result_tx, LOCAL_WORKERS, false);
+        let remote_workers = spawn_workers(&wake, &result_tx, REMOTE_WORKERS, true);
+        drop(result_tx);
         Self {
             entries: HashMap::new(),
-            sender,
-            receiver,
-            wake,
-            client,
             local_cache: HashMap::new(),
             rendered: HashMap::new(),
             rendered_bytes: 0,
             decoded_bytes: 0,
             tick: 0,
-            last_trim: None,
+            local_workers,
+            remote_workers,
+            next_local: 0,
+            next_remote: 0,
+            result_rx,
+            pending_layers: HashSet::new(),
+            pending_local: HashSet::new(),
+            in_flight: 0,
+            failed_sources: HashSet::new(),
         }
     }
 
     /// Couche rasterisée en cache pour une illustration à la taille `rect`.
     fn rendered_layer(
         &mut self,
-        key: (String, ArtVariant, u32, u32),
+        key: LayerKey,
         render: impl FnOnce(&mut Canvas, Rect),
     ) -> Arc<Pixmap> {
         let tick = self.next_tick();
@@ -214,7 +481,7 @@ impl Images {
             entry.used = tick;
             return entry.pixmap.clone();
         }
-        let (_, _, w, h) = key;
+        let (_, _, w, h, _) = key;
         let mut canvas = match Canvas::new(w, h) {
             Some(canvas) => canvas,
             None => {
@@ -234,23 +501,7 @@ impl Images {
                 used: tick,
             },
         );
-        while self.rendered_bytes > MAX_RENDERED_BYTES || self.rendered.len() > MAX_RENDERED_ENTRIES
-        {
-            let victim = self
-                .rendered
-                .iter()
-                .filter(|(_, entry)| !Arc::ptr_eq(&entry.pixmap, &pixmap))
-                .min_by_key(|(_, entry)| entry.used)
-                .map(|(key, _)| key.clone());
-            match victim {
-                Some(key) => {
-                    if let Some(entry) = self.rendered.remove(&key) {
-                        self.rendered_bytes = self.rendered_bytes.saturating_sub(entry.bytes);
-                    }
-                }
-                None => break,
-            }
-        }
+        self.evict_rendered(Some(&pixmap));
         pixmap
     }
 
@@ -259,54 +510,152 @@ impl Images {
         self.tick
     }
 
-    /// Applique les téléchargements terminés. Appelé à chaque image.
-    pub fn poll(&mut self) {
-        let mut changed = false;
-        while let Ok(download) = self.receiver.try_recv() {
-            let tick = self.next_tick();
-            if let Some(Entry::Ready { pixmap, .. }) = self.entries.remove(&download.key) {
-                self.decoded_bytes = self.decoded_bytes.saturating_sub(pixmap_bytes(&pixmap));
-            }
-            match download.result {
-                Ok(pixmap) => {
-                    self.decoded_bytes = self.decoded_bytes.saturating_add(pixmap_bytes(&pixmap));
-                    self.entries
-                        .insert(download.key, Entry::Ready { pixmap, used: tick });
-                }
-                Err(_) => {
-                    self.entries.insert(download.key, Entry::Failed);
-                }
-            }
-            changed = true;
+    fn queue_local(&mut self, task: DecodeTask) -> bool {
+        if self.local_workers.is_empty() {
+            return false;
         }
-        if changed {
-            self.evict();
+        let index = self.next_local % self.local_workers.len();
+        self.next_local = self.next_local.wrapping_add(1);
+        if self.local_workers[index].send(task).is_ok() {
+            self.in_flight += 1;
+            true
+        } else {
+            false
         }
     }
 
-    /// Charge une image locale de façon synchrone (petite, déjà sur le disque).
+    fn queue_remote(&mut self, task: DecodeTask) -> bool {
+        if self.remote_workers.is_empty() {
+            return false;
+        }
+        let index = self.next_remote % self.remote_workers.len();
+        self.next_remote = self.next_remote.wrapping_add(1);
+        if self.remote_workers[index].send(task).is_ok() {
+            self.in_flight += 1;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Applique les décodages et téléchargements terminés. Appelé à chaque
+    /// image.
+    pub fn poll(&mut self) {
+        while let Ok(result) = self.result_rx.try_recv() {
+            self.in_flight = self.in_flight.saturating_sub(1);
+            match result {
+                DecodeResult::Layer { key, result } => {
+                    self.pending_layers.remove(&key);
+                    match result {
+                        Ok(pixmap) => {
+                            let bytes = pixmap_bytes(&pixmap);
+                            let tick = self.next_tick();
+                            let pixmap = Arc::new(pixmap);
+                            if let Some(old) = self.rendered.insert(
+                                key,
+                                RenderedEntry {
+                                    pixmap: pixmap.clone(),
+                                    bytes,
+                                    used: tick,
+                                },
+                            ) {
+                                self.rendered_bytes =
+                                    self.rendered_bytes.saturating_sub(old.bytes);
+                            }
+                            self.rendered_bytes = self.rendered_bytes.saturating_add(bytes);
+                            self.evict_rendered(Some(&pixmap));
+                        }
+                        Err(_) => {
+                            // La source est marquée en échec pour ne pas la
+                            // redemander à chaque image : le repli procédural
+                            // reste affiché.
+                            let source = key
+                                .0
+                                .strip_prefix("src:")
+                                .unwrap_or(&key.0)
+                                .to_string();
+                            if self.failed_sources.len() >= MAX_FAILED_SOURCES {
+                                self.failed_sources.clear();
+                            }
+                            self.failed_sources.insert(source);
+                        }
+                    }
+                }
+                DecodeResult::Decoded {
+                    source,
+                    remote,
+                    result,
+                } => {
+                    let tick = self.next_tick();
+                    if remote {
+                        if let Some(Entry::Ready { pixmap, .. }) = self.entries.remove(&source) {
+                            self.decoded_bytes = self
+                                .decoded_bytes
+                                .saturating_sub(pixmap_bytes(&pixmap));
+                        }
+                        match result {
+                            Ok(pixmap) => {
+                                self.decoded_bytes =
+                                    self.decoded_bytes.saturating_add(pixmap_bytes(&pixmap));
+                                self.entries.insert(
+                                    source,
+                                    Entry::Ready {
+                                        pixmap,
+                                        used: tick,
+                                    },
+                                );
+                            }
+                            Err(_) => {
+                                self.entries.insert(source, Entry::Failed);
+                            }
+                        }
+                    } else {
+                        self.pending_local.remove(&source);
+                        let bytes = result.as_ref().map(|pixmap| pixmap_bytes(pixmap)).unwrap_or(0);
+                        self.decoded_bytes = self.decoded_bytes.saturating_add(bytes);
+                        self.local_cache.insert(
+                            source,
+                            LocalEntry {
+                                pixmap: result.ok(),
+                                bytes,
+                                used: tick,
+                            },
+                        );
+                    }
+                    self.evict();
+                }
+            }
+        }
+        // Pas de malloc_trim ici : un trim global sur le fil d'interface
+        // fige l'image plusieurs dizaines de millisecondes. Les grands
+        // tampons sont des mmap rendus à la libération (M_MMAP_THRESHOLD) et
+        // le trim est fait au repos ou sous pression mémoire.
+    }
+
+    /// Demande le décodage complet d'une source locale (asynchrone).
     fn local(&mut self, path: &str) -> Option<Arc<Pixmap>> {
         let tick = self.next_tick();
         if let Some(entry) = self.local_cache.get_mut(path) {
             entry.used = tick;
             return entry.pixmap.clone();
         }
-        let expanded = quark::config::expand_tilde(path);
-        let result = std::fs::read(expanded)
-            .ok()
-            .and_then(|bytes| decode_image(&bytes).ok());
-        let bytes = result.as_deref().map(pixmap_bytes).unwrap_or(0);
-        self.decoded_bytes = self.decoded_bytes.saturating_add(bytes);
-        self.local_cache.insert(
-            path.to_string(),
-            LocalEntry {
-                pixmap: result.clone(),
-                bytes,
-                used: tick,
-            },
-        );
-        self.evict();
-        result
+        if self.pending_local.insert(path.to_string()) {
+            let sent = self.queue_local(DecodeTask::Decoded {
+                source: path.to_string(),
+            });
+            if !sent {
+                self.pending_local.remove(path);
+                self.local_cache.insert(
+                    path.to_string(),
+                    LocalEntry {
+                        pixmap: None,
+                        bytes: 0,
+                        used: tick,
+                    },
+                );
+            }
+        }
+        None
     }
 
     /// Retire les images les moins récemment utilisées pour respecter le
@@ -367,42 +716,79 @@ impl Images {
     }
 
     fn evict(&mut self) {
-        if self.evict_to(MAX_DECODED_BYTES) {
-            self.trim_if_due();
-        }
+        self.evict_to(MAX_DECODED_BYTES);
     }
 
-    fn trim_if_due(&mut self) {
-        let now = Instant::now();
-        if self
-            .last_trim
-            .is_none_or(|last| now.duration_since(last) >= TRIM_INTERVAL)
+    /// Évince les couches les moins récemment utilisées. `keep` protège la
+    /// couche qui vient d'être produite (une grande bannière ne doit pas
+    /// s'auto-évincer avant d'être affichée).
+    fn evict_rendered(&mut self, keep: Option<&Arc<Pixmap>>) {
+        while self.rendered_bytes > MAX_RENDERED_BYTES
+            || self.rendered.len() > MAX_RENDERED_ENTRIES
         {
-            self.last_trim = Some(now);
-            release_memory();
+            let victim = self
+                .rendered
+                .iter()
+                .filter(|(_, entry)| keep.is_none_or(|keep| !Arc::ptr_eq(&entry.pixmap, keep)))
+                .min_by_key(|(_, entry)| entry.used)
+                .map(|(key, _)| key.clone());
+            match victim {
+                Some(key) => {
+                    if let Some(entry) = self.rendered.remove(&key) {
+                        self.rendered_bytes = self.rendered_bytes.saturating_sub(entry.bytes);
+                    }
+                }
+                None => break,
+            }
         }
     }
 
-    /// Réduit le cache et rend la mémoire au système. Réservé aux cas de
+    fn evict_rendered_to(&mut self, limit: usize) -> bool {
+        let mut removed = false;
+        while self.rendered_bytes > limit && !self.rendered.is_empty() {
+            let victim = self
+                .rendered
+                .iter()
+                .min_by_key(|(_, entry)| entry.used)
+                .map(|(key, _)| key.clone());
+            let Some(key) = victim else {
+                break;
+            };
+            if let Some(entry) = self.rendered.remove(&key) {
+                self.rendered_bytes = self.rendered_bytes.saturating_sub(entry.bytes);
+                removed = true;
+            }
+        }
+        removed
+    }
+
+    /// Réduit les caches et rend la mémoire au système. Réservé aux cas de
     /// pression mémoire (RSS élevée) ou d'inactivité prolongée : la navigation
-    /// entre vues ne doit plus évincer les jaquettes déjà décodées.
+    /// entre vues ne doit pas évincer les jaquettes déjà décodées.
     pub fn shrink(&mut self) {
         self.shrink_to(MAX_DECODED_BYTES / 2);
+        self.evict_rendered_to(MAX_RENDERED_BYTES / 2);
+        release_memory();
     }
 
-    /// Octets actuellement retenus par les images décodées.
-    pub fn decoded_bytes(&self) -> usize {
-        self.decoded_bytes
+    /// Octets retenus par tous les caches d'images (décodées et couches).
+    pub fn cache_bytes(&self) -> usize {
+        self.decoded_bytes.saturating_add(self.rendered_bytes)
+    }
+
+    /// Vrai si des décodages ou téléchargements sont encore en cours.
+    pub fn is_busy(&self) -> bool {
+        self.in_flight > 0
     }
 
     fn shrink_to(&mut self, limit: usize) {
         self.evict_to(limit);
-        self.last_trim = Some(Instant::now());
         release_memory();
     }
 
-    /// Récupère l'image prête pour une source (chemin local ou URL HTTPS).
-    /// Déclenche le chargement si nécessaire et renvoie `None` en attendant.
+    /// Récupère l'image entière prête pour une source (chemin local ou URL
+    /// HTTPS). Déclenche le chargement en arrière-plan si nécessaire et
+    /// renvoie `None` en attendant.
     pub fn image_for(&mut self, source: &str) -> Option<Arc<Pixmap>> {
         self.poll();
         let source = source.trim();
@@ -423,54 +809,14 @@ impl Images {
                 Some(Entry::Loading) | Some(Entry::Failed) => return None,
                 None => {}
             }
-            if let Ok(Some(pixmap)) = self.load_disk_cache(&key) {
-                self.decoded_bytes = self.decoded_bytes.saturating_add(pixmap_bytes(&pixmap));
-                self.entries.insert(
-                    key,
-                    Entry::Ready {
-                        pixmap: pixmap.clone(),
-                        used: tick,
-                    },
-                );
-                self.evict();
-                return Some(pixmap);
-            }
             self.entries.insert(key.clone(), Entry::Loading);
-            if let Some(client) = self.client.clone() {
-                let sender = self.sender.clone();
-                let wake = self.wake.clone();
-                let task_key = key.clone();
-                std::thread::spawn(move || {
-                    let result = download_remote(&client, &task_key);
-                    let _ = sender.send(Download {
-                        key: task_key,
-                        result,
-                    });
-                    if let Some(wake) = wake {
-                        wake();
-                    }
-                });
-            } else {
+            let sent = self.queue_remote(DecodeTask::Decoded { source: key.clone() });
+            if !sent {
                 self.entries.insert(key, Entry::Failed);
             }
             return None;
         }
         self.local(source)
-    }
-
-    fn load_disk_cache(&self, key: &str) -> Result<Option<Arc<Pixmap>>, String> {
-        let path = cached_file(key);
-        if !path.is_file() {
-            return Ok(None);
-        }
-        let bytes = std::fs::read(&path).map_err(|error| error.to_string())?;
-        match decode_image(&bytes) {
-            Ok(pixmap) => Ok(Some(pixmap)),
-            Err(_) => {
-                let _ = std::fs::remove_file(&path);
-                Ok(None)
-            }
-        }
     }
 }
 
@@ -690,7 +1036,8 @@ fn draw_monogram(
 }
 
 /// Dessine une illustration depuis une source distante ou locale, avec repli
-/// procédural immédiat.
+/// procédural immédiat. Le décodage et la mise à l'échelle se font dans un fil
+/// d'images : l'image apparaît dès qu'elle est prête, sans bloquer l'image.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_art(
     images: &mut Images,
@@ -702,6 +1049,7 @@ pub fn draw_art(
     title: &str,
     variant: ArtVariant,
 ) {
+    images.poll();
     let w = rect.w.round().max(1.0) as u32;
     let h = rect.h.round().max(1.0) as u32;
     if w > 4096 || h > 4096 {
@@ -713,19 +1061,53 @@ pub fn draw_art(
         }
         return;
     }
-    if let Some(pixmap) = source.and_then(|source| images.image_for(source)) {
-        let key = (format!("src:{}", source.unwrap_or("")), variant, w, h);
-        let layer = images.rendered_layer(key, |layer_canvas, local| {
-            layer_canvas.draw_image(local, &pixmap, radius, 1.0);
-        });
-        canvas.draw_layer(rect, &layer, 1.0);
-    } else {
-        let key = (format!("fb:{title}"), variant, w, h);
-        let layer = images.rendered_layer(key, |layer_canvas, local| {
-            draw_fallback(layer_canvas, text, local, radius, title, variant);
-        });
-        canvas.draw_layer(rect, &layer, 1.0);
+    if let Some(source) = source.map(str::trim).filter(|source| !source.is_empty()) {
+        // HTTP non chiffré refusé, comme `image_for`.
+        let allowed = if source.starts_with("http://") || source.starts_with("https://") {
+            source.starts_with("https://")
+        } else {
+            true
+        };
+        if allowed {
+            let rkey = radius_key(radius);
+            let key: LayerKey = (format!("src:{source}"), variant, w, h, rkey);
+            let tick = images.next_tick();
+            if let Some(entry) = images.rendered.get_mut(&key) {
+                entry.used = tick;
+                let pixmap = entry.pixmap.clone();
+                canvas.draw_layer(rect, &pixmap, 1.0);
+                return;
+            }
+            let pending_total = images.pending_layers.len() + images.pending_local.len();
+            if !images.failed_sources.contains(source)
+                && pending_total < MAX_PENDING_DECODES
+                && images.pending_layers.insert(key.clone())
+            {
+                let remote = source.starts_with("https://");
+                let task = DecodeTask::Layer {
+                    key: key.clone(),
+                    source: source.to_string(),
+                    width: w,
+                    height: h,
+                    radius: radius.max(0.0),
+                };
+                let sent = if remote {
+                    images.queue_remote(task)
+                } else {
+                    images.queue_local(task)
+                };
+                if !sent {
+                    images.pending_layers.remove(&key);
+                }
+            }
+        }
     }
+    // Repli procédural (immédiat, ou pendant que la source se décode).
+    let key: LayerKey = (format!("fb:{title}"), variant, w, h, radius_key(radius));
+    let layer = images.rendered_layer(key, |layer_canvas, local| {
+        draw_fallback(layer_canvas, text, local, radius, title, variant);
+    });
+    canvas.draw_layer(rect, &layer, 1.0);
 }
 
 /// Dessine une image (logo) en entier, sans recadrage, alignée en bas à gauche
@@ -854,5 +1236,28 @@ mod tests {
         assert!(images.decoded_bytes <= sizes * 2);
         assert!(!images.local_cache.contains_key("/tmp/img-0.png"));
         assert!(images.local_cache.contains_key("/tmp/img-2.png"));
+    }
+
+    #[test]
+    fn le_decodage_d_une_couche_couvre_la_cible() {
+        // Image 4×2 rouge/bleue : la couche 2×2 doit être prémultipliée et
+        // faire exactement la taille demandée.
+        let source = image::RgbaImage::from_fn(4, 2, |x, _| {
+            if x < 2 {
+                image::Rgba([255, 0, 0, 255])
+            } else {
+                image::Rgba([0, 0, 255, 255])
+            }
+        });
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgba8(source)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let layer = decode_layer_from_bytes(&png, 2, 2, 0.0).unwrap();
+        assert_eq!((layer.width(), layer.height()), (2, 2));
+        let data = layer.data();
+        // Recadrage centré horizontalement : 2×2 pixels du milieu (rouge/bleu).
+        assert_eq!(data[3], 255);
+        assert!(data[0] > 200 || data[18] > 200);
     }
 }

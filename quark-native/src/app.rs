@@ -29,13 +29,15 @@ use quark::proton;
 use quark::proton_manager::{ChannelStatus, InstallProgress};
 use quark::providers::{
     self, covers, credentials, epic_bridge, gog,
-    model::{InstallState, Provider, ProviderGameKey},
+    model::{InstallState, Provider, ProviderGame, ProviderGameKey},
     tools as provider_tools,
 };
 use quark::steam_store::{StoreItem, StoreSnapshot};
 use quark::{recomp, session, steamlib, sysdeps, update, winetricks};
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 // ---------------------------------------------------------------------------
@@ -277,6 +279,57 @@ pub fn lib_group_label(group: GroupBy) -> String {
         GroupBy::None => "—",
     };
     format!("{} · {}", label, tr("x.groupBy"))
+}
+
+/// Petit hacheur FNV-1a pour les signatures de cache de rendu.
+struct Fnv(u64);
+
+impl Fnv {
+    fn new() -> Self {
+        Self(0xcbf2_9ce4_8422_2325)
+    }
+
+    fn bytes(&mut self, bytes: &[u8]) {
+        for byte in bytes {
+            self.0 ^= *byte as u64;
+            self.0 = self.0.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+
+    fn u8(&mut self, value: u8) {
+        self.bytes(&[value]);
+    }
+
+    fn bool(&mut self, value: bool) {
+        self.u8(u8::from(value));
+    }
+
+    fn u64(&mut self, value: u64) {
+        self.bytes(&value.to_le_bytes());
+    }
+
+    fn i64(&mut self, value: i64) {
+        self.bytes(&value.to_le_bytes());
+    }
+
+    fn opt_i64(&mut self, value: Option<i64>) {
+        match value {
+            Some(value) => {
+                self.u8(1);
+                self.i64(value);
+            }
+            None => self.u8(0),
+        }
+    }
+
+    fn str(&mut self, value: &str) {
+        self.u64(value.len() as u64);
+        self.bytes(value.as_bytes());
+    }
+
+    fn finish(&self) -> u64 {
+        self.0
+    }
 }
 
 /// Normalisation de recherche commune, identique à `norm()` Tauri :
@@ -942,6 +995,13 @@ pub struct ProtonModalState {
     pub log_scroll: f32,
 }
 
+/// Travail confié au fil d'écriture de la configuration : l'instantané de la
+/// bibliothèque et, pour les appels synchrones, un accusé de réception.
+struct SaveJob {
+    library: Library,
+    done: Option<std::sync::mpsc::Sender<Result<(), String>>>,
+}
+
 pub struct App {
     pub demo: bool,
     pub library: Library,
@@ -958,6 +1018,14 @@ pub struct App {
     pub dirty: bool,
     dirty_since: Option<Instant>,
     save_failed: bool,
+    /// Fil d'écriture de la configuration (créé à la première sauvegarde
+    /// asynchrone). Les écritures sont sérialisées dans l'ordre d'envoi.
+    save_tx: Option<std::sync::mpsc::Sender<SaveJob>>,
+    // Caches de rendu : recalculés uniquement quand les données changent.
+    theme_cache: RefCell<Option<(String, String, Theme)>>,
+    filtered_cache: RefCell<Option<(u64, Vec<usize>)>>,
+    home_sorted_cache: RefCell<Option<(u64, Vec<usize>)>>,
+    mygames_cache: RefCell<Option<(u64, Vec<usize>)>>,
 
     // Accueil
     pub hero_index: usize,
@@ -966,6 +1034,8 @@ pub struct App {
     pub home_rail_scroll: [f32; 4],
     /// Pool mélangé du rail « Découvrir » (clés de jeux de boutique, session).
     pub home_discover: Option<Vec<ProviderGameKey>>,
+    /// Jeux résolus du rail « Découvrir » (cache court, voir `discover_games`).
+    home_discover_items: Option<(Instant, Vec<ProviderGame>)>,
 
     // Bibliothèque
     pub lib_query: String,
@@ -1259,11 +1329,17 @@ impl App {
             dirty: false,
             dirty_since: None,
             save_failed: false,
+            save_tx: None,
+            theme_cache: RefCell::new(None),
+            filtered_cache: RefCell::new(None),
+            home_sorted_cache: RefCell::new(None),
+            mygames_cache: RefCell::new(None),
             hero_index: 0,
             hero_last: Instant::now(),
             scroll_home,
             home_rail_scroll: [0.0; 4],
             home_discover: None,
+            home_discover_items: None,
             lib_query: String::new(),
             lib_query_applied: String::new(),
             lib_query_due: None,
@@ -1443,13 +1519,26 @@ impl App {
     }
 
     pub fn theme(&self) -> Theme {
-        let base = Theme::from_id(&self.library.settings.theme);
+        let theme_id = &self.library.settings.theme;
         let css = &self.library.settings.custom_css;
-        if css.trim().is_empty() {
+        {
+            let cache = self.theme_cache.borrow();
+            if let Some((cached_id, cached_css, theme)) = cache.as_ref()
+                && cached_id == theme_id
+                && cached_css == css
+            {
+                return theme.clone();
+            }
+        }
+        let base = Theme::from_id(theme_id);
+        let theme = if css.trim().is_empty() {
             base
         } else {
             base.with_css(css)
-        }
+        };
+        self.theme_cache
+            .replace(Some((theme_id.clone(), css.clone(), theme.clone())));
+        theme
     }
 
     pub fn mark_dirty(&mut self) {
@@ -1461,9 +1550,55 @@ impl App {
         self.save_failed = false;
     }
 
+    /// Confie un instantané au fil d'écriture (créé au premier besoin).
+    /// Renvoie faux si le fil n'a pas pu être lancé ou a disparu.
+    fn queue_save(
+        &mut self,
+        library: Library,
+        done: Option<std::sync::mpsc::Sender<Result<(), String>>>,
+    ) -> bool {
+        if self.save_tx.is_none() {
+            let (tx, rx) = std::sync::mpsc::channel::<SaveJob>();
+            let jobs = self.jobs.clone();
+            let spawned = std::thread::Builder::new()
+                .name("quark-save".to_string())
+                .spawn(move || {
+                    while let Ok(mut job) = rx.recv() {
+                        let result = job.library.save();
+                        if let Some(done) = job.done.take() {
+                            let _ = done.send(result);
+                        } else if let Err(error) = result {
+                            jobs.send(BackendEvent::SaveFailed(error));
+                        }
+                    }
+                });
+            if spawned.is_ok() {
+                self.save_tx = Some(tx);
+            }
+        }
+        self.save_tx
+            .as_ref()
+            .is_some_and(|tx| tx.send(SaveJob { library, done }).is_ok())
+    }
+
     pub fn save_now(&mut self) -> Result<(), String> {
         if self.demo || self.library.load_error.is_some() {
             return Ok(());
+        }
+        // Une fois le fil d'écriture lancé, il reste seul écrivain : un appel
+        // synchrone attend son tour pour ne jamais écraser un état plus récent.
+        if self.save_tx.is_some() {
+            let (done_tx, done_rx) = std::sync::mpsc::channel();
+            if self.queue_save(self.library.clone(), Some(done_tx)) {
+                let result = done_rx
+                    .recv()
+                    .unwrap_or_else(|_| Err("fil de sauvegarde arrêté".to_string()));
+                if result.is_ok() {
+                    self.dirty = false;
+                    self.dirty_since = None;
+                }
+                return result;
+            }
         }
         let result = self.library.save();
         if result.is_ok() {
@@ -1480,15 +1615,39 @@ impl App {
         if self
             .dirty_since
             .is_some_and(|since| since.elapsed() >= Duration::from_millis(600))
-            && let Err(error) = self.save_now()
-            && !self.save_failed
         {
-            self.save_failed = true;
-            self.toast(format!("{} : {error}", tr("toast.error")), true);
+            // Écriture hors du fil d'interface : la sérialisation et le disque
+            // ne figent plus le rendu pendant une interaction.
+            if self.queue_save(self.library.clone(), None) {
+                self.dirty = false;
+                self.dirty_since = None;
+            } else if let Err(error) = self.save_now()
+                && !self.save_failed
+            {
+                self.save_failed = true;
+                self.toast(format!("{} : {error}", tr("toast.error")), true);
+            }
         }
     }
 
     pub fn flush_all(&mut self) {
+        if self.save_tx.is_some() && !self.demo && self.library.load_error.is_none() {
+            let (done_tx, done_rx) = std::sync::mpsc::channel();
+            if self.queue_save(self.library.clone(), Some(done_tx)) {
+                match done_rx.recv() {
+                    Ok(Ok(())) => {
+                        self.dirty = false;
+                        self.dirty_since = None;
+                        return;
+                    }
+                    Ok(Err(error)) => {
+                        eprintln!("[quark] sauvegarde impossible : {error}");
+                        return;
+                    }
+                    Err(_) => {}
+                }
+            }
+        }
         if let Err(error) = self.save_now() {
             eprintln!("[quark] sauvegarde impossible : {error}");
         }
@@ -2651,7 +2810,16 @@ impl App {
         self.startup_ids_at = Some(now + STARTUP_IDS_DELAY);
         self.startup_artwork_at = Some(now + STARTUP_ARTWORK_DELAY);
         self.health_loading = true;
-        self.jobs.health_check(self.library.clone());
+        // Le contrôle de santé ne lit que les fiches Quark, les réglages et
+        // l'erreur de chargement : inutile de cloner les centaines de jeux de
+        // boutique au démarrage.
+        let snapshot = quark::config::Library {
+            games: self.library.games.clone(),
+            settings: self.library.settings.clone(),
+            provider_library: Default::default(),
+            load_error: self.library.load_error.clone(),
+        };
+        self.jobs.health_check(snapshot);
     }
 
     fn startup_tick(&mut self) {
@@ -3413,24 +3581,9 @@ impl App {
             self.toast(tr("toast.demoDisabled"), false);
             return;
         }
-        match backend::import_steam_installed(&mut self.library) {
-            Ok(report) => {
-                if report.found == 0 {
-                    self.toast(tr("pv.noSteam"), false);
-                    return;
-                }
-                if report.changed() {
-                    self.mark_dirty();
-                }
-                let count = report.added + report.updated;
-                if count == 0 {
-                    self.toast(tr("pv.already"), false);
-                } else {
-                    self.toast(tf("pv.imported", &[("n", &count.to_string())]), false);
-                }
-            }
-            Err(error) => self.toast(error, true),
-        }
+        // Lecture des manifestes hors du fil d'interface ; le résumé et la
+        // fusion arrivent par `SteamManualImport` avec `report` vrai.
+        self.jobs.steam_import_manual(true);
     }
 
     /// Vrai si le message ressemble à une panne réseau (mêmes motifs que
@@ -3490,19 +3643,12 @@ impl App {
             self.provider_loading = true;
         }
         self.sync_errors.clear();
-        let mut errors = Vec::new();
+        // L'import Steam lit les manifestes hors du fil d'interface ; son
+        // résultat arrive par `SteamManualImport` comme les boutiques.
+        let mut pending = 0usize;
         if !self.demo {
-            match backend::import_steam_installed(&mut self.library) {
-                Ok(report) => {
-                    if report.changed() {
-                        self.mark_dirty();
-                    }
-                }
-                Err(error) => {
-                    self.note_backend_error(&error);
-                    errors.push(format!("Steam : {error}"));
-                }
-            }
+            self.jobs.steam_import_manual(false);
+            pending += 1;
         }
         let creds = credentials::load(&config::credentials_path()).unwrap_or_default();
         let providers_to_sync = [Provider::Epic, Provider::Gog, Provider::Itch];
@@ -3521,28 +3667,59 @@ impl App {
                 jobs.push(provider);
             }
         }
-        if jobs.is_empty() {
+        if jobs.is_empty() && pending == 0 {
             self.syncing = false;
             self.provider_loading = false;
-            if !errors.is_empty() && self.library.provider_library.games.is_empty() {
-                self.provider_error = Some(errors.join(" · "));
+            if !self.sync_errors.is_empty() && self.library.provider_library.games.is_empty() {
+                self.provider_error = Some(self.sync_errors.join(" · "));
             }
-            if errors.is_empty() {
+            if self.sync_errors.is_empty() {
                 self.toast(tr("mygames.synced"), false);
             } else {
                 self.toast(
-                    tf("mygames.syncPartial", &[("detail", &errors.join(" · "))]),
+                    tf(
+                        "mygames.syncPartial",
+                        &[("detail", &self.sync_errors.join(" · "))],
+                    ),
                     true,
                 );
             }
             return;
         }
-        self.sync_pending = jobs.len();
-        self.sync_errors = errors;
-        let existing = self.library.provider_library.games.clone();
-        for provider in jobs {
-            self.jobs
-                .provider_sync_with(provider, existing.clone(), creds.clone());
+        self.sync_pending = jobs.len() + pending;
+        if !jobs.is_empty() {
+            // Un seul instantané partagé par toutes les boutiques synchronisées
+            // (au lieu d'un clone complet de la liste par boutique).
+            let existing = Arc::new(self.library.provider_library.games.clone());
+            for provider in jobs {
+                self.jobs
+                    .provider_sync_shared(provider, Arc::clone(&existing), creds.clone());
+            }
+        }
+    }
+
+    /// Décrémente le compteur de synchronisations en cours et conclut quand
+    /// tout est terminé (message ou erreur, chargement terminé).
+    fn finish_sync_pending(&mut self) {
+        self.sync_pending = self.sync_pending.saturating_sub(1);
+        if self.sync_pending > 0 {
+            return;
+        }
+        self.syncing = false;
+        self.provider_loading = false;
+        if !self.sync_errors.is_empty() && self.library.provider_library.games.is_empty() {
+            self.provider_error = Some(self.sync_errors.join(" · "));
+        }
+        if self.sync_errors.is_empty() {
+            self.toast(tr("mygames.synced"), false);
+        } else {
+            let detail = self.sync_errors.join(" · ");
+            let key = if self.sync_errors.len() >= 3 {
+                "mygames.syncFailed"
+            } else {
+                "mygames.syncPartial"
+            };
+            self.toast(tf(key, &[("detail", &detail)]), true);
         }
     }
 
@@ -3817,9 +3994,12 @@ impl App {
                 let label = backend::provider_label(provider);
                 match result {
                     Ok(synced) => {
-                        let current = self.library.provider_library.games.clone();
-                        self.library.provider_library.games =
-                            backend::merge_provider_sync(provider, &current, synced);
+                        let merged = backend::merge_provider_sync(
+                            provider,
+                            &self.library.provider_library.games,
+                            synced,
+                        );
+                        self.library.provider_library.games = merged;
                         self.mark_dirty();
                     }
                     Err(error) => {
@@ -3827,27 +4007,7 @@ impl App {
                         self.sync_errors.push(format!("{label} : {error}"));
                     }
                 }
-                self.sync_pending = self.sync_pending.saturating_sub(1);
-                if self.sync_pending == 0 {
-                    self.syncing = false;
-                    self.provider_loading = false;
-                    if !self.sync_errors.is_empty()
-                        && self.library.provider_library.games.is_empty()
-                    {
-                        self.provider_error = Some(self.sync_errors.join(" · "));
-                    }
-                    if self.sync_errors.is_empty() {
-                        self.toast(tr("mygames.synced"), false);
-                    } else {
-                        let detail = self.sync_errors.join(" · ");
-                        let key = if self.sync_errors.len() >= 3 {
-                            "mygames.syncFailed"
-                        } else {
-                            "mygames.syncPartial"
-                        };
-                        self.toast(tf(key, &[("detail", &detail)]), true);
-                    }
-                }
+                self.finish_sync_pending();
             }
             BackendEvent::News { game_id, result } => {
                 if let Some(detail) = self.detail.as_mut()
@@ -4285,6 +4445,59 @@ impl App {
                     self.toast(format!("{} : {}", tr("toast.error"), error), true);
                 }
             }
+            BackendEvent::SteamManualImport { result, report } => {
+                match result {
+                    Ok((installed, playtimes)) => {
+                        let fusion = backend::import_steam_installed_with(
+                            &mut self.library,
+                            &installed,
+                            &playtimes,
+                            false,
+                        );
+                        if fusion.changed() {
+                            self.mark_dirty();
+                        }
+                        if report {
+                            if fusion.found == 0 {
+                                self.toast(tr("pv.noSteam"), false);
+                            } else {
+                                let count = fusion.added + fusion.updated;
+                                if count == 0 {
+                                    self.toast(tr("pv.already"), false);
+                                } else {
+                                    self.toast(
+                                        tf("pv.imported", &[("n", &count.to_string())]),
+                                        false,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        self.note_backend_error(&error);
+                        if report {
+                            self.toast(error, true);
+                        } else {
+                            self.sync_errors.push(format!("Steam : {error}"));
+                        }
+                    }
+                }
+                if !report {
+                    self.finish_sync_pending();
+                }
+            }
+            BackendEvent::SaveFailed(error) => {
+                // La sauvegarde asynchrone a échoué : on reprogramme un essai
+                // et on prévient une seule fois, comme avant.
+                self.dirty = true;
+                if self.dirty_since.is_none() {
+                    self.dirty_since = Some(Instant::now());
+                }
+                if !self.save_failed {
+                    self.save_failed = true;
+                    self.toast(format!("{} : {error}", tr("toast.error")), true);
+                }
+            }
             BackendEvent::SteamAutoImport {
                 installed,
                 playtimes,
@@ -4412,33 +4625,86 @@ impl App {
     // Accueil, bibliothèque, palette
     // -----------------------------------------------------------------------
 
-    /// Jeux triés selon le tri du carrousel (`home_sort`), comme Tauri.
-    pub fn sorted_home_games(&self) -> Vec<&Game> {
-        let mut games: Vec<&Game> = self.library.games.iter().collect();
-        let by_name = |a: &&Game, b: &&Game| a.name.to_lowercase().cmp(&b.name.to_lowercase());
-        match self.library.settings.home_sort {
-            HomeSort::Recent => games.sort_by(|a, b| {
-                b.last_played
-                    .unwrap_or(0)
-                    .cmp(&a.last_played.unwrap_or(0))
-                    .then_with(|| by_name(a, b))
-            }),
-            HomeSort::Added => {
-                games.sort_by(|a, b| b.added_at.cmp(&a.added_at).then_with(|| by_name(a, b)))
-            }
-            HomeSort::Playtime => games.sort_by(|a, b| {
-                b.playtime_secs
-                    .cmp(&a.playtime_secs)
-                    .then_with(|| by_name(a, b))
-            }),
-            HomeSort::Favorites => games.sort_by(|a, b| {
-                b.favorite
-                    .cmp(&a.favorite)
-                    .then(b.last_played.unwrap_or(0).cmp(&a.last_played.unwrap_or(0)))
-                    .then_with(|| by_name(a, b))
-            }),
+    /// Signature des données qui déterminent le tri de l'accueil.
+    fn home_sorted_signature(&self) -> u64 {
+        let mut hash = Fnv::new();
+        hash.u8(match self.library.settings.home_sort {
+            HomeSort::Recent => 0,
+            HomeSort::Added => 1,
+            HomeSort::Playtime => 2,
+            HomeSort::Favorites => 3,
+        });
+        hash.u64(self.library.games.len() as u64);
+        for game in &self.library.games {
+            hash.str(&game.id);
+            hash.str(&game.name);
+            hash.opt_i64(game.last_played);
+            hash.i64(game.added_at);
+            hash.u64(game.playtime_secs);
+            hash.bool(game.favorite);
         }
-        games
+        hash.finish()
+    }
+
+    /// Jeux triés selon le tri du carrousel (`home_sort`), comme Tauri.
+    /// L'ordre est mémorisé tant que la bibliothèque et le tri ne changent pas.
+    pub fn sorted_home_games(&self) -> Vec<&Game> {
+        let signature = self.home_sorted_signature();
+        let cached = self
+            .home_sorted_cache
+            .borrow()
+            .as_ref()
+            .filter(|(cached, _)| *cached == signature)
+            .map(|(_, order)| order.clone());
+        let order = match cached {
+            Some(order) => order,
+            None => {
+                let games = &self.library.games;
+                let mut order: Vec<usize> = (0..games.len()).collect();
+                let lower: Vec<String> = games.iter().map(|game| game.name.to_lowercase()).collect();
+                let by_name = |a: usize, b: usize| lower[a].cmp(&lower[b]);
+                match self.library.settings.home_sort {
+                    HomeSort::Recent => order.sort_by(|&a, &b| {
+                        games[b]
+                            .last_played
+                            .unwrap_or(0)
+                            .cmp(&games[a].last_played.unwrap_or(0))
+                            .then_with(|| by_name(a, b))
+                    }),
+                    HomeSort::Added => order.sort_by(|&a, &b| {
+                        games[b]
+                            .added_at
+                            .cmp(&games[a].added_at)
+                            .then_with(|| by_name(a, b))
+                    }),
+                    HomeSort::Playtime => order.sort_by(|&a, &b| {
+                        games[b]
+                            .playtime_secs
+                            .cmp(&games[a].playtime_secs)
+                            .then_with(|| by_name(a, b))
+                    }),
+                    HomeSort::Favorites => order.sort_by(|&a, &b| {
+                        games[b]
+                            .favorite
+                            .cmp(&games[a].favorite)
+                            .then_with(|| {
+                                games[b]
+                                    .last_played
+                                    .unwrap_or(0)
+                                    .cmp(&games[a].last_played.unwrap_or(0))
+                            })
+                            .then_with(|| by_name(a, b))
+                    }),
+                }
+                self.home_sorted_cache
+                    .replace(Some((signature, order.clone())));
+                order
+            }
+        };
+        order
+            .into_iter()
+            .filter_map(|index| self.library.games.get(index))
+            .collect()
     }
 
     /// Jeux du carrousel : les six premiers triés ayant une illustration
@@ -4449,7 +4715,10 @@ impl App {
         let mut with_art: Vec<&Game> = sorted
             .iter()
             .copied()
-            .filter(|game| game_hero_source(game).is_some() || game_cover_source(game).is_some())
+            .filter(|game| {
+                game.artwork.get(AssetKind::Hero).is_some()
+                    || game.artwork.get(AssetKind::Cover).is_some()
+            })
             .collect();
         if with_art.is_empty() {
             return sorted.into_iter().take(1).collect();
@@ -4458,50 +4727,261 @@ impl App {
         with_art
     }
 
+    /// Signature des données qui déterminent le filtrage et le tri de la
+    /// bibliothèque.
+    fn filtered_signature(&self) -> u64 {
+        let mut hash = Fnv::new();
+        hash.str(&self.lib_query_applied);
+        hash.u8(match self.library.settings.library_sort {
+            LibrarySort::Name => 0,
+            LibrarySort::Recent => 1,
+            LibrarySort::Added => 2,
+            LibrarySort::Playtime => 3,
+            LibrarySort::Favorites => 4,
+        });
+        match self.lib_filters.status {
+            Some(status) => {
+                hash.u8(1);
+                hash.str(status_key(status));
+            }
+            None => hash.u8(0),
+        }
+        hash.str(&self.lib_filters.genre);
+        hash.str(&self.lib_filters.tag);
+        hash.bool(self.lib_filters.fav);
+        hash.u64(self.library.games.len() as u64);
+        for game in &self.library.games {
+            hash.str(&game.id);
+            hash.str(&game.name);
+            hash.str(&game.developer);
+            hash.u64(game.genres.len() as u64);
+            for genre in &game.genres {
+                hash.str(genre);
+            }
+            hash.u64(game.tags.len() as u64);
+            for tag in &game.tags {
+                hash.str(tag);
+            }
+            hash.str(status_key(game.status));
+            hash.bool(game.favorite);
+            hash.opt_i64(game.last_played);
+            hash.i64(game.added_at);
+            hash.u64(game.playtime_secs);
+        }
+        hash.finish()
+    }
+
     /// Jeux filtrés (filtres combinables + recherche normalisée) et triés
     /// exactement comme la version Tauri (`filtered()` de library.js).
+    /// Le résultat est mémorisé tant que la bibliothèque, les filtres, la
+    /// recherche et le tri ne changent pas.
     pub fn filtered_games(&self) -> Vec<&Game> {
-        let query = normalize_search(self.lib_query_applied.trim());
-        let mut games: Vec<&Game> = self
-            .library
-            .games
+        let signature = self.filtered_signature();
+        let cached = self
+            .filtered_cache
+            .borrow()
+            .as_ref()
+            .filter(|(cached, _)| *cached == signature)
+            .map(|(_, order)| order.clone());
+        let order = match cached {
+            Some(order) => order,
+            None => {
+                let query = normalize_search(self.lib_query_applied.trim());
+                let games = &self.library.games;
+                let mut order: Vec<usize> = games
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, game)| self.lib_filters.matches(game))
+                    .filter(|(_, game)| {
+                        if query.is_empty() {
+                            return true;
+                        }
+                        // Chaîne unique nom + développeur + tags + genres, comme
+                        // `[g.name, g.developer, ...g.tags, ...g.genres].join(" ")`.
+                        let mut parts: Vec<&str> =
+                            Vec::with_capacity(2 + game.tags.len() + game.genres.len());
+                        parts.push(game.name.as_str());
+                        parts.push(game.developer.as_str());
+                        parts.extend(game.tags.iter().map(String::as_str));
+                        parts.extend(game.genres.iter().map(String::as_str));
+                        normalize_search(&parts.join(" ")).contains(&query)
+                    })
+                    .map(|(index, _)| index)
+                    .collect();
+                match self.library.settings.library_sort {
+                    LibrarySort::Name => {
+                        let mut keys: Vec<(usize, String, String)> = order
+                            .iter()
+                            .map(|&index| {
+                                let name = &games[index].name;
+                                (index, normalize_search(name), name.to_lowercase())
+                            })
+                            .collect();
+                        keys.sort_by(|a, b| {
+                            a.1.cmp(&b.1)
+                                .then_with(|| a.2.cmp(&b.2))
+                                .then_with(|| games[a.0].name.cmp(&games[b.0].name))
+                        });
+                        order = keys.into_iter().map(|(index, _, _)| index).collect();
+                    }
+                    LibrarySort::Recent => order.sort_by(|&a, &b| {
+                        games[b]
+                            .last_played
+                            .unwrap_or(0)
+                            .cmp(&games[a].last_played.unwrap_or(0))
+                    }),
+                    LibrarySort::Added => {
+                        order.sort_by(|&a, &b| games[b].added_at.cmp(&games[a].added_at))
+                    }
+                    LibrarySort::Playtime => order.sort_by(|&a, &b| {
+                        games[b].playtime_secs.cmp(&games[a].playtime_secs)
+                    }),
+                    LibrarySort::Favorites => order.sort_by(|&a, &b| {
+                        games[b].favorite.cmp(&games[a].favorite).then_with(|| {
+                            games[b]
+                                .last_played
+                                .unwrap_or(0)
+                                .cmp(&games[a].last_played.unwrap_or(0))
+                        })
+                    }),
+                }
+                self.filtered_cache
+                    .replace(Some((signature, order.clone())));
+                order
+            }
+        };
+        order
+            .into_iter()
+            .filter_map(|index| self.library.games.get(index))
+            .collect()
+    }
+
+    /// Signature des données qui déterminent la liste « Mes jeux ».
+    fn mygames_signature(&self, query: &str) -> u64 {
+        let mut hash = Fnv::new();
+        hash.str(query);
+        hash.u8(self.mygames_providers);
+        hash.u8(match self.mygames_filter {
+            MyGamesFilter::All => 0,
+            MyGamesFilter::Installed => 1,
+            MyGamesFilter::Missing => 2,
+        });
+        hash.u8(match self.mygames_sort {
+            MyGamesSort::Title => 0,
+            MyGamesSort::Installed => 1,
+            MyGamesSort::Synced => 2,
+        });
+        let records = &self.library.provider_library.games;
+        hash.u64(records.len() as u64);
+        for record in records {
+            hash.u8(match record.key.provider {
+                Provider::Steam => 0,
+                Provider::Epic => 1,
+                Provider::Gog => 2,
+                Provider::Itch => 3,
+            });
+            hash.str(&record.key.product_id);
+            hash.str(&record.title);
+            hash.u8(match record.install_state {
+                InstallState::Unknown => 0,
+                InstallState::NotInstalled => 1,
+                InstallState::Queued => 2,
+                InstallState::Installing => 3,
+                InstallState::Installed => 4,
+                InstallState::Updating => 5,
+                InstallState::Repairing => 6,
+                InstallState::Failed => 7,
+            });
+            hash.opt_i64(record.last_synced);
+        }
+        hash.finish()
+    }
+
+    /// Jeux de boutique filtrés et triés pour « Mes jeux » (indices dans
+    /// `provider_library.games`). La liste complète n'est recalculée que
+    /// lorsque la recherche, les filtres, le tri ou les jeux changent ; la vue
+    /// ne clone ensuite que la page visible.
+    pub fn mygames_order(&self) -> Vec<usize> {
+        let query = normalize_search(self.mygames_query.trim());
+        let signature = self.mygames_signature(&query);
+        {
+            let cache = self.mygames_cache.borrow();
+            if let Some((cached, order)) = cache.as_ref()
+                && *cached == signature
+            {
+                return order.clone();
+            }
+        }
+        let records = &self.library.provider_library.games;
+        let mask = self.mygames_providers;
+        let provider_matches = |provider: Provider| {
+            if mask == 0 {
+                return true;
+            }
+            let bit = match provider {
+                Provider::Epic => 1,
+                Provider::Gog => 2,
+                Provider::Itch => 4,
+                Provider::Steam => 0,
+            };
+            bit != 0 && mask & bit != 0
+        };
+        let mut keys: Vec<(usize, String, String)> = records
             .iter()
-            .filter(|game| self.lib_filters.matches(game))
-            .filter(|game| {
+            .enumerate()
+            .filter(|(_, record)| provider_matches(record.key.provider))
+            .filter(|(_, record)| match self.mygames_filter {
+                MyGamesFilter::All => true,
+                MyGamesFilter::Installed => record.install_state == InstallState::Installed,
+                MyGamesFilter::Missing => record.install_state != InstallState::Installed,
+            })
+            .filter(|(_, record)| {
                 if query.is_empty() {
                     return true;
                 }
-                // Chaîne unique nom + développeur + tags + genres, comme
-                // `[g.name, g.developer, ...g.tags, ...g.genres].join(" ")`.
-                let mut parts: Vec<&str> = Vec::with_capacity(2 + game.tags.len() + game.genres.len());
-                parts.push(game.name.as_str());
-                parts.push(game.developer.as_str());
-                parts.extend(game.tags.iter().map(String::as_str));
-                parts.extend(game.genres.iter().map(String::as_str));
-                normalize_search(&parts.join(" ")).contains(&query)
+                let hay = normalize_search(&format!(
+                    "{} {} {}",
+                    record.title,
+                    backend::provider_label(record.key.provider),
+                    record.key.product_id
+                ));
+                hay.contains(&query)
+            })
+            .map(|(index, record)| {
+                (
+                    index,
+                    normalize_search(&record.title),
+                    record.title.to_lowercase(),
+                )
             })
             .collect();
-        let sort = self.library.settings.library_sort;
-        match sort {
-            LibrarySort::Name => games.sort_by(|a, b| locale_compare(&a.name, &b.name)),
-            LibrarySort::Recent => games.sort_by(|a, b| {
-                b.last_played
-                    .unwrap_or(0)
-                    .cmp(&a.last_played.unwrap_or(0))
+        let compare_titles = |a: &(usize, String, String), b: &(usize, String, String)| {
+            a.1.cmp(&b.1)
+                .then_with(|| a.2.cmp(&b.2))
+                .then_with(|| records[a.0].title.cmp(&records[b.0].title))
+                .then_with(|| records[a.0].key.product_id.cmp(&records[b.0].key.product_id))
+        };
+        match self.mygames_sort {
+            MyGamesSort::Title => keys.sort_by(compare_titles),
+            MyGamesSort::Installed => keys.sort_by(|a, b| {
+                let a_installed = records[a.0].install_state == InstallState::Installed;
+                let b_installed = records[b.0].install_state == InstallState::Installed;
+                b_installed
+                    .cmp(&a_installed)
+                    .then_with(|| compare_titles(a, b))
             }),
-            LibrarySort::Added => games.sort_by(|a, b| b.added_at.cmp(&a.added_at)),
-            LibrarySort::Playtime => games.sort_by(|a, b| b.playtime_secs.cmp(&a.playtime_secs)),
-            LibrarySort::Favorites => games.sort_by(|a, b| {
-                b.favorite
-                    .cmp(&a.favorite)
-                    .then_with(|| {
-                        b.last_played
-                            .unwrap_or(0)
-                            .cmp(&a.last_played.unwrap_or(0))
-                    })
+            MyGamesSort::Synced => keys.sort_by(|a, b| {
+                records[b.0]
+                    .last_synced
+                    .unwrap_or(0)
+                    .cmp(&records[a.0].last_synced.unwrap_or(0))
+                    .then_with(|| compare_titles(a, b))
             }),
         }
-        games
+        let order: Vec<usize> = keys.into_iter().map(|(index, _, _)| index).collect();
+        self.mygames_cache
+            .replace(Some((signature, order.clone())));
+        order
     }
 
     /// Entrées de la liste groupée (en-têtes + lignes, groupes repliés
@@ -5167,22 +5647,24 @@ impl App {
     }
 
     /// Jeux du rail « Découvrir » : jeux de boutique non Steam, mélangés une
-    /// fois par session (bouton shuffle pour changer).
-    pub fn discover_games(&mut self) -> Vec<quark::providers::model::ProviderGame> {
-        let mut indices: Vec<usize> = self
-            .library
-            .provider_library
-            .games
-            .iter()
-            .enumerate()
-            .filter(|(_, record)| record.key.provider != Provider::Steam)
-            .map(|(index, _)| index)
-            .collect();
-        if indices.is_empty() {
-            self.home_discover = None;
-            return Vec::new();
-        }
+    /// fois par session (bouton shuffle pour changer). Le mélange n'est tiré
+    /// qu'une fois et les enregistrements résolus sont mémorisés brièvement
+    /// au lieu de reparcourir tous les jeux de boutique à chaque image.
+    pub fn discover_games(&mut self) -> Vec<ProviderGame> {
         if self.home_discover.is_none() {
+            let mut indices: Vec<usize> = self
+                .library
+                .provider_library
+                .games
+                .iter()
+                .enumerate()
+                .filter(|(_, record)| record.key.provider != Provider::Steam)
+                .map(|(index, _)| index)
+                .collect();
+            if indices.is_empty() {
+                self.home_discover_items = None;
+                return Vec::new();
+            }
             let mut seed = (config::now_ts() as u64)
                 .wrapping_mul(0x9E37_79B9_7F4A_7C15)
                 .wrapping_add(self.library.games.len() as u64);
@@ -5200,22 +5682,41 @@ impl App {
                 .map(|record| record.key.clone())
                 .collect();
             self.home_discover = Some(keys);
+            self.home_discover_items = None;
         }
         let keys = self.home_discover.clone().unwrap_or_default();
-        keys.into_iter()
+        if keys.is_empty() {
+            self.home_discover_items = None;
+            return Vec::new();
+        }
+        if let Some((at, items)) = &self.home_discover_items
+            && at.elapsed() < Duration::from_secs(2)
+            && items.len() == keys.len()
+            && items
+                .iter()
+                .zip(keys.iter())
+                .all(|(record, key)| &record.key == key)
+        {
+            return items.clone();
+        }
+        let items: Vec<ProviderGame> = keys
+            .iter()
             .filter_map(|key| {
                 self.library
                     .provider_library
                     .games
                     .iter()
-                    .find(|record| record.key == key)
+                    .find(|record| &record.key == key)
                     .cloned()
             })
-            .collect()
+            .collect();
+        self.home_discover_items = Some((Instant::now(), items.clone()));
+        items
     }
 
     pub fn shuffle_discover(&mut self) {
         self.home_discover = None;
+        self.home_discover_items = None;
     }
 
     /// Clic sur une tuile « Découvrir » : fiche du jeu lié, sinon Mes jeux

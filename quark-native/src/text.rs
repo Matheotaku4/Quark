@@ -75,6 +75,12 @@ struct Cache {
     glyphs: HashMap<GlyphKey, Glyph>,
     advances: HashMap<AdvanceKey, f32>,
     kerns: HashMap<(u8, u32, char, char), f32>,
+    measures: HashMap<(u32, Weight), HashMap<String, f32>>,
+    ellipses: HashMap<(u32, Weight), HashMap<String, HashMap<u32, String>>>,
+    wraps: HashMap<(u32, Weight), HashMap<String, HashMap<u32, Vec<String>>>>,
+    measure_entries: usize,
+    ellipse_entries: usize,
+    wrap_entries: usize,
 }
 
 impl Cache {
@@ -83,9 +89,21 @@ impl Cache {
             glyphs: HashMap::new(),
             advances: HashMap::new(),
             kerns: HashMap::new(),
+            measures: HashMap::new(),
+            ellipses: HashMap::new(),
+            wraps: HashMap::new(),
+            measure_entries: 0,
+            ellipse_entries: 0,
+            wrap_entries: 0,
         }
     }
 }
+
+/// Bornes des caches de résultats de mise en page : au-delà, le cache
+/// concerné est vidé pour borner la mémoire.
+const MEASURE_CACHE_LIMIT: usize = 20_000;
+const ELLIPSIS_CACHE_LIMIT: usize = 10_000;
+const WRAP_CACHE_LIMIT: usize = 4_000;
 
 pub struct TextEngine {
     fonts: Vec<Font>,
@@ -126,29 +144,29 @@ impl TextEngine {
         }
     }
 
-    fn advance(&self, face: usize, ch: char, px: f32) -> f32 {
+    fn advance_in(&self, cache: &mut Cache, face: usize, ch: char, px: f32) -> f32 {
         let key = AdvanceKey {
             face: face as u8,
             px: px_key(px),
             ch,
         };
-        if let Some(value) = self.cache.borrow().advances.get(&key) {
+        if let Some(value) = cache.advances.get(&key) {
             return *value;
         }
         let value = self.fonts[face].metrics(ch, px).advance_width;
-        self.cache.borrow_mut().advances.insert(key, value);
+        cache.advances.insert(key, value);
         value
     }
 
-    fn kern(&self, face: usize, left: char, right: char, px: f32) -> f32 {
+    fn kern_in(&self, cache: &mut Cache, face: usize, left: char, right: char, px: f32) -> f32 {
         let key = (face as u8, px_key(px), left, right);
-        if let Some(value) = self.cache.borrow().kerns.get(&key) {
+        if let Some(value) = cache.kerns.get(&key) {
             return *value;
         }
         let value = self.fonts[face]
             .horizontal_kern(left, right, px)
             .unwrap_or(0.0);
-        self.cache.borrow_mut().kerns.insert(key, value);
+        cache.kerns.insert(key, value);
         value
     }
 
@@ -174,6 +192,34 @@ impl TextEngine {
 
     /// Largeur d'une ligne de texte (sans retour à la ligne).
     pub fn measure(&self, text: &str, px: f32, weight: Weight) -> f32 {
+        let px_k = px_key(px);
+        {
+            let cache = self.cache.borrow();
+            if let Some(width) = cache
+                .measures
+                .get(&(px_k, weight))
+                .and_then(|entries| entries.get(text))
+            {
+                return *width;
+            }
+        }
+        let width = self.measure_uncached(text, px, weight);
+        let mut cache = self.cache.borrow_mut();
+        if cache.measure_entries >= MEASURE_CACHE_LIMIT {
+            cache.measures.clear();
+            cache.measure_entries = 0;
+        }
+        cache
+            .measures
+            .entry((px_k, weight))
+            .or_default()
+            .insert(text.to_string(), width);
+        cache.measure_entries += 1;
+        width
+    }
+
+    fn measure_uncached(&self, text: &str, px: f32, weight: Weight) -> f32 {
+        let mut cache = self.cache.borrow_mut();
         let mut width = 0.0;
         let mut previous: Option<(usize, char)> = None;
         for ch in text.chars() {
@@ -184,9 +230,9 @@ impl TextEngine {
             if let Some((prev_face, prev_ch)) = previous
                 && prev_face == face
             {
-                width += self.kern(face, prev_ch, ch, px);
+                width += self.kern_in(&mut cache, face, prev_ch, ch, px);
             }
-            width += self.advance(face, ch, px);
+            width += self.advance_in(&mut cache, face, ch, px);
             previous = Some((face, ch));
         }
         width.max(0.0)
@@ -199,6 +245,40 @@ impl TextEngine {
         if max_width <= 0.0 {
             return String::new();
         }
+        let px_k = px_key(px);
+        let width_key = max_width.to_bits();
+        {
+            let cache = self.cache.borrow();
+            if let Some(fitted) = cache
+                .ellipses
+                .get(&(px_k, weight))
+                .and_then(|by_text| by_text.get(text))
+                .and_then(|by_width| by_width.get(&width_key))
+            {
+                return fitted.clone();
+            }
+        }
+        let fitted = self.ellipsize_uncached(text, max_width, px, weight);
+        let mut cache = self.cache.borrow_mut();
+        if cache.ellipse_entries >= ELLIPSIS_CACHE_LIMIT {
+            cache.ellipses.clear();
+            cache.ellipse_entries = 0;
+        }
+        cache
+            .ellipses
+            .entry((px_k, weight))
+            .or_default()
+            .entry(text.to_string())
+            .or_default()
+            .insert(width_key, fitted.clone());
+        cache.ellipse_entries += 1;
+        fitted
+    }
+
+    fn ellipsize_uncached(&self, text: &str, max_width: f32, px: f32, weight: Weight) -> String {
+        if max_width <= 0.0 {
+            return String::new();
+        }
         if self.measure(text, px, weight) <= max_width {
             return text.to_string();
         }
@@ -207,16 +287,17 @@ impl TextEngine {
         if ellipsis_width > max_width {
             return String::new();
         }
+        let mut cache = self.cache.borrow_mut();
         let mut out = String::new();
         let mut width = 0.0;
         let mut previous: Option<(usize, char)> = None;
         for ch in text.chars() {
             let face = self.face_for(weight, ch);
-            let mut add = self.advance(face, ch, px);
+            let mut add = self.advance_in(&mut cache, face, ch, px);
             if let Some((prev_face, prev_ch)) = previous
                 && prev_face == face
             {
-                add += self.kern(face, prev_ch, ch, px);
+                add += self.kern_in(&mut cache, face, prev_ch, ch, px);
             }
             if width + add + ellipsis_width > max_width {
                 break;
@@ -234,6 +315,38 @@ impl TextEngine {
 
     /// Découpe un paragraphe en lignes qui tiennent dans `max_width`.
     pub fn wrap(&self, text: &str, max_width: f32, px: f32, weight: Weight) -> Vec<String> {
+        let max_width = max_width.max(1.0);
+        let px_k = px_key(px);
+        let width_key = max_width.to_bits();
+        {
+            let cache = self.cache.borrow();
+            if let Some(lines) = cache
+                .wraps
+                .get(&(px_k, weight))
+                .and_then(|by_text| by_text.get(text))
+                .and_then(|by_width| by_width.get(&width_key))
+            {
+                return lines.clone();
+            }
+        }
+        let lines = self.wrap_uncached(text, max_width, px, weight);
+        let mut cache = self.cache.borrow_mut();
+        if cache.wrap_entries >= WRAP_CACHE_LIMIT {
+            cache.wraps.clear();
+            cache.wrap_entries = 0;
+        }
+        cache
+            .wraps
+            .entry((px_k, weight))
+            .or_default()
+            .entry(text.to_string())
+            .or_default()
+            .insert(width_key, lines.clone());
+        cache.wrap_entries += 1;
+        lines
+    }
+
+    fn wrap_uncached(&self, text: &str, max_width: f32, px: f32, weight: Weight) -> Vec<String> {
         let max_width = max_width.max(1.0);
         let mut lines = Vec::new();
         for paragraph in text.split('\n') {
@@ -328,6 +441,8 @@ impl TextEngine {
             return;
         }
         let baseline = self.baseline_in_line(y, line_height, px, weight);
+        let px_k = px_key(px);
+        let mut cache = self.cache.borrow_mut();
         let mut pen_x = x;
         let mut previous: Option<(usize, char)> = None;
         for ch in text.chars() {
@@ -338,19 +453,17 @@ impl TextEngine {
             if let Some((prev_face, prev_ch)) = previous
                 && prev_face == face
             {
-                pen_x += self.kern(face, prev_ch, ch, px);
+                pen_x += self.kern_in(&mut cache, face, prev_ch, ch, px);
             }
             let key = GlyphKey {
                 face: face as u8,
-                px: px_key(px),
+                px: px_k,
                 ch,
             };
-            let mut cache = self.cache.borrow_mut();
-            cache.glyphs.entry(key).or_insert_with(|| {
+            let glyph = cache.glyphs.entry(key).or_insert_with(|| {
                 let (metrics, bitmap) = self.fonts[face].rasterize(ch, px);
                 Glyph { metrics, bitmap }
             });
-            let glyph = cache.glyphs.get(&key).expect("glyphe en cache");
             let gx = pen_x.round() as i32 + glyph.metrics.xmin;
             let gy = baseline.round() as i32 - glyph.metrics.height as i32 - glyph.metrics.ymin;
             if !glyph.bitmap.is_empty() {
@@ -363,9 +476,7 @@ impl TextEngine {
                     color,
                 );
             }
-            let advance = glyph.metrics.advance_width;
-            drop(cache);
-            pen_x += advance;
+            pen_x += glyph.metrics.advance_width;
             previous = Some((face, ch));
         }
     }
@@ -531,6 +642,7 @@ impl TextEngine {
     ) -> Vec<(usize, usize)> {
         let max_width = max_width.max(4.0);
         let bytes = text.as_bytes();
+        let mut cache = self.cache.borrow_mut();
         let mut lines: Vec<(usize, usize)> = Vec::new();
         let mut paragraph_start = 0usize;
         loop {
@@ -549,7 +661,7 @@ impl TextEngine {
                     for (offset, ch) in text[start..paragraph_end].char_indices() {
                         let next = start + offset + ch.len_utf8();
                         let face = self.face_for(weight, ch);
-                        let add = self.advance(face, ch, px);
+                        let add = self.advance_in(&mut cache, face, ch, px);
                         if width + add > max_width && next > start {
                             break;
                         }

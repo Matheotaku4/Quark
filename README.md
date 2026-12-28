@@ -128,15 +128,23 @@ Proton) instead of Tauri's transfers modal window. Configuration fields without 
 Tauri interface (named launch profiles) stay preserved untouched.
 
 Memory: the old Tauri app measured 405–413 MB idle RSS in CI (WebKitGTK
-included; the regression limit was 450 MB). The native release binary measured
+included; the regression limit was 450 MB). The native release binary (before
+the async image pipeline, kept as a baseline) measured
 74–97 MB peak RSS in offscreen rendering of the demo views on this machine
 (median 74.1 MB settings, 88.6 MB home, 97.3 MB game detail; `ru_maxrss` of the
 process, 1440×900, Steam demo artwork loaded, five runs per view). A windowed
 release run on X11 (demo mode, 1440×900) measured 74.4 MB RSS and at most
-1 CPU tick over 6 s at rest (≤ 0.2 %, 3 threads). Decoded images are kept in a bounded LRU cache
-(64 MiB across remote and local images; failed local lookups are capped at
-512); My games requests covers only for loaded pages (24 games per page, 16 per
-batch), not the whole library. Wayland no longer redraws on buffer release
+1 CPU tick over 6 s at rest (≤ 0.2 %, 3 threads). Images are decoded off the UI
+thread by persistent worker threads (two local, two remote). Whole images are
+kept in a bounded 32 MiB LRU cache (local entries capped at 256), and
+a cover/hero layer rendered at its display size is cached separately in a
+bounded 40 MiB LRU cache; idle periods and high RSS shrink both caches. My games
+requests covers only for loaded pages (24 games per page, 16 per batch), not
+the whole library. On the demo profile with demo artwork (Wayland backend
+under Weston, 1400×900), the release build measured about 130–146 MB RSS while
+active and about 115 MB after 20 s idle (one malloc arena, memory trimmed on
+idle), with draw_avg around 6–10 ms; the real profile (793 provider games,
+1.1 GB artwork) was not available here to re-measure. Wayland no longer redraws on buffer release
 alone (except one pending frame dropped when all four buffers were busy), but
 the Wayland idle CPU figure was not measured here (no compositor available). That is about 310–340 MB
 less than Tauri, roughly a 77–81 % reduction.

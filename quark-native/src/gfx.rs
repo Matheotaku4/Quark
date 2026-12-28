@@ -333,6 +333,83 @@ fn blend_premult(data: &mut [u8], index: usize, src: [f32; 4], cov: f32) {
     data[dst + 3] = (sa + data[dst + 3] as f32 * inv + 0.5) as u8;
 }
 
+/// Source prémultipliée entière d'une couleur (canaux 0..=255).
+#[inline(always)]
+fn premultiply_u32(color: Color) -> [u32; 4] {
+    let a = color.a as u32;
+    [
+        (color.r as u32 * a + 127) / 255,
+        (color.g as u32 * a + 127) / 255,
+        (color.b as u32 * a + 127) / 255,
+        a,
+    ]
+}
+
+/// Remplit une plage horizontale de pixels (`start..end`, indices dans le
+/// pixmap) avec une source prémultipliée entière. Opaque : recopie directe
+/// des pixels ; sinon mélange entier `src + dst * (255 - a) / 255` arrondi.
+#[inline]
+fn fill_pixel_span(data: &mut [u8], start: usize, end: usize, src: [u32; 4]) {
+    if start >= end {
+        return;
+    }
+    let [sr, sg, sb, sa] = src;
+    if sa == 0 {
+        return;
+    }
+    let bytes = &mut data[start * 4..end * 4];
+    if sa == 255 {
+        let pixel = [sr as u8, sg as u8, sb as u8, 255u8];
+        for chunk in bytes.chunks_exact_mut(4) {
+            chunk.copy_from_slice(&pixel);
+        }
+        return;
+    }
+    let inv = 255 - sa;
+    for chunk in bytes.chunks_exact_mut(4) {
+        chunk[0] = (sr + (chunk[0] as u32 * inv + 127) / 255).min(255) as u8;
+        chunk[1] = (sg + (chunk[1] as u32 * inv + 127) / 255).min(255) as u8;
+        chunk[2] = (sb + (chunk[2] as u32 * inv + 127) / 255).min(255) as u8;
+        chunk[3] = (sa + (chunk[3] as u32 * inv + 127) / 255).min(255) as u8;
+    }
+}
+
+/// Mélange une rangée de pixels d'une couche prémultipliée opaque : `src_start`
+/// est l'indice du premier pixel source dans `src`, `step` vaut 1 pour une
+/// correspondance 1:1 ou 0 pour étirer le même pixel source.
+#[inline]
+fn blend_row_slice(
+    data: &mut [u8],
+    row: usize,
+    x_start: usize,
+    x_end: usize,
+    src: &[u8],
+    src_start: usize,
+    step: usize,
+) {
+    let mut source = src_start;
+    for x in x_start..x_end {
+        let sp = source * 4;
+        let sa = src[sp + 3] as u32;
+        if sa != 0 {
+            let dst = (row + x) * 4;
+            if sa == 255 {
+                data[dst..dst + 4].copy_from_slice(&src[sp..sp + 4]);
+            } else {
+                let inv = 255 - sa;
+                data[dst] = (src[sp] as u32 + (data[dst] as u32 * inv + 127) / 255).min(255) as u8;
+                data[dst + 1] =
+                    (src[sp + 1] as u32 + (data[dst + 1] as u32 * inv + 127) / 255).min(255) as u8;
+                data[dst + 2] =
+                    (src[sp + 2] as u32 + (data[dst + 2] as u32 * inv + 127) / 255).min(255) as u8;
+                data[dst + 3] =
+                    (sa + (data[dst + 3] as u32 * inv + 127) / 255).min(255) as u8;
+            }
+        }
+        source += step;
+    }
+}
+
 /// Plage de pixels à parcourir pour un rectangle, déjà bornée au clip et au
 /// pixmap.
 fn pixel_bounds(rect: Rect, clip: Rect, width: u32, height: u32) -> Option<(i32, i32, i32, i32)> {
@@ -489,8 +566,61 @@ impl Canvas {
         };
         let width = self.pixmap.width() as usize;
         let src = premultiply(color);
+        if clip_radius <= 0.01 {
+            // Chemin rapide : les pixels entièrement couverts sont remplis
+            // par mélange entier ; seuls les bords fractionnaires gardent le
+            // calcul anti-aliasé.
+            let src_i = premultiply_u32(color);
+            let fx0 = (rect.x.ceil() as i32).clamp(x0, x1);
+            let fx1 = (rect.right().floor() as i32).clamp(x0, x1).max(fx0);
+            let fy0 = (rect.y.ceil() as i32).clamp(y0, y1);
+            let fy1 = (rect.bottom().floor() as i32).clamp(y0, y1).max(fy0);
+            let data = self.pixmap.data_mut();
+            for y in fy0..fy1 {
+                let row = y as usize * width;
+                fill_pixel_span(data, row + fx0 as usize, row + fx1 as usize, src_i);
+                for x in x0..fx0 {
+                    let cx = (x as f32 + 1.0 - rect.x)
+                        .min(rect.right() - x as f32)
+                        .clamp(0.0, 1.0);
+                    blend_premult(data, row + x as usize, src, cx);
+                }
+                for x in fx1..x1 {
+                    let cx = (x as f32 + 1.0 - rect.x)
+                        .min(rect.right() - x as f32)
+                        .clamp(0.0, 1.0);
+                    blend_premult(data, row + x as usize, src, cx);
+                }
+            }
+            for y in y0..fy0 {
+                let cy = (y as f32 + 1.0 - rect.y)
+                    .min(rect.bottom() - y as f32)
+                    .clamp(0.0, 1.0);
+                let row = y as usize * width;
+                for x in x0..x1 {
+                    let cov = cy
+                        * (x as f32 + 1.0 - rect.x)
+                            .min(rect.right() - x as f32)
+                            .clamp(0.0, 1.0);
+                    blend_premult(data, row + x as usize, src, cov);
+                }
+            }
+            for y in fy1..y1 {
+                let cy = (y as f32 + 1.0 - rect.y)
+                    .min(rect.bottom() - y as f32)
+                    .clamp(0.0, 1.0);
+                let row = y as usize * width;
+                for x in x0..x1 {
+                    let cov = cy
+                        * (x as f32 + 1.0 - rect.x)
+                            .min(rect.right() - x as f32)
+                            .clamp(0.0, 1.0);
+                    blend_premult(data, row + x as usize, src, cov);
+                }
+            }
+            return;
+        }
         let data = self.pixmap.data_mut();
-        let rounded_clip = clip_radius > 0.01;
         for y in y0..y1 {
             let cy = (y as f32 + 1.0 - rect.y)
                 .min(rect.bottom() - y as f32)
@@ -501,9 +631,7 @@ impl Canvas {
                     * (x as f32 + 1.0 - rect.x)
                         .min(rect.right() - x as f32)
                         .clamp(0.0, 1.0);
-                if rounded_clip {
-                    cov *= clip_cov(x as f32, y as f32, clip, clip_radius);
-                }
+                cov *= clip_cov(x as f32, y as f32, clip, clip_radius);
                 blend_premult(data, row + x as usize, src, cov);
             }
         }
@@ -521,21 +649,94 @@ impl Canvas {
         };
         let width = self.pixmap.width() as usize;
         let src = premultiply(color);
-        let data = self.pixmap.data_mut();
         let r = radius
             .max(0.0)
             .min(rect.w.abs() * 0.5)
             .min(rect.h.abs() * 0.5);
         let rounded_clip = clip_radius > 0.01;
-        let simple = r <= 0.01;
+        if !rounded_clip {
+            // Chemin rapide : seuls les quatre carrés de coins utilisent la
+            // distance signée ; ailleurs la couverture est le produit des
+            // couvertures droites (comme un rectangle), et le cœur est rempli
+            // par mélange entier.
+            let src_i = premultiply_u32(color);
+            let fx0 = (rect.x.ceil() as i32).clamp(x0, x1);
+            let fx1 = (rect.right().floor() as i32).clamp(x0, x1).max(fx0);
+            let has_corners = r > 0.01;
+            let (lx1, rx0, ty1, by0) = if has_corners {
+                (
+                    ((rect.x + r).ceil() as i32).clamp(x0, x1),
+                    ((rect.right() - r).floor() as i32).clamp(x0, x1),
+                    ((rect.y + r).ceil() as i32).clamp(y0, y1),
+                    ((rect.bottom() - r).floor() as i32).clamp(y0, y1),
+                )
+            } else {
+                (x0, x1, y0, y1)
+            };
+            let data = self.pixmap.data_mut();
+            for y in y0..y1 {
+                let row = y as usize * width;
+                let cy = (y as f32 + 1.0 - rect.y)
+                    .min(rect.bottom() - y as f32)
+                    .clamp(0.0, 1.0);
+                let corner_row = has_corners && (y < ty1 || y >= by0);
+                if !corner_row {
+                    if cy >= 0.999 {
+                        fill_pixel_span(data, row + fx0 as usize, row + fx1 as usize, src_i);
+                    } else {
+                        for x in fx0..fx1 {
+                            blend_premult(data, row + x as usize, src, cy);
+                        }
+                    }
+                    for x in x0..fx0 {
+                        let cx = (x as f32 + 1.0 - rect.x)
+                            .min(rect.right() - x as f32)
+                            .clamp(0.0, 1.0);
+                        blend_premult(data, row + x as usize, src, cy * cx);
+                    }
+                    for x in fx1..x1 {
+                        let cx = (x as f32 + 1.0 - rect.x)
+                            .min(rect.right() - x as f32)
+                            .clamp(0.0, 1.0);
+                        blend_premult(data, row + x as usize, src, cy * cx);
+                    }
+                    continue;
+                }
+                // Ligne de coin : la bande centrale reste droite.
+                if lx1 < rx0 {
+                    let m0 = lx1.max(x0);
+                    let m1 = rx0.min(x1);
+                    if m0 < m1 {
+                        if cy >= 0.999 {
+                            fill_pixel_span(data, row + m0 as usize, row + m1 as usize, src_i);
+                        } else {
+                            for x in m0..m1 {
+                                blend_premult(data, row + x as usize, src, cy);
+                            }
+                        }
+                    }
+                    for x in x0..m0 {
+                        let cov = round_rect_cov(x as f32, y as f32, rect, r);
+                        blend_premult(data, row + x as usize, src, cov);
+                    }
+                    for x in m1..x1 {
+                        let cov = round_rect_cov(x as f32, y as f32, rect, r);
+                        blend_premult(data, row + x as usize, src, cov);
+                    }
+                } else {
+                    for x in x0..x1 {
+                        let cov = round_rect_cov(x as f32, y as f32, rect, r);
+                        blend_premult(data, row + x as usize, src, cov);
+                    }
+                }
+            }
+            return;
+        }
+        let data = self.pixmap.data_mut();
         for y in y0..y1 {
             let row = y as usize * width;
             for x in x0..x1 {
-                let mut cov = if simple {
-                    round_rect_cov(x as f32, y as f32, rect, 0.0)
-                } else {
-                    round_rect_cov(x as f32, y as f32, rect, r)
-                };
+                let mut cov = round_rect_cov(x as f32, y as f32, rect, r);
                 if rounded_clip {
                     cov *= clip_cov(x as f32, y as f32, clip, clip_radius);
                 }
@@ -750,14 +951,46 @@ impl Canvas {
         }
     }
 
+    /// Vrai s'il faut un masque de découpe pour dessiner un chemin dont les
+    /// bornes sont `bounds`, élargies de `margin`. Un chemin entièrement
+    /// contenu dans un clip rectangulaire n'a besoin d'aucun masque.
+    fn path_needs_mask(&self, bounds: tiny_skia::Rect, margin: f32) -> bool {
+        if self.clip_radius > 0.01 {
+            return true;
+        }
+        if self.clip == self.full {
+            return false;
+        }
+        let (left, top, right, bottom) =
+            (bounds.left(), bounds.top(), bounds.right(), bounds.bottom());
+        if !left.is_finite() || !top.is_finite() || !right.is_finite() || !bottom.is_finite()
+        {
+            return true;
+        }
+        left - margin < self.clip.x
+            || top - margin < self.clip.y
+            || right + margin > self.clip.right()
+            || bottom + margin > self.clip.bottom()
+    }
+
     pub fn fill_path(&mut self, path: &Path, color: Color) {
         if color.a == 0 {
             return;
         }
-        self.ensure_mask();
         let mut paint = Paint::default();
         paint.set_color_rgba8(color.r, color.g, color.b, color.a);
         paint.anti_alias = true;
+        if !self.path_needs_mask(path.bounds(), 0.0) {
+            self.pixmap.fill_path(
+                path,
+                &paint,
+                FillRule::Winding,
+                Transform::identity(),
+                None,
+            );
+            return;
+        }
+        self.ensure_mask();
         self.pixmap.fill_path(
             path,
             &paint,
@@ -778,7 +1011,6 @@ impl Canvas {
         if color.a == 0 || width <= 0.0 {
             return;
         }
-        self.ensure_mask();
         let mut paint = Paint::default();
         paint.set_color_rgba8(color.r, color.g, color.b, color.a);
         paint.anti_alias = true;
@@ -788,6 +1020,19 @@ impl Canvas {
             line_join: join,
             ..Stroke::default()
         };
+        // Marge large : un joint en pointe peut dépasser de plusieurs fois
+        // la demi-largeur du trait (limite de mître par défaut : 4).
+        if !self.path_needs_mask(path.bounds(), width * 2.5 + 1.0) {
+            self.pixmap.stroke_path(
+                path,
+                &paint,
+                &stroke,
+                Transform::identity(),
+                None,
+            );
+            return;
+        }
+        self.ensure_mask();
         self.pixmap.stroke_path(
             path,
             &paint,
@@ -836,6 +1081,60 @@ impl Canvas {
             && (iw as f32 - rect.w).abs() < 0.51
             && (ih as f32 - rect.h).abs() < 0.51;
         let rounded_clip = clip_radius > 0.01;
+        if exact && !rounded_clip {
+            // Chemin rapide : même taille, aligné, sans clip arrondi. Chaque
+            // rangée est traitée par tranches (étirement des bords, puis
+            // correspondance 1:1) en mélange entier prémultiplié.
+            let data = self.pixmap.data_mut();
+            let rx = rect.x.round() as i32;
+            let ry = rect.y.round() as i32;
+            let iw_i = iw as i32;
+            let ih_i = ih as i32;
+            let iw_us = iw as usize;
+            for y in y0..y1 {
+                let sy = (y - ry).clamp(0, ih_i - 1) as usize;
+                let row = y as usize * width;
+                let src_row = sy * iw_us;
+                let left_end = x1.min(rx.max(x0)) as usize;
+                if (x0 as usize) < left_end {
+                    blend_row_slice(
+                        data,
+                        row,
+                        x0 as usize,
+                        left_end,
+                        src_data,
+                        src_row,
+                        0,
+                    );
+                }
+                let mid_start = x0.max(rx);
+                let mid_end = x1.min(rx + iw_i);
+                if mid_start < mid_end {
+                    blend_row_slice(
+                        data,
+                        row,
+                        mid_start as usize,
+                        mid_end as usize,
+                        src_data,
+                        src_row + (mid_start - rx) as usize,
+                        1,
+                    );
+                }
+                let right_start = x0.max(rx + iw_i) as usize;
+                if right_start < x1 as usize {
+                    blend_row_slice(
+                        data,
+                        row,
+                        right_start,
+                        x1 as usize,
+                        src_data,
+                        src_row + iw_us - 1,
+                        0,
+                    );
+                }
+            }
+            return;
+        }
         let data = self.pixmap.data_mut();
         for y in y0..y1 {
             let row = y as usize * width;

@@ -98,6 +98,18 @@ fn parse_size(value: &str, name: &str) -> Result<u32, String> {
 }
 
 fn main() {
+    // Un seul aréna malloc (glibc) : la mémoire temporaire libérée par les
+    // fils de décodage d'images reste dans l'arène principale et
+    // `malloc_trim` peut la rendre au système, au lieu de rester retenue par
+    // une arène par fil.
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    unsafe {
+        libc::mallopt(libc::M_ARENA_MAX, 1);
+        // Les grands tampons temporaires (images RGBA décodées) restent des
+        // mmap rendus au noyau dès leur libération, sans attendre un trim
+        // global qui figerait l'interface.
+        libc::mallopt(libc::M_MMAP_THRESHOLD, 128 * 1024);
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut demo = false;
     let mut empty_demo = false;
@@ -345,7 +357,7 @@ decodes={} decode_avg={:.2}ms cache={}Ko",
             } else {
                 0.0
             },
-            ui.images.decoded_bytes() / 1024,
+            ui.images.cache_bytes() / 1024,
         );
         self.window_start = Instant::now();
         self.frames = 0;
@@ -474,9 +486,10 @@ fn run_windowed(
     // frame en régime stable (voir `Canvas::write_bgrx`).
     let mut pixels: Vec<u8> = Vec::new();
     // Regroupement du survol : un simple mouvement de souris redessine au
-    // plus une fois toutes les 8 ms (125 images/s), jamais 30 fois par
-    // seconde. Les clics, touches et molettes restent immédiats.
-    const MOTION_FRAME_INTERVAL: Duration = Duration::from_millis(8);
+    // plus une fois toutes les 16 ms (≈ 60 images/s, la cadence de
+    // l'affichage), pas une fois par événement souris. Les clics, touches et
+    // molettes restent immédiats.
+    const MOTION_FRAME_INTERVAL: Duration = Duration::from_millis(16);
     // Animations (spinner) : cadence calée sur le rafraîchissement de
     // l'affichage (mesuré sur Wayland, 60 Hz sur X11).
     // Rafraîchissement plafonné des progressions de fond (≈ 15 Hz).
@@ -493,8 +506,8 @@ fn run_windowed(
     let mut frame_stats = FrameStats::new();
     // Cache d'images : plus d'éviction à la navigation. On ne rend la mémoire
     // que sous pression (RSS > seuil) ou après une longue inactivité.
-    const RSS_SHRINK_THRESHOLD: u64 = 900 * 1024 * 1024;
-    const IDLE_SHRINK_DELAY: Duration = Duration::from_secs(60);
+    const RSS_SHRINK_THRESHOLD: u64 = 220 * 1024 * 1024;
+    const IDLE_SHRINK_DELAY: Duration = Duration::from_secs(20);
     const MEMORY_CHECK_INTERVAL: Duration = Duration::from_secs(5);
     const SHRINK_COOLDOWN: Duration = Duration::from_secs(10);
     let mut last_activity = Instant::now();
@@ -714,21 +727,6 @@ fn run_windowed(
             }
             frame_stats.record(draw_time, convert_time, present_time);
 
-            // Cache d'images : uniquement sous pression mémoire (RSS élevée)
-            // ou après une longue inactivité. Revenir sur une vue déjà visitée
-            // ne redécode donc plus les jaquettes.
-            if last_memory_check.is_none_or(|at| now.duration_since(at) >= MEMORY_CHECK_INTERVAL) {
-                last_memory_check = Some(now);
-                let high_rss =
-                    process_rss_bytes().is_some_and(|rss| rss > RSS_SHRINK_THRESHOLD);
-                let idle = last_activity.elapsed() >= IDLE_SHRINK_DELAY;
-                let cooled = last_shrink_at
-                    .is_none_or(|at| now.duration_since(at) >= SHRINK_COOLDOWN);
-                if (high_rss || idle) && cooled && ui.images.decoded_bytes() > 0 {
-                    ui.images.shrink();
-                    last_shrink_at = Some(now);
-                }
-            }
             frame_stats.maybe_log(&ui);
 
             next_deadline = [
@@ -751,6 +749,27 @@ fn run_windowed(
             dirty = ui.committed_input() && !hidden;
         }
 
+        // Cache d'images : sous pression mémoire (RSS élevée) ou après une
+        // longue inactivité, y compris sans nouvelle image (la boucle est
+        // réveillée par l'échéance mémoire). Revenir sur une vue déjà visitée
+        // ne redécode donc plus les jaquettes.
+        if ui.images.cache_bytes() > 0
+            && last_memory_check
+                .is_none_or(|at| at.elapsed() >= MEMORY_CHECK_INTERVAL)
+        {
+            let now = Instant::now();
+            last_memory_check = Some(now);
+            let high_rss = process_rss_bytes().is_some_and(|rss| rss > RSS_SHRINK_THRESHOLD);
+            let idle = last_activity.elapsed() >= IDLE_SHRINK_DELAY
+                && last_shrink_at.is_none_or(|at| at < last_activity);
+            let cooled = last_shrink_at
+                .is_none_or(|at| now.duration_since(at) >= SHRINK_COOLDOWN);
+            if (high_rss || idle) && cooled {
+                ui.images.shrink();
+                last_shrink_at = Some(now);
+            }
+        }
+
         // 5. Attente : entrées de fenêtre, réveil des tâches de fond, ou échéance.
         // Fenêtre masquée dans la zone de notification : on ne surveille plus
         // son descripteur, sinon des événements en attente feraient tourner
@@ -761,7 +780,18 @@ fn run_windowed(
             window.poll_fd()
         };
         let now = Instant::now();
-        let timeout_ms = poll_timeout_ms(now, [next_deadline, motion_due, progress_due]);
+        let memory_deadline = if ui.images.cache_bytes() > 0 {
+            Some(
+                last_memory_check
+                    .map_or(now, |at| at + MEMORY_CHECK_INTERVAL),
+            )
+        } else {
+            None
+        };
+        let timeout_ms = poll_timeout_ms(
+            now,
+            [next_deadline, motion_due, progress_due, memory_deadline],
+        );
         let mut fds = [
             libc::pollfd {
                 fd: window_fd,
@@ -1438,11 +1468,21 @@ fn run_render(view: &str, output: &str, width: u32, height: u32) -> Result<(), S
     wait_events(&mut app, &rx, Duration::from_millis(40));
 
     let mut ui = Ui::new(app.theme(), width, height, None);
-    // Deux passes : la première consomme les demandes de focus, la seconde
-    // dessine l'état stable (curseur de champ, surbrillance…).
+    // Première passe : consomme les demandes de focus et déclenche les
+    // décodages d'images. On attend ensuite que les illustrations visibles
+    // soient prêtes (au plus 900 ms), puis on redessine l'état stable (curseur
+    // de champ, surbrillance, jaquettes).
     let _ = views::draw(&mut ui, &mut app, width, height);
-    while let Ok(event) = rx.try_recv() {
-        app.handle_event(event);
+    let images_deadline = Instant::now() + Duration::from_millis(900);
+    loop {
+        while let Ok(event) = rx.try_recv() {
+            app.handle_event(event);
+        }
+        ui.images.poll();
+        if !ui.images.is_busy() || Instant::now() >= images_deadline {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
     }
     let _ = views::draw(&mut ui, &mut app, width, height);
 

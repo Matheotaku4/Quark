@@ -571,14 +571,17 @@ impl App {
         }
         let mut records = Vec::new();
         for record in visible {
-            if covers::cached(&record.key).is_some() {
-                continue;
-            }
             if record.key.provider == Provider::Steam {
                 continue;
             }
             let job_key = extra_providers::install_job_key(&record.key);
+            // Une clé déjà vue (couverture présente ou téléchargement
+            // demandé) ne refait pas de stat disque à chaque image.
             if self.provider_covers_asked.contains(&job_key) {
+                continue;
+            }
+            if covers::cached(&record.key).is_some() {
+                self.provider_covers_asked.insert(job_key);
                 continue;
             }
             records.push(record.clone());

@@ -5,9 +5,12 @@
 //! d'icônes ni bibliothèque de dessin n'est utilisée.
 
 use crate::gfx::{Canvas, Color, Rect};
-use tiny_skia::{LineCap, LineJoin, PathBuilder};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::sync::Arc;
+use tiny_skia::{LineCap, LineJoin, PathBuilder, Pixmap};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Icon {
     Home,
     Store,
@@ -155,7 +158,70 @@ impl<'a> Drawer<'a> {
     }
 }
 
+thread_local! {
+    /// Pixmaps d'icônes déjà rastérisés, par icône, taille en pixels et couleur.
+    static ICON_PIXELS: RefCell<HashMap<(Icon, u32, [u8; 4]), Arc<Pixmap>>> =
+        RefCell::new(HashMap::new());
+}
+
+/// Au-delà, le cache d'icônes est vidé pour borner la mémoire.
+const ICON_CACHE_LIMIT: usize = 512;
+
+/// Dessine une icône. Le pixmap est rastérisé une seule fois par (icône,
+/// taille, couleur), puis recopié à la position entière la plus proche.
 pub fn draw_icon(canvas: &mut Canvas, icon: Icon, rect: Rect, color: Color) {
+    if rect.w <= 0.0 || rect.h <= 0.0 || !rect.w.is_finite() || !rect.h.is_finite() {
+        return;
+    }
+    let side = rect.w.min(rect.h);
+    if side <= 0.0 || color.a == 0 {
+        return;
+    }
+    let pixels = side.ceil().max(1.0) as u32;
+    if pixels > 1024 {
+        // Icône démesurée : dessin direct sans cache.
+        draw_icon_shape(canvas, icon, rect, color);
+        return;
+    }
+    let key = (icon, pixels, [color.r, color.g, color.b, color.a]);
+    let cached = ICON_PIXELS.with(|cell| cell.borrow().get(&key).cloned());
+    let pixmap = match cached {
+        Some(pixmap) => pixmap,
+        None => {
+            let Some(mut tile) = Canvas::new(pixels, pixels) else {
+                draw_icon_shape(canvas, icon, rect, color);
+                return;
+            };
+            // Même géométrie que le dessin direct : côté `side` centré dans la
+            // tuile de `pixels` pixels.
+            let offset = (pixels as f32 - side) * 0.5;
+            draw_icon_shape(
+                &mut tile,
+                icon,
+                Rect::new(offset, offset, side, side),
+                color,
+            );
+            let pixmap = Arc::new(tile.into_pixmap());
+            ICON_PIXELS.with(|cell| {
+                let mut map = cell.borrow_mut();
+                if map.len() >= ICON_CACHE_LIMIT {
+                    map.clear();
+                }
+                map.insert(key, pixmap.clone());
+            });
+            pixmap
+        }
+    };
+    let x = (rect.center_x() - pixels as f32 * 0.5).round();
+    let y = (rect.center_y() - pixels as f32 * 0.5).round();
+    canvas.draw_layer(
+        Rect::new(x, y, pixels as f32, pixels as f32),
+        &pixmap,
+        1.0,
+    );
+}
+
+fn draw_icon_shape(canvas: &mut Canvas, icon: Icon, rect: Rect, color: Color) {
     let side = rect.w.min(rect.h);
     let scale = side / 24.0;
     let mut d = Drawer {
