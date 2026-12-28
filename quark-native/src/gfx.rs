@@ -695,7 +695,10 @@ unsafe fn blend_row_opaque_avx2(
         }
         let pixels = _mm256_loadu_si256(src.as_ptr().add(sp).cast::<__m256i>());
         let alphas = _mm256_and_si256(pixels, alpha_mask);
-        if _mm256_movemask_epi8(_mm256_cmpeq_epi8(alphas, alpha_mask)) != -1 {
+        // Tous les pixels du paquet doivent être opaques (masque égal à -1)
+        // pour recopier la source telle quelle ; sinon on passe au mélange
+        // translucide qui préserve le fond sous les pixels transparents.
+        if _mm256_movemask_epi8(_mm256_cmpeq_epi8(alphas, alpha_mask)) == -1 {
             let dp = (row + x) * 4;
             if dp + 32 > data.len() {
                 break;
@@ -2044,37 +2047,7 @@ impl Canvas {
     /// pixels hors du rectangle arrondi (Wayland ARGB ; X11 utilise en plus
     /// l'extension SHAPE).
     pub fn round_window_corners(&mut self, radius: f32) {
-        let w = self.pixmap.width();
-        let h = self.pixmap.height();
-        if w == 0 || h == 0 || radius <= 0.0 {
-            return;
-        }
-        let r = radius.min(w as f32 * 0.5).min(h as f32 * 0.5);
-        let span = (r.ceil() as u32 + 1).min(w).min(h);
-        let full = Rect::new(0.0, 0.0, w as f32, h as f32);
-        let width = w as usize;
-        let data = self.pixmap.data_mut();
-        for y in 0..span {
-            for x in 0..span {
-                for (px, py) in [
-                    (x, y),
-                    (w - 1 - x, y),
-                    (x, h - 1 - y),
-                    (w - 1 - x, h - 1 - y),
-                ] {
-                    let cov = round_rect_cov(px as f32, py as f32, full, r);
-                    if cov >= 0.999 {
-                        continue;
-                    }
-                    let dst = (py as usize * width + px as usize) * 4;
-                    for channel in 0..4 {
-                        data[dst + channel] =
-                            (data[dst + channel] as f32 * cov + 0.5) as u8;
-                    }
-                }
-            }
-        }
-        let _ = span;
+        round_pixmap_corners(&mut self.pixmap, radius);
     }
 
     /// Écrit les pixels ARGB prémultipliés (octets B, G, R, A) pour les
@@ -2185,6 +2158,41 @@ impl Canvas {
     #[cfg(test)]
     pub fn rgba_premultiplied(&self) -> &[u8] {
         self.pixmap.data()
+    }
+}
+
+/// Applique des coins arrondis directement à un pixmap prémultiplié (fenêtre
+/// Wayland, couches d'images) : seuls les quatre coins sont parcourus, sans
+/// tampon intermédiaire.
+pub fn round_pixmap_corners(pixmap: &mut Pixmap, radius: f32) {
+    let w = pixmap.width();
+    let h = pixmap.height();
+    if w == 0 || h == 0 || radius <= 0.0 {
+        return;
+    }
+    let r = radius.min(w as f32 * 0.5).min(h as f32 * 0.5);
+    let span = (r.ceil() as u32 + 1).min(w).min(h);
+    let full = Rect::new(0.0, 0.0, w as f32, h as f32);
+    let width = w as usize;
+    let data = pixmap.data_mut();
+    for y in 0..span {
+        for x in 0..span {
+            for (px, py) in [
+                (x, y),
+                (w - 1 - x, y),
+                (x, h - 1 - y),
+                (w - 1 - x, h - 1 - y),
+            ] {
+                let cov = round_rect_cov(px as f32, py as f32, full, r);
+                if cov >= 0.999 {
+                    continue;
+                }
+                let dst = (py as usize * width + px as usize) * 4;
+                for channel in 0..4 {
+                    data[dst + channel] = (data[dst + channel] as f32 * cov + 0.5) as u8;
+                }
+            }
+        }
     }
 }
 
@@ -2348,6 +2356,52 @@ mod tests {
         let data = card.rgba_premultiplied();
         assert_eq!(pixel(data, 40, 20, 20), [0, 0, 255, 255]);
         assert_eq!(pixel(data, 40, 4, 4), [0, 0, 0, 255]);
+    }
+
+    #[test]
+    fn une_couche_transparente_ne_perce_pas_le_fond() {
+        // Bug historique : un paquet de 8 pixels contenant un pixel transparent
+        // était recopié tel quel, ce qui rendait transparents les icônes et les
+        // logos dessinés par calque (ARGB Wayland). Le fond opaque doit rester
+        // intact sous les pixels transparents et l'alpha rester à 255.
+        let width = 19usize;
+        // Source prémultipliée : pixels transparents (0,0,0,0) mêlés à des
+        // pixels translucides, comme un logo ou une icône dessinés par calque.
+        let mut src = Vec::with_capacity(width * 4);
+        for index in 0..width {
+            if index % 3 == 0 {
+                src.extend_from_slice(&[0, 0, 0, 0]);
+            } else {
+                let alpha = 128u32;
+                let premul = |channel: u32| ((channel * alpha + 127) / 255) as u8;
+                src.extend_from_slice(&[premul(200), premul(100), premul(66), alpha as u8]);
+            }
+        }
+        // Fond opaque, comme la fenêtre avant le dessin du calque.
+        let mut dst = Vec::with_capacity(width * 4);
+        for index in 0..width {
+            dst.extend_from_slice(&[
+                (10 + index * 3) as u8,
+                (20 + index * 5) as u8,
+                (30 + index * 7) as u8,
+                255,
+            ]);
+        }
+        let mut expected = dst.clone();
+        blend_row_slice_scalar(&mut expected, 0, 0, width, &src, 0, 1);
+        let mut actual = dst.clone();
+        blend_row_slice(&mut actual, 0, 0, width, &src, 0, 1);
+        assert_eq!(actual, expected);
+        for (index, pixel) in actual.chunks_exact(4).enumerate() {
+            assert_eq!(pixel[3], 255, "alpha du pixel {index}");
+            if index % 3 == 0 {
+                assert_eq!(
+                    pixel,
+                    &dst[index * 4..index * 4 + 4],
+                    "le pixel transparent {index} doit garder le fond"
+                );
+            }
+        }
     }
 
     #[test]

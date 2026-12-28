@@ -10,6 +10,7 @@ use crate::gfx::{Canvas, Color};
 use fontdue::{Font, FontSettings};
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::sync::OnceLock;
 
 const ARCHIVO_REGULAR: &[u8] = include_bytes!("../assets/fonts/Archivo-Regular.ttf");
 const ARCHIVO_MEDIUM: &[u8] = include_bytes!("../assets/fonts/Archivo-Medium.ttf");
@@ -105,8 +106,21 @@ const MEASURE_CACHE_LIMIT: usize = 20_000;
 const ELLIPSIS_CACHE_LIMIT: usize = 10_000;
 const WRAP_CACHE_LIMIT: usize = 4_000;
 
+const FONT_BYTES: [&[u8]; 6] = [
+    ARCHIVO_REGULAR,
+    ARCHIVO_MEDIUM,
+    ARCHIVO_BOLD,
+    DEJAVU_SANS,
+    DEJAVU_SANS_BOLD,
+    DEJAVU_SANS_MONO,
+];
+
 pub struct TextEngine {
-    fonts: Vec<Font>,
+    // Polices chargées paresseusement : fontdue décode et conserve les
+    // contours de tous les glyphes (plusieurs dizaines de Mo pour DejaVu).
+    // Les polices de repli et la police monospace ne sont chargées que si un
+    // texte en a réellement besoin.
+    fonts: [OnceLock<Font>; 6],
     cache: RefCell<Cache>,
 }
 
@@ -116,20 +130,25 @@ fn px_key(px: f32) -> u32 {
 
 impl TextEngine {
     pub fn new() -> Self {
-        let load = |bytes: &'static [u8]| {
-            Font::from_bytes(bytes, FontSettings::default()).expect("police embarquée valide")
-        };
         Self {
-            fonts: vec![
-                load(ARCHIVO_REGULAR),
-                load(ARCHIVO_MEDIUM),
-                load(ARCHIVO_BOLD),
-                load(DEJAVU_SANS),
-                load(DEJAVU_SANS_BOLD),
-                load(DEJAVU_SANS_MONO),
-            ],
+            fonts: std::array::from_fn(|_| OnceLock::new()),
             cache: RefCell::new(Cache::new()),
         }
+    }
+
+    fn font(&self, face: usize) -> &Font {
+        self.fonts[face].get_or_init(|| {
+            // Les substitutions (ligatures) ne servent pas au rendu caractère
+            // par caractère : inutile de décoder les glyphes correspondants.
+            Font::from_bytes(
+                FONT_BYTES[face],
+                FontSettings {
+                    load_substitutions: false,
+                    ..FontSettings::default()
+                },
+            )
+            .expect("police embarquée valide")
+        })
     }
 
     fn face_for(&self, weight: Weight, ch: char) -> usize {
@@ -137,7 +156,7 @@ impl TextEngine {
             return weight.primary();
         }
         let primary = weight.primary();
-        if self.fonts[primary].has_glyph(ch) {
+        if self.font(primary).has_glyph(ch) {
             primary
         } else {
             weight.fallback()
@@ -153,7 +172,7 @@ impl TextEngine {
         if let Some(value) = cache.advances.get(&key) {
             return *value;
         }
-        let value = self.fonts[face].metrics(ch, px).advance_width;
+        let value = self.font(face).metrics(ch, px).advance_width;
         cache.advances.insert(key, value);
         value
     }
@@ -163,7 +182,7 @@ impl TextEngine {
         if let Some(value) = cache.kerns.get(&key) {
             return *value;
         }
-        let value = self.fonts[face]
+        let value = self.font(face)
             .horizontal_kern(left, right, px)
             .unwrap_or(0.0);
         cache.kerns.insert(key, value);
@@ -176,7 +195,7 @@ impl TextEngine {
 
     fn ascent(&self, weight: Weight, px: f32) -> f32 {
         let face = weight.primary();
-        self.fonts[face]
+        self.font(face)
             .horizontal_line_metrics(px)
             .map(|metrics| metrics.ascent)
             .unwrap_or(px * 0.8)
@@ -184,7 +203,7 @@ impl TextEngine {
 
     fn line_box(&self, weight: Weight, px: f32) -> f32 {
         let face = weight.primary();
-        self.fonts[face]
+        self.font(face)
             .horizontal_line_metrics(px)
             .map(|metrics| metrics.ascent - metrics.descent)
             .unwrap_or(px * 1.2)
@@ -462,7 +481,7 @@ impl TextEngine {
                 ch,
             };
             let glyph = cache.glyphs.entry(key).or_insert_with(|| {
-                let (metrics, bitmap) = self.fonts[face].rasterize(ch, px);
+                let (metrics, bitmap) = self.font(face).rasterize(ch, px);
                 Glyph { metrics, bitmap }
             });
             let gx = pen_x.round() as i32 + glyph.metrics.xmin;
@@ -753,7 +772,7 @@ mod tests {
         let engine = TextEngine::new();
         let width = engine.measure("Библиотека", 16.0, Weight::Regular);
         assert!(width > 40.0);
-        assert!(engine.fonts[engine.face_for(Weight::Regular, 'Б')].has_glyph('Б'));
+        assert!(engine.font(engine.face_for(Weight::Regular, 'Б')).has_glyph('Б'));
     }
 
     #[test]

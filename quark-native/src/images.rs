@@ -15,6 +15,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::OnceLock;
 use std::thread;
 use std::time::{Duration, Instant};
 use tiny_skia::Pixmap;
@@ -24,13 +25,13 @@ pub type Waker = Arc<dyn Fn() + Send + Sync>;
 const MAX_IMAGE_DIMENSION: u32 = 900;
 const MAX_REMOTE_BYTES: usize = 12 * 1024 * 1024;
 /// Budget mémoire des images décodées en entier (logos, aperçus).
-const MAX_DECODED_BYTES: usize = 12 * 1024 * 1024;
+const MAX_DECODED_BYTES: usize = 6 * 1024 * 1024;
 /// Au-delà, les entrées locales en échec les plus anciennes sont oubliées.
 const MAX_LOCAL_ENTRIES: usize = 256;
 /// Budget des couches rasterisées à la taille d'affichage (jaquettes, héros,
 /// replis procéduraux). C'est le cache principal : une vignette ne garde que
 /// ses pixels visibles, pas l'image source complète.
-const MAX_RENDERED_BYTES: usize = 16 * 1024 * 1024;
+const MAX_RENDERED_BYTES: usize = 10 * 1024 * 1024;
 const MAX_RENDERED_ENTRIES: usize = 256;
 /// Nombre de fils de décodage : deux pour les fichiers locaux, deux pour les
 /// images distantes (réseau puis décodage), pour ne jamais bloquer
@@ -152,25 +153,27 @@ fn cached_file(key: &str) -> PathBuf {
     cache_root().join(format!("{:016x}.img", fnv1a(key)))
 }
 
-fn premultiply(rgba: image::RgbaImage) -> Option<Pixmap> {
+/// Prémultiplie une image RGBA **sur place** puis la confie à tiny-skia sans
+/// recopier les pixels (un tampon au lieu de deux pour chaque décodage).
+fn premultiply_in_place(mut rgba: image::RgbaImage) -> Option<Pixmap> {
     let (width, height) = rgba.dimensions();
-    let mut data = Vec::with_capacity((width * height * 4) as usize);
-    for pixel in rgba.pixels() {
-        let [r, g, b, a] = pixel.0;
-        let alpha = a as u32;
-        data.push(((r as u32 * alpha + 127) / 255) as u8);
-        data.push(((g as u32 * alpha + 127) / 255) as u8);
-        data.push(((b as u32 * alpha + 127) / 255) as u8);
-        data.push(a);
+    for pixel in rgba.chunks_exact_mut(4) {
+        let alpha = pixel[3] as u32;
+        if alpha != 255 {
+            pixel[0] = ((pixel[0] as u32 * alpha + 127) / 255) as u8;
+            pixel[1] = ((pixel[1] as u32 * alpha + 127) / 255) as u8;
+            pixel[2] = ((pixel[2] as u32 * alpha + 127) / 255) as u8;
+        }
     }
-    Pixmap::from_vec(data, tiny_skia::IntSize::from_wh(width, height)?)
+    Pixmap::from_vec(rgba.into_raw(), tiny_skia::IntSize::from_wh(width, height)?)
 }
 
 fn decode_image(bytes: &[u8]) -> Result<Arc<Pixmap>, String> {
     let started = Instant::now();
     DECODE_COUNT.fetch_add(1, Ordering::Relaxed);
     let decoded = image::load_from_memory(bytes).map_err(|error| error.to_string())?;
-    let mut rgba = decoded.to_rgba8();
+    // `into_rgba8` réutilise le tampon quand l'image est déjà RGBA8.
+    let mut rgba = decoded.into_rgba8();
     let (width, height) = rgba.dimensions();
     if width > MAX_IMAGE_DIMENSION || height > MAX_IMAGE_DIMENSION {
         let scale = MAX_IMAGE_DIMENSION as f32 / width.max(height) as f32;
@@ -183,9 +186,135 @@ fn decode_image(bytes: &[u8]) -> Result<Arc<Pixmap>, String> {
             image::imageops::FilterType::Triangle,
         );
     }
-    let pixmap = premultiply(rgba).ok_or_else(|| "dimensions d'image invalides".to_string())?;
+    let pixmap =
+        premultiply_in_place(rgba).ok_or_else(|| "dimensions d'image invalides".to_string())?;
     DECODE_NANOS.fetch_add(started.elapsed().as_nanos() as u64, Ordering::Relaxed);
     Ok(Arc::new(pixmap))
+}
+
+/// Recadre la zone centrale `width×height` d'une image déjà redimensionnée
+/// pour couvrir la cible et prémultiplie les pixels dans un seul tampon de
+/// sortie (pas de copie intermédiaire de l'image recadrée).
+fn premultiply_cover_crop(
+    resized: &image::RgbaImage,
+    crop_x: u32,
+    crop_y: u32,
+    width: u32,
+    height: u32,
+) -> Option<Pixmap> {
+    let rw = resized.width() as usize;
+    let rh = resized.height() as usize;
+    let crop_x = crop_x as usize;
+    let crop_y = crop_y as usize;
+    let target_w = width as usize;
+    let target_h = height as usize;
+    if crop_x + target_w > rw || crop_y + target_h > rh {
+        return None;
+    }
+    let raw = resized.as_raw();
+    let mut data = vec![0u8; target_w * target_h * 4];
+    for y in 0..target_h {
+        let start = ((crop_y + y) * rw + crop_x) * 4;
+        let source = &raw[start..start + target_w * 4];
+        let dest = &mut data[y * target_w * 4..(y + 1) * target_w * 4];
+        for (src, dst) in source.chunks_exact(4).zip(dest.chunks_exact_mut(4)) {
+            let alpha = src[3] as u32;
+            if alpha == 255 {
+                dst.copy_from_slice(src);
+            } else if alpha != 0 {
+                dst[0] = ((src[0] as u32 * alpha + 127) / 255) as u8;
+                dst[1] = ((src[1] as u32 * alpha + 127) / 255) as u8;
+                dst[2] = ((src[2] as u32 * alpha + 127) / 255) as u8;
+                dst[3] = src[3];
+            }
+        }
+    }
+    Pixmap::from_vec(data, tiny_skia::IntSize::from_wh(width, height)?)
+}
+
+/// Dimensions redimensionnées pour couvrir `width×height` (recadrage centré).
+fn cover_dimensions(iw: u32, ih: u32, width: u32, height: u32) -> (u32, u32) {
+    let scale = (width as f32 / iw as f32).max(height as f32 / ih as f32);
+    let resized_w = ((iw as f32 * scale).round() as u32).max(width);
+    let resized_h = ((ih as f32 * scale).round() as u32).max(height);
+    (resized_w, resized_h)
+}
+
+/// Recadre et prémultiplie une image RVB opaque (JPEG, BMP) sans passer par
+/// une copie RGBA pleine taille : le canal alpha vaut 255 partout.
+fn premultiply_cover_crop_rgb(
+    resized: &image::RgbImage,
+    crop_x: u32,
+    crop_y: u32,
+    width: u32,
+    height: u32,
+) -> Option<Pixmap> {
+    let rw = resized.width() as usize;
+    let rh = resized.height() as usize;
+    let crop_x = crop_x as usize;
+    let crop_y = crop_y as usize;
+    let target_w = width as usize;
+    let target_h = height as usize;
+    if crop_x + target_w > rw || crop_y + target_h > rh {
+        return None;
+    }
+    let raw = resized.as_raw();
+    let mut data = vec![0u8; target_w * target_h * 4];
+    for y in 0..target_h {
+        let start = ((crop_y + y) * rw + crop_x) * 3;
+        let source = &raw[start..start + target_w * 3];
+        let dest = &mut data[y * target_w * 4..(y + 1) * target_w * 4];
+        for (src, dst) in source.chunks_exact(3).zip(dest.chunks_exact_mut(4)) {
+            dst[0] = src[0];
+            dst[1] = src[1];
+            dst[2] = src[2];
+            dst[3] = 255;
+        }
+    }
+    Pixmap::from_vec(data, tiny_skia::IntSize::from_wh(width, height)?)
+}
+
+fn resize_layer_rgba(rgba: image::RgbaImage, width: u32, height: u32) -> Option<Pixmap> {
+    let (iw, ih) = rgba.dimensions();
+    // Redimensionne d'abord à la taille qui couvre la cible (léger dépassement
+    // d'un seul côté), puis recadre et prémultiplie en une passe : évite de
+    // copier toute l'image recadrée avant le redimensionnement.
+    let (resized_w, resized_h) = cover_dimensions(iw, ih, width, height);
+    let resized = if resized_w == iw && resized_h == ih {
+        rgba
+    } else {
+        let resized = image::imageops::resize(
+            &rgba,
+            resized_w,
+            resized_h,
+            image::imageops::FilterType::Triangle,
+        );
+        drop(rgba);
+        resized
+    };
+    let crop_x = (resized.width() - width) / 2;
+    let crop_y = (resized.height() - height) / 2;
+    premultiply_cover_crop(&resized, crop_x, crop_y, width, height)
+}
+
+fn resize_layer_rgb(rgb: image::RgbImage, width: u32, height: u32) -> Option<Pixmap> {
+    let (iw, ih) = rgb.dimensions();
+    let (resized_w, resized_h) = cover_dimensions(iw, ih, width, height);
+    let resized = if resized_w == iw && resized_h == ih {
+        rgb
+    } else {
+        let resized = image::imageops::resize(
+            &rgb,
+            resized_w,
+            resized_h,
+            image::imageops::FilterType::Triangle,
+        );
+        drop(rgb);
+        resized
+    };
+    let crop_x = (resized.width() - width) / 2;
+    let crop_y = (resized.height() - height) / 2;
+    premultiply_cover_crop_rgb(&resized, crop_x, crop_y, width, height)
 }
 
 /// Décode une image et la rasterise directement à la taille d'affichage
@@ -216,43 +345,18 @@ fn decode_layer_from_bytes(
         return Err("image trop grande".to_string());
     }
     let decoded = image::load_from_memory(bytes).map_err(|error| error.to_string())?;
-    let rgba = decoded.to_rgba8();
-    let target_aspect = width as f32 / height as f32;
-    let source_aspect = iw as f32 / ih as f32;
-    let (crop_w, crop_h) = if source_aspect > target_aspect {
-        let crop_w = ((ih as f32 * target_aspect).round() as u32).clamp(1, iw);
-        (crop_w, ih)
-    } else {
-        let crop_h = ((iw as f32 / target_aspect).round() as u32).clamp(1, ih);
-        (iw, crop_h)
+    // Les images opaques (JPEG, BMP, la plupart des jaquettes et héros)
+    // restent en RVB jusqu'au recadrage final : pas de copie RGBA pleine
+    // taille, mémoire de décodage réduite d'environ un quart.
+    let raw = match decoded {
+        image::DynamicImage::ImageRgb8(rgb) => resize_layer_rgb(rgb, width, height),
+        image::DynamicImage::ImageRgba8(rgba) => resize_layer_rgba(rgba, width, height),
+        other => resize_layer_rgba(other.into_rgba8(), width, height),
     };
-    let crop_x = (iw - crop_w) / 2;
-    let crop_y = (ih - crop_h) / 2;
-    let cropped = if crop_x == 0 && crop_y == 0 && crop_w == iw && crop_h == ih {
-        // Recadrage inutile : ne recopie pas l'image entière.
-        rgba
-    } else {
-        image::imageops::crop_imm(&rgba, crop_x, crop_y, crop_w, crop_h).to_image()
-    };
-    let resized = if crop_w == width && crop_h == height {
-        cropped
-    } else {
-        image::imageops::resize(&cropped, width, height, image::imageops::FilterType::Triangle)
-    };
-    let pixmap = premultiply(resized).ok_or_else(|| "dimensions d'image invalides".to_string())?;
-    let pixmap = if radius > 0.01 {
-        let mut canvas =
-            Canvas::new(width, height).ok_or_else(|| "dimensions d'image invalides".to_string())?;
-        canvas.draw_image(
-            Rect::new(0.0, 0.0, width as f32, height as f32),
-            &pixmap,
-            radius,
-            1.0,
-        );
-        canvas.into_pixmap()
-    } else {
-        pixmap
-    };
+    let mut pixmap = raw.ok_or_else(|| "dimensions d'image invalides".to_string())?;
+    if radius > 0.01 {
+        crate::gfx::round_pixmap_corners(&mut pixmap, radius);
+    }
     DECODE_NANOS.fetch_add(started.elapsed().as_nanos() as u64, Ordering::Relaxed);
     Ok(pixmap)
 }
@@ -276,12 +380,18 @@ fn build_client() -> Option<HttpClient> {
         .ok()
 }
 
+/// Client HTTP partagé par les fils d'images, construit seulement au premier
+/// téléchargement : une bibliothèque locale (covers et icônes sur disque) ou
+/// la démo n'initialisent ni TLS ni les racines de certificats.
+fn shared_client() -> Option<&'static HttpClient> {
+    static CLIENT: OnceLock<Option<HttpClient>> = OnceLock::new();
+    CLIENT.get_or_init(build_client).as_ref()
+}
+
 /// Télécharge les octets d'une image distante et les écrit dans le cache
 /// disque (lecture silencieuse des erreurs d'écriture).
-fn download_bytes(client: &Option<HttpClient>, key: &str) -> Result<Vec<u8>, String> {
-    let client = client
-        .as_ref()
-        .ok_or_else(|| "client HTTP indisponible".to_string())?;
+fn download_bytes(client: Option<&HttpClient>, key: &str) -> Result<Vec<u8>, String> {
+    let client = client.ok_or_else(|| "client HTTP indisponible".to_string())?;
     let response = client.get(key).send().map_err(|error| error.to_string())?;
     if !response.status().is_success() {
         return Err(format!("HTTP {}", response.status().as_u16()));
@@ -304,7 +414,7 @@ fn download_bytes(client: &Option<HttpClient>, key: &str) -> Result<Vec<u8>, Str
 }
 
 fn remote_layer(
-    client: &Option<HttpClient>,
+    client: Option<&HttpClient>,
     source: &str,
     width: u32,
     height: u32,
@@ -328,7 +438,7 @@ fn remote_layer(
 }
 
 fn remote_decoded(
-    client: &Option<HttpClient>,
+    client: Option<&HttpClient>,
     source: &str,
 ) -> Result<Arc<Pixmap>, String> {
     let path = cached_file(source);
@@ -351,7 +461,7 @@ fn local_bytes(source: &str) -> Result<Vec<u8>, String> {
     std::fs::read(expanded).map_err(|error| error.to_string())
 }
 
-fn run_task(task: DecodeTask, remote: bool, client: &Option<HttpClient>) -> DecodeResult {
+fn run_task(task: DecodeTask, remote: bool, client: Option<&HttpClient>) -> DecodeResult {
     match task {
         DecodeTask::Layer {
             key,
@@ -399,9 +509,9 @@ fn spawn_worker(
             .to_string(),
         )
         .spawn(move || {
-            let client = if remote { build_client() } else { None };
             while let Ok(task) = rx.recv() {
-                let result = run_task(task, remote, &client);
+                let client = if remote { shared_client() } else { None };
+                let result = run_task(task, remote, client);
                 if result_tx.send(result).is_err() {
                     break;
                 }
@@ -774,6 +884,11 @@ impl Images {
     /// Octets retenus par tous les caches d'images (décodées et couches).
     pub fn cache_bytes(&self) -> usize {
         self.decoded_bytes.saturating_add(self.rendered_bytes)
+    }
+
+    /// Détail des caches : (images entières décodées, couches rasterisées).
+    pub fn cache_detail(&self) -> (usize, usize) {
+        (self.decoded_bytes, self.rendered_bytes)
     }
 
     /// Vrai si des décodages ou téléchargements sont encore en cours.
@@ -1279,5 +1394,59 @@ mod tests {
         // Recadrage centré horizontalement : 2×2 pixels du milieu (rouge/bleu).
         assert_eq!(data[3], 255);
         assert!(data[0] > 200 || data[18] > 200);
+    }
+
+    #[test]
+    fn le_decodage_d_une_couche_rgb_couvre_la_cible() {
+        // Image RVB opaque (BMP, comme un JPEG décodé en RVB) : le chemin sans
+        // copie RGBA doit produire une couche opaque, recadrée au centre.
+        let source = image::RgbImage::from_fn(4, 2, |x, _| {
+            if x < 2 {
+                image::Rgb([220, 30, 20])
+            } else {
+                image::Rgb([20, 60, 220])
+            }
+        });
+        let mut bmp = Vec::new();
+        image::DynamicImage::ImageRgb8(source)
+            .write_to(&mut std::io::Cursor::new(&mut bmp), image::ImageFormat::Bmp)
+            .unwrap();
+        let layer = decode_layer_from_bytes(&bmp, 2, 2, 0.0).unwrap();
+        assert_eq!((layer.width(), layer.height()), (2, 2));
+        let data = layer.data();
+        // Colonnes du milieu : une rouge (x=1) puis une bleue (x=2).
+        assert_eq!(&data[0..4], &[220, 30, 20, 255]);
+        assert_eq!(&data[4..8], &[20, 60, 220, 255]);
+        assert_eq!(&data[12..16], &[20, 60, 220, 255]);
+    }
+
+    #[test]
+    fn le_format_ico_est_decode() {
+        // ICO moderne : une entrée 32×32 dont l'image est un PNG (comme les
+        // icônes de jeux Windows). Le décodage complet et la couche doivent
+        // tous deux accepter le fichier.
+        let source = image::RgbaImage::from_fn(32, 32, |x, y| {
+            if x < 16 {
+                image::Rgba([220, 40, 40, 255])
+            } else {
+                image::Rgba([40, 80, 220, 255])
+            }
+        });
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgba8(source)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let mut ico = vec![0, 0, 1, 0, 1, 0, 32, 32, 0, 0, 1, 0, 32, 0];
+        ico.extend_from_slice(&(png.len() as u32).to_le_bytes());
+        ico.extend_from_slice(&22u32.to_le_bytes());
+        ico.extend_from_slice(&png);
+        let layer = decode_layer_from_bytes(&ico, 16, 16, 4.0).unwrap();
+        assert_eq!((layer.width(), layer.height()), (16, 16));
+        let full = decode_image(&ico).unwrap();
+        assert_eq!((full.width(), full.height()), (32, 32));
+        // Les pixels du centre sont opaques (les coins arrondis restent hors
+        // du centre).
+        let center = (16 * 32 + 16) * 4;
+        assert_eq!(full.data()[center + 3], 255);
     }
 }

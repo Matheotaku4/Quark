@@ -72,7 +72,7 @@ fn print_help() {
          \x20   -h, --help           Affiche cette aide\n\
          \n\
          VUES POUR --render :\n\
-         \x20   home, store, mygames, mygames-grid, library, library-grid, downloads, settings, settings-defaults,\n\
+         \x20   home, store, mygames, mygames-grid, library, library-grid, library-list, downloads, settings, settings-defaults,\n\
          \x20   settings-ingame, settings-saves, settings-stores, settings-stats,\n\
          \x20   settings-disk, settings-about, detail, detail-overview, detail-grid,\n\
          \x20   detail-beside, detail-activity, detail-notes, detail-launch, detail-log,\n\
@@ -527,7 +527,7 @@ fn run_windowed(
     let mut frame_stats = FrameStats::new();
     // Cache d'images : plus d'éviction à la navigation. On ne rend la mémoire
     // que sous pression (RSS > seuil) ou après une longue inactivité.
-    const RSS_SHRINK_THRESHOLD: u64 = 96 * 1024 * 1024;
+    const RSS_SHRINK_THRESHOLD: u64 = 80 * 1024 * 1024;
     const IDLE_SHRINK_DELAY: Duration = Duration::from_secs(4);
     const MEMORY_CHECK_INTERVAL: Duration = Duration::from_secs(2);
     const SHRINK_COOLDOWN: Duration = Duration::from_secs(5);
@@ -917,6 +917,10 @@ fn run_render(view: &str, output: &str, width: u32, height: u32) -> Result<(), S
             app.library.settings.my_games_list = false;
         }
         "library" => app.open_detail(&first_game),
+        "library-list" => {
+            app.navigate(View::Library);
+            app.library.settings.view = quark::config::ViewMode::List;
+        }
         "library-grid" => {
             app.navigate(View::Library);
             app.library.settings.view = quark::config::ViewMode::Grid;

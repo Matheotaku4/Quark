@@ -744,7 +744,17 @@ fn draw_split(ui: &mut Ui, app: &mut App, area: Rect) {
                             36.0,
                             36.0,
                         );
-                        cover_art(ui, ico, 9.0, game, ArtVariant::Cover);
+                        // Comme la version Tauri (`g.iconUrl || g.coverUrl`),
+                        // la vignette carrée de la liste prend l'icône du jeu
+                        // quand elle est définie, sinon la jaquette.
+                        let art_source = crate::app::game_list_art_source(game);
+                        ui.art(
+                            ico,
+                            9.0,
+                            art_source.as_deref(),
+                            &game.name,
+                            ArtVariant::Tile,
+                        );
 
                         let text_x = ico.right() + 11.0;
                         // Colonne de droite 8 px + gouttière 11 px + marge 10 px.

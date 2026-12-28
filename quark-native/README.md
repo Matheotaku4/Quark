@@ -67,13 +67,14 @@ run it from your desktop session.
 | `quark-native --tray` | Start in the notification area (used by the autostart entry); the window stays hidden while a tray host is available, otherwise it opens normally. |
 | `quark-native --wayland`, `--x11` | Force the Wayland or X11 window backend. By default Quark uses Wayland when `WAYLAND_DISPLAY` is set, then falls back to X11 when `DISPLAY` is set. |
 | `quark-native --render <view> <png> [--width W] [--height H]` | Render a view offscreen to a PNG without a display server (default 1440×900). |
-| `quark-native --bench <scenario>` | Measure frame draw and pixel conversion times plus RSS on the demo library, without a display server. Scenarios: `home`, `store`, `recomp` (420 entries), `library`, `detail`, `mygames`, `customize`, `edit-graphics`, `scroll-home`, `scroll-store`, `scroll-recomp`, `microfill`. |
+| `quark-native --bench <scenario>` | Measure frame draw and pixel conversion times plus RSS on the demo library, without a display server. Scenarios: `home`, `store`, `recomp` (420 entries), `library`, `detail`, `mygames`, `customize`, `edit-graphics`, `scroll-home`, `scroll-store`, `scroll-recomp`, `realistic` (420 games with unique covers and icons, full tour with per-stage RSS), `microfill`. |
 | `quark-native --version`, `--help` | Version and usage. |
 
 Environment: `QUARK_DEMO_LANG` (`fr`, `en`, `es`, `de`, `pt`, `ru`),
 `QUARK_DEMO_THEME` (theme name, for example `dracula`), `QUARK_DEMO_ART` (folder
 with Steam artwork for the demo: `<appid>-cover.jpg`, `<appid>-hero.jpg`,
-`<appid>-logo.png` and `<appid>-header.jpg`), `QUARK_BACKEND` (`wayland` or `x11`,
+`<appid>-logo.png`, `<appid>-header.jpg` and optional `<appid>-icon.ico` or
+`<appid>-icon.png` icons), `QUARK_BACKEND` (`wayland` or `x11`,
 overrides automatic selection), `QUARK_PROFILE=1` (per-operation renderer
 counters printed after `--bench`).
 
@@ -94,7 +95,7 @@ counters printed after `--bench`).
 | **Game management** | Add, edit, remove games, executable verification, playtime sessions, favorites, sorting and filters. |
 | **Settings** | 13 themes, six languages (de, en, es, fr, pt, ru), optional rounded window corners (off by default; Wayland ARGB buffers and X11 SHAPE extension, subject to compositor support), start page and carousel, autostart (XDG `.desktop`, starts with `--tray`), desktop notifications (`notify-send`), custom CSS colour variables (`:root`/`html`/`body` hex colours), Deck/console/tray/Proton/update toggles, periodic Steam import, Proton auto-update and extension refresh at startup, notification-area icon (StatusNotifierItem over D-Bus: open, recent games, quit; closing hides in the tray when active; a running game or installer without tray asks quit confirmation), startup tasks (identifier resolution, artwork backfill, health check banner), screenshot key, debug log viewer, profile and migration export/import, default launch values, in-game FPS and notification settings, illustrations keys (SteamGridDB, RAWG, IGDB), scheduled backups, snapshot retention, Ludusavi restore/export, store tools, overlay, credentials test, search extensions (HTTPS manifests, local file import, refresh, site toggles, site test), statistics with heatmap, disk usage, maintenance and duplicates, health, system dependencies, about, update check at startup when the automatic-update setting is on, and in-app update install. |
 | **Interface** | Custom-drawn window with client-side decorations, draggable top bar, resize (minimum 1024x680), minimize/maximize/close, Wayland backend with automatic X11 fallback, single instance (a second launch restores the existing window, socket `~/.config/quark/quark.sock`), `Ctrl+K` command palette, keyboard shortcuts (arrows, Enter, Escape, Ctrl+1..6, Ctrl+F, Ctrl+N, F5, configurable screenshot shortcut), full text-field editing (word-wise `Ctrl+Backspace`/`Ctrl+Delete`, `Ctrl+Left`/`Ctrl+Right`, selection with `Ctrl+Shift+Left/Right/Home/End/Up/Down`, `Ctrl+A`, typing replaces the selection, single-line and multi-line highlighting; no clipboard yet), native file and folder dialogs through KDE `kdialog` when installed like the Tauri version (fallback `zenity`, then the built-in picker), mouse navigation, gamepad navigation (joystick API `/dev/input/js*`), Deck mode, Big Picture console view with on-screen keyboard, toasts, demo mode. |
-| **Rendering** | Software renderer with AVX2/SWAR fast paths (solid spans, opaque and translucent layer blends, horizontal gradients), cached display-size artwork layers and spinner sprites, signed-distance lines and rings that avoid full-frame masks, and glyph coverage tables; image cache caps (900 px source, 12 MiB decoded, 16 MiB rendered layers) with shrink on idle or high RSS. |
+| **Rendering** | Software renderer with AVX2/SWAR fast paths (solid spans, opaque and translucent layer blends, horizontal gradients), cached display-size artwork layers and spinner sprites, signed-distance lines and rings that avoid full-frame masks, and glyph coverage tables; lazy font loading, image cache caps (900 px source, 6 MiB decoded, 10 MiB rendered layers) with shrink on idle or high RSS. |
 | **Privacy** | Credentials stay local, no telemetry. |
 
 The configuration file format and data locations are unchanged:
@@ -174,15 +175,21 @@ The store views pass 5×; the other views gain 2–5.5× depending on how much o
 the frame is full-screen solid fill, text and rounded-clip composition rather
 than artwork blitting. The measured virtual machine is shared, so absolute
 numbers move between runs; the before/after runs were interleaved to keep the
-comparison fair. Peak RSS during these runs is 79–117 MB: store, Recomp, library, My games and
-scroll-store stay at 79–89 MB peak, Home, customize, edit-graphics and
-scroll-home reach 109–110 MB while images decode, and the detail page peaks at
-117 MB; current RSS after the frames is 79–89 MB. The image and rendered-layer
-caches are capped at 12 MiB and 16 MiB and measured at 2–11 MB. The
-old Tauri app measured 405–413 MB idle RSS in CI (WebKitGTK included; the
-regression limit was 450 MB). The real profile (hundreds of provider games and
-around 1 GB of artwork) was not available here to re-measure; the cache bounds
-and shrink thresholds (RSS above 96 MB, idle 4 s) are what keep it in check.
+comparison fair. With the demo art, peak RSS during these runs is now 30–49 MB
+(Home 46 MB, Library 30 MB, My games 34 MB, Customize 49 MB, Detail 49 MB) and
+current RSS after the frames is 30–38 MB; the image and rendered-layer caches
+are capped at 6 MiB and 10 MiB and measured at 4–11 MB. Fonts load lazily (only
+the Archivo faces for Latin text; DejaVu fallback and monospace faces load when
+a character needs them), saving about 53 MB at startup. The realistic profile
+(`--bench realistic`: 420 games, a unique cover and icon per game, one third of
+the icons in `.ico`, sweeping Library grid and list, Home, Detail, Customize
+and My games) measures 45.6 MB RSS after 24 frames (40.6 MB back on the grid),
+65.4 MB peak while hero images decode and a 12.1 MB cache (2.3 MB decoded,
+9.8 MB rendered). The old Tauri app measured 405–413 MB idle RSS in CI
+(WebKitGTK included; the regression limit was 450 MB). The real profile
+(hundreds of provider games and around 1 GB of artwork) was not available here
+to re-measure; cache bounds, lazy fonts, three Wayland buffers and shrink
+thresholds (RSS above 80 MB, idle 4 s) keep the footprint low.
 
 Backend notes: the native Wayland backend draws with shared-memory buffers
 (XRGB8888, or ARGB8888 when rounded corners are enabled) and uses client-side

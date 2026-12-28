@@ -3630,7 +3630,7 @@ impl App {
                 .extension()
                 .and_then(|ext| ext.to_str())
                 .map(|ext| ext.to_ascii_lowercase())
-                .filter(|ext| matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif"))
+                .filter(|ext| matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif" | "ico"))
                 .unwrap_or_else(|| "png".to_string());
             let target = dir.join(format!("{}.{}", kind.stem(), ext));
             if let Err(error) = std::fs::copy(&source, &target) {
@@ -3729,6 +3729,30 @@ impl App {
     }
 
     pub fn sync_all_providers(&mut self) {
+        let creds = credentials::load(&config::credentials_path()).unwrap_or_default();
+        let configured = [
+            (Provider::Epic, epic_bridge::is_logged_in()),
+            (Provider::Gog, gog::GogAdapter::is_logged_in()),
+            (
+                Provider::Itch,
+                creds
+                    .itch_api_key
+                    .as_deref()
+                    .is_some_and(|key| !key.trim().is_empty()),
+            ),
+        ];
+        self.begin_provider_sync(configured, creds);
+    }
+
+    /// Démarre la synchronisation des boutiques configurées. Comme la version
+    /// Tauri, « Tout synchroniser » ne relance qu'Epic, GOG et itch.io :
+    /// l'import Steam reste réservé au bouton « Importer de Steam » et à
+    /// l'import automatique quand le réglage `steam_auto_import` est coché.
+    fn begin_provider_sync(
+        &mut self,
+        configured: [(Provider, bool); 3],
+        creds: quark::providers::credentials::Credentials,
+    ) {
         if self.syncing {
             return;
         }
@@ -3738,31 +3762,11 @@ impl App {
             self.provider_loading = true;
         }
         self.sync_errors.clear();
-        // L'import Steam lit les manifestes hors du fil d'interface ; son
-        // résultat arrive par `SteamManualImport` comme les boutiques.
-        let mut pending = 0usize;
-        if !self.demo {
-            self.jobs.steam_import_manual(false);
-            pending += 1;
-        }
-        let creds = credentials::load(&config::credentials_path()).unwrap_or_default();
-        let providers_to_sync = [Provider::Epic, Provider::Gog, Provider::Itch];
-        let mut jobs = Vec::new();
-        for provider in providers_to_sync {
-            let configured = match provider {
-                Provider::Epic => epic_bridge::is_logged_in(),
-                Provider::Gog => gog::GogAdapter::is_logged_in(),
-                Provider::Itch => creds
-                    .itch_api_key
-                    .as_deref()
-                    .is_some_and(|key| !key.trim().is_empty()),
-                Provider::Steam => false,
-            };
-            if configured {
-                jobs.push(provider);
-            }
-        }
-        if jobs.is_empty() && pending == 0 {
+        let jobs: Vec<Provider> = configured
+            .into_iter()
+            .filter_map(|(provider, is_configured)| is_configured.then_some(provider))
+            .collect();
+        if jobs.is_empty() {
             self.syncing = false;
             self.provider_loading = false;
             if !self.sync_errors.is_empty() && self.library.provider_library.games.is_empty() {
@@ -3781,15 +3785,13 @@ impl App {
             }
             return;
         }
-        self.sync_pending = jobs.len() + pending;
-        if !jobs.is_empty() {
-            // Un seul instantané partagé par toutes les boutiques synchronisées
-            // (au lieu d'un clone complet de la liste par boutique).
-            let existing = Arc::new(self.library.provider_library.games.clone());
-            for provider in jobs {
-                self.jobs
-                    .provider_sync_shared(provider, Arc::clone(&existing), creds.clone());
-            }
+        self.sync_pending = jobs.len();
+        // Un seul instantané partagé par toutes les boutiques synchronisées
+        // (au lieu d'un clone complet de la liste par boutique).
+        let existing = Arc::new(self.library.provider_library.games.clone());
+        for provider in jobs {
+            self.jobs
+                .provider_sync_shared(provider, Arc::clone(&existing), creds.clone());
         }
     }
 
@@ -6378,7 +6380,7 @@ pub fn refresh_picker_entries(picker: &mut FilePicker) {
                 .and_then(|ext| ext.to_str())
                 .map(|ext| ext.to_ascii_lowercase())
                 .unwrap_or_default();
-            if !matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif") {
+            if !matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "gif" | "ico") {
                 continue;
             }
         }
@@ -6538,6 +6540,17 @@ pub fn game_logo_source(game: &Game) -> Option<String> {
 pub fn game_cover_source(game: &Game) -> Option<String> {
     game.artwork
         .get(AssetKind::Cover)
+        .or_else(|| game.artwork.get(AssetKind::Hero))
+        .map(|path| path.display().to_string())
+}
+
+/// Illustration carrée de la liste des jeux : l'icône du jeu quand elle existe
+/// (PNG, WebP ou `.ico`), sinon la jaquette, comme `iconUrl || coverUrl` dans
+/// la version Tauri.
+pub fn game_list_art_source(game: &Game) -> Option<String> {
+    game.artwork
+        .get(AssetKind::Icon)
+        .or_else(|| game.artwork.get(AssetKind::Cover))
         .or_else(|| game.artwork.get(AssetKind::Hero))
         .map(|path| path.display().to_string())
 }
@@ -8206,6 +8219,66 @@ mod tests {
         assert!(matches!(app.modal, Some(Modal::Add(_))));
         assert!(app.handle_modal_outside_click());
         assert!(app.modal.is_none());
+    }
+
+    #[test]
+    fn la_synchronisation_des_boutiques_ne_programme_pas_d_import_steam() {
+        use quark::providers::credentials::Credentials;
+        let (tx, _rx) = mpsc::channel();
+        // `Jobs` en mode démo : le compteur s'incrémente sans lancer de vrai fil
+        // de lecture des bibliothèques Steam ni réseau.
+        let jobs = Jobs::new(tx, Arc::new(|| {}), true);
+        let mut app = App::new(true, false, jobs);
+        // Hors démo, comme le vrai lanceur : l'ancien code lançait ici
+        // `steam_import_manual(false)` même avec l'option coupée.
+        app.demo = false;
+        app.begin_provider_sync(
+            [
+                (Provider::Epic, false),
+                (Provider::Gog, false),
+                (Provider::Itch, false),
+            ],
+            Credentials::default(),
+        );
+        assert_eq!(app.jobs.steam_import_requests(), 0);
+        assert!(!app.syncing);
+        // Contrôle du compteur : une demande explicite est bien comptée.
+        app.jobs.steam_import_manual(true);
+        assert_eq!(app.jobs.steam_import_requests(), 1);
+    }
+
+    #[test]
+    fn la_vignette_de_la_liste_prend_l_icone_puis_la_jaquette() {
+        let mut game = crate::fixtures::demo_library(true, 0)
+            .games
+            .into_iter()
+            .next()
+            .expect("jeu de démo");
+        let cover = std::path::PathBuf::from("/tmp/quark-cover.png");
+        let hero = std::path::PathBuf::from("/tmp/quark-hero.jpg");
+        let icon = std::path::PathBuf::from("/tmp/quark-icon.ico");
+        let mut artwork = quark::config::Artwork::default();
+        artwork.cover = Some(cover.clone());
+        artwork.hero = Some(hero.clone());
+        game.artwork = artwork;
+        assert_eq!(
+            game_list_art_source(&game),
+            Some(cover.display().to_string()),
+            "sans icône, la jaquette est utilisée"
+        );
+        game.artwork.icon = Some(icon.clone());
+        assert_eq!(
+            game_list_art_source(&game),
+            Some(icon.display().to_string()),
+            "l'icône prime sur la jaquette, comme la version Tauri"
+        );
+        game.artwork.icon = None;
+        game.artwork.cover = None;
+        assert_eq!(
+            game_list_art_source(&game),
+            Some(hero.display().to_string()),
+            "sans icône ni jaquette, la bannière sert de repli"
+        );
     }
 
     #[test]

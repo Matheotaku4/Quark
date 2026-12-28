@@ -129,25 +129,30 @@ Tauri interface (named launch profiles) stay preserved untouched.
 
 Memory and performance: the old Tauri app measured 405–413 MB idle RSS in CI
 (WebKitGTK included; the regression limit was 450 MB). The native release build
-measures 79–117 MB peak RSS in offscreen `--bench` runs of the demo views on
-this machine (1440×900, Steam demo artwork loaded; 79–89 MB peak for store,
-Recomp, library, My games and scroll-store, 109–110 MB while Home and the modal
-views decode artwork, 117 MB on game detail; current RSS after the frames is
-79–89 MB), with the image cache capped at 12 MiB and the display-size
-rendered-layer cache at 16 MiB (measured 2–11 MB), and both shrink on idle
-(4 s) or when RSS exceeds 96 MB. That is about 290–335 MB less than Tauri,
-roughly 72–82 % reduction. `quark-native --bench` also measures draw time:
-against the previous native commit with the same bench harness (median of
-three alternating runs), the Store goes from 21.6 to 3.1 ms (6.9×), the
-Recomp catalog with 420 entries from 12.0 to 3.8 ms (3.1×), scrolling the Store
-from 15.9 to 3.0 ms (5.4×), the customize modal from 26.6 to 5.5 ms (4.9×) and
-edit-graphics from 32.6 to 6.0 ms (5.5×); Home, Library, My games, Detail and
-scroll frames gain 2.1–3.1×. The shared VM makes absolute timings noisy, so
-the before/after runs were interleaved. The real profile (793 provider games,
-1.1 GB artwork) was not available here to re-measure. Wayland idle CPU was not
-measured here (no compositor); buffer release events no longer force a redraw,
-and a windowed release run on X11 (demo mode, 1440×900) measured 74.4 MB RSS
-and at most 1 CPU tick over 6 s at rest (≤ 0.2 %, 3 threads).
+loads fonts lazily (fallback DejaVu and monospace faces only when a text needs
+them) and keeps the image cache at 6 MiB decoded / 10 MiB rendered layers; it
+measures 30–38 MB RSS after the frames and 30–49 MB peak in offscreen `--bench`
+runs of the demo views on this machine (1440×900, Steam demo artwork loaded;
+Home 36/46 MB, Library 30/30 MB, My games 34/34 MB, Customize 38/49 MB, Detail
+33/49 MB for RSS after frames / peak), with both caches shrinking on idle (4 s)
+or when RSS exceeds 80 MB. That is about 360–370 MB less than Tauri on the demo
+views, roughly 88–92 % reduction. The new realistic profile (`--bench
+realistic`: 420 games, a unique cover and icon per game, a third of the icons in
+`.ico`, sweeping Library grid and list, Home, Detail, Customize and My games)
+measures 45.6 MB RSS after 24 frames (40.6 MB back on the Library grid) and
+65.4 MB peak while hero images decode, with a 12.1 MB cache. `quark-native
+--bench` also measures draw time: against the previous native commit with the
+same bench harness (median of three alternating runs), the Store goes from 21.6
+to 3.1 ms (6.9×), the Recomp catalog with 420 entries from 12.0 to 3.8 ms
+(3.1×), scrolling the Store from 15.9 to 3.0 ms (5.4×), the customize modal
+from 26.6 to 5.5 ms (4.9×) and edit-graphics from 32.6 to 6.0 ms (5.5×); Home,
+Library, My games, Detail and scroll frames gain 2.1–3.1×. The shared VM makes
+absolute timings noisy, so the before/after runs were interleaved. The real
+profile (793 provider games, 1.1 GB artwork) was not available here to
+re-measure; the realistic bench covers 420 games and unique images. Wayland
+idle CPU and windowed RSS were not measured here (no compositor); buffer
+release events no longer force a redraw and the Wayland backend keeps at most
+three shared-memory buffers.
 
 Backend notes: the native Wayland backend draws with shared-memory buffers and
 uses client-side decorations. It does not change cursor shapes, does not support

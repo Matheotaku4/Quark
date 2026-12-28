@@ -229,6 +229,10 @@ pub struct Jobs {
     /// Réglage `steam_auto_import`, partagé avec le fil d'import périodique
     /// pour ne rien lire quand il est coupé (comme Tauri).
     steam_auto_import: Arc<AtomicBool>,
+    /// Nombre de demandes d'import Steam programmées (tests de non-régression :
+    /// « Tout synchroniser » ne doit pas en lancer).
+    #[cfg(test)]
+    steam_import_requests: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 pub fn http_client() -> reqwest::blocking::Client {
@@ -247,7 +251,14 @@ impl Jobs {
             waker,
             demo,
             steam_auto_import: Arc::new(AtomicBool::new(true)),
+            #[cfg(test)]
+            steam_import_requests: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         }
+    }
+
+    #[cfg(test)]
+    pub fn steam_import_requests(&self) -> usize {
+        self.steam_import_requests.load(Ordering::Relaxed)
     }
 
     /// Met à jour le réglage lu par le fil d'import Steam périodique.
@@ -508,6 +519,8 @@ impl Jobs {
     /// manuel déclenché depuis l'interface (synchronisation « Mes jeux » avec
     /// `report` faux, bouton des réglages avec `report` vrai).
     pub fn steam_import_manual(&self, report: bool) {
+        #[cfg(test)]
+        self.steam_import_requests.fetch_add(1, Ordering::Relaxed);
         if self.demo {
             return;
         }
@@ -520,6 +533,8 @@ impl Jobs {
     /// Import Steam périodique : premier relevé après 20 s, puis toutes les
     /// dix minutes. Seuls les manifestes locaux sont lus.
     pub fn steam_auto_import(&self) {
+        #[cfg(test)]
+        self.steam_import_requests.fetch_add(1, Ordering::Relaxed);
         if self.demo {
             return;
         }

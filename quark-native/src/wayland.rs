@@ -1776,7 +1776,8 @@ impl WaylandWindow {
             self.frame_waiting = false;
             return Ok(());
         };
-        // Libère les tampons hors taille et garde au plus quatre tampons.
+        // Libère les tampons hors taille et garde au plus trois tampons
+        // (triple tamponnage : un affiché, un en attente, un en préparation).
         self.buffers
             .retain(|buffer| buffer.busy || (buffer.width == width && buffer.height == height));
         let mut index = self
@@ -1784,7 +1785,7 @@ impl WaylandWindow {
             .iter()
             .position(|buffer| !buffer.busy && buffer.width == width && buffer.height == height);
         if index.is_none() {
-            if self.buffers.len() >= 4 {
+            if self.buffers.len() >= 3 {
                 // Le compositeur n'a pas encore rendu ses tampons : l'image
                 // sera refaite quand `wl_buffer.release` arrivera.
                 self.frame_pending = true;

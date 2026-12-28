@@ -267,9 +267,10 @@ struct DemoSteamArt {
     cover: Option<PathBuf>,
     hero: Option<PathBuf>,
     logo: Option<PathBuf>,
+    icon: Option<PathBuf>,
 }
 
-/// Visuels Steam d'un jeu de démo : chacun des trois fichiers est optionnel.
+/// Visuels Steam d'un jeu de démo : chacun des fichiers est optionnel.
 fn demo_steam_art(dir: Option<&Path>, name: &str) -> Option<DemoSteamArt> {
     let dir = dir?;
     let app = demo_steam_app(name)?;
@@ -281,8 +282,10 @@ fn demo_steam_art(dir: Option<&Path>, name: &str) -> Option<DemoSteamArt> {
         cover: file("cover", "jpg"),
         hero: file("hero", "jpg"),
         logo: file("logo", "png"),
+        icon: file("icon", "ico").or_else(|| file("icon", "png")),
     };
-    (art.cover.is_some() || art.hero.is_some() || art.logo.is_some()).then_some(art)
+    (art.cover.is_some() || art.hero.is_some() || art.logo.is_some() || art.icon.is_some())
+        .then_some(art)
 }
 
 /// Affiche Steam de la boutique de démo (`<appid>-header.jpg`), ou la bannière
@@ -387,6 +390,9 @@ pub fn demo_library(with_games: bool, now: i64) -> Library {
             }
             if let Some(logo) = &art.logo {
                 game.artwork.logo = Some(logo.clone());
+            }
+            if let Some(icon) = &art.icon {
+                game.artwork.icon = Some(icon.clone());
             }
         }
         game.normalize_installations();

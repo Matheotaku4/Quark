@@ -71,7 +71,7 @@ impl Request {
         let filter = match purpose {
             PickPurpose::Artwork { .. } => Some(Filter {
                 name: "Images",
-                patterns: "*.png *.jpg *.jpeg *.webp *.gif",
+                patterns: "*.png *.jpg *.jpeg *.webp *.gif *.ico",
             }),
             PickPurpose::Exe(PickTarget::ProfileImport) => Some(Filter {
                 name: "Profil Quark",
@@ -282,19 +282,19 @@ mod tests {
             artwork.filter,
             Some(Filter {
                 name: "Images",
-                patterns: "*.png *.jpg *.jpeg *.webp *.gif"
+                patterns: "*.png *.jpg *.jpeg *.webp *.gif *.ico"
             })
         );
         let (_, args) = artwork.command_line(Backend::Kdialog);
         let args = strings(args);
         assert_eq!(
             args.last().unwrap(),
-            "*.png *.jpg *.jpeg *.webp *.gif|Images"
+            "*.png *.jpg *.jpeg *.webp *.gif *.ico|Images"
         );
         let (_, zenity) = artwork.command_line(Backend::Zenity);
         let zenity = strings(zenity);
         assert!(zenity.contains(
-            &"--file-filter=Images | *.png *.jpg *.jpeg *.webp *.gif".to_string()
+            &"--file-filter=Images | *.png *.jpg *.jpeg *.webp *.gif *.ico".to_string()
         ));
     }
 
