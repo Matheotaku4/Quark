@@ -1342,7 +1342,7 @@
   "web.title": "Spiel suchen",
   "web.unreachable": "Die Seite ist nicht erreichbar.",
   "web.use": "Namen übernehmen",
-  "whatsnew.body": "Quark 3.7.4 blendet den roten Punkt der FPS-Anzeige aus, ohne die durchschnittlichen FPS zu verlieren, und bündelt die Einstellungen fürs Spiel in einem neuen Tab In game.",
+  "whatsnew.body": "Quark 4.0.0 macht die native Rust-Anwendung zur einzigen Hauptversion und benennt sie in quark um: native Zwischenablage und Tab-Navigation, evdev-Gamepads, fraktionale Wayland-Skalierung, an die Player-Größe angepasste HLS-Qualität, schnelleres My games, Launch-Profil-Editor sowie tar.gz-, .deb-, AppImage-, Flatpak- und AUR-Pakete.",
   "whatsnew.title": "Neuigkeiten",
   "window.close": "Schließen",
   "window.maximize": "Maximieren",

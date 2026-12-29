@@ -3,6 +3,70 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [4.0.0] - 2026-12-29
+
+Version majeure : l'application native Rust devient la version principale et
+unique, renommée **quark**, et remplace la version Tauri sur `main`.
+
+### Renommage et distribution
+
+- **Nom unique `quark`.** Binaire, crate, dossier `quark/`, `.desktop`
+  (`Exec=quark`, `StartupWMClass=quark`), app_id Wayland, WM_CLASS X11,
+  autostart `quark.desktop` (l'ancien `quark-native.desktop` est supprimé) et
+  archive de release `quark/quark` attendue par l'updater. `quark --version`
+  imprime `Quark 4.0.0`.
+- **Version 4.0.0** partout (Cargo, lockfiles, metainfo, AUR, site, README).
+- **Packaging natif** : archive tar.gz, paquet `.deb`, AppImage (appimagetool
+  1.9.1 épinglé), bundle Flatpak, recette Flatpak/Flathub (`cargo-sources.json`
+  régénéré depuis `quark/Cargo.lock`) et recette AUR `quark-bin` sans WebKitGTK
+  ni GTK (dépendances : glibc, libgcc ; le reste en optionnel).
+- **CI** : `rust.yml` et `visual.yml` tournent sur `main`, `refonte-native` et
+  `release/**` avec Rust 1.101.0 épinglé, fmt + clippy + tests ; nouveaux
+  workflows `release.yml`, `flatpak.yml` et `perf.yml` ; `fuzz`, `pages` et
+  `wiki` conservés.
+- **Documentation** : README racine et `quark/README.md` fusionnés et mis à
+  jour (paquets, limites, CSS, performances) ; notes de version et wiki à jour.
+
+### Interface et plateforme
+
+- **Presse-papiers natif** : Ctrl+C/X/V dans tous les champs texte sur Wayland
+  (`wl_data_device`) et X11, en conservant Ctrl+A, la sélection et la
+  suppression par mot.
+- **Navigation clavier** : Tab/Shift+Tab parcourt les éléments focusables des
+  vues, modales et réglages, avec anneau de focus visible.
+- **Manettes evdev** : lecture de `/dev/input/event*` en plus de l'API joystick
+  `/dev/input/js*`.
+- **Scaling Wayland** : échelle fractionnaire (`wp_fractional_scale_v1` +
+  `wp_viewporter`) et échelle entière `wl_output` ; rendu logique mis à
+  l'échelle dans le tampon physique.
+- **IME Wayland** : prise en charge de `zwp_text_input_v3` (texte validé et
+  suppression ; la pré-édition n'est pas dessinée).
+- **Drag & drop** : dépôt d'une image pour remplacer l'illustration du jeu
+  ouvert, d'un exécutable pour préremplir le formulaire d'ajout, sinon message
+  clair.
+- **CSS personnalisé** : en plus des couleurs hexadécimales, les rayons
+  (`--radius-sm/md/lg/--radius`), la hauteur des lignes de bibliothèque
+  (`--row-h`) et la police d'interface (`--font-ui`) sont appliqués.
+- **Profils de lancement nommés** : éditeur complet dans Réglages → Général
+  (créer, renommer, modifier, dupliquer, supprimer, choisir le profil actif).
+- **Menu Deck « Téléchargements »** : ouvre la modale des transferts au lieu de
+  la vue complète ; le bouton Wine ouvre toujours la modale Proton.
+- **Bibliothèque** : sélection automatique du premier jeu à l'ouverture.
+- **Vidéo** : débit HLS adapté à la taille du lecteur (360p sous 500 px, 720p
+  sous 1000 px, 1080p au-delà ou en plein écran), mis à jour à chaud.
+- **Mes jeux** : dessin optimisé (plage visible, bordures et allocations),
+  rendu identique, temps médian de 2,15–2,31 ms à 1,48–1,80 ms sur 650 jeux.
+
+### Qualité et limites documentées
+
+- 229 tests natifs + suite du cœur verts, `cargo fmt --check` et
+  `cargo clippy --all-targets -- -D warnings` propres des deux côtés ; un test
+  réseau HLS réel reste ignoré par défaut.
+- Limites explicitées dans les README : raccourci global Wayland limité au
+  focus, AT-SPI non implémenté, pré-édition IME non dessinée, XIM X11 absent,
+  pas d'INCR X11, upscale logique du scaling fractionnaire, plafond 60 img/s,
+  CSS limité aux variables, GStreamer optionnel, permissions evdev.
+
 ## [3.7.4] - 2026-12-24
 
 Version de fonctionnalités : overlay FPS sans point rouge et réglages en jeu

@@ -1342,7 +1342,7 @@
   "web.title": "Buscar un juego",
   "web.unreachable": "El sitio no está disponible.",
   "web.use": "Usar este nombre",
-  "whatsnew.body": "Quark 3.7.4 oculta el punto rojo del overlay de FPS sin perder los FPS medios y reúne los ajustes en juego en una nueva pestaña In game.",
+  "whatsnew.body": "Quark 4.0.0 convierte la aplicación nativa en Rust en la única versión principal, renombrada quark: portapapeles y navegación Tab nativos, mandos evdev, escala fraccionaria de Wayland, calidad HLS adaptada al reproductor, My games más rápido, editor de perfiles de lanzamiento y paquetes tar.gz, .deb, AppImage, Flatpak y AUR.",
   "whatsnew.title": "Novedades",
   "window.close": "Cerrar",
   "window.maximize": "Maximizar",

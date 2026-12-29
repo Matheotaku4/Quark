@@ -24,19 +24,25 @@ repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
 | **First launch** | **Home** |
 | ![Welcome guide](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/onboarding-en.png) | ![Quark home](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/home-en.png) |
 
-## What's new in 3.7.4
+## What's new in 4.0.0
 
-- **FPS overlay without the red dot.** A wide MangoHud window with per-position
-  offsets keeps the red session logging dot off-screen. Session logging stays
-  active, so average FPS is still recorded in the game Overview.
-- **New In game tab.** The FPS overlay, Screenshots, Notifications and Cloud
-  saves cards move from Game defaults to a new In game tab in global settings.
-  Settings search finds them there.
-- **Transparent counter.** The overlay background opacity option was removed so
-  the counter stays transparent like Steam's. The eight anchors, font size,
-  colour and F8 toggle are unchanged.
-- **Compatible with 3.7.4.** Existing settings, sessions, profiles and saves
-  keep working; the removed overlay background field is ignored.
+- **The native app is now `quark`, the only version.** Tauri is retired; the
+  binary, desktop entry, app id and packages use the name `quark`. Existing
+  settings, profiles, libraries and saves are kept.
+- **Native clipboard and Tab navigation.** Ctrl+C/X/V works in every text field
+  on Wayland and X11; Tab/Shift+Tab moves a visible focus ring through views,
+  modals and settings.
+- **Gamepads and HiDPI.** evdev pads (`/dev/input/event*`) work alongside
+  joysticks, and Wayland fractional/integer scaling is supported.
+- **Launch profiles, transfers modal, auto-selection.** Named launch profiles
+  have a full editor in Settings → General; Deck's “Téléchargements” opens the
+  transfers modal; the library selects the first game automatically.
+- **Trailers and My games.** HLS quality follows the player width (360p / 720p
+  / 1080p, updated live) and My games draws faster with identical output.
+- **Packages**: tar.gz, .deb, AppImage, Flatpak bundle and recipes for
+  Flathub and AUR `quark-bin` (AUR/Flathub not published yet).
+- **Limits**: Wayland global shortcut only while focused; no AT-SPI screen
+  reader; IME pre-edit not drawn; no X11 XIM; CSS variables only.
 
 ## Where to start
 

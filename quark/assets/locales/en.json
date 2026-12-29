@@ -1342,7 +1342,7 @@
   "web.title": "Find a game",
   "web.unreachable": "The site is unreachable.",
   "web.use": "Use this name",
-  "whatsnew.body": "Quark 3.7.4 hides the red dot on the FPS overlay without losing average FPS and groups in-game settings in a new In game tab.",
+  "whatsnew.body": "Quark 4.0.0 makes the native Rust app the main and only version, renamed quark: native clipboard and Tab navigation, evdev gamepads, Wayland fractional scaling, trailer quality matched to the player, faster My games, launch profile editor and tar.gz, .deb, AppImage, Flatpak and AUR packages.",
   "whatsnew.title": "What's new",
   "window.close": "Close",
   "window.maximize": "Maximize",

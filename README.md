@@ -2,7 +2,7 @@
 
 [![CI](https://img.shields.io/github/actions/workflow/status/Matheotaku4/Quark/rust.yml?branch=main&label=CI)](https://github.com/Matheotaku4/Quark/actions/workflows/rust.yml)
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue.svg)](LICENSE)
-[![Platform: Linux x86_64](https://img.shields.io/badge/platform-Linux%20x86__64-lightgrey.svg)](#build-and-run)
+[![Platform: Linux x86_64](https://img.shields.io/badge/platform-Linux%20x86__64-lightgrey.svg)](#install)
 
 **A lightweight game launcher for Linux**, written in Rust with a native
 interface. Quark gathers local games and your Epic Games, GOG and itch.io
@@ -10,12 +10,19 @@ libraries in one place, launches Windows games through Proton or umu-launcher,
 and imports installed Steam games from local Steam libraries without a Steam
 account or Web API key.
 
-The desktop application lives in [`quark-native/`](quark-native/). It uses no UI
-toolkit: no Tauri, no WebKit, no GTK, no egui and no webview. The windowing
-(Wayland and X11), the immediate-mode widget toolkit, the vector icons, the text
-layout and the software renderer are written in the crate itself.
+The whole application lives in [`quark/`](quark/). It uses no UI toolkit: no
+Tauri, no WebKit, no GTK, no egui and no webview. The windowing (Wayland and
+X11), the immediate-mode widget toolkit, the vector icons, the text layout and
+the software renderer are written in the crate itself; the core library in
+`src/` provides configuration, stores, launch planning and the other business
+logic.
 
-**Version 3.7.4** · **Linux x86_64** · **MIT licence** · **Wayland & X11**
+**Version 4.0.0** · **Linux x86_64** · **MIT licence** · **Wayland & X11**
+
+Version 4.0.0 makes the native application the main and only version: it
+replaces the former Tauri interface, keeps the same configuration file and data
+folders, and is named `quark` everywhere (binary, crate, desktop entry, app id).
+It needs no WebKitGTK, GTK or JavaScript runtime.
 
 ## Screenshots
 
@@ -31,165 +38,215 @@ into the ignored `artifacts/steam/` folder and passes it to the app through
 | ![Home](docs/screenshots/home.png)<br>**Home**: full-width hero carousel and continue-playing rail. | ![Library](docs/screenshots/library.png)<br>**Library**: list panel with search, filters, status groups and the game tab. |
 | ![Library grid](docs/screenshots/library-grid.png)<br>**Library grid**: full-width tiles with the tile-width slider. | ![My games](docs/screenshots/my-games.png)<br>**My games**: owned and installed games from Epic Games, GOG, itch.io and Steam. |
 | ![Achievements](docs/screenshots/achievements.png)<br>**Achievements**: progress bar, unlocked and locked rows. | ![Mods](docs/screenshots/mods.png)<br>**Mods**: installed mods with enable, disable, uninstall, update check and the catalog. |
-| ![Store](docs/screenshots/store.png)<br>**Store**: deals, trends and in-app Steam search; a result opens its Steam page in the browser. | ![Settings](docs/screenshots/settings.png)<br>**Settings**: theme gallery, language, start page and display options. |
+| ![Store](docs/screenshots/store.png)<br>**Store**: deals, trends and in-app Steam search; a result opens its Steam page in the browser. | ![Settings](docs/screenshots/settings.png)<br>**Settings**: theme gallery, language, start page and display options, including launch profiles. |
 | ![Stores and tools](docs/screenshots/stores.png)<br>**Stores and tools**: connect Epic Games, GOG and itch.io, install managed tools. | ![Provider login](docs/screenshots/provider-login.png)<br>**Provider login**: authorization code form for Epic Games. |
 | ![Command palette](docs/screenshots/palette.png)<br>**Command palette** (`Ctrl+K`): jump to a view, a setting or a game. | ![Extensions](docs/screenshots/extensions.png)<br>**Extensions**: add HTTPS manifests, refresh sources and toggle sites. |
-| ![Media](docs/screenshots/detail-media.png)<br>**Media**: trailers played in-app (MP4/WebM/HLS via GStreamer when available; otherwise the tab shows an unavailable notice and a button to the Steam/RAWG page) and screenshot gallery. | ![Recomp](docs/screenshots/store-recomp.png)<br>**Recomp store**: native port catalog with search, Linux filter and install. |
+| ![Media](docs/screenshots/detail-media.png)<br>**Media**: trailers played in-app (MP4/WebM/HLS via GStreamer when available, quality adapted to the player size, logarithmic remembered volume; screenshot gallery beside it; without GStreamer the tab shows an unavailable notice and a button to the Steam/RAWG page). | ![Recomp](docs/screenshots/store-recomp.png)<br>**Recomp store**: native port catalog with search, Linux filter and install. |
 | ![Cloud saves](docs/screenshots/detail-saves.png)<br>**Saves**: GOG and Epic cloud sync, journal, local snapshots and Ludusavi backups. | |
 
-## Build and run
+## Install
 
-Quark needs Rust 1.89 or newer (edition 2024), a C compiler for the `ring`
-dependency and a Wayland or X11 session. No WebKitGTK, GTK, Wayland or X11
-development headers are needed at build time. On Wayland the keyboard uses
-`libxkbcommon.so.0` from the system when present (standard on Wayland desktops);
-without it Quark falls back to X11.
+Release files are published on the
+[latest release](https://github.com/Matheotaku4/Quark/releases/latest) with a
+`.sha256` checksum and a `.minisig` minisign signature (public key:
+[`assets/minisign.pub`](assets/minisign.pub)).
+
+| Format | Use |
+| --- | --- |
+| `quark-<version>-linux-x86_64.tar.gz` | Portable archive: extract `quark/quark`, desktop entry, icon and README. The in-app updater uses this archive. |
+| `quark-<version>-linux-x86_64.deb` | Debian/Ubuntu package: installs `/usr/bin/quark`, `quark.desktop` and the icon. |
+| `quark-<version>-linux-x86_64.AppImage` | Single executable; updates itself in place. |
+| `quark-<version>-linux-x86_64.flatpak` | Flatpak bundle built from the release binary. |
+| AUR `quark-bin` | Recipe in [`packaging/aur/quark-bin/`](packaging/aur/quark-bin/), **not published on the AUR yet**. |
+| Flatpak / Flathub | Source recipe in [`flatpak/`](flatpak/README.md), **not submitted to Flathub yet**. |
 
 ```bash
-cd quark-native
-cargo build --release --locked
-./target/release/quark-native
+# Debian/Ubuntu
+sha256sum -c quark-<version>-linux-x86_64.deb.sha256
+sudo apt install ./quark-<version>-linux-x86_64.deb
+
+# AppImage
+sha256sum -c quark-<version>-linux-x86_64.AppImage.sha256
+chmod +x quark-<version>-linux-x86_64.AppImage
+./quark-<version>-linux-x86_64.AppImage
+
+# Archive
+sha256sum -c quark-<version>-linux-x86_64.tar.gz.sha256
+tar -xzf quark-<version>-linux-x86_64.tar.gz
+install -Dm644 quark/quark.desktop ~/.local/share/applications/quark.desktop
+install -Dm644 quark/quark.png ~/.local/share/icons/hicolor/512x512/apps/quark.png
+install -Dm755 quark/quark ~/.local/bin/quark
+
+# Flatpak bundle
+sha256sum -c quark-<version>-linux-x86_64.flatpak.sha256
+flatpak install --user ./quark-<version>-linux-x86_64.flatpak
 ```
 
-Install the binary where you like (`~/.local/bin/quark-native` for example) and
-run it from your desktop session.
+The native binary links only glibc, libgcc and libm. Wayland/X11, XKB,
+GStreamer, clipboard tools and native file dialogs are loaded or started at
+runtime when available. Optional runtime pieces:
+
+- **Trailers**: GStreamer 1.0 with `app`, `playback`, the HLS demuxer and an
+  H.264 decoder (`gstreamer1.0-plugins-base`, `-good` and `-libav` on
+  Debian/Ubuntu). Without GStreamer the Media tab shows a clear notice and a
+  button to the Steam/RAWG page.
+- **Gamepads**: `/dev/input/js*` or evdev `/dev/input/event*`. To read evdev
+  devices, the user must be able to open them (usually the `input` group, or a
+  udev rule giving read access to the gamepad).
+- **Wayland keyboard**: `libxkbcommon.so.0` (standard on Wayland desktops);
+  otherwise Quark falls back to X11.
+- **File dialogs**: `kdialog` (KDE), otherwise `zenity`, otherwise the built-in
+  picker. **Copy buttons** use the internal clipboard first; `wl-clipboard` and
+  `xclip` remain optional helpers.
+- **Stores and tools**: `umu-launcher`, `ludusavi`, `gamescope`, `gamemode`,
+  `mangohud` and the stores' own tools, as before.
+
+### Build from source
+
+Quark needs Rust 1.89 or newer (edition 2024), a C compiler for the `ring`
+dependency and a Wayland or X11 session. No development headers are needed.
+
+```bash
+cd quark
+cargo build --release --locked
+./target/release/quark
+```
+
+### Upgrade from 3.7.4 (Tauri)
+
+Install Quark 4.0.0 over the old version with the `.deb`, the AppImage or the
+archive. The configuration file (`~/.config/quark/config.json`) and data folder
+(`~/.local/share/quark/`) keep their format and locations: library, accounts,
+prefixes, saves, screenshots and settings are kept. The old autostart entry
+`quark-native.desktop` is removed and replaced by `quark.desktop`; the installed
+desktop entry is named `quark.desktop` with `Exec=quark` and
+`StartupWMClass=quark`. The built-in updater accepts the `Quark 4.0.0` version
+string and the `quark/quark` member of the release archive.
+
+## Commands
 
 | Command | Effect |
 | --- | --- |
-| `quark-native` | Normal start with your library from `~/.config/quark/config.json`. |
-| `quark-native --demo` | Offline demo library, screenshots-friendly. Launching is disabled and nothing is saved. |
-| `QUARK_DEMO_ART=artifacts/steam quark-native --demo` | Demo with real Steam artwork (covers, heroes, logos, store posters) read from a local folder. `tools/fetch-demo-art.sh` fills that folder; the app itself uses no network. |
-| `quark-native --demo-empty` | Empty demo library. |
-| `quark-native --tray` | Start in the notification area (used by the autostart entry); the window stays hidden while a tray host is available, otherwise it opens normally. |
-| `quark-native --wayland`, `--x11` | Force the Wayland or X11 window backend. By default Quark uses Wayland when `WAYLAND_DISPLAY` is set, then falls back to X11. |
-| `quark-native --render <view> <png> [--width W] [--height H]` | Render a view offscreen to a PNG without an X server. |
-| `quark-native --version`, `--help` | Version and usage. |
+| `quark` | Normal start with your library from `~/.config/quark/config.json`. |
+| `quark --demo` | Offline demo library, screenshots-friendly. Launching is disabled and nothing is saved. |
+| `QUARK_DEMO_ART=artifacts/steam quark --demo` | Demo with real Steam artwork read from a local folder (`tools/fetch-demo-art.sh` fills it; the app itself uses no network). |
+| `quark --demo-empty` | Empty demo library. |
+| `quark --tray` | Start in the notification area (used by the autostart entry); the window stays hidden while a tray host is available, otherwise it opens normally. |
+| `quark --wayland`, `--x11` | Force the Wayland or X11 backend (also `QUARK_BACKEND=wayland|x11`). |
+| `quark --render <view> <png> [--width W] [--height H]` | Render a view offscreen to a PNG without a display server (default 1440×900). |
+| `quark --bench <scenario>` | Measure frame draw and pixel conversion times plus RSS on the demo library, without a display server. Scenarios: `home`, `store`, `recomp`, `library`, `detail`, `mygames`, `customize`, `edit-graphics`, `scroll-home`, `scroll-store`, `scroll-recomp`, `realistic` (420 games with unique covers and icons) and `microfill`. |
+| `quark --version`, `--help` | Print `Quark 4.0.0` or the usage. |
+
+`QUARK_DEMO_LANG` (`fr`, `en`, `es`, `de`, `pt`, `ru`), `QUARK_DEMO_THEME`
+(theme name), `QUARK_DEMO_ART` and `QUARK_PROFILE=1` (renderer counters after
+`--bench`) are also read. See [`quark/README.md`](quark/README.md) for the full
+native guide.
 
 ## Features
 
 | Area | Highlights |
 | --- | --- |
-| **Libraries** | Local games and Epic Games, GOG and itch.io in one library. Installed Steam games are imported from local Steam libraries and stay launched by Steam. One entry per game with covers, notes, tags, status, favorite flag, playtime and statistics. Epic Games catalog filtering drops Unreal Engine and Fab asset packs. |
-| **Views** | Home with hero carousel and continue-playing rail, library in list or grid, My games by store (list or 9:16 portrait grid with title and actions on hover), Steam store discovery and search plus the Recomp port catalog, downloads with the persistent provider transfer queue (pause/resume per entry, retry, priority), game detail with the Tauri page layout (hero, actions, save banner, tabs, overview aside with playtime, installations and HowLongToBeat) and the same ten tabs in the same order as Tauri: overview, media, screenshots, achievements, news, history, notes, launch (with saves and cloud saves inside), log, mods; My games lists every game at once (no pagination) and uses the Tauri action labels, Quark Wrapped. |
-| **Accounts and tools** | Connect and disconnect Epic Games, GOG and itch.io accounts from Settings, with the same local credentials format as before. Install, update, repair and uninstall Epic, GOG and itch.io games with a persistent single-download queue, language and DLC choices, cover backfill and the Epic overlay installer. Install the managed tools (gogdl, Ludusavi) from their official GitHub releases with SHA-256 verification. |
-| **Metadata and media** | Steam metadata, RAWG/IGDB identifiers, HowLongToBeat times, ProtonDB rating, store playtime, extension metadata providers, library recommendations, online artwork candidates searched by type (cover, banner, logo, icon) in the customize modal (Images tab before Metadata, Search automatically kept) and local illustration import, in-app trailer player (GStreamer, quality capped at 1080p, logarithmic volume with memory; video on the left and screenshots on the right), screenshot gallery, Steam add-search with live preview, inline Steam/RAWG search and IGDB resolution in the edit modal. |
-| **Saves and cloud** | Local Ludusavi backups and restore, GOG and Epic save detection, cloud sync with conflict choices (local, cloud, both), per-game cloud journal and local snapshots with restore, scheduled backups (saves and prefixes, kept copies, max age), Ludusavi backup export. |
+| **Libraries** | Local games and Epic Games, GOG and itch.io in one library. Installed Steam games are imported from local Steam libraries and stay launched by Steam. One entry per game with covers, notes, tags, status, favorite flag, playtime and statistics. The library auto-selects the first game on open. Epic Games catalog filtering drops Unreal Engine and Fab asset packs. |
+| **Views** | Home with hero carousel and continue-playing rail, library in list or grid, My games by store (list or dense 9:16 portrait grid; all games at once without pagination), Steam store discovery and search plus the Recomp port catalog, downloads with the persistent transfer queue, game detail (hero, actions, save banner, ten tabs: overview, media, screenshots, achievements, news, history, notes, launch with saves and cloud saves, log, mods; overview aside with playtime, installations and HowLongToBeat), Quark Wrapped. The Deck/Big Picture menu's “Téléchargements” entry opens the transfers modal over the current screen. |
+| **Launch profiles** | Named launch profiles edited in Settings → General: create, rename, edit (Proton/Wine mode, prefix, arguments, environment, wrapper, pre-launch script, GameMode, MangoHud, gamescope), duplicate, delete and pick the active profile per game. Stored in the existing configuration fields. |
+| **Accounts and tools** | Connect and disconnect Epic Games, GOG and itch.io accounts from Settings with the same local credentials format. Install, update, repair and uninstall games with a persistent single-download queue, language and DLC choices, cover backfill and the Epic overlay installer. Managed tools (gogdl, Ludusavi) come from official GitHub releases with SHA-256 verification. |
+| **Metadata and media** | Steam metadata, RAWG/IGDB identifiers, HowLongToBeat times, ProtonDB rating, extension providers, recommendations, online artwork search by type and local illustration import, in-app trailer player (GStreamer at runtime, MP4/WebM/HLS, HLS quality capped to the player size: 360p below 500 px, 720p below 1000 px, 1080p for large windows and full screen; logarithmic remembered volume; video beside screenshots), screenshot gallery, Steam add-search, inline Steam/RAWG search and IGDB resolution. |
+| **Saves and cloud** | Local Ludusavi backups and restore, GOG and Epic save detection, cloud sync with conflict choices, per-game journal and local snapshots with restore, scheduled backups, Ludusavi backup export. |
 | **Maintenance** | Health check, system dependencies report, diagnostics export, orphan prefixes, shader caches, games to verify, duplicate entry merge, debug log, profile and migration export/import, user guide and what's new. |
-| **Achievements** | Local cache read from the core format and remote lists from Epic Games and GOG with cached icons, unlocked and locked rows sorted by unlock percentage (highest first, unlocked image for completed achievements), rarity and progress bars. |
-| **Screenshots** | Per-game gallery stored in `~/.local/share/quark/screenshots/<game>/`, capture of the current screen including the Quark window (Wayland tools when available, direct X11 capture otherwise), refresh, open or delete a capture, shutter sound, configurable screenshot shortcut active during a running game (global on X11 through a root-window grab, in-app only on Wayland). |
-| **Mods** | Installed mods kept by Quark (enable, disable, uninstall, modified files preserved), update check and one-click update, per-game mod source overrides, and a local catalog from Thunderstore, GameBanana and Nexus Mods (optional API key stored in the local settings). |
-| **Launch** | Native or Proton modes with a global default and a per-game override, Wine prefixes, GameMode, MangoHud with detailed per-game options (presets, position, font, opacity, toggles, FPS limit/colour and `MANGOHUD_CONFIG` preview), gamescope (size, frames, FSR, HDR, VRR), Wine sync backend, umu-launcher and GAMEID, launch arguments, wrapper, pre-launch script, per-game environment variables and DLL overrides (found DLLs, active overrides with native/builtin flags, custom names), installations switching, executable and prefix pickers. |
-| **Game management** | Add, edit, remove games, executable verification, playtime sessions, favorites, sorting and filters. |
-| **Settings** | 13 themes, six languages (de, en, es, fr, pt, ru), start page and carousel, autostart (XDG `.desktop`, starts with `--tray`), desktop notifications (`notify-send`), custom CSS colour variables (`:root`/`html`/`body` hex colours), rounded window corners (on by default, hidden when maximized or full screen; Wayland ARGB and X11 SHAPE), Deck/console/tray/Proton/update toggles, periodic Steam import, Proton auto-update and extension refresh at startup, notification-area icon (StatusNotifierItem over D-Bus: open, recent games, quit; closing hides in the tray when active; a running game or installer without tray asks quit confirmation), startup tasks (identifier resolution, artwork backfill, health check banner), screenshot key, debug log viewer, profile and migration export/import, default launch values, in-game FPS and notification settings, illustrations keys (SteamGridDB, RAWG, IGDB), scheduled backups, snapshot retention, Ludusavi restore/export, store tools, overlay, credentials test, search extensions (HTTPS manifests, local file import, refresh, site toggles, site test), statistics with heatmap, disk usage, maintenance and duplicates, health, system dependencies, about, update check at startup when the automatic-update setting is on, and in-app update install. |
-| **Interface** | Custom-drawn window with client-side decorations, draggable top bar, resize (minimum 1024x680), minimize/maximize/close, Wayland backend with automatic X11 fallback, single instance (a second launch restores the existing window, socket `~/.config/quark/quark.sock`), `Ctrl+K` command palette, keyboard shortcuts (arrows, Enter, Escape, Ctrl+1..6, Ctrl+F, Ctrl+N, F5, configurable screenshot shortcut), full text editing (Ctrl+Backspace/Delete by word, Ctrl+Shift+arrows/Home/End selection, Ctrl+A), native file and folder dialogs through KDE `kdialog` when installed (like the Tauri version; `zenity` then built-in picker as fallback), mouse navigation, gamepad navigation (joystick API `/dev/input/js*`), Deck mode, Big Picture console view with on-screen keyboard, toasts, demo mode. |
+| **Achievements** | Local cache and remote lists from Epic Games and GOG with cached icons, unlocked and locked rows sorted by unlock percentage, rarity and progress bars. |
+| **Screenshots** | Per-game gallery in `~/.local/share/quark/screenshots/<game>/`, capture of the current screen including the Quark window (Wayland tools when available, direct X11 capture otherwise), refresh, open or delete, shutter sound, configurable shortcut while a game is running. |
+| **Mods** | Installed mods kept by Quark (enable, disable, uninstall, modified files preserved), update check and one-click update, per-game source overrides, local catalog from Thunderstore, GameBanana and Nexus Mods (optional API key). |
+| **Launch** | Native or Proton modes with global default and per-game override, Wine prefixes, GameMode, MangoHud per-game options, gamescope, Wine sync backend, umu-launcher and GAMEID, arguments, wrapper, pre-launch script, environment variables and DLL overrides, installations switching, executable and prefix pickers. |
+| **Interface** | Custom-drawn window with client-side decorations, draggable top bar, resize (minimum 1024x680), minimize/maximize/close, Wayland backend with automatic X11 fallback and Wayland fractional/integer scaling, single instance, `Ctrl+K` command palette, keyboard shortcuts (arrows, Enter, Escape, Ctrl+1..6, Ctrl+F, Ctrl+N, F5, configurable screenshot key), full text editing including native Ctrl+C/X/V clipboard on Wayland and X11, `Ctrl+A`, word-wise deletion and selection, Tab/Shift+Tab focus traversal with a visible focus ring in views, modals and settings, native file dialogs, drag & drop of files (image → artwork of the open game; executable → Add form prefilled), mouse navigation, gamepad navigation (joystick `/dev/input/js*` and evdev `/dev/input/event*`), Deck mode, Big Picture view with on-screen keyboard, toasts, demo mode. |
+| **Themes and CSS** | 13 themes and custom CSS variables in `:root`/`html`/`body`: hex colours (`--bg`, `--panel`, `--surface`, `--surface-hover`, `--border`/`--line`, `--row-selected`, `--text`, `--text-dim`, `--text-faint`, `--accent`, `--accent-hover`, `--accent-pressed`, `--danger`, `--header`, `--input`), corner radii (`--radius-sm`, `--radius-md`, `--radius-lg`, `--radius`, scaled from 8/12/16 px), library row height (`--row-h`, 36–72 px) and UI font (`--font-ui: Archivo` or `DejaVu Sans`). Other CSS is stored but ignored: there is no web engine. |
 | **Privacy** | Credentials stay local, no telemetry. |
 
-The configuration file format and data locations are unchanged:
-`~/.config/quark/config.json` for settings and library, `~/.local/share/quark/`
-for local data. The core crate `quark` (`src/`) still exposes parsers, launch
-planning, stores and helpers to the native application.
+The configuration format and data locations are unchanged:
+`~/.config/quark/config.json`, `~/.local/share/quark/` (sessions, screenshots,
+tools, queue, single-instance socket `~/.config/quark/quark.sock`).
 
-Scope of the native rewrite: the business logic stays in the core crate and
-the native crate drives the same configuration fields. The notification-area
-icon (StatusNotifierItem over D-Bus, registered again when the desktop host
-restarts or starts after Quark), the single-instance socket (`quark.sock`: a
-second launch brings the existing window back), the persistent provider
-download queue (`downloads-queue.json`, per-entry pause/resume, retry,
-priority), the startup tasks (identifier resolution, artwork backfill, health
-check banner), startup repair (Steam playtime copied, interrupted provider
-installs reset, legacy screenshot folders migrated to the stable game id,
-interrupted update leftovers cleaned), close-to-tray hiding, quit confirmation
-and the Tauri game page layout are implemented.
-The remaining differences from the old Tauri interface are limited to the
-platform: trailer playback uses GStreamer loaded at runtime when it is
-installed (the Media tab plays MP4/WebM/HLS in-app, HLS capped at 1080p, with
-a logarithmic volume slider that remembers its position; without GStreamer, the
-tab shows an unavailable notice and a button to the Steam/RAWG page), the global screenshot shortcut on Wayland (on X11 the
-configured shortcut is grabbed on the root window and works while another
-window has focus; on Wayland it works while Quark is focused; in both cases
-it captures only while a game is running), and custom CSS
-(only the theme colour variables declared in `:root`, `html` or `body` are
-applied, as hex values: `--bg`, `--panel`, `--surface`, `--surface-hover`,
-`--border`/`--line`, `--row-selected`, `--text`, `--text-dim`,
-`--text-faint`, `--accent`, `--accent-hover`, `--accent-pressed`, `--danger`,
-`--header`, `--input`; other rules are stored but ignored because there is no
-web engine). Gamepad support reads the joystick API (`/dev/input/js*`); pads
-that expose only evdev are not detected. Gamepad navigation, the Big Picture
-console screen and on-screen keyboard, Deck mode and full screen, per-game
-MangoHud options, inline Steam/RAWG search and IGDB resolution in the edit
-modal, active DLL overrides with native/builtin flags and custom names, the
-periodic Steam import (removed Steam games stay ignored in automatic mode),
-Proton auto-update and the extension refresh now match Tauri. The detail tabs,
-their order and labels, the saves panel inside Launch, the screenshot gallery
-(24 per page), the Proton manager modal and the My games actions match Tauri.
-The Media tab shows the trailer video on the left and the screenshots on the
-right, with the trailer bar below the video (progress, title, page button,
-logarithmic remembered volume). The Deck menu's "Téléchargements" item opens the Downloads view (queue,
-sessions, Proton) instead of Tauri's transfers modal window. Configuration fields without a
-Tauri interface (named launch profiles) stay preserved untouched.
+## Platform limits and differences
 
-Memory and performance: the old Tauri app measured 405–413 MB idle RSS in CI
-(WebKitGTK included; the regression limit was 450 MB). The native release build
-loads fonts lazily (fallback DejaVu and monospace faces only when a text needs
-them) and keeps the image cache at 6 MiB decoded / 10 MiB rendered layers; it
-measures 30–38 MB RSS after the frames and 30–49 MB peak in offscreen `--bench`
-runs of the demo views on this machine (1440×900, Steam demo artwork loaded;
-Home 36/46 MB, Library 30/30 MB, My games 34/34 MB, Customize 38/49 MB, Detail
-33/49 MB for RSS after frames / peak), with both caches shrinking on idle (4 s)
-or when RSS exceeds 80 MB. That is about 360–370 MB less than Tauri on the demo
-views, roughly 88–92 % reduction. The new realistic profile (`--bench
-realistic`: 420 games, a unique cover and icon per game, a third of the icons in
-`.ico`, sweeping Library grid and list, Home, Detail, Customize and My games)
-measures 45.6 MB RSS after 24 frames (40.6 MB back on the Library grid) and
-65.4 MB peak while hero images decode, with a 12.1 MB cache. `quark-native
---bench` also measures draw time: against the previous native commit with the
-same bench harness (median of three alternating runs), the Store goes from 21.6
-to 3.1 ms (6.9×), the Recomp catalog with 420 entries from 12.0 to 3.8 ms
-(3.1×), scrolling the Store from 15.9 to 3.0 ms (5.4×), the customize modal
-from 26.6 to 5.5 ms (4.9×) and edit-graphics from 32.6 to 6.0 ms (5.5×); Home,
-Library, My games, Detail and scroll frames gain 2.1–3.1×. The shared VM makes
-absolute timings noisy, so the before/after runs were interleaved. The real
-profile (793 provider games, 1.1 GB artwork) was not available here to
-re-measure; the realistic bench covers 420 games and unique images. Wayland
-idle CPU and windowed RSS were not measured here (no compositor); buffer
-release events no longer force a redraw and the Wayland backend keeps at most
-three shared-memory buffers.
+The native version matches the former Tauri interface for the features above.
+Some platform capabilities are limited by the absence of a web engine or by
+the compositor:
 
-Backend notes: the native Wayland backend draws with shared-memory buffers and
-uses client-side decorations. It does not support fractional scaling or HiDPI
-scaling, and move/maximize requests depend on the compositor. X11 stays available with `--x11` or `QUARK_BACKEND=x11`.
+- **Global screenshot shortcut on Wayland**: it works while Quark has focus.
+  The GlobalShortcuts portal or layer-shell are not used; on X11 the shortcut
+  is grabbed on the root window and works while another window has focus. In
+  both cases capture only happens while a game is running.
+- **Accessibility (AT-SPI / screen reader)**: not implemented. The native
+  toolkit does not expose an AT-SPI tree; there is no screen-reader support.
+- **IME**: `zwp_text_input_v3` is bound on Wayland for committed text and
+  delete requests; the pre-edit (composition) text is not drawn in the field.
+  X11 XIM is not implemented. Typing CJK text through an input method that
+  commits text works; inline composition preview does not.
+- **Wayland clipboard**: internal `wl_data_device` selection for Ctrl+C/X/V;
+  very large transfers are sent in one write and the X11 INCR protocol is not
+  implemented.
+- **Wayland scaling**: `wp_fractional_scale_v1` + `wp_viewporter` and integer
+  `wl_output` scale are supported. The logical UI is rendered at logical size
+  and upscaled into the physical buffer (the destination viewport is logical),
+  so fractional scaling is soft rather than pixel-sharp. X11 uses scale 1.0.
+- **Frame cap**: the window loop targets 60 images per second (about 16.6 ms
+  between frames, timer-based; there is no vsync). This bounds idle CPU and
+  keeps software rendering predictable on shared machines.
+- **Rounded window corners** depend on the compositor: Wayland ARGB buffers,
+  X11 SHAPE. Without a compositing manager the corners show the backdrop.
+- **CSS** is limited to the variables listed above; no selectors or layout
+  rules are interpreted.
+- **GStreamer** is optional and loaded with `dlopen`; without it, trailers are
+  unavailable but the Media tab stays usable with a button to the Steam/RAWG
+  page.
+
+## Performance and memory
+
+Measured on the same shared VM with the demo library and Steam artwork loaded,
+release build, offscreen `--bench` (draw time includes software rendering;
+pixel conversion is reported separately):
+
+- Idle views with the audit profile (650 My games + 10 library games):
+  My games about 39 MB RSS and CPU near 0 %; Library about 38 MB; Home about
+  46 MB. The old Tauri app measured 405–450 MB.
+- `--bench mygames` (650-game list): median draw time went from 2.15–2.31 ms
+  to 1.48–1.80 ms after the drawing optimisation; the portrait grid dropped by
+  20–25 %. RSS stayed at 43.5–44.0 MB (peak 62.3–64.7 MB).
+- `--bench realistic` (420 games, unique covers and icons, full tour): RSS
+  around 48 MB after 24 frames, peak around 62–65 MB, draw median around
+  2.5 ms. Shared-VM timings vary by run.
+- Trailer pipeline (GStreamer alone, real Steam HLS trailer): 1080p decoded
+  for a 768×432 detail player cost about 89–90 MB RSS and 73–117 % of one core;
+  720p about 89–90 MB and 73–87 %; 360p about 66–67 MB and 35–39 %. Quark now
+  asks the HLS demuxer for 360p below 500 px of player width, 720p below
+  1000 px, and 1080p only for large players or full screen, and updates the
+  live demuxer when the view changes. The in-app HLS playback was verified
+  against a real Steam trailer, including a live switch from 2.6 Mbit/s to
+  1 Mbit/s.
+- Image cache caps stay at 6 MiB decoded / 10 MiB rendered layers with shrink
+  on idle or high RSS; fonts load lazily.
 
 ## Quality
 
-- **CI** (`.github/workflows/`): `rust.yml` (rustfmt, Clippy `-D warnings`, unit
-  tests of the core and native crates, GOG cloud end-to-end test, `cargo deny`)
-  and `visual.yml` (native offscreen captures of key screens uploaded as
-  artifacts).
-- **Tests**: `cargo test` in `quark-native` covers rendering primitives, layout
-  and text, the widget toolkit (focus, selectors, scrolling, overlays), locale
-  catalogs, fixtures, backend jobs, key translation (including Cyrillic, dead
-  keys and AZERTY digits), store filtering, the download queue and startup
-  flows, the single-instance socket (second launch request, stale socket
-  replacement) and the tray icon (late host arrival, host restart, menu and
-  actions, including live D-Bus tests when a session bus is available, for
-  example under `dbus-run-session`). The core crate keeps its own test suite.
-- **Dependencies**: low-level crates only (`wayland-client`, `wayland-protocols`,
-  `x11rb`, `tiny-skia`, `fontdue`, `image`, `reqwest`, `serde`, `libc`, `ksni`
-  for the D-Bus StatusNotifierItem tray; `zbus` is a test-only dependency). See
-  [`deny.toml`](deny.toml).
-- **Unsafe code**: the event loop (`eventfd`, `poll`), the runtime XKB FFI and
-  the shared-memory buffers of the Wayland backend, documented in
+- **CI** (`.github/workflows/`): `rust.yml` (rustfmt, Clippy `-D warnings`,
+  tests of the core and native crates, GOG cloud end-to-end test, `cargo deny`,
+  version and Flatpak checks; Rust toolchain pinned to 1.101.0), `visual.yml`
+  (native offscreen captures), `flatpak.yml` (Flathub recipe built with
+  flatpak-builder and linted), `perf.yml` (native performance budget) and
+  `release.yml` (tar.gz, .deb, AppImage, Flatpak bundle, minisign signatures).
+- **Tests**: 229 native tests and the core test suite pass; see
+  [`quark/README.md`](quark/README.md) for the covered areas.
+- **Unsafe code**: event loop, runtime XKB FFI, shared-memory buffers, evdev
+  ioctls, GStreamer `dlopen` and clipboard/DnD FFI, documented in
   [`docs/unsafe-audit.md`](docs/unsafe-audit.md).
 - **Captures**: `./tools/visual-captures.sh` renders the demo screens to
-  `artifacts/ui-shots/` with the release binary. `./tools/readme-screenshots.sh`
-  refreshes the screenshots shown above in [`docs/screenshots/`](docs/screenshots/).
+  `artifacts/ui-shots/`; `./tools/readme-screenshots.sh` refreshes the gallery.
 
 ## Documentation
 
 | Document | Contents |
 | --- | --- |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | The core crate, the native crate, rendering, event loop, data flow and files. |
-| [quark-native/README.md](quark-native/README.md) | Native application guide: commands, modules, assets and checks. |
+| [quark/README.md](quark/README.md) | Native application guide: commands, modules, assets, CSS variables and checks. |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Build, checks, locale keys, captures and commit conventions. |
 | [CHANGELOG.md](CHANGELOG.md) | Release history in French. |
 | [docs/release-notes.md](docs/release-notes.md) | Release notes archive. |

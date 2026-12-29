@@ -1,9 +1,9 @@
 # Audit du code `unsafe`
 
-Inventaire au 24 décembre 2026 (Quark 3.7.4). Chaque bloc est justifié par une
+Inventaire au 29 décembre 2026 (Quark 4.0.0). Chaque bloc est justifié par une
 opération système bornée ; aucun ne déréférence un pointeur fourni par le
-réseau ou par un fichier. Périmètre : crate cœur `quark` (`src/`) et application native
-`quark` (`quark/src/`).
+réseau ou par un fichier. Périmètre : crate cœur `quark-core` (`src/`) et
+application native `quark` (`quark/src/`).
 
 ## Crate cœur
 
@@ -61,12 +61,16 @@ le client Steam ni les autres jeux ne portent cet identifiant.
 
 ## Application native (`quark`)
 
-L'`unsafe` de l'application native est limité à trois modules :
-`quark/src/main.rs` (boucle d'événements),
-`quark/src/wayland.rs` (FFI XKB et tampons partagés Wayland) et
-`quark/src/gfx.rs` (accélération AVX2 du rendu logiciel). Aucun autre
-module n'utilise `unsafe` ; `keys.rs`, `shots.rs`, `window.rs` et
-`native_dialog.rs` n'en contiennent pas.
+L'`unsafe` de l'application native est limité aux modules suivants :
+`quark/src/main.rs` (boucle d'événements), `quark/src/wayland.rs` (FFI XKB,
+tampons partagés Wayland, tube interne, collage/glisser-déposer et IME),
+`quark/src/x11.rs` (mémoire partagée MIT-SHM), `quark/src/gfx.rs`
+(accélération AVX2), `quark/src/media.rs` (GStreamer chargé par `dlopen`),
+`quark/src/gamepad.rs` (ioctls evdev), `quark/src/backend.rs` (`poll` sur un
+périphérique evdev), `quark/src/bench.rs` (`getrusage`) et
+`quark/src/images.rs` (`malloc_trim`). `keys.rs`, `shots.rs`, `window.rs`,
+`native_dialog.rs`, `theme.rs`, `text.rs`, `ui.rs` et les vues n'en contiennent
+pas.
 
 ### `quark/src/main.rs` — réveil `eventfd`
 
@@ -159,6 +163,67 @@ toujours exécutés sur un processeur qui possède AVX2.
   que le chemin scalaire (`div255_round`), et le test
   `les_melanges_avx2_correspondent_au_scalaire` compare les sorties AVX2 aux
   sorties scalaires de référence sur des pixels opaques et translucides variés.
+
+
+### `quark/src/wayland.rs` — tube interne, collage, glisser-déposer et IME
+
+- Le tube de réveil interne utilise `libc::pipe2(O_CLOEXEC)` puis
+  `fcntl(F_GETFL/F_SETFL)` pour le rendre non bloquant ; les deux descripteurs
+  sont immédiatement confiés à `File::from_raw_fd`/`OwnedFd::from_raw_fd`, sans
+  double fermeture.
+- Le presse-papiers et le glisser-déposer (`wl_data_device`, `wl_data_source`,
+  `wl_data_offer`) n'utilisent que les types sûrs de `wayland-client` ; les
+  octets reçus passent par le tube interne (descripteur du noyau) et les
+  longueurs sont bornées par la taille du tube. Les URI `text/uri-list` sont
+  décodées en chemins par le module sûr `window.rs`.
+- `zwp_text_input_v3` est créé par les générateurs de protocole sans pointeur
+  brut ; le texte validé est converti en `String` avant d'atteindre les champs.
+
+### `quark/src/x11.rs` — mémoire partagée MIT-SHM
+
+`shmget(IPC_PRIVATE, len, IPC_CREAT | 0600)` crée un segment de
+`largeur × hauteur × 4` octets ; `shmat` renvoie un pointeur vérifié différent
+de `-1` et le segment est marqué `IPC_RMID` dès que possible pour disparaître
+avec le processus. `shmdt` est appelé une seule fois à la fermeture ou en cas
+d'erreur. Les tranches `from_raw_parts_mut` sont bornées par
+`expected.min(shm.len)` ; sans segment valide, le rendu retombe sur un tampon
+`Vec` sûr. Aucune opération de presse-papiers ou Xdnd n'est `unsafe` : elles
+utilisent `x11rb`.
+
+### `quark/src/media.rs` — GStreamer chargé à l'exécution
+
+`libgstreamer-1.0.so.0` et `libgstapp-1.0.so.0` sont ouvertes par
+`libc::dlopen(RTLD_NOW | RTLD_LOCAL)` dans un `OnceLock` et ne sont jamais
+fermées. Chaque symbole est résolu par `dlsym`, vérifié non nul et converti en
+pointeur de fonction `unsafe extern "C"` selon l'API C publique de GStreamer.
+Les chaînes de pipeline sont des constantes internes (`CString`), sans
+interpolation d'entrée utilisateur ; les messages du bus sont dépilés par
+`gst_bus_pop_filtered` puis libérés par `gst_message_unref`. Les échantillons
+`appsink` sont copiés dans un `Pixmap` borné par `largeur × hauteur × 4` avant
+`gst_sample_unref`, et les appels de mappage/démappage sont appairés. La mise à
+jour à chaud du débit HLS parcourt les éléments du `GstBin` via
+`gst_bin_iterate_recurse`, lit un `GValue` initialisé par GStreamer et écrit un
+`u64` dans la propriété `connection-speed` du `hlsdemux` avant de libérer
+l'itérateur et la valeur. Les erreurs de chargement laissent le lecteur dans
+l'état `Failed` sans paniquer.
+
+### `quark/src/gamepad.rs` — ioctls evdev
+
+Deux appels `libc::ioctl` lisent les plages d'axes (`EVIOCGABS`) et les
+capacités (`EVIOCGBIT`) d'un descripteur de `/dev/input/event*` déjà ouvert en
+lecture seule. Les requêtes sont des constantes calculées à partir de la taille
+des structures `libc` ; le tampon de capacités est un tableau de la pile de
+taille fixe, vidé si l'ioctl échoue, et la lecture des bits est bornée par ce
+tableau. Aucun pointeur ne vient de l'utilisateur ou du réseau.
+
+### `quark/src/backend.rs`, `bench.rs`, `images.rs`
+
+- `backend.rs` appelle `libc::poll` sur l'unique `pollfd` du périphérique
+  evdev ouvert (délai 16 ms) et vérifie `revents` avant de lire.
+- `bench.rs` appelle `libc::getrusage(RUSAGE_SELF)` sur une structure
+  zéro-initialisée pour le pic RSS.
+- `images.rs` appelle `libc::malloc_trim(0)` (glibc uniquement) après avoir
+  libéré les caches d'images.
 
 ## Règle
 

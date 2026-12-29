@@ -16,10 +16,16 @@ automatically; there is no **Apply** button.
 
 - **Interface language**: French, English, Spanish, German, Portuguese or Russian, applied immediately.
 - **Theme**: thirteen built-in palettes plus extension themes, applied immediately.
-- **Custom CSS**: up to 64 KB of rules, applied after Quark's styles. **Apply**
-  saves and applies at once; **Reset** removes them. Rules never travel in a
-  profile. They can load remote HTTPS images, as covers already do, so paste
-  only rules you trust.
+- **Custom CSS**: up to 64 KB of variable declarations in `:root`, `html` or
+  `body`, applied after the theme. **Apply** saves and applies at once;
+  **Reset** removes them. Rules never travel in a profile. Supported variables:
+  hex colours (`--bg`, `--panel`, `--surface`, `--surface-hover`,
+  `--border`/`--line`, `--row-selected`, `--text`, `--text-dim`,
+  `--text-faint`, `--accent`, `--accent-hover`, `--accent-pressed`, `--danger`,
+  `--header`, `--input`), corner radii (`--radius-sm`, `--radius-md`,
+  `--radius-lg`, `--radius` in px, relative to 8/12/16 px), library row height
+  (`--row-h`, 36–72 px) and UI font (`--font-ui: Archivo` or `DejaVu Sans`).
+  Other CSS is stored but ignored: Quark has no web engine.
 - **Startup**: startup page (Home, Library, Store, My games).
 - **Library**: list or grid layout, compact interface density and the default game tab.
 - **Home**: carousel sort, automatic advance and interval.
