@@ -101,7 +101,9 @@ jobs:
           cp assets/quark.png dist/quark/quark.png
           tar -czf "quark-$version-linux-x86_64.tar.gz" -C dist quark
           # L'updater intégré extrait `quark/quark` de cette archive.
-          tar -tzf "quark-$version-linux-x86_64.tar.gz" | grep -qx "quark/quark"
+          # Pas de tube avec grep -q sous pipefail : tar recevrait SIGPIPE.
+          tar -tzf "quark-$version-linux-x86_64.tar.gz" > "$RUNNER_TEMP/quark-tar-list.txt"
+          grep -qx "quark/quark" "$RUNNER_TEMP/quark-tar-list.txt"
           sha256sum "quark-$version-linux-x86_64.tar.gz" > "quark-$version-linux-x86_64.tar.gz.sha256"
 
           deb="dist/deb"
@@ -130,7 +132,8 @@ jobs:
           dpkg-deb --build --root-owner-group "$deb" "quark-$version-linux-x86_64.deb"
           test "$(dpkg-deb -f "quark-$version-linux-x86_64.deb" Package)" = "quark"
           test "$(dpkg-deb -f "quark-$version-linux-x86_64.deb" Version)" = "$version"
-          dpkg-deb --contents "quark-$version-linux-x86_64.deb" | grep -q 'usr/bin/quark'
+          dpkg-deb --contents "quark-$version-linux-x86_64.deb" > "$RUNNER_TEMP/quark-deb-contents.txt"
+          grep -q 'usr/bin/quark' "$RUNNER_TEMP/quark-deb-contents.txt"
           sudo dpkg -i "quark-$version-linux-x86_64.deb"
           test "$(/usr/bin/quark --version)" = "Quark $version"
           sudo dpkg -r quark
@@ -151,7 +154,8 @@ jobs:
           chmod +x "$appdir/AppRun"
           ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$RUNNER_TEMP/appimagetool" \
             "$appdir" "quark-$version-linux-x86_64.AppImage"
-          file "quark-$version-linux-x86_64.AppImage" | grep -q 'ELF 64-bit'
+          file "quark-$version-linux-x86_64.AppImage" > "$RUNNER_TEMP/quark-appimage-file.txt"
+          grep -q 'ELF 64-bit' "$RUNNER_TEMP/quark-appimage-file.txt"
           APPIMAGE_EXTRACT_AND_RUN=1 ./quark-$version-linux-x86_64.AppImage --version \
             > /tmp/quark-appimage-version.txt 2>&1
           cat /tmp/quark-appimage-version.txt
