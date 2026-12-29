@@ -22,3 +22,6 @@ __pycache__/
 
 # Compilation de l'application native
 /quark/target/
+
+# Artefacts locaux de vérification
+/out/

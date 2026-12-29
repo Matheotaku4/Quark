@@ -2,9 +2,9 @@ name: Rust
 
 on:
   push:
-    branches: [ "main", "release/**" ]
+    branches: [ "main", "refonte-native", "release/**" ]
   pull_request:
-    branches: [ "main", "release/**" ]
+    branches: [ "main", "refonte-native", "release/**" ]
 
 env:
   CARGO_TERM_COLOR: always
@@ -24,11 +24,17 @@ jobs:
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       with:
         fetch-depth: 0
-    - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+    - uses: dtolnay/rust-toolchain@1.101.0
       with:
         components: clippy, rustfmt
+    - name: Dépendances de compilation et du contrôle Flatpak
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends build-essential python3-yaml
     - name: Versions alignées
       run: ./tools/check-version.sh
+    - name: Recette Flatpak
+      run: ./tools/check-flatpak.sh
     - name: Contrôles Rust du cœur et de l'app native
       run: ./tools/ci-rust-checks.sh
     - name: Cloud GOG (vrai gogdl)

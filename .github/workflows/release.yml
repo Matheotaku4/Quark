@@ -1,0 +1,219 @@
+name: release
+
+# Construit Quark sous Linux et publie une release GitHub sur un tag `v*`.
+# Le tag est créé après le CI vert ; un simple push sur main ne publie plus.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - uses: dtolnay/rust-toolchain@1.101.0
+        with:
+          components: clippy, rustfmt
+
+      - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
+
+      - name: Dépendances de compilation et du contrôle Flatpak
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential python3-yaml
+
+      - name: Versions alignées
+        run: ./tools/check-version.sh
+
+      - name: Recette Flatpak
+        run: ./tools/check-flatpak.sh
+
+      - name: Contrôles Rust du cœur et de l'app native
+        run: ./tools/ci-rust-checks.sh
+
+  build:
+    needs: test
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: dtolnay/rust-toolchain@1.101.0
+
+      - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
+        with:
+          workspaces: quark
+
+      - name: Dépendances de packaging
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake file patchelf desktop-file-utils zsync \
+            dpkg-dev fakeroot flatpak flatpak-builder
+
+      - name: Outil de signature minisign
+        run: |
+          git clone --depth 1 --branch 0.12 https://github.com/jedisct1/minisign.git "$RUNNER_TEMP/minisign-src"
+          test "$(git -C "$RUNNER_TEMP/minisign-src" rev-parse HEAD)" = "b85e15d45ac9eab34e44596fd309f5b07db9545c"
+          cmake -S "$RUNNER_TEMP/minisign-src" -B "$RUNNER_TEMP/minisign-build"
+          cmake --build "$RUNNER_TEMP/minisign-build" -j2
+          sudo install -m755 "$RUNNER_TEMP/minisign-build/minisign" /usr/local/bin/minisign
+          minisign -v
+
+      - name: Version
+        id: version
+        run: |
+          value="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          echo "value=$value" >> "$GITHUB_OUTPUT"
+          # Un suffixe (`4.0.0-beta.1`) publie une pré-release : GitHub garde alors
+          # la dernière version stable comme « Latest ».
+          if [[ "$value" == *-* ]]; then echo "prerelease=true" >> "$GITHUB_OUTPUT"; else echo "prerelease=false" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Compilation
+        run: cargo build --release --locked --manifest-path quark/Cargo.toml
+
+      - name: Archive tar.gz, paquet Debian et AppImage
+        run: |
+          set -euo pipefail
+          version="${{ steps.version.outputs.value }}"
+          bin="quark/target/release/quark"
+          test -x "$bin"
+          test "$("$bin" --version)" = "Quark $version"
+
+          rm -rf dist
+          mkdir -p dist/quark
+          cp "$bin" dist/quark/quark
+          cp README.md dist/quark/README.md
+          cp LICENSE dist/quark/LICENSE
+          cp assets/quark.desktop dist/quark/quark.desktop
+          cp assets/quark.png dist/quark/quark.png
+          tar -czf "quark-$version-linux-x86_64.tar.gz" -C dist quark
+          # L'updater intégré extrait `quark/quark` de cette archive.
+          tar -tzf "quark-$version-linux-x86_64.tar.gz" | grep -qx "quark/quark"
+          sha256sum "quark-$version-linux-x86_64.tar.gz" > "quark-$version-linux-x86_64.tar.gz.sha256"
+
+          deb="dist/deb"
+          mkdir -p "$deb/DEBIAN" "$deb/usr/bin" "$deb/usr/share/applications" \
+            "$deb/usr/share/icons/hicolor/512x512/apps" "$deb/usr/share/doc/quark"
+          cp "$bin" "$deb/usr/bin/quark"
+          cp assets/quark.desktop "$deb/usr/share/applications/quark.desktop"
+          cp assets/quark.png "$deb/usr/share/icons/hicolor/512x512/apps/quark.png"
+          cp README.md "$deb/usr/share/doc/quark/README.md"
+          cp LICENSE "$deb/usr/share/doc/quark/copyright"
+          cat > "$deb/DEBIAN/control" <<EOF
+          Package: quark
+          Version: $version
+          Section: games
+          Priority: optional
+          Architecture: $(dpkg --print-architecture)
+          Installed-Size: $(du -sk "$deb/usr" | cut -f1)
+          Depends: libc6 (>= 2.34), libgcc-s1
+          Maintainer: Matheotaku4 <matheobeucler1@gmail.com>
+          Homepage: https://github.com/Matheotaku4/Quark
+          Description: Lightweight game launcher for Linux
+           Quark gathers local games and Epic Games, GOG and itch.io libraries in one
+           place, launches Windows games through Proton or umu-launcher and imports
+           installed Steam games. Its interface is drawn natively in Rust.
+          EOF
+          sed -i 's/^          //' "$deb/DEBIAN/control"
+          dpkg-deb --build --root-owner-group "$deb" "quark-$version-linux-x86_64.deb"
+          test "$(dpkg-deb -f "quark-$version-linux-x86_64.deb" Package)" = "quark"
+          test "$(dpkg-deb -f "quark-$version-linux-x86_64.deb" Version)" = "$version"
+          dpkg-deb --contents "quark-$version-linux-x86_64.deb" | grep -q 'usr/bin/quark'
+          sudo dpkg -i "quark-$version-linux-x86_64.deb"
+          test "$(/usr/bin/quark --version)" = "Quark $version"
+          sudo dpkg -r quark
+          sha256sum "quark-$version-linux-x86_64.deb" > "quark-$version-linux-x86_64.deb.sha256"
+
+          # AppImage : outil épinglé (version 1.9.1 et empreinte SHA-256).
+          curl -fsSL \
+            https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage \
+            -o "$RUNNER_TEMP/appimagetool"
+          echo "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  $RUNNER_TEMP/appimagetool" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/appimagetool"
+          appdir="dist/AppDir"
+          mkdir -p "$appdir/usr/bin"
+          cp "$bin" "$appdir/usr/bin/quark"
+          cp assets/quark.desktop "$appdir/quark.desktop"
+          cp assets/quark.png "$appdir/quark.png"
+          printf '%s\n' '#!/bin/sh' 'HERE="$(dirname "$(readlink -f "$0")")"' 'exec "$HERE/usr/bin/quark" "$@"' > "$appdir/AppRun"
+          chmod +x "$appdir/AppRun"
+          ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 "$RUNNER_TEMP/appimagetool" \
+            "$appdir" "quark-$version-linux-x86_64.AppImage"
+          file "quark-$version-linux-x86_64.AppImage" | grep -q 'ELF 64-bit'
+          APPIMAGE_EXTRACT_AND_RUN=1 ./quark-$version-linux-x86_64.AppImage --version \
+            > /tmp/quark-appimage-version.txt 2>&1
+          cat /tmp/quark-appimage-version.txt
+          grep -qx "Quark $version" /tmp/quark-appimage-version.txt
+          sha256sum "quark-$version-linux-x86_64.AppImage" > "quark-$version-linux-x86_64.AppImage.sha256"
+
+      - name: Flatpak
+        run: |
+          set -euo pipefail
+          version="${{ steps.version.outputs.value }}"
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user --noninteractive -y flathub org.gnome.Platform//50 org.gnome.Sdk//50
+          cp quark/target/release/quark flatpak/quark
+          cp assets/quark.png flatpak/io.github.matheotaku4.quark.png
+          flatpak-builder --user --disable-rofiles-fuse --force-clean \
+            --repo=flatpak/repo flatpak/build-dir flatpak/io.github.matheotaku4.quark.bundle.yml
+          flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo \
+            flatpak/repo "quark-$version-linux-x86_64.flatpak" io.github.matheotaku4.quark
+          flatpak install --user --noninteractive -y "quark-$version-linux-x86_64.flatpak"
+          test "$(flatpak run io.github.matheotaku4.quark --version)" = "Quark $version"
+          sha256sum "quark-$version-linux-x86_64.flatpak" > "quark-$version-linux-x86_64.flatpak.sha256"
+
+      - name: Signature minisign
+        env:
+          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+        run: |
+          if [ -z "$MINISIGN_SECRET_KEY" ]; then
+            echo "::error title=Clé minisign absente::Ajoutez le secret MINISIGN_SECRET_KEY (contenu de quark-minisign.key)."
+            exit 1
+          fi
+          printf '%s\n' "$MINISIGN_SECRET_KEY" > "$RUNNER_TEMP/quark-minisign.key"
+          chmod 600 "$RUNNER_TEMP/quark-minisign.key"
+          for file in \
+            "quark-${{ steps.version.outputs.value }}-linux-x86_64.tar.gz" \
+            "quark-${{ steps.version.outputs.value }}-linux-x86_64.AppImage" \
+            "quark-${{ steps.version.outputs.value }}-linux-x86_64.deb" \
+            "quark-${{ steps.version.outputs.value }}-linux-x86_64.flatpak"; do
+            test -f "$file"
+            printf '\n' | minisign -S -s "$RUNNER_TEMP/quark-minisign.key" \
+              -m "$file" -x "$file.minisig"
+          done
+          rm -f "$RUNNER_TEMP/quark-minisign.key"
+
+      - name: Publication de la release
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        with:
+          tag_name: v${{ steps.version.outputs.value }}
+          name: Quark v${{ steps.version.outputs.value }}
+          body_path: docs/release-notes.md
+          prerelease: ${{ steps.version.outputs.prerelease }}
+          fail_on_unmatched_files: true
+          files: |
+            quark-${{ steps.version.outputs.value }}-linux-x86_64.tar.gz
+            quark-${{ steps.version.outputs.value }}-linux-x86_64.tar.gz.sha256
+            quark-${{ steps.version.outputs.value }}-linux-x86_64.tar.gz.minisig
+            quark-${{ steps.version.outputs.value }}-linux-x86_64.AppImage
+            quark-${{ steps.version.outputs.value }}-linux-x86_64.AppImage.sha256
+            quark-${{ steps.version.outputs.value }}-linux-x86_64.AppImage.minisig
+            quark-${{ steps.version.outputs.value }}-linux-x86_64.deb
+            quark-${{ steps.version.outputs.value }}-linux-x86_64.deb.sha256
+            quark-${{ steps.version.outputs.value }}-linux-x86_64.deb.minisig
+            quark-${{ steps.version.outputs.value }}-linux-x86_64.flatpak
+            quark-${{ steps.version.outputs.value }}-linux-x86_64.flatpak.sha256
+            quark-${{ steps.version.outputs.value }}-linux-x86_64.flatpak.minisig
