@@ -11,7 +11,10 @@ import re
 import struct
 import subprocess
 import sys
-import tomllib
+try:
+    import tomllib  # Python 3.11+
+except ModuleNotFoundError:  # Python 3.10 (ubuntu-22.04)
+    tomllib = None
 import xml.etree.ElementTree as ET
 from datetime import date
 from pathlib import Path
@@ -40,9 +43,33 @@ if errors:
         print(f"ERREUR: {message}", file=sys.stderr)
     sys.exit(1)
 
+def load_cargo_lock(path):
+    text = path.read_text()
+    if tomllib is not None:
+        return tomllib.loads(text)
+    # Repli pour Python 3.10 : seuls name, version, source et checksum des
+    # blocs [[package]] sont nécessaires aux contrôles.
+    packages = []
+    block = {}
+    for raw in text.splitlines():
+        line = raw.strip()
+        if line == "[[package]]":
+            if block:
+                packages.append(block)
+            block = {}
+        elif "=" in line and not line.startswith("["):
+            key, value = line.split("=", 1)
+            key = key.strip()
+            value = value.strip()
+            if key in ("name", "version", "source", "checksum") and value.startswith('"') and value.endswith('"'):
+                block[key] = value[1:-1]
+    if block:
+        packages.append(block)
+    return {"package": packages}
+
 manifest_text = manifest_path.read_text()
 version = re.search(r'^version = "([^"]+)"', Path("Cargo.toml").read_text(), re.M).group(1)
-quark_lock = tomllib.loads(lock_path.read_text())
+quark_lock = load_cargo_lock(lock_path)
 
 # --- Manifeste source ------------------------------------------------------
 for pattern, label in [
