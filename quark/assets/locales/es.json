@@ -1342,7 +1342,7 @@
   "web.title": "Buscar un juego",
   "web.unreachable": "El sitio no está disponible.",
   "web.use": "Usar este nombre",
-  "whatsnew.body": "Quark 4.0.0 convierte la aplicación nativa en Rust en la única versión principal, renombrada quark: portapapeles y navegación Tab nativos, mandos evdev, escala fraccionaria de Wayland, calidad HLS adaptada al reproductor, My games más rápido, editor de perfiles de lanzamiento y paquetes tar.gz, .deb, AppImage, Flatpak y AUR.",
+  "whatsnew.body": "Quark 4.0.1 corrige el fallo de Wayland al iniciar cuando llega una oferta del portapapeles o de arrastrar y soltar, y actualiza zbus y zvariant (corrección de seguridad).",
   "whatsnew.title": "Novedades",
   "window.close": "Cerrar",
   "window.maximize": "Maximizar",

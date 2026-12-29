@@ -1,6 +1,6 @@
 pkgbase = quark-bin
 	pkgdesc = Lightweight game launcher for Linux with Epic Games, GOG and itch.io support
-	pkgver = 4.0.0
+	pkgver = 4.0.1
 	pkgrel = 1
 	url = https://github.com/Matheotaku4/Quark
 	arch = x86_64

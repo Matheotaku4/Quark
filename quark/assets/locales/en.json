@@ -1342,7 +1342,7 @@
   "web.title": "Find a game",
   "web.unreachable": "The site is unreachable.",
   "web.use": "Use this name",
-  "whatsnew.body": "Quark 4.0.0 makes the native Rust app the main and only version, renamed quark: native clipboard and Tab navigation, evdev gamepads, Wayland fractional scaling, trailer quality matched to the player, faster My games, launch profile editor and tar.gz, .deb, AppImage, Flatpak and AUR packages.",
+  "whatsnew.body": "Quark 4.0.1 fixes the Wayland crash at startup when a clipboard or drag-and-drop offer arrives, and updates zbus and zvariant (security fix).",
   "whatsnew.title": "What's new",
   "window.close": "Close",
   "window.maximize": "Maximize",

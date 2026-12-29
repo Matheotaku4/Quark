@@ -20,7 +20,10 @@ only depends on low-level crates (`wayland-client`, `wayland-protocols`,
 at the repository root and provides parsers, launch planning, stores and
 helpers.
 
-**Version 4.0.0** · **Linux x86_64** · **MIT licence** · **Wayland & X11**
+**Version 4.0.1** · **Linux x86_64** · **MIT licence** · **Wayland & X11**
+
+Version 4.0.1 is a maintenance release: it fixes the Wayland clipboard and
+drag & drop startup crash and updates zbus and zvariant (security).
 
 Version 4.0.0 is the main and only version: it replaces the former Tauri
 application. See the root [README](../README.md) for the screenshots gallery,

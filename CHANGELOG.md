@@ -3,6 +3,23 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [4.0.1] - 2026-12-29
+
+Version de maintenance : correctif du plantage Wayland et mise à jour de
+sécurité des dépendances D-Bus.
+
+### Corrigé
+
+- **Wayland (presse-papiers et glisser-déposer)** : la réception d'un
+  événement `wl_data_device.data_offer` ne provoque plus de panique au
+  démarrage (`Missing event_created_child specialization for event opcode 0 of
+  wl_data_device`). L'offre reçoit sa spécialisation `event_created_child!` et
+  un test de régression couvre l'opcode 0.
+- **Sécurité (RUSTSEC-2026-0741)** : `zbus` 5.19.2, `zvariant` 5.15.2 et
+  `zvariant_utils` 4.2.1 remplacent `zvariant` 5.15.1 ; les sources Flatpak
+  (`cargo-sources.json`) sont régénérées et le manifeste est épinglé sur le
+  commit corrigé.
+
 ## [4.0.0] - 2026-12-29
 
 Version majeure : l'application native Rust devient la version principale et

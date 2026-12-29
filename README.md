@@ -17,7 +17,10 @@ the software renderer are written in the crate itself; the core library in
 `src/` provides configuration, stores, launch planning and the other business
 logic.
 
-**Version 4.0.0** · **Linux x86_64** · **MIT licence** · **Wayland & X11**
+**Version 4.0.1** · **Linux x86_64** · **MIT licence** · **Wayland & X11**
+
+Version 4.0.1 is a maintenance release: it fixes the Wayland clipboard and
+drag & drop startup crash and updates zbus and zvariant (security).
 
 Version 4.0.0 makes the native application the main and only version: it
 replaces the former Tauri interface, keeps the same configuration file and data
