@@ -222,7 +222,7 @@ fn cached_file(key: &str) -> PathBuf {
 /// recopier les pixels (un tampon au lieu de deux pour chaque décodage).
 fn premultiply_in_place(mut rgba: image::RgbaImage) -> Option<Pixmap> {
     let (width, height) = rgba.dimensions();
-    for pixel in rgba.chunks_exact_mut(4) {
+    for pixel in rgba.as_chunks_mut::<4>().0 {
         let alpha = pixel[3] as u32;
         if alpha != 255 {
             pixel[0] = ((pixel[0] as u32 * alpha + 127) / 255) as u8;
@@ -283,7 +283,12 @@ fn premultiply_cover_crop(
         let start = ((crop_y + y) * rw + crop_x) * 4;
         let source = &raw[start..start + target_w * 4];
         let dest = &mut data[y * target_w * 4..(y + 1) * target_w * 4];
-        for (src, dst) in source.chunks_exact(4).zip(dest.chunks_exact_mut(4)) {
+        for (src, dst) in source
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(dest.as_chunks_mut::<4>().0.iter_mut())
+        {
             let alpha = src[3] as u32;
             if alpha == 255 {
                 dst.copy_from_slice(src);
@@ -330,7 +335,12 @@ fn premultiply_cover_crop_rgb(
         let start = ((crop_y + y) * rw + crop_x) * 3;
         let source = &raw[start..start + target_w * 3];
         let dest = &mut data[y * target_w * 4..(y + 1) * target_w * 4];
-        for (src, dst) in source.chunks_exact(3).zip(dest.chunks_exact_mut(4)) {
+        for (src, dst) in source
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .zip(dest.as_chunks_mut::<4>().0.iter_mut())
+        {
             dst[0] = src[0];
             dst[1] = src[1];
             dst[2] = src[2];

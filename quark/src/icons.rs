@@ -208,10 +208,13 @@ fn body(icon: Icon) -> &'static str {
     }
 }
 
+/// Clé du cache d'icônes : icône, taille en pixels et couleur RGBA.
+type IconCacheKey = (Icon, u32, [u8; 4]);
+type IconCache = HashMap<IconCacheKey, Arc<Pixmap>>;
+
 thread_local! {
     /// Pixmaps d'icônes déjà rastérisés, par icône, taille en pixels et couleur.
-    static ICON_PIXELS: RefCell<HashMap<(Icon, u32, [u8; 4]), Arc<Pixmap>>> =
-        RefCell::new(HashMap::new());
+    static ICON_PIXELS: RefCell<IconCache> = RefCell::new(HashMap::new());
 }
 
 /// Au-delà, le cache d'icônes est vidé pour borner la mémoire.
@@ -318,8 +321,8 @@ fn draw_icon_shape(canvas: &mut Canvas, icon: Icon, rect: Rect, color: Color) {
             "rect" => {
                 let (x, y) = (num("x", 0.0), num("y", 0.0));
                 let (w, h) = (num("width", 0.0), num("height", 0.0));
-                let rx = attr("rx").map(|value| value.parse::<f32>().ok()).flatten();
-                let ry = attr("ry").map(|value| value.parse::<f32>().ok()).flatten();
+                let rx = attr("rx").and_then(|value| value.parse::<f32>().ok());
+                let ry = attr("ry").and_then(|value| value.parse::<f32>().ok());
                 let rx = rx.or(ry).unwrap_or(0.0).min(w * 0.5).max(0.0);
                 let ry = ry.or(Some(rx)).unwrap_or(0.0).min(h * 0.5).max(0.0);
                 let d = if rx > 0.0 || ry > 0.0 {

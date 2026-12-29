@@ -373,7 +373,7 @@ fn fill_pixel_span(data: &mut [u8], start: usize, end: usize, src: [u32; 4]) {
             return;
         }
         let pixel = [sr as u8, sg as u8, sb as u8, 255u8];
-        for chunk in bytes.chunks_exact_mut(4) {
+        for chunk in bytes.as_chunks_mut::<4>().0 {
             chunk.copy_from_slice(&pixel);
         }
         return;
@@ -425,7 +425,7 @@ unsafe fn fill_span_opaque_avx2(bytes: &mut [u8], pixel: [u8; 4]) {
     }
     if offset < len {
         let tail = &mut bytes[offset..];
-        for chunk in tail.chunks_exact_mut(4) {
+        for chunk in tail.as_chunks_mut::<4>().0 {
             chunk.copy_from_slice(&pixel);
         }
     }
@@ -475,7 +475,7 @@ fn fill_span_alpha_swar(bytes: &mut [u8], pixel: [u8; 4]) {
     let [sr, sg, sb, sa] = pixel;
     let src_packed = u32::from_le_bytes(pixel);
     let inv = 255 - sa as u32;
-    for chunk in bytes.chunks_exact_mut(4) {
+    for chunk in bytes.as_chunks_mut::<4>().0 {
         let dst = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
         let out = blend_packed(dst, src_packed, inv);
         chunk.copy_from_slice(&out.to_le_bytes());
@@ -530,7 +530,7 @@ fn fill_span_straight(data: &mut [u8], row: usize, start: usize, end: usize, src
             255,
         ];
         let bytes = &mut data[(row + start) * 4..(row + end) * 4];
-        for chunk in bytes.chunks_exact_mut(4) {
+        for chunk in bytes.as_chunks_mut::<4>().0 {
             chunk.copy_from_slice(&pixel);
         }
         return;
@@ -1533,9 +1533,7 @@ impl Canvas {
                 let mut da = dx.atan2(dy).rem_euclid(std::f32::consts::TAU)
                     - start.rem_euclid(std::f32::consts::TAU);
                 da = da.rem_euclid(std::f32::consts::TAU);
-                let distance = if sweep.abs() >= std::f32::consts::TAU {
-                    ((dx * dx + dy * dy).sqrt() - radius).abs()
-                } else if da <= sweep.abs() {
+                let distance = if sweep.abs() >= std::f32::consts::TAU || da <= sweep.abs() {
                     ((dx * dx + dy * dy).sqrt() - radius).abs()
                 } else {
                     let d1 = ((px - sx) * (px - sx) + (py - sy) * (py - sy)).sqrt();
@@ -1820,14 +1818,14 @@ impl Canvas {
         for y in y0..y1 {
             let row = y as usize * width;
             let sy = if exact {
-                (y as i32 - rect.y.round() as i32).clamp(0, ih as i32 - 1) as usize
+                (y - rect.y.round() as i32).clamp(0, ih as i32 - 1) as usize
             } else {
                 (((y as f32 + 0.5 - rect.y) * sy_scale).floor() as i32).clamp(0, ih as i32 - 1)
                     as usize
             };
             for x in x0..x1 {
                 let sx = if exact {
-                    (x as i32 - rect.x.round() as i32).clamp(0, iw as i32 - 1) as usize
+                    (x - rect.x.round() as i32).clamp(0, iw as i32 - 1) as usize
                 } else {
                     (((x as f32 + 0.5 - rect.x) * sx_scale).floor() as i32).clamp(0, iw as i32 - 1)
                         as usize
@@ -1967,10 +1965,11 @@ impl Canvas {
         // Table de la couleur prémultipliée par couverture (0..255), gardée
         // par couleur : les approximations successives de la même teinte
         // réutilisent la table au lieu de refaire quatre divisions par pixel.
+        type GlyphTable = std::sync::Arc<[[u8; 4]; 256]>;
+        type GlyphTables = std::collections::HashMap<[u8; 4], GlyphTable>;
         thread_local! {
-            static GLYPH_TABLES: std::cell::RefCell<
-                std::collections::HashMap<[u8; 4], std::sync::Arc<[[u8; 4]; 256]>>,
-            > = std::cell::RefCell::new(std::collections::HashMap::new());
+            static GLYPH_TABLES: std::cell::RefCell<GlyphTables> =
+                std::cell::RefCell::new(std::collections::HashMap::new());
         }
         let key = [color.r, color.g, color.b, color.a];
         let table = GLYPH_TABLES.with(|cell| {
@@ -2402,7 +2401,7 @@ mod tests {
         let mut actual = dst.clone();
         blend_row_slice(&mut actual, 0, 0, width, &src, 0, 1);
         assert_eq!(actual, expected);
-        for (index, pixel) in actual.chunks_exact(4).enumerate() {
+        for (index, pixel) in actual.as_chunks::<4>().0.iter().enumerate() {
             assert_eq!(pixel[3], 255, "alpha du pixel {index}");
             if index % 3 == 0 {
                 assert_eq!(
@@ -2453,7 +2452,9 @@ mod tests {
         #[cfg(target_arch = "x86_64")]
         if simd_avx2() {
             let packed: Vec<u32> = src
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .map(|pixel| u32::from_le_bytes([pixel[0], pixel[1], pixel[2], pixel[3]]))
                 .collect();
             let mut gradient = dst.clone();

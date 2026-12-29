@@ -639,13 +639,12 @@ impl App {
             self.toast(tr("pv.busyUninstall"), true);
             return;
         }
-        if let Some(record) = self.provider_record(key) {
-            if let Some(id) = record.quark_game_id.as_deref()
-                && (self.running.contains_key(id) || self.launching.contains(id))
-            {
-                self.toast(tr("pv.runningUninstall"), true);
-                return;
-            }
+        if let Some(record) = self.provider_record(key)
+            && let Some(id) = record.quark_game_id.as_deref()
+            && (self.running.contains_key(id) || self.launching.contains(id))
+        {
+            self.toast(tr("pv.runningUninstall"), true);
+            return;
         }
         self.jobs
             .provider_uninstall(self.library.clone(), key.clone());

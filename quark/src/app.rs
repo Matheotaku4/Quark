@@ -6044,7 +6044,7 @@ impl App {
             .iter()
             .filter(|game| matches(&game.name))
             .collect();
-        games.sort_by(|a, b| b.last_played.unwrap_or(0).cmp(&a.last_played.unwrap_or(0)));
+        games.sort_by_key(|game| std::cmp::Reverse(game.last_played.unwrap_or(0)));
         for game in games.into_iter().take(8) {
             let hint = match game.last_played {
                 Some(ts) => relative_time(ts),
@@ -7842,16 +7842,16 @@ mod tests {
         };
         let slash = press(Key::Char('/'));
         // « / » en saisie ne fait rien ; hors saisie ouvre la palette.
-        app.handle_global_keys(&[slash.clone()], true);
+        app.handle_global_keys(&[slash], true);
         assert!(app.palette.is_none());
-        app.handle_global_keys(&[slash.clone()], false);
+        app.handle_global_keys(&[slash], false);
         assert!(app.palette.is_some());
         // Échap ferme la palette, pas plus.
         app.handle_global_keys(&[press(Key::Escape)], false);
         assert!(app.palette.is_none());
         // « / » avec fiche ouverte ouvre aussi la palette.
         app.open_detail("alpha");
-        app.handle_global_keys(&[slash.clone()], false);
+        app.handle_global_keys(&[slash], false);
         assert!(app.palette.is_some());
         // Échap : palette d'abord, puis recherche, puis fiche.
         app.lib_query = "beta".into();
@@ -8091,11 +8091,11 @@ mod tests {
             alt: false,
             shift: false,
         };
-        app.handle_global_keys(&[esc.clone()], false);
+        app.handle_global_keys(&[esc], false);
         assert!(app.lib_picker.is_none());
         assert_eq!(app.lib_query, "beta");
         app.lib_filter_open = true;
-        app.handle_global_keys(&[esc.clone()], false);
+        app.handle_global_keys(&[esc], false);
         assert!(!app.lib_filter_open);
         assert_eq!(app.lib_query, "beta");
         app.handle_global_keys(&[esc], false);
@@ -8349,10 +8349,11 @@ mod tests {
         let cover = std::path::PathBuf::from("/tmp/quark-cover.png");
         let hero = std::path::PathBuf::from("/tmp/quark-hero.jpg");
         let icon = std::path::PathBuf::from("/tmp/quark-icon.ico");
-        let mut artwork = quark::config::Artwork::default();
-        artwork.cover = Some(cover.clone());
-        artwork.hero = Some(hero.clone());
-        game.artwork = artwork;
+        game.artwork = quark::config::Artwork {
+            cover: Some(cover.clone()),
+            hero: Some(hero.clone()),
+            ..Default::default()
+        };
         assert_eq!(
             game_list_art_source(&game),
             Some(cover.display().to_string()),

@@ -434,20 +434,20 @@ fn draw_offline_banner(ui: &mut Ui, app: &mut App, w: f32, top: f32) {
         .fill_circle(20.0, top + OFFLINE_BANNER_H * 0.5, 4.0, theme.danger);
     let title = tr("offline.title");
     let hint = tr("offline.hint");
-    ui.text(&title, 34.0, top + 8.0, 12.5, Weight::Medium, theme.text);
-    let hint_x = 34.0 + ui.measure(&title, 12.5, Weight::Medium) + 10.0;
+    ui.text(title, 34.0, top + 8.0, 12.5, Weight::Medium, theme.text);
+    let hint_x = 34.0 + ui.measure(title, 12.5, Weight::Medium) + 10.0;
     if hint_x + 60.0 < w {
         ui.text_ellipsis(
             Rect::new(hint_x, top + 8.0, (w - hint_x - 140.0).max(40.0), 19.0),
             0.0,
-            &hint,
+            hint,
             12.5,
             Weight::Regular,
             theme.text_dim,
         );
     }
     let retry = tr("offline.retry");
-    let bw = (ui.measure(&retry, 12.5, Weight::Medium) + 26.0).max(76.0);
+    let bw = (ui.measure(retry, 12.5, Weight::Medium) + 26.0).max(76.0);
     let button = Rect::new(w - 16.0 - bw, top + 4.0, bw, 26.0);
     if ui.button("offline.retry", button, retry, ButtonStyle::Secondary) {
         app.retry_network();

@@ -150,10 +150,10 @@ fn candidate_grid(count: usize, inner_w: f32) -> (usize, f32, f32, f32) {
 }
 
 /// Candidats visibles pour le filtre de type courant.
-fn visible_candidates<'a>(
-    candidates: &'a ArtworkCandidates,
+fn visible_candidates(
+    candidates: &ArtworkCandidates,
     kind: Option<AssetKind>,
-) -> Vec<&'a crate::extra_metadata::ArtworkCandidate> {
+) -> Vec<&crate::extra_metadata::ArtworkCandidate> {
     candidates
         .items
         .iter()

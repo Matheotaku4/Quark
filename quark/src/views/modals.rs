@@ -122,10 +122,11 @@ pub fn draw_palette(ui: &mut Ui, app: &mut App, full: Rect) {
         moved_by_keys = true;
     }
     // La sélection clavier reste toujours visible.
-    if !items.is_empty() && (moved_by_keys || palette.selected < palette.scroll) {
-        if palette.selected < palette.scroll {
-            palette.scroll = palette.selected;
-        }
+    if !items.is_empty()
+        && (moved_by_keys || palette.selected < palette.scroll)
+        && palette.selected < palette.scroll
+    {
+        palette.scroll = palette.selected;
     }
     if !items.is_empty() && palette.selected >= palette.scroll + max_rows {
         palette.scroll = palette.selected + 1 - max_rows;

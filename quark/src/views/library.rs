@@ -814,10 +814,10 @@ fn draw_split(ui: &mut Ui, app: &mut App, area: Rect) {
         }
         ui.end_scroll(list_area, content_h, app.scroll_library);
 
-        if let Some(key) = toggled_group {
-            if !app.lib_collapsed.remove(&key) {
-                app.lib_collapsed.insert(key);
-            }
+        if let Some(key) = toggled_group
+            && !app.lib_collapsed.remove(&key)
+        {
+            app.lib_collapsed.insert(key);
         }
         if let Some((id, px, py)) = right_clicked {
             app.open_context_menu(&id, px, py);

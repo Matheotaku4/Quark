@@ -1218,35 +1218,41 @@ mod tests {
 
     #[test]
     fn le_catalogue_epic_filtre_les_categories_unreal() {
-        let mut plugin = epicdl::Game::default();
-        plugin.app_name = "SomeFabPlugin".to_string();
-        plugin.app_title = "Some Fab Plugin".to_string();
-        plugin.metadata = json!({
-            "namespace": "some-fab-ns",
-            "categories": [{"path": "plugins"}, {"path": "applications"}]
-        });
+        let mut plugin = epicdl::Game {
+            app_name: "SomeFabPlugin".to_string(),
+            app_title: "Some Fab Plugin".to_string(),
+            metadata: json!({
+                "namespace": "some-fab-ns",
+                "categories": [{"path": "plugins"}, {"path": "applications"}]
+            }),
+            ..Default::default()
+        };
         assert!(is_unreal_catalog_game(&plugin));
         plugin.metadata = json!({
             "namespace": "ue",
             "categories": [{"path": "games"}]
         });
         assert!(is_unreal_catalog_game(&plugin));
-        let mut fab_asset = epicdl::Game::default();
-        fab_asset.app_name = "BrutalistArchitectureOffice".to_string();
-        fab_asset.app_title = "Brutalist Architecture Office".to_string();
-        fab_asset.metadata = json!({"namespace": "fab-assets"});
+        let mut fab_asset = epicdl::Game {
+            app_name: "BrutalistArchitectureOffice".to_string(),
+            app_title: "Brutalist Architecture Office".to_string(),
+            metadata: json!({"namespace": "fab-assets"}),
+            ..Default::default()
+        };
         assert!(is_unreal_catalog_game(&fab_asset));
         fab_asset.metadata = json!({"namespace": "89efe5924d3d467c839449ab6ab52e7f"});
         fab_asset.app_name = "SomeTool".to_string();
         fab_asset.app_title = "Some Tool".to_string();
         assert!(is_unreal_catalog_game(&fab_asset));
-        let mut game = epicdl::Game::default();
-        game.app_name = "RealGame".to_string();
-        game.app_title = "Real Game".to_string();
-        game.metadata = json!({
-            "namespace": "real-ns",
-            "categories": [{"path": "public"}, {"path": "games"}, {"path": "applications"}]
-        });
+        let game = epicdl::Game {
+            app_name: "RealGame".to_string(),
+            app_title: "Real Game".to_string(),
+            metadata: json!({
+                "namespace": "real-ns",
+                "categories": [{"path": "public"}, {"path": "games"}, {"path": "applications"}]
+            }),
+            ..Default::default()
+        };
         assert!(!is_unreal_catalog_game(&game));
     }
 

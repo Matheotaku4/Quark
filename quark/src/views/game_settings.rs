@@ -1332,7 +1332,7 @@ pub(crate) fn compat_perf_visible(form: &EditGameForm, needle: &str) -> Vec<usiz
             let sub = if *index == 1 { tr("gs.primeHint") } else { "" };
             vis(needle, search)
                 || vis(needle, label)
-                || vis(needle, &sub.to_string())
+                || vis(needle, sub)
                 || vis(needle, &switch_state(states[*index]))
         })
         .map(|(index, _)| index)

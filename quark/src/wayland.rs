@@ -941,7 +941,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WlState {
                 size,
             } => {
                 let file = File::from(fd);
-                if let Some(text) = read_keymap_fd(&file, size.max(0) as usize) {
+                if let Some(text) = read_keymap_fd(&file, size as usize) {
                     state.keyboard_keymap(&text);
                 }
             }

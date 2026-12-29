@@ -72,13 +72,18 @@ struct Glyph {
     bitmap: Vec<u8>,
 }
 
+/// Ellipses calculées par (taille, graisse), texte et largeur cible.
+type EllipsisCache = HashMap<(u32, Weight), HashMap<String, HashMap<u32, String>>>;
+/// Retours à la ligne calculés par (taille, graisse), texte et largeur cible.
+type WrapCache = HashMap<(u32, Weight), HashMap<String, HashMap<u32, Vec<String>>>>;
+
 struct Cache {
     glyphs: HashMap<GlyphKey, Glyph>,
     advances: HashMap<AdvanceKey, f32>,
     kerns: HashMap<(u8, u32, char, char), f32>,
     measures: HashMap<(u32, Weight), HashMap<String, f32>>,
-    ellipses: HashMap<(u32, Weight), HashMap<String, HashMap<u32, String>>>,
-    wraps: HashMap<(u32, Weight), HashMap<String, HashMap<u32, Vec<String>>>>,
+    ellipses: EllipsisCache,
+    wraps: WrapCache,
     measure_entries: usize,
     ellipse_entries: usize,
     wrap_entries: usize,

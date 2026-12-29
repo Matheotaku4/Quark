@@ -1854,10 +1854,10 @@ impl Ui {
         let sweep = 1.9_f32;
         let start = quantized as f32 / STEPS as f32 * std::f32::consts::TAU;
         const LIMIT: usize = 512;
+        // Sprites d'anneaux d'attente : un par (taille, couleur, angle).
+        type SpinnerCache = HashMap<(u32, [u8; 4], u32), Arc<Pixmap>>;
         thread_local! {
-            // Sprites d'anneaux d'attente : un par (taille, couleur, angle).
-            static SPINNERS: RefCell<HashMap<(u32, [u8; 4], u32), Arc<Pixmap>>> =
-                RefCell::new(HashMap::new());
+            static SPINNERS: RefCell<SpinnerCache> = RefCell::new(HashMap::new());
         }
         if pixels > 1024 {
             self.canvas.arc(
@@ -3039,14 +3039,13 @@ impl Ui {
         if self.active_scroll.as_deref() == Some(scroll_id.as_str())
             && self.frame.mouse_down
             && max_scroll > 0.0
+            && let Some(thumb) = thumb
         {
-            if let Some(thumb) = thumb {
-                let usable = (rect.h - thumb.h).max(1.0);
-                let top = self.frame.mouse_y - self.scroll_grab;
-                let t = ((top - rect.y) / usable).clamp(0.0, 1.0);
-                *scroll = t * max_scroll;
-                dragging = true;
-            }
+            let usable = (rect.h - thumb.h).max(1.0);
+            let top = self.frame.mouse_y - self.scroll_grab;
+            let t = ((top - rect.y) / usable).clamp(0.0, 1.0);
+            *scroll = t * max_scroll;
+            dragging = true;
         }
         // Pendant le glissement de l'ascenseur, la position suit le pointeur
         // en 1:1 : aucun lissage. Sinon la molette déplace la cible.
@@ -3605,7 +3604,7 @@ mod tests {
             let _ = ui.begin_scroll("zone", rect, 1000.0, &mut scroll);
             ui.end_scroll(rect, 1000.0, scroll);
             ui.end_frame();
-            assert!(scroll >= 0.0 && scroll <= 800.0);
+            assert!((0.0..=800.0).contains(&scroll));
         }
         assert!(scroll > 100.0);
         // Un cran = 112 px : 4 crans = 448 px, borné à 800 px.
