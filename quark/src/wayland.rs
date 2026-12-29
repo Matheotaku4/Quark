@@ -1,0 +1,2713 @@
+//! Fenêtrage Wayland natif (xdg-shell + wl_shm), sans boîte à outils.
+//!
+//! La fenêtre est décorée par l'application elle-même : barre de titre dessinée
+//! dans la vue, décoration côté client demandée au compositeur
+//! (`xdg-decoration`), déplacement et redimensionnement par requêtes
+//! `xdg_toplevel.move` / `resize`. Les tampons sont des segments partagés
+//! (`memfd` + `mmap`) au format `XRGB8888`, identique à la sortie BGRX du
+//! moteur de rendu. Le clavier passe par XKB (`libxkbcommon`, chargé à
+//! l'exécution) pour les dispositions, niveaux, modificateurs et le texte.
+
+use crate::keys;
+use crate::ui::{Cursor, InputEvent, Key, KeyPress, MouseButton, Ui};
+use crate::views::TOPBAR_H;
+use std::ffi::{CString, c_char, c_int, c_void};
+use std::fs::File;
+use std::io::{Read, Write};
+use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd};
+use std::os::unix::fs::FileExt;
+use std::ptr;
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
+use wayland_client::backend::{ReadEventsGuard, WaylandError};
+use wayland_client::globals::{GlobalListContents, registry_queue_init};
+use wayland_client::protocol::{
+    wl_buffer, wl_callback, wl_compositor, wl_data_device, wl_data_device_manager, wl_data_offer,
+    wl_data_source, wl_keyboard, wl_output, wl_pointer, wl_registry, wl_seat, wl_shm, wl_shm_pool,
+    wl_surface,
+};
+use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum, delegate_noop};
+use wayland_protocols::wp::cursor_shape::v1::client::{
+    wp_cursor_shape_device_v1, wp_cursor_shape_manager_v1,
+};
+use wayland_protocols::xdg::decoration::zv1::client::{
+    zxdg_decoration_manager_v1, zxdg_toplevel_decoration_v1,
+};
+use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
+
+const MIN_WIDTH: u16 = 1024;
+const MIN_HEIGHT: u16 = 680;
+const INITIAL_WIDTH: u16 = 1304;
+const INITIAL_HEIGHT: u16 = 812;
+const WHEEL_NOTCH: f64 = 15.0;
+const EDGE_MARGIN: f32 = 6.0;
+const CURSOR_SIZE: i32 = 24;
+/// Taille maximale d'un texte collé depuis le presse-papiers (1 Mio).
+const MAX_CLIPBOARD_BYTES: usize = 1024 * 1024;
+/// Types MIME proposés et demandés pour le presse-papiers, par ordre de
+/// préférence (UTF-8 d'abord, texte brut en repli).
+const CLIPBOARD_MIMES: [&str; 4] = [
+    "text/plain;charset=utf-8",
+    "text/plain;charset=UTF-8",
+    "text/plain",
+    "UTF8_STRING",
+];
+
+/// Tube de lecture non bloquant d'un collage Wayland en cours.
+struct PastePipe {
+    file: File,
+    data: Vec<u8>,
+}
+
+/// Type MIME à demander parmi ceux proposés par la source du presse-papiers :
+/// le premier de `CLIPBOARD_MIMES` disponible (comparaison sans tenir compte
+/// de la casse, les compositeurs et sources variant sur `UTF-8`).
+fn pick_clipboard_mime(available: &[String]) -> Option<&'static str> {
+    CLIPBOARD_MIMES.iter().copied().find(|mime| {
+        available
+            .iter()
+            .any(|candidate| candidate.eq_ignore_ascii_case(mime))
+    })
+}
+
+fn wayland_err(context: &str, error: impl std::fmt::Display) -> String {
+    format!("Wayland ({context}) : {error}")
+}
+
+/// Conversion d'une molette Wayland en crans (un cran = 112 px dans `ui`).
+///
+/// Les trois sources ne sont jamais additionnées :
+/// - `axis_discrete` est exprimé en crans depuis la version 1 de `wl_pointer`
+///   (le client historique en v5 reçoit donc 1 pour un cran, pas 120) ;
+/// - `axis_value120` (v8+) est exprimé en 1/120 de cran ;
+/// - `axis` est la valeur lisse, en unités de 15 par cran.
+///
+/// Un compositeur v8+ peut envoyer `axis_value120` et `axis_discrete` pour le
+/// même mouvement : `axis_value120`, plus précis, a alors la priorité.
+fn wheel_notches(steps: f64, value120: f64, axis: f64) -> f64 {
+    if value120 != 0.0 {
+        value120 / 120.0
+    } else if steps != 0.0 {
+        steps
+    } else if axis != 0.0 {
+        axis / WHEEL_NOTCH
+    } else {
+        0.0
+    }
+}
+
+/// Forme de curseur demandée au compositeur (`wp_cursor_shape_v1`).
+fn cursor_shape(cursor: Cursor) -> wp_cursor_shape_device_v1::Shape {
+    use wp_cursor_shape_device_v1::Shape;
+    match cursor {
+        Cursor::Default => Shape::Default,
+        Cursor::Pointer => Shape::Pointer,
+        Cursor::Text => Shape::Text,
+        Cursor::EwResize => Shape::EwResize,
+        Cursor::NsResize => Shape::NsResize,
+        Cursor::NwseResize => Shape::NwseResize,
+        Cursor::NeswResize => Shape::NeswResize,
+        Cursor::ResizeN => Shape::NResize,
+        Cursor::ResizeS => Shape::SResize,
+        Cursor::ResizeE => Shape::EResize,
+        Cursor::ResizeW => Shape::WResize,
+        Cursor::ResizeNE => Shape::NeResize,
+        Cursor::ResizeNW => Shape::NwResize,
+        Cursor::ResizeSE => Shape::SeResize,
+        Cursor::ResizeSW => Shape::SwResize,
+    }
+}
+
+/// Curseur correspondant à un bord de fenêtre redimensionnable.
+fn cursor_for_edge(edge: xdg_toplevel::ResizeEdge) -> Cursor {
+    match edge {
+        xdg_toplevel::ResizeEdge::TopLeft => Cursor::ResizeNW,
+        xdg_toplevel::ResizeEdge::Top => Cursor::ResizeN,
+        xdg_toplevel::ResizeEdge::TopRight => Cursor::ResizeNE,
+        xdg_toplevel::ResizeEdge::Right => Cursor::ResizeE,
+        xdg_toplevel::ResizeEdge::BottomRight => Cursor::ResizeSE,
+        xdg_toplevel::ResizeEdge::Bottom => Cursor::ResizeS,
+        xdg_toplevel::ResizeEdge::BottomLeft => Cursor::ResizeSW,
+        xdg_toplevel::ResizeEdge::Left => Cursor::ResizeW,
+        _ => Cursor::Default,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// XKB (libxkbcommon chargée à l'exécution)
+// ---------------------------------------------------------------------------
+
+struct XkbApi {
+    context_new: unsafe extern "C" fn(u32) -> *mut c_void,
+    context_unref: unsafe extern "C" fn(*mut c_void),
+    keymap_new_from_string:
+        unsafe extern "C" fn(*mut c_void, *const c_char, u32, u32) -> *mut c_void,
+    keymap_unref: unsafe extern "C" fn(*mut c_void),
+    keymap_mod_get_index: unsafe extern "C" fn(*mut c_void, *const c_char) -> u32,
+    state_new: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
+    state_unref: unsafe extern "C" fn(*mut c_void),
+    state_update_mask: unsafe extern "C" fn(*mut c_void, u32, u32, u32, u32, u32, u32) -> u32,
+    state_key_get_one_sym: unsafe extern "C" fn(*mut c_void, u32) -> u32,
+    state_key_get_utf8: unsafe extern "C" fn(*mut c_void, u32, *mut c_char, usize) -> c_int,
+}
+
+// Les pointeurs de fonction ne sont jamais déréférencés en dehors des appels
+// FFI et la bibliothèque reste chargée jusqu'à la fin du processus.
+
+static XKB_API: OnceLock<Option<XkbApi>> = OnceLock::new();
+
+/// Charge `libxkbcommon.so.0` (ou `.so`) une seule fois. Renvoie `None` si la
+/// bibliothèque est absente : la fenêtre Wayland reste utilisable sans clavier
+/// traduit, et `window::Window::open` préfère alors X11.
+/// Lit le keymap depuis le début du descripteur, même si son offset courant a
+/// été avancé (descripteur partagé ou déjà lu).
+fn read_keymap_fd(file: &File, size: usize) -> Option<Vec<u8>> {
+    if size == 0 {
+        return None;
+    }
+    let mut text = vec![0u8; size];
+    file.read_exact_at(&mut text, 0).ok().map(|_| text)
+}
+
+fn xkb_api() -> Option<&'static XkbApi> {
+    XKB_API
+        .get_or_init(|| unsafe {
+            let mut handle = libc::dlopen(
+                c"libxkbcommon.so.0".as_ptr(),
+                libc::RTLD_NOW | libc::RTLD_LOCAL,
+            );
+            if handle.is_null() {
+                handle = libc::dlopen(
+                    c"libxkbcommon.so".as_ptr(),
+                    libc::RTLD_NOW | libc::RTLD_LOCAL,
+                );
+            }
+            if handle.is_null() {
+                return None;
+            }
+            let context_new = load_symbol(handle, c"xkb_context_new")?;
+            let context_unref = load_symbol(handle, c"xkb_context_unref")?;
+            let keymap_new_from_string = load_symbol(handle, c"xkb_keymap_new_from_string")?;
+            let keymap_unref = load_symbol(handle, c"xkb_keymap_unref")?;
+            let keymap_mod_get_index = load_symbol(handle, c"xkb_keymap_mod_get_index")?;
+            let state_new = load_symbol(handle, c"xkb_state_new")?;
+            let state_unref = load_symbol(handle, c"xkb_state_unref")?;
+            let state_update_mask = load_symbol(handle, c"xkb_state_update_mask")?;
+            let state_key_get_one_sym = load_symbol(handle, c"xkb_state_key_get_one_sym")?;
+            let state_key_get_utf8 = load_symbol(handle, c"xkb_state_key_get_utf8")?;
+            Some(XkbApi {
+                context_new,
+                context_unref,
+                keymap_new_from_string,
+                keymap_unref,
+                keymap_mod_get_index,
+                state_new,
+                state_unref,
+                state_update_mask,
+                state_key_get_one_sym,
+                state_key_get_utf8,
+            })
+        })
+        .as_ref()
+}
+
+unsafe fn load_symbol<T: Copy>(handle: *mut c_void, name: &std::ffi::CStr) -> Option<T> {
+    let symbol = unsafe { libc::dlsym(handle, name.as_ptr()) };
+    if symbol.is_null() {
+        return None;
+    }
+    Some(unsafe { std::mem::transmute_copy::<*mut c_void, T>(&symbol) })
+}
+
+struct Xkb {
+    context: *mut c_void,
+    keymap: *mut c_void,
+    state: *mut c_void,
+    ctrl_mask: u32,
+    alt_mask: u32,
+    shift_mask: u32,
+    pending_dead: Option<u32>,
+}
+
+impl Xkb {
+    /// Compile le keymap textuel envoyé par le compositeur (format XKB v1).
+    fn new(text: &[u8]) -> Option<Self> {
+        let api = xkb_api()?;
+        let trimmed = match text.iter().position(|byte| *byte == 0) {
+            Some(end) => &text[..end],
+            None => text,
+        };
+        let text = CString::new(trimmed).ok()?;
+        unsafe {
+            // Le keymap fourni par le compositeur est complet : on essaie
+            // d'abord avec les chemins par défaut, puis sans aucun fichier
+            // d'inclusion si libxkbcommon n'arrive pas à charger xkb-data.
+            let mut context = (api.context_new)(0);
+            let mut keymap = if context.is_null() {
+                std::ptr::null_mut()
+            } else {
+                // XKB_KEYMAP_FORMAT_TEXT_V1 = 1.
+                (api.keymap_new_from_string)(context, text.as_ptr(), 1, 0)
+            };
+            if keymap.is_null() {
+                if !context.is_null() {
+                    (api.context_unref)(context);
+                }
+                // XKB_CONTEXT_NO_DEFAULT_INCLUDES = 1.
+                context = (api.context_new)(1);
+                if context.is_null() {
+                    return None;
+                }
+                keymap = (api.keymap_new_from_string)(context, text.as_ptr(), 1, 0);
+            }
+            if keymap.is_null() {
+                (api.context_unref)(context);
+                return None;
+            }
+            let state = (api.state_new)(keymap);
+            if state.is_null() {
+                (api.keymap_unref)(keymap);
+                (api.context_unref)(context);
+                return None;
+            }
+            let index = |name: &std::ffi::CStr| (api.keymap_mod_get_index)(keymap, name.as_ptr());
+            let ctrl = index(c"Control");
+            let alt = index(c"Mod1");
+            let shift = index(c"Shift");
+            Some(Self {
+                context,
+                keymap,
+                state,
+                ctrl_mask: 1u32.checked_shl(ctrl).unwrap_or(0),
+                alt_mask: 1u32.checked_shl(alt).unwrap_or(0),
+                shift_mask: 1u32.checked_shl(shift).unwrap_or(0),
+                pending_dead: None,
+            })
+        }
+    }
+
+    fn update_mask(&mut self, depressed: u32, latched: u32, locked: u32, group: u32) {
+        let Some(api) = xkb_api() else { return };
+        unsafe {
+            (api.state_update_mask)(self.state, depressed, latched, locked, 0, 0, group);
+        }
+    }
+
+    fn ctrl(&self, depressed: u32) -> bool {
+        depressed & self.ctrl_mask != 0
+    }
+
+    fn alt(&self, depressed: u32) -> bool {
+        depressed & self.alt_mask != 0
+    }
+
+    fn shift(&self, depressed: u32) -> bool {
+        depressed & self.shift_mask != 0
+    }
+
+    fn sym(&self, keycode: u32) -> u32 {
+        let Some(api) = xkb_api() else { return 0 };
+        unsafe { (api.state_key_get_one_sym)(self.state, keycode) }
+    }
+
+    fn utf8(&self, keycode: u32) -> String {
+        let Some(api) = xkb_api() else {
+            return String::new();
+        };
+        let mut buffer = [0u8; 64];
+        let written = unsafe {
+            (api.state_key_get_utf8)(
+                self.state,
+                keycode,
+                buffer.as_mut_ptr().cast(),
+                buffer.len(),
+            )
+        };
+        if written <= 0 {
+            return String::new();
+        }
+        let length = (written as usize).min(buffer.len());
+        String::from_utf8_lossy(&buffer[..length]).into_owned()
+    }
+}
+
+impl Drop for Xkb {
+    fn drop(&mut self) {
+        if let Some(api) = xkb_api() {
+            unsafe {
+                (api.state_unref)(self.state);
+                (api.keymap_unref)(self.keymap);
+                (api.context_unref)(self.context);
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// État des événements Wayland
+// ---------------------------------------------------------------------------
+
+struct RepeatKey {
+    key: u32,
+    next_at: Instant,
+    interval: Duration,
+}
+
+struct WlState {
+    configured: bool,
+    width: u16,
+    height: u16,
+    maximized: bool,
+    /// Fenêtre calée sur un bord (moitié d'écran) par le compositeur.
+    tiled: bool,
+    fullscreen: bool,
+    close: bool,
+    focus_lost: bool,
+    pending_events: Vec<InputEvent>,
+    released: Vec<u64>,
+    /// Le callback `wl_surface.frame` de la dernière image commitée est arrivé :
+    /// le compositeur est prêt pour l'image suivante.
+    frame_done: bool,
+    /// Horodatage (ms, horloge du compositeur) du dernier callback d'image.
+    frame_done_time: u32,
+    /// Sortie principale (gardée en vie pour recevoir ses modes) et résolution
+    /// physique de son mode courant.
+    output: Option<wl_output::WlOutput>,
+    output_size: Option<(u32, u32)>,
+    /* clavier */
+    xkb: Option<Xkb>,
+    mods_depressed: u32,
+    repeat_rate: i32,
+    repeat_delay: i32,
+    repeat: Option<RepeatKey>,
+    keyboard_focus: bool,
+    keyboard: Option<wl_keyboard::WlKeyboard>,
+    pointer: Option<wl_pointer::WlPointer>,
+    /* souris */
+    ptr_x: f64,
+    ptr_y: f64,
+    ptr_entered: bool,
+    left_forwarded: bool,
+    /* molette : unités séparées, verticales puis horizontales */
+    axis: f64,
+    axis_steps: f64,
+    axis_value120: f64,
+    axis_h: f64,
+    axis_h_steps: f64,
+    axis_h_value120: f64,
+    /* curseur */
+    enter_serial: Option<u32>,
+    cursor_manager: Option<wp_cursor_shape_manager_v1::WpCursorShapeManagerV1>,
+    cursor_shape: Option<wp_cursor_shape_device_v1::WpCursorShapeDeviceV1>,
+    applied_cursor: Option<Cursor>,
+    resize_edge: Option<xdg_toplevel::ResizeEdge>,
+    last_topbar_click: Option<(Instant, f32, f32)>,
+    /* requêtes de fenêtre différées */
+    start_move: Option<u32>,
+    start_resize: Option<(u32, xdg_toplevel::ResizeEdge)>,
+    toggle_maximize: bool,
+    minimize_request: bool,
+    /* presse-papiers (wl_data_device, sélection texte) */
+    data_manager: Option<wl_data_device_manager::WlDataDeviceManager>,
+    data_device: Option<wl_data_device::WlDataDevice>,
+    /// Source de données vivante tant que nous possédons la sélection.
+    data_source: Option<wl_data_source::WlDataSource>,
+    /// Texte servi aux clients qui collent depuis notre sélection.
+    source_text: Option<String>,
+    /// Offre en cours de construction (data_offer puis offer… avant selection).
+    pending_offer: Option<wl_data_offer::WlDataOffer>,
+    pending_mimes: Vec<String>,
+    /// Offre de la sélection courante et ses types MIME.
+    clipboard_offer: Option<wl_data_offer::WlDataOffer>,
+    clipboard_mimes: Vec<String>,
+    /// Dernier serial d'entrée (clavier/souris), requis par set_selection.
+    last_serial: u32,
+}
+
+impl WlState {
+    fn new() -> Self {
+        Self {
+            configured: false,
+            width: INITIAL_WIDTH,
+            height: INITIAL_HEIGHT,
+            maximized: false,
+            tiled: false,
+            fullscreen: false,
+            close: false,
+            focus_lost: false,
+            pending_events: Vec::new(),
+            released: Vec::new(),
+            frame_done: false,
+            frame_done_time: 0,
+            output: None,
+            output_size: None,
+            xkb: None,
+            mods_depressed: 0,
+            repeat_rate: 0,
+            repeat_delay: 0,
+            repeat: None,
+            keyboard_focus: false,
+            keyboard: None,
+            pointer: None,
+            ptr_x: 0.0,
+            ptr_y: 0.0,
+            ptr_entered: false,
+            left_forwarded: false,
+            axis: 0.0,
+            axis_steps: 0.0,
+            axis_value120: 0.0,
+            axis_h: 0.0,
+            axis_h_steps: 0.0,
+            axis_h_value120: 0.0,
+            enter_serial: None,
+            cursor_manager: None,
+            cursor_shape: None,
+            applied_cursor: None,
+            resize_edge: None,
+            last_topbar_click: None,
+            start_move: None,
+            start_resize: None,
+            toggle_maximize: false,
+            minimize_request: false,
+            data_manager: None,
+            data_device: None,
+            data_source: None,
+            source_text: None,
+            pending_offer: None,
+            pending_mimes: Vec::new(),
+            clipboard_offer: None,
+            clipboard_mimes: Vec::new(),
+            last_serial: 0,
+        }
+    }
+
+    fn keyboard_keymap(&mut self, text: &[u8]) {
+        match Xkb::new(text) {
+            Some(xkb) => {
+                self.xkb = Some(xkb);
+            }
+            None => {
+                self.xkb = None;
+            }
+        }
+    }
+
+    fn set_modifiers(&mut self, depressed: u32, latched: u32, locked: u32, group: u32) {
+        self.mods_depressed = depressed;
+        if let Some(xkb) = self.xkb.as_mut() {
+            xkb.update_mask(depressed, latched, locked, group);
+        }
+    }
+
+    fn release_key(&mut self, key: u32) {
+        if self.repeat.as_ref().is_some_and(|repeat| repeat.key == key) {
+            self.repeat = None;
+        }
+    }
+
+    fn arm_repeat(&mut self, key: u32, now: Instant) {
+        if self.repeat_rate <= 0 {
+            self.repeat = None;
+            return;
+        }
+        let interval = Duration::from_micros(1_000_000 / self.repeat_rate.max(1) as u64);
+        let delay = Duration::from_millis(self.repeat_delay.max(50) as u64);
+        self.repeat = Some(RepeatKey {
+            key,
+            next_at: now + delay,
+            interval,
+        });
+    }
+
+    /// Traduit une pression de touche (événement Wayland ou répétition) en
+    /// entrées pour l'interface.
+    fn press_key(&mut self, key: u32, repeat: bool, now: Instant) {
+        let Some(xkb) = self.xkb.as_mut() else {
+            return;
+        };
+        let keycode = key + 8;
+        let sym = xkb.sym(keycode);
+        let ctrl = xkb.ctrl(self.mods_depressed);
+        let alt = xkb.alt(self.mods_depressed);
+        let shift = xkb.shift(self.mods_depressed);
+
+        if let Some(special) = keys::special_key(sym) {
+            xkb.pending_dead = None;
+            self.pending_events.push(InputEvent::Key(KeyPress {
+                key: special,
+                ctrl,
+                alt,
+                shift,
+            }));
+            if !repeat {
+                self.arm_repeat(key, now);
+            }
+            return;
+        }
+        if keys::is_dead(sym) {
+            xkb.pending_dead = Some(sym);
+            self.repeat = None;
+            return;
+        }
+
+        let mut produced = false;
+        if !ctrl && !alt {
+            let text = xkb.utf8(keycode);
+            let mut ch = text.chars().next().filter(|ch| !ch.is_control());
+            if ch.is_none() {
+                ch = keys::char_for(sym);
+            }
+            let mut composed = false;
+            if let Some(pending) = xkb.pending_dead.take() {
+                if let Some(current) = ch {
+                    let next = if current == ' ' {
+                        keys::dead_spacing(pending).unwrap_or(current)
+                    } else {
+                        keys::dead_compose(pending, current).unwrap_or(current)
+                    };
+                    ch = Some(next);
+                    composed = true;
+                } else {
+                    xkb.pending_dead = Some(pending);
+                }
+            }
+            if let Some(ch) = ch
+                && !ch.is_control()
+            {
+                self.pending_events.push(InputEvent::Key(KeyPress {
+                    key: Key::Char(ch),
+                    ctrl: false,
+                    alt: false,
+                    shift,
+                }));
+                if composed || text.is_empty() || text.chars().count() != 1 {
+                    self.pending_events.push(InputEvent::Text(ch.to_string()));
+                } else {
+                    self.pending_events.push(InputEvent::Text(text));
+                }
+                produced = true;
+            }
+        } else {
+            xkb.pending_dead = None;
+            let mut ch = keys::char_for(sym);
+            if ctrl && let Some(digit) = ch.and_then(keys::azerty_digit) {
+                ch = Some(digit);
+            }
+            if let Some(ch) = ch
+                && !ch.is_control()
+            {
+                self.pending_events.push(InputEvent::Key(KeyPress {
+                    key: Key::Char(ch),
+                    ctrl,
+                    alt,
+                    shift,
+                }));
+                produced = true;
+            }
+        }
+        if !repeat {
+            if produced {
+                self.arm_repeat(key, now);
+            } else {
+                self.repeat = None;
+            }
+        }
+    }
+
+    fn flush_wheel(&mut self) {
+        let notches = wheel_notches(self.axis_steps, self.axis_value120, self.axis);
+        let notches_x = wheel_notches(self.axis_h_steps, self.axis_h_value120, self.axis_h);
+        self.axis = 0.0;
+        self.axis_steps = 0.0;
+        self.axis_value120 = 0.0;
+        self.axis_h = 0.0;
+        self.axis_h_steps = 0.0;
+        self.axis_h_value120 = 0.0;
+        if notches == 0.0 && notches_x == 0.0 {
+            return;
+        }
+        self.pending_events
+            .push(InputEvent::MouseMove(self.ptr_x as f32, self.ptr_y as f32));
+        if notches != 0.0 {
+            self.pending_events
+                .push(InputEvent::Wheel((-notches) as f32));
+        }
+        if notches_x != 0.0 {
+            // Positif = contenu vers la droite (la vue retire le décalage).
+            self.pending_events
+                .push(InputEvent::WheelX((-notches_x) as f32));
+        }
+    }
+
+    fn pointer_press(&mut self, button: u32, serial: u32) {
+        let x = self.ptr_x as f32;
+        let y = self.ptr_y as f32;
+        let width = f32::from(self.width);
+        let height = f32::from(self.height);
+        let ctrl = self
+            .xkb
+            .as_ref()
+            .is_some_and(|xkb| xkb.ctrl(self.mods_depressed));
+        let shift = self
+            .xkb
+            .as_ref()
+            .is_some_and(|xkb| xkb.shift(self.mods_depressed));
+        self.pending_events
+            .push(InputEvent::Modifiers { ctrl, shift });
+        match button {
+            0x110 => {
+                // Bord de fenêtre : redimensionnement interactif. Le bord
+                // supérieur est testé avant la zone de déplacement.
+                if !self.maximized
+                    && !self.fullscreen
+                    && let Some(edge) = edge_at(x, y, width, height)
+                {
+                    self.start_resize = Some((serial, edge));
+                    self.resize_edge = Some(edge);
+                    self.applied_cursor = None;
+                    return;
+                }
+                // Reste de la barre de titre : déplacement, double-clic pour
+                // agrandir ou restaurer. Les onglets, les icônes et les boutons
+                // de fenêtre reçoivent le clic.
+                let drag_zone = crate::views::topbar_drag_at(x, y, width);
+                if !drag_zone && y < TOPBAR_H {
+                    self.pending_events.push(InputEvent::MouseMove(x, y));
+                    self.pending_events
+                        .push(InputEvent::MouseDown(MouseButton::Left));
+                    self.left_forwarded = true;
+                    return;
+                }
+                if drag_zone {
+                    let now = Instant::now();
+                    let double = self.last_topbar_click.is_some_and(|(at, cx, cy)| {
+                        now.duration_since(at) < Duration::from_millis(350)
+                            && (cx - x).abs() < 24.0
+                            && (cy - y).abs() < 16.0
+                    });
+                    if double {
+                        self.last_topbar_click = None;
+                        self.toggle_maximize = true;
+                    } else {
+                        self.last_topbar_click = Some((now, x, y));
+                        self.start_move = Some(serial);
+                    }
+                    return;
+                }
+                self.pending_events.push(InputEvent::MouseMove(x, y));
+                self.pending_events
+                    .push(InputEvent::MouseDown(MouseButton::Left));
+                self.left_forwarded = true;
+            }
+            0x111 => {
+                self.pending_events.push(InputEvent::MouseMove(x, y));
+                self.pending_events
+                    .push(InputEvent::MouseDown(MouseButton::Right));
+            }
+            _ => {}
+        }
+    }
+
+    fn pointer_release(&mut self, button: u32) {
+        if button == 0x110 {
+            if self.left_forwarded {
+                self.left_forwarded = false;
+                self.pending_events
+                    .push(InputEvent::MouseUp(MouseButton::Left));
+            }
+            if self.resize_edge.take().is_some() {
+                self.applied_cursor = None;
+            }
+        }
+    }
+}
+
+fn edge_at(x: f32, y: f32, width: f32, height: f32) -> Option<xdg_toplevel::ResizeEdge> {
+    let left = x < EDGE_MARGIN;
+    let right = x > width - EDGE_MARGIN;
+    let top = y < EDGE_MARGIN;
+    let bottom = y > height - EDGE_MARGIN;
+    match (top, bottom, left, right) {
+        (true, _, true, _) => Some(xdg_toplevel::ResizeEdge::TopLeft),
+        (true, _, _, true) => Some(xdg_toplevel::ResizeEdge::TopRight),
+        (_, true, true, _) => Some(xdg_toplevel::ResizeEdge::BottomLeft),
+        (_, true, _, true) => Some(xdg_toplevel::ResizeEdge::BottomRight),
+        (true, _, _, _) => Some(xdg_toplevel::ResizeEdge::Top),
+        (_, true, _, _) => Some(xdg_toplevel::ResizeEdge::Bottom),
+        (_, _, true, _) => Some(xdg_toplevel::ResizeEdge::Left),
+        (_, _, _, true) => Some(xdg_toplevel::ResizeEdge::Right),
+        _ => None,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Dispatch Wayland
+// ---------------------------------------------------------------------------
+
+impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for WlState {
+    fn event(
+        _state: &mut Self,
+        _proxy: &wl_registry::WlRegistry,
+        _event: wl_registry::Event,
+        _data: &GlobalListContents,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+delegate_noop!(WlState: ignore wl_compositor::WlCompositor);
+delegate_noop!(WlState: ignore wl_shm::WlShm);
+delegate_noop!(WlState: ignore wl_shm_pool::WlShmPool);
+delegate_noop!(WlState: ignore wl_surface::WlSurface);
+
+impl Dispatch<wl_callback::WlCallback, ()> for WlState {
+    fn event(
+        state: &mut Self,
+        _proxy: &wl_callback::WlCallback,
+        event: wl_callback::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        if let wl_callback::Event::Done { callback_data } = event {
+            state.frame_done = true;
+            state.frame_done_time = callback_data;
+        }
+    }
+}
+delegate_noop!(WlState: ignore zxdg_decoration_manager_v1::ZxdgDecorationManagerV1);
+delegate_noop!(WlState: ignore zxdg_toplevel_decoration_v1::ZxdgToplevelDecorationV1);
+delegate_noop!(WlState: ignore wp_cursor_shape_manager_v1::WpCursorShapeManagerV1);
+delegate_noop!(WlState: ignore wp_cursor_shape_device_v1::WpCursorShapeDeviceV1);
+
+impl Dispatch<xdg_wm_base::XdgWmBase, ()> for WlState {
+    fn event(
+        _state: &mut Self,
+        wm_base: &xdg_wm_base::XdgWmBase,
+        event: xdg_wm_base::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        if let xdg_wm_base::Event::Ping { serial } = event {
+            wm_base.pong(serial);
+        }
+    }
+}
+
+impl Dispatch<xdg_surface::XdgSurface, ()> for WlState {
+    fn event(
+        state: &mut Self,
+        xdg_surface: &xdg_surface::XdgSurface,
+        event: xdg_surface::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        if let xdg_surface::Event::Configure { serial } = event {
+            xdg_surface.ack_configure(serial);
+            state.configured = true;
+        }
+    }
+}
+
+impl Dispatch<xdg_toplevel::XdgToplevel, ()> for WlState {
+    fn event(
+        state: &mut Self,
+        _toplevel: &xdg_toplevel::XdgToplevel,
+        event: xdg_toplevel::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        match event {
+            xdg_toplevel::Event::Configure {
+                width,
+                height,
+                states,
+            } => {
+                if width > 0 && height > 0 {
+                    state.width = width.clamp(i32::from(MIN_WIDTH), 7680) as u16;
+                    state.height = height.clamp(i32::from(MIN_HEIGHT), 7680) as u16;
+                }
+                let mut maximized = false;
+                let mut tiled = false;
+                let mut fullscreen = false;
+                for value in states {
+                    if value == xdg_toplevel::State::Maximized as u8 {
+                        maximized = true;
+                    } else if value == xdg_toplevel::State::TiledLeft as u8
+                        || value == xdg_toplevel::State::TiledRight as u8
+                        || value == xdg_toplevel::State::TiledTop as u8
+                        || value == xdg_toplevel::State::TiledBottom as u8
+                    {
+                        tiled = true;
+                    } else if value == xdg_toplevel::State::Fullscreen as u8 {
+                        fullscreen = true;
+                    }
+                }
+                state.maximized = maximized;
+                state.tiled = tiled;
+                state.fullscreen = fullscreen;
+            }
+            xdg_toplevel::Event::Close => state.close = true,
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<wl_output::WlOutput, ()> for WlState {
+    fn event(
+        state: &mut Self,
+        _output: &wl_output::WlOutput,
+        event: wl_output::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        if let wl_output::Event::Mode {
+            flags: WEnum::Value(flags),
+            width,
+            height,
+            ..
+        } = event
+            && flags.contains(wl_output::Mode::Current)
+            && width > 0
+            && height > 0
+        {
+            state.output_size = Some((width as u32, height as u32));
+        }
+    }
+}
+
+impl Dispatch<wl_seat::WlSeat, ()> for WlState {
+    fn event(
+        state: &mut Self,
+        seat: &wl_seat::WlSeat,
+        event: wl_seat::Event,
+        _data: &(),
+        _conn: &Connection,
+        qh: &QueueHandle<Self>,
+    ) {
+        if let wl_seat::Event::Capabilities {
+            capabilities: WEnum::Value(capabilities),
+        } = event
+        {
+            if capabilities.contains(wl_seat::Capability::Keyboard) {
+                if state.keyboard.is_none() {
+                    state.keyboard = Some(seat.get_keyboard(qh, ()));
+                }
+            } else if state.keyboard.take().is_some() {
+                state.keyboard_focus = false;
+                state.xkb = None;
+                state.repeat = None;
+            }
+            if capabilities.contains(wl_seat::Capability::Pointer) {
+                if state.pointer.is_none() {
+                    let pointer = seat.get_pointer(qh, ());
+                    if let Some(manager) = &state.cursor_manager {
+                        state.cursor_shape = Some(manager.get_pointer(&pointer, qh, ()));
+                        state.applied_cursor = None;
+                    }
+                    state.pointer = Some(pointer);
+                }
+            } else if state.pointer.take().is_some() {
+                // Un pointeur recréé plus tard doit être réattaché proprement.
+                state.cursor_shape = None;
+                state.ptr_entered = false;
+                state.left_forwarded = false;
+                state.enter_serial = None;
+                state.applied_cursor = None;
+                state.resize_edge = None;
+            }
+        }
+    }
+}
+
+impl Dispatch<wl_keyboard::WlKeyboard, ()> for WlState {
+    fn event(
+        state: &mut Self,
+        _keyboard: &wl_keyboard::WlKeyboard,
+        event: wl_keyboard::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_keyboard::Event::Keymap {
+                format: WEnum::Value(wl_keyboard::KeymapFormat::XkbV1),
+                fd,
+                size,
+            } => {
+                let file = File::from(fd);
+                if let Some(text) = read_keymap_fd(&file, size.max(0) as usize) {
+                    state.keyboard_keymap(&text);
+                }
+            }
+            wl_keyboard::Event::Keymap { .. } => {}
+            wl_keyboard::Event::Enter { serial, .. } => {
+                state.keyboard_focus = true;
+                state.last_serial = serial;
+            }
+            wl_keyboard::Event::Leave { .. } => {
+                state.keyboard_focus = false;
+                state.repeat = None;
+                state.focus_lost = true;
+                if let Some(xkb) = state.xkb.as_mut() {
+                    xkb.pending_dead = None;
+                }
+            }
+            wl_keyboard::Event::Modifiers {
+                mods_depressed,
+                mods_latched,
+                mods_locked,
+                group,
+                ..
+            } => {
+                state.set_modifiers(mods_depressed, mods_latched, mods_locked, group);
+            }
+            wl_keyboard::Event::RepeatInfo { rate, delay } => {
+                state.repeat_rate = rate;
+                state.repeat_delay = delay;
+                if rate <= 0 {
+                    state.repeat = None;
+                }
+            }
+            wl_keyboard::Event::Key {
+                serial,
+                key,
+                state: key_state,
+                ..
+            } => {
+                state.last_serial = serial;
+                let now = Instant::now();
+                match key_state {
+                    WEnum::Value(wl_keyboard::KeyState::Pressed) => {
+                        state.press_key(key, false, now);
+                    }
+                    WEnum::Value(wl_keyboard::KeyState::Released) => {
+                        state.release_key(key);
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<wl_data_device::WlDataDevice, ()> for WlState {
+    fn event(
+        state: &mut Self,
+        _device: &wl_data_device::WlDataDevice,
+        event: wl_data_device::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_data_device::Event::DataOffer { id } => {
+                if let Some(old) = state.pending_offer.take() {
+                    old.destroy();
+                }
+                state.pending_offer = Some(id);
+                state.pending_mimes.clear();
+            }
+            wl_data_device::Event::Selection { id } => {
+                let mut next = id;
+                if let Some(pending) = state.pending_offer.take()
+                    && next
+                        .as_ref()
+                        .is_some_and(|offer| offer.id() == pending.id())
+                {
+                    next = Some(pending);
+                }
+                if let Some(old) = state.clipboard_offer.take() {
+                    old.destroy();
+                }
+                state.clipboard_mimes.clear();
+                if let Some(offer) = next {
+                    state.clipboard_offer = Some(offer);
+                    state.clipboard_mimes = std::mem::take(&mut state.pending_mimes);
+                } else {
+                    state.pending_mimes.clear();
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<wl_data_offer::WlDataOffer, ()> for WlState {
+    fn event(
+        state: &mut Self,
+        offer: &wl_data_offer::WlDataOffer,
+        event: wl_data_offer::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        if let wl_data_offer::Event::Offer { mime_type } = event {
+            if state
+                .pending_offer
+                .as_ref()
+                .is_some_and(|pending| pending.id() == offer.id())
+            {
+                state.pending_mimes.push(mime_type);
+            } else if state
+                .clipboard_offer
+                .as_ref()
+                .is_some_and(|current| current.id() == offer.id())
+            {
+                state.clipboard_mimes.push(mime_type);
+            }
+        }
+    }
+}
+
+impl Dispatch<wl_data_source::WlDataSource, ()> for WlState {
+    fn event(
+        state: &mut Self,
+        _source: &wl_data_source::WlDataSource,
+        event: wl_data_source::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_data_source::Event::Send { mime_type: _, fd } => {
+                // Un client colle depuis notre sélection : écrire le texte
+                // puis fermer le tube (la fin du flux signale la fin du collage).
+                if let Some(text) = state.source_text.as_deref() {
+                    let mut file = File::from(fd);
+                    let _ = file.write_all(text.as_bytes());
+                }
+            }
+            wl_data_source::Event::Cancelled => {
+                state.source_text = None;
+            }
+            _ => {}
+        }
+    }
+}
+
+delegate_noop!(WlState: ignore wl_data_device_manager::WlDataDeviceManager);
+
+impl Dispatch<wl_pointer::WlPointer, ()> for WlState {
+    fn event(
+        state: &mut Self,
+        _pointer: &wl_pointer::WlPointer,
+        event: wl_pointer::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_pointer::Event::Enter {
+                serial,
+                surface_x,
+                surface_y,
+                ..
+            } => {
+                state.ptr_x = surface_x;
+                state.ptr_y = surface_y;
+                state.ptr_entered = true;
+                state.last_serial = serial;
+                // Le serial d'entrée est le seul accepté par set_shape : on
+                // réinitialise aussitôt la forme pour ne jamais garder le
+                // curseur d'une autre surface, puis apply_cursor ajustera.
+                state.enter_serial = Some(serial);
+                state.applied_cursor = None;
+                if let Some(device) = &state.cursor_shape {
+                    device.set_shape(serial, cursor_shape(Cursor::Default));
+                    state.applied_cursor = Some(Cursor::Default);
+                }
+                state
+                    .pending_events
+                    .push(InputEvent::MouseMove(surface_x as f32, surface_y as f32));
+            }
+            wl_pointer::Event::Leave { .. } => {
+                state.ptr_entered = false;
+                state.left_forwarded = false;
+                state.enter_serial = None;
+                state.applied_cursor = None;
+                // Un redimensionnement interactif peut faire quitter la
+                // surface au compositeur : le relâchement n'arrivera pas
+                // forcément, on ne garde donc pas la forme de resize.
+                state.resize_edge = None;
+                state
+                    .pending_events
+                    .push(InputEvent::MouseMove(-10000.0, -10000.0));
+            }
+            wl_pointer::Event::Motion {
+                surface_x,
+                surface_y,
+                ..
+            } => {
+                state.ptr_x = surface_x;
+                state.ptr_y = surface_y;
+                state
+                    .pending_events
+                    .push(InputEvent::MouseMove(surface_x as f32, surface_y as f32));
+            }
+            wl_pointer::Event::Button {
+                serial,
+                button,
+                state: button_state,
+                ..
+            } => {
+                state.last_serial = serial;
+                match button_state {
+                    WEnum::Value(wl_pointer::ButtonState::Pressed) => {
+                        state.pointer_press(button, serial);
+                    }
+                    WEnum::Value(wl_pointer::ButtonState::Released) => {
+                        state.pointer_release(button);
+                    }
+                    _ => {}
+                }
+            }
+            wl_pointer::Event::Axis {
+                axis: WEnum::Value(axis),
+                value,
+                ..
+            } => match axis {
+                wl_pointer::Axis::VerticalScroll => state.axis += value,
+                wl_pointer::Axis::HorizontalScroll => state.axis_h += value,
+                _ => {}
+            },
+            wl_pointer::Event::AxisDiscrete {
+                axis: WEnum::Value(axis),
+                discrete,
+                ..
+            } => match axis {
+                wl_pointer::Axis::VerticalScroll => state.axis_steps += f64::from(discrete),
+                wl_pointer::Axis::HorizontalScroll => state.axis_h_steps += f64::from(discrete),
+                _ => {}
+            },
+            wl_pointer::Event::AxisValue120 {
+                axis: WEnum::Value(axis),
+                value120,
+                ..
+            } => match axis {
+                wl_pointer::Axis::VerticalScroll => state.axis_value120 += f64::from(value120),
+                wl_pointer::Axis::HorizontalScroll => state.axis_h_value120 += f64::from(value120),
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<wl_buffer::WlBuffer, u64> for WlState {
+    fn event(
+        state: &mut Self,
+        _buffer: &wl_buffer::WlBuffer,
+        event: wl_buffer::Event,
+        data: &u64,
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        if let wl_buffer::Event::Release = event {
+            state.released.push(*data);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Tampons partagés
+// ---------------------------------------------------------------------------
+
+struct ShmBuffer {
+    id: u64,
+    buffer: wl_buffer::WlBuffer,
+    ptr: *mut u8,
+    len: usize,
+    width: i32,
+    height: i32,
+    busy: bool,
+}
+
+impl Drop for ShmBuffer {
+    fn drop(&mut self) {
+        self.buffer.destroy();
+        if !self.ptr.is_null() {
+            unsafe {
+                libc::munmap(self.ptr.cast(), self.len);
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Curseur de repli (sans wp_cursor_shape_v1)
+// ---------------------------------------------------------------------------
+
+struct CursorFallback {
+    surface: wl_surface::WlSurface,
+    buffers: Vec<CursorFallbackBuffer>,
+    current: Option<Cursor>,
+}
+
+struct CursorFallbackBuffer {
+    cursor: Cursor,
+    buffer: wl_buffer::WlBuffer,
+    ptr: *mut u8,
+    len: usize,
+    size: i32,
+    hot_x: i32,
+    hot_y: i32,
+}
+
+impl Drop for CursorFallbackBuffer {
+    fn drop(&mut self) {
+        self.buffer.destroy();
+        if !self.ptr.is_null() {
+            unsafe {
+                libc::munmap(self.ptr.cast(), self.len);
+            }
+        }
+    }
+}
+
+impl Drop for CursorFallback {
+    fn drop(&mut self) {
+        self.surface.destroy();
+    }
+}
+
+fn dist_to_segment(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
+    let dx = bx - ax;
+    let dy = by - ay;
+    let len2 = dx * dx + dy * dy;
+    let t = if len2 <= f32::EPSILON {
+        0.0
+    } else {
+        (((px - ax) * dx + (py - ay) * dy) / len2).clamp(0.0, 1.0)
+    };
+    let cx = ax + t * dx;
+    let cy = ay + t * dy;
+    ((px - cx).powi(2) + (py - cy).powi(2)).sqrt()
+}
+
+/// Petit rastériseur de curseurs : blanc plein avec contour noir, en
+/// couverture anti-aliasée.
+struct CursorRaster {
+    size: i32,
+    fill: Vec<f32>,
+    outline: Vec<f32>,
+}
+
+impl CursorRaster {
+    fn new(size: i32) -> Self {
+        let len = (size * size) as usize;
+        Self {
+            size,
+            fill: vec![0.0; len],
+            outline: vec![0.0; len],
+        }
+    }
+
+    fn stroke(&mut self, a: (f32, f32), b: (f32, f32), half: f32) {
+        for y in 0..self.size {
+            for x in 0..self.size {
+                let d = dist_to_segment(x as f32 + 0.5, y as f32 + 0.5, a.0, a.1, b.0, b.1);
+                let i = (y * self.size + x) as usize;
+                self.fill[i] = self.fill[i].max((half + 0.5 - d).clamp(0.0, 1.0));
+                self.outline[i] = self.outline[i].max((half + 1.5 - d).clamp(0.0, 1.0));
+            }
+        }
+    }
+
+    fn polygon(&mut self, pts: &[(f32, f32)]) {
+        for y in 0..self.size {
+            for x in 0..self.size {
+                let px = x as f32 + 0.5;
+                let py = y as f32 + 0.5;
+                let mut inside = false;
+                let mut min_d = f32::MAX;
+                for index in 0..pts.len() {
+                    let a = pts[index];
+                    let b = pts[(index + 1) % pts.len()];
+                    if ((a.1 > py) != (b.1 > py))
+                        && (px < (b.0 - a.0) * (py - a.1) / (b.1 - a.1) + a.0)
+                    {
+                        inside = !inside;
+                    }
+                    min_d = min_d.min(dist_to_segment(px, py, a.0, a.1, b.0, b.1));
+                }
+                let i = (y * self.size + x) as usize;
+                let fill = if inside {
+                    1.0
+                } else {
+                    (0.5 - min_d).clamp(0.0, 1.0)
+                };
+                self.fill[i] = self.fill[i].max(fill);
+                self.outline[i] = self.outline[i].max((1.5 - min_d).clamp(0.0, 1.0));
+            }
+        }
+    }
+
+    /// Convertit en ARGB8888 prémultiplié (octets B, G, R, A).
+    fn into_argb(self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(self.fill.len() * 4);
+        for (fill, outline) in self.fill.iter().zip(self.outline.iter()) {
+            let af = fill.clamp(0.0, 1.0);
+            let ao = outline.clamp(0.0, 1.0);
+            let alpha = af + ao * (1.0 - af);
+            let white = (af * 255.0).round() as u8;
+            out.extend_from_slice(&[white, white, white, (alpha * 255.0).round() as u8]);
+        }
+        out
+    }
+}
+
+/// Dessine un curseur de repli 24x24 et renvoie (pixels ARGB8888, taille,
+/// point chaud x, point chaud y).
+fn cursor_bitmap(cursor: Cursor) -> (Vec<u8>, i32, i32, i32) {
+    let size = CURSOR_SIZE;
+    let mut raster = CursorRaster::new(size);
+    let (hot_x, hot_y) = match cursor {
+        Cursor::Default
+        | Cursor::EwResize
+        | Cursor::NsResize
+        | Cursor::NwseResize
+        | Cursor::NeswResize
+        | Cursor::ResizeN
+        | Cursor::ResizeS
+        | Cursor::ResizeE
+        | Cursor::ResizeW
+        | Cursor::ResizeNE
+        | Cursor::ResizeNW
+        | Cursor::ResizeSE
+        | Cursor::ResizeSW => match cursor {
+            Cursor::Default => {
+                raster.polygon(&[
+                    (3.5, 2.0),
+                    (3.5, 18.5),
+                    (7.5, 14.5),
+                    (10.5, 21.0),
+                    (13.5, 19.5),
+                    (10.5, 13.0),
+                    (16.5, 13.0),
+                ]);
+                (3, 2)
+            }
+            Cursor::EwResize | Cursor::ResizeE | Cursor::ResizeW => {
+                raster.stroke((6.0, 12.0), (18.0, 12.0), 1.2);
+                raster.stroke((6.0, 12.0), (10.0, 8.0), 1.2);
+                raster.stroke((6.0, 12.0), (10.0, 16.0), 1.2);
+                raster.stroke((18.0, 12.0), (14.0, 8.0), 1.2);
+                raster.stroke((18.0, 12.0), (14.0, 16.0), 1.2);
+                (12, 12)
+            }
+            Cursor::NsResize | Cursor::ResizeN | Cursor::ResizeS => {
+                raster.stroke((12.0, 6.0), (12.0, 18.0), 1.2);
+                raster.stroke((12.0, 6.0), (8.0, 10.0), 1.2);
+                raster.stroke((12.0, 6.0), (16.0, 10.0), 1.2);
+                raster.stroke((12.0, 18.0), (8.0, 14.0), 1.2);
+                raster.stroke((12.0, 18.0), (16.0, 14.0), 1.2);
+                (12, 12)
+            }
+            Cursor::NwseResize | Cursor::ResizeNW | Cursor::ResizeSE => {
+                raster.stroke((6.0, 6.0), (18.0, 18.0), 1.2);
+                raster.stroke((6.0, 6.0), (6.0, 11.0), 1.2);
+                raster.stroke((6.0, 6.0), (11.0, 6.0), 1.2);
+                raster.stroke((18.0, 18.0), (18.0, 13.0), 1.2);
+                raster.stroke((18.0, 18.0), (13.0, 18.0), 1.2);
+                (12, 12)
+            }
+            _ => {
+                // NeswResize et les coins NE/SW.
+                raster.stroke((18.0, 6.0), (6.0, 18.0), 1.2);
+                raster.stroke((18.0, 6.0), (18.0, 11.0), 1.2);
+                raster.stroke((18.0, 6.0), (13.0, 6.0), 1.2);
+                raster.stroke((6.0, 18.0), (6.0, 13.0), 1.2);
+                raster.stroke((6.0, 18.0), (11.0, 18.0), 1.2);
+                (12, 12)
+            }
+        },
+        Cursor::Pointer => {
+            raster.stroke((10.0, 4.0), (10.0, 12.0), 1.4);
+            raster.polygon(&[(7.5, 10.0), (13.5, 10.0), (15.0, 18.0), (7.5, 18.0)]);
+            raster.stroke((7.0, 12.5), (9.0, 17.0), 1.1);
+            (10, 3)
+        }
+        Cursor::Text => {
+            raster.stroke((12.0, 5.0), (12.0, 19.0), 1.0);
+            raster.stroke((8.5, 5.0), (15.5, 5.0), 0.9);
+            raster.stroke((8.5, 19.0), (15.5, 19.0), 0.9);
+            (12, 12)
+        }
+    };
+    (raster.into_argb(), size, hot_x, hot_y)
+}
+
+// ---------------------------------------------------------------------------
+// Fenêtre
+// ---------------------------------------------------------------------------
+
+/// Crée une surface de haut niveau avec son titre et sa décoration côté
+/// client. Utilisé à l'ouverture et pour réafficher une fenêtre masquée.
+fn create_toplevel(
+    compositor: &wl_compositor::WlCompositor,
+    wm_base: &xdg_wm_base::XdgWmBase,
+    decoration_manager: Option<&zxdg_decoration_manager_v1::ZxdgDecorationManagerV1>,
+    qh: &QueueHandle<WlState>,
+) -> (
+    wl_surface::WlSurface,
+    xdg_surface::XdgSurface,
+    xdg_toplevel::XdgToplevel,
+    Option<zxdg_toplevel_decoration_v1::ZxdgToplevelDecorationV1>,
+) {
+    let surface = compositor.create_surface(qh, ());
+    let xdg_surface = wm_base.get_xdg_surface(&surface, qh, ());
+    let toplevel = xdg_surface.get_toplevel(qh, ());
+    toplevel.set_title("Quark".to_string());
+    toplevel.set_app_id("quark".to_string());
+    toplevel.set_min_size(i32::from(MIN_WIDTH), i32::from(MIN_HEIGHT));
+    let decoration = decoration_manager.map(|manager| {
+        let decoration = manager.get_toplevel_decoration(&toplevel, qh, ());
+        decoration.set_mode(zxdg_toplevel_decoration_v1::Mode::ClientSide);
+        decoration
+    });
+    surface.commit();
+    (surface, xdg_surface, toplevel, decoration)
+}
+
+/// Rectangle englobant des pixels différents entre deux images BGRX
+/// (`None` si les images sont identiques). Le damage envoyé au compositeur
+/// est réduit à ce rectangle ; les pixels hors rectangle sont inchangés.
+fn dirty_rect(
+    previous: &[u8],
+    current: &[u8],
+    width: usize,
+    height: usize,
+) -> Option<(i32, i32, i32, i32)> {
+    if previous.len() != current.len() || previous.len() != width * height * 4 {
+        return Some((0, 0, width as i32, height as i32));
+    }
+    let stride = width * 4;
+    let mut min_x = width;
+    let mut min_y = height;
+    let mut max_x = 0usize;
+    let mut max_y = 0usize;
+    let remainder_pixel = width % 2 == 1;
+    for y in 0..height {
+        let row = y * stride;
+        let old_row = &previous[row..row + stride];
+        let new_row = &current[row..row + stride];
+        if old_row == new_row {
+            continue;
+        }
+        // Comparaison par mots de 64 bits (deux pixels BGRX) : on trouve le
+        // premier et le dernier mot modifiés sans parcourir toute la ligne
+        // quand la modification est localisée.
+        let old_words = old_row.as_chunks::<8>().0;
+        let new_words = new_row.as_chunks::<8>().0;
+        let word_count = old_words.len();
+        let mut lo = 0usize;
+        while lo < word_count && old_words[lo] == new_words[lo] {
+            lo += 1;
+        }
+        let remainder_differs = remainder_pixel && {
+            let offset = word_count * 8;
+            old_row[offset..offset + 4] != new_row[offset..offset + 4]
+        };
+        let first = if lo < word_count {
+            let old_word = &old_words[lo];
+            let new_word = &new_words[lo];
+            if old_word[..4] != new_word[..4] {
+                lo * 2
+            } else {
+                lo * 2 + 1
+            }
+        } else {
+            // Seul le pixel final (largeur impaire) diffère.
+            width - 1
+        };
+        let last = if remainder_differs {
+            width - 1
+        } else {
+            let mut hi = word_count;
+            while hi > 0 && old_words[hi - 1] == new_words[hi - 1] {
+                hi -= 1;
+            }
+            let index = hi - 1;
+            let old_word = &old_words[index];
+            let new_word = &new_words[index];
+            if old_word[4..8] != new_word[4..8] {
+                index * 2 + 1
+            } else {
+                index * 2
+            }
+        };
+        min_x = min_x.min(first);
+        max_x = max_x.max(last);
+        min_y = min_y.min(y);
+        max_y = max_y.max(y);
+    }
+    if min_y >= height {
+        return None;
+    }
+    Some((
+        min_x as i32,
+        min_y as i32,
+        (max_x - min_x + 1) as i32,
+        (max_y - min_y + 1) as i32,
+    ))
+}
+
+pub struct WaylandWindow {
+    conn: Connection,
+    queue: EventQueue<WlState>,
+    qh: QueueHandle<WlState>,
+    wl: WlState,
+    read_guard: Option<ReadEventsGuard>,
+    width: u16,
+    height: u16,
+    compositor: wl_compositor::WlCompositor,
+    wm_base: xdg_wm_base::XdgWmBase,
+    decoration_manager: Option<zxdg_decoration_manager_v1::ZxdgDecorationManagerV1>,
+    /// Absents tant que la fenêtre est masquée dans la zone de notification.
+    surface: Option<wl_surface::WlSurface>,
+    xdg_surface: Option<xdg_surface::XdgSurface>,
+    toplevel: Option<xdg_toplevel::XdgToplevel>,
+    shm: wl_shm::WlShm,
+    seat: Option<wl_seat::WlSeat>,
+    #[allow(dead_code)]
+    decoration: Option<zxdg_toplevel_decoration_v1::ZxdgToplevelDecorationV1>,
+    buffers: Vec<ShmBuffer>,
+    next_buffer_id: u64,
+    /// Vrai quand la dernière image n'a pas pu être présentée faute de
+    /// tampon libre : `wl_buffer.release` devra alors relancer un rendu.
+    frame_pending: bool,
+    /// Callback `wl_surface.frame` de l'image en vol, pour synchroniser les
+    /// images suivantes sur le balayage du compositeur.
+    frame_callback: Option<wl_callback::WlCallback>,
+    /// Vrai tant que le callback de l'image en vol n'est pas revenu : les
+    /// images suivantes sont dessinées dans le tampon en attente.
+    frame_waiting: bool,
+    /// Intervalle estimé entre deux rafraîchissements du compositeur (8 ms à
+    /// 120 Hz, 16 ms à 60 Hz), d'après les callbacks `wl_surface.frame`.
+    frame_interval: Duration,
+    last_vsync_ms: Option<u32>,
+    /// Index du tampon contenant l'image dessinée en attente du callback
+    /// `wl_surface.frame` (elle sera commitée au retour du callback).
+    pending_index: Option<usize>,
+    /// Index du tampon réservé par `begin_frame` pour le dessin en cours.
+    draw_index: Option<usize>,
+    /// Index du dernier tampon réellement commité : sert de référence pour
+    /// calculer la région endommagée sans recopier l'image précédente.
+    last_index: Option<usize>,
+    /// Force un damage plein écran (première image, réaffichage, changement
+    /// de taille).
+    needs_full_damage: bool,
+    /// Dernier plein écran demandé par l'application (mode Deck). Distinct
+    /// de l'état confirmé par le compositeur : un plein écran demandé par le
+    /// bureau ne doit pas être annulé par la synchronisation du mode Deck.
+    app_fullscreen: bool,
+    /// Repli sans `wp_cursor_shape_v1` : surface de curseur dessinée par
+    /// l'application et tampons partagés, créés à la demande.
+    cursor_fallback: Option<CursorFallback>,
+    /// Collage du presse-papiers en cours (tube non bloquant).
+    paste: Option<PastePipe>,
+    pub close_requested: bool,
+}
+
+impl WaylandWindow {
+    pub fn open() -> Result<Self, String> {
+        // Sans XKB, aucun texte ne pourrait être saisi : mieux vaut laisser
+        // `window.rs` essayer X11.
+        if xkb_api().is_none() {
+            return Err("Wayland : libxkbcommon introuvable".to_string());
+        }
+        let conn = Connection::connect_to_env().map_err(|error| wayland_err("connexion", error))?;
+        let (globals, mut queue) = registry_queue_init::<WlState>(&conn)
+            .map_err(|error| wayland_err("registre", error))?;
+        let qh = queue.handle();
+        let compositor: wl_compositor::WlCompositor = globals
+            .bind(&qh, 4..=4, ())
+            .map_err(|error| wayland_err("wl_compositor", error))?;
+        let shm: wl_shm::WlShm = globals
+            .bind(&qh, 1..=1, ())
+            .map_err(|error| wayland_err("wl_shm", error))?;
+        let wm_base: xdg_wm_base::XdgWmBase = globals
+            .bind(&qh, 1..=1, ())
+            .map_err(|error| wayland_err("xdg_wm_base", error))?;
+        // Version 8 : `axis_value120` (1/120 de cran) remplace `axis_discrete`
+        // chez les compositeurs récents ; les anciens plafonnent à leur version
+        // et envoient `axis_discrete`, exprimé en crans.
+        let seat: Option<wl_seat::WlSeat> = globals.bind(&qh, 1..=8, ()).ok();
+        let decoration_manager: Option<zxdg_decoration_manager_v1::ZxdgDecorationManagerV1> =
+            globals.bind(&qh, 1..=1, ()).ok();
+        let cursor_manager: Option<wp_cursor_shape_manager_v1::WpCursorShapeManagerV1> =
+            globals.bind(&qh, 1..=1, ()).ok();
+        // Sortie principale : son mode courant donne la résolution physique de
+        // l'écran, utilisée pour adapter la qualité et les budgets d'images.
+        let output: Option<wl_output::WlOutput> = globals.bind(&qh, 1..=4, ()).ok();
+        // Presse-papiers : wl_data_device est facultatif (un compositeur peut
+        // ne pas l'exposer) ; sans lui, copier/coller est simplement inactif.
+        let data_manager: Option<wl_data_device_manager::WlDataDeviceManager> =
+            globals.bind(&qh, 1..=3, ()).ok();
+
+        let (surface, xdg_surface, toplevel, decoration) =
+            create_toplevel(&compositor, &wm_base, decoration_manager.as_ref(), &qh);
+
+        let mut wl = WlState::new();
+        wl.cursor_manager = cursor_manager;
+        wl.output = output;
+        wl.data_manager = data_manager;
+        if let (Some(manager), Some(seat)) = (wl.data_manager.clone(), seat.clone()) {
+            wl.data_device = Some(manager.get_data_device(&seat, &qh, ()));
+            let _ = queue.flush();
+        }
+        let mut guard = 0u32;
+        while !wl.configured && !wl.close {
+            queue
+                .blocking_dispatch(&mut wl)
+                .map_err(|error| wayland_err("configuration", error))?;
+            guard += 1;
+            if guard > 10_000 {
+                return Err("Wayland : le compositeur n'a pas configuré la fenêtre".to_string());
+            }
+        }
+        if wl.close {
+            return Err("Wayland : fenêtre fermée avant affichage".to_string());
+        }
+        let width = wl.width.max(MIN_WIDTH);
+        let height = wl.height.max(MIN_HEIGHT);
+
+        let window = Self {
+            conn,
+            queue,
+            qh,
+            wl,
+            read_guard: None,
+            width,
+            height,
+            compositor,
+            wm_base,
+            decoration_manager,
+            surface: Some(surface),
+            xdg_surface: Some(xdg_surface),
+            toplevel: Some(toplevel),
+            shm,
+            seat,
+            decoration,
+            buffers: Vec::new(),
+            next_buffer_id: 1,
+            frame_pending: false,
+            frame_callback: None,
+            frame_waiting: false,
+            frame_interval: Duration::from_nanos(16_666_667),
+            last_vsync_ms: None,
+            pending_index: None,
+            draw_index: None,
+            last_index: None,
+            needs_full_damage: true,
+            app_fullscreen: false,
+            cursor_fallback: None,
+            paste: None,
+            close_requested: false,
+        };
+        window.queue.flush().map_err(|e| wayland_err("vidage", e))?;
+        Ok(window)
+    }
+
+    pub fn width(&self) -> u16 {
+        self.width
+    }
+
+    pub fn height(&self) -> u16 {
+        self.height
+    }
+
+    /// Intervalle de rafraîchissement estimé du compositeur.
+    pub fn frame_interval(&self) -> Duration {
+        self.frame_interval
+    }
+
+    /// Descripteur à surveiller par `poll`. Prépare toujours une lecture
+    /// Wayland avant de le renvoyer.
+    pub fn poll_fd(&mut self) -> i32 {
+        let _ = self.queue.flush();
+        if self.read_guard.is_none() {
+            self.read_guard = self.queue.prepare_read();
+        }
+        match &self.read_guard {
+            Some(guard) => guard.connection_fd().as_raw_fd(),
+            None => self.conn.as_fd().as_raw_fd(),
+        }
+    }
+
+    /// Copie `text` dans le presse-papiers Wayland. La source de données reste
+    /// vivante tant qu'un client peut nous demander le texte ; le compositor
+    /// envoie alors `send` et le texte est écrit dans le tube fourni.
+    pub fn set_clipboard(&mut self, text: &str) {
+        let (Some(manager), Some(device)) =
+            (self.wl.data_manager.clone(), self.wl.data_device.clone())
+        else {
+            return;
+        };
+        let source = manager.create_data_source(&self.qh, ());
+        for mime in CLIPBOARD_MIMES {
+            source.offer(mime.to_string());
+        }
+        self.wl.source_text = Some(text.to_string());
+        device.set_selection(Some(&source), self.wl.last_serial);
+        if let Some(old) = self.wl.data_source.replace(source) {
+            old.destroy();
+        }
+        let _ = self.queue.flush();
+    }
+
+    /// Demande le texte du presse-papiers Wayland : un tube est confié à
+    /// `wl_data_offer.receive`, puis lu sans bloquer dans `pump`.
+    pub fn request_paste(&mut self) {
+        let Some(offer) = self.wl.clipboard_offer.clone() else {
+            return;
+        };
+        let Some(mime) = pick_clipboard_mime(&self.wl.clipboard_mimes).map(str::to_string) else {
+            return;
+        };
+        let mut fds = [0i32; 2];
+        if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
+            return;
+        }
+        let flags = unsafe { libc::fcntl(fds[0], libc::F_GETFL) };
+        if flags >= 0 {
+            unsafe {
+                libc::fcntl(fds[0], libc::F_SETFL, flags | libc::O_NONBLOCK);
+            }
+        }
+        // Les deux extrémités sont toujours refermées : `file` lit le tube,
+        // `write_fd` est transmis au compositeur (fermé après envoi).
+        let read_file = unsafe { File::from_raw_fd(fds[0]) };
+        let write_fd = unsafe { OwnedFd::from_raw_fd(fds[1]) };
+        offer.receive(mime, write_fd.as_fd());
+        // Notre copie de l'extrémité d'écriture est refermée aussitôt après
+        // l'envoi : la source garde la sienne et la fermeture finale donne EOF.
+        drop(write_fd);
+        self.paste = Some(PastePipe {
+            file: read_file,
+            data: Vec::new(),
+        });
+        let _ = self.queue.flush();
+    }
+
+    /// Descripteur du tube de lecture du presse-papiers, à surveiller par
+    /// `poll` avec la connexion Wayland.
+    pub fn clipboard_fd(&mut self) -> Option<i32> {
+        self.paste.as_ref().map(|paste| paste.file.as_raw_fd())
+    }
+
+    /// Lit ce qui est disponible dans le tube de collage. Renvoie le texte
+    /// complet quand la source a fermé son extrémité (EOF), sinon `None`.
+    fn read_paste(&mut self) -> Option<String> {
+        let mut paste = self.paste.take()?;
+        let mut chunk = [0u8; 8192];
+        loop {
+            match paste.file.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(read) => {
+                    let room = MAX_CLIPBOARD_BYTES.saturating_sub(paste.data.len());
+                    if room == 0 {
+                        break;
+                    }
+                    paste.data.extend_from_slice(&chunk[..read.min(room)]);
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    self.paste = Some(paste);
+                    return None;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => return None,
+            }
+        }
+        if paste.data.is_empty() {
+            return None;
+        }
+        Some(String::from_utf8_lossy(&paste.data).into_owned())
+    }
+
+    /// Lit et dispatche les événements Wayland. Les événements de protocole
+    /// sans effet visible (libération de tampon, rappel d'image) ne demandent
+    /// pas de nouvelle image : seuls les changements d'état et les entrées
+    /// ci-dessous déclenchent un rendu.
+    fn drain_wayland(&mut self) {
+        if let Some(guard) = self.read_guard.take() {
+            match guard.read() {
+                Ok(_) => {}
+                Err(WaylandError::Io(error)) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+                Err(_) => {
+                    self.close_requested = true;
+                    return;
+                }
+            }
+        }
+        if self.queue.dispatch_pending(&mut self.wl).is_err() {
+            self.close_requested = true;
+        }
+    }
+
+    /// Lit les événements en attente, les traduit en entrées et applique les
+    /// demandes de fenêtre. Renvoie `true` quand l'image doit être refaite.
+    pub fn pump(&mut self, ui: &mut Ui) -> bool {
+        let before = (self.wl.maximized, self.wl.tiled, self.wl.fullscreen);
+        self.drain_wayland();
+        let mut dirty = (self.wl.maximized, self.wl.tiled, self.wl.fullscreen) != before;
+
+        if self.wl.close {
+            self.close_requested = true;
+        }
+        if self.surface.is_some() && (self.wl.width != self.width || self.wl.height != self.height)
+        {
+            self.width = self.wl.width;
+            self.height = self.wl.height;
+            dirty = true;
+        }
+        if !self.wl.released.is_empty() {
+            let mut released_any = false;
+            for id in self.wl.released.drain(..) {
+                if let Some(buffer) = self.buffers.iter_mut().find(|buffer| buffer.id == id) {
+                    buffer.busy = false;
+                    released_any = true;
+                }
+            }
+            // Libérer un tampon ne change rien à l'image : redessiner ici
+            // ferait tourner la boucle en continu à la cadence du compositeur.
+            // Exception : une image avait été abandonnée faute de tampon.
+            if released_any && self.frame_pending {
+                self.frame_pending = false;
+                dirty = true;
+            }
+        }
+        // Callback de balayage : si une image plus récente attendait, elle est
+        // présentée maintenant (une image par rafraîchissement d'écran).
+        if self.wl.frame_done {
+            self.wl.frame_done = false;
+            let vsync = self.wl.frame_done_time;
+            if let Some(previous) = self.last_vsync_ms {
+                let delta = vsync.wrapping_sub(previous);
+                if (3..=50).contains(&delta) {
+                    let sample = Duration::from_millis(u64::from(delta));
+                    // Moyenne glissante : évite de suivre le jitter d'un
+                    // compositeur logiciel tout en s'adaptant à 120/144 Hz.
+                    self.frame_interval = (self.frame_interval * 3 + sample) / 4;
+                    self.frame_interval = self
+                        .frame_interval
+                        .clamp(Duration::from_millis(4), Duration::from_millis(33));
+                }
+            }
+            self.last_vsync_ms = Some(vsync);
+            self.frame_waiting = false;
+            if let Some(index) = self.pending_index.take() {
+                let width = i32::from(self.width);
+                let height = i32::from(self.height);
+                let matches = self
+                    .buffers
+                    .get(index)
+                    .is_some_and(|buffer| buffer.width == width && buffer.height == height);
+                if matches {
+                    let _ = self.commit_buffer(index);
+                } else {
+                    self.needs_full_damage = true;
+                }
+            }
+        }
+        if self.wl.toggle_maximize {
+            self.wl.toggle_maximize = false;
+            self.toggle_maximize();
+        }
+        if self.wl.minimize_request {
+            self.wl.minimize_request = false;
+            self.minimize();
+        }
+        if let Some(serial) = self.wl.start_move.take()
+            && let Some(seat) = &self.seat
+            && let Some(toplevel) = &self.toplevel
+        {
+            toplevel._move(seat, serial);
+            dirty = true;
+        }
+        if let Some((serial, edge)) = self.wl.start_resize.take()
+            && let Some(seat) = &self.seat
+            && let Some(toplevel) = &self.toplevel
+        {
+            toplevel.resize(seat, serial, edge);
+            dirty = true;
+        }
+
+        let now = Instant::now();
+        let repeat_due = self
+            .wl
+            .repeat
+            .as_ref()
+            .is_some_and(|repeat| now >= repeat.next_at);
+        if repeat_due {
+            if let Some(repeat) = self.wl.repeat.as_mut() {
+                repeat.next_at = now + repeat.interval;
+                let key = repeat.key;
+                self.wl.press_key(key, true, now);
+            }
+            dirty = true;
+        }
+        self.wl.flush_wheel();
+        if self.wl.focus_lost {
+            self.wl.focus_lost = false;
+            // Comme dans la version Tauri (HTML), perdre le focus de fenêtre
+            // ne vide pas le champ actif : la saisie reprend au retour.
+            ui.close_popup();
+        }
+        if let Some(text) = self.read_paste() {
+            ui.queue_event(InputEvent::Text(text));
+            dirty = true;
+        }
+        for event in self.wl.pending_events.drain(..) {
+            ui.queue_event(event);
+            dirty = true;
+        }
+        // Une lecture Wayland a pu être consommée : la prochaine attente
+        // préparera une nouvelle garde.
+        if dirty && self.read_guard.is_none() {
+            let _ = self.queue.flush();
+        }
+        dirty
+    }
+
+    pub fn next_deadline(&self) -> Option<Instant> {
+        self.wl.repeat.as_ref().map(|repeat| repeat.next_at)
+    }
+
+    fn new_buffer(&mut self, width: i32, height: i32) -> Result<usize, String> {
+        let len = width as usize * height as usize * 4;
+        let fd = unsafe { libc::memfd_create(c"quark-shm".as_ptr(), libc::MFD_CLOEXEC) };
+        if fd < 0 {
+            return Err(wayland_err("tampon", std::io::Error::last_os_error()));
+        }
+        let file = unsafe { File::from_raw_fd(fd) };
+        if unsafe { libc::ftruncate(fd, len as libc::off_t) } != 0 {
+            return Err(wayland_err("tampon", std::io::Error::last_os_error()));
+        }
+        let ptr = unsafe {
+            libc::mmap(
+                ptr::null_mut(),
+                len,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_SHARED,
+                file.as_raw_fd(),
+                0,
+            )
+        };
+        if ptr == libc::MAP_FAILED {
+            return Err(wayland_err("tampon", std::io::Error::last_os_error()));
+        }
+        let id = self.next_buffer_id;
+        self.next_buffer_id += 1;
+        let pool = self.shm.create_pool(file.as_fd(), len as i32, &self.qh, ());
+        let buffer = pool.create_buffer(
+            0,
+            width,
+            height,
+            width * 4,
+            wl_shm::Format::Argb8888,
+            &self.qh,
+            id,
+        );
+        pool.destroy();
+        self.buffers.push(ShmBuffer {
+            id,
+            buffer,
+            ptr: ptr.cast(),
+            len,
+            width,
+            height,
+            busy: false,
+        });
+        Ok(self.buffers.len() - 1)
+    }
+
+    /// Résolution physique de l'écran (mode courant de la sortie), ou taille
+    /// de la fenêtre si le compositeur n'a pas envoyé de mode.
+    pub fn display_size(&self) -> (u32, u32) {
+        self.wl
+            .output_size
+            .unwrap_or((u32::from(self.width), u32::from(self.height)))
+    }
+
+    fn buffer_slice(&self, index: usize) -> Option<&[u8]> {
+        let buffer = self.buffers.get(index)?;
+        if buffer.ptr.is_null() || buffer.len == 0 {
+            return None;
+        }
+        Some(unsafe { std::slice::from_raw_parts(buffer.ptr, buffer.len) })
+    }
+
+    /// Libère les tampons d'une autre taille qui ne sont ni affichés par le
+    /// compositeur, ni en attente, ni la référence de damage partiel.
+    fn retain_buffers(&mut self, width: i32, height: i32) {
+        let pending = self.pending_index;
+        let last = self.last_index;
+        let buffers = std::mem::take(&mut self.buffers);
+        let mut remap: Vec<Option<usize>> = Vec::with_capacity(buffers.len());
+        let mut kept = Vec::with_capacity(buffers.len());
+        for (index, buffer) in buffers.into_iter().enumerate() {
+            let wanted = buffer.busy
+                || Some(index) == pending
+                || Some(index) == last
+                || (buffer.width == width && buffer.height == height);
+            if wanted {
+                remap.push(Some(kept.len()));
+                kept.push(buffer);
+            } else {
+                remap.push(None);
+            }
+        }
+        self.buffers = kept;
+        self.pending_index = pending.and_then(|i| remap.get(i).copied().flatten());
+        self.last_index = last.and_then(|i| remap.get(i).copied().flatten());
+    }
+
+    /// Réserve un tampon partagé pour dessiner directement l'image (aucune
+    /// recopie intermédiaire). Renvoie faux si aucun tampon n'est libre : le
+    /// prochain `wl_buffer.release` relancera un rendu.
+    ///
+    /// Synchronisation verticale : une seule image est commitée par callback
+    /// `wl_surface.frame` ; les images suivantes sont dessinées dans le tampon
+    /// en attente (la plus récente gagne).
+    pub fn begin_frame(&mut self) -> Result<bool, String> {
+        let width = i32::from(self.width);
+        let height = i32::from(self.height);
+        if self.surface.is_none() || width <= 0 || height <= 0 {
+            return Ok(false);
+        }
+        self.retain_buffers(width, height);
+        let matching = |buffer: &ShmBuffer| buffer.width == width && buffer.height == height;
+        // 1. Réutiliser le tampon en attente : il n'est pas encore affiché.
+        let mut choice = self
+            .pending_index
+            .filter(|&i| self.buffers.get(i).is_some_and(matching));
+        // 2. Sinon un tampon libre de la bonne taille, de préférence distinct
+        //    du dernier commité (référence pour le damage partiel).
+        if choice.is_none() {
+            let pending = self.pending_index.unwrap_or(usize::MAX);
+            let last = self.last_index.unwrap_or(usize::MAX);
+            choice = self.buffers.iter().enumerate().position(|(i, buffer)| {
+                !buffer.busy && i != pending && i != last && matching(buffer)
+            });
+        }
+        if choice.is_none() {
+            let pending = self.pending_index.unwrap_or(usize::MAX);
+            choice = self
+                .buffers
+                .iter()
+                .enumerate()
+                .position(|(i, buffer)| !buffer.busy && i != pending && matching(buffer));
+        }
+        // 3. Sinon allouer un tampon (triple tamponnage, quatrième autorisé
+        //    tant qu'un ancien tampon attend sa libération).
+        if choice.is_none() && self.buffers.len() < 4 {
+            choice = Some(self.new_buffer(width, height)?);
+        }
+        let Some(index) = choice else {
+            self.frame_pending = true;
+            return Ok(false);
+        };
+        self.draw_index = Some(index);
+        Ok(true)
+    }
+
+    /// Tampon de dessin réservé par `begin_frame` (vue complète ARGB).
+    pub fn frame_buffer(&mut self) -> &mut [u8] {
+        let index = self
+            .draw_index
+            .expect("begin_frame doit précéder frame_buffer");
+        let buffer = &mut self.buffers[index];
+        unsafe { std::slice::from_raw_parts_mut(buffer.ptr, buffer.len) }
+    }
+
+    /// Termine l'image dessinée : la commit tout de suite, ou la garde pour le
+    /// prochain callback de balayage si une image est déjà en vol.
+    pub fn present_frame(&mut self) -> Result<(), String> {
+        let Some(index) = self.draw_index.take() else {
+            return Ok(());
+        };
+        if self.surface.is_none() {
+            return Ok(());
+        }
+        if self.frame_waiting {
+            self.pending_index = Some(index);
+            return Ok(());
+        }
+        self.pending_index = None;
+        self.commit_buffer(index)
+    }
+
+    /// Commit du tampon `index` avec damage partiel calculé en comparant son
+    /// contenu à celui du dernier tampon commité (sans copie de l'image).
+    fn commit_buffer(&mut self, index: usize) -> Result<(), String> {
+        let width = i32::from(self.width);
+        let height = i32::from(self.height);
+        let (Some(surface), Some(xdg_surface)) = (self.surface.clone(), self.xdg_surface.clone())
+        else {
+            return Ok(());
+        };
+        if width <= 0 || height <= 0 {
+            return Ok(());
+        }
+        let expected = width as usize * height as usize * 4;
+        let valid = self.buffers.get(index).is_some_and(|buffer| {
+            buffer.width == width && buffer.height == height && buffer.len == expected
+        });
+        if !valid {
+            self.needs_full_damage = true;
+            return Ok(());
+        }
+        let damage = if self.needs_full_damage
+            || self.last_index.is_none()
+            || self.last_index == Some(index)
+        {
+            Some((0, 0, width, height))
+        } else {
+            let last = self.last_index.and_then(|i| self.buffer_slice(i));
+            let current = self.buffer_slice(index);
+            match (last, current) {
+                (Some(previous), Some(current))
+                    if previous.len() == expected && current.len() == expected =>
+                {
+                    dirty_rect(previous, current, width as usize, height as usize)
+                }
+                _ => Some((0, 0, width, height)),
+            }
+        };
+        let Some((damage_x, damage_y, damage_w, damage_h)) = damage else {
+            // Image identique à la précédente : aucun commit, aucun callback.
+            return Ok(());
+        };
+        self.frame_pending = false;
+        self.buffers[index].busy = true;
+        xdg_surface.set_window_geometry(0, 0, width, height);
+        surface.attach(Some(&self.buffers[index].buffer), 0, 0);
+        // Seule la région modifiée est déclarée au compositeur ; le tampon
+        // choisi contient néanmoins l'image complète.
+        surface.damage_buffer(damage_x, damage_y, damage_w, damage_h);
+        // Callback de balayage créé avant le commit, comme le recommande le
+        // protocole ; `wl_callback` n'a pas de requête de destruction : le
+        // compositeur le libère en envoyant `done`, sinon le proxy tombe au
+        // remplacement.
+        self.frame_callback = None;
+        self.frame_callback = Some(surface.frame(&self.qh, ()));
+        self.frame_waiting = true;
+        surface.commit();
+        self.queue
+            .flush()
+            .map_err(|error| wayland_err("vidage", error))?;
+        self.last_index = Some(index);
+        self.needs_full_damage = false;
+        Ok(())
+    }
+
+    /// Forme à afficher : le curseur de bord de fenêtre (marge de 6 px) ou
+    /// de redimensionnement en cours prime sur le curseur demandé par l'UI.
+    fn edge_cursor(&self, cursor: Cursor) -> Cursor {
+        if self.wl.maximized || self.wl.fullscreen {
+            return cursor;
+        }
+        if let Some(edge) = self.wl.resize_edge {
+            return cursor_for_edge(edge);
+        }
+        if !self.wl.ptr_entered {
+            return cursor;
+        }
+        match edge_at(
+            self.wl.ptr_x as f32,
+            self.wl.ptr_y as f32,
+            f32::from(self.width),
+            f32::from(self.height),
+        ) {
+            Some(edge) => cursor_for_edge(edge),
+            None => cursor,
+        }
+    }
+
+    /// Applique le curseur : `wp_cursor_shape_v1` quand le compositeur
+    /// l'offre (KWin, wlroots, Mutter récents), sinon une surface de curseur
+    /// dessinée par l'application et envoyée par `wl_pointer.set_cursor`.
+    pub fn apply_cursor(&mut self, cursor: Cursor) {
+        let desired = self.edge_cursor(cursor);
+        if self.wl.applied_cursor == Some(desired) {
+            return;
+        }
+        if let (Some(device), Some(serial)) = (self.wl.cursor_shape.clone(), self.wl.enter_serial) {
+            device.set_shape(serial, cursor_shape(desired));
+            self.wl.applied_cursor = Some(desired);
+            let _ = self.queue.flush();
+            return;
+        }
+        self.apply_fallback_cursor(desired);
+    }
+
+    fn new_cursor_buffer(&self, cursor: Cursor) -> Option<CursorFallbackBuffer> {
+        let (pixels, size, hot_x, hot_y) = cursor_bitmap(cursor);
+        let len = pixels.len();
+        let fd = unsafe { libc::memfd_create(c"quark-cursor".as_ptr(), libc::MFD_CLOEXEC) };
+        if fd < 0 {
+            return None;
+        }
+        let file = unsafe { File::from_raw_fd(fd) };
+        if unsafe { libc::ftruncate(fd, len as libc::off_t) } != 0 {
+            return None;
+        }
+        let ptr = unsafe {
+            libc::mmap(
+                ptr::null_mut(),
+                len,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_SHARED,
+                file.as_raw_fd(),
+                0,
+            )
+        };
+        if ptr == libc::MAP_FAILED {
+            return None;
+        }
+        unsafe {
+            ptr::copy_nonoverlapping(pixels.as_ptr(), ptr.cast::<u8>(), len);
+        }
+        let pool = self.shm.create_pool(file.as_fd(), len as i32, &self.qh, ());
+        let buffer = pool.create_buffer(
+            0,
+            size,
+            size,
+            size * 4,
+            wl_shm::Format::Argb8888,
+            &self.qh,
+            0u64,
+        );
+        pool.destroy();
+        Some(CursorFallbackBuffer {
+            cursor,
+            buffer,
+            ptr: ptr.cast(),
+            len,
+            size,
+            hot_x,
+            hot_y,
+        })
+    }
+
+    fn apply_fallback_cursor(&mut self, cursor: Cursor) {
+        let Some(serial) = self.wl.enter_serial else {
+            return;
+        };
+        let Some(pointer) = self.wl.pointer.clone() else {
+            return;
+        };
+        if self.cursor_fallback.is_none() {
+            let surface = self.compositor.create_surface(&self.qh, ());
+            self.cursor_fallback = Some(CursorFallback {
+                surface,
+                buffers: Vec::new(),
+                current: None,
+            });
+        }
+        if self
+            .cursor_fallback
+            .as_ref()
+            .is_some_and(|fallback| fallback.current == Some(cursor))
+        {
+            self.wl.applied_cursor = Some(cursor);
+            return;
+        }
+        let existing = self.cursor_fallback.as_ref().and_then(|fallback| {
+            fallback
+                .buffers
+                .iter()
+                .position(|buffer| buffer.cursor == cursor)
+        });
+        let index = match existing {
+            Some(index) => index,
+            None => {
+                let Some(buffer) = self.new_cursor_buffer(cursor) else {
+                    return;
+                };
+                let Some(fallback) = self.cursor_fallback.as_mut() else {
+                    return;
+                };
+                fallback.buffers.push(buffer);
+                fallback.buffers.len() - 1
+            }
+        };
+        let Some(fallback) = self.cursor_fallback.as_mut() else {
+            return;
+        };
+        let buffer = &fallback.buffers[index];
+        fallback.surface.attach(Some(&buffer.buffer), 0, 0);
+        fallback.surface.damage(0, 0, buffer.size, buffer.size);
+        fallback.surface.commit();
+        pointer.set_cursor(serial, Some(&fallback.surface), buffer.hot_x, buffer.hot_y);
+        fallback.current = Some(cursor);
+        self.wl.applied_cursor = Some(cursor);
+        let _ = self.queue.flush();
+    }
+
+    pub fn minimize(&mut self) {
+        if let Some(toplevel) = &self.toplevel {
+            toplevel.set_minimized();
+            let _ = self.queue.flush();
+        }
+    }
+
+    pub fn request_close(&mut self) {
+        self.close_requested = true;
+    }
+
+    /// Consomme une demande de fermeture (croix de la fenêtre).
+    pub fn clear_close_request(&mut self) {
+        self.close_requested = false;
+        self.wl.close = false;
+    }
+
+    /// Détruit la surface de haut niveau : la fenêtre disparaît de l'écran
+    /// mais la connexion, le clavier et les tampons restent prêts.
+    pub fn hide(&mut self) -> Result<(), String> {
+        let Some(surface) = self.surface.take() else {
+            return Ok(());
+        };
+        // Destruction dans l'ordre inverse de la création.
+        if let Some(decoration) = self.decoration.take() {
+            decoration.destroy();
+        }
+        if let Some(toplevel) = self.toplevel.take() {
+            toplevel.destroy();
+        }
+        if let Some(xdg_surface) = self.xdg_surface.take() {
+            xdg_surface.destroy();
+        }
+        surface.destroy();
+        for buffer in &mut self.buffers {
+            buffer.busy = false;
+        }
+        self.frame_callback = None;
+        self.frame_waiting = false;
+        self.pending_index = None;
+        self.draw_index = None;
+        self.last_index = None;
+        self.needs_full_damage = true;
+        self.wl.configured = false;
+        self.wl.close = false;
+        self.wl.start_move = None;
+        self.wl.start_resize = None;
+        self.wl.enter_serial = None;
+        self.wl.applied_cursor = None;
+        self.wl.resize_edge = None;
+        self.wl.ptr_entered = false;
+        if let Some(fallback) = self.cursor_fallback.as_mut() {
+            fallback.current = None;
+        }
+        self.close_requested = false;
+        self.queue
+            .flush()
+            .map_err(|error| wayland_err("vidage", error))?;
+        Ok(())
+    }
+
+    /// Recrée la surface de haut niveau et attend la configuration du
+    /// compositeur avant de réafficher.
+    pub fn show(&mut self) -> Result<(), String> {
+        if self.surface.is_some() {
+            return Ok(());
+        }
+        let (surface, xdg_surface, toplevel, decoration) = create_toplevel(
+            &self.compositor,
+            &self.wm_base,
+            self.decoration_manager.as_ref(),
+            &self.qh,
+        );
+        self.surface = Some(surface);
+        self.xdg_surface = Some(xdg_surface);
+        self.toplevel = Some(toplevel);
+        self.decoration = decoration;
+        self.wl.configured = false;
+        self.wl.close = false;
+        self.wl.maximized = false;
+        self.wl.tiled = false;
+        self.wl.fullscreen = false;
+        self.app_fullscreen = false;
+        let mut guard = 0u32;
+        while !self.wl.configured && !self.wl.close {
+            self.queue
+                .blocking_dispatch(&mut self.wl)
+                .map_err(|error| wayland_err("configuration", error))?;
+            guard += 1;
+            if guard > 10_000 {
+                return Err("Wayland : le compositeur n'a pas configuré la fenêtre".to_string());
+            }
+        }
+        self.frame_callback = None;
+        self.frame_waiting = false;
+        self.pending_index = None;
+        self.draw_index = None;
+        self.last_index = None;
+        self.needs_full_damage = true;
+        self.wl.frame_done = false;
+        self.wl.close = false;
+        self.close_requested = false;
+        self.width = self.wl.width.max(MIN_WIDTH);
+        self.height = self.wl.height.max(MIN_HEIGHT);
+        self.queue
+            .flush()
+            .map_err(|error| wayland_err("vidage", error))?;
+        Ok(())
+    }
+
+    pub fn is_focused(&self) -> bool {
+        self.wl.keyboard_focus
+    }
+
+    pub fn is_fullscreen(&self) -> bool {
+        self.app_fullscreen || self.wl.fullscreen
+    }
+
+    /// Plein écran demandé par l'application (mode Deck), par opposition à un
+    /// plein écran imposé par le compositeur ou le bureau.
+    pub fn fullscreen_requested(&self) -> bool {
+        self.app_fullscreen
+    }
+
+    /// Vrai si la fenêtre est agrandie (maximisée ou calée sur un bord) : les
+    /// coins arrondis disparaissent alors. Exposé par `xdg_toplevel` ; sans
+    /// état « maximisé » (compositeurs minimaux), la fenêtre reste à coins
+    /// arrondis.
+    pub fn is_maximized(&self) -> bool {
+        self.wl.maximized || self.wl.tiled
+    }
+
+    /// Plein écran xdg-shell. L'intention est mémorisée ; la demande n'est
+    /// envoyée que si le compositeur n'est pas déjà dans cet état (un plein
+    /// écran venu du bureau est ainsi repris sans le contredire).
+    pub fn set_fullscreen(&mut self, active: bool) {
+        if self.app_fullscreen == active {
+            return;
+        }
+        let send = self.wl.fullscreen != active;
+        self.app_fullscreen = active;
+        if !send {
+            return;
+        }
+        if let Some(toplevel) = &self.toplevel {
+            if active {
+                toplevel.set_fullscreen(None);
+            } else {
+                toplevel.unset_fullscreen();
+            }
+            let _ = self.queue.flush();
+        }
+    }
+
+    /// Aucune capture globale de touche en Wayland natif : le raccourci de
+    /// capture reste traité dans l'application quand elle a le focus.
+    pub fn shortcut_grab_active(&self) -> bool {
+        false
+    }
+
+    pub fn take_global_shortcut(&mut self) -> bool {
+        false
+    }
+
+    pub fn set_screenshot_shortcut(&mut self, _spec: Option<&str>) {}
+
+    pub fn toggle_maximize(&mut self) {
+        let Some(toplevel) = &self.toplevel else {
+            return;
+        };
+        if self.wl.maximized || self.wl.fullscreen {
+            toplevel.unset_maximized();
+            if self.wl.fullscreen {
+                toplevel.unset_fullscreen();
+            }
+        } else {
+            toplevel.set_maximized();
+        }
+        let _ = self.queue.flush();
+    }
+}
+
+impl Drop for WaylandWindow {
+    fn drop(&mut self) {
+        self.frame_callback = None;
+        let _ = self.queue.flush();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn un_cran_discret_wayland_vaut_un_cran() {
+        // wl_pointer v5 (KWin mesuré) : axis_discrete = 1 pour un cran.
+        assert_eq!(wheel_notches(1.0, 0.0, 15.0), 1.0);
+        assert_eq!(wheel_notches(-1.0, 0.0, -15.0), -1.0);
+        assert_eq!(wheel_notches(3.0, 0.0, 45.0), 3.0);
+    }
+
+    #[test]
+    fn value120_est_divise_par_120() {
+        assert_eq!(wheel_notches(0.0, 120.0, 0.0), 1.0);
+        assert_eq!(wheel_notches(0.0, -240.0, 0.0), -2.0);
+        assert!((wheel_notches(0.0, 60.0, 0.0) - 0.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn axe_lisse_est_divise_par_15() {
+        assert_eq!(wheel_notches(0.0, 0.0, 15.0), 1.0);
+        assert!((wheel_notches(0.0, 0.0, 7.5) - 0.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn les_unites_ne_s_additionnent_jamais() {
+        // Un compositeur v8 qui enverrait les deux : value120 gagne, sans
+        // doubler le défilement (1 cran, pas 1 + 1/120).
+        assert_eq!(wheel_notches(1.0, 120.0, 15.0), 1.0);
+        assert_eq!(wheel_notches(0.0, 0.0, 0.0), 0.0);
+    }
+
+    #[test]
+    fn molette_horizontale_convertit_les_trois_sources() {
+        // Même conversion pour l'axe horizontal.
+        assert_eq!(wheel_notches(2.0, 0.0, 30.0), 2.0);
+        assert_eq!(wheel_notches(0.0, 120.0, 0.0), 1.0);
+        assert_eq!(wheel_notches(0.0, 0.0, -15.0), -1.0);
+    }
+
+    #[test]
+    fn les_curseurs_de_repli_sont_dessines() {
+        let cursors = [
+            Cursor::Default,
+            Cursor::Pointer,
+            Cursor::Text,
+            Cursor::EwResize,
+            Cursor::NsResize,
+            Cursor::NwseResize,
+            Cursor::NeswResize,
+            Cursor::ResizeN,
+            Cursor::ResizeS,
+            Cursor::ResizeE,
+            Cursor::ResizeW,
+            Cursor::ResizeNE,
+            Cursor::ResizeNW,
+            Cursor::ResizeSE,
+            Cursor::ResizeSW,
+        ];
+        for cursor in cursors {
+            let (pixels, size, hot_x, hot_y) = cursor_bitmap(cursor);
+            assert_eq!(size, CURSOR_SIZE);
+            assert_eq!(pixels.len(), (size * size * 4) as usize);
+            assert!((0..size).contains(&hot_x) && (0..size).contains(&hot_y));
+            let opaque = pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|px| px[3] > 128)
+                .count();
+            assert!(opaque > 12, "curseur {cursor:?} trop vide ({opaque})");
+        }
+    }
+
+    #[test]
+    fn la_region_abimee_englobe_les_pixels_modifies() {
+        let (width, height) = (4usize, 3usize);
+        let base = vec![7u8; width * height * 4];
+        assert_eq!(dirty_rect(&base, &base, width, height), None);
+        let mut changed = base.clone();
+        let pixel = |x: usize, y: usize| (y * width + x) * 4;
+        changed[pixel(1, 1)] = 9;
+        changed[pixel(2, 2)] = 9;
+        assert_eq!(
+            dirty_rect(&base, &changed, width, height),
+            Some((1, 1, 2, 2))
+        );
+        // Largeur impaire : le dernier pixel hors des mots de 64 bits.
+        let (odd_w, odd_h) = (5usize, 2usize);
+        let odd_base = vec![3u8; odd_w * odd_h * 4];
+        let mut odd_changed = odd_base.clone();
+        odd_changed[(odd_w - 1) * 4 + 3] = 4;
+        assert_eq!(
+            dirty_rect(&odd_base, &odd_changed, odd_w, odd_h),
+            Some((odd_w as i32 - 1, 0, 1, 1))
+        );
+        odd_changed[3] = 4;
+        odd_changed[(odd_w - 1) * 4 + 3] = 3;
+        assert_eq!(
+            dirty_rect(&odd_base, &odd_changed, odd_w, odd_h),
+            Some((0, 0, 1, 1))
+        );
+        // Tailles incohérentes : toute l'image est abîmée.
+        assert_eq!(
+            dirty_rect(&base, &base[..base.len() - 4], width, height),
+            Some((0, 0, width as i32, height as i32))
+        );
+    }
+
+    #[test]
+    fn les_formes_de_curseur_correspondent_au_protocole() {
+        use wp_cursor_shape_device_v1::Shape;
+        assert_eq!(cursor_shape(Cursor::Default), Shape::Default);
+        assert_eq!(cursor_shape(Cursor::Pointer), Shape::Pointer);
+        assert_eq!(cursor_shape(Cursor::Text), Shape::Text);
+        assert_eq!(cursor_shape(Cursor::EwResize), Shape::EwResize);
+        assert_eq!(cursor_shape(Cursor::ResizeNW), Shape::NwResize);
+        assert_eq!(cursor_shape(Cursor::ResizeSE), Shape::SeResize);
+        assert_eq!(cursor_shape(Cursor::ResizeNE), Shape::NeResize);
+        assert_eq!(cursor_shape(Cursor::ResizeSW), Shape::SwResize);
+        assert_eq!(cursor_shape(Cursor::ResizeN), Shape::NResize);
+        assert_eq!(cursor_shape(Cursor::ResizeS), Shape::SResize);
+        assert_eq!(cursor_shape(Cursor::ResizeE), Shape::EResize);
+        assert_eq!(cursor_shape(Cursor::ResizeW), Shape::WResize);
+    }
+
+    #[test]
+    fn la_lecture_du_keymap_ignore_l_offset_courant() {
+        use std::io::{Seek, SeekFrom, Write};
+        let path = std::env::temp_dir().join(format!(
+            "quark-keymap-{}-{}.txt",
+            std::process::id(),
+            std::thread::current().name().unwrap_or("test")
+        ));
+        let data = b"xkb_keymap { xkb_keycodes { }; };";
+        let mut file = std::fs::File::create(&path).unwrap();
+        file.write_all(data).unwrap();
+        drop(file);
+        let mut file = std::fs::File::open(&path).unwrap();
+        // Simule un descripteur dont l'offset est déjà en fin de fichier.
+        file.seek(SeekFrom::End(0)).unwrap();
+        assert_eq!(
+            read_keymap_fd(&file, data.len()).as_deref(),
+            Some(&data[..])
+        );
+        assert!(read_keymap_fd(&file, 0).is_none());
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn le_type_mime_du_presse_papiers_est_choisi_par_preference() {
+        let utf8 = vec![
+            "text/plain".to_string(),
+            "text/plain;charset=UTF-8".to_string(),
+        ];
+        assert_eq!(pick_clipboard_mime(&utf8), Some("text/plain;charset=utf-8"));
+        assert_eq!(
+            pick_clipboard_mime(&["text/plain".to_string()]),
+            Some("text/plain")
+        );
+        assert_eq!(pick_clipboard_mime(&["image/png".to_string()]), None);
+        assert_eq!(pick_clipboard_mime(&[]), None);
+        assert_eq!(
+            pick_clipboard_mime(&["UTF8_STRING".to_string()]),
+            Some("UTF8_STRING")
+        );
+    }
+}
