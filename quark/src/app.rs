@@ -6050,11 +6050,14 @@ impl App {
 
     /// Amène une ligne de la bibliothèque dans la zone visible (flèches).
     pub fn reveal_library_id(&mut self, game_id: &str) {
-        let row_h: f32 = if self.library.settings.ui_compact {
-            44.0
-        } else {
-            54.0
-        };
+        let row_h: f32 = self
+            .theme()
+            .row_h
+            .unwrap_or(if self.library.settings.ui_compact {
+                44.0
+            } else {
+                54.0
+            });
         const GROUP_H: f32 = 36.0;
         let entries = self.library_entries();
         let mut offset = 0.0_f32;

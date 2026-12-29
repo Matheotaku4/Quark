@@ -1,6 +1,7 @@
 //! Palettes et constantes visuelles de l'application native.
 
 use crate::gfx::Color;
+use crate::text::FontFamily;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Theme {
@@ -23,6 +24,12 @@ pub struct Theme {
     pub success: Color,
     pub warning: Color,
     pub input: Color,
+    /// Facteur appliqué aux rayons des coins (`--radius-sm/md/lg`).
+    pub radius_scale: f32,
+    /// Hauteur des lignes de la liste de bibliothèque (`--row-h`).
+    pub row_h: Option<f32>,
+    /// Police de l'interface (`--font-ui`).
+    pub font_family: FontFamily,
 }
 
 struct ThemeDef {
@@ -342,37 +349,91 @@ impl Theme {
             success: Color::hex(def.success),
             warning: Color::hex(def.warning),
             input: Color::hex(def.panel),
+            radius_scale: 1.0,
+            row_h: None,
+            font_family: FontFamily::Archivo,
         }
     }
 
-    /// Applique les variables de couleur `:root`, `html` ou `body` du CSS
-    /// personnalisé, avec les noms de l'interface Tauri (`--bg`, `--accent`…).
-    /// Seules les couleurs hexadécimales sont prises en charge ; le reste du
-    /// CSS est ignoré (pas de moteur CSS dans la version native).
+    /// Applique les variables `:root`, `html` ou `body` du CSS personnalisé.
+    ///
+    /// Couleurs (`--bg`, `--panel`, `--surface`, `--surface-hover`,
+    /// `--border`/`--line`, `--row-selected`, `--text`, `--text-dim`,
+    /// `--text-faint`, `--accent`, `--accent-hover`, `--accent-pressed`,
+    /// `--danger`, `--header`, `--input`, en hexadécimal), rayons
+    /// (`--radius-sm`, `--radius-md`, `--radius-lg`, `--radius` en px, mis à
+    /// l'échelle par rapport aux valeurs par défaut 8/12/16 px), hauteur des
+    /// lignes de la bibliothèque (`--row-h` en px, 36 à 72) et police de
+    /// l'interface (`--font-ui: Archivo` ou `DejaVu Sans`). Le reste du CSS
+    /// est ignoré : il n'y a pas de moteur web.
     pub fn with_css(&self, css: &str) -> Theme {
         let mut theme = self.clone();
-        for (name, color) in css_color_variables(css) {
+        let mut radius_ratios: Vec<f32> = Vec::new();
+        for (name, value) in css_declarations(css) {
             match name.as_str() {
-                "--bg" => theme.bg = color,
+                "--bg" => theme.bg = parse_css_color(&value).unwrap_or(theme.bg),
                 "--panel" => {
-                    theme.panel = color;
-                    theme.input = color;
+                    if let Some(color) = parse_css_color(&value) {
+                        theme.panel = color;
+                        theme.input = color;
+                    }
                 }
-                "--surface" => theme.surface = color,
-                "--surface-hover" => theme.surface_hover = color,
-                "--border" | "--line" => theme.border = color,
-                "--row-selected" => theme.row_selected = color,
-                "--text" => theme.text = color,
-                "--text-dim" => theme.text_dim = color,
-                "--text-faint" => theme.text_faint = color,
-                "--accent" => theme.accent = color,
-                "--accent-hover" => theme.accent_hover = color,
-                "--accent-pressed" => theme.accent_pressed = color,
-                "--danger" => theme.danger = color,
-                "--header" => theme.header = color,
-                "--input" => theme.input = color,
+                "--surface" => theme.surface = parse_css_color(&value).unwrap_or(theme.surface),
+                "--surface-hover" => {
+                    theme.surface_hover = parse_css_color(&value).unwrap_or(theme.surface_hover);
+                }
+                "--border" | "--line" => {
+                    theme.border = parse_css_color(&value).unwrap_or(theme.border);
+                }
+                "--row-selected" => {
+                    theme.row_selected = parse_css_color(&value).unwrap_or(theme.row_selected);
+                }
+                "--text" => theme.text = parse_css_color(&value).unwrap_or(theme.text),
+                "--text-dim" => theme.text_dim = parse_css_color(&value).unwrap_or(theme.text_dim),
+                "--text-faint" => {
+                    theme.text_faint = parse_css_color(&value).unwrap_or(theme.text_faint);
+                }
+                "--accent" => theme.accent = parse_css_color(&value).unwrap_or(theme.accent),
+                "--accent-hover" => {
+                    theme.accent_hover = parse_css_color(&value).unwrap_or(theme.accent_hover);
+                }
+                "--accent-pressed" => {
+                    theme.accent_pressed = parse_css_color(&value).unwrap_or(theme.accent_pressed);
+                }
+                "--danger" => theme.danger = parse_css_color(&value).unwrap_or(theme.danger),
+                "--header" => theme.header = parse_css_color(&value).unwrap_or(theme.header),
+                "--input" => theme.input = parse_css_color(&value).unwrap_or(theme.input),
+                "--radius" | "--radius-md" => {
+                    if let Some(px) = parse_css_px(&value) {
+                        radius_ratios.push(px / 12.0);
+                    }
+                }
+                "--radius-sm" => {
+                    if let Some(px) = parse_css_px(&value) {
+                        radius_ratios.push(px / 8.0);
+                    }
+                }
+                "--radius-lg" => {
+                    if let Some(px) = parse_css_px(&value) {
+                        radius_ratios.push(px / 16.0);
+                    }
+                }
+                "--row-h" | "--row-height" => {
+                    if let Some(px) = parse_css_px(&value) {
+                        theme.row_h = Some(px.clamp(36.0, 72.0));
+                    }
+                }
+                "--font-ui" | "--font-family" => {
+                    if let Some(family) = parse_css_font(&value) {
+                        theme.font_family = family;
+                    }
+                }
                 _ => {}
             }
+        }
+        if !radius_ratios.is_empty() {
+            let mean = radius_ratios.iter().sum::<f32>() / radius_ratios.len() as f32;
+            theme.radius_scale = mean.clamp(0.25, 2.0);
         }
         theme
     }
@@ -434,9 +495,9 @@ fn parse_css_color(value: &str) -> Option<Color> {
     }
 }
 
-/// Déclarations `--nom: #couleur` trouvées dans les blocs `:root`, `html` ou
-/// `body` d'une feuille de style.
-fn css_color_variables(css: &str) -> Vec<(String, Color)> {
+/// Déclarations `--nom: valeur` trouvées dans les blocs `:root`, `html` ou
+/// `body` d'une feuille de style, dans l'ordre du document.
+fn css_declarations(css: &str) -> Vec<(String, String)> {
     let cleaned = strip_css_comments(css);
     let bytes = cleaned.as_bytes();
     let mut out = Vec::new();
@@ -475,12 +536,30 @@ fn css_color_variables(css: &str) -> Vec<(String, Color)> {
                 .strip_suffix("!important")
                 .map(str::trim)
                 .unwrap_or(value);
-            if let Some(color) = parse_css_color(value) {
-                out.push((name, color));
-            }
+            out.push((name, value.to_string()));
         }
     }
     out
+}
+
+/// Longueur CSS en pixels (`12px` ou `12`), strictement positive ou nulle.
+fn parse_css_px(value: &str) -> Option<f32> {
+    let value = value.trim();
+    let number = value.strip_suffix("px").map(str::trim).unwrap_or(value);
+    let px: f32 = number.parse().ok()?;
+    (px.is_finite() && px >= 0.0).then_some(px)
+}
+
+/// Famille de police connue à partir de `--font-ui` (`Archivo`, `DejaVu Sans`…).
+fn parse_css_font(value: &str) -> Option<FontFamily> {
+    let lower = value.to_ascii_lowercase();
+    if lower.contains("dejavu") {
+        Some(FontFamily::DejaVu)
+    } else if lower.contains("archivo") {
+        Some(FontFamily::Archivo)
+    } else {
+        None
+    }
 }
 
 #[cfg(test)]
@@ -514,6 +593,26 @@ mod tests {
         assert_eq!(ignored.danger, base.danger);
         assert_eq!(ignored.text, base.text);
         assert_eq!(base.with_css("").accent, base.accent);
+    }
+
+    #[test]
+    fn le_css_personnalise_applique_rayons_espacements_et_police() {
+        let base = Theme::from_id("amoled");
+        let theme =
+            base.with_css(":root { --radius-md: 6px; --row-h: 48px; --font-ui: \"DejaVu Sans\"; }");
+        assert!((theme.radius_scale - 0.5).abs() < 1e-6);
+        assert_eq!(theme.row_h, Some(48.0));
+        assert_eq!(theme.font_family, FontFamily::DejaVu);
+        // Valeurs hors bornes ramenées dans l'intervalle ; police inconnue ignorée.
+        let clamped =
+            base.with_css("body { --radius-sm: 200px; --row-h: 2px; --font-ui: inconnue; }");
+        assert!((clamped.radius_scale - 2.0).abs() < 1e-6);
+        assert_eq!(clamped.row_h, Some(36.0));
+        assert_eq!(clamped.font_family, FontFamily::Archivo);
+        // Une unité non prise en charge laisse la valeur par défaut.
+        let ignored = base.with_css(":root { --radius-lg: 1rem; --row-h: auto; }");
+        assert!((ignored.radius_scale - 1.0).abs() < 1e-6);
+        assert_eq!(ignored.row_h, None);
     }
 
     #[test]

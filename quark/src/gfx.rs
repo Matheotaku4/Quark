@@ -816,7 +816,12 @@ pub struct Canvas {
     pixmap: Pixmap,
     full: Rect,
     clip: Rect,
+    /// Rayon de découpage demandé par l'appelant, avant mise à l'échelle.
     clip_radius: f32,
+    /// Même rayon multiplié par `radius_scale`, utilisé par le masque.
+    clip_radius_scaled: f32,
+    /// Facteur des rayons des coins (`--radius-sm/md/lg`), 1.0 par défaut.
+    radius_scale: f32,
     mask_dirty: bool,
     mask: Option<Mask>,
 }
@@ -830,6 +835,8 @@ impl Canvas {
             full,
             clip: full,
             clip_radius: 0.0,
+            clip_radius_scaled: 0.0,
+            radius_scale: 1.0,
             mask_dirty: false,
             mask: None,
         })
@@ -854,8 +861,28 @@ impl Canvas {
         self.full = Rect::new(0.0, 0.0, actual_w as f32, actual_h as f32);
         self.clip = self.full;
         self.clip_radius = 0.0;
+        self.clip_radius_scaled = 0.0;
         self.mask_dirty = false;
         self.mask = None;
+    }
+
+    /// Définit le facteur appliqué aux rayons des coins arrondis.
+    pub fn set_radius_scale(&mut self, scale: f32) {
+        let scale = if scale.is_finite() {
+            scale.clamp(0.25, 2.0)
+        } else {
+            1.0
+        };
+        if (self.radius_scale - scale).abs() > 1e-6 {
+            self.radius_scale = scale;
+            self.clip_radius_scaled = (self.clip_radius * scale).max(0.0);
+            self.mask_dirty = true;
+        }
+    }
+
+    #[inline]
+    fn scaled_radius(&self, radius: f32) -> f32 {
+        (radius * self.radius_scale).max(0.0)
     }
 
     pub fn width(&self) -> f32 {
@@ -883,6 +910,7 @@ impl Canvas {
         if next != self.clip || self.clip_radius != 0.0 {
             self.clip = next;
             self.clip_radius = 0.0;
+            self.clip_radius_scaled = 0.0;
             self.mask_dirty = true;
         }
     }
@@ -892,6 +920,7 @@ impl Canvas {
         if next != self.clip || (self.clip_radius - radius).abs() > 0.01 {
             self.clip = next;
             self.clip_radius = radius.max(0.0);
+            self.clip_radius_scaled = self.scaled_radius(self.clip_radius);
             self.mask_dirty = true;
         }
     }
@@ -905,14 +934,14 @@ impl Canvas {
         if !self.mask_dirty && (self.mask.is_some() || self.clip == self.full) {
             return;
         }
-        if self.clip == self.full && self.clip_radius <= 0.0 {
+        if self.clip == self.full && self.clip_radius_scaled <= 0.0 {
             self.mask = None;
             self.mask_dirty = false;
             return;
         }
         let mut mask = Mask::new(self.full.w as u32, self.full.h as u32).expect("mask size");
-        let path = if self.clip_radius > 0.5 {
-            rounded_rect_path(self.clip, self.clip_radius)
+        let path = if self.clip_radius_scaled > 0.5 {
+            rounded_rect_path(self.clip, self.clip_radius_scaled)
         } else {
             sk_rect(self.clip).map(PathBuilder::from_rect)
         };
@@ -946,7 +975,7 @@ impl Canvas {
             rect.y = top;
             rect.h = bottom - top;
         }
-        let (clip, clip_radius) = (self.clip, self.clip_radius);
+        let (clip, clip_radius) = (self.clip, self.clip_radius_scaled);
         let Some((x0, y0, x1, y1)) =
             pixel_bounds(rect, clip, self.pixmap.width(), self.pixmap.height())
         else {
@@ -1016,7 +1045,8 @@ impl Canvas {
         if color.a == 0 || rect.w <= 0.0 || rect.h <= 0.0 {
             return;
         }
-        let (clip, clip_radius) = (self.clip, self.clip_radius);
+        let radius = self.scaled_radius(radius);
+        let (clip, clip_radius) = (self.clip, self.clip_radius_scaled);
         let Some((x0, y0, x1, y1)) =
             pixel_bounds(rect, clip, self.pixmap.width(), self.pixmap.height())
         else {
@@ -1138,6 +1168,7 @@ impl Canvas {
         if color.a == 0 || width <= 0.0 || rect.w <= 0.0 || rect.h <= 0.0 {
             return;
         }
+        let radius = self.scaled_radius(radius);
         // Contour d'un rectangle arrondi par différence de deux champs de
         // distance (extérieur moins intérieur) : seuls les pixels de l'anneau
         // sont calculés, au lieu de rastériser un chemin Bézier entier.
@@ -1150,7 +1181,7 @@ impl Canvas {
             .min(rect.h.abs() * 0.5);
         let outer_r = clamped + half;
         let inner_r = (clamped - half).max(0.0);
-        let (clip, clip_radius) = (self.clip, self.clip_radius);
+        let (clip, clip_radius) = (self.clip, self.clip_radius_scaled);
         let Some((x0, y0, x1, y1)) =
             pixel_bounds(outer, clip, self.pixmap.width(), self.pixmap.height())
         else {
@@ -1213,7 +1244,8 @@ impl Canvas {
         if stops.is_empty() || rect.w <= 0.0 || rect.h <= 0.0 {
             return;
         }
-        let (clip, clip_radius) = (self.clip, self.clip_radius);
+        let radius = self.scaled_radius(radius);
+        let (clip, clip_radius) = (self.clip, self.clip_radius_scaled);
         let Some((x0, y0, x1, y1)) =
             pixel_bounds(rect, clip, self.pixmap.width(), self.pixmap.height())
         else {
@@ -1388,7 +1420,8 @@ impl Canvas {
         if stops.is_empty() || rect.w <= 0.0 || rect.h <= 0.0 || grad_radius <= 0.0 {
             return;
         }
-        let (clip, clip_radius) = (self.clip, self.clip_radius);
+        let radius = self.scaled_radius(radius);
+        let (clip, clip_radius) = (self.clip, self.clip_radius_scaled);
         let Some((x0, y0, x1, y1)) =
             pixel_bounds(rect, clip, self.pixmap.width(), self.pixmap.height())
         else {
@@ -1441,7 +1474,7 @@ impl Canvas {
         let half = width * 0.5;
         let outer = radius + half + 1.0;
         let bounds = Rect::new(cx - outer, cy - outer, outer * 2.0, outer * 2.0);
-        let (clip, clip_radius) = (self.clip, self.clip_radius);
+        let (clip, clip_radius) = (self.clip, self.clip_radius_scaled);
         let Some((x0, y0, x1, y1)) =
             pixel_bounds(bounds, clip, self.pixmap.width(), self.pixmap.height())
         else {
@@ -1510,7 +1543,7 @@ impl Canvas {
         let half = width * 0.5;
         let outer = radius + half + 1.0;
         let bounds = Rect::new(cx - outer, cy - outer, outer * 2.0, outer * 2.0);
-        let (clip, clip_radius) = (self.clip, self.clip_radius);
+        let (clip, clip_radius) = (self.clip, self.clip_radius_scaled);
         let Some((x0, y0, x1, y1)) =
             pixel_bounds(bounds, clip, self.pixmap.width(), self.pixmap.height())
         else {
@@ -1627,7 +1660,7 @@ impl Canvas {
             (x1 - x2).abs() + pad * 2.0,
             (y1 - y2).abs() + pad * 2.0,
         );
-        let (clip, clip_radius) = (self.clip, self.clip_radius);
+        let (clip, clip_radius) = (self.clip, self.clip_radius_scaled);
         let Some((x0, y0, x1p, y1p)) =
             pixel_bounds(bounds, clip, self.pixmap.width(), self.pixmap.height())
         else {
@@ -1724,7 +1757,7 @@ impl Canvas {
         if iw == 0 || ih == 0 || rect.w <= 0.0 || rect.h <= 0.0 {
             return;
         }
-        let (clip, clip_radius) = (self.clip, self.clip_radius);
+        let (clip, clip_radius) = (self.clip, self.clip_radius_scaled);
         let Some((x0, y0, x1, y1)) =
             pixel_bounds(rect, clip, self.pixmap.width(), self.pixmap.height())
         else {
@@ -1869,7 +1902,8 @@ impl Canvas {
         if image.width() == 0 || image.height() == 0 || rect.w <= 0.0 || rect.h <= 0.0 {
             return;
         }
-        let (clip, clip_radius) = (self.clip, self.clip_radius);
+        let radius = self.scaled_radius(radius);
+        let (clip, clip_radius) = (self.clip, self.clip_radius_scaled);
         let Some((x0, y0, x1, y1)) =
             pixel_bounds(rect, clip, self.pixmap.width(), self.pixmap.height())
         else {

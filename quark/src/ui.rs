@@ -941,6 +941,8 @@ impl Ui {
         let target = self.frame_number;
         self.slider_pending.retain(|(_, _, frame)| *frame == target);
         self.canvas.reset(width.max(640), height.max(480));
+        self.canvas.set_radius_scale(self.theme.radius_scale);
+        self.text.set_font_family(self.theme.font_family);
         self.interactive = true;
         self.cursor = Cursor::Default;
         self.committed_input = false;

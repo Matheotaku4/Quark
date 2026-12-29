@@ -1009,7 +1009,7 @@
   "settings.credits": "Tipos de letra: Archivo (OFL) e DejaVu Sans (Bitstream Vera).",
   "settings.cssApply": "Aplicar",
   "settings.cssCount": "{n} / 65 536 caracteres",
-  "settings.cssHint": "Para utilizadores avançados: variáveis de cor (:root { --accent: #...; }) são aplicadas nativamente. 64 KB no máximo.",
+  "settings.cssHint": "Para utilizadores avançados: variáveis de cor e de layout (:root { --accent: #...; --radius-md: 12px; --row-h: 54px; --font-ui: DejaVu Sans; }) são aplicadas nativamente. 64 KB no máximo.",
   "settings.cssPlaceholder": ":root { --accent: #ff69b4; }",
   "settings.cssReset": "Repor",
   "settings.cssResetDone": "CSS personalizado reposto.",

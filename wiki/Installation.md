@@ -191,9 +191,9 @@ the **What's new** summary appears once.
 
 ```bash
 git clone https://github.com/Matheotaku4/Quark.git
-cd Quark/quark-native
+cd Quark/quark
 cargo build --release --locked
-./target/release/quark-native
+./target/release/quark
 ```
 
 Install the Rust toolchain (1.89 or newer) and a C compiler (for `ring`):

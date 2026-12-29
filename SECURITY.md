@@ -18,7 +18,7 @@ de reproduction et l'impact estimé. Une réponse arrive sous sept jours ouvrés
   elle dessine elle-même la fenêtre X11 et ses widgets. Aucun contenu distant
   n'est exécuté.
 - Le code `unsafe` se limite aux appels `eventfd`, `read` et `poll` de la boucle
-  d'événements (`quark-native/src/main.rs`), inventoriés dans
+  d'événements (`quark/src/main.rs`), inventoriés dans
   `docs/unsafe-audit.md`.
 - Les identifiants de boutiques sont écrits atomiquement avec les droits
   `0600` dans le dossier de configuration de l'utilisateur. Ils ne sont jamais

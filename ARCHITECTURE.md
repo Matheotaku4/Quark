@@ -5,9 +5,9 @@ Quark is split into two Rust crates:
 | Crate | Path | Role |
 | --- | --- | --- |
 | `quark` | `src/` | Core library: configuration, library model, Proton/umu planning, sessions, stores, save helpers, Proton manager, i18n helpers. No UI dependency. |
-| `quark-native` | `quark-native/` | Desktop application: Wayland and X11 windows, software renderer, immediate-mode widget toolkit, views, backend threads, demo fixtures. Depends on `quark`. |
+| `quark` | `quark/` | Desktop application: Wayland and X11 windows, software renderer, immediate-mode widget toolkit, views, backend threads, demo fixtures. Depends on `quark`. |
 
-The core crate has no UI toolkit. `quark-native` is a standalone cargo
+The core crate has no UI toolkit. `quark` is a standalone cargo
 workspace with its own lockfile and uses only low-level crates:
 `wayland-client` and `wayland-protocols` for Wayland, `x11rb` for the X11
 protocol, `tiny-skia` for rasterization, `fontdue` for glyphs, `image` for
@@ -158,13 +158,13 @@ toast and persistence is off.
   `downloads-queue.json` for the persistent provider download queue.
 - `~/.config/quark/quark.sock`: runtime single-instance socket of the running
   instance (mode 0600, removed on exit; not configuration data).
-- `quark-native/assets/fonts/`: bundled UI fonts.
-- `quark-native/assets/locales/`: the six locale catalogs, one key per string,
+- `quark/assets/fonts/`: bundled UI fonts.
+- `quark/assets/locales/`: the six locale catalogs, one key per string,
   sorted keys.
 
 ## Tests
 
-- `quark-native`: `cargo test` covers graphics primitives, text layout, icons,
+- `quark`: `cargo test` covers graphics primitives, text layout, icons,
   themes, toolkit focus/escape/selectors/scrolling, locales, fixtures, backend
   jobs and filtering, the download queue and startup flows (identifiers,
   artwork, health banner, quit confirmation, startup repair), screenshot
@@ -179,6 +179,6 @@ toast and persistence is off.
   detection have unit tests; physical pads, a Wayland compositor and a game
   launch are not available in this build environment.
 - Core: `cargo test` at the repository root runs the core suite.
-- Visual check without X: `quark-native --render <view> out.png` renders any
+- Visual check without X: `quark --render <view> out.png` renders any
   screen with the demo library; `tools/visual-captures.sh` renders the whole
   set.

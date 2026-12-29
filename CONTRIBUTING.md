@@ -2,13 +2,13 @@
 
 ## Build
 
-The native application lives in `quark-native/` and depends on the core crate
+The native application lives in `quark/` and depends on the core crate
 at the repository root through a path dependency.
 
 ```bash
-cd quark-native
+cd quark
 cargo build --release --locked
-./target/release/quark-native --demo
+./target/release/quark --demo
 ```
 
 Requirements: Rust 1.89 or newer, a C compiler (for `ring`) and a Wayland or
@@ -27,11 +27,11 @@ The script runs:
 
 ```bash
 cargo fmt --all --check
-cargo fmt --manifest-path quark-native/Cargo.toml --check
+cargo fmt --manifest-path quark/Cargo.toml --check
 cargo clippy --all-targets --all-features --locked -- -D warnings
-cargo clippy --manifest-path quark-native/Cargo.toml --all-targets --locked -- -D warnings
+cargo clippy --manifest-path quark/Cargo.toml --all-targets --locked -- -D warnings
 cargo test --locked
-cargo test --manifest-path quark-native/Cargo.toml --locked
+cargo test --manifest-path quark/Cargo.toml --locked
 ```
 
 CI runs the same checks on pushes and pull requests to `main` and
@@ -55,16 +55,16 @@ loopback HTTP only) at its fake server; it never uses a real GOG account.
 
 ## Interface work
 
-The native interface is drawn by `quark-native`: no UI toolkit, no HTML, no
-webview. Views live in `quark-native/src/views/`, the immediate-mode toolkit in
-`quark-native/src/ui.rs` and the renderer in `quark-native/src/gfx.rs`.
+The native interface is drawn by `quark`: no UI toolkit, no HTML, no
+webview. Views live in `quark/src/views/`, the immediate-mode toolkit in
+`quark/src/ui.rs` and the renderer in `quark/src/gfx.rs`.
 
 - Strings use `tr("key")` / `tf("key", args)` from `crate::i18n`. Every key must
   exist in all six catalogs: French, English, Spanish, German, Portuguese and
-  Russian (`quark-native/assets/locales/*.json`, same key set everywhere,
+  Russian (`quark/assets/locales/*.json`, same key set everywhere,
   sorted keys, 2-space indent). The i18n tests check catalog load, catalog size
   and core keys; keep all six files aligned when you add or remove a string.
-- Colors, radii and spacing come from `ui.theme` (`quark-native/src/theme.rs`),
+- Colors, radii and spacing come from `ui.theme` (`quark/src/theme.rs`),
   never from hard-coded values in views.
 - Keep views free of blocking work: enqueue jobs through `App` / `backend.rs`
   and handle `BackendEvent`s in `App`.
@@ -76,12 +76,12 @@ Every screen can be rendered offscreen with the demo library, without an X
 server:
 
 ```bash
-cd quark-native
+cd quark
 cargo build --release --locked
-./target/release/quark-native --render edit /tmp/edit.png
-./target/release/quark-native --render settings-stats /tmp/stats.png --width 1024 --height 680
-QUARK_DEMO_LANG=en ./target/release/quark-native --render home /tmp/home-en.png
-QUARK_DEMO_THEME=dracula ./target/release/quark-native --render library /tmp/library-dracula.png
+./target/release/quark --render edit /tmp/edit.png
+./target/release/quark --render settings-stats /tmp/stats.png --width 1024 --height 680
+QUARK_DEMO_LANG=en ./target/release/quark --render home /tmp/home-en.png
+QUARK_DEMO_THEME=dracula ./target/release/quark --render library /tmp/library-dracula.png
 ```
 
 `./tools/visual-captures.sh` renders the full set into `artifacts/ui-shots/`;
@@ -98,7 +98,7 @@ banners and logos. For interactions, run the app in a virtual X server
 - Commit messages and CHANGELOG entries are written in French, release notes in
   English.
 - `./tools/bump-version.sh <version>` updates `Cargo.toml`,
-  `quark-native/Cargo.toml`, both lockfiles and the version strings in
+  `quark/Cargo.toml`, both lockfiles and the version strings in
   `README.md` and `site/index.html`. Update `docs/release-notes.md` as well.
 
 ## Commit authorship

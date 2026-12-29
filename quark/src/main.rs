@@ -777,13 +777,15 @@ fn run_windowed(
                 // disparaissent dès que la fenêtre est agrandie (maximisée,
                 // calée ou en mosaïque) ou en plein écran.
                 const WINDOW_CORNER_RADIUS: f32 = 12.0;
+                let corner_radius =
+                    (WINDOW_CORNER_RADIUS * app.theme().radius_scale).clamp(0.0, 32.0);
                 let rounded = app.library.settings.rounded_corners
                     && window.supports_rounded_corners()
                     && !window.is_maximized()
                     && !window.is_fullscreen();
-                window.set_rounded_corners(rounded.then_some(WINDOW_CORNER_RADIUS as u16));
+                window.set_rounded_corners(rounded.then_some(corner_radius.round() as u16));
                 if rounded {
-                    ui.canvas.round_window_corners(WINDOW_CORNER_RADIUS);
+                    ui.canvas.round_window_corners(corner_radius);
                 }
                 // Écriture directe dans le tampon partagé (Wayland shm ou X11
                 // MIT-SHM) : plus de Vec `pixels` ni de recopie par image.

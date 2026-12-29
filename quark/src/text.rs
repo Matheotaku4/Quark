@@ -26,6 +26,16 @@ const FACE_FALLBACK: usize = 3;
 const FACE_FALLBACK_BOLD: usize = 4;
 const FACE_MONO: usize = 5;
 
+/// Famille de police de l'interface, choisie par la variable CSS `--font-ui`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FontFamily {
+    /// Archivo (police par défaut, cinq graisses via Regular/Medium/Bold).
+    #[default]
+    Archivo,
+    /// DejaVu Sans, pour les lettres plus larges ou une lecture plus dense.
+    DejaVu,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Weight {
     Regular,
@@ -127,6 +137,7 @@ pub struct TextEngine {
     // texte en a réellement besoin.
     fonts: [OnceLock<Font>; 6],
     cache: RefCell<Cache>,
+    family: FontFamily,
 }
 
 fn px_key(px: f32) -> u32 {
@@ -138,6 +149,24 @@ impl TextEngine {
         Self {
             fonts: std::array::from_fn(|_| OnceLock::new()),
             cache: RefCell::new(Cache::new()),
+            family: FontFamily::Archivo,
+        }
+    }
+
+    /// Change la famille de police utilisée par toutes les mesures et tous les
+    /// dessins suivants ; les caches de glyphes sont indexés par police.
+    pub fn set_font_family(&mut self, family: FontFamily) {
+        self.family = family;
+    }
+
+    fn primary_face(&self, weight: Weight) -> usize {
+        match self.family {
+            FontFamily::Archivo => weight.primary(),
+            FontFamily::DejaVu => match weight {
+                Weight::Mono => FACE_MONO,
+                Weight::Bold => FACE_FALLBACK_BOLD,
+                Weight::Regular | Weight::Medium => FACE_FALLBACK,
+            },
         }
     }
 
@@ -158,9 +187,9 @@ impl TextEngine {
 
     fn face_for(&self, weight: Weight, ch: char) -> usize {
         if weight == Weight::Mono || ch.is_whitespace() {
-            return weight.primary();
+            return self.primary_face(weight);
         }
-        let primary = weight.primary();
+        let primary = self.primary_face(weight);
         if self.font(primary).has_glyph(ch) {
             primary
         } else {
@@ -200,7 +229,7 @@ impl TextEngine {
     }
 
     fn ascent(&self, weight: Weight, px: f32) -> f32 {
-        let face = weight.primary();
+        let face = self.primary_face(weight);
         self.font(face)
             .horizontal_line_metrics(px)
             .map(|metrics| metrics.ascent)
@@ -208,7 +237,7 @@ impl TextEngine {
     }
 
     fn line_box(&self, weight: Weight, px: f32) -> f32 {
-        let face = weight.primary();
+        let face = self.primary_face(weight);
         self.font(face)
             .horizontal_line_metrics(px)
             .map(|metrics| metrics.ascent - metrics.descent)

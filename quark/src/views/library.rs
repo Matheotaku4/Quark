@@ -305,13 +305,14 @@ fn draw_grid_bar(ui: &mut Ui, app: &mut App, area: Rect, bar_y: f32) {
 // ---------------------------------------------------------------------------
 
 fn draw_split(ui: &mut Ui, app: &mut App, area: Rect) {
-    // Mode compact : lignes de 44 px au lieu de 54 px (CSS `body.compact`).
-    let row_h: f32 = if app.library.settings.ui_compact {
+    let theme = ui.theme.clone();
+    // Mode compact : lignes de 44 px au lieu de 54 px (CSS `body.compact`) ;
+    // la variable CSS `--row-h` remplace cette hauteur.
+    let row_h: f32 = theme.row_h.unwrap_or(if app.library.settings.ui_compact {
         44.0
     } else {
         54.0
-    };
-    let theme = ui.theme.clone();
+    });
     // Largeur mémorisée (`sidebar_width`), bornée 240–480 px comme Tauri.
     let configured = app.library.settings.sidebar_width;
     let mut sidebar_width = if configured.is_finite() && configured > 0.0 {

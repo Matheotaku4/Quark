@@ -1009,7 +1009,7 @@
   "settings.credits": "Polices : Archivo (OFL) et DejaVu Sans (Bitstream Vera).",
   "settings.cssApply": "Appliquer",
   "settings.cssCount": "{n} / 65 536 caractères",
-  "settings.cssHint": "Pour utilisateurs avancés : variables de couleur (:root { --accent: #...; }) appliquées en natif. 64 Ko maximum.",
+  "settings.cssHint": "Pour utilisateurs avancés : variables de couleur et de mise en forme (:root { --accent: #...; --radius-md: 12px; --row-h: 54px; --font-ui: DejaVu Sans; }) appliquées en natif. 64 Ko maximum.",
   "settings.cssPlaceholder": ":root { --accent: #ff69b4; }",
   "settings.cssReset": "Réinitialiser",
   "settings.cssResetDone": "CSS personnalisé réinitialisé.",

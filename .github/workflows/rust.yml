@@ -49,5 +49,5 @@ jobs:
         cargo deny check
     - name: Audit des dépendances de l'app native
       run: |
-        cd quark-native
+        cd quark
         cargo deny --config ../deny.toml check

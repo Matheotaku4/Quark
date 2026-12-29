@@ -3,7 +3,7 @@
 Inventaire au 24 décembre 2026 (Quark 3.7.4). Chaque bloc est justifié par une
 opération système bornée ; aucun ne déréférence un pointeur fourni par le
 réseau ou par un fichier. Périmètre : crate cœur `quark` (`src/`) et application native
-`quark-native` (`quark-native/src/`).
+`quark` (`quark/src/`).
 
 ## Crate cœur
 
@@ -59,16 +59,16 @@ reçoit `SIGTERM` (`stop_app`) ou `SIGKILL` (`kill_app`) directement, jamais un
 groupe. Les erreurs sont ignorées. Seuls les processus du jeu sont visés : ni
 le client Steam ni les autres jeux ne portent cet identifiant.
 
-## Application native (`quark-native`)
+## Application native (`quark`)
 
 L'`unsafe` de l'application native est limité à trois modules :
-`quark-native/src/main.rs` (boucle d'événements),
-`quark-native/src/wayland.rs` (FFI XKB et tampons partagés Wayland) et
-`quark-native/src/gfx.rs` (accélération AVX2 du rendu logiciel). Aucun autre
+`quark/src/main.rs` (boucle d'événements),
+`quark/src/wayland.rs` (FFI XKB et tampons partagés Wayland) et
+`quark/src/gfx.rs` (accélération AVX2 du rendu logiciel). Aucun autre
 module n'utilise `unsafe` ; `keys.rs`, `shots.rs`, `window.rs` et
 `native_dialog.rs` n'en contiennent pas.
 
-### `quark-native/src/main.rs` — réveil `eventfd`
+### `quark/src/main.rs` — réveil `eventfd`
 
 - `create_waker` ouvre un descripteur avec `libc::eventfd(0, EFD_NONBLOCK |
   EFD_CLOEXEC)`, vérifie `fd >= 0` et le publie dans une variable atomique. Le
@@ -86,7 +86,7 @@ module n'utilise `unsafe` ; `keys.rs`, `shots.rs`, `window.rs` et
   du processus, car des threads de fond peuvent encore le signaler pendant la
   sortie.
 
-### `quark-native/src/wayland.rs` — FFI `libxkbcommon` chargée à l'exécution
+### `quark/src/wayland.rs` — FFI `libxkbcommon` chargée à l'exécution
 
 `libxkbcommon.so.0` (ou `.so`) est ouverte par `libc::dlopen(RTLD_NOW |
 RTLD_LOCAL)` une seule fois dans un `OnceLock`. Le descripteur de la
@@ -107,7 +107,7 @@ inverse de création.
 passée est `buffer.len()` et la valeur rendue est bornée à cette longueur avant
 `from_utf8_lossy`. `state_key_get_one_sym` ne renvoie qu'un keysym entier.
 
-### `quark-native/src/wayland.rs` — tampons partagés `wl_shm`
+### `quark/src/wayland.rs` — tampons partagés `wl_shm`
 
 - `new_buffer` crée un descripteur avec `libc::memfd_create(MFD_CLOEXEC)`, vérifie
   `fd >= 0`, puis le confie aussitôt à `File::from_raw_fd` (le descripteur est
@@ -128,7 +128,7 @@ passée est `buffer.len()` et la valeur rendue est bornée à cette longueur ava
   même pointeur et la même longueur, seulement si le pointeur n'est pas nul. Un
   tampon n'est réutilisé qu'après `wl_buffer.release`.
 
-### `quark-native/src/gfx.rs` — accélération AVX2 du rendu
+### `quark/src/gfx.rs` — accélération AVX2 du rendu
 
 Cinq fonctions AVX2 (`fill_span_opaque_avx2`, `fill_span_alpha_avx2`,
 `blend_gradient_span_avx2`, `blend_row_opaque_avx2` et

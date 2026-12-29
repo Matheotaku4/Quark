@@ -1,7 +1,7 @@
 name: visual
 
 # Captures hors écran des écrans clés avec la bibliothèque de démonstration.
-# Aucun serveur X n'est nécessaire : quark-native --render écrit directement
+# Aucun serveur X n'est nécessaire : quark --render écrit directement
 # les PNG. Les captures sont téléchargeables comme artefact ui-shots.
 on:
   push:
@@ -25,16 +25,16 @@ jobs:
 
       - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
         with:
-          workspaces: quark-native
+          workspaces: quark
 
       - name: Compilation de l'application native
-        run: cargo build --release --locked --manifest-path quark-native/Cargo.toml
+        run: cargo build --release --locked --manifest-path quark/Cargo.toml
 
       - name: Visuels Steam de démonstration
         run: ./tools/fetch-demo-art.sh artifacts/steam || echo "::warning::Visuels Steam indisponibles, captures procédurales."
 
       - name: Captures des écrans
-        run: ./tools/visual-captures.sh quark-native/target/release/quark-native artifacts/ui-shots
+        run: ./tools/visual-captures.sh quark/target/release/quark artifacts/ui-shots
 
       - name: Captures
         if: always()

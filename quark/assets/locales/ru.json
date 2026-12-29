@@ -1009,7 +1009,7 @@
   "settings.credits": "Шрифты: Archivo (OFL) и DejaVu Sans (Bitstream Vera).",
   "settings.cssApply": "Применить",
   "settings.cssCount": "{n} / 65 536 символов",
-  "settings.cssHint": "Для опытных пользователей: цветовые переменные (:root { --accent: #...; }) применяются в нативной версии. Максимум 64 КБ.",
+  "settings.cssHint": "Для опытных пользователей: цветовые переменные и переменные оформления (:root { --accent: #...; --radius-md: 12px; --row-h: 54px; --font-ui: DejaVu Sans; }) применяются в нативной версии. Максимум 64 КБ.",
   "settings.cssPlaceholder": ":root { --accent: #ff69b4; }",
   "settings.cssReset": "Сбросить",
   "settings.cssResetDone": "Пользовательский CSS сброшен.",
