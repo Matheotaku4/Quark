@@ -24,7 +24,7 @@ pkgbase = quark-bin
 	conflicts = quark-git
 	source = quark-4.0.0-linux-x86_64.tar.gz::https://github.com/Matheotaku4/Quark/releases/download/v4.0.0/quark-4.0.0-linux-x86_64.tar.gz
 	source = LICENSE::https://raw.githubusercontent.com/Matheotaku4/Quark/v4.0.0/LICENSE
-	sha256sums = 08701364fe6e125feba226c890da3a7c174b805298ab40144c33b829eedc62b1
+	sha256sums = a508853112769d44ed729b71c103ad9b40ceafe18b09b96dc419779c65821bd0
 	sha256sums = a6efc91b3311f091838d344baac14cfb9ee46d46f17ac622f190f757e2e3a88b
 
 pkgname = quark-bin

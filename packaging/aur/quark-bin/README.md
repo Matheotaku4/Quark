@@ -17,9 +17,10 @@ namcap PKGBUILD quark-bin-*.pkg.tar.zst
 quark --version
 ```
 
-The checksums in `PKGBUILD` and `.SRCINFO` currently come from a local build of
-the 4.0.0 archive. After the GitHub release is published, refresh them with
-`./tools/update-aur-checksums.sh 4.0.0` before pushing to the AUR.
+The checksums in `PKGBUILD` and `.SRCINFO` come from the published v4.0.0
+GitHub release assets (`quark-4.0.0-linux-x86_64.tar.gz` and `LICENSE`). For a
+later release, refresh them with `./tools/update-aur-checksums.sh <version>`
+after the GitHub release is published, before pushing to the AUR.
 
 ## Publish (maintainer)
 
