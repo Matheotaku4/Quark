@@ -1188,6 +1188,9 @@ pub struct App {
     pub provider_pump_at: Option<Instant>,
     pub queue_save_failed: bool,
     pub provider_covers_asked: HashSet<String>,
+    /// Dernier ordre de la vue My games entièrement passé en revue pour les
+    /// couvertures : évite de refaire ces recherches à chaque image.
+    pub provider_covers_scanned: Vec<usize>,
     pub provider_covers_busy: bool,
     pub provider_updates_checked: bool,
     /// Chargement initial / actualisation de la bibliothèque de boutiques.
@@ -1449,6 +1452,7 @@ impl App {
             provider_pump_at: None,
             queue_save_failed: false,
             provider_covers_asked: HashSet::new(),
+            provider_covers_scanned: Vec::new(),
             provider_covers_busy: false,
             provider_updates_checked: false,
             provider_loading: false,

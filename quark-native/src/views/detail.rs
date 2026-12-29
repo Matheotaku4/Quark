@@ -3753,12 +3753,13 @@ const MEDIA_BAR_H: f32 = 100.0;
 /// Écart entre la vidéo et les captures quand elles sont côte à côte.
 const MEDIA_SIDE_GAP: f32 = 16.0;
 /// En dessous de cette largeur, la vidéo et les captures restent l'une sous
-/// l'autre (fenêtre très étroite).
-const MEDIA_SPLIT_MIN: f32 = 420.0;
+/// l'autre. Le seuil est bas pour rester côte à côte à la fenêtre minimale
+/// de l'application (colonne d'environ 350 px).
+const MEDIA_SPLIT_MIN: f32 = 300.0;
 /// Part de la largeur totale donnée à la vidéo quand elle est à gauche.
 const MEDIA_VIDEO_SHARE: f32 = 0.60;
 /// Largeur minimale de la colonne de captures à droite.
-const MEDIA_SIDE_MIN: f32 = 160.0;
+const MEDIA_SIDE_MIN: f32 = 140.0;
 /// Largeur minimale d'une vignette (grille pleine largeur, comme `.shots`).
 const MEDIA_SHOT_MIN: f32 = 220.0;
 /// Largeur minimale d'une vignette dans la colonne de droite.
@@ -4070,13 +4071,23 @@ fn tab_media(ui: &mut Ui, app: &mut App, _game: &Game, area: Rect) {
                 } else {
                     "Steam"
                 };
-                let page_w = (ui.measure(page_label, 13.0, Weight::Medium) + 17.0 + 8.0 + 32.0)
-                    .ceil()
-                    .max(86.0);
-                let row1_y = bar.y + 6.0;
-                let row2_y = bar.y + 38.0;
-                let row3_y = bar.y + 64.0;
-                let page_rect = Rect::new(bar.right() - 10.0 - page_w, row3_y, page_w, 30.0);
+                let page_natural_w =
+                    (ui.measure(page_label, 14.0, Weight::Medium) + 17.0 + 8.0 + 20.0).ceil();
+                // Ligne 2 : titre et bouton de page ; quand la barre est
+                // étroite, le bouton devient une icône pour garder le titre
+                // lisible. La ligne 3 ne contient plus que le volume, qui ne
+                // peut donc plus chevaucher le bouton (libellés longs en
+                // russe ou en allemand).
+                let page_icon_only = bar.w - page_natural_w - 24.0 < 90.0;
+                let page_w = if page_icon_only {
+                    30.0
+                } else {
+                    page_natural_w.max(86.0)
+                };
+                let row1_y = bar.y + 4.0;
+                let row2_y = bar.y + 34.0;
+                let row3_y = bar.y + 66.0;
+                let page_rect = Rect::new(bar.right() - 10.0 - page_w, row2_y, page_w, 30.0);
                 // Ligne 1 : lecture/pause, temps lu, progression, durée.
                 let active = matches!(
                     player_state,
@@ -4205,9 +4216,10 @@ fn tab_media(ui: &mut Ui, app: &mut App, _game: &Game, area: Rect) {
                     );
                     ui.canvas.fill_round_rect(track, 2.0, theme.surface);
                 }
-                // Ligne 2 : titre de la bande-annonce.
+                // Ligne 2 : titre de la bande-annonce et bouton page.
+                let title_w = (bar.w - 10.0 - 8.0 - page_w - 10.0).max(40.0);
                 ui.text_ellipsis(
-                    Rect::new(bar.x + 10.0, row2_y, (bar.w - 20.0).max(20.0), 22.0),
+                    Rect::new(bar.x + 10.0, row2_y, title_w, 30.0),
                     0.0,
                     if trailer.title.trim().is_empty() {
                         tr("x.trailer")
@@ -4218,19 +4230,18 @@ fn tab_media(ui: &mut Ui, app: &mut App, _game: &Game, area: Rect) {
                     Weight::Medium,
                     theme.text,
                 );
-                // Ligne 3 : volume logarithmique mémorisé et page Steam/RAWG.
-                // `media_volume` est la position du curseur (0 à 1) ; le gain
-                // envoyé au lecteur suit la courbe logarithmique.
-                let volume_slider_w =
-                    (bar.w - 10.0 - 16.0 - 6.0 - 8.0 - page_w - 10.0).clamp(60.0, 140.0);
-                let icon_y = row3_y + (30.0 - 16.0) * 0.5;
+                // Ligne 3 : volume logarithmique mémorisé. `media_volume` est
+                // la position du curseur (0 à 1) ; le gain envoyé au lecteur
+                // suit la courbe logarithmique.
+                let volume_slider_w = (bar.w - 32.0 - 10.0).clamp(60.0, 140.0);
+                let icon_y = row3_y + (28.0 - 16.0) * 0.5;
                 icon(
                     ui,
                     Rect::new(bar.x + 10.0, icon_y, 16.0, 16.0),
                     Icon::Volume,
                     theme.text_dim,
                 );
-                let volume_rect = Rect::new(bar.x + 32.0, row3_y + 6.0, volume_slider_w, 18.0);
+                let volume_rect = Rect::new(bar.x + 32.0, row3_y + 5.0, volume_slider_w, 18.0);
                 let mut position = app.library.settings.media_volume.clamp(0.0, 1.0);
                 if ui.slider("media.volume", volume_rect, &mut position, 0.0, 1.0, 0.01) {
                     app.library.settings.media_volume = position;
@@ -4239,14 +4250,18 @@ fn tab_media(ui: &mut Ui, app: &mut App, _game: &Game, area: Rect) {
                     app.mark_dirty();
                 }
                 ui.tooltip("media.volume", volume_rect, tr("Volume"));
-                if ui.button_icon(
-                    "media.page",
-                    page_rect,
-                    Icon::External,
-                    page_label,
-                    ButtonStyle::Secondary,
-                ) && !trailer.page.trim().is_empty()
-                {
+                let page_clicked = if page_icon_only {
+                    ui.icon_button("media.page", page_rect, Icon::External, page_label)
+                } else {
+                    ui.button_icon(
+                        "media.page",
+                        page_rect,
+                        Icon::External,
+                        page_label,
+                        ButtonStyle::Secondary,
+                    )
+                };
+                if page_clicked && !trailer.page.trim().is_empty() {
                     app.open_link(&trailer.page);
                 }
                 // Clic sur l'affiche : lecture/pause, ou page si aucun flux
@@ -4385,12 +4400,21 @@ mod tests {
         assert!(!shots_only.split);
         assert_eq!(shots_only.video_w, 462.0);
         assert_eq!(shots_only.shot_cols, 2);
-        // Fenêtre très étroite : les captures repassent sous la vidéo.
-        let narrow = media_layout(380.0, true, 6);
+        // Fenêtre minimale de l'application (colonne ~350 px) : toujours
+        // côte à côte, avec la place minimale pour chaque colonne.
+        let compact = media_layout(350.0, true, 6);
+        assert!(compact.split);
+        assert!(compact.video_w >= super::MEDIA_SIDE_MIN);
+        let compact_right = 350.0 - super::MEDIA_SIDE_GAP - compact.video_w;
+        assert!(compact_right >= super::MEDIA_SIDE_MIN - 0.01);
+        assert_eq!(compact.shot_cols, 1);
+        assert!((compact.shot_w - compact_right).abs() < 0.01);
+        // Colonne très étroite : les captures repassent sous la vidéo.
+        let narrow = media_layout(280.0, true, 6);
         assert!(!narrow.split);
-        assert_eq!(narrow.video_w, 380.0);
+        assert_eq!(narrow.video_w, 280.0);
         assert_eq!(narrow.shot_cols, 1);
-        assert!((narrow.shot_w - 380.0).abs() < 0.01);
+        assert!((narrow.shot_w - 280.0).abs() < 0.01);
         // Grande largeur : la colonne de droite passe sur deux colonnes.
         let wide = media_layout(1100.0, true, 6);
         assert!(wide.split);

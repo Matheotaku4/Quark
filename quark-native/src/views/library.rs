@@ -40,7 +40,7 @@ const FILTER_POP_H: f32 = 12.0
     + FILTER_RESET_H
     + 12.0;
 /// Menu `.qpick-menu` agrandi : padding 6 + cinq options de 40 px, texte
-/// 14 px. La largeur s'adapte à la barre latérale (208 px au minimum).
+/// 14 px. La largeur s'adapte à la barre latérale (228 px au minimum).
 const PICKER_OPT_H: f32 = 40.0;
 const PICKER_MENU_PAD: f32 = 6.0;
 const PICKER_MENU_H: f32 = 2.0 + PICKER_MENU_PAD * 2.0 + 5.0 * PICKER_OPT_H;
@@ -343,7 +343,8 @@ fn draw_split(ui: &mut Ui, app: &mut App, area: Rect) {
     // Géométrie du pied et de ses menus (ouverts vers le haut). Les menus
     // sont plus larges que les boutons pour rester lisibles.
     let footer = Rect::new(side.x, side.bottom() - FOOTER_H, side.w, FOOTER_H);
-    let col_w = ((side.w - 12.0 - 36.0) * 0.5).max(36.0);
+    // 6 px de marge de chaque côté, 3 px autour du bouton + de 36 px.
+    let col_w = ((side.w - 54.0) * 0.5).max(36.0);
     let sort_btn = Rect::new(side.x + 6.0, footer.y + 9.0, col_w, 36.0);
     let add_btn = Rect::new(sort_btn.right() + 3.0, footer.y + 9.0, 36.0, 36.0);
     let group_btn = Rect::new(add_btn.right() + 3.0, footer.y + 9.0, col_w, 36.0);

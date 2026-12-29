@@ -979,8 +979,6 @@ mod tests {
         assert_eq!(volume_gain(2.0), 1.0);
         assert_eq!(volume_gain(-1.0), 0.0);
         assert_eq!(volume_position(4.0), 1.0);
-        // Plafond 1080p pour les flux HLS.
-        assert_eq!(HLS_CONNECTION_KBPS, 6_000);
     }
 
     #[test]

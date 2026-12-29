@@ -500,13 +500,14 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
             theme.text_faint,
         );
     } else if list_mode {
-        let mut rows_h = 0.0;
-        for (position, &record_index) in order.iter().enumerate() {
-            if position > 0 {
-                rows_h += ROW_GAP;
-            }
-            rows_h += row_height(record_transfer_active(app, record_index));
-        }
+        // Hauteurs calculées une fois par trame (une ligne est plus haute
+        // quand un transfert est en cours), puis réutilisées au dessin.
+        let heights: Vec<f32> = order
+            .iter()
+            .map(|&record_index| row_height(record_transfer_active(app, record_index)))
+            .collect();
+        let rows_h: f32 =
+            heights.iter().sum::<f32>() + (total.saturating_sub(1)) as f32 * ROW_GAP;
         let content_h = rows_h + 8.0;
         let top_scrolled = ui.begin_scroll(
             "mygames.list",
@@ -515,11 +516,10 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
             &mut app.scroll_mygames,
         );
         let mut row_y = top_scrolled;
-        for &record_index in &order {
+        for (&record_index, &row_h) in order.iter().zip(&heights) {
             let Some(record) = app.library.provider_library.games.get(record_index) else {
                 continue;
             };
-            let row_h = row_height(record_transfer_active(app, record_index));
             let rect = Rect::new(x, row_y, width, row_h);
             if row_y + row_h >= results_rect.y - 4.0 && row_y <= results_rect.bottom() + 4.0 {
                 let state = record_state(app, record);
@@ -682,6 +682,9 @@ fn record_transfer(app: &App, record: &ProviderGame) -> Option<Transfer> {
 /// Vrai si ce jeu a un transfert en cours (sa ligne est plus haute). Version
 /// légère de `record_transfer`, sans clone, pour mesurer la liste complète.
 fn record_transfer_active(app: &App, index: usize) -> bool {
+    if app.provider_progress.is_empty() {
+        return false;
+    }
     app.library
         .provider_library
         .games

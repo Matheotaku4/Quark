@@ -637,9 +637,13 @@ pub struct Images {
     /// un logo visible ne clignote pas après une réduction de cache.
     frame_layers: HashSet<LayerKey>,
     protected_layers: HashSet<LayerKey>,
-    /// Valeur de `tick` au début de l'image courante : les images décodées
-    /// utilisées depuis (`used > frame_tick_start`) sont visibles et protégées.
+    /// Valeurs de `tick` au début de l'image courante et de la précédente :
+    /// une image décodée utilisée depuis le début de l'image précédente
+    /// (`used > prev_frame_tick_start`) est visible (trame précédente ou
+    /// courante) et ne doit jamais être évincée, y compris par un `evict()`
+    /// déclenché au milieu de la trame quand un décodage arrive.
     frame_tick_start: u64,
+    prev_frame_tick_start: u64,
     /// Couche affichée à l'ancienne taille en attendant le décodage stable.
     deferred: HashMap<(String, ArtVariant, u32), DeferredLayer>,
     deferred_due: Option<Instant>,
@@ -671,15 +675,19 @@ impl Images {
             frame_layers: HashSet::new(),
             protected_layers: HashSet::new(),
             frame_tick_start: 0,
+            prev_frame_tick_start: 0,
             deferred: HashMap::new(),
             deferred_due: None,
         }
     }
 
     /// Début d'une image : mémorise le compteur d'usage pour reconnaître les
-    /// images décodées visibles à la fin de la trame.
+    /// images décodées visibles à la fin de la trame. La borne de la trame
+    /// précédente est conservée une trame de plus : les images qui viennent
+    /// d'être affichées restent protégées avant d'être redessinées.
     pub fn begin_frame(&mut self) {
         self.frame_layers.clear();
+        self.prev_frame_tick_start = self.frame_tick_start;
         self.frame_tick_start = self.tick;
     }
 
@@ -903,12 +911,16 @@ impl Images {
 
     /// Retire les images les moins récemment utilisées pour respecter le
     /// budget mémoire. Les images en cours de dessin gardent leur `Arc`.
-    /// `protect_after` protège les entrées utilisées après ce compteur (donc
-    /// visibles dans la dernière image). Renvoie vrai si au moins une image a
-    /// été retirée.
-    fn evict_to(&mut self, limit: usize, protect_after: Option<u64>) -> bool {
+    /// Avec `protect`, les images utilisées pendant la trame précédente ou la
+    /// trame en cours (`used > prev_frame_tick_start`) ne sont jamais
+    /// retirées : c'est la même protection que pour les couches rasterisées,
+    /// sans quoi un décodage arrivant en début de trame évince puis fait
+    /// redécoder en boucle les logos visibles. Renvoie vrai si au moins une
+    /// image a été retirée.
+    fn evict_to(&mut self, limit: usize, protect: bool) -> bool {
         let mut removed = false;
-        let is_protected = |used: u64| protect_after.is_some_and(|mark| used > mark);
+        let protect_after = self.prev_frame_tick_start;
+        let is_protected = |used: u64| protect && used > protect_after;
         while self.decoded_bytes > limit {
             let mut victim: Option<(u64, bool, String)> = None;
             for (key, entry) in &self.entries {
@@ -965,14 +977,13 @@ impl Images {
 
     fn evict(&mut self) {
         // Les images décodées entières (logos, icônes, aperçus) utilisées
-        // pendant l'image en cours ne sont jamais évincées : sinon, dès que
-        // leur total dépasse le budget, elles sont retirées puis redécodées
-        // en boucle à l'image suivante (clignotement et processeur à 30 %).
-        // Comme pour les couches rasterisées, si elles dépassent à elles
-        // seules le budget, on s'arrête et elles deviennent évincibles dès
-        // qu'elles quittent l'écran.
-        let protect_after = Some(self.frame_tick_start);
-        self.evict_to(max_decoded_bytes(), protect_after);
+        // pendant l'image en cours ou l'image précédente ne sont jamais
+        // évincées : sinon, dès que leur total dépasse le budget, elles sont
+        // retirées puis redécodées en boucle (clignotement et processeur à
+        // 30 %). Comme pour les couches rasterisées, si elles dépassent à
+        // elles seules le budget, on s'arrête et elles deviennent évincibles
+        // dès qu'elles quittent l'écran.
+        self.evict_to(max_decoded_bytes(), true);
     }
 
     /// Évince les couches les moins récemment utilisées. `keep` protège la
@@ -1036,8 +1047,7 @@ impl Images {
     /// entre vues ne doit pas évincer les jaquettes déjà décodées. Les images
     /// et couches visibles dans la dernière image sont protégées.
     pub fn shrink(&mut self) {
-        let protect_after = Some(self.frame_tick_start);
-        self.evict_to(max_decoded_bytes() / 2, protect_after);
+        self.evict_to(max_decoded_bytes() / 2, true);
         self.evict_rendered_to(max_rendered_bytes() / 3, true);
         release_memory();
     }
@@ -1206,7 +1216,7 @@ impl Images {
 
     #[cfg(test)]
     fn shrink_to(&mut self, limit: usize) {
-        self.evict_to(limit, None);
+        self.evict_to(limit, true);
         release_memory();
     }
 
@@ -1672,12 +1682,12 @@ mod tests {
                 used: 2,
             },
         );
-        images.evict_to(one * 2, None);
+        images.evict_to(one * 2, false);
         assert!(matches!(
             images.entries.get("https://a"),
             Some(Entry::Ready { .. })
         ));
-        images.evict_to(one + 1, None);
+        images.evict_to(one + 1, false);
         assert!(!images.entries.contains_key("https://a"));
         assert!(matches!(
             images.entries.get("https://b"),
@@ -1697,32 +1707,45 @@ mod tests {
                 LocalEntry {
                     pixmap: Some(pixel.clone()),
                     bytes: size,
-                    used: index + 1,
+                    used: 1,
                 },
             );
         }
         images.decoded_bytes = size * 2;
-        // Trame courante : les deux logos viennent d'être utilisés, ils
-        // dépassent le budget mais restent affichés sans être évincés.
+        // Trame 1 : les deux logos sont dessinés ; ils dépassent le budget
+        // mais restent affichés sans être évincés.
         images.tick = 10;
         images.begin_frame();
-        let first = images.next_tick();
-        images.local_cache.get_mut("/tmp/logo-0.png").unwrap().used = first;
-        let second = images.next_tick();
-        images.local_cache.get_mut("/tmp/logo-1.png").unwrap().used = second;
+        assert!(images.local("/tmp/logo-0.png").is_some());
+        assert!(images.local("/tmp/logo-1.png").is_some());
+        images.evict();
+        assert!(images.local_cache.contains_key("/tmp/logo-0.png"));
+        assert!(images.local_cache.contains_key("/tmp/logo-1.png"));
+        images.end_frame();
+        // Trame 2 : un décodage arrive (`poll` → `evict`) avant que les logos
+        // de la trame précédente soient redessinés : ils restent protégés.
+        images.begin_frame();
         images.evict();
         assert!(images.local_cache.contains_key("/tmp/logo-0.png"));
         assert!(images.local_cache.contains_key("/tmp/logo-1.png"));
         assert_eq!(images.decoded_bytes, size * 2);
-        // Trame suivante : seul le premier logo est encore visible (utilisé
-        // après le début de trame), l'autre quitte le cache.
+        assert!(images.local("/tmp/logo-0.png").is_some());
+        assert!(images.local("/tmp/logo-1.png").is_some());
+        images.end_frame();
+        // Trame 3 : seul le premier logo est encore visible. Le second, vu à
+        // la trame précédente, n'est évincé qu'après cette trame.
         images.begin_frame();
-        let visible = images.next_tick();
-        images.local_cache.get_mut("/tmp/logo-0.png").unwrap().used = visible;
+        assert!(images.local("/tmp/logo-0.png").is_some());
+        images.evict();
+        assert!(images.local_cache.contains_key("/tmp/logo-1.png"));
+        images.end_frame();
+        // Trame 4 : le second logo n'est plus visible, il quitte le cache.
+        images.begin_frame();
         images.evict();
         assert!(images.local_cache.contains_key("/tmp/logo-0.png"));
         assert!(!images.local_cache.contains_key("/tmp/logo-1.png"));
         assert_eq!(images.decoded_bytes, size);
+        images.end_frame();
     }
 
     #[test]
@@ -1743,6 +1766,9 @@ mod tests {
             );
         }
         images.decoded_bytes = decoded;
+        // Seule l'image utilisée à la dernière trame (used > 2) est encore
+        // visible ; les deux autres sont évincibles.
+        images.prev_frame_tick_start = 2;
         images.shrink_to(sizes * 2);
         assert!(images.decoded_bytes <= sizes * 2);
         assert!(!images.local_cache.contains_key("/tmp/img-0.png"));

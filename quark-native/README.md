@@ -135,10 +135,11 @@ MangoHud options, inline Steam/RAWG search and IGDB resolution in the edit
 modal, active DLL overrides with native/builtin flags and custom names, the
 periodic Steam import (removed Steam games stay ignored in automatic mode),
 Proton auto-update and the extension refresh now match Tauri. The detail tabs,
-their order and labels, the saves panel inside Launch, the Media tab trailer and
-screenshot grid (video on the left, screenshots on the right), the screenshot
-gallery (24 per page), the Proton manager modal and the My games actions match
-Tauri. The Deck menu's "Téléchargements" item opens the Downloads view (queue,
+their order and labels, the saves panel inside Launch, the screenshot gallery
+(24 per page), the Proton manager modal and the My games actions match Tauri.
+The Media tab shows the trailer video on the left and the screenshots on the
+right, with the trailer bar below the video (progress, title, page button,
+logarithmic remembered volume). The Deck menu's "Téléchargements" item opens the Downloads view (queue,
 sessions, Proton) instead of Tauri's transfers modal window. Configuration fields without a
 Tauri interface (named launch profiles) stay preserved untouched. Clipboard
 shortcuts and Tab focus traversal in text fields are not implemented yet.

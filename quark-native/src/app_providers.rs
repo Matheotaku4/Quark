@@ -567,10 +567,11 @@ impl App {
     /// (`order` : indices dans `provider_library.games`, tous les jeux de la
     /// vue étant affichés). Seize demandes au plus par passage.
     pub fn ensure_mygames_covers(&mut self, order: &[usize]) {
-        if self.demo || self.provider_covers_busy {
+        if self.demo || self.provider_covers_busy || self.provider_covers_scanned == order {
             return;
         }
         let mut records = Vec::new();
+        let mut complete = true;
         for &index in order {
             let Some(record) = self.library.provider_library.games.get(index) else {
                 continue;
@@ -590,8 +591,15 @@ impl App {
             }
             records.push(record.clone());
             if records.len() >= 16 {
+                complete = false;
                 break;
             }
+        }
+        // Ordre entièrement passé en revue (moins de seize demandes restantes) :
+        // les images suivantes n'ont plus à refaire ces recherches et ces
+        // allocations tant que la liste affichée ne change pas.
+        if complete {
+            self.provider_covers_scanned = order.to_vec();
         }
         if records.is_empty() {
             return;
