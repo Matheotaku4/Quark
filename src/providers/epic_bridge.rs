@@ -297,7 +297,10 @@ fn is_unreal_catalog_game(game: &epicdl::Game) -> bool {
     }) {
         return true;
     }
-    if let Some(categories) = game.metadata.get("categories").and_then(|value| value.as_array())
+    if let Some(categories) = game
+        .metadata
+        .get("categories")
+        .and_then(|value| value.as_array())
         && !categories.is_empty()
     {
         let paths: Vec<&str> = categories
@@ -337,9 +340,7 @@ fn convert_catalog_game(
             cloud_saves: if game.supports_cloud_saves() {
                 CapabilityState::Supported
             } else {
-                CapabilityState::Unsupported(
-                    "Epic publishes no cloud-save folder".to_string(),
-                )
+                CapabilityState::Unsupported("Epic publishes no cloud-save folder".to_string())
             },
         },
         last_synced: Some(fetched_at),
@@ -1047,58 +1048,58 @@ pub fn merge_epic_with_verified_installs(
         .iter()
         .filter(|game| !is_unreal_asset_package(&game.key.product_id, &game.title))
         .map(|incoming| {
-        let mut game = incoming.clone();
-        if let Some(previous) = existing
-            .iter()
-            .find(|previous| previous.key == incoming.key)
-        {
-            if previous.install_state == InstallState::Installed
-                && previous
-                    .install_path
-                    .as_ref()
-                    .is_some_and(|path| path.is_dir())
+            let mut game = incoming.clone();
+            if let Some(previous) = existing
+                .iter()
+                .find(|previous| previous.key == incoming.key)
             {
-                game.install_state = InstallState::Installed;
-                game.install_path = previous.install_path.clone();
-            } else if matches!(
-                previous.install_state,
-                InstallState::Installing | InstallState::Queued
-            ) {
-                game.install_state = previous.install_state;
-                game.install_path = previous.install_path.clone();
-            } else if game.install_path.is_none() {
-                game.install_path = previous.install_path.clone();
-            }
-            let mut custom_paths = previous.custom_save_paths.clone();
-            for path in &game.custom_save_paths {
-                if !custom_paths.contains(path) {
-                    custom_paths.push(path.clone());
+                if previous.install_state == InstallState::Installed
+                    && previous
+                        .install_path
+                        .as_ref()
+                        .is_some_and(|path| path.is_dir())
+                {
+                    game.install_state = InstallState::Installed;
+                    game.install_path = previous.install_path.clone();
+                } else if matches!(
+                    previous.install_state,
+                    InstallState::Installing | InstallState::Queued
+                ) {
+                    game.install_state = previous.install_state;
+                    game.install_path = previous.install_path.clone();
+                } else if game.install_path.is_none() {
+                    game.install_path = previous.install_path.clone();
+                }
+                let mut custom_paths = previous.custom_save_paths.clone();
+                for path in &game.custom_save_paths {
+                    if !custom_paths.contains(path) {
+                        custom_paths.push(path.clone());
+                    }
+                }
+                game.custom_save_paths = custom_paths;
+                if game.quark_game_id.is_none() {
+                    game.quark_game_id = previous.quark_game_id.clone();
+                }
+                if game.cover_url.is_none() {
+                    game.cover_url = previous.cover_url.clone();
+                }
+                if game.install_exe.is_none() {
+                    game.install_exe = previous.install_exe.clone();
+                }
+                if game.install_root.is_none() {
+                    game.install_root = previous.install_root.clone();
+                }
+                game.install_language = previous.install_language.clone();
+                game.install_dlcs = previous.install_dlcs.clone();
+                if game.capabilities.achievements == CapabilityState::Unknown {
+                    game.capabilities.achievements = previous.capabilities.achievements.clone();
+                }
+                if game.capabilities.cloud_saves == CapabilityState::Unknown {
+                    game.capabilities.cloud_saves = previous.capabilities.cloud_saves.clone();
                 }
             }
-            game.custom_save_paths = custom_paths;
-            if game.quark_game_id.is_none() {
-                game.quark_game_id = previous.quark_game_id.clone();
-            }
-            if game.cover_url.is_none() {
-                game.cover_url = previous.cover_url.clone();
-            }
-            if game.install_exe.is_none() {
-                game.install_exe = previous.install_exe.clone();
-            }
-            if game.install_root.is_none() {
-                game.install_root = previous.install_root.clone();
-            }
-            game.install_language = previous.install_language.clone();
-            game.install_dlcs = previous.install_dlcs.clone();
-            if game.capabilities.achievements == CapabilityState::Unknown {
-                game.capabilities.achievements = previous.capabilities.achievements.clone();
-            }
-            if game.capabilities.cloud_saves == CapabilityState::Unknown {
-                game.capabilities.cloud_saves = previous.capabilities.cloud_saves.clone();
-            }
-        }
-        game
-    });
+            game
+        });
     let mut merged: Vec<ProviderGame> = existing
         .iter()
         .filter(|game| game.key.provider != Provider::Epic)
@@ -1188,7 +1189,10 @@ mod tests {
             ("ContentExamples", "Content Examples"),
             ("StackOBot", "Stack O Bot"),
             ("GameAnimationSample", "Game Animation Sample"),
-            ("BrutalistArchitectureOffice", "Brutalist Architecture Office"),
+            (
+                "BrutalistArchitectureOffice",
+                "Brutalist Architecture Office",
+            ),
             ("ModernArchitecturePack", "Modern Architecture Vol. 2"),
             ("QuixelMegascansOffice", "Quixel Megascans Office Furniture"),
             ("UE_5.4", "Unreal Engine 5.4"),
