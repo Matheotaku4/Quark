@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-binary="${1:-quark-native/target/release/quark-native}"
+binary="${1:-quark/target/release/quark}"
 tmp="artifacts/readme-shots"
 out="docs/screenshots"
 # Visuels Steam réels comme dans la version Tauri : télécharge le dossier ignoré

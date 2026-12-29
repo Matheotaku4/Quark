@@ -4,10 +4,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-binary="${1:-quark-native/target/release/quark-native}"
+binary="${1:-quark/target/release/quark}"
 out="${2:-artifacts/ui-shots}"
 if [[ ! -x "$binary" ]]; then
-  echo "Binaire introuvable : $binary (lancer cargo build --release --locked dans quark-native)" >&2
+  echo "Binaire introuvable : $binary (lancer cargo build --release --locked dans quark)" >&2
   exit 2
 fi
 mkdir -p "$out"

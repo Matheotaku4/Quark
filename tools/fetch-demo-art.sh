@@ -17,7 +17,7 @@ cd "$(dirname "$0")/.."
 out="${1:-artifacts/steam}"
 base="https://cdn.cloudflare.steamstatic.com/steam/apps"
 
-# Jeux de la bibliothèque de démo (quark-native/src/fixtures.rs, DEMO).
+# Jeux de la bibliothèque de démo (quark/src/fixtures.rs, DEMO).
 library_apps=(
   367520  # Hollow Knight
   504230  # Celeste
@@ -35,7 +35,7 @@ library_apps=(
   1262350 # Signalis
 )
 
-# Jeux de la boutique de démo (quark-native/src/fixtures.rs, demo_store).
+# Jeux de la boutique de démo (quark/src/fixtures.rs, demo_store).
 store_apps=(
   1086940 # Baldur's Gate 3
   367520  # Hollow Knight

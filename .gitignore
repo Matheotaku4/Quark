@@ -21,4 +21,4 @@ __pycache__/
 /.agents_tmp/
 
 # Compilation de l'application native
-/quark-native/target/
+/quark/target/

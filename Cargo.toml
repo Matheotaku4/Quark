@@ -1,9 +1,17 @@
 [package]
-name = "quark"
-version = "3.7.4"
+name = "quark-core"
+version = "4.0.0"
 edition = "2024"
 rust-version = "1.89"
 license = "MIT"
+description = "Cœur métier de Quark : analyses, lancement, boutiques et données locales."
+publish = false
+
+[lib]
+# Le crate garde le nom `quark` pour que les imports `use quark::…` restent
+# inchangés dans l'application.
+name = "quark"
+path = "src/lib.rs"
 
 [dependencies]
 dirs = "7.0.0"

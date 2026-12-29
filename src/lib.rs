@@ -1,4 +1,4 @@
-//! Cœur métier de Quark, consommé par l'application native `quark-native`.
+//! Cœur métier de Quark, consommé par l'application native `quark`.
 //!
 //! Ce fichier n'expose que la logique non graphique : configuration, boutiques,
 //! Proton, sessions et sauvegardes.
