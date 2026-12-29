@@ -27,7 +27,9 @@ use wayland_client::protocol::{
     wl_data_source, wl_keyboard, wl_output, wl_pointer, wl_registry, wl_seat, wl_shm, wl_shm_pool,
     wl_surface,
 };
-use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum, delegate_noop};
+use wayland_client::{
+    Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum, delegate_noop, event_created_child,
+};
 use wayland_protocols::wp::cursor_shape::v1::client::{
     wp_cursor_shape_device_v1, wp_cursor_shape_manager_v1,
 };
@@ -1309,6 +1311,13 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WlState {
             _ => {}
         }
     }
+
+    // `data_offer` (opcode 0) crée un `wl_data_offer` côté client : sans cette
+    // spécialisation, wayland-client panique au premier presse-papiers ou
+    // glisser-déposer reçu du compositeur.
+    event_created_child!(WlState, wl_data_device::WlDataDevice, [
+        wl_data_device::EVT_DATA_OFFER_OPCODE => (wl_data_offer::WlDataOffer, ()),
+    ]);
 }
 
 impl Dispatch<wl_data_offer::WlDataOffer, ()> for WlState {
@@ -3179,5 +3188,20 @@ mod tests {
             pick_clipboard_mime(&["UTF8_STRING".to_string()]),
             Some("UTF8_STRING")
         );
+    }
+
+    #[test]
+    fn wl_data_device_cree_les_offres_sans_paniquer() {
+        let (client, _server) = std::os::unix::net::UnixStream::pair().unwrap();
+        let conn = Connection::from_socket(client).unwrap();
+        let queue = conn.new_event_queue::<WlState>();
+        let qh = queue.handle();
+        let data = <WlState as Dispatch<wl_data_device::WlDataDevice, ()>>::event_created_child(
+            wl_data_device::EVT_DATA_OFFER_OPCODE,
+            &qh,
+        );
+        // L'offre créée par `data_offer` doit recevoir ses événements via
+        // `Dispatch<wl_data_offer::WlDataOffer, ()>` sans panique.
+        drop(data);
     }
 }
