@@ -7,6 +7,7 @@
 
 use crate::keys;
 use crate::ui::{Cursor, InputEvent, Key, KeyPress, MouseButton, Ui};
+use std::path::PathBuf;
 use std::ptr;
 use std::time::{Duration, Instant};
 use x11rb::connection::Connection;
@@ -339,6 +340,23 @@ pub struct X11Window {
     clipboard_text: Option<String>,
     /// Vrai entre `convert_selection` et l'arrivée de `SelectionNotify`.
     paste_requested: bool,
+    /// Glisser-déposer Xdnd : atomes du protocole, source acceptée et file
+    /// des fichiers déposés.
+    xdnd_enter: Atom,
+    xdnd_position: Atom,
+    xdnd_status: Atom,
+    xdnd_drop: Atom,
+    xdnd_leave: Atom,
+    xdnd_finished: Atom,
+    xdnd_selection: Atom,
+    xdnd_action_copy: Atom,
+    xdnd_type_list: Atom,
+    uri_list_atom: Atom,
+    dnd_prop: Atom,
+    xdnd_source: Option<Window>,
+    xdnd_accepted: bool,
+    xdnd_drop_pending: Option<Window>,
+    dropped: Vec<PathBuf>,
     pub close_requested: bool,
 }
 
@@ -569,6 +587,23 @@ impl X11Window {
         let text_plain_atom = intern(&conn, "text/plain;charset=utf-8");
         let clipboard_prop = intern(&conn, "_QUARK_CLIPBOARD");
 
+        // Atomes du glisser-déposer Xdnd (version 5, `text/uri-list`).
+        let xdnd_aware = intern(&conn, "XdndAware");
+        let xdnd_enter = intern(&conn, "XdndEnter");
+        let xdnd_position = intern(&conn, "XdndPosition");
+        let xdnd_status = intern(&conn, "XdndStatus");
+        let xdnd_drop = intern(&conn, "XdndDrop");
+        let xdnd_leave = intern(&conn, "XdndLeave");
+        let xdnd_finished = intern(&conn, "XdndFinished");
+        let xdnd_selection = intern(&conn, "XdndSelection");
+        let xdnd_action_copy = intern(&conn, "XdndActionCopy");
+        let xdnd_type_list = intern(&conn, "XdndTypeList");
+        let uri_list_atom = intern(&conn, "text/uri-list");
+        let dnd_prop = intern(&conn, "_QUARK_DND");
+        // Annonce Xdnd version 5 sur la fenêtre : les sources (gestionnaires de
+        // fichiers, etc.) savent qu'elles peuvent y déposer des fichiers.
+        let _ = conn.change_property32(PropMode::REPLACE, window, xdnd_aware, AtomEnum::ATOM, &[5]);
+
         let keymap = KeyMap::load(&conn);
 
         if !has_wm {
@@ -635,6 +670,21 @@ impl X11Window {
             clipboard_prop,
             clipboard_text: None,
             paste_requested: false,
+            xdnd_enter,
+            xdnd_position,
+            xdnd_status,
+            xdnd_drop,
+            xdnd_leave,
+            xdnd_finished,
+            xdnd_selection,
+            xdnd_action_copy,
+            xdnd_type_list,
+            uri_list_atom,
+            dnd_prop,
+            xdnd_source: None,
+            xdnd_accepted: false,
+            xdnd_drop_pending: None,
+            dropped: Vec::new(),
             close_requested: false,
         };
         state.maximized = state.query_maximized();
@@ -747,6 +797,123 @@ impl X11Window {
             x11rb::CURRENT_TIME,
         );
         let _ = self.conn.flush();
+    }
+
+    /// Aucun tube asynchrone côté X11 : les dépôts arrivent directement par
+    /// `process_event` (sélection `XdndSelection`).
+    pub fn drop_fd(&mut self) -> Option<i32> {
+        None
+    }
+
+    /// Chemins déposés sur la fenêtre depuis le dernier appel.
+    pub fn take_dropped_files(&mut self) -> Vec<PathBuf> {
+        std::mem::take(&mut self.dropped)
+    }
+
+    /// Taille physique du tampon : identique à la taille logique en X11.
+    pub fn physical_size(&self) -> (u32, u32) {
+        (u32::from(self.width), u32::from(self.height))
+    }
+
+    /// Oublie la source du survol Xdnd en cours.
+    fn xdnd_clear(&mut self) {
+        self.xdnd_source = None;
+        self.xdnd_accepted = false;
+    }
+
+    /// Traite un message client Xdnd et renvoie vrai si un dépôt a été
+    /// accepté (pour redessiner).
+    fn handle_xdnd(&mut self, ev: &ClientMessageEvent) -> Option<bool> {
+        if ev.format != 32 {
+            return None;
+        }
+        let data = ev.data.as_data32();
+        let kind = ev.type_;
+        let source = data[0];
+        let is_xdnd = kind == self.xdnd_enter
+            || kind == self.xdnd_position
+            || kind == self.xdnd_drop
+            || kind == self.xdnd_leave
+            || kind == self.xdnd_finished;
+        if !is_xdnd {
+            return None;
+        }
+        if kind == self.xdnd_enter {
+            self.xdnd_clear();
+            self.xdnd_drop_pending = None;
+            let version = (data[1] >> 24) & 0xff;
+            let mut offered = false;
+            if data[1] & 1 == 0 {
+                offered = data[2] == self.uri_list_atom
+                    || data[3] == self.uri_list_atom
+                    || data[4] == self.uri_list_atom;
+            } else if let Some(atoms) = get_prop_u32(
+                &self.conn,
+                source,
+                self.xdnd_type_list,
+                AtomEnum::ATOM.into(),
+                128,
+            ) {
+                offered = atoms.contains(&self.uri_list_atom);
+            }
+            if version >= 3 && offered && source != 0 {
+                self.xdnd_source = Some(source);
+                self.xdnd_accepted = true;
+            }
+            return Some(false);
+        }
+        if kind == self.xdnd_position {
+            let accepted = self.xdnd_accepted && self.xdnd_source == Some(source);
+            let flags = u32::from(accepted);
+            // Rectangle d'acceptation : toute la fenêtre (x,y = 0,0 ;
+            // w,h dans le mot haut/bas). Action proposée : copie.
+            let size = (u32::from(self.width) << 16) | u32::from(self.height);
+            let action = if accepted { self.xdnd_action_copy } else { 0 };
+            let reply = ClientMessageEvent::new(
+                32,
+                source,
+                self.xdnd_status,
+                [self.window, flags, 0, size, action],
+            );
+            let _ = self
+                .conn
+                .send_event(false, source, EventMask::NO_EVENT, reply);
+            let _ = self.conn.flush();
+            return Some(false);
+        }
+        if kind == self.xdnd_drop {
+            let accepted = self.xdnd_accepted && self.xdnd_source == Some(source);
+            if accepted {
+                let time = data[2];
+                self.xdnd_drop_pending = Some(source);
+                let _ = self.conn.convert_selection(
+                    self.window,
+                    self.xdnd_selection,
+                    self.uri_list_atom,
+                    self.dnd_prop,
+                    time,
+                );
+                let _ = self.conn.flush();
+            } else {
+                let reply = ClientMessageEvent::new(
+                    32,
+                    source,
+                    self.xdnd_finished,
+                    [self.window, 0, 0, 0, 0],
+                );
+                let _ = self
+                    .conn
+                    .send_event(false, source, EventMask::NO_EVENT, reply);
+                let _ = self.conn.flush();
+            }
+            return Some(false);
+        }
+        if kind == self.xdnd_leave {
+            self.xdnd_clear();
+            return Some(false);
+        }
+        // XdndFinished concerne les sources (nous ne déposons jamais).
+        Some(false)
     }
 
     /// Répond à une demande de conversion de notre sélection `CLIPBOARD`
@@ -1606,6 +1773,11 @@ impl X11Window {
                     self.close_requested = true;
                     return false;
                 }
+                if ev.window == self.window
+                    && let Some(accepted) = self.handle_xdnd(&ev)
+                {
+                    return accepted;
+                }
                 false
             }
             Event::DestroyNotify(_) => {
@@ -1636,6 +1808,35 @@ impl X11Window {
                 false
             }
             Event::SelectionNotify(ev) => {
+                if ev.requestor == self.window && ev.selection == self.xdnd_selection {
+                    let source = self.xdnd_drop_pending.take();
+                    let paths = if ev.property != 0 {
+                        get_prop_bytes(&self.conn, self.window, ev.property, MAX_CLIPBOARD_BYTES)
+                            .map(|bytes| crate::window::parse_uri_list(&bytes))
+                            .unwrap_or_default()
+                    } else {
+                        Vec::new()
+                    };
+                    let accepted = !paths.is_empty();
+                    if accepted {
+                        self.dropped.extend(paths);
+                    }
+                    if let Some(source) = source {
+                        let action = if accepted { self.xdnd_action_copy } else { 0 };
+                        let reply = ClientMessageEvent::new(
+                            32,
+                            source,
+                            self.xdnd_finished,
+                            [self.window, u32::from(accepted), action, 0, 0],
+                        );
+                        let _ = self
+                            .conn
+                            .send_event(false, source, EventMask::NO_EVENT, reply);
+                        let _ = self.conn.flush();
+                    }
+                    self.xdnd_clear();
+                    return accepted;
+                }
                 if ev.requestor != self.window || ev.selection != self.clipboard_atom {
                     return false;
                 }

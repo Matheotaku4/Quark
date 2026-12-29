@@ -3,7 +3,7 @@
 //! métadonnées, installateur, journal, bienvenue et dossier de sauvegarde.
 
 use super::modals::{field_label, modal_header, panel_rect};
-use crate::app::{App, MetadataSearchKind, Modal, format_bytes};
+use crate::app::{App, LaunchProfilesState, MetadataSearchKind, Modal, format_bytes};
 use crate::extra_catalog::ScanHit;
 use crate::extra_metadata::ArtworkCandidate;
 use crate::gfx::Rect;
@@ -11,6 +11,7 @@ use crate::i18n::{tf, tr};
 use crate::icons::Icon;
 use crate::text::Weight;
 use crate::ui::{ButtonStyle, FieldStyle, Ui};
+use quark::config::{AnticheatMode, EnvVar, LaunchProfile, WineSync};
 
 // ---------------------------------------------------------------------------
 // Installation d'un jeu de boutique
@@ -2158,4 +2159,813 @@ pub fn draw_save_path(ui: &mut Ui, app: &mut App, full: Rect) {
 
 pub fn draw_backup_picker(_ui: &mut Ui, app: &mut App, _full: Rect) {
     app.modal = None;
+}
+// ---------------------------------------------------------------------------
+// Profils de lancement nommés
+// ---------------------------------------------------------------------------
+
+/// Charge un profil dans l'éditeur de la modale et recopie ses valeurs
+/// gamescope (champs texte).
+fn edit_launch_profile(state: &mut LaunchProfilesState, profile: LaunchProfile, is_new: bool) {
+    state.gamescope_width = profile.launch.gamescope_width.to_string();
+    state.gamescope_height = profile.launch.gamescope_height.to_string();
+    state.gamescope_fps = profile.launch.gamescope_fps.to_string();
+    state.editing = Some(profile);
+    state.is_new = is_new;
+    state.error = None;
+    state.confirm_delete = None;
+    state.scroll = 0.0;
+}
+
+fn profile_anticheat_key(mode: AnticheatMode) -> &'static str {
+    match mode {
+        AnticheatMode::None => "none",
+        AnticheatMode::BattlEye => "battle_eye",
+        AnticheatMode::EasyAntiCheat => "easy_anti_cheat",
+        AnticheatMode::Both => "both",
+    }
+}
+
+fn profile_anticheat_from_key(value: &str) -> AnticheatMode {
+    match value {
+        "battle_eye" => AnticheatMode::BattlEye,
+        "easy_anti_cheat" => AnticheatMode::EasyAntiCheat,
+        "both" => AnticheatMode::Both,
+        _ => AnticheatMode::None,
+    }
+}
+
+fn profile_anticheat_options() -> Vec<(String, String)> {
+    vec![
+        ("none".to_string(), "—".to_string()),
+        ("battle_eye".to_string(), "BattlEye".to_string()),
+        ("easy_anti_cheat".to_string(), "EasyAntiCheat".to_string()),
+        ("both".to_string(), "BattlEye + EAC".to_string()),
+    ]
+}
+
+fn profile_winesync_key(sync: WineSync) -> &'static str {
+    if sync.ntsync {
+        "ntsync"
+    } else if sync.fsync {
+        "fsync"
+    } else if sync.esync {
+        "esync"
+    } else {
+        "auto"
+    }
+}
+
+fn profile_winesync_from_key(value: &str) -> WineSync {
+    match value {
+        "esync" => WineSync::esync(),
+        "fsync" => WineSync::fsync(),
+        "ntsync" => WineSync::ntsync(),
+        _ => WineSync::none(),
+    }
+}
+
+fn profile_winesync_options() -> Vec<(String, String)> {
+    vec![
+        ("auto".to_string(), tr("launch.automatic").to_string()),
+        ("esync".to_string(), "ESYNC".to_string()),
+        ("fsync".to_string(), "FSYNC".to_string()),
+        ("ntsync".to_string(), "NTSYNC".to_string()),
+    ]
+}
+
+/// Libellé au-dessus d'un champ texte de la modale des profils.
+#[allow(clippy::too_many_arguments)]
+fn profile_text_row(
+    ui: &mut Ui,
+    x: f32,
+    y: f32,
+    w: f32,
+    label: &str,
+    id: &str,
+    value: &mut String,
+    placeholder: &str,
+) -> f32 {
+    let theme = ui.theme.clone();
+    ui.text(label, x, y, 11.5, Weight::Medium, theme.text_dim);
+    ui.field(id, Rect::new(x, y + 18.0, w, 36.0), value, placeholder);
+    62.0
+}
+
+/// Interrupteur sur une demi-colonne : libellé à gauche, interrupteur à droite.
+fn profile_toggle(
+    ui: &mut Ui,
+    x: f32,
+    y: f32,
+    w: f32,
+    id: &str,
+    label: &str,
+    value: &mut bool,
+) -> bool {
+    let theme = ui.theme.clone();
+    ui.text_ellipsis(
+        Rect::new(x, y + 10.0, (w - 54.0).max(40.0), 20.0),
+        0.0,
+        label,
+        12.5,
+        Weight::Medium,
+        theme.text,
+    );
+    ui.toggle(id, Rect::new(x + w - 46.0, y + 2.0, 46.0, 36.0), value)
+}
+
+fn profile_error_message(error: &str) -> String {
+    let lower = error.to_lowercase();
+    if lower.contains("vide") {
+        tr("profiles.nameRequired").to_string()
+    } else if lower.contains("existe") {
+        tr("profiles.nameTaken").to_string()
+    } else {
+        error.to_string()
+    }
+}
+
+/// Modale « Profils de lancement » : liste à gauche, éditeur complet à droite
+/// (nom, arguments, variables, Proton, umu, journal, anti-triche, options de
+/// lancement), application à un jeu et suppression confirmée.
+#[allow(clippy::too_many_lines)]
+pub fn draw_launch_profiles(ui: &mut Ui, app: &mut App, full: Rect) {
+    let Some(Modal::LaunchProfiles(mut state)) = app.modal.take() else {
+        return;
+    };
+    let theme = ui.theme.clone();
+    let rect = panel_rect(ui, full, 900.0, 660.0);
+    let closed = modal_header(ui, rect, tr("profile.title"));
+    let inner_x = rect.x + 24.0;
+    let inner_w = rect.w - 48.0;
+    let top = rect.y + 64.0;
+    let footer_bottom = rect.bottom() - 22.0;
+    let footer_h = 96.0;
+    let body_bottom = footer_bottom - footer_h;
+    let list_w = (inner_w * 0.27).clamp(170.0, 240.0);
+    let gap = 20.0;
+    let edit_x = inner_x + list_w + gap;
+    let edit_w = (inner_x + inner_w - edit_x).max(200.0);
+
+    // Colonne gauche : création puis liste des profils enregistrés.
+    if ui.button(
+        "profiles.new",
+        Rect::new(inner_x, top, list_w, 36.0),
+        tr("profile.new"),
+        ButtonStyle::Primary,
+    ) {
+        state.selected = None;
+        edit_launch_profile(&mut state, LaunchProfile::default(), true);
+    }
+    let list_rect = Rect::new(
+        inner_x,
+        top + 46.0,
+        list_w,
+        (body_bottom - top - 46.0).max(80.0),
+    );
+    let profiles: Vec<(String, String)> = app
+        .library
+        .settings
+        .launch_profiles
+        .iter()
+        .map(|profile| (profile.id.clone(), profile.name.clone()))
+        .collect();
+    if profiles.is_empty() {
+        ui.text_ellipsis(
+            Rect::new(inner_x, list_rect.y + 4.0, list_w, 20.0),
+            0.0,
+            tr("profile.empty"),
+            12.5,
+            Weight::Regular,
+            theme.text_faint,
+        );
+    } else {
+        let row_h = 42.0;
+        let row_gap = 6.0;
+        let content_h = profiles.len() as f32 * (row_h + row_gap) + 4.0;
+        let list_top = ui.begin_scroll(
+            "profiles.list",
+            list_rect,
+            content_h,
+            &mut state.list_scroll,
+        );
+        let mut clicked: Option<usize> = None;
+        for (index, (id, name)) in profiles.iter().enumerate() {
+            let row = Rect::new(
+                inner_x,
+                list_top + index as f32 * (row_h + row_gap),
+                list_w,
+                row_h,
+            );
+            let selected = state.selected.as_deref() == Some(id.as_str());
+            let hovered = ui.hovered(row);
+            let bg = if selected {
+                theme.row_selected
+            } else if hovered {
+                theme.surface_hover
+            } else {
+                theme.surface
+            };
+            ui.canvas.fill_round_rect(row, 10.0, bg);
+            if selected || hovered {
+                ui.canvas.stroke_round_rect(
+                    row.inset(0.5),
+                    10.0,
+                    1.0,
+                    if selected {
+                        theme.accent.alpha(140)
+                    } else {
+                        theme.border
+                    },
+                );
+            }
+            if ui.click_region(&format!("profiles.item.{index}"), row) {
+                clicked = Some(index);
+            }
+            let weight = if selected {
+                Weight::Bold
+            } else {
+                Weight::Medium
+            };
+            let shown = ui
+                .text
+                .ellipsize(name, (list_w - 24.0).max(40.0), 13.0, weight);
+            ui.text_ellipsis(
+                Rect::new(
+                    row.x + 12.0,
+                    row.y + (row_h - 20.0) * 0.5,
+                    list_w - 24.0,
+                    20.0,
+                ),
+                0.0,
+                &shown,
+                13.0,
+                weight,
+                if selected { theme.text } else { theme.text_dim },
+            );
+        }
+        ui.end_scroll(list_rect, content_h, state.list_scroll);
+        if let Some(index) = clicked
+            && let Some((id, _)) = profiles.get(index)
+            && let Some(profile) = app.library.settings.profile(id).cloned()
+        {
+            state.selected = Some(id.clone());
+            edit_launch_profile(&mut state, profile, false);
+        }
+    }
+
+    // Colonne droite : éditeur du profil ou invitation à en choisir un.
+    let editor_rect = Rect::new(edit_x, top, edit_w, (body_bottom - top).max(80.0));
+    if state.editing.is_none() {
+        ui.text_ellipsis(
+            Rect::new(edit_x, top + 8.0, edit_w, 20.0),
+            0.0,
+            tr("profiles.selectHint"),
+            13.0,
+            Weight::Regular,
+            theme.text_dim,
+        );
+    } else {
+        let mut gs_w = state.gamescope_width.clone();
+        let mut gs_h = state.gamescope_height.clone();
+        let mut gs_fps = state.gamescope_fps.clone();
+        if let Some(profile) = state.editing.as_mut() {
+            let env_h = if profile.env.is_empty() {
+                26.0
+            } else {
+                profile.env.len() as f32 * 42.0
+            };
+            let content_h = 806.0 + env_h;
+            let scroll_top =
+                ui.begin_scroll("profiles.editor", editor_rect, content_h, &mut state.scroll);
+            let mut y = scroll_top;
+            y += profile_text_row(
+                ui,
+                edit_x,
+                y,
+                edit_w,
+                tr("profile.name"),
+                "profiles.name",
+                &mut profile.name,
+                tr("profile.name"),
+            );
+            y += profile_text_row(
+                ui,
+                edit_x,
+                y,
+                edit_w,
+                tr("launch.args"),
+                "profiles.args",
+                &mut profile.args,
+                tr("launch.args"),
+            );
+            let mut proton_value = profile.proton.clone().unwrap_or_default();
+            y += profile_text_row(
+                ui,
+                edit_x,
+                y,
+                edit_w,
+                tr("gs.protonVersion"),
+                "profiles.proton",
+                &mut proton_value,
+                tr("gs.protonAuto"),
+            );
+            profile.proton = {
+                let trimmed = proton_value.trim();
+                if trimmed.is_empty() {
+                    None
+                } else {
+                    Some(trimmed.to_string())
+                }
+            };
+            let half = (edit_w - 16.0) * 0.5;
+            let _ = profile_toggle(
+                ui,
+                edit_x,
+                y,
+                half,
+                "profiles.umu",
+                tr("gs.enableUmu"),
+                &mut profile.umu,
+            );
+            let _ = profile_toggle(
+                ui,
+                edit_x + half + 16.0,
+                y,
+                half,
+                "profiles.protonLog",
+                tr("settings.protonLog"),
+                &mut profile.proton_log,
+            );
+            y += 42.0;
+
+            ui.text(
+                tr("launch.anticheat"),
+                edit_x,
+                y,
+                11.5,
+                Weight::Medium,
+                theme.text_dim,
+            );
+            let current_ac = profile_anticheat_key(profile.anticheat);
+            if let Some(picked) = ui.select(
+                "profiles.anticheat",
+                Rect::new(edit_x, y + 18.0, 260.0, 36.0),
+                current_ac,
+                &profile_anticheat_options(),
+            ) {
+                profile.anticheat = profile_anticheat_from_key(&picked);
+            }
+            y += 62.0;
+
+            ui.text(tr("x.env"), edit_x, y + 2.0, 13.0, Weight::Bold, theme.text);
+            let add_w = (ui.measure(tr("x.addVar"), 12.5, Weight::Medium) + 30.0).max(120.0);
+            if ui.button(
+                "profiles.env.add",
+                Rect::new(edit_x + edit_w - add_w, y - 4.0, add_w, 30.0),
+                tr("x.addVar"),
+                ButtonStyle::Secondary,
+            ) {
+                profile.env.push(EnvVar::new("", ""));
+            }
+            y += 28.0;
+            if profile.env.is_empty() {
+                ui.text(
+                    tr("x.noEnv"),
+                    edit_x,
+                    y + 4.0,
+                    12.0,
+                    Weight::Regular,
+                    theme.text_faint,
+                );
+                y += 26.0;
+            } else {
+                let mut remove: Option<usize> = None;
+                let del_w = 36.0;
+                let gap_x = 6.0;
+                let col_w = ((edit_w - del_w - gap_x * 2.0) * 0.5).max(60.0);
+                for (index, variable) in profile.env.iter_mut().enumerate() {
+                    let row_y = y + index as f32 * 42.0;
+                    ui.field(
+                        &format!("profiles.env.{index}.name"),
+                        Rect::new(edit_x, row_y, col_w, 36.0),
+                        &mut variable.name,
+                        tr("edit.envName"),
+                    );
+                    ui.field(
+                        &format!("profiles.env.{index}.value"),
+                        Rect::new(edit_x + col_w + gap_x, row_y, col_w, 36.0),
+                        &mut variable.value,
+                        tr("edit.envValue"),
+                    );
+                    let del = Rect::new(edit_x + (col_w + gap_x) * 2.0, row_y, del_w, 36.0);
+                    if ui.icon_button(
+                        &format!("profiles.env.{index}.del"),
+                        del,
+                        Icon::Close,
+                        tr("profile.delete"),
+                    ) {
+                        remove = Some(index);
+                    }
+                }
+                if let Some(index) = remove {
+                    profile.env.remove(index);
+                }
+                y += profile.env.len() as f32 * 42.0;
+            }
+            y += 10.0;
+
+            ui.text(
+                tr("launch.options"),
+                edit_x,
+                y,
+                13.0,
+                Weight::Bold,
+                theme.text,
+            );
+            y += 28.0;
+            let _ = profile_toggle(
+                ui,
+                edit_x,
+                y,
+                half,
+                "profiles.gamemode",
+                "GameMode",
+                &mut profile.launch.gamemode,
+            );
+            let _ = profile_toggle(
+                ui,
+                edit_x + half + 16.0,
+                y,
+                half,
+                "profiles.mangohud",
+                "MangoHud",
+                &mut profile.launch.mangohud,
+            );
+            y += 42.0;
+            let _ = profile_toggle(
+                ui,
+                edit_x,
+                y,
+                half,
+                "profiles.gamescope",
+                "Gamescope",
+                &mut profile.launch.gamescope,
+            );
+            let _ = profile_toggle(
+                ui,
+                edit_x + half + 16.0,
+                y,
+                half,
+                "profiles.prime",
+                "PRIME",
+                &mut profile.launch.prime,
+            );
+            y += 42.0;
+            let _ = profile_toggle(
+                ui,
+                edit_x,
+                y,
+                half,
+                "profiles.gamescopeFsr",
+                "FSR",
+                &mut profile.launch.gamescope_fsr,
+            );
+            let _ = profile_toggle(
+                ui,
+                edit_x + half + 16.0,
+                y,
+                half,
+                "profiles.gamescopeHdr",
+                "HDR",
+                &mut profile.launch.gamescope_hdr,
+            );
+            y += 42.0;
+            let _ = profile_toggle(
+                ui,
+                edit_x,
+                y,
+                half,
+                "profiles.gamescopeVrr",
+                "VRR",
+                &mut profile.launch.gamescope_vrr,
+            );
+            y += 42.0;
+
+            let col_w = (edit_w - 24.0) / 3.0;
+            ui.text(
+                tr("edit.gamescopeWidth"),
+                edit_x,
+                y,
+                11.5,
+                Weight::Medium,
+                theme.text_dim,
+            );
+            ui.field(
+                "profiles.gsWidth",
+                Rect::new(edit_x, y + 18.0, col_w, 36.0),
+                &mut gs_w,
+                "1920",
+            );
+            ui.text(
+                tr("edit.gamescopeHeight"),
+                edit_x + col_w + 12.0,
+                y,
+                11.5,
+                Weight::Medium,
+                theme.text_dim,
+            );
+            ui.field(
+                "profiles.gsHeight",
+                Rect::new(edit_x + col_w + 12.0, y + 18.0, col_w, 36.0),
+                &mut gs_h,
+                "1080",
+            );
+            ui.text(
+                tr("edit.gamescopeFps"),
+                edit_x + (col_w + 12.0) * 2.0,
+                y,
+                11.5,
+                Weight::Medium,
+                theme.text_dim,
+            );
+            ui.field(
+                "profiles.gsFps",
+                Rect::new(edit_x + (col_w + 12.0) * 2.0, y + 18.0, col_w, 36.0),
+                &mut gs_fps,
+                "0",
+            );
+            y += 62.0;
+
+            ui.text(
+                tr("edit.wineSync"),
+                edit_x,
+                y,
+                11.5,
+                Weight::Medium,
+                theme.text_dim,
+            );
+            let current_sync = profile_winesync_key(profile.launch.wine_sync);
+            if let Some(picked) = ui.select(
+                "profiles.wineSync",
+                Rect::new(edit_x, y + 18.0, 260.0, 36.0),
+                current_sync,
+                &profile_winesync_options(),
+            ) {
+                profile.launch.wine_sync = profile_winesync_from_key(&picked);
+            }
+            y += 62.0;
+            y += profile_text_row(
+                ui,
+                edit_x,
+                y,
+                edit_w,
+                tr("gs.wrapper"),
+                "profiles.wrapper",
+                &mut profile.launch.wrapper,
+                tr("edit.wrapperPlaceholder"),
+            );
+            ui.text(
+                tr("edit.preLaunch"),
+                edit_x,
+                y,
+                11.5,
+                Weight::Medium,
+                theme.text_dim,
+            );
+            let _ = ui.field_styled(
+                "profiles.preLaunch",
+                Rect::new(edit_x, y + 18.0, edit_w, 64.0),
+                &mut profile.launch.pre_launch_script,
+                tr("edit.preLaunchPlaceholder"),
+                FieldStyle {
+                    multiline: true,
+                    ..Default::default()
+                },
+            );
+            y += 96.0;
+            ui.end_scroll(
+                editor_rect,
+                (y - scroll_top).max(editor_rect.h),
+                state.scroll,
+            );
+        }
+        state.gamescope_width = gs_w;
+        state.gamescope_height = gs_h;
+        state.gamescope_fps = gs_fps;
+    }
+
+    // Ligne d'application : jeu cible puis bouton Appliquer.
+    let apply_y = body_bottom + 14.0;
+    let mut game_options: Vec<(String, String)> = app
+        .library
+        .games
+        .iter()
+        .map(|game| (game.id.clone(), game.name.clone()))
+        .collect();
+    game_options.sort_by_key(|option| option.1.to_lowercase());
+    if app.library.get(&state.apply_game_id).is_none() {
+        state.apply_game_id = app
+            .detail
+            .as_ref()
+            .map(|detail| detail.game_id.clone())
+            .filter(|id| app.library.get(id).is_some())
+            .or_else(|| game_options.first().map(|(id, _)| id.clone()))
+            .unwrap_or_default();
+    }
+    let apply_label = tr("profiles.applyTo");
+    let label_w = ui.measure(apply_label, 12.5, Weight::Medium) + 10.0;
+    ui.text(
+        apply_label,
+        inner_x,
+        apply_y + 8.0,
+        12.5,
+        Weight::Medium,
+        theme.text_dim,
+    );
+    let select_w = 230.0_f32.min((inner_w - label_w - 180.0).max(120.0));
+    let select_rect = Rect::new(inner_x + label_w, apply_y, select_w, 36.0);
+    if let Some(picked) = ui.select(
+        "profiles.applyGame",
+        select_rect,
+        &state.apply_game_id,
+        &game_options,
+    ) {
+        state.apply_game_id = picked;
+    }
+    let apply_btn_w = (ui.measure(tr("profile.apply"), 13.0, Weight::Medium) + 40.0).max(150.0);
+    let apply_x = select_rect.right() + 10.0;
+    let can_apply = state
+        .selected
+        .as_ref()
+        .is_some_and(|id| app.library.settings.profile(id).is_some())
+        && app.library.get(&state.apply_game_id).is_some();
+    if ui.button_enabled(
+        "profiles.apply",
+        Rect::new(apply_x, apply_y, apply_btn_w, 36.0),
+        tr("profile.apply"),
+        ButtonStyle::Secondary,
+        can_apply,
+    ) && let Some(id) = state.selected.clone()
+        && app.apply_launch_profile(&id, &state.apply_game_id)
+    {
+        app.toast(tf("profile.applied", &[("n", "1")]), false);
+    }
+    if let Some(error) = state.error.as_deref() {
+        let error_x = apply_x + apply_btn_w + 10.0;
+        let error_w = (inner_x + inner_w - error_x).max(0.0);
+        if error_w > 40.0 {
+            ui.text_ellipsis(
+                Rect::new(error_x, apply_y + 8.0, error_w, 20.0),
+                0.0,
+                error,
+                12.0,
+                Weight::Regular,
+                theme.danger,
+            );
+        }
+    }
+
+    // Ligne d'actions : suppression confirmée à gauche, Annuler/Enregistrer à droite.
+    let action_y = apply_y + 44.0;
+    let mut delete_id: Option<String> = None;
+    if let Some(id) = state
+        .selected
+        .clone()
+        .filter(|id| app.library.settings.profile(id).is_some())
+    {
+        let label = tr("profile.delete");
+        let del_w = (ui.measure(label, 13.0, Weight::Medium) + 34.0).max(90.0);
+        if state.confirm_delete.as_deref() == Some(id.as_str()) {
+            ui.paragraph(
+                tr("profile.confirm"),
+                inner_x,
+                action_y + 8.0,
+                210.0,
+                12.0,
+                Weight::Regular,
+                theme.text_dim,
+                16.0,
+                1,
+            );
+            if ui.button(
+                "profiles.delete.confirm",
+                Rect::new(inner_x + 218.0, action_y, del_w, 36.0),
+                label,
+                ButtonStyle::Danger,
+            ) {
+                delete_id = Some(id.clone());
+            }
+            let cancel_w = (ui.measure(tr("x.cancel"), 13.0, Weight::Medium) + 34.0).max(84.0);
+            if ui.button(
+                "profiles.delete.cancel",
+                Rect::new(inner_x + 218.0 + del_w + 8.0, action_y, cancel_w, 36.0),
+                tr("x.cancel"),
+                ButtonStyle::Secondary,
+            ) {
+                state.confirm_delete = None;
+            }
+        } else if ui.button(
+            "profiles.delete",
+            Rect::new(inner_x, action_y, del_w, 36.0),
+            label,
+            ButtonStyle::Danger,
+        ) {
+            state.confirm_delete = Some(id.clone());
+        }
+    }
+    let mut save = false;
+    let mut cancel = false;
+    if state.editing.is_some() {
+        let mut right = inner_x + inner_w;
+        let cancel_label = tr("x.cancel");
+        let cancel_w = (ui.measure(cancel_label, 13.0, Weight::Medium) + 34.0).max(96.0);
+        right -= cancel_w;
+        cancel = ui.button(
+            "profiles.cancel",
+            Rect::new(right, action_y, cancel_w, 36.0),
+            cancel_label,
+            ButtonStyle::Secondary,
+        );
+        right -= 10.0;
+        let save_label = tr("x.save");
+        let save_w = (ui.measure(save_label, 13.0, Weight::Medium) + 34.0).max(110.0);
+        right -= save_w;
+        save = ui.button(
+            "profiles.save",
+            Rect::new(right, action_y, save_w, 36.0),
+            save_label,
+            ButtonStyle::Primary,
+        );
+    }
+
+    if let Some(id) = delete_id
+        && app.delete_launch_profile(&id)
+    {
+        if state.selected.as_deref() == Some(id.as_str()) {
+            state.selected = None;
+            state.editing = None;
+            state.is_new = false;
+        }
+        state.confirm_delete = None;
+        app.toast(tr("profile.deleted"), false);
+    }
+    if cancel {
+        state.editing = None;
+        state.is_new = false;
+        state.error = None;
+        state.confirm_delete = None;
+    }
+    if save {
+        let gs_width = state
+            .gamescope_width
+            .trim()
+            .parse::<u32>()
+            .unwrap_or(1920)
+            .clamp(320, 7680);
+        let gs_height = state
+            .gamescope_height
+            .trim()
+            .parse::<u32>()
+            .unwrap_or(1080)
+            .clamp(200, 4320);
+        let gs_fps = state
+            .gamescope_fps
+            .trim()
+            .parse::<u32>()
+            .unwrap_or(0)
+            .min(1000);
+        let candidate = state.editing.as_mut().map(|profile| {
+            profile.name = profile.name.trim().to_string();
+            profile.proton = profile
+                .proton
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_string);
+            profile.launch.gamescope_width = gs_width;
+            profile.launch.gamescope_height = gs_height;
+            profile.launch.gamescope_fps = gs_fps;
+            profile.clone()
+        });
+        if let Some(candidate) = candidate {
+            let saved_id = candidate.id.clone();
+            match app.save_launch_profile(candidate) {
+                Ok(()) => {
+                    state.selected = Some(saved_id);
+                    state.editing = None;
+                    state.is_new = false;
+                    state.error = None;
+                    app.toast(tr("profile.saved"), false);
+                }
+                Err(error) => state.error = Some(profile_error_message(&error)),
+            }
+        }
+    }
+
+    if closed {
+        app.dismiss_modal();
+    } else {
+        app.modal = Some(Modal::LaunchProfiles(state));
+    }
 }

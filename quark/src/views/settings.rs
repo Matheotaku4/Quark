@@ -173,6 +173,10 @@ fn card_def(tab: SettingsTab, id: &str) -> (&'static str, &'static str) {
             "nav.library",
             "bibliothèque library vue view liste grille compact tri actions",
         ),
+        (SettingsTab::General, "launch_profiles") => (
+            "profile.title",
+            "profil profile lancement launch args environnement env proton umu wrapper jeux",
+        ),
         (SettingsTab::General, "deck") => (
             "settings.deckTitle",
             "deck console big picture manette gamepad steam",
@@ -327,6 +331,7 @@ fn tab_card_ids(tab: SettingsTab) -> &'static [&'static str] {
             "css",
             "startup",
             "library",
+            "launch_profiles",
             "deck",
             "debug",
             "game_page",
@@ -1123,6 +1128,34 @@ fn card_library(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 {
     h
 }
 
+fn profiles_card_h(ui: &Ui, w: f32) -> f32 {
+    header_h(ui, w, tr("profiles.hint")) + 38.0 + CPB
+}
+
+/// Carte « Profils de lancement » : compte les profils nommés et ouvre la
+/// modale de création, modification, suppression et application.
+fn card_launch_profiles(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 {
+    let h = profiles_card_h(ui, w);
+    card_bg(ui, x, y, w, h);
+    let ry = card_header(ui, x, y, w, tr("profile.title"), tr("profiles.hint"));
+    let count = app.library.settings.launch_profiles.len();
+    let label = if count == 0 {
+        tr("profiles.manage").to_string()
+    } else {
+        tf("profiles.manageCount", &[("n", &count.to_string())])
+    };
+    let button_w = (ui.measure(&label, 13.0, Weight::Medium) + 34.0).max(160.0);
+    if ui.button(
+        "settings.launchProfiles.open",
+        Rect::new(x + CPX, ry, button_w, 36.0),
+        &label,
+        ButtonStyle::Secondary,
+    ) {
+        app.open_launch_profiles();
+    }
+    h
+}
+
 fn game_page_h(ui: &Ui, w: f32) -> f32 {
     header_h(ui, w, "") + row_h(ui, w, tr("settings.defaultTabHint"), ROW_CTL_H) + CPB
 }
@@ -1610,6 +1643,9 @@ fn tab_general(ui: &mut Ui, app: &mut App, area: Rect) {
     if show("library") {
         heights.push(library_h(ui, w));
     }
+    if show("launch_profiles") {
+        heights.push(profiles_card_h(ui, w));
+    }
     if show("deck") {
         heights.push(general_extra_h(ui, w));
     }
@@ -1651,6 +1687,9 @@ fn tab_general(ui: &mut Ui, app: &mut App, area: Rect) {
     }
     if show("library") {
         y += card_library(ui, app, x, y, w) + CARD_GAP;
+    }
+    if show("launch_profiles") {
+        y += card_launch_profiles(ui, app, x, y, w) + CARD_GAP;
     }
     if show("deck") {
         y += card_general_extra(ui, app, x, y, w) + CARD_GAP;

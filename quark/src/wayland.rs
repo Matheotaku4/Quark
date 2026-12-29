@@ -16,6 +16,7 @@ use std::fs::File;
 use std::io::{Read, Write};
 use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::fs::FileExt;
+use std::path::PathBuf;
 use std::ptr;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
@@ -30,6 +31,13 @@ use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum
 use wayland_protocols::wp::cursor_shape::v1::client::{
     wp_cursor_shape_device_v1, wp_cursor_shape_manager_v1,
 };
+use wayland_protocols::wp::fractional_scale::v1::client::{
+    wp_fractional_scale_manager_v1, wp_fractional_scale_v1,
+};
+use wayland_protocols::wp::text_input::zv3::client::{
+    zwp_text_input_manager_v3, zwp_text_input_v3,
+};
+use wayland_protocols::wp::viewporter::client::{wp_viewport, wp_viewporter};
 use wayland_protocols::xdg::decoration::zv1::client::{
     zxdg_decoration_manager_v1, zxdg_toplevel_decoration_v1,
 };
@@ -53,10 +61,110 @@ const CLIPBOARD_MIMES: [&str; 4] = [
     "UTF8_STRING",
 ];
 
-/// Tube de lecture non bloquant d'un collage Wayland en cours.
+/// Type MIME d'un dépôt de fichiers (glisser-déposer).
+const DROP_MIME: &str = "text/uri-list";
+
+/// Résultat d'une lecture non bloquante d'un tube Wayland.
+enum PipeRead {
+    /// La source n'a pas encore tout écrit (ou n'a rien fermé).
+    Pending,
+    /// Flux complet : la source a fermé son extrémité.
+    Done(Vec<u8>),
+    /// Erreur de lecture : le tube est abandonné.
+    Failed,
+}
+
+/// Tube de lecture non bloquant d'un transfert Wayland (collage ou dépôt).
 struct PastePipe {
     file: File,
     data: Vec<u8>,
+}
+
+impl PastePipe {
+    /// Demande le contenu d'une offre dans le type MIME donné ; le tube est
+    /// ensuite lu sans bloquer dans la boucle principale.
+    fn request(offer: &wl_data_offer::WlDataOffer, mime: String) -> Option<Self> {
+        let mut fds = [0i32; 2];
+        if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
+            return None;
+        }
+        let flags = unsafe { libc::fcntl(fds[0], libc::F_GETFL) };
+        if flags >= 0 {
+            unsafe {
+                libc::fcntl(fds[0], libc::F_SETFL, flags | libc::O_NONBLOCK);
+            }
+        }
+        // Les deux extrémités sont toujours refermées : `file` lit le tube,
+        // `write_fd` est transmis à la source (fermé après envoi).
+        let read_file = unsafe { File::from_raw_fd(fds[0]) };
+        let write_fd = unsafe { OwnedFd::from_raw_fd(fds[1]) };
+        offer.receive(mime, write_fd.as_fd());
+        drop(write_fd);
+        Some(Self {
+            file: read_file,
+            data: Vec::new(),
+        })
+    }
+
+    /// Lit ce qui est disponible dans le tube sans bloquer.
+    fn read(&mut self) -> PipeRead {
+        let mut chunk = [0u8; 8192];
+        loop {
+            match self.file.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(read) => {
+                    let room = MAX_CLIPBOARD_BYTES.saturating_sub(self.data.len());
+                    if room == 0 {
+                        break;
+                    }
+                    self.data.extend_from_slice(&chunk[..read.min(room)]);
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    return PipeRead::Pending;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => return PipeRead::Failed,
+            }
+        }
+        PipeRead::Done(std::mem::take(&mut self.data))
+    }
+
+    fn fd(&self) -> i32 {
+        self.file.as_raw_fd()
+    }
+}
+
+/// Dépôt de fichiers en cours : le tube et l'offre à clore une fois lu.
+struct DropPipe {
+    pipe: PastePipe,
+    offer: wl_data_offer::WlDataOffer,
+}
+
+/// Vrai si le type MIME figure dans la liste d'une offre (casse ignorée).
+fn has_mime(mimes: &[String], wanted: &str) -> bool {
+    mimes.iter().any(|mime| mime.eq_ignore_ascii_case(wanted))
+}
+
+/// Échelle effective de la surface, sous forme de fraction `num / den`.
+///
+/// L'échelle fractionnaire (`wp_fractional_scale_v1`, en 1/120) prime quand
+/// le compositeur l'offre avec `wp_viewporter` ; sinon l'échelle entière de
+/// la sortie (`wl_output.scale`) est utilisée, ou 1 par défaut.
+fn effective_scale(fractional_120: Option<u32>, output_scale: i32, viewporter: bool) -> (u32, u32) {
+    if viewporter && let Some(scale) = fractional_120 {
+        (scale.clamp(60, 480), 120)
+    } else {
+        (output_scale.clamp(1, 4) as u32, 1)
+    }
+}
+
+/// Dimension physique correspondant à une taille logique, arrondie au plus
+/// proche (demi vers le haut, comme le recommande `wp_fractional_scale_v1`
+/// pour les surfaces de haut niveau).
+fn scaled_dimension(logical: u32, num: u32, den: u32) -> u32 {
+    let den = den.max(1);
+    let value = (u64::from(logical) * u64::from(num) + u64::from(den / 2)) / u64::from(den);
+    value.clamp(1, 32_768) as u32
 }
 
 /// Type MIME à demander parmi ceux proposés par la source du presse-papiers :
@@ -422,6 +530,23 @@ struct WlState {
     clipboard_mimes: Vec<String>,
     /// Dernier serial d'entrée (clavier/souris), requis par set_selection.
     last_serial: u32,
+    /* échelle d'affichage */
+    /// Échelle entière de la sortie (`wl_output.scale`), 1 par défaut.
+    output_scale: i32,
+    /// Échelle fractionnaire préférée en 1/120 (`wp_fractional_scale_v1`).
+    preferred_scale: Option<u32>,
+    /// Vrai si `wp_viewporter` est offert : condition pour utiliser l'échelle
+    /// fractionnaire et le viewport.
+    viewporter_available: bool,
+    /* saisie IME (zwp_text_input_v3) */
+    text_input: Option<zwp_text_input_v3::ZwpTextInputV3>,
+    ime_enabled: bool,
+    ime_rect: Option<(i32, i32, i32, i32)>,
+    ime_dirty: bool,
+    /* glisser-déposer de fichiers */
+    dnd_offer: Option<wl_data_offer::WlDataOffer>,
+    dnd_mimes: Vec<String>,
+    dnd_pipe: Option<DropPipe>,
 }
 
 impl WlState {
@@ -478,6 +603,16 @@ impl WlState {
             clipboard_offer: None,
             clipboard_mimes: Vec::new(),
             last_serial: 0,
+            output_scale: 1,
+            preferred_scale: None,
+            viewporter_available: false,
+            text_input: None,
+            ime_enabled: false,
+            ime_rect: None,
+            ime_dirty: false,
+            dnd_offer: None,
+            dnd_mimes: Vec::new(),
+            dnd_pipe: None,
         }
     }
 
@@ -542,6 +677,15 @@ impl WlState {
             if !repeat {
                 self.arm_repeat(key, now);
             }
+            return;
+        }
+        // Quand la saisie IME (`zwp_text_input_v3`) est active, le texte
+        // imprimable arrive par `commit_string` : les caractères XKB ne sont
+        // pas réinjectés une seconde fois. Les raccourcis Ctrl/Alt et les
+        // touches spéciales (traitées ci-dessus) restent locaux.
+        if !ctrl && !alt && self.ime_enabled {
+            xkb.pending_dead = None;
+            self.repeat = None;
             return;
         }
         if keys::is_dead(sym) {
@@ -780,6 +924,76 @@ delegate_noop!(WlState: ignore zxdg_decoration_manager_v1::ZxdgDecorationManager
 delegate_noop!(WlState: ignore zxdg_toplevel_decoration_v1::ZxdgToplevelDecorationV1);
 delegate_noop!(WlState: ignore wp_cursor_shape_manager_v1::WpCursorShapeManagerV1);
 delegate_noop!(WlState: ignore wp_cursor_shape_device_v1::WpCursorShapeDeviceV1);
+delegate_noop!(WlState: ignore wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1);
+delegate_noop!(WlState: ignore wp_viewporter::WpViewporter);
+delegate_noop!(WlState: ignore wp_viewport::WpViewport);
+delegate_noop!(WlState: ignore zwp_text_input_manager_v3::ZwpTextInputManagerV3);
+
+impl Dispatch<wp_fractional_scale_v1::WpFractionalScaleV1, ()> for WlState {
+    fn event(
+        state: &mut Self,
+        _proxy: &wp_fractional_scale_v1::WpFractionalScaleV1,
+        event: wp_fractional_scale_v1::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        if let wp_fractional_scale_v1::Event::PreferredScale { scale } = event {
+            state.preferred_scale = Some(scale.max(1));
+        }
+    }
+}
+
+impl Dispatch<zwp_text_input_v3::ZwpTextInputV3, ()> for WlState {
+    fn event(
+        state: &mut Self,
+        _proxy: &zwp_text_input_v3::ZwpTextInputV3,
+        event: zwp_text_input_v3::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        match event {
+            zwp_text_input_v3::Event::CommitString { text } => {
+                if let Some(text) = text
+                    && !text.is_empty()
+                {
+                    state.pending_events.push(InputEvent::Text(text));
+                }
+            }
+            zwp_text_input_v3::Event::DeleteSurroundingText {
+                before_length,
+                after_length,
+            } => {
+                // Le protocole exprime ces longueurs en octets ; on retire au
+                // plus 256 caractères de chaque côté pour rester borné.
+                let backspace = KeyPress {
+                    key: Key::Backspace,
+                    ctrl: false,
+                    alt: false,
+                    shift: false,
+                };
+                let delete = KeyPress {
+                    key: Key::Delete,
+                    ctrl: false,
+                    alt: false,
+                    shift: false,
+                };
+                for _ in 0..before_length.min(256) {
+                    state.pending_events.push(InputEvent::Key(backspace));
+                }
+                for _ in 0..after_length.min(256) {
+                    state.pending_events.push(InputEvent::Key(delete));
+                }
+            }
+            // La pré-édition n'est pas dessinée dans les champs : le texte
+            // composé arrive par `commit_string`, et `done` clôt la séquence.
+            zwp_text_input_v3::Event::PreeditString { .. } => {}
+            zwp_text_input_v3::Event::Done { .. } => {}
+            _ => {}
+        }
+    }
+}
 
 impl Dispatch<xdg_wm_base::XdgWmBase, ()> for WlState {
     fn event(
@@ -866,17 +1080,19 @@ impl Dispatch<wl_output::WlOutput, ()> for WlState {
         _conn: &Connection,
         _qh: &QueueHandle<Self>,
     ) {
-        if let wl_output::Event::Mode {
-            flags: WEnum::Value(flags),
-            width,
-            height,
-            ..
-        } = event
-            && flags.contains(wl_output::Mode::Current)
-            && width > 0
-            && height > 0
-        {
-            state.output_size = Some((width as u32, height as u32));
+        match event {
+            wl_output::Event::Mode {
+                flags: WEnum::Value(flags),
+                width,
+                height,
+                ..
+            } if flags.contains(wl_output::Mode::Current) && width > 0 && height > 0 => {
+                state.output_size = Some((width as u32, height as u32));
+            }
+            wl_output::Event::Scale { factor } => {
+                state.output_scale = factor.clamp(1, 4);
+            }
+            _ => {}
         }
     }
 }
@@ -1014,6 +1230,62 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WlState {
                 state.pending_offer = Some(id);
                 state.pending_mimes.clear();
             }
+            wl_data_device::Event::Enter {
+                serial,
+                surface: _,
+                x: _,
+                y: _,
+                id,
+            } => {
+                // Entrée d'un glisser-déposer : l'offre vient soit de `id`
+                // (wl_data_device v1/v2), soit de l'événement `data_offer`.
+                if let Some(id) = id
+                    && !state
+                        .pending_offer
+                        .as_ref()
+                        .is_some_and(|pending| pending.id() == id.id())
+                {
+                    if let Some(old) = state.pending_offer.take() {
+                        old.destroy();
+                    }
+                    state.pending_offer = Some(id);
+                    state.pending_mimes.clear();
+                }
+                if let Some(old) = state.dnd_offer.take() {
+                    old.destroy();
+                }
+                state.dnd_mimes.clear();
+                if let Some(offer) = state.pending_offer.take() {
+                    state.dnd_mimes = std::mem::take(&mut state.pending_mimes);
+                    if has_mime(&state.dnd_mimes, DROP_MIME) {
+                        offer.accept(serial, Some(DROP_MIME.to_string()));
+                    } else {
+                        offer.accept(serial, None);
+                    }
+                    state.dnd_offer = Some(offer);
+                }
+            }
+            wl_data_device::Event::Leave => {
+                if let Some(old) = state.dnd_offer.take() {
+                    old.destroy();
+                }
+                state.dnd_mimes.clear();
+            }
+            wl_data_device::Event::Drop => {
+                if let Some(offer) = state.dnd_offer.take() {
+                    let mime = state
+                        .dnd_mimes
+                        .iter()
+                        .find(|mime| mime.eq_ignore_ascii_case(DROP_MIME))
+                        .cloned();
+                    state.dnd_mimes.clear();
+                    if let Some(pipe) = mime.and_then(|mime| PastePipe::request(&offer, mime)) {
+                        state.dnd_pipe = Some(DropPipe { pipe, offer });
+                    } else if offer.version() >= 3 {
+                        offer.finish();
+                    }
+                }
+            }
             wl_data_device::Event::Selection { id } => {
                 let mut next = id;
                 if let Some(pending) = state.pending_offer.take()
@@ -1061,6 +1333,12 @@ impl Dispatch<wl_data_offer::WlDataOffer, ()> for WlState {
                 .is_some_and(|current| current.id() == offer.id())
             {
                 state.clipboard_mimes.push(mime_type);
+            } else if state
+                .dnd_offer
+                .as_ref()
+                .is_some_and(|current| current.id() == offer.id())
+            {
+                state.dnd_mimes.push(mime_type);
             }
         }
     }
@@ -1613,6 +1891,18 @@ pub struct WaylandWindow {
     cursor_fallback: Option<CursorFallback>,
     /// Collage du presse-papiers en cours (tube non bloquant).
     paste: Option<PastePipe>,
+    /// Gestionnaires d'échelle conservés pour recréer les objets de surface
+    /// après un masquage dans la zone de notification.
+    fractional_manager: Option<wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1>,
+    viewporter: Option<wp_viewporter::WpViewporter>,
+    /// Objets liés à la surface courante : échelle fractionnaire et viewport.
+    fractional: Option<wp_fractional_scale_v1::WpFractionalScaleV1>,
+    viewport: Option<wp_viewport::WpViewport>,
+    /// Échelle effective courante (fraction `scale_num / scale_den`).
+    scale_num: u32,
+    scale_den: u32,
+    /// Fichiers déposés sur la fenêtre, en attente de lecture.
+    dropped: Vec<PathBuf>,
     pub close_requested: bool,
 }
 
@@ -1644,6 +1934,11 @@ impl WaylandWindow {
             globals.bind(&qh, 1..=1, ()).ok();
         let cursor_manager: Option<wp_cursor_shape_manager_v1::WpCursorShapeManagerV1> =
             globals.bind(&qh, 1..=1, ()).ok();
+        let fractional_manager: Option<wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1> =
+            globals.bind(&qh, 1..=1, ()).ok();
+        let viewporter: Option<wp_viewporter::WpViewporter> = globals.bind(&qh, 1..=1, ()).ok();
+        let text_input_manager: Option<zwp_text_input_manager_v3::ZwpTextInputManagerV3> =
+            globals.bind(&qh, 1..=2, ()).ok();
         // Sortie principale : son mode courant donne la résolution physique de
         // l'écran, utilisée pour adapter la qualité et les budgets d'images.
         let output: Option<wl_output::WlOutput> = globals.bind(&qh, 1..=4, ()).ok();
@@ -1654,11 +1949,21 @@ impl WaylandWindow {
 
         let (surface, xdg_surface, toplevel, decoration) =
             create_toplevel(&compositor, &wm_base, decoration_manager.as_ref(), &qh);
+        let fractional = fractional_manager
+            .as_ref()
+            .map(|manager| manager.get_fractional_scale(&surface, &qh, ()));
+        let viewport = viewporter
+            .as_ref()
+            .map(|manager| manager.get_viewport(&surface, &qh, ()));
 
         let mut wl = WlState::new();
         wl.cursor_manager = cursor_manager;
         wl.output = output;
         wl.data_manager = data_manager;
+        wl.viewporter_available = viewport.is_some();
+        if let (Some(manager), Some(seat)) = (text_input_manager.as_ref(), seat.as_ref()) {
+            wl.text_input = Some(manager.get_text_input(seat, &qh, ()));
+        }
         if let (Some(manager), Some(seat)) = (wl.data_manager.clone(), seat.clone()) {
             wl.data_device = Some(manager.get_data_device(&seat, &qh, ()));
             let _ = queue.flush();
@@ -1678,6 +1983,8 @@ impl WaylandWindow {
         }
         let width = wl.width.max(MIN_WIDTH);
         let height = wl.height.max(MIN_HEIGHT);
+        let (scale_num, scale_den) =
+            effective_scale(wl.preferred_scale, wl.output_scale, wl.viewporter_available);
 
         let window = Self {
             conn,
@@ -1710,6 +2017,13 @@ impl WaylandWindow {
             app_fullscreen: false,
             cursor_fallback: None,
             paste: None,
+            fractional_manager,
+            viewporter,
+            fractional,
+            viewport,
+            scale_num,
+            scale_den,
+            dropped: Vec::new(),
             close_requested: false,
         };
         window.queue.flush().map_err(|e| wayland_err("vidage", e))?;
@@ -1772,64 +2086,126 @@ impl WaylandWindow {
         let Some(mime) = pick_clipboard_mime(&self.wl.clipboard_mimes).map(str::to_string) else {
             return;
         };
-        let mut fds = [0i32; 2];
-        if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
-            return;
+        if let Some(pipe) = PastePipe::request(&offer, mime) {
+            self.paste = Some(pipe);
+            let _ = self.queue.flush();
         }
-        let flags = unsafe { libc::fcntl(fds[0], libc::F_GETFL) };
-        if flags >= 0 {
-            unsafe {
-                libc::fcntl(fds[0], libc::F_SETFL, flags | libc::O_NONBLOCK);
-            }
-        }
-        // Les deux extrémités sont toujours refermées : `file` lit le tube,
-        // `write_fd` est transmis au compositeur (fermé après envoi).
-        let read_file = unsafe { File::from_raw_fd(fds[0]) };
-        let write_fd = unsafe { OwnedFd::from_raw_fd(fds[1]) };
-        offer.receive(mime, write_fd.as_fd());
-        // Notre copie de l'extrémité d'écriture est refermée aussitôt après
-        // l'envoi : la source garde la sienne et la fermeture finale donne EOF.
-        drop(write_fd);
-        self.paste = Some(PastePipe {
-            file: read_file,
-            data: Vec::new(),
-        });
-        let _ = self.queue.flush();
     }
 
     /// Descripteur du tube de lecture du presse-papiers, à surveiller par
     /// `poll` avec la connexion Wayland.
     pub fn clipboard_fd(&mut self) -> Option<i32> {
-        self.paste.as_ref().map(|paste| paste.file.as_raw_fd())
+        self.paste.as_ref().map(PastePipe::fd)
+    }
+
+    /// Descripteur du tube de lecture d'un dépôt de fichiers, sinon `None`.
+    pub fn drop_fd(&mut self) -> Option<i32> {
+        self.wl.dnd_pipe.as_ref().map(|drop| drop.pipe.fd())
+    }
+
+    /// Chemins déposés sur la fenêtre depuis le dernier appel.
+    pub fn take_dropped_files(&mut self) -> Vec<PathBuf> {
+        std::mem::take(&mut self.dropped)
     }
 
     /// Lit ce qui est disponible dans le tube de collage. Renvoie le texte
     /// complet quand la source a fermé son extrémité (EOF), sinon `None`.
     fn read_paste(&mut self) -> Option<String> {
-        let mut paste = self.paste.take()?;
-        let mut chunk = [0u8; 8192];
-        loop {
-            match paste.file.read(&mut chunk) {
-                Ok(0) => break,
-                Ok(read) => {
-                    let room = MAX_CLIPBOARD_BYTES.saturating_sub(paste.data.len());
-                    if room == 0 {
-                        break;
-                    }
-                    paste.data.extend_from_slice(&chunk[..read.min(room)]);
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                    self.paste = Some(paste);
-                    return None;
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-                Err(_) => return None,
+        let result = self.paste.as_mut()?.read();
+        let data = match result {
+            PipeRead::Pending => return None,
+            PipeRead::Failed => {
+                self.paste = None;
+                return None;
             }
-        }
-        if paste.data.is_empty() {
+            PipeRead::Done(data) => data,
+        };
+        self.paste = None;
+        if data.is_empty() {
             return None;
         }
-        Some(String::from_utf8_lossy(&paste.data).into_owned())
+        Some(String::from_utf8_lossy(&data).into_owned())
+    }
+
+    /// Lit le tube d'un dépôt de fichiers ; une fois le flux clos, clôt
+    /// l'offre et ajoute les chemins déposés à la file.
+    fn read_drop(&mut self) {
+        let Some(result) = self.wl.dnd_pipe.as_mut().map(|drop| drop.pipe.read()) else {
+            return;
+        };
+        let done = match result {
+            PipeRead::Pending => return,
+            PipeRead::Failed => {
+                if let Some(drop) = self.wl.dnd_pipe.take()
+                    && drop.offer.version() >= 3
+                {
+                    drop.offer.finish();
+                    drop.offer.destroy();
+                }
+                let _ = self.queue.flush();
+                return;
+            }
+            PipeRead::Done(done) => done,
+        };
+        let Some(drop) = self.wl.dnd_pipe.take() else {
+            return;
+        };
+        if drop.offer.version() >= 3 {
+            drop.offer.finish();
+            drop.offer.destroy();
+        }
+        let _ = self.queue.flush();
+        if !done.is_empty() {
+            self.dropped.extend(crate::window::parse_uri_list(&done));
+        }
+    }
+
+    /// Active ou désactive la saisie IME (`zwp_text_input_v3`) selon le focus
+    /// clavier, et tient à jour le rectangle du champ actif pour que le
+    /// compositeur place la fenêtre de composition au bon endroit.
+    fn update_ime(&mut self, ui: &Ui) {
+        let Some(input) = self.wl.text_input.clone() else {
+            return;
+        };
+        if self.wl.keyboard_focus {
+            let rect = ui.focus_id().and_then(|id| ui.focusable(id)).map(|item| {
+                let r = item.rect;
+                (
+                    r.x.round() as i32,
+                    r.y.round() as i32,
+                    r.w.round().max(1.0) as i32,
+                    r.h.round().max(1.0) as i32,
+                )
+            });
+            if !self.wl.ime_enabled {
+                input.enable();
+                input.set_content_type(
+                    zwp_text_input_v3::ContentHint::None,
+                    zwp_text_input_v3::ContentPurpose::Normal,
+                );
+                self.wl.ime_enabled = true;
+                self.wl.ime_rect = None;
+                self.wl.ime_dirty = true;
+            }
+            if rect != self.wl.ime_rect {
+                if let Some((x, y, w, h)) = rect {
+                    input.set_cursor_rectangle(x, y, w, h);
+                }
+                self.wl.ime_rect = rect;
+                self.wl.ime_dirty = true;
+            }
+            if self.wl.ime_dirty {
+                input.commit();
+                self.wl.ime_dirty = false;
+                let _ = self.queue.flush();
+            }
+        } else if self.wl.ime_enabled {
+            input.disable();
+            input.commit();
+            self.wl.ime_enabled = false;
+            self.wl.ime_rect = None;
+            let _ = self.queue.flush();
+        }
     }
 
     /// Lit et dispatche les événements Wayland. Les événements de protocole
@@ -1868,6 +2244,9 @@ impl WaylandWindow {
             self.height = self.wl.height;
             dirty = true;
         }
+        if self.update_scale() {
+            dirty = true;
+        }
         if !self.wl.released.is_empty() {
             let mut released_any = false;
             for id in self.wl.released.drain(..) {
@@ -1904,8 +2283,9 @@ impl WaylandWindow {
             self.last_vsync_ms = Some(vsync);
             self.frame_waiting = false;
             if let Some(index) = self.pending_index.take() {
-                let width = i32::from(self.width);
-                let height = i32::from(self.height);
+                let (phys_w, phys_h) = self.physical_size_wh();
+                let width = phys_w as i32;
+                let height = phys_h as i32;
                 let matches = self
                     .buffers
                     .get(index)
@@ -1961,10 +2341,12 @@ impl WaylandWindow {
             // ne vide pas le champ actif : la saisie reprend au retour.
             ui.close_popup();
         }
+        self.read_drop();
         if let Some(text) = self.read_paste() {
             ui.queue_event(InputEvent::Text(text));
             dirty = true;
         }
+        self.update_ime(ui);
         for event in self.wl.pending_events.drain(..) {
             ui.queue_event(event);
             dirty = true;
@@ -1979,6 +2361,37 @@ impl WaylandWindow {
 
     pub fn next_deadline(&self) -> Option<Instant> {
         self.wl.repeat.as_ref().map(|repeat| repeat.next_at)
+    }
+
+    /// Taille physique du tampon pour la taille logique courante.
+    fn physical_size_wh(&self) -> (u32, u32) {
+        (
+            scaled_dimension(u32::from(self.width), self.scale_num, self.scale_den),
+            scaled_dimension(u32::from(self.height), self.scale_num, self.scale_den),
+        )
+    }
+
+    /// Taille en pixels physiques du tampon d'image (échelle fractionnaire ou
+    /// entière comprise).
+    pub fn physical_size(&self) -> (u32, u32) {
+        self.physical_size_wh()
+    }
+
+    /// Recalcule l'échelle effective ; renvoie vrai si elle a changé (les
+    /// tampons sont alors recréés à la nouvelle taille physique).
+    fn update_scale(&mut self) -> bool {
+        let (num, den) = effective_scale(
+            self.wl.preferred_scale,
+            self.wl.output_scale,
+            self.wl.viewporter_available,
+        );
+        if (num, den) == (self.scale_num, self.scale_den) {
+            return false;
+        }
+        self.scale_num = num;
+        self.scale_den = den;
+        self.needs_full_damage = true;
+        true
     }
 
     fn new_buffer(&mut self, width: i32, height: i32) -> Result<usize, String> {
@@ -2078,8 +2491,9 @@ impl WaylandWindow {
     /// `wl_surface.frame` ; les images suivantes sont dessinées dans le tampon
     /// en attente (la plus récente gagne).
     pub fn begin_frame(&mut self) -> Result<bool, String> {
-        let width = i32::from(self.width);
-        let height = i32::from(self.height);
+        let (phys_w, phys_h) = self.physical_size_wh();
+        let width = phys_w as i32;
+        let height = phys_h as i32;
         if self.surface.is_none() || width <= 0 || height <= 0 {
             return Ok(false);
         }
@@ -2148,13 +2562,16 @@ impl WaylandWindow {
     /// Commit du tampon `index` avec damage partiel calculé en comparant son
     /// contenu à celui du dernier tampon commité (sans copie de l'image).
     fn commit_buffer(&mut self, index: usize) -> Result<(), String> {
-        let width = i32::from(self.width);
-        let height = i32::from(self.height);
+        let logical_w = i32::from(self.width);
+        let logical_h = i32::from(self.height);
+        let (phys_w, phys_h) = self.physical_size_wh();
+        let width = phys_w as i32;
+        let height = phys_h as i32;
         let (Some(surface), Some(xdg_surface)) = (self.surface.clone(), self.xdg_surface.clone())
         else {
             return Ok(());
         };
-        if width <= 0 || height <= 0 {
+        if width <= 0 || height <= 0 || logical_w <= 0 || logical_h <= 0 {
             return Ok(());
         }
         let expected = width as usize * height as usize * 4;
@@ -2188,8 +2605,16 @@ impl WaylandWindow {
         };
         self.frame_pending = false;
         self.buffers[index].busy = true;
-        xdg_surface.set_window_geometry(0, 0, width, height);
+        xdg_surface.set_window_geometry(0, 0, logical_w, logical_h);
         surface.attach(Some(&self.buffers[index].buffer), 0, 0);
+        // Avec un viewport (échelle fractionnaire, ou entière avec
+        // viewporter), le tampon reste en pixels physiques et sa destination
+        // est la taille logique ; sinon `buffer_scale` porte l'échelle entière.
+        if let Some(viewport) = &self.viewport {
+            viewport.set_destination(logical_w, logical_h);
+        } else if self.scale_den == 1 && self.scale_num > 1 {
+            surface.set_buffer_scale(self.scale_num as i32);
+        }
         // Seule la région modifiée est déclarée au compositeur ; le tampon
         // choisi contient néanmoins l'image complète.
         surface.damage_buffer(damage_x, damage_y, damage_w, damage_h);
@@ -2377,6 +2802,12 @@ impl WaylandWindow {
             return Ok(());
         };
         // Destruction dans l'ordre inverse de la création.
+        if let Some(viewport) = self.viewport.take() {
+            viewport.destroy();
+        }
+        if let Some(fractional) = self.fractional.take() {
+            fractional.destroy();
+        }
         if let Some(decoration) = self.decoration.take() {
             decoration.destroy();
         }
@@ -2426,6 +2857,14 @@ impl WaylandWindow {
             self.decoration_manager.as_ref(),
             &self.qh,
         );
+        self.fractional = self
+            .fractional_manager
+            .as_ref()
+            .map(|manager| manager.get_fractional_scale(&surface, &self.qh, ()));
+        self.viewport = self
+            .viewporter
+            .as_ref()
+            .map(|manager| manager.get_viewport(&surface, &self.qh, ()));
         self.surface = Some(surface);
         self.xdg_surface = Some(xdg_surface);
         self.toplevel = Some(toplevel);
@@ -2457,6 +2896,13 @@ impl WaylandWindow {
         self.close_requested = false;
         self.width = self.wl.width.max(MIN_WIDTH);
         self.height = self.wl.height.max(MIN_HEIGHT);
+        let (num, den) = effective_scale(
+            self.wl.preferred_scale,
+            self.wl.output_scale,
+            self.wl.viewporter_available,
+        );
+        self.scale_num = num;
+        self.scale_den = den;
         self.queue
             .flush()
             .map_err(|error| wayland_err("vidage", error))?;
@@ -2690,6 +3136,30 @@ mod tests {
         );
         assert!(read_keymap_fd(&file, 0).is_none());
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn l_echelle_fractionnaire_prime_sur_l_echelle_entiere() {
+        assert_eq!(effective_scale(Some(180), 2, true), (180, 120));
+        assert_eq!(effective_scale(Some(125), 1, true), (125, 120));
+        assert_eq!(effective_scale(None, 2, true), (2, 1));
+        assert_eq!(effective_scale(Some(180), 2, false), (2, 1));
+        assert_eq!(effective_scale(None, 1, false), (1, 1));
+        assert_eq!(effective_scale(Some(15), 0, true), (60, 120));
+        assert_eq!(effective_scale(None, 9, false), (4, 1));
+    }
+
+    #[test]
+    fn les_dimensions_physiques_sont_arrondies_au_plus_proche() {
+        assert_eq!(scaled_dimension(1000, 180, 120), 1500);
+        assert_eq!(scaled_dimension(1000, 150, 120), 1250);
+        assert_eq!(scaled_dimension(1000, 1, 1), 1000);
+        // Demi vers le haut : 101 × 1,5 = 151,5 → 152 ; 3 × 1,25 = 3,75 → 4.
+        assert_eq!(scaled_dimension(101, 180, 120), 152);
+        assert_eq!(scaled_dimension(3, 150, 120), 4);
+        assert_eq!(scaled_dimension(1, 180, 120), 2);
+        assert_eq!(scaled_dimension(0, 180, 120), 1);
+        assert_eq!(scaled_dimension(10, 1, 0), 10);
     }
 
     #[test]

@@ -2153,6 +2153,86 @@ impl Canvas {
         }
     }
 
+    /// Écrit l'image mise à l'échelle (bilinéaire) dans un tampon ARGB de
+    /// `dst_w × dst_h` pixels, par exemple le tampon Wayland en pixels
+    /// physiques quand l'échelle fractionnaire vaut 1,25, 1,5 ou 2.
+    /// Les canaux sont interpolés en alpha prémultiplié, comme la source.
+    pub fn write_argb_scaled_into(&self, out: &mut [u8], dst_w: u32, dst_h: u32) {
+        self.write_scaled_into(out, dst_w, dst_h, true);
+    }
+
+    /// Variante BGRX (XRGB8888 opaque) de `write_argb_scaled_into`.
+    pub fn write_bgrx_scaled_into(&self, out: &mut [u8], dst_w: u32, dst_h: u32) {
+        self.write_scaled_into(out, dst_w, dst_h, false);
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn write_scaled_into(&self, out: &mut [u8], dst_w: u32, dst_h: u32, argb: bool) {
+        let data = self.pixmap.data();
+        let sw = self.pixmap.width() as usize;
+        let sh = self.pixmap.height() as usize;
+        let dw = dst_w as usize;
+        let dh = dst_h as usize;
+        if sw == 0 || sh == 0 || dw == 0 || dh == 0 {
+            return;
+        }
+        let needed = dw * dh * 4;
+        if out.len() < needed {
+            return;
+        }
+        // Correspondance horizontale : pixel source gauche/droit et poids du
+        // droit sur 256 (arrondi au plus proche). Une seule fois par image.
+        let mut columns: Vec<(usize, usize, u32)> = Vec::with_capacity(dw);
+        for x in 0..dw {
+            let src = ((x as f32 + 0.5) * sw as f32 / dw as f32 - 0.5).clamp(0.0, (sw - 1) as f32);
+            let left = src.floor() as usize;
+            let right = (left + 1).min(sw - 1);
+            let weight = (((src - left as f32) * 256.0).round() as u32).min(256);
+            columns.push((left, right, weight));
+        }
+        for y in 0..dh {
+            let src_y =
+                ((y as f32 + 0.5) * sh as f32 / dh as f32 - 0.5).clamp(0.0, (sh - 1) as f32);
+            let top = src_y.floor() as usize;
+            let bottom = (top + 1).min(sh - 1);
+            let fy = (((src_y - top as f32) * 256.0).round() as u32).min(256);
+            let row_top = &data[top * sw * 4..(top + 1) * sw * 4];
+            let row_bottom = &data[bottom * sw * 4..(bottom + 1) * sw * 4];
+            let dst_row = &mut out[y * dw * 4..(y + 1) * dw * 4];
+            for (x, &(left, right, fx)) in columns.iter().enumerate() {
+                let p00 = &row_top[left * 4..left * 4 + 4];
+                let p01 = &row_top[right * 4..right * 4 + 4];
+                let p10 = &row_bottom[left * 4..left * 4 + 4];
+                let p11 = &row_bottom[right * 4..right * 4 + 4];
+                let wx0 = 256 - fx;
+                let wx1 = fx;
+                let wy0 = 256 - fy;
+                let wy1 = fy;
+                let w00 = wx0 * wy0;
+                let w01 = wx1 * wy0;
+                let w10 = wx0 * wy1;
+                let w11 = wx1 * wy1;
+                let mut channels = [0u32; 4];
+                for channel in 0..4 {
+                    let sum = u32::from(p00[channel]) * w00
+                        + u32::from(p01[channel]) * w01
+                        + u32::from(p10[channel]) * w10
+                        + u32::from(p11[channel]) * w11;
+                    channels[channel] = (sum + 32768) >> 16;
+                }
+                let pixel = if argb {
+                    (channels[3].min(255) << 24)
+                        | (channels[0] << 16)
+                        | (channels[1] << 8)
+                        | channels[2]
+                } else {
+                    0xFF00_0000 | (channels[0] << 16) | (channels[1] << 8) | channels[2]
+                };
+                dst_row[x * 4..x * 4 + 4].copy_from_slice(&pixel.to_le_bytes());
+            }
+        }
+    }
+
     /// Pixels RGBA prémultipliés pour les tests et les vignettes.
     #[cfg(test)]
     pub fn rgba_premultiplied(&self) -> &[u8] {
@@ -2472,5 +2552,70 @@ mod tests {
             }
             assert_eq!(&gradient[..done * 4], &reference[..done * 4]);
         }
+    }
+
+    #[test]
+    fn la_mise_a_l_echelle_conserve_les_coins_et_l_alpha() {
+        let mut canvas = Canvas::new(2, 2).expect("canvas");
+        canvas.clear(Color::rgba(255, 0, 0, 255));
+        canvas.fill_rect(Rect::new(1.0, 0.0, 1.0, 1.0), Color::rgba(0, 255, 0, 255));
+        canvas.fill_rect(Rect::new(0.0, 1.0, 1.0, 1.0), Color::rgba(0, 0, 255, 255));
+        canvas.fill_rect(
+            Rect::new(1.0, 1.0, 1.0, 1.0),
+            Color::rgba(255, 255, 255, 128),
+        );
+        // 1:1 : la variante sans échelle reste la référence.
+        let mut direct = vec![0u8; 2 * 2 * 4];
+        canvas.write_argb_into(&mut direct);
+        // ×2 : chaque quadrant source occupe un bloc 2×2 de destination.
+        let mut scaled = vec![0u8; 4 * 4 * 4];
+        canvas.write_argb_scaled_into(&mut scaled, 4, 4);
+        let px = |buf: &[u8], w: usize, x: usize, y: usize| -> [u8; 4] {
+            let i = (y * w + x) * 4;
+            [buf[i], buf[i + 1], buf[i + 2], buf[i + 3]]
+        };
+        // Les quatre coins restent les couleurs pures des quadrants (la
+        // correspondance est bornée aux bords) ; le centre est un mélange.
+        assert_eq!(px(&scaled, 4, 0, 0), [0, 0, 255, 255]);
+        assert_eq!(px(&scaled, 4, 3, 0), [0, 255, 0, 255]);
+        assert_eq!(px(&scaled, 4, 0, 3), [255, 0, 0, 255]);
+        // Une image uniforme reste exactement uniforme après agrandissement.
+        let mut plain = Canvas::new(1, 1).expect("canvas");
+        plain.clear(Color::rgba(255, 0, 0, 255));
+        let mut direct_plain = vec![0u8; 4];
+        plain.write_argb_into(&mut direct_plain);
+        let mut big = vec![0u8; 3 * 2 * 4];
+        plain.write_argb_scaled_into(&mut big, 3, 2);
+        for pixel in big.as_chunks::<4>().0 {
+            assert_eq!(pixel, direct_plain.as_slice());
+        }
+        // L'alpha prémultiplié est conservé par la mise à l'échelle.
+        let mut translucent = Canvas::new(1, 1).expect("canvas");
+        translucent.clear(Color::rgba(255, 255, 255, 128));
+        let mut direct_alpha = vec![0u8; 4];
+        translucent.write_argb_into(&mut direct_alpha);
+        assert_eq!(direct_alpha[3], 128);
+        let mut scaled_alpha = vec![0u8; 2 * 2 * 4];
+        translucent.write_argb_scaled_into(&mut scaled_alpha, 2, 2);
+        for pixel in scaled_alpha.as_chunks::<4>().0 {
+            assert_eq!(pixel, direct_alpha.as_slice());
+        }
+    }
+
+    #[test]
+    fn la_mise_a_l_echelle_bgrx_est_opaque_et_gere_les_tailles_bizarres() {
+        let mut canvas = Canvas::new(2, 1).expect("canvas");
+        canvas.clear(Color::rgb(10, 20, 30));
+        let mut out = vec![0u8; 6 * 3 * 4];
+        canvas.write_bgrx_scaled_into(&mut out, 6, 3);
+        for pixel in out.as_chunks::<4>().0 {
+            assert_eq!(pixel[3], 0xFF);
+            assert_eq!([pixel[0], pixel[1], pixel[2]], [30, 20, 10]);
+        }
+        // Tampon trop petit ou dimension nulle : aucune panique, aucune écriture.
+        let mut small = vec![0u8; 4];
+        canvas.write_argb_scaled_into(&mut small, 6, 3);
+        assert_eq!(small, [0, 0, 0, 0]);
+        canvas.write_argb_scaled_into(&mut out, 0, 3);
     }
 }

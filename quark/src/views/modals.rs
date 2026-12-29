@@ -841,6 +841,8 @@ pub fn draw_modal(ui: &mut Ui, app: &mut App, full: Rect) {
         Some(Modal::Proton(_)) => 24,
         Some(Modal::BatchStatus(_)) => 26,
         Some(Modal::LogoResize(_)) => 27,
+        Some(Modal::Transfers(_)) => 28,
+        Some(Modal::LaunchProfiles(_)) => 29,
         Some(Modal::SiteSearch(_)) => 13,
         None => 8,
     };
@@ -872,6 +874,8 @@ pub fn draw_modal(ui: &mut Ui, app: &mut App, full: Rect) {
         24 => draw_proton_modal(ui, app, full),
         26 => draw_batch_status(ui, app, full),
         27 => draw_logo_resize(ui, app, full),
+        28 => super::downloads::draw_transfers_modal(ui, app, full),
+        29 => super::extra_modals::draw_launch_profiles(ui, app, full),
         _ => {}
     }
 }

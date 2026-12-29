@@ -3,7 +3,7 @@
 //! vivent désormais dans la modale du gestionnaire Proton).
 
 use super::{tracked_measure, tracked_text};
-use crate::app::{App, format_bytes};
+use crate::app::{App, Modal, format_bytes};
 use crate::extra_providers::{ProviderInstallProgress, install_job_key};
 use crate::gfx::{Color, Rect};
 use crate::i18n::tr;
@@ -425,6 +425,98 @@ fn draw_live_entry(
     }
 }
 
+/// Liste des transferts de boutiques (installations en direct puis file
+/// persistante), avec défilement et actions pause/reprise/annulation/
+/// priorité/suppression. Renvoie vrai quand la file est vide.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_transfers_list(
+    ui: &mut Ui,
+    app: &mut App,
+    area: Rect,
+    x: f32,
+    content_w: f32,
+    scroll_id: &str,
+    scroll: &mut f32,
+) -> bool {
+    let theme = ui.theme.clone();
+    let entries: Vec<QueueEntry> = app.provider_queue.entries().to_vec();
+    let mut live: Vec<ProviderInstallProgress> = app
+        .provider_progress
+        .values()
+        .filter(|progress| {
+            progress.state == "installing"
+                && app
+                    .provider_queue
+                    .get(progress.provider, &progress.product_id)
+                    .is_none()
+        })
+        .cloned()
+        .collect();
+    live.sort_by_key(|progress| progress.title.to_lowercase());
+
+    let mut queue_action: Option<QueueAction> = None;
+    if entries.is_empty() && live.is_empty() {
+        ui.text(
+            tr("pv.noTransfers"),
+            x,
+            area.y + 4.0,
+            14.0,
+            Weight::Medium,
+            theme.text_faint,
+        );
+        return true;
+    }
+
+    let heights: Vec<f32> = live
+        .iter()
+        .map(|_| live_entry_height())
+        .chain(
+            entries
+                .iter()
+                .map(|entry| transfer_entry_height(ui, entry, content_w)),
+        )
+        .collect();
+    let rows_h: f32 = heights.iter().sum::<f32>();
+    let content_h = rows_h + heights.len().saturating_sub(1) as f32 * CARD_GAP + 8.0;
+    let scroll_rect = Rect::new(area.x, area.y, area.w, area.h.max(60.0));
+
+    let top_scrolled = ui.begin_scroll(scroll_id, scroll_rect, content_h + 16.0, scroll);
+    let mut y = top_scrolled;
+    for progress in &live {
+        draw_live_entry(
+            ui,
+            progress,
+            Rect::new(x, y, content_w, live_entry_height()),
+            &mut queue_action,
+        );
+        y += live_entry_height() + CARD_GAP;
+    }
+    for entry in &entries {
+        let height = transfer_entry_height(ui, entry, content_w);
+        draw_transfer_entry(
+            ui,
+            app,
+            entry,
+            Rect::new(x, y, content_w, height),
+            &mut queue_action,
+        );
+        y += height + CARD_GAP;
+    }
+    ui.end_scroll(scroll_rect, content_h + 16.0, *scroll);
+
+    match queue_action {
+        Some(QueueAction::Pause(key)) => app.pause_provider_entry(&key),
+        Some(QueueAction::Resume(key)) => app.resume_provider_entry(&key),
+        Some(QueueAction::Cancel(key)) | Some(QueueAction::CancelLive(key)) => {
+            app.cancel_provider_install(&key)
+        }
+        Some(QueueAction::Dismiss(key)) => app.dismiss_provider_entry(&key),
+        Some(QueueAction::Bump(key, delta)) => app.bump_provider_priority(&key, delta),
+        None => {}
+    }
+    false
+}
+
 pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
     let theme = ui.theme.clone();
     let x = area.x + PAD_X;
@@ -474,92 +566,86 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
         0,
     );
     let transfers_top = subtitle_y + subtitle_h + 18.0;
-
-    let entries: Vec<QueueEntry> = app.provider_queue.entries().to_vec();
-    let mut live: Vec<ProviderInstallProgress> = app
-        .provider_progress
-        .values()
-        .filter(|progress| {
-            progress.state == "installing"
-                && app
-                    .provider_queue
-                    .get(progress.provider, &progress.product_id)
-                    .is_none()
-        })
-        .cloned()
-        .collect();
-    live.sort_by_key(|progress| progress.title.to_lowercase());
-
-    let mut queue_action: Option<QueueAction> = None;
-    if entries.is_empty() && live.is_empty() {
-        ui.text(
-            tr("pv.noTransfers"),
-            x,
-            transfers_top + 4.0,
-            14.0,
-            Weight::Medium,
-            theme.text_faint,
-        );
-        return;
-    }
-
-    let heights: Vec<f32> = live
-        .iter()
-        .map(|_| live_entry_height())
-        .chain(
-            entries
-                .iter()
-                .map(|entry| transfer_entry_height(ui, entry, content_w)),
-        )
-        .collect();
-    let rows_h: f32 = heights.iter().sum::<f32>();
-    let content_h = rows_h + heights.len().saturating_sub(1) as f32 * CARD_GAP + 8.0;
-    let scroll_rect = Rect::new(
+    let list_area = Rect::new(
         area.x,
         transfers_top,
         area.w,
         (area.bottom() - transfers_top).max(60.0),
     );
-
-    // La zone défilante ne commence que si la liste dépasse la fenêtre ; le
-    // défilement de page Tauri est reproduit par une zone dédiée sous l'en-tête.
-    let top_scrolled = ui.begin_scroll(
+    let mut scroll = app.scroll_downloads;
+    draw_transfers_list(
+        ui,
+        app,
+        list_area,
+        x,
+        content_w,
         "downloads.scroll",
-        scroll_rect,
-        content_h + 16.0,
-        &mut app.scroll_downloads,
+        &mut scroll,
     );
-    let mut y = top_scrolled;
-    for progress in &live {
-        draw_live_entry(
-            ui,
-            progress,
-            Rect::new(x, y, content_w, live_entry_height()),
-            &mut queue_action,
-        );
-        y += live_entry_height() + CARD_GAP;
-    }
-    for entry in &entries {
-        let height = transfer_entry_height(ui, entry, content_w);
-        draw_transfer_entry(
-            ui,
-            app,
-            entry,
-            Rect::new(x, y, content_w, height),
-            &mut queue_action,
-        );
-        y += height + CARD_GAP;
-    }
-    ui.end_scroll(scroll_rect, content_h + 16.0, app.scroll_downloads);
+    app.scroll_downloads = scroll;
+}
 
-    match queue_action {
-        Some(QueueAction::Pause(key)) => app.pause_provider_entry(&key),
-        Some(QueueAction::Resume(key)) => app.resume_provider_entry(&key),
-        Some(QueueAction::Cancel(key)) | Some(QueueAction::CancelLive(key)) => {
-            app.cancel_provider_install(&key)
-        }
-        Some(QueueAction::Dismiss(key)) => app.dismiss_provider_entry(&key),
-        Some(QueueAction::Bump(key, delta)) => app.bump_provider_priority(&key, delta),
-        None => {}
+/// Modale des transferts ouverte par le menu Deck et l'accueil console
+/// (`transfersModal` de Tauri) : même file que la vue Téléchargements, avec
+/// les mêmes actions et un bouton Fermer.
+pub fn draw_transfers_modal(ui: &mut Ui, app: &mut App, full: Rect) {
+    let Some(Modal::Transfers(mut state)) = app.modal.take() else {
+        return;
+    };
+    let theme = ui.theme.clone();
+    let height = (full.h - 48.0).min(620.0);
+    let rect = super::modals::panel_rect(ui, full, 760.0, height);
+    let mut closed = super::modals::modal_header(ui, rect, tr("pv.transfers"));
+    let x = rect.x + 24.0;
+    let content_w = (rect.w - 48.0).max(200.0);
+    let hint = tr("pv.queueHint");
+    let hint_y = rect.y + 58.0;
+    let hint_h = ui
+        .text
+        .paragraph_height(hint, content_w, 12.5, Weight::Regular, 18.0)
+        .max(18.0);
+    ui.paragraph(
+        hint,
+        x,
+        hint_y,
+        content_w,
+        12.5,
+        Weight::Regular,
+        theme.text_dim,
+        18.0,
+        0,
+    );
+    let footer_top = rect.bottom() - 60.0;
+    let body_top = hint_y + hint_h + 12.0;
+    let body_h = (footer_top - 8.0 - body_top).max(80.0);
+    let body = Rect::new(rect.x, body_top, rect.w, body_h);
+    draw_transfers_list(
+        ui,
+        app,
+        body,
+        x,
+        content_w,
+        "downloads.modal.scroll",
+        &mut state.scroll,
+    );
+    let label = tr("x.close");
+    let button_w = (ui.measure(label, 13.0, Weight::Medium) + 40.0).max(96.0);
+    if ui.button(
+        "transfers.close",
+        Rect::new(
+            rect.right() - 24.0 - button_w,
+            footer_top + 8.0,
+            button_w,
+            36.0,
+        ),
+        label,
+        ButtonStyle::Secondary,
+    ) {
+        closed = true;
+    }
+    if closed {
+        app.dismiss_modal();
+    } else {
+        app.modal = Some(Modal::Transfers(state));
     }
 }

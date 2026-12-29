@@ -1,7 +1,7 @@
 //! Mode Deck, accueil console (Big Picture), clavier à l'écran et navigation
 //! à la manette : mêmes règles que la version Tauri.
 
-use crate::app::{App, ConfirmAction, ConfirmState, SettingsTab, View};
+use crate::app::{App, ConfirmAction, ConfirmState, Modal, SettingsTab, TransfersModalState, View};
 use crate::gamepad::{DeckStatus, PadAction};
 use crate::i18n::{tf, tr};
 use crate::ui::{DeckCapture, FocusKind, Key, KeyPress, NavDir, Ui, spatial_next};
@@ -502,7 +502,9 @@ impl App {
                 }
             }
             "transfers" => {
-                self.navigate(View::Downloads);
+                // Comme `transfersModal()` de Tauri : la file s'ouvre en
+                // modale, sans quitter la vue courante.
+                self.modal = Some(Modal::Transfers(TransfersModalState::default()));
                 self.deck_focus = None;
             }
             "settings" => {
@@ -551,7 +553,9 @@ impl App {
             "home" => self.navigate(View::Home),
             "library" => self.navigate(View::Library),
             "mygames" => self.navigate(View::MyGames),
-            "transfers" => self.navigate(View::Downloads),
+            "transfers" => {
+                self.modal = Some(Modal::Transfers(TransfersModalState::default()));
+            }
             "updates" => {
                 self.open_settings_tab(SettingsTab::About);
                 self.check_updates();

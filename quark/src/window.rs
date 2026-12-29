@@ -8,6 +8,7 @@
 use crate::ui::{Cursor, Ui};
 use crate::wayland::WaylandWindow;
 use crate::x11::X11Window;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,6 +24,81 @@ pub enum BackendChoice {
 pub enum Window {
     X11(X11Window),
     Wayland(WaylandWindow),
+}
+
+/// Parse une liste d'URI `text/uri-list` (RFC 2483) en chemins locaux.
+///
+/// Les lignes vides et les commentaires `#` sont ignorés ; seules les URI
+/// `file:` dont l'hôte est vide ou `localhost` sont retenues. Les octets
+/// `%XX` sont décodés sans supposer l'UTF-8 (les noms de fichiers Linux sont
+/// des octets arbitraires).
+pub(crate) fn parse_uri_list(bytes: &[u8]) -> Vec<PathBuf> {
+    let text = String::from_utf8_lossy(bytes);
+    let mut out: Vec<PathBuf> = Vec::new();
+    for line in text.split('\n') {
+        let line = line.trim_end_matches('\r').trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some(path) = parse_file_uri(line)
+            && !out.contains(&path)
+        {
+            out.push(path);
+        }
+    }
+    out
+}
+
+/// Décode `file://[hôte]/chemin` en chemin local ; `None` pour un autre
+/// schéma, un hôte distant ou un encodage `%XX` invalide.
+fn parse_file_uri(uri: &str) -> Option<PathBuf> {
+    let lower = uri.get(..7).map(str::to_ascii_lowercase);
+    if lower.as_deref() != Some("file://") {
+        return None;
+    }
+    let rest = &uri[7..];
+    let (host, path) = match rest.find('/') {
+        Some(index) => (&rest[..index], &rest[index..]),
+        None => (rest, ""),
+    };
+    if !host.is_empty() && !host.eq_ignore_ascii_case("localhost") {
+        return None;
+    }
+    if path.is_empty() {
+        return None;
+    }
+    let decoded = percent_decode(path.as_bytes())?;
+    use std::os::unix::ffi::OsStringExt;
+    Some(PathBuf::from(std::ffi::OsString::from_vec(decoded)))
+}
+
+fn percent_decode(input: &[u8]) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(input.len());
+    let mut index = 0usize;
+    while index < input.len() {
+        if input[index] == b'%' {
+            if index + 2 >= input.len() {
+                return None;
+            }
+            let high = hex_value(input[index + 1])?;
+            let low = hex_value(input[index + 2])?;
+            out.push(high * 16 + low);
+            index += 3;
+        } else {
+            out.push(input[index]);
+            index += 1;
+        }
+    }
+    Some(out)
+}
+
+fn hex_value(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
 }
 
 fn env_value(name: &str) -> Option<String> {
@@ -348,6 +424,33 @@ impl Window {
         }
     }
 
+    /// Taille en pixels physiques du tampon d'image : identique à la taille
+    /// logique en X11, multipliée par l'échelle Wayland (1, 1,25, 1,5, 2…).
+    pub fn physical_size(&self) -> (u32, u32) {
+        match self {
+            Window::X11(window) => window.physical_size(),
+            Window::Wayland(window) => window.physical_size(),
+        }
+    }
+
+    /// Descripteur du tube de lecture d'un dépôt de fichiers (Wayland),
+    /// sinon `None`.
+    pub fn drop_fd(&mut self) -> Option<i32> {
+        match self {
+            Window::X11(window) => window.drop_fd(),
+            Window::Wayland(window) => window.drop_fd(),
+        }
+    }
+
+    /// Chemins déposés sur la fenêtre depuis le dernier appel (glisser-déposer
+    /// `text/uri-list`, Wayland ou X11).
+    pub fn take_dropped_files(&mut self) -> Vec<PathBuf> {
+        match self {
+            Window::X11(window) => window.take_dropped_files(),
+            Window::Wayland(window) => window.take_dropped_files(),
+        }
+    }
+
     /// Purge les événements de la fenêtre masquée et renvoie vrai si une
     /// capture globale a été demandée.
     pub fn pump_hidden_shortcut(&mut self) -> bool {
@@ -364,5 +467,44 @@ impl Window {
             }
             Window::Wayland(_) => false,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::ffi::OsStringExt;
+
+    #[test]
+    fn les_uri_de_fichier_sont_decodees_en_chemins() {
+        let list = b"# commentaire\r\nfile:///tmp/jeu%20test.exe\r\n\r\nfile://localhost/home/matheo/image%20%231.png\nfile://autre-machine/refus%C3%A9\nhttps://exemple.fr/page\nfile:///tmp/jeu%20test.exe\n";
+        let paths = parse_uri_list(list);
+        assert_eq!(
+            paths,
+            vec![
+                PathBuf::from("/tmp/jeu test.exe"),
+                PathBuf::from("/home/matheo/image #1.png"),
+            ]
+        );
+    }
+
+    #[test]
+    fn les_uri_invalides_sont_ignorees_sans_paniquer() {
+        assert!(parse_uri_list(b"").is_empty());
+        assert!(parse_uri_list(b"file:///tmp/%ZZ\nfile://\n").is_empty());
+        // La racine est un chemin valide.
+        assert_eq!(parse_uri_list(b"file:///\n"), vec![PathBuf::from("/")]);
+        assert!(parse_uri_list(b"file://localhost\n").is_empty());
+        assert_eq!(
+            parse_uri_list(b"file:///tmp/a%2Fb\n"),
+            vec![PathBuf::from("/tmp/a/b")]
+        );
+        // Octets non UTF-8 dans le pourcentage : conservés tels quels.
+        assert_eq!(
+            parse_uri_list(b"file:///tmp/%FF\n"),
+            vec![PathBuf::from(std::ffi::OsString::from_vec(vec![
+                b'/', b't', b'm', b'p', b'/', 0xFF
+            ]))]
+        );
     }
 }

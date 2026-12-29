@@ -786,12 +786,40 @@ pub enum Modal {
     Updates(UpdatesModalState),
     Proton(Box<ProtonModalState>),
     LogoResize(LogoResizeState),
+    /// File des transferts de boutiques en modale (menu Deck et Big Picture).
+    Transfers(TransfersModalState),
+    /// Gestion des profils de lancement nommés.
+    LaunchProfiles(Box<LaunchProfilesState>),
 }
 
 /// Modale « Redimensionner le logo » (50 à 200 %, aperçu en direct).
 pub struct LogoResizeState {
     pub game_id: String,
     pub value: f32,
+}
+
+/// État de la modale des transferts (défilement de la file).
+#[derive(Default)]
+pub struct TransfersModalState {
+    pub scroll: f32,
+}
+
+/// État de la modale des profils de lancement : profil en cours d'édition,
+/// profil sélectionné, jeu cible et confirmation de suppression.
+#[derive(Default)]
+pub struct LaunchProfilesState {
+    pub selected: Option<String>,
+    pub editing: Option<quark::config::LaunchProfile>,
+    pub is_new: bool,
+    pub apply_game_id: String,
+    pub error: Option<String>,
+    pub confirm_delete: Option<String>,
+    pub scroll: f32,
+    pub list_scroll: f32,
+    /// Valeurs numériques gamescope en cours de saisie (champs texte).
+    pub gamescope_width: String,
+    pub gamescope_height: String,
+    pub gamescope_fps: String,
 }
 
 // ---------------------------------------------------------------------------
@@ -1009,6 +1037,9 @@ pub struct App {
     pub previous_view: View,
     pub hero_last: Instant,
     pub detail: Option<DetailState>,
+    /// Vrai après une fermeture explicite de la fiche en bibliothèque :
+    /// la sélection automatique attend une nouvelle navigation.
+    pub library_selection_dismissed: bool,
     /// Lecteur vidéo intégré de l'onglet Médias (une vidéo à la fois).
     pub media_player: crate::media::Player,
     pub modal: Option<Modal>,
@@ -1338,6 +1369,7 @@ impl App {
             view,
             previous_view: view,
             detail: None,
+            library_selection_dismissed: false,
             media_player: crate::media::Player::new(),
             modal: None,
             return_modal: None,
@@ -1539,6 +1571,8 @@ impl App {
             app.load_download_queue();
             app.schedule_startup_tasks(Instant::now());
         }
+        // Comme Tauri : en liste, la bibliothèque ouvre le premier jeu.
+        app.ensure_library_selection(None);
         app
     }
 
@@ -1797,8 +1831,13 @@ impl App {
 
     pub fn navigate(&mut self, view: View) {
         if self.view == view && self.detail.is_none() {
+            if view == View::Library {
+                self.library_selection_dismissed = false;
+                self.ensure_library_selection(None);
+            }
             return;
         }
+        let previous_selected = self.detail.as_ref().map(|detail| detail.game_id.clone());
         self.media_player.stop();
         if self.detail.is_some() && view == View::Library {
             self.detail = None;
@@ -1815,7 +1854,40 @@ impl App {
             View::Store => self.ensure_store(),
             View::Downloads => self.ensure_proton(),
             View::Settings => self.ensure_settings_tab(),
+            View::Library => {
+                // Comme Tauri : la liste rouvre le jeu sélectionné (ou le
+                // premier jeu filtré), jamais la grille.
+                self.library_selection_dismissed = false;
+                self.ensure_library_selection(previous_selected.as_deref());
+            }
             _ => {}
+        }
+    }
+
+    /// Sélection automatique de la bibliothèque en vue liste : garde le jeu
+    /// ouvert s'il existe encore, sinon ouvre le jeu préféré (`preferred`) ou
+    /// le premier jeu filtré. Sans effet en grille ou après une fermeture
+    /// explicite de la fiche (Échap).
+    pub fn ensure_library_selection(&mut self, preferred: Option<&str>) {
+        if self.view != View::Library
+            || self.library.settings.view != quark::config::ViewMode::List
+            || self.library_selection_dismissed
+        {
+            return;
+        }
+        if let Some(detail) = self.detail.as_ref()
+            && self.library.get(&detail.game_id).is_some()
+        {
+            return;
+        }
+        let target = preferred
+            .filter(|id| self.library.get(id).is_some())
+            .map(str::to_string)
+            .or_else(|| self.filtered_games().first().map(|game| game.id.clone()))
+            .or_else(|| self.library.games.first().map(|game| game.id.clone()));
+        match target {
+            Some(id) => self.open_detail(&id),
+            None => self.detail = None,
         }
     }
 
@@ -1892,7 +1964,60 @@ impl App {
         }
         if self.view != View::Library {
             self.navigate(View::Library);
+        } else if self.library.settings.view == quark::config::ViewMode::List {
+            // Retour en liste : même sélection automatique que Tauri.
+            self.library_selection_dismissed = false;
+            self.ensure_library_selection(None);
         }
+    }
+
+    /// Ouvre la modale de gestion des profils de lancement nommés.
+    pub fn open_launch_profiles(&mut self) {
+        let detail_game = self.detail.as_ref().map(|detail| detail.game_id.clone());
+        let apply_game_id = detail_game
+            .filter(|id| self.library.get(id).is_some())
+            .or_else(|| self.filtered_games().first().map(|game| game.id.clone()))
+            .or_else(|| self.library.games.first().map(|game| game.id.clone()))
+            .unwrap_or_default();
+        self.modal = Some(Modal::LaunchProfiles(Box::new(LaunchProfilesState {
+            apply_game_id,
+            ..Default::default()
+        })));
+    }
+
+    /// Enregistre (crée ou remplace) un profil de lancement nommé et marque
+    /// la configuration à sauvegarder. Le nom doit être non vide et unique.
+    pub fn save_launch_profile(
+        &mut self,
+        profile: quark::config::LaunchProfile,
+    ) -> Result<(), String> {
+        self.library.settings.upsert_profile(profile)?;
+        self.mark_dirty();
+        Ok(())
+    }
+
+    /// Supprime un profil nommé. Renvoie vrai s'il existait.
+    pub fn delete_launch_profile(&mut self, id: &str) -> bool {
+        let removed = self.library.settings.remove_profile(id);
+        if removed {
+            self.mark_dirty();
+        }
+        removed
+    }
+
+    /// Applique un profil nommé à un jeu (arguments, variables, Proton, umu,
+    /// journal, anti-triche et options de lancement), puis marque la
+    /// configuration à sauvegarder. Renvoie faux si le profil ou le jeu manque.
+    pub fn apply_launch_profile(&mut self, profile_id: &str, game_id: &str) -> bool {
+        let Some(profile) = self.library.settings.profile(profile_id).cloned() else {
+            return false;
+        };
+        let Some(game) = self.library.get_mut(game_id) else {
+            return false;
+        };
+        profile.apply(game);
+        self.mark_dirty();
+        true
     }
 
     pub fn open_settings_tab(&mut self, tab: SettingsTab) {
@@ -2056,6 +2181,7 @@ impl App {
         if self.library.get(game_id).is_none() {
             return;
         }
+        self.library_selection_dismissed = false;
         self.media_player.stop();
         let from = self.view;
         self.detail = Some(DetailState::new(game_id.to_string(), from));
@@ -2083,6 +2209,12 @@ impl App {
         self.media_player.stop();
         if let Some(detail) = self.detail.take() {
             self.view = detail.from;
+            if detail.from == View::Library {
+                // Fermeture explicite (Échap) : ne pas rouvrir la fiche tout
+                // de suite ; la prochaine navigation vers la bibliothèque la
+                // resélectionne comme Tauri.
+                self.library_selection_dismissed = true;
+            }
             self.scroll_reset();
             self.scroll_detail_aside = 0.0;
             self.cancel_detail_scrolls();
@@ -3709,6 +3841,74 @@ impl App {
         self.toast(tr("detail.artworkUpdated"), false);
     }
 
+    /// Fichiers déposés sur la fenêtre (glisser-déposer Wayland ou X11) :
+    /// une image devient la jaquette (ou la bannière si la jaquette existe
+    /// déjà) du jeu ouvert ; un exécutable ouvre l'ajout de jeu prérempli.
+    pub fn handle_dropped_files(&mut self, paths: &[std::path::PathBuf]) -> bool {
+        let mut handled = false;
+        for path in paths {
+            if path.is_dir() {
+                continue;
+            }
+            let ext = path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .map(|ext| ext.to_ascii_lowercase())
+                .unwrap_or_default();
+            let is_image = matches!(
+                ext.as_str(),
+                "png" | "jpg" | "jpeg" | "webp" | "gif" | "ico"
+            );
+            if is_image {
+                let Some(game_id) = self.detail.as_ref().map(|detail| detail.game_id.clone())
+                else {
+                    self.toast(tr("drop.openGameFirst"), true);
+                    handled = true;
+                    continue;
+                };
+                let kind = match self.library.get(&game_id) {
+                    Some(game) if game.artwork.get(AssetKind::Cover).is_none() => AssetKind::Cover,
+                    Some(game) if game.artwork.get(AssetKind::Hero).is_none() => AssetKind::Hero,
+                    _ => AssetKind::Cover,
+                };
+                self.apply_artwork_path(&game_id, kind, path.clone());
+                handled = true;
+                continue;
+            }
+            let executable = ext == "exe"
+                || ext == "appimage"
+                || ext == "sh"
+                || std::fs::metadata(path)
+                    .map(|meta| {
+                        use std::os::unix::fs::PermissionsExt;
+                        meta.permissions().mode() & 0o111 != 0
+                    })
+                    .unwrap_or(false);
+            if executable {
+                self.modal = Some(Modal::Add(AddGameForm {
+                    name: path
+                        .file_stem()
+                        .and_then(|stem| stem.to_str())
+                        .unwrap_or("")
+                        .to_string(),
+                    exe: path.display().to_string(),
+                    args: self.library.settings.default_args.clone(),
+                    error: None,
+                    steam_hits: None,
+                    steam_loading: false,
+                    selected_app: None,
+                    steam_preview: None,
+                    preview_loading: false,
+                }));
+                handled = true;
+                continue;
+            }
+            self.toast(tr("drop.unsupported"), true);
+            handled = true;
+        }
+        handled
+    }
+
     pub fn clear_artwork(&mut self, game_id: &str, kind: AssetKind) {
         if let Some(game) = self.library.get_mut(game_id) {
             game.artwork.clear(kind);
@@ -4731,6 +4931,9 @@ impl App {
             } => self.on_native_pick(purpose, result, start),
             BackendEvent::Extra(event) => self.handle_extra(event),
         }
+        // Un import ou une synchronisation peut remplir la bibliothèque ou
+        // supprimer le jeu affiché : la sélection suit comme Tauri.
+        self.ensure_library_selection(None);
     }
 
     fn handle_extra(&mut self, event: Box<dyn std::any::Any + Send>) {
@@ -8480,5 +8683,198 @@ mod tests {
         app.set_detail_tab(GameTab::Overview);
         app.stop_media_if_hidden();
         assert!(app.media_player.state_for(url).is_none());
+    }
+
+    #[test]
+    fn le_menu_deck_ouvre_la_modale_des_transferts() {
+        let (mut app, _rx) = demo_app();
+        app.view = View::Home;
+        app.detail = None;
+        app.run_deck_menu_action("transfers");
+        assert!(matches!(app.modal, Some(Modal::Transfers(_))));
+        assert_eq!(app.view, View::Home);
+        // Le bouton Fermer de la modale revient à l'état sans modale.
+        app.dismiss_modal();
+        assert!(app.modal.is_none());
+        // Tuile Big Picture : même modale, la vue ne change pas non plus.
+        app.view = View::Library;
+        app.bp_nav_action("transfers");
+        assert!(matches!(app.modal, Some(Modal::Transfers(_))));
+        assert_eq!(app.view, View::Library);
+    }
+
+    #[test]
+    fn la_bibliotheque_liste_ouvre_le_premier_jeu_comme_tauri() {
+        use quark::config::ViewMode;
+        let (mut app, _rx) = library_app();
+        app.library.settings.view = ViewMode::List;
+        app.navigate(View::Library);
+        let first = app
+            .filtered_games()
+            .first()
+            .map(|game| game.id.clone())
+            .expect("jeu filtré");
+        assert_eq!(
+            app.detail.as_ref().map(|detail| detail.game_id.clone()),
+            Some(first.clone())
+        );
+        // Grille : aucun jeu ouvert automatiquement.
+        app.navigate(View::Home);
+        app.library.settings.view = ViewMode::Grid;
+        app.detail = None;
+        app.navigate(View::Library);
+        assert!(app.detail.is_none());
+        // Retour en liste par la bascule de vue : premier jeu resélectionné.
+        app.toggle_library_view();
+        assert_eq!(
+            app.detail.as_ref().map(|detail| detail.game_id.clone()),
+            Some(first.clone())
+        );
+        // Bascule vers la grille : la fiche se ferme, puis se rouvre en liste.
+        app.toggle_library_view();
+        assert!(app.detail.is_none());
+        app.toggle_library_view();
+        assert_eq!(
+            app.detail.as_ref().map(|detail| detail.game_id.clone()),
+            Some(first)
+        );
+        // Fermeture explicite (Échap) : la fiche ne se rouvre pas seule.
+        app.close_detail();
+        assert!(app.detail.is_none());
+        app.ensure_library_selection(None);
+        assert!(app.detail.is_none());
+        // Une nouvelle navigation vers la bibliothèque la resélectionne.
+        app.navigate(View::Home);
+        app.navigate(View::Library);
+        assert!(app.detail.is_some());
+    }
+
+    #[test]
+    fn les_fichiers_deposes_ouvrent_un_jeu_ou_ajoutent_un_executable() {
+        let (mut app, _rx) = library_app();
+        let game_id = app.library.games[0].id.clone();
+        app.open_detail(&game_id);
+        let dir = std::env::temp_dir().join(format!("quark-drop-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dossier");
+        let image = dir.join("jaquette.png");
+        std::fs::write(&image, b"png").expect("image");
+        let executable = dir.join("jeu.exe");
+        std::fs::write(&executable, b"MZ").expect("exécutable");
+        assert!(app.handle_dropped_files(&[image]));
+        let game = app.library.get(&game_id).expect("jeu");
+        assert!(
+            game.artwork.get(AssetKind::Cover).is_some(),
+            "l'image déposée devient la jaquette du jeu ouvert"
+        );
+        assert!(app.handle_dropped_files(std::slice::from_ref(&executable)));
+        match app.modal.as_ref() {
+            Some(Modal::Add(form)) => {
+                assert_eq!(form.exe, executable.display().to_string());
+                assert_eq!(form.name, "jeu");
+            }
+            _ => panic!("la modale d'ajout doit s'ouvrir pour un exécutable"),
+        }
+        // Une image sans fiche ouverte ne panique pas et prévient l'utilisateur.
+        app.modal = None;
+        app.detail = None;
+        let other = dir.join("autre.jpg");
+        std::fs::write(&other, b"jpg").expect("image");
+        assert!(app.handle_dropped_files(&[other]));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn les_profils_de_lancement_se_modifient_et_s_appliquent() {
+        use quark::config::{AnticheatMode, EnvVar, LaunchProfile, ProtonMode};
+        let (mut app, _rx) = library_app();
+        app.library.settings.launch_profiles.clear();
+        let profile = LaunchProfile {
+            name: "Compétition".into(),
+            args: "-dx11".into(),
+            env: vec![EnvVar::new("DXVK_HUD", "fps")],
+            proton: Some("GE-Proton9-20".into()),
+            umu: true,
+            proton_log: true,
+            anticheat: AnticheatMode::BattlEye,
+            launch: quark::config::LaunchOptions {
+                gamemode: true,
+                mangohud: true,
+                gamescope: true,
+                gamescope_width: 1280,
+                gamescope_height: 720,
+                gamescope_fps: 60,
+                prime: true,
+                wrapper: "gamescope %command%".into(),
+                pre_launch_script: "setxkbmap fr".into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let profile_id = profile.id.clone();
+        let rev = app.library_rev;
+        app.save_launch_profile(profile).expect("profil enregistré");
+        assert_eq!(app.library_rev, rev.wrapping_add(1));
+        assert_eq!(app.library.settings.launch_profiles.len(), 1);
+        // Nom vide et doublon refusés sans modifier la liste.
+        let empty = LaunchProfile {
+            name: "  ".into(),
+            ..Default::default()
+        };
+        assert!(app.save_launch_profile(empty).is_err());
+        let duplicate = LaunchProfile {
+            name: "compétition".into(),
+            ..Default::default()
+        };
+        assert!(app.save_launch_profile(duplicate).is_err());
+        assert_eq!(app.library.settings.launch_profiles.len(), 1);
+        // Modification : même identifiant, nouveau nom et nouveaux arguments.
+        let mut edited = app
+            .library
+            .settings
+            .profile(&profile_id)
+            .cloned()
+            .expect("profil");
+        edited.name = "Tournoi".into();
+        edited.args = "-vulkan".into();
+        app.save_launch_profile(edited).expect("profil modifié");
+        assert_eq!(app.library.settings.launch_profiles.len(), 1);
+        assert_eq!(app.library.settings.launch_profiles[0].name, "Tournoi");
+        assert_eq!(app.library.settings.launch_profiles[0].args, "-vulkan");
+        // Application à un jeu : tous les champs du profil sont copiés.
+        assert!(app.apply_launch_profile(&profile_id, "alpha"));
+        let game = app.library.get("alpha").expect("jeu");
+        assert_eq!(game.args, "-vulkan");
+        assert_eq!(game.env.len(), 1);
+        assert_eq!(game.env[0].name, "DXVK_HUD");
+        assert_eq!(game.env[0].value, "fps");
+        assert_eq!(game.proton, ProtonMode::Runtime("GE-Proton9-20".into()));
+        assert!(game.umu);
+        assert!(game.proton_log);
+        assert_eq!(game.anticheat, AnticheatMode::BattlEye);
+        assert!(game.launch.gamemode);
+        assert!(game.launch.mangohud);
+        assert!(game.launch.gamescope);
+        assert_eq!(game.launch.gamescope_width, 1280);
+        assert_eq!(game.launch.gamescope_height, 720);
+        assert_eq!(game.launch.gamescope_fps, 60);
+        assert!(game.launch.prime);
+        assert_eq!(game.launch.wrapper, "gamescope %command%");
+        assert_eq!(game.launch.pre_launch_script, "setxkbmap fr");
+        assert!(!app.apply_launch_profile("inconnu", "alpha"));
+        assert!(!app.apply_launch_profile(&profile_id, "inconnu"));
+        // Ouverture de la modale : le jeu de la fiche est proposé par défaut.
+        app.open_detail("beta");
+        app.open_launch_profiles();
+        match &app.modal {
+            Some(Modal::LaunchProfiles(state)) => {
+                assert_eq!(state.apply_game_id, "beta");
+            }
+            _ => panic!("modale des profils attendue"),
+        }
+        // Suppression.
+        assert!(app.delete_launch_profile(&profile_id));
+        assert!(app.library.settings.launch_profiles.is_empty());
+        assert!(!app.delete_launch_profile(&profile_id));
     }
 }

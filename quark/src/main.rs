@@ -573,6 +573,13 @@ fn run_windowed(
                     ui::ClipboardRequest::Paste => window.request_paste(),
                 }
             }
+            // Fichiers déposés sur la fenêtre (glisser-déposer Wayland ou X11) :
+            // une image devient l'illustration du jeu ouvert, un exécutable
+            // ouvre l'ajout de jeu prérempli.
+            let dropped_paths = window.take_dropped_files();
+            if !dropped_paths.is_empty() && app.handle_dropped_files(&dropped_paths) {
+                dirty = true;
+            }
             ui.set_frame_interval(window.frame_interval());
             app.window_focused = window.is_focused();
             // Le mode de sortie Wayland peut arriver après la configuration
@@ -780,14 +787,25 @@ fn run_windowed(
                 }
                 // Écriture directe dans le tampon partagé (Wayland shm ou X11
                 // MIT-SHM) : plus de Vec `pixels` ni de recopie par image.
+                // En Wayland, le tampon est en pixels physiques (échelle 1,25,
+                // 1,5, 2…) : l'image logique y est mise à l'échelle.
                 if window.begin_frame()? {
                     let argb = window.uses_argb();
+                    let (logical_w, logical_h) =
+                        (u32::from(window.width()), u32::from(window.height()));
+                    let (phys_w, phys_h) = window.physical_size();
                     let convert_started = Instant::now();
                     let target = window.frame_buffer();
                     if argb {
-                        ui.canvas.write_argb_into(target);
-                    } else {
+                        if phys_w == logical_w && phys_h == logical_h {
+                            ui.canvas.write_argb_into(target);
+                        } else {
+                            ui.canvas.write_argb_scaled_into(target, phys_w, phys_h);
+                        }
+                    } else if phys_w == logical_w && phys_h == logical_h {
                         ui.canvas.write_bgrx_into(target);
+                    } else {
+                        ui.canvas.write_bgrx_scaled_into(target, phys_w, phys_h);
                     }
                     convert_time = convert_started.elapsed();
                     let present_started = Instant::now();
@@ -868,9 +886,11 @@ fn run_windowed(
             now,
             [next_deadline, motion_due, progress_due, memory_deadline],
         );
-        // Tube de lecture du presse-papiers (Wayland) : sa lecture asynchrone
-        // doit réveiller la boucle pour injecter le texte collé.
+        // Tubes de lecture asynchrones (Wayland) : presse-papiers et dépôt de
+        // fichiers. Leur lecture doit réveiller la boucle pour injecter le
+        // texte collé ou récupérer les chemins déposés.
         let clipboard_fd = if hidden { None } else { window.clipboard_fd() };
+        let drop_fd = if hidden { None } else { window.drop_fd() };
         let mut fds = [
             libc::pollfd {
                 fd: window_fd,
@@ -887,8 +907,13 @@ fn run_windowed(
                 events: libc::POLLIN,
                 revents: 0,
             },
+            libc::pollfd {
+                fd: drop_fd.unwrap_or(-1),
+                events: libc::POLLIN,
+                revents: 0,
+            },
         ];
-        let ready = unsafe { libc::poll(fds.as_mut_ptr(), 3, timeout_ms) };
+        let ready = unsafe { libc::poll(fds.as_mut_ptr(), 4, timeout_ms) };
         if ready < 0 {
             let error = std::io::Error::last_os_error();
             if error.kind() == std::io::ErrorKind::Interrupted {
