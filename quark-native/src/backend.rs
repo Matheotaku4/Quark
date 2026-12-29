@@ -981,7 +981,9 @@ impl Jobs {
 
     pub fn achievements(&self, game_id: String, game: Game, provider: Option<(Provider, String)>) {
         if self.demo {
-            let result = Ok(fixtures::demo_achievements(&game_id));
+            let mut info = fixtures::demo_achievements(&game_id);
+            sort_achievement_rows(&mut info);
+            let result = Ok(info);
             self.send(BackendEvent::Achievements { game_id, result });
             return;
         }
@@ -1279,6 +1281,7 @@ fn load_achievements(
 ) -> Result<provider_achievements::AchievementInfo, String> {
     if let Some(mut info) = achievements_file::load(game)? {
         info.normalize();
+        sort_achievement_rows(&mut info);
         return Ok(info);
     }
     let Some((provider, product)) = provider else {
@@ -1294,7 +1297,18 @@ fn load_achievements(
     };
     provider_achievements::cache_icons(&mut info, provider, &product);
     info.normalize();
+    sort_achievement_rows(&mut info);
     Ok(info)
+}
+
+/// Ordre d'affichage des succès : pourcentage d'obtention décroissant (le
+/// plus obtenu en haut), puis débloqués, puis nom ; les succès sans
+/// pourcentage restent en fin de liste.
+fn sort_achievement_rows(info: &mut provider_achievements::AchievementInfo) {
+    info.rows = provider_achievements::sorted_rows(&info.rows)
+        .into_iter()
+        .cloned()
+        .collect();
 }
 
 fn mods_snapshot(game: &Game, nexus_key: &str) -> Option<qmods::Report> {

@@ -404,7 +404,10 @@ fn resolve_icons(rows: &mut [LocalRow], folder: &Path) {
         } else {
             item.row.key.clone()
         };
-        let unlocked = item.row.unlocked;
+        // Un succès terminé par ses compteurs (`CurProgress` = `MaxProgress`)
+        // n'est marqué débloqué qu'à la fin (`LocalRow::finish`) : il compte
+        // déjà comme débloqué ici pour recevoir l'image colorée.
+        let unlocked = item.row.unlocked || (item.maximum > 0.0 && item.current >= item.maximum);
         let explicit = item.row.icon_path.take().filter(|path| path.is_file());
         let locked_explicit = item.locked_icon.take().filter(|path| path.is_file());
         // L'image citée par le paquet gagne sur une image devinée depuis la
@@ -440,10 +443,14 @@ fn cache_local_icons(info: &mut AchievementInfo, game_id: &str, root: &Path) {
         } else {
             &row.key
         };
+        // Le nom du cache dépend de la source : quand un succès passe de
+        // verrouillé à débloqué, l'image `<clé>.jpg` remplace
+        // `<clé>_locked.jpg` et doit remplacer l'ancienne copie au lieu de
+        // rester masquée par un fichier plus récent.
         let target = folder.join(format!(
             "{}-{:016x}.png",
             safe_segment(key),
-            short_hash(&format!("{game_id}:{key}"))
+            short_hash(&format!("{game_id}:{key}:{}", source.display()))
         ));
         if up_to_date(&target, &source) {
             row.icon_path = Some(target);
@@ -1040,6 +1047,50 @@ mod tests {
         resolve_icons(&mut rows, &dir);
         let info = into_info(rows);
         assert_eq!(info.rows[0].icon_path, Some(dir.join("images/gris.jpg")));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn un_succes_fini_par_progression_prend_l_image_debloquee() {
+        let dir = temp_dir("progression-image");
+        fs::write(dir.join("ACH.jpg"), b"image").unwrap();
+        fs::write(dir.join("ACH_locked.jpg"), b"image").unwrap();
+        let info = parse("[ACH]\nName=Un\nCurProgress=10\nMaxProgress=10\n", &dir);
+        assert!(info.rows[0].unlocked);
+        assert_eq!(info.rows[0].icon_path, Some(dir.join("ACH.jpg")));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn le_passage_a_debloque_remplace_l_image_grise_en_cache() {
+        let dir = temp_dir("cache-debloque");
+        let colored = dir.join("ACH.jpg");
+        let gray = dir.join("ACH_locked.jpg");
+        image::RgbImage::from_pixel(2, 2, image::Rgb([200, 40, 40]))
+            .save(&colored)
+            .unwrap();
+        image::RgbImage::from_pixel(3, 3, image::Rgb([40, 40, 40]))
+            .save(&gray)
+            .unwrap();
+        let root = dir.join("artwork");
+        let mut locked = parse("[ACH]\nName=Un\nUnlocked=0\n", &dir);
+        cache_local_icons(&mut locked, "local:jeu", &root);
+        let locked_path = locked.rows[0].icon_path.clone().unwrap();
+        assert_eq!(
+            image::image_dimensions(&locked_path).unwrap(),
+            (3, 3),
+            "l'image grise est servie tant que le succès est verrouillé"
+        );
+        let mut unlocked = parse("[ACH]\nName=Un\nUnlocked=1\n", &dir);
+        assert_eq!(unlocked.rows[0].icon_path, Some(colored));
+        cache_local_icons(&mut unlocked, "local:jeu", &root);
+        let unlocked_path = unlocked.rows[0].icon_path.clone().unwrap();
+        assert_ne!(unlocked_path, locked_path);
+        assert_eq!(
+            image::image_dimensions(&unlocked_path).unwrap(),
+            (2, 2),
+            "l'image colorée remplace l'image grise une fois le succès débloqué"
+        );
         fs::remove_dir_all(dir).unwrap();
     }
 

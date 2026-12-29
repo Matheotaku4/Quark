@@ -125,8 +125,6 @@ impl SettingsTab {
 
 /// Délais des tâches de démarrage, comme l'ancienne interface Tauri.
 pub const STARTUP_IDS_DELAY: Duration = Duration::from_millis(2500);
-/// Nombre de jeux de boutique affichés avant « Charger plus » (PV_PAGE Tauri).
-pub const MYGAMES_PAGE: usize = 24;
 pub const STARTUP_ARTWORK_DELAY: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1109,7 +1107,6 @@ pub struct App {
     /// Bits 0..=2 : Epic, GOG, itch.io (0 = tous les fournisseurs).
     pub mygames_providers: u8,
     pub mygames_sort: MyGamesSort,
-    pub mygames_shown: usize,
     pub scroll_mygames: f32,
     pub sync_pending: usize,
     pub sync_errors: Vec<String>,
@@ -1399,7 +1396,6 @@ impl App {
             mygames_query: String::new(),
             mygames_providers: 0,
             mygames_sort: MyGamesSort::Title,
-            mygames_shown: MYGAMES_PAGE,
             scroll_mygames: 0.0,
             sync_pending: 0,
             sync_errors: Vec::new(),
@@ -1736,8 +1732,10 @@ impl App {
     }
 
     /// Démarre une bande-annonce dans le lecteur intégré de l'onglet Médias.
+    /// `media_volume` est la position mémorisée du curseur (0 à 1), convertie
+    /// par la courbe logarithmique du lecteur.
     pub fn play_trailer(&mut self, url: &str, width: u32, height: u32) {
-        let volume = self.library.settings.media_volume;
+        let volume = crate::media::volume_gain(self.library.settings.media_volume);
         self.media_player.play(url, width, height, volume);
     }
 
@@ -5061,7 +5059,7 @@ impl App {
     /// Jeux de boutique filtrés et triés pour « Mes jeux » (indices dans
     /// `provider_library.games`). La liste complète n'est recalculée que
     /// lorsque la recherche, les filtres, le tri ou les jeux changent ; la vue
-    /// ne clone ensuite que la page visible.
+    /// affiche tous les jeux d'un seul tenant.
     pub fn mygames_order(&self) -> Vec<usize> {
         let query = normalize_search(self.mygames_query.trim());
         let signature = self.mygames_signature(&query);
@@ -5979,7 +5977,6 @@ impl App {
         self.mygames_query = record.title.clone();
         self.mygames_filter = MyGamesFilter::All;
         self.mygames_providers = 0;
-        self.mygames_shown = MYGAMES_PAGE;
         self.navigate(View::MyGames);
         self.scroll_mygames = 0.0;
     }
@@ -6164,7 +6161,6 @@ impl App {
                 self.mygames_query = title;
                 self.mygames_filter = MyGamesFilter::All;
                 self.mygames_providers = 0;
-                self.mygames_shown = MYGAMES_PAGE;
                 self.navigate(View::MyGames);
                 self.scroll_mygames = 0.0;
             }

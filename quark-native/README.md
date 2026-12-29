@@ -38,7 +38,7 @@ into the ignored `artifacts/steam/` folder and passes it to the app through
 | ![Store](../docs/screenshots/store.png)<br>**Store**: deals, trends and in-app Steam search; a result opens its Steam page in the browser. | ![Settings](../docs/screenshots/settings.png)<br>**Settings**: theme gallery, language, start page and display options, including the optional rounded window corners. |
 | ![Stores and tools](../docs/screenshots/stores.png)<br>**Stores and tools**: connect Epic Games, GOG and itch.io, install managed tools. | ![Provider login](../docs/screenshots/provider-login.png)<br>**Provider login**: authorization code form for Epic Games. |
 | ![Command palette](../docs/screenshots/palette.png)<br>**Command palette** (`Ctrl+K`): jump to a view, a setting or a game. | ![Extensions](../docs/screenshots/extensions.png)<br>**Extensions**: add HTTPS manifests, refresh sources and toggle sites. |
-| ![Media](../docs/screenshots/detail-media.png)<br>**Media**: trailers played in-app (MP4/WebM/HLS via GStreamer when available; otherwise the tab shows an unavailable notice and a button to the Steam/RAWG page) and screenshot gallery. | ![Recomp](../docs/screenshots/store-recomp.png)<br>**Recomp store**: native port catalog with search, Linux filter and install. |
+| ![Media](../docs/screenshots/detail-media.png)<br>**Media**: trailers played in-app (MP4/WebM/HLS via GStreamer when available, HLS capped at 1080p, logarithmic remembered volume; video on the left and screenshots on the right; otherwise the tab shows an unavailable notice and a button to the Steam/RAWG page). | ![Recomp](../docs/screenshots/store-recomp.png)<br>**Recomp store**: native port catalog with search, Linux filter and install. |
 | ![Cloud saves](../docs/screenshots/detail-saves.png)<br>**Saves**: GOG and Epic cloud sync, journal, local snapshots and Ludusavi backups. | |
 
 ## Build and run
@@ -83,12 +83,12 @@ counters printed after `--bench`).
 | Area | Highlights |
 | --- | --- |
 | **Libraries** | Local games and Epic Games, GOG and itch.io in one library. Installed Steam games are imported from local Steam libraries and stay launched by Steam. One entry per game with covers, notes, tags, status, favorite flag, playtime and statistics. Epic Games catalog filtering drops Unreal Engine and Fab asset packs (architecture, archviz, interior, kitbash, Quixel/Megascan, `UE_*` namespaces and the Fab content namespace). |
-| **Views** | Home with hero carousel and continue-playing rail, library in list or grid, My games by store (list or grid; the grid shows 9:16 portrait covers with title, metadata and actions revealed on hover), Steam store discovery and search plus the Recomp port catalog, downloads with the persistent provider transfer queue (pause/resume per entry, retry, priority), game detail with the Tauri page layout (hero, actions, save banner, tabs, overview aside with playtime, installations and HowLongToBeat) and the same ten tabs in the same order as Tauri: overview, media, screenshots, achievements, news, history, notes, launch (with saves and cloud saves inside), log, mods; My games paginates 24 games at a time and uses the Tauri action labels, Quark Wrapped. |
+| **Views** | Home with hero carousel and continue-playing rail, library in list or grid, My games by store (list or grid; the grid shows 9:16 portrait covers with title, metadata and actions revealed on hover), Steam store discovery and search plus the Recomp port catalog, downloads with the persistent provider transfer queue (pause/resume per entry, retry, priority), game detail with the Tauri page layout (hero, actions, save banner, tabs, overview aside with playtime, installations and HowLongToBeat) and the same ten tabs in the same order as Tauri: overview, media, screenshots, achievements, news, history, notes, launch (with saves and cloud saves inside), log, mods; My games lists every game at once (no pagination) and uses the Tauri action labels, Quark Wrapped. |
 | **Accounts and tools** | Connect and disconnect Epic Games, GOG and itch.io accounts from Settings, with the same local credentials format as before. Install, update, repair and uninstall Epic, GOG and itch.io games with a persistent single-download queue, language and DLC choices, cover backfill and the Epic overlay installer. Install the managed tools (gogdl, Ludusavi) from their official GitHub releases with SHA-256 verification. |
-| **Metadata and media** | Steam metadata, RAWG/IGDB identifiers, HowLongToBeat times, ProtonDB rating, store playtime, extension metadata providers, library recommendations, online artwork candidates and local illustration import, trailer links and screenshot gallery, Steam add-search with live preview, inline Steam/RAWG search and IGDB resolution in the edit modal. The customize modal opens on **Images** before **Metadata**, gives each slot a preview sized for its type (portrait 2:3 cover, 16:9 banner, contained square logo and icon) and searches candidates by type (All, Cover, Banner, Logo, Icon) while keeping the **Search automatically** button. |
+| **Metadata and media** | Steam metadata, RAWG/IGDB identifiers, HowLongToBeat times, ProtonDB rating, store playtime, extension metadata providers, library recommendations, online artwork candidates and local illustration import, in-app trailer player (GStreamer, quality capped at 1080p, logarithmic volume with memory; video on the left and screenshots on the right), screenshot gallery, Steam add-search with live preview, inline Steam/RAWG search and IGDB resolution in the edit modal. The customize modal opens on **Images** before **Metadata**, gives each slot a preview sized for its type (portrait 2:3 cover, 16:9 banner, contained square logo and icon) and searches candidates by type (All, Cover, Banner, Logo, Icon) while keeping the **Search automatically** button. |
 | **Saves and cloud** | Local Ludusavi backups and restore, GOG and Epic save detection, cloud sync with conflict choices (local, cloud, both), per-game cloud journal and local snapshots with restore, scheduled backups (saves and prefixes, kept copies, max age), Ludusavi backup export. |
 | **Maintenance** | Health check, system dependencies report, diagnostics export, orphan prefixes, shader caches, games to verify, duplicate entry merge, debug log, profile and migration export/import, user guide and what's new. |
-| **Achievements** | Local cache read from the core format and remote lists from Epic Games and GOG with cached icons, unlocked and locked rows, rarity and progress bars. |
+| **Achievements** | Local cache read from the core format and remote lists from Epic Games and GOG with cached icons, unlocked and locked rows sorted by unlock percentage (highest first, unlocked image for completed achievements), rarity and progress bars. |
 | **Screenshots** | Per-game gallery stored in `~/.local/share/quark/screenshots/<game>/`, capture of the current screen including the Quark window (Wayland tools when available, direct X11 capture otherwise), refresh, open or delete a capture, shutter sound, configurable screenshot shortcut active during a running game (global on X11 through a root-window grab, in-app only on Wayland). |
 | **Mods** | Installed mods kept by Quark (enable, disable, uninstall, modified files preserved), update check and one-click update, per-game mod source overrides, and a local catalog from Thunderstore, GameBanana and Nexus Mods (optional API key stored in the local settings). |
 | **Launch** | Native or Proton modes with a global default and a per-game override, Wine prefixes, GameMode, MangoHud with detailed per-game options (presets, position, font, opacity, toggles, FPS limit/colour and `MANGOHUD_CONFIG` preview), gamescope (size, frames, FSR, HDR, VRR), Wine sync backend, umu-launcher and GAMEID, launch arguments, wrapper, pre-launch script, per-game environment variables and DLL overrides (found DLLs, active overrides with native/builtin flags, custom names), installations switching, executable and prefix pickers. |
@@ -117,8 +117,9 @@ interrupted update leftovers cleaned), close-to-tray hiding, quit confirmation
 and the Tauri game page layout are implemented.
 The remaining differences from the old Tauri interface are limited to the
 platform: trailer playback uses GStreamer loaded at runtime when it is
-installed (the Media tab plays MP4/WebM/HLS in-app; without GStreamer, the tab
-shows an unavailable notice and a button to the Steam/RAWG page), the global screenshot shortcut on Wayland (on X11 the
+installed (the Media tab plays MP4/WebM/HLS in-app, HLS capped at 1080p, with
+a logarithmic volume slider that remembers its position; without GStreamer, the
+tab shows an unavailable notice and a button to the Steam/RAWG page), the global screenshot shortcut on Wayland (on X11 the
 configured shortcut is grabbed on the root window and works while another
 window has focus; on Wayland it works while Quark is focused; in both cases
 it captures only while a game is running), and custom CSS
@@ -135,11 +136,10 @@ modal, active DLL overrides with native/builtin flags and custom names, the
 periodic Steam import (removed Steam games stay ignored in automatic mode),
 Proton auto-update and the extension refresh now match Tauri. The detail tabs,
 their order and labels, the saves panel inside Launch, the Media tab trailer and
-screenshot grid, the screenshot gallery (24 per page) and the My games pagination
-(24 games) and actions match Tauri. The top bar Wine button opens Downloads
-scrolled to the Proton section instead of Tauri's Proton manager modal. The Deck
-menu's "Téléchargements" item opens the Downloads view (queue, sessions,
-Proton) instead of Tauri's transfers modal window. Configuration fields without a
+screenshot grid (video on the left, screenshots on the right), the screenshot
+gallery (24 per page), the Proton manager modal and the My games actions match
+Tauri. The Deck menu's "Téléchargements" item opens the Downloads view (queue,
+sessions, Proton) instead of Tauri's transfers modal window. Configuration fields without a
 Tauri interface (named launch profiles) stay preserved untouched. Clipboard
 shortcuts and Tab focus traversal in text fields are not implemented yet.
 Rounded window corners (12 px radius, on by default and hidden automatically
@@ -147,8 +147,8 @@ when the window is maximized or full screen) depend on the compositor: on
 Wayland the toplevel uses ARGB8888 buffers, on X11 the SHAPE extension masks
 the window; without a compositing manager the corners simply show the backdrop
 colour. The Wayland
-backend does not change cursor shapes, does not support fractional scaling or
-HiDPI scaling, and move/maximize requests depend on the compositor.
+backend does not support fractional scaling or HiDPI scaling, and move/maximize
+requests depend on the compositor.
 
 ### Performance and memory
 

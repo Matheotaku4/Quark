@@ -31,6 +31,32 @@ const MESSAGE_DURATION_CHANGED: u32 = 1 << 18;
 const PUMP_INTERVAL: Duration = Duration::from_millis(15);
 /// Délai maximal avant la première image (réseau lent ou flux mort).
 const LOAD_TIMEOUT: Duration = Duration::from_secs(25);
+/// Débit annoncé pour le choix de la variante HLS : la variante 1080p de
+/// Steam annonce 5,8 Mbit/s, une variante supérieure éventuelle est écartée.
+const HLS_CONNECTION_KBPS: u64 = 6_000;
+
+/// Courbe logarithmique du curseur de volume (même formule que Tauri) : la
+/// position (0 à 1) est une sensation d'écoute, pas une amplitude linéaire.
+/// 0 coupe le son, 1 correspond au gain maximal.
+pub fn volume_gain(position: f32) -> f32 {
+    let position = position.clamp(0.0, 1.0);
+    if position <= 0.0 {
+        0.0
+    } else {
+        10f32.powf((position - 1.0) * 2.0)
+    }
+}
+
+/// Position du curseur (0 à 1) pour un gain donné, inverse de `volume_gain`
+/// (utilisée par les tests de réversibilité de la courbe).
+#[cfg(test)]
+pub fn volume_position(gain: f32) -> f32 {
+    if gain <= 0.0 {
+        0.0
+    } else {
+        (1.0 + gain.log10() / 2.0).clamp(0.0, 1.0)
+    }
+}
 
 /// Disposition de `GstMapInfo` (GStreamer 1.x, stable depuis 1.0).
 #[repr(C)]
@@ -208,8 +234,8 @@ fn gst_api() -> Option<&'static GstApi> {
 /// Configuration des éléments créés par `playbin` : un seul fil de décodage
 /// libav (mémoire des images de référence divisée par le nombre de cœurs),
 /// files d'attente bornées à 2 Mo et tampon HLS limité à 4 s. Le flux adaptatif
-/// reste choisi en 360p (`connection-speed`), la vidéo étant de toute façon
-/// réduite à la taille de la fiche.
+/// est plafonné à 1080p (`connection-speed`), puis réduit à la taille de la
+/// fiche.
 unsafe extern "C" fn media_element_setup(
     _playbin: *mut c_void,
     element: *mut c_void,
@@ -609,13 +635,15 @@ impl Player {
                 f64::from(volume),
                 std::ptr::null::<c_void>(),
             );
-            // 1 300 kbit/s : le débit annoncé oriente le démultiplexeur HLS
-            // vers la variante 640×360 (mémoire de décodage et de tampon
-            // réduite) au lieu du 1080p.
+            // 6 000 kbit/s : le démultiplexeur HLS choisit la variante la
+            // plus haute sous ce débit, soit 1080p (5,8 Mbit/s chez Steam) ;
+            // une variante 1440p ou 4K éventuelle reste écartée. Sans cela,
+            // le débit est estimé sur les fragments et peut monter bien plus
+            // haut.
             (api.g_object_set)(
                 playbin,
                 c"connection-speed".as_ptr(),
-                1_300u64,
+                HLS_CONNECTION_KBPS,
                 std::ptr::null::<c_void>(),
             );
             (api.signal_connect_data)(
@@ -925,6 +953,34 @@ mod tests {
         assert!(!playable_source("http://evil.com/localhost"));
         assert!(!playable_source("javascript:alert(1)"));
         assert!(!playable_source(""));
+    }
+
+    #[test]
+    fn le_volume_suit_une_courbe_logarithmique() {
+        assert_eq!(volume_gain(0.0), 0.0);
+        assert!((volume_gain(1.0) - 1.0).abs() < 1e-6);
+        // Position 0,8 (défaut) : gain d'environ 0,4, comme Tauri.
+        assert!((volume_gain(0.8) - 0.3981).abs() < 1e-3);
+        // Chaque moitié de course divise le gain par dix, pas par deux.
+        assert!((volume_gain(0.5) - 0.1).abs() < 1e-6);
+        assert!(volume_gain(0.25) < volume_gain(0.5));
+        assert!(volume_gain(0.75) < volume_gain(0.9));
+        // La position du curseur retrouve le gain qui l'a produite.
+        for position in [0.0, 0.2, 0.5, 0.8, 1.0] {
+            let roundtrip = volume_position(volume_gain(position));
+            if position == 0.0 {
+                assert_eq!(roundtrip, 0.0);
+            } else {
+                assert!((roundtrip - position).abs() < 1e-5, "{position} -> {roundtrip}");
+            }
+        }
+        assert_eq!(volume_position(0.0), 0.0);
+        assert!(volume_position(-1.0) == 0.0);
+        assert_eq!(volume_gain(2.0), 1.0);
+        assert_eq!(volume_gain(-1.0), 0.0);
+        assert_eq!(volume_position(4.0), 1.0);
+        // Plafond 1080p pour les flux HLS.
+        assert_eq!(HLS_CONNECTION_KBPS, 6_000);
     }
 
     #[test]

@@ -39,11 +39,14 @@ const FILTER_POP_H: f32 = 12.0
     + FILTER_SWITCH_H
     + FILTER_RESET_H
     + 12.0;
-/// Menu `.qpick-menu` : bord 1 + padding 4 + cinq options de 31,4 px.
-const PICKER_OPT_H: f32 = 31.4;
-const PICKER_MENU_H: f32 = 2.0 + 8.0 + 5.0 * PICKER_OPT_H;
-/// Pied `.side-foot` : padding 8, boutons 30 px, bordure haute.
-const FOOTER_H: f32 = 46.0;
+/// Menu `.qpick-menu` agrandi : padding 6 + cinq options de 40 px, texte
+/// 14 px. La largeur s'adapte à la barre latérale (208 px au minimum).
+const PICKER_OPT_H: f32 = 40.0;
+const PICKER_MENU_PAD: f32 = 6.0;
+const PICKER_MENU_H: f32 = 2.0 + PICKER_MENU_PAD * 2.0 + 5.0 * PICKER_OPT_H;
+const PICKER_MENU_W: f32 = 232.0;
+/// Pied `.side-foot` : padding 9, boutons 36 px, bordure haute.
+const FOOTER_H: f32 = 54.0;
 /// Barre de sélection multiple : deux rangées compactes.
 const BATCH_H: f32 = 68.0;
 /// Au-delà de ce nombre de jeux filtrés, la liste est virtualisée comme Tauri.
@@ -181,9 +184,9 @@ fn picker_button(ui: &mut Ui, rect: Rect, label: &str, open: bool) {
     } else {
         Color::TRANSPARENT
     };
-    ui.canvas.fill_round_rect(rect, 8.0, theme.surface);
+    ui.canvas.fill_round_rect(rect, 9.0, theme.surface);
     if border.a > 0 {
-        ui.canvas.stroke_round_rect(rect, 8.0, 1.0, border);
+        ui.canvas.stroke_round_rect(rect, 9.0, 1.0, border);
     }
     let fg = if open || hovered {
         theme.text
@@ -191,25 +194,25 @@ fn picker_button(ui: &mut Ui, rect: Rect, label: &str, open: bool) {
         theme.text_dim
     };
     ui.text_ellipsis(
-        Rect::new(rect.x + 7.0, rect.y, (rect.w - 30.0).max(8.0), rect.h),
+        Rect::new(rect.x + 8.0, rect.y, (rect.w - 32.0).max(8.0), rect.h),
         0.0,
         label,
-        11.5,
-        Weight::Regular,
+        12.5,
+        Weight::Medium,
         fg,
     );
-    // Chevron dessiné à la main pour pouvoir le retourner (12 px).
-    let cx = rect.right() - 13.0;
+    // Chevron dessiné à la main pour pouvoir le retourner.
+    let cx = rect.right() - 14.0;
     let cy = rect.center_y();
     let arrow = if open {
-        [(cx - 4.0, cy + 2.0), (cx, cy - 2.2), (cx + 4.0, cy + 2.0)]
+        [(cx - 5.0, cy + 2.5), (cx, cy - 2.75), (cx + 5.0, cy + 2.5)]
     } else {
-        [(cx - 4.0, cy - 2.2), (cx, cy + 2.0), (cx + 4.0, cy - 2.2)]
+        [(cx - 5.0, cy - 2.75), (cx, cy + 2.5), (cx + 5.0, cy - 2.75)]
     };
     ui.canvas
-        .line(arrow[0].0, arrow[0].1, arrow[1].0, arrow[1].1, 1.6, theme.text_faint);
+        .line(arrow[0].0, arrow[0].1, arrow[1].0, arrow[1].1, 2.0, theme.text_faint);
     ui.canvas
-        .line(arrow[1].0, arrow[1].1, arrow[2].0, arrow[2].1, 1.6, theme.text_faint);
+        .line(arrow[1].0, arrow[1].1, arrow[2].0, arrow[2].1, 2.0, theme.text_faint);
 }
 
 /// Plage d'entrées visibles pour une liste virtualisée (même principe que
@@ -337,23 +340,25 @@ fn draw_split(ui: &mut Ui, app: &mut App, area: Rect) {
         FILTER_POP_H,
     );
 
-    // Géométrie du pied et de ses menus (ouverts vers le haut).
+    // Géométrie du pied et de ses menus (ouverts vers le haut). Les menus
+    // sont plus larges que les boutons pour rester lisibles.
     let footer = Rect::new(side.x, side.bottom() - FOOTER_H, side.w, FOOTER_H);
     let col_w = ((side.w - 12.0 - 36.0) * 0.5).max(36.0);
-    let sort_btn = Rect::new(side.x + 6.0, footer.y + 8.0, col_w, 30.0);
-    let add_btn = Rect::new(sort_btn.right() + 3.0, footer.y + 8.0, 30.0, 30.0);
-    let group_btn = Rect::new(add_btn.right() + 3.0, footer.y + 8.0, col_w, 30.0);
+    let sort_btn = Rect::new(side.x + 6.0, footer.y + 9.0, col_w, 36.0);
+    let add_btn = Rect::new(sort_btn.right() + 3.0, footer.y + 9.0, 36.0, 36.0);
+    let group_btn = Rect::new(add_btn.right() + 3.0, footer.y + 9.0, col_w, 36.0);
+    let menu_w = (side.w - 12.0).min(PICKER_MENU_W);
     let picker_menu_rect = |picker: LibPicker| match picker {
         LibPicker::Sort => Rect::new(
             sort_btn.x,
             sort_btn.y - 6.0 - PICKER_MENU_H,
-            sort_btn.w,
+            menu_w,
             PICKER_MENU_H,
         ),
         LibPicker::Group => Rect::new(
-            group_btn.x,
+            (group_btn.right() - menu_w).max(side.x + 6.0),
             group_btn.y - 6.0 - PICKER_MENU_H,
-            group_btn.w,
+            menu_w,
             PICKER_MENU_H,
         ),
     };
@@ -861,6 +866,7 @@ fn draw_split(ui: &mut Ui, app: &mut App, area: Rect) {
     // Enregistre le bouton pour le focus Deck et le curseur (le clic est géré
     // au-dessus, au moment de l'appui, comme Tauri).
     let _ = ui.click_region("library.pick.sort", sort_btn);
+    ui.tooltip("library.pick.sort", sort_btn, sort_label);
 
     let add_hovered = ui.hovered(add_btn);
     if add_hovered {
@@ -893,6 +899,7 @@ fn draw_split(ui: &mut Ui, app: &mut App, area: Rect) {
     let group_label = lib_group_label(app.library.settings.group_by);
     picker_button(ui, group_btn, &group_label, open_group);
     let _ = ui.click_region("library.pick.group", group_btn);
+    ui.tooltip("library.pick.group", group_btn, &group_label);
 
     // Menu du picker ouvert, au-dessus du bouton (`.qpick-menu`).
     if let Some(picker) = app.lib_picker {
@@ -912,9 +919,9 @@ fn draw_split(ui: &mut Ui, app: &mut App, area: Rect) {
         let current_index = app.lib_picker_current(picker);
         let option_rect = |index: usize| {
             Rect::new(
-                menu.x + 5.0,
-                menu.y + 5.0 + index as f32 * PICKER_OPT_H,
-                menu.w - 10.0,
+                menu.x + PICKER_MENU_PAD,
+                menu.y + PICKER_MENU_PAD + index as f32 * PICKER_OPT_H,
+                menu.w - PICKER_MENU_PAD * 2.0,
                 PICKER_OPT_H,
             )
         };
@@ -935,9 +942,9 @@ fn draw_split(ui: &mut Ui, app: &mut App, area: Rect) {
                 14.0,
                 Color::rgba(0, 0, 0, 120),
             );
-            ui.canvas.fill_round_rect(menu, 10.0, theme.surface);
+            ui.canvas.fill_round_rect(menu, 12.0, theme.surface);
             ui.canvas
-                .stroke_round_rect(menu.inset(0.5), 10.0, 1.0, theme.border);
+                .stroke_round_rect(menu.inset(0.5), 12.0, 1.0, theme.border);
             for (index, (_, label)) in options.iter().enumerate() {
                 let opt_rect = option_rect(index);
                 let selected = index == current_index;
@@ -945,7 +952,7 @@ fn draw_split(ui: &mut Ui, app: &mut App, area: Rect) {
                 let hovered = ui.hovered(opt_rect) || hot;
                 if hovered {
                     ui.canvas
-                        .fill_round_rect(opt_rect, 6.0, theme.surface_hover);
+                        .fill_round_rect(opt_rect, 8.0, theme.surface_hover);
                 }
                 let fg = if selected || hovered {
                     theme.text
@@ -954,25 +961,29 @@ fn draw_split(ui: &mut Ui, app: &mut App, area: Rect) {
                 };
                 ui.text_ellipsis(
                     Rect::new(
-                        opt_rect.x + 8.0,
+                        opt_rect.x + 12.0,
                         opt_rect.y,
-                        (opt_rect.w - 8.0 - 24.0).max(8.0),
+                        (opt_rect.w - 12.0 - 34.0).max(8.0),
                         opt_rect.h,
                     ),
                     0.0,
                     label,
-                    12.0,
-                    Weight::Regular,
+                    14.0,
+                    if selected {
+                        Weight::Medium
+                    } else {
+                        Weight::Regular
+                    },
                     fg,
                 );
                 if selected {
                     icon(
                         ui,
                         Rect::new(
-                            opt_rect.right() - 8.0 - 13.0,
-                            opt_rect.center_y() - 6.5,
-                            13.0,
-                            13.0,
+                            opt_rect.right() - 12.0 - 16.0,
+                            opt_rect.center_y() - 8.0,
+                            16.0,
+                            16.0,
                         ),
                         Icon::Check,
                         theme.accent,

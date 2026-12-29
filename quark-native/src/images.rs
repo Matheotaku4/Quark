@@ -964,7 +964,15 @@ impl Images {
     }
 
     fn evict(&mut self) {
-        self.evict_to(max_decoded_bytes(), None);
+        // Les images décodées entières (logos, icônes, aperçus) utilisées
+        // pendant l'image en cours ne sont jamais évincées : sinon, dès que
+        // leur total dépasse le budget, elles sont retirées puis redécodées
+        // en boucle à l'image suivante (clignotement et processeur à 30 %).
+        // Comme pour les couches rasterisées, si elles dépassent à elles
+        // seules le budget, on s'arrête et elles deviennent évincibles dès
+        // qu'elles quittent l'écran.
+        let protect_after = Some(self.frame_tick_start);
+        self.evict_to(max_decoded_bytes(), protect_after);
     }
 
     /// Évince les couches les moins récemment utilisées. `keep` protège la
@@ -1676,6 +1684,45 @@ mod tests {
             Some(Entry::Ready { .. })
         ));
         assert_eq!(images.decoded_bytes, one);
+    }
+
+    #[test]
+    fn les_images_affichees_ne_sont_pas_evincees_en_boucle() {
+        let mut images = Images::new(None);
+        let pixel = Arc::new(Pixmap::new(2, 2).unwrap());
+        let size = 5 * 1024 * 1024;
+        for index in 0..2u64 {
+            images.local_cache.insert(
+                format!("/tmp/logo-{index}.png"),
+                LocalEntry {
+                    pixmap: Some(pixel.clone()),
+                    bytes: size,
+                    used: index + 1,
+                },
+            );
+        }
+        images.decoded_bytes = size * 2;
+        // Trame courante : les deux logos viennent d'être utilisés, ils
+        // dépassent le budget mais restent affichés sans être évincés.
+        images.tick = 10;
+        images.begin_frame();
+        let first = images.next_tick();
+        images.local_cache.get_mut("/tmp/logo-0.png").unwrap().used = first;
+        let second = images.next_tick();
+        images.local_cache.get_mut("/tmp/logo-1.png").unwrap().used = second;
+        images.evict();
+        assert!(images.local_cache.contains_key("/tmp/logo-0.png"));
+        assert!(images.local_cache.contains_key("/tmp/logo-1.png"));
+        assert_eq!(images.decoded_bytes, size * 2);
+        // Trame suivante : seul le premier logo est encore visible (utilisé
+        // après le début de trame), l'autre quitte le cache.
+        images.begin_frame();
+        let visible = images.next_tick();
+        images.local_cache.get_mut("/tmp/logo-0.png").unwrap().used = visible;
+        images.evict();
+        assert!(images.local_cache.contains_key("/tmp/logo-0.png"));
+        assert!(!images.local_cache.contains_key("/tmp/logo-1.png"));
+        assert_eq!(images.decoded_bytes, size);
     }
 
     #[test]

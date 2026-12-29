@@ -564,13 +564,17 @@ impl App {
     }
 
     /// Demande les couvertures manquantes des jeux de boutique visibles
-    /// (page courante seulement, comme la file Tauri).
-    pub fn ensure_mygames_covers(&mut self, visible: &[ProviderGame]) {
+    /// (`order` : indices dans `provider_library.games`, tous les jeux de la
+    /// vue étant affichés). Seize demandes au plus par passage.
+    pub fn ensure_mygames_covers(&mut self, order: &[usize]) {
         if self.demo || self.provider_covers_busy {
             return;
         }
         let mut records = Vec::new();
-        for record in visible {
+        for &index in order {
+            let Some(record) = self.library.provider_library.games.get(index) else {
+                continue;
+            };
             if record.key.provider == Provider::Steam {
                 continue;
             }

@@ -4,8 +4,8 @@
 
 use super::{push_clip_round, restore_clip, tracked_measure, tracked_text};
 use crate::app::{
-    App, ConfirmAction, ConfirmState, MYGAMES_PAGE, Modal, MyGamesFilter, MyGamesSort, SettingsTab,
-    View, format_bytes, provider_cover_source,
+    App, ConfirmAction, ConfirmState, Modal, MyGamesFilter, MyGamesSort, SettingsTab, View,
+    format_bytes, provider_cover_source,
 };
 use crate::extra_providers;
 use crate::gfx::{Color, Rect};
@@ -23,7 +23,6 @@ const ROW_H: f32 = 74.0;
 const ROW_H_WITH_TRANSFER: f32 = 96.0;
 const ROW_GAP: f32 = 6.0;
 const GRID_GAP: f32 = 18.0;
-const MORE_H: f32 = 50.0;
 
 enum RowAction {
     Play(String),
@@ -355,7 +354,6 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
     );
     if response.changed {
         app.scroll_mygames = 0.0;
-        app.mygames_shown = MYGAMES_PAGE;
     }
 
     let mut cx = chips_x;
@@ -392,7 +390,6 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
                 app.mygames_providers ^= *bit;
             }
             app.scroll_mygames = 0.0;
-            app.mygames_shown = MYGAMES_PAGE;
         }
         cx += chip_w + 4.0;
     }
@@ -417,7 +414,6 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
             _ => MyGamesFilter::All,
         };
         app.scroll_mygames = 0.0;
-        app.mygames_shown = MYGAMES_PAGE;
     }
 
     let sort_options = vec![
@@ -437,7 +433,6 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
             _ => MyGamesSort::Title,
         };
         app.scroll_mygames = 0.0;
-        app.mygames_shown = MYGAMES_PAGE;
     }
 
     let list_mode = app.library.settings.my_games_list;
@@ -453,31 +448,23 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
         app.library.settings.my_games_list = value;
         app.mark_dirty();
         app.scroll_mygames = 0.0;
-        app.mygames_shown = MYGAMES_PAGE;
     }
     let reload_id = "mygames.reload";
     if ui.icon_button(reload_id, reload_rect, Icon::Refresh, tr("pv.reload")) {
         sync_clicked = true;
         app.scroll_mygames = 0.0;
-        app.mygames_shown = MYGAMES_PAGE;
     }
 
     // -----------------------------------------------------------------------
     // Filtres, tri et décompte
     // -----------------------------------------------------------------------
-    // Liste filtrée et triée mémorisée par l'application : seuls les jeux de
-    // la page visible sont clonés ici (24 par défaut au lieu des 793 jeux).
+    // Liste filtrée et triée mémorisée par l'application ; tous les jeux sont
+    // affichés d'un seul tenant (plus de pages), seules les lignes visibles
+    // sont dessinées.
     let order = app.mygames_order();
     let total = order.len();
-    let shown = app.mygames_shown.min(total);
-    let visible: Vec<ProviderGame> = order[..shown]
-        .iter()
-        .filter_map(|&index| app.library.provider_library.games.get(index))
-        .cloned()
-        .collect();
-    let has_more = total > shown;
-    if !visible.is_empty() {
-        app.ensure_mygames_covers(&visible);
+    if total > 0 {
+        app.ensure_mygames_covers(&order);
     }
 
     let count_y = tool_y + tool_h + 10.0;
@@ -498,7 +485,7 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
     );
 
     let mut action: Option<RowAction> = None;
-    if visible.is_empty() {
+    if total == 0 {
         let message = if all_games_empty {
             tr("pv.empty")
         } else {
@@ -513,15 +500,14 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
             theme.text_faint,
         );
     } else if list_mode {
-        let states: Vec<RecordState> = visible.iter().map(|record| record_state(app, record)).collect();
-        let heights: Vec<f32> = states
-            .iter()
-            .map(|state| row_height(state.transfer.is_some()))
-            .collect();
-        let n = visible.len();
-        let rows_h: f32 = heights.iter().sum::<f32>()
-            + (n.saturating_sub(1)) as f32 * ROW_GAP;
-        let content_h = rows_h + if has_more { ROW_GAP + MORE_H } else { 0.0 } + 8.0;
+        let mut rows_h = 0.0;
+        for (position, &record_index) in order.iter().enumerate() {
+            if position > 0 {
+                rows_h += ROW_GAP;
+            }
+            rows_h += row_height(record_transfer_active(app, record_index));
+        }
+        let content_h = rows_h + 8.0;
         let top_scrolled = ui.begin_scroll(
             "mygames.list",
             results_rect,
@@ -529,24 +515,20 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
             &mut app.scroll_mygames,
         );
         let mut row_y = top_scrolled;
-        for (index, record) in visible.iter().enumerate() {
-            let row_h = heights[index];
+        for &record_index in &order {
+            let Some(record) = app.library.provider_library.games.get(record_index) else {
+                continue;
+            };
+            let row_h = row_height(record_transfer_active(app, record_index));
             let rect = Rect::new(x, row_y, width, row_h);
             if row_y + row_h >= results_rect.y - 4.0 && row_y <= results_rect.bottom() + 4.0 {
+                let state = record_state(app, record);
                 let source = provider_cover_source(&app.library, record);
-                if let Some(found) =
-                    draw_row(ui, rect, record, source.as_deref(), &states[index])
-                {
+                if let Some(found) = draw_row(ui, rect, record, source.as_deref(), &state) {
                     action = Some(found);
                 }
             }
             row_y += row_h + ROW_GAP;
-        }
-        if has_more {
-            let more_rect = Rect::new(x, top_scrolled + rows_h + ROW_GAP, width, MORE_H);
-            if draw_more_button(ui, more_rect, tr("pv.more")) {
-                app.mygames_shown += MYGAMES_PAGE;
-            }
         }
         ui.end_scroll(results_rect, content_h, app.scroll_mygames);
     } else {
@@ -556,18 +538,16 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
         let cols = grid_cols(width, 200.0, GRID_GAP);
         let tile_w = grid_tile_w(width, cols, GRID_GAP);
         let art_h = tile_w * 1.5;
-        let states: Vec<RecordState> = visible.iter().map(|record| record_state(app, record)).collect();
-        let n = visible.len();
-        let rows = n.div_ceil(cols);
+        let rows = total.div_ceil(cols);
         let grid_h = rows as f32 * art_h + rows.saturating_sub(1) as f32 * GRID_GAP;
-        let content_h = grid_h + if has_more { GRID_GAP + MORE_H } else { 0.0 } + 8.0;
+        let content_h = grid_h + 8.0;
         let top_scrolled = ui.begin_scroll(
             "mygames.grid",
             results_rect,
             content_h,
             &mut app.scroll_mygames,
         );
-        for (index, record) in visible.iter().enumerate() {
+        for (index, &record_index) in order.iter().enumerate() {
             let row = index / cols;
             let col = index % cols;
             let rect = Rect::new(
@@ -579,21 +559,13 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
             if rect.y + rect.h < results_rect.y - 4.0 || rect.y > results_rect.bottom() + 4.0 {
                 continue;
             }
+            let Some(record) = app.library.provider_library.games.get(record_index) else {
+                continue;
+            };
+            let state = record_state(app, record);
             let source = provider_cover_source(&app.library, record);
-            if let Some(found) = draw_card(
-                ui,
-                rect,
-                record,
-                source.as_deref(),
-                &states[index],
-            ) {
+            if let Some(found) = draw_card(ui, rect, record, source.as_deref(), &state) {
                 action = Some(found);
-            }
-        }
-        if has_more {
-            let more_rect = Rect::new(x, top_scrolled + grid_h + GRID_GAP, width, MORE_H);
-            if draw_more_button(ui, more_rect, tr("pv.more")) {
-                app.mygames_shown += MYGAMES_PAGE;
             }
         }
         ui.end_scroll(results_rect, content_h, app.scroll_mygames);
@@ -604,7 +576,6 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
     }
     if sync_clicked {
         app.scroll_mygames = 0.0;
-        app.mygames_shown = MYGAMES_PAGE;
         app.sync_all_providers();
     }
     if updates_clicked {
@@ -705,6 +676,20 @@ fn record_transfer(app: &App, record: &ProviderGame) -> Option<Transfer> {
             eta: progress.eta.clone(),
             written: progress.written,
             total: progress.total,
+        })
+}
+
+/// Vrai si ce jeu a un transfert en cours (sa ligne est plus haute). Version
+/// légère de `record_transfer`, sans clone, pour mesurer la liste complète.
+fn record_transfer_active(app: &App, index: usize) -> bool {
+    app.library
+        .provider_library
+        .games
+        .get(index)
+        .is_some_and(|record| {
+            app.provider_progress
+                .get(&extra_providers::install_job_key(&record.key))
+                .is_some_and(|progress| progress.state == "installing")
         })
 }
 
@@ -1308,31 +1293,6 @@ fn action_from_kind(kind: &ActionKind, record: &ProviderGame) -> RowAction {
         ActionKind::Repair(key) => RowAction::Repair(key.clone()),
         ActionKind::Uninstall(key) => RowAction::Uninstall(key.clone()),
     }
-}
-
-/// Bouton « Charger plus » pleine largeur (`.pvmore` Tauri).
-fn draw_more_button(ui: &mut Ui, rect: Rect, label: &str) -> bool {
-    let theme = ui.theme.clone();
-    let hovered = ui.hovered(rect);
-    ui.canvas.fill_round_rect(rect, 12.0, theme.surface);
-    ui.canvas.stroke_round_rect(
-        rect.inset(0.5),
-        12.0,
-        1.0,
-        if hovered { theme.accent } else { theme.border },
-    );
-    ui.text_mid(
-        rect,
-        label,
-        13.0,
-        Weight::Regular,
-        if hovered {
-            theme.text
-        } else {
-            theme.text_faint
-        },
-    );
-    ui.click_region("mygames.more", rect)
 }
 
 fn button_icon_width(ui: &Ui, label: &str, style: ButtonStyle) -> f32 {

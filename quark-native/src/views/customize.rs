@@ -949,6 +949,14 @@ fn draw_candidates(
     }
     let (cols, cell_w, cell_h, _) = candidate_grid(visible.len(), w);
     const IMG_H: f32 = 170.0;
+    // Seules les cartes proches de la zone visible sont dessinées et
+    // décodées : sans cela, une liste « Toutes » de plusieurs dizaines de
+    // logos et d'icônes demande chaque image à chaque image d'interface et
+    // dépasse le budget du cache (clignotement, processeur en continu).
+    let clip = ui.canvas.clip();
+    let preload = cell_h;
+    let visible_top = clip.y - preload;
+    let visible_bottom = clip.bottom() + preload;
     let mut chosen: Option<(String, String)> = None;
     for (index, item) in visible.iter().enumerate() {
         let col = index % cols;
@@ -959,6 +967,9 @@ fn draw_candidates(
             cell_w,
             cell_h,
         );
+        if cell.y + cell.h < visible_top || cell.y > visible_bottom {
+            continue;
+        }
         let id = format!("cust.cand.{index}");
         let hovered = ui.hovered(cell);
         ui.canvas.fill_round_rect(cell, 9.0, theme.surface);
