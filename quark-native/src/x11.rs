@@ -288,6 +288,13 @@ pub struct X11Window {
     minimized: bool,
     fullscreen: bool,
     fullscreen_saved: Option<(i16, i16, u16, u16)>,
+    /// Plein écran demandé par le gestionnaire de fenêtres (`_NET_WM_STATE`
+    /// contient FULLSCREEN), par exemple un raccourci du bureau. Mis à jour
+    /// par PropertyNotify, comme `maximized`.
+    wm_fullscreen: bool,
+    /// Fenêtre agrandie par le gestionnaire de fenêtres (`_NET_WM_STATE`
+    /// contient MAXIMIZED_HORZ et MAXIMIZED_VERT). Mis à jour par PropertyNotify.
+    maximized: bool,
     focused: bool,
     shortcut_grab: Option<(u8, u16)>,
     shortcut_pressed: bool,
@@ -536,7 +543,7 @@ impl X11Window {
             .ok()
             .and_then(|cookie| cookie.reply().ok())
             .is_some_and(|reply| reply.present);
-        Ok(Self {
+        let mut state = Self {
             conn,
             window,
             root,
@@ -570,6 +577,8 @@ impl X11Window {
             minimized: false,
             fullscreen: false,
             fullscreen_saved: None,
+            wm_fullscreen: false,
+            maximized: false,
             focused: !has_wm,
             shortcut_grab: None,
             shortcut_pressed: false,
@@ -579,7 +588,10 @@ impl X11Window {
             has_shape,
             rounded_radius: 0,
             close_requested: false,
-        })
+        };
+        state.maximized = state.query_maximized();
+        state.wm_fullscreen = state.query_fullscreen();
+        Ok(state)
     }
 
     /// Active ou retire les coins arrondis de la fenêtre via l'extension
@@ -808,7 +820,7 @@ impl X11Window {
             return cursor;
         };
         // La requête d'état n'est faite que dans la marge de 6 px.
-        if self.has_wm && self.is_maximized() {
+        if self.has_wm && self.maximized {
             return cursor;
         }
         edge.cursor()
@@ -916,6 +928,12 @@ impl X11Window {
     }
 
     pub fn is_fullscreen(&self) -> bool {
+        self.fullscreen || self.wm_fullscreen
+    }
+
+    /// Plein écran demandé par l'application (mode Deck), par opposition à un
+    /// plein écran imposé par le gestionnaire de fenêtres.
+    pub fn fullscreen_requested(&self) -> bool {
         self.fullscreen
     }
 
@@ -1087,7 +1105,7 @@ impl X11Window {
             let _ = self.conn.flush();
             return;
         }
-        let maximized = self.is_maximized();
+        let maximized = self.query_maximized();
         let action = if maximized { 0u32 } else { 1u32 };
         let event = ClientMessageEvent::new(
             32,
@@ -1110,7 +1128,12 @@ impl X11Window {
         let _ = self.conn.flush();
     }
 
-    fn is_maximized(&self) -> bool {
+    /// Interroge le serveur X : `_NET_WM_STATE` contient-il les deux drapeaux
+    /// d'agrandissement ? (Une requête, réservée aux changements d'état.)
+    fn query_maximized(&self) -> bool {
+        if !self.has_wm {
+            return false;
+        }
         let Some(values) = get_prop_u32(
             &self.conn,
             self.window,
@@ -1121,6 +1144,27 @@ impl X11Window {
             return false;
         };
         values.contains(&self.net_wm_state_max_h) && values.contains(&self.net_wm_state_max_v)
+    }
+
+    /// Interroge le serveur X : `_NET_WM_STATE` contient-il FULLSCREEN ?
+    fn query_fullscreen(&self) -> bool {
+        if !self.has_wm {
+            return false;
+        }
+        get_prop_u32(
+            &self.conn,
+            self.window,
+            self.net_wm_state,
+            AtomEnum::ATOM.into(),
+            64,
+        )
+        .is_some_and(|values| values.contains(&self.net_wm_state_fs))
+    }
+
+    /// Vrai si la fenêtre est agrandie (maximisée par le gestionnaire de
+    /// fenêtres) : les coins arrondis disparaissent alors.
+    pub fn is_maximized(&self) -> bool {
+        self.maximized
     }
 
     fn start_resize(&mut self, edge: Edge, root_x: i32, root_y: i32) {
@@ -1307,7 +1351,7 @@ impl X11Window {
                             None
                         } else {
                             edge_at(x, y, f32::from(self.width), f32::from(self.height))
-                                .filter(|_| !(self.has_wm && self.is_maximized()))
+                                .filter(|_| !(self.has_wm && self.maximized))
                         };
                         if let Some(edge) = edge {
                             self.start_resize(edge, i32::from(ev.root_x), i32::from(ev.root_y));
@@ -1417,6 +1461,19 @@ impl X11Window {
             Event::DestroyNotify(_) => {
                 self.close_requested = true;
                 false
+            }
+            Event::PropertyNotify(ev) => {
+                if ev.window == self.window && ev.atom == self.net_wm_state {
+                    let maximized = self.query_maximized();
+                    let fullscreen = self.query_fullscreen();
+                    let changed =
+                        maximized != self.maximized || fullscreen != self.wm_fullscreen;
+                    self.maximized = maximized;
+                    self.wm_fullscreen = fullscreen;
+                    changed
+                } else {
+                    false
+                }
             }
             _ => false,
         }

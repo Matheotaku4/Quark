@@ -38,7 +38,7 @@ into the ignored `artifacts/steam/` folder and passes it to the app through
 | ![Store](../docs/screenshots/store.png)<br>**Store**: deals, trends and in-app Steam search; a result opens its Steam page in the browser. | ![Settings](../docs/screenshots/settings.png)<br>**Settings**: theme gallery, language, start page and display options, including the optional rounded window corners. |
 | ![Stores and tools](../docs/screenshots/stores.png)<br>**Stores and tools**: connect Epic Games, GOG and itch.io, install managed tools. | ![Provider login](../docs/screenshots/provider-login.png)<br>**Provider login**: authorization code form for Epic Games. |
 | ![Command palette](../docs/screenshots/palette.png)<br>**Command palette** (`Ctrl+K`): jump to a view, a setting or a game. | ![Extensions](../docs/screenshots/extensions.png)<br>**Extensions**: add HTTPS manifests, refresh sources and toggle sites. |
-| ![Media](../docs/screenshots/detail-media.png)<br>**Media**: trailers (MP4/WebM in the system video player, others on their Steam/RAWG page) and screenshot gallery. | ![Recomp](../docs/screenshots/store-recomp.png)<br>**Recomp store**: native port catalog with search, Linux filter and install. |
+| ![Media](../docs/screenshots/detail-media.png)<br>**Media**: trailers played in-app (MP4/WebM/HLS via GStreamer when available; otherwise the tab shows an unavailable notice and a button to the Steam/RAWG page) and screenshot gallery. | ![Recomp](../docs/screenshots/store-recomp.png)<br>**Recomp store**: native port catalog with search, Linux filter and install. |
 | ![Cloud saves](../docs/screenshots/detail-saves.png)<br>**Saves**: GOG and Epic cloud sync, journal, local snapshots and Ludusavi backups. | |
 
 ## Build and run
@@ -93,7 +93,7 @@ counters printed after `--bench`).
 | **Mods** | Installed mods kept by Quark (enable, disable, uninstall, modified files preserved), update check and one-click update, per-game mod source overrides, and a local catalog from Thunderstore, GameBanana and Nexus Mods (optional API key stored in the local settings). |
 | **Launch** | Native or Proton modes with a global default and a per-game override, Wine prefixes, GameMode, MangoHud with detailed per-game options (presets, position, font, opacity, toggles, FPS limit/colour and `MANGOHUD_CONFIG` preview), gamescope (size, frames, FSR, HDR, VRR), Wine sync backend, umu-launcher and GAMEID, launch arguments, wrapper, pre-launch script, per-game environment variables and DLL overrides (found DLLs, active overrides with native/builtin flags, custom names), installations switching, executable and prefix pickers. |
 | **Game management** | Add, edit, remove games, executable verification, playtime sessions, favorites, sorting and filters. |
-| **Settings** | 13 themes, six languages (de, en, es, fr, pt, ru), optional rounded window corners (off by default; Wayland ARGB buffers and X11 SHAPE extension, subject to compositor support), start page and carousel, autostart (XDG `.desktop`, starts with `--tray`), desktop notifications (`notify-send`), custom CSS colour variables (`:root`/`html`/`body` hex colours), Deck/console/tray/Proton/update toggles, periodic Steam import, Proton auto-update and extension refresh at startup, notification-area icon (StatusNotifierItem over D-Bus: open, recent games, quit; closing hides in the tray when active; a running game or installer without tray asks quit confirmation), startup tasks (identifier resolution, artwork backfill, health check banner), screenshot key, debug log viewer, profile and migration export/import, default launch values, in-game FPS and notification settings, illustrations keys (SteamGridDB, RAWG, IGDB), scheduled backups, snapshot retention, Ludusavi restore/export, store tools, overlay, credentials test, search extensions (HTTPS manifests, local file import, refresh, site toggles, site test), statistics with heatmap, disk usage, maintenance and duplicates, health, system dependencies, about, update check at startup when the automatic-update setting is on, and in-app update install. |
+| **Settings** | 13 themes, six languages (de, en, es, fr, pt, ru), rounded window corners (on by default, hidden when maximized or full screen; Wayland ARGB buffers and X11 SHAPE extension, subject to compositor support), start page and carousel, autostart (XDG `.desktop`, starts with `--tray`), desktop notifications (`notify-send`), custom CSS colour variables (`:root`/`html`/`body` hex colours), Deck/console/tray/Proton/update toggles, periodic Steam import, Proton auto-update and extension refresh at startup, notification-area icon (StatusNotifierItem over D-Bus: open, recent games, quit; closing hides in the tray when active; a running game or installer without tray asks quit confirmation), startup tasks (identifier resolution, artwork backfill, health check banner), screenshot key, debug log viewer, profile and migration export/import, default launch values, in-game FPS and notification settings, illustrations keys (SteamGridDB, RAWG, IGDB), scheduled backups, snapshot retention, Ludusavi restore/export, store tools, overlay, credentials test, search extensions (HTTPS manifests, local file import, refresh, site toggles, site test), statistics with heatmap, disk usage, maintenance and duplicates, health, system dependencies, about, update check at startup when the automatic-update setting is on, and in-app update install. |
 | **Interface** | Custom-drawn window with client-side decorations, draggable top bar, resize (minimum 1024x680), minimize/maximize/close, Wayland backend with automatic X11 fallback, single instance (a second launch restores the existing window, socket `~/.config/quark/quark.sock`), `Ctrl+K` command palette, keyboard shortcuts (arrows, Enter, Escape, Ctrl+1..6, Ctrl+F, Ctrl+N, F5, configurable screenshot shortcut), full text-field editing (word-wise `Ctrl+Backspace`/`Ctrl+Delete`, `Ctrl+Left`/`Ctrl+Right`, selection with `Ctrl+Shift+Left/Right/Home/End/Up/Down`, `Ctrl+A`, typing replaces the selection, single-line and multi-line highlighting; no clipboard yet), native file and folder dialogs through KDE `kdialog` when installed like the Tauri version (fallback `zenity`, then the built-in picker), mouse navigation, gamepad navigation (joystick API `/dev/input/js*`), Deck mode, Big Picture console view with on-screen keyboard, toasts, demo mode. |
 | **Rendering** | Software renderer with AVX2/SWAR fast paths (solid spans, opaque and translucent layer blends, horizontal gradients), cached display-size artwork layers and spinner sprites, signed-distance lines and rings that avoid full-frame masks, and glyph coverage tables; lazy font loading, image cache caps (900 px source, 6 MiB decoded, 10 MiB rendered layers) with shrink on idle or high RSS. |
 | **Privacy** | Credentials stay local, no telemetry. |
@@ -116,9 +116,9 @@ installs reset, legacy screenshot folders migrated to the stable game id,
 interrupted update leftovers cleaned), close-to-tray hiding, quit confirmation
 and the Tauri game page layout are implemented.
 The remaining differences from the old Tauri interface are limited to the
-platform: integrated HLS trailer playback (the native app opens direct
-MP4/WebM trailers in the system video player and other trailers on their
-Steam/RAWG page), the global screenshot shortcut on Wayland (on X11 the
+platform: trailer playback uses GStreamer loaded at runtime when it is
+installed (the Media tab plays MP4/WebM/HLS in-app; without GStreamer, the tab
+shows an unavailable notice and a button to the Steam/RAWG page), the global screenshot shortcut on Wayland (on X11 the
 configured shortcut is grabbed on the root window and works while another
 window has focus; on Wayland it works while Quark is focused; in both cases
 it captures only while a game is running), and custom CSS
@@ -142,9 +142,11 @@ menu's "Téléchargements" item opens the Downloads view (queue, sessions,
 Proton) instead of Tauri's transfers modal window. Configuration fields without a
 Tauri interface (named launch profiles) stay preserved untouched. Clipboard
 shortcuts and Tab focus traversal in text fields are not implemented yet.
-Rounded window corners depend on the compositor: on Wayland the toplevel uses
-ARGB8888 buffers, on X11 the SHAPE extension masks the window; without a
-compositing manager the corners simply show the backdrop colour. The Wayland
+Rounded window corners (12 px radius, on by default and hidden automatically
+when the window is maximized or full screen) depend on the compositor: on
+Wayland the toplevel uses ARGB8888 buffers, on X11 the SHAPE extension masks
+the window; without a compositing manager the corners simply show the backdrop
+colour. The Wayland
 backend does not change cursor shapes, does not support fractional scaling or
 HiDPI scaling, and move/maximize requests depend on the compositor.
 
@@ -248,6 +250,7 @@ decorations. X11 stays available with `--x11` or `QUARK_BACKEND=x11`.
 | --- | --- |
 | `src/main.rs` | CLI, windowed loop (`poll` + `eventfd`), offscreen render and bench modes. |
 | `src/bench.rs`, `src/prof.rs` | `--bench` scenarios, RSS and cache measurement; `QUARK_PROFILE=1` renderer counters. |
+| `src/media.rs` | In-app trailer player: GStreamer loaded at runtime (`dlopen`), playbin with RGBA appsink, non-blocking frame pump, MP4/WebM/HLS, pause, seek and volume. |
 | `src/window.rs` | Backend choice and `Window` wrapper (X11 or Wayland), rounded corners, full screen, focus and global screenshot shortcut hooks. |
 | `src/wayland.rs` | Wayland connection, xdg-shell window, shared-memory buffers (ARGB when rounded corners are on), pointer, XKB keyboard, runtime FFI to `libxkbcommon`, xdg-toplevel full screen. |
 | `src/x11.rs` | X11 window, SHAPE rounded corners, pointer, keymap and window management, EWMH full screen, focus tracking and root-window shortcut grab. |

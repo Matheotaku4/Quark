@@ -19,6 +19,7 @@ pub enum Icon {
     Settings,
     Search,
     Play,
+    Pause,
     Stop,
     Star,
     StarOutline,
@@ -78,6 +79,7 @@ fn body(icon: Icon) -> &'static str {
         Icon::Search => r#"<path d="m21 21-4.34-4.34" /> <circle cx="11" cy="11" r="8" />"#,
         // play (Tauri : play)
         Icon::Play => r#"<path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z" />"#,
+        Icon::Pause => r#"<rect x="14" y="4" width="4" height="16" rx="1" /> <rect x="6" y="4" width="4" height="16" rx="1" />"#,
         // square (Tauri : stop / max)
         Icon::Stop | Icon::Square => r#"<rect width="18" height="18" x="3" y="3" rx="2" />"#,
         // star (Tauri : star)
@@ -785,6 +787,7 @@ mod tests {
         Icon::Settings,
         Icon::Search,
         Icon::Play,
+        Icon::Pause,
         Icon::Stop,
         Icon::Star,
         Icon::StarOutline,

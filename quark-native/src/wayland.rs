@@ -329,6 +329,8 @@ struct WlState {
     width: u16,
     height: u16,
     maximized: bool,
+    /// Fenêtre calée sur un bord (moitié d'écran) par le compositeur.
+    tiled: bool,
     fullscreen: bool,
     close: bool,
     focus_lost: bool,
@@ -385,6 +387,7 @@ impl WlState {
             width: INITIAL_WIDTH,
             height: INITIAL_HEIGHT,
             maximized: false,
+            tiled: false,
             fullscreen: false,
             close: false,
             focus_lost: false,
@@ -776,16 +779,23 @@ impl Dispatch<xdg_toplevel::XdgToplevel, ()> for WlState {
                     state.height = height.clamp(i32::from(MIN_HEIGHT), 7680) as u16;
                 }
                 let mut maximized = false;
+                let mut tiled = false;
                 let mut fullscreen = false;
                 for value in states {
                     if value == xdg_toplevel::State::Maximized as u8 {
                         maximized = true;
-                    }
-                    if value == xdg_toplevel::State::Fullscreen as u8 {
+                    } else if value == xdg_toplevel::State::TiledLeft as u8
+                        || value == xdg_toplevel::State::TiledRight as u8
+                        || value == xdg_toplevel::State::TiledTop as u8
+                        || value == xdg_toplevel::State::TiledBottom as u8
+                    {
+                        tiled = true;
+                    } else if value == xdg_toplevel::State::Fullscreen as u8 {
                         fullscreen = true;
                     }
                 }
                 state.maximized = maximized;
+                state.tiled = tiled;
                 state.fullscreen = fullscreen;
             }
             xdg_toplevel::Event::Close => state.close = true,
@@ -1432,8 +1442,10 @@ pub struct WaylandWindow {
     /// Force un damage plein écran (première image, réaffichage, changement
     /// de taille).
     needs_full_damage: bool,
-    /// Dernier plein écran demandé, en attente de confirmation du compositeur.
-    fullscreen_request: Option<bool>,
+    /// Dernier plein écran demandé par l'application (mode Deck). Distinct
+    /// de l'état confirmé par le compositeur : un plein écran demandé par le
+    /// bureau ne doit pas être annulé par la synchronisation du mode Deck.
+    app_fullscreen: bool,
     /// Repli sans `wp_cursor_shape_v1` : surface de curseur dessinée par
     /// l'application et tampons partagés, créés à la demande.
     cursor_fallback: Option<CursorFallback>,
@@ -1522,7 +1534,7 @@ impl WaylandWindow {
             draw_index: None,
             last_index: None,
             needs_full_damage: true,
-            fullscreen_request: None,
+            app_fullscreen: false,
             cursor_fallback: None,
             close_requested: false,
         };
@@ -1579,14 +1591,10 @@ impl WaylandWindow {
     /// Lit les événements en attente, les traduit en entrées et applique les
     /// demandes de fenêtre. Renvoie `true` quand l'image doit être refaite.
     pub fn pump(&mut self, ui: &mut Ui) -> bool {
+        let before = (self.wl.maximized, self.wl.tiled, self.wl.fullscreen);
         self.drain_wayland();
-        let mut dirty = false;
+        let mut dirty = (self.wl.maximized, self.wl.tiled, self.wl.fullscreen) != before;
 
-        if let Some(requested) = self.fullscreen_request
-            && self.wl.fullscreen == requested
-        {
-            self.fullscreen_request = None;
-        }
         if self.wl.close {
             self.close_requested = true;
         }
@@ -2157,7 +2165,9 @@ impl WaylandWindow {
         self.wl.configured = false;
         self.wl.close = false;
         self.wl.maximized = false;
+        self.wl.tiled = false;
         self.wl.fullscreen = false;
+        self.app_fullscreen = false;
         let mut guard = 0u32;
         while !self.wl.configured && !self.wl.close {
             self.queue
@@ -2190,18 +2200,33 @@ impl WaylandWindow {
     }
 
     pub fn is_fullscreen(&self) -> bool {
-        self.fullscreen_request.unwrap_or(self.wl.fullscreen)
+        self.app_fullscreen || self.wl.fullscreen
     }
 
-    /// Plein écran xdg-shell. La demande est mémorisée jusqu'à ce que le
-    /// compositeur la confirme dans son état.
+    /// Plein écran demandé par l'application (mode Deck), par opposition à un
+    /// plein écran imposé par le compositeur ou le bureau.
+    pub fn fullscreen_requested(&self) -> bool {
+        self.app_fullscreen
+    }
+
+    /// Vrai si la fenêtre est agrandie (maximisée ou calée sur un bord) : les
+    /// coins arrondis disparaissent alors. Exposé par `xdg_toplevel` ; sans
+    /// état « maximisé » (compositeurs minimaux), la fenêtre reste à coins
+    /// arrondis.
+    pub fn is_maximized(&self) -> bool {
+        self.wl.maximized || self.wl.tiled
+    }
+
+    /// Plein écran xdg-shell. L'intention est mémorisée ; la demande n'est
+    /// envoyée que si le compositeur n'est pas déjà dans cet état (un plein
+    /// écran venu du bureau est ainsi repris sans le contredire).
     pub fn set_fullscreen(&mut self, active: bool) {
-        if self.is_fullscreen() == active {
+        if self.app_fullscreen == active {
             return;
         }
-        self.fullscreen_request = Some(active);
-        if self.wl.fullscreen == active {
-            self.fullscreen_request = None;
+        let send = self.wl.fullscreen != active;
+        self.app_fullscreen = active;
+        if !send {
             return;
         }
         if let Some(toplevel) = &self.toplevel {

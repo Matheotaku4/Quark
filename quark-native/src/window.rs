@@ -271,6 +271,25 @@ impl Window {
         }
     }
 
+    /// Plein écran demandé par l'application (mode Deck), par opposition à un
+    /// plein écran imposé par le bureau : sert à la synchronisation du mode
+    /// Deck sans annuler un plein écran venu du gestionnaire de fenêtres.
+    pub fn fullscreen_requested(&self) -> bool {
+        match self {
+            Window::X11(window) => window.fullscreen_requested(),
+            Window::Wayland(window) => window.fullscreen_requested(),
+        }
+    }
+
+    /// Vrai si la fenêtre est agrandie (maximisée ou calée sur un bord) : les
+    /// coins arrondis sont alors masqués.
+    pub fn is_maximized(&self) -> bool {
+        match self {
+            Window::X11(window) => window.is_maximized(),
+            Window::Wayland(window) => window.is_maximized(),
+        }
+    }
+
     pub fn set_fullscreen(&mut self, active: bool) {
         match self {
             Window::X11(window) => window.set_fullscreen(active),

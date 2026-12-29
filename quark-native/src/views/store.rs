@@ -3,7 +3,7 @@
 //! Mise en page calquée sur la version Tauri (store.js).
 
 use super::{
-    format_initial_price, format_price, push_clip_round, restore_clip, tracked_measure,
+    format_initial_price, format_price, icon, push_clip_round, restore_clip, tracked_measure,
     tracked_text,
 };
 use crate::app::{App, StoreTab};
@@ -29,7 +29,7 @@ const DEAL_W: f32 = 240.0;
 const DEAL_ART_H: f32 = DEAL_W * 215.0 / 460.0;
 const DEAL_INFO_H: f32 = 74.0;
 const DEAL_H: f32 = DEAL_ART_H + DEAL_INFO_H;
-const CARD_INFO_H: f32 = 74.0;
+const CARD_INFO_H: f32 = 76.0;
 /// Hauteur d'un en-tête de section : titre, légende, filet et marge basse.
 const HEAD_H: f32 = 54.0;
 /// Marge haute d'un en-tête de section (`.shead{margin-top:38px}`).
@@ -46,55 +46,69 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
     let content_x = area.x + PAD;
     let content_w = (area.w - PAD * 2.0).clamp(220.0, 1360.0);
 
-    // Onglets « Boutique Steam » / « Recomp ».
-    let tabs_y = area.y + 26.0;
+    // Onglets « Boutique Steam » / « Recomp » : contrôle segmenté, l'onglet
+    // actif est rempli par la couleur d'accent.
+    let tabs_y = area.y + 22.0;
     let tabs: [(StoreTab, &str); 2] = [
         (StoreTab::Steam, tr("store.tabSteam")),
         (StoreTab::Recomp, "Recomp"),
     ];
-    let mut tab_x = content_x;
+    let seg_h = 40.0;
+    let seg_pad = 4.0;
+    let seg_gap = 4.0;
+    let tab_widths: Vec<f32> = tabs
+        .iter()
+        .map(|(_, label)| ui.measure(label, 13.0, Weight::Bold) + 40.0)
+        .collect();
+    let seg_w = tab_widths.iter().sum::<f32>()
+        + seg_gap * (tabs.len() as f32 - 1.0)
+        + seg_pad * 2.0;
+    let seg_rect = Rect::new(content_x, tabs_y, seg_w, seg_h);
+    ui.canvas.fill_round_rect(seg_rect, 12.0, theme.surface);
+    ui.canvas
+        .stroke_round_rect(seg_rect.inset(0.5), 12.0, 1.0, theme.border);
+    let mut tab_x = seg_rect.x + seg_pad;
     let mut switch_tab: Option<StoreTab> = None;
-    for (tab, label) in tabs {
-        let tab_w = ui.measure(label, 13.0, Weight::Medium) + 20.0;
-        let active = app.store_tab == tab;
-        ui.text_left(
-            Rect::new(tab_x + 10.0, tabs_y, tab_w - 20.0, 39.0),
-            0.0,
+    for ((tab, label), tab_w) in tabs.iter().zip(tab_widths.iter()) {
+        let rect = Rect::new(
+            tab_x,
+            seg_rect.y + seg_pad,
+            *tab_w,
+            seg_h - seg_pad * 2.0,
+        );
+        let active = app.store_tab == *tab;
+        let hovered = ui.hovered(rect);
+        if active {
+            ui.canvas.fill_round_rect(rect, 9.0, theme.accent);
+        } else if hovered {
+            ui.canvas.fill_round_rect(rect, 9.0, theme.surface_hover);
+        }
+        ui.text_mid(
+            rect,
             label,
             13.0,
-            Weight::Medium,
-            if active { theme.text } else { theme.text_dim },
+            if active { Weight::Bold } else { Weight::Medium },
+            if active {
+                theme.on_color(theme.accent)
+            } else {
+                theme.text_dim
+            },
         );
-        if active {
-            ui.canvas.fill_round_rect(
-                Rect::new(tab_x + 10.0, tabs_y + 39.0 - 2.5, tab_w - 20.0, 2.0),
-                1.0,
-                theme.accent,
-            );
-        }
-        let id = if tab == StoreTab::Steam {
+        let id = if *tab == StoreTab::Steam {
             "store.tab.steam"
         } else {
             "store.tab.recomp"
         };
-        if ui.click_region(id, Rect::new(tab_x, tabs_y, tab_w, 39.0)) && !active {
-            switch_tab = Some(tab);
+        if ui.click_region(id, rect) && !active {
+            switch_tab = Some(*tab);
         }
-        tab_x += tab_w + 6.0;
+        tab_x += tab_w + seg_gap;
     }
-    ui.canvas.line(
-        content_x,
-        tabs_y + 39.0,
-        content_x + content_w,
-        tabs_y + 39.0,
-        1.0,
-        theme.border,
-    );
     if let Some(tab) = switch_tab {
         app.store_tab = tab;
         app.scroll_store = 0.0;
     }
-    let mut y = tabs_y + 39.0 + 18.0;
+    let mut y = tabs_y + seg_h + 18.0;
     if app.store_tab == StoreTab::Recomp {
         draw_recomp(ui, app, content_x, content_w, y, area);
         return;
@@ -108,7 +122,7 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
     // -----------------------------------------------------------------------
     // Barre de recherche
     // -----------------------------------------------------------------------
-    let search_h = 42.0;
+    let search_h = 44.0;
     let refresh_label = tr("store.refresh");
     let refresh_w = ui.measure(refresh_label, 14.0, Weight::Bold) + 17.0 + 8.0 + 36.0;
     let search_label = tr("store.search");
@@ -131,7 +145,7 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
         &mut app.store_query,
         tr("store.searchPlaceholder"),
         FieldStyle {
-            icon: None,
+            icon: Some(Icon::Search),
             mono: false,
             multiline: false,
         },
@@ -147,7 +161,7 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
         "store.search.button",
         search_rect,
         search_label,
-        ButtonStyle::Secondary,
+        ButtonStyle::Primary,
         can_search,
     ) {
         search_clicked = true;
@@ -157,7 +171,7 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
         refresh_rect,
         Icon::Refresh,
         refresh_label,
-        ButtonStyle::Light,
+        ButtonStyle::Secondary,
         !app.store_refreshing && !app.store_loading,
     ) {
         refresh_clicked = true;
@@ -342,7 +356,7 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
                         content_x,
                         top + rel + HEAD_TOP,
                         content_w,
-                        &tr("store.resultsTitle").to_uppercase(),
+                        tr("store.resultsTitle"),
                         &caption,
                     );
                 }
@@ -468,18 +482,24 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
             if in_view(rel + 18.0, chips.height) {
                 let chips_top = top + rel + 18.0;
                 for ((id, label), (cx, cy)) in chips.items.iter().zip(chips.positions.iter()) {
-                    let w = ui.measure(label, 13.0, Weight::Medium) + 30.0;
+                    let w = ui.measure(label, 13.0, Weight::Medium) + 32.0;
                     let rect = Rect::new(content_x + *cx, chips_top + *cy, w, 32.0);
                     let hovered = ui.hovered(rect);
+                    ui.canvas.fill_round_rect(
+                        rect,
+                        16.0,
+                        if hovered {
+                            theme.surface_hover
+                        } else {
+                            theme.surface
+                        },
+                    );
                     ui.canvas.stroke_round_rect(
                         rect.inset(0.5),
                         16.0,
                         1.0,
                         if hovered { theme.accent } else { theme.border },
                     );
-                    if hovered {
-                        ui.canvas.fill_round_rect(rect, 16.0, theme.surface);
-                    }
                     ui.text_mid(
                         rect,
                         label,
@@ -517,7 +537,7 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
                     content_x,
                     top + rel + HEAD_TOP,
                     content_w,
-                    &tr("st.trending").to_uppercase(),
+                    tr("st.trending"),
                     tr("store.trendingHint"),
                 );
             }
@@ -532,12 +552,32 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
                 let n = catalog.trends.len();
                 let total_w = n as f32 * TREND_W + (n as f32 - 1.0) * RAIL_GAP;
                 let max_scroll = (total_w - content_w).max(0.0);
+                // Flèches de défilement superposées au rail (une carte par
+                // clic), en plus de la molette horizontale.
+                let step = TREND_W + RAIL_GAP;
+                let arrow = 34.0;
+                let arrow_y = rail.y + 2.0 + (TREND_ART_H - arrow) * 0.5;
+                let prev_rect = Rect::new(rail.x + 8.0, arrow_y, arrow, arrow);
+                let next_rect = Rect::new(rail.right() - 8.0 - arrow, arrow_y, arrow, arrow);
+                let offset_before = app.store_trends_scroll;
+                let mut arrow_delta = 0.0;
+                if max_scroll > 0.0 {
+                    if offset_before > 4.0 && ui.click_region("store.trends.prev", prev_rect) {
+                        arrow_delta = -step;
+                    }
+                    if offset_before < max_scroll - 4.0
+                        && ui.click_region("store.trends.next", next_rect)
+                    {
+                        arrow_delta = step;
+                    }
+                }
                 let offset = ui.scroll_axis(
                     "store.trends",
                     &mut app.store_trends_scroll,
                     max_scroll,
-                    -wheel * 112.0,
-                );
+                    -wheel * 112.0 + arrow_delta,
+                )
+                .clamp(0.0, max_scroll);
                 let previous_clip = ui.canvas.clip();
                 let previous_radius = ui.canvas.clip_radius();
                 ui.canvas.set_clip(previous_clip.intersect(rail));
@@ -565,6 +605,38 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
                     }
                 }
                 ui.canvas.set_clip_round(previous_clip, previous_radius);
+                if max_scroll > 0.0 {
+                    let arrows = [
+                        (prev_rect, Icon::ArrowLeft, offset > 4.0),
+                        (next_rect, Icon::ArrowRight, offset < max_scroll - 4.0),
+                    ];
+                    for (rect, arrow_icon, visible) in arrows {
+                        if !visible {
+                            continue;
+                        }
+                        let hovered = ui.hovered(rect);
+                        ui.canvas.fill_circle(
+                            rect.center_x(),
+                            rect.center_y(),
+                            arrow * 0.5,
+                            if hovered {
+                                theme.accent
+                            } else {
+                                Color::rgba(0, 0, 0, 184)
+                            },
+                        );
+                        icon(
+                            ui,
+                            Rect::new(rect.center_x() - 9.0, rect.center_y() - 9.0, 18.0, 18.0),
+                            arrow_icon,
+                            if hovered {
+                                theme.on_color(theme.accent)
+                            } else {
+                                Color::WHITE
+                            },
+                        );
+                    }
+                }
             }
             rel += TREND_H + 14.0;
         }
@@ -579,7 +651,7 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
                     content_x,
                     top + rel + HEAD_TOP,
                     content_w,
-                    &tr("store.bestDeals").to_uppercase(),
+                    tr("store.bestDeals"),
                     tr("store.bestDealsHint"),
                 );
             }
@@ -594,12 +666,30 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
                 let n = catalog.deals.len();
                 let total_w = n as f32 * DEAL_W + (n as f32 - 1.0) * RAIL_GAP;
                 let max_scroll = (total_w - content_w).max(0.0);
+                let step = DEAL_W + RAIL_GAP;
+                let arrow = 34.0;
+                let arrow_y = rail.y + 2.0 + (DEAL_ART_H - arrow) * 0.5;
+                let prev_rect = Rect::new(rail.x + 8.0, arrow_y, arrow, arrow);
+                let next_rect = Rect::new(rail.right() - 8.0 - arrow, arrow_y, arrow, arrow);
+                let offset_before = app.store_deals_scroll;
+                let mut arrow_delta = 0.0;
+                if max_scroll > 0.0 {
+                    if offset_before > 4.0 && ui.click_region("store.deals.prev", prev_rect) {
+                        arrow_delta = -step;
+                    }
+                    if offset_before < max_scroll - 4.0
+                        && ui.click_region("store.deals.next", next_rect)
+                    {
+                        arrow_delta = step;
+                    }
+                }
                 let offset = ui.scroll_axis(
                     "store.deals",
                     &mut app.store_deals_scroll,
                     max_scroll,
-                    -wheel * 112.0,
-                );
+                    -wheel * 112.0 + arrow_delta,
+                )
+                .clamp(0.0, max_scroll);
                 let previous_clip = ui.canvas.clip();
                 let previous_radius = ui.canvas.clip_radius();
                 ui.canvas.set_clip(previous_clip.intersect(rail));
@@ -626,6 +716,38 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
                     }
                 }
                 ui.canvas.set_clip_round(previous_clip, previous_radius);
+                if max_scroll > 0.0 {
+                    let arrows = [
+                        (prev_rect, Icon::ArrowLeft, offset > 4.0),
+                        (next_rect, Icon::ArrowRight, offset < max_scroll - 4.0),
+                    ];
+                    for (rect, arrow_icon, visible) in arrows {
+                        if !visible {
+                            continue;
+                        }
+                        let hovered = ui.hovered(rect);
+                        ui.canvas.fill_circle(
+                            rect.center_x(),
+                            rect.center_y(),
+                            arrow * 0.5,
+                            if hovered {
+                                theme.accent
+                            } else {
+                                Color::rgba(0, 0, 0, 184)
+                            },
+                        );
+                        icon(
+                            ui,
+                            Rect::new(rect.center_x() - 9.0, rect.center_y() - 9.0, 18.0, 18.0),
+                            arrow_icon,
+                            if hovered {
+                                theme.on_color(theme.accent)
+                            } else {
+                                Color::WHITE
+                            },
+                        );
+                    }
+                }
             }
             rel += DEAL_H + 14.0;
         }
@@ -641,7 +763,7 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
                     content_x,
                     top + rel + HEAD_TOP,
                     content_w,
-                    &tr("store.recommended").to_uppercase(),
+                    tr("store.recommended"),
                     &caption,
                 );
             }
@@ -767,7 +889,7 @@ fn recomp_image(url: &str) -> Option<String> {
 fn draw_recomp(ui: &mut Ui, app: &mut App, content_x: f32, content_w: f32, y: f32, area: Rect) {
     app.ensure_recomp();
     let theme = ui.theme.clone();
-    let search_h = 42.0;
+    let search_h = 44.0;
     let refresh_label = tr("store.refresh");
     let refresh_w = ui.measure(refresh_label, 14.0, Weight::Bold) + 17.0 + 8.0 + 36.0;
     let refresh_rect = Rect::new(content_x + content_w - refresh_w, y, refresh_w, search_h);
@@ -785,7 +907,7 @@ fn draw_recomp(ui: &mut Ui, app: &mut App, content_x: f32, content_w: f32, y: f3
         &mut app.recomp_query,
         tr("recomp.searchPlaceholder"),
         FieldStyle {
-            icon: None,
+            icon: Some(Icon::Search),
             mono: false,
             multiline: false,
         },
@@ -815,7 +937,7 @@ fn draw_recomp(ui: &mut Ui, app: &mut App, content_x: f32, content_w: f32, y: f3
         refresh_rect,
         Icon::Refresh,
         refresh_label,
-        ButtonStyle::Light,
+        ButtonStyle::Secondary,
         !app.recomp_loading,
     ) {
         app.refresh_recomp();
@@ -1101,9 +1223,9 @@ fn recomp_card(
     status: Option<&(String, u64, u64)>,
 ) -> (bool, bool) {
     let hovered = ui.hovered(rect);
-    ui.canvas.fill_round_rect(rect, 12.0, theme.surface);
+    let rect = card_hover_shell(ui, rect, hovered, theme);
     let art = Rect::new(rect.x, rect.y, rect.w, art_h);
-    let clip = push_clip_round(ui, rect, 12.0);
+    let clip = push_clip_round(ui, rect, 14.0);
     ui.art(art, 0.0, cover, &item.name, ArtVariant::Tile);
     restore_clip(ui, clip);
     let linux = item
@@ -1136,14 +1258,14 @@ fn recomp_card(
     }
     ui.canvas.stroke_round_rect(
         rect.inset(0.5),
-        12.0,
+        14.0,
         if hovered { 1.5 } else { 1.0 },
         if hovered { theme.accent } else { theme.border },
     );
 
-    let inner_x = rect.x + 12.0;
-    let inner_w = (rect.w - 24.0).max(20.0);
-    let title_y = rect.y + art_h + 10.0;
+    let inner_x = rect.x + 14.0;
+    let inner_w = (rect.w - 28.0).max(20.0);
+    let title_y = rect.y + art_h + 12.0;
     ui.text_ellipsis(
         Rect::new(inner_x, title_y, inner_w, 20.0),
         0.0,
@@ -1548,7 +1670,7 @@ fn flow_positions(widths: &[f32], max_w: f32, gap_x: f32, gap_y: f32) -> (Vec<(f
 fn layout_chips(ui: &Ui, items: &[(String, String)], width: f32) -> Chips {
     let widths: Vec<f32> = items
         .iter()
-        .map(|(_, label)| ui.measure(label, 13.0, Weight::Medium) + 30.0)
+        .map(|(_, label)| ui.measure(label, 13.0, Weight::Medium) + 32.0)
         .collect();
     let (positions, height) = flow_positions(&widths, width, 8.0, 8.0);
     Chips {
@@ -1567,16 +1689,19 @@ fn section_head(
     title: &str,
     caption: &str,
 ) {
-    ui.text(title, x, y, 21.0, Weight::Bold, theme.text);
+    // Barre d'accent verticale, titre, légende alignée à droite, filet.
+    ui.canvas
+        .fill_round_rect(Rect::new(x, y + 4.0, 4.0, 20.0), 2.0, theme.accent);
+    let title_x = x + 14.0;
+    ui.text(title, title_x, y, 21.0, Weight::Bold, theme.text);
     let title_w = ui.measure(title, 21.0, Weight::Bold);
     if !caption.is_empty() {
-        ui.text_ellipsis(
-            Rect::new(
-                x + title_w + 14.0,
-                y + 5.0,
-                (width - title_w - 14.0).max(60.0),
-                20.0,
-            ),
+        let cap_w = ui
+            .measure(caption, 12.5, Weight::Regular)
+            .min((width - title_w - 32.0).max(40.0))
+            .ceil();
+        ui.text_right(
+            Rect::new(x + width - cap_w, y + 5.0, cap_w, 20.0),
             0.0,
             caption,
             12.5,
@@ -1600,24 +1725,30 @@ fn price_line(
     price: &StorePrice,
     big: bool,
 ) -> f32 {
-    let final_size = if big { 18.0 } else { 14.0 };
-    let disc_size = if big { 15.0 } else { 13.0 };
+    let final_size = if big { 19.0 } else { 14.5 };
+    let disc_size = if big { 12.5 } else { 11.5 };
     let old_size = if big { 13.0 } else { 12.0 };
     let line_h = f32::ceil(final_size * 1.32);
     let mut cx = x;
     let discount = price.discount_percent.unwrap_or(0);
     if discount > 0 {
+        // Remise dans une pastille d'accent : le prix final reste l'élément
+        // le plus lisible de la ligne.
         let label = format!("-{discount} %");
-        let w = ui.measure(&label, disc_size, Weight::Bold);
-        ui.text(
+        let text_w = ui.measure(&label, disc_size, Weight::Bold);
+        let pill_w = text_w + 12.0;
+        let pill_h = (f32::ceil(disc_size * 1.5) + 4.0).max(line_h - 2.0);
+        let pill = Rect::new(cx, y + (line_h - pill_h) * 0.5, pill_w, pill_h);
+        ui.canvas
+            .fill_round_rect(pill, pill_h * 0.5, theme.accent);
+        ui.text_mid(
+            pill,
             &label,
-            cx,
-            y + line_h - f32::ceil(disc_size * 1.32),
             disc_size,
             Weight::Bold,
-            theme.accent,
+            theme.on_color(theme.accent),
         );
-        cx += w + 9.0;
+        cx += pill_w + 8.0;
     }
     let final_label = if price.final_price == 0 && price.initial == 0 {
         tr("store.free").to_string()
@@ -1657,9 +1788,9 @@ fn draw_badges(ui: &mut Ui, theme: &crate::theme::Theme, art: Rect, item: &Store
     let d = discount(item);
     if d > 0 {
         let label = format!("-{d}%");
-        let w = ui.measure(&label, 11.5, Weight::Bold) + 16.0;
-        let rect = Rect::new(art.right() - 8.0 - w, art.y + 8.0, w, 19.0);
-        ui.canvas.fill_round_rect(rect, 7.0, theme.accent);
+        let w = ui.measure(&label, 11.5, Weight::Bold) + 18.0;
+        let rect = Rect::new(art.right() - 10.0 - w, art.y + 10.0, w, 21.0);
+        ui.canvas.fill_round_rect(rect, 8.0, theme.accent);
         ui.text_mid(
             rect,
             &label,
@@ -1670,10 +1801,10 @@ fn draw_badges(ui: &mut Ui, theme: &crate::theme::Theme, art: Rect, item: &Store
     }
     if item.linux_available == Some(true) {
         let label = tr("store.linux");
-        let w = ui.measure(label, 11.0, Weight::Medium) + 16.0;
-        let rect = Rect::new(art.x + 8.0, art.bottom() - 8.0 - 19.0, w, 19.0);
+        let w = ui.measure(label, 11.0, Weight::Medium) + 18.0;
+        let rect = Rect::new(art.x + 10.0, art.bottom() - 10.0 - 21.0, w, 21.0);
         ui.canvas
-            .fill_round_rect(rect, 7.0, Color::rgba(0, 0, 0, 187));
+            .fill_round_rect(rect, 8.0, Color::rgba(0, 0, 0, 196));
         ui.text_mid(rect, label, 11.0, Weight::Medium, Color::WHITE);
     }
 }
@@ -1682,18 +1813,18 @@ fn draw_badges(ui: &mut Ui, theme: &crate::theme::Theme, art: Rect, item: &Store
 /// ombre portée et anneau d'accent.
 fn card_hover_shell(ui: &mut Ui, rect: Rect, hovered: bool, theme: &crate::theme::Theme) -> Rect {
     let card = if hovered {
-        rect.offset(0.0, -2.0)
+        rect.offset(0.0, -3.0)
     } else {
         rect
     };
     if hovered {
         ui.canvas.fill_round_rect(
-            card.offset(0.0, 8.0).inset_xy(-2.0, -2.0),
-            14.0,
-            Color::rgba(0, 0, 0, 96),
+            card.offset(0.0, 10.0).inset_xy(-3.0, -3.0),
+            17.0,
+            Color::rgba(0, 0, 0, 112),
         );
     }
-    ui.canvas.fill_round_rect(card, 12.0, theme.surface);
+    ui.canvas.fill_round_rect(card, 14.0, theme.surface);
     card
 }
 
@@ -1708,7 +1839,7 @@ fn store_card(
     let rect = card_hover_shell(ui, rect, hovered, theme);
     let art_h = rect.w * 215.0 / 460.0;
     let art = Rect::new(rect.x, rect.y, rect.w, art_h);
-    let clip = push_clip_round(ui, rect, 12.0);
+    let clip = push_clip_round(ui, rect, 14.0);
     ui.art(
         art,
         0.0,
@@ -1720,21 +1851,21 @@ fn store_card(
     draw_badges(ui, theme, art, item);
     ui.canvas.stroke_round_rect(
         rect.inset(0.5),
-        12.0,
+        14.0,
         if hovered { 1.5 } else { 1.0 },
         if hovered { theme.accent } else { theme.border },
     );
-    let title_y = rect.y + art_h + 13.0;
+    let title_y = rect.y + art_h + 12.0;
     ui.text_ellipsis(
-        Rect::new(rect.x + 15.0, title_y, (rect.w - 30.0).max(20.0), 21.0),
+        Rect::new(rect.x + 14.0, title_y, (rect.w - 28.0).max(20.0), 21.0),
         0.0,
         &item.name,
         14.5,
-        Weight::Medium,
+        if hovered { Weight::Bold } else { Weight::Medium },
         theme.text,
     );
     if let Some(price) = &item.price {
-        price_line(ui, theme, rect.x + 15.0, title_y + 21.0 + 5.0, price, false);
+        price_line(ui, theme, rect.x + 14.0, title_y + 21.0 + 5.0, price, false);
     }
     ui.click_region(id, rect)
 }
@@ -1750,7 +1881,7 @@ fn trend_card(
     let hovered = ui.hovered(rect);
     let rect = card_hover_shell(ui, rect, hovered, theme);
     let art = Rect::new(rect.x, rect.y, rect.w, TREND_ART_H);
-    let clip = push_clip_round(ui, rect, 12.0);
+    let clip = push_clip_round(ui, rect, 14.0);
     ui.art(
         art,
         0.0,
@@ -1769,33 +1900,33 @@ fn trend_card(
         30.0,
     );
     ui.canvas
-        .fill_round_rect(rank_rect, 9.0, Color::rgba(0, 0, 0, 204));
+        .fill_round_rect(rank_rect, 10.0, Color::rgba(0, 0, 0, 204));
     ui.text_mid(rank_rect, &rank_label, 15.0, Weight::Bold, Color::WHITE);
     ui.canvas.stroke_round_rect(
         rect.inset(0.5),
-        12.0,
+        14.0,
         if hovered { 1.5 } else { 1.0 },
         if hovered { theme.accent } else { theme.border },
     );
-    let title_y = rect.y + TREND_ART_H + 13.0;
+    let title_y = rect.y + TREND_ART_H + 12.0;
     ui.text_ellipsis(
-        Rect::new(rect.x + 15.0, title_y, (rect.w - 30.0).max(20.0), 21.0),
+        Rect::new(rect.x + 14.0, title_y, (rect.w - 28.0).max(20.0), 21.0),
         0.0,
         &item.name,
         14.5,
-        Weight::Medium,
+        if hovered { Weight::Bold } else { Weight::Medium },
         theme.text,
     );
     if let Some(price) = &item.price {
-        price_line(ui, theme, rect.x + 15.0, title_y + 21.0 + 5.0, price, false);
+        price_line(ui, theme, rect.x + 14.0, title_y + 21.0 + 5.0, price, false);
     }
     if let Some(peak) = item.players_peak {
         let label = tf("store.playersPeak", &[("n", &thousands(peak))]);
         ui.text_ellipsis(
             Rect::new(
-                rect.x + 15.0,
+                rect.x + 14.0,
                 title_y + 21.0 + 5.0 + 19.0 + 5.0,
-                rect.w - 30.0,
+                rect.w - 28.0,
                 17.0,
             ),
             0.0,
@@ -1822,60 +1953,78 @@ fn draw_hero(
         ArtVariant::Tile,
     );
     let bg = theme.bg;
+    // Dégradés plus profonds : titre, prix et bouton restent lisibles quelle
+    // que soit la jaquette.
     ui.canvas.fill_round_rect_linear(
         rect,
         18.0,
         (rect.x, rect.bottom()),
-        (rect.x, rect.bottom() - rect.h * 0.75),
-        &[(0.0, bg), (0.60, bg.alpha(102)), (1.0, bg.alpha(0))],
+        (rect.x, rect.y + rect.h * 0.12),
+        &[
+            (0.0, bg.alpha(248)),
+            (0.55, bg.alpha(172)),
+            (1.0, bg.alpha(0)),
+        ],
     );
     ui.canvas.fill_round_rect_linear(
         rect,
         18.0,
         (rect.x, rect.y),
-        (rect.x + rect.w * 0.55, rect.y),
-        &[(0.0, bg.alpha(178)), (1.0, bg.alpha(0))],
+        (rect.x + rect.w * 0.62, rect.y),
+        &[
+            (0.0, bg.alpha(232)),
+            (0.55, bg.alpha(128)),
+            (1.0, bg.alpha(0)),
+        ],
+    );
+    ui.canvas.fill_round_rect_linear(
+        rect,
+        18.0,
+        (rect.x, rect.y),
+        (rect.x, rect.y + 96.0),
+        &[(0.0, bg.alpha(150)), (1.0, bg.alpha(0))],
     );
     ui.canvas
         .stroke_round_rect(rect.inset(0.5), 18.0, 1.0, theme.border);
 
     let left = rect.x + 32.0;
     let view_label = tr("store.view");
-    let view_w = ui.measure(view_label, 14.0, Weight::Bold) + 36.0;
-    let button_rect = Rect::new(left, rect.bottom() - 28.0 - 38.0, view_w, 38.0);
-    let price_y = button_rect.y - 13.0 - 24.0;
+    let view_w = (ui.measure(view_label, 14.0, Weight::Bold) + 17.0 + 8.0 + 36.0).ceil();
+    let button_rect = Rect::new(left, rect.bottom() - 26.0 - 40.0, view_w, 40.0);
+    let price_y = button_rect.y - 12.0 - 26.0;
     let has_price = item.price.is_some();
     if let Some(price) = &item.price {
         price_line(ui, theme, left, price_y, price, true);
     }
-    let title_y = (if has_price { price_y } else { button_rect.y }) - 13.0 - 45.0;
-    let max_w = (rect.w * 0.68).max(120.0);
+    let title_y = (if has_price { price_y } else { button_rect.y }) - 12.0 - 46.0;
+    let max_w = (rect.w * 0.62).max(120.0);
     ui.text_ellipsis(
-        Rect::new(left, title_y, max_w, 45.0),
+        Rect::new(left, title_y, max_w, 46.0),
         0.0,
         &item.name,
-        34.0,
+        36.0,
         Weight::Bold,
         Color::WHITE,
     );
     let pill_text = tr("store.featured").to_uppercase();
     let pill_w = tracked_measure(ui, &pill_text, 11.0, Weight::Bold, 1.1) + 24.0;
-    let pill_rect = Rect::new(left, title_y - 13.0 - 20.0, pill_w, 20.0);
+    let pill_rect = Rect::new(left, title_y - 14.0 - 22.0, pill_w, 22.0);
     ui.canvas
-        .fill_round_rect(pill_rect, 10.0, Color::rgba(0, 0, 0, 204));
+        .fill_round_rect(pill_rect, 11.0, Color::rgba(0, 0, 0, 204));
     tracked_text(
         ui,
         &pill_text,
         pill_rect.x + 12.0,
-        pill_rect.y + 3.0,
+        pill_rect.y + 4.0,
         11.0,
         Weight::Bold,
         theme.accent,
         1.1,
     );
-    ui.button(
+    ui.button_icon(
         "store.hero.open",
         button_rect,
+        Icon::External,
         view_label,
         ButtonStyle::Light,
     )

@@ -27,6 +27,7 @@ mod i18n;
 mod icons;
 mod images;
 mod keys;
+mod media;
 mod native_dialog;
 mod notify;
 mod shots;
@@ -114,6 +115,8 @@ fn main() {
         // global qui figerait l'interface.
         libc::mallopt(libc::M_MMAP_THRESHOLD, 128 * 1024);
     }
+    // Classement des décodeurs GStreamer (OpenH264, FAAD) avant tout fil.
+    media::prepare_environment();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut demo = false;
     let mut empty_demo = false;
@@ -587,6 +590,17 @@ fn run_windowed(
             break 'main;
         }
 
+        // Lecteur vidéo intégré : arrêt dès que la fiche ou l'onglet Médias
+        // n'est plus affiché, pause si la fenêtre est masquée, puis récupère
+        // les images décodées et les messages du pipeline.
+        app.stop_media_if_hidden();
+        if hidden {
+            app.media_player.pause();
+        }
+        if app.media_player.pump() {
+            dirty = true;
+        }
+
         // 2. Événements des tâches de fond (dont les actions de l'icône).
         // Chaque événement met l'état à jour immédiatement ; seuls ceux qui
         // changent visiblement l'interface demandent une image. Les rafales
@@ -666,7 +680,10 @@ fn run_windowed(
         }
 
         // Plein écran du mode Deck, appliqué dès que la fenêtre est visible.
-        if !hidden && app.deck_fullscreen != window.is_fullscreen() {
+        // On compare à la demande de l'application, pas à l'état effectif :
+        // un plein écran activé par le bureau ou le gestionnaire de fenêtres
+        // ne doit pas être annulé.
+        if !hidden && app.deck_fullscreen != window.fullscreen_requested() {
             window.set_fullscreen(app.deck_fullscreen);
             let _ = window.pump(&mut ui);
             app.window_focused = window.is_focused();
@@ -742,9 +759,14 @@ fn run_windowed(
             let mut present_time = Duration::ZERO;
             let mut presented = true;
             if !hidden {
-                const WINDOW_CORNER_RADIUS: f32 = 16.0;
+                // Coins arrondis discrets (12 px), activés par défaut. Ils
+                // disparaissent dès que la fenêtre est agrandie (maximisée,
+                // calée ou en mosaïque) ou en plein écran.
+                const WINDOW_CORNER_RADIUS: f32 = 12.0;
                 let rounded = app.library.settings.rounded_corners
-                    && window.supports_rounded_corners();
+                    && window.supports_rounded_corners()
+                    && !window.is_maximized()
+                    && !window.is_fullscreen();
                 window.set_rounded_corners(
                     rounded.then_some(WINDOW_CORNER_RADIUS as u16),
                 );

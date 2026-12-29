@@ -1009,6 +1009,8 @@ pub struct App {
     pub previous_view: View,
     pub hero_last: Instant,
     pub detail: Option<DetailState>,
+    /// Lecteur vidéo intégré de l'onglet Médias (une vidéo à la fois).
+    pub media_player: crate::media::Player,
     pub modal: Option<Modal>,
     pub return_modal: Option<Box<Modal>>,
     pub palette: Option<PaletteState>,
@@ -1334,6 +1336,7 @@ impl App {
             view,
             previous_view: view,
             detail: None,
+            media_player: crate::media::Player::new(),
             modal: None,
             return_modal: None,
             palette: None,
@@ -1726,7 +1729,31 @@ impl App {
         if let Some(due) = self.startup_artwork_at {
             consider(due);
         }
+        if let Some(due) = self.media_player.next_deadline() {
+            consider(due);
+        }
         next
+    }
+
+    /// Démarre une bande-annonce dans le lecteur intégré de l'onglet Médias.
+    pub fn play_trailer(&mut self, url: &str, width: u32, height: u32) {
+        let volume = self.library.settings.media_volume;
+        self.media_player.play(url, width, height, volume);
+    }
+
+    /// Arrête le lecteur intégré dès que la fiche ou l'onglet Médias n'est
+    /// plus affiché (réglages, autre vue, Big Picture, jeu supprimé…), pour
+    /// qu'aucune bande-annonce ne continue à décoder ni à émettre du son
+    /// hors de sa page.
+    pub fn stop_media_if_hidden(&mut self) {
+        let visible = self.view != View::BigPicture
+            && self.detail.as_ref().is_some_and(|detail| {
+                detail.tab == GameTab::Media
+                    && self.library.get(&detail.game_id).is_some()
+            });
+        if !visible {
+            self.media_player.stop();
+        }
     }
 
     pub fn toast(&mut self, message: impl Into<String>, error: bool) {
@@ -1769,6 +1796,7 @@ impl App {
         if self.view == view && self.detail.is_none() {
             return;
         }
+        self.media_player.stop();
         if self.detail.is_some() && view == View::Library {
             self.detail = None;
         }
@@ -2025,6 +2053,7 @@ impl App {
         if self.library.get(game_id).is_none() {
             return;
         }
+        self.media_player.stop();
         let from = self.view;
         self.detail = Some(DetailState::new(game_id.to_string(), from));
         self.scroll_detail = 0.0;
@@ -2048,6 +2077,7 @@ impl App {
     }
 
     pub fn close_detail(&mut self) {
+        self.media_player.stop();
         if let Some(detail) = self.detail.take() {
             self.view = detail.from;
             self.scroll_reset();
@@ -2063,6 +2093,7 @@ impl App {
         if detail.tab == tab {
             return;
         }
+        self.media_player.stop();
         detail.tab = tab;
         self.scroll_detail = 0.0;
         self.scroll_detail_aside = 0.0;
@@ -8384,5 +8415,44 @@ mod tests {
         app.open_discover_game(&record);
         assert_eq!(app.view, View::MyGames);
         assert_eq!(app.mygames_query, "Titre Découverte");
+    }
+
+    #[test]
+    fn le_lecteur_s_arrete_des_que_l_onglet_medias_disparait() {
+        let (mut app, _rx) = demo_app();
+        let game_id = app.library.games[0].id.clone();
+        app.library.settings.detail_tab = DetailTab::Media;
+        app.open_detail(&game_id);
+        app.set_detail_tab(GameTab::Media);
+        // Flux non lisible : le lecteur garde l'URL sans lancer GStreamer.
+        let url = "ftp://exemple.invalide/bande-annonce.mp4";
+        app.play_trailer(url, 640, 360);
+        assert_eq!(
+            app.media_player.state_for(url),
+            Some(crate::media::MediaState::Failed)
+        );
+        // Fiche ouverte sur Médias : le lecteur est conservé.
+        app.stop_media_if_hidden();
+        assert!(app.media_player.state_for(url).is_some());
+        // L'engrenage ouvre les réglages : la fiche et son onglet disparaissent.
+        app.open_settings_tab(SettingsTab::General);
+        app.stop_media_if_hidden();
+        assert!(app.media_player.state_for(url).is_none());
+        // Retour sur Médias : le lecteur repart, puis s'arrête en Big Picture.
+        app.open_detail(&game_id);
+        app.set_detail_tab(GameTab::Media);
+        app.play_trailer(url, 640, 360);
+        app.stop_media_if_hidden();
+        assert!(app.media_player.state_for(url).is_some());
+        app.view = View::BigPicture;
+        app.stop_media_if_hidden();
+        assert!(app.media_player.state_for(url).is_none());
+        // Autre onglet de la fiche : le lecteur s'arrête aussi.
+        app.view = View::Library;
+        app.set_detail_tab(GameTab::Media);
+        app.play_trailer(url, 640, 360);
+        app.set_detail_tab(GameTab::Overview);
+        app.stop_media_if_hidden();
+        assert!(app.media_player.state_for(url).is_none());
     }
 }

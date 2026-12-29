@@ -14,6 +14,7 @@ use crate::gfx::{Color, Rect};
 use crate::i18n::{tf, tr};
 use crate::icons::Icon;
 use crate::images::ArtVariant;
+use crate::media::MediaState;
 use crate::text::{TextEngine, Weight};
 use crate::ui::{ButtonStyle, FieldStyle, Ui};
 use quark::config::{self, AssetKind, Game, ViewMode};
@@ -3746,16 +3747,58 @@ fn draw_saves_panel(
     content_h
 }
 
-/// Vrai si l'URL de la bande-annonce pointe vers un fichier lisible par le
-/// lecteur vidéo du système (MP4 ou WebM), sans tenir compte des paramètres.
-fn trailer_direct_video(url: &str) -> bool {
+/// Hauteur de la barre de lecture sous la vidéo (progression et commandes).
+const MEDIA_BAR_H: f32 = 64.0;
+
+/// Vrai si l'URL de la bande-annonce est un flux lisible par le lecteur
+/// intégré (MP4, WebM ou HLS), sans tenir compte des paramètres.
+fn trailer_playable(url: &str) -> bool {
     let path = url
         .split(['?', '#'])
         .next()
         .unwrap_or("")
         .trim()
         .to_ascii_lowercase();
-    path.ends_with(".mp4") || path.ends_with(".webm")
+    path.ends_with(".mp4") || path.ends_with(".webm") || path.ends_with(".m3u8")
+}
+
+/// Durée lisible (`m:ss` ou `h:mm:ss`) pour la barre de progression.
+fn format_media_time(seconds: f64) -> String {
+    let total = if seconds.is_finite() && seconds > 0.0 {
+        seconds.floor() as u64
+    } else {
+        0
+    };
+    let (hours, minutes, secs) = (total / 3600, (total / 60) % 60, total % 60);
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{secs:02}")
+    } else {
+        format!("{minutes}:{secs:02}")
+    }
+}
+
+/// Dimensions de sortie du lecteur : la zone 16:9 de l'affiche, bornée à
+/// 1920×1080 et arrondie à des nombres pairs (exigence des décodeurs).
+fn media_target_w(width: f32) -> u32 {
+    ((width.round().max(0.0) as u32).clamp(320, 1920)) & !1
+}
+
+fn media_target_h(height: f32) -> u32 {
+    ((height.round().max(0.0) as u32).clamp(180, 1080)) & !1
+}
+
+/// Gros bouton lecture rond au centre de la vidéo (affiche, pause, fin).
+fn media_play_badge(ui: &mut Ui, cx: f32, cy: f32, kind: Icon) {
+    ui.canvas
+        .fill_circle(cx, cy, 32.5, Color::rgba(255, 255, 255, 48));
+    ui.canvas
+        .fill_circle(cx, cy, 31.5, Color::rgba(0, 0, 0, 166));
+    icon(
+        ui,
+        Rect::new(cx - 13.0, cy - 13.0, 26.0, 26.0),
+        kind,
+        Color::rgb(255, 255, 255),
+    );
 }
 
 fn tab_media(ui: &mut Ui, app: &mut App, _game: &Game, area: Rect) {
@@ -3773,7 +3816,7 @@ fn tab_media(ui: &mut Ui, app: &mut App, _game: &Game, area: Rect) {
     let cell_w = (w - shot_gap * (cols as f32 - 1.0)) / cols as f32;
     let cell_h = cell_w * 9.0 / 16.0;
     let poster_h = w * 9.0 / 16.0;
-    let bar_h = 46.0;
+    let bar_h = MEDIA_BAR_H;
     let mut content_h = area.h;
     if let Some(Ok(data)) = &media {
         let mut h = 6.0;
@@ -3836,39 +3879,116 @@ fn tab_media(ui: &mut Ui, app: &mut App, _game: &Game, area: Rect) {
                 );
             }
             if let Some(trailer) = data.trailers.first() {
-                // Bande-annonce pleine largeur (`.trailerwrap` Tauri) : affiche
-                // 16:9, gros bouton lecture centré, barre de titre et d'actions.
+                // Bande-annonce pleine largeur : image 16:9 (ou vidéo en cours
+                // de lecture dans le lecteur intégré) et barre de lecture
+                // (progression, lecture/pause, volume, page Steam/RAWG).
                 let card = Rect::new(x, y, w, poster_h + bar_h);
                 let clip = push_clip_round(ui, card, 14.0);
                 let poster = Rect::new(x, y, w, poster_h);
-                let source = if app.demo || trailer.thumbnail.trim().is_empty() {
-                    None
+                let bar = Rect::new(x, poster.bottom(), w, bar_h);
+                ui.canvas.fill_rect(card, theme.surface);
+                let direct = trailer_playable(&trailer.video) && !trailer.video.trim().is_empty();
+                let player_state = if direct {
+                    app.media_player.state_for(&trailer.video)
                 } else {
-                    Some(trailer.thumbnail.as_str())
+                    None
                 };
-                ui.art(
-                    poster,
-                    0.0,
-                    source,
-                    &trailer.title,
-                    crate::images::ArtVariant::Tile,
-                );
+                let showing_frame = matches!(
+                    player_state,
+                    Some(
+                        MediaState::Loading
+                            | MediaState::Playing
+                            | MediaState::Paused
+                            | MediaState::Ended
+                    )
+                ) && app.media_player.pixmap().is_some();
+                if showing_frame {
+                    // Vidéo dans la zone 16:9, sous le clip arrondi de la carte.
+                    // Même taille : blit 1:1 rapide. Fenêtre redimensionnée
+                    // pendant la lecture : mise à l'échelle de l'image en cache.
+                    if let Some(pixmap) = app.media_player.pixmap() {
+                        let exact = (pixmap.width() as f32 - poster.w).abs() < 0.6
+                            && (pixmap.height() as f32 - poster.h).abs() < 0.6;
+                        if exact {
+                            ui.canvas.draw_layer(poster, pixmap, 1.0);
+                        } else {
+                            ui.canvas.draw_image(poster, pixmap, 0.0, 1.0);
+                        }
+                    }
+                } else {
+                    let source = if app.demo || trailer.thumbnail.trim().is_empty() {
+                        None
+                    } else {
+                        Some(trailer.thumbnail.as_str())
+                    };
+                    ui.art(
+                        poster,
+                        0.0,
+                        source,
+                        &trailer.title,
+                        crate::images::ArtVariant::Tile,
+                    );
+                }
                 let cx = poster.center_x();
                 let cy = poster.center_y();
-                ui.canvas
-                    .fill_circle(cx, cy, 32.5, Color::rgba(255, 255, 255, 48));
-                ui.canvas
-                    .fill_circle(cx, cy, 31.5, Color::rgba(0, 0, 0, 166));
-                icon(
-                    ui,
-                    Rect::new(cx - 13.0, cy - 13.0, 26.0, 26.0),
-                    Icon::Play,
-                    Color::rgb(255, 255, 255),
+                match player_state {
+                    Some(MediaState::Loading) => {
+                        ui.canvas.fill_rect(poster, Color::rgba(0, 0, 0, 120));
+                        ui.spinner(
+                            Rect::new(cx - 16.0, cy - 30.0, 32.0, 32.0),
+                            Color::WHITE,
+                        );
+                        let label = tr("media.loading");
+                        let lw = ui.measure(label, 12.5, Weight::Medium);
+                        ui.text(
+                            label,
+                            cx - lw * 0.5,
+                            cy + 12.0,
+                            12.5,
+                            Weight::Medium,
+                            Color::WHITE,
+                        );
+                    }
+                    Some(MediaState::Playing) => {}
+                    Some(MediaState::Paused) => {
+                        ui.canvas.fill_rect(poster, Color::rgba(0, 0, 0, 64));
+                        media_play_badge(ui, cx, cy, Icon::Play);
+                    }
+                    Some(MediaState::Ended) => {
+                        ui.canvas.fill_rect(poster, Color::rgba(0, 0, 0, 96));
+                        media_play_badge(ui, cx, cy, Icon::Refresh);
+                    }
+                    Some(MediaState::Failed) => {
+                        media_play_badge(ui, cx, cy, Icon::Refresh);
+                    }
+                    _ => media_play_badge(ui, cx, cy, Icon::Play),
+                }
+                if matches!(player_state, Some(MediaState::Failed)) {
+                    // Le lecteur intégré n'a pas pu lire le flux (GStreamer ou
+                    // décodeur absent, réseau) : la page reste accessible.
+                    let warn = tr("x.trailerUnavailable");
+                    let strip_h = 36.0;
+                    let strip = Rect::new(poster.x, poster.bottom() - strip_h, poster.w, strip_h);
+                    ui.canvas.fill_rect(strip, Color::rgba(0, 0, 0, 184));
+                    ui.text_ellipsis(
+                        Rect::new(poster.x + 12.0, strip.y + 9.0, (poster.w - 24.0).max(40.0), 18.0),
+                        0.0,
+                        warn,
+                        12.0,
+                        Weight::Medium,
+                        Color::rgb(255, 205, 130),
+                    );
+                }
+                ui.canvas.fill_rect(bar, theme.panel);
+                ui.canvas.line(
+                    bar.x,
+                    bar.y + 0.5,
+                    bar.right(),
+                    bar.y + 0.5,
+                    1.0,
+                    theme.border,
                 );
-                let bar = Rect::new(x, poster.bottom(), w, bar_h);
-                ui.canvas.fill_rect(bar, theme.surface);
                 restore_clip(ui, clip);
-                let direct = trailer_direct_video(&trailer.video);
                 let page_label = if data.source == "RAWG" {
                     tr("rawg.openPage")
                 } else {
@@ -3877,35 +3997,144 @@ fn tab_media(ui: &mut Ui, app: &mut App, _game: &Game, area: Rect) {
                 let page_w = (ui.measure(page_label, 13.0, Weight::Medium) + 17.0 + 8.0 + 32.0)
                     .ceil()
                     .max(86.0);
-                let page_rect = Rect::new(
-                    bar.right() - 12.0 - page_w,
-                    bar.y + (bar_h - 30.0) * 0.5,
-                    page_w,
-                    30.0,
+                let row2_y = bar.y + 30.0;
+                let page_rect = Rect::new(bar.right() - 12.0 - page_w, row2_y, page_w, 30.0);
+                // Ligne 1 : temps lu, barre de progression, durée.
+                let active = matches!(
+                    player_state,
+                    Some(
+                        MediaState::Loading
+                            | MediaState::Playing
+                            | MediaState::Paused
+                            | MediaState::Ended
+                    )
                 );
-                let volume_w = 16.0 + 7.0 + 96.0;
-                let vol_x = page_rect.x - 10.0 - volume_w;
-                let icon_y = bar.y + (bar_h - 16.0) * 0.5;
-                icon(
-                    ui,
-                    Rect::new(vol_x, icon_y, 16.0, 16.0),
-                    Icon::Volume,
-                    theme.text_dim,
-                );
-                let mut volume = app.library.settings.media_volume.clamp(0.0, 1.0);
-                if ui.slider(
-                    "media.volume",
-                    Rect::new(vol_x + 23.0, bar.y + (bar_h - 18.0) * 0.5, 96.0, 18.0),
-                    &mut volume,
+                let duration = if active {
+                    app.media_player.duration()
+                } else {
+                    0.0
+                };
+                let progress = if active {
+                    app.media_player.progress()
+                } else {
+                    0.0
+                };
+                let elapsed_label = format_media_time(f64::from(progress) * duration);
+                let total_label = format_media_time(duration);
+                let time_size = 11.5;
+                let elapsed_w = ui
+                    .measure(&elapsed_label, time_size, Weight::Medium)
+                    .ceil()
+                    .max(34.0);
+                let total_w = ui
+                    .measure(&total_label, time_size, Weight::Medium)
+                    .ceil()
+                    .max(34.0);
+                let row1_y = bar.y + 8.0;
+                ui.text_left(
+                    Rect::new(bar.x + 12.0, row1_y, elapsed_w, 18.0),
                     0.0,
-                    1.0,
-                    0.01,
-                ) {
-                    app.library.settings.media_volume = volume;
-                    app.mark_dirty();
+                    &elapsed_label,
+                    time_size,
+                    Weight::Medium,
+                    if active { theme.text } else { theme.text_faint },
+                );
+                ui.text_right(
+                    Rect::new(bar.right() - 12.0 - total_w, row1_y, total_w, 18.0),
+                    0.0,
+                    &total_label,
+                    time_size,
+                    Weight::Regular,
+                    theme.text_faint,
+                );
+                let slider_rect = Rect::new(
+                    bar.x + 12.0 + elapsed_w + 8.0,
+                    row1_y,
+                    (bar.w - 24.0 - elapsed_w - total_w - 16.0).max(60.0),
+                    18.0,
+                );
+                if active && duration > 0.05 {
+                    let mut value = progress;
+                    if ui.slider("media.progress", slider_rect, &mut value, 0.0, 1.0, 0.001) {
+                        app.media_player.preview_seek(value);
+                    }
+                    // Le glissement montre la position visée ; la recherche
+                    // n'est envoyée au lecteur qu'au relâchement.
+                    if app.media_player.has_seek_preview() && !ui.pointer_down() {
+                        app.media_player.commit_seek();
+                    }
+                } else {
+                    let track = Rect::new(
+                        slider_rect.x + 9.0,
+                        slider_rect.center_y() - 2.0,
+                        (slider_rect.w - 18.0).max(1.0),
+                        4.0,
+                    );
+                    ui.canvas.fill_round_rect(track, 2.0, theme.surface);
                 }
+                // Ligne 2 : lecture/pause, titre, volume, page.
+                let show_volume = bar.w >= 560.0;
+                let volume_w = if show_volume { 16.0 + 7.0 + 80.0 } else { 0.0 };
+                let vol_x = page_rect.x - 10.0 - volume_w;
+                let toggle_rect = Rect::new(bar.x + 12.0, row2_y, 30.0, 30.0);
+                let toggle_icon = match player_state {
+                    Some(MediaState::Playing) => Icon::Pause,
+                    Some(MediaState::Ended | MediaState::Failed) => Icon::Refresh,
+                    _ => Icon::Play,
+                };
+                let toggle_tip = match player_state {
+                    Some(MediaState::Playing) => tr("media.pause"),
+                    Some(MediaState::Ended | MediaState::Failed) => tr("media.replay"),
+                    _ => tr("media.play"),
+                };
+                let mut start_or_toggle = false;
+                if direct {
+                    let hovered = ui.hovered(toggle_rect);
+                    let (bg, fg) = if matches!(player_state, Some(MediaState::Playing)) {
+                        (
+                            if hovered {
+                                theme.surface_hover
+                            } else {
+                                theme.border.opacity(0.7)
+                            },
+                            theme.text,
+                        )
+                    } else {
+                        (
+                            if hovered {
+                                theme.accent_hover
+                            } else {
+                                theme.accent
+                            },
+                            theme.on_color(theme.accent),
+                        )
+                    };
+                    ui.canvas
+                        .fill_circle(toggle_rect.center_x(), toggle_rect.center_y(), 15.0, bg);
+                    icon(
+                        ui,
+                        Rect::new(
+                            toggle_rect.center_x() - 8.0,
+                            toggle_rect.center_y() - 8.0,
+                            16.0,
+                            16.0,
+                        ),
+                        toggle_icon,
+                        fg,
+                    );
+                    ui.tooltip("media.toggle", toggle_rect, toggle_tip);
+                    if ui.click_region("media.toggle", toggle_rect) {
+                        start_or_toggle = true;
+                    }
+                }
+                let title_x = if direct {
+                    toggle_rect.right() + 10.0
+                } else {
+                    bar.x + 12.0
+                };
+                let title_w = (vol_x - 10.0 - title_x).max(20.0);
                 ui.text_ellipsis(
-                    Rect::new(bar.x + 12.0, bar.y, (vol_x - 20.0 - bar.x).max(80.0), bar_h),
+                    Rect::new(title_x, row2_y, title_w, 30.0),
                     0.0,
                     if trailer.title.trim().is_empty() {
                         tr("x.trailer")
@@ -3916,6 +4145,28 @@ fn tab_media(ui: &mut Ui, app: &mut App, _game: &Game, area: Rect) {
                     Weight::Medium,
                     theme.text,
                 );
+                if show_volume {
+                    let icon_y = row2_y + (30.0 - 16.0) * 0.5;
+                    icon(
+                        ui,
+                        Rect::new(vol_x, icon_y, 16.0, 16.0),
+                        Icon::Volume,
+                        theme.text_dim,
+                    );
+                    let mut volume = app.library.settings.media_volume.clamp(0.0, 1.0);
+                    if ui.slider(
+                        "media.volume",
+                        Rect::new(vol_x + 23.0, row2_y + 6.0, 80.0, 18.0),
+                        &mut volume,
+                        0.0,
+                        1.0,
+                        0.01,
+                    ) {
+                        app.library.settings.media_volume = volume;
+                        app.media_player.set_volume(volume);
+                        app.mark_dirty();
+                    }
+                }
                 if ui.button_icon(
                     "media.page",
                     page_rect,
@@ -3926,14 +4177,21 @@ fn tab_media(ui: &mut Ui, app: &mut App, _game: &Game, area: Rect) {
                 {
                     app.open_link(&trailer.page);
                 }
-                if ui.click_region("media.trailer.0", poster) {
-                    // MP4/WebM : ouverture directe dans le lecteur du système ;
-                    // sinon repli sur la page du trailer (Steam/RAWG).
-                    if direct && !trailer.video.trim().is_empty() {
-                        app.open_link(&trailer.video);
-                    } else if !trailer.page.trim().is_empty() {
-                        app.open_link(&trailer.page);
+                // Clic sur l'affiche : lecture/pause, ou page si aucun flux
+                // lisible n'est disponible.
+                let poster_clicked = ui.click_region("media.trailer.0", poster);
+                if start_or_toggle || (poster_clicked && direct) {
+                    if player_state.is_some() {
+                        app.media_player.toggle();
+                    } else {
+                        app.play_trailer(
+                            &trailer.video,
+                            media_target_w(poster.w),
+                            media_target_h(poster.h),
+                        );
                     }
+                } else if poster_clicked && !trailer.page.trim().is_empty() {
+                    app.open_link(&trailer.page);
                 }
                 y = card.bottom() + 16.0;
             }
@@ -3988,21 +4246,38 @@ fn tab_media(ui: &mut Ui, app: &mut App, _game: &Game, area: Rect) {
 
 #[cfg(test)]
 mod tests {
-    use super::trailer_direct_video;
+    use super::{format_media_time, media_target_h, media_target_w, trailer_playable};
 
     #[test]
-    fn la_bande_annonce_directe_reconnait_mp4_et_webm() {
-        assert!(trailer_direct_video("https://cdn.example.com/trailer.mp4"));
-        assert!(trailer_direct_video(
+    fn la_bande_annonce_lisible_reconnait_mp4_webm_et_hls() {
+        assert!(trailer_playable("https://cdn.example.com/trailer.mp4"));
+        assert!(trailer_playable(
             "https://cdn.example.com/trailer.WEBM?token=abc"
         ));
-        assert!(trailer_direct_video(
+        assert!(trailer_playable(
             "https://cdn.example.com/trailer.mp4#t=10"
         ));
-        assert!(!trailer_direct_video(
+        assert!(trailer_playable(
+            "https://video.akamai.steamstatic.com/store_trailers/hls_264_master.m3u8?t=1497589417"
+        ));
+        assert!(!trailer_playable(
             "https://store.steampowered.com/widget/367520/"
         ));
-        assert!(!trailer_direct_video("https://cdn.example.com/master.m3u8"));
-        assert!(!trailer_direct_video(""));
+        assert!(!trailer_playable("https://www.youtube.com/watch?v=abc"));
+        assert!(!trailer_playable(""));
+    }
+
+    #[test]
+    fn les_temps_et_tailles_de_lecture_sont_bornes() {
+        assert_eq!(format_media_time(0.0), "0:00");
+        assert_eq!(format_media_time(9.9), "0:09");
+        assert_eq!(format_media_time(125.0), "2:05");
+        assert_eq!(format_media_time(3725.0), "1:02:05");
+        assert_eq!(format_media_time(f64::NAN), "0:00");
+        assert_eq!(media_target_w(100.0), 320);
+        assert_eq!(media_target_w(799.0), 798);
+        assert_eq!(media_target_w(4000.0), 1920);
+        assert_eq!(media_target_h(450.0), 450);
+        assert_eq!(media_target_h(2000.0), 1080);
     }
 }

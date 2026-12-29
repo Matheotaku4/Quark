@@ -288,7 +288,7 @@ pub struct Library {
 /// sans être chargé en mémoire ni écrasé.
 pub const MAX_CONFIG_BYTES: u64 = 64 * 1024 * 1024;
 
-const CURRENT_SCHEMA: u32 = 2;
+const CURRENT_SCHEMA: u32 = 3;
 
 /// Nom de secours unique : une nouvelle corruption ne doit jamais écraser la
 /// copie de la précédente.
@@ -836,6 +836,12 @@ impl Library {
         let settings = self.settings.clone();
         for game in &mut self.games {
             game.refresh_inherited(&settings);
+        }
+        // Schéma 3 : les coins arrondis deviennent le réglage par défaut. Les
+        // configurations antérieures ne les avaient jamais activés (le défaut
+        // était « désactivé ») : on les active une seule fois.
+        if self.settings.schema_version < 3 {
+            self.settings.rounded_corners = true;
         }
         self.settings.schema_version = CURRENT_SCHEMA;
     }

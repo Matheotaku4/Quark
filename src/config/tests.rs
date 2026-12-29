@@ -1425,7 +1425,7 @@ fn des_champs_inconnus_ne_bloquent_pas_le_chargement() {
             "settings": {
                 "theme": "amoled",
                 "future_setting": true,
-                "schema_version": 2,
+                "schema_version": 3,
                 "onboarding_done": true,
                 "screenshots_tab_added": true
             },
@@ -1474,7 +1474,8 @@ fn une_ancienne_configuration_est_sauvegardee_avant_migration() {
     std::fs::write(&path, original).unwrap();
     let mut lib = Library::load_from(&path, &backups, &creds);
     assert!(lib.load_error.is_none(), "{:?}", lib.load_error);
-    assert_eq!(lib.settings.schema_version, 2);
+    assert_eq!(lib.settings.schema_version, 3);
+    assert!(lib.settings.rounded_corners);
     assert!(lib.settings.onboarding_done);
     assert!(lib.settings.defaults_migrated);
     assert!(lib.settings.prefix_defaults_migrated);
@@ -1517,7 +1518,7 @@ fn une_ancienne_configuration_est_sauvegardee_avant_migration() {
     let reloaded = Library::load_from(&path, &backups, &creds);
     assert!(reloaded.load_error.is_none(), "{:?}", reloaded.load_error);
     assert_eq!(std::fs::read_dir(&backups).unwrap().count(), 1);
-    assert_eq!(reloaded.settings.schema_version, 2);
+    assert_eq!(reloaded.settings.schema_version, 3);
     let _ = std::fs::remove_dir_all(base);
 }
 
@@ -1604,7 +1605,7 @@ fn une_sauvegarde_reussie_est_atomique_et_coherente_avec_la_memoire() {
     let mut lib = Library {
         settings: Settings {
             theme: "amoled".to_string(),
-            schema_version: 2,
+            schema_version: 3,
             onboarding_done: true,
             screenshots_tab_added: true,
             defaults_migrated: true,
@@ -1660,7 +1661,7 @@ fn un_echec_de_sauvegarde_ne_laisse_pas_de_temporaire() {
     let creds = base.join("credentials.json");
     let mut lib = Library {
         settings: Settings {
-            schema_version: 2,
+            schema_version: 3,
             onboarding_done: true,
             screenshots_tab_added: true,
             ..Settings::default()
@@ -1699,7 +1700,7 @@ fn les_secrets_ne_sont_ecrits_que_dans_credentials() {
     let mut lib = Library {
         settings: Settings {
             sgdb_api_key: "sgdb-tres-secret".to_string(),
-            schema_version: 2,
+            schema_version: 3,
             onboarding_done: true,
             screenshots_tab_added: true,
             ..Settings::default()
@@ -1761,7 +1762,7 @@ fn des_permissions_refusees_sont_signalees_sans_corrompre_la_configuration() {
     let path = dir.join("config.json");
     let backups = base.join("backups");
     let creds = base.join("credentials.json");
-    let original = br#"{"settings":{"theme":"amoled","schema_version":2,"onboarding_done":true,"screenshots_tab_added":true}}"#;
+    let original = br#"{"settings":{"theme":"amoled","schema_version":3,"onboarding_done":true,"screenshots_tab_added":true}}"#;
     std::fs::write(&path, original).unwrap();
 
     // Lecture refusée : erreur explicite, aucun remplacement.
@@ -1783,7 +1784,7 @@ fn des_permissions_refusees_sont_signalees_sans_corrompre_la_configuration() {
     let mut candidate = Library {
         settings: Settings {
             theme: "change".to_string(),
-            schema_version: 2,
+            schema_version: 3,
             onboarding_done: true,
             screenshots_tab_added: true,
             ..Settings::default()
@@ -1863,6 +1864,6 @@ fn une_migration_bloquee_ne_reecrit_pas_les_champs_herites_ni_les_secrets() {
     assert_eq!(std::fs::read(&backup).unwrap(), original);
     let reloaded = Library::load_from(&path, &base.join("valid-backups"), &creds);
     assert!(reloaded.load_error.is_none(), "{:?}", reloaded.load_error);
-    assert_eq!(reloaded.settings.schema_version, 2);
+    assert_eq!(reloaded.settings.schema_version, 3);
     let _ = std::fs::remove_dir_all(base);
 }

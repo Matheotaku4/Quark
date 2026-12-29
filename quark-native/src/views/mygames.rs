@@ -40,8 +40,13 @@ fn draw_loading(ui: &mut Ui, area: Rect) {
     let theme = ui.theme.clone();
     let x = area.x + PAD_X;
     let width = (area.w - PAD_X * 2.0).max(240.0);
-    let cols = grid_cols(width, 210.0, GRID_GAP);
+    let cols = grid_cols(width, 200.0, GRID_GAP);
     let tile_w = grid_tile_w(width, cols, GRID_GAP);
+    // Même rapport 2:3 que les jaquettes de la bibliothèque ; les cartes
+    // réelles n'ont pas de texte sous l'affiche, le squelette a la même
+    // hauteur pour éviter tout saut de mise en page au chargement.
+    let art_h = tile_w * 1.5;
+    let card_h = art_h;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|elapsed| elapsed.as_secs_f32())
@@ -53,9 +58,9 @@ fn draw_loading(ui: &mut Ui, area: Rect) {
         let col = index % cols;
         let rect = Rect::new(
             x + col as f32 * (tile_w + GRID_GAP),
-            top + row as f32 * (260.0 + GRID_GAP),
+            top + row as f32 * (card_h + GRID_GAP),
             tile_w,
-            260.0,
+            card_h,
         );
         if rect.y > area.bottom() {
             break;
@@ -545,11 +550,12 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
         }
         ui.end_scroll(results_rect, content_h, app.scroll_mygames);
     } else {
-        // Grille « Mes jeux » : jaquettes portrait 9:16 ; le titre et les
-        // actions n'apparaissent qu'au survol.
+        // Grille « Mes jeux » : jaquettes portrait 2:3, comme la vue grille
+        // de la bibliothèque ; le titre et les actions n'apparaissent qu'au
+        // survol.
         let cols = grid_cols(width, 200.0, GRID_GAP);
         let tile_w = grid_tile_w(width, cols, GRID_GAP);
-        let art_h = tile_w * 16.0 / 9.0;
+        let art_h = tile_w * 1.5;
         let states: Vec<RecordState> = visible.iter().map(|record| record_state(app, record)).collect();
         let n = visible.len();
         let rows = n.div_ceil(cols);
@@ -1027,8 +1033,9 @@ fn draw_card(
     let hovered = ui.hovered(rect);
     ui.canvas.fill_round_rect(rect, 14.0, theme.surface);
     // La couche est rendue avec ses coins arrondis par le fil d'images :
-    // plus de clip arrondi à appliquer pixel par pixel à chaque trame.
-    ui.art(rect, 14.0, cover, &record.title, ArtVariant::Cover);
+    // plus de clip arrondi à appliquer pixel par pixel à chaque trame. La
+    // variante `Tile` est celle des jaquettes 2:3 de la bibliothèque.
+    ui.art(rect, 14.0, cover, &record.title, ArtVariant::Tile);
 
     // Pastille fournisseur (gauche) et état (droite) sur la jaquette.
     let provider_label = backend_provider_label(record.key.provider).to_uppercase();

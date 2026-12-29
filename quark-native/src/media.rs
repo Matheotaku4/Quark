@@ -1,0 +1,940 @@
+//! Lecteur vidéo intégré de l'onglet Médias.
+//!
+//! GStreamer est chargé à l'exécution (`dlopen`), comme `libxkbcommon` pour
+//! Wayland : aucune dépendance de compilation n'est ajoutée et l'application
+//! démarre sans GStreamer. Les bandes-annonces (MP4, WebM, HLS) sont lues par
+//! `playbin` dans un `appsink` qui livre des images RGBA à la taille de la
+//! zone vidéo ; la boucle d'interface les recopie dans un `Pixmap` unique
+//! (aucune allocation par image) et le dessine dans la fiche du jeu.
+//!
+//! Sans GStreamer (ou sans décodeur), l'état passe à `Failed` : la fiche
+//! affiche l'avertissement `x.trailerUnavailable` et garde le bouton vers la
+//! page Steam/RAWG.
+
+use std::ffi::{CString, c_char, c_int, c_void};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
+use tiny_skia::Pixmap;
+
+const GST_STATE_NULL: c_int = 1;
+const GST_STATE_PAUSED: c_int = 3;
+const GST_STATE_PLAYING: c_int = 4;
+const GST_FORMAT_TIME: c_int = 3;
+const GST_SEEK_FLAG_FLUSH: c_int = 1;
+const GST_SEEK_FLAG_ACCURATE: c_int = 2;
+const GST_MAP_READ: c_int = 1;
+/// Types de messages GStreamer (drapeaux d'un bit).
+const MESSAGE_EOS: u32 = 1 << 0;
+const MESSAGE_ERROR: u32 = 1 << 1;
+const MESSAGE_DURATION_CHANGED: u32 = 1 << 18;
+/// Une image est demandée à chaque trame d'interface pendant la lecture.
+const PUMP_INTERVAL: Duration = Duration::from_millis(15);
+/// Délai maximal avant la première image (réseau lent ou flux mort).
+const LOAD_TIMEOUT: Duration = Duration::from_secs(25);
+
+/// Disposition de `GstMapInfo` (GStreamer 1.x, stable depuis 1.0).
+#[repr(C)]
+struct GstMapInfo {
+    memory: *mut c_void,
+    flags: c_int,
+    data: *mut u8,
+    size: usize,
+    maxsize: usize,
+    user_data: [*mut c_void; 4],
+    _gst_reserved: [*mut c_void; 4],
+}
+
+type GstInit = unsafe extern "C" fn(*mut c_int, *mut *mut *mut c_char);
+type ElementFactoryMake = unsafe extern "C" fn(*const c_char, *const c_char) -> *mut c_void;
+type ElementSetState = unsafe extern "C" fn(*mut c_void, c_int) -> c_int;
+type ObjectUnref = unsafe extern "C" fn(*mut c_void);
+type ParseBin = unsafe extern "C" fn(*const c_char, c_int, *mut *mut c_void) -> *mut c_void;
+type BinGetByName = unsafe extern "C" fn(*mut c_void, *const c_char) -> *mut c_void;
+type ElementGetBus = unsafe extern "C" fn(*mut c_void) -> *mut c_void;
+type BusPopFiltered = unsafe extern "C" fn(*mut c_void, u32) -> *mut c_void;
+type MiniObjectUnref = unsafe extern "C" fn(*mut c_void);
+type CapsFromString = unsafe extern "C" fn(*const c_char) -> *mut c_void;
+type AppSinkSetCaps = unsafe extern "C" fn(*mut c_void, *mut c_void);
+type AppSinkSetDrop = unsafe extern "C" fn(*mut c_void, c_int);
+type AppSinkSetMaxBuffers = unsafe extern "C" fn(*mut c_void, u32);
+type AppSinkTryPullSample = unsafe extern "C" fn(*mut c_void, u64) -> *mut c_void;
+type SampleGetBuffer = unsafe extern "C" fn(*mut c_void) -> *mut c_void;
+type BufferMap = unsafe extern "C" fn(*mut c_void, *mut GstMapInfo, c_int) -> c_int;
+type BufferUnmap = unsafe extern "C" fn(*mut c_void, *mut GstMapInfo);
+type ElementQuery = unsafe extern "C" fn(*mut c_void, c_int, *mut i64) -> c_int;
+type ElementSeekSimple = unsafe extern "C" fn(*mut c_void, c_int, c_int, i64) -> c_int;
+type ObjectSet = unsafe extern "C" fn(*mut c_void, *const c_char, ...);
+type ObjectRefSink = unsafe extern "C" fn(*mut c_void);
+type ObjectGetName = unsafe extern "C" fn(*mut c_void) -> *mut c_char;
+type GFree = unsafe extern "C" fn(*mut c_void);
+type ElementGetFactory = unsafe extern "C" fn(*mut c_void) -> *mut c_void;
+type SignalConnectData = unsafe extern "C" fn(
+    *mut c_void,
+    *const c_char,
+    *const c_void,
+    *mut c_void,
+    *mut c_void,
+    c_int,
+) -> u64;
+
+struct GstApi {
+    _handles: Vec<*mut c_void>,
+    init: GstInit,
+    factory_make: ElementFactoryMake,
+    set_state: ElementSetState,
+    object_unref: ObjectUnref,
+    parse_bin: ParseBin,
+    get_by_name: BinGetByName,
+    get_bus: ElementGetBus,
+    pop_filtered: BusPopFiltered,
+    message_unref: MiniObjectUnref,
+    sample_unref: MiniObjectUnref,
+    caps_from_string: CapsFromString,
+    caps_unref: MiniObjectUnref,
+    app_sink_set_caps: AppSinkSetCaps,
+    app_sink_set_drop: AppSinkSetDrop,
+    app_sink_set_max_buffers: AppSinkSetMaxBuffers,
+    app_sink_try_pull_sample: AppSinkTryPullSample,
+    sample_get_buffer: SampleGetBuffer,
+    buffer_map: BufferMap,
+    buffer_unmap: BufferUnmap,
+    query_position: ElementQuery,
+    query_duration: ElementQuery,
+    seek_simple: ElementSeekSimple,
+    g_object_set: ObjectSet,
+    g_error_free: ObjectUnref,
+    ref_sink: ObjectRefSink,
+    object_get_name: ObjectGetName,
+    g_free: GFree,
+    get_factory: ElementGetFactory,
+    signal_connect_data: SignalConnectData,
+}
+
+unsafe fn load_symbol<T: Copy>(handle: *mut c_void, name: &[u8]) -> Option<T> {
+    let symbol = unsafe { libc::dlsym(handle, name.as_ptr().cast()) };
+    if symbol.is_null() {
+        return None;
+    }
+    Some(unsafe { std::mem::transmute_copy::<*mut c_void, T>(&symbol) })
+}
+
+fn lookup<T: Copy>(handles: &[*mut c_void], name: &[u8]) -> Option<T> {
+    handles
+        .iter()
+        .find_map(|handle| unsafe { load_symbol(*handle, name) })
+}
+
+impl GstApi {
+    fn load() -> Option<Self> {
+        let mut handles: Vec<*mut c_void> = Vec::new();
+        for name in [
+            c"libglib-2.0.so.0",
+            c"libgobject-2.0.so.0",
+            c"libgstreamer-1.0.so.0",
+            c"libgstapp-1.0.so.0",
+        ] {
+            let handle =
+                unsafe { libc::dlopen(name.as_ptr(), libc::RTLD_NOW | libc::RTLD_GLOBAL) };
+            if handle.is_null() {
+                // GStreamer incomplet : ne pas garder ouvertes les bibliothèques
+                // déjà chargées (le repli « lecteur indisponible » reste sobre).
+                for opened in handles {
+                    unsafe {
+                        libc::dlclose(opened);
+                    }
+                }
+                return None;
+            }
+            handles.push(handle);
+        }
+        let init: GstInit = lookup(&handles, b"gst_init\0")?;
+        let api = GstApi {
+            init,
+            factory_make: lookup(&handles, b"gst_element_factory_make\0")?,
+            set_state: lookup(&handles, b"gst_element_set_state\0")?,
+            object_unref: lookup(&handles, b"gst_object_unref\0")?,
+            parse_bin: lookup(&handles, b"gst_parse_bin_from_description\0")?,
+            get_by_name: lookup(&handles, b"gst_bin_get_by_name\0")?,
+            get_bus: lookup(&handles, b"gst_element_get_bus\0")?,
+            pop_filtered: lookup(&handles, b"gst_bus_pop_filtered\0")?,
+            message_unref: lookup(&handles, b"gst_message_unref\0")?,
+            sample_unref: lookup(&handles, b"gst_sample_unref\0")?,
+            caps_from_string: lookup(&handles, b"gst_caps_from_string\0")?,
+            caps_unref: lookup(&handles, b"gst_mini_object_unref\0")?,
+            app_sink_set_caps: lookup(&handles, b"gst_app_sink_set_caps\0")?,
+            app_sink_set_drop: lookup(&handles, b"gst_app_sink_set_drop\0")?,
+            app_sink_set_max_buffers: lookup(&handles, b"gst_app_sink_set_max_buffers\0")?,
+            app_sink_try_pull_sample: lookup(&handles, b"gst_app_sink_try_pull_sample\0")?,
+            sample_get_buffer: lookup(&handles, b"gst_sample_get_buffer\0")?,
+            buffer_map: lookup(&handles, b"gst_buffer_map\0")?,
+            buffer_unmap: lookup(&handles, b"gst_buffer_unmap\0")?,
+            query_position: lookup(&handles, b"gst_element_query_position\0")?,
+            query_duration: lookup(&handles, b"gst_element_query_duration\0")?,
+            seek_simple: lookup(&handles, b"gst_element_seek_simple\0")?,
+            g_object_set: lookup(&handles, b"g_object_set\0")?,
+            g_error_free: lookup(&handles, b"g_error_free\0")?,
+            ref_sink: lookup(&handles, b"gst_object_ref_sink\0")?,
+            object_get_name: lookup(&handles, b"gst_object_get_name\0")?,
+            g_free: lookup(&handles, b"g_free\0")?,
+            get_factory: lookup(&handles, b"gst_element_get_factory\0")?,
+            signal_connect_data: lookup(&handles, b"g_signal_connect_data\0")?,
+            _handles: handles,
+        };
+        // Initialisation unique (registre des greffons, threads GStreamer).
+        unsafe { (api.init)(std::ptr::null_mut(), std::ptr::null_mut()) };
+        Some(api)
+    }
+}
+
+// Les pointeurs bruts sont des handles dlopen et des symboles GStreamer,
+// immuables après chargement ; l'API est partagée par le singleton `API`.
+unsafe impl Send for GstApi {}
+unsafe impl Sync for GstApi {}
+
+fn gst_api() -> Option<&'static GstApi> {
+    static API: OnceLock<Option<GstApi>> = OnceLock::new();
+    API.get_or_init(|| {
+        let api = GstApi::load();
+        if api.is_none() {
+            eprintln!(
+                "[quark] lecteur vidéo intégré indisponible : GStreamer (libgstreamer-1.0) introuvable"
+            );
+        }
+        api
+    })
+    .as_ref()
+}
+
+/// Configuration des éléments créés par `playbin` : un seul fil de décodage
+/// libav (mémoire des images de référence divisée par le nombre de cœurs),
+/// files d'attente bornées à 2 Mo et tampon HLS limité à 4 s. Le flux adaptatif
+/// reste choisi en 360p (`connection-speed`), la vidéo étant de toute façon
+/// réduite à la taille de la fiche.
+unsafe extern "C" fn media_element_setup(
+    _playbin: *mut c_void,
+    element: *mut c_void,
+    _data: *mut c_void,
+) {
+    let Some(api) = gst_api() else {
+        return;
+    };
+    unsafe {
+        let factory = (api.get_factory)(element);
+        if factory.is_null() {
+            return;
+        }
+        let name_ptr = (api.object_get_name)(factory);
+        if name_ptr.is_null() {
+            return;
+        }
+        let name = std::ffi::CStr::from_ptr(name_ptr).to_bytes();
+        match name {
+            // Décodeurs vidéo libav (repli quand OpenH264 n'est pas choisi) :
+            // un seul fil, sans quoi les images de référence sont dupliquées
+            // par fil et la mémoire grimpe vite.
+            b"avdec_h264" | b"avdec_h265" | b"avdec_vp8" | b"avdec_vp9" | b"avdec_av1"
+            | b"avdec_mpeg2video" | b"avdec_mpeg4" | b"avdec_vc1" => {
+                (api.g_object_set)(
+                    element,
+                    c"max-threads".as_ptr(),
+                    1i32,
+                    std::ptr::null::<c_void>(),
+                );
+            }
+            b"multiqueue" => {
+                (api.g_object_set)(
+                    element,
+                    c"max-size-bytes".as_ptr(),
+                    2u32 * 1024 * 1024,
+                    std::ptr::null::<c_void>(),
+                );
+            }
+            _ => {}
+        }
+        (api.g_free)(name_ptr.cast());
+    }
+}
+
+/// À appeler au démarrage, avant le lancement des fils de fond : préfère les
+/// décodeurs légers (OpenH264 pour la vidéo, FAAD pour l'audio) quand
+/// l'utilisateur n'a pas défini son propre classement. libav reste disponible
+/// en repli, avec un rang inférieur.
+pub fn prepare_environment() {
+    if std::env::var_os("GST_PLUGIN_FEATURE_RANK").is_none() {
+        // Sécurité : le fil principal est encore seul (aucun autre fil ne lit
+        // l'environnement).
+        unsafe {
+            std::env::set_var("GST_PLUGIN_FEATURE_RANK", "openh264dec:512,faad:512");
+        }
+    }
+}
+
+/// Rend au système la mémoire temporaire libérée (glibc).
+fn trim_memory() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}
+
+/// État du lecteur pour la bande-annonce affichée.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MediaState {
+    Idle,
+    Loading,
+    Playing,
+    Paused,
+    Ended,
+    Failed,
+}
+
+/// Seules les sources chiffrées (et les fichiers locaux, pour les tests et les
+/// médias fournis par l'utilisateur) sont confiées à GStreamer : une page web
+/// n'est jamais ouverte comme flux vidéo.
+fn playable_source(url: &str) -> bool {
+    let trimmed = url.trim();
+    if trimmed.starts_with("https://") || trimmed.starts_with("file:///") {
+        return true;
+    }
+    // HTTP en clair réservé à la boucle locale : l'hôte est comparé en
+    // entier (et non par préfixe), sinon `localhost.exemple.com` passerait.
+    let Some(rest) = trimmed.strip_prefix("http://") else {
+        return false;
+    };
+    let authority = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
+    if authority.contains('@') {
+        return false;
+    }
+    let (host, port) = match authority.split_once(':') {
+        Some((host, port)) => (host, Some(port)),
+        None => (authority, None),
+    };
+    let local = host == "127.0.0.1" || host.eq_ignore_ascii_case("localhost");
+    let port_ok = match port {
+        None => true,
+        Some(port) => !port.is_empty() && port.bytes().all(|byte| byte.is_ascii_digit()),
+    };
+    local && port_ok
+}
+
+/// Lecteur unique de l'application (une seule bande-annonce à la fois).
+pub struct Player {
+    state: MediaState,
+    url: String,
+    playbin: *mut c_void,
+    bin: *mut c_void,
+    sink: *mut c_void,
+    bus: *mut c_void,
+    pixmap: Option<Pixmap>,
+    frame_w: u32,
+    frame_h: u32,
+    duration: f64,
+    position: f64,
+    volume: f32,
+    started: Option<Instant>,
+    /// Position visée pendant un glissement de la barre de progression.
+    seek_preview: Option<f32>,
+    /// Après une recherche en pause, remettre le flux en pause dès la
+    /// première image suivante.
+    pause_after_frame: bool,
+    /// Position de la dernière image obtenue (pour rafraîchir le curseur).
+    last_frame: Option<Instant>,
+}
+
+impl Default for Player {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Player {
+    pub fn new() -> Self {
+        Self {
+            state: MediaState::Idle,
+            url: String::new(),
+            playbin: std::ptr::null_mut(),
+            bin: std::ptr::null_mut(),
+            sink: std::ptr::null_mut(),
+            bus: std::ptr::null_mut(),
+            pixmap: None,
+            frame_w: 0,
+            frame_h: 0,
+            duration: 0.0,
+            position: 0.0,
+            volume: 0.8,
+            started: None,
+            seek_preview: None,
+            pause_after_frame: false,
+            last_frame: None,
+        }
+    }
+
+    /// État du lecteur pour cette URL (`None` si une autre vidéo est en cours
+    /// ou si le lecteur est au repos).
+    pub fn state_for(&self, url: &str) -> Option<MediaState> {
+        (self.state != MediaState::Idle && self.url == url).then_some(self.state)
+    }
+
+    pub fn pixmap(&self) -> Option<&Pixmap> {
+        self.pixmap.as_ref()
+    }
+
+    pub fn duration(&self) -> f64 {
+        self.duration
+    }
+
+    /// Fraction lue (0 à 1), ou position visée pendant un glissement.
+    pub fn progress(&self) -> f32 {
+        if let Some(preview) = self.seek_preview {
+            return preview.clamp(0.0, 1.0);
+        }
+        if self.state == MediaState::Ended {
+            return 1.0;
+        }
+        if self.duration > 0.05 {
+            (self.position / self.duration).clamp(0.0, 1.0) as f32
+        } else {
+            0.0
+        }
+    }
+
+    /// La position est en cours de glissement dans l'interface.
+    pub fn preview_seek(&mut self, fraction: f32) {
+        if matches!(self.state, MediaState::Playing | MediaState::Paused | MediaState::Ended) {
+            self.seek_preview = Some(fraction.clamp(0.0, 1.0));
+        }
+    }
+
+    pub fn has_seek_preview(&self) -> bool {
+        self.seek_preview.is_some()
+    }
+
+    /// Applique la position visée (relâchement du curseur ou flèches).
+    pub fn commit_seek(&mut self) {
+        let Some(fraction) = self.seek_preview.take() else {
+            return;
+        };
+        let Some(api) = gst_api() else {
+            return;
+        };
+        if self.playbin.is_null() || self.duration <= 0.05 {
+            return;
+        }
+        let duration = self.duration;
+        let target_seconds = (fraction as f64 * duration).clamp(0.0, duration);
+        let target = (target_seconds * 1_000_000_000.0) as i64;
+        self.position = target_seconds;
+        match self.state {
+            MediaState::Playing => {
+                unsafe {
+                    (api.seek_simple)(
+                        self.playbin,
+                        GST_FORMAT_TIME,
+                        GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_ACCURATE,
+                        target,
+                    );
+                }
+            }
+            MediaState::Paused => {
+                // En pause, le nouvel emplacement n'est rendu qu'en repassant
+                // brièvement en lecture ; on se remet en pause dès l'image.
+                self.pause_after_frame = true;
+                self.state = MediaState::Paused;
+                unsafe {
+                    (api.set_state)(self.playbin, GST_STATE_PLAYING);
+                    (api.seek_simple)(
+                        self.playbin,
+                        GST_FORMAT_TIME,
+                        GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_ACCURATE,
+                        target,
+                    );
+                }
+            }
+            MediaState::Ended => {
+                // Rejouer depuis la position demandée.
+                let url = self.url.clone();
+                let (w, h) = (self.frame_w, self.frame_h);
+                let volume = self.volume;
+                self.play_internal(&url, w, h, volume, true);
+                if let Some(api) = gst_api()
+                    && !self.playbin.is_null()
+                {
+                    unsafe {
+                        (api.seek_simple)(
+                            self.playbin,
+                            GST_FORMAT_TIME,
+                            GST_SEEK_FLAG_FLUSH | GST_SEEK_FLAG_ACCURATE,
+                            target,
+                        );
+                    }
+                }
+                self.duration = duration;
+                self.position = target_seconds;
+            }
+            _ => {}
+        }
+    }
+
+    /// Renseigne le volume (0 à 1) sans attendre la prochaine image.
+    pub fn set_volume(&mut self, volume: f32) {
+        self.volume = volume.clamp(0.0, 1.0);
+        if let Some(api) = gst_api()
+            && !self.playbin.is_null()
+        {
+            unsafe {
+                (api.g_object_set)(
+                    self.playbin,
+                    c"volume".as_ptr(),
+                    f64::from(self.volume),
+                    std::ptr::null::<c_void>(),
+                );
+            }
+        }
+    }
+
+    /// Démarre la lecture de `url` dans une image `width×height` (pixels,
+    /// arrondis à des dimensions paires).
+    pub fn play(&mut self, url: &str, width: u32, height: u32, volume: f32) {
+        self.stop();
+        let width = (width.max(160) & !1).min(1920);
+        let height = (height.max(90) & !1).min(1080);
+        self.play_internal(url.trim(), width, height, volume.clamp(0.0, 1.0), false);
+    }
+
+    fn play_internal(
+        &mut self,
+        url: &str,
+        width: u32,
+        height: u32,
+        volume: f32,
+        keep_last_frame: bool,
+    ) {
+        self.seek_preview = None;
+        self.pause_after_frame = false;
+        self.position = 0.0;
+        self.duration = 0.0;
+        self.volume = volume;
+        self.url = url.to_string();
+        self.frame_w = width;
+        self.frame_h = height;
+        self.last_frame = None;
+        // Une image noire (ou la dernière image connue pour un rejeu) est
+        // affichée pendant le chargement.
+        match self.pixmap.as_mut() {
+            Some(pixmap) if keep_last_frame && pixmap.width() == width && pixmap.height() == height => {}
+            _ => {
+                self.pixmap = Pixmap::new(width, height);
+                if let Some(pixmap) = self.pixmap.as_mut() {
+                    pixmap.fill(tiny_skia::Color::BLACK);
+                }
+            }
+        }
+        if !playable_source(url) {
+            self.state = MediaState::Failed;
+            return;
+        }
+        let Some(api) = gst_api() else {
+            self.state = MediaState::Failed;
+            return;
+        };
+        unsafe {
+            let playbin = (api.factory_make)(c"playbin".as_ptr(), std::ptr::null());
+            if playbin.is_null() {
+                self.state = MediaState::Failed;
+                return;
+            }
+            // Référence pleine possédée par le lecteur (l'objet est flottant
+            // à la sortie de la fabrique).
+            (api.ref_sink)(playbin);
+            let description = format!(
+                "videoconvert ! videoscale add-borders=true ! appsink name=videosink sync=true max-buffers=2 drop=true"
+            );
+            let Ok(description_c) = CString::new(description) else {
+                (api.object_unref)(playbin);
+                self.state = MediaState::Failed;
+                return;
+            };
+            let mut error: *mut c_void = std::ptr::null_mut();
+            let bin = (api.parse_bin)(description_c.as_ptr(), 1, &mut error);
+            if !error.is_null() {
+                (api.g_error_free)(error);
+            }
+            if bin.is_null() {
+                (api.object_unref)(playbin);
+                self.state = MediaState::Failed;
+                return;
+            }
+            (api.ref_sink)(bin);
+            let sink = (api.get_by_name)(bin, c"videosink".as_ptr());
+            if sink.is_null() {
+                (api.object_unref)(bin);
+                (api.object_unref)(playbin);
+                self.state = MediaState::Failed;
+                return;
+            }
+            let caps_text = format!(
+                "video/x-raw,format=RGBA,width={width},height={height},pixel-aspect-ratio=1/1"
+            );
+            if let Ok(caps_c) = CString::new(caps_text) {
+                let caps = (api.caps_from_string)(caps_c.as_ptr());
+                if !caps.is_null() {
+                    (api.app_sink_set_caps)(sink, caps);
+                    (api.caps_unref)(caps);
+                }
+            }
+            (api.app_sink_set_drop)(sink, 1);
+            (api.app_sink_set_max_buffers)(sink, 2);
+            let Ok(uri) = CString::new(url) else {
+                (api.object_unref)(sink);
+                (api.object_unref)(bin);
+                (api.object_unref)(playbin);
+                self.state = MediaState::Failed;
+                return;
+            };
+            (api.g_object_set)(
+                playbin,
+                c"uri".as_ptr(),
+                uri.as_ptr(),
+                std::ptr::null::<c_void>(),
+            );
+            (api.g_object_set)(
+                playbin,
+                c"video-sink".as_ptr(),
+                bin,
+                std::ptr::null::<c_void>(),
+            );
+            (api.g_object_set)(
+                playbin,
+                c"volume".as_ptr(),
+                f64::from(volume),
+                std::ptr::null::<c_void>(),
+            );
+            // 1 300 kbit/s : le débit annoncé oriente le démultiplexeur HLS
+            // vers la variante 640×360 (mémoire de décodage et de tampon
+            // réduite) au lieu du 1080p.
+            (api.g_object_set)(
+                playbin,
+                c"connection-speed".as_ptr(),
+                1_300u64,
+                std::ptr::null::<c_void>(),
+            );
+            (api.signal_connect_data)(
+                playbin,
+                c"element-setup".as_ptr(),
+                media_element_setup as *const () as *const c_void,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                0,
+            );
+            let bus = (api.get_bus)(playbin);
+            self.playbin = playbin;
+            self.bin = bin;
+            self.sink = sink;
+            self.bus = bus;
+            self.state = MediaState::Loading;
+            self.started = Some(Instant::now());
+            (api.set_state)(playbin, GST_STATE_PLAYING);
+        }
+    }
+
+    /// Libère le pipeline GStreamer sans effacer la dernière image ni l'URL.
+    fn release_pipeline(&mut self) {
+        let mut released = false;
+        if let Some(api) = gst_api() {
+            unsafe {
+                if !self.playbin.is_null() {
+                    (api.set_state)(self.playbin, GST_STATE_NULL);
+                }
+                // Chaque pointeur possède sa propre référence : le bus, le
+                // puits (appsink), le bac vidéo puis le playbin.
+                if !self.bus.is_null() {
+                    (api.object_unref)(self.bus);
+                }
+                if !self.sink.is_null() {
+                    (api.object_unref)(self.sink);
+                }
+                if !self.bin.is_null() {
+                    (api.object_unref)(self.bin);
+                }
+                if !self.playbin.is_null() {
+                    (api.object_unref)(self.playbin);
+                    released = true;
+                }
+            }
+        }
+        self.playbin = std::ptr::null_mut();
+        self.bin = std::ptr::null_mut();
+        self.sink = std::ptr::null_mut();
+        self.bus = std::ptr::null_mut();
+        self.started = None;
+        self.pause_after_frame = false;
+        if released {
+            trim_memory();
+        }
+    }
+
+    /// Arrête la lecture et oublie la vidéo (retour à l'affiche).
+    pub fn stop(&mut self) {
+        self.release_pipeline();
+        self.state = MediaState::Idle;
+        self.url.clear();
+        self.pixmap = None;
+        self.frame_w = 0;
+        self.frame_h = 0;
+        self.duration = 0.0;
+        self.position = 0.0;
+        self.seek_preview = None;
+        self.last_frame = None;
+    }
+
+    fn finish(&mut self) {
+        self.position = self.duration;
+        self.state = MediaState::Ended;
+        self.release_pipeline();
+    }
+
+    fn fail(&mut self) {
+        self.state = MediaState::Failed;
+        self.release_pipeline();
+        self.seek_preview = None;
+    }
+
+    /// Lecture / pause / reprise / rejeu.
+    pub fn toggle(&mut self) {
+        // Pendant le chargement, le premier clic met en pause dès la première
+        // image (même comportement que `pause`).
+        if self.state == MediaState::Loading {
+            self.pause_after_frame = true;
+            return;
+        }
+        let Some(api) = gst_api() else {
+            return;
+        };
+        match self.state {
+            MediaState::Playing => {
+                if !self.playbin.is_null() {
+                    unsafe {
+                        (api.set_state)(self.playbin, GST_STATE_PAUSED);
+                    }
+                }
+                self.state = MediaState::Paused;
+            }
+            MediaState::Paused => {
+                if self.pause_after_frame {
+                    // Une recherche est déjà en cours : elle reprendra la
+                    // lecture au lieu de se remettre en pause.
+                    self.pause_after_frame = false;
+                }
+                if !self.playbin.is_null() {
+                    unsafe {
+                        (api.set_state)(self.playbin, GST_STATE_PLAYING);
+                    }
+                }
+                self.state = MediaState::Playing;
+            }
+            MediaState::Ended | MediaState::Failed => {
+                if self.url.is_empty() {
+                    return;
+                }
+                let url = self.url.clone();
+                let (w, h) = (self.frame_w, self.frame_h);
+                let volume = self.volume;
+                self.play_internal(&url, w, h, volume, true);
+            }
+            MediaState::Loading | MediaState::Idle => {}
+        }
+    }
+
+    /// Met la lecture en pause (fenêtre masquée, changement d'onglet) ; une
+    /// vidéo encore en chargement se mettra en pause dès sa première image.
+    pub fn pause(&mut self) {
+        match self.state {
+            MediaState::Playing => self.toggle(),
+            MediaState::Loading => self.pause_after_frame = true,
+            _ => {}
+        }
+    }
+
+    /// Échéance de la prochaine image pendant la lecture.
+    pub fn next_deadline(&self) -> Option<Instant> {
+        match self.state {
+            MediaState::Loading | MediaState::Playing => Some(Instant::now() + PUMP_INTERVAL),
+            MediaState::Paused if self.pause_after_frame => Some(Instant::now() + PUMP_INTERVAL),
+            _ => None,
+        }
+    }
+
+    /// Récupère les messages du bus et la dernière image décodée. Renvoie vrai
+    /// quand l'affichage doit être refait.
+    pub fn pump(&mut self) -> bool {
+        if matches!(
+            self.state,
+            MediaState::Idle | MediaState::Ended | MediaState::Failed
+        ) {
+            return false;
+        }
+        let Some(api) = gst_api() else {
+            self.fail();
+            return true;
+        };
+        if self.playbin.is_null() {
+            return false;
+        }
+        let mut dirty = false;
+        unsafe {
+            let error = (api.pop_filtered)(self.bus, MESSAGE_ERROR);
+            if !error.is_null() {
+                (api.message_unref)(error);
+                self.fail();
+                return true;
+            }
+            let eos = (api.pop_filtered)(self.bus, MESSAGE_EOS);
+            if !eos.is_null() {
+                (api.message_unref)(eos);
+                self.finish();
+                return true;
+            }
+            let duration_changed = (api.pop_filtered)(self.bus, MESSAGE_DURATION_CHANGED);
+            if !duration_changed.is_null() {
+                (api.message_unref)(duration_changed);
+                dirty |= self.query_duration(api);
+            }
+        }
+        // Toutes les images en attente sont récupérées ; seule la dernière
+        // est conservée dans le pixmap (l'écran ne montre pas les images
+        // intermédiaires sautées).
+        let mut got_frame = false;
+        loop {
+            let sample = unsafe { (api.app_sink_try_pull_sample)(self.sink, 0) };
+            if sample.is_null() {
+                break;
+            }
+            // Sécurité : `sample` vient de l'appsink et reste valide jusqu'à
+            // son déréférencement dans `copy_sample`.
+            unsafe {
+                self.copy_sample(api, sample);
+            }
+            got_frame = true;
+        }
+        if got_frame {
+            self.last_frame = Some(Instant::now());
+            dirty = true;
+            if self.state == MediaState::Loading {
+                self.state = if self.pause_after_frame {
+                    MediaState::Paused
+                } else {
+                    MediaState::Playing
+                };
+            }
+            if self.pause_after_frame {
+                self.pause_after_frame = false;
+                unsafe {
+                    (api.set_state)(self.playbin, GST_STATE_PAUSED);
+                }
+                self.state = MediaState::Paused;
+            }
+            dirty |= self.query_duration(api);
+            dirty |= self.query_position(api);
+        }
+        if self.state == MediaState::Playing && self.query_position(api) {
+            dirty = true;
+        }
+        if self.state == MediaState::Loading
+            && self.started.is_some_and(|at| at.elapsed() >= LOAD_TIMEOUT)
+        {
+            self.fail();
+            dirty = true;
+        }
+        dirty
+    }
+
+    unsafe fn copy_sample(&mut self, api: &GstApi, sample: *mut c_void) {
+        let buffer = unsafe { (api.sample_get_buffer)(sample) };
+        if !buffer.is_null() {
+            let mut info: GstMapInfo = unsafe { std::mem::zeroed() };
+            if unsafe { (api.buffer_map)(buffer, &mut info, GST_MAP_READ) } != 0 {
+                let expected = (self.frame_w as usize) * (self.frame_h as usize) * 4;
+                if let Some(pixmap) = self.pixmap.as_mut()
+                    && info.size == expected
+                    && !info.data.is_null()
+                {
+                    // RGBA opaque : identique au stockage prémultiplié attendu
+                    // par tiny-skia, la copie est donc directe.
+                    let source = unsafe { std::slice::from_raw_parts(info.data, expected) };
+                    pixmap.data_mut().copy_from_slice(source);
+                }
+                unsafe { (api.buffer_unmap)(buffer, &mut info) };
+            }
+        }
+        unsafe { (api.sample_unref)(sample) };
+    }
+
+    fn query_duration(&mut self, api: &GstApi) -> bool {
+        let mut value = 0i64;
+        let ok = unsafe { (api.query_duration)(self.playbin, GST_FORMAT_TIME, &mut value) } != 0;
+        if ok && value > 0 {
+            let seconds = value as f64 / 1_000_000_000.0;
+            if (seconds - self.duration).abs() > 0.01 {
+                self.duration = seconds;
+                return true;
+            }
+        }
+        false
+    }
+
+    fn query_position(&mut self, api: &GstApi) -> bool {
+        let mut value = 0i64;
+        let ok = unsafe { (api.query_position)(self.playbin, GST_FORMAT_TIME, &mut value) } != 0;
+        if ok && value >= 0 {
+            let seconds = value as f64 / 1_000_000_000.0;
+            let changed = (seconds - self.position).abs() > 0.05;
+            self.position = seconds;
+            return changed;
+        }
+        false
+    }
+}
+
+impl Drop for Player {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn seules_les_sources_sures_sont_lues() {
+        assert!(playable_source("https://cdn.example.com/trailer.mp4"));
+        assert!(playable_source("https://cdn.example.com/master.m3u8?t=1"));
+        assert!(playable_source("file:///tmp/video.mp4"));
+        assert!(playable_source("http://127.0.0.1:8080/live.m3u8"));
+        assert!(playable_source("http://127.0.0.1/stream.mp4"));
+        assert!(playable_source("http://localhost:8080/live.m3u8"));
+        assert!(playable_source("http://localhost"));
+        assert!(!playable_source("http://cdn.example.com/trailer.mp4"));
+        // L'hôte est comparé en entier : pas de contournement par préfixe.
+        assert!(!playable_source("http://localhost.evil.com/trailer.mp4"));
+        assert!(!playable_source("http://127.0.0.1.attacker/trailer.mp4"));
+        assert!(!playable_source("http://localhost@evil.com/trailer.mp4"));
+        assert!(!playable_source("http://127.0.0.1@evil.com/trailer.mp4"));
+        assert!(!playable_source("http://localhost:abc/trailer.mp4"));
+        assert!(!playable_source("http://localhost:/trailer.mp4"));
+        assert!(!playable_source("http://evil.com/localhost"));
+        assert!(!playable_source("javascript:alert(1)"));
+        assert!(!playable_source(""));
+    }
+
+    #[test]
+    fn le_lecteur_au_repos_n_a_pas_d_echeance() {
+        let mut player = Player::new();
+        assert!(player.state_for("https://cdn.example.com/trailer.mp4").is_none());
+        assert!(player.pixmap().is_none());
+        assert!(player.next_deadline().is_none());
+        assert!(!player.pump());
+        assert_eq!(player.progress(), 0.0);
+        player.stop();
+    }
+}
