@@ -12,7 +12,7 @@ soumise**. La soumission reste à faire par le mainteneur.
   compilé depuis les sources du dépôt, sans archive).
 - `flathub.json` : architectures publiées (`x86_64` seulement pour l'instant).
 - `io.github.matheotaku4.quark.metainfo.xml` : fiche du magasin (description,
-  captures anglaises, notes de version 4.0.0).
+  captures anglaises, notes de version 4.0.1).
 - `io.github.matheotaku4.quark.desktop` et `assets/quark.png` : lanceur et icône
   installés par la recette.
 - `io.github.matheotaku4.quark.bundle.yml` : manifeste du bundle GitHub
@@ -46,8 +46,7 @@ Le workflow GitHub Actions `flatpak` (`.github/workflows/flatpak.yml`) lance
 `./tools/check-flatpak.sh`, construit la recette sur un runner Ubuntu 24.04
 équipé de Flatpak, avec `flatpak-builder` fourni par `org.flatpak.Builder`, puis
 lance `flatpak-builder-lint` sur le manifeste, le metainfo, le dossier de build
-et le dépôt OSTree. Il tourne sur les pull requests et les pushes vers `main`,
-`refonte-native` et `release/**`.
+et le dépôt OSTree. Il tourne sur les pull requests et les pushes vers `main` et `release/**`.
 
 ## Mise à jour à chaque release
 

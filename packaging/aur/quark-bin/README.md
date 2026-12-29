@@ -31,7 +31,7 @@ git clone ssh://aur@aur.archlinux.org/quark-bin.git
 cp PKGBUILD .SRCINFO quark-bin/
 cd quark-bin
 git add PKGBUILD .SRCINFO
-git commit -m "Initial upload: 4.0.0-1"
+git commit -m "Initial upload: 4.0.1-1"
 git push
 ```
 

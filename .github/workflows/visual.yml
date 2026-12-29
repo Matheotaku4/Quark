@@ -5,9 +5,9 @@ name: visual
 # les PNG. Les captures sont téléchargeables comme artefact ui-shots.
 on:
   push:
-    branches: ["main", "refonte-native", "release/**"]
+    branches: ["main", "release/**"]
   pull_request:
-    branches: ["main", "refonte-native", "release/**"]
+    branches: ["main", "release/**"]
   workflow_dispatch:
 
 concurrency:

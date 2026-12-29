@@ -24,6 +24,12 @@ repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
 | **First launch** | **Home** |
 | ![Welcome guide](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/onboarding-en.png) | ![Quark home](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/home-en.png) |
 
+## What's new in 4.0.1
+
+- **Wayland clipboard and drag & drop fixed.** Receiving a clipboard or
+  drag-and-drop offer no longer crashes Quark.
+- **Security update.** zbus 5.19.2 and zvariant 5.15.2 fix RUSTSEC-2026-0741.
+
 ## What's new in 4.0.0
 
 - **The native app is now `quark`, the only version.** Tauri is retired; the

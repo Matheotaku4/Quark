@@ -23,7 +23,7 @@ helpers.
 **Version 4.0.1** · **Linux x86_64** · **MIT licence** · **Wayland & X11**
 
 Version 4.0.1 is a maintenance release: it fixes the Wayland clipboard and
-drag & drop startup crash and updates zbus and zvariant (security).
+drag & drop crash and updates zbus and zvariant (security).
 
 Version 4.0.0 is the main and only version: it replaces the former Tauri
 application. See the root [README](../README.md) for the screenshots gallery,
@@ -54,7 +54,7 @@ cargo build --release --locked
 | `quark --wayland`, `--x11` | Force the Wayland or X11 window backend. By default Quark uses Wayland when `WAYLAND_DISPLAY` is set, then falls back to X11 when `DISPLAY` is set. |
 | `quark --render <view> <png> [--width W] [--height H]` | Render a view offscreen to a PNG without a display server (default 1440×900). |
 | `quark --bench <scenario>` | Measure frame draw and pixel conversion times plus RSS on the demo library, without a display server. Scenarios: `home`, `store`, `recomp` (420 entries), `library`, `detail`, `mygames`, `customize`, `edit-graphics`, `scroll-home`, `scroll-store`, `scroll-recomp`, `realistic` (420 games with unique covers and icons, full tour with per-stage RSS), `microfill`. |
-| `quark --version`, `--help` | Print `Quark 4.0.0` or the usage. |
+| `quark --version`, `--help` | Print `Quark 4.0.1` or the usage. |
 
 Environment: `QUARK_DEMO_LANG` (`fr`, `en`, `es`, `de`, `pt`, `ru`),
 `QUARK_DEMO_THEME` (theme name, for example `dracula`), `QUARK_DEMO_ART` (folder
@@ -158,7 +158,7 @@ shrink on idle or RSS above 80 MB; fonts load lazily.
   `./tools/ci-rust-checks.sh` runs these checks for the core crate and `quark`;
   `./tools/check-version.sh`, `./tools/check-flatpak.sh` and
   `./tools/perf-budget.sh` cover packaging metadata and the performance budget.
-- **Tests**: 230 native tests cover rendering primitives, layout and text,
+- **Tests**: 231 native tests cover rendering primitives, layout and text,
   text-field editing (word deletion, selection, replacement, clipboard
   requests, Tab traversal), theme CSS colour and non-colour variables, launch
   profiles, transfers modal, widget toolkit, locale catalogs, key translation,

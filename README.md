@@ -20,7 +20,7 @@ logic.
 **Version 4.0.1** · **Linux x86_64** · **MIT licence** · **Wayland & X11**
 
 Version 4.0.1 is a maintenance release: it fixes the Wayland clipboard and
-drag & drop startup crash and updates zbus and zvariant (security).
+drag & drop crash and updates zbus and zvariant (security).
 
 Version 4.0.0 makes the native application the main and only version: it
 replaces the former Tauri interface, keeps the same configuration file and data
@@ -117,13 +117,13 @@ cargo build --release --locked
 
 ### Upgrade from 3.7.4 (Tauri)
 
-Install Quark 4.0.0 over the old version with the `.deb`, the AppImage or the
+Install Quark 4.0.1 over the old version with the `.deb`, the AppImage or the
 archive. The configuration file (`~/.config/quark/config.json`) and data folder
 (`~/.local/share/quark/`) keep their format and locations: library, accounts,
 prefixes, saves, screenshots and settings are kept. The old autostart entry
 `quark-native.desktop` is removed and replaced by `quark.desktop`; the installed
 desktop entry is named `quark.desktop` with `Exec=quark` and
-`StartupWMClass=quark`. The built-in updater accepts the `Quark 4.0.0` version
+`StartupWMClass=quark`. The built-in updater accepts the `Quark 4.0.1` version
 string and the `quark/quark` member of the release archive.
 
 ## Commands
@@ -138,7 +138,7 @@ string and the `quark/quark` member of the release archive.
 | `quark --wayland`, `--x11` | Force the Wayland or X11 backend (also `QUARK_BACKEND=wayland|x11`). |
 | `quark --render <view> <png> [--width W] [--height H]` | Render a view offscreen to a PNG without a display server (default 1440×900). |
 | `quark --bench <scenario>` | Measure frame draw and pixel conversion times plus RSS on the demo library, without a display server. Scenarios: `home`, `store`, `recomp`, `library`, `detail`, `mygames`, `customize`, `edit-graphics`, `scroll-home`, `scroll-store`, `scroll-recomp`, `realistic` (420 games with unique covers and icons) and `microfill`. |
-| `quark --version`, `--help` | Print `Quark 4.0.0` or the usage. |
+| `quark --version`, `--help` | Print `Quark 4.0.1` or the usage. |
 
 `QUARK_DEMO_LANG` (`fr`, `en`, `es`, `de`, `pt`, `ru`), `QUARK_DEMO_THEME`
 (theme name), `QUARK_DEMO_ART` and `QUARK_PROFILE=1` (renderer counters after
@@ -236,7 +236,7 @@ pixel conversion is reported separately):
   (native offscreen captures), `flatpak.yml` (Flathub recipe built with
   flatpak-builder and linted), `perf.yml` (native performance budget) and
   `release.yml` (tar.gz, .deb, AppImage, Flatpak bundle, minisign signatures).
-- **Tests**: 230 native tests and the core test suite pass; see
+- **Tests**: 231 native tests and the core test suite pass; see
   [`quark/README.md`](quark/README.md) for the covered areas.
 - **Unsafe code**: event loop, runtime XKB FFI, shared-memory buffers, evdev
   ioctls, GStreamer `dlopen` and clipboard/DnD FFI, documented in

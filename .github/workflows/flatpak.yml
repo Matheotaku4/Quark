@@ -6,9 +6,9 @@ name: flatpak
 # metainfo, du dossier de build et du dépôt OSTree.
 on:
   push:
-    branches: [ "main", "refonte-native", "release/**" ]
+    branches: [ "main", "release/**" ]
   pull_request:
-    branches: [ "main", "refonte-native", "release/**" ]
+    branches: [ "main", "release/**" ]
   workflow_dispatch:
 
 concurrency:
