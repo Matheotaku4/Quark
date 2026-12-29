@@ -233,7 +233,7 @@ pixel conversion is reported separately):
   (native offscreen captures), `flatpak.yml` (Flathub recipe built with
   flatpak-builder and linted), `perf.yml` (native performance budget) and
   `release.yml` (tar.gz, .deb, AppImage, Flatpak bundle, minisign signatures).
-- **Tests**: 229 native tests and the core test suite pass; see
+- **Tests**: 230 native tests and the core test suite pass; see
   [`quark/README.md`](quark/README.md) for the covered areas.
 - **Unsafe code**: event loop, runtime XKB FFI, shared-memory buffers, evdev
   ioctls, GStreamer `dlopen` and clipboard/DnD FFI, documented in

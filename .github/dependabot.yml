@@ -4,7 +4,7 @@ updates:
     directory: "/"
     schedule:
       interval: weekly
-    target-branch: release/2.2.0
+    target-branch: main
     groups:
       rust:
         patterns: ["*"]
@@ -12,7 +12,7 @@ updates:
     directory: "/"
     schedule:
       interval: weekly
-    target-branch: release/2.2.0
+    target-branch: main
     groups:
       actions:
         patterns: ["*"]

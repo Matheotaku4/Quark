@@ -433,7 +433,7 @@ impl Theme {
         }
         if !radius_ratios.is_empty() {
             let mean = radius_ratios.iter().sum::<f32>() / radius_ratios.len() as f32;
-            theme.radius_scale = mean.clamp(0.25, 2.0);
+            theme.radius_scale = mean.clamp(0.0, 2.0);
         }
         theme
     }
@@ -613,6 +613,9 @@ mod tests {
         let ignored = base.with_css(":root { --radius-lg: 1rem; --row-h: auto; }");
         assert!((ignored.radius_scale - 1.0).abs() < 1e-6);
         assert_eq!(ignored.row_h, None);
+        // Un rayon nul donne des coins carrés.
+        let square = base.with_css(":root { --radius-md: 0px; }");
+        assert_eq!(square.radius_scale, 0.0);
     }
 
     #[test]

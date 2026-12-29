@@ -869,7 +869,7 @@ impl Canvas {
     /// Définit le facteur appliqué aux rayons des coins arrondis.
     pub fn set_radius_scale(&mut self, scale: f32) {
         let scale = if scale.is_finite() {
-            scale.clamp(0.25, 2.0)
+            scale.clamp(0.0, 2.0)
         } else {
             1.0
         };

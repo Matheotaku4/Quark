@@ -127,7 +127,6 @@ jobs:
            place, launches Windows games through Proton or umu-launcher and imports
            installed Steam games. Its interface is drawn natively in Rust.
           EOF
-          sed -i 's/^          //' "$deb/DEBIAN/control"
           dpkg-deb --build --root-owner-group "$deb" "quark-$version-linux-x86_64.deb"
           test "$(dpkg-deb -f "quark-$version-linux-x86_64.deb" Package)" = "quark"
           test "$(dpkg-deb -f "quark-$version-linux-x86_64.deb" Version)" = "$version"

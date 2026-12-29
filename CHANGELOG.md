@@ -59,7 +59,7 @@ unique, renommée **quark**, et remplace la version Tauri sur `main`.
 
 ### Qualité et limites documentées
 
-- 229 tests natifs + suite du cœur verts, `cargo fmt --check` et
+- 230 tests natifs + suite du cœur verts, `cargo fmt --check` et
   `cargo clippy --all-targets -- -D warnings` propres des deux côtés ; un test
   réseau HLS réel reste ignoré par défaut.
 - Limites explicitées dans les README : raccourci global Wayland limité au

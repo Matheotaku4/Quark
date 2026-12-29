@@ -155,7 +155,7 @@ shrink on idle or RSS above 80 MB; fonts load lazily.
   `./tools/ci-rust-checks.sh` runs these checks for the core crate and `quark`;
   `./tools/check-version.sh`, `./tools/check-flatpak.sh` and
   `./tools/perf-budget.sh` cover packaging metadata and the performance budget.
-- **Tests**: 229 native tests cover rendering primitives, layout and text,
+- **Tests**: 230 native tests cover rendering primitives, layout and text,
   text-field editing (word deletion, selection, replacement, clipboard
   requests, Tab traversal), theme CSS colour and non-colour variables, launch
   profiles, transfers modal, widget toolkit, locale catalogs, key translation,

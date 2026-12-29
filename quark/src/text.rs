@@ -156,7 +156,21 @@ impl TextEngine {
     /// Change la famille de police utilisée par toutes les mesures et tous les
     /// dessins suivants ; les caches de glyphes sont indexés par police.
     pub fn set_font_family(&mut self, family: FontFamily) {
+        if self.family == family {
+            return;
+        }
         self.family = family;
+        // Les largeurs, ellipses et retours à la ligne dépendent des métriques
+        // de la police : on vide les caches de mise en page indexés seulement
+        // par taille et graisse. Les caches de glyphes et d'avances portent
+        // déjà la police dans leur clé.
+        let mut cache = self.cache.borrow_mut();
+        cache.measures.clear();
+        cache.ellipses.clear();
+        cache.wraps.clear();
+        cache.measure_entries = 0;
+        cache.ellipse_entries = 0;
+        cache.wrap_entries = 0;
     }
 
     fn primary_face(&self, weight: Weight) -> usize {
@@ -861,5 +875,32 @@ mod tests {
             .filter(|px| px[0] > 128)
             .count();
         assert!(bright > 50, "le texte doit être visible ({bright} pixels)");
+    }
+
+    #[test]
+    fn changer_de_police_invalide_les_caches_de_mise_en_page() {
+        let mut engine = TextEngine::new();
+        engine.set_font_family(FontFamily::Archivo);
+        let largeur_archivo = engine.measure("Bande-annonce épique", 15.0, Weight::Regular);
+        let ellipse_archivo = engine.ellipsize("Bande-annonce épique", 90.0, 15.0, Weight::Regular);
+        let lignes_archivo = engine.wrap("Bande-annonce épique", 90.0, 15.0, Weight::Regular);
+
+        engine.set_font_family(FontFamily::DejaVu);
+        let largeur_dejavu = engine.measure("Bande-annonce épique", 15.0, Weight::Regular);
+        let mut temoin = TextEngine::new();
+        temoin.set_font_family(FontFamily::DejaVu);
+        let largeur_temoin = temoin.measure("Bande-annonce épique", 15.0, Weight::Regular);
+        assert_eq!(largeur_dejavu, largeur_temoin);
+        assert_ne!(largeur_archivo, largeur_dejavu);
+        assert_eq!(
+            engine.ellipsize("Bande-annonce épique", 90.0, 15.0, Weight::Regular),
+            temoin.ellipsize("Bande-annonce épique", 90.0, 15.0, Weight::Regular)
+        );
+        assert_eq!(
+            engine.wrap("Bande-annonce épique", 90.0, 15.0, Weight::Regular),
+            temoin.wrap("Bande-annonce épique", 90.0, 15.0, Weight::Regular)
+        );
+        assert!(!lignes_archivo.is_empty());
+        assert!(!ellipse_archivo.is_empty());
     }
 }
