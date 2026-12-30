@@ -5,7 +5,6 @@
 //! jeu et sessions. Il ne contient **aucun secret** : les clés API et jetons ne
 //! sont jamais sérialisés.
 
-use crate::collections::GameCollection;
 use crate::config::{
     EnvVar, Game, GameStatus, LaunchOptions, LaunchProfile, Library, PlaySession, Settings, now_ts,
 };
@@ -22,7 +21,6 @@ pub const PROFILE_MAX_BYTES: usize = 24 * 1024 * 1024;
 /// Archive de migration : profil JSON, diagnostic et notice.
 pub const BUNDLE_MAX_BYTES: usize = 64 * 1024 * 1024;
 pub const PROFILE_MAX_GAMES: usize = 20_000;
-pub const PROFILE_MAX_COLLECTIONS: usize = 500;
 
 /// Variables d'environnement qu'un profil importé ne peut jamais définir :
 /// elles font exécuter du code ou détournent les outils du système.
@@ -164,8 +162,6 @@ pub struct Profile {
     pub settings: Map<String, Value>,
     pub launch_profiles: Vec<LaunchProfile>,
     pub games: Vec<ProfileGame>,
-    /// Collections intelligentes (règles et épinglage), sans secret.
-    pub collections: Vec<GameCollection>,
 }
 
 impl Default for Profile {
@@ -178,7 +174,6 @@ impl Default for Profile {
             settings: Map::new(),
             launch_profiles: Vec::new(),
             games: Vec::new(),
-            collections: Vec::new(),
         }
     }
 }
@@ -385,7 +380,6 @@ impl Profile {
             settings: portable_settings(&library.settings),
             launch_profiles,
             games: library.games.iter().map(profile_game).collect(),
-            collections: library.collections.clone(),
         }
     }
 
@@ -399,7 +393,7 @@ impl Profile {
         if text.len() > PROFILE_MAX_BYTES {
             return Err("Profil trop volumineux.".to_string());
         }
-        let mut profile: Self =
+        let profile: Self =
             serde_json::from_str(text).map_err(|error| format!("Profil illisible : {error}"))?;
         if profile.format != PROFILE_FORMAT {
             return Err("Ce fichier n'est pas un profil Quark.".to_string());
@@ -412,17 +406,6 @@ impl Profile {
         }
         if profile.games.len() > PROFILE_MAX_GAMES {
             return Err("Profil trop volumineux.".to_string());
-        }
-        if profile.collections.len() > PROFILE_MAX_COLLECTIONS {
-            return Err("Profil trop volumineux.".to_string());
-        }
-        for collection in &mut profile.collections {
-            if collection.id.trim().is_empty() {
-                collection.id = crate::config::new_id();
-            }
-            if collection.rules.len() > 64 {
-                return Err("Profil trop volumineux.".to_string());
-            }
         }
         Ok(profile)
     }
@@ -455,7 +438,7 @@ impl Profile {
         let profile = self.to_json()?;
         let diagnostic = crate::diagnostics::DoctorReport::from_library(library).to_json()?;
         let notice = format!(
-            "Quark {}\n\nCe paquet contient :\n- quark-profile.quarkprofile : reglages, collections et donnees personnelles, sans aucun secret.\n- quark-diagnostic.json : rapport expurge (version, systeme, outils).\n\nPour migrer : Settings > Sauvegardes > Importer une migration.\n",
+            "Quark {}\n\nCe paquet contient :\n- quark-profile.quarkprofile : reglages et donnees personnelles, sans aucun secret.\n- quark-diagnostic.json : rapport expurge (version, systeme, outils).\n\nPour migrer : Settings > Sauvegardes > Importer une migration.\n",
             env!("CARGO_PKG_VERSION")
         );
         let (tmp, file) = open_private_temp(path)?;
@@ -583,29 +566,6 @@ impl Profile {
             report.settings = settings;
             report.profiles = profiles;
             report.neutralized = neutralized + profiles_neutralized;
-            match mode {
-                ImportMode::Replace => {
-                    library.collections = self.collections.clone();
-                }
-                ImportMode::Merge => {
-                    for collection in &self.collections {
-                        match library
-                            .collections
-                            .iter_mut()
-                            .find(|current| current.id == collection.id)
-                        {
-                            Some(current) => {
-                                // Fusion : ne remplace une collection existante
-                                // que si elle est vide de règles côté machine.
-                                if current.rules.is_empty() && !collection.rules.is_empty() {
-                                    *current = collection.clone();
-                                }
-                            }
-                            None => library.collections.push(collection.clone()),
-                        }
-                    }
-                }
-            }
         }
         for entry in &self.games {
             match find_game_index(&library.games, entry) {
@@ -1533,53 +1493,5 @@ mod tests {
             .unwrap();
         assert_eq!(target.settings.sgdb_api_key, "secret-local");
         assert_eq!(target.settings.theme, "nord");
-    }
-
-    #[test]
-    fn les_collections_survivent_a_un_export_import() {
-        use crate::collections::{CollectionMode, CollectionRule, GameCollection};
-        let mut source = Library::default();
-        source.collections.push(GameCollection {
-            id: "soir".to_string(),
-            name: "Soirées".to_string(),
-            mode: CollectionMode::All,
-            rules: vec![CollectionRule::MaxPlaytime { minutes: 120 }],
-            pinned: true,
-        });
-        let profile = Profile::from_library(&source);
-        let json = profile.to_json().unwrap();
-        let parsed = Profile::parse(&json).unwrap();
-        assert_eq!(parsed.collections, source.collections);
-
-        let mut target = Library::default();
-        parsed
-            .apply(&mut target, ImportMode::Merge, ImportCategories::default())
-            .unwrap();
-        assert_eq!(target.collections, source.collections);
-
-        source.collections[0].name = "Soirées courtes".to_string();
-        Profile::from_library(&source)
-            .apply(
-                &mut target,
-                ImportMode::Replace,
-                ImportCategories::default(),
-            )
-            .unwrap();
-        assert_eq!(target.collections[0].name, "Soirées courtes");
-
-        let mut kept = Library::default();
-        let mut existing = GameCollection {
-            id: "soir".to_string(),
-            name: "Locale".to_string(),
-            rules: vec![CollectionRule::NeverPlayed],
-            ..GameCollection::default()
-        };
-        existing.pinned = false;
-        kept.collections.push(existing);
-        parsed
-            .apply(&mut kept, ImportMode::Merge, ImportCategories::default())
-            .unwrap();
-        assert_eq!(kept.collections.len(), 1);
-        assert_eq!(kept.collections[0].rules, vec![CollectionRule::NeverPlayed]);
     }
 }

@@ -843,7 +843,6 @@ pub fn draw_modal(ui: &mut Ui, app: &mut App, full: Rect) {
         Some(Modal::LogoResize(_)) => 27,
         Some(Modal::Transfers(_)) => 28,
         Some(Modal::LaunchProfiles(_)) => 29,
-        Some(Modal::Collections(_)) => 30,
         Some(Modal::SiteSearch(_)) => 13,
         None => 8,
     };
@@ -877,7 +876,6 @@ pub fn draw_modal(ui: &mut Ui, app: &mut App, full: Rect) {
         27 => draw_logo_resize(ui, app, full),
         28 => super::downloads::draw_transfers_modal(ui, app, full),
         29 => super::extra_modals::draw_launch_profiles(ui, app, full),
-        30 => super::extra_modals::draw_collections(ui, app, full),
         _ => {}
     }
 }

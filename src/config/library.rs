@@ -276,8 +276,6 @@ fn provider_record_installed(record: &crate::providers::ProviderGame) -> bool {
 pub struct Library {
     pub games: Vec<Game>,
     pub settings: Settings,
-    /// Collections intelligentes enregistrées, évaluées à la demande.
-    pub collections: Vec<crate::collections::GameCollection>,
     /// Installations des boutiques externes, séparées des fiches Quark.
     pub provider_library: crate::providers::ProviderLibrary,
     /// Erreur de chargement : la bibliothèque reste alors en lecture seule

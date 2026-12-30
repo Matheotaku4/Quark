@@ -17,7 +17,6 @@ const PAD: f32 = 44.0;
 const TILE_W: f32 = 140.0;
 const TILE_GAP: f32 = 16.0;
 const HERO_H: f32 = 460.0;
-const COACH_H: f32 = 188.0;
 
 pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
     let hero_ids: Vec<String> = app
@@ -82,7 +81,7 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
     let rail_h = 38.0 + TILE_W * 1.5 + 56.0;
     let has_discover = !discover.is_empty();
     let rail_count = rails.len() + usize::from(has_discover);
-    let content_h = hero_h + COACH_H + 26.0 + rail_count as f32 * rail_h + 22.0;
+    let content_h = hero_h + 26.0 + rail_count as f32 * rail_h + 22.0;
 
     let top = ui.begin_scroll("home.scroll", area, content_h, &mut app.scroll_home);
 
@@ -295,12 +294,7 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
 
     let width = (area.w - PAD * 2.0).max(10.0);
 
-    // -----------------------------------------------------------------------
-    // Coach backlog : suggestion selon temps, humeur et envie
-    // -----------------------------------------------------------------------
     let mut y = hero.bottom() + 12.0;
-    draw_coach(ui, app, area, y, width);
-    y += COACH_H + 14.0;
 
     // -----------------------------------------------------------------------
     // Carrousels de jaquettes
@@ -418,254 +412,6 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
     }
 
     ui.end_scroll(area, content_h, app.scroll_home);
-}
-
-/// Libellé traduit d'une raison du coach.
-fn coach_reason_label(reason: &quark::coach::CoachReason) -> String {
-    use quark::coach::CoachReason;
-    match reason {
-        CoachReason::Installed => tr("coach.reason.installed").to_string(),
-        CoachReason::Backlog => tr("coach.reason.backlog").to_string(),
-        CoachReason::InProgress => tr("coach.reason.inProgress").to_string(),
-        CoachReason::Favorite => tr("coach.reason.favorite").to_string(),
-        CoachReason::NeverPlayed => tr("coach.reason.neverPlayed").to_string(),
-        CoachReason::DaysSinceLastPlay(days) => {
-            tf("coach.reason.days", &[("n", &days.to_string())])
-        }
-        CoachReason::TypicalSession(minutes) => {
-            tf("coach.reason.session", &[("n", &minutes.to_string())])
-        }
-        CoachReason::FitsBudget(minutes) => tf("coach.reason.fits", &[("n", &minutes.to_string())]),
-        CoachReason::Mood(mood) => tf("coach.reason.mood", &[("mood", tr(mood.label_key()))]),
-        CoachReason::Fresh => tr("coach.reason.fresh").to_string(),
-        CoachReason::Replay => tr("coach.reason.replay").to_string(),
-    }
-}
-
-/// Carte « Coach backlog » de l'accueil : sélecteurs de contexte à gauche,
-/// suggestion de jeu installé et ses raisons à droite.
-fn draw_coach(ui: &mut Ui, app: &mut App, area: Rect, top: f32, width: f32) {
-    use quark::coach::{Freshness, Mood, TimeBudget};
-    let theme = ui.theme.clone();
-    let rect = Rect::new(area.x + PAD, top, width, COACH_H);
-    ui.canvas.fill_round_rect(rect, 16.0, theme.panel);
-    ui.canvas
-        .stroke_round_rect(rect.inset(0.5), 16.0, 1.0, theme.border);
-    let x = rect.x + 18.0;
-    ui.text(
-        tr("coach.title"),
-        x,
-        rect.y + 12.0,
-        16.0,
-        Weight::Bold,
-        theme.text,
-    );
-    ui.text_ellipsis(
-        Rect::new(x, rect.y + 34.0, 310.0, 18.0),
-        0.0,
-        tr("coach.subtitle"),
-        11.5,
-        Weight::Regular,
-        theme.text_faint,
-    );
-    let stats = app.coach_stats();
-    let stats_label = tf(
-        "coach.stats",
-        &[
-            ("backlog", &stats.backlog.to_string()),
-            ("installed", &stats.installed.to_string()),
-        ],
-    );
-    let stats_w = ui.measure(&stats_label, 11.5, Weight::Medium);
-    ui.text_left(
-        Rect::new(
-            rect.right() - 18.0 - stats_w - 4.0,
-            rect.y + 14.0,
-            stats_w + 4.0,
-            18.0,
-        ),
-        0.0,
-        &stats_label,
-        11.5,
-        Weight::Medium,
-        theme.text_dim,
-    );
-
-    // Sélecteurs de contexte.
-    let controls_x = x;
-    let label_w = 88.0;
-    let select_x = controls_x + label_w;
-    let select_w = 184.0;
-    let mut row_y = rect.y + 58.0;
-    let time_options: Vec<(String, String)> = [
-        (TimeBudget::Short, "coach.time.short"),
-        (TimeBudget::Hour, "coach.time.hour"),
-        (TimeBudget::Evening, "coach.time.evening"),
-    ]
-    .into_iter()
-    .map(|(budget, key)| (budget.key().to_string(), tr(key).to_string()))
-    .collect();
-    ui.text_left(
-        Rect::new(controls_x, row_y, label_w, 30.0),
-        0.0,
-        tr("coach.time"),
-        12.0,
-        Weight::Medium,
-        theme.text_dim,
-    );
-    if let Some(picked) = ui.select(
-        "coach.time",
-        Rect::new(select_x, row_y, select_w, 30.0),
-        app.coach.time.key(),
-        &time_options,
-    ) && let Some(next) = TimeBudget::from_key(&picked)
-        && app.coach.time != next
-    {
-        app.coach.time = next;
-        app.coach.seed = 0;
-    }
-    row_y += 36.0;
-    let mood_options: Vec<(String, String)> = [
-        Mood::Any,
-        Mood::Relaxed,
-        Mood::Challenge,
-        Mood::Story,
-        Mood::Multiplayer,
-    ]
-    .into_iter()
-    .map(|mood| (mood.key().to_string(), tr(mood.label_key()).to_string()))
-    .collect();
-    ui.text_left(
-        Rect::new(controls_x, row_y, label_w, 30.0),
-        0.0,
-        tr("coach.mood"),
-        12.0,
-        Weight::Medium,
-        theme.text_dim,
-    );
-    if let Some(picked) = ui.select(
-        "coach.mood",
-        Rect::new(select_x, row_y, select_w, 30.0),
-        app.coach.mood.key(),
-        &mood_options,
-    ) && let Some(next) = Mood::from_key(&picked)
-        && app.coach.mood != next
-    {
-        app.coach.mood = next;
-        app.coach.seed = 0;
-    }
-    row_y += 36.0;
-    let freshness_options: Vec<(String, String)> = [
-        (Freshness::Any, "coach.freshness.any"),
-        (Freshness::New, "coach.freshness.new"),
-        (Freshness::Replay, "coach.freshness.replay"),
-    ]
-    .into_iter()
-    .map(|(freshness, key)| (freshness.key().to_string(), tr(key).to_string()))
-    .collect();
-    ui.text_left(
-        Rect::new(controls_x, row_y, label_w, 30.0),
-        0.0,
-        tr("coach.freshness"),
-        12.0,
-        Weight::Medium,
-        theme.text_dim,
-    );
-    if let Some(picked) = ui.select(
-        "coach.freshness",
-        Rect::new(select_x, row_y, select_w, 30.0),
-        app.coach.freshness.key(),
-        &freshness_options,
-    ) && let Some(next) = Freshness::from_key(&picked)
-        && app.coach.freshness != next
-    {
-        app.coach.freshness = next;
-        app.coach.seed = 0;
-    }
-
-    // Suggestion.
-    let panel_x = rect.x + 340.0;
-    let panel_w = (rect.right() - 18.0 - panel_x).max(160.0);
-    ui.canvas.line(
-        panel_x - 14.0,
-        rect.y + 16.0,
-        panel_x - 14.0,
-        rect.bottom() - 16.0,
-        1.0,
-        theme.border,
-    );
-    let suggestion = app.coach_suggestion();
-    let mut open_game: Option<String> = None;
-    let mut another = false;
-    if let Some(suggestion) = suggestion
-        && let Some(game) = app.library.get(&suggestion.game_id)
-    {
-        let game_id = game.id.clone();
-        let name = game.name.clone();
-        let reasons: Vec<String> = suggestion.reasons.iter().map(coach_reason_label).collect();
-        let reasons_text = reasons.join(" · ");
-        let cover = Rect::new(panel_x, rect.y + 16.0, 84.0, 126.0);
-        super::cover_art(ui, cover, 10.0, game, ArtVariant::Tile);
-        let text_x = panel_x + 96.0;
-        let text_w = (panel_x + panel_w - text_x).max(80.0);
-        ui.text_ellipsis(
-            Rect::new(text_x, rect.y + 14.0, text_w, 24.0),
-            0.0,
-            &name,
-            16.0,
-            Weight::Bold,
-            theme.text,
-        );
-        ui.paragraph(
-            &reasons_text,
-            text_x,
-            rect.y + 42.0,
-            text_w,
-            12.0,
-            Weight::Regular,
-            theme.text_dim,
-            17.0,
-            3,
-        );
-        let open_label = tr("coach.open");
-        let open_w = (ui.measure(open_label, 12.5, Weight::Medium) + 32.0).max(120.0);
-        if ui.button(
-            "coach.open",
-            Rect::new(text_x, rect.y + 138.0, open_w, 32.0),
-            open_label,
-            ButtonStyle::Primary,
-        ) {
-            open_game = Some(game_id);
-        }
-        let another_label = tr("coach.another");
-        let another_w = (ui.measure(another_label, 12.5, Weight::Medium) + 32.0).max(100.0);
-        if ui.button(
-            "coach.another",
-            Rect::new(text_x + open_w + 8.0, rect.y + 138.0, another_w, 32.0),
-            another_label,
-            ButtonStyle::Secondary,
-        ) {
-            another = true;
-        }
-    } else {
-        ui.paragraph(
-            tr("coach.empty"),
-            panel_x + 4.0,
-            rect.y + 58.0,
-            (panel_w - 8.0).max(80.0),
-            12.5,
-            Weight::Regular,
-            theme.text_faint,
-            18.0,
-            4,
-        );
-    }
-    if let Some(id) = open_game {
-        app.open_detail(&id);
-    }
-    if another {
-        app.coach_next();
-    }
 }
 
 /// Accueil réduit au seul rail Découvrir (bibliothèque vide, jeux de
