@@ -18,6 +18,7 @@ use quark::config::{
     self, AssetKind, DetailTab, Game, GameStatus, GroupBy, HomeSort, Library, LibrarySort,
     ProtonMode, UiLanguage,
 };
+use quark::coach::{BacklogStats, CoachContext, CoachSuggestion, Freshness, Mood, TimeBudget};
 use quark::diagnostics::DoctorReport;
 use quark::disk::DiskReport;
 use quark::download_queue::DownloadQueue;
@@ -204,6 +205,38 @@ impl LibFilters {
             && (self.tag.is_empty() || game.tags.iter().any(|tag| tag == &self.tag))
             && (!self.fav || game.favorite)
     }
+}
+
+/// Contexte choisi pour le coach backlog (accueil).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CoachUiState {
+    pub time: TimeBudget,
+    pub mood: Mood,
+    pub freshness: Freshness,
+    /// Graine du tirage ; chaque « Un autre » l'incrémente.
+    pub seed: u64,
+}
+
+impl Default for CoachUiState {
+    fn default() -> Self {
+        Self {
+            time: TimeBudget::Short,
+            mood: Mood::Any,
+            freshness: Freshness::Any,
+            seed: 0,
+        }
+    }
+}
+
+/// État de la modale des collections : collection sélectionnée, défilement,
+/// confirmation de suppression et modèle choisi dans le sélecteur.
+#[derive(Default)]
+pub struct CollectionsModalState {
+    pub selected: Option<String>,
+    pub scroll: f32,
+    pub editor_scroll: f32,
+    pub confirm_delete: bool,
+    pub preset: String,
 }
 
 /// Ordre des statuts dans les groupes et les menus, comme `ST_ORDER` Tauri.
@@ -790,6 +823,8 @@ pub enum Modal {
     Transfers(TransfersModalState),
     /// Gestion des profils de lancement nommés.
     LaunchProfiles(Box<LaunchProfilesState>),
+    /// Gestion des collections intelligentes.
+    Collections(CollectionsModalState),
 }
 
 /// Modale « Redimensionner le logo » (50 à 200 %, aperçu en direct).
@@ -1075,6 +1110,11 @@ pub struct App {
     pub lib_query_applied: String,
     pub lib_query_due: Option<Instant>,
     pub lib_filters: LibFilters,
+    /// Collection active dans la bibliothèque (`None` = toutes les fiches).
+    pub lib_collection: Option<String>,
+    /// Contexte du coach backlog et tirage courant.
+    pub coach: CoachUiState,
+    coach_cache: RefCell<Option<(u64, Option<CoachSuggestion>)>>,
     pub lib_focus_pending: bool,
     pub lib_filter_open: bool,
     pub lib_picker: Option<LibPicker>,
@@ -1394,6 +1434,9 @@ impl App {
             lib_query_applied: String::new(),
             lib_query_due: None,
             lib_filters: LibFilters::default(),
+            lib_collection: None,
+            coach: CoachUiState::default(),
+            coach_cache: RefCell::new(None),
             lib_focus_pending: false,
             lib_filter_open: false,
             lib_picker: None,
@@ -1969,6 +2012,102 @@ impl App {
             self.library_selection_dismissed = false;
             self.ensure_library_selection(None);
         }
+    }
+
+    /// Collection active dans la bibliothèque, si elle existe encore.
+    pub fn active_collection(&self) -> Option<&quark::collections::GameCollection> {
+        self.lib_collection
+            .as_deref()
+            .and_then(|id| self.library.collection(id))
+    }
+
+    /// Active une collection dans la bibliothèque (`None` = toutes).
+    pub fn set_lib_collection(&mut self, id: Option<String>) {
+        let next = id.filter(|id| self.library.collection(id).is_some());
+        if self.lib_collection == next {
+            return;
+        }
+        self.lib_collection = next;
+        self.scroll_library = 0.0;
+        self.pending_scroll_cancels.push("library.list");
+        self.pending_scroll_cancels.push("library.grid");
+        self.close_lib_picker();
+        self.lib_filter_open = false;
+    }
+
+    /// Ouvre la modale de gestion des collections intelligentes.
+    pub fn open_collections_modal(&mut self) {
+        let selected = self
+            .active_collection()
+            .map(|collection| collection.id.clone())
+            .or_else(|| {
+                self.library
+                    .collections
+                    .first()
+                    .map(|collection| collection.id.clone())
+            });
+        self.modal = Some(Modal::Collections(CollectionsModalState {
+            selected,
+            ..Default::default()
+        }));
+        self.lib_filter_open = false;
+        self.close_lib_picker();
+    }
+
+    /// Signature du contexte du coach : bibliothèque, réglages choisis, graine
+    /// et journée courante (pour les règles d'ancienneté).
+    fn coach_signature(&self) -> u64 {
+        let mut hash = Fnv::new();
+        hash.u64(self.library_rev);
+        hash.u64(self.coach.seed);
+        hash.u64(self.library.games.len() as u64);
+        hash.u8(match self.coach.time {
+            TimeBudget::Short => 0,
+            TimeBudget::Hour => 1,
+            TimeBudget::Evening => 2,
+        });
+        hash.u8(match self.coach.mood {
+            Mood::Any => 0,
+            Mood::Relaxed => 1,
+            Mood::Challenge => 2,
+            Mood::Story => 3,
+            Mood::Multiplayer => 4,
+        });
+        hash.u8(match self.coach.freshness {
+            Freshness::Any => 0,
+            Freshness::New => 1,
+            Freshness::Replay => 2,
+        });
+        hash.i64(config::now_ts() / quark::collections::DAY_SECS);
+        hash.finish()
+    }
+
+    /// Suggestion du coach, recalculée seulement quand le contexte change.
+    pub fn coach_suggestion(&self) -> Option<CoachSuggestion> {
+        let signature = self.coach_signature();
+        if let Some((cached, value)) = self.coach_cache.borrow().as_ref()
+            && *cached == signature
+        {
+            return value.clone();
+        }
+        let context = CoachContext {
+            time: self.coach.time,
+            mood: self.coach.mood,
+            freshness: self.coach.freshness,
+        };
+        let value = quark::coach::recommend_now(&self.library, context, self.coach.seed);
+        self.coach_cache
+            .replace(Some((signature, value.clone())));
+        value
+    }
+
+    /// Propose un autre jeu en changeant la graine du tirage.
+    pub fn coach_next(&mut self) {
+        self.coach.seed = self.coach.seed.wrapping_add(1);
+    }
+
+    pub fn coach_stats(&self) -> BacklogStats {
+        quark::coach::stats(&self.library)
     }
 
     /// Ouvre la modale de gestion des profils de lancement nommés.
@@ -3064,6 +3203,7 @@ impl App {
         let snapshot = quark::config::Library {
             games: self.library.games.clone(),
             settings: self.library.settings.clone(),
+            collections: self.library.collections.clone(),
             provider_library: Default::default(),
             load_error: self.library.load_error.clone(),
         };
@@ -5099,6 +5239,11 @@ impl App {
     fn filtered_signature(&self) -> u64 {
         let mut hash = Fnv::new();
         hash.str(&self.lib_query_applied);
+        hash.str(self.lib_collection.as_deref().unwrap_or(""));
+        if let Some(collection) = self.active_collection() {
+            hash.str(&serde_json::to_string(collection).unwrap_or_default());
+        }
+        hash.i64(config::now_ts() / quark::collections::DAY_SECS);
         hash.u8(match self.library.settings.library_sort {
             LibrarySort::Name => 0,
             LibrarySort::Recent => 1,
@@ -5134,6 +5279,12 @@ impl App {
             hash.opt_i64(game.last_played);
             hash.i64(game.added_at);
             hash.u64(game.playtime_secs);
+            hash.u64(game.installations.len() as u64);
+            for installation in &game.installations {
+                hash.str(installation.slug());
+                hash.bool(installation.installed);
+            }
+            hash.str(&game.exe);
         }
         hash.finish()
     }
@@ -5155,11 +5306,17 @@ impl App {
             None => {
                 let query = normalize_search(self.lib_query_applied.trim());
                 let games = &self.library.games;
+                let active_collection = self.active_collection();
+                let collection_now = config::now_ts();
                 let mut haystack = String::new();
                 let mut order: Vec<usize> = games
                     .iter()
                     .enumerate()
                     .filter(|(_, game)| self.lib_filters.matches(game))
+                    .filter(|(_, game)| {
+                        active_collection
+                            .is_none_or(|collection| collection.matches(game, collection_now))
+                    })
                     .filter(|(_, game)| {
                         if query.is_empty() {
                             return true;
@@ -8879,5 +9036,88 @@ mod tests {
         assert!(app.delete_launch_profile(&profile_id));
         assert!(app.library.settings.launch_profiles.is_empty());
         assert!(!app.delete_launch_profile(&profile_id));
+    }
+
+    #[test]
+    fn la_modale_des_collections_se_dessine_avec_regles_et_modeles() {
+        let (mut app, _rx) = demo_app();
+        app.view = View::Home;
+        let theme = app.theme();
+        let mut ui = crate::ui::Ui::new(theme, 1440, 900, None);
+        let _ = crate::views::draw(&mut ui, &mut app, 1440, 900);
+        app.open_collections_modal();
+        let _ = crate::views::draw(&mut ui, &mut app, 1440, 900);
+        let collection = quark::collections::CollectionPreset::InstalledBacklog.collection("Backlog");
+        let id = collection.id.clone();
+        app.library.collections.push(collection);
+        app.library.collections[0].rules.push(
+            quark::collections::CollectionRule::NotPlayedFor { days: 30 },
+        );
+        if let Some(Modal::Collections(state)) = app.modal.as_mut() {
+            state.selected = Some(id);
+        }
+        let _ = crate::views::draw(&mut ui, &mut app, 1440, 900);
+        let _ = crate::views::draw(&mut ui, &mut app, 1440, 900);
+        assert!(matches!(app.modal, Some(Modal::Collections(_))));
+    }
+
+    #[test]
+    fn les_collections_filtrent_la_bibliotheque_et_le_coach_propose_un_jeu_installe() {
+        use quark::collections::{CollectionMode, CollectionRule, GameCollection};
+        let (mut app, _rx) = library_app();
+        assert_eq!(ids(&app).len(), 4);
+        for game in &mut app.library.games {
+            if game.id != "delta" {
+                game.exe = "/bin/true".to_string();
+            }
+        }
+        app.library.collections.push(GameCollection {
+            id: "favoris".to_string(),
+            name: "Favoris".to_string(),
+            mode: CollectionMode::All,
+            rules: vec![CollectionRule::Favorite { value: true }],
+            pinned: true,
+        });
+        app.set_lib_collection(Some("favoris".to_string()));
+        assert_eq!(ids(&app), vec!["beta", "delta"]);
+        // Modifier les règles de la collection active invalide le cache.
+        app.library.collections[0].rules = vec![CollectionRule::Status {
+            value: GameStatus::Backlog,
+        }];
+        assert_eq!(ids(&app), vec!["beta"]);
+        // La recherche reste combinable avec la collection active.
+        app.lib_query = "zzz".to_string();
+        app.apply_lib_query();
+        assert!(ids(&app).is_empty());
+        app.lib_query.clear();
+        app.apply_lib_query();
+        app.set_lib_collection(None);
+        assert_eq!(ids(&app).len(), 4);
+        // Le coach ne propose que des jeux installés non terminés, avec raisons.
+        let suggestion = app.coach_suggestion().expect("suggestion");
+        assert!(matches!(
+            suggestion.game_id.as_str(),
+            "alpha" | "beta" | "gamma"
+        ));
+        assert!(!suggestion.reasons.is_empty());
+        assert_eq!(app.coach_suggestion(), Some(suggestion));
+        app.coach_next();
+        assert_eq!(app.coach.seed, 1);
+        // Le temps choisi s'applique au contexte et la modale s'ouvre.
+        app.coach.time = TimeBudget::Evening;
+        let _ = app.coach_suggestion();
+        app.set_lib_collection(Some("favoris".to_string()));
+        app.open_collections_modal();
+        match &app.modal {
+            Some(Modal::Collections(state)) => {
+                assert_eq!(state.selected.as_deref(), Some("favoris"));
+            }
+            _ => panic!("modale des collections attendue"),
+        }
+        // Supprimer une collection active la retire du filtre.
+        app.library.collections.clear();
+        app.set_lib_collection(Some("favoris".to_string()));
+        assert!(app.active_collection().is_none());
+        assert_eq!(ids(&app).len(), 4);
     }
 }

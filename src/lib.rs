@@ -8,6 +8,8 @@ pub mod achievements_file;
 pub mod archive;
 pub mod artwork;
 pub mod backups;
+pub mod coach;
+pub mod collections;
 pub mod config;
 pub mod diagnostics;
 pub mod disk;
