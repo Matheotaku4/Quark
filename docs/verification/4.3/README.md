@@ -38,6 +38,10 @@ désinstallation et la migration ont été jugés solides. Points corrigés dans
 - **Clés mortes** : `settings.diskTitle` et `settings.maintenanceHint`
   supprimées des six catalogues (1767 clés par langue).
 
+Un audit ciblé de la publication a ensuite vérifié le tag, le workflow, les
+assets, les sommes et les recettes AUR : tout est exact, avec une réserve
+documentaire levée par la note ci-dessous.
+
 Points relevés et laissés tels quels, assumés : critères de nettoyage de
 l'édition locale factice séparés entre l'interface (dossier supprimé) et le
 cœur (même exécutable) car ils répondent à deux moments différents ; hauteurs
@@ -149,6 +153,9 @@ layout de l'onglet Disque (recherche et rendu hors écran couverts).
 - Les commits postérieurs au tag (`0b4cb12` pour les sommes AUR, puis celui de
   cette fiche) sont sur `main` uniquement : le tag `v4.3.0` n'a pas été
   déplacé ; les binaires publiés sont construits depuis `440bc73`.
+- La fiche de vérification versionnée dans le tag `v4.3.0` (`440bc73`) décrit
+  l'état **avant** la publication (tag et release annoncés comme à faire) ;
+  la version à jour est celle de `main`. Le tag reste immuable.
 
 ## Limites et risques restants
 
