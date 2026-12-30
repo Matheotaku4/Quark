@@ -70,7 +70,7 @@ publication reste à faire.
 | --- | --- |
 | `./tools/ci-rust-checks.sh` | vert : fmt, Clippy `-D warnings`, 789 tests cœur passés et 5 ignorés (794), + 2 `critical_flows` et 6 `gog_cloud_e2e`, 249 tests natifs passés et 1 ignoré (HLS réseau réel) |
 | `./tools/check-version.sh` | `Version alignée : 4.3.1` |
-| `./tools/check-flatpak.sh` | à relancer après épinglage du commit source dans `flatpak/io.github.matheotaku4.quark.yml` |
+| `./tools/check-flatpak.sh` | vert après épinglage de la recette Flatpak sur `94e1589` (commit de préparation 4.3.1) : manifeste, sources Cargo, metainfo, desktop et icône cohérents ; valideurs externes absents, signalés |
 | Clés des six langues | 1769 clés identiques, tri ASCII, JSON valide |
 
 ## Audit
