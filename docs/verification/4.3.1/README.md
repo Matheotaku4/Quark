@@ -11,8 +11,9 @@ Environnement : conteneur Linux x86_64 (Ubuntu 24.04), Rust 1.101.0 ; ni
 `flatpak-builder-lint` n'étaient installés. Aucun serveur X ou Wayland, ni
 `xvfb` ni `xdotool` : aucune session graphique réelle n'a pu être lancée.
 
-État : corrections d'audit appliquées et contrôles locaux verts ; épinglage
-Flatpak après audit et publication restent à faire.
+État : corrections d'audit appliquées, contrôles locaux verts et recette
+Flatpak épinglée sur `463ac9a` (commit des correctifs d'audit) ; publication à
+faire.
 
 ## Changements couverts
 
@@ -88,7 +89,7 @@ Flatpak après audit et publication restent à faire.
 | --- | --- |
 | `./tools/ci-rust-checks.sh` (avant et après les correctifs d'audit) | vert : fmt, Clippy `-D warnings`, 789 tests cœur passés et 5 ignorés (794), + 2 `critical_flows` et 6 `gog_cloud_e2e`, 251 tests natifs passés et 1 ignoré (HLS réseau réel) après audit |
 | `./tools/check-version.sh` | `Version alignée : 4.3.1` |
-| `./tools/check-flatpak.sh` | vert avant audit (épinglage `94e1589`) ; à relancer après réépinglage sur le commit des correctifs d'audit |
+| `./tools/check-flatpak.sh` | vert avant audit (`94e1589`) puis après réépinglage sur `463ac9a` (commit des correctifs d'audit) : manifeste, sources Cargo, metainfo, desktop et icône cohérents ; valideurs externes absents, signalés |
 | Clés des six langues | 1769 clés identiques, tri ASCII, JSON valide |
 
 ## Audit
