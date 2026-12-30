@@ -20,10 +20,11 @@ only depends on low-level crates (`wayland-client`, `wayland-protocols`,
 at the repository root and provides parsers, launch planning, stores and
 helpers.
 
-**Version 4.0.1** · **Linux x86_64** · **MIT licence** · **Wayland & X11**
+**Version 4.1.0** · **Linux x86_64** · **MIT licence** · **Wayland & X11**
 
-Version 4.0.1 is a maintenance release: it fixes the Wayland clipboard and
-drag & drop crash and updates zbus and zvariant (security).
+Version 4.1.0 adds rule-based smart collections and a backlog coach, draws IME
+pre-edit text inline in the focused field, and transfers large X11 clipboard
+selections with the ICCCM INCR protocol.
 
 Version 4.0.0 is the main and only version: it replaces the former Tauri
 application. See the root [README](../README.md) for the screenshots gallery,
@@ -54,7 +55,7 @@ cargo build --release --locked
 | `quark --wayland`, `--x11` | Force the Wayland or X11 window backend. By default Quark uses Wayland when `WAYLAND_DISPLAY` is set, then falls back to X11 when `DISPLAY` is set. |
 | `quark --render <view> <png> [--width W] [--height H]` | Render a view offscreen to a PNG without a display server (default 1440×900). |
 | `quark --bench <scenario>` | Measure frame draw and pixel conversion times plus RSS on the demo library, without a display server. Scenarios: `home`, `store`, `recomp` (420 entries), `library`, `detail`, `mygames`, `customize`, `edit-graphics`, `scroll-home`, `scroll-store`, `scroll-recomp`, `realistic` (420 games with unique covers and icons, full tour with per-stage RSS), `microfill`. |
-| `quark --version`, `--help` | Print `Quark 4.0.1` or the usage. |
+| `quark --version`, `--help` | Print `Quark 4.1.0` or the usage. |
 
 Environment: `QUARK_DEMO_LANG` (`fr`, `en`, `es`, `de`, `pt`, `ru`),
 `QUARK_DEMO_THEME` (theme name, for example `dracula`), `QUARK_DEMO_ART` (folder
@@ -67,6 +68,7 @@ with Steam artwork for the demo), `QUARK_BACKEND` (`wayland` or `x11`),
 | --- | --- |
 | **Libraries** | Local games and Epic Games, GOG and itch.io in one library. Installed Steam games are imported from local Steam libraries and stay launched by Steam. One entry per game with covers, notes, tags, status, favorite flag, playtime and statistics. The library auto-selects the first game on open. Epic Games catalog filtering drops Unreal Engine and Fab asset packs. |
 | **Views** | Home with hero carousel and continue-playing rail, library in list or grid, My games by store (list or dense 9:16 portrait grid, all games at once), Steam store discovery and search plus the Recomp port catalog, downloads with the persistent transfer queue, game detail (hero, actions, save banner, ten tabs: overview, media, screenshots, achievements, news, history, notes, launch with saves and cloud saves, log, mods; overview aside with playtime, installations and HowLongToBeat), Quark Wrapped. The Deck/Big Picture menu's “Téléchargements” entry opens the transfers modal. |
+| **Smart collections and backlog coach** | Rule-based collections (all/any combination of store, status, favorite, tag, genre, installed, min/max playtime, not played for N days, never played), visual editor with live match count, four presets, pinned filter chips in library list and grid. Home backlog coach with time budget, mood, new/replay preference, reasons, backlog counters and another pick. Stored in the configuration and exported in profiles; local evaluation only. |
 | **Launch profiles** | Named launch profiles edited in Settings → General: create, rename, edit (mode, prefix, arguments, environment, wrapper, pre-launch script, GameMode, MangoHud, gamescope), duplicate, delete, and select the active profile per game. |
 | **Accounts and tools** | Connect and disconnect Epic Games, GOG and itch.io accounts from Settings with the same local credentials format. Install, update, repair and uninstall games with a persistent single-download queue, language and DLC choices, cover backfill and the Epic overlay installer. Managed tools (gogdl, Ludusavi) come from official GitHub releases with SHA-256 verification. |
 | **Metadata and media** | Steam metadata, RAWG/IGDB identifiers, HowLongToBeat times, ProtonDB rating, extension metadata providers, recommendations, artwork search by type and local illustration import, in-app trailer player (GStreamer, MP4/WebM/HLS, HLS quality follows the player size: 360p below 500 px, 720p below 1000 px, 1080p for large players and full screen; logarithmic remembered volume; video beside screenshots), screenshot gallery, Steam add-search, inline Steam/RAWG search and IGDB resolution. |
@@ -76,7 +78,7 @@ with Steam artwork for the demo), `QUARK_BACKEND` (`wayland` or `x11`),
 | **Screenshots** | Per-game gallery in `~/.local/share/quark/screenshots/<game>/`, capture of the current screen including the Quark window (Wayland tools when available, direct X11 capture otherwise), refresh, open or delete, shutter sound, configurable shortcut while a game is running. |
 | **Mods** | Installed mods kept by Quark (enable, disable, uninstall, modified files preserved), update check and one-click update, per-game source overrides, local catalog from Thunderstore, GameBanana and Nexus Mods (optional API key). |
 | **Launch** | Native or Proton modes with global default and per-game override, Wine prefixes, GameMode, MangoHud per-game options, gamescope, Wine sync backend, umu-launcher and GAMEID, arguments, wrapper, pre-launch script, environment variables and DLL overrides, installations switching, executable and prefix pickers. |
-| **Interface** | Custom-drawn window with client-side decorations, draggable top bar, resize (minimum 1024x680), minimize/maximize/close, Wayland backend with automatic X11 fallback and fractional/integer scaling, single instance (`~/.config/quark/quark.sock`), `Ctrl+K` command palette, keyboard shortcuts (arrows, Enter, Escape, Ctrl+1..6, Ctrl+F, Ctrl+N, F5, configurable screenshot key), full text editing with native Ctrl+C/X/V clipboard on Wayland and X11, `Ctrl+A`, word-wise deletion and selection, Tab/Shift+Tab focus traversal with a visible focus ring in views, modals and settings, native file dialogs (KDE `kdialog`, `zenity`, built-in picker), drag & drop of files (image → artwork of the open game; executable → Add form prefilled), mouse navigation, gamepad navigation (joystick `/dev/input/js*` and evdev `/dev/input/event*`), Deck mode, Big Picture view with on-screen keyboard, toasts, demo mode. |
+| **Interface** | Custom-drawn window with client-side decorations, draggable top bar, resize (minimum 1024x680), minimize/maximize/close, Wayland backend with automatic X11 fallback and fractional/integer scaling, single instance (`~/.config/quark/quark.sock`), `Ctrl+K` command palette, keyboard shortcuts (arrows, Enter, Escape, Ctrl+1..6, Ctrl+F, Ctrl+N, F5, configurable screenshot key), full text editing with native Ctrl+C/X/V clipboard on Wayland and X11 (large X11 transfers use ICCCM INCR up to 4 MiB), inline underlined IME pre-edit on Wayland, `Ctrl+A`, word-wise deletion and selection, Tab/Shift+Tab focus traversal with a visible focus ring in views, modals and settings, native file dialogs (KDE `kdialog`, `zenity`, built-in picker), drag & drop of files (image → artwork of the open game; executable → Add form prefilled), mouse navigation, gamepad navigation (joystick `/dev/input/js*` and evdev `/dev/input/event*`), Deck mode, Big Picture view with on-screen keyboard, toasts, demo mode. |
 | **Themes and CSS** | 13 themes and custom CSS variables in `:root`/`html`/`body`: hex colours (`--bg`, `--panel`, `--surface`, `--surface-hover`, `--border`/`--line`, `--row-selected`, `--text`, `--text-dim`, `--text-faint`, `--accent`, `--accent-hover`, `--accent-pressed`, `--danger`, `--header`, `--input`), corner radii (`--radius-sm`, `--radius-md`, `--radius-lg`, `--radius`, scaled from 8/12/16 px, 0.25× to 2×), library row height (`--row-h`, 36–72 px) and UI font (`--font-ui: Archivo` or `DejaVu Sans`). Other CSS is stored and ignored: there is no web engine. |
 | **Rendering** | Software renderer with AVX2/SWAR fast paths, cached display-size artwork layers and spinner sprites, signed-distance lines and rings, glyph coverage tables; lazy font loading, image cache caps (900 px source, 6 MiB decoded, 10 MiB rendered layers) with shrink on idle or high RSS. |
 | **Privacy** | Credentials stay local, no telemetry. |
@@ -104,13 +106,12 @@ archive to contain `quark/quark`; both match the release workflow.
   runs.
 - **AT-SPI / screen reader**: not implemented; the native toolkit exposes no
   accessibility tree.
-- **IME**: `zwp_text_input_v3` is bound on Wayland for committed text and
-  delete requests, but pre-edit composition is not drawn in the field. X11 XIM
-  is not implemented. Typing text committed by an input method works; inline
-  preview does not.
+- **IME**: `zwp_text_input_v3` is bound on Wayland for committed text, delete
+  requests and pre-edit composition, drawn underlined at the caret in the
+  focused field. X11 XIM is not implemented.
 - **Clipboard**: internal `wl_data_device` selection on Wayland and X11
-  selection; large Wayland transfers use a single write and the X11 INCR
-  protocol is not implemented.
+  selection. Wayland serves our selection in one blocking write; X11 uses
+  ICCCM INCR in both directions for large transfers, with a 4 MiB paste cap.
 - **Wayland scaling**: `wp_fractional_scale_v1` + `wp_viewporter` and integer
   `wl_output` scale. The logical UI is rendered at logical size and upscaled
   into the physical buffer, so fractional scale is slightly soft. X11 uses
@@ -158,10 +159,12 @@ shrink on idle or RSS above 80 MB; fonts load lazily.
   `./tools/ci-rust-checks.sh` runs these checks for the core crate and `quark`;
   `./tools/check-version.sh`, `./tools/check-flatpak.sh` and
   `./tools/perf-budget.sh` cover packaging metadata and the performance budget.
-- **Tests**: 231 native tests cover rendering primitives, layout and text,
+- **Tests**: 234 native tests cover rendering primitives, layout and text,
   text-field editing (word deletion, selection, replacement, clipboard
-  requests, Tab traversal), theme CSS colour and non-colour variables, launch
-  profiles, transfers modal, widget toolkit, locale catalogs, key translation,
+  requests, Tab traversal, IME pre-edit), theme CSS colour and non-colour
+  variables, launch profiles, smart collections and the backlog coach (filtering,
+  presets, profile export/import), transfers modal, widget toolkit, locale
+  catalogs, key translation,
   store filtering, download queue, startup flows, single-instance socket, tray
   icon, evdev decoding, HLS quality selection, Wayland fractional scaling and
   physical sizes, clipboard MIME preference, X11/Wayland DnD URI lists and

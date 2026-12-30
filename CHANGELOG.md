@@ -3,6 +3,56 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [4.1.0] - 2026-12-30
+
+Version de fonctionnalités : collections intelligentes, coach backlog et
+correctifs d'interface.
+
+### Collections et coach
+
+- **Collections intelligentes** : règles combinables en ET/OU (boutique,
+  statut, favori, tag, genre, installé, temps de jeu min/max, pas lancé depuis
+  N jours, jamais lancé), quatre modèles (backlog installé, oubliés, favoris
+  installés, terminés), éditeur visuel avec aperçu du nombre de jeux
+  correspondants et suppression confirmée.
+- **Bibliothèque** : puces des collections épinglées et de la collection active
+  sous la recherche (liste et grille), combinaison avec la recherche et les
+  filtres existants, résolution immédiate par le cache invalidé quand les
+  règles changent.
+- **Coach backlog** : carte sur l'accueil avec budget de temps (30 min, 1 h,
+  soirée), humeur (détente, défi, histoire, multijoueur) et envie (nouveauté,
+  reprise), suggestion d'un jeu installé non terminé, raisons affichées,
+  bouton « Un autre » et compteurs backlog/installés.
+- **Persistance** : les collections vivent dans `config.json` et sont
+  exportées/importées avec les profils portables ; les règles sont traduites
+  dans les six langues.
+
+### Interface et plateforme
+
+- **Pré-édition IME (Wayland)** : le texte en cours de composition est affiché
+  souligné au curseur du champ actif, sans modifier sa valeur avant validation.
+- **Presse-papiers X11** : protocole INCR (ICCCM) dans les deux sens pour les
+  grandes sélections ; collage limité à 4 Mio.
+- **Test de fumée Wayland en CI** : Weston sur Xvfb avec `wl-clipboard`
+  vérifie le backend Wayland, les images présentées et l'offre de
+  presse-papiers.
+- **Documentation** : pages d'installation, dépannage, Proton/Wine et sécurité
+  remises à jour pour l'interface native ; fiche de vérification 4.0.1.
+
+### Maintenance
+
+- **Actions GitHub** : montées des actions (checkout, cache, artefacts,
+  pages, release) ; la PR Dependabot sur la chaîne d'outils Rust est remplacée
+  par des pins explicites (1.89.0 MSRV, 1.101.0 ailleurs).
+- **Verrou de l'application** : `epicdl` aligné sur `354c73c` et sources
+  Flatpak régénérées.
+- **Tests** : 234 tests natifs et 770 tests du cœur verts ; Clippy et fmt
+  propres.
+- **Limites restantes documentées** : raccourci global Wayland limité au focus
+  (pas de portail GlobalShortcuts), AT-SPI non implémenté, XIM X11 absent,
+  scaling fractionnaire Wayland logiciel (upscale), presse-papiers Wayland
+  écrit en un bloc bloquant, CSS limité aux variables.
+
 ## [4.0.1] - 2026-12-29
 
 Version de maintenance : correctif du plantage Wayland et mise à jour de

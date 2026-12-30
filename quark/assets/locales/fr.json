@@ -1418,7 +1418,7 @@
   "web.title": "Chercher un jeu",
   "web.unreachable": "Le site est injoignable.",
   "web.use": "Utiliser ce nom",
-  "whatsnew.body": "Quark 4.0.1 corrige le plantage Wayland au démarrage lorsqu'une offre de presse-papiers ou de glisser-déposer arrive, et met à jour zbus et zvariant (correctif de sécurité).",
+  "whatsnew.body": "Quark 4.1 ajoute les collections intelligentes et le coach backlog, dessine la pré-édition IME sur Wayland et gère les grands presse-papiers X11 avec INCR.",
   "whatsnew.title": "Nouveautés",
   "window.close": "Fermer",
   "window.maximize": "Agrandir",

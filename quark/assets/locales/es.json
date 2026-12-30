@@ -1418,7 +1418,7 @@
   "web.title": "Buscar un juego",
   "web.unreachable": "El sitio no está disponible.",
   "web.use": "Usar este nombre",
-  "whatsnew.body": "Quark 4.0.1 corrige el fallo de Wayland al iniciar cuando llega una oferta del portapapeles o de arrastrar y soltar, y actualiza zbus y zvariant (corrección de seguridad).",
+  "whatsnew.body": "Quark 4.1 añade colecciones inteligentes y el coach de pendientes, dibuja la preedición del IME en Wayland y gestiona portapapeles grandes en X11 con INCR.",
   "whatsnew.title": "Novedades",
   "window.close": "Cerrar",
   "window.maximize": "Maximizar",

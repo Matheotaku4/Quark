@@ -24,6 +24,17 @@ repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
 | **First launch** | **Home** |
 | ![Welcome guide](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/onboarding-en.png) | ![Quark home](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/home-en.png) |
 
+## What's new in 4.1.0
+
+- **Smart collections and backlog coach.** Rule-based collections with a visual
+  editor, four presets, pinned filter chips and live counts; the Home coach
+  suggests an installed game from a time budget, mood and new/replay choice,
+  with its reasons. Rules are saved in the configuration and portable profiles.
+- **Interface.** Wayland IME pre-edit is drawn underlined at the caret; X11
+  clipboard supports ICCCM INCR for large selections (up to 4 MiB pasted).
+- **Quality.** A Wayland smoke test now runs in CI under Weston on Xvfb with
+  `wl-clipboard`, and the documentation is updated.
+
 ## What's new in 4.0.1
 
 - **Wayland clipboard and drag & drop fixed.** Receiving a clipboard or
@@ -48,7 +59,8 @@ repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
 - **Packages**: tar.gz, .deb, AppImage, Flatpak bundle and recipes for
   Flathub and AUR `quark-bin` (AUR/Flathub not published yet).
 - **Limits**: Wayland global shortcut only while focused; no AT-SPI screen
-  reader; IME pre-edit not drawn; no X11 XIM; CSS variables only.
+  reader; no X11 XIM; fractional Wayland scaling is soft (logical UI upscaled);
+  CSS variables only.
 
 ## Where to start
 
@@ -68,7 +80,8 @@ repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
 
 - **One library.** Local and store games share covers, hero images, logos,
   notes, favorites, tags, playtime and statistics. A game can have several
-  installations without appearing twice.
+  installations without appearing twice. Smart collections filter the library
+  with saved rules, and the Home backlog coach suggests what to play next.
 - **Epic Games, GOG and itch.io.** The built-in `epicdl` client manages Epic,
   gogdl manages GOG and itch.io uses a personal API key. Steam store discovery and metadata
   search stay available without a Steam account. Passwords never pass through

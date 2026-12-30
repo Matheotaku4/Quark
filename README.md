@@ -17,10 +17,12 @@ the software renderer are written in the crate itself; the core library in
 `src/` provides configuration, stores, launch planning and the other business
 logic.
 
-**Version 4.0.1** · **Linux x86_64** · **MIT licence** · **Wayland & X11**
+**Version 4.1.0** · **Linux x86_64** · **MIT licence** · **Wayland & X11**
 
-Version 4.0.1 is a maintenance release: it fixes the Wayland clipboard and
-drag & drop crash and updates zbus and zvariant (security).
+Version 4.1.0 adds rule-based smart collections and a backlog coach, draws IME
+pre-edit text inline, and supports large X11 clipboard transfers with INCR.
+It also brings a Wayland smoke test to CI, refreshed documentation and updated
+GitHub actions.
 
 Version 4.0.0 makes the native application the main and only version: it
 replaces the former Tauri interface, keeps the same configuration file and data
@@ -117,13 +119,13 @@ cargo build --release --locked
 
 ### Upgrade from 3.7.4 (Tauri)
 
-Install Quark 4.0.1 over the old version with the `.deb`, the AppImage or the
+Install Quark 4.1.0 over the old version with the `.deb`, the AppImage or the
 archive. The configuration file (`~/.config/quark/config.json`) and data folder
 (`~/.local/share/quark/`) keep their format and locations: library, accounts,
 prefixes, saves, screenshots and settings are kept. The old autostart entry
 `quark-native.desktop` is removed and replaced by `quark.desktop`; the installed
 desktop entry is named `quark.desktop` with `Exec=quark` and
-`StartupWMClass=quark`. The built-in updater accepts the `Quark 4.0.1` version
+`StartupWMClass=quark`. The built-in updater accepts the `Quark 4.1.0` version
 string and the `quark/quark` member of the release archive.
 
 ## Commands
@@ -138,7 +140,7 @@ string and the `quark/quark` member of the release archive.
 | `quark --wayland`, `--x11` | Force the Wayland or X11 backend (also `QUARK_BACKEND=wayland|x11`). |
 | `quark --render <view> <png> [--width W] [--height H]` | Render a view offscreen to a PNG without a display server (default 1440×900). |
 | `quark --bench <scenario>` | Measure frame draw and pixel conversion times plus RSS on the demo library, without a display server. Scenarios: `home`, `store`, `recomp`, `library`, `detail`, `mygames`, `customize`, `edit-graphics`, `scroll-home`, `scroll-store`, `scroll-recomp`, `realistic` (420 games with unique covers and icons) and `microfill`. |
-| `quark --version`, `--help` | Print `Quark 4.0.1` or the usage. |
+| `quark --version`, `--help` | Print `Quark 4.1.0` or the usage. |
 
 `QUARK_DEMO_LANG` (`fr`, `en`, `es`, `de`, `pt`, `ru`), `QUARK_DEMO_THEME`
 (theme name), `QUARK_DEMO_ART` and `QUARK_PROFILE=1` (renderer counters after
@@ -151,6 +153,7 @@ native guide.
 | --- | --- |
 | **Libraries** | Local games and Epic Games, GOG and itch.io in one library. Installed Steam games are imported from local Steam libraries and stay launched by Steam. One entry per game with covers, notes, tags, status, favorite flag, playtime and statistics. The library auto-selects the first game on open. Epic Games catalog filtering drops Unreal Engine and Fab asset packs. |
 | **Views** | Home with hero carousel and continue-playing rail, library in list or grid, My games by store (list or dense 9:16 portrait grid; all games at once without pagination), Steam store discovery and search plus the Recomp port catalog, downloads with the persistent transfer queue, game detail (hero, actions, save banner, ten tabs: overview, media, screenshots, achievements, news, history, notes, launch with saves and cloud saves, log, mods; overview aside with playtime, installations and HowLongToBeat), Quark Wrapped. The Deck/Big Picture menu's “Téléchargements” entry opens the transfers modal over the current screen. |
+| **Smart collections and backlog coach** | Collections built from rules combined with all/any: store, status, favorite, tag, genre, installed, min/max playtime, not played for N days and never played. Visual rule editor with live match count, four presets, pinned filter chips in the library list and grid, and removal confirmation. The Home backlog coach suggests an installed unfinished game from a time budget (30 min, 1 h, evening), a mood (relaxed, challenge, story, multiplayer) and a new/replay preference; it shows the reasons, the backlog/installed counters and an “Another one” button. Collections and rules are stored in `config.json` and exported in portable profiles; evaluation is local and needs no network. |
 | **Launch profiles** | Named launch profiles edited in Settings → General: create, rename, edit (Proton/Wine mode, prefix, arguments, environment, wrapper, pre-launch script, GameMode, MangoHud, gamescope), duplicate, delete and pick the active profile per game. Stored in the existing configuration fields. |
 | **Accounts and tools** | Connect and disconnect Epic Games, GOG and itch.io accounts from Settings with the same local credentials format. Install, update, repair and uninstall games with a persistent single-download queue, language and DLC choices, cover backfill and the Epic overlay installer. Managed tools (gogdl, Ludusavi) come from official GitHub releases with SHA-256 verification. |
 | **Metadata and media** | Steam metadata, RAWG/IGDB identifiers, HowLongToBeat times, ProtonDB rating, extension providers, recommendations, online artwork search by type and local illustration import, in-app trailer player (GStreamer at runtime, MP4/WebM/HLS, HLS quality capped to the player size: 360p below 500 px, 720p below 1000 px, 1080p for large windows and full screen; logarithmic remembered volume; video beside screenshots), screenshot gallery, Steam add-search, inline Steam/RAWG search and IGDB resolution. |
@@ -160,7 +163,7 @@ native guide.
 | **Screenshots** | Per-game gallery in `~/.local/share/quark/screenshots/<game>/`, capture of the current screen including the Quark window (Wayland tools when available, direct X11 capture otherwise), refresh, open or delete, shutter sound, configurable shortcut while a game is running. |
 | **Mods** | Installed mods kept by Quark (enable, disable, uninstall, modified files preserved), update check and one-click update, per-game source overrides, local catalog from Thunderstore, GameBanana and Nexus Mods (optional API key). |
 | **Launch** | Native or Proton modes with global default and per-game override, Wine prefixes, GameMode, MangoHud per-game options, gamescope, Wine sync backend, umu-launcher and GAMEID, arguments, wrapper, pre-launch script, environment variables and DLL overrides, installations switching, executable and prefix pickers. |
-| **Interface** | Custom-drawn window with client-side decorations, draggable top bar, resize (minimum 1024x680), minimize/maximize/close, Wayland backend with automatic X11 fallback and Wayland fractional/integer scaling, single instance, `Ctrl+K` command palette, keyboard shortcuts (arrows, Enter, Escape, Ctrl+1..6, Ctrl+F, Ctrl+N, F5, configurable screenshot key), full text editing including native Ctrl+C/X/V clipboard on Wayland and X11, `Ctrl+A`, word-wise deletion and selection, Tab/Shift+Tab focus traversal with a visible focus ring in views, modals and settings, native file dialogs, drag & drop of files (image → artwork of the open game; executable → Add form prefilled), mouse navigation, gamepad navigation (joystick `/dev/input/js*` and evdev `/dev/input/event*`), Deck mode, Big Picture view with on-screen keyboard, toasts, demo mode. |
+| **Interface** | Custom-drawn window with client-side decorations, draggable top bar, resize (minimum 1024x680), minimize/maximize/close, Wayland backend with automatic X11 fallback and Wayland fractional/integer scaling, single instance, `Ctrl+K` command palette, keyboard shortcuts (arrows, Enter, Escape, Ctrl+1..6, Ctrl+F, Ctrl+N, F5, configurable screenshot key), full text editing including native Ctrl+C/X/V clipboard on Wayland and X11 (large X11 transfers use ICCCM INCR up to 4 MiB), inline underlined IME pre-edit on Wayland, `Ctrl+A`, word-wise deletion and selection, Tab/Shift+Tab focus traversal with a visible focus ring in views, modals and settings, native file dialogs, drag & drop of files (image → artwork of the open game; executable → Add form prefilled), mouse navigation, gamepad navigation (joystick `/dev/input/js*` and evdev `/dev/input/event*`), Deck mode, Big Picture view with on-screen keyboard, toasts, demo mode. |
 | **Themes and CSS** | 13 themes and custom CSS variables in `:root`/`html`/`body`: hex colours (`--bg`, `--panel`, `--surface`, `--surface-hover`, `--border`/`--line`, `--row-selected`, `--text`, `--text-dim`, `--text-faint`, `--accent`, `--accent-hover`, `--accent-pressed`, `--danger`, `--header`, `--input`), corner radii (`--radius-sm`, `--radius-md`, `--radius-lg`, `--radius`, scaled from 8/12/16 px), library row height (`--row-h`, 36–72 px) and UI font (`--font-ui: Archivo` or `DejaVu Sans`). Other CSS is stored but ignored: there is no web engine. |
 | **Privacy** | Credentials stay local, no telemetry. |
 
@@ -180,13 +183,14 @@ the compositor:
   both cases capture only happens while a game is running.
 - **Accessibility (AT-SPI / screen reader)**: not implemented. The native
   toolkit does not expose an AT-SPI tree; there is no screen-reader support.
-- **IME**: `zwp_text_input_v3` is bound on Wayland for committed text and
-  delete requests; the pre-edit (composition) text is not drawn in the field.
-  X11 XIM is not implemented. Typing CJK text through an input method that
-  commits text works; inline composition preview does not.
-- **Wayland clipboard**: internal `wl_data_device` selection for Ctrl+C/X/V;
-  very large transfers are sent in one write and the X11 INCR protocol is not
-  implemented.
+- **IME**: `zwp_text_input_v3` is bound on Wayland for committed text, delete
+  requests and the pre-edit (composition) text, which is drawn underlined at
+  the caret in the focused field. X11 XIM is not implemented.
+- **Clipboard**: Wayland uses the internal `wl_data_device` selection for
+  Ctrl+C/X/V and serves our selection in one blocking write when another
+  client pastes (a very large transfer blocks the UI briefly). X11 supports
+  the ICCCM INCR protocol in both directions (serving and pasting a large
+  selection), with a 4 MiB cap on pasted text.
 - **Wayland scaling**: `wp_fractional_scale_v1` + `wp_viewporter` and integer
   `wl_output` scale are supported. The logical UI is rendered at logical size
   and upscaled into the physical buffer (the destination viewport is logical),
@@ -231,12 +235,13 @@ pixel conversion is reported separately):
 ## Quality
 
 - **CI** (`.github/workflows/`): `rust.yml` (rustfmt, Clippy `-D warnings`,
-  tests of the core and native crates, GOG cloud end-to-end test, `cargo deny`,
-  version and Flatpak checks; Rust toolchain pinned to 1.101.0), `visual.yml`
+  tests of the core and native crates, a Wayland smoke test under Weston on
+  Xvfb with `wl-clipboard`, GOG cloud end-to-end test, `cargo deny`, version
+  and Flatpak checks; Rust toolchain pinned to 1.101.0), `visual.yml`
   (native offscreen captures), `flatpak.yml` (Flathub recipe built with
   flatpak-builder and linted), `perf.yml` (native performance budget) and
   `release.yml` (tar.gz, .deb, AppImage, Flatpak bundle, minisign signatures).
-- **Tests**: 231 native tests and the core test suite pass; see
+- **Tests**: 234 native tests and the core test suite pass; see
   [`quark/README.md`](quark/README.md) for the covered areas.
 - **Unsafe code**: event loop, runtime XKB FFI, shared-memory buffers, evdev
   ioctls, GStreamer `dlopen` and clipboard/DnD FFI, documented in

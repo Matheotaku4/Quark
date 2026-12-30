@@ -1,6 +1,6 @@
 [package]
 name = "quark"
-version = "4.0.1"
+version = "4.1.0"
 edition = "2024"
 rust-version = "1.89"
 license = "MIT"
@@ -14,7 +14,7 @@ path = "src/main.rs"
 [workspace]
 
 [dependencies]
-quark = { package = "quark-core", path = "..", version = "4.0.1" }
+quark = { package = "quark-core", path = "..", version = "4.1.0" }
 x11rb = { version = "0.13", default-features = false, features = ["shm", "shape"] }
 tiny-skia = "0.11"
 fontdue = "0.9"

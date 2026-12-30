@@ -1418,7 +1418,7 @@
   "web.title": "Spiel suchen",
   "web.unreachable": "Die Seite ist nicht erreichbar.",
   "web.use": "Namen übernehmen",
-  "whatsnew.body": "Quark 4.0.1 behebt den Wayland-Absturz beim Start, wenn ein Zwischenablage- oder Drag-and-Drop-Angebot eintrifft, und aktualisiert zbus und zvariant (Sicherheitskorrektur).",
+  "whatsnew.body": "Quark 4.1 fügt intelligente Sammlungen und den Backlog-Coach hinzu, zeichnet die IME-Vorabedition unter Wayland und überträgt große X11-Zwischenablagen mit INCR.",
   "whatsnew.title": "Neuigkeiten",
   "window.close": "Schließen",
   "window.maximize": "Maximieren",

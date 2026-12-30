@@ -177,7 +177,8 @@ toujours exécutés sur un processeur qui possède AVX2.
   longueurs sont bornées par la taille du tube. Les URI `text/uri-list` sont
   décodées en chemins par le module sûr `window.rs`.
 - `zwp_text_input_v3` est créé par les générateurs de protocole sans pointeur
-  brut ; le texte validé est converti en `String` avant d'atteindre les champs.
+  brut ; le texte validé et la pré-édition sont convertis en `String` avant
+  d'atteindre les champs, où la pré-édition est dessinée soulignée.
 
 ### `quark/src/x11.rs` — mémoire partagée MIT-SHM
 
@@ -188,7 +189,8 @@ avec le processus. `shmdt` est appelé une seule fois à la fermeture ou en cas
 d'erreur. Les tranches `from_raw_parts_mut` sont bornées par
 `expected.min(shm.len)` ; sans segment valide, le rendu retombe sur un tampon
 `Vec` sûr. Aucune opération de presse-papiers ou Xdnd n'est `unsafe` : elles
-utilisent `x11rb`.
+utilisent `x11rb`, y compris les transferts INCR (annonce `INCR`, morceaux de
+32 Kio, propriété vide de fin et lecture des morceaux entrants).
 
 ### `quark/src/media.rs` — GStreamer chargé à l'exécution
 

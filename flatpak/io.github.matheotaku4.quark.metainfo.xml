@@ -73,6 +73,18 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="4.1.0" date="2026-12-30">
+      <url type="details">https://github.com/Matheotaku4/Quark/releases/tag/v4.1.0</url>
+      <description>
+        <p>Quark 4.1.0 adds smart collections, a backlog coach, IME pre-edit display and large X11 clipboard transfers with INCR.</p>
+        <ul>
+          <li>Smart collections with rule editor, presets, pinned filters and profile export.</li>
+          <li>Backlog coach on Home with time, mood, freshness, reasons and another pick.</li>
+          <li>Wayland IME pre-edit drawn underlined; X11 clipboard INCR in both directions.</li>
+          <li>Wayland smoke test in CI and refreshed documentation.</li>
+        </ul>
+      </description>
+    </release>
     <release version="4.0.1" date="2026-12-29">
       <url type="details">https://github.com/Matheotaku4/Quark/releases/tag/v4.0.1</url>
       <description>

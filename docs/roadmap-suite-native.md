@@ -60,6 +60,22 @@ règles, et un coach qui propose un jeu selon le contexte du moment.
 - Le coach propose un jeu installé en moins d'une seconde, raisons incluses.
 - Les règles survivent à un redémarrage et à un export/import de profil.
 
+### État dans la 4.1.0
+
+Livré : collections à règles (boutique, statut, favori, tag, genre, installé,
+temps de jeu min/max, pas lancé depuis N jours, jamais lancé), combinaison
+ET/OU, quatre modèles (backlog installé, oubliés, favoris installés,
+terminés), éditeur avec aperçu en direct, épinglage et puces de filtre dans
+la bibliothèque (liste et grille), suppression confirmée, stockage dans
+`config.json` et export/import de profil ; coach backlog (temps, humeur,
+envie de nouveauté ou de reprise), raisons détaillées, bouton « un autre »,
+compteurs backlog/installés et statistiques de base, évaluation locale.
+
+Reste hors 4.1.0 : règles fondées sur HowLongToBeat, ProtonDB ou les succès
+(données réseau ou non stockées localement), objectifs doux (finir un jeu par
+mois, séries), statistiques de valeur/coût par heure/date estimée de fin, et
+roulette pondérée distincte du bouton « un autre ».
+
 ## 2. Crash Doctor
 
 ### Objectif
