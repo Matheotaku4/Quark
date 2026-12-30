@@ -990,8 +990,7 @@ fn seed_demo_storage(app: &mut App) {
         CacheVm, DuplicateGameVm, DuplicateGroupVm, MaintenanceReportVm, MissingGameVm, PrefixVm,
     };
     use quark::storage::{
-        ArchiveRecord, DiskSummary, GameStorage, StorageCategory, StorageReport,
-        StorageSuggestion,
+        ArchiveRecord, DiskSummary, GameStorage, StorageCategory, StorageReport, StorageSuggestion,
     };
     use std::path::PathBuf;
 

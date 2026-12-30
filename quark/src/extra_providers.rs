@@ -481,15 +481,11 @@ fn unlink_provider_installation(game: &mut config::Game, key: &ProviderGameKey) 
         if installation.provider.is_some() || installation.id != auto_local_id {
             return true;
         }
-        let footprint = installation
-            .path
-            .as_deref()
-            .map(PathBuf::from)
-            .or_else(|| {
-                (!installation.exe.trim().is_empty())
-                    .then(|| Path::new(&installation.exe).parent().map(Path::to_path_buf))
-                    .flatten()
-            });
+        let footprint = installation.path.as_deref().map(PathBuf::from).or_else(|| {
+            (!installation.exe.trim().is_empty())
+                .then(|| Path::new(&installation.exe).parent().map(Path::to_path_buf))
+                .flatten()
+        });
         let auto_created = footprint.is_some_and(|path| {
             removed_paths
                 .iter()

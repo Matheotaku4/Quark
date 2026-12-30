@@ -6120,10 +6120,6 @@ mod tests {
             "games"
         ));
         assert!(tab_has_card(SettingsTab::Disk, &search_key("caches")));
-        assert!(!tab_has_card(
-            SettingsTab::Disk,
-            &search_key("introuvable")
-        ));
+        assert!(!tab_has_card(SettingsTab::Disk, &search_key("introuvable")));
     }
 }
-
