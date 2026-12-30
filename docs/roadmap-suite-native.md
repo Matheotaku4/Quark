@@ -68,8 +68,11 @@ ET/OU, quatre modèles (backlog installé, oubliés, favoris installés,
 terminés), éditeur avec aperçu en direct, épinglage et puces de filtre dans
 la bibliothèque (liste et grille), suppression confirmée, stockage dans
 `config.json` et export/import de profil ; coach backlog (temps, humeur,
-envie de nouveauté ou de reprise), raisons détaillées, bouton « un autre »,
-compteurs backlog/installés et statistiques de base, évaluation locale.
+envie de nouveauté ou de reprise), raisons détaillées, bouton « un autre »
+qui écarte le jeu affiché tant qu'un autre jeu est éligible, compteurs
+backlog/installés et statistiques de base, évaluation locale. Le budget de
+temps compare la durée moyenne des dernières sessions ; sans historique, il
+ne pénalise aucun jeu.
 
 Reste hors 4.1.0 : règles fondées sur HowLongToBeat, ProtonDB ou les succès
 (données réseau ou non stockées localement), objectifs doux (finir un jeu par

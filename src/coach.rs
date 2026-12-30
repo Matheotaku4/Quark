@@ -262,7 +262,6 @@ fn mood_matches(game: &Game, mood: Mood) -> bool {
             "multiplayer",
             "multijoueur",
             "co-op",
-            "co-op",
             "coop",
             "cooperative",
             "cooperatif",
@@ -396,8 +395,23 @@ pub fn recommend(
     seed: u64,
     now: i64,
 ) -> Option<CoachSuggestion> {
+    recommend_excluding(library, context, seed, now, None)
+}
+
+/// Comme [`recommend`], en écartant un jeu (utilisé par « Un autre » pour
+/// garantir un autre choix dès qu'un autre jeu éligible existe).
+pub fn recommend_excluding(
+    library: &Library,
+    context: CoachContext,
+    seed: u64,
+    now: i64,
+    exclude: Option<&str>,
+) -> Option<CoachSuggestion> {
     let mut best: Option<CoachSuggestion> = None;
     for game in &library.games {
+        if exclude == Some(game.id.as_str()) {
+            continue;
+        }
         let Some((base, reasons)) = score_game(game, context, now) else {
             continue;
         };
@@ -607,6 +621,19 @@ mod tests {
         assert!(
             seen.len() >= 2,
             "les graines doivent proposer plusieurs jeux"
+        );
+        // « Un autre » écarte le jeu courant quand un autre jeu est éligible.
+        let excluded =
+            recommend_excluding(&lib, CoachContext::default(), 0, 0, Some(&first.game_id))
+                .expect("autre suggestion");
+        assert_ne!(excluded.game_id, first.game_id);
+        assert!(recommend_excluding(&lib, CoachContext::default(), 0, 0, Some("a")).is_some());
+        let single = Library {
+            games: vec![installed_game("seul")],
+            ..Library::default()
+        };
+        assert!(
+            recommend_excluding(&single, CoachContext::default(), 0, 0, Some("seul")).is_none()
         );
     }
 

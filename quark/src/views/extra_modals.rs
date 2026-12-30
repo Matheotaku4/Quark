@@ -2377,17 +2377,15 @@ pub fn draw_collections(ui: &mut Ui, app: &mut App, full: Rect) {
     }
 
     // Création depuis un modèle.
-    let preset_options: Vec<(String, String)> = std::iter::once((
-        String::new(),
-        tr("collections.preset").to_string(),
-    ))
-    .chain(PRESETS.iter().map(|preset| {
-        (
-            preset.key().to_string(),
-            tr(preset_label_key(*preset)).to_string(),
-        )
-    }))
-    .collect();
+    let preset_options: Vec<(String, String)> =
+        std::iter::once((String::new(), tr("collections.preset").to_string()))
+            .chain(PRESETS.iter().map(|preset| {
+                (
+                    preset.key().to_string(),
+                    tr(preset_label_key(*preset)).to_string(),
+                )
+            }))
+            .collect();
     if let Some(picked) = ui.select(
         "collections.preset",
         Rect::new(inner_x, top + 44.0, list_w, 34.0),
@@ -2485,14 +2483,16 @@ pub fn draw_collections(ui: &mut Ui, app: &mut App, full: Rect) {
             } else {
                 Weight::Medium
             };
-            let shown = ui.text.ellipsize(
-                name,
-                (row.right() - 10.0 - text_x).max(40.0),
-                13.0,
-                weight,
-            );
+            let shown =
+                ui.text
+                    .ellipsize(name, (row.right() - 10.0 - text_x).max(40.0), 13.0, weight);
             ui.text_ellipsis(
-                Rect::new(text_x, row.y + 4.0, (row.right() - 10.0 - text_x).max(40.0), 20.0),
+                Rect::new(
+                    text_x,
+                    row.y + 4.0,
+                    (row.right() - 10.0 - text_x).max(40.0),
+                    20.0,
+                ),
                 0.0,
                 &shown,
                 13.0,
@@ -2501,7 +2501,12 @@ pub fn draw_collections(ui: &mut Ui, app: &mut App, full: Rect) {
             );
             let count_label = super::plural_games(ui, *count);
             ui.text_ellipsis(
-                Rect::new(text_x, row.y + 22.0, (row.right() - 10.0 - text_x).max(40.0), 16.0),
+                Rect::new(
+                    text_x,
+                    row.y + 22.0,
+                    (row.right() - 10.0 - text_x).max(40.0),
+                    16.0,
+                ),
                 0.0,
                 &count_label,
                 11.0,
@@ -2612,16 +2617,14 @@ pub fn draw_collections(ui: &mut Ui, app: &mut App, full: Rect) {
         Weight::Bold,
         theme.text,
     );
-    let kind_options: Vec<(String, String)> = std::iter::once((
-        String::new(),
-        tr("collections.addRule").to_string(),
-    ))
-    .chain(
-        RULE_KINDS
-            .iter()
-            .map(|kind| (kind.to_string(), tr(rule_label_key(kind)).to_string())),
-    )
-    .collect();
+    let kind_options: Vec<(String, String)> =
+        std::iter::once((String::new(), tr("collections.addRule").to_string()))
+            .chain(
+                RULE_KINDS
+                    .iter()
+                    .map(|kind| (kind.to_string(), tr(rule_label_key(kind)).to_string())),
+            )
+            .collect();
     if let Some(picked) = ui.select(
         "collections.addRule",
         Rect::new(editor_x + editor_w - 230.0, y, 230.0, 32.0),
@@ -2749,7 +2752,7 @@ pub fn draw_collections(ui: &mut Ui, app: &mut App, full: Rect) {
                     changed = true;
                 }
             }
-            CollectionRule::MinPlaytime { minutes } => {
+            CollectionRule::MinPlaytime { minutes } | CollectionRule::MaxPlaytime { minutes } => {
                 let slider_w = (value_w - 70.0).max(80.0);
                 let mut amount = *minutes as f32;
                 let moved = ui.slider(
@@ -2760,35 +2763,10 @@ pub fn draw_collections(ui: &mut Ui, app: &mut App, full: Rect) {
                     6000.0,
                     30.0,
                 );
-                let rounded = ((amount.round() as u32) / 30) * 30;
-                if moved || rounded != *minutes {
-                    *minutes = rounded.min(6000);
-                    changed = true;
-                }
-                let label = minutes_label(*minutes);
-                ui.text_left(
-                    Rect::new(value_x + slider_w + 8.0, row_y, 62.0, 34.0),
-                    0.0,
-                    &label,
-                    12.0,
-                    Weight::Medium,
-                    theme.text_dim,
-                );
-            }
-            CollectionRule::MaxPlaytime { minutes } => {
-                let slider_w = (value_w - 70.0).max(80.0);
-                let mut amount = *minutes as f32;
-                let moved = ui.slider(
-                    &format!("collections.rule.{rule_index}.playtime"),
-                    Rect::new(value_x, row_y, slider_w, 34.0),
-                    &mut amount,
-                    0.0,
-                    6000.0,
-                    30.0,
-                );
-                let rounded = ((amount.round() as u32) / 30) * 30;
-                if moved || rounded != *minutes {
-                    *minutes = rounded.min(6000);
+                // Ne modifie la règle que sur une interaction : ouvrir un
+                // modèle (180 jours, 90 min…) ne doit rien altérer.
+                if moved {
+                    *minutes = (((amount.round() as u32) / 30) * 30).min(6000);
                     changed = true;
                 }
                 let label = minutes_label(*minutes);
@@ -2812,9 +2790,8 @@ pub fn draw_collections(ui: &mut Ui, app: &mut App, full: Rect) {
                     730.0,
                     7.0,
                 );
-                let rounded = ((amount.round() as u32) / 7) * 7;
-                if moved || rounded != *days {
-                    *days = rounded.min(730);
+                if moved {
+                    *days = (((amount.round() as u32) / 7) * 7).min(730);
                     changed = true;
                 }
                 let label = tf("collections.days", &[("n", &days.to_string())]);

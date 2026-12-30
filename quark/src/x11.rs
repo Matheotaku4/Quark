@@ -1094,12 +1094,15 @@ impl X11Window {
             && reply.type_ != 0
             && !reply.value.is_empty()
         {
+            // Au-delà du plafond, les morceaux restants sont lus et jetés
+            // jusqu'à la propriété vide de fin : le propriétaire termine
+            // proprement son transfert au lieu de laisser un morceau orphelin.
             let remaining = MAX_CLIPBOARD_BYTES.saturating_sub(self.paste_buffer.len());
             if remaining > 0 {
                 let take = reply.value.len().min(remaining);
                 self.paste_buffer.extend_from_slice(&reply.value[..take]);
             }
-            finished = self.paste_buffer.len() >= MAX_CLIPBOARD_BYTES;
+            finished = false;
         }
         if !finished {
             let _ = self.conn.flush();
@@ -1992,10 +1995,18 @@ impl X11Window {
                 if ev.property == 0 {
                     return false;
                 }
-                let long_length = u32::try_from((MAX_CLIPBOARD_BYTES / 4).max(1)).unwrap_or(262_144);
+                let long_length =
+                    u32::try_from((MAX_CLIPBOARD_BYTES / 4).max(1)).unwrap_or(262_144);
                 let Some(reply) = self
                     .conn
-                    .get_property(true, self.window, ev.property, AtomEnum::ANY, 0, long_length)
+                    .get_property(
+                        true,
+                        self.window,
+                        ev.property,
+                        AtomEnum::ANY,
+                        0,
+                        long_length,
+                    )
                     .ok()
                     .and_then(|cookie| cookie.reply().ok())
                 else {

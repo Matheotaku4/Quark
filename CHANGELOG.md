@@ -21,8 +21,9 @@ correctifs d'interface.
   règles changent.
 - **Coach backlog** : carte sur l'accueil avec budget de temps (30 min, 1 h,
   soirée), humeur (détente, défi, histoire, multijoueur) et envie (nouveauté,
-  reprise), suggestion d'un jeu installé non terminé, raisons affichées,
-  bouton « Un autre » et compteurs backlog/installés.
+  reprise),   suggestion d'un jeu installé non terminé, raisons affichées,
+  bouton « Un autre » (écarte le jeu affiché tant qu'un autre jeu est
+  éligible) et compteurs backlog/installés.
 - **Persistance** : les collections vivent dans `config.json` et sont
   exportées/importées avec les profils portables ; les règles sont traduites
   dans les six langues.

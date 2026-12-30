@@ -298,25 +298,59 @@ fn draw_grid_bar(ui: &mut Ui, app: &mut App, area: Rect, bar_y: f32) {
         Weight::Medium,
         theme.text,
     );
-    let grid_collections = match app.active_collection() {
-        Some(collection) => format!(
-            "{} : {}",
-            tr("collections.title"),
-            collection.display_name()
-        ),
-        None => tr("collections.title").to_string(),
-    };
-    let grid_collections_w = (ui.measure(&grid_collections, 11.5, Weight::Medium) + 44.0)
-        .clamp(96.0, 280.0);
+    let grid_collections = tr("collections.title");
+    let grid_collections_w = (ui.measure(grid_collections, 11.5, Weight::Medium) + 44.0).max(96.0);
     if compact_button(
         ui,
         "library.grid.collections",
         Rect::new(x, bar_y + 3.0, grid_collections_w, 28.0),
-        &grid_collections,
+        grid_collections,
         false,
         BatchIcon::Tag,
     ) {
         app.open_collections_modal();
+    }
+    // Mêmes puces que dans la barre latérale (Toutes, épinglées, active),
+    // tant qu'il reste de la place avant le réglage de largeur des vignettes.
+    let chips_right = sx - 12.0;
+    let mut chip_x = x + grid_collections_w + 8.0;
+    if chip_x < chips_right {
+        let active_id = app.lib_collection.clone();
+        let mut chips: Vec<(Option<String>, String, bool)> =
+            vec![(None, tr("collections.all").to_string(), active_id.is_none())];
+        let mut pinned: Vec<&quark::collections::GameCollection> = app
+            .library
+            .collections
+            .iter()
+            .filter(|collection| {
+                collection.pinned || active_id.as_deref() == Some(collection.id.as_str())
+            })
+            .collect();
+        pinned.sort_by_key(|collection| active_id.as_deref() != Some(collection.id.as_str()));
+        for collection in pinned {
+            chips.push((
+                Some(collection.id.clone()),
+                collection.display_name().to_string(),
+                active_id.as_deref() == Some(collection.id.as_str()),
+            ));
+        }
+        let mut chip_click: Option<Option<String>> = None;
+        for (id, label, active) in chips {
+            let chip_w = (ui.measure(&label, 11.5, Weight::Medium) + 20.0).clamp(44.0, 130.0);
+            if chip_x + chip_w > chips_right + 0.5 {
+                break;
+            }
+            let rect = Rect::new(chip_x, bar_y + 3.0, chip_w, 28.0);
+            let key = format!("library.grid.collection.{}", id.as_deref().unwrap_or("all"));
+            if collection_chip(ui, &key, rect, &label, active) {
+                let clear = active && id.is_some();
+                chip_click = Some(if clear { None } else { id.clone() });
+            }
+            chip_x += chip_w + 6.0;
+        }
+        if let Some(choice) = chip_click {
+            app.set_lib_collection(choice);
+        }
     }
 }
 
@@ -560,16 +594,15 @@ fn draw_split(ui: &mut Ui, app: &mut App, area: Rect) {
     }
     let chips_right = manage_rect.x - 8.0;
     let active_id = app.lib_collection.clone();
-    let mut chips: Vec<(Option<String>, String, bool)> = vec![(
-        None,
-        tr("collections.all").to_string(),
-        active_id.is_none(),
-    )];
+    let mut chips: Vec<(Option<String>, String, bool)> =
+        vec![(None, tr("collections.all").to_string(), active_id.is_none())];
     let mut pinned: Vec<&quark::collections::GameCollection> = app
         .library
         .collections
         .iter()
-        .filter(|collection| collection.pinned || active_id.as_deref() == Some(collection.id.as_str()))
+        .filter(|collection| {
+            collection.pinned || active_id.as_deref() == Some(collection.id.as_str())
+        })
         .collect();
     pinned.sort_by_key(|collection| active_id.as_deref() != Some(collection.id.as_str()));
     for collection in pinned {

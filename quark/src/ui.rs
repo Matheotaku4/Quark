@@ -1029,12 +1029,17 @@ impl Ui {
                 InputEvent::RawKey(key) => frame.keys.push(key),
                 InputEvent::Text(text) => frame.text.push_str(&text),
                 InputEvent::Preedit(text) => {
-                    self.ime_preedit = text;
-                    self.ime_preedit_focus = if self.ime_preedit.is_empty() {
-                        None
+                    if self.focus.is_none() {
+                        self.ime_preedit.clear();
+                        self.ime_preedit_focus = None;
                     } else {
-                        self.focus.clone()
-                    };
+                        self.ime_preedit = text;
+                        self.ime_preedit_focus = if self.ime_preedit.is_empty() {
+                            None
+                        } else {
+                            self.focus.clone()
+                        };
+                    }
                 }
             }
         }
@@ -2138,6 +2143,16 @@ impl Ui {
             self.place_cursor_from_click(value, inner, style, weight, size, scroll_y);
         }
         let focused = self.focus.as_deref() == Some(id);
+        // Une pré-édition appartient à un seul champ : dès que le focus change,
+        // elle est effacée pour ne jamais réapparaître sur l'ancien champ.
+        if self
+            .ime_preedit_focus
+            .as_deref()
+            .is_some_and(|owner| self.focus.as_deref() != Some(owner))
+        {
+            self.ime_preedit.clear();
+            self.ime_preedit_focus = None;
+        }
         if focused && self.interactive {
             self.process_field_input(id, value, style, weight, size, inner, &mut response);
         }
@@ -3596,6 +3611,23 @@ mod tests {
         ui.queue_event(InputEvent::Preedit(String::new()));
         field_frame(&mut ui, rect, &mut value);
         assert_eq!(value, "ab日本");
+        assert!(ui.ime_preedit.is_empty());
+        assert!(ui.ime_preedit_focus.is_none());
+        // Changer de champ efface une pré-édition restée en attente.
+        ui.queue_event(InputEvent::Preedit("候補".to_string()));
+        field_frame(&mut ui, rect, &mut value);
+        assert_eq!(ui.ime_preedit, "候補");
+        ui.focus_end("g", 0);
+        let mut other = String::new();
+        let theme = ui.theme.clone();
+        ui.begin_frame(800, 600, theme);
+        let _ = ui.field(
+            "g",
+            Rect::new(400.0, 50.0, 200.0, 40.0),
+            &mut other,
+            "Autre",
+        );
+        ui.end_frame();
         assert!(ui.ime_preedit.is_empty());
         assert!(ui.ime_preedit_focus.is_none());
     }

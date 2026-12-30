@@ -14,11 +14,11 @@ use crate::shots::Shot;
 use crate::theme::Theme;
 use crate::tray::{TrayAction, TrayService};
 use crate::ui::Key;
+use quark::coach::{BacklogStats, CoachContext, CoachSuggestion, Freshness, Mood, TimeBudget};
 use quark::config::{
     self, AssetKind, DetailTab, Game, GameStatus, GroupBy, HomeSort, Library, LibrarySort,
     ProtonMode, UiLanguage,
 };
-use quark::coach::{BacklogStats, CoachContext, CoachSuggestion, Freshness, Mood, TimeBudget};
 use quark::diagnostics::DoctorReport;
 use quark::disk::DiskReport;
 use quark::download_queue::DownloadQueue;
@@ -2096,14 +2096,44 @@ impl App {
             freshness: self.coach.freshness,
         };
         let value = quark::coach::recommend_now(&self.library, context, self.coach.seed);
-        self.coach_cache
-            .replace(Some((signature, value.clone())));
+        self.coach_cache.replace(Some((signature, value.clone())));
         value
     }
 
-    /// Propose un autre jeu en changeant la graine du tirage.
+    /// Propose un autre jeu : la graine change et le jeu affiché est écarté
+    /// tant qu'un autre jeu éligible existe.
     pub fn coach_next(&mut self) {
+        let current = self.coach_suggestion().map(|suggestion| suggestion.game_id);
+        let context = CoachContext {
+            time: self.coach.time,
+            mood: self.coach.mood,
+            freshness: self.coach.freshness,
+        };
+        let now = config::now_ts();
         self.coach.seed = self.coach.seed.wrapping_add(1);
+        let mut chosen = None;
+        if let Some(previous) = current.as_deref() {
+            for _ in 0..32 {
+                if let Some(candidate) = quark::coach::recommend_excluding(
+                    &self.library,
+                    context,
+                    self.coach.seed,
+                    now,
+                    Some(previous),
+                ) {
+                    chosen = Some(candidate);
+                    break;
+                }
+                self.coach.seed = self.coach.seed.wrapping_add(1);
+            }
+        }
+        // Le tirage ordinaire ne garantit pas un autre jeu (le bruit est plus
+        // petit que les écarts de score) : on met en cache le choix écarté.
+        if chosen.is_none() {
+            chosen = quark::coach::recommend(&self.library, context, self.coach.seed, now);
+        }
+        let signature = self.coach_signature();
+        self.coach_cache.replace(Some((signature, chosen)));
     }
 
     pub fn coach_stats(&self) -> BacklogStats {
@@ -9047,18 +9077,28 @@ mod tests {
         let _ = crate::views::draw(&mut ui, &mut app, 1440, 900);
         app.open_collections_modal();
         let _ = crate::views::draw(&mut ui, &mut app, 1440, 900);
-        let collection = quark::collections::CollectionPreset::InstalledBacklog.collection("Backlog");
+        let collection = quark::collections::CollectionPreset::Forgotten.collection("Oubliés");
         let id = collection.id.clone();
-        app.library.collections.push(collection);
-        app.library.collections[0].rules.push(
-            quark::collections::CollectionRule::NotPlayedFor { days: 30 },
+        let expected = collection.rules.clone();
+        assert_eq!(
+            expected,
+            vec![quark::collections::CollectionRule::NotPlayedFor { days: 180 }]
         );
+        app.library.collections.push(collection);
         if let Some(Modal::Collections(state)) = app.modal.as_mut() {
-            state.selected = Some(id);
+            state.selected = Some(id.clone());
         }
         let _ = crate::views::draw(&mut ui, &mut app, 1440, 900);
         let _ = crate::views::draw(&mut ui, &mut app, 1440, 900);
         assert!(matches!(app.modal, Some(Modal::Collections(_))));
+        // Ouvrir un modèle ne doit pas arrondir ni modifier ses règles.
+        let saved = app
+            .library
+            .collections
+            .iter()
+            .find(|collection| collection.id == id)
+            .expect("collection");
+        assert_eq!(saved.rules, expected);
     }
 
     #[test]
@@ -9100,9 +9140,11 @@ mod tests {
             "alpha" | "beta" | "gamma"
         ));
         assert!(!suggestion.reasons.is_empty());
-        assert_eq!(app.coach_suggestion(), Some(suggestion));
+        assert_eq!(app.coach_suggestion().as_ref(), Some(&suggestion));
+        let first = suggestion.game_id.clone();
         app.coach_next();
-        assert_eq!(app.coach.seed, 1);
+        let next = app.coach_suggestion().expect("autre suggestion");
+        assert_ne!(next.game_id, first);
         // Le temps choisi s'applique au contexte et la modale s'ouvre.
         app.coach.time = TimeBudget::Evening;
         let _ = app.coach_suggestion();

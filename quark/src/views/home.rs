@@ -435,13 +435,8 @@ fn coach_reason_label(reason: &quark::coach::CoachReason) -> String {
         CoachReason::TypicalSession(minutes) => {
             tf("coach.reason.session", &[("n", &minutes.to_string())])
         }
-        CoachReason::FitsBudget(minutes) => {
-            tf("coach.reason.fits", &[("n", &minutes.to_string())])
-        }
-        CoachReason::Mood(mood) => tf(
-            "coach.reason.mood",
-            &[("mood", tr(mood.label_key()))],
-        ),
+        CoachReason::FitsBudget(minutes) => tf("coach.reason.fits", &[("n", &minutes.to_string())]),
+        CoachReason::Mood(mood) => tf("coach.reason.mood", &[("mood", tr(mood.label_key()))]),
         CoachReason::Fresh => tr("coach.reason.fresh").to_string(),
         CoachReason::Replay => tr("coach.reason.replay").to_string(),
     }
