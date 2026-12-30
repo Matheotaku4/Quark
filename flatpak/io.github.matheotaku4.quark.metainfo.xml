@@ -73,6 +73,17 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="4.2.0" date="2026-12-30">
+      <url type="details">https://github.com/Matheotaku4/Quark/releases/tag/v4.2.0</url>
+      <description>
+        <p>Quark 4.2.0 adds Crash Doctor with local crash analysis and reversible fixes, storage management per disk with verified moves, archives and Btrfs zstd compression, and removes smart collections and the backlog coach.</p>
+        <ul>
+          <li>Crash Doctor: automatic session log capture, 13 local recipes, clear diagnosis with confidence and log excerpt, confirmed and undoable fixes, per-game history.</li>
+          <li>Storage: per-disk overview, per-game detail, confirmed actions, verified move, archives, Btrfs zstd with estimated and measured gain, suggestions and soft free-space alerts.</li>
+          <li>Removed: smart collections and backlog coach from 4.1.0.</li>
+        </ul>
+      </description>
+    </release>
     <release version="4.1.0" date="2026-12-30">
       <url type="details">https://github.com/Matheotaku4/Quark/releases/tag/v4.1.0</url>
       <description>

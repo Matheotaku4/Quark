@@ -69,6 +69,11 @@ exists and that the disk is not full, then install again.
 
 ## Black screen, crash or return to desktop
 
+- Open **Crash Doctor** from **Settings → Crash**, the **Crash Doctor** button
+  in the game's **Log** tab, or the modal that opens by itself after an
+  abnormal exit. It reads the saved session log offline and names the likely
+  cause (missing DLL or runtime, graphics error, anti-cheat, prefix, path)
+  with the log excerpt, then offers confirmed fixes you can undo.
 - Enable `PROTON_LOG=1` and read the last lines of the log.
 - Try another Proton runtime.
 - Try `PROTON_USE_WINED3D=1` only as a compatibility test: if the game starts,

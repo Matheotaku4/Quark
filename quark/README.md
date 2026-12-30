@@ -20,11 +20,12 @@ only depends on low-level crates (`wayland-client`, `wayland-protocols`,
 at the repository root and provides parsers, launch planning, stores and
 helpers.
 
-**Version 4.1.0** · **Linux x86_64** · **MIT licence** · **Wayland & X11**
+**Version 4.2.0** · **Linux x86_64** · **MIT licence** · **Wayland & X11**
 
-Version 4.1.0 adds rule-based smart collections and a backlog coach, draws IME
-pre-edit text inline in the focused field, and transfers large X11 clipboard
-selections with the ICCCM INCR protocol.
+Version 4.2.0 adds Crash Doctor (offline session log analysis, recipes, confirmed
+and undoable fixes, per-game history) and storage management (per-disk and
+per-game view, verified move, archives, Btrfs zstd compression, suggestions,
+free-space alerts), and removes smart collections and the backlog coach.
 
 Version 4.0.0 is the main and only version: it replaces the former Tauri
 application. See the root [README](../README.md) for the screenshots gallery,
@@ -55,7 +56,7 @@ cargo build --release --locked
 | `quark --wayland`, `--x11` | Force the Wayland or X11 window backend. By default Quark uses Wayland when `WAYLAND_DISPLAY` is set, then falls back to X11 when `DISPLAY` is set. |
 | `quark --render <view> <png> [--width W] [--height H]` | Render a view offscreen to a PNG without a display server (default 1440×900). |
 | `quark --bench <scenario>` | Measure frame draw and pixel conversion times plus RSS on the demo library, without a display server. Scenarios: `home`, `store`, `recomp` (420 entries), `library`, `detail`, `mygames`, `customize`, `edit-graphics`, `scroll-home`, `scroll-store`, `scroll-recomp`, `realistic` (420 games with unique covers and icons, full tour with per-stage RSS), `microfill`. |
-| `quark --version`, `--help` | Print `Quark 4.1.0` or the usage. |
+| `quark --version`, `--help` | Print `Quark 4.2.0` or the usage. |
 
 Environment: `QUARK_DEMO_LANG` (`fr`, `en`, `es`, `de`, `pt`, `ru`),
 `QUARK_DEMO_THEME` (theme name, for example `dracula`), `QUARK_DEMO_ART` (folder
@@ -68,7 +69,8 @@ with Steam artwork for the demo), `QUARK_BACKEND` (`wayland` or `x11`),
 | --- | --- |
 | **Libraries** | Local games and Epic Games, GOG and itch.io in one library. Installed Steam games are imported from local Steam libraries and stay launched by Steam. One entry per game with covers, notes, tags, status, favorite flag, playtime and statistics. The library auto-selects the first game on open. Epic Games catalog filtering drops Unreal Engine and Fab asset packs. |
 | **Views** | Home with hero carousel and continue-playing rail, library in list or grid, My games by store (list or dense 9:16 portrait grid, all games at once), Steam store discovery and search plus the Recomp port catalog, downloads with the persistent transfer queue, game detail (hero, actions, save banner, ten tabs: overview, media, screenshots, achievements, news, history, notes, launch with saves and cloud saves, log, mods; overview aside with playtime, installations and HowLongToBeat), Quark Wrapped. The Deck/Big Picture menu's “Téléchargements” entry opens the transfers modal. |
-| **Smart collections and backlog coach** | Rule-based collections (all/any combination of store, status, favorite, tag, genre, installed, min/max playtime, not played for N days, never played), visual editor with live match count, four presets, pinned filter chips in library list and grid. Home backlog coach with time budget, mood, new/replay preference, reasons, backlog counters and another pick. Stored in the configuration and exported in profiles; local evaluation only. |
+| **Crash Doctor** | Offline analysis of abnormal or fast game exits: session log capture, 13 versioned recipes plus an unknown fallback, clear diagnosis with confidence, excerpt and line, confirmed fixes (Winetricks, DLL override, Proton runtime, environment variable, prefix registry repair, prefix recreation with backup), undo for every fix and per-game crash and fix history. |
+| **Storage management** | Settings → Disk: usage per disk (games, prefixes, shaders, saves, tools, screenshots, Quark data), per-game detail, confirmed actions (clear shaders, remove orphan prefix, archive and restore `.tar.gz`, uninstall keeping prefix and saves, verified move with updated paths), Btrfs zstd compression with gain estimate, suggestions and configurable soft free-space alerts, including before a download. |
 | **Launch profiles** | Named launch profiles edited in Settings → General: create, rename, edit (mode, prefix, arguments, environment, wrapper, pre-launch script, GameMode, MangoHud, gamescope), duplicate, delete, and select the active profile per game. |
 | **Accounts and tools** | Connect and disconnect Epic Games, GOG and itch.io accounts from Settings with the same local credentials format. Install, update, repair and uninstall games with a persistent single-download queue, language and DLC choices, cover backfill and the Epic overlay installer. Managed tools (gogdl, Ludusavi) come from official GitHub releases with SHA-256 verification. |
 | **Metadata and media** | Steam metadata, RAWG/IGDB identifiers, HowLongToBeat times, ProtonDB rating, extension metadata providers, recommendations, artwork search by type and local illustration import, in-app trailer player (GStreamer, MP4/WebM/HLS, HLS quality follows the player size: 360p below 500 px, 720p below 1000 px, 1080p for large players and full screen; logarithmic remembered volume; video beside screenshots), screenshot gallery, Steam add-search, inline Steam/RAWG search and IGDB resolution. |
@@ -159,17 +161,18 @@ shrink on idle or RSS above 80 MB; fonts load lazily.
   `./tools/ci-rust-checks.sh` runs these checks for the core crate and `quark`;
   `./tools/check-version.sh`, `./tools/check-flatpak.sh` and
   `./tools/perf-budget.sh` cover packaging metadata and the performance budget.
-- **Tests**: 234 native tests cover rendering primitives, layout and text,
+- **Tests**: 232 native tests cover rendering primitives, layout and text,
   text-field editing (word deletion, selection, replacement, clipboard
   requests, Tab traversal, IME pre-edit), theme CSS colour and non-colour
-  variables, launch profiles, smart collections and the backlog coach (filtering,
-  presets, profile export/import), transfers modal, widget toolkit, locale
+  variables, launch profiles, transfers modal, widget toolkit, locale
   catalogs, key translation,
   store filtering, download queue, startup flows, single-instance socket, tray
   icon, evdev decoding, HLS quality selection, Wayland fractional scaling and
   physical sizes, clipboard MIME preference, X11/Wayland DnD URI lists and
   autostart migration. One network test of real HLS playback is `#[ignore]`.
-  The core crate keeps its own test suite.
+  The core crate keeps its own test suite (776 tests, including Crash Doctor
+  recipes, fixes and history, and storage scan, move, archive, compression and
+  alerts).
 - **Dependencies**: low-level crates only (`wayland-client`, `wayland-protocols`,
   `x11rb`, `tiny-skia`, `fontdue`, `image`, `reqwest`, `serde`, `libc`, `ksni`
   for the D-Bus StatusNotifierItem tray; `zbus` is test-only). See

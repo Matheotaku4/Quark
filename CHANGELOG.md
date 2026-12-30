@@ -3,6 +3,78 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [4.2.0] - 2026-12-30
+
+Version de fonctionnalités : Crash Doctor et gestion du stockage. Les
+collections dynamiques et le coach backlog livrés en 4.1.0 sont retirés.
+
+### Crash Doctor
+
+- **Capture automatique** : à la fin d'une session non arrêtée par
+  l'utilisateur, le journal de session et le code de sortie sont enregistrés
+  quand le jeu se termine anormalement (code non nul, signal) ou trop vite
+  (moins de 60 s). La session suivante normale marque les correctifs en
+  attente comme « a aidé » ; un nouveau crash les marque « n'a pas suffi ».
+- **Analyse locale** : base de recettes versionnée (`src/crash_recipes.json`,
+  13 recettes et un cas inconnu) couvrant DLL manquante, runtimes (vcrun,
+  dotnet, physx), Media Foundation, Vulkan/DXVK/VKD3D, anti-triche, préfixe
+  corrompu, disque plein, permissions et chemin. Diagnostic en langage clair,
+  niveau de confiance, extrait du journal et numéro de ligne ; tout fonctionne
+  hors ligne, aucun journal n'est envoyé.
+- **Correctifs confirmés et annulables** : verbes Winetricks, override de DLL,
+  changement de runtime Proton, variable d'environnement, réparation du
+  registre du préfixe (sauvegarde puis retrait des registres et verrous) et
+  recréation du préfixe (l'ancien est déplacé en sauvegarde). Chaque correctif
+  est enregistré dans l'historique du jeu et peut être annulé.
+- **Interface** : modale Crash Doctor ouverte depuis Réglages → Crash, le
+  bouton de l'onglet Journal d'un jeu, ou automatiquement après un arrêt
+  anormal ou un motif identifié ; historique des plantages et correctifs par
+  jeu. Chaînes traduites dans les six langues.
+
+### Gestion du stockage
+
+- **Vue par disque** : montages lus dans `/proc/mounts`, barre empilée et
+  barres par catégorie (jeux, préfixes, shaders, sauvegardes, outils, captures,
+  données Quark) ; seuil d'alerte d'espace libre configurable (10 Go par
+  défaut, 0 = désactivé, pas de 1 Go).
+- **Détail par jeu** : taille d'installation, préfixe, shaders, sauvegardes et
+  dernière partie, avec actions sûres confirmées : déplacer (copie vérifiée
+  octet par octet puis bascule et mise à jour des chemins), archiver en
+  `.tar.gz` vérifiée avec index et restaurer, désinstaller en gardant préfixe
+  et sauvegardes, vider les shaders, ouvrir le dossier. Les jeux gérés par
+  Steam ne sont ni déplacés ni archivés.
+- **Compression Btrfs (zstd)** : proposée quand le dossier est sur Btrfs et que
+  `btrfs` est disponible, avec gain estimé avant et espace libéré mesuré
+  après (`btrfs filesystem defragment -czstd -r`).
+- **Suggestions** : gros jeux non lancés depuis 180 jours, doublons entre
+  boutiques, préfixes orphelins avec taille et âge, archives de jeux.
+- **Alertes douces** : seuil libre par disque et avertissement avant un
+  téléchargement vers un disque sous le seuil.
+
+### Retiré
+
+- **Collections intelligentes et coach backlog** : éditeur de collections,
+  puces de filtre de la bibliothèque, carte du coach sur l'accueil et export de
+  profil associé (`src/coach.rs`, `src/collections.rs`). Le champ `collections`
+  d'une configuration ou d'un profil 4.1 reste toléré à la lecture et ignoré.
+
+### Compatibilité
+
+- Le format de configuration reste additif : `storage_free_alert_gb` a une
+  valeur par défaut ; les champs des collections 4.1 sont ignorés sans erreur.
+- Les journaux de crash et sauvegardes de préfixes vivent dans
+  `~/.local/share/quark/crashes/` et `~/.local/share/quark/prefix-backups/`,
+  les archives de jeux dans `~/.local/share/quark/archives/`.
+
+### Tests
+
+- Cœur : 776 tests unitaires (5 ignorés), 2 tests `critical_flows` et 6 tests
+  `gog_cloud_e2e` ; tests Crash Doctor (recettes, proposition, application et
+  annulation des correctifs, historique) et stockage (analyse, déplacement,
+  archivage et restauration, compression, alertes).
+- Natif : 232 tests passés, 1 ignoré (flux HLS réseau) ; `cargo fmt --check`,
+  Clippy `-D warnings`, `check-version.sh` et `check-flatpak.sh` verts.
+
 ## [4.1.0] - 2026-12-30
 
 Version de fonctionnalités : collections intelligentes, coach backlog et

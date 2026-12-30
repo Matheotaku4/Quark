@@ -1,7 +1,7 @@
 # Maintainer: Matheotaku4 <matheobeucler1@gmail.com>
 
 pkgname=quark-bin
-pkgver=4.1.0
+pkgver=4.2.0
 pkgrel=1
 pkgdesc="Lightweight game launcher for Linux with Epic Games, GOG and itch.io support"
 arch=('x86_64')

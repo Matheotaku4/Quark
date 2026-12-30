@@ -62,28 +62,6 @@ List **grouping**:
 Group headers show a count and can be collapsed. Grouping does not change the
 order of games inside a group.
 
-## Smart collections
-
-Below the search field, a row of chips filters the library by saved
-**collections**: **All** shows the whole library, and each pinned collection
-(or the currently active one) filters both the list and the grid. Clicking the
-active chip again returns to **All**. The **Collections** button opens the
-editor.
-
-A collection combines rules with **all rules** or **at least one rule**. The
-available rules are store (local, Steam, Epic Games, GOG, itch.io), status,
-favorite, tag, genre, installed, minimum and maximum playtime, not played for
-N days and never played. Tags and genres ignore case and accents, like the
-search. An empty collection matches no game.
-
-Four presets are offered: **Installed backlog**, **Forgotten** (not launched
-for 180 days), **Installed favorites** and **Finished**. The editor keeps the
-rule list, name and pin toggle up to date, shows the live number of matching
-games, confirms deletion, and **Show in library** applies the collection and
-switches to the Library. Collections are stored in `config.json` and travel in
-portable profiles; creating, editing, pinning and deleting do not need a
-restart.
-
 ## Multi-selection
 
 `Ctrl`-click or `Cmd`-click marks several games in the list or grid. The batch
@@ -103,15 +81,6 @@ added or hours played.
 The carousel can advance automatically; the delay is set in
 **Settings → General → Home**. The main button becomes **Stop** while the
 game is running.
-
-Below the hero, the **Backlog coach** card suggests an installed unfinished
-game. Choose a **time** budget (30 min, 1 h, evening), a **mood** (relaxed,
-challenge, story, multiplayer) and whether you want something **new** or to
-**pick up again** a game. The card explains its choice (installed, backlog, in
-progress, favorite, never played or days since last play, typical session and
-budget fit, mood, freshness), shows the backlog and installed counters, and
-**Another one** proposes a different game. It never suggests finished or
-dropped games, prefers installed games, and needs no network.
 
 ## Game page
 

@@ -18,66 +18,9 @@ Principes qui s'appliquent à tous les chantiers :
 
 ## 1. Collections intelligentes et coach backlog
 
-### Objectif
-
-Aider à choisir quoi jouer dans une bibliothèque qui grandit, au lieu de
-faire défiler une liste. Deux volets : des collections définies par des
-règles, et un coach qui propose un jeu selon le contexte du moment.
-
-### Collections intelligentes
-
-- Une collection est un ensemble de règles combinables (ET/OU) : store,
-  statut, favori, tags, genre, durée HowLongToBeat, note ProtonDB, temps de
-  jeu, dernière session, installé ou non, succès débloqués.
-- Exemples fournis : « Petits jeux du soir » (moins de 10 h, installé),
-  « Pépites Linux » (ProtonDB Gold ou mieux), « Oubliés » (pas lancé depuis
-  6 mois), « Presque finis » (succès au-delà de 80 %).
-- Éditeur de règles visuel dans l'interface native, aperçu en direct du
-  nombre de jeux correspondants, épinglage dans la barre latérale.
-- Les règles sont stockées dans la configuration ; l'évaluation est locale,
-  instantanée et sans réseau.
-
-### Coach backlog
-
-- Entrées simples : temps disponible (30 min, 1 h, soirée), humeur
-  (détente, défi, histoire, multijoueur), envie de nouveauté ou de reprise.
-- Proposition d'un jeu, avec les raisons affichées (« installé, 6 h pour le
-  finir, pas touché depuis mars »), bouton « un autre » et roulette
-  pondérée pour les indécis.
-- Objectifs doux optionnels : finir un jeu du backlog par mois, série de
-  sessions, sans mécanique punitive ni notifications agressives.
-- Statistiques associées : valeur du backlog, coût par heure jouée, date
-  estimée de fin du backlog au rythme actuel.
-
-### Hors périmètre
-
-- Aucune recommandation basée sur un service externe ou un compte tiers.
-- Pas de classement social ni de comparaison entre utilisateurs.
-
-### Critères d'acceptation
-
-- Créer, modifier, supprimer et épingler une collection sans redémarrer.
-- Le coach propose un jeu installé en moins d'une seconde, raisons incluses.
-- Les règles survivent à un redémarrage et à un export/import de profil.
-
-### État dans la 4.1.0
-
-Livré : collections à règles (boutique, statut, favori, tag, genre, installé,
-temps de jeu min/max, pas lancé depuis N jours, jamais lancé), combinaison
-ET/OU, quatre modèles (backlog installé, oubliés, favoris installés,
-terminés), éditeur avec aperçu en direct, épinglage et puces de filtre dans
-la bibliothèque (liste et grille), suppression confirmée, stockage dans
-`config.json` et export/import de profil ; coach backlog (temps, humeur,
-envie de nouveauté ou de reprise), raisons détaillées, bouton « un autre »
-qui écarte le jeu affiché tant qu'un autre jeu est éligible, compteurs
-backlog/installés et statistiques de base, évaluation locale. Le budget de
-temps compare la durée moyenne des dernières sessions ; sans historique, il
-ne pénalise aucun jeu.
-
-Reste hors 4.1.0 : règles fondées sur HowLongToBeat, ProtonDB ou les succès
-(données réseau ou non stockées localement), objectifs doux (finir un jeu par
-mois, séries), statistiques de valeur/coût par heure/date estimée de fin, et
-roulette pondérée distincte du bouton « un autre ».
+Retiré en 4.2.0 : les collections à règles et le coach backlog livrés en 4.1.0
+ont été supprimés (interface, cœur et traductions). Le champ `collections`
+d'une configuration ou d'un profil 4.1 reste toléré à la lecture et ignoré.
 
 ## 2. Crash Doctor
 
@@ -118,6 +61,24 @@ correctif concret, réversible, en un clic quand c'est sûr.
 - Chaque correctif peut être annulé ou laisse une trace permettant de
   revenir en arrière.
 - Le diagnostic fonctionne hors ligne.
+
+### État dans la 4.2.0
+
+Livré : capture automatique du journal de session et du code de sortie quand une
+session non arrêtée par l'utilisateur se termine anormalement (code non nul,
+signal) ou trop vite (moins de 60 s) ; analyse locale hors ligne par 13 recettes
+et un cas inconnu (`src/crash_recipes.json` versionné) couvrant DLL manquante,
+vcrun, dotnet, physx, Media Foundation, Vulkan, DXVK, VKD3D, anti-triche,
+préfixe corrompu, disque plein, permissions et chemin ; diagnostic en langage
+clair avec niveau de confiance, extrait du journal et numéro de ligne ;
+correctifs toujours confirmés (verbes Winetricks, override de DLL, changement de
+runtime Proton, variable d'environnement, réparation du registre du préfixe,
+recréation du préfixe avec sauvegarde), annulables et suivis par jeu (aidé,
+n'a pas suffi, annulé) ; modale Crash Doctor, onglet Réglages → Crash et bouton
+depuis l'onglet Journal.
+
+Reste hors 4.2.0 : contribution communautaire de recettes (opt-in,
+anonymisation et aperçu).
 
 ## 3. Overlay natif en jeu (sans replay)
 
@@ -190,6 +151,24 @@ jeux, et déplacer une bibliothèque sans tout réinstaller.
   pourcents près.
 - Un déplacement de jeu suivi d'un lancement fonctionne sans réinstallation.
 - Chaque action destructive montre exactement ce qui va être supprimé.
+
+### État dans la 4.2.0
+
+Livré : vue par disque lue dans `/proc/mounts` avec barre empilée et barres par
+catégorie (jeux, préfixes, shaders, sauvegardes, outils, captures, données
+Quark) ; détail par jeu (installation, préfixe, shaders, sauvegardes, dernière
+session) ; actions sûres confirmées (vider les shaders, supprimer un préfixe
+orphelin, archiver en `.tar.gz` vérifiée avec index et restaurer, désinstaller
+en gardant préfixe et sauvegardes, déplacer avec copie vérifiée octet par octet
+puis mise à jour des chemins ; les jeux Steam ne sont pas déplacés) ;
+compression Btrfs zstd avec gain estimé avant et espace libéré mesuré après ;
+suggestions (gros jeux non lancés depuis 180 jours, doublons entre boutiques,
+préfixes orphelins, archives) ; alerte douce par disque avec seuil libre
+configurable (10 Go par défaut, 0 = désactivé) et avertissement avant un
+téléchargement vers un disque sous le seuil.
+
+Reste hors 4.2.0 : aucune suppression automatique, aucun nettoyage hors des
+dossiers gérés par Quark ou des chemins connus affichés avant action.
 
 ## 5. Intégration Sunshine
 
@@ -303,12 +282,9 @@ de thèmes partageables, créables sans écrire de code.
 
 ## Ordre de réalisation suggéré
 
-1. **Collections intelligentes et coach backlog** : visible, différenciant,
-   risque faible, tout est local.
-2. **Gestion du stockage** : utile au quotidien, surtout sur Deck, et
-   prépare les gros téléchargements.
-3. **Crash Doctor** : là où les utilisateurs Linux souffrent le plus ;
-   commencer par les motifs de crash les plus fréquents.
+1. **Gestion du stockage** : livré en 4.2.0.
+2. **Crash Doctor** : livré en 4.2.0.
+3. **Collections intelligentes et coach backlog** : retiré en 4.2.0.
 4. **Galerie de thèmes et éditeur visuel** : prolonge l'identité native et
    remplace proprement le CSS limité actuel.
 5. **Overlay natif** : gros morceau technique, à faire quand la native est

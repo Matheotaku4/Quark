@@ -202,20 +202,52 @@ Statistics come from the local session history. Playtime published by a store
 can be shown on the game page, but the detailed history remains what Quark
 observed.
 
+## Crash
+
+The **Crash** tab lists the crash history of every game and opens **Crash
+Doctor**. When a game launched by Quark ends abnormally (non-zero exit code,
+signal) or too fast (under 60 s) and you did not stop it, Quark keeps the
+session log and exit code and analyses them offline with a versioned recipe
+base: missing DLL, missing runtime (vcrun, dotnet, physx), Media Foundation,
+Vulkan/DXVK/VKD3D, anti-cheat, corrupted prefix, full disk, permissions or
+path. The diagnosis shows the confidence level and the log excerpt with its
+line number. The same modal opens from the **Crash Doctor** button in a game's
+**Log** tab, or automatically after an abnormal exit or an identified cause.
+
+Each proposed fix asks for confirmation before it runs: install Winetricks
+verbs, add a DLL override, switch to another Proton runtime, set an environment
+variable, repair the prefix registry (backup first), or recreate the prefix
+(the old one is moved to a backup). Every fix is recorded per game and can be
+undone. The next normal session marks it as **Helped**; a new crash marks it as
+**Not enough**. Nothing is sent: analysis is local and offline.
+
 ## Disk
 
-Background measurement of:
+**Overview** reads the mounted disks and shows, for each one, free and total
+space plus a stacked bar and category bars for games, prefixes, shaders, saves,
+managed tools, screenshots and Quark data. The **free-space alert threshold**
+(default 10 GB, 0 disables it) drives the soft alert on each disk and the
+warning before a download when the target disk is below the threshold.
 
-- Proton prefixes;
-- artwork cache;
-- logs;
-- update archives;
-- game folders.
+**Games** shows, for each game, its install size, prefix, shaders, saves and
+last session, with confirmed actions:
 
-The measurement can take time on a large library. **Orphan prefixes** lists the
-prefixes no game uses, with their size and age. Prefixes older than 30 days
-open a confirmation window at startup; **Clean up old ones** and the per-prefix
-button also ask for confirmation. Nothing is deleted without it.
+- **Move**: copy to another folder, verify the copy byte by byte, remove the
+  source and update the game paths. Steam-managed games are not moved.
+- **Archive**: write a verified `.tar.gz` with an index, then remove the
+  install folder; the prefix and saves stay. **Restore** extracts the archive
+  back to its folder after verification.
+- **Uninstall**: remove the install folder while keeping the prefix and saves.
+- **Clear shaders** and **Open folder**.
+- **Btrfs zstd compression** when the folder is on Btrfs and `btrfs` is
+  installed, with the estimated gain before and the freed space measured after.
+- **Suggestions**: large games not launched for 180 days, duplicates across
+  stores, orphan prefixes with size and age, and game archives.
+
+**Orphan prefixes** lists the prefixes no game uses, with their size and age.
+Prefixes older than 30 days open a confirmation window at startup; **Clean up
+old ones** and the per-prefix button also ask for confirmation. Nothing is
+deleted without it.
 
 **Duplicate entries** lists games that share an executable or a Steam AppID.
 Quark never merges them on its own: you choose the entry to keep, the merge

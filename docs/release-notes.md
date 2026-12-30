@@ -1,43 +1,70 @@
-# Quark 4.1.0 — Smart collections, backlog coach and interface fixes
+# Quark 4.2.0 — Crash Doctor and storage management
 
-## What's new in 4.1.0
+## What's new in 4.2.0
 
-Quark 4.1.0 adds rule-based smart collections and a backlog coach, draws IME
-pre-edit text inline on Wayland and handles large X11 clipboard transfers with
-the ICCCM INCR protocol.
+Quark 4.2.0 adds Crash Doctor, which explains why a Proton or Wine game
+crashed and offers reversible fixes, and storage management per disk with
+verified moves, game archives, Btrfs zstd compression and soft free-space
+alerts. Smart collections and the backlog coach introduced in 4.1.0 are
+removed.
 
-## Smart collections and backlog coach
+## Crash Doctor
 
-- **Smart collections**: rules combined with all/any (store, status, favorite,
-  tag, genre, installed, min/max playtime, not played for N days, never
-  played), four presets (installed backlog, forgotten, installed favorites,
-  finished), a visual editor with live match count and confirmed deletion.
-- **Library**: pinned collection chips and the active collection filter the
-  list and grid, alongside the existing search and filters.
-- **Backlog coach**: a Home card with a time budget (30 min, 1 h, evening), a
-  mood (relaxed, challenge, story, multiplayer) and a new/replay preference. It
-  suggests an installed unfinished game, explains why, offers **Another one**
-  and shows backlog and installed counters.
-- **Persistence**: collections are stored in `config.json` and exported with
-  portable profiles; all labels are translated in the six interface languages.
+- **Automatic capture**: when a game launched by Quark ends abnormally (non-zero
+  exit code or signal) or too fast (under 60 seconds), and the user did not stop
+  it, Quark saves the session log and exit code. The next normal session marks
+  pending fixes as helped; a new crash marks them as not enough.
+- **Local analysis**: a versioned recipe base (`src/crash_recipes.json`, 13
+  recipes plus an unknown fallback) covers missing DLLs, runtimes (vcrun,
+  dotnet, physx), Media Foundation, Vulkan/DXVK/VKD3D, anti-cheat, corrupted
+  prefixes, full disks, permissions and paths. Each diagnosis is written in
+  plain language, with a confidence level, the log excerpt and its line
+  number. Nothing is sent: analysis works offline.
+- **Confirmed and reversible fixes**: Winetricks verbs, DLL override, Proton
+  runtime change, environment variable, prefix registry repair (registry files
+  and locks removed after a backup) and prefix recreation (the previous prefix
+  is moved to a backup). Every fix is recorded in the game history and can be
+  undone.
+- **Interface**: Crash Doctor modal opened from Settings → Crash, from the
+  button in a game's Log tab, or automatically after an abnormal exit or an
+  identified cause; per-game crash and fix history. Labels are translated in
+  the six interface languages.
 
-## Interface and platform
+## Storage management
 
-- **Wayland IME**: the pre-edit composition text is drawn underlined at the
-  caret of the focused field without changing its value before commit.
-- **X11 clipboard**: ICCCM INCR in both directions for large selections, with
-  a 4 MiB cap on pasted text.
-- **Wayland smoke test in CI**: Weston on Xvfb with `wl-clipboard` checks the
-  Wayland backend, presented frames and the clipboard offer.
-- **Documentation**: install, troubleshooting, Proton/Wine and security pages
-  are updated for the native interface, with a 4.0.1 verification record.
+- **Per-disk view**: mounts are read from `/proc/mounts`; a stacked bar and
+  category bars show games, prefixes, shaders, saves, tools, screenshots and
+  Quark data. The free-space alert threshold is configurable (10 GB by default,
+  0 disables it, 1 GB steps).
+- **Per-game detail**: install size, prefix, shaders, saves and last session,
+  with safe confirmed actions: move (the copy is verified byte by byte, then
+  the source is removed and paths are updated), archive to a verified
+  `.tar.gz` with an index and restore, uninstall while keeping the prefix and
+  saves, clear shaders, open the folder.
+- **Btrfs compression (zstd)**: offered when the folder is on Btrfs and
+  `btrfs` is installed, with the estimated gain before and the freed space
+  measured after (`btrfs filesystem defragment -czstd -r`).
+- **Suggestions**: large games not launched for 180 days, duplicates across
+  stores, orphan prefixes with size and age, and game archives.
+- **Soft alerts**: per-disk free-space warning and a warning before a download
+  targets a disk below the threshold.
 
-## Maintenance
+## Removed
 
-- **GitHub actions** updated (checkout, cache, artefacts, pages, release); the
-  Dependabot Rust toolchain pull request is replaced by explicit pins (1.89.0
-  MSRV, 1.101.0 elsewhere) and the `epicdl` lock entry is aligned on `354c73c`
-  with regenerated Flatpak Cargo sources.
+- **Smart collections and backlog coach**: the collection editor, library
+  filter chips, the Home coach card and the related profile export
+  (`src/coach.rs`, `src/collections.rs`). A 4.1 configuration or profile that
+  still contains `collections` loads without error and the field is ignored.
+
+## Compatibility
+
+- The configuration format stays additive: `storage_free_alert_gb` has a
+  default value and 4.1 collection fields are ignored.
+- Crash histories and prefix backups live under `~/.local/share/quark/crashes/`
+  and `~/.local/share/quark/prefix-backups/`, game archives under
+  `~/.local/share/quark/archives/`. Nothing is sent off the machine.
+- Existing installations update through the built-in updater or their package
+  manager.
 
 ## Remaining limits
 
@@ -49,11 +76,5 @@ the ICCCM INCR protocol.
   physical buffer, so it is soft rather than pixel-sharp.
 - Wayland clipboard serving writes the selection in one blocking call; CSS is
   limited to the documented variables.
-
-## Compatibility
-
-- The configuration file (`~/.config/quark/config.json`), data folder and
-  package layout are unchanged from 4.0.1. Collections are an additive field
-  ignored by older versions.
-- Existing installations update through the built-in updater or their package
-  manager.
+- Crash Doctor recipes are local and static; community recipe sharing is not
+  implemented. Steam-managed games are not moved or archived by Quark.

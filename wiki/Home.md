@@ -24,6 +24,23 @@ repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
 | **First launch** | **Home** |
 | ![Welcome guide](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/onboarding-en.png) | ![Quark home](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/home-en.png) |
 
+## What's new in 4.2.0
+
+- **Crash Doctor.** When a Proton or Wine game ends abnormally or too fast,
+  Quark keeps the session log and explains the likely cause offline (missing
+  DLL, missing runtime, graphics, anti-cheat, prefix, path), with a confidence
+  level and the log excerpt. Fixes (Winetricks, DLL override, Proton runtime,
+  environment variable, prefix repair or recreation with backup) are confirmed,
+  undoable and tracked per game.
+- **Storage management.** Settings → Disk shows usage per disk and per game,
+  moves a game with a verified copy and updated paths, archives and restores
+  games as verified `.tar.gz`, uninstalls while keeping saves and prefixes,
+  offers Btrfs zstd compression with gain estimates, lists suggestions, and
+  warns when a disk drops below a configurable free-space threshold, including
+  before a download.
+- **Removed.** Smart collections and the backlog coach introduced in 4.1.0 are
+  removed. Existing configurations stay readable.
+
 ## What's new in 4.1.0
 
 - **Smart collections and backlog coach.** Rule-based collections with a visual
@@ -80,8 +97,7 @@ repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
 
 - **One library.** Local and store games share covers, hero images, logos,
   notes, favorites, tags, playtime and statistics. A game can have several
-  installations without appearing twice. Smart collections filter the library
-  with saved rules, and the Home backlog coach suggests what to play next.
+  installations without appearing twice.
 - **Epic Games, GOG and itch.io.** The built-in `epicdl` client manages Epic,
   gogdl manages GOG and itch.io uses a personal API key. Steam store discovery and metadata
   search stay available without a Steam account. Passwords never pass through
@@ -90,6 +106,11 @@ repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
   MangoHud, gamescope, PRIME, a free wrapper command, environment variables,
   anti-cheat runtimes and umu-launcher, plus an optional FPS-only overlay
   toggled with F8 and averaged per game in Overview.
+- **Crash Doctor and storage.** Crash Doctor explains abnormal or fast exits
+  offline and offers confirmed, reversible fixes with per-game history.
+  Settings → Disk gives a per-disk and per-game storage view with verified
+  moves, archives, Btrfs zstd compression, suggestions and soft free-space
+  alerts.
 - **Achievements.** Epic and GOG achievements share the same view on the game
   page, with icons, rarity and session unlocks.
 - **Saves.** Epic/GOG cloud synchronization and Ludusavi backups around every

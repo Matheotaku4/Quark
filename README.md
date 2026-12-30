@@ -17,12 +17,12 @@ the software renderer are written in the crate itself; the core library in
 `src/` provides configuration, stores, launch planning and the other business
 logic.
 
-**Version 4.1.0** · **Linux x86_64** · **MIT licence** · **Wayland & X11**
+**Version 4.2.0** · **Linux x86_64** · **MIT licence** · **Wayland & X11**
 
-Version 4.1.0 adds rule-based smart collections and a backlog coach, draws IME
-pre-edit text inline, and supports large X11 clipboard transfers with INCR.
-It also brings a Wayland smoke test to CI, refreshed documentation and updated
-GitHub actions.
+Version 4.2.0 adds Crash Doctor, which analyses game crashes offline and offers
+confirmed, reversible fixes, and storage management per disk with verified
+moves, game archives, Btrfs zstd compression and soft free-space alerts. It
+removes the smart collections and backlog coach introduced in 4.1.0.
 
 Version 4.0.0 makes the native application the main and only version: it
 replaces the former Tauri interface, keeps the same configuration file and data
@@ -119,13 +119,13 @@ cargo build --release --locked
 
 ### Upgrade from 3.7.4 (Tauri)
 
-Install Quark 4.1.0 over the old version with the `.deb`, the AppImage or the
+Install Quark 4.2.0 over the old version with the `.deb`, the AppImage or the
 archive. The configuration file (`~/.config/quark/config.json`) and data folder
 (`~/.local/share/quark/`) keep their format and locations: library, accounts,
 prefixes, saves, screenshots and settings are kept. The old autostart entry
 `quark-native.desktop` is removed and replaced by `quark.desktop`; the installed
 desktop entry is named `quark.desktop` with `Exec=quark` and
-`StartupWMClass=quark`. The built-in updater accepts the `Quark 4.1.0` version
+`StartupWMClass=quark`. The built-in updater accepts the `Quark 4.2.0` version
 string and the `quark/quark` member of the release archive.
 
 ## Commands
@@ -140,7 +140,7 @@ string and the `quark/quark` member of the release archive.
 | `quark --wayland`, `--x11` | Force the Wayland or X11 backend (also `QUARK_BACKEND=wayland|x11`). |
 | `quark --render <view> <png> [--width W] [--height H]` | Render a view offscreen to a PNG without a display server (default 1440×900). |
 | `quark --bench <scenario>` | Measure frame draw and pixel conversion times plus RSS on the demo library, without a display server. Scenarios: `home`, `store`, `recomp`, `library`, `detail`, `mygames`, `customize`, `edit-graphics`, `scroll-home`, `scroll-store`, `scroll-recomp`, `realistic` (420 games with unique covers and icons) and `microfill`. |
-| `quark --version`, `--help` | Print `Quark 4.1.0` or the usage. |
+| `quark --version`, `--help` | Print `Quark 4.2.0` or the usage. |
 
 `QUARK_DEMO_LANG` (`fr`, `en`, `es`, `de`, `pt`, `ru`), `QUARK_DEMO_THEME`
 (theme name), `QUARK_DEMO_ART` and `QUARK_PROFILE=1` (renderer counters after
@@ -153,7 +153,8 @@ native guide.
 | --- | --- |
 | **Libraries** | Local games and Epic Games, GOG and itch.io in one library. Installed Steam games are imported from local Steam libraries and stay launched by Steam. One entry per game with covers, notes, tags, status, favorite flag, playtime and statistics. The library auto-selects the first game on open. Epic Games catalog filtering drops Unreal Engine and Fab asset packs. |
 | **Views** | Home with hero carousel and continue-playing rail, library in list or grid, My games by store (list or dense 9:16 portrait grid; all games at once without pagination), Steam store discovery and search plus the Recomp port catalog, downloads with the persistent transfer queue, game detail (hero, actions, save banner, ten tabs: overview, media, screenshots, achievements, news, history, notes, launch with saves and cloud saves, log, mods; overview aside with playtime, installations and HowLongToBeat), Quark Wrapped. The Deck/Big Picture menu's “Téléchargements” entry opens the transfers modal over the current screen. |
-| **Smart collections and backlog coach** | Collections built from rules combined with all/any: store, status, favorite, tag, genre, installed, min/max playtime, not played for N days and never played. Visual rule editor with live match count, four presets, pinned filter chips in the library list and grid, and removal confirmation. The Home backlog coach suggests an installed unfinished game from a time budget (30 min, 1 h, evening), a mood (relaxed, challenge, story, multiplayer) and a new/replay preference; it shows the reasons, the backlog/installed counters and an “Another one” button. Collections and rules are stored in `config.json` and exported in portable profiles; evaluation is local and needs no network. |
+| **Crash Doctor** | When a Proton/Wine game ends abnormally (non-zero exit code, signal) or too fast (under 60 s), Quark keeps the session log and exit code, analyses them offline with a versioned recipe base (13 recipes: missing DLL, vcrun/dotnet/physx, Media Foundation, Vulkan/DXVK/VKD3D, anti-cheat, corrupted prefix, disk full, permissions, path), and explains the likely cause with confidence, excerpt and line number. Confirmed fixes: Winetricks verbs, DLL override, Proton runtime change, environment variable, prefix registry repair and prefix recreation with backup. Every fix is undoable and tracked per game (helped, not enough, undone). |
+| **Storage management** | Settings → Disk shows usage per disk (games, prefixes, shaders, saves, tools, screenshots, Quark data) with stacked and category bars, a configurable free-space alert threshold (default 10 GB) and a soft warning before a download when the target disk is low. Per-game detail with confirmed actions: verified move (byte-by-byte copy check, then paths updated), archive to a verified `.tar.gz` with index and restore, uninstall keeping prefix and saves, clear shaders, open folder. Btrfs zstd compression with estimated gain before and measured gain after; suggestions for large unplayed games, duplicates across stores and orphan prefixes. |
 | **Launch profiles** | Named launch profiles edited in Settings → General: create, rename, edit (Proton/Wine mode, prefix, arguments, environment, wrapper, pre-launch script, GameMode, MangoHud, gamescope), duplicate, delete and pick the active profile per game. Stored in the existing configuration fields. |
 | **Accounts and tools** | Connect and disconnect Epic Games, GOG and itch.io accounts from Settings with the same local credentials format. Install, update, repair and uninstall games with a persistent single-download queue, language and DLC choices, cover backfill and the Epic overlay installer. Managed tools (gogdl, Ludusavi) come from official GitHub releases with SHA-256 verification. |
 | **Metadata and media** | Steam metadata, RAWG/IGDB identifiers, HowLongToBeat times, ProtonDB rating, extension providers, recommendations, online artwork search by type and local illustration import, in-app trailer player (GStreamer at runtime, MP4/WebM/HLS, HLS quality capped to the player size: 360p below 500 px, 720p below 1000 px, 1080p for large windows and full screen; logarithmic remembered volume; video beside screenshots), screenshot gallery, Steam add-search, inline Steam/RAWG search and IGDB resolution. |
@@ -241,7 +242,8 @@ pixel conversion is reported separately):
   (native offscreen captures), `flatpak.yml` (Flathub recipe built with
   flatpak-builder and linted), `perf.yml` (native performance budget) and
   `release.yml` (tar.gz, .deb, AppImage, Flatpak bundle, minisign signatures).
-- **Tests**: 234 native tests and the core test suite pass; see
+- **Tests**: 232 native tests (1 ignored) and the core test suite (776 tests,
+  5 ignored, plus the critical flow and GOG cloud suites) pass; see
   [`quark/README.md`](quark/README.md) for the covered areas.
 - **Unsafe code**: event loop, runtime XKB FFI, shared-memory buffers, evdev
   ioctls, GStreamer `dlopen` and clipboard/DnD FFI, documented in
