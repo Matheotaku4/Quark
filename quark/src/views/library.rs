@@ -298,7 +298,6 @@ fn draw_grid_bar(ui: &mut Ui, app: &mut App, area: Rect, bar_y: f32) {
         Weight::Medium,
         theme.text,
     );
-
 }
 
 // ---------------------------------------------------------------------------

@@ -158,6 +158,12 @@ pub enum ProviderEvent {
         key: ProviderGameKey,
         result: Result<(), String>,
     },
+    /// Alerte douce : le disque de destination passe sous le seuil libre
+    /// configuré avant un gros téléchargement (rien n'est bloqué).
+    SpaceAlert {
+        free: u64,
+        threshold: u64,
+    },
 }
 
 // ---------------------------------------------------------------------------
@@ -624,6 +630,21 @@ impl Jobs {
         self.spawn(move |jobs| {
             let guard = guard;
             let notify_done = request.settings.notify_install_done;
+            if !repair {
+                let destination = request
+                    .destination
+                    .as_deref()
+                    .map(config::expand_tilde)
+                    .filter(|path| !path.trim().is_empty())
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| install_destination(&request.settings));
+                if let Some(low) = quark::storage::low_space(&destination, &request.settings) {
+                    jobs.send_extra(ProviderEvent::SpaceAlert {
+                        free: low.free,
+                        threshold: low.threshold,
+                    });
+                }
+            }
             let progress = Arc::new(Mutex::new(InstallProgress::default()));
             jobs.send_extra(ProviderEvent::Progress(progress_event(
                 &job_key,

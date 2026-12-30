@@ -800,6 +800,17 @@ impl App {
                 }
             }
             ProviderEvent::Progress(progress) => self.progress_patch(progress),
+            ProviderEvent::SpaceAlert { free, threshold } => {
+                let free_text = quark::disk::format_bytes(free);
+                let threshold_text = quark::disk::format_bytes(threshold);
+                self.toast(
+                    tf(
+                        "storage.lowDownload",
+                        &[("free", &free_text), ("threshold", &threshold_text)],
+                    ),
+                    false,
+                );
+            }
             ProviderEvent::InstallDone {
                 key,
                 title,

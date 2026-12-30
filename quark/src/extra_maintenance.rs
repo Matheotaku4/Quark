@@ -10,11 +10,13 @@
 
 use crate::backend::Jobs;
 use quark::config::{self, Game, Library, ProtonMode, Settings};
+use quark::crash::{self, FixProposal};
 use quark::disk;
 use quark::profile::{
     ExportReport, ImportCategories, ImportMode, ImportReport, Profile, ProfilePreview,
 };
 use quark::providers::tools::ManagedToolId;
+use quark::storage;
 use quark::{backups, maintenance, proton, sysdeps, winetricks};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -171,6 +173,42 @@ pub enum MaintenanceEvent {
     MigrationImported {
         result: Result<ImportReport, String>,
         library: Option<Library>,
+    },
+    /// Mesure du stockage terminée (vue par disque, jeux, suggestions).
+    StorageReport(storage::StorageReport),
+    StorageMoveDone {
+        game_id: String,
+        result: Result<(Library, storage::MoveReport), String>,
+    },
+    StorageUninstallDone {
+        game_id: String,
+        result: Result<(Library, storage::UninstallReport), String>,
+    },
+    StorageArchiveDone {
+        game_id: String,
+        result: Result<(Library, storage::ArchiveRecord), String>,
+    },
+    StorageRestoreDone {
+        archive_id: String,
+        result: Result<(Library, storage::ArchiveRecord), String>,
+    },
+    /// Estimation du gain Btrfs avant confirmation.
+    StorageEstimateDone {
+        game_id: String,
+        path: String,
+        result: Result<Option<storage::GainEstimate>, String>,
+    },
+    StorageCompressed {
+        game_id: String,
+        result: Result<storage::CompressReport, String>,
+    },
+    CrashFixDone {
+        game_id: String,
+        result: Result<(Library, crash::FixRecord), String>,
+    },
+    CrashUndoDone {
+        game_id: String,
+        result: Result<(Library, crash::FixRecord), String>,
     },
 }
 
@@ -882,6 +920,128 @@ impl Jobs {
                     library: None,
                 }),
             }
+        });
+    }
+
+    // -----------------------------------------------------------------------
+    // Gestion du stockage
+    // -----------------------------------------------------------------------
+
+    pub fn storage_scan(&self, library: Library) {
+        self.spawn(move |jobs| {
+            let report = storage::scan(&library);
+            jobs.send_extra(MaintenanceEvent::StorageReport(report));
+        });
+    }
+
+    pub fn storage_move(&self, game_id: String, library: Library, destination: PathBuf) {
+        self.spawn(move |jobs| {
+            let mut next = library;
+            let result = if jobs.demo {
+                Err("Le déplacement est désactivé en mode démonstration.".to_string())
+            } else {
+                storage::move_game(&mut next, &game_id, &destination).map(|report| (next, report))
+            };
+            jobs.send_extra(MaintenanceEvent::StorageMoveDone { game_id, result });
+        });
+    }
+
+    pub fn storage_uninstall(&self, game_id: String, library: Library) {
+        self.spawn(move |jobs| {
+            let mut next = library;
+            let result = if jobs.demo {
+                Err("La désinstallation est désactivée en mode démonstration.".to_string())
+            } else {
+                storage::uninstall_keeping_saves(&mut next, &game_id).map(|report| (next, report))
+            };
+            jobs.send_extra(MaintenanceEvent::StorageUninstallDone { game_id, result });
+        });
+    }
+
+    pub fn storage_archive(&self, game_id: String, library: Library) {
+        self.spawn(move |jobs| {
+            let mut next = library;
+            let result = if jobs.demo {
+                Err("L'archivage est désactivé en mode démonstration.".to_string())
+            } else {
+                storage::archive_game(&mut next, &game_id, config::now_ts())
+                    .map(|record| (next, record))
+            };
+            jobs.send_extra(MaintenanceEvent::StorageArchiveDone { game_id, result });
+        });
+    }
+
+    pub fn storage_restore(&self, archive_id: String, library: Library) {
+        self.spawn(move |jobs| {
+            let mut next = library;
+            let result = if jobs.demo {
+                Err("La restauration est désactivée en mode démonstration.".to_string())
+            } else {
+                storage::restore_archive(&mut next, &archive_id).map(|record| (next, record))
+            };
+            jobs.send_extra(MaintenanceEvent::StorageRestoreDone { archive_id, result });
+        });
+    }
+
+    pub fn storage_estimate(&self, game_id: String, path: String) {
+        self.spawn(move |jobs| {
+            let result = if jobs.demo {
+                Err("La compression est désactivée en mode démonstration.".to_string())
+            } else {
+                Ok(storage::estimate_gain(Path::new(&path)))
+            };
+            jobs.send_extra(MaintenanceEvent::StorageEstimateDone {
+                game_id,
+                path,
+                result,
+            });
+        });
+    }
+
+    pub fn storage_compress(&self, game_id: String, path: String) {
+        self.spawn(move |jobs| {
+            let result = if jobs.demo {
+                Err("La compression est désactivée en mode démonstration.".to_string())
+            } else {
+                storage::compress_btrfs(Path::new(&path))
+            };
+            jobs.send_extra(MaintenanceEvent::StorageCompressed { game_id, result });
+        });
+    }
+
+    // -----------------------------------------------------------------------
+    // Crash Doctor : correctifs confirmés et annulation
+    // -----------------------------------------------------------------------
+
+    pub fn crash_apply_fix(
+        &self,
+        game_id: String,
+        crash_id: String,
+        proposal: FixProposal,
+        library: Library,
+    ) {
+        self.spawn(move |jobs| {
+            let mut next = library;
+            let result = if jobs.demo {
+                Err("Les correctifs sont désactivés en mode démonstration.".to_string())
+            } else {
+                crash::apply_fix(&mut next, &game_id, &crash_id, &proposal, config::now_ts())
+                    .map(|record| (next, record))
+            };
+            jobs.send_extra(MaintenanceEvent::CrashFixDone { game_id, result });
+        });
+    }
+
+    pub fn crash_undo_fix(&self, game_id: String, fix_id: String, library: Library) {
+        self.spawn(move |jobs| {
+            let mut next = library;
+            let result = if jobs.demo {
+                Err("Les correctifs sont désactivés en mode démonstration.".to_string())
+            } else {
+                crash::undo_fix(&mut next, &game_id, &fix_id, config::now_ts())
+                    .map(|record| (next, record))
+            };
+            jobs.send_extra(MaintenanceEvent::CrashUndoDone { game_id, result });
         });
     }
 }

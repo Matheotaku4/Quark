@@ -982,6 +982,163 @@ impl App {
                     }
                 }
             }
+            MaintenanceEvent::StorageReport(report) => {
+                self.storage_loading = false;
+                self.storage_error = None;
+                self.storage = Some(report);
+            }
+            MaintenanceEvent::StorageMoveDone { game_id: _, result } => {
+                self.storage_busy = None;
+                match result {
+                    Ok((library, report)) => {
+                        self.library = library;
+                        self.mark_dirty();
+                        self.save_background();
+                        self.toast(tf("storage.done.move", &[("name", &report.name)]), false);
+                    }
+                    Err(error) => {
+                        self.toast(format!("{} : {error}", tr("toast.error")), true);
+                    }
+                }
+                self.rescan_disk();
+            }
+            MaintenanceEvent::StorageUninstallDone { game_id: _, result } => {
+                self.storage_busy = None;
+                match result {
+                    Ok((library, report)) => {
+                        self.library = library;
+                        self.mark_dirty();
+                        self.save_background();
+                        let size = quark::disk::format_bytes(report.bytes);
+                        self.toast(
+                            tf(
+                                "storage.done.uninstall",
+                                &[("name", &report.name), ("size", &size)],
+                            ),
+                            false,
+                        );
+                    }
+                    Err(error) => {
+                        self.toast(format!("{} : {error}", tr("toast.error")), true);
+                    }
+                }
+                self.rescan_disk();
+            }
+            MaintenanceEvent::StorageArchiveDone { game_id: _, result } => {
+                self.storage_busy = None;
+                match result {
+                    Ok((library, record)) => {
+                        self.library = library;
+                        self.mark_dirty();
+                        self.save_background();
+                        let size = quark::disk::format_bytes(record.bytes);
+                        self.toast(
+                            tf(
+                                "storage.done.archive",
+                                &[("name", &record.name), ("size", &size)],
+                            ),
+                            false,
+                        );
+                    }
+                    Err(error) => {
+                        self.toast(format!("{} : {error}", tr("toast.error")), true);
+                    }
+                }
+                self.rescan_disk();
+            }
+            MaintenanceEvent::StorageRestoreDone {
+                archive_id: _,
+                result,
+            } => {
+                self.storage_busy = None;
+                match result {
+                    Ok((library, record)) => {
+                        self.library = library;
+                        self.mark_dirty();
+                        self.save_background();
+                        self.toast(tf("storage.done.restore", &[("name", &record.name)]), false);
+                    }
+                    Err(error) => {
+                        self.toast(format!("{} : {error}", tr("toast.error")), true);
+                    }
+                }
+                self.rescan_disk();
+            }
+            MaintenanceEvent::StorageEstimateDone {
+                game_id,
+                path,
+                result,
+            } => {
+                self.storage_busy = None;
+                match result {
+                    Ok(Some(estimate)) => {
+                        self.request_storage_btrfs_confirm(
+                            &game_id,
+                            std::path::PathBuf::from(path),
+                            estimate.estimated_saved,
+                        );
+                    }
+                    Ok(None) => self.toast(tr("storage.estimateNone"), false),
+                    Err(error) => {
+                        self.toast(format!("{} : {error}", tr("toast.error")), true);
+                    }
+                }
+            }
+            MaintenanceEvent::StorageCompressed { game_id: _, result } => {
+                self.storage_busy = None;
+                match result {
+                    Ok(report) => {
+                        let saved = quark::disk::format_bytes(report.saved);
+                        self.toast(tf("storage.done.btrfs", &[("size", &saved)]), false);
+                    }
+                    Err(error) => {
+                        self.toast(format!("{} : {error}", tr("toast.error")), true);
+                    }
+                }
+                self.rescan_disk();
+            }
+            MaintenanceEvent::CrashFixDone { game_id, result } => {
+                self.crash_state.busy = None;
+                match result {
+                    Ok((library, record)) => {
+                        self.library = library;
+                        self.mark_dirty();
+                        self.save_background();
+                        if self.crash_state.game_id.as_deref() == Some(game_id.as_str()) {
+                            let selected = self.crash_state.selected_crash.clone();
+                            self.crash_refresh_games();
+                            self.crash_apply_state_for(&game_id, selected.as_deref());
+                        }
+                        let label = crate::app::fix_action_label(&record.action);
+                        self.toast(tf("crash.fixedNow", &[("fix", &label)]), false);
+                    }
+                    Err(error) => {
+                        self.crash_state.error = Some(error.clone());
+                        self.toast(format!("{} : {error}", tr("toast.error")), true);
+                    }
+                }
+            }
+            MaintenanceEvent::CrashUndoDone { game_id, result } => {
+                self.crash_state.busy = None;
+                match result {
+                    Ok((library, record)) => {
+                        self.library = library;
+                        self.mark_dirty();
+                        self.save_background();
+                        if self.crash_state.game_id.as_deref() == Some(game_id.as_str()) {
+                            let selected = self.crash_state.selected_crash.clone();
+                            self.crash_refresh_games();
+                            self.crash_apply_state_for(&game_id, selected.as_deref());
+                        }
+                        let label = crate::app::fix_action_label(&record.action);
+                        self.toast(tf("crash.undoneNow", &[("fix", &label)]), false);
+                    }
+                    Err(error) => {
+                        self.crash_state.error = Some(error.clone());
+                        self.toast(format!("{} : {error}", tr("toast.error")), true);
+                    }
+                }
+            }
         }
     }
 

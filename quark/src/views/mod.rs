@@ -3,6 +3,7 @@
 pub mod achievements;
 pub mod bigpicture;
 pub mod captures;
+pub mod crash;
 pub mod customize;
 pub mod detail;
 pub mod downloads;

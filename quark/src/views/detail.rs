@@ -2820,8 +2820,16 @@ fn tab_log(ui: &mut Ui, app: &mut App, snap: &DetailSnap, area: Rect) {
     ) {
         app.reload_log();
     }
+    let game_id = app
+        .detail
+        .as_ref()
+        .map(|detail| detail.game_id.clone())
+        .unwrap_or_default();
+    let crash_open =
+        crate::views::crash::log_button(ui, app, Rect::new(x + 138.0, y, 150.0, 34.0), &game_id);
+    let hint_x = if crash_open { x + 300.0 } else { x + 296.0 };
     ui.text_left(
-        Rect::new(x + 146.0, y, width - 146.0, 34.0),
+        Rect::new(hint_x, y, (width - (hint_x - x)).max(60.0), 34.0),
         0.0,
         tr("detail.logHint"),
         11.5,

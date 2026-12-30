@@ -1,10 +1,11 @@
-//! Paramètres : chrome Tauri (barre latérale à icônes, cartes) et dix onglets :
+//! Paramètres : chrome Tauri (barre latérale à icônes, cartes) et onze onglets :
 //! général, valeurs par défaut, en jeu, illustrations, sauvegardes, boutiques,
-//! extensions, statistiques, disque et à propos.
+//! extensions, statistiques, disque, Crash Doctor et à propos.
 
 use super::icon;
 use crate::app::{
-    App, PickPurpose, PickTarget, SettingsTab, copy_text, detail_tab_label_key, human_secs,
+    App, ConfirmAction, ConfirmState, PickPurpose, PickTarget, SettingsTab, copy_text, date_label,
+    detail_tab_label_key, human_secs,
 };
 use crate::app_settings::MangoHudForm;
 use crate::extra_maintenance::HealthIssue;
@@ -21,6 +22,7 @@ use quark::config::{
 use quark::diagnostics::DoctorReport;
 use quark::providers::model::Provider;
 use quark::providers::tools::ManagedToolId;
+use quark::storage::{GameStorage, StorageCategory, StorageSuggestion};
 
 const SIDEBAR_W: f32 = 230.0;
 const BODY_MAX: f32 = 812.0;
@@ -70,6 +72,7 @@ fn tab_icon(tab: SettingsTab) -> Icon {
         SettingsTab::Extensions => Icon::Plus,
         SettingsTab::Stats => Icon::Clock,
         SettingsTab::Disk => Icon::Trash,
+        SettingsTab::Crash => Icon::Activity,
         SettingsTab::About => Icon::Info,
     }
 }
@@ -112,7 +115,10 @@ fn tab_keywords(tab: SettingsTab) -> &'static str {
              wrapped joués most played"
         }
         SettingsTab::Disk => {
-            "disque disk espace space analyser analyze recalculer entretien maintenance orphelins orphans caches doublons duplicates"
+            "disque disk espace space analyser analyze recalculer entretien maintenance orphelins orphans caches doublons duplicates stockage storage btrfs zstd compresser archiver déplacer jeu seuil alerte libre"
+        }
+        SettingsTab::Crash => {
+            "crash doctor plantage plantages crash diagnostic journal log dll runtime proton correctif fix historique"
         }
         SettingsTab::About => {
             "à propos about version configuration données data diagnostic mises à jour updates \
@@ -285,10 +291,26 @@ fn card_def(tab: SettingsTab, id: &str) -> (&'static str, &'static str) {
         (SettingsTab::Stats, "wrapped") => ("Quark Wrapped", "wrapped résumé annuel statistiques"),
         (SettingsTab::Stats, "top_games") => ("settings.topGames", "jeux les plus joués top games"),
         (SettingsTab::Disk, "maintenance") => (
-            "maint.title",
-            "disque disk espace maintenance entretien orphelins caches analyser",
+            "settings.diskTitle",
+            "disque disk espace stockage storage maintenance entretien orphelins caches analyser seuil alerte btrfs",
+        ),
+        (SettingsTab::Disk, "games") => (
+            "storage.gamesTitle",
+            "jeux games stockage détail installation préfixe shaders sauvegardes déplacer archiver désinstaller btrfs compresser",
+        ),
+        (SettingsTab::Disk, "suggestions") => (
+            "storage.suggestionsTitle",
+            "suggestions conseils gros jeux non lancés orphelins doublons boutiques",
+        ),
+        (SettingsTab::Disk, "archives") => (
+            "storage.archivesTitle",
+            "archives archive restaurer jeux compressés tar.gz",
         ),
         (SettingsTab::Disk, "duplicates") => ("maint.duplicates", "doublons duplicates fichiers"),
+        (SettingsTab::Crash, "doctor") => (
+            "crash.title",
+            "crash doctor plantage diagnostic correctif runtime dll proton journal historique",
+        ),
         (SettingsTab::About, "about") => (
             "settings.about",
             "à propos version configuration données github guide crédits",
@@ -347,7 +369,14 @@ fn tab_card_ids(tab: SettingsTab) -> &'static [&'static str] {
         ],
         SettingsTab::Extensions => &["extensions"],
         SettingsTab::Stats => &["overview", "weeks", "heat", "wrapped", "top_games"],
-        SettingsTab::Disk => &["maintenance", "duplicates"],
+        SettingsTab::Disk => &[
+            "maintenance",
+            "games",
+            "suggestions",
+            "archives",
+            "duplicates",
+        ],
+        SettingsTab::Crash => &["doctor"],
         SettingsTab::About => &["about", "health", "sysdeps", "diag"],
     }
 }
@@ -550,6 +579,7 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
         SettingsTab::Extensions => tab_extensions(ui, app, body),
         SettingsTab::Stats => tab_stats(ui, app, body),
         SettingsTab::Disk => tab_disk(ui, app, body),
+        SettingsTab::Crash => crate::views::crash::draw_settings_tab(ui, app, body),
         SettingsTab::About => tab_about(ui, app, body),
     }
 }
@@ -5517,56 +5547,86 @@ fn card_disk_duplicates(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f
     h
 }
 
-fn disk_card_h(app: &App) -> f32 {
-    let body = if app.disk_loading {
-        26.0
-    } else if app.disk_error.is_some() {
-        36.0
-    } else if let Some(report) = &app.disk {
-        30.0 + 8.0 + report.rows.len() as f32 * 44.0
-    } else {
-        26.0
-    };
-    16.0 + 34.0 + 10.0 + body + CPB
+// ---------------------------------------------------------------------------
+// Stockage : vue par disque, détail par jeu, suggestions, archives
+// ---------------------------------------------------------------------------
+
+#[derive(Clone)]
+enum StorageButton {
+    Move(String),
+    Archive(String),
+    Uninstall(String),
+    Btrfs(String, std::path::PathBuf),
+    ClearShaders(String),
+    Folder(std::path::PathBuf),
+    RemoveOrphan(std::path::PathBuf),
 }
 
-fn tab_disk(ui: &mut Ui, app: &mut App, area: Rect) {
-    if app.maintenance.is_none() && !app.maintenance_loading {
-        app.ensure_maintenance();
+struct StorageBtnView {
+    action: StorageButton,
+    label: String,
+    style: ButtonStyle,
+    icon: Option<Icon>,
+    width: f32,
+}
+
+fn storage_category_label(category: StorageCategory) -> String {
+    tr(&format!("storage.category.{}", category.key())).to_string()
+}
+
+fn storage_category_color(category: StorageCategory, theme: &Theme) -> Color {
+    match category {
+        StorageCategory::Games => theme.accent,
+        StorageCategory::Prefixes => theme.warning,
+        StorageCategory::Shaders => theme.accent_pressed,
+        StorageCategory::Saves => theme.success,
+        StorageCategory::Tools => theme.text_dim,
+        StorageCategory::Screenshots => theme.accent.mix(theme.success, 0.5),
+        StorageCategory::Data => theme.text_faint,
     }
-    if app.duplicates.is_none() {
-        app.scan_duplicates();
-    }
-    let theme = ui.theme.clone();
-    let x = area.x;
-    let w = area.w - 10.0;
-    let query = search_key(app.settings_search.trim());
-    let show = |id: &str| card_visible(SettingsTab::Disk, &query, id);
-    let show_maintenance = show("maintenance");
-    let show_duplicates = show("duplicates");
-    if !show_maintenance && !show_duplicates {
-        no_card_hit(ui, area);
-        return;
-    }
-    let h = disk_card_h(app);
-    let maint_h = disk_maintenance_h(ui, app, w);
-    let dup_h = disk_duplicates_h(ui, app, w);
-    let content_h = h
-        + CARD_GAP
-        + if show_maintenance {
-            maint_h + CARD_GAP
-        } else {
-            0.0
+}
+
+fn bytes_label(bytes: u64) -> String {
+    quark::disk::format_bytes(bytes)
+}
+
+fn storage_has_btrfs(app: &App) -> bool {
+    app.storage
+        .as_ref()
+        .is_some_and(|report| report.disks.iter().any(|disk| disk.fs_type == "btrfs"))
+}
+
+fn storage_overview_h(ui: &Ui, app: &App, w: f32) -> f32 {
+    let mut h = 16.0 + 34.0 + 10.0;
+    if app.storage_loading {
+        h += 34.0;
+    } else if let Some(error) = &app.storage_error {
+        h += 28.0 + ui.text.wrap(error, inner_w(w), 12.5, Weight::Regular).len() as f32 * 17.0;
+    } else if let Some(report) = &app.storage {
+        for disk in &report.disks {
+            h += 30.0;
+            if disk.alert {
+                h += 24.0;
+            }
+            h += 18.0 + disk.by_category.len() as f32 * 26.0 + 14.0;
         }
-        + if show_duplicates { dup_h } else { 0.0 }
-        + 24.0;
-    let top = ui.begin_scroll("settings.disk", area, content_h, &mut app.scroll_settings);
-    let cy = top;
-    card_bg(ui, x, cy, w, h);
+        h += 46.0;
+        h += 24.0;
+    } else {
+        h += 26.0;
+    }
+    h + 16.0
+}
+
+#[allow(clippy::too_many_lines)]
+fn card_storage_overview(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 {
+    let theme = ui.theme.clone();
+    let h = storage_overview_h(ui, app, w);
+    card_bg(ui, x, y, w, h);
     ui.text(
         tr("settings.diskTitle"),
         x + CPX,
-        cy + CPT,
+        y + CPT,
         15.0,
         Weight::Bold,
         theme.text,
@@ -5576,16 +5636,17 @@ fn tab_disk(ui: &mut Ui, app: &mut App, area: Rect) {
     let mut rescan = false;
     if ui.button_enabled(
         "settings.disk.rescan",
-        Rect::new(x + w - CPX - analyze_w, cy + 10.0, analyze_w, SMALL_BTN_H),
+        Rect::new(x + w - CPX - analyze_w, y + 10.0, analyze_w, SMALL_BTN_H),
         analyze_label,
         ButtonStyle::Light,
-        !app.disk_loading,
+        !app.storage_loading,
     ) {
         rescan = true;
     }
-    let mut ry = cy + 16.0 + 34.0 + 10.0;
-    let mut open_path: Option<std::path::PathBuf> = None;
-    if app.disk_loading {
+    let mut ry = y + 16.0 + 34.0 + 10.0;
+    let iw = inner_w(w);
+    let mut threshold_delta: Option<i64> = None;
+    if app.storage_loading {
         ui.spinner(Rect::new(x + CPX, ry + 2.0, 18.0, 18.0), theme.accent);
         ui.text_left(
             Rect::new(x + CPX + 28.0, ry, 300.0, 24.0),
@@ -5595,125 +5656,748 @@ fn tab_disk(ui: &mut Ui, app: &mut App, area: Rect) {
             Weight::Medium,
             theme.text_dim,
         );
-    } else if let Some(error) = &app.disk_error {
-        ui.text_ellipsis(
-            Rect::new(x + CPX, ry, inner_w(w), 24.0),
-            0.0,
-            error,
-            12.5,
-            Weight::Regular,
-            theme.danger,
-        );
-    } else if let Some(report) = &app.disk {
-        ui.text_left(
-            Rect::new(x + CPX, ry, 200.0, 26.0),
-            0.0,
-            tr("settings.diskTotal"),
-            13.0,
-            Weight::Regular,
-            theme.text_dim,
-        );
-        ui.text_right(
-            Rect::new(x + w - CPX - 220.0, ry, 220.0, 26.0),
-            0.0,
-            &quark::disk::format_bytes(report.total),
-            19.0,
-            Weight::Bold,
-            theme.text,
-        );
-        ry += 30.0 + 8.0;
-        let max = report
-            .rows
-            .iter()
-            .map(|row| row.bytes)
-            .max()
-            .unwrap_or(1)
-            .max(1);
-        let value_w = 74.0;
-        let bar_w = 140.0;
-        let button_w = 28.0;
-        for (index, row) in report.rows.iter().enumerate() {
-            let row_rect = Rect::new(x + CPX, ry, inner_w(w), 44.0);
-            let button_rect = Rect::new(
-                row_rect.right() - button_w,
-                row_rect.center_y() - button_w * 0.5,
-                button_w,
-                button_w,
+    } else if let Some(error) = &app.storage_error {
+        let lines = ui.text.wrap(error, iw, 12.5, Weight::Regular);
+        for line in &lines {
+            ui.text(line, x + CPX, ry, 12.5, Weight::Regular, theme.danger);
+            ry += 17.0;
+        }
+    } else if let Some(report) = &app.storage {
+        if report.disks.is_empty() {
+            ui.text(
+                tr("storage.noDisks"),
+                x + CPX,
+                ry,
+                12.5,
+                Weight::Regular,
+                theme.text_faint,
             );
-            let value_rect = Rect::new(button_rect.x - 6.0 - value_w, row_rect.y, value_w, 44.0);
-            let bar_rect = Rect::new(
-                value_rect.x - 6.0 - bar_w,
-                row_rect.center_y() - 3.0,
-                bar_w,
-                6.0,
-            );
-            let text_w = (bar_rect.x - 14.0 - row_rect.x).max(80.0);
+            ry += 26.0;
+        }
+        for disk in &report.disks {
+            let mount = disk.mount.display().to_string();
+            let fs = format!("{} · {}", disk.device, disk.fs_type);
+            let title = if disk.device.is_empty() && disk.fs_type.is_empty() {
+                mount
+            } else {
+                format!("{mount}  ·  {fs}")
+            };
             ui.text_ellipsis(
-                Rect::new(row_rect.x, row_rect.y + 4.0, text_w, 18.0),
+                Rect::new(x + CPX, ry, iw - 230.0, 24.0),
                 0.0,
-                &row.label,
+                &title,
                 13.0,
                 Weight::Medium,
                 theme.text,
             );
-            let detail = format!("{} · {}", row.detail, row.path.display());
-            ui.text_ellipsis(
-                Rect::new(row_rect.x, row_rect.y + 22.0, text_w, 17.0),
+            let free_text = tf(
+                "storage.freeOf",
+                &[
+                    ("free", &bytes_label(disk.free)),
+                    ("total", &bytes_label(disk.total)),
+                ],
+            );
+            ui.text_right(
+                Rect::new(x + w - CPX - 230.0, ry, 230.0, 24.0),
                 0.0,
-                &detail,
+                &free_text,
                 12.0,
                 Weight::Regular,
-                theme.text_faint,
+                if disk.alert {
+                    theme.danger
+                } else {
+                    theme.text_dim
+                },
             );
-            let ratio = (row.bytes as f32 / max as f32).clamp(0.0, 1.0);
-            if ratio > 0.0 {
-                ui.canvas.fill_round_rect(
-                    Rect::new(bar_rect.x, bar_rect.y, (bar_w * ratio).max(3.0), 6.0),
-                    4.0,
-                    theme.accent,
+            ry += 30.0;
+            if disk.alert {
+                let alert = tf(
+                    "storage.alertLow",
+                    &[
+                        ("free", &bytes_label(disk.free)),
+                        ("threshold", &bytes_label(report.threshold_bytes)),
+                    ],
                 );
+                ui.text_ellipsis(
+                    Rect::new(x + CPX, ry, iw, 22.0),
+                    0.0,
+                    &alert,
+                    12.0,
+                    Weight::Medium,
+                    theme.danger,
+                );
+                ry += 24.0;
             }
-            ui.text_right(
-                value_rect,
+            // Barre empilée : part de chaque catégorie dans les données suivies.
+            let bar = Rect::new(x + CPX, ry, iw, 12.0);
+            ui.canvas.fill_round_rect(bar, 6.0, theme.bg);
+            if disk.managed > 0 {
+                let mut sx = bar.x;
+                for (category, bytes) in &disk.by_category {
+                    let seg_w = (bar.w * (*bytes as f32 / disk.managed as f32)).max(2.0);
+                    let seg_w = seg_w.min(bar.right() - sx);
+                    if seg_w > 0.0 {
+                        ui.canvas.fill_round_rect(
+                            Rect::new(sx, bar.y, seg_w, bar.h),
+                            3.0,
+                            storage_category_color(*category, &theme),
+                        );
+                        sx += seg_w;
+                    }
+                }
+            }
+            ry += 18.0;
+            let max_category = disk
+                .by_category
+                .iter()
+                .map(|(_, bytes)| *bytes)
+                .max()
+                .unwrap_or(1)
+                .max(1);
+            for (category, bytes) in &disk.by_category {
+                let color = storage_category_color(*category, &theme);
+                ui.canvas.fill_circle(x + CPX + 4.0, ry + 11.0, 4.0, color);
+                ui.text_ellipsis(
+                    Rect::new(x + CPX + 16.0, ry + 1.0, 150.0, 20.0),
+                    0.0,
+                    &storage_category_label(*category),
+                    12.5,
+                    Weight::Regular,
+                    theme.text_dim,
+                );
+                let bar_x = x + CPX + 172.0;
+                let bar_w = (iw - 172.0 - 100.0).max(40.0);
+                ui.canvas
+                    .fill_round_rect(Rect::new(bar_x, ry + 8.0, bar_w, 6.0), 3.0, theme.bg);
+                let ratio = (*bytes as f32 / max_category as f32).clamp(0.0, 1.0);
+                if ratio > 0.0 {
+                    ui.canvas.fill_round_rect(
+                        Rect::new(bar_x, ry + 8.0, (bar_w * ratio).max(3.0), 6.0),
+                        3.0,
+                        color,
+                    );
+                }
+                ui.text_right(
+                    Rect::new(x + w - CPX - 90.0, ry + 1.0, 90.0, 20.0),
+                    0.0,
+                    &bytes_label(*bytes),
+                    12.0,
+                    Weight::Regular,
+                    theme.text,
+                );
+                ry += 26.0;
+            }
+            ry += 14.0;
+        }
+        // Seuil d'alerte libre, réglable par pas de 1 Go (0 = désactivé).
+        let gb = app.library.settings.storage_free_alert_gb;
+        ui.text_ellipsis(
+            Rect::new(x + CPX, ry, iw - 200.0, 30.0),
+            0.0,
+            tr("storage.thresholdLabel"),
+            12.5,
+            Weight::Regular,
+            theme.text_dim,
+        );
+        let plus_rect = Rect::new(x + w - CPX - 32.0, ry, 32.0, 30.0);
+        let minus_rect = Rect::new(plus_rect.x - 8.0 - 32.0, ry, 32.0, 30.0);
+        let value_rect = Rect::new(minus_rect.x - 8.0 - 82.0, ry, 82.0, 30.0);
+        if ui.button_enabled(
+            "storage.threshold.minus",
+            minus_rect,
+            "-",
+            ButtonStyle::Secondary,
+            gb > 0,
+        ) {
+            threshold_delta = Some(-1);
+        }
+        if ui.button_enabled(
+            "storage.threshold.plus",
+            plus_rect,
+            "+",
+            ButtonStyle::Secondary,
+            gb < 10_000,
+        ) {
+            threshold_delta = Some(1);
+        }
+        let value = format!("{gb} Go");
+        ui.text_right(value_rect, 0.0, &value, 13.0, Weight::Medium, theme.text);
+        ry += 46.0;
+        let hint = if storage_has_btrfs(app) {
+            tr("storage.overviewHintBtrfs")
+        } else {
+            tr("storage.overviewHint")
+        };
+        ui.text_ellipsis(
+            Rect::new(x + CPX, ry, iw, 20.0),
+            0.0,
+            hint,
+            11.5,
+            Weight::Regular,
+            theme.text_faint,
+        );
+    } else {
+        ui.text(
+            tr("settings.calculating"),
+            x + CPX,
+            ry,
+            12.5,
+            Weight::Regular,
+            theme.text_faint,
+        );
+    }
+    if let Some(delta) = threshold_delta {
+        let gb = app.library.settings.storage_free_alert_gb;
+        let next = if delta < 0 {
+            gb.saturating_sub(delta.unsigned_abs())
+        } else {
+            gb.saturating_add(delta as u64).min(10_000)
+        };
+        app.library.settings.storage_free_alert_gb = next;
+        app.mark_dirty();
+        app.save_background();
+        rescan = true;
+    }
+    if rescan {
+        app.rescan_disk();
+    }
+    h
+}
+
+fn game_storage_buttons(ui: &Ui, game: &GameStorage) -> Vec<StorageBtnView> {
+    let mut out = Vec::new();
+    let mut push =
+        |action: StorageButton, label: String, style: ButtonStyle, icon: Option<Icon>| {
+            let width = button_w(ui, &label, style, icon);
+            out.push(StorageBtnView {
+                action,
+                label,
+                style,
+                icon,
+                width,
+            });
+        };
+    let id = game.game_id.clone();
+    if game.move_allowed {
+        push(
+            StorageButton::Move(id.clone()),
+            tr("storage.btn.move").to_string(),
+            ButtonStyle::Secondary,
+            Some(Icon::Folder),
+        );
+        push(
+            StorageButton::Archive(id.clone()),
+            tr("storage.btn.archive").to_string(),
+            ButtonStyle::Secondary,
+            Some(Icon::Save),
+        );
+        push(
+            StorageButton::Uninstall(id.clone()),
+            tr("storage.btn.uninstall").to_string(),
+            ButtonStyle::Danger,
+            Some(Icon::Trash),
+        );
+    }
+    if game.btrfs_ready
+        && let Some(path) = &game.install_path
+    {
+        push(
+            StorageButton::Btrfs(id.clone(), path.clone()),
+            tr("storage.btn.btrfs").to_string(),
+            ButtonStyle::Secondary,
+            None,
+        );
+    }
+    if game.shader_bytes > 0 {
+        push(
+            StorageButton::ClearShaders(id.clone()),
+            tr("storage.btn.clearShaders").to_string(),
+            ButtonStyle::Secondary,
+            None,
+        );
+    }
+    if let Some(path) = &game.install_path
+        && path.is_dir()
+    {
+        push(
+            StorageButton::Folder(path.clone()),
+            tr("settings.openFolder").to_string(),
+            ButtonStyle::Secondary,
+            Some(Icon::Folder),
+        );
+    }
+    out
+}
+
+fn storage_games_list(app: &App) -> Vec<&GameStorage> {
+    let Some(report) = &app.storage else {
+        return Vec::new();
+    };
+    report
+        .games
+        .iter()
+        .filter(|game| game.installed || game.total_bytes > 0 || game.archive.is_some())
+        .collect()
+}
+
+fn storage_games_h(ui: &Ui, app: &App, w: f32) -> f32 {
+    let mut h = header_h(ui, w, tr("storage.gamesHint"));
+    let games = storage_games_list(app);
+    if games.is_empty() {
+        h += 26.0;
+    }
+    for game in games {
+        h += 24.0 + 20.0 + 18.0;
+        let widths: Vec<f32> = game_storage_buttons(ui, game)
+            .iter()
+            .map(|button| button.width)
+            .collect();
+        let (_, buttons_h) = flow_layout(&widths, inner_w(w), 8.0, 8.0, SMALL_BTN_H);
+        if buttons_h > 0.0 {
+            h += 8.0 + buttons_h;
+        }
+        h += 14.0;
+    }
+    h + CPB
+}
+
+fn card_storage_games(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 {
+    let theme = ui.theme.clone();
+    let h = storage_games_h(ui, app, w);
+    card_bg(ui, x, y, w, h);
+    let mut ry = card_header(
+        ui,
+        x,
+        y,
+        w,
+        tr("storage.gamesTitle"),
+        tr("storage.gamesHint"),
+    );
+    let games: Vec<GameStorage> = storage_games_list(app).into_iter().cloned().collect();
+    let iw = inner_w(w);
+    let mut actions: Vec<StorageButton> = Vec::new();
+    if games.is_empty() {
+        ui.text(
+            tr("storage.noGames"),
+            x + CPX,
+            ry,
+            12.5,
+            Weight::Regular,
+            theme.text_faint,
+        );
+    }
+    let busy = app.storage_busy.is_some();
+    for game in &games {
+        ui.text_ellipsis(
+            Rect::new(x + CPX, ry, iw - 110.0, 22.0),
+            0.0,
+            &game.name,
+            13.5,
+            Weight::Bold,
+            theme.text,
+        );
+        ui.text_right(
+            Rect::new(x + w - CPX - 110.0, ry, 110.0, 22.0),
+            0.0,
+            &bytes_label(game.total_bytes),
+            13.0,
+            Weight::Medium,
+            theme.text,
+        );
+        ry += 24.0;
+        let breakdown = format!(
+            "{} {} · {} {} · {} {} · {} {}",
+            tr("storage.install"),
+            bytes_label(game.install_bytes),
+            tr("storage.prefix"),
+            bytes_label(game.prefix_bytes),
+            tr("storage.shaders"),
+            bytes_label(game.shader_bytes),
+            tr("storage.saves"),
+            bytes_label(game.saves_bytes),
+        );
+        ui.text_ellipsis(
+            Rect::new(x + CPX, ry, iw, 18.0),
+            0.0,
+            &breakdown,
+            12.0,
+            Weight::Regular,
+            theme.text_dim,
+        );
+        ry += 20.0;
+        let last = match game.last_played {
+            Some(ts) => format!("{} : {}", tr("storage.lastPlayed"), date_label(ts)),
+            None => tr("storage.neverPlayed").to_string(),
+        };
+        let path = game
+            .install_path
+            .as_ref()
+            .map(|path| path.display().to_string())
+            .unwrap_or_else(|| tr("storage.notInstalled").to_string());
+        let archived = if game.archive.is_some() {
+            format!(" · {}", tr("storage.archived"))
+        } else {
+            String::new()
+        };
+        let detail = format!("{path} · {last}{archived}");
+        ui.text_ellipsis(
+            Rect::new(x + CPX, ry, iw, 18.0),
+            0.0,
+            &detail,
+            11.5,
+            Weight::Regular,
+            theme.text_faint,
+        );
+        ry += 18.0;
+        let buttons = game_storage_buttons(ui, game);
+        if !buttons.is_empty() {
+            let widths: Vec<f32> = buttons.iter().map(|button| button.width).collect();
+            let (positions, buttons_h) = flow_layout(&widths, iw, 8.0, 8.0, SMALL_BTN_H);
+            ry += 8.0;
+            for (index, button) in buttons.iter().enumerate() {
+                let (bx, by) = positions[index];
+                let rect = Rect::new(x + CPX + bx, ry + by, button.width, SMALL_BTN_H);
+                let id = format!("storage.game.{}.{}", game.game_id, index);
+                let clicked = match button.icon {
+                    Some(icon) => {
+                        ui.button_icon_enabled(&id, rect, icon, &button.label, button.style, !busy)
+                    }
+                    None => ui.button_enabled(&id, rect, &button.label, button.style, !busy),
+                };
+                if clicked {
+                    actions.push(button.action.clone());
+                }
+            }
+            ry += buttons_h;
+        }
+        ry += 14.0;
+    }
+    for action in actions {
+        apply_storage_action(app, action);
+    }
+    h
+}
+
+fn suggestion_text(suggestion: &StorageSuggestion) -> String {
+    match suggestion {
+        StorageSuggestion::LargeUnplayed {
+            name, bytes, days, ..
+        } => tf(
+            "storage.suggest.largeUnplayed",
+            &[
+                ("name", name),
+                ("size", &bytes_label(*bytes)),
+                ("days", &days.to_string()),
+            ],
+        ),
+        StorageSuggestion::OrphanPrefix {
+            path,
+            bytes,
+            age_days,
+        } => tf(
+            "storage.suggest.orphanPrefix",
+            &[
+                ("path", &path.display().to_string()),
+                ("size", &bytes_label(*bytes)),
+                ("days", &age_days.to_string()),
+            ],
+        ),
+        StorageSuggestion::DuplicateStores {
+            title,
+            providers,
+            bytes,
+            ..
+        } => tf(
+            "storage.suggest.duplicateStores",
+            &[
+                ("title", title),
+                ("providers", &providers.join(", ")),
+                ("size", &bytes_label(*bytes)),
+            ],
+        ),
+    }
+}
+
+fn suggestion_action(suggestion: &StorageSuggestion) -> Option<(StorageButton, String)> {
+    match suggestion {
+        StorageSuggestion::LargeUnplayed { game_id, .. } => Some((
+            StorageButton::Archive(game_id.clone()),
+            tr("storage.btn.archive").to_string(),
+        )),
+        StorageSuggestion::OrphanPrefix { path, .. } => Some((
+            StorageButton::RemoveOrphan(path.clone()),
+            tr("storage.suggest.remove").to_string(),
+        )),
+        StorageSuggestion::DuplicateStores { .. } => None,
+    }
+}
+
+fn storage_suggestions_h(ui: &Ui, app: &App, w: f32) -> f32 {
+    let mut h = header_h(ui, w, tr("storage.suggestionsHint"));
+    match &app.storage {
+        Some(report) if !report.suggestions.is_empty() => {
+            h += report.suggestions.len() as f32 * 46.0;
+        }
+        _ => h += 26.0,
+    }
+    h + CPB
+}
+
+fn card_storage_suggestions(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 {
+    let theme = ui.theme.clone();
+    let h = storage_suggestions_h(ui, app, w);
+    card_bg(ui, x, y, w, h);
+    let mut ry = card_header(
+        ui,
+        x,
+        y,
+        w,
+        tr("storage.suggestionsTitle"),
+        tr("storage.suggestionsHint"),
+    );
+    let iw = inner_w(w);
+    let suggestions: Vec<StorageSuggestion> = app
+        .storage
+        .as_ref()
+        .map(|report| report.suggestions.clone())
+        .unwrap_or_default();
+    let mut actions = Vec::new();
+    if suggestions.is_empty() {
+        ui.text(
+            tr("storage.noSuggestions"),
+            x + CPX,
+            ry,
+            12.5,
+            Weight::Regular,
+            theme.text_faint,
+        );
+    }
+    let busy = app.storage_busy.is_some();
+    for (index, suggestion) in suggestions.iter().enumerate() {
+        let action = suggestion_action(suggestion);
+        let text = suggestion_text(suggestion);
+        let action_w = action
+            .as_ref()
+            .map(|(_, label)| button_w(ui, label, ButtonStyle::Secondary, None))
+            .unwrap_or(0.0);
+        let text_w = (iw - if action_w > 0.0 { action_w + 12.0 } else { 0.0 }).max(120.0);
+        let lines = ui.text.wrap(&text, text_w, 12.5, Weight::Regular);
+        for (line_index, line) in lines.iter().take(2).enumerate() {
+            ui.text_ellipsis(
+                Rect::new(x + CPX, ry + 4.0 + line_index as f32 * 18.0, text_w, 18.0),
                 0.0,
-                &quark::disk::format_bytes(row.bytes),
-                13.0,
+                line,
+                12.5,
                 Weight::Regular,
                 theme.text_dim,
             );
-            if ui.icon_button(
-                &format!("settings.disk.folder.{index}"),
-                button_rect,
-                Icon::Folder,
-                tr("settings.openFolder"),
-            ) {
-                open_path = Some(row.path.clone());
-            }
-            ui.canvas.line(
-                row_rect.x,
-                row_rect.bottom() - 0.5,
-                row_rect.right(),
-                row_rect.bottom() - 0.5,
-                1.0,
-                theme.border.alpha(140),
-            );
-            ry += 44.0;
         }
+        if let Some((action, label)) = action
+            && ui.button_enabled(
+                &format!("storage.suggest.{index}"),
+                Rect::new(x + w - CPX - action_w, ry + 5.0, action_w, SMALL_BTN_H),
+                &label,
+                ButtonStyle::Secondary,
+                !busy,
+            )
+        {
+            actions.push(action);
+        }
+        ry += 46.0;
     }
-    let mut card_y = cy + h + CARD_GAP;
+    for action in actions {
+        apply_storage_action(app, action);
+    }
+    h
+}
+
+fn storage_archives_h(ui: &Ui, app: &App, w: f32) -> f32 {
+    let mut h = header_h(ui, w, tr("storage.archivesHint"));
+    match &app.storage {
+        Some(report) if !report.archives.is_empty() => {
+            h += report.archives.len() as f32 * 56.0;
+        }
+        _ => h += 26.0,
+    }
+    h + CPB
+}
+
+fn card_storage_archives(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 {
+    let theme = ui.theme.clone();
+    let h = storage_archives_h(ui, app, w);
+    card_bg(ui, x, y, w, h);
+    let mut ry = card_header(
+        ui,
+        x,
+        y,
+        w,
+        tr("storage.archivesTitle"),
+        tr("storage.archivesHint"),
+    );
+    let iw = inner_w(w);
+    let archives: Vec<quark::storage::ArchiveRecord> = app
+        .storage
+        .as_ref()
+        .map(|report| report.archives.clone())
+        .unwrap_or_default();
+    let mut restore: Option<String> = None;
+    if archives.is_empty() {
+        ui.text(
+            tr("storage.noArchives"),
+            x + CPX,
+            ry,
+            12.5,
+            Weight::Regular,
+            theme.text_faint,
+        );
+    }
+    let busy = app.storage_busy.is_some();
+    let label = tr("storage.btn.restore");
+    let bw = button_w(ui, label, ButtonStyle::Secondary, None);
+    for (index, record) in archives.iter().enumerate() {
+        ui.text_ellipsis(
+            Rect::new(x + CPX, ry, iw - bw - 100.0, 22.0),
+            0.0,
+            &record.name,
+            13.0,
+            Weight::Medium,
+            theme.text,
+        );
+        ui.text_right(
+            Rect::new(x + w - CPX - bw - 100.0, ry, 100.0, 22.0),
+            0.0,
+            &bytes_label(record.bytes),
+            12.5,
+            Weight::Medium,
+            theme.text_dim,
+        );
+        let meta = format!(
+            "{} · {}",
+            date_label(record.created_at),
+            record.archive_path
+        );
+        ui.text_ellipsis(
+            Rect::new(x + CPX, ry + 22.0, iw - bw - 14.0, 20.0),
+            0.0,
+            &meta,
+            11.5,
+            Weight::Regular,
+            theme.text_faint,
+        );
+        if ui.button_enabled(
+            &format!("storage.archive.{index}"),
+            Rect::new(x + w - CPX - bw, ry + 6.0, bw, SMALL_BTN_H),
+            label,
+            ButtonStyle::Secondary,
+            !busy,
+        ) {
+            restore = Some(record.id.clone());
+        }
+        ry += 56.0;
+    }
+    if let Some(id) = restore {
+        app.request_storage_restore(&id);
+    }
+    h
+}
+
+fn apply_storage_action(app: &mut App, action: StorageButton) {
+    match action {
+        StorageButton::Move(game_id) => {
+            let start = app
+                .storage_game(&game_id)
+                .and_then(|game| game.install_path.as_ref())
+                .and_then(|path| path.parent().map(|parent| parent.to_path_buf()))
+                .filter(|parent| parent.is_dir());
+            app.open_pick_file(
+                PickPurpose::Folder(PickTarget::StorageMoveDir(game_id)),
+                start,
+            );
+        }
+        StorageButton::Archive(game_id) => app.request_storage_archive(&game_id),
+        StorageButton::Uninstall(game_id) => app.request_storage_uninstall(&game_id),
+        StorageButton::Btrfs(game_id, path) => app.request_storage_btrfs(&game_id, &path),
+        StorageButton::ClearShaders(game_id) => app.request_clear_shaders(&game_id),
+        StorageButton::Folder(path) => app.open_folder(&path),
+        StorageButton::RemoveOrphan(path) => app.request_confirm(ConfirmState {
+            title: tr("maint.deletePrefix").to_string(),
+            body: tf(
+                "storage.confirm.orphanBody",
+                &[
+                    ("path", &path.display().to_string()),
+                    ("size", &bytes_label(quark::disk::dir_size(&path))),
+                ],
+            ),
+            confirm_label: tr("maint.deletePrefix").to_string(),
+            danger: true,
+            action: ConfirmAction::RemoveOrphanPrefix(path.display().to_string()),
+        }),
+    }
+}
+
+#[allow(clippy::too_many_lines)]
+fn tab_disk(ui: &mut Ui, app: &mut App, area: Rect) {
+    if app.maintenance.is_none() && !app.maintenance_loading {
+        app.ensure_maintenance();
+    }
+    if app.duplicates.is_none() {
+        app.scan_duplicates();
+    }
+    app.ensure_disk();
+    let x = area.x;
+    let w = area.w - 10.0;
+    let query = search_key(app.settings_search.trim());
+    let show = |id: &str| card_visible(SettingsTab::Disk, &query, id);
+    let show_maintenance = show("maintenance");
+    let show_games = show("games");
+    let show_suggestions = show("suggestions");
+    let show_archives = show("archives");
+    let show_duplicates = show("duplicates");
+    if !show_maintenance && !show_games && !show_suggestions && !show_archives && !show_duplicates {
+        no_card_hit(ui, area);
+        return;
+    }
+    let h = storage_overview_h(ui, app, w);
+    let maint_h = disk_maintenance_h(ui, app, w);
+    let games_h = storage_games_h(ui, app, w);
+    let suggestions_h = storage_suggestions_h(ui, app, w);
+    let archives_h = storage_archives_h(ui, app, w);
+    let dup_h = disk_duplicates_h(ui, app, w);
+    let mut content_h = h + CARD_GAP + 24.0;
+    if show_maintenance {
+        content_h += maint_h + CARD_GAP;
+    }
+    if show_games {
+        content_h += games_h + CARD_GAP;
+    }
+    if show_suggestions {
+        content_h += suggestions_h + CARD_GAP;
+    }
+    if show_archives {
+        content_h += archives_h + CARD_GAP;
+    }
+    if show_duplicates {
+        content_h += dup_h;
+    }
+    let top = ui.begin_scroll("settings.disk", area, content_h, &mut app.scroll_settings);
+    let mut card_y = top;
+    card_y += card_storage_overview(ui, app, x, card_y, w) + CARD_GAP;
     if show_maintenance {
         card_y += card_disk_maintenance(ui, app, x, card_y, w) + CARD_GAP;
+    }
+    if show_games {
+        card_y += card_storage_games(ui, app, x, card_y, w) + CARD_GAP;
+    }
+    if show_suggestions {
+        card_y += card_storage_suggestions(ui, app, x, card_y, w) + CARD_GAP;
+    }
+    if show_archives {
+        card_y += card_storage_archives(ui, app, x, card_y, w) + CARD_GAP;
     }
     if show_duplicates {
         card_disk_duplicates(ui, app, x, card_y, w);
     }
     ui.end_scroll(area, content_h, app.scroll_settings);
-    if rescan {
-        app.rescan_disk();
-    }
-    if let Some(path) = open_path {
-        app.open_folder(&path);
-    }
 }
 
 // ---------------------------------------------------------------------------

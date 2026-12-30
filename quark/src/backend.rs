@@ -20,8 +20,8 @@ use quark::providers::{
 };
 use quark::steam_store::{self, StoreItem, StoreSnapshot};
 use quark::{
-    achievements_file, artwork, diagnostics, disk, extensions, fps, installer, ludusavi,
-    maintenance, mods as qmods, news, proton_manager, session, steamlib, update,
+    achievements_file, artwork, diagnostics, extensions, fps, installer, ludusavi, maintenance,
+    mods as qmods, news, proton_manager, session, steamlib, update,
 };
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -68,7 +68,6 @@ pub enum BackendEvent {
         game_id: String,
         checks: Vec<maintenance::Check>,
     },
-    DiskScan(disk::DiskReport),
     Doctor(diagnostics::DoctorReport),
     UpdateChecked(Result<update::Release, String>),
     Backups {
@@ -119,6 +118,10 @@ pub enum BackendEvent {
         secs: u64,
         fps_avg: Option<f32>,
         code: Option<i32>,
+        /// Signal qui a terminé le processus (arrêt brutal), si connu.
+        signal: Option<i32>,
+        /// L'utilisateur a demandé l'arrêt : aucun crash n'est enregistré.
+        stopped_by_user: bool,
         needs_backup: bool,
     },
     Toast {
@@ -829,13 +832,6 @@ impl Jobs {
         });
     }
 
-    pub fn scan_disk(&self, library: Library) {
-        self.spawn(move |jobs| {
-            let report = disk::scan(&library);
-            jobs.send(BackendEvent::DiskScan(report));
-        });
-    }
-
     pub fn doctor(&self, library: Library) {
         self.spawn(move |jobs| {
             let report = diagnostics::DoctorReport::from_library(&library);
@@ -947,6 +943,8 @@ impl Jobs {
                             secs,
                             fps_avg: None,
                             code: None,
+                            signal: None,
+                            stopped_by_user: false,
                             needs_backup: true,
                         });
                     } else {
@@ -955,6 +953,8 @@ impl Jobs {
                             secs: 1,
                             fps_avg: None,
                             code: Some(-1),
+                            signal: None,
+                            stopped_by_user: false,
                             needs_backup: true,
                         });
                     }
@@ -1461,19 +1461,32 @@ fn monitor_session(jobs: Jobs, game_id: String, handle: SessionHandle) {
             let _ = session::write_active_session(&game_id, &active);
         }
     }
-    let (code, secs, needs_backup) = {
+    let (code, signal, secs, needs_backup, stopped_by_user) = {
         let session = handle.lock().unwrap();
         let failed = session
             .wrapper_status
             .as_ref()
             .is_some_and(|status| !status.success());
+        let signal = {
+            #[cfg(unix)]
+            {
+                use std::os::unix::process::ExitStatusExt as _;
+                session.wrapper_status.as_ref().and_then(|s| s.signal())
+            }
+            #[cfg(not(unix))]
+            {
+                None
+            }
+        };
         (
             session
                 .wrapper_status
                 .as_ref()
                 .and_then(std::process::ExitStatus::code),
+            signal,
             session.started.elapsed().as_secs().max(1),
             session.wrapped && failed,
+            session.stopping.is_some(),
         )
     };
     session::clear_active_session(&game_id);
@@ -1483,6 +1496,8 @@ fn monitor_session(jobs: Jobs, game_id: String, handle: SessionHandle) {
         secs,
         fps_avg,
         code,
+        signal,
+        stopped_by_user,
         needs_backup,
     });
 }

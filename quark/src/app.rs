@@ -18,8 +18,8 @@ use quark::config::{
     self, AssetKind, DetailTab, Game, GameStatus, GroupBy, HomeSort, Library, LibrarySort,
     ProtonMode, UiLanguage,
 };
+use quark::crash::{self, CrashHistory, Diagnosis, FixAction, FixProposal};
 use quark::diagnostics::DoctorReport;
-use quark::disk::DiskReport;
 use quark::download_queue::DownloadQueue;
 use quark::ludusavi::BackupEntry;
 use quark::maintenance::Check;
@@ -33,6 +33,7 @@ use quark::providers::{
     tools as provider_tools,
 };
 use quark::steam_store::{StoreItem, StoreSnapshot};
+use quark::storage::StorageReport;
 use quark::{recomp, session, steamlib, sysdeps, update, winetricks};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -90,11 +91,12 @@ pub enum SettingsTab {
     Extensions,
     Stats,
     Disk,
+    Crash,
     About,
 }
 
 impl SettingsTab {
-    pub const ALL: [SettingsTab; 10] = [
+    pub const ALL: [SettingsTab; 11] = [
         SettingsTab::General,
         SettingsTab::Defaults,
         SettingsTab::InGame,
@@ -104,6 +106,7 @@ impl SettingsTab {
         SettingsTab::Extensions,
         SettingsTab::Stats,
         SettingsTab::Disk,
+        SettingsTab::Crash,
         SettingsTab::About,
     ];
 
@@ -118,6 +121,7 @@ impl SettingsTab {
             SettingsTab::Extensions => "settings.tab.extensions",
             SettingsTab::Stats => "settings.tab.stats",
             SettingsTab::Disk => "settings.tab.disk",
+            SettingsTab::Crash => "settings.tab.crash",
             SettingsTab::About => "settings.tab.about",
         })
     }
@@ -605,6 +609,33 @@ pub enum ConfirmAction {
     ImportMigrationBundle,
     RemoveOrphanPrefix(String),
     ClearGameCache(String),
+    StorageMove {
+        game_id: String,
+        destination: PathBuf,
+    },
+    StorageUninstall {
+        game_id: String,
+    },
+    StorageArchive {
+        game_id: String,
+    },
+    StorageRestore {
+        archive_id: String,
+    },
+    StorageBtrfs {
+        game_id: String,
+        path: PathBuf,
+        estimated_saved: u64,
+    },
+    CrashFix {
+        game_id: String,
+        crash_id: String,
+        proposal: FixProposal,
+    },
+    CrashUndo {
+        game_id: String,
+        fix_id: String,
+    },
     DeleteShot {
         game_id: String,
         path: PathBuf,
@@ -790,6 +821,23 @@ pub enum Modal {
     Transfers(TransfersModalState),
     /// Gestion des profils de lancement nommés.
     LaunchProfiles(Box<LaunchProfilesState>),
+    /// Crash Doctor après un arrêt anormal (ou ouvert depuis le journal).
+    CrashDoctor,
+}
+
+/// État partagé du Crash Doctor : onglet des réglages et modale.
+#[derive(Default)]
+pub struct CrashDoctorState {
+    pub game_id: Option<String>,
+    pub selected_crash: Option<String>,
+    pub known_games: Vec<(String, String)>,
+    pub history: CrashHistory,
+    pub diagnosis: Option<Diagnosis>,
+    pub proposals: Vec<FixProposal>,
+    /// Correctif en cours d'application ou d'annulation (identifiant).
+    pub busy: Option<String>,
+    pub error: Option<String>,
+    pub scroll: f32,
 }
 
 /// Modale « Redimensionner le logo » (50 à 200 %, aperçu en direct).
@@ -1169,9 +1217,12 @@ pub struct App {
     /// Réparation Proton en cours : canal et nombre de liens réparés, pour le
     /// message affiché une fois le statut rechargé.
     pub proton_repair_pending: Option<(String, u32)>,
-    pub disk: Option<DiskReport>,
-    pub disk_error: Option<String>,
-    pub disk_loading: bool,
+    pub storage: Option<StorageReport>,
+    pub storage_error: Option<String>,
+    pub storage_loading: bool,
+    /// Action de stockage en cours (`move:…`, `estimate:…`, etc.).
+    pub storage_busy: Option<String>,
+    pub crash_state: CrashDoctorState,
 
     // Sessions
     pub running: HashMap<String, RunningInfo>,
@@ -1453,9 +1504,11 @@ impl App {
             update_state: UpdateState::Idle,
             proton_error: None,
             proton_repair_pending: None,
-            disk: None,
-            disk_error: None,
-            disk_loading: false,
+            storage: None,
+            storage_error: None,
+            storage_loading: false,
+            storage_busy: None,
+            crash_state: CrashDoctorState::default(),
             running: HashMap::new(),
             launching: HashSet::new(),
             lib_runtimes: Vec::new(),
@@ -2058,6 +2111,7 @@ impl App {
     fn ensure_settings_tab(&mut self) {
         match self.settings_tab {
             SettingsTab::Disk => self.ensure_disk(),
+            SettingsTab::Crash => self.crash_ensure(),
             SettingsTab::About => self.ensure_about(),
             SettingsTab::Stores => self.ensure_proton(),
             SettingsTab::Extensions => {
@@ -2097,20 +2151,391 @@ impl App {
         }
     }
 
-    fn ensure_disk(&mut self) {
-        if self.disk.is_none() && !self.disk_loading {
+    pub(crate) fn ensure_disk(&mut self) {
+        if self.storage.is_none() && !self.storage_loading {
             let library = self.library.clone();
-            self.disk_loading = true;
-            self.disk_error = None;
-            self.jobs.scan_disk(library);
+            self.storage_loading = true;
+            self.storage_error = None;
+            self.jobs.storage_scan(library);
         }
     }
 
     pub fn rescan_disk(&mut self) {
         let library = self.library.clone();
-        self.disk_loading = true;
-        self.disk_error = None;
-        self.jobs.scan_disk(library);
+        self.storage_loading = true;
+        self.storage_error = None;
+        self.jobs.storage_scan(library);
+    }
+
+    // -----------------------------------------------------------------------
+    // Gestion du stockage : confirmations et actions
+    // -----------------------------------------------------------------------
+
+    pub fn storage_game(&self, game_id: &str) -> Option<&quark::storage::GameStorage> {
+        self.storage
+            .as_ref()?
+            .games
+            .iter()
+            .find(|game| game.game_id == game_id)
+    }
+
+    pub fn request_storage_move(&mut self, game_id: &str, destination: &Path) {
+        let Some(game) = self.storage_game(game_id).cloned() else {
+            return;
+        };
+        let Some(from) = game.install_path.clone() else {
+            return;
+        };
+        let to = from
+            .file_name()
+            .map(|name| destination.join(name))
+            .unwrap_or_else(|| destination.to_path_buf());
+        let body = tf(
+            "storage.confirm.moveBody",
+            &[
+                ("name", &game.name),
+                ("from", &from.display().to_string()),
+                ("to", &to.display().to_string()),
+            ],
+        );
+        self.request_confirm(ConfirmState {
+            title: tr("storage.confirm.moveTitle").to_string(),
+            body,
+            confirm_label: tr("storage.btn.move").to_string(),
+            danger: false,
+            action: ConfirmAction::StorageMove {
+                game_id: game_id.to_string(),
+                destination: destination.to_path_buf(),
+            },
+        });
+    }
+
+    pub fn request_storage_uninstall(&mut self, game_id: &str) {
+        let Some(game) = self.storage_game(game_id).cloned() else {
+            return;
+        };
+        let path = game
+            .install_path
+            .as_ref()
+            .map(|path| path.display().to_string())
+            .unwrap_or_default();
+        let body = tf(
+            "storage.confirm.uninstallBody",
+            &[("name", &game.name), ("path", &path)],
+        );
+        self.request_confirm(ConfirmState {
+            title: tr("storage.confirm.uninstallTitle").to_string(),
+            body,
+            confirm_label: tr("storage.btn.uninstall").to_string(),
+            danger: true,
+            action: ConfirmAction::StorageUninstall {
+                game_id: game_id.to_string(),
+            },
+        });
+    }
+
+    pub fn request_storage_archive(&mut self, game_id: &str) {
+        let Some(game) = self.storage_game(game_id).cloned() else {
+            return;
+        };
+        let path = game
+            .install_path
+            .as_ref()
+            .map(|path| path.display().to_string())
+            .unwrap_or_default();
+        let body = tf(
+            "storage.confirm.archiveBody",
+            &[
+                ("name", &game.name),
+                ("path", &path),
+                (
+                    "archives",
+                    &quark::storage::archives_dir().display().to_string(),
+                ),
+            ],
+        );
+        self.request_confirm(ConfirmState {
+            title: tr("storage.confirm.archiveTitle").to_string(),
+            body,
+            confirm_label: tr("storage.btn.archive").to_string(),
+            danger: false,
+            action: ConfirmAction::StorageArchive {
+                game_id: game_id.to_string(),
+            },
+        });
+    }
+
+    pub fn request_storage_restore(&mut self, archive_id: &str) {
+        let Some(record) = self
+            .storage
+            .as_ref()
+            .and_then(|report| {
+                report
+                    .archives
+                    .iter()
+                    .find(|record| record.id == archive_id)
+            })
+            .cloned()
+        else {
+            return;
+        };
+        let body = tf(
+            "storage.confirm.restoreBody",
+            &[("name", &record.name), ("path", &record.original_dir)],
+        );
+        self.request_confirm(ConfirmState {
+            title: tr("storage.confirm.restoreTitle").to_string(),
+            body,
+            confirm_label: tr("storage.btn.restore").to_string(),
+            danger: false,
+            action: ConfirmAction::StorageRestore {
+                archive_id: record.id,
+            },
+        });
+    }
+
+    /// Mesure le gain Btrfs en arrière-plan avant de demander confirmation.
+    pub fn request_storage_btrfs(&mut self, game_id: &str, path: &Path) {
+        if self.storage_busy.is_some() {
+            return;
+        }
+        self.storage_busy = Some(format!("estimate:{game_id}"));
+        self.jobs
+            .storage_estimate(game_id.to_string(), path.display().to_string());
+    }
+
+    pub(crate) fn request_storage_btrfs_confirm(
+        &mut self,
+        game_id: &str,
+        path: PathBuf,
+        gain: u64,
+    ) {
+        let name = self
+            .library
+            .get(game_id)
+            .map(|game| game.name.clone())
+            .unwrap_or_default();
+        let gain_text = quark::disk::format_bytes(gain);
+        let body = tf(
+            "storage.confirm.btrfsBody",
+            &[
+                ("name", &name),
+                ("path", &path.display().to_string()),
+                ("gain", &gain_text),
+            ],
+        );
+        self.request_confirm(ConfirmState {
+            title: tr("storage.confirm.btrfsTitle").to_string(),
+            body,
+            confirm_label: tr("storage.btn.btrfs").to_string(),
+            danger: false,
+            action: ConfirmAction::StorageBtrfs {
+                game_id: game_id.to_string(),
+                path,
+                estimated_saved: gain,
+            },
+        });
+    }
+
+    pub fn request_clear_shaders(&mut self, game_id: &str) {
+        self.request_confirm(ConfirmState {
+            title: tr("maint.clearCache").to_string(),
+            body: tr("maint.confirmCache").to_string(),
+            confirm_label: tr("maint.clearCache").to_string(),
+            danger: false,
+            action: ConfirmAction::ClearGameCache(game_id.to_string()),
+        });
+    }
+
+    // -----------------------------------------------------------------------
+    // Crash Doctor
+    // -----------------------------------------------------------------------
+
+    fn current_runtimes(&self) -> Vec<proton::ProtonRuntime> {
+        if self.lib_runtimes.is_empty() {
+            proton::detect_runtimes()
+        } else {
+            self.lib_runtimes.clone()
+        }
+    }
+
+    pub fn crash_refresh_games(&mut self) {
+        let mut known = Vec::new();
+        for game in &self.library.games {
+            let history = crash::load_history(&game.id);
+            if !history.entries.is_empty() {
+                known.push((game.id.clone(), game.name.clone()));
+            }
+        }
+        self.crash_state.known_games = known;
+    }
+
+    pub(crate) fn crash_apply_state_for(&mut self, game_id: &str, select: Option<&str>) {
+        let history = crash::load_history(game_id);
+        let previous = self
+            .crash_state
+            .selected_crash
+            .clone()
+            .filter(|id| history.crash(id).is_some());
+        let selected = select
+            .map(str::to_string)
+            .filter(|id| history.crash(id).is_some())
+            .or(previous)
+            .or_else(|| history.latest().map(|crash| crash.id.clone()));
+        let diagnosis = selected
+            .as_deref()
+            .and_then(|id| history.crash(id))
+            .map(|crash| crash.diagnosis());
+        let proposals = match (&diagnosis, self.library.get(game_id)) {
+            (Some(diagnosis), Some(game)) => {
+                let runtimes = self.current_runtimes();
+                crash::propose_fixes(game, &self.library.settings, diagnosis, &runtimes)
+            }
+            _ => Vec::new(),
+        };
+        self.crash_state.game_id = Some(game_id.to_string());
+        self.crash_state.selected_crash = selected;
+        self.crash_state.history = history;
+        self.crash_state.diagnosis = diagnosis;
+        self.crash_state.proposals = proposals;
+    }
+
+    /// Charge le Crash Doctor pour un jeu, sans ouvrir de modale.
+    pub fn crash_open_for(&mut self, game_id: &str, select: Option<&str>) {
+        self.crash_refresh_games();
+        self.crash_state.selected_crash = None;
+        self.crash_apply_state_for(game_id, select);
+        self.crash_state.error = None;
+        self.crash_state.busy = None;
+    }
+
+    /// Ouvre la modale Crash Doctor pour un jeu (crash automatique ou journal).
+    pub fn crash_open_modal(&mut self, game_id: &str, select: Option<&str>) {
+        self.crash_open_for(game_id, select);
+        self.modal = Some(Modal::CrashDoctor);
+    }
+
+    pub fn crash_ensure(&mut self) {
+        if self.crash_state.known_games.is_empty() {
+            self.crash_refresh_games();
+        }
+        let valid = self
+            .crash_state
+            .game_id
+            .as_deref()
+            .is_some_and(|id| self.library.get(id).is_some());
+        if !valid {
+            if let Some((id, _)) = self.crash_state.known_games.first().cloned() {
+                self.crash_apply_state_for(&id, None);
+            } else if let Some(first) = self.library.games.first() {
+                let id = first.id.clone();
+                self.crash_apply_state_for(&id, None);
+            } else {
+                let scroll = self.crash_state.scroll;
+                self.crash_state = CrashDoctorState {
+                    scroll,
+                    ..CrashDoctorState::default()
+                };
+            }
+        }
+    }
+
+    pub fn crash_select_game(&mut self, game_id: &str) {
+        self.crash_state.selected_crash = None;
+        self.crash_apply_state_for(game_id, None);
+        self.crash_state.error = None;
+    }
+
+    pub fn crash_select_crash(&mut self, crash_id: &str) {
+        let Some(game_id) = self.crash_state.game_id.clone() else {
+            return;
+        };
+        self.crash_apply_state_for(&game_id, Some(crash_id));
+    }
+
+    /// Analyse le journal de session du jeu sélectionné (hors ligne).
+    pub fn crash_analyze_log(&mut self) {
+        let Some(game_id) = self.crash_state.game_id.clone() else {
+            return;
+        };
+        let Some(game) = self.library.get(&game_id).cloned() else {
+            return;
+        };
+        if self.demo {
+            self.crash_state.error = Some(tr("crash.noLog").to_string());
+            return;
+        }
+        let settings = self.library.settings.clone();
+        match crash::analyze_last_log(&game, &settings, config::now_ts()) {
+            Ok(record) => {
+                self.crash_refresh_games();
+                self.crash_state.selected_crash = None;
+                self.crash_apply_state_for(&game_id, Some(&record.id));
+                self.crash_state.error = None;
+                self.toast(tr("crash.analyzed"), false);
+            }
+            Err(error) => {
+                self.crash_state.error = Some(error);
+            }
+        }
+    }
+
+    pub fn crash_request_apply(&mut self, proposal: &FixProposal) {
+        let Some(game_id) = self.crash_state.game_id.clone() else {
+            return;
+        };
+        let Some(crash_id) = self.crash_state.selected_crash.clone() else {
+            return;
+        };
+        if self.crash_state.busy.is_some() {
+            return;
+        }
+        if self.running.contains_key(&game_id) || self.launching.contains(&game_id) {
+            self.toast(tr("crash.closeGame"), true);
+            return;
+        }
+        let Some(game) = self.library.get(&game_id).cloned() else {
+            return;
+        };
+        let label = fix_action_label(&proposal.action);
+        let mut body = tf(
+            "crash.confirmApplyBody",
+            &[("name", &game.name), ("fix", &label)],
+        );
+        if proposal.destructive {
+            body.push_str("\n\n");
+            body.push_str(tr("crash.destructiveWarning"));
+        }
+        self.request_confirm(ConfirmState {
+            title: tr("crash.confirmApplyTitle").to_string(),
+            body,
+            confirm_label: tr("crash.apply").to_string(),
+            danger: proposal.destructive,
+            action: ConfirmAction::CrashFix {
+                game_id,
+                crash_id,
+                proposal: proposal.clone(),
+            },
+        });
+    }
+
+    pub fn crash_request_undo(&mut self, fix_id: &str) {
+        let Some(game_id) = self.crash_state.game_id.clone() else {
+            return;
+        };
+        if self.crash_state.busy.is_some() {
+            return;
+        }
+        self.request_confirm(ConfirmState {
+            title: tr("crash.confirmUndoTitle").to_string(),
+            body: tr("crash.confirmUndoBody").to_string(),
+            confirm_label: tr("crash.undo").to_string(),
+            danger: false,
+            action: ConfirmAction::CrashUndo {
+                game_id,
+                fix_id: fix_id.to_string(),
+            },
+        });
     }
 
     fn ensure_about(&mut self) {
@@ -3449,6 +3874,65 @@ impl App {
             ConfirmAction::ImportMigrationBundle => {}
             ConfirmAction::RemoveOrphanPrefix(path) => self.remove_orphan_prefix(&path),
             ConfirmAction::ClearGameCache(game_id) => self.clear_game_cache(&game_id),
+            ConfirmAction::StorageMove {
+                game_id,
+                destination,
+            } => {
+                if self.running.contains_key(&game_id) || self.launching.contains(&game_id) {
+                    self.toast(tr("detail.playingNow"), true);
+                    return;
+                }
+                self.storage_busy = Some(format!("move:{game_id}"));
+                self.jobs
+                    .storage_move(game_id, self.library.clone(), destination);
+            }
+            ConfirmAction::StorageUninstall { game_id } => {
+                if self.running.contains_key(&game_id) || self.launching.contains(&game_id) {
+                    self.toast(tr("detail.playingNow"), true);
+                    return;
+                }
+                self.storage_busy = Some(format!("uninstall:{game_id}"));
+                self.jobs.storage_uninstall(game_id, self.library.clone());
+            }
+            ConfirmAction::StorageArchive { game_id } => {
+                if self.running.contains_key(&game_id) || self.launching.contains(&game_id) {
+                    self.toast(tr("detail.playingNow"), true);
+                    return;
+                }
+                self.storage_busy = Some(format!("archive:{game_id}"));
+                self.jobs.storage_archive(game_id, self.library.clone());
+            }
+            ConfirmAction::StorageRestore { archive_id } => {
+                self.storage_busy = Some(format!("restore:{archive_id}"));
+                self.jobs.storage_restore(archive_id, self.library.clone());
+            }
+            ConfirmAction::StorageBtrfs {
+                game_id,
+                path,
+                estimated_saved: _,
+            } => {
+                self.storage_busy = Some(format!("btrfs:{game_id}"));
+                self.jobs
+                    .storage_compress(game_id, path.display().to_string());
+            }
+            ConfirmAction::CrashFix {
+                game_id,
+                crash_id,
+                proposal,
+            } => {
+                self.crash_state.busy = Some(proposal.id.clone());
+                self.crash_state.error = None;
+                self.modal = Some(Modal::CrashDoctor);
+                self.jobs
+                    .crash_apply_fix(game_id, crash_id, proposal, self.library.clone());
+            }
+            ConfirmAction::CrashUndo { game_id, fix_id } => {
+                self.crash_state.busy = Some(fix_id.clone());
+                self.crash_state.error = None;
+                self.modal = Some(Modal::CrashDoctor);
+                self.jobs
+                    .crash_undo_fix(game_id, fix_id, self.library.clone());
+            }
             ConfirmAction::DeleteShot { game_id, path } => match std::fs::remove_file(&path) {
                 Ok(()) => {
                     if let Some(detail) = self.detail.as_mut()
@@ -3744,6 +4228,9 @@ impl App {
             }
             PickTarget::ScanFolder => {
                 self.start_scan(value);
+            }
+            PickTarget::StorageMoveDir(game_id) => {
+                self.request_storage_move(&game_id, Path::new(&value));
             }
             PickTarget::Installer => {
                 self.start_installer(&value);
@@ -4383,10 +4870,6 @@ impl App {
                     detail.checks = Some(checks);
                 }
             }
-            BackendEvent::DiskScan(report) => {
-                self.disk_loading = false;
-                self.disk = Some(report);
-            }
             BackendEvent::Doctor(report) => {
                 self.doctor_loading = false;
                 self.doctor = Some(report);
@@ -4581,6 +5064,8 @@ impl App {
                 secs,
                 fps_avg,
                 code,
+                signal,
+                stopped_by_user,
                 needs_backup,
             } => {
                 self.launching.remove(&game_id);
@@ -4590,6 +5075,12 @@ impl App {
                     .map(|run| run.name.clone())
                     .or_else(|| self.library.get(&game_id).map(|game| game.name.clone()))
                     .unwrap_or_default();
+                let crash_game = if self.demo {
+                    None
+                } else {
+                    self.library.get(&game_id).cloned()
+                };
+                let crash_settings = self.library.settings.clone();
                 if let Some(game) = self.library.get_mut(&game_id) {
                     game.record_session_with_fps(
                         running
@@ -4602,6 +5093,32 @@ impl App {
                 }
                 self.mark_dirty();
                 self.save_background();
+                // Crash Doctor : capture automatique du journal et du code de
+                // sortie. Un arrêt demandé n'est jamais compté comme crash.
+                let crash_record = crash_game.and_then(|game| {
+                    crash::record_session_crash(
+                        &game,
+                        &crash_settings,
+                        code,
+                        signal,
+                        secs,
+                        stopped_by_user,
+                        config::now_ts(),
+                    )
+                });
+                let watching = self.crash_state.game_id.as_deref() == Some(game_id.as_str());
+                if let Some(record) = crash_record {
+                    self.crash_refresh_games();
+                    self.crash_state.selected_crash = None;
+                    self.crash_apply_state_for(&game_id, Some(&record.id));
+                    if record.opens_automatically() && self.modal.is_none() {
+                        self.modal = Some(Modal::CrashDoctor);
+                    }
+                } else if watching {
+                    let selected = self.crash_state.selected_crash.clone();
+                    self.crash_refresh_games();
+                    self.crash_apply_state_for(&game_id, selected.as_deref());
+                }
                 if let Some(detail) = self.detail.as_mut()
                     && detail.game_id == game_id
                     && detail.tab == GameTab::Log
@@ -6684,6 +7201,25 @@ pub fn refresh_picker_entries(picker: &mut FilePicker) {
 }
 
 /// Taille lisible (unités binaires, comme l'ancienne interface).
+/// Libellé traduit d'un correctif proposé par le Crash Doctor.
+pub fn fix_action_label(action: &FixAction) -> String {
+    match action {
+        FixAction::Winetricks { verbs } => {
+            tf("crash.fix.winetricks", &[("verbs", &verbs.join(" "))])
+        }
+        FixAction::DllOverride { dll } => tf("crash.fix.dllOverride", &[("dll", dll)]),
+        FixAction::ChangeProton { runtime } => match runtime {
+            Some(runtime) => tf("crash.fix.changeProton", &[("runtime", runtime)]),
+            None => tr("crash.fix.changeProtonNone").to_string(),
+        },
+        FixAction::SetEnv { name, value } => {
+            tf("crash.fix.setEnv", &[("name", name), ("value", value)])
+        }
+        FixAction::RepairPrefix => tr("crash.fix.repairPrefix").to_string(),
+        FixAction::RecreatePrefix => tr("crash.fix.recreatePrefix").to_string(),
+    }
+}
+
 pub fn format_bytes(bytes: u64) -> String {
     const UNITS: [&str; 5] = ["o", "Ko", "Mo", "Go", "To"];
     let mut value = bytes as f64;

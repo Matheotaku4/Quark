@@ -26,6 +26,7 @@ pub enum PickTarget {
     ExtensionFile,
     InstallerExe(String),
     LudusaviExportDir,
+    StorageMoveDir(String),
 }
 
 pub enum PickPurpose {
@@ -65,6 +66,9 @@ impl Request {
             }
             PickPurpose::Exe(PickTarget::ExtensionFile) => tr("ext.import").to_string(),
             PickPurpose::Exe(_) => tr("picker.chooseExe").to_string(),
+            PickPurpose::Folder(PickTarget::StorageMoveDir(_)) => {
+                tr("storage.pickMoveDir").to_string()
+            }
             PickPurpose::Folder(_) => tr("saves.pickFolder").to_string(),
         };
         let folder = matches!(purpose, PickPurpose::Folder(_));
