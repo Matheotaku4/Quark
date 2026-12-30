@@ -15,11 +15,13 @@ de reproduction et l'impact estimé. Une réponse arrive sous sept jours ouvrés
 ## Mesures en place
 
 - L'interface native n'embarque ni webview, ni moteur HTML, ni script tiers :
-  elle dessine elle-même la fenêtre X11 et ses widgets. Aucun contenu distant
-  n'est exécuté.
-- Le code `unsafe` se limite aux appels `eventfd`, `read` et `poll` de la boucle
-  d'événements (`quark/src/main.rs`), inventoriés dans
-  `docs/unsafe-audit.md`.
+  elle dessine elle-même sa fenêtre Wayland (`xdg-shell`, `wl_shm`) ou X11 et
+  ses widgets. Aucun contenu distant n'est exécuté.
+- Le code `unsafe` est inventorié dans `docs/unsafe-audit.md` : boucle
+  d'événements (`poll`, `eventfd`), FFI `libxkbcommon` chargée à l'exécution,
+  tampons partagés Wayland `wl_shm` et X11 MIT-SHM, accélération AVX2 du rendu,
+  GStreamer chargé par `dlopen`, ioctls evdev et presse-papiers/glisser-déposer
+  Wayland. Chaque bloc est justifié par une opération système bornée.
 - Les identifiants de boutiques sont écrits atomiquement avec les droits
   `0600` dans le dossier de configuration de l'utilisateur. Ils ne sont jamais
   journalisés ni envoyés à un serveur Quark.

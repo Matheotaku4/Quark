@@ -8,7 +8,8 @@
 ## Requirements
 
 - Linux x86_64 with X11 or Wayland.
-- OpenGL and the usual graphics libraries of your distribution.
+- The usual graphics libraries of your distribution for the games; the Quark
+  window itself is drawn in software and needs no OpenGL or GPU.
 - No Python: the Epic client (`epicdl`) is built into Quark and gogdl is a
   native binary.
 - Optional, depending on the features you use: `gamescope`, `gamemoderun`
@@ -20,7 +21,7 @@
   launches.
 - For the notification icon: a StatusNotifierItem host. KDE, Cinnamon and Xfce
   support it natively; GNOME needs the AppIndicator extension.
-- To build: Rust 1.89 or newer, a C compiler and an X11 session at runtime. No WebKitGTK, GTK or X11 development headers are needed.
+- To build: Rust 1.89 or newer, a C compiler and a Wayland or X11 session at runtime. No WebKitGTK, GTK, Wayland or X11 development headers are needed.
 
 Quark needs no Quark account and sends no telemetry.
 

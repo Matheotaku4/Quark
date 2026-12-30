@@ -8,20 +8,21 @@ problems are diagnosed with a log, not by resetting the library.
 
 ## Check the environment
 
-```bash
-quark --doctor
-```
+Quark is a graphical application: it has no `--doctor`, `list` or `launch`
+command. Use **Settings → About**:
 
-This command checks the local elements Quark needs: display, tools and paths. It
-changes nothing.
+- **Health check** (`Check health`, then `Rerun check`) checks the configuration,
+  folders, managed tools and Proton runtimes. It changes nothing and sends no
+  data.
+- **System dependencies** lists the tools and libraries detected on this
+  computer.
+- **Diagnostics** shows the version, session, graphics driver, tools and
+  provider status. **Copy** or **Save** exports the report; no secret is
+  included.
 
-For a launch outside the interface:
-
-```bash
-quark list
-quark launch "Hollow Knight"
-quark --doctor
-```
+`quark --version` prints the version and `quark --help` lists the available
+flags (`--demo`, `--tray`, `--deck`, `--wayland`, `--x11`, `--render`,
+`--bench`).
 
 ## A game does not start
 
@@ -29,11 +30,14 @@ quark --doctor
 2. Check that the executable still exists. A moved or uninstalled game leaves an
    entry with a dead path; Quark shows it in red.
 3. Check the Proton runtime. **Automatic** chooses an installed runtime; if none
-   is detected, open the Proton manager (wine-glass button) and install a build.
-   Quark lists only the builds installed from that manager. BattlEye and
-   EasyAntiCheat runtimes are still detected separately.
-4. Enable **PROTON_LOG** and launch again.
-5. Read the log in `~/.local/share/quark/logs/<game>/`.
+   is detected, open the **Proton manager** (Wine icon in the top bar, or
+   **Settings → Stores & tools**) and install a build. Quark lists only the
+   builds installed from that manager. BattlEye and EasyAntiCheat runtimes are
+   still detected separately.
+4. Enable **PROTON_LOG** in the game's settings (**Compatibility**) and launch
+   again.
+5. Read the logs in `~/.local/share/quark/logs/<game>/`: `session.log`, and the
+   Proton log, which is written to the same folder when `PROTON_LOG` is on.
 6. Try another Proton runtime before touching the prefix.
 
 ### Common errors
@@ -70,8 +74,9 @@ exists and that the disk is not full, then install again.
 - Try `PROTON_USE_WINED3D=1` only as a compatibility test: if the game starts,
   the problem is probably DXVK/VKD3D or the driver.
 - Update the graphics driver.
-- Check whether the game needs an extra Windows DLL or component. Quark does not
-  run `winetricks` automatically.
+- Check whether the game needs an extra Windows DLL or component. Install it
+  from the **Winetricks** section of the Proton manager, after backing up the
+  prefix; Quark never runs verbs silently.
 - Do not delete the prefix immediately: move it first so you can roll back.
 
 ## Controller, sound, mouse
@@ -88,11 +93,15 @@ exists and that the disk is not full, then install again.
 ## The interface does not open
 
 - Check that `DISPLAY` or `WAYLAND_DISPLAY` is set.
-- Try X11/XWayland if the Wayland compositor refuses to create the window.
-- Check OpenGL and the drivers.
-- Run `quark --doctor`.
-- Read the terminal output: a font or graphics-context loading error appears
+- Force a backend: `quark --x11` or `quark --wayland` (or
+  `QUARK_BACKEND=x11|wayland`). Without a forced choice, Quark tries Wayland
+  and falls back to X11 (XWayland) when it is available.
+- Quark draws its interface itself in software: the window needs no OpenGL,
+  WebKitGTK or GPU. A graphics driver is only needed by the games.
+- Read the terminal output: the reason a window cannot be created is printed
   there.
+- If Quark opens but something is wrong, **Settings → About → Health check**
+  and **Diagnostics** give a report to attach to a bug report.
 
 ## Language problem
 
@@ -112,15 +121,15 @@ layout is responsive but some blocks need a minimum width.
 
 ## Media and trailers
 
-- **Fullscreen trailer is black**: use the cinema button in the player. Quark
-  now keeps playback inside its own window instead of relying on WebKitGTK
-  native fullscreen.
-- **The trailer stutters or only advances when the mouse moves**: current builds
-  schedule their own repaints instead of waiting for an input event. Update
-  Quark if the problem persists on an older build.
-- **No volume slider under the trailer**: the slider appears once the embedded
-  player starts. It controls the player directly and remembers its position
-  between videos and launches; if it is missing, update Quark.
+- **No trailer, or a notice instead of the video**: Quark plays trailers in-app
+  with GStreamer, loaded at runtime. Install GStreamer 1.0 with `app`,
+  `playback`, the HLS demuxer and an H.264 decoder (`gstreamer1.0-plugins-base`,
+  `-good` and `-libav` on Debian/Ubuntu), then restart Quark. Without GStreamer
+  the Media tab stays usable and links to the Steam/RAWG page.
+- **Fullscreen trailer**: use the cinema button in the player; playback stays
+  inside the Quark window.
+- **No volume slider**: the slider appears once the embedded player starts and
+  remembers its position between videos and launches.
 
 ## Epic, gogdl and accounts
 
@@ -157,9 +166,10 @@ layout is responsive but some blocks need a minimum width.
 
 - **Before launch**: Quark downloads the cloud copy only, with a 45-second
   limit. A failure shows a notice and the game still starts.
-- **Epic**: `epicdl` compares local and cloud, the most recent wins. A custom
-  folder may be required. Quark passes the game's Wine prefix and asks before a
-  real conflict replaces a save.
+- **Epic**: Quark previews the cloud manifest with `epicdl` and compares it with
+  the local saves before launch. If both sides changed, or a file was deleted or
+  is missing, both versions are kept and Quark asks how to resolve the conflict.
+  A custom folder may be required.
 - **GOG**: gogdl requires an explicit save folder. Use **Saves → Detect** on
   the game page to list the folders of the prefix, or **Choose…** for another
   folder. A conflict shows an error and keeps the previous timestamp.
@@ -209,8 +219,9 @@ sauvegarde.
 - **Development binary**: automatic updates are ignored.
 - **Read-only folder**: download the archive and replace the binary manually.
 - **Game running**: close the game before installing.
-- **Invalid checksum**: the archive is refused. Download the archive and
-  `.sha256` again from the release.
+- **Invalid checksum or signature**: the archive is refused. Download the
+  archive and its `.sha256` and `.minisig` files again from the release, then
+  check them (see [Installation](Installation)).
 - **Old binary kept**: Quark keeps the previous executable until the next
   successful start.
 

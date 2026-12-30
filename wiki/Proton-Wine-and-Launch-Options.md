@@ -371,7 +371,7 @@ folder.
 | Low performance | Check PRIME, MangoHud, the gamescope limit, then try a newer runtime. |
 | The game refuses to start with BattlEye/EAC | Check that the Steam anti-cheat runtime is installed and selected; not every game is supported. |
 | The game starts but the mouse is captured | Try `-windowed`, or the borderless window mode offered by the game. |
-| A Windows module is missing | `winetricks` can be used in the prefix, but Quark does not automate it. Back up the prefix first. |
+| A Windows module is missing | Install it from the **Winetricks** section of the Proton manager, after backing up the prefix. Quark never runs verbs silently. |
 
 ## See also
 
