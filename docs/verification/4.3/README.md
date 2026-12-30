@@ -3,7 +3,7 @@
 Date : 2026-12-30. Périmètre : galerie et éditeur visuel de thèmes, carte
 Stockage unique et déplacement de l'onglet Disque vers `views/storage.rs`,
 correction de la désinstallation Epic Games / GOG, captures, documentation et
-préparation de la version 4.3.0.
+publication de la version 4.3.0.
 
 Environnement : conteneur Linux x86_64 (Ubuntu 24.04), Rust 1.101.0 ; ni
 `flatpak`, ni `desktop-file-validate`, ni `appstreamcli`, ni
@@ -11,11 +11,11 @@ Environnement : conteneur Linux x86_64 (Ubuntu 24.04), Rust 1.101.0 ; ni
 ou Wayland n'est disponible : les contrôles visuels passent par `--render`
 hors écran.
 
-Cette version est **préparée mais pas publiée** : aucun tag `v4.3.0`, aucune
-release GitHub, aucun bundle Flatpak et aucune mise à jour des sommes AUR n'ont
-été effectués. Les sommes AUR restent celles de la 4.2.0 jusqu'à la publication
-des assets ; la recette Flatpak est épinglée sur `4b00092` (commit des
-correctifs d'audit).
+Cette version est **publiée** : le tag `v4.3.0` pointe sur `440bc73` et la
+release GitHub `v4.3.0` contient 12 fichiers (4 archives et 8 fichiers de
+somme/signature). La recette Flatpak est épinglée sur `4b00092` (commit des
+correctifs d'audit) ; les sommes AUR ont été mises à jour après la publication
+(`0b4cb12`).
 
 ## Audit
 
@@ -116,6 +116,40 @@ layout de l'onglet Disque (recherche et rendu hors écran couverts).
 | `tools/readme-screenshots.sh quark/target/debug/quark` | 19 captures README écrites, dont `themes`, `theme-editor`, `storage` et `crash-doctor` |
 | Rendu hors écran inspecté | `settings-disk` (1440×1500) : carte Stockage, deux disques, alerte de seuil, entretien et cartes séparées ; `settings-crash` : historique, diagnostic, correctifs lisibles sans troncature ; `settings-themes`, `theme-editor`, `docs/images/settings-en.png` |
 
+## Publication
+
+- CI `main` verte sur `440bc73` : runs `52824227502` (Rust), `52824227668`
+  (flatpak), `52824227590` (perf), `52824227566` (visual), `52824227654`
+  (pages) et `52824227724` (wiki).
+- Tag `v4.3.0` créé sur `440bc73` puis poussé (tag léger, non déplacé
+  ensuite). Workflow `release` (run `52831858823`) vert : job `test` du
+  2026-12-30T20:17:22Z au 2026-12-30T20:25:21Z, job `build` du
+  20:25:29Z au 20:34:32Z. Release publiée le 2026-12-30T20:34:21Z :
+  https://github.com/Matheotaku4/Quark/releases/tag/v4.3.0 (non brouillon,
+  pas une pré-release, 12 assets, corps identique à `docs/release-notes.md` à
+  un saut de ligne final près).
+- `sha256sum -c` sur les fichiers téléchargés : 4/4 OK (archive, `.deb`,
+  AppImage, Flatpak).
+- Signatures minisign vérifiées avec `assets/minisign.pub` (minisign 0.12) :
+  les 4 signatures et leurs commentaires de confiance sont valides.
+- `quark --version` : `Quark 4.3.0` pour l'archive extraite, le `.deb` extrait
+  (`Package: quark`, `Version: 4.3.0`) et l'AppImage (`APPIMAGE_EXTRACT_AND_RUN=1`).
+  Pour le Flatpak, l'étape `Flatpak` du workflow `release` a exécuté
+  `flatpak run io.github.matheotaku4.quark --version` avec succès avant de
+  signer et publier le bundle ; `flatpak` est absent de ce conteneur.
+- Sommes AUR `quark-bin` mises à jour depuis les assets publiés (`0b4cb12`) :
+  archive
+  `bab410db6628980a75dc22742ff0cd17dfbfb580cdc0731da811bcb9e638df31`,
+  `LICENSE`
+  `a6efc91b3311f091838d344baac14cfb9ee46d46f17ac622f190f757e2e3a88b`
+  (inchangée) ; `tools/check-version.sh` reste vert.
+- Recette Flatpak épinglée sur `4b00092` dans le tag ; `tools/check-flatpak.sh`
+  vert et workflow `flatpak` vert sur `440bc73` (construction complète et lints
+  Flathub).
+- Les commits postérieurs au tag (`0b4cb12` pour les sommes AUR, puis celui de
+  cette fiche) sont sur `main` uniquement : le tag `v4.3.0` n'a pas été
+  déplacé ; les binaires publiés sont construits depuis `440bc73`.
+
 ## Limites et risques restants
 
 - Aucun vrai serveur graphique ni test de clic réel : les vérifications
@@ -132,12 +166,12 @@ layout de l'onglet Disque (recherche et rendu hors écran couverts).
   couleur visuel, passe complète sur les couleurs codées en dur des thèmes
   clairs. Les thèmes clairs personnalisés sont pris en charge mais quelques
   couleurs fixes peuvent rester à ajuster.
-- AUR `quark-bin` : `pkgver` est passé à 4.3.0 mais les sommes restent celles
-  des assets 4.2.0, à mettre à jour après publication. Flatpak : recette
-  épinglée sur `4b00092` et cohérente localement, bundle non construit et
-  soumission Flathub non effectuée.
-- Release non publiée : tag `v4.3.0`, corps de release, assets, signatures et
-  contrôle `--version` des paquets restent à faire lors de la publication.
+- Publication externe : AUR `quark-bin` est prêt (sommes et `.SRCINFO` à jour
+  dans `0b4cb12`) mais n'est pas envoyé au dépôt AUR (compte et clé SSH
+  mainteneur requis) ; la recette Flatpak est prête et testée mais aucune
+  soumission Flathub n'est faite.
+- Flatpak absent de ce conteneur : le bundle publié a été installé et lancé
+  uniquement dans le workflow `release` ; il n'a pas été réinstallé ici.
 - Limites d'interface déjà ouvertes : AT-SPI non implémenté, raccourci global
   Wayland limité au focus, XIM X11 absent, scaling fractionnaire Wayland
   logiciel, presse-papiers Wayland écrit en un seul bloc bloquant, CSS limité
