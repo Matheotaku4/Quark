@@ -11,6 +11,7 @@ mod game;
 mod library;
 mod paths;
 mod settings;
+mod theme;
 mod types;
 
 #[cfg(test)]
@@ -20,6 +21,7 @@ pub use self::game::*;
 pub use self::library::*;
 pub use self::paths::*;
 pub use self::settings::*;
+pub use self::theme::*;
 pub use self::types::*;
 
 use std::time::{SystemTime, UNIX_EPOCH};

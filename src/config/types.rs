@@ -314,7 +314,7 @@ where
         "everforest" => "everforest",
         "one_dark" | "one-dark" => "one_dark",
         "kanagawa" => "kanagawa",
-        other if other.starts_with("ext:") => value.trim(),
+        other if other.starts_with("ext:") || other.starts_with("custom:") => value.trim(),
         _ => "amoled",
     };
     Ok(id.to_string())

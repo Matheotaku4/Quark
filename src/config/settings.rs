@@ -1,10 +1,11 @@
 //! Réglages globaux, synchronisation Wine, MangoHud et profils de lancement.
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::path::PathBuf;
 
 use super::game::Game;
 use super::paths::{expand_tilde, home_dir, new_id};
+use super::theme::{CustomTheme, MAX_CUSTOM_THEMES};
 use super::types::{
     AnticheatMode, BackupFrequency, BackupScope, DeckMode, DetailTab, EnvVar, GameActionPlacement,
     GameStatus, GroupBy, HomeSort, LibrarySort, ProtonMode, StartPage, UiLanguage, ViewMode,
@@ -12,6 +13,33 @@ use super::types::{
     default_snapshot_max_age_days, default_theme, default_true, deserialize_group_by,
     deserialize_library_sort, deserialize_start_page, deserialize_theme_id,
 };
+
+/// Lit la liste des thèmes personnalisés sans jamais rendre toute la
+/// configuration illisible : une entrée invalide, en double ou au-delà de la
+/// limite est ignorée.
+fn deserialize_custom_themes<'de, D>(deserializer: D) -> Result<Vec<CustomTheme>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let values = Vec::<serde_json::Value>::deserialize(deserializer).unwrap_or_default();
+    let mut themes: Vec<CustomTheme> = Vec::new();
+    for value in values {
+        if themes.len() >= MAX_CUSTOM_THEMES {
+            break;
+        }
+        let Ok(theme) = serde_json::from_value::<CustomTheme>(value) else {
+            continue;
+        };
+        let Ok(theme) = theme.sanitized() else {
+            continue;
+        };
+        if themes.iter().any(|existing| existing.id == theme.id) {
+            continue;
+        }
+        themes.push(theme);
+    }
+    Ok(themes)
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -227,6 +255,9 @@ pub struct Settings {
     /// CSS personnalisé appliqué à l'interface (64 Ko maximum).
     #[serde(default)]
     pub custom_css: String,
+    /// Thèmes personnalisés créés dans l'éditeur visuel (64 maximum).
+    #[serde(default, deserialize_with = "deserialize_custom_themes")]
+    pub custom_themes: Vec<CustomTheme>,
     /// URL des manifestes d'extensions de recherche. Vide par défaut :
     /// l'utilisateur ajoute lui-même les extensions qu'il souhaite.
     pub extension_sources: Vec<String>,
@@ -320,6 +351,7 @@ impl Default for Settings {
             library_sort: LibrarySort::Name,
             launch_profiles: Vec::new(),
             custom_css: String::new(),
+            custom_themes: Vec::new(),
             extension_sources: Vec::new(),
             extension_defaults_cleared: false,
             disabled_sites: Vec::new(),

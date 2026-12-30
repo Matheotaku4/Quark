@@ -13,6 +13,41 @@ fn game(id: &str) -> Game {
 }
 
 #[test]
+fn les_themes_personnalises_survivent_a_la_lecture_de_la_configuration() {
+    let json = serde_json::json!({
+        "theme": "custom:mon-theme",
+        "custom_themes": [
+            {
+                "id": "Mon Thème",
+                "label": "Mon thème",
+                "base": "graphite",
+                "colors": {"--bg": "#112233", "--accent": "#F0A"},
+                "radius_scale": 1.5,
+                "font": "DejaVu Sans"
+            },
+            // Entrée invalide : ignorée sans rendre la configuration illisible.
+            {"id": "cassee", "colors": {"--bg": "rouge"}},
+            // Doublon d'identifiant : une seule fiche conservée.
+            {"id": "mon-theme", "label": "Doublon", "colors": {"--bg": "#000000"}},
+            // Type inattendu : ignoré.
+            {"id": "mauvais-type", "colors": "#000000"}
+        ]
+    });
+    let settings: Settings = serde_json::from_value(json).unwrap();
+    assert_eq!(settings.theme, "custom:mon-theme");
+    assert_eq!(settings.custom_themes.len(), 1);
+    let theme = &settings.custom_themes[0];
+    assert_eq!(theme.id, "custom:mon-theme");
+    assert_eq!(theme.colors["--bg"], "#112233");
+    assert_eq!(theme.colors["--accent"], "#ff00aa");
+    assert_eq!(theme.font, "dejavu");
+    assert!(Settings::default().custom_themes.is_empty());
+    // Un champ `custom_themes` qui n'est pas une liste ne casse pas la lecture.
+    let settings: Settings = serde_json::from_str(r#"{"custom_themes": "oops"}"#).unwrap();
+    assert!(settings.custom_themes.is_empty());
+}
+
+#[test]
 fn un_prefixe_historique_est_reutilise_pour_une_seconde_installation() {
     // Le dossier `<jeu>` existe déjà : on ne crée pas `<jeu>-epic`, sinon
     // les sauvegardes de l'ancienne installation deviennent invisibles.
