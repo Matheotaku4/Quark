@@ -244,18 +244,24 @@ pub fn archives_dir() -> PathBuf {
     config::data_dir().join("archives")
 }
 
-/// Racines qu'aucune action destructive ne doit viser.
+/// Racines qu'aucune action destructive ne doit viser : dossiers personnels,
+/// racine d'installation, bibliothèques Steam, dossiers système et dossiers
+/// de Quark (même liste que la suppression d'un jeu par les boutiques).
 fn is_protected(path: &Path, settings: &Settings) -> bool {
     let path = safe_canonical(path);
-    if path.parent().is_none() || path == safe_canonical(&config::home_dir()) {
+    if path.parent().is_none()
+        || path.components().count() < 3
+        || path == safe_canonical(&config::home_dir())
+    {
         return true;
     }
-    let mut roots = vec![
+    let mut roots = crate::providers::operations::protected_game_directories(settings);
+    roots.extend([
         config::data_dir(),
         config::config_dir(),
         config::prefix_root(),
         config::home_dir(),
-    ];
+    ]);
     if let Some(root) = settings
         .save_root
         .as_deref()
@@ -783,8 +789,23 @@ fn other_game_inside(lib: &Library, game_id: &str, source: &Path) -> bool {
         .iter()
         .filter(|game| game.id != game_id)
         .any(|game| {
-            let exe = game.exe_path();
-            exe.starts_with(source) || safe_canonical(&exe).starts_with(&key)
+            let mut paths = vec![game.exe_path()];
+            for installation in &game.installations {
+                if !installation.exe.trim().is_empty() {
+                    paths.push(PathBuf::from(config::expand_tilde(&installation.exe)));
+                }
+                if let Some(path) = installation
+                    .path
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|path| !path.is_empty())
+                {
+                    paths.push(PathBuf::from(config::expand_tilde(path)));
+                }
+            }
+            paths
+                .iter()
+                .any(|path| path.starts_with(source) || safe_canonical(path).starts_with(&key))
         })
 }
 
@@ -964,7 +985,6 @@ pub fn uninstall_keeping_saves(
     let game = library
         .get_mut(game_id)
         .ok_or_else(|| "Jeu introuvable.".to_string())?;
-    let mut changed = false;
     for installation in &mut game.installations {
         let path_inside = installation
             .path
@@ -973,10 +993,8 @@ pub fn uninstall_keeping_saves(
         let exe_inside = game_exe_inside(&installation.exe, &source);
         if path_inside || exe_inside {
             installation.installed = false;
-            changed = true;
         }
     }
-    let _ = changed;
     Ok(UninstallReport {
         game_id: game_id.to_string(),
         name: game.name.clone(),
@@ -1930,6 +1948,48 @@ mod tests {
             let error = compress_btrfs(&data).unwrap_err();
             assert!(error.contains("Btrfs"), "{error}");
         }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn la_desinstallation_refuse_un_dossier_protege_ou_partage() {
+        let root = temp_root("protect");
+        let source = root.join("games").join("Alpha");
+        let (mut library, _game) = sample_library(&root);
+        // La racine de sauvegarde vit dans le dossier du jeu : dossier protégé.
+        library.settings.save_root = Some(source.join("sauvegardes").display().to_string());
+        std::fs::create_dir_all(source.join("sauvegardes")).unwrap();
+        let error = uninstall_keeping_saves(&mut library, "alpha").unwrap_err();
+        assert!(error.contains("protégé"), "{error}");
+        assert!(source.join("alpha.exe").is_file());
+        std::fs::remove_dir_all(source.join("sauvegardes")).unwrap();
+        library.settings.save_root = Some(root.join("saves").display().to_string());
+
+        // Un autre jeu dont le dossier d'installation vit dans le dossier bloqué.
+        let mut other = Game::new(
+            "Autre",
+            root.join("ailleurs")
+                .join("other.exe")
+                .display()
+                .to_string(),
+        );
+        other.id = "autre".to_string();
+        other.installations = vec![config::Installation {
+            id: "local:autre".into(),
+            label: "Dossier local".into(),
+            path: Some(source.join("sous-dossier").display().to_string()),
+            exe: root
+                .join("ailleurs")
+                .join("other.exe")
+                .display()
+                .to_string(),
+            installed: true,
+            ..config::Installation::default()
+        }];
+        library.games.push(other);
+        let error = uninstall_keeping_saves(&mut library, "alpha").unwrap_err();
+        assert!(error.contains("autre jeu"), "{error}");
+        assert!(source.join("alpha.exe").is_file());
         let _ = std::fs::remove_dir_all(&root);
     }
 }

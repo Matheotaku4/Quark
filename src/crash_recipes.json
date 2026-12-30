@@ -169,7 +169,6 @@
         "failed to create (the )?prefix",
         "corrupt(ed)?[^\\n]{0,30}prefix",
         "prefix[^\\n]{0,30}corrupt",
-        "err:module:attach_process_dlls",
         "wineboot[^\\n]{0,40}(fail|error)",
         "failed to update prefix",
         "wine: invalid directory",

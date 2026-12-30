@@ -741,9 +741,10 @@ pub struct CrashRecord {
 
 impl CrashRecord {
     /// Vrai si la session ne s'est pas terminée par un code nul ni par un
-    /// arrêt demandé.
+    /// arrêt demandé. Un code inconnu sans signal n'est pas une preuve de
+    /// crash (par exemple une session lancée par Steam).
     pub fn abnormal(&self) -> bool {
-        self.exit_code != Some(0) || self.signal.is_some()
+        self.exit_code.is_some_and(|code| code != 0) || self.signal.is_some()
     }
 
     /// Ouvre automatiquement le diagnostic pour un arrêt anormal ou une cause
@@ -1020,7 +1021,7 @@ pub fn record_session_crash_in(store: &CrashStore, info: &SessionEnd<'_>) -> Opt
     if info.stopped_by_user {
         return None;
     }
-    let abnormal = info.exit_code != Some(0) || info.signal.is_some();
+    let abnormal = info.exit_code.is_some_and(|code| code != 0) || info.signal.is_some();
     let fast = info.secs < FAST_EXIT_SECS;
     if !abnormal && !fast {
         let mut history = load_history_in(store, &info.game.id);
@@ -1178,6 +1179,12 @@ fn safe_prefix_dir(game: &Game, settings: &Settings) -> Result<PathBuf, String> 
     if !dir.is_dir() {
         return Err("Préfixe absent : rien à recréer.".to_string());
     }
+    if std::fs::symlink_metadata(&dir)
+        .map(|metadata| metadata.file_type().is_symlink())
+        .unwrap_or(false)
+    {
+        return Err("Ce préfixe est un lien symbolique : il n'est pas recréé.".to_string());
+    }
     if dir.parent().is_none()
         || dir == config::prefix_root()
         || dir == config::data_dir()
@@ -1185,6 +1192,42 @@ fn safe_prefix_dir(game: &Game, settings: &Settings) -> Result<PathBuf, String> 
         || dir == config::home_dir()
     {
         return Err("Ce dossier n'est pas un préfixe de jeu isolé.".to_string());
+    }
+    let canonical = dir.canonicalize().unwrap_or_else(|_| dir.clone());
+    // Un préfixe ne doit jamais contenir le jeu, ni être rangé dedans :
+    // recréer le préfixe déplacerait sinon les fichiers du jeu.
+    let mut game_paths = vec![game.exe_path()];
+    for installation in &game.installations {
+        if !installation.exe.trim().is_empty() {
+            game_paths.push(PathBuf::from(config::expand_tilde(&installation.exe)));
+        }
+        if let Some(path) = installation
+            .path
+            .as_deref()
+            .map(str::trim)
+            .filter(|path| !path.is_empty())
+        {
+            game_paths.push(PathBuf::from(config::expand_tilde(path)));
+        }
+    }
+    for path in &game_paths {
+        let key = path.canonicalize().unwrap_or_else(|_| path.clone());
+        if key.starts_with(&canonical) || canonical.starts_with(&key) {
+            return Err(
+                "Ce dossier contient le jeu ou vit dans son dossier : il n'est pas recréé comme préfixe."
+                    .to_string(),
+            );
+        }
+    }
+    // Seuls les dossiers qui ressemblent à un préfixe Wine ou Proton (dossier
+    // `pfx`, `drive_c` ou registres) peuvent être déplacés en sauvegarde.
+    let pfx = dir.join("pfx");
+    let looks_like_prefix = dir.join("drive_c").is_dir()
+        || pfx.is_dir()
+        || dir.join("user.reg").is_file()
+        || pfx.join("user.reg").is_file();
+    if !looks_like_prefix {
+        return Err("Ce dossier ne ressemble pas à un préfixe Wine isolé.".to_string());
     }
     Ok(dir)
 }
@@ -1381,20 +1424,21 @@ pub fn undo_fix_in(
         UndoAction::RestoreRegistry { prefix, backup_dir } => {
             let prefix = PathBuf::from(prefix);
             let backup = PathBuf::from(backup_dir);
+            if !backup.is_dir() {
+                return Err("Sauvegarde du registre introuvable.".to_string());
+            }
             std::fs::create_dir_all(&prefix)
                 .map_err(|error| format!("préfixe non recréé : {error}"))?;
-            if backup.is_dir() {
-                let entries = std::fs::read_dir(&backup)
-                    .map_err(|error| format!("sauvegarde illisible : {error}"))?;
-                for entry in entries.flatten() {
-                    let Ok(meta) = entry.metadata() else {
-                        continue;
-                    };
-                    if meta.is_file() {
-                        std::fs::copy(entry.path(), prefix.join(entry.file_name())).map_err(
-                            |error| format!("restauration du registre impossible : {error}"),
-                        )?;
-                    }
+            let entries = std::fs::read_dir(&backup)
+                .map_err(|error| format!("sauvegarde illisible : {error}"))?;
+            for entry in entries.flatten() {
+                let Ok(meta) = entry.metadata() else {
+                    continue;
+                };
+                if meta.is_file() {
+                    std::fs::copy(entry.path(), prefix.join(entry.file_name())).map_err(
+                        |error| format!("restauration du registre impossible : {error}"),
+                    )?;
                 }
             }
         }
@@ -1984,5 +2028,97 @@ mod tests {
         let _ = std::fs::remove_file(&log_path);
         let _ = std::fs::remove_dir_all(config::log_dir(&game.id));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn un_journal_wine_realiste_donne_la_dll_manquante() {
+        let root = std::env::temp_dir().join(format!("quark-crash-dll-{}", config::new_id()));
+        let game = fake_game(&root.join("game"), &root.join("prefix"));
+        let log = "err:module:import_dll Library d3dx9_43.dll (which is needed by L\"C:\\\\game\\\\game.exe\") not found\n\
+err:module:attach_process_dlls \"game.exe\" failed to initialize, aborting\n\
+err:module:LdrInitializeThunk Main exe initialization for L\"C:\\\\game\\\\game.exe\" failed, status c0000135\n";
+        let diagnosis = analyze(log, false);
+        assert_eq!(diagnosis.recipe_id, "missing_dll");
+        assert_eq!(diagnosis.category, "dll");
+        assert_eq!(diagnosis.dll.as_deref(), Some("d3dx9_43.dll"));
+        assert_eq!(diagnosis.confidence, Confidence::High);
+        assert!(diagnosis.excerpt.contains("d3dx9_43.dll"));
+        let proposals = propose_fixes(&game, &settings(), &diagnosis, &[]);
+        assert!(
+            proposals.iter().any(|p| matches!(&p.action, FixAction::Winetricks { verbs } if verbs == &vec!["d3dx9".to_string()])),
+            "{proposals:?}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn un_code_de_sortie_inconnu_sans_signal_n_est_pas_un_crash() {
+        let (store, root) = temp_store("unknown-code");
+        let game = sample_game();
+        let settings = settings();
+        let path = root.join("session.log");
+        let end = SessionEnd {
+            game: &game,
+            settings: &settings,
+            exit_code: None,
+            signal: None,
+            secs: 120,
+            stopped_by_user: false,
+            log_text: "tout va bien\n",
+            log_path: &path,
+            now: 100,
+        };
+        assert!(record_session_crash_in(&store, &end).is_none());
+        let record = CrashRecord {
+            id: "c".into(),
+            game_id: game.id.clone(),
+            at: 1,
+            exit_code: None,
+            signal: None,
+            secs: 0,
+            stopped_by_user: false,
+            recipe_id: "unknown".into(),
+            category: "unknown".into(),
+            confidence: "low".into(),
+            excerpt: String::new(),
+            line_number: 0,
+            dll: None,
+            log_path: String::new(),
+        };
+        assert!(!record.abnormal());
+        assert!(!record.opens_automatically());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn recreer_un_prefixe_refuse_un_dossier_qui_contient_le_jeu() {
+        let root = std::env::temp_dir().join(format!("quark-crash-guard-{}", config::new_id()));
+        let game_dir = root.join("game");
+        // Préfixe mal configuré sur le dossier du jeu : refusé.
+        let game = fake_game(&game_dir, &game_dir);
+        let diagnosis = analyze("wine: failed to initialize\n", true);
+        let proposal = propose_fixes(&game, &settings(), &diagnosis, &[])
+            .into_iter()
+            .find(|p| matches!(p.action, FixAction::RecreatePrefix))
+            .expect("recréation");
+        let mut library = Library::default();
+        library.games.push(game.clone());
+        let (store, store_root) = temp_store("guard");
+        let error = apply_fix_in(&store, &mut library, &game.id, "c9", &proposal, 1).unwrap_err();
+        assert!(error.contains("contient le jeu"), "{error}");
+        assert!(game_dir.join("game.exe").is_file());
+
+        // Un dossier ordinaire sans marqueur Wine est refusé aussi.
+        let plain = root.join("ordinaire");
+        std::fs::create_dir_all(&plain).unwrap();
+        std::fs::write(plain.join("notes.txt"), b"x").unwrap();
+        let mut other = fake_game(&root.join("autre"), &plain);
+        other.id = "autre-jeu".into();
+        library.games.push(other.clone());
+        let error = apply_fix_in(&store, &mut library, &other.id, "c10", &proposal, 2).unwrap_err();
+        assert!(error.contains("préfixe Wine"), "{error}");
+        assert!(plain.join("notes.txt").is_file());
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&store_root);
     }
 }
