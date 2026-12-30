@@ -925,29 +925,32 @@ impl Library {
             };
             let installed = record.install_state == crate::providers::InstallState::Installed
                 && provider_record_installed(&record);
+            let record_path = record
+                .install_path
+                .as_ref()
+                .map(|path| path.display().to_string());
+            let record_exe = record
+                .install_exe
+                .as_ref()
+                .map(|path| path.display().to_string())
+                .unwrap_or_default();
+            let provider_id = format!(
+                "{}:{}",
+                match record.key.provider {
+                    crate::providers::Provider::Steam => "steam",
+                    crate::providers::Provider::Epic => "epic",
+                    crate::providers::Provider::Gog => "gog",
+                    crate::providers::Provider::Itch => "itch",
+                },
+                record.key.product_id
+            );
             let installation = Installation {
-                id: format!(
-                    "{}:{}",
-                    match record.key.provider {
-                        crate::providers::Provider::Steam => "steam",
-                        crate::providers::Provider::Epic => "epic",
-                        crate::providers::Provider::Gog => "gog",
-                        crate::providers::Provider::Itch => "itch",
-                    },
-                    record.key.product_id
-                ),
+                id: provider_id.clone(),
                 provider: Some(record.key.provider),
                 product_id: Some(record.key.product_id.clone()),
                 label: record.title.clone(),
-                path: record
-                    .install_path
-                    .as_ref()
-                    .map(|path| path.display().to_string()),
-                exe: record
-                    .install_exe
-                    .as_ref()
-                    .map(|path| path.display().to_string())
-                    .unwrap_or_default(),
+                path: record_path.clone(),
+                exe: record_exe.clone(),
                 prefix: None,
                 save_path: record
                     .custom_save_paths
@@ -958,6 +961,29 @@ impl Library {
                 installed,
             };
             game.upsert_installation(installation);
+            // Répare les configurations créées avant 4.3 : l'adoption d'un
+            // jeu de boutique ajoutait une édition locale automatique pointant
+            // sur le même exécutable. Elle prenait le relais après une
+            // désinstallation et transformait le jeu en jeu local.
+            if installed {
+                let auto_local_id = format!("local:{}", game.id);
+                let before = game.installations.len();
+                game.installations.retain(|current| {
+                    if current.provider.is_some() || current.id != auto_local_id {
+                        return true;
+                    }
+                    let same_exe = !current.exe.trim().is_empty()
+                        && !record_exe.trim().is_empty()
+                        && current.exe == record_exe;
+                    let same_path = current.path.is_some() && current.path == record_path;
+                    !(same_exe || (current.exe.trim().is_empty() && same_path))
+                });
+                if game.installations.len() != before
+                    && game.active_installation.as_deref() == Some(auto_local_id.as_str())
+                {
+                    game.active_installation = Some(provider_id);
+                }
+            }
             if game.exe.trim().is_empty() && !game.installations.is_empty() {
                 let active = game
                     .active_installation()
@@ -1407,6 +1433,50 @@ mod duplicate_tests {
         assert!(library.merge_game("keep", "absent").is_err());
         assert!(library.merge_game("keep", "keep").is_err());
         assert_eq!(library.games.len(), 1);
+    }
+
+    #[test]
+    fn la_migration_retire_l_edition_locale_factice_d_un_jeu_de_boutique() {
+        let root =
+            std::env::temp_dir().join(format!("quark-test-installations-{}", std::process::id()));
+        let dir = root.join("g1");
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("game.exe");
+        let mut game = Game::new("Jeu GOG", exe.display().to_string());
+        game.id = "g1".to_string();
+        game.normalize_installations();
+        game.active_installation = Some("local:g1".to_string());
+        let mut library = Library {
+            games: vec![game],
+            ..Library::default()
+        };
+        library
+            .provider_library
+            .games
+            .push(crate::providers::ProviderGame {
+                key: crate::providers::ProviderGameKey {
+                    provider: crate::providers::Provider::Gog,
+                    product_id: "g1".to_string(),
+                },
+                title: "Jeu GOG".to_string(),
+                owned: true,
+                install_state: crate::providers::InstallState::Installed,
+                install_path: Some(dir.clone()),
+                install_root: Some(root.clone()),
+                install_exe: Some(exe),
+                quark_game_id: Some("g1".to_string()),
+                ..Default::default()
+            });
+        library.migrate_installations();
+        let game = library.get("g1").expect("jeu conservé");
+        assert_eq!(game.installations.len(), 1);
+        assert_eq!(game.installations[0].id, "gog:g1");
+        assert_eq!(
+            game.installations[0].provider,
+            Some(crate::providers::Provider::Gog)
+        );
+        assert_eq!(game.active_installation.as_deref(), Some("gog:g1"));
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

@@ -4701,14 +4701,10 @@ impl App {
             }
             id
         } else {
-            let mut game = Game::new(
-                record.title.clone(),
-                record
-                    .install_exe
-                    .as_ref()
-                    .map(|path| path.display().to_string())
-                    .unwrap_or_default(),
-            );
+            // L'exécutable vient de l'édition de boutique ci-dessous : partir
+            // d'un exe vide évite une édition locale automatique en double
+            // qui resterait active après la désinstallation de la boutique.
+            let mut game = Game::new(record.title.clone(), String::new());
             game.args = settings.default_args.clone();
             game.proton = settings
                 .default_proton
@@ -4729,7 +4725,7 @@ impl App {
             if let Some(cover) = cover {
                 game.artwork.set(AssetKind::Cover, cover);
             }
-            if let Some(exe) = &record.install_exe {
+            if record.install_exe.is_some() || record.install_path.is_some() {
                 game.upsert_installation(quark::config::Installation {
                     id: format!(
                         "{}:{}",
@@ -4743,7 +4739,11 @@ impl App {
                         .install_path
                         .as_ref()
                         .map(|path| path.display().to_string()),
-                    exe: exe.display().to_string(),
+                    exe: record
+                        .install_exe
+                        .as_ref()
+                        .map(|path| path.display().to_string())
+                        .unwrap_or_default(),
                     installed: true,
                     ..Default::default()
                 });
