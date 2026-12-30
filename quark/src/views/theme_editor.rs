@@ -92,7 +92,9 @@ impl ThemeEditorState {
             editing: editing.map(|custom| custom.id.clone()),
             base,
             label,
-            author: editing.map(|custom| custom.author.clone()).unwrap_or_default(),
+            author: editing
+                .map(|custom| custom.author.clone())
+                .unwrap_or_default(),
             license: editing
                 .map(|custom| custom.license.clone())
                 .unwrap_or_default(),

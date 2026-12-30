@@ -2,10 +2,12 @@
 //! d'alerte et entretien), détail par jeu, suggestions, archives et doublons.
 
 use super::settings::{
-    CPB, CARD_GAP, CPX, SMALL_BTN_H, button_w, card_bg, card_header, card_visible, flow_layout,
+    CARD_GAP, CPB, CPX, SMALL_BTN_H, button_w, card_bg, card_header, card_visible, flow_layout,
     header_h, inner_w, no_card_hit, search_key, subcard,
 };
-use crate::app::{App, ConfirmAction, ConfirmState, PickPurpose, PickTarget, SettingsTab, date_label};
+use crate::app::{
+    App, ConfirmAction, ConfirmState, PickPurpose, PickTarget, SettingsTab, date_label,
+};
 use crate::gfx::{Color, Rect};
 use crate::i18n::{tf, tr};
 use crate::icons::Icon;
@@ -24,11 +26,7 @@ fn storage_overview_body_h(ui: &Ui, app: &App, w: f32) -> f32 {
         return 34.0;
     }
     if let Some(error) = &app.storage_error {
-        let lines = ui
-            .text
-            .wrap(error, iw, 12.5, Weight::Regular)
-            .len()
-            .max(1) as f32;
+        let lines = ui.text.wrap(error, iw, 12.5, Weight::Regular).len().max(1) as f32;
         return lines * 17.0;
     }
     if let Some(report) = &app.storage {
@@ -49,13 +47,7 @@ fn storage_overview_body_h(ui: &Ui, app: &App, w: f32) -> f32 {
     26.0
 }
 
-fn draw_storage_overview_body(
-    ui: &mut Ui,
-    app: &App,
-    x: f32,
-    ry: &mut f32,
-    w: f32,
-) -> Option<i64> {
+fn draw_storage_overview_body(ui: &mut Ui, app: &App, x: f32, ry: &mut f32, w: f32) -> Option<i64> {
     let theme = ui.theme.clone();
     let iw = inner_w(w);
     let mut threshold_delta: Option<i64> = None;
@@ -543,12 +535,7 @@ fn card_storage(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 {
     let analyze_label = tr("settings.analyze");
     let analyze_w = button_w(ui, analyze_label, ButtonStyle::Light, None);
     let refresh_w = button_w(ui, refresh_label, ButtonStyle::Secondary, None);
-    let analyze_rect = Rect::new(
-        x + w - CPX - analyze_w,
-        y + 10.0,
-        analyze_w,
-        SMALL_BTN_H,
-    );
+    let analyze_rect = Rect::new(x + w - CPX - analyze_w, y + 10.0, analyze_w, SMALL_BTN_H);
     let refresh_rect = Rect::new(
         analyze_rect.x - 8.0 - refresh_w,
         y + 10.0,
@@ -1322,12 +1309,7 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
     let show_suggestions = show("suggestions");
     let show_archives = show("archives");
     let show_duplicates = show("duplicates");
-    if !show_storage
-        && !show_games
-        && !show_suggestions
-        && !show_archives
-        && !show_duplicates
-    {
+    if !show_storage && !show_games && !show_suggestions && !show_archives && !show_duplicates {
         no_card_hit(ui, area);
         return;
     }
