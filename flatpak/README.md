@@ -12,7 +12,7 @@ soumise**. La soumission reste à faire par le mainteneur.
   compilé depuis les sources du dépôt, sans archive).
 - `flathub.json` : architectures publiées (`x86_64` seulement pour l'instant).
 - `io.github.matheotaku4.quark.metainfo.xml` : fiche du magasin (description,
-  captures anglaises, notes de version 4.0.1).
+  captures anglaises, notes de version 4.2.0).
 - `io.github.matheotaku4.quark.desktop` et `assets/quark.png` : lanceur et icône
   installés par la recette.
 - `io.github.matheotaku4.quark.bundle.yml` : manifeste du bundle GitHub

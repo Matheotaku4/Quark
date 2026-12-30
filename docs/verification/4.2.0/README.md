@@ -89,6 +89,11 @@ de `views/settings.rs`, fusion des cartes Disque redondantes.
   (`50c4da8`) : commit de la 4.2.0 qui contient les correctifs d'audit ;
   `cargo-sources.json` inchangé (dépendances inchangées) et
   `tools/check-flatpak.sh` vert.
+- Les commits `8a7ced4` (sommes AUR) et `50c4da8` (épinglage Flatpak) sont
+  postérieurs au tag `v4.2.0` : le tag porte encore les sommes AUR 4.1.0 et
+  l'épinglage Flatpak `7d1aabc`. Les binaires publiés sont bien construits
+  depuis `f14ebf3` ; les recettes à jour sont sur `main` (tag non déplacé,
+  les assets publiés étant liés à `f14ebf3`).
 
 ## Limites et risques restants
 
