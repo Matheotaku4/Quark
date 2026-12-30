@@ -1802,7 +1802,15 @@ pub fn sync_provider(
             }
             let owned = epic_bridge::sync_owned(now)?;
             if owned.is_empty() && has_provider_cache(existing, Provider::Epic) {
-                return Ok(existing.to_vec());
+                // Une bibliothèque vide après filtrage ne doit pas ressusciter
+                // les paquets Unreal/Fab déjà en cache.
+                return Ok(existing
+                    .iter()
+                    .filter(|game| {
+                        !epic_bridge::is_unreal_asset_package(&game.key.product_id, &game.title)
+                    })
+                    .cloned()
+                    .collect());
             }
             let legacy: Vec<epic_bridge::LegacyInstall> = existing
                 .iter()
@@ -1884,9 +1892,15 @@ pub fn merge_provider_sync(
             next.push(game);
         }
     }
-    for game in own_current {
-        if seen.insert(game.key.clone()) {
-            next.push(game);
+    // Pour Epic, la liste fraîchement synchronisée fait foi : une fiche
+    // absente (paquet Unreal/Fab filtré par le catalogue, jeu retiré du
+    // compte) ne doit pas revenir depuis l'ancien cache. Les autres boutiques
+    // gardent leurs fiches connues quand la réponse en omet.
+    if provider != Provider::Epic {
+        for game in own_current {
+            if seen.insert(game.key.clone()) {
+                next.push(game);
+            }
         }
     }
     next
@@ -2177,6 +2191,22 @@ mod tests {
             .expect("jeu GOG");
         assert_eq!(gog.quark_game_id.as_deref(), Some("quark-1"));
         assert_eq!(gog.custom_save_paths, vec![PathBuf::from("/saves/gog")]);
+    }
+
+    #[test]
+    fn une_synchro_epic_ne_ressuscite_pas_les_fiches_filtrees() {
+        let kept = game(Provider::Epic, "RealGame", "Real Game");
+        // Titre générique d'un asset Fab : seul le catalogue permet de le
+        // reconnaître, la fiche en cache ne porte plus cette information.
+        let stale_fab = game(Provider::Epic, "UltraDynamicSky", "Ultra Dynamic Sky");
+        let stale_engine = game(Provider::Epic, "UE_5.4", "Unreal Engine 5.4");
+        let merged = merge_provider_sync(
+            Provider::Epic,
+            &[kept.clone(), stale_fab, stale_engine],
+            vec![kept.clone()],
+        );
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].key, kept.key);
     }
 
     #[test]

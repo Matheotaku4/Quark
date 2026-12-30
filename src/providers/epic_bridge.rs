@@ -206,6 +206,34 @@ fn compact_name(value: &str) -> String {
         .collect()
 }
 
+/// Découpe un nom d'application ou un titre en mots : ponctuation, espaces
+/// et changements de casse (`SomeFabPlugin` → `some`, `fab`, `plugin`).
+/// Contrairement à [`compact_name`], un mot entier reste distinct de ses
+/// voisins : `Fable` ne contient pas le mot `fab`.
+fn name_tokens(value: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    let mut previous_lower_or_digit = false;
+    for ch in value.chars() {
+        if !ch.is_ascii_alphanumeric() {
+            if !current.is_empty() {
+                tokens.push(std::mem::take(&mut current));
+            }
+            previous_lower_or_digit = false;
+            continue;
+        }
+        if ch.is_ascii_uppercase() && previous_lower_or_digit && !current.is_empty() {
+            tokens.push(std::mem::take(&mut current));
+        }
+        previous_lower_or_digit = ch.is_ascii_lowercase() || ch.is_ascii_digit();
+        current.push(ch.to_ascii_lowercase());
+    }
+    if !current.is_empty() {
+        tokens.push(current);
+    }
+    tokens
+}
+
 fn is_unreal_asset_name(name: &str) -> bool {
     let compact = compact_name(name);
     if compact.is_empty() {
@@ -225,16 +253,26 @@ fn is_unreal_asset_name(name: &str) -> bool {
         "enginecontent",
         "unrealengine",
         "unrealmarketplace",
+        "unrealeditor",
         "valleyoftheancient",
         "electricdreams",
         "quixelbridge",
         "megascans",
         "twinmotion",
         "realitycapture",
+        "realityscan",
+        "fabplugin",
+        "fabasset",
+        "fabcontent",
         "firstpersontemplate",
         "thirdpersontemplate",
     ];
     if MARKERS.iter().any(|marker| compact.contains(marker)) {
+        return true;
+    }
+    // Le mot entier « Fab » (plateforme d'assets d'Epic) : « Fab », « Fab
+    // Plugin », « SomeFabContent ». Un titre comme « Fable » n'est pas touché.
+    if name_tokens(name).iter().any(|token| token == "fab") {
         return true;
     }
     // Lyra est publié par versions : Lyra_5.0, Lyra_5.1, Lyra_5.2…
@@ -280,6 +318,46 @@ pub fn is_unreal_asset_package(product_id: &str, title: &str) -> bool {
     is_unreal_asset_name(product_id) || is_unreal_asset_name(title)
 }
 
+/// Vrai si le namespace Epic appartient à Unreal Engine ou à Fab.
+fn is_unreal_namespace(namespace: &str) -> bool {
+    let lower = namespace.trim().to_ascii_lowercase();
+    !lower.is_empty()
+        && (lower == "ue"
+            || lower.starts_with("ue-")
+            || lower == "fab"
+            || lower.starts_with("fab-")
+            || lower.starts_with("fab_")
+            || lower.contains("unreal")
+            || lower == "89efe5924d3d467c839449ab6ab52e7f")
+}
+
+/// Chemins de catégories d'une fiche Epic. Les catégories sont normalement
+/// des objets `{ "path": "…" }`, parfois de simples chaînes.
+fn catalog_categories(metadata: &serde_json::Value) -> Vec<&str> {
+    let Some(categories) = metadata
+        .get("categories")
+        .and_then(|value| value.as_array())
+    else {
+        return Vec::new();
+    };
+    categories
+        .iter()
+        .filter_map(|category| {
+            category
+                .as_str()
+                .or_else(|| category.get("path").and_then(|path| path.as_str()))
+                .or_else(|| category.get("name").and_then(|name| name.as_str()))
+        })
+        .collect()
+}
+
+/// Vrai si un chemin de catégorie désigne la catégorie `games` (par exemple
+/// `games` ou `/games/action`).
+fn is_game_category(path: &str) -> bool {
+    path.split(['/', '\\'])
+        .any(|segment| segment.trim().eq_ignore_ascii_case("games"))
+}
+
 /// Filtre les entrées du catalogue Epic : namespace `ue` (Fab/Unreal
 /// Marketplace), catégories sans `games` (plugins, assets, logiciels) et noms
 /// connus de paquets Unreal.
@@ -287,31 +365,11 @@ fn is_unreal_catalog_game(game: &epicdl::Game) -> bool {
     if is_unreal_asset_package(&game.app_name, &game.app_title) {
         return true;
     }
-    if game.namespace().is_some_and(|namespace| {
-        let lower = namespace.to_ascii_lowercase();
-        lower == "ue"
-            || lower == "fab"
-            || lower.starts_with("ue-")
-            || lower.contains("unreal")
-            || lower == "89efe5924d3d467c839449ab6ab52e7f"
-    }) {
+    if game.namespace().is_some_and(is_unreal_namespace) {
         return true;
     }
-    if let Some(categories) = game
-        .metadata
-        .get("categories")
-        .and_then(|value| value.as_array())
-        && !categories.is_empty()
-    {
-        let paths: Vec<&str> = categories
-            .iter()
-            .filter_map(|category| category.get("path").and_then(|path| path.as_str()))
-            .collect();
-        if !paths.is_empty() && !paths.iter().any(|path| path.eq_ignore_ascii_case("games")) {
-            return true;
-        }
-    }
-    false
+    let paths = catalog_categories(&game.metadata);
+    !paths.is_empty() && !paths.iter().any(|path| is_game_category(path))
 }
 
 fn convert_catalog_game(
@@ -1196,6 +1254,12 @@ mod tests {
             ("ModernArchitecturePack", "Modern Architecture Vol. 2"),
             ("QuixelMegascansOffice", "Quixel Megascans Office Furniture"),
             ("UE_5.4", "Unreal Engine 5.4"),
+            ("Fab", "Fab"),
+            ("FabPlugin", "Fab Plugin"),
+            ("SomeFabContent", "Some Fab Content"),
+            ("FabAsset_123", "Fab Asset 123"),
+            ("RealityScan", "RealityScan"),
+            ("UE5", "UE5 Editor"),
         ] {
             assert!(
                 is_unreal_asset_package(app, title),
@@ -1208,6 +1272,10 @@ mod tests {
             ("Satisfactory", "Satisfactory"),
             ("AlanWake2", "Alan Wake 2"),
             ("Fable", "Fable"),
+            ("Fabulous", "Fabulous"),
+            // « Unreal » seul est un vrai jeu d'Epic, pas un paquet du moteur.
+            ("Unreal", "Unreal"),
+            ("UnrealTournament", "Unreal Tournament"),
         ] {
             assert!(
                 !is_unreal_asset_package(app, title),
@@ -1244,6 +1312,17 @@ mod tests {
         fab_asset.app_name = "SomeTool".to_string();
         fab_asset.app_title = "Some Tool".to_string();
         assert!(is_unreal_catalog_game(&fab_asset));
+        // Namespaces Fab avec suffixe : ils désignent aussi des assets.
+        let mut fab_prefixed = epicdl::Game {
+            app_name: "GenericPack".to_string(),
+            app_title: "Generic Pack".to_string(),
+            metadata: json!({"namespace": "fab-production"}),
+            ..Default::default()
+        };
+        assert!(is_unreal_catalog_game(&fab_prefixed));
+        // Catégorie d'asset sans `games` : exclue.
+        fab_prefixed.metadata = json!({"namespace": "other-ns", "categories": ["plugins"]});
+        assert!(is_unreal_catalog_game(&fab_prefixed));
         let game = epicdl::Game {
             app_name: "RealGame".to_string(),
             app_title: "Real Game".to_string(),
@@ -1254,6 +1333,25 @@ mod tests {
             ..Default::default()
         };
         assert!(!is_unreal_catalog_game(&game));
+        // Chemin de catégorie imbriqué : reste un jeu.
+        let nested = epicdl::Game {
+            app_name: "NestedGame".to_string(),
+            app_title: "Nested Game".to_string(),
+            metadata: json!({"namespace": "real-ns", "categories": [{"path": "/games/action"}]}),
+            ..Default::default()
+        };
+        assert!(!is_unreal_catalog_game(&nested));
+        // Un éditeur dont le nom commence par « fab » n'est pas Fab.
+        let fabraz = epicdl::Game {
+            app_name: "FabrazGame".to_string(),
+            app_title: "Fabraz Game".to_string(),
+            metadata: json!({
+                "namespace": "fabraz",
+                "categories": [{"path": "games"}]
+            }),
+            ..Default::default()
+        };
+        assert!(!is_unreal_catalog_game(&fabraz));
     }
 
     #[test]
