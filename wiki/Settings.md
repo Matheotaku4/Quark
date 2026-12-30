@@ -57,7 +57,7 @@ that match the current default are marked **Hérité**.
 - **Store installation folder**: parent proposed for Epic/GOG. Empty = `~/Games`.
 - **Arguments**: default arguments passed after the executable.
 - **Proton runtime**: preferred runtime; **Automatic** lets Quark choose.
-- **Anti-cheat**: BattlEye and EasyAntiCheat, two independent options.
+- **Anti-cheat**: BattlEye and EasyAntiCheat, two independent checkboxes; each shows the detected runtime path (Steam, Heroic or Lutris) or **not detected**.
 - **Launch options**: GameMode, MangoHud, gamescope, PRIME, wrapper,
   pre-launch script, PROTON_LOG, umu.
 - **Environment variables**: format `NAME=value`. A new game receives a copy of

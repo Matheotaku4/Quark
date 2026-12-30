@@ -13,8 +13,9 @@ two independent checkboxes with the detected path.
   while a text field has keyboard focus. It is disabled outside text fields and
   disabled then re-enabled when focus moves to another field.
 - Outside a text field, key presses from the XKB keymap reach the interface
-  again: `/`, `Ctrl+F` and `Ctrl+K` work as before, and typing in a focused
-  field no longer depends on the compositor echoing characters back.
+  again, so `/`, `Ctrl+F` and `Ctrl+K` and typing in search bars work as
+  before. Inside a focused field, the text-input protocol keeps handling
+  printable keys, so IME composition and composed input keep working.
 - Regression tests cover the focus rule and typing in the library and settings
   search fields (click, key press and text event).
 

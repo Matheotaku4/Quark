@@ -11,8 +11,8 @@ Environnement : conteneur Linux x86_64 (Ubuntu 24.04), Rust 1.101.0 ; ni
 `flatpak-builder-lint` n'étaient installés. Aucun serveur X ou Wayland, ni
 `xvfb` ni `xdotool` : aucune session graphique réelle n'a pu être lancée.
 
-État : modifications de code et de documentation prêtes pour l'audit ; la
-publication reste à faire.
+État : corrections d'audit appliquées et contrôles locaux verts ; épinglage
+Flatpak après audit et publication restent à faire.
 
 ## Changements couverts
 
@@ -23,8 +23,12 @@ publication reste à faire.
   clavier XKB produire `InputEvent::Text` hors champ (raccourcis `/`, `Ctrl+F`,
   `Ctrl+K` et saisie des recherches). Au changement de champ, le protocole
   reçoit `disable` puis `enable` (`ime_focus` mémorise le champ actif) ; il
-  est désactivé quand aucun champ n'a le focus. Tests :
-  `l_ime_n_est_actif_que_pour_un_champ_focalise` (règle de focus) et
+  est désactivé quand aucun champ n'a le focus (`ime_plan` / `ImePlan`).
+  `pump` appelle `update_ime(ui)` avant `drain_wayland()` pour que la première
+  touche après la fermeture d'un champ ne soit pas supprimée par l'ancien
+  `ime_enabled`. Tests : `l_ime_n_est_actif_que_pour_un_champ_focalise`,
+  `l_ime_change_d_etat_aux_bonnes_transitions` (transitions
+  enable/disable/switch) et
   `les_recherches_de_la_bibliotheque_et_des_reglages_recoivent_la_saisie`
   (`quark/src/app.rs` : clic sur `lib.search`, événement touche + texte,
   filtrage sur `alpha`, puis `settings.search` avec `theme`).
@@ -35,9 +39,14 @@ publication reste à faire.
   Heroic (`~/.config/heroic/tools/runtimes`, Flatpak, Snap,
   `XDG_CONFIG_HOME`) et Lutris (`~/.local/share/lutris/runtime`, Flatpak,
   `XDG_DATA_HOME`) via `extra_anticheat_roots`, `detect_anticheat_dir` et
-  `append_anticheat_runtimes`. `is_anticheat_name` reconnaît aussi
-  `battle_eye`, `easy_anticheat` et `eacruntime`. Les doublons de dossier
-  canonique sont écartés (`push_runtime_unique`).
+  `append_anticheat_runtimes`. Une table canonique unique
+  (`anticheat_family`, normalisation casse/`_`/`-`/espaces) reconnaît
+  `BattlEye_Runtime`, `battle_eye`, `battleye_runtime`,
+  `EasyAntiCheat_Runtime`, `easy_anticheat`, `eac_runtime`, `eacruntime` ;
+  `is_anticheat_name`, `anticheat_runtime` et `anticheat_env_name` s'appuient
+  dessus, donc les alias fonctionnent aussi au lancement et dans l'interface.
+  Les doublons de dossier canonique sont écartés (`push_runtime_unique`) et
+  `runtime_from_dir` partage la lecture script/version avec `detect_in`.
   `AnticheatMode::Both` inclut le motif `eac_runt` (dossier Heroic
   `eac_runtime`). `resolve_with` déduplique les variables par nom
   (`PROTON_EAC_RUNTIME`, `PROTON_BATTLEYE_RUNTIME`) quand plusieurs motifs ou
@@ -45,37 +54,69 @@ publication reste à faire.
   mentionne Steam, Heroic et Lutris dans l'erreur. Test :
   `reconnait_les_runtimes_anti_triche_de_heroic_et_des_bibliotheques_secondaires`
   (BattlEye dans une racine Steam, EAC dans une bibliothèque secondaire,
-  `eac_runtime` et `battleye_runtime` dans un dossier Heroic ; résolution
-  `Both` avec une seule variable par anti-triche, puis repli sur Heroic sans
-  runtime EAC Steam).
+  `eac_runtime` et `battleye_runtime` dans un dossier Heroic, alias
+  `battle_eye`/`eacruntime` ; 4 runtimes uniques malgré la bibliothèque Steam
+  vue deux fois, résolution `Both` avec une seule variable par anti-triche,
+  repli sur Heroic sans runtime EAC Steam, puis résolution par les alias).
 - **Réglages de jeu** (`quark/src/views/game_settings.rs`,
   `quark/src/views/settings.rs`) : la liste déroulante anti-triche est
   remplacée par deux cases indépendantes `gs.anticheat.battleye` et
   `gs.anticheat.eac`, avec état détecté (`gs.anticheatFound`, chemin du
-  runtime) ou non détecté (`gs.anticheatMissing`), hauteur dédiée
-  `ANTICHEAT_FIELD_H` et recherche mise à jour
-  (`compat_anticheat_haystack`). Les runtimes `RuntimeKind::AntiCheat` sont
-  exclus des sélecteurs Proton du jeu et des réglages par défaut. Deux clés
-  ajoutées dans les six langues (1769 clés identiques, triées) :
+  runtime) ou non détecté (`gs.anticheatMissing`), hauteur et marges dédiées
+  (`ANTICHEAT_FIELD_H`, `ANTICHEAT_ROW_H`, `ANTICHEAT_LABEL_X`,
+  `ANTICHEAT_STATUS_X`…). `anticheat_found` passe par l'API canonique
+  `proton::anticheat_runtime` ; `compat_anticheat_haystack` couvre les deux
+  libellés, les statuts et les noms/chemins des runtimes anti-triche. Les
+  runtimes `RuntimeKind::AntiCheat` sont exclus des sélecteurs Proton du jeu
+  et des réglages par défaut. Test :
+  `les_deux_anti_triche_sont_cherches_et_affiches_independamment` (alias
+  `battle_eye`/`eacruntime`, recherche, absence de EAC et absence totale).
+  Deux clés ajoutées dans les six langues (1769 clés identiques, triées) :
   `gs.anticheatFound`, `gs.anticheatMissing`.
 - **Version et documentation** : `Cargo.toml`, `Cargo.lock`, `quark/Cargo.toml`,
   `quark/Cargo.lock`, `README.md`, `quark/README.md`, `site/index.html`,
   `packaging/aur/quark-bin/PKGBUILD`, `.SRCINFO`, métadonnées Flatpak (entrée
   4.3.1 ajoutée, historique 4.3.0 conservé), `CHANGELOG.md`,
-  `docs/release-notes.md`, `wiki/Home.md`.
+  `docs/release-notes.md`, `wiki/Home.md`, et pages wiki mises à jour pour les
+  deux cases indépendantes et la détection Steam/Heroic/Lutris
+  (`Proton-Wine-and-Launch-Options.md`, `Troubleshooting.md`,
+  `Getting-Started.md`, `Settings.md`).
 
 ## Contrôles locaux exécutés
 
 | Commande | Résultat |
 | --- | --- |
-| `./tools/ci-rust-checks.sh` | vert : fmt, Clippy `-D warnings`, 789 tests cœur passés et 5 ignorés (794), + 2 `critical_flows` et 6 `gog_cloud_e2e`, 249 tests natifs passés et 1 ignoré (HLS réseau réel) |
+| `./tools/ci-rust-checks.sh` (avant et après les correctifs d'audit) | vert : fmt, Clippy `-D warnings`, 789 tests cœur passés et 5 ignorés (794), + 2 `critical_flows` et 6 `gog_cloud_e2e`, 251 tests natifs passés et 1 ignoré (HLS réseau réel) après audit |
 | `./tools/check-version.sh` | `Version alignée : 4.3.1` |
-| `./tools/check-flatpak.sh` | vert après épinglage de la recette Flatpak sur `94e1589` (commit de préparation 4.3.1) : manifeste, sources Cargo, metainfo, desktop et icône cohérents ; valideurs externes absents, signalés |
+| `./tools/check-flatpak.sh` | vert avant audit (épinglage `94e1589`) ; à relancer après réépinglage sur le commit des correctifs d'audit |
 | Clés des six langues | 1769 clés identiques, tri ASCII, JSON valide |
 
 ## Audit
 
-Audit indépendant unique `freebuff-auditor` à exécuter avant la publication.
+Un audit indépendant unique `freebuff-auditor` a été exécuté avant la
+publication. Scores : SPEC 6/10, DESIGN 5/10, CORRECTNESS 5/10, QUALITY 5/10.
+Points corrigés ensuite :
+
+- **Alias anti-triche incohérents** : `is_anticheat_name` reconnaissait
+  `battle_eye`, `easy_anticheat` et `eacruntime`, mais `anticheat_runtime`,
+  `AnticheatMode::keywords` et l'interface ne cherchaient que `battleye`,
+  `easyanticheat` et `eac_runt`. Une table canonique unique
+  (`anticheat_family`) sert désormais à la détection, à la résolution
+  (`anticheat_runtime`, `anticheat_env_name`) et à l'interface ; les alias
+  sont résolus et testés.
+- **Ordre de `pump` en Wayland** : `drain_wayland` traduisait une touche avec
+  l'ancien `ime_enabled` avant `update_ime`. `pump` synchronise maintenant le
+  text-input avant de drainer ; les transitions sont isolées dans `ime_plan`
+  et testées.
+- **Documentation** : pages wiki restées sur l'ancien choix unique et les
+  runtimes exclusivement Steam corrigées ; phrase inexacte des notes de
+  version sur la saisie dans un champ focalisé remplacée par une description
+  conforme au comportement (le text-input garde la saisie des caractères dans
+  un champ focalisé).
+- **Qualité et tests** : `runtime_from_dir` partage la lecture
+  script/version entre `detect_in` et `detect_anticheat_dir` ; constantes de
+  mise en page anti-triche nommées ; test anti-triche complété (nombre exact
+  de runtimes uniques, alias) ; test d'interface des deux cases ajouté.
 
 ## Publication
 
@@ -96,5 +137,6 @@ jour de cette fiche.
 - Les valideurs Flatpak externes (`desktop-file-validate`, `appstreamcli`,
   `flatpak-builder-lint`) et `flatpak` sont absents de ce conteneur ; le
   workflow CI `flatpak` et le workflow `release` couvrent ces contrôles.
-- Paquet AUR : sommes et `.SRCINFO` mis à jour après la publication depuis
-  les assets GitHub ; aucun envoi au dépôt AUR n'est fait ici.
+- Paquet AUR : sommes, `.SRCINFO` et README (`packaging/aur/quark-bin/README.md`)
+  mis à jour après la publication depuis les assets GitHub ; aucun envoi au
+  dépôt AUR n'est fait ici.

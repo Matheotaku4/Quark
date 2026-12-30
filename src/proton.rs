@@ -62,7 +62,7 @@ impl ProtonRuntime {
 /// officiel de Proton pour ces dossiers, qui ne contiennent pas de script
 /// `proton` et ne peuvent donc pas être lancés directement.
 pub fn anticheat_env_name(keyword: &str) -> &'static str {
-    if keyword.contains("battleye") {
+    if anticheat_family(keyword) == Some("battleye") {
         "PROTON_BATTLEYE_RUNTIME"
     } else {
         "PROTON_EAC_RUNTIME"
@@ -88,25 +88,52 @@ pub fn steam_root() -> Option<PathBuf> {
         .find(|p| p.join("steamapps").is_dir() || p.join("compatibilitytools.d").is_dir())
 }
 
-/// Vrai pour un dossier de runtime anti-triche installé par Steam
-/// (« BattlEye_Runtime », « BattlEye AntiCheat Runtime »,
-/// « Proton EasyAntiCheat Runtime », « EasyAntiCheat_Runtime »…).
-fn is_anticheat_name(lower: &str) -> bool {
-    lower.contains("battleye")
-        || lower.contains("battle_eye")
-        || lower.contains("easyanticheat")
-        || lower.contains("easy_anticheat")
-        || lower.contains("eac_runt")
-        || lower.contains("eacruntime")
+/// Famille canonique d'un runtime anti-triche d'après son nom (casse, `_`,
+/// `-` et espaces ignorés) : `battleye` ou `easyanticheat`. C'est la seule
+/// table de correspondance : détection, résolution et interface s'en servent.
+fn anticheat_family(name: &str) -> Option<&'static str> {
+    let norm: String = name
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    if norm.contains("battleye") || norm.contains("battleeye") {
+        Some("battleye")
+    } else if norm.contains("easyanticheat")
+        || norm.contains("eacruntime")
+        || norm.contains("eacrunt")
+    {
+        Some("easyanticheat")
+    } else {
+        None
+    }
 }
 
-/// Runtime anti-triche correspondant à un motif (`battleye`, `easyanticheat`…).
+/// Vrai pour un dossier de runtime anti-triche installé par Steam, Heroic ou
+/// Lutris (« BattlEye_Runtime », « battle_eye », « Proton EasyAntiCheat
+/// Runtime », « eac_runtime », « eacruntime »…).
+fn is_anticheat_name(name: &str) -> bool {
+    anticheat_family(name).is_some()
+}
+
+/// Runtime anti-triche correspondant à un motif (`battleye`, `easyanticheat`,
+/// `eac_runt`…), quels que soient les alias du nom du dossier.
 pub fn anticheat_runtime<'a>(
     runtimes: &'a [ProtonRuntime],
     keyword: &str,
 ) -> Option<&'a ProtonRuntime> {
+    let family = anticheat_family(keyword);
     runtimes.iter().find(|runtime| {
-        runtime.kind == RuntimeKind::AntiCheat && runtime.name.to_lowercase().contains(keyword)
+        if runtime.kind != RuntimeKind::AntiCheat {
+            return false;
+        }
+        match family {
+            Some(wanted) => anticheat_family(&runtime.name) == Some(wanted),
+            None => runtime
+                .name
+                .to_lowercase()
+                .contains(&keyword.to_lowercase()),
+        }
     })
 }
 
@@ -164,24 +191,10 @@ fn detect_anticheat_dir(base: &Path, root: &Path) -> Vec<ProtonRuntime> {
         let Some(name) = dir.file_name().map(|n| n.to_string_lossy().to_string()) else {
             continue;
         };
-        if !is_anticheat_name(&name.to_lowercase()) {
+        if !is_anticheat_name(&name) {
             continue;
         }
-        let script = dir.join("proton");
-        let has_proton_script = script.is_file();
-        let version = std::fs::read_to_string(dir.join("version"))
-            .ok()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty());
-        out.push(ProtonRuntime {
-            key: name.clone(),
-            name,
-            version,
-            path: if has_proton_script { script } else { dir },
-            steam_root: root.to_path_buf(),
-            kind: RuntimeKind::AntiCheat,
-            has_proton_script,
-        });
+        out.push(runtime_from_dir(&dir, name, root, RuntimeKind::AntiCheat));
     }
     out
 }
@@ -235,6 +248,28 @@ fn append_anticheat_runtimes(
     }
 }
 
+fn runtime_from_dir(dir: &Path, name: String, root: &Path, kind: RuntimeKind) -> ProtonRuntime {
+    let script = dir.join("proton");
+    let has_proton_script = script.is_file();
+    let version = std::fs::read_to_string(dir.join("version"))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    ProtonRuntime {
+        key: name.clone(),
+        name,
+        version,
+        path: if has_proton_script {
+            script
+        } else {
+            dir.to_path_buf()
+        },
+        steam_root: root.to_path_buf(),
+        kind,
+        has_proton_script,
+    }
+}
+
 /// Runtimes trouvés dans une racine Steam donnée.
 ///
 /// Les runtimes anti-triche que Steam installe à côté des Proton
@@ -262,35 +297,19 @@ pub fn detect_in(root: &Path) -> Vec<ProtonRuntime> {
             // Un Proton expose un script `proton` ; un runtime anti-triche est
             // reconnu à son nom, même sans script (c'est le cas des dossiers
             // « BattlEye_Runtime » / « EasyAntiCheat_Runtime » de Steam).
-            let script = dir.join("proton");
-            let has_proton_script = script.is_file();
+            let has_proton_script = dir.join("proton").is_file();
             if !has_proton_script && !anticheat {
                 continue;
             }
             if !lower.contains("proton") && !anticheat {
                 continue;
             }
-            let version = std::fs::read_to_string(dir.join("version"))
-                .ok()
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty());
-            out.push(ProtonRuntime {
-                key: name.clone(),
-                name,
-                version,
-                path: if has_proton_script {
-                    script
-                } else {
-                    dir.clone()
-                },
-                steam_root: root.to_path_buf(),
-                kind: if anticheat {
-                    RuntimeKind::AntiCheat
-                } else {
-                    RuntimeKind::Proton
-                },
-                has_proton_script,
-            });
+            let kind = if anticheat {
+                RuntimeKind::AntiCheat
+            } else {
+                RuntimeKind::Proton
+            };
+            out.push(runtime_from_dir(&dir, name, root, kind));
         }
     }
     out
@@ -1104,7 +1123,7 @@ fn resolve_with_extra(
     let mut anticheat_env: Vec<(String, String)> = Vec::new();
     let mut missing: Vec<&'static str> = Vec::new();
     for keyword in game.anticheat.keywords() {
-        let label = if keyword.contains("battleye") {
+        let label = if anticheat_family(keyword) == Some("battleye") {
             "BattlEye"
         } else {
             "EasyAntiCheat"
@@ -2094,6 +2113,9 @@ mod tests {
                 && names.contains(&"battleye_runtime"),
             "{names:?}"
         );
+        // La bibliothèque Steam principale est vue à la fois par la racine et
+        // par `libraries` : le même dossier n'est gardé qu'une fois.
+        assert_eq!(anti.len(), 4, "{names:?}");
         assert!(anti.iter().all(|r| r.kind == RuntimeKind::AntiCheat));
 
         // Un jeu qui coche les deux trouve les runtimes Steam, y compris dans
@@ -2149,7 +2171,7 @@ mod tests {
         // le relais pour l'option « les deux », comme dans Heroic.
         let mut heroic_only = Vec::new();
         append_anticheat_runtimes(&mut heroic_only, &[], &[], std::slice::from_ref(&heroic));
-        let mut runtimes = vec![proton];
+        let mut runtimes = vec![proton.clone()];
         runtimes.extend(heroic_only);
         let resolu = resolve(&game, &Settings::default(), &runtimes).unwrap();
         let eac = resolu
@@ -2159,6 +2181,37 @@ mod tests {
             .find(|(key, _)| key == "PROTON_EAC_RUNTIME")
             .map(|(_, value)| value.clone());
         assert_eq!(eac, Some(heroic.join("eac_runtime").display().to_string()));
+
+        // Les alias de noms (battle_eye, eacruntime) sont résolus par la même
+        // table que les noms Steam/Heroic.
+        let aliases = base.join("alias-runtimes");
+        std::fs::create_dir_all(aliases.join("battle_eye")).unwrap();
+        std::fs::create_dir_all(aliases.join("eacruntime")).unwrap();
+        let mut alias_runtimes = Vec::new();
+        append_anticheat_runtimes(
+            &mut alias_runtimes,
+            &[],
+            &[],
+            std::slice::from_ref(&aliases),
+        );
+        assert_eq!(alias_runtimes.len(), 2, "{alias_runtimes:?}");
+        let mut runtimes = vec![proton];
+        runtimes.extend(alias_runtimes);
+        let resolu = resolve(&game, &Settings::default(), &runtimes).unwrap();
+        let env = &resolu.spec.env;
+        let valeur = |name: &str| {
+            env.iter()
+                .find(|(key, _)| key == name)
+                .map(|(_, value)| value.clone())
+        };
+        assert_eq!(
+            valeur("PROTON_BATTLEYE_RUNTIME"),
+            Some(aliases.join("battle_eye").display().to_string())
+        );
+        assert_eq!(
+            valeur("PROTON_EAC_RUNTIME"),
+            Some(aliases.join("eacruntime").display().to_string())
+        );
         let _ = std::fs::remove_dir_all(&base);
     }
 

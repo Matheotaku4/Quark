@@ -44,7 +44,8 @@ automatic choice with a warning.
 Quark does **not** list the Proton builds that Steam keeps for itself, builds
 placed in `compatibilitytools.d/`, or Flatpak and Snap runtimes. Install a build
 from the Proton manager and use it for your games. BattlEye and EasyAntiCheat
-runtimes are still detected separately, because they are not complete Proton
+runtimes are still detected separately in every Steam library and in the
+Heroic and Lutris runtime folders, because they are not complete Proton
 builds: Quark passes their folder to Proton through the anti-cheat variables.
 
 Valve does not publish standalone binaries for Proton and Proton Experimental.
@@ -103,8 +104,9 @@ Open the game page, then **Game settings** (or the gear icon).
   subfolder. Empty creates `~/.local/share/quark/prefixes/<game>`.
 - **umu-launcher**: launch through `umu-run`.
 - **umu GAMEID**: umu patch identifier. Empty becomes `0`.
-- **Anti-cheat**: BattlEye or EasyAntiCheat. Quark finds the matching Steam
-  runtime and passes it to Proton.
+- **Anti-cheat**: two independent checkboxes, BattlEye and EasyAntiCheat. Each
+  shows the detected runtime folder (Steam library, Heroic or Lutris) or
+  **not detected**; Quark passes the matching folder to Proton.
 
 Changing the prefix is like changing the "Windows machine": components, the
 registry and sometimes saves do not follow. Back up before moving a prefix.
@@ -235,10 +237,15 @@ are case-sensitive. Do not wrap values in quotes inside Quark fields.
 
 ### Anti-cheat
 
-BattlEye/EasyAntiCheat runtimes are Steam folders, not complete Proton versions.
-Quark passes them through `PROTON_BATTLEYE_RUNTIME` or `PROTON_EAC_RUNTIME`. A
-protected game can still refuse to work: support depends on the game, server and
-runtime, not only on Quark.
+BattlEye/EasyAntiCheat runtimes are separate folders, not complete Proton
+versions. Quark finds them in every Steam library declared by Steam (primary and
+secondary) and in the Heroic runtime folders (native, Flatpak, Snap) and Lutris
+runtime folders (native, Flatpak). The game settings show two independent
+checkboxes, BattlEye and EasyAntiCheat, each with the detected path or a
+**not detected** status, and pass the folders through
+`PROTON_BATTLEYE_RUNTIME` or `PROTON_EAC_RUNTIME`. Anti-cheat runtimes are not
+listed as Proton runtimes. A protected game can still refuse to work: support
+depends on the game, server and runtime, not only on Quark.
 
 ## Launch arguments
 
@@ -369,7 +376,7 @@ folder.
 | No sound | Try `PULSE_LATENCY_MSEC=60`, check the default device, try without a wrapper. |
 | Crash at startup after changing the prefix | Restore the old prefix or create a new one, then restore the save. |
 | Low performance | Check PRIME, MangoHud, the gamescope limit, then try a newer runtime. |
-| The game refuses to start with BattlEye/EAC | Check that the Steam anti-cheat runtime is installed and selected; not every game is supported. |
+| The game refuses to start with BattlEye/EAC | Check the BattlEye or EasyAntiCheat checkbox in the game settings and its detected path (Steam, Heroic or Lutris); not every game is supported. |
 | The game starts but the mouse is captured | Try `-windowed`, or the borderless window mode offered by the game. |
 | A Windows module is missing | Install it from the **Winetricks** section of the Proton manager, after backing up the prefix. Quark never runs verbs silently. |
 

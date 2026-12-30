@@ -1280,18 +1280,19 @@ fn compat_prefix_haystack() -> String {
     )
 }
 
-const ANTICHEAT_FIELD_H: f32 = INPUT_OFF + 28.0 + 26.0 + 4.0;
+const ANTICHEAT_ROW_H: f32 = 26.0;
+const ANTICHEAT_ROW_STEP: f32 = 28.0;
+const ANTICHEAT_LABEL_X: f32 = 27.0;
+const ANTICHEAT_STATUS_X: f32 = 156.0;
+const ANTICHEAT_STATUS_MIN_W: f32 = 80.0;
+const ANTICHEAT_FIELD_H: f32 = INPUT_OFF + ANTICHEAT_ROW_STEP + ANTICHEAT_ROW_H + 4.0;
 
 fn anticheat_found(
     runtimes: &[proton::ProtonRuntime],
     eac: bool,
 ) -> Option<&proton::ProtonRuntime> {
-    if eac {
-        proton::anticheat_runtime(runtimes, "easyanticheat")
-            .or_else(|| proton::anticheat_runtime(runtimes, "eac_runt"))
-    } else {
-        proton::anticheat_runtime(runtimes, "battleye")
-    }
+    let keyword = if eac { "easyanticheat" } else { "battleye" };
+    proton::anticheat_runtime(runtimes, keyword)
 }
 
 fn compat_anticheat_haystack(ctx: &Ctx) -> String {
@@ -1674,14 +1675,14 @@ fn draw_compatibility(
             ];
             let mut anticheat_changed = false;
             for (index, (id, label, is_eac, value)) in rows.into_iter().enumerate() {
-                let y = fy + INPUT_OFF + index as f32 * 28.0;
+                let y = fy + INPUT_OFF + index as f32 * ANTICHEAT_ROW_STEP;
                 let label_w = ui.measure(label, 13.0, Weight::Medium);
-                let hit_w = 18.0 + 9.0 + label_w + 4.0;
-                if ui.checkbox(id, Rect::new(inner_x, y, hit_w, 26.0), value) {
+                let hit_w = ANTICHEAT_LABEL_X + label_w + 4.0;
+                if ui.checkbox(id, Rect::new(inner_x, y, hit_w, ANTICHEAT_ROW_H), value) {
                     anticheat_changed = true;
                 }
                 ui.text_ellipsis(
-                    Rect::new(inner_x + 27.0, y + 3.0, label_w + 2.0, 20.0),
+                    Rect::new(inner_x + ANTICHEAT_LABEL_X, y + 3.0, label_w + 2.0, 20.0),
                     0.0,
                     label,
                     13.0,
@@ -1699,7 +1700,12 @@ fn draw_compatibility(
                     None => (tr("gs.anticheatMissing").to_string(), theme.danger),
                 };
                 ui.text_ellipsis(
-                    Rect::new(inner_x + 156.0, y + 3.0, (inner_w - 156.0).max(80.0), 20.0),
+                    Rect::new(
+                        inner_x + ANTICHEAT_STATUS_X,
+                        y + 3.0,
+                        (inner_w - ANTICHEAT_STATUS_X).max(ANTICHEAT_STATUS_MIN_W),
+                        20.0,
+                    ),
                     0.0,
                     &status,
                     11.5,
@@ -5049,5 +5055,64 @@ mod tests {
                 &mango_preview_haystack(&form)
             ));
         }
+    }
+
+    #[test]
+    fn les_deux_anti_triche_sont_cherches_et_affiches_independamment() {
+        let runtime = |name: &str, kind: proton::RuntimeKind| proton::ProtonRuntime {
+            key: name.to_string(),
+            name: name.to_string(),
+            version: None,
+            path: std::path::PathBuf::from("/tmp").join(name),
+            steam_root: std::path::PathBuf::from("/tmp"),
+            kind,
+            has_proton_script: false,
+        };
+        let ctx = Ctx {
+            game: Game::default(),
+            runtimes: vec![
+                runtime("battle_eye", proton::RuntimeKind::AntiCheat),
+                runtime("eacruntime", proton::RuntimeKind::AntiCheat),
+                runtime("GE-Proton", proton::RuntimeKind::Proton),
+            ],
+            save_root: String::new(),
+            ludusavi_installed: false,
+            installation: None,
+            provider: None,
+            save_path: String::new(),
+            last_synced: None,
+        };
+        // Chaque case trouve sa propre famille d'alias, sans dépendre de
+        // l'autre ni d'un runtime Proton.
+        let battleye = anticheat_found(&ctx.runtimes, false).expect("BattlEye");
+        let eac = anticheat_found(&ctx.runtimes, true).expect("EasyAntiCheat");
+        assert_eq!(battleye.name, "battle_eye");
+        assert_eq!(eac.name, "eacruntime");
+        let hay = compat_anticheat_haystack(&ctx);
+        assert!(vis(&norm_search("battleye"), &hay));
+        assert!(vis(&norm_search("easyanticheat"), &hay));
+        assert!(vis(&norm_search("eacruntime"), &hay));
+        assert!(vis(&norm_search("non détecté"), &hay));
+        assert!(!vis(&norm_search("ge-proton"), &hay));
+        let mut sans_eac = Ctx {
+            game: Game::default(),
+            runtimes: ctx
+                .runtimes
+                .iter()
+                .filter(|r| r.name != "eacruntime")
+                .cloned()
+                .collect(),
+            save_root: String::new(),
+            ludusavi_installed: false,
+            installation: None,
+            provider: None,
+            save_path: String::new(),
+            last_synced: None,
+        };
+        assert!(anticheat_found(&ctx.runtimes, false).is_some());
+        assert!(anticheat_found(&sans_eac.runtimes, false).is_some());
+        assert!(anticheat_found(&sans_eac.runtimes, true).is_none());
+        sans_eac.runtimes.clear();
+        assert!(anticheat_found(&sans_eac.runtimes, false).is_none());
     }
 }

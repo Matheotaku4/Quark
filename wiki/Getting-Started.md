@@ -80,7 +80,7 @@ sent to a Quark server.
 | Windows game without a managed build | Install one from the Proton manager, or use umu-launcher |
 | Native Linux game | **Native** (no Proton) |
 | Old game or video that rejects DXVK | Try Proton, then a compatibility variable |
-| Game with anti-cheat | Choose the matching anti-cheat runtime on the game page |
+| Game with anti-cheat | Check BattlEye and/or EasyAntiCheat in the game settings; the two boxes are independent and show the runtime found in Steam, Heroic or Lutris |
 
 Automatic mode looks at the executable extension: an `.exe` goes through
 Proton, a Linux binary stays native. To force a choice, open the game page and

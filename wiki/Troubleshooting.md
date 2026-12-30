@@ -33,7 +33,8 @@ flags (`--demo`, `--tray`, `--deck`, `--wayland`, `--x11`, `--render`,
    is detected, open the **Proton manager** (Wine icon in the top bar, or
    **Settings → Stores & tools**) and install a build. Quark lists only the
    builds installed from that manager. BattlEye and EasyAntiCheat runtimes are
-   still detected separately.
+   still detected separately in every Steam library and in the Heroic and
+   Lutris runtime folders; they do not appear in the Proton runtime list.
 4. Enable **PROTON_LOG** in the game's settings (**Compatibility**) and launch
    again.
 5. Read the logs in `~/.local/share/quark/logs/<game>/`: `session.log`, and the
@@ -49,7 +50,7 @@ flags (`--demo`, `--tray`, `--deck`, `--wayland`, `--x11`, `--render`,
 | `umu-run not found` | umu-launcher missing | Install umu or uncheck the option. |
 | `gamemoderun is not installed` | GameMode missing | Install GameMode or uncheck the option; the game still starts. |
 | `gamescope is not installed` | gamescope missing | Install gamescope or uncheck the option. |
-| Anti-cheat runtime not found | BattlEye/EAC runtime missing | Install the matching Steam runtime, then detect again. |
+| Anti-cheat runtime not found | BattlEye/EAC runtime missing | Install the matching runtime in Steam, Heroic or Lutris, then reopen the game settings and check the detected path next to the checkbox. |
 
 A missing graphics tool is reported and ignored: Quark continues without it
 rather than failing. A missing Proton runtime, however, prevents the launch.

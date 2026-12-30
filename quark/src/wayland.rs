@@ -154,6 +154,22 @@ fn ime_target_focus(keyboard_focus: bool, focus: Option<&str>) -> Option<&str> {
     if keyboard_focus { focus } else { None }
 }
 
+/// Changements à appliquer au text-input entre l'état courant et le champ
+/// cible : désactivation hors champ, activation à l'entrée dans un champ, ou
+/// désactivation puis réactivation quand le focus passe d'un champ à un autre.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ImePlan {
+    disable: bool,
+    enable: bool,
+}
+
+fn ime_plan(enabled: bool, active_focus: Option<&str>, target_focus: Option<&str>) -> ImePlan {
+    ImePlan {
+        disable: enabled && (target_focus.is_none() || active_focus != target_focus),
+        enable: target_focus.is_some() && (!enabled || active_focus != target_focus),
+    }
+}
+
 /// Échelle effective de la surface, sous forme de fraction `num / den`.
 ///
 /// L'échelle fractionnaire (`wp_fractional_scale_v1`, en 1/120) prime quand
@@ -2213,32 +2229,24 @@ impl WaylandWindow {
         };
         let target = ime_target_focus(self.wl.keyboard_focus, ui.focus_id())
             .and_then(|id| ui.focusable(id).map(|item| (id.to_string(), item.rect)));
-        let Some((id, r)) = target else {
-            if self.wl.ime_enabled {
-                input.disable();
-                input.commit();
-                self.wl.ime_enabled = false;
-                self.wl.ime_focus = None;
-                self.wl.ime_rect = None;
-                let _ = self.queue.flush();
-            }
-            return;
-        };
-        let rect = (
-            r.x.round() as i32,
-            r.y.round() as i32,
-            r.w.round().max(1.0) as i32,
-            r.h.round().max(1.0) as i32,
+        let plan = ime_plan(
+            self.wl.ime_enabled,
+            self.wl.ime_focus.as_deref(),
+            target.as_ref().map(|(id, _)| id.as_str()),
         );
-        // Un nouveau champ doit recevoir un nouvel `enable` (le protocole
-        // réinitialise l'état de composition à chaque activation).
-        if self.wl.ime_enabled && self.wl.ime_focus.as_deref() != Some(id.as_str()) {
+        if plan.disable {
             input.disable();
             input.commit();
             self.wl.ime_enabled = false;
+            self.wl.ime_focus = None;
             self.wl.ime_rect = None;
+            self.wl.ime_dirty = false;
+            let _ = self.queue.flush();
         }
-        if !self.wl.ime_enabled {
+        let Some((id, r)) = target else {
+            return;
+        };
+        if plan.enable {
             input.enable();
             input.set_content_type(
                 zwp_text_input_v3::ContentHint::None,
@@ -2249,6 +2257,12 @@ impl WaylandWindow {
             self.wl.ime_rect = None;
             self.wl.ime_dirty = true;
         }
+        let rect = (
+            r.x.round() as i32,
+            r.y.round() as i32,
+            r.w.round().max(1.0) as i32,
+            r.h.round().max(1.0) as i32,
+        );
         if self.wl.ime_rect != Some(rect) {
             let (x, y, w, h) = rect;
             input.set_cursor_rectangle(x, y, w, h);
@@ -2286,6 +2300,10 @@ impl WaylandWindow {
     /// demandes de fenêtre. Renvoie `true` quand l'image doit être refaite.
     pub fn pump(&mut self, ui: &mut Ui) -> bool {
         let before = (self.wl.maximized, self.wl.tiled, self.wl.fullscreen);
+        // Aligne le text-input sur le focus de l'interface avant de traduire
+        // les touches : sinon la première touche qui suit la fermeture d'un
+        // champ serait encore supprimée par l'ancien `ime_enabled`.
+        self.update_ime(ui);
         self.drain_wayland();
         let mut dirty = (self.wl.maximized, self.wl.tiled, self.wl.fullscreen) != before;
 
@@ -3220,6 +3238,54 @@ mod tests {
         assert_eq!(
             ime_target_focus(true, Some("lib.search")),
             Some("lib.search")
+        );
+    }
+
+    #[test]
+    fn l_ime_change_d_etat_aux_bonnes_transitions() {
+        let inactif = ImePlan {
+            disable: false,
+            enable: false,
+        };
+        assert_eq!(ime_plan(false, None, None), inactif);
+        assert_eq!(
+            ime_plan(true, Some("lib.search"), Some("lib.search")),
+            inactif
+        );
+        assert_eq!(
+            ime_plan(true, Some("lib.search"), None),
+            ImePlan {
+                disable: true,
+                enable: false,
+            }
+        );
+        assert_eq!(
+            ime_plan(true, None, None),
+            ImePlan {
+                disable: true,
+                enable: false,
+            }
+        );
+        assert_eq!(
+            ime_plan(false, None, Some("lib.search")),
+            ImePlan {
+                disable: false,
+                enable: true,
+            }
+        );
+        assert_eq!(
+            ime_plan(true, Some("lib.search"), Some("settings.search")),
+            ImePlan {
+                disable: true,
+                enable: true,
+            }
+        );
+        assert_eq!(
+            ime_plan(true, None, Some("lib.search")),
+            ImePlan {
+                disable: true,
+                enable: true,
+            }
         );
     }
 
