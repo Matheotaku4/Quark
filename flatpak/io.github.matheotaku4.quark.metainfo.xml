@@ -73,6 +73,17 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="4.3.1" date="2026-12-30">
+      <url type="details">https://github.com/Matheotaku4/Quark/releases/tag/v4.3.1</url>
+      <description>
+        <p>Quark 4.3.1 fixes text input in the search bars and recognises anti-cheat runtimes like Heroic.</p>
+        <ul>
+          <li>Search bars: on Wayland the text-input protocol is enabled only while a text field has focus, so typing and shortcuts work again.</li>
+          <li>Anti-cheat: BattlEye and EasyAntiCheat runtimes are found in every Steam library and in the Heroic and Lutris runtime folders; the Both option accepts Heroic's eac_runtime folder.</li>
+          <li>Game settings: two independent BattlEye and EasyAntiCheat checkboxes with the detected path or a not-detected status; anti-cheat runtimes are hidden from Proton selectors.</li>
+        </ul>
+      </description>
+    </release>
     <release version="4.3.0" date="2026-12-30">
       <url type="details">https://github.com/Matheotaku4/Quark/releases/tag/v4.3.0</url>
       <description>

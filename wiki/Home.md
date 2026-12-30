@@ -24,6 +24,15 @@ repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
 | **First launch** | **Home** |
 | ![Welcome guide](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/onboarding-en.png) | ![Quark home](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/home-en.png) |
 
+## What's new in 4.3.1
+
+- **Search bars fixed.** On Wayland, the text-input protocol is enabled only
+  while a text field has focus, so typing and shortcuts work again.
+- **Anti-cheat runtimes like Heroic.** BattlEye and EasyAntiCheat are found in
+  every Steam library and in the Heroic and Lutris runtime folders. Game
+  settings show two independent checkboxes with the detected path.
+- **Proton lists** no longer include anti-cheat runtimes.
+
 ## What's new in 4.3.0
 
 - **Theme gallery and visual editor.** Settings → General shows every theme on

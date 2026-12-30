@@ -20,13 +20,14 @@ only depends on low-level crates (`wayland-client`, `wayland-protocols`,
 at the repository root and provides parsers, launch planning, stores and
 helpers.
 
-**Version 4.3.0** · **Linux x86_64** · **MIT licence** · **Wayland & X11**
+**Version 4.3.1** · **Linux x86_64** · **MIT licence** · **Wayland & X11**
 
-Version 4.3.0 adds a visual theme system (real-preview gallery, custom themes
-in `config.json` and a visual editor with live preview and contrast check),
-groups per-disk usage and maintenance in one **Storage** card in Settings →
-Disk, and fixes Epic Games and GOG uninstalls that turned the game into a
-local game. Version 4.2.0 added Crash Doctor and storage management.
+Version 4.3.1 fixes text input in the search bars and recognises anti-cheat
+runtimes like Heroic: BattlEye and EasyAntiCheat are found in every Steam
+library and in the Heroic and Lutris runtime folders, and game settings show
+two independent checkboxes with the detected path. Version 4.3.0 added the
+theme gallery and visual editor, the merged Storage card and the Epic Games /
+GOG uninstall fix. Version 4.2.0 added Crash Doctor and storage management.
 
 Version 4.0.0 is the main and only version: it replaces the former Tauri
 application. See the root [README](../README.md) for the screenshots gallery,
@@ -57,7 +58,7 @@ cargo build --release --locked
 | `quark --wayland`, `--x11` | Force the Wayland or X11 window backend. By default Quark uses Wayland when `WAYLAND_DISPLAY` is set, then falls back to X11 when `DISPLAY` is set. |
 | `quark --render <view> <png> [--width W] [--height H]` | Render a view offscreen to a PNG without a display server (default 1440×900). |
 | `quark --bench <scenario>` | Measure frame draw and pixel conversion times plus RSS on the demo library, without a display server. Scenarios: `home`, `store`, `recomp` (420 entries), `library`, `detail`, `mygames`, `customize`, `edit-graphics`, `scroll-home`, `scroll-store`, `scroll-recomp`, `realistic` (420 games with unique covers and icons, full tour with per-stage RSS), `microfill`. |
-| `quark --version`, `--help` | Print `Quark 4.3.0` or the usage. |
+| `quark --version`, `--help` | Print `Quark 4.3.1` or the usage. |
 
 Environment: `QUARK_DEMO_LANG` (`fr`, `en`, `es`, `de`, `pt`, `ru`),
 `QUARK_DEMO_THEME` (theme name, for example `dracula`), `QUARK_DEMO_ART` (folder

@@ -17,13 +17,18 @@ the software renderer are written in the crate itself; the core library in
 `src/` provides configuration, stores, launch planning and the other business
 logic.
 
-**Version 4.3.0** · **Linux x86_64** · **MIT licence** · **Wayland & X11**
+**Version 4.3.1** · **Linux x86_64** · **MIT licence** · **Wayland & X11**
 
-Version 4.3.0 adds a visual theme system: a gallery with real previews,
+Version 4.3.1 fixes text input in the search bars and recognises anti-cheat
+runtimes like Heroic: BattlEye and EasyAntiCheat are found in every Steam
+library and in the Heroic and Lutris runtime folders, and game settings show
+two independent checkboxes with the detected path.
+
+Version 4.3.0 added a visual theme system: a gallery with real previews,
 custom themes stored in `config.json` and a visual editor with live preview,
-contrast check, colours, corner radius, row height and font. It also groups
+contrast check, colours, corner radius, row height and font. It also grouped
 per-disk usage and maintenance in one **Storage** card in Settings → Disk,
-and fixes Epic Games and GOG uninstalls that turned the game into a local
+and fixed Epic Games and GOG uninstalls that turned the game into a local
 game.
 
 Version 4.2.0 added Crash Doctor, offline crash analysis with confirmed,
@@ -133,13 +138,13 @@ cargo build --release --locked
 
 ### Upgrade from 3.7.4 (Tauri)
 
-Install Quark 4.3.0 over the old version with the `.deb`, the AppImage or the
+Install Quark 4.3.1 over the old version with the `.deb`, the AppImage or the
 archive. The configuration file (`~/.config/quark/config.json`) and data folder
 (`~/.local/share/quark/`) keep their format and locations: library, accounts,
 prefixes, saves, screenshots and settings are kept. The old autostart entry
 `quark-native.desktop` is removed and replaced by `quark.desktop`; the installed
 desktop entry is named `quark.desktop` with `Exec=quark` and
-`StartupWMClass=quark`. The built-in updater accepts the `Quark 4.3.0` version
+`StartupWMClass=quark`. The built-in updater accepts the `Quark 4.3.1` version
 string and the `quark/quark` member of the release archive.
 
 ## Commands
@@ -154,7 +159,7 @@ string and the `quark/quark` member of the release archive.
 | `quark --wayland`, `--x11` | Force the Wayland or X11 backend (also `QUARK_BACKEND=wayland|x11`). |
 | `quark --render <view> <png> [--width W] [--height H]` | Render a view offscreen to a PNG without a display server (default 1440×900). |
 | `quark --bench <scenario>` | Measure frame draw and pixel conversion times plus RSS on the demo library, without a display server. Scenarios: `home`, `store`, `recomp`, `library`, `detail`, `mygames`, `customize`, `edit-graphics`, `scroll-home`, `scroll-store`, `scroll-recomp`, `realistic` (420 games with unique covers and icons) and `microfill`. |
-| `quark --version`, `--help` | Print `Quark 4.3.0` or the usage. |
+| `quark --version`, `--help` | Print `Quark 4.3.1` or the usage. |
 
 `QUARK_DEMO_LANG` (`fr`, `en`, `es`, `de`, `pt`, `ru`), `QUARK_DEMO_THEME`
 (theme name), `QUARK_DEMO_ART` and `QUARK_PROFILE=1` (renderer counters after

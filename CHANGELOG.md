@@ -3,6 +3,38 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [4.3.1] - 2026-12-30
+
+Version de correction : les barres de recherche reçoivent à nouveau la saisie
+et les runtimes anti-triche sont reconnus comme dans Heroic.
+
+### Corrections
+
+- **Barres de recherche (Wayland)** : `zwp_text_input_v3` n'est activé que
+  lorsqu'un champ de texte a le focus clavier. Hors champ, le protocole est
+  désactivé et le clavier XKB produit à nouveau le texte et les raccourcis
+  (`/`, `Ctrl+F`, `Ctrl+K`) ; au changement de champ, le text-input est
+  désactivé puis réactivé pour repartir d'un état de composition propre.
+  (`quark/src/wayland.rs::update_ime`, test `l_ime_n_est_actif_que_pour_un_champ_focalise`,
+  test de saisie `les_recherches_de_la_bibliotheque_et_des_reglages_recoivent_la_saisie`).
+- **Détection des runtimes anti-triche** : en plus des racines Steam, les
+  dossiers anti-triche sont cherchés dans chaque bibliothèque Steam déclarée
+  par `libraryfolders.vdf` (`steamapps/common`) et dans les dossiers de
+  runtimes Heroic et Lutris (natif, Flatpak, Snap Heroic,
+  `XDG_CONFIG_HOME`/`XDG_DATA_HOME`). Les noms `BattlEye_Runtime`,
+  `EasyAntiCheat_Runtime`, `battle_eye`, `easy_anticheat`, `eacruntime` et
+  `eac_runtime` sont reconnus ; les doublons sont écartés.
+- **Option « les deux »** : `AnticheatMode::Both` accepte aussi le dossier
+  Heroic `eac_runtime` ; une seule variable d'environnement est écrite par
+  anti-triche même si plusieurs dossiers correspondent, et le message
+  d'erreur indique Steam, Heroic et Lutris.
+- **Réglages du jeu** : la carte Compatibilité affiche deux cases
+  indépendantes BattlEye et EasyAntiCheat, chacune avec son état
+  (`détecté : chemin` ou `non détecté`) ; les runtimes anti-triche ne
+  figurent plus dans les sélecteurs Proton (jeu et réglages par défaut).
+  Deux libellés traduits dans les six langues (`gs.anticheatFound`,
+  `gs.anticheatMissing`).
+
 ## [4.3.0] - 2026-12-30
 
 Version de fonctionnalités : galerie et éditeur visuel de thèmes, finitions de
