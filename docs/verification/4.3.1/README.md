@@ -11,9 +11,10 @@ Environnement : conteneur Linux x86_64 (Ubuntu 24.04), Rust 1.101.0 ; ni
 `flatpak-builder-lint` n'étaient installés. Aucun serveur X ou Wayland, ni
 `xvfb` ni `xdotool` : aucune session graphique réelle n'a pu être lancée.
 
-État : corrections d'audit appliquées, contrôles locaux verts et recette
-Flatpak épinglée sur `463ac9a` (commit des correctifs d'audit) ; publication à
-faire.
+Cette version est **publiée** : le tag `v4.3.1` pointe sur `a29b7f2` et la
+release GitHub `v4.3.1` contient 12 fichiers (4 archives et 8 fichiers de
+somme/signature). La recette Flatpak est épinglée sur `463ac9a` (commit des
+correctifs d'audit) ; les sommes AUR ont été mises à jour après la publication.
 
 ## Changements couverts
 
@@ -121,9 +122,40 @@ Points corrigés ensuite :
 
 ## Publication
 
-Publication à faire : commit sur `main`, CI verte, tag `v4.3.1`, workflow
-`release`, vérification des 12 assets, signatures et sommes AUR, puis mise à
-jour de cette fiche.
+- CI `main` verte sur `a29b7f2` : runs `52845045312` (Rust), `52845045408`
+  (flatpak), `52845045322` (perf), `52845045319` (visual), `52845045318`
+  (pages) et `52845045313` (wiki).
+- Tag `v4.3.1` créé sur `a29b7f2` puis poussé (tag léger, non déplacé
+  ensuite). Workflow `release` (run `52846558645`) vert : job `test` du
+  2026-12-30T21:46:53Z au 2026-12-30T21:52:46Z, job `build` du 21:52:53Z au
+  22:01:23Z. Release publiée le 2026-12-30T22:01:15Z :
+  https://github.com/Matheotaku4/Quark/releases/tag/v4.3.1 (non brouillon,
+  pas une pré-release, 12 assets, corps identique à `docs/release-notes.md` à
+  un saut de ligne final près).
+- `sha256sum -c` sur les fichiers téléchargés : 4/4 OK (archive, `.deb`,
+  AppImage, Flatpak).
+- Signatures minisign vérifiées avec `assets/minisign.pub` (minisign 0.12) :
+  les 4 signatures et leurs commentaires de confiance sont valides.
+- `quark --version` : `Quark 4.3.1` pour l'archive extraite, le `.deb` extrait
+  (`Package: quark`, `Version: 4.3.1`) et l'AppImage
+  (`APPIMAGE_EXTRACT_AND_RUN=1`). Pour le Flatpak, l'étape `Flatpak` du
+  workflow `release` a exécuté `flatpak run io.github.matheotaku4.quark
+  --version` avec succès avant de signer et publier le bundle ; `flatpak` est
+  absent de ce conteneur.
+- Sommes AUR `quark-bin` mises à jour depuis les assets publiés : archive
+  `dd7653c540a4ba28c9148727d1897cf4fc028d38f129b700f138caa129adfd65`,
+  `LICENSE`
+  `a6efc91b3311f091838d344baac14cfb9ee46d46f17ac622f190f757e2e3a88b`
+  (inchangée) ; `packaging/aur/quark-bin/README.md` mis à jour pour 4.3.1 ;
+  `tools/check-version.sh` reste vert.
+- Recette Flatpak épinglée sur `463ac9a` dans le tag ; `tools/check-flatpak.sh`
+  vert et workflow `flatpak` vert sur `a29b7f2` (construction complète et
+  lints Flathub).
+- Les commits postérieurs au tag (sommes AUR, README AUR, cette fiche) sont
+  sur `main` uniquement : le tag `v4.3.1` n'a pas été déplacé ; les binaires
+  publiés sont construits depuis `a29b7f2`. La fiche versionnée dans le tag
+  `v4.3.1` (`a29b7f2`) décrit l'état avant la publication ; la version à jour
+  est celle de `main`. Le tag reste immuable.
 
 ## Limites et risques restants
 
@@ -139,5 +171,5 @@ jour de cette fiche.
   `flatpak-builder-lint`) et `flatpak` sont absents de ce conteneur ; le
   workflow CI `flatpak` et le workflow `release` couvrent ces contrôles.
 - Paquet AUR : sommes, `.SRCINFO` et README (`packaging/aur/quark-bin/README.md`)
-  mis à jour après la publication depuis les assets GitHub ; aucun envoi au
-  dépôt AUR n'est fait ici.
+  mis à jour depuis les assets GitHub publiés ; aucun envoi au dépôt AUR
+  n'est fait ici (compte et clé SSH mainteneur requis).

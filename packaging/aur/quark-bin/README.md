@@ -17,8 +17,8 @@ namcap PKGBUILD quark-bin-*.pkg.tar.zst
 quark --version
 ```
 
-The checksums in `PKGBUILD` and `.SRCINFO` come from the published v4.3.0
-GitHub release assets (`quark-4.3.0-linux-x86_64.tar.gz` and `LICENSE`). For a
+The checksums in `PKGBUILD` and `.SRCINFO` come from the published v4.3.1
+GitHub release assets (`quark-4.3.1-linux-x86_64.tar.gz` and `LICENSE`). For a
 later release, refresh them with `./tools/update-aur-checksums.sh <version>`
 after the GitHub release is published, before pushing to the AUR.
 
@@ -31,7 +31,7 @@ git clone ssh://aur@aur.archlinux.org/quark-bin.git
 cp PKGBUILD .SRCINFO quark-bin/
 cd quark-bin
 git add PKGBUILD .SRCINFO
-git commit -m "Initial upload: 4.3.0-1"
+git commit -m "Initial upload: 4.3.1-1"
 git push
 ```
 
