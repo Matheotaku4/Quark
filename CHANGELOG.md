@@ -39,9 +39,9 @@ l'onglet Disque et correction des désinstallations de boutiques.
   vérifier, caches de shaders, total) réunis dans une seule carte avec
   `Actualiser` et `Analyser` ; les cartes Jeux, Suggestions, Archives et
   Doublons restent séparées. Aucune action retirée.
-- **Crash Doctor** : la page Réglages → Crash affiche l'historique par jeu, le
-  diagnostic, les correctifs proposés et appliqués ; boutons dimensionnés pour
-  leur libellé.
+- **Crash Doctor (correction)** : les boutons de la page Réglages → Crash
+  (déjà livrée en 4.2) sont dimensionnés pour leur libellé et ne sont plus
+  tronqués (`Analyser le journal`, `Appliquer…`, `Annuler`).
 - **Captures de référence** : vue `settings-crash` ajoutée à `--render` et à
   `tools/visual-captures.sh` ; données de démonstration pour Disque (deux
   disques, jeux, archive, suggestions, entretien, doublon) et Crash Doctor
@@ -57,9 +57,12 @@ l'onglet Disque et correction des désinstallations de boutiques.
   crée plus d'édition locale automatique en double. Après désinstallation, le
   jeu reste rattaché à sa boutique (édition inactive, sans exécutable) au lieu
   de basculer en jeu local. Les configurations existantes sont réparées au
-  chargement (l'édition locale factice pointant sur le même exécutable est
-  retirée) ; une véritable autre édition locale installée ailleurs reste
-  active. Les notes, favoris, temps de jeu et sauvegardes sont conservés.
+  chargement lorsque la fiche de boutique est encore marquée installée et que
+  son dossier existe : l'édition locale factice pointant sur le même exécutable
+  est retirée ; une véritable autre édition locale installée ailleurs reste
+  active. Les notes, favoris, temps de jeu et sauvegardes sont conservés. Un
+  jeu déjà désinstallé en 4.2, dont la fiche de boutique n'est plus installée,
+  reste en local jusqu'à suppression ou réadoption manuelle.
 
 ## [4.2.0] - 2026-12-30
 

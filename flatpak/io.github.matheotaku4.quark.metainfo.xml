@@ -80,8 +80,8 @@
         <ul>
           <li>Themes: real-preview gallery, custom themes stored in config.json (format v1), visual editor with live preview, 17 colours, corner radius, row height, font and WCAG contrast check (64 themes maximum).</li>
           <li>Storage: Settings → Disk groups per-disk usage and maintenance (orphan prefixes, games to check, shader caches) in one Storage card.</li>
-          <li>Crash Doctor: the Settings → Crash page shows per-game crash history, diagnosis and fix proposals.</li>
-          <li>Uninstall: uninstalling an Epic Games or GOG game no longer turns it into a local game; existing duplicate local editions are cleaned up on load.</li>
+          <li>Crash Doctor: action buttons on the Settings → Crash page fit their labels instead of being truncated.</li>
+          <li>Uninstall: uninstalling an Epic Games or GOG game no longer turns it into a local game; existing duplicate local editions are cleaned up on load while the store record is still installed.</li>
         </ul>
       </description>
     </release>

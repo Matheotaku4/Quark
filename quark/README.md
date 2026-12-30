@@ -25,9 +25,8 @@ helpers.
 Version 4.3.0 adds a visual theme system (real-preview gallery, custom themes
 in `config.json` and a visual editor with live preview and contrast check),
 groups per-disk usage and maintenance in one **Storage** card in Settings →
-Disk, shows Crash Doctor in Settings, and fixes Epic Games and GOG uninstalls
-that turned the game into a local game. Version 4.2.0 added Crash Doctor and
-storage management.
+Disk, and fixes Epic Games and GOG uninstalls that turned the game into a
+local game. Version 4.2.0 added Crash Doctor and storage management.
 
 Version 4.0.0 is the main and only version: it replaces the former Tauri
 application. See the root [README](../README.md) for the screenshots gallery,

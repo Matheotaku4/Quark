@@ -291,7 +291,7 @@ fn card_def(tab: SettingsTab, id: &str) -> (&'static str, &'static str) {
         (SettingsTab::Stats, "top_games") => ("settings.topGames", "jeux les plus joués top games"),
         (SettingsTab::Disk, "storage") => (
             "storage.title",
-            "disque disk espace space stockage storage vue par disque diskSection entretien maintenance analyser analyze atualiser refresh seuil threshold alerte btrfs orphelins orphans caches shaders",
+            "disque disk espace space stockage storage vue par disque diskSection entretien maintenance analyser analyze actualiser refresh seuil threshold alerte btrfs orphelins orphans caches shaders",
         ),
         (SettingsTab::Disk, "games") => (
             "storage.gamesTitle",
@@ -6112,6 +6112,11 @@ mod tests {
         assert!(card_visible(
             SettingsTab::Disk,
             &search_key("orphelins"),
+            "storage"
+        ));
+        assert!(card_visible(
+            SettingsTab::Disk,
+            &search_key("actualiser"),
             "storage"
         ));
         assert!(!card_visible(

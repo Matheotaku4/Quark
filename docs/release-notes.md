@@ -5,8 +5,8 @@
 Quark 4.3.0 adds a visual theme system: a gallery with real previews, custom
 themes stored in `config.json` and an editor with live preview and contrast
 check. Settings → Disk now groups per-disk usage and maintenance in one
-**Storage** card, Crash Doctor is available from Settings, and Epic Games and
-GOG uninstalls no longer turn a game into a local game.
+**Storage** card, Crash Doctor action buttons are sized to their labels, and
+Epic Games and GOG uninstalls no longer turn a game into a local game.
 
 ## Theme gallery and visual editor
 
@@ -34,7 +34,7 @@ GOG uninstalls no longer turn a game into a local game.
 - **Extensions**: extension themes remain available in the same gallery and
   follow their manifest validation rules.
 
-## Storage card and Crash Doctor page
+## Storage card and Crash Doctor
 
 - **Settings → Disk**: the Disk tab code moved from `views/settings.rs` to
   `views/storage.rs`. Per-disk usage (games, prefixes, shaders, saves, tools,
@@ -45,20 +45,24 @@ GOG uninstalls no longer turn a game into a local game.
   Btrfs zstd compression, clear shaders, open folder), suggestions, archives
   and duplicate entries remain separate cards, with the same widget ids and
   confirmations.
-- **Settings → Crash**: the Crash Doctor page shows the per-game crash
+- **Settings → Crash**: the page added in 4.2 keeps the per-game crash
   history, offline diagnosis with confidence and log excerpt, proposed fixes
-  and applied-fix history. Action buttons are sized to their labels.
+  and applied-fix history. Its action buttons now fit their labels instead of
+  being truncated (Analyze log, Apply…, Undo).
 
 ## Fixes
 
 - **Epic Games and GOG uninstall**: adopting a store game no longer creates a
-  duplicate automatic local edition pointing at the same executable. After
-  uninstalling, the game stays attached to its store (inactive edition, empty
-  executable, store label kept) instead of switching to a local game. Existing
-  configurations are repaired on load: the duplicate automatic local edition is
-  removed when it points at the same executable as the installed store record,
-  while a genuine separate local edition on another folder stays available and
-  becomes active. Notes, favourites, playtime, sessions and saves are kept.
+duplicate automatic local edition pointing at the same executable. After
+uninstalling, the game stays attached to its store (inactive edition, empty
+executable, store label kept) instead of switching to a local game. Existing
+configurations are repaired on load when the store record is still marked
+installed and its folder exists: the duplicate automatic local edition is
+removed when it points at the same executable as the store record, while a
+genuine separate local edition on another folder stays available and becomes
+active. Notes, favourites, playtime, sessions and saves are kept. An entry
+already uninstalled in 4.2 (store record no longer installed) stays local
+until it is removed or the game is re-adopted manually.
 - **Epic Games catalogue**: Unreal Engine and Fab asset packs are filtered out
   of My games; names containing `fabraz` stay regular games.
 
@@ -79,6 +83,9 @@ GOG uninstalls no longer turn a game into a local game.
   available yet. Custom themes stay local to the configuration.
 - Light custom themes are supported, but a few hard-coded colours may still
   need adjustment on some screens.
+- Repair on load only applies while the store record is still installed; an
+  Epic Games or GOG game already uninstalled with 4.2 and turned into a local
+  entry must be removed or re-adopted manually once.
 - The Storage tab's maintenance card reports orphan prefixes and shader
   caches; global shortcuts and Steam-managed game moves remain as documented
   in 4.2.0 (Steam games are not moved or archived by Quark).

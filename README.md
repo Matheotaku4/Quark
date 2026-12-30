@@ -23,8 +23,8 @@ Version 4.3.0 adds a visual theme system: a gallery with real previews,
 custom themes stored in `config.json` and a visual editor with live preview,
 contrast check, colours, corner radius, row height and font. It also groups
 per-disk usage and maintenance in one **Storage** card in Settings → Disk,
-shows Crash Doctor in Settings, and fixes Epic Games and GOG uninstalls that
-turned the game into a local game.
+and fixes Epic Games and GOG uninstalls that turned the game into a local
+game.
 
 Version 4.2.0 added Crash Doctor, offline crash analysis with confirmed,
 reversible fixes, and storage management per disk with verified moves, game
@@ -60,7 +60,8 @@ into the ignored `artifacts/steam/` folder and passes it to the app through
 | ![Cloud saves](docs/screenshots/detail-saves.png)<br>**Saves**: GOG and Epic cloud sync, journal, local snapshots and Ludusavi backups. | |
 
 `themes.png`, `theme-editor.png`, `storage.png` and `crash-doctor.png` show the
-new 4.3 screens; the other captures are refreshed with the new theme gallery.
+4.3 screens; all captures were regenerated in the same run and `settings.png`
+shows the new theme gallery.
 
 ## Install
 

@@ -36,11 +36,14 @@ repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
   threshold and maintenance (orphan prefixes, games to check, shader caches) in
   one **Storage** card, with **Refresh** and **Analyze** buttons. Per-game
   actions, suggestions, archives and duplicates remain in their own cards.
-- **Crash Doctor in Settings.** The Crash Doctor settings page shows the
-  per-game crash history, offline diagnosis, proposed fixes and applied fixes.
+- **Crash Doctor buttons fixed.** On the Crash page added in 4.2, action
+  buttons now fit their labels (Analyze log, Apply…, Undo) instead of being
+  truncated.
 - **Store uninstalls fixed.** Uninstalling an Epic Games or GOG game keeps its
   notes and saves and no longer turns the entry into a local game. Existing
-  duplicate local editions are cleaned up when the library loads.
+  duplicate local editions are cleaned up when the library loads while the
+  store record is still installed; an entry already uninstalled in 4.2 can be
+  removed or re-adopted manually.
 
 ## What's new in 4.2.0
 
