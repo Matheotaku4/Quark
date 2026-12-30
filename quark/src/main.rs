@@ -76,7 +76,7 @@ fn print_help() {
          \x20   home, store, mygames, mygames-grid, library, library-grid, library-list, downloads,\n\
          \x20   settings, settings-themes, theme-editor, settings-defaults,\n\
          \x20   settings-ingame, settings-saves, settings-stores, settings-stats,\n\
-         \x20   settings-disk, settings-about, detail, detail-overview, detail-grid,\n\
+         \x20   settings-disk, settings-crash, settings-about, detail, detail-overview, detail-grid,\n\
          \x20   detail-beside, detail-activity, detail-notes, detail-launch, detail-log,\n\
          \x20   detail-news, detail-saves, detail-ach, detail-shots, detail-mods, detail-media,\n\
          \x20   updates, updates-loading, updates-error, proton,\n\
@@ -983,6 +983,385 @@ fn wait_events(app: &mut App, rx: &Receiver<backend::BackendEvent>, duration: Du
     }
 }
 
+/// Données de démonstration de l'onglet Disque : deux disques, des jeux
+/// mesurés, un archivé, des suggestions, l'entretien et un doublon.
+fn seed_demo_storage(app: &mut App) {
+    use crate::extra_maintenance::{
+        CacheVm, DuplicateGameVm, DuplicateGroupVm, MaintenanceReportVm, MissingGameVm, PrefixVm,
+    };
+    use quark::storage::{
+        ArchiveRecord, DiskSummary, GameStorage, StorageCategory, StorageReport,
+        StorageSuggestion,
+    };
+    use std::path::PathBuf;
+
+    const GIB: u64 = 1024 * 1024 * 1024;
+    const MIB: u64 = 1024 * 1024;
+    let now = quark::config::now_ts();
+    let id_of = |app: &App, name: &str| {
+        app.library
+            .games
+            .iter()
+            .find(|game| game.name == name)
+            .map(|game| game.id.clone())
+            .unwrap_or_default()
+    };
+    let hollow = id_of(app, "Hollow Knight");
+    let celeste = id_of(app, "Celeste");
+    let hades = id_of(app, "Hades");
+    let disco = id_of(app, "Disco Elysium");
+    let outer = id_of(app, "Outer Wilds");
+
+    let home_categories = vec![
+        (StorageCategory::Games, 186 * GIB + 400 * MIB),
+        (StorageCategory::Prefixes, 42 * GIB + 800 * MIB),
+        (StorageCategory::Shaders, 6 * GIB + 200 * MIB),
+        (StorageCategory::Saves, GIB + 100 * MIB),
+        (StorageCategory::Tools, 310 * MIB),
+        (StorageCategory::Screenshots, 820 * MIB),
+        (StorageCategory::Data, 95 * MIB),
+    ];
+    let home_managed: u64 = home_categories.iter().map(|(_, bytes)| *bytes).sum();
+    let games_categories = vec![
+        (StorageCategory::Games, 310 * GIB + 200 * MIB),
+        (StorageCategory::Prefixes, 96 * GIB + 500 * MIB),
+        (StorageCategory::Shaders, 8 * GIB + 900 * MIB),
+        (StorageCategory::Saves, 2 * GIB + 100 * MIB),
+        (StorageCategory::Tools, 210 * MIB),
+        (StorageCategory::Screenshots, 640 * MIB),
+        (StorageCategory::Data, 60 * MIB),
+    ];
+    let games_managed: u64 = games_categories.iter().map(|(_, bytes)| *bytes).sum();
+    let disks = vec![
+        DiskSummary {
+            mount: PathBuf::from("/home"),
+            device: "/dev/nvme0n1p2".to_string(),
+            fs_type: "btrfs".to_string(),
+            total: 1_900 * GIB,
+            free: 412 * GIB,
+            items: Vec::new(),
+            by_category: home_categories,
+            managed: home_managed,
+            alert: false,
+        },
+        DiskSummary {
+            mount: PathBuf::from("/mnt/jeux"),
+            device: "/dev/sda1".to_string(),
+            fs_type: "ext4".to_string(),
+            total: 512 * GIB,
+            free: 18 * GIB + 300 * MIB,
+            items: Vec::new(),
+            by_category: games_categories,
+            managed: games_managed,
+            alert: true,
+        },
+    ];
+
+    let game = |game_id: &str,
+                name: &str,
+                slug: &str,
+                installed: bool,
+                install: u64,
+                prefix: u64,
+                shaders: u64,
+                saves: u64,
+                last_played: Option<i64>,
+                archive: Option<ArchiveRecord>| GameStorage {
+        game_id: game_id.to_string(),
+        name: name.to_string(),
+        installed,
+        install_path: installed.then(|| PathBuf::from(format!("/home/demo/Games/{slug}"))),
+        install_bytes: install,
+        prefix_path: Some(PathBuf::from(format!(
+            "/home/demo/.local/share/quark/prefixes/{slug}"
+        ))),
+        prefix_bytes: prefix,
+        shader_path: (shaders > 0)
+            .then(|| PathBuf::from(format!("/home/demo/.cache/shader-cache/{slug}"))),
+        shader_bytes: shaders,
+        saves_paths: vec![PathBuf::from(format!("/home/demo/Sauvegardes/{slug}"))],
+        saves_bytes: saves,
+        last_played,
+        total_bytes: install
+            + prefix
+            + shaders
+            + saves
+            + archive.as_ref().map(|record| record.bytes).unwrap_or(0),
+        archive,
+        move_allowed: installed,
+        btrfs_ready: installed,
+    };
+    let archive = ArchiveRecord {
+        id: "archive-disco".to_string(),
+        game_id: disco.clone(),
+        name: "Disco Elysium".to_string(),
+        archive_path: "/home/demo/.local/share/quark/archives/disco-elysium.tar.gz".to_string(),
+        original_dir: "/home/demo/Games/disco-elysium".to_string(),
+        created_at: now - 9 * 86_400,
+        files: 1_842,
+        bytes: 11 * GIB + 800 * MIB,
+    };
+    let games = vec![
+        game(
+            &hollow,
+            "Hollow Knight",
+            "hollow-knight",
+            true,
+            9 * GIB + 400 * MIB,
+            3 * GIB + 200 * MIB,
+            420 * MIB,
+            18 * MIB,
+            Some(now - 86_400),
+            None,
+        ),
+        game(
+            &celeste,
+            "Celeste",
+            "celeste",
+            true,
+            GIB + 200 * MIB,
+            680 * MIB,
+            210 * MIB,
+            4 * MIB,
+            Some(now - 26 * 86_400),
+            None,
+        ),
+        game(
+            &hades,
+            "Hades",
+            "hades",
+            true,
+            14 * GIB + 600 * MIB,
+            2 * GIB + 900 * MIB,
+            380 * MIB,
+            12 * MIB,
+            None,
+            None,
+        ),
+        game(
+            &disco,
+            "Disco Elysium",
+            "disco-elysium",
+            false,
+            0,
+            GIB + 900 * MIB,
+            0,
+            14 * MIB,
+            Some(now - 40 * 86_400),
+            Some(archive.clone()),
+        ),
+        game(
+            &outer,
+            "Outer Wilds",
+            "outer-wilds",
+            true,
+            7 * GIB + 100 * MIB,
+            GIB + 700 * MIB,
+            190 * MIB,
+            9 * MIB,
+            Some(now - 5 * 86_400),
+            None,
+        ),
+    ];
+    let suggestions = vec![
+        StorageSuggestion::LargeUnplayed {
+            game_id: hades.clone(),
+            name: "Hades".to_string(),
+            bytes: 17 * GIB + 500 * MIB + 380 * MIB,
+            days: 64,
+        },
+        StorageSuggestion::OrphanPrefix {
+            path: PathBuf::from("/home/demo/.local/share/quark/prefixes/ancien-jeu"),
+            bytes: 2 * GIB + 400 * MIB,
+            age_days: 118,
+        },
+        StorageSuggestion::DuplicateStores {
+            title: "Hollow Knight".to_string(),
+            providers: vec!["Steam".to_string(), "GOG".to_string()],
+            game_ids: vec![hollow.clone(), "demo-gog-hollow".to_string()],
+            bytes: 9 * GIB + 400 * MIB,
+        },
+    ];
+    app.library.settings.storage_free_alert_gb = 40;
+    app.storage = Some(StorageReport {
+        disks,
+        games,
+        suggestions,
+        threshold_bytes: 40 * GIB,
+        archives: vec![archive],
+    });
+    app.storage_loading = false;
+    app.storage_error = None;
+    app.maintenance_loading = false;
+    let orphan_bytes = 2 * GIB + 400 * MIB;
+    let orphan2_bytes = 640 * MIB;
+    let cache_bytes = 210 * MIB;
+    let cache2_bytes = 380 * MIB;
+    let total = orphan_bytes + orphan2_bytes + cache_bytes + cache2_bytes;
+    app.maintenance = Some(Ok(MaintenanceReportVm {
+        prefixes: vec![
+            PrefixVm {
+                path: "/home/demo/.local/share/quark/prefixes/ancien-jeu".to_string(),
+                bytes: orphan_bytes,
+                human: crate::app::format_bytes(orphan_bytes),
+                age_days: 118,
+                old: true,
+            },
+            PrefixVm {
+                path: "/home/demo/.local/share/quark/prefixes/celeste-essai".to_string(),
+                bytes: orphan2_bytes,
+                human: crate::app::format_bytes(orphan2_bytes),
+                age_days: 23,
+                old: false,
+            },
+        ],
+        missing: vec![
+            MissingGameVm {
+                id: hollow.clone(),
+                name: "Hollow Knight".to_string(),
+                reason: "Dossier introuvable : /home/demo/Games/hollow-knight".to_string(),
+            },
+            MissingGameVm {
+                id: celeste.clone(),
+                name: "Celeste".to_string(),
+                reason: "Exécutable introuvable : game.exe".to_string(),
+            },
+        ],
+        caches: vec![
+            CacheVm {
+                id: celeste.clone(),
+                name: "Celeste".to_string(),
+                path: "/home/demo/.cache/mesa_shader_cache/celeste".to_string(),
+                bytes: cache_bytes,
+                human: crate::app::format_bytes(cache_bytes),
+            },
+            CacheVm {
+                id: hades.clone(),
+                name: "Hades".to_string(),
+                path: "/home/demo/.cache/mesa_shader_cache/hades".to_string(),
+                bytes: cache2_bytes,
+                human: crate::app::format_bytes(cache2_bytes),
+            },
+        ],
+        total,
+        human: crate::app::format_bytes(total),
+    }));
+    app.duplicates = Some(vec![DuplicateGroupVm {
+        reason: "exe".to_string(),
+        label: "/home/demo/Games/hollow-knight/game.exe".to_string(),
+        games: vec![
+            DuplicateGameVm {
+                id: hollow,
+                name: "Hollow Knight".to_string(),
+            },
+            DuplicateGameVm {
+                id: "demo-gog-hollow".to_string(),
+                name: "Hollow Knight (GOG)".to_string(),
+            },
+        ],
+    }]);
+}
+
+/// Diagnostic Crash Doctor de démonstration : deux plantages, un correctif
+/// appliqué et deux propositions.
+fn seed_demo_crash(app: &mut App) {
+    use crate::app::CrashDoctorState;
+    use quark::crash::{
+        CrashHistory, CrashRecord, FixAction, FixOutcome, FixProposal, FixRecord, UndoAction,
+    };
+    let now = quark::config::now_ts();
+    let id_of = |name: &str| {
+        app.library
+            .games
+            .iter()
+            .find(|game| game.name == name)
+            .map(|game| game.id.clone())
+            .unwrap_or_default()
+    };
+    let hollow = id_of("Hollow Knight");
+    let celeste = id_of("Celeste");
+    let hades = id_of("Hades");
+    let older = CrashRecord {
+        id: "crash-demo-1".to_string(),
+        game_id: hollow.clone(),
+        at: now - 12 * 86_400,
+        exit_code: Some(53),
+        signal: None,
+        secs: 4,
+        stopped_by_user: false,
+        recipe_id: "missing_vcrun".to_string(),
+        category: "runtime".to_string(),
+        confidence: "high".to_string(),
+        excerpt: "wine: Call from 000000007B0000 to unimplemented function\\n  vcruntime140.dll.??0exception@@QEAA@AEBV01@@Z".to_string(),
+        line_number: 412,
+        dll: Some("vcruntime140.dll".to_string()),
+        log_path: "/home/demo/.local/share/quark/logs/hollow-knight-1.log".to_string(),
+    };
+    let latest = CrashRecord {
+        id: "crash-demo-2".to_string(),
+        game_id: hollow.clone(),
+        at: now - 2 * 86_400,
+        exit_code: Some(-1073741515),
+        signal: None,
+        secs: 2,
+        stopped_by_user: false,
+        recipe_id: "missing_vcrun".to_string(),
+        category: "runtime".to_string(),
+        confidence: "high".to_string(),
+        excerpt: "err:module:import_dll Library VCRUNTIME140.dll (which is needed by L\"Z:\\\\home\\\\demo\\\\Games\\\\hollow-knight\\\\game.exe\") not found".to_string(),
+        line_number: 188,
+        dll: Some("vcruntime140.dll".to_string()),
+        log_path: "/home/demo/.local/share/quark/logs/hollow-knight-2.log".to_string(),
+    };
+    app.crash_state = CrashDoctorState {
+        game_id: Some(hollow.clone()),
+        selected_crash: Some(latest.id.clone()),
+        known_games: vec![
+            (hollow, "Hollow Knight".to_string()),
+            (celeste, "Celeste".to_string()),
+            (hades, "Hades".to_string()),
+        ],
+        history: CrashHistory {
+            version: 1,
+            game_id: String::new(),
+            entries: vec![older, latest.clone()],
+            fixes: vec![FixRecord {
+                id: "fix-demo-1".to_string(),
+                crash_id: "crash-demo-1".to_string(),
+                recipe_id: "missing_vcrun".to_string(),
+                applied_at: now - 9 * 86_400,
+                undone_at: None,
+                outcome: FixOutcome::Helped,
+                action: FixAction::Winetricks {
+                    verbs: vec!["vcrun2019".to_string()],
+                },
+                undo: UndoAction::None,
+            }],
+        },
+        diagnosis: Some(latest.diagnosis()),
+        proposals: vec![
+            FixProposal {
+                id: "winetricks:vcrun2019".to_string(),
+                action: FixAction::Winetricks {
+                    verbs: vec!["vcrun2019".to_string()],
+                },
+                destructive: false,
+            },
+            FixProposal {
+                id: "change-proton:ge".to_string(),
+                action: FixAction::ChangeProton {
+                    runtime: Some("GE-Proton10-12".to_string()),
+                },
+                destructive: false,
+            },
+        ],
+        busy: None,
+        error: None,
+        scroll: 0.0,
+        refreshed: true,
+    };
+}
+
 fn run_render(view: &str, output: &str, width: u32, height: u32) -> Result<(), String> {
     let (tx, rx) = mpsc::channel();
     let jobs = Jobs::new(tx, Arc::new(|| {}), true);
@@ -1307,6 +1686,12 @@ fn run_render(view: &str, output: &str, width: u32, height: u32) -> Result<(), S
             app.navigate(View::Settings);
             app.set_settings_tab(SettingsTab::Disk);
             wait_events(&mut app, &rx, Duration::from_millis(500));
+            seed_demo_storage(&mut app);
+        }
+        "settings-crash" => {
+            app.navigate(View::Settings);
+            app.set_settings_tab(SettingsTab::Crash);
+            seed_demo_crash(&mut app);
         }
         "settings-about" => {
             app.navigate(View::Settings);

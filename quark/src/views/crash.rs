@@ -135,7 +135,7 @@ fn games_buttons_height(ui: &Ui, app: &App, w: f32) -> f32 {
     let mut gx = 0.0f32;
     let mut rows = 1usize;
     for (_, name) in &games {
-        let bw = ui.measure(name, 12.5, Weight::Medium) + 28.0;
+        let bw = ui.measure(name, 12.5, Weight::Medium) + 44.0;
         if gx + bw > w && gx > 0.0 {
             rows += 1;
             gx = 0.0;
@@ -224,7 +224,7 @@ fn render(
             let mut row_y = ry;
             for (index, (id, name)) in games.iter().enumerate() {
                 let selected = state.game_id.as_deref() == Some(id.as_str());
-                let bw = ui.measure(name, 12.5, Weight::Medium) + 28.0;
+                let bw = ui.measure(name, 12.5, Weight::Medium) + 44.0;
                 if gx + bw > max_x && gx > inner_x {
                     gx = inner_x;
                     row_y += 38.0;
@@ -281,7 +281,7 @@ fn render(
         theme.text,
     );
     let analyze_label = tr("crash.analyzeLog");
-    let bw = ui.measure(analyze_label, 12.0, Weight::Medium) + 32.0;
+    let bw = ui.measure(analyze_label, 12.0, Weight::Medium) + 46.0;
     if ui.button_enabled(
         "crash.analyze",
         Rect::new(inner_x + inner_w - bw, ry, bw, 32.0),
@@ -492,7 +492,7 @@ fn render(
                     theme.text,
                 );
                 let apply_label = tr("crash.apply");
-                let bw = ui.measure(apply_label, 12.0, Weight::Medium) + 30.0;
+                let bw = ui.measure(apply_label, 12.0, Weight::Medium) + 46.0;
                 if ui.button_enabled(
                     &format!("crash.apply.{index}"),
                     Rect::new(inner_x + inner_w - bw, ry - 2.0, bw, 30.0),
@@ -572,7 +572,7 @@ fn render(
             );
             if fix.outcome != FixOutcome::Undone {
                 let undo_label = tr("crash.undo");
-                let bw = ui.measure(undo_label, 12.0, Weight::Medium) + 28.0;
+                let bw = ui.measure(undo_label, 12.0, Weight::Medium) + 40.0;
                 if ui.button_enabled(
                     &format!("crash.undo.{}", fix.id),
                     Rect::new(inner_x + inner_w - bw, ry + 2.0, bw, 30.0),
@@ -658,7 +658,7 @@ pub fn draw_modal(ui: &mut Ui, app: &mut App, full: Rect) {
     apply_actions(app, actions);
     // Croix de fermeture supplémentaire en bas pour les manettes.
     let close_label = tr("crash.close");
-    let bw = ui.measure(close_label, 12.5, Weight::Medium) + 36.0;
+    let bw = ui.measure(close_label, 12.5, Weight::Medium) + 46.0;
     if ui.button(
         "crash.modal.close",
         Rect::new(rect.right() - 24.0 - bw, rect.bottom() - 44.0, bw, 30.0),
