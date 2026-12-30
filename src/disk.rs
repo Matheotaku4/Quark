@@ -205,6 +205,254 @@ pub fn format_bytes(bytes: u64) -> String {
     }
 }
 
+/// Inventaire d'une arborescence : fichiers ordinaires et octets, sans suivre
+/// les liens symboliques.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TreeStats {
+    pub files: usize,
+    pub bytes: u64,
+}
+
+/// Compte les fichiers ordinaires et leur taille cumulée.
+pub fn tree_stats(path: &Path) -> TreeStats {
+    fn walk(path: &Path, depth: usize, stats: &mut TreeStats) {
+        if depth > 64 {
+            return;
+        }
+        let Ok(entries) = std::fs::read_dir(path) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_symlink() {
+                continue;
+            }
+            if kind.is_dir() {
+                walk(&entry.path(), depth + 1, stats);
+            } else if kind.is_file() {
+                stats.files += 1;
+                stats.bytes += entry.metadata().map(|meta| meta.len()).unwrap_or(0);
+            }
+        }
+    }
+    let mut stats = TreeStats::default();
+    if path.is_dir() {
+        walk(path, 0, &mut stats);
+    }
+    stats
+}
+
+/// Empreinte SHA-256 d'un fichier, lue par blocs.
+fn file_digest(path: &Path) -> Result<[u8; 32], String> {
+    use std::io::Read as _;
+    let mut file = std::fs::File::open(path).map_err(|error| error.to_string())?;
+    let mut context = ring::digest::Context::new(&ring::digest::SHA256);
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut buffer).map_err(|error| error.to_string())?;
+        if read == 0 {
+            break;
+        }
+        context.update(&buffer[..read]);
+    }
+    let digest = context.finish();
+    let mut out = [0u8; 32];
+    out.copy_from_slice(digest.as_ref());
+    Ok(out)
+}
+
+fn copy_tree(source: &Path, target: &Path, stats: &mut TreeStats) -> Result<(), String> {
+    std::fs::create_dir(target)
+        .map_err(|error| format!("création de {} impossible : {error}", target.display()))?;
+    let entries = std::fs::read_dir(source)
+        .map_err(|error| format!("lecture de {} impossible : {error}", source.display()))?;
+    for entry in entries {
+        let entry = entry.map_err(|error| error.to_string())?;
+        let kind = entry.file_type().map_err(|error| error.to_string())?;
+        let from = entry.path();
+        let to = target.join(entry.file_name());
+        if kind.is_symlink() {
+            #[cfg(unix)]
+            {
+                let link = std::fs::read_link(&from).map_err(|error| error.to_string())?;
+                std::os::unix::fs::symlink(&link, &to)
+                    .map_err(|error| format!("lien {} non recréé : {error}", to.display()))?;
+            }
+            #[cfg(not(unix))]
+            {
+                return Err(format!(
+                    "lien symbolique non pris en charge : {}",
+                    from.display()
+                ));
+            }
+        } else if kind.is_dir() {
+            copy_tree(&from, &to, stats)?;
+            if let Ok(meta) = std::fs::symlink_metadata(&from) {
+                let _ = std::fs::set_permissions(&to, meta.permissions());
+            }
+        } else if kind.is_file() {
+            let written = std::fs::copy(&from, &to)
+                .map_err(|error| format!("copie de {} impossible : {error}", from.display()))?;
+            let original = std::fs::metadata(&from)
+                .map_err(|error| format!("taille de {} illisible : {error}", from.display()))?
+                .len();
+            if written != original {
+                return Err(format!(
+                    "copie incomplète de {} ({written} octets sur {original})",
+                    from.display()
+                ));
+            }
+            if file_digest(&from)? != file_digest(&to)? {
+                return Err(format!(
+                    "copie altérée de {} : empreinte différente",
+                    from.display()
+                ));
+            }
+            stats.files += 1;
+            stats.bytes += written;
+        } else {
+            return Err(format!(
+                "type de fichier non pris en charge : {}",
+                from.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn refuse_nested_move(source: &Path, target: &Path) -> Result<(), String> {
+    if let Ok(canonical) = source.canonicalize() {
+        let parent = target.parent().unwrap_or(Path::new("."));
+        let resolved = parent
+            .canonicalize()
+            .unwrap_or_else(|_| parent.to_path_buf());
+        if resolved.starts_with(&canonical) {
+            return Err(
+                "La destination ne peut pas se trouver dans le dossier source.".to_string(),
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Copie récursivement un dossier vers une destination absente, avec
+/// vérification d'empreinte fichier par fichier. Une copie partielle ou
+/// altérée est supprimée avant de renvoyer l'erreur.
+pub fn copy_dir_verified(source: &Path, target: &Path) -> Result<TreeStats, String> {
+    let meta =
+        std::fs::symlink_metadata(source).map_err(|error| format!("source illisible : {error}"))?;
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return Err("La source n'est pas un dossier ordinaire.".to_string());
+    }
+    if target.exists() {
+        return Err(format!("La destination existe déjà : {}", target.display()));
+    }
+    refuse_nested_move(source, target)?;
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("dossier parent non créé : {error}"))?;
+    }
+    let mut stats = TreeStats::default();
+    if let Err(error) = copy_tree(source, target, &mut stats) {
+        let _ = std::fs::remove_dir_all(target);
+        return Err(error);
+    }
+    let expected = tree_stats(source);
+    if stats != expected {
+        let _ = std::fs::remove_dir_all(target);
+        return Err(format!(
+            "copie incomplète ({} fichiers sur {}, {} octets sur {})",
+            stats.files, expected.files, stats.bytes, expected.bytes
+        ));
+    }
+    if let Ok(meta) = std::fs::symlink_metadata(source) {
+        let _ = std::fs::set_permissions(target, meta.permissions());
+    }
+    Ok(stats)
+}
+
+/// Déplace un dossier : renommage atomique sur le même système de fichiers,
+/// sinon copie vérifiée puis suppression de la source. En cas d'échec, la
+/// source reste intacte et aucune copie partielle ne subsiste.
+pub fn move_dir_verified(source: &Path, target: &Path) -> Result<TreeStats, String> {
+    let meta =
+        std::fs::symlink_metadata(source).map_err(|error| format!("source illisible : {error}"))?;
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return Err("La source n'est pas un dossier ordinaire.".to_string());
+    }
+    if source.parent().is_none() || source == crate::config::home_dir() {
+        return Err("Ce dossier protégé ne peut pas être déplacé.".to_string());
+    }
+    if target.exists() {
+        return Err(format!("La destination existe déjà : {}", target.display()));
+    }
+    refuse_nested_move(source, target)?;
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("dossier parent non créé : {error}"))?;
+    }
+    let stats = tree_stats(source);
+    match std::fs::rename(source, target) {
+        Ok(()) => Ok(stats),
+        Err(error) if error.raw_os_error() == Some(libc::EXDEV) => {
+            let copied = copy_dir_verified(source, target)?;
+            if let Err(error) = std::fs::remove_dir_all(source) {
+                let _ = std::fs::remove_dir_all(target);
+                return Err(format!(
+                    "source non supprimée après copie, déplacement annulé : {error}"
+                ));
+            }
+            Ok(copied)
+        }
+        Err(error) => Err(format!("déplacement impossible : {error}")),
+    }
+}
+
+/// Capacité totale et espace disponible d'un système de fichiers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SpaceInfo {
+    pub total: u64,
+    pub free: u64,
+}
+
+/// Espace total et libre du système de fichiers qui contient `path`.
+#[cfg(unix)]
+pub fn space_info(path: &Path) -> std::io::Result<SpaceInfo> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+
+    let mut probe = path.to_path_buf();
+    while !probe.exists() {
+        probe = probe
+            .parent()
+            .map(Path::to_path_buf)
+            .ok_or_else(|| std::io::Error::other("dossier introuvable"))?;
+    }
+    let c_path = CString::new(probe.as_os_str().as_bytes())
+        .map_err(|_| std::io::Error::other("chemin invalide"))?;
+    // SAFETY: `statvfs` remplit une structure zeroed et ne conserve pas le
+    // pointeur. `c_path` reste valide pendant l'appel.
+    let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+    let result = unsafe { libc::statvfs(c_path.as_ptr(), &mut stat) };
+    if result != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(SpaceInfo {
+        total: (stat.f_blocks as u64).saturating_mul(stat.f_frsize as u64),
+        free: (stat.f_bavail as u64).saturating_mul(stat.f_frsize as u64),
+    })
+}
+
+#[cfg(not(unix))]
+pub fn space_info(_path: &Path) -> std::io::Result<SpaceInfo> {
+    Ok(SpaceInfo {
+        total: 0,
+        free: u64::MAX,
+    })
+}
+
 /// Refuse une installation quand la place libre est insuffisante.
 pub fn ensure_space(size: u64, free: u64) -> Result<(), String> {
     if size <= free {
@@ -336,5 +584,56 @@ mod tests {
         assert!(error.contains(&dir.display().to_string()), "{error}");
         assert!(check_install_space(&dir, None).is_ok());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn la_copie_verifiee_et_le_deplacement_gardent_le_contenu() {
+        let root = std::env::temp_dir().join(format!(
+            "quark-disk-move-{}-{}",
+            std::process::id(),
+            crate::config::new_id()
+        ));
+        let source = root.join("source");
+        std::fs::create_dir_all(source.join("bin")).unwrap();
+        std::fs::write(source.join("jeu.exe"), vec![7u8; 4096]).unwrap();
+        std::fs::write(source.join("bin").join("data.pak"), b"donnees").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("jeu.exe", source.join("lien")).unwrap();
+
+        let copy = root.join("copie");
+        let stats = copy_dir_verified(&source, &copy).unwrap();
+        assert_eq!(stats.files, 2);
+        assert_eq!(stats.bytes, 4096 + 7);
+        assert!(copy.join("jeu.exe").is_file());
+        #[cfg(unix)]
+        assert_eq!(
+            std::fs::read_link(copy.join("lien")).unwrap(),
+            Path::new("jeu.exe")
+        );
+        // Une destination existante est refusée sans rien écraser.
+        assert!(copy_dir_verified(&source, &copy).is_err());
+        // Une destination dans la source est refusée.
+        assert!(copy_dir_verified(&source, &source.join("interieur")).is_err());
+
+        let moved = root.join("deplace").join("jeu");
+        let stats = move_dir_verified(&source, &moved).unwrap();
+        assert_eq!(stats.files, 2);
+        assert!(!source.exists());
+        assert_eq!(
+            std::fs::read(moved.join("jeu.exe")).unwrap(),
+            vec![7u8; 4096]
+        );
+        assert_eq!(
+            std::fs::read(moved.join("bin").join("data.pak")).unwrap(),
+            b"donnees"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn la_capacite_du_disque_est_lue() {
+        let info = space_info(&std::env::temp_dir()).unwrap();
+        assert!(info.total > 0);
+        assert!(info.free <= info.total);
     }
 }

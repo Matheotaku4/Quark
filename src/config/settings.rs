@@ -197,6 +197,11 @@ pub struct Settings {
     /// Affiche les détails techniques des erreurs dans l'interface. Désactivé
     /// par défaut : les messages restent courts pour le jeu et la sauvegarde.
     pub debug_logging: bool,
+    /// Seuil d'alerte douce d'espace libre, en gigaoctets (0 = désactivé).
+    /// La gestion du stockage signale un disque sous ce seuil avant les gros
+    /// téléchargements ; rien n'est supprimé automatiquement.
+    #[serde(default = "default_storage_free_alert_gb")]
+    pub storage_free_alert_gb: u64,
     /// Fait défiler le carrousel de l'accueil tout seul.
     pub carousel_auto: bool,
     /// Intervalle du défilement automatique, en secondes.
@@ -231,6 +236,11 @@ pub struct Settings {
     /// Sites d'extension désactivés (identifiant `extension/site`). Un site
     /// désactivé reste dans l'extension mais n'est pas interrogé.
     pub disabled_sites: Vec<String>,
+}
+
+/// Seuil d'alerte d'espace libre par défaut : 10 Gio.
+pub fn default_storage_free_alert_gb() -> u64 {
+    10
 }
 
 impl Default for Settings {
@@ -299,6 +309,7 @@ impl Default for Settings {
             steam_auto_import: true,
             steam_auto_import_ignored: Vec::new(),
             debug_logging: false,
+            storage_free_alert_gb: default_storage_free_alert_gb(),
             carousel_auto: true,
             carousel_secs: 8.0,
             home_genre: String::new(),

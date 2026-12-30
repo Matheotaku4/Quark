@@ -1,0 +1,257 @@
+{
+  "version": 1,
+  "recipes": [
+    {
+      "id": "missing_dotnet",
+      "category": "runtime",
+      "confidence": "high",
+      "patterns": [
+        "mscoree\\.dll",
+        "mscorwks\\.dll",
+        "mscorlib\\.dll",
+        "\\.net runtime",
+        "dotnet[^\\n]{0,40}(not found|missing|required|failed)",
+        "clr[^\\n]{0,40}(error|failed)",
+        "wine mono",
+        "mono-2\\.0"
+      ],
+      "fixes": [
+        "winetricks"
+      ],
+      "advice": [
+        "dotnet"
+      ]
+    },
+    {
+      "id": "missing_physx",
+      "category": "runtime",
+      "confidence": "high",
+      "patterns": [
+        "physx[^\\n]{0,40}(not found|missing|failed)",
+        "physx[^\\n]*\\.dll[^\\n]*not found",
+        "nx(cooking|foundation)[^\\n]{0,30}\\.dll",
+        "ageia[^\\n]{0,30}(not found|missing)"
+      ],
+      "fixes": [
+        "winetricks"
+      ],
+      "advice": [
+        "physx"
+      ]
+    },
+    {
+      "id": "missing_vcrun",
+      "category": "runtime",
+      "confidence": "high",
+      "patterns": [
+        "(import_dll|failed to load|could not load|cannot load|unable to load|library)[^\\n]{0,80}(vcruntime|msvcp|msvcr|api-ms-win-crt|concrt)",
+        "(vcruntime1[0-9]{2}|msvcp1[0-9]{2}|msvcr1[0-9]{2}|msvcr[89]0|api-ms-win-crt[^\\n]*|concrt1[0-9]{2})[^\\n]{0,40}(not found|missing|failed)"
+      ],
+      "fixes": [
+        "winetricks"
+      ],
+      "advice": [
+        "vcrun"
+      ]
+    },
+    {
+      "id": "media_foundation",
+      "category": "media",
+      "confidence": "high",
+      "patterns": [
+        "mfplat\\.dll",
+        "mfreadwrite\\.dll",
+        "mfsensorgroup",
+        "mfstartup",
+        "media foundation",
+        "mf\\.dll[^\\n]{0,40}(not found|failed)",
+        "wmfcore"
+      ],
+      "fixes": [
+        "winetricks",
+        "change_proton"
+      ],
+      "advice": [
+        "mediaFoundation"
+      ]
+    },
+    {
+      "id": "vkd3d",
+      "category": "graphics",
+      "confidence": "high",
+      "patterns": [
+        "vkd3d[^\\n]{0,60}(error|fail|not supported|unsupported|abort)",
+        "d3d12createdevice[^\\n]{0,60}(fail|error|unsupported)",
+        "d3d12[^\\n]{0,80}(fail|error|not supported)",
+        "failed to create d3d12",
+        "vkd3d_config"
+      ],
+      "fixes": [
+        "change_proton"
+      ],
+      "advice": [
+        "vkd3dDrivers"
+      ]
+    },
+    {
+      "id": "dxvk",
+      "category": "graphics",
+      "confidence": "high",
+      "patterns": [
+        "dxvk[^\\n]{0,80}(error|fail|not supported|unsupported|abort)",
+        "err:d3d11[^\\n]*(fail|error)",
+        "d3d11[^\\n]{0,80}(device[^\\n]{0,20}fail|creation[^\\n]{0,20}fail|not supported)",
+        "failed to initialize dxvk",
+        "dxvkdevice"
+      ],
+      "fixes": [
+        "set_env",
+        "change_proton"
+      ],
+      "advice": [
+        "dxvkDrivers"
+      ]
+    },
+    {
+      "id": "vulkan",
+      "category": "graphics",
+      "confidence": "high",
+      "patterns": [
+        "vulkan-1\\.dll",
+        "vk_error_[a-z_]+",
+        "vkcreateinstance[^\\n]{0,80}(fail|error)",
+        "failed to create vulkan",
+        "vulkan[^\\n]{0,80}(not supported|unsupported|error|failed|missing|no suitable)",
+        "no suitable (gpu|physical device)"
+      ],
+      "fixes": [
+        "set_env",
+        "change_proton"
+      ],
+      "advice": [
+        "vulkanDrivers"
+      ]
+    },
+    {
+      "id": "anticheat",
+      "category": "anticheat",
+      "confidence": "high",
+      "patterns": [
+        "easy anti-cheat",
+        "easyanticheat",
+        "start_protected_game",
+        "battleye",
+        "bedaisy",
+        "beclient",
+        "riot vanguard",
+        "vgk\\.sys",
+        "gameguard",
+        "nprotect",
+        "xnina\\.xem",
+        "anti-cheat[^\\n]{0,60}(error|failed|denied|cannot|unsupported|initializ)"
+      ],
+      "fixes": [
+        "change_proton"
+      ],
+      "advice": [
+        "anticheatRuntimes",
+        "anticheatOfficial"
+      ]
+    },
+    {
+      "id": "corrupt_prefix",
+      "category": "prefix",
+      "confidence": "high",
+      "patterns": [
+        "wine: failed to initialize",
+        "wine: could not load kernel32\\.dll",
+        "err:process:init_windows_dirs",
+        "failed to create (the )?prefix",
+        "corrupt(ed)?[^\\n]{0,30}prefix",
+        "prefix[^\\n]{0,30}corrupt",
+        "err:module:attach_process_dlls",
+        "wineboot[^\\n]{0,40}(fail|error)",
+        "failed to update prefix",
+        "wine: invalid directory",
+        "drive_c[^\\n]{0,40}(missing|not found|does not exist)"
+      ],
+      "fixes": [
+        "repair_prefix",
+        "recreate_prefix"
+      ],
+      "advice": [
+        "prefixBackup"
+      ]
+    },
+    {
+      "id": "disk_full",
+      "category": "path",
+      "confidence": "high",
+      "patterns": [
+        "no space left on device",
+        "enospc",
+        "disk quota exceeded",
+        "not enough space on the disk",
+        "not enough disk space",
+        "insufficient disk space"
+      ],
+      "fixes": [],
+      "advice": [
+        "diskFull"
+      ]
+    },
+    {
+      "id": "permission",
+      "category": "path",
+      "confidence": "medium",
+      "patterns": [
+        "permission denied",
+        "access is denied",
+        "read-only file system",
+        "operation not permitted",
+        "failed to (create|open|write)[^\\n]{0,60}(permission|denied|read-only)"
+      ],
+      "fixes": [],
+      "advice": [
+        "permissions"
+      ]
+    },
+    {
+      "id": "bad_path",
+      "category": "path",
+      "confidence": "medium",
+      "patterns": [
+        "path too long",
+        "filename too long",
+        "enametoolong",
+        "the system cannot find the (path|file) specified",
+        "cannot find the path"
+      ],
+      "fixes": [],
+      "advice": [
+        "path"
+      ]
+    },
+    {
+      "id": "missing_dll",
+      "category": "dll",
+      "confidence": "high",
+      "patterns": [
+        "err:module:import_dll",
+        "err:module:find_forwarded_export[^\\n]*\\.dll",
+        "(could not load|failed to load|cannot load|unable to load)[^\\n]{0,80}\\.dll",
+        "library[^\\n]{0,60}\\.dll[^\\n]{0,40}not found",
+        "module[^\\n]{0,60}\\.dll[^\\n]{0,40}not found",
+        "loadlibrary[^\\n]{0,80}(failed|error)",
+        "nomodule[^\\n]{0,60}\\.dll"
+      ],
+      "fixes": [
+        "winetricks",
+        "dll_override"
+      ],
+      "advice": [
+        "dllManual"
+      ]
+    }
+  ]
+}

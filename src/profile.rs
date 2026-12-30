@@ -84,6 +84,7 @@ pub const PORTABLE_SETTINGS: &[&str] = &[
     "notify_save_done",
     "notify_session_done",
     "notify_save_summary",
+    "storage_free_alert_gb",
     "save_backup_on_start",
     "cloud_saves",
     "carousel_auto",

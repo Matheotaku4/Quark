@@ -1,0 +1,1988 @@
+//! Crash Doctor : capture et analyse locale des fins de session anormales.
+//!
+//! Quand un jeu lancé par Quark se termine anormalement (code de sortie non
+//! nul, signal) ou trop vite, le journal de session est analysé par une base
+//! de recettes versionnée dans le dépôt (`crash_recipes.json`). Chaque
+//! diagnostic cite la ligne du journal qui le justifie, donne un niveau de
+//! confiance et propose des correctifs que l'utilisateur confirme avant
+//! application. Chaque correctif laisse une trace annulable dans l'historique
+//! du jeu.
+//!
+//! Tout se passe hors ligne : aucun journal n'est envoyé.
+
+use crate::config::{self, Game, Library, ProtonMode, Settings};
+use crate::proton::ProtonRuntime;
+use regex::RegexBuilder;
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+/// Base de recettes embarquée, versionnée avec le code.
+pub const RECIPES_JSON: &str = include_str!("crash_recipes.json");
+/// Durée en dessous de laquelle une session est considérée comme trop courte
+/// pour être un vrai jeu (lancement raté, fermeture immédiate).
+pub const FAST_EXIT_SECS: u64 = 60;
+/// Nombre d'entrées conservées par jeu dans l'historique.
+pub const MAX_HISTORY_ENTRIES: usize = 50;
+/// Nombre de correctifs conservés par jeu.
+pub const MAX_FIXES: usize = 50;
+/// Longueur maximale de l'extrait de journal conservé.
+pub const EXCERPT_MAX_CHARS: usize = 240;
+/// Octets lus au plus dans le journal (la fin du fichier).
+pub const MAX_LOG_BYTES: u64 = 4 * 1024 * 1024;
+
+const CATEGORIES: [&str; 8] = [
+    "dll",
+    "runtime",
+    "graphics",
+    "anticheat",
+    "media",
+    "path",
+    "prefix",
+    "unknown",
+];
+const FIX_KINDS: [&str; 6] = [
+    "winetricks",
+    "dll_override",
+    "change_proton",
+    "set_env",
+    "repair_prefix",
+    "recreate_prefix",
+];
+const REGISTRY_FILES: [&str; 3] = ["system.reg", "user.reg", "userdef.reg"];
+
+// ---------------------------------------------------------------------------
+// Recettes
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Confidence {
+    Low,
+    Medium,
+    High,
+}
+
+impl Confidence {
+    pub fn key(self) -> &'static str {
+        match self {
+            Confidence::Low => "low",
+            Confidence::Medium => "medium",
+            Confidence::High => "high",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        match key {
+            "low" => Some(Confidence::Low),
+            "medium" => Some(Confidence::Medium),
+            "high" => Some(Confidence::High),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct Recipe {
+    id: String,
+    category: String,
+    confidence: Confidence,
+    patterns: Vec<String>,
+    #[serde(default)]
+    fixes: Vec<String>,
+    #[serde(default)]
+    advice: Vec<String>,
+}
+
+struct CompiledPattern {
+    regex: regex::Regex,
+}
+
+struct CompiledRecipe {
+    recipe: Recipe,
+    patterns: Vec<CompiledPattern>,
+}
+
+struct RecipeDb {
+    version: u32,
+    recipes: Vec<CompiledRecipe>,
+}
+
+impl RecipeDb {
+    fn parse(json: &str) -> Result<Self, String> {
+        #[derive(Deserialize)]
+        struct Raw {
+            version: u32,
+            recipes: Vec<Recipe>,
+        }
+        let raw: Raw = serde_json::from_str(json).map_err(|error| error.to_string())?;
+        if raw.version == 0 {
+            return Err("version de recettes absente".to_string());
+        }
+        let mut recipes = Vec::new();
+        let mut seen: Vec<String> = Vec::new();
+        for recipe in raw.recipes {
+            if recipe.id.trim().is_empty() || seen.contains(&recipe.id) {
+                return Err(format!(
+                    "identifiant de recette invalide ou en double : {}",
+                    recipe.id
+                ));
+            }
+            if !CATEGORIES.contains(&recipe.category.as_str()) {
+                return Err(format!(
+                    "catégorie inconnue pour {} : {}",
+                    recipe.id, recipe.category
+                ));
+            }
+            if recipe.patterns.is_empty() {
+                return Err(format!("recette sans motif : {}", recipe.id));
+            }
+            for kind in &recipe.fixes {
+                if !FIX_KINDS.contains(&kind.as_str()) {
+                    return Err(format!("correctif inconnu pour {} : {kind}", recipe.id));
+                }
+            }
+            for advice in &recipe.advice {
+                if advice.trim().is_empty() {
+                    return Err(format!("conseil vide pour {}", recipe.id));
+                }
+            }
+            let mut patterns = Vec::new();
+            for pattern in &recipe.patterns {
+                let regex = RegexBuilder::new(pattern)
+                    .case_insensitive(true)
+                    .size_limit(1 << 20)
+                    .build()
+                    .map_err(|error| format!("motif invalide pour {} : {error}", recipe.id))?;
+                patterns.push(CompiledPattern { regex });
+            }
+            seen.push(recipe.id.clone());
+            recipes.push(CompiledRecipe { recipe, patterns });
+        }
+        Ok(Self {
+            version: raw.version,
+            recipes,
+        })
+    }
+}
+
+fn recipe_db() -> &'static RecipeDb {
+    static DB: OnceLock<RecipeDb> = OnceLock::new();
+    DB.get_or_init(|| RecipeDb::parse(RECIPES_JSON).expect("base de recettes de crash invalide"))
+}
+
+/// Version de la base de recettes embarquée.
+pub fn recipes_version() -> u32 {
+    recipe_db().version
+}
+
+// ---------------------------------------------------------------------------
+// Diagnostic et correctifs proposés
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Diagnosis {
+    /// Identifiant de recette, ou `unknown` si aucun motif ne correspond.
+    pub recipe_id: String,
+    pub category: String,
+    pub confidence: Confidence,
+    /// Ligne du journal qui justifie le diagnostic, expurgée et bornée.
+    pub excerpt: String,
+    /// Numéro de ligne (1 = première ligne du journal), 0 si inconnu.
+    pub line_number: usize,
+    /// DLL citée dans le journal, si un nom a pu être extrait.
+    pub dll: Option<String>,
+    /// Clés de conseils à traduire (`crash.advice.<clé>`).
+    pub advice: Vec<String>,
+    /// Version de la base de recettes utilisée.
+    pub recipe_version: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum FixAction {
+    Winetricks { verbs: Vec<String> },
+    DllOverride { dll: String },
+    ChangeProton { runtime: Option<String> },
+    SetEnv { name: String, value: String },
+    RepairPrefix,
+    RecreatePrefix,
+}
+
+/// Correctif concret proposé pour un diagnostic. Rien n'est appliqué sans
+/// confirmation de l'utilisateur.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct FixProposal {
+    pub id: String,
+    pub action: FixAction,
+    /// Vrai si le correctif remplace ou retire des données (préfixe recréé) :
+    /// l'interface l'annonce clairement avant confirmation.
+    pub destructive: bool,
+}
+
+/// Analyse un journal hors ligne. `prefix_broken` signale un préfixe Proton
+/// présent mais privé de `drive_c` (contrôle structurel, sans le journal).
+pub fn analyze(log: &str, prefix_broken: bool) -> Diagnosis {
+    let db = recipe_db();
+    let lines: Vec<&str> = log.lines().collect();
+    // Recettes les plus spécifiques d'abord : à confiance égale, l'ordre de
+    // la base tranche (une DLL de runtime avant la règle DLL générique).
+    let mut best: Option<(&Recipe, Confidence, usize)> = None;
+    for entry in &db.recipes {
+        let matched = entry
+            .patterns
+            .iter()
+            .any(|pattern| pattern.regex.is_match(log));
+        if !matched {
+            continue;
+        }
+        if best.is_none_or(|(_, confidence, _)| entry.recipe.confidence > confidence) {
+            let line_index = lines
+                .iter()
+                .position(|line| {
+                    entry
+                        .patterns
+                        .iter()
+                        .any(|pattern| pattern.regex.is_match(line))
+                })
+                .unwrap_or(0);
+            best = Some((&entry.recipe, entry.recipe.confidence, line_index));
+        }
+    }
+
+    // Un préfixe amputé de `drive_c` est une preuve structurelle forte, sauf
+    // si le journal désigne déjà une cause certaine (DLL, runtime, graphe).
+    let override_prefix = prefix_broken
+        && best
+            .as_ref()
+            .is_none_or(|(_, confidence, _)| *confidence < Confidence::High);
+    if override_prefix
+        && let Some(entry) = db.recipes.iter().find(|r| r.recipe.id == "corrupt_prefix")
+    {
+        let (excerpt, line_number) = fallback_excerpt(&lines);
+        return Diagnosis {
+            recipe_id: entry.recipe.id.clone(),
+            category: entry.recipe.category.clone(),
+            confidence: entry.recipe.confidence,
+            excerpt,
+            line_number,
+            dll: None,
+            advice: entry.recipe.advice.clone(),
+            recipe_version: db.version,
+        };
+    }
+
+    if let Some((recipe, confidence, line_index)) = best {
+        let line = lines.get(line_index).copied().unwrap_or("");
+        let mut excerpt = sanitize_line(line);
+        if excerpt.is_empty() {
+            excerpt = fallback_excerpt(&lines).0;
+        }
+        let excerpt = truncate_chars(&excerpt, EXCERPT_MAX_CHARS);
+        let dll = extract_dll(&lines, line_index);
+        return Diagnosis {
+            recipe_id: recipe.id.clone(),
+            category: recipe.category.clone(),
+            confidence,
+            excerpt,
+            line_number: line_index + 1,
+            dll,
+            advice: recipe.advice.clone(),
+            recipe_version: db.version,
+        };
+    }
+
+    let (excerpt, line_number) = fallback_excerpt(&lines);
+    Diagnosis {
+        recipe_id: "unknown".to_string(),
+        category: "unknown".to_string(),
+        confidence: Confidence::Low,
+        excerpt: truncate_chars(&excerpt, EXCERPT_MAX_CHARS),
+        line_number,
+        dll: extract_dll(&lines, line_number.saturating_sub(1)),
+        advice: vec!["unknownCrash".to_string()],
+        recipe_version: db.version,
+    }
+}
+
+fn sanitize_line(line: &str) -> String {
+    let masked = crate::session::mask_epic_credentials(line);
+    masked
+        .chars()
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+fn truncate_chars(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    let mut out: String = text.chars().take(max.saturating_sub(1)).collect();
+    out.push('…');
+    out
+}
+
+fn fallback_excerpt(lines: &[&str]) -> (String, usize) {
+    let keywords = [
+        "err:",
+        "error",
+        "fail",
+        "fatal",
+        "exception",
+        "crash",
+        "abort",
+        "wine:",
+    ];
+    let mut picked: Vec<(usize, &str)> = Vec::new();
+    for (index, line) in lines.iter().enumerate().rev() {
+        let lower = line.to_ascii_lowercase();
+        if keywords.iter().any(|keyword| lower.contains(keyword)) {
+            picked.push((index, *line));
+            if picked.len() == 3 {
+                break;
+            }
+        }
+    }
+    if picked.is_empty() {
+        for (index, line) in lines.iter().enumerate().rev() {
+            if !line.trim().is_empty() {
+                picked.push((index, *line));
+                if picked.len() == 3 {
+                    break;
+                }
+            }
+        }
+    }
+    picked.reverse();
+    let line_number = picked.first().map(|(index, _)| index + 1).unwrap_or(0);
+    let joined = picked
+        .iter()
+        .map(|(_, line)| sanitize_line(line))
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join(" | ");
+    (joined, line_number)
+}
+
+fn extract_dll(lines: &[&str], line_index: usize) -> Option<String> {
+    static LIB_RE: OnceLock<regex::Regex> = OnceLock::new();
+    static DLL_RE: OnceLock<regex::Regex> = OnceLock::new();
+    let lib_re = LIB_RE.get_or_init(|| {
+        regex::RegexBuilder::new(
+            r#"(?:import_dll\s+library|failed to load|could not load|cannot load|unable to load|loadlibrary[^a-z0-9]+|library)\s+[\\"']?([a-z0-9_+.-]+\.dll)"#,
+        )
+        .case_insensitive(true)
+        .build()
+        .expect("regex DLL")
+    });
+    let dll_re = DLL_RE.get_or_init(|| {
+        regex::RegexBuilder::new(r"\b([a-z0-9_+.-]+\.dll)\b")
+            .case_insensitive(true)
+            .build()
+            .expect("regex DLL")
+    });
+    let start = line_index.saturating_sub(2);
+    let end = (line_index + 3).min(lines.len());
+    let window = lines
+        .get(start..end)
+        .map(|slice| slice.join("\n"))
+        .unwrap_or_default();
+    lib_re
+        .captures(&window)
+        .or_else(|| dll_re.captures(&window))
+        .and_then(|caps| caps.get(1))
+        .map(|matched| matched.as_str().to_ascii_lowercase())
+}
+
+fn env_value(env: &[config::EnvVar], name: &str) -> Option<String> {
+    env.iter()
+        .rev()
+        .find(|var| var.name.eq_ignore_ascii_case(name))
+        .map(|var| var.value.clone())
+}
+
+/// Verbe Winetricks correspondant à une DLL connue, quand il existe.
+fn dll_component(dll: &str) -> Option<&'static str> {
+    let name = dll.trim().to_ascii_lowercase();
+    let stem = name.strip_suffix(".dll").unwrap_or(&name);
+    if stem.starts_with("d3dx9") {
+        return Some("d3dx9");
+    }
+    if stem == "d3dx11_43" {
+        return Some("d3dx11_43");
+    }
+    if stem == "d3dcompiler_43" {
+        return Some("d3dcompiler_43");
+    }
+    if stem == "d3dcompiler_47" {
+        return Some("d3dcompiler_47");
+    }
+    if matches!(stem, "xinput1_3" | "xinput9_1_0") {
+        return Some("xinput");
+    }
+    if stem.starts_with("xactengine") || stem == "xaudio2_7" {
+        return Some("xact");
+    }
+    if stem.starts_with("msvcr80") || stem.starts_with("msvcp80") {
+        return Some("vcrun2005");
+    }
+    if stem.starts_with("msvcr90") || stem.starts_with("msvcp90") {
+        return Some("vcrun2008");
+    }
+    if stem.starts_with("msvcr100") || stem.starts_with("msvcp100") {
+        return Some("vcrun2010");
+    }
+    if stem.starts_with("msvcr110") || stem.starts_with("msvcp110") {
+        return Some("vcrun2012");
+    }
+    if stem.starts_with("msvcr120") || stem.starts_with("msvcp120") {
+        return Some("vcrun2013");
+    }
+    if stem.starts_with("vcruntime")
+        || stem.starts_with("msvcp")
+        || stem.starts_with("msvcr")
+        || stem.starts_with("concrt")
+        || stem.starts_with("api-ms-win-crt")
+    {
+        return Some("vcrun2022");
+    }
+    if stem == "mscoree" {
+        return Some("dotnet48");
+    }
+    if stem.starts_with("physx")
+        || stem.starts_with("nxcooking")
+        || stem.starts_with("nxfoundation")
+    {
+        return Some("physx");
+    }
+    if matches!(stem, "mfplat" | "mfreadwrite" | "wmfcore") {
+        return Some("mf");
+    }
+    None
+}
+
+fn winetricks_verbs(diagnosis: &Diagnosis) -> Vec<String> {
+    match diagnosis.recipe_id.as_str() {
+        "missing_dotnet" => vec!["dotnet48".to_string()],
+        "missing_physx" => vec!["physx".to_string()],
+        "missing_vcrun" => vec![
+            diagnosis
+                .dll
+                .as_deref()
+                .and_then(dll_component)
+                .unwrap_or("vcrun2022")
+                .to_string(),
+        ],
+        "missing_dll" => diagnosis
+            .dll
+            .as_deref()
+            .and_then(dll_component)
+            .map(|verb| vec![verb.to_string()])
+            .unwrap_or_default(),
+        "media_foundation" => vec!["mf".to_string()],
+        _ => Vec::new(),
+    }
+}
+
+fn env_fix_for(recipe_id: &str) -> Option<(&'static str, &'static str)> {
+    match recipe_id {
+        "vulkan" | "dxvk" => Some(("PROTON_USE_WINED3D", "1")),
+        "unknown" => Some(("PROTON_LOG", "1")),
+        _ => None,
+    }
+}
+
+/// Vrai si le dossier du jeu contient une DLL portant ce nom (sans tenir compte
+/// de la casse), jusqu'à trois niveaux de sous-dossiers.
+fn dll_present_in_game(game: &Game, dll: &str) -> bool {
+    fn walk(dir: &Path, wanted: &str, depth: usize, seen: &mut usize) -> bool {
+        if depth > 3 || *seen > 4000 {
+            return false;
+        }
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return false;
+        };
+        for entry in entries.flatten() {
+            *seen += 1;
+            if *seen > 4000 {
+                return false;
+            }
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_symlink() {
+                continue;
+            }
+            if kind.is_dir() {
+                if walk(&entry.path(), wanted, depth + 1, seen) {
+                    return true;
+                }
+            } else if kind.is_file()
+                && entry
+                    .file_name()
+                    .to_string_lossy()
+                    .eq_ignore_ascii_case(wanted)
+            {
+                return true;
+            }
+        }
+        false
+    }
+    let Some(root) = game.exe_path().parent().map(Path::to_path_buf) else {
+        return false;
+    };
+    if !root.is_dir() || dll.contains('/') || dll.contains('\\') {
+        return false;
+    }
+    let mut seen = 0usize;
+    walk(&root, dll, 0, &mut seen)
+}
+
+/// Autre runtime Proton lançable que celui actuellement choisi.
+fn alternative_runtime(
+    game: &Game,
+    settings: &Settings,
+    runtimes: &[ProtonRuntime],
+) -> Option<String> {
+    use crate::proton::RuntimeKind;
+    let launchable: Vec<&ProtonRuntime> = runtimes
+        .iter()
+        .filter(|runtime| runtime.kind == RuntimeKind::Proton && runtime.has_proton_script)
+        .collect();
+    if launchable.is_empty() {
+        return None;
+    }
+    let current = match &game.proton {
+        ProtonMode::Runtime(key) => Some(key.clone()),
+        _ => settings.default_proton.clone(),
+    };
+    if let Some(preferred) = crate::proton::suggested_default(runtimes)
+        && preferred.kind == RuntimeKind::Proton
+        && preferred.has_proton_script
+        && Some(&preferred.key) != current.as_ref()
+    {
+        return Some(preferred.key.clone());
+    }
+    launchable
+        .iter()
+        .find(|runtime| Some(&runtime.key) != current.as_ref())
+        .map(|runtime| runtime.key.clone())
+}
+
+fn unknown_proposals(
+    game: &Game,
+    settings: &Settings,
+    diagnosis: &Diagnosis,
+    runtimes: &[ProtonRuntime],
+) -> Vec<FixProposal> {
+    let mut out = Vec::new();
+    let runtime = alternative_runtime(game, settings, runtimes);
+    out.push(FixProposal {
+        id: "change-proton".to_string(),
+        action: FixAction::ChangeProton { runtime },
+        destructive: false,
+    });
+    if let Some((name, value)) = env_fix_for(&diagnosis.recipe_id)
+        && env_value(&game.env, name).as_deref() != Some(value)
+    {
+        out.push(FixProposal {
+            id: format!("env:{name}={value}"),
+            action: FixAction::SetEnv {
+                name: name.to_string(),
+                value: value.to_string(),
+            },
+            destructive: false,
+        });
+    }
+    out
+}
+
+/// Correctifs concrets proposés pour un diagnostic, dans l'ordre de la recette.
+/// Les correctifs déjà en place (variable identique, override déjà présent)
+/// sont omis.
+pub fn propose_fixes(
+    game: &Game,
+    settings: &Settings,
+    diagnosis: &Diagnosis,
+    runtimes: &[ProtonRuntime],
+) -> Vec<FixProposal> {
+    if diagnosis.recipe_id == "unknown" {
+        return unknown_proposals(game, settings, diagnosis, runtimes);
+    }
+    let db = recipe_db();
+    let Some(entry) = db
+        .recipes
+        .iter()
+        .find(|entry| entry.recipe.id == diagnosis.recipe_id)
+    else {
+        return unknown_proposals(game, settings, diagnosis, runtimes);
+    };
+    let mut out: Vec<FixProposal> = Vec::new();
+    for kind in &entry.recipe.fixes {
+        match kind.as_str() {
+            "winetricks" => {
+                let verbs = winetricks_verbs(diagnosis);
+                if !verbs.is_empty() {
+                    out.push(FixProposal {
+                        id: format!("winetricks:{}", verbs.join("+")),
+                        action: FixAction::Winetricks { verbs },
+                        destructive: false,
+                    });
+                }
+            }
+            "dll_override" => {
+                if let Some(dll) = diagnosis
+                    .dll
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|dll| !dll.is_empty())
+                    .map(str::to_ascii_lowercase)
+                {
+                    let already = config::dll_overrides_from_env(&game.env).iter().any(|row| {
+                        config::dll_name_eq(&row.name, &dll) && row.native && row.builtin
+                    });
+                    if !already && dll_present_in_game(game, &dll) {
+                        let stem = dll.strip_suffix(".dll").unwrap_or(&dll).to_string();
+                        out.push(FixProposal {
+                            id: format!("dll-override:{stem}"),
+                            action: FixAction::DllOverride { dll },
+                            destructive: false,
+                        });
+                    }
+                }
+            }
+            "change_proton" => {
+                let runtime = alternative_runtime(game, settings, runtimes);
+                out.push(FixProposal {
+                    id: "change-proton".to_string(),
+                    action: FixAction::ChangeProton { runtime },
+                    destructive: false,
+                });
+            }
+            "set_env" => {
+                if let Some((name, value)) = env_fix_for(&entry.recipe.id)
+                    && env_value(&game.env, name).as_deref() != Some(value)
+                {
+                    out.push(FixProposal {
+                        id: format!("env:{name}={value}"),
+                        action: FixAction::SetEnv {
+                            name: name.to_string(),
+                            value: value.to_string(),
+                        },
+                        destructive: false,
+                    });
+                }
+            }
+            "repair_prefix" => out.push(FixProposal {
+                id: "repair-prefix".to_string(),
+                action: FixAction::RepairPrefix,
+                destructive: false,
+            }),
+            "recreate_prefix" => out.push(FixProposal {
+                id: "recreate-prefix".to_string(),
+                action: FixAction::RecreatePrefix,
+                destructive: true,
+            }),
+            _ => {}
+        }
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// Historique par jeu
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FixOutcome {
+    /// Appliqué, en attente de la prochaine session du jeu.
+    Pending,
+    /// La session suivante s'est terminée normalement : le correctif a aidé.
+    Helped,
+    /// Un crash ou une sortie rapide a suivi : le correctif n'a pas suffi.
+    NotHelped,
+    /// Annulé par l'utilisateur.
+    Undone,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum UndoAction {
+    RestoreEnv { previous: Vec<config::EnvVar> },
+    RestoreProton { previous: ProtonMode },
+    RestoreRegistry { prefix: String, backup_dir: String },
+    RestorePrefix { original: String, backup: String },
+    None,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CrashRecord {
+    pub id: String,
+    pub game_id: String,
+    pub at: i64,
+    pub exit_code: Option<i32>,
+    pub signal: Option<i32>,
+    pub secs: u64,
+    pub stopped_by_user: bool,
+    pub recipe_id: String,
+    pub category: String,
+    pub confidence: String,
+    pub excerpt: String,
+    pub line_number: usize,
+    pub dll: Option<String>,
+    pub log_path: String,
+}
+
+impl CrashRecord {
+    /// Vrai si la session ne s'est pas terminée par un code nul ni par un
+    /// arrêt demandé.
+    pub fn abnormal(&self) -> bool {
+        self.exit_code != Some(0) || self.signal.is_some()
+    }
+
+    /// Ouvre automatiquement le diagnostic pour un arrêt anormal ou une cause
+    /// identifiée ; une sortie rapide sans motif reste seulement dans
+    /// l'historique.
+    pub fn opens_automatically(&self) -> bool {
+        self.abnormal() || self.recipe_id != "unknown"
+    }
+
+    /// Reconstitue le diagnostic complet à partir de l'entrée d'historique et
+    /// de la base de recettes courante.
+    pub fn diagnosis(&self) -> Diagnosis {
+        let db = recipe_db();
+        let entry = db.recipes.iter().find(|r| r.recipe.id == self.recipe_id);
+        Diagnosis {
+            recipe_id: self.recipe_id.clone(),
+            category: self.category.clone(),
+            confidence: Confidence::from_key(&self.confidence).unwrap_or(Confidence::Low),
+            excerpt: self.excerpt.clone(),
+            line_number: self.line_number,
+            dll: self.dll.clone(),
+            advice: entry
+                .map(|r| r.recipe.advice.clone())
+                .unwrap_or_else(|| vec!["unknownCrash".to_string()]),
+            recipe_version: db.version,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct FixRecord {
+    pub id: String,
+    pub crash_id: String,
+    pub recipe_id: String,
+    pub applied_at: i64,
+    pub undone_at: Option<i64>,
+    pub outcome: FixOutcome,
+    pub action: FixAction,
+    pub undo: UndoAction,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct CrashHistory {
+    pub version: u32,
+    pub game_id: String,
+    /// Du plus ancien au plus récent.
+    pub entries: Vec<CrashRecord>,
+    pub fixes: Vec<FixRecord>,
+}
+
+impl Default for CrashHistory {
+    fn default() -> Self {
+        Self {
+            version: 1,
+            game_id: String::new(),
+            entries: Vec::new(),
+            fixes: Vec::new(),
+        }
+    }
+}
+
+impl CrashHistory {
+    pub fn latest(&self) -> Option<&CrashRecord> {
+        self.entries.last()
+    }
+
+    pub fn crash(&self, id: &str) -> Option<&CrashRecord> {
+        self.entries.iter().find(|entry| entry.id == id)
+    }
+
+    pub fn fixes_for(&self, crash_id: &str) -> Vec<&FixRecord> {
+        self.fixes
+            .iter()
+            .filter(|fix| fix.crash_id == crash_id)
+            .collect()
+    }
+
+    /// Résultat des correctifs appliqués pour un crash : `Helped` l'emporte,
+    /// puis `Pending`, puis `NotHelped`. `None` sans correctif (non annulé).
+    pub fn crash_outcome(&self, crash_id: &str) -> Option<FixOutcome> {
+        let fixes: Vec<&FixRecord> = self
+            .fixes
+            .iter()
+            .filter(|fix| fix.crash_id == crash_id && fix.outcome != FixOutcome::Undone)
+            .collect();
+        if fixes.iter().any(|fix| fix.outcome == FixOutcome::Helped) {
+            Some(FixOutcome::Helped)
+        } else if fixes.iter().any(|fix| fix.outcome == FixOutcome::Pending) {
+            Some(FixOutcome::Pending)
+        } else if !fixes.is_empty() {
+            Some(FixOutcome::NotHelped)
+        } else {
+            None
+        }
+    }
+}
+
+/// Emplacement des historiques et des sauvegardes de préfixes.
+#[derive(Debug, Clone)]
+pub struct CrashStore {
+    pub history_root: PathBuf,
+    pub backup_root: PathBuf,
+}
+
+impl CrashStore {
+    pub fn default_store() -> Self {
+        let data = config::data_dir();
+        Self {
+            history_root: data.join("crashes"),
+            backup_root: data.join("prefix-backups"),
+        }
+    }
+
+    pub fn new(history_root: PathBuf, backup_root: PathBuf) -> Self {
+        Self {
+            history_root,
+            backup_root,
+        }
+    }
+}
+
+fn safe_file_stem(game_id: &str) -> String {
+    let clean: String = game_id
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_') {
+                ch
+            } else {
+                '_'
+            }
+        })
+        .take(40)
+        .collect();
+    let clean = if clean.trim_matches('_').is_empty() {
+        "game".to_string()
+    } else {
+        clean
+    };
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for byte in game_id.as_bytes() {
+        hash ^= *byte as u64;
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("{clean}-{hash:016x}")
+}
+
+fn history_path_in(store: &CrashStore, game_id: &str) -> PathBuf {
+    store
+        .history_root
+        .join(format!("{}.json", safe_file_stem(game_id)))
+}
+
+pub fn load_history_in(store: &CrashStore, game_id: &str) -> CrashHistory {
+    let path = history_path_in(store, game_id);
+    let Ok(bytes) = std::fs::read(&path) else {
+        return CrashHistory {
+            game_id: game_id.to_string(),
+            ..CrashHistory::default()
+        };
+    };
+    match serde_json::from_slice::<CrashHistory>(&bytes) {
+        Ok(mut history) if history.version == 1 => {
+            history.game_id = game_id.to_string();
+            history
+        }
+        _ => CrashHistory {
+            game_id: game_id.to_string(),
+            ..CrashHistory::default()
+        },
+    }
+}
+
+pub fn save_history_in(
+    store: &CrashStore,
+    game_id: &str,
+    history: &CrashHistory,
+) -> Result<(), String> {
+    std::fs::create_dir_all(&store.history_root)
+        .map_err(|error| format!("dossier d'historique non créé : {error}"))?;
+    let path = history_path_in(store, game_id);
+    let temp = store.history_root.join(format!(
+        ".{}.{}.tmp",
+        path.file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or("crash"),
+        config::new_id()
+    ));
+    let mut copy = history.clone();
+    copy.version = 1;
+    copy.game_id = game_id.to_string();
+    let bytes = serde_json::to_vec_pretty(&copy).map_err(|error| error.to_string())?;
+    let result = (|| -> Result<(), String> {
+        use std::io::Write as _;
+        let mut file = std::fs::File::create(&temp)
+            .map_err(|error| format!("historique non écrit : {error}"))?;
+        file.write_all(&bytes)
+            .and_then(|()| file.sync_all())
+            .map_err(|error| format!("historique non écrit : {error}"))?;
+        drop(file);
+        std::fs::rename(&temp, &path).map_err(|error| format!("historique non publié : {error}"))
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    result
+}
+
+fn trim_history(history: &mut CrashHistory) {
+    if history.entries.len() > MAX_HISTORY_ENTRIES {
+        let excess = history.entries.len() - MAX_HISTORY_ENTRIES;
+        history.entries.drain(..excess);
+    }
+    if history.fixes.len() > MAX_FIXES {
+        let excess = history.fixes.len() - MAX_FIXES;
+        history.fixes.drain(..excess);
+    }
+}
+
+/// Historique d'un jeu dans le stockage par défaut.
+pub fn load_history(game_id: &str) -> CrashHistory {
+    load_history_in(&CrashStore::default_store(), game_id)
+}
+
+/// Enregistre l'historique d'un jeu dans le stockage par défaut.
+pub fn save_history(game_id: &str, history: &CrashHistory) -> Result<(), String> {
+    save_history_in(&CrashStore::default_store(), game_id, history)
+}
+
+// ---------------------------------------------------------------------------
+// Capture d'une fin de session
+// ---------------------------------------------------------------------------
+
+/// Ce qui entoure la fin d'une session : identité du jeu, sortie du processus
+/// et journal capturé.
+pub struct SessionEnd<'a> {
+    pub game: &'a Game,
+    pub settings: &'a Settings,
+    pub exit_code: Option<i32>,
+    pub signal: Option<i32>,
+    pub secs: u64,
+    pub stopped_by_user: bool,
+    pub log_text: &'a str,
+    pub log_path: &'a Path,
+    pub now: i64,
+}
+
+/// Vrai si le préfixe Proton du jeu existe mais n'a plus de `drive_c`.
+pub fn prefix_broken(game: &Game, settings: &Settings) -> bool {
+    if !crate::proton::looks_windows(&game.exe_path()) {
+        return false;
+    }
+    let prefix = game.wine_prefix_path(settings);
+    prefix.is_dir() && !prefix.join("drive_c").is_dir()
+}
+
+/// Lit la fin du journal de session (au plus [`MAX_LOG_BYTES`]).
+pub fn read_log_text(path: &Path) -> Option<String> {
+    use std::io::{Read as _, Seek as _, SeekFrom};
+    let mut file = std::fs::File::open(path).ok()?;
+    let len = file.metadata().ok()?.len();
+    if len > MAX_LOG_BYTES {
+        file.seek(SeekFrom::Start(len - MAX_LOG_BYTES)).ok()?;
+    }
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes).ok()?;
+    Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// Enregistre un crash si la session s'est terminée anormalement ou trop vite.
+/// Une session normale soldate les correctifs en attente comme « aidé ».
+pub fn record_session_crash_in(store: &CrashStore, info: &SessionEnd<'_>) -> Option<CrashRecord> {
+    if info.stopped_by_user {
+        return None;
+    }
+    let abnormal = info.exit_code != Some(0) || info.signal.is_some();
+    let fast = info.secs < FAST_EXIT_SECS;
+    if !abnormal && !fast {
+        let mut history = load_history_in(store, &info.game.id);
+        let mut changed = false;
+        for fix in &mut history.fixes {
+            if fix.outcome == FixOutcome::Pending && fix.applied_at <= info.now {
+                fix.outcome = FixOutcome::Helped;
+                changed = true;
+            }
+        }
+        if changed {
+            let _ = save_history_in(store, &info.game.id, &history);
+        }
+        return None;
+    }
+    let diagnosis = analyze(info.log_text, prefix_broken(info.game, info.settings));
+    let definite = abnormal || diagnosis.recipe_id != "unknown";
+    let record = CrashRecord {
+        id: config::new_id(),
+        game_id: info.game.id.clone(),
+        at: info.now,
+        exit_code: info.exit_code,
+        signal: info.signal,
+        secs: info.secs,
+        stopped_by_user: false,
+        recipe_id: diagnosis.recipe_id.clone(),
+        category: diagnosis.category.clone(),
+        confidence: diagnosis.confidence.key().to_string(),
+        excerpt: diagnosis.excerpt.clone(),
+        line_number: diagnosis.line_number,
+        dll: diagnosis.dll.clone(),
+        log_path: info.log_path.display().to_string(),
+    };
+    let mut history = load_history_in(store, &info.game.id);
+    history.entries.push(record.clone());
+    if definite {
+        for fix in &mut history.fixes {
+            if fix.outcome == FixOutcome::Pending && fix.applied_at <= info.now {
+                fix.outcome = FixOutcome::NotHelped;
+            }
+        }
+    }
+    trim_history(&mut history);
+    let _ = save_history_in(store, &info.game.id, &history);
+    Some(record)
+}
+
+/// Variante pratique pour l'interface : lit le journal de session du jeu dans
+/// le stockage par défaut.
+pub fn record_session_crash(
+    game: &Game,
+    settings: &Settings,
+    exit_code: Option<i32>,
+    signal: Option<i32>,
+    secs: u64,
+    stopped_by_user: bool,
+    now: i64,
+) -> Option<CrashRecord> {
+    let log_path = config::session_log(&game.id);
+    let log_text = read_log_text(&log_path).unwrap_or_default();
+    let store = CrashStore::default_store();
+    record_session_crash_in(
+        &store,
+        &SessionEnd {
+            game,
+            settings,
+            exit_code,
+            signal,
+            secs,
+            stopped_by_user,
+            log_text: &log_text,
+            log_path: &log_path,
+            now,
+        },
+    )
+}
+
+/// Analyse à la demande le journal courant d'un jeu et l'inscrit dans
+/// l'historique (sans doublon si le dernier diagnostic est identique).
+pub fn analyze_last_log_in(
+    store: &CrashStore,
+    game: &Game,
+    settings: &Settings,
+    now: i64,
+) -> Result<CrashRecord, String> {
+    let log_path = config::session_log(&game.id);
+    let log_text = read_log_text(&log_path)
+        .ok_or_else(|| "Aucun journal de session pour ce jeu.".to_string())?;
+    let diagnosis = analyze(&log_text, prefix_broken(game, settings));
+    let mut history = load_history_in(store, &game.id);
+    if let Some(last) = history.entries.last()
+        && last.recipe_id == diagnosis.recipe_id
+        && last.excerpt == diagnosis.excerpt
+    {
+        return Ok(last.clone());
+    }
+    let record = CrashRecord {
+        id: config::new_id(),
+        game_id: game.id.clone(),
+        at: now,
+        exit_code: None,
+        signal: None,
+        secs: 0,
+        stopped_by_user: false,
+        recipe_id: diagnosis.recipe_id.clone(),
+        category: diagnosis.category.clone(),
+        confidence: diagnosis.confidence.key().to_string(),
+        excerpt: diagnosis.excerpt.clone(),
+        line_number: diagnosis.line_number,
+        dll: diagnosis.dll.clone(),
+        log_path: log_path.display().to_string(),
+    };
+    history.entries.push(record.clone());
+    trim_history(&mut history);
+    save_history_in(store, &game.id, &history)?;
+    Ok(record)
+}
+
+/// Variante de [`analyze_last_log_in`] avec le stockage par défaut.
+pub fn analyze_last_log(game: &Game, settings: &Settings, now: i64) -> Result<CrashRecord, String> {
+    analyze_last_log_in(&CrashStore::default_store(), game, settings, now)
+}
+
+// ---------------------------------------------------------------------------
+// Application et annulation des correctifs
+// ---------------------------------------------------------------------------
+
+fn backup_registry(
+    store: &CrashStore,
+    game_id: &str,
+    prefix: &Path,
+    fix_id: &str,
+) -> Result<PathBuf, String> {
+    let dir = store
+        .backup_root
+        .join(format!("{}-{fix_id}", safe_file_stem(game_id)));
+    std::fs::create_dir_all(&dir)
+        .map_err(|error| format!("sauvegarde du registre non créée : {error}"))?;
+    for name in REGISTRY_FILES {
+        let source = prefix.join(name);
+        if source.is_file() {
+            std::fs::copy(&source, dir.join(name)).map_err(|error| {
+                let _ = std::fs::remove_dir_all(&dir);
+                format!("sauvegarde de {name} impossible : {error}")
+            })?;
+        }
+    }
+    Ok(dir)
+}
+
+/// Préfixe isolé d'un jeu, jamais la racine des préfixes ni un dossier
+/// utilisateur.
+fn safe_prefix_dir(game: &Game, settings: &Settings) -> Result<PathBuf, String> {
+    let dir = game.prefix_path(settings);
+    if !dir.is_dir() {
+        return Err("Préfixe absent : rien à recréer.".to_string());
+    }
+    if dir.parent().is_none()
+        || dir == config::prefix_root()
+        || dir == config::data_dir()
+        || dir == config::config_dir()
+        || dir == config::home_dir()
+    {
+        return Err("Ce dossier n'est pas un préfixe de jeu isolé.".to_string());
+    }
+    Ok(dir)
+}
+
+/// Applique un correctif confirmé, l'inscrit dans l'historique avec sa
+/// sauvegarde pour pouvoir l'annuler, et renvoie l'entrée créée.
+pub fn apply_fix_in(
+    store: &CrashStore,
+    library: &mut Library,
+    game_id: &str,
+    crash_id: &str,
+    proposal: &FixProposal,
+    now: i64,
+) -> Result<FixRecord, String> {
+    let settings = library.settings.clone();
+    let game = library
+        .get_mut(game_id)
+        .ok_or_else(|| "Jeu introuvable.".to_string())?;
+    let fix_id = config::new_id();
+    let undo = match &proposal.action {
+        FixAction::Winetricks { verbs } => {
+            let prefix = game.wine_prefix_path(&settings);
+            if !prefix.join("drive_c").is_dir() {
+                return Err(format!(
+                    "Préfixe introuvable ou non initialisé : {}",
+                    prefix.display()
+                ));
+            }
+            let backup = backup_registry(store, game_id, &prefix, &fix_id)?;
+            let snapshot = game.clone();
+            if let Err(error) = crate::winetricks::run_verbs(&snapshot, &settings, verbs) {
+                let _ = std::fs::remove_dir_all(&backup);
+                return Err(error);
+            }
+            UndoAction::RestoreRegistry {
+                prefix: prefix.display().to_string(),
+                backup_dir: backup.display().to_string(),
+            }
+        }
+        FixAction::DllOverride { dll } => {
+            let previous = game.env.clone();
+            let mut overrides = config::dll_overrides_from_env(&game.env);
+            let entry = config::DllOverride {
+                name: dll.clone(),
+                native: true,
+                builtin: true,
+            };
+            if let Some(existing) = overrides
+                .iter_mut()
+                .find(|row| config::dll_name_eq(&row.name, dll))
+            {
+                *existing = entry;
+            } else {
+                overrides.push(entry);
+            }
+            config::set_dll_overrides(&mut game.env, &overrides);
+            UndoAction::RestoreEnv { previous }
+        }
+        FixAction::ChangeProton { runtime } => {
+            let Some(runtime) = runtime
+                .as_deref()
+                .map(str::trim)
+                .filter(|runtime| !runtime.is_empty())
+            else {
+                return Err("Aucun autre runtime Proton n'est installé.".to_string());
+            };
+            let previous = game.proton.clone();
+            game.proton = ProtonMode::Runtime(runtime.to_string());
+            UndoAction::RestoreProton { previous }
+        }
+        FixAction::SetEnv { name, value } => {
+            let previous = game.env.clone();
+            game.env.retain(|var| !var.name.eq_ignore_ascii_case(name));
+            game.env
+                .push(config::EnvVar::new(name.clone(), value.clone()));
+            UndoAction::RestoreEnv { previous }
+        }
+        FixAction::RepairPrefix => {
+            let prefix = game.wine_prefix_path(&settings);
+            if !prefix.is_dir() {
+                return Err(format!("Préfixe introuvable : {}", prefix.display()));
+            }
+            let backup = backup_registry(store, game_id, &prefix, &fix_id)?;
+            let mut changed = false;
+            for name in REGISTRY_FILES {
+                let path = prefix.join(name);
+                if path.is_file() {
+                    if let Err(error) = std::fs::remove_file(&path) {
+                        let _ = std::fs::remove_dir_all(&backup);
+                        return Err(format!("registre {name} non retiré : {error}"));
+                    }
+                    changed = true;
+                }
+            }
+            let mut locks = vec![prefix.join("pfx.lock")];
+            if let Some(parent) = prefix.parent() {
+                locks.push(parent.join("pfx.lock"));
+            }
+            for lock in locks {
+                if lock.is_file() {
+                    let _ = std::fs::remove_file(&lock);
+                    changed = true;
+                }
+            }
+            if !changed {
+                let _ = std::fs::remove_dir_all(&backup);
+                return Err(
+                    "Le préfixe ne contient aucun fichier de registre ni verrou à réparer."
+                        .to_string(),
+                );
+            }
+            UndoAction::RestoreRegistry {
+                prefix: prefix.display().to_string(),
+                backup_dir: backup.display().to_string(),
+            }
+        }
+        FixAction::RecreatePrefix => {
+            let original = safe_prefix_dir(game, &settings)?;
+            std::fs::create_dir_all(&store.backup_root)
+                .map_err(|error| format!("sauvegarde du préfixe non créée : {error}"))?;
+            let backup = store
+                .backup_root
+                .join(format!("{}-{fix_id}", safe_file_stem(game_id)));
+            crate::disk::move_dir_verified(&original, &backup)?;
+            UndoAction::RestorePrefix {
+                original: original.display().to_string(),
+                backup: backup.display().to_string(),
+            }
+        }
+    };
+    let mut history = load_history_in(store, game_id);
+    let recipe_id = history
+        .crash(crash_id)
+        .map(|record| record.recipe_id.clone())
+        .unwrap_or_default();
+    let record = FixRecord {
+        id: fix_id,
+        crash_id: crash_id.to_string(),
+        recipe_id,
+        applied_at: now,
+        undone_at: None,
+        outcome: FixOutcome::Pending,
+        action: proposal.action.clone(),
+        undo,
+    };
+    history.fixes.push(record.clone());
+    trim_history(&mut history);
+    save_history_in(store, game_id, &history)?;
+    Ok(record)
+}
+
+/// Variante de [`apply_fix_in`] avec le stockage par défaut.
+pub fn apply_fix(
+    library: &mut Library,
+    game_id: &str,
+    crash_id: &str,
+    proposal: &FixProposal,
+    now: i64,
+) -> Result<FixRecord, String> {
+    apply_fix_in(
+        &CrashStore::default_store(),
+        library,
+        game_id,
+        crash_id,
+        proposal,
+        now,
+    )
+}
+
+/// Annule un correctif : restaure les réglages ou le préfixe sauvegardé.
+pub fn undo_fix_in(
+    store: &CrashStore,
+    library: &mut Library,
+    game_id: &str,
+    fix_id: &str,
+    now: i64,
+) -> Result<FixRecord, String> {
+    let mut history = load_history_in(store, game_id);
+    let index = history
+        .fixes
+        .iter()
+        .position(|fix| fix.id == fix_id)
+        .ok_or_else(|| "Correctif introuvable.".to_string())?;
+    if history.fixes[index].outcome == FixOutcome::Undone {
+        return Err("Ce correctif est déjà annulé.".to_string());
+    }
+    let undo = history.fixes[index].undo.clone();
+    let game = library
+        .get_mut(game_id)
+        .ok_or_else(|| "Jeu introuvable.".to_string())?;
+    match undo {
+        UndoAction::RestoreEnv { previous } => game.env = previous,
+        UndoAction::RestoreProton { previous } => game.proton = previous,
+        UndoAction::RestoreRegistry { prefix, backup_dir } => {
+            let prefix = PathBuf::from(prefix);
+            let backup = PathBuf::from(backup_dir);
+            std::fs::create_dir_all(&prefix)
+                .map_err(|error| format!("préfixe non recréé : {error}"))?;
+            if backup.is_dir() {
+                let entries = std::fs::read_dir(&backup)
+                    .map_err(|error| format!("sauvegarde illisible : {error}"))?;
+                for entry in entries.flatten() {
+                    let Ok(meta) = entry.metadata() else {
+                        continue;
+                    };
+                    if meta.is_file() {
+                        std::fs::copy(entry.path(), prefix.join(entry.file_name())).map_err(
+                            |error| format!("restauration du registre impossible : {error}"),
+                        )?;
+                    }
+                }
+            }
+        }
+        UndoAction::RestorePrefix { original, backup } => {
+            let original = PathBuf::from(original);
+            let backup = PathBuf::from(backup);
+            if !backup.is_dir() {
+                return Err("Sauvegarde du préfixe introuvable.".to_string());
+            }
+            if original.exists() {
+                let parent = backup.parent().unwrap_or(Path::new("."));
+                let moved = parent.join(format!("remplace-{fix_id}"));
+                crate::disk::move_dir_verified(&original, &moved)?;
+            }
+            let parent = original
+                .parent()
+                .ok_or_else(|| "Chemin de préfixe invalide.".to_string())?;
+            std::fs::create_dir_all(parent)
+                .map_err(|error| format!("dossier du préfixe non créé : {error}"))?;
+            crate::disk::move_dir_verified(&backup, &original)?;
+        }
+        UndoAction::None => {}
+    }
+    let record = &mut history.fixes[index];
+    record.outcome = FixOutcome::Undone;
+    record.undone_at = Some(now);
+    let record = record.clone();
+    save_history_in(store, game_id, &history)?;
+    Ok(record)
+}
+
+/// Variante de [`undo_fix_in`] avec le stockage par défaut.
+pub fn undo_fix(
+    library: &mut Library,
+    game_id: &str,
+    fix_id: &str,
+    now: i64,
+) -> Result<FixRecord, String> {
+    undo_fix_in(&CrashStore::default_store(), library, game_id, fix_id, now)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::proton::RuntimeKind;
+
+    fn temp_store(tag: &str) -> (CrashStore, PathBuf) {
+        let root = std::env::temp_dir().join(format!(
+            "quark-crash-{tag}-{}-{}",
+            std::process::id(),
+            config::new_id()
+        ));
+        let store = CrashStore::new(root.join("crashes"), root.join("prefix-backups"));
+        (store, root)
+    }
+
+    fn fake_game(dir: &Path, prefix: &Path) -> Game {
+        let exe = dir.join("game.exe");
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(&exe, b"MZ").unwrap();
+        let mut game = Game::new("Jeu test", exe.display().to_string());
+        game.id = "jeu-test".to_string();
+        game.prefix = Some(prefix.display().to_string());
+        game
+    }
+
+    fn runtime(key: &str, name: &str) -> ProtonRuntime {
+        ProtonRuntime {
+            key: key.to_string(),
+            name: name.to_string(),
+            version: None,
+            path: PathBuf::from("/tmp/proton"),
+            steam_root: PathBuf::from("/tmp/steam"),
+            kind: RuntimeKind::Proton,
+            has_proton_script: true,
+        }
+    }
+
+    fn settings() -> Settings {
+        Settings::default()
+    }
+
+    #[test]
+    fn la_base_de_recettes_est_valide_et_versionnee() {
+        let db = RecipeDb::parse(RECIPES_JSON).unwrap();
+        assert_eq!(db.version, 1);
+        assert_eq!(recipes_version(), 1);
+        let ids: Vec<&str> = db.recipes.iter().map(|r| r.recipe.id.as_str()).collect();
+        for expected in [
+            "missing_dll",
+            "missing_vcrun",
+            "missing_dotnet",
+            "missing_physx",
+            "vulkan",
+            "dxvk",
+            "vkd3d",
+            "anticheat",
+            "media_foundation",
+            "corrupt_prefix",
+            "permission",
+            "disk_full",
+        ] {
+            assert!(ids.contains(&expected), "recette manquante : {expected}");
+        }
+        // Les huit catégories de la feuille de route sont couvertes.
+        for category in [
+            "dll",
+            "runtime",
+            "graphics",
+            "anticheat",
+            "media",
+            "path",
+            "prefix",
+        ] {
+            assert!(
+                db.recipes.iter().any(|r| r.recipe.category == category),
+                "catégorie sans recette : {category}"
+            );
+        }
+        assert!(RecipeDb::parse(r#"{"version":1,"recipes":[{"id":"x","category":"dll","confidence":"high","patterns":["("],"fixes":[]}]}"#).is_err());
+        assert!(RecipeDb::parse(r#"{"version":1,"recipes":[{"id":"x","category":"inconnue","confidence":"high","patterns":["a"],"fixes":[]}]}"#).is_err());
+    }
+
+    #[test]
+    fn une_dll_manquante_donne_le_diagnostic_et_le_bon_correctif() {
+        let log = "[quark] session\nwine: created the configuration directory\n\
+                   err:module:import_dll Library d3dx9_43.dll (which is needed by L\"C:\\\\Game\\\\game.exe\") not found\n\
+                   Application could not be started.\n";
+        let diagnosis = analyze(log, false);
+        assert_eq!(diagnosis.recipe_id, "missing_dll");
+        assert_eq!(diagnosis.category, "dll");
+        assert_eq!(diagnosis.confidence, Confidence::High);
+        assert_eq!(diagnosis.dll.as_deref(), Some("d3dx9_43.dll"));
+        assert!(
+            diagnosis.excerpt.contains("d3dx9_43.dll"),
+            "{}",
+            diagnosis.excerpt
+        );
+        assert_eq!(diagnosis.line_number, 3);
+        assert_eq!(diagnosis.recipe_version, 1);
+
+        let root = std::env::temp_dir().join(format!("quark-crash-dll-{}", config::new_id()));
+        let game = fake_game(&root.join("game"), &root.join("prefix"));
+        let proposals = propose_fixes(&game, &settings(), &diagnosis, &[]);
+        assert!(
+            proposals.iter().any(|p| p.id == "winetricks:d3dx9"),
+            "{proposals:?}"
+        );
+        // La DLL n'est pas dans le dossier du jeu : pas d'override proposé.
+        assert!(
+            !proposals
+                .iter()
+                .any(|p| matches!(p.action, FixAction::DllOverride { .. }))
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn une_dll_fournie_par_le_jeu_propose_un_override_applicable_et_annulable() {
+        let root = std::env::temp_dir().join(format!("quark-crash-ovr-{}", config::new_id()));
+        let game_dir = root.join("game");
+        let mut game = fake_game(&game_dir, &root.join("prefix"));
+        std::fs::write(game_dir.join("DINPUT8.dll"), b"MZ").unwrap();
+        let log = "err:module:import_dll Library dinput8.dll (which is needed by L\"game.exe\") not found\n";
+        let diagnosis = analyze(log, false);
+        assert_eq!(diagnosis.recipe_id, "missing_dll");
+        assert_eq!(diagnosis.dll.as_deref(), Some("dinput8.dll"));
+        let mut library = Library::default();
+        library.games.push(game.clone());
+        let proposals = propose_fixes(&game, &settings(), &diagnosis, &[]);
+        let override_fix = proposals
+            .iter()
+            .find(|p| matches!(p.action, FixAction::DllOverride { .. }))
+            .expect("override proposé pour une DLL présente");
+        assert_eq!(
+            override_fix.action,
+            FixAction::DllOverride {
+                dll: "dinput8.dll".to_string()
+            }
+        );
+        assert!(!override_fix.destructive);
+
+        let (store, _) = temp_store("ovr");
+        let record = apply_fix_in(
+            &store,
+            &mut library,
+            &game.id,
+            "crash-1",
+            override_fix,
+            1_000,
+        )
+        .unwrap();
+        game = library.get(&game.id).unwrap().clone();
+        let overrides = config::dll_overrides_from_env(&game.env);
+        assert_eq!(overrides.len(), 1);
+        assert_eq!(overrides[0].name, "dinput8.dll");
+        assert!(overrides[0].native && overrides[0].builtin);
+        assert_eq!(record.outcome, FixOutcome::Pending);
+
+        // Une fois l'override posé, il n'est plus proposé.
+        assert!(
+            !propose_fixes(&game, &settings(), &diagnosis, &[])
+                .iter()
+                .any(|p| matches!(p.action, FixAction::DllOverride { .. }))
+        );
+
+        let undone = undo_fix_in(&store, &mut library, &game.id, &record.id, 1_100).unwrap();
+        assert_eq!(undone.outcome, FixOutcome::Undone);
+        assert!(library.get(&game.id).unwrap().env.is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn un_runtime_absent_et_la_media_foundation_sont_reconnus() {
+        let vc = analyze(
+            "err:module:import_dll Library VCRUNTIME140.dll not found\n",
+            false,
+        );
+        assert_eq!(vc.recipe_id, "missing_vcrun");
+        assert_eq!(vc.category, "runtime");
+        let base = std::env::temp_dir().join(format!("quark-crash-vc-{}", config::new_id()));
+        let game = fake_game(&base.join("game"), &base.join("prefix"));
+        let proposals = propose_fixes(&game, &settings(), &vc, &[]);
+        assert!(proposals.iter().any(|p| matches!(&p.action, FixAction::Winetricks { verbs } if verbs == &vec!["vcrun2022".to_string()])), "{proposals:?}");
+
+        let mf = analyze(
+            "fixme:mfplat:MFStartup Media Foundation failed to initialize\n",
+            false,
+        );
+        assert_eq!(mf.recipe_id, "media_foundation");
+        assert_eq!(mf.category, "media");
+        let proposals = propose_fixes(&game, &settings(), &mf, &[]);
+        assert!(proposals.iter().any(|p| matches!(&p.action, FixAction::Winetricks { verbs } if verbs == &vec!["mf".to_string()])), "{proposals:?}");
+        let _ = std::fs::remove_dir_all(&base);
+
+        let dotnet = analyze(
+            "err:module:import_dll Library mscoree.dll not found\n",
+            false,
+        );
+        assert_eq!(dotnet.recipe_id, "missing_dotnet");
+        let physx = analyze(
+            "err:module:import_dll Library PhysXLoader.dll not found\n",
+            false,
+        );
+        assert_eq!(physx.recipe_id, "missing_physx");
+    }
+
+    #[test]
+    fn les_erreurs_graphiques_et_anticheat_sont_classees() {
+        let root = std::env::temp_dir().join(format!("quark-crash-gfx-{}", config::new_id()));
+        let game = fake_game(&root.join("game"), &root.join("prefix"));
+        let runtimes = vec![
+            runtime("ge-proton-10-4", "GE-Proton10-4"),
+            runtime("proton-experimental", "Proton Experimental"),
+        ];
+        let mut chosen = game.clone();
+        chosen.proton = ProtonMode::Runtime("proton-experimental".to_string());
+        let settings = settings();
+
+        let vk = analyze(
+            "err: DXVK: vkCreateInstance: VK_ERROR_INCOMPATIBLE_DRIVER\n",
+            false,
+        );
+        assert_eq!(vk.category, "graphics");
+        assert!(matches!(vk.recipe_id.as_str(), "vulkan" | "dxvk"));
+        let proposals = propose_fixes(&chosen, &settings, &vk, &runtimes);
+        assert!(
+            proposals.iter().any(|p| p.action
+                == FixAction::SetEnv {
+                    name: "PROTON_USE_WINED3D".into(),
+                    value: "1".into()
+                }),
+            "{proposals:?}"
+        );
+        let proton = proposals
+            .iter()
+            .find(|p| matches!(p.action, FixAction::ChangeProton { .. }))
+            .expect("changement de Proton");
+        assert_eq!(
+            proton.action,
+            FixAction::ChangeProton {
+                runtime: Some("ge-proton-10-4".to_string())
+            }
+        );
+
+        let d3d12 = analyze("vkd3d: D3D12CreateDevice failed with E_FAIL\n", false);
+        assert_eq!(d3d12.recipe_id, "vkd3d");
+        let proton = propose_fixes(&chosen, &settings, &d3d12, &runtimes)
+            .into_iter()
+            .find(|p| matches!(p.action, FixAction::ChangeProton { .. }))
+            .expect("changement de Proton");
+        // Appliquer puis annuler restaure le runtime précédent.
+        let mut library = Library::default();
+        library.games.push(chosen.clone());
+        let (store, _) = temp_store("proton");
+        let record = apply_fix_in(&store, &mut library, &chosen.id, "c1", &proton, 500).unwrap();
+        assert_eq!(
+            library.get(&chosen.id).unwrap().proton,
+            ProtonMode::Runtime("ge-proton-10-4".to_string())
+        );
+        undo_fix_in(&store, &mut library, &chosen.id, &record.id, 600).unwrap();
+        assert_eq!(
+            library.get(&chosen.id).unwrap().proton,
+            ProtonMode::Runtime("proton-experimental".to_string())
+        );
+
+        let ac = analyze("BattlEye: BEDaisy initialization failed\n", false);
+        assert_eq!(ac.recipe_id, "anticheat");
+        assert_eq!(ac.category, "anticheat");
+
+        let media = analyze(
+            "err:module:import_dll Library mfplat.dll not found\n",
+            false,
+        );
+        assert_eq!(media.recipe_id, "media_foundation");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn un_prefixe_corrompu_est_detecte_et_recreable_avec_sauvegarde() {
+        let root = std::env::temp_dir().join(format!("quark-crash-pfx-{}", config::new_id()));
+        let prefix = root.join("prefix");
+        let game = fake_game(&root.join("game"), &prefix);
+        // Préfixe Proton sans drive_c : structure cassée.
+        let wine_prefix = prefix.join("pfx");
+        std::fs::create_dir_all(&wine_prefix).unwrap();
+        std::fs::write(wine_prefix.join("user.reg"), b"WINE REGISTRY").unwrap();
+        assert!(prefix_broken(&game, &settings()));
+        let diagnosis = analyze(
+            "wine: failed to initialize\n",
+            prefix_broken(&game, &settings()),
+        );
+        assert_eq!(diagnosis.recipe_id, "corrupt_prefix");
+        assert_eq!(diagnosis.category, "prefix");
+        let proposals = propose_fixes(&game, &settings(), &diagnosis, &[]);
+        let repair = proposals
+            .iter()
+            .find(|p| matches!(p.action, FixAction::RepairPrefix))
+            .expect("réparation");
+        let recreate = proposals
+            .iter()
+            .find(|p| matches!(p.action, FixAction::RecreatePrefix))
+            .expect("recréation");
+        assert!(recreate.destructive);
+        let mut library = Library::default();
+        library.games.push(game.clone());
+        let (store, _) = temp_store("pfx");
+
+        // Réparer : les registres sont sauvegardés puis retirés.
+        let fixed = apply_fix_in(&store, &mut library, &game.id, "c1", repair, 100).unwrap();
+        assert!(!wine_prefix.join("user.reg").exists());
+        undo_fix_in(&store, &mut library, &game.id, &fixed.id, 110).unwrap();
+        assert_eq!(
+            std::fs::read(wine_prefix.join("user.reg")).unwrap(),
+            b"WINE REGISTRY"
+        );
+
+        // Recréer : le dossier est déplacé dans la sauvegarde puis restauré.
+        std::fs::write(wine_prefix.join("user.reg"), b"WINE REGISTRY 2").unwrap();
+        let fixed = apply_fix_in(&store, &mut library, &game.id, "c2", recreate, 200).unwrap();
+        assert!(
+            !prefix.exists(),
+            "le préfixe est déplacé hors du chemin d'origine"
+        );
+        undo_fix_in(&store, &mut library, &game.id, &fixed.id, 210).unwrap();
+        assert_eq!(
+            std::fs::read(wine_prefix.join("user.reg")).unwrap(),
+            b"WINE REGISTRY 2"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn sample_game() -> Game {
+        let mut game = Game::new("Jeu", "/bin/true");
+        game.id = "jeu-historique".to_string();
+        game
+    }
+
+    #[test]
+    fn l_historique_enregistre_les_crashs_et_le_resultat_des_correctifs() {
+        let (store, root) = temp_store("hist");
+        let game = sample_game();
+        let settings = settings();
+        let log = "err:module:import_dll Library d3dx9_43.dll (which is needed by L\"g.exe\") not found\n";
+        let path = root.join("session.log");
+        let base = SessionEnd {
+            game: &game,
+            settings: &settings,
+            exit_code: Some(1),
+            signal: None,
+            secs: 5,
+            stopped_by_user: false,
+            log_text: log,
+            log_path: &path,
+            now: 10_000,
+        };
+        let crash = record_session_crash_in(&store, &base).expect("crash capturé");
+        assert!(crash.abnormal());
+        assert!(crash.opens_automatically());
+        let history = load_history_in(&store, &game.id);
+        assert_eq!(history.entries.len(), 1);
+        assert_eq!(history.latest().unwrap().recipe_id, "missing_dll");
+
+        // Un correctif en attente est soldé « pas aidé » par un nouveau crash…
+        let mut library = Library::default();
+        library.games.push(game.clone());
+        let diagnosis = crash.diagnosis();
+        let proposal = propose_fixes(&game, &settings, &diagnosis, &[])
+            .into_iter()
+            .find(|p| matches!(p.action, FixAction::Winetricks { .. }))
+            .unwrap();
+        // On enregistre le correctif sans lancer Winetricks : action neutre
+        // équivalente pour l'historique.
+        let mut history = load_history_in(&store, &game.id);
+        history.fixes.push(FixRecord {
+            id: "fix-1".to_string(),
+            crash_id: crash.id.clone(),
+            recipe_id: crash.recipe_id.clone(),
+            applied_at: 10_100,
+            undone_at: None,
+            outcome: FixOutcome::Pending,
+            action: proposal.action.clone(),
+            undo: UndoAction::None,
+        });
+        save_history_in(&store, &game.id, &history).unwrap();
+        let again = SessionEnd {
+            now: 10_200,
+            ..base
+        };
+        record_session_crash_in(&store, &again).unwrap();
+        let history = load_history_in(&store, &game.id);
+        assert_eq!(history.entries.len(), 2);
+        assert_eq!(history.fixes[0].outcome, FixOutcome::NotHelped);
+        assert_eq!(
+            history.crash_outcome(&crash.id),
+            Some(FixOutcome::NotHelped)
+        );
+
+        // … puis une session normale le solde « aidé ».
+        let mut history = load_history_in(&store, &game.id);
+        history.fixes.push(FixRecord {
+            id: "fix-2".to_string(),
+            crash_id: crash.id.clone(),
+            recipe_id: crash.recipe_id.clone(),
+            applied_at: 10_300,
+            undone_at: None,
+            outcome: FixOutcome::Pending,
+            action: proposal.action.clone(),
+            undo: UndoAction::None,
+        });
+        save_history_in(&store, &game.id, &history).unwrap();
+        let normal = SessionEnd {
+            exit_code: Some(0),
+            secs: 600,
+            now: 10_400,
+            ..base
+        };
+        assert!(record_session_crash_in(&store, &normal).is_none());
+        let history = load_history_in(&store, &game.id);
+        assert_eq!(
+            history
+                .fixes
+                .iter()
+                .find(|f| f.id == "fix-2")
+                .unwrap()
+                .outcome,
+            FixOutcome::Helped
+        );
+        assert_eq!(history.crash_outcome(&crash.id), Some(FixOutcome::Helped));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn une_sortie_rapide_ou_arretee_est_traitee_comme_prevue() {
+        let (store, root) = temp_store("fast");
+        let game = sample_game();
+        let settings = settings();
+        let path = root.join("session.log");
+
+        // Arrêt demandé par l'utilisateur : rien n'est enregistré.
+        let stopped = SessionEnd {
+            game: &game,
+            settings: &settings,
+            exit_code: Some(143),
+            signal: None,
+            secs: 3,
+            stopped_by_user: true,
+            log_text: "",
+            log_path: &path,
+            now: 1_000,
+        };
+        assert!(record_session_crash_in(&store, &stopped).is_none());
+        assert!(load_history_in(&store, &game.id).entries.is_empty());
+
+        // Sortie rapide propre sans motif : enregistrée en confiance faible,
+        // sans ouverture automatique.
+        let fast = SessionEnd {
+            stopped_by_user: false,
+            exit_code: Some(0),
+            secs: 4,
+            ..stopped
+        };
+        let record = record_session_crash_in(&store, &fast).expect("sortie rapide capturée");
+        assert_eq!(record.recipe_id, "unknown");
+        assert_eq!(record.confidence, "low");
+        assert!(!record.opens_automatically());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn le_diagnostic_inconnu_propose_un_journal_proton_et_un_autre_proton() {
+        let log = "some random line\nerr: unknown fatal error 0xdeadbeef\n";
+        let diagnosis = analyze(log, false);
+        assert_eq!(diagnosis.recipe_id, "unknown");
+        assert_eq!(diagnosis.confidence, Confidence::Low);
+        assert!(
+            diagnosis.excerpt.contains("unknown fatal error"),
+            "{}",
+            diagnosis.excerpt
+        );
+        assert_eq!(diagnosis.advice, vec!["unknownCrash".to_string()]);
+        let root = std::env::temp_dir().join(format!("quark-crash-unk-{}", config::new_id()));
+        let game = fake_game(&root.join("game"), &root.join("prefix"));
+        let runtimes = vec![runtime("ge-proton-10-4", "GE-Proton10-4")];
+        let proposals = propose_fixes(&game, &settings(), &diagnosis, &runtimes);
+        assert!(proposals.iter().any(|p| p.action
+            == FixAction::SetEnv {
+                name: "PROTON_LOG".into(),
+                value: "1".into()
+            }));
+        assert!(proposals.iter().any(|p| p.action
+            == FixAction::ChangeProton {
+                runtime: Some("ge-proton-10-4".into())
+            }));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn les_secrets_sont_masques_dans_l_extrait() {
+        let log = "err:module:import_dll Library foo.dll not found -AUTH_PASSWORD=secret123\n";
+        let diagnosis = analyze(log, false);
+        assert!(
+            !diagnosis.excerpt.contains("secret123"),
+            "{}",
+            diagnosis.excerpt
+        );
+        assert!(
+            diagnosis.excerpt.contains("-AUTH_PASSWORD=***"),
+            "{}",
+            diagnosis.excerpt
+        );
+        assert!(diagnosis.excerpt.chars().count() <= EXCERPT_MAX_CHARS);
+    }
+
+    #[test]
+    fn les_chemins_et_la_place_disque_sont_diagnostiques() {
+        let disk = analyze("write: No space left on device\n", false);
+        assert_eq!(disk.recipe_id, "disk_full");
+        assert_eq!(disk.category, "path");
+        assert!(disk.advice.contains(&"diskFull".to_string()));
+        let perm = analyze("wine: Permission denied opening drive_c\n", false);
+        assert_eq!(perm.recipe_id, "permission");
+        assert_eq!(perm.confidence, Confidence::Medium);
+        let path = analyze("The system cannot find the path specified.\n", false);
+        assert_eq!(path.recipe_id, "bad_path");
+    }
+
+    #[test]
+    fn l_analyse_manuelle_deduplique_le_meme_journal() {
+        let (store, root) = temp_store("manual");
+        let mut game = sample_game();
+        game.id = format!("manuel-{}", config::new_id());
+        // Le journal est lu dans le dossier de données réel : on teste la
+        // déduplication via un fichier temporaire placé au bon endroit puis
+        // nettoyé aussitôt.
+        let log_path = config::session_log(&game.id);
+        std::fs::create_dir_all(log_path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &log_path,
+            "err:module:import_dll Library d3dx9_42.dll not found\n",
+        )
+        .unwrap();
+        let first = analyze_last_log_in(&store, &game, &settings(), 42).unwrap();
+        let second = analyze_last_log_in(&store, &game, &settings(), 43).unwrap();
+        assert_eq!(first.id, second.id);
+        assert_eq!(first.recipe_id, "missing_dll");
+        let _ = std::fs::remove_file(&log_path);
+        let _ = std::fs::remove_dir_all(config::log_dir(&game.id));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
