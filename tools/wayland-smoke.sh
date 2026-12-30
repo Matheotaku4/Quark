@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
-# Test de fumée Wayland sous un compositeur sans écran (weston headless).
+# Test de fumée Wayland sous un compositeur sans écran (weston sur Xvfb).
 #
 # Vérifie que Quark crée sa fenêtre native Wayland, présente des images et
 # reçoit une offre de presse-papiers (`wl-copy`) sans paniquer. C'est le
 # scénario exact du plantage `wl_data_device` corrigé en 4.0.1.
 #
+# Le backend headless de weston n'expose pas de siège (`wl_seat`), requis par
+# wl-clipboard ; le backend X11 sous Xvfb en fournit un sans écran physique.
+#
 # Usage : tools/wayland-smoke.sh [binaire]
-# Requiert : weston, wl-copy (wl-clipboard) et libxkbcommon.so.0.
+# Requiert : weston, wl-copy (wl-clipboard), Xvfb et libxkbcommon.so.0.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -15,20 +18,22 @@ if [[ ! -x "$binary" ]]; then
   echo "Binaire introuvable : $binary (lancer cargo build --locked --manifest-path quark/Cargo.toml)" >&2
   exit 2
 fi
-for tool in weston wl-copy; do
+for tool in weston wl-copy Xvfb; do
   if ! command -v "$tool" >/dev/null 2>&1; then
-    echo "Outil manquant : $tool (paquets weston et wl-clipboard)" >&2
+    echo "Outil manquant : $tool (paquets weston, wl-clipboard et xvfb)" >&2
     exit 2
   fi
 done
 
 tmp="$(mktemp -d)"
+xvfb_pid=""
 weston_pid=""
 quark_pid=""
 cleanup() {
   set +e
   [[ -n "$quark_pid" ]] && kill "$quark_pid" 2>/dev/null
   [[ -n "$weston_pid" ]] && kill "$weston_pid" 2>/dev/null
+  [[ -n "$xvfb_pid" ]] && kill "$xvfb_pid" 2>/dev/null
   wait 2>/dev/null
   rm -rf "$tmp"
 }
@@ -39,9 +44,39 @@ mkdir -p "$XDG_RUNTIME_DIR"
 chmod 700 "$XDG_RUNTIME_DIR"
 socket="quark-smoke-$$"
 
-# Compositeur sans écran : pas de GPU, pas de siège physique, rendu logiciel.
-weston --backend=headless --socket="$socket" --width=1280 --height=720 \
-  --use-pixman --idle-time=0 >"$tmp/weston.log" 2>&1 &
+# Écran X virtuel pour le backend X11 de weston (aucun affichage réel).
+display_number=""
+for candidate in $(seq 90 130); do
+  if [[ ! -e "/tmp/.X11-unix/X$candidate" && ! -e "/tmp/.X$candidate-lock" ]]; then
+    display_number="$candidate"
+    break
+  fi
+done
+if [[ -z "$display_number" ]]; then
+  echo "Aucun numéro d'affichage X libre entre :90 et :130" >&2
+  exit 1
+fi
+display=":$display_number"
+Xvfb "$display" -screen 0 1280x720x24 -nolisten tcp >"$tmp/xvfb.log" 2>&1 &
+xvfb_pid=$!
+for _ in $(seq 1 100); do
+  [[ -S "/tmp/.X11-unix/X$display_number" ]] && break
+  if ! kill -0 "$xvfb_pid" 2>/dev/null; then
+    echo "Xvfb s'est arrêté avant de créer son affichage :" >&2
+    cat "$tmp/xvfb.log" >&2 || true
+    exit 1
+  fi
+  sleep 0.1
+done
+if [[ ! -S "/tmp/.X11-unix/X$display_number" ]]; then
+  echo "Affichage Xvfb absent après 10 s :" >&2
+  cat "$tmp/xvfb.log" >&2 || true
+  exit 1
+fi
+
+# Compositeur Wayland sans GPU, rendu logiciel, siège d'entrée fourni par X11.
+DISPLAY="$display" weston --backend=x11-backend.so --socket="$socket" \
+  --width=1280 --height=720 --use-pixman --idle-time=0 >"$tmp/weston.log" 2>&1 &
 weston_pid=$!
 
 for _ in $(seq 1 100); do

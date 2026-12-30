@@ -30,7 +30,7 @@ jobs:
     - name: Compositeur Wayland sans écran et presse-papiers
       run: |
         sudo apt-get update
-        sudo apt-get install -y --no-install-recommends weston wl-clipboard libxkbcommon0
+        sudo apt-get install -y --no-install-recommends weston wl-clipboard xvfb libxkbcommon0
     - name: Compilation de l'application native
       run: cargo build --locked --manifest-path quark/Cargo.toml
     - name: Fumée Wayland (fenêtre et offre de presse-papiers)
