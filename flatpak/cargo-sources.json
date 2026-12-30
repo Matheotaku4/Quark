@@ -2,9 +2,9 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://codeload.github.com/matheotaku4/epicdl-quarked/tar.gz/e719d9925b81b608cbcc7f801e8e00eef35b2402",
-        "sha256": "c844da8559457bd95047742b04533f8b5b17d633463660b6e2a1027082fd3b11",
-        "dest": "flatpak-cargo/git/epicdl-quarked-e719d99"
+        "url": "https://codeload.github.com/matheotaku4/epicdl-quarked/tar.gz/354c73c12abfadb2164f717c71ecbaae3e1d91f8",
+        "sha256": "f7883472a4e67ab64601b57e947242e433e1a59a6444d3040141b58fb764f417",
+        "dest": "flatpak-cargo/git/epicdl-quarked-354c73c"
     },
     {
         "type": "archive",
@@ -1153,7 +1153,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/epicdl-quarked-e719d99/.\" \"cargo/vendor/epicdl\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/epicdl-quarked-354c73c/.\" \"cargo/vendor/epicdl\""
         ]
     },
     {

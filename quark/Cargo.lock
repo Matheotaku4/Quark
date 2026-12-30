@@ -821,7 +821,7 @@ dependencies = [
 [[package]]
 name = "epicdl"
 version = "0.1.1"
-source = "git+https://github.com/Matheotaku4/epicdl-quarked?tag=v0.1.1#e719d9925b81b608cbcc7f801e8e00eef35b2402"
+source = "git+https://github.com/Matheotaku4/epicdl-quarked?tag=v0.1.1#354c73c12abfadb2164f717c71ecbaae3e1d91f8"
 dependencies = [
  "aes",
  "aes-gcm",
