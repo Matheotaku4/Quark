@@ -76,7 +76,10 @@ format JSON ne sont pas importées dans un thème.
 
 ## Découpage en lots
 
-### Lot 1 — Socle et galerie (commencé dans ce lot)
+État au 2026-12-30 : les lots 1 et 4 sont livrés dans la 4.3.0 ; les lots 2 et
+3 (partage/export et confort) restent à faire pour une version ultérieure.
+
+### Lot 1 — Socle et galerie (livré)
 
 - `src/config/theme.rs` : `CustomTheme`, validation, identifiants uniques,
   import/export JSON et CSS, tests unitaires ; champ
@@ -132,15 +135,16 @@ format JSON ne sont pas importées dans un thème.
   dur restantes dans l'interface (le thème `Papier` de démonstration sert de
   cas de test).
 
-### Lot 4 — Finitions de l'interface
+### Lot 4 — Finitions de l'interface (livré dans la 4.3.0)
 
 - **Rangement des réglages** : sortir l'onglet Disque de
   `quark/src/views/settings.rs` (plus de 2 000 lignes sur le stockage) vers
   `quark/src/views/storage.rs`, avec les mêmes identifiants de widgets et les
   mêmes tests de recherche.
 - **Onglet Disque** : regrouper la vue par disque et l'entretien dans une
-  carte « Stockage » (sections Vue par disque, Entretien, Actions), pour
-  supprimer la répétition entre les deux cartes sans retirer d'action.
+  carte « Stockage » (sections Vue par disque et Entretien ; les actions
+  restent dans leurs cartes Jeux, Suggestions et Archives), pour supprimer la
+  répétition entre les deux cartes sans retirer d'action.
 - **Captures de référence** : ajouter Crash Doctor, Disque, galerie de thèmes
   et éditeur aux captures hors écran (`tools/visual-captures.sh`, vues
   `settings-themes` et `theme-editor` déjà ajoutées) et les vérifier avant la
@@ -154,6 +158,9 @@ format JSON ne sont pas importées dans un thème.
 - **Documentation** : README, wiki et captures anglaises refaites avec la
   nouvelle galerie ; fiche `docs/verification/4.3/README.md` et notes de
   version.
+- **Hors plan livré aussi** : correction de la désinstallation Epic Games /
+  GOG (plus d'édition locale factice après désinstallation, réparation au
+  chargement) et filtrage renforcé des paquets Unreal/Fab dans Mes jeux.
 
 ## Fichiers touchés
 

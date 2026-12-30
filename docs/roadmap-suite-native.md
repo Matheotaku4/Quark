@@ -170,6 +170,10 @@ téléchargement vers un disque sous le seuil.
 Reste hors 4.2.0 : aucune suppression automatique, aucun nettoyage hors des
 dossiers gérés par Quark ou des chemins connus affichés avant action.
 
+En 4.3.0 : l'onglet Disque vit dans `quark/src/views/storage.rs` et regroupe
+la vue par disque et l'entretien dans une seule carte Stockage ; aucune action
+n'a été retirée.
+
 ## 5. Intégration Sunshine
 
 ### Objectif
@@ -280,13 +284,23 @@ de thèmes partageables, créables sans écrire de code.
   application.
 - Aucun thème ne peut dégrader les performances de rendu de façon mesurable.
 
+### État dans la 4.3.0
+
+Première étape livrée : format de thème v1 (`src/config/theme.rs`), galerie à
+aperçu réel, éditeur visuel avec contraste WCAG, jusqu'à 64 thèmes
+personnalisés dans `config.json`, mots-clés de recherche, tests et captures
+(`settings-themes`, `theme-editor`). Restent à faire : export/import JSON,
+export CSS et conversion du CSS existant, retour au thème précédent,
+sélecteur de couleur visuel, et passe complète sur les thèmes clairs.
+
 ## Ordre de réalisation suggéré
 
 1. **Gestion du stockage** : livré en 4.2.0.
 2. **Crash Doctor** : livré en 4.2.0.
 3. **Collections intelligentes et coach backlog** : retiré en 4.2.0.
-4. **Galerie de thèmes et éditeur visuel** : prolonge l'identité native et
-   remplace proprement le CSS limité actuel.
+4. **Galerie de thèmes et éditeur visuel** : première étape livrée en 4.3.0
+   (format v1, galerie, éditeur visuel) ; export/import, confort et thèmes
+   clairs restent à faire.
 5. **Overlay natif** : gros morceau technique, à faire quand la native est
    stabilisée comme version principale.
 6. **Intégration Sunshine** : dépend de l'overlay et des profils d'affichage

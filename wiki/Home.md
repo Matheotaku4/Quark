@@ -24,6 +24,24 @@ repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
 | **First launch** | **Home** |
 | ![Welcome guide](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/onboarding-en.png) | ![Quark home](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/home-en.png) |
 
+## What's new in 4.3.0
+
+- **Theme gallery and visual editor.** Settings → General shows every theme on
+  a real interface preview, with the active checkmark and **Sombre**,
+  **Clair** or **Personnalisé** badges. **Create a theme** opens an editor with
+  live preview, 17 colours, corner radius, row height, font and a WCAG
+  contrast ratio. Custom themes are saved in `config.json` (up to 64) and
+  extension themes stay supported.
+- **Storage card.** Settings → Disk now groups per-disk usage, the free-space
+  threshold and maintenance (orphan prefixes, games to check, shader caches) in
+  one **Storage** card, with **Refresh** and **Analyze** buttons. Per-game
+  actions, suggestions, archives and duplicates remain in their own cards.
+- **Crash Doctor in Settings.** The Crash Doctor settings page shows the
+  per-game crash history, offline diagnosis, proposed fixes and applied fixes.
+- **Store uninstalls fixed.** Uninstalling an Epic Games or GOG game keeps its
+  notes and saves and no longer turns the entry into a local game. Existing
+  duplicate local editions are cleaned up when the library loads.
+
 ## What's new in 4.2.0
 
 - **Crash Doctor.** When a Proton or Wine game ends abnormally or too fast,
@@ -107,19 +125,20 @@ repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
   anti-cheat runtimes and umu-launcher, plus an optional FPS-only overlay
   toggled with F8 and averaged per game in Overview.
 - **Crash Doctor and storage.** Crash Doctor explains abnormal or fast exits
-  offline and offers confirmed, reversible fixes with per-game history.
-  Settings → Disk gives a per-disk and per-game storage view with verified
-  moves, archives, Btrfs zstd compression, suggestions and soft free-space
-  alerts.
+  offline and offers confirmed, reversible fixes with per-game history; the
+  Settings → Crash page shows it per game. Settings → Disk groups per-disk
+  usage and maintenance (orphan prefixes, games to check, shader caches) in one
+  **Storage** card, with per-game detail, verified moves, archives, Btrfs zstd
+  compression, suggestions and soft free-space alerts.
 - **Achievements.** Epic and GOG achievements share the same view on the game
   page, with icons, rarity and session unlocks.
 - **Saves.** Epic/GOG cloud synchronization and Ludusavi backups around every
   launch, in one central folder. The **Saves** tab in game settings backs up,
   restores and exports the saves of one game and manages its cloud folder.
-- **A configurable interface.** Thirteen dark themes plus extension themes,
-  six interface languages
-  (French, English, Spanish, German, Portuguese and Russian), list or grid, a
-  customizable home page and a `Ctrl+K` command palette.
+- **A configurable interface.** Thirteen dark themes, custom themes with a
+  real-preview gallery and a visual editor, extension themes, six interface
+  languages (French, English, Spanish, German, Portuguese and Russian), list or
+  grid, a customizable home page and a `Ctrl+K` command palette.
 - **A launcher, not a store.** Quark never buys anything and never downloads a
   game from a third-party site. Store search results open in your browser.
 

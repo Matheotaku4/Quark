@@ -20,12 +20,14 @@ only depends on low-level crates (`wayland-client`, `wayland-protocols`,
 at the repository root and provides parsers, launch planning, stores and
 helpers.
 
-**Version 4.2.0** · **Linux x86_64** · **MIT licence** · **Wayland & X11**
+**Version 4.3.0** · **Linux x86_64** · **MIT licence** · **Wayland & X11**
 
-Version 4.2.0 adds Crash Doctor (offline session log analysis, recipes, confirmed
-and undoable fixes, per-game history) and storage management (per-disk and
-per-game view, verified move, archives, Btrfs zstd compression, suggestions,
-free-space alerts), and removes smart collections and the backlog coach.
+Version 4.3.0 adds a visual theme system (real-preview gallery, custom themes
+in `config.json` and a visual editor with live preview and contrast check),
+groups per-disk usage and maintenance in one **Storage** card in Settings →
+Disk, shows Crash Doctor in Settings, and fixes Epic Games and GOG uninstalls
+that turned the game into a local game. Version 4.2.0 added Crash Doctor and
+storage management.
 
 Version 4.0.0 is the main and only version: it replaces the former Tauri
 application. See the root [README](../README.md) for the screenshots gallery,
@@ -56,7 +58,7 @@ cargo build --release --locked
 | `quark --wayland`, `--x11` | Force the Wayland or X11 window backend. By default Quark uses Wayland when `WAYLAND_DISPLAY` is set, then falls back to X11 when `DISPLAY` is set. |
 | `quark --render <view> <png> [--width W] [--height H]` | Render a view offscreen to a PNG without a display server (default 1440×900). |
 | `quark --bench <scenario>` | Measure frame draw and pixel conversion times plus RSS on the demo library, without a display server. Scenarios: `home`, `store`, `recomp` (420 entries), `library`, `detail`, `mygames`, `customize`, `edit-graphics`, `scroll-home`, `scroll-store`, `scroll-recomp`, `realistic` (420 games with unique covers and icons, full tour with per-stage RSS), `microfill`. |
-| `quark --version`, `--help` | Print `Quark 4.2.0` or the usage. |
+| `quark --version`, `--help` | Print `Quark 4.3.0` or the usage. |
 
 Environment: `QUARK_DEMO_LANG` (`fr`, `en`, `es`, `de`, `pt`, `ru`),
 `QUARK_DEMO_THEME` (theme name, for example `dracula`), `QUARK_DEMO_ART` (folder
@@ -69,10 +71,10 @@ with Steam artwork for the demo), `QUARK_BACKEND` (`wayland` or `x11`),
 | --- | --- |
 | **Libraries** | Local games and Epic Games, GOG and itch.io in one library. Installed Steam games are imported from local Steam libraries and stay launched by Steam. One entry per game with covers, notes, tags, status, favorite flag, playtime and statistics. The library auto-selects the first game on open. Epic Games catalog filtering drops Unreal Engine and Fab asset packs. |
 | **Views** | Home with hero carousel and continue-playing rail, library in list or grid, My games by store (list or dense 9:16 portrait grid, all games at once), Steam store discovery and search plus the Recomp port catalog, downloads with the persistent transfer queue, game detail (hero, actions, save banner, ten tabs: overview, media, screenshots, achievements, news, history, notes, launch with saves and cloud saves, log, mods; overview aside with playtime, installations and HowLongToBeat), Quark Wrapped. The Deck/Big Picture menu's “Téléchargements” entry opens the transfers modal. |
-| **Crash Doctor** | Offline analysis of abnormal or fast game exits: session log capture, 13 versioned recipes plus an unknown fallback, clear diagnosis with confidence, excerpt and line, confirmed fixes (Winetricks, DLL override, Proton runtime, environment variable, prefix registry repair, prefix recreation with backup), undo for every fix and per-game crash and fix history. |
-| **Storage management** | Settings → Disk: usage per disk (games, prefixes, shaders, saves, tools, screenshots, Quark data), per-game detail, confirmed actions (clear shaders, remove orphan prefix, archive and restore `.tar.gz`, uninstall keeping prefix and saves, verified move with updated paths), Btrfs zstd compression with gain estimate, suggestions and configurable soft free-space alerts, including before a download. |
+| **Crash Doctor** | Offline analysis of abnormal or fast game exits: session log capture, 13 versioned recipes plus an unknown fallback, clear diagnosis with confidence, excerpt and line, confirmed fixes (Winetricks, DLL override, Proton runtime, environment variable, prefix registry repair, prefix recreation with backup), undo for every fix and per-game crash and fix history. Settings → Crash shows the history, diagnosis and proposals. |
+| **Storage management** | Settings → Disk: one **Storage** card with usage per disk (games, prefixes, shaders, saves, tools, screenshots, Quark data), free-space threshold and maintenance (orphan prefixes, games to check, shader caches) with **Refresh** and **Analyze**; separate cards for per-game detail, suggestions and archives. Confirmed actions: clear shaders, remove orphan prefix, archive and restore `.tar.gz`, uninstall keeping prefix and saves, verified move with updated paths, Btrfs zstd compression with gain estimate. Soft free-space alerts, including before a download. |
 | **Launch profiles** | Named launch profiles edited in Settings → General: create, rename, edit (mode, prefix, arguments, environment, wrapper, pre-launch script, GameMode, MangoHud, gamescope), duplicate, delete, and select the active profile per game. |
-| **Accounts and tools** | Connect and disconnect Epic Games, GOG and itch.io accounts from Settings with the same local credentials format. Install, update, repair and uninstall games with a persistent single-download queue, language and DLC choices, cover backfill and the Epic overlay installer. Managed tools (gogdl, Ludusavi) come from official GitHub releases with SHA-256 verification. |
+| **Accounts and tools** | Connect and disconnect Epic Games, GOG and itch.io accounts from Settings with the same local credentials format. Install, update, repair and uninstall games with a persistent single-download queue, language and DLC choices, cover backfill and the Epic overlay installer. Uninstalling an Epic Games or GOG game keeps its notes and saves and no longer turns it into a local game. Managed tools (gogdl, Ludusavi) come from official GitHub releases with SHA-256 verification. |
 | **Metadata and media** | Steam metadata, RAWG/IGDB identifiers, HowLongToBeat times, ProtonDB rating, extension metadata providers, recommendations, artwork search by type and local illustration import, in-app trailer player (GStreamer, MP4/WebM/HLS, HLS quality follows the player size: 360p below 500 px, 720p below 1000 px, 1080p for large players and full screen; logarithmic remembered volume; video beside screenshots), screenshot gallery, Steam add-search, inline Steam/RAWG search and IGDB resolution. |
 | **Saves and cloud** | Local Ludusavi backups and restore, GOG and Epic save detection, cloud sync with conflict choices, per-game journal and local snapshots with restore, scheduled backups, Ludusavi backup export. |
 | **Maintenance** | Health check, system dependencies report, diagnostics export, orphan prefixes, shader caches, games to verify, duplicate entry merge, debug log, profile and migration export/import, user guide and what's new. |
@@ -81,7 +83,7 @@ with Steam artwork for the demo), `QUARK_BACKEND` (`wayland` or `x11`),
 | **Mods** | Installed mods kept by Quark (enable, disable, uninstall, modified files preserved), update check and one-click update, per-game source overrides, local catalog from Thunderstore, GameBanana and Nexus Mods (optional API key). |
 | **Launch** | Native or Proton modes with global default and per-game override, Wine prefixes, GameMode, MangoHud per-game options, gamescope, Wine sync backend, umu-launcher and GAMEID, arguments, wrapper, pre-launch script, environment variables and DLL overrides, installations switching, executable and prefix pickers. |
 | **Interface** | Custom-drawn window with client-side decorations, draggable top bar, resize (minimum 1024x680), minimize/maximize/close, Wayland backend with automatic X11 fallback and fractional/integer scaling, single instance (`~/.config/quark/quark.sock`), `Ctrl+K` command palette, keyboard shortcuts (arrows, Enter, Escape, Ctrl+1..6, Ctrl+F, Ctrl+N, F5, configurable screenshot key), full text editing with native Ctrl+C/X/V clipboard on Wayland and X11 (large X11 transfers use ICCCM INCR up to 4 MiB), inline underlined IME pre-edit on Wayland, `Ctrl+A`, word-wise deletion and selection, Tab/Shift+Tab focus traversal with a visible focus ring in views, modals and settings, native file dialogs (KDE `kdialog`, `zenity`, built-in picker), drag & drop of files (image → artwork of the open game; executable → Add form prefilled), mouse navigation, gamepad navigation (joystick `/dev/input/js*` and evdev `/dev/input/event*`), Deck mode, Big Picture view with on-screen keyboard, toasts, demo mode. |
-| **Themes and CSS** | 13 themes and custom CSS variables in `:root`/`html`/`body`: hex colours (`--bg`, `--panel`, `--surface`, `--surface-hover`, `--border`/`--line`, `--row-selected`, `--text`, `--text-dim`, `--text-faint`, `--accent`, `--accent-hover`, `--accent-pressed`, `--danger`, `--header`, `--input`), corner radii (`--radius-sm`, `--radius-md`, `--radius-lg`, `--radius`, scaled from 8/12/16 px, 0.25× to 2×), library row height (`--row-h`, 36–72 px) and UI font (`--font-ui: Archivo` or `DejaVu Sans`). Other CSS is stored and ignored: there is no web engine. |
+| **Themes and CSS** | Gallery of 13 built-in themes with real previews, custom themes (up to 64, stored in `settings.custom_themes`) and extension themes, plus a visual editor: live preview, 17 colours, corner radius, library row height, Archivo or DejaVu Sans font and WCAG contrast check. Custom CSS variables remain supported in `:root`/`html`/`body`: hex colours (`--bg`, `--panel`, `--surface`, `--surface-hover`, `--border`/`--line`, `--row-selected`, `--text`, `--text-dim`, `--text-faint`, `--accent`, `--accent-hover`, `--accent-pressed`, `--danger`, `--header`, `--input`), `--success`, `--warning`, corner radii (`--radius-sm`, `--radius-md`, `--radius-lg`, `--radius`, scaled from 8/12/16 px, 0.25× to 2×), library row height (`--row-h`, 36–72 px) and UI font (`--font-ui: Archivo` or `DejaVu Sans`). Other CSS is stored and ignored: there is no web engine. |
 | **Rendering** | Software renderer with AVX2/SWAR fast paths, cached display-size artwork layers and spinner sprites, signed-distance lines and rings, glyph coverage tables; lazy font loading, image cache caps (900 px source, 6 MiB decoded, 10 MiB rendered layers) with shrink on idle or high RSS. |
 | **Privacy** | Credentials stay local, no telemetry. |
 
@@ -213,7 +215,9 @@ shrink on idle or RSS above 80 MB; fonts load lazily.
 | `src/text.rs` | Fonts (Archivo/DejaVu selectable), measuring, wrapping, ellipsis, alignment. |
 | `src/icons.rs` | Vector icons. |
 | `src/images.rs` | Async image cache, display-size layer cache and procedural fallback art. |
-| `src/theme.rs` | 13 themes and CSS variables (colours, radii, row height, font). |
+| `src/theme.rs` | Theme gallery (13 built-in themes, custom themes, extension themes), CSS variables and WCAG contrast. |
+| `src/views/theme_editor.rs` | Visual theme editor modal with live preview. |
+| `src/views/storage.rs` | Settings → Disk: merged Storage card, per-game storage, suggestions, archives, duplicates. |
 | `src/i18n.rs` | Six locale catalogs. |
 | `src/ui.rs` | Immediate-mode widget toolkit, text-field editing and selection, clipboard requests, Tab focus ring. |
 | `src/app.rs` | State, actions, persistence, backend events, dropped files. |

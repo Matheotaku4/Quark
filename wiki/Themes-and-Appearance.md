@@ -33,8 +33,10 @@ Application labels, tooltips, buttons, statuses and error messages are.
 
 ## The built-in themes
 
-The **General → Theme** grid shows a preview of each palette. One click
-applies the theme to the whole interface immediately and saves it.
+The **General → Theme** gallery shows a real preview of each palette (window,
+sidebar, rows and accent colour). One click applies the theme to the whole
+interface immediately and saves it. The active theme has a checkmark; each card
+carries a **Sombre**, **Clair** or **Personnalisé** badge.
 
 | Theme | Mood |
 | --- | --- |
@@ -55,6 +57,33 @@ applies the theme to the whole interface immediately and saves it.
 Each palette defines the background, panels, surfaces, text, borders and an
 accent colour with hover and pressed variants. The theme does not change a
 game's own accent colour: it is still computed from its artwork.
+
+## Custom themes and the visual editor
+
+**Créer un thème** (Create a theme) opens a visual editor. The top of the modal
+previews the theme on a small interface; changes to colours, corner radius,
+row height or font update the preview as you edit. The editor contains:
+
+- **Name** and **Contrast ratio** (WCAG text on background, with a warning
+  when it is too low).
+- **Couleurs** (Colours): 17 hex fields (`#rrggbb` or `#rgb`), each with a
+  colour swatch: `--bg`, `--panel`, `--surface`, `--surface-hover`, `--border`,
+  `--row-selected`, `--header`, `--input`, `--text`, `--text-dim`,
+  `--text-faint`, `--accent`, `--accent-hover`, `--accent-pressed`, `--danger`,
+  `--success`, `--warning`.
+- **Arrondi des coins** (corner radius) from 0 to 200 % and **Hauteur des
+  lignes** (library row height) from 36 to 72 px.
+- **Police** (UI font): Archivo or DejaVu Sans.
+
+**Enregistrer** (Save) validates the theme and applies it; **Annuler** closes
+without saving. **Modifier** edits an existing custom theme and keeps its
+identifier; **Supprimer** asks for confirmation. Up to 64 custom themes are
+stored in `settings.custom_themes` of `config.json`. Existing built-in and
+extension themes stay available, and deleting the active custom theme falls
+back to a built-in theme. Custom themes are declarative only: no CSS, script
+or downloaded code runs. Export/import and an online theme catalogue are not
+available yet. A light custom theme is supported; a few hard-coded colours may
+still need adjustment on some screens.
 
 ## Themes supplied by extensions
 

@@ -3,6 +3,64 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [4.3.0] - 2026-12-30
+
+Version de fonctionnalités : galerie et éditeur visuel de thèmes, finitions de
+l'onglet Disque et correction des désinstallations de boutiques.
+
+### Thèmes et apparence
+
+- **Format de thème v1** : `src/config/theme.rs` (`CustomTheme`, 17 couleurs
+  canoniques dont `--success` et `--warning`, arrondi 0–200 %, hauteur de ligne
+  36–72 px, police Archivo ou DejaVu Sans, auteur et licence facultatifs),
+  validation tolérante, identifiants `custom:<slug>` uniques (accents repliés),
+  import/export JSON (`to_json_pretty`, `from_json`) et CSS (`to_css`),
+  désérialisation tolérante de `settings.custom_themes`, 64 thèmes au plus.
+- **Galerie** : cartes avec miniature réelle de l'interface, coche du thème
+  actif, badges `Sombre`, `Clair` et `Personnalisé` ; `Créer un thème`,
+  `Modifier` et `Supprimer` (confirmation) ; thèmes d'extension conservés.
+- **Éditeur visuel** (`quark/src/views/theme_editor.rs`) : aperçu en direct des
+  couleurs, de l'arrondi, de la hauteur des lignes et de la police, grille des
+  17 couleurs, curseurs, ratio de contraste WCAG et avertissement, conservation
+  de l'auteur et de la licence, validation à l'enregistrement.
+- **Recherche des réglages** : mots-clés galerie, éditeur, personnalisé,
+  couleur, police et contraste ; 43 libellés traduits dans les six langues.
+- **Correction Epic** : les paquets Unreal Engine / Fab (namespaces `fab`,
+  `fab-`, `fab_`, UUID) sont retirés du catalogue « Mes jeux » ; `fabraz` reste
+  un jeu.
+
+### Stockage et interface
+
+- **Onglet Disque déplacé** de `quark/src/views/settings.rs` vers
+  `quark/src/views/storage.rs`, mêmes identifiants de widgets et mêmes tests
+  de recherche.
+- **Carte Stockage unique** : « Vue par disque » (disques, barres par
+  catégorie, seuil d'alerte) et « Entretien » (préfixes orphelins, jeux à
+  vérifier, caches de shaders, total) réunis dans une seule carte avec
+  `Actualiser` et `Analyser` ; les cartes Jeux, Suggestions, Archives et
+  Doublons restent séparées. Aucune action retirée.
+- **Crash Doctor** : la page Réglages → Crash affiche l'historique par jeu, le
+  diagnostic, les correctifs proposés et appliqués ; boutons dimensionnés pour
+  leur libellé.
+- **Captures de référence** : vue `settings-crash` ajoutée à `--render` et à
+  `tools/visual-captures.sh` ; données de démonstration pour Disque (deux
+  disques, jeux, archive, suggestions, entretien, doublon) et Crash Doctor
+  (plantages, diagnostic, correctifs).
+- **Documentation** : README, wiki, site, plan 4.3, feuille de route et
+  métadonnées Flatpak remis à jour ; captures du README refaites (galerie,
+  éditeur, Stockage, Crash Doctor) et captures anglaises/françaises du wiki
+  régénérées.
+
+### Corrections
+
+- **Désinstallation Epic Games / GOG** : l'adoption d'un jeu de boutique ne
+  crée plus d'édition locale automatique en double. Après désinstallation, le
+  jeu reste rattaché à sa boutique (édition inactive, sans exécutable) au lieu
+  de basculer en jeu local. Les configurations existantes sont réparées au
+  chargement (l'édition locale factice pointant sur le même exécutable est
+  retirée) ; une véritable autre édition locale installée ailleurs reste
+  active. Les notes, favoris, temps de jeu et sauvegardes sont conservés.
+
 ## [4.2.0] - 2026-12-30
 
 Version de fonctionnalités : Crash Doctor et gestion du stockage. Les

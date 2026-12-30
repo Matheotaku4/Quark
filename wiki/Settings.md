@@ -15,7 +15,14 @@ automatically; there is no **Apply** button.
 ## General
 
 - **Interface language**: French, English, Spanish, German, Portuguese or Russian, applied immediately.
-- **Theme**: thirteen built-in palettes plus extension themes, applied immediately.
+- **Theme**: a gallery with a real preview of each palette: thirteen built-in
+  dark themes, custom themes and extension themes. One click applies a theme
+  and saves it. Badges show **Sombre**, **Clair** or **Personnalisé**;
+  **Créer un thème**, **Modifier** and **Supprimer** manage custom themes
+  (deletion asks for confirmation). The editor offers a live preview, 17
+  colours, corner radius, row height, Archivo or DejaVu Sans font and a WCAG
+  contrast ratio. Up to 64 custom themes are stored in
+  `settings.custom_themes` of `config.json`.
 - **Custom CSS**: up to 64 KB of variable declarations in `:root`, `html` or
   `body`, applied after the theme. **Apply** saves and applies at once;
   **Reset** removes them. Rules never travel in a profile. Supported variables:
@@ -221,16 +228,25 @@ variable, repair the prefix registry (backup first), or recreate the prefix
 undone. The next normal session marks it as **Helped**; a new crash marks it as
 **Not enough**. Nothing is sent: analysis is local and offline.
 
-## Disk
+## Storage (Disk tab)
 
-**Overview** reads the mounted disks and shows, for each one, free and total
-space plus a stacked bar and category bars for games, prefixes, shaders, saves,
-managed tools, screenshots and Quark data. The **free-space alert threshold**
-(default 10 GB, 0 disables it) drives the soft alert on each disk and the
-warning before a download when the target disk is below the threshold.
+The Disk tab groups disk usage and maintenance in one **Storage** card with two
+sections:
 
-**Games** shows, for each game, its install size, prefix, shaders, saves and
-last session, with confirmed actions:
+- **Vue par disque** reads the mounted disks and shows, for each one, free and
+  total space plus a stacked bar and category bars for games, prefixes,
+  shaders, saves, managed tools, screenshots and Quark data. The **free-space
+  alert threshold** (default 10 GB, 0 disables it) drives the soft alert on
+  each disk and the warning before a download when the target disk is below the
+  threshold.
+- **Entretien** lists orphan prefixes with their size and age, games to check
+  (missing folder or executable) and shader caches that can be cleared. The
+  **Actualiser** (Refresh) button refreshes this analysis and **Analyser**
+  (Analyze) rescans the disks. Nothing is deleted without confirmation, and no
+  game file is removed by maintenance.
+
+**Games** (a separate card) shows, for each game, its install size, prefix,
+shaders, saves and last session, with confirmed actions:
 
 - **Move**: copy to another folder, verify the copy byte by byte, remove the
   source and update the game paths. Steam-managed games are not moved.
@@ -244,10 +260,10 @@ last session, with confirmed actions:
 - **Suggestions**: large games not launched for 180 days, duplicates across
   stores, orphan prefixes with size and age, and game archives.
 
-**Orphan prefixes** lists the prefixes no game uses, with their size and age.
-Prefixes older than 30 days open a confirmation window at startup; **Clean up
-old ones** and the per-prefix button also ask for confirmation. Nothing is
-deleted without it.
+**Orphan prefixes** appear in the maintenance section of the Storage card with
+their size and age. Prefixes older than 30 days open a confirmation window at
+startup; **Delete** and the suggestion button also ask for confirmation.
+Nothing is deleted without it.
 
 **Duplicate entries** lists games that share an executable or a Steam AppID.
 Quark never merges them on its own: you choose the entry to keep, the merge

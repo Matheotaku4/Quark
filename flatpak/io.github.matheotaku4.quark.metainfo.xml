@@ -73,6 +73,18 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="4.3.0" date="2026-12-30">
+      <url type="details">https://github.com/Matheotaku4/Quark/releases/tag/v4.3.0</url>
+      <description>
+        <p>Quark 4.3.0 adds a visual theme system, a merged Storage card in Settings and fixes Epic Games and GOG uninstalls.</p>
+        <ul>
+          <li>Themes: real-preview gallery, custom themes stored in config.json (format v1), visual editor with live preview, 17 colours, corner radius, row height, font and WCAG contrast check (64 themes maximum).</li>
+          <li>Storage: Settings → Disk groups per-disk usage and maintenance (orphan prefixes, games to check, shader caches) in one Storage card.</li>
+          <li>Crash Doctor: the Settings → Crash page shows per-game crash history, diagnosis and fix proposals.</li>
+          <li>Uninstall: uninstalling an Epic Games or GOG game no longer turns it into a local game; existing duplicate local editions are cleaned up on load.</li>
+        </ul>
+      </description>
+    </release>
     <release version="4.2.0" date="2026-12-30">
       <url type="details">https://github.com/Matheotaku4/Quark/releases/tag/v4.2.0</url>
       <description>

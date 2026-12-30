@@ -18,6 +18,8 @@ if [[ -z "${QUARK_DEMO_ART:-}" ]]; then
   export QUARK_DEMO_ART="$PWD/artifacts/steam"
 fi
 tools/visual-captures.sh "$binary" "$tmp" >/dev/null
+# La carte Stockage fusionnée tient sur une capture plus haute que les autres.
+"$binary" --width 1440 --height 1500 --render settings-disk "$tmp/settings-disk.png" >/dev/null
 mkdir -p "$out"
 
 # Vue rendue (artifacts/readme-shots) -> fichier du README (docs/screenshots).
@@ -30,6 +32,10 @@ pairs=(
   "detail-mods:mods"
   "store:store"
   "settings:settings"
+  "settings-themes:themes"
+  "theme-editor:theme-editor"
+  "settings-disk:storage"
+  "settings-crash:crash-doctor"
   "settings-stores:stores"
   "provider-login:provider-login"
   "palette:palette"
