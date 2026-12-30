@@ -21,9 +21,9 @@ views=(
   home library library-grid mygames mygames-grid store detail detail-activity
   detail-launch detail-notes detail-log detail-news detail-saves detail-ach
   detail-shots detail-mods detail-media downloads wrapped palette add edit picker
-  provider-login settings settings-defaults settings-ingame settings-artwork
-  settings-saves settings-stores settings-extensions settings-stats settings-disk
-  settings-about store-recomp
+  provider-login settings settings-themes theme-editor settings-defaults settings-ingame
+  settings-artwork settings-saves settings-stores settings-extensions settings-stats
+  settings-disk settings-about store-recomp
 )
 for view in "${views[@]}"; do
   "$binary" --render "$view" "$out/$view.png" >/dev/null

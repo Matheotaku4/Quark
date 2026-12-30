@@ -2,6 +2,7 @@
 
 use crate::gfx::Color;
 use crate::text::FontFamily;
+use quark::config::{CustomTheme, THEME_COLOR_KEYS};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Theme {
@@ -323,6 +324,205 @@ pub fn theme_ids() -> Vec<(&'static str, &'static str)> {
         .collect()
 }
 
+/// Vrai si l'identifiant désigne un thème intégré.
+pub fn is_builtin_theme(id: &str) -> bool {
+    let id = id.trim();
+    THEME_DEFS.iter().any(|theme| theme.id == id)
+}
+
+/// Variables CSS de couleur reconnues par [`Theme::apply_color`].
+const CSS_COLOR_NAMES: &[&str] = &[
+    "--bg",
+    "--panel",
+    "--surface",
+    "--surface-hover",
+    "--border",
+    "--line",
+    "--row-selected",
+    "--text",
+    "--text-dim",
+    "--text-faint",
+    "--accent",
+    "--accent-hover",
+    "--accent-pressed",
+    "--danger",
+    "--header",
+    "--success",
+    "--warning",
+    "--input",
+];
+
+/// Une entrée de la galerie : thème intégré ou thème personnalisé.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ThemeEntry {
+    pub id: String,
+    pub label: String,
+    pub custom: bool,
+    pub theme: Theme,
+}
+
+/// Thèmes affichés dans la galerie : les intégrés dans leur ordre habituel,
+/// puis les thèmes personnalisés dans l'ordre d'enregistrement.
+pub fn gallery_entries(customs: &[CustomTheme]) -> Vec<ThemeEntry> {
+    let mut entries: Vec<ThemeEntry> = theme_ids()
+        .into_iter()
+        .map(|(id, label)| ThemeEntry {
+            id: id.to_string(),
+            label: label.to_string(),
+            custom: false,
+            theme: Theme::from_id(id),
+        })
+        .collect();
+    for custom in customs {
+        let theme = Theme::from_custom(custom);
+        entries.push(ThemeEntry {
+            id: custom.id.clone(),
+            label: custom.label.clone(),
+            custom: true,
+            theme,
+        });
+    }
+    entries
+}
+
+/// Thème actif d'après son identifiant : thème intégré, thème personnalisé,
+/// ou AMOLED si l'identifiant est inconnu (thème supprimé, configuration
+/// modifiée à la main…).
+pub fn resolve_theme(id: &str, customs: &[CustomTheme]) -> Theme {
+    let id = id.trim();
+    if let Some(custom) = customs.iter().find(|theme| theme.id == id) {
+        return Theme::from_custom(custom);
+    }
+    if is_builtin_theme(id) {
+        return Theme::from_id(id);
+    }
+    Theme::from_id("amoled")
+}
+
+/// Couleur associée à une clé de thème (`--bg`, `--accent`…).
+pub fn color_for_key(theme: &Theme, key: &str) -> Color {
+    match key {
+        "--bg" => theme.bg,
+        "--panel" => theme.panel,
+        "--surface" => theme.surface,
+        "--surface-hover" => theme.surface_hover,
+        "--border" => theme.border,
+        "--row-selected" => theme.row_selected,
+        "--header" => theme.header,
+        "--input" => theme.input,
+        "--text" => theme.text,
+        "--text-dim" => theme.text_dim,
+        "--text-faint" => theme.text_faint,
+        "--accent" => theme.accent,
+        "--accent-hover" => theme.accent_hover,
+        "--accent-pressed" => theme.accent_pressed,
+        "--danger" => theme.danger,
+        "--success" => theme.success,
+        "--warning" => theme.warning,
+        _ => theme.bg,
+    }
+}
+
+/// Forme `#rrggbb` d'une couleur opaque.
+pub fn color_to_hex(color: Color) -> String {
+    format!("#{:02x}{:02x}{:02x}", color.r, color.g, color.b)
+}
+
+/// Luminance relative WCAG d'une couleur (0 = noir, 1 = blanc).
+pub fn relative_luminance(color: Color) -> f32 {
+    let channel = |value: u8| {
+        let value = value as f32 / 255.0;
+        if value <= 0.03928 {
+            value / 12.92
+        } else {
+            ((value + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * channel(color.r) + 0.7152 * channel(color.g) + 0.0722 * channel(color.b)
+}
+
+/// Rapport de contraste WCAG entre deux couleurs (1 à 21).
+pub fn contrast_ratio(a: Color, b: Color) -> f32 {
+    let first = relative_luminance(a);
+    let second = relative_luminance(b);
+    let (lighter, darker) = if first >= second {
+        (first, second)
+    } else {
+        (second, first)
+    };
+    (lighter + 0.05) / (darker + 0.05)
+}
+
+impl Theme {
+    /// Construit un thème à partir d'un thème personnalisé : base intégrée,
+    /// couleurs, rayons, hauteur de ligne et police.
+    pub fn from_custom(custom: &CustomTheme) -> Theme {
+        let mut theme = Theme::from_id(&custom.base);
+        theme.id = custom.id.clone();
+        theme.label = custom.label.clone();
+        // Ordre canonique : `--panel` passe avant `--input`, pour qu'un champ
+        // de couleur distinct ne soit pas écrasé par le panneau.
+        for key in THEME_COLOR_KEYS {
+            if let Some(value) = custom.colors.get(*key) {
+                theme.apply_color(key, value);
+            }
+        }
+        for (name, value) in &custom.colors {
+            if !THEME_COLOR_KEYS.contains(&name.as_str()) {
+                theme.apply_color(name, value);
+            }
+        }
+        theme.radius_scale = custom.radius_scale.clamp(0.0, 2.0);
+        theme.row_h = custom
+            .row_h
+            .filter(|height| height.is_finite())
+            .map(|height| height.clamp(36.0, 72.0));
+        theme.font_family = if custom.font == "dejavu" {
+            FontFamily::DejaVu
+        } else {
+            FontFamily::Archivo
+        };
+        theme
+    }
+
+    /// Applique une variable de couleur (`--accent`, `--panel`…) depuis une
+    /// valeur hexadécimale. Une valeur invalide laisse le thème inchangé.
+    pub fn apply_color(&mut self, name: &str, value: &str) -> bool {
+        let Some(color) = parse_css_color(value) else {
+            return CSS_COLOR_NAMES.contains(&name);
+        };
+        match name {
+            "--bg" => self.bg = color,
+            "--panel" => {
+                self.panel = color;
+                self.input = color;
+            }
+            "--surface" => self.surface = color,
+            "--surface-hover" => self.surface_hover = color,
+            "--border" | "--line" => self.border = color,
+            "--row-selected" => self.row_selected = color,
+            "--text" => self.text = color,
+            "--text-dim" => self.text_dim = color,
+            "--text-faint" => self.text_faint = color,
+            "--accent" => self.accent = color,
+            "--accent-hover" => self.accent_hover = color,
+            "--accent-pressed" => self.accent_pressed = color,
+            "--danger" => self.danger = color,
+            "--header" => self.header = color,
+            "--success" => self.success = color,
+            "--warning" => self.warning = color,
+            "--input" => self.input = color,
+            _ => return false,
+        }
+        true
+    }
+
+    /// Vrai quand le fond du thème est clair (texte sombre attendu).
+    pub fn is_light(&self) -> bool {
+        relative_luminance(self.bg) > 0.45
+    }
+}
+
 impl Theme {
     pub fn from_id(id: &str) -> Theme {
         let def = THEME_DEFS
@@ -360,7 +560,8 @@ impl Theme {
     /// Couleurs (`--bg`, `--panel`, `--surface`, `--surface-hover`,
     /// `--border`/`--line`, `--row-selected`, `--text`, `--text-dim`,
     /// `--text-faint`, `--accent`, `--accent-hover`, `--accent-pressed`,
-    /// `--danger`, `--header`, `--input`, en hexadécimal), rayons
+    /// `--danger`, `--header`, `--success`, `--warning`, `--input`, en
+    /// hexadécimal), rayons
     /// (`--radius-sm`, `--radius-md`, `--radius-lg`, `--radius` en px, mis à
     /// l'échelle par rapport aux valeurs par défaut 8/12/16 px), hauteur des
     /// lignes de la bibliothèque (`--row-h` en px, 36 à 72) et police de
@@ -370,39 +571,11 @@ impl Theme {
         let mut theme = self.clone();
         let mut radius_ratios: Vec<f32> = Vec::new();
         for (name, value) in css_declarations(css) {
+            if CSS_COLOR_NAMES.contains(&name.as_str()) {
+                theme.apply_color(&name, &value);
+                continue;
+            }
             match name.as_str() {
-                "--bg" => theme.bg = parse_css_color(&value).unwrap_or(theme.bg),
-                "--panel" => {
-                    if let Some(color) = parse_css_color(&value) {
-                        theme.panel = color;
-                        theme.input = color;
-                    }
-                }
-                "--surface" => theme.surface = parse_css_color(&value).unwrap_or(theme.surface),
-                "--surface-hover" => {
-                    theme.surface_hover = parse_css_color(&value).unwrap_or(theme.surface_hover);
-                }
-                "--border" | "--line" => {
-                    theme.border = parse_css_color(&value).unwrap_or(theme.border);
-                }
-                "--row-selected" => {
-                    theme.row_selected = parse_css_color(&value).unwrap_or(theme.row_selected);
-                }
-                "--text" => theme.text = parse_css_color(&value).unwrap_or(theme.text),
-                "--text-dim" => theme.text_dim = parse_css_color(&value).unwrap_or(theme.text_dim),
-                "--text-faint" => {
-                    theme.text_faint = parse_css_color(&value).unwrap_or(theme.text_faint);
-                }
-                "--accent" => theme.accent = parse_css_color(&value).unwrap_or(theme.accent),
-                "--accent-hover" => {
-                    theme.accent_hover = parse_css_color(&value).unwrap_or(theme.accent_hover);
-                }
-                "--accent-pressed" => {
-                    theme.accent_pressed = parse_css_color(&value).unwrap_or(theme.accent_pressed);
-                }
-                "--danger" => theme.danger = parse_css_color(&value).unwrap_or(theme.danger),
-                "--header" => theme.header = parse_css_color(&value).unwrap_or(theme.header),
-                "--input" => theme.input = parse_css_color(&value).unwrap_or(theme.input),
                 "--radius" | "--radius-md" => {
                     if let Some(px) = parse_css_px(&value) {
                         radius_ratios.push(px / 12.0);
@@ -624,5 +797,121 @@ mod tests {
         assert_eq!(sombre.text_on_accent(), Color::WHITE);
         let clair = Theme::from_id("gruvbox_dark");
         assert!(clair.on_color(Color::rgb(255, 255, 0)).r < 30);
+    }
+
+    #[test]
+    fn un_theme_personnalise_reprend_sa_base_et_ses_couleurs() {
+        use quark::config::CUSTOM_THEME_PREFIX;
+        use std::collections::BTreeMap;
+        let mut colors = BTreeMap::new();
+        colors.insert("--bg".to_string(), "#101820".to_string());
+        colors.insert("--accent".to_string(), "#ff8800".to_string());
+        colors.insert("--success".to_string(), "#00ff88".to_string());
+        let custom = CustomTheme {
+            id: format!("{CUSTOM_THEME_PREFIX}mon-theme"),
+            label: "Mon thème".to_string(),
+            base: "graphite".to_string(),
+            colors,
+            radius_scale: 0.5,
+            row_h: Some(48.0),
+            font: "dejavu".to_string(),
+            ..CustomTheme::default()
+        };
+        let theme = Theme::from_custom(&custom);
+        assert_eq!(theme.id, "custom:mon-theme");
+        assert_eq!(theme.label, "Mon thème");
+        assert_eq!(theme.bg, Color::rgb(0x10, 0x18, 0x20));
+        assert_eq!(theme.accent, Color::rgb(0xff, 0x88, 0x00));
+        assert_eq!(theme.success, Color::rgb(0x00, 0xff, 0x88));
+        // Les couleurs non remplacées viennent de la base Graphite.
+        assert_eq!(theme.text, Theme::from_id("graphite").text);
+        assert!((theme.radius_scale - 0.5).abs() < 1e-6);
+        assert_eq!(theme.row_h, Some(48.0));
+        assert_eq!(theme.font_family, FontFamily::DejaVu);
+        // Une base inconnue retombe sur AMOLED.
+        let fallback = CustomTheme {
+            base: "inconnu".to_string(),
+            ..custom
+        };
+        assert_eq!(
+            Theme::from_custom(&fallback).text,
+            Theme::from_id("amoled").text
+        );
+    }
+
+    #[test]
+    fn les_dix_sept_couleurs_d_un_theme_personnalise_sont_toutes_appliquees() {
+        use quark::config::THEME_COLOR_KEYS;
+        let colors: std::collections::BTreeMap<String, String> = THEME_COLOR_KEYS
+            .iter()
+            .enumerate()
+            .map(|(index, key)| {
+                let base = (index as u8 + 1) * 8;
+                (
+                    key.to_string(),
+                    format!("#{base:02x}{:02x}{:02x}", base + 1, base + 2),
+                )
+            })
+            .collect();
+        let custom = CustomTheme {
+            id: "custom:all".to_string(),
+            label: "Toutes".to_string(),
+            base: "amoled".to_string(),
+            colors: colors.clone(),
+            ..CustomTheme::default()
+        };
+        let theme = Theme::from_custom(&custom);
+        for key in THEME_COLOR_KEYS {
+            assert_eq!(
+                color_for_key(&theme, key),
+                Color::hex(&colors[*key]),
+                "{key}"
+            );
+        }
+        assert_ne!(theme.input, theme.panel);
+        let css = custom.to_css();
+        let panel = css.find("--panel:").unwrap();
+        let input = css.find("--input:").unwrap();
+        assert!(panel < input);
+    }
+
+    #[test]
+    fn la_galerie_et_la_resolution_incluent_les_themes_personnalises() {
+        let custom = CustomTheme {
+            id: "custom:test".to_string(),
+            label: "Test".to_string(),
+            base: "nord".to_string(),
+            colors: [("--accent".to_string(), "#123456".to_string())].into(),
+            ..CustomTheme::default()
+        };
+        let entries = gallery_entries(std::slice::from_ref(&custom));
+        assert_eq!(entries.len(), theme_ids().len() + 1);
+        let entry = entries.last().unwrap();
+        assert!(entry.custom);
+        assert_eq!(entry.id, "custom:test");
+        assert_eq!(entry.theme.accent, Color::rgb(0x12, 0x34, 0x56));
+        assert_eq!(
+            resolve_theme("custom:test", std::slice::from_ref(&custom)).id,
+            "custom:test"
+        );
+        assert_eq!(resolve_theme("dracula", &[custom]).id, "dracula");
+        assert_eq!(resolve_theme("custom:absent", &[]).id, "amoled");
+        assert!(is_builtin_theme("nord"));
+        assert!(!is_builtin_theme("custom:nord"));
+    }
+
+    #[test]
+    fn le_contraste_et_la_clarte_sont_calcules() {
+        let ratio = contrast_ratio(Color::rgb(0, 0, 0), Color::rgb(255, 255, 255));
+        assert!((ratio - 21.0).abs() < 0.01, "ratio = {ratio}");
+        assert!(
+            (contrast_ratio(Color::rgb(90, 90, 90), Color::rgb(90, 90, 90)) - 1.0).abs() < 1e-4
+        );
+        assert!(!Theme::from_id("amoled").is_light());
+        assert_eq!(color_to_hex(Color::rgb(0x0a, 0xb0, 0xff)), "#0ab0ff");
+        assert_eq!(
+            color_for_key(&Theme::from_id("amoled"), "--accent"),
+            Theme::from_id("amoled").accent
+        );
     }
 }

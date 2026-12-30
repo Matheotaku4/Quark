@@ -1,0 +1,694 @@
+//! Éditeur visuel des thèmes personnalisés : aperçu en direct, palette,
+//! rayons, hauteur des lignes et police. La galerie se trouve dans
+//! `views/settings.rs` ; les données sont validées par `quark/theme.rs` et
+//! `quark::config`.
+
+use super::modals::{modal_header, panel_rect};
+use crate::app::{App, Modal};
+use crate::gfx::{Color, Rect};
+use crate::i18n::{tf, tr};
+use crate::icons::Icon;
+use crate::text::{FontFamily, Weight};
+use crate::theme::{self, Theme};
+use crate::ui::{ButtonStyle, FieldStyle, Ui};
+use quark::config::{
+    CUSTOM_THEME_VERSION, CustomTheme, MAX_CUSTOM_THEME_LABEL, normalize_hex_color,
+    unique_custom_theme_id,
+};
+use std::collections::BTreeMap;
+
+/// Couleurs éditables, dans l'ordre de la grille : clé de variable CSS et clé
+/// de traduction du libellé.
+pub const COLOR_FIELDS: &[(&str, &str)] = &[
+    ("--bg", "theme.color.bg"),
+    ("--panel", "theme.color.panel"),
+    ("--surface", "theme.color.surface"),
+    ("--surface-hover", "theme.color.surfaceHover"),
+    ("--border", "theme.color.border"),
+    ("--row-selected", "theme.color.rowSelected"),
+    ("--header", "theme.color.header"),
+    ("--input", "theme.color.input"),
+    ("--text", "theme.color.text"),
+    ("--text-dim", "theme.color.textDim"),
+    ("--text-faint", "theme.color.textFaint"),
+    ("--accent", "theme.color.accent"),
+    ("--accent-hover", "theme.color.accentHover"),
+    ("--accent-pressed", "theme.color.accentPressed"),
+    ("--danger", "theme.color.danger"),
+    ("--success", "theme.color.success"),
+    ("--warning", "theme.color.warning"),
+];
+
+/// État de la modale d'édition. Chaque couleur est gardée sous forme de texte
+/// pour laisser l'utilisateur taper librement ; la validation se fait à la
+/// sauvegarde, et l'aperçu ignore simplement les champs invalides.
+#[derive(Clone, Debug)]
+pub struct ThemeEditorState {
+    /// Identifiant du thème personnalisé en cours de modification ; `None`
+    /// pour une création.
+    pub editing: Option<String>,
+    /// Thème intégré servant de base.
+    pub base: String,
+    pub label: String,
+    /// Auteur et licence conservés tels quels pendant l'édition (renseignés
+    /// à l'import ou à l'export).
+    pub author: String,
+    pub license: String,
+    /// Couleurs `--variable` et texte hexadécimal, dans l'ordre de
+    /// [`COLOR_FIELDS`].
+    pub colors: Vec<(&'static str, String)>,
+    pub radius_scale: f32,
+    pub row_h: f32,
+    /// `archivo` ou `dejavu`.
+    pub font: String,
+    /// Dernière erreur de validation, affichée sous les réglages.
+    pub error: Option<String>,
+}
+
+impl ThemeEditorState {
+    /// Prépare l'éditeur depuis un thème affiché. Sans thème en cours
+    /// d'édition, le nom proposé est le nom du thème actif suivi de
+    /// « (copie) ».
+    pub fn new(
+        base: &str,
+        theme: &Theme,
+        editing: Option<&CustomTheme>,
+        default_row_h: f32,
+    ) -> Self {
+        let base = if theme::is_builtin_theme(base) {
+            base.to_string()
+        } else {
+            "amoled".to_string()
+        };
+        let colors = COLOR_FIELDS
+            .iter()
+            .map(|(key, _)| (*key, theme::color_to_hex(theme::color_for_key(theme, key))))
+            .collect();
+        let label = match editing {
+            Some(custom) => custom.label.clone(),
+            None => format!("{} ({})", theme.label, tr("theme.copySuffix")),
+        };
+        Self {
+            editing: editing.map(|custom| custom.id.clone()),
+            base,
+            label,
+            author: editing.map(|custom| custom.author.clone()).unwrap_or_default(),
+            license: editing
+                .map(|custom| custom.license.clone())
+                .unwrap_or_default(),
+            colors,
+            radius_scale: theme.radius_scale,
+            row_h: theme.row_h.unwrap_or(default_row_h).clamp(36.0, 72.0),
+            font: match theme.font_family {
+                FontFamily::DejaVu => "dejavu".to_string(),
+                FontFamily::Archivo => "archivo".to_string(),
+            },
+            error: None,
+        }
+    }
+
+    /// Thème d'aperçu : reprend les champs valides et ignore les autres.
+    pub fn draft_theme(&self) -> Theme {
+        let mut colors = BTreeMap::new();
+        for (key, value) in &self.colors {
+            if let Some(hex) = normalize_hex_color(value) {
+                colors.insert((*key).to_string(), hex);
+            }
+        }
+        let custom = CustomTheme {
+            version: CUSTOM_THEME_VERSION,
+            id: self
+                .editing
+                .clone()
+                .unwrap_or_else(|| format!("{}preview", quark::config::CUSTOM_THEME_PREFIX)),
+            label: if self.label.trim().is_empty() {
+                tr("theme.editor.defaultName").to_string()
+            } else {
+                self.label.trim().to_string()
+            },
+            base: self.base.clone(),
+            author: self.author.clone(),
+            license: self.license.clone(),
+            colors,
+            radius_scale: self.radius_scale,
+            row_h: Some(self.row_h),
+            font: self.font.clone(),
+        };
+        Theme::from_custom(&custom)
+    }
+
+    /// Construit le thème final. Échoue avec un message traduit si le nom est
+    /// vide ou si une couleur n'est pas au format `#rrggbb`.
+    pub fn build(&self, existing: &[CustomTheme]) -> Result<CustomTheme, String> {
+        let label: String = self
+            .label
+            .trim()
+            .chars()
+            .take(MAX_CUSTOM_THEME_LABEL)
+            .collect();
+        if label.is_empty() {
+            return Err(tr("theme.editor.nameRequired").to_string());
+        }
+        let mut colors = BTreeMap::new();
+        for (key, label_key) in COLOR_FIELDS {
+            let Some((_, raw)) = self.colors.iter().find(|(name, _)| name == key) else {
+                continue;
+            };
+            let Some(hex) = normalize_hex_color(raw) else {
+                return Err(tf(
+                    "theme.editor.invalidColor",
+                    &[("name", tr(label_key)), ("value", raw.trim())],
+                ));
+            };
+            colors.insert((*key).to_string(), hex);
+        }
+        let taken: Vec<String> = existing.iter().map(|theme| theme.id.clone()).collect();
+        let id = match &self.editing {
+            Some(id) => id.clone(),
+            None => unique_custom_theme_id(&label, &taken),
+        };
+        CustomTheme {
+            version: CUSTOM_THEME_VERSION,
+            id,
+            label,
+            base: self.base.clone(),
+            author: self.author.clone(),
+            license: self.license.clone(),
+            colors,
+            radius_scale: self.radius_scale,
+            row_h: Some(self.row_h),
+            font: self.font.clone(),
+        }
+        .sanitized()
+    }
+}
+
+/// Miniature d'interface dessinée avec les couleurs d'un thème : barre
+/// latérale, en-tête, lignes de bibliothèque et bouton d'accent. Sert aux
+/// cartes de la galerie et à l'aperçu de l'éditeur.
+pub(crate) fn draw_preview(ui: &mut Ui, rect: Rect, theme: &Theme, radius: f32, with_labels: bool) {
+    // L'aperçu de l'éditeur utilise la police du brouillon le temps du dessin.
+    let previous_font = ui.text.family();
+    let switched_font = with_labels && previous_font != theme.font_family;
+    if switched_font {
+        ui.text.set_font_family(theme.font_family);
+    }
+    ui.canvas.fill_round_rect(rect, radius, theme.bg);
+    let clip = super::push_clip_round(ui, rect, radius);
+    let sidebar_w = (rect.w * 0.30).clamp(38.0, 170.0);
+    ui.canvas
+        .fill_rect(Rect::new(rect.x, rect.y, sidebar_w, rect.h), theme.panel);
+    ui.canvas.line(
+        rect.x + sidebar_w,
+        rect.y,
+        rect.x + sidebar_w,
+        rect.bottom(),
+        1.0,
+        theme.border,
+    );
+    let pad = (rect.h * 0.11).clamp(5.0, 10.0);
+    // Dans l'éditeur, la densité des lignes suit la hauteur choisie : les
+    // lignes grandissent puis la troisième déborde de l'aperçu, comme dans
+    // la vraie liste.
+    let row_scale = if with_labels {
+        theme.row_h.unwrap_or(54.0).clamp(36.0, 72.0) / 54.0
+    } else {
+        1.0
+    };
+    let row_h = if with_labels {
+        let fit_gap = (rect.h * 0.035).clamp(3.0, 5.0);
+        let fit = (rect.h - pad * 2.0 - fit_gap * 2.0) / 3.0;
+        (fit * row_scale).clamp(10.0, 30.0)
+    } else {
+        ((rect.h - pad * 2.0) / 4.2).clamp(6.0, 24.0)
+    };
+    let gap = (row_h * 0.28).clamp(2.0, 6.0);
+    let labels = [tr("nav.library"), tr("nav.mygames"), tr("nav.settings")];
+    let show_text = with_labels && rect.h >= 76.0;
+    for (index, label) in labels.iter().enumerate() {
+        let y = rect.y + pad + index as f32 * (row_h + gap);
+        if y + row_h > rect.bottom() - pad * 0.5 {
+            break;
+        }
+        let row = Rect::new(rect.x + pad * 0.5, y, sidebar_w - pad, row_h);
+        let selected = index == 0;
+        if selected {
+            ui.canvas
+                .fill_round_rect(row, (row_h * 0.24).clamp(2.0, 6.0), theme.row_selected);
+        }
+        if show_text {
+            ui.text_ellipsis(
+                Rect::new(row.x + 4.0, row.y, row.w - 8.0, row.h),
+                0.0,
+                label,
+                (row_h * 0.58).clamp(8.0, 10.5),
+                if selected {
+                    Weight::Medium
+                } else {
+                    Weight::Regular
+                },
+                if selected { theme.text } else { theme.text_dim },
+            );
+        } else {
+            let bar_color = if selected {
+                theme.text.mix(theme.panel, 0.35)
+            } else {
+                theme.text_dim.mix(theme.panel, 0.45)
+            };
+            let bar = Rect::new(
+                row.x + 5.0,
+                y + row_h * 0.32,
+                ((row.w - 10.0) * if selected { 0.68 } else { 0.52 }).max(6.0),
+                (row_h * 0.34).max(3.5),
+            );
+            ui.canvas.fill_round_rect(bar, 2.0, bar_color);
+        }
+    }
+    // Zone principale : petit en-tête, deux lignes, bouton d'accent.
+    let main_x = rect.x + sidebar_w + pad;
+    let main_w = (rect.right() - main_x - pad).max(20.0);
+    let header_h = (rect.h * 0.13).clamp(5.0, 11.0);
+    ui.canvas.fill_round_rect(
+        Rect::new(main_x, rect.y + pad * 0.7, main_w * 0.55, header_h),
+        2.5,
+        theme.header,
+    );
+    let row_y = rect.y + pad * 0.7 + header_h + gap * 1.4;
+    let bar_h = ((rect.h * 0.13) * row_scale).clamp(5.0, 16.0);
+    for index in 0..2 {
+        let y = row_y + index as f32 * (bar_h + gap);
+        if y + bar_h > rect.bottom() - pad {
+            break;
+        }
+        let width = main_w * if index == 0 { 1.0 } else { 0.78 };
+        let color = if index == 0 {
+            theme.surface
+        } else {
+            theme.bg.mix(theme.surface, 0.55)
+        };
+        ui.canvas.fill_round_rect(
+            Rect::new(main_x, y, width, bar_h),
+            (bar_h * 0.3).clamp(2.0, 5.0),
+            color,
+        );
+        if index == 0 && show_text {
+            ui.text_ellipsis(
+                Rect::new(main_x + 5.0, y, width - 10.0, bar_h),
+                0.0,
+                tr("theme.editor.preview"),
+                (bar_h * 0.66).clamp(8.0, 10.0),
+                Weight::Medium,
+                theme.text,
+            );
+        }
+    }
+    let pill_h = (rect.h * 0.16).clamp(7.0, 15.0);
+    let pill_w = (main_w * 0.26).clamp(16.0, 58.0);
+    let pill = Rect::new(
+        rect.right() - pad - pill_w,
+        rect.bottom() - pad - pill_h,
+        pill_w,
+        pill_h,
+    );
+    if pill.y > row_y {
+        ui.canvas
+            .fill_round_rect(pill, (pill_h * 0.32).clamp(2.0, 6.0), theme.accent);
+        if show_text && pill_w >= 30.0 {
+            let play = tr("detail.play");
+            let size = (pill_h * 0.6).clamp(8.0, 9.5);
+            let text_w = ui.measure(play, size, Weight::Bold);
+            if text_w <= pill.w - 6.0 {
+                ui.text(
+                    play,
+                    pill.x + (pill.w - text_w) * 0.5,
+                    pill.y + (pill.h - size * 1.2).max(0.0) * 0.5,
+                    size,
+                    Weight::Bold,
+                    theme.on_color(theme.accent),
+                );
+            }
+        }
+    }
+    super::restore_clip(ui, clip);
+    if switched_font {
+        ui.text.set_font_family(previous_font);
+    }
+}
+
+/// Dessine la modale d'édition. La modale est retirée de `app.modal` le temps
+/// du rendu pour pouvoir appeler les actions de l'application sans conflit
+/// d'emprunt.
+pub fn draw(ui: &mut Ui, app: &mut App, full: Rect) {
+    let Some(Modal::ThemeEditor(mut state)) = app.modal.take() else {
+        return;
+    };
+    let theme = ui.theme.clone();
+    let rect = panel_rect(ui, full, 980.0, 660.0);
+    let title = if state.editing.is_some() {
+        tr("theme.editor.titleEdit")
+    } else {
+        tr("theme.editor.titleNew")
+    };
+    let closed = modal_header(ui, rect, title);
+    let inner_x = rect.x + 24.0;
+    let inner_w = (rect.w - 48.0).max(240.0);
+
+    // Aperçu en direct, mis à jour à chaque frappe valide.
+    let draft = state.draft_theme();
+    let preview = Rect::new(inner_x, rect.y + 52.0, inner_w, 92.0);
+    let preview_radius = (12.0 * draft.radius_scale).clamp(2.0, 30.0);
+    draw_preview(ui, preview, &draft, preview_radius, true);
+    ui.canvas
+        .stroke_round_rect(preview.inset(0.5), preview_radius, 1.0, theme.border);
+
+    // Nom et contraste du texte principal.
+    let name_y = preview.bottom() + 10.0;
+    ui.text(
+        tr("theme.editor.name"),
+        inner_x,
+        name_y + 9.0,
+        12.5,
+        Weight::Medium,
+        theme.text_dim,
+    );
+    let mut label = state.label.clone();
+    let name_resp = ui.field_styled(
+        "theme.editor.name",
+        Rect::new(inner_x + 72.0, name_y, 300.0_f32.min(inner_w * 0.45), 32.0),
+        &mut label,
+        tr("theme.editor.namePlaceholder"),
+        FieldStyle {
+            icon: None,
+            mono: false,
+            multiline: false,
+        },
+    );
+    if name_resp.changed {
+        state.label = label.chars().take(MAX_CUSTOM_THEME_LABEL).collect();
+        state.error = None;
+    }
+    let ratio = theme::contrast_ratio(draft.text, draft.bg);
+    let contrast = tf(
+        "theme.editor.contrast",
+        &[("ratio", &format!("{ratio:.1}"))],
+    );
+    let contrast_w = ui.measure(&contrast, 12.0, Weight::Medium);
+    ui.text(
+        &contrast,
+        rect.right() - 24.0 - contrast_w,
+        name_y + 9.0,
+        12.0,
+        Weight::Medium,
+        if ratio >= 4.5 {
+            theme.text_dim
+        } else {
+            theme.danger
+        },
+    );
+
+    // Grille des couleurs : trois colonnes.
+    let colors_y = name_y + 32.0 + 10.0;
+    ui.text(
+        tr("theme.editor.colors"),
+        inner_x,
+        colors_y,
+        12.5,
+        Weight::Medium,
+        theme.text_dim,
+    );
+    let grid_y = colors_y + 18.0;
+    let gap_x = 14.0;
+    let col_w = ((inner_w - gap_x * 2.0) / 3.0).max(120.0);
+    let cell_h = 46.0;
+    for (index, (key, label_key)) in COLOR_FIELDS.iter().enumerate() {
+        let row = index / 3;
+        let col = index % 3;
+        let x = inner_x + col as f32 * (col_w + gap_x);
+        let y = grid_y + row as f32 * cell_h;
+        let swatch = state
+            .colors
+            .get(index)
+            .and_then(|(_, raw)| normalize_hex_color(raw))
+            .map(|hex| Color::hex(&hex))
+            .unwrap_or(theme.surface);
+        ui.canvas.fill_circle(x + 5.0, y + 8.0, 4.5, swatch);
+        ui.canvas.stroke_round_rect(
+            Rect::new(x + 0.5, y + 3.5, 9.0, 9.0),
+            4.5,
+            1.0,
+            theme.border,
+        );
+        ui.text(
+            tr(label_key),
+            x + 15.0,
+            y + 1.0,
+            10.5,
+            Weight::Medium,
+            theme.text_dim,
+        );
+        if let Some((_, raw)) = state.colors.get_mut(index) {
+            let field_id = format!("theme.editor.color.{key}");
+            let resp = ui.field_styled(
+                &field_id,
+                Rect::new(x, y + 15.0, col_w, 27.0),
+                raw,
+                "#rrggbb",
+                FieldStyle {
+                    icon: None,
+                    mono: true,
+                    multiline: false,
+                },
+            );
+            if resp.changed {
+                if raw.chars().count() > 16 {
+                    *raw = raw.chars().take(16).collect();
+                }
+                state.error = None;
+            }
+        }
+    }
+    let rows = COLOR_FIELDS.len().div_ceil(3);
+    let params_y = grid_y + rows as f32 * cell_h + 4.0;
+    let param_gap = 16.0;
+    let param_w = ((inner_w - param_gap * 2.0) / 3.0).max(120.0);
+    let radius_label = tf(
+        "theme.editor.radius",
+        &[("n", &format!("{:.0}", state.radius_scale * 100.0))],
+    );
+    ui.text(
+        &radius_label,
+        inner_x,
+        params_y,
+        12.0,
+        Weight::Medium,
+        theme.text_dim,
+    );
+    if ui.slider(
+        "theme.editor.radius",
+        Rect::new(inner_x, params_y + 17.0, param_w, 28.0),
+        &mut state.radius_scale,
+        0.0,
+        2.0,
+        0.05,
+    ) {
+        state.error = None;
+    }
+    let row_h_label = tf(
+        "theme.editor.rowHeight",
+        &[("n", &format!("{:.0}", state.row_h))],
+    );
+    let col2 = inner_x + param_w + param_gap;
+    ui.text(
+        &row_h_label,
+        col2,
+        params_y,
+        12.0,
+        Weight::Medium,
+        theme.text_dim,
+    );
+    if ui.slider(
+        "theme.editor.rowH",
+        Rect::new(col2, params_y + 17.0, param_w, 28.0),
+        &mut state.row_h,
+        36.0,
+        72.0,
+        1.0,
+    ) {
+        state.error = None;
+    }
+    let col3 = col2 + param_w + param_gap;
+    ui.text(
+        tr("theme.editor.font"),
+        col3,
+        params_y,
+        12.0,
+        Weight::Medium,
+        theme.text_dim,
+    );
+    let half = ((param_w - 8.0) * 0.5).max(60.0);
+    if ui.button(
+        "theme.editor.font.archivo",
+        Rect::new(col3, params_y + 16.0, half, 30.0),
+        "Archivo",
+        if state.font == "archivo" {
+            ButtonStyle::Primary
+        } else {
+            ButtonStyle::Secondary
+        },
+    ) {
+        state.font = "archivo".to_string();
+        state.error = None;
+    }
+    if ui.button(
+        "theme.editor.font.dejavu",
+        Rect::new(col3 + half + 8.0, params_y + 16.0, half, 30.0),
+        "DejaVu Sans",
+        if state.font == "dejavu" {
+            ButtonStyle::Primary
+        } else {
+            ButtonStyle::Secondary
+        },
+    ) {
+        state.font = "dejavu".to_string();
+        state.error = None;
+    }
+
+    // Message d'erreur ou avertissement de contraste, au-dessus des boutons.
+    let notice_y = rect.bottom() - 82.0;
+    let accent_ratio = theme::contrast_ratio(draft.on_color(draft.accent), draft.accent);
+    let notice = if let Some(error) = &state.error {
+        Some((error.clone(), theme.danger))
+    } else if ratio < 4.5 || accent_ratio < 3.0 {
+        Some((tr("theme.editor.lowContrast").to_string(), theme.warning))
+    } else {
+        None
+    };
+    if let Some((message, color)) = notice {
+        ui.text_ellipsis(
+            Rect::new(inner_x, notice_y, inner_w, 20.0),
+            0.0,
+            &message,
+            12.0,
+            Weight::Medium,
+            color,
+        );
+    }
+
+    // Pied : Annuler et Enregistrer.
+    let footer_y = rect.bottom() - 54.0;
+    let cancel_w = (ui.measure(tr("x.cancel"), 13.0, Weight::Medium) + 40.0).max(96.0);
+    let save_w = (ui.measure(tr("x.save"), 13.0, Weight::Medium) + 54.0).max(120.0);
+    let save_rect = Rect::new(rect.right() - 24.0 - save_w, footer_y, save_w, 36.0);
+    let cancel_rect = Rect::new(save_rect.x - 8.0 - cancel_w, footer_y, cancel_w, 36.0);
+    let save = ui.button_icon(
+        "theme.editor.save",
+        save_rect,
+        Icon::Check,
+        tr("x.save"),
+        ButtonStyle::Primary,
+    );
+    let cancel = ui.button(
+        "theme.editor.cancel",
+        cancel_rect,
+        tr("x.cancel"),
+        ButtonStyle::Secondary,
+    );
+    if closed || cancel {
+        app.modal = None;
+        return;
+    }
+    if save {
+        match state.build(&app.library.settings.custom_themes) {
+            Ok(custom) => match app.save_custom_theme(custom) {
+                Ok(()) => {
+                    app.toast(tr("theme.saved"), false);
+                    return;
+                }
+                Err(error) => state.error = Some(error),
+            },
+            Err(error) => state.error = Some(error),
+        }
+    }
+    app.modal = Some(Modal::ThemeEditor(state));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn l_editeur_part_du_theme_actif_et_construit_un_theme_valide() {
+        let active = Theme::from_id("nord");
+        let mut state = ThemeEditorState::new("nord", &active, None, 44.0);
+        assert!(state.editing.is_none());
+        assert_eq!(state.base, "nord");
+        assert_eq!(state.colors.len(), COLOR_FIELDS.len());
+        assert_eq!(state.row_h, 44.0);
+        state.label = "Mon thème".to_string();
+        state.radius_scale = 0.5;
+        state.font = "dejavu".to_string();
+        if let Some((_, raw)) = state.colors.iter_mut().find(|(key, _)| *key == "--accent") {
+            *raw = "#F80".to_string();
+        }
+        // L'aperçu reflète immédiatement la frappe.
+        assert_eq!(state.draft_theme().accent, Color::rgb(0xff, 0x88, 0x00));
+        let built = state.build(&[]).unwrap();
+        assert_eq!(built.id, "custom:mon-theme");
+        assert_eq!(built.label, "Mon thème");
+        assert_eq!(built.base, "nord");
+        assert_eq!(built.colors["--accent"], "#ff8800");
+        assert_eq!(built.radius_scale, 0.5);
+        assert_eq!(built.row_h, Some(44.0));
+        assert_eq!(built.font, "dejavu");
+        let theme = Theme::from_custom(&built);
+        assert_eq!(theme.accent, Color::rgb(0xff, 0x88, 0x00));
+        assert_eq!(theme.font_family, FontFamily::DejaVu);
+        // Un thème enregistré avec le même nom reçoit un identifiant libre.
+        let second = state.build(std::slice::from_ref(&built)).unwrap();
+        assert_eq!(second.id, "custom:mon-theme-2");
+    }
+
+    #[test]
+    fn l_editeur_refuse_un_nom_vide_ou_une_couleur_invalide() {
+        let active = Theme::from_id("amoled");
+        let mut state = ThemeEditorState::new("amoled", &active, None, 44.0);
+        state.label = "   ".to_string();
+        assert!(state.build(&[]).is_err());
+        state.label = "Valide".to_string();
+        if let Some((_, raw)) = state.colors.iter_mut().find(|(key, _)| *key == "--bg") {
+            *raw = "rouge".to_string();
+        }
+        assert!(state.build(&[]).is_err());
+        // L'aperçu reste utilisable avec une couleur invalide (valeur de base).
+        assert_eq!(state.draft_theme().bg, active.bg);
+    }
+
+    #[test]
+    fn modifier_un_theme_personnalise_garde_son_identifiant() {
+        let custom = CustomTheme {
+            id: "custom:perso".to_string(),
+            label: "Perso".to_string(),
+            author: "Auteur".to_string(),
+            license: "MIT".to_string(),
+            base: "dracula".to_string(),
+            colors: [("--accent".to_string(), "#112233".to_string())].into(),
+            radius_scale: 1.25,
+            row_h: Some(50.0),
+            font: "dejavu".to_string(),
+            ..CustomTheme::default()
+        };
+        let theme = Theme::from_custom(&custom);
+        let mut state = ThemeEditorState::new(&custom.base, &theme, Some(&custom), 44.0);
+        assert_eq!(state.editing.as_deref(), Some("custom:perso"));
+        assert_eq!(state.label, "Perso");
+        assert_eq!(state.row_h, 50.0);
+        state.label = "Perso 2".to_string();
+        let built = state.build(&[custom]).unwrap();
+        assert_eq!(built.id, "custom:perso");
+        assert_eq!(built.label, "Perso 2");
+        assert_eq!(built.colors["--accent"], "#112233");
+        // Les métadonnées d'échange survivent à une modification.
+        assert_eq!(built.author, "Auteur");
+        assert_eq!(built.license, "MIT");
+    }
+}

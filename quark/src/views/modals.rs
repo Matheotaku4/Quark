@@ -844,6 +844,7 @@ pub fn draw_modal(ui: &mut Ui, app: &mut App, full: Rect) {
         Some(Modal::Transfers(_)) => 28,
         Some(Modal::LaunchProfiles(_)) => 29,
         Some(Modal::CrashDoctor) => 30,
+        Some(Modal::ThemeEditor(_)) => 31,
         Some(Modal::SiteSearch(_)) => 13,
         None => 8,
     };
@@ -878,6 +879,7 @@ pub fn draw_modal(ui: &mut Ui, app: &mut App, full: Rect) {
         28 => super::downloads::draw_transfers_modal(ui, app, full),
         29 => super::extra_modals::draw_launch_profiles(ui, app, full),
         30 => super::crash::draw_modal(ui, app, full),
+        31 => super::theme_editor::draw(ui, app, full),
         _ => {}
     }
 }

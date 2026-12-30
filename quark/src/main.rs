@@ -73,7 +73,8 @@ fn print_help() {
          \x20   -h, --help           Affiche cette aide\n\
          \n\
          VUES POUR --render :\n\
-         \x20   home, store, mygames, mygames-grid, library, library-grid, library-list, downloads, settings, settings-defaults,\n\
+         \x20   home, store, mygames, mygames-grid, library, library-grid, library-list, downloads,\n\
+         \x20   settings, settings-themes, theme-editor, settings-defaults,\n\
          \x20   settings-ingame, settings-saves, settings-stores, settings-stats,\n\
          \x20   settings-disk, settings-about, detail, detail-overview, detail-grid,\n\
          \x20   detail-beside, detail-activity, detail-notes, detail-launch, detail-log,\n\
@@ -1196,6 +1197,81 @@ fn run_render(view: &str, output: &str, width: u32, height: u32) -> Result<(), S
         "settings" => {
             app.navigate(View::Settings);
             app.set_settings_tab(SettingsTab::General);
+        }
+        "settings-themes" => {
+            app.navigate(View::Settings);
+            app.set_settings_tab(SettingsTab::General);
+            // Deux thèmes personnalisés de démonstration dans la galerie.
+            let mut sunset = std::collections::BTreeMap::new();
+            sunset.insert("--bg".to_string(), "#1a1220".to_string());
+            sunset.insert("--panel".to_string(), "#241a2c".to_string());
+            sunset.insert("--surface".to_string(), "#35283f".to_string());
+            sunset.insert("--surface-hover".to_string(), "#463655".to_string());
+            sunset.insert("--border".to_string(), "#5a466b".to_string());
+            sunset.insert("--row-selected".to_string(), "#3d2c4a".to_string());
+            sunset.insert("--header".to_string(), "#2b1f35".to_string());
+            sunset.insert("--text".to_string(), "#f3e8ff".to_string());
+            sunset.insert("--text-dim".to_string(), "#c9b8d9".to_string());
+            sunset.insert("--text-faint".to_string(), "#a996ba".to_string());
+            sunset.insert("--accent".to_string(), "#ff7a59".to_string());
+            sunset.insert("--accent-hover".to_string(), "#ff9677".to_string());
+            sunset.insert("--accent-pressed".to_string(), "#d95f40".to_string());
+            sunset.insert("--danger".to_string(), "#ff5c7c".to_string());
+            sunset.insert("--success".to_string(), "#6ee7b7".to_string());
+            sunset.insert("--warning".to_string(), "#fcd34d".to_string());
+            let mut paper = std::collections::BTreeMap::new();
+            paper.insert("--bg".to_string(), "#f5f1e8".to_string());
+            paper.insert("--panel".to_string(), "#ebe4d6".to_string());
+            paper.insert("--surface".to_string(), "#ded5c3".to_string());
+            paper.insert("--surface-hover".to_string(), "#d2c7b2".to_string());
+            paper.insert("--border".to_string(), "#b8ab93".to_string());
+            paper.insert("--row-selected".to_string(), "#d6c9ae".to_string());
+            paper.insert("--header".to_string(), "#e6dece".to_string());
+            paper.insert("--text".to_string(), "#2b2620".to_string());
+            paper.insert("--text-dim".to_string(), "#5c5347".to_string());
+            paper.insert("--text-faint".to_string(), "#7a7061".to_string());
+            paper.insert("--accent".to_string(), "#1f6feb".to_string());
+            paper.insert("--accent-hover".to_string(), "#3b82f6".to_string());
+            paper.insert("--accent-pressed".to_string(), "#1a5ac0".to_string());
+            paper.insert("--danger".to_string(), "#c0392b".to_string());
+            paper.insert("--success".to_string(), "#2e7d32".to_string());
+            paper.insert("--warning".to_string(), "#a15c00".to_string());
+            app.library.settings.custom_themes = vec![
+                quark::config::CustomTheme {
+                    id: "custom:sunset".to_string(),
+                    label: "Sunset".to_string(),
+                    base: "graphite".to_string(),
+                    colors: sunset,
+                    radius_scale: 1.2,
+                    row_h: None,
+                    font: "archivo".to_string(),
+                    ..Default::default()
+                },
+                quark::config::CustomTheme {
+                    id: "custom:paper".to_string(),
+                    label: "Papier".to_string(),
+                    base: "graphite".to_string(),
+                    colors: paper,
+                    radius_scale: 0.4,
+                    row_h: None,
+                    font: "dejavu".to_string(),
+                    ..Default::default()
+                },
+            ];
+            app.library.settings.theme = "custom:sunset".to_string();
+        }
+        "theme-editor" => {
+            app.navigate(View::Settings);
+            app.set_settings_tab(SettingsTab::General);
+            app.change_theme("nord");
+            app.open_theme_editor_new();
+            // Brouillon de démonstration : arrondi, densité et police
+            // différents pour montrer l'aperçu en direct.
+            if let Some(crate::app::Modal::ThemeEditor(state)) = app.modal.as_mut() {
+                state.radius_scale = 1.6;
+                state.row_h = 66.0;
+                state.font = "dejavu".to_string();
+            }
         }
         "settings-defaults" => {
             app.navigate(View::Settings);

@@ -16,6 +16,7 @@ pub mod mods;
 pub mod mygames;
 pub mod settings;
 pub mod store;
+pub mod theme_editor;
 
 use crate::app::{App, View};
 use crate::gfx::{Color, Rect};

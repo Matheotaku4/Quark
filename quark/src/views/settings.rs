@@ -13,7 +13,7 @@ use crate::gfx::{Color, Rect};
 use crate::i18n::{code, from_code, languages, tf, tr};
 use crate::icons::Icon;
 use crate::text::Weight;
-use crate::theme::{Theme, theme_ids};
+use crate::theme::{Theme, gallery_entries};
 use crate::ui::{ButtonStyle, FieldStyle, Ui};
 use quark::config::{
     self, BackupFrequency, BackupScope, DeckMode, DetailTab, HomeSort, StartPage, UiLanguage,
@@ -84,7 +84,8 @@ fn tab_keywords(tab: SettingsTab) -> &'static str {
              bibliothèque library affichage layout liste grille vignettes tile largeur accueil \
              home carrousel carousel tri sort fiche game page onglet onglets tabs défaut default \
              débogage debugging debug système system connexion login autostart css personnalisé \
-             deck console big picture zone notification tray proton capture screenshot"
+             deck console big picture zone notification tray proton capture screenshot \
+             galerie gallery éditeur editor personnalisé custom couleur color police font contraste"
         }
         SettingsTab::InGame => {
             "fps overlay compteur counter position taille police font couleur color touche key \
@@ -166,7 +167,7 @@ fn card_def(tab: SettingsTab, id: &str) -> (&'static str, &'static str) {
     match (tab, id) {
         (SettingsTab::General, "look") => (
             "settings.captionLook",
-            "langue language thème theme apparence appearance coins arrondis rounded corners fenêtre window",
+            "langue language thème theme apparence appearance coins arrondis rounded corners fenêtre window galerie gallery éditeur editor personnalisé custom couleur color police font contraste",
         ),
         (SettingsTab::General, "css") => {
             ("settings.cssTitle", "css personnalisé custom style feuille")
@@ -865,34 +866,37 @@ fn button_w(ui: &Ui, label: &str, style: ButtonStyle, icon: Option<Icon>) -> f32
 // Général
 // ---------------------------------------------------------------------------
 
-struct ThemeGrid {
+struct ThemeGallery {
     cols: usize,
-    chip_w: f32,
+    card_w: f32,
     gap: f32,
-    chip_h: f32,
+    card_h: f32,
     height: f32,
 }
 
-fn theme_grid(w: f32) -> ThemeGrid {
+/// Galerie de thèmes : cartes d'au moins 168 px de large, chacune avec une
+/// miniature d'interface, le nom et, pour un thème personnalisé, un badge.
+fn theme_gallery(w: f32, count: usize) -> ThemeGallery {
     let inner = inner_w(w);
-    let gap = 8.0;
-    let cols = (((inner + gap) / (112.0 + gap)).floor() as usize).max(1);
-    let chip_w = ((inner - gap * (cols as f32 - 1.0)) / cols as f32).max(60.0);
-    let count = theme_ids().len();
-    let rows = count.div_ceil(cols);
-    let height = rows as f32 * 58.0 + (rows as f32 - 1.0) * gap;
-    ThemeGrid {
+    let gap = 10.0;
+    let cols = (((inner + gap) / (168.0 + gap)).floor() as usize).max(1);
+    let card_w = ((inner - gap * (cols as f32 - 1.0)) / cols as f32).max(120.0);
+    let card_h = 108.0;
+    let rows = count.div_ceil(cols).max(1);
+    let height = rows as f32 * card_h + (rows as f32 - 1.0) * gap;
+    ThemeGallery {
         cols,
-        chip_w,
+        card_w,
         gap,
-        chip_h: 58.0,
+        card_h,
         height,
     }
 }
 
-fn lang_theme_h(ui: &Ui, w: f32) -> f32 {
-    let tg = theme_grid(w);
-    let rh_theme = 2.0 * ROW_PAD + ROW_LABEL_H + 12.0 + tg.height;
+fn lang_theme_h(ui: &Ui, app: &App, w: f32) -> f32 {
+    let count = gallery_entries(&app.library.settings.custom_themes).len();
+    let tg = theme_gallery(w, count);
+    let rh_theme = 2.0 * ROW_PAD + ROW_LABEL_H + 12.0 + tg.height + 10.0 + SMALL_BTN_H + 6.0;
     header_h(ui, w, "")
         + row_h(ui, w, "", ROW_CTL_H)
         + rh_theme
@@ -908,8 +912,9 @@ fn card_lang_theme(
     w: f32,
 ) -> (f32, Option<UiLanguage>) {
     let theme = ui.theme.clone();
-    let tg = theme_grid(w);
-    let h = lang_theme_h(ui, w);
+    let entries = gallery_entries(&app.library.settings.custom_themes);
+    let tg = theme_gallery(w, entries.len());
+    let h = lang_theme_h(ui, app, w);
     card_bg(ui, x, y, w, h);
     let mut ry = card_header(ui, x, y, w, tr("settings.captionLook"), "");
     let options: Vec<(String, String)> = languages()
@@ -942,26 +947,32 @@ fn card_lang_theme(
         theme.text,
     );
     let grid_top = row_y + ROW_PAD + ROW_LABEL_H + 12.0;
+    let active_id = app.library.settings.theme.clone();
     let mut chosen_theme: Option<String> = None;
-    for (index, (id, label)) in theme_ids().iter().enumerate() {
+    let custom_badge = tr("theme.customBadge");
+    let dark_badge = tr("theme.dark");
+    let light_badge = tr("theme.light");
+    for (index, entry) in entries.iter().enumerate() {
         let row = index / tg.cols;
         let col = index % tg.cols;
         let rect = Rect::new(
-            x + CPX + col as f32 * (tg.chip_w + tg.gap),
-            grid_top + row as f32 * (tg.chip_h + tg.gap),
-            tg.chip_w,
-            tg.chip_h,
+            x + CPX + col as f32 * (tg.card_w + tg.gap),
+            grid_top + row as f32 * (tg.card_h + tg.gap),
+            tg.card_w,
+            tg.card_h,
         );
-        let preview = Theme::from_id(id);
-        let active = app.library.settings.theme == *id;
+        let preview_theme = &entry.theme;
+        let active = active_id == entry.id;
         let hovered = ui.hovered(rect);
-        ui.canvas.fill_round_rect(rect, 12.0, preview.bg);
+        ui.canvas.fill_round_rect(rect, 12.0, preview_theme.panel);
+        let preview = Rect::new(rect.x + 1.0, rect.y + 1.0, rect.w - 2.0, 76.0);
+        crate::views::theme_editor::draw_preview(ui, preview, preview_theme, 11.0, false);
         let border = if active {
             theme.accent
         } else if hovered {
-            preview.border.lighten(0.18)
+            preview_theme.border.lighten(0.18)
         } else {
-            preview.border
+            preview_theme.border
         };
         ui.canvas.stroke_round_rect(
             rect.inset(if active { 1.0 } else { 0.5 }),
@@ -969,39 +980,115 @@ fn card_lang_theme(
             if active { 2.0 } else { 1.0 },
             border,
         );
-        ui.canvas
-            .fill_circle(rect.x + 17.0, rect.y + 15.0, 7.0, preview.accent);
-        let label_w = rect.w - 20.0;
-        if ui.measure(label, 11.0, Weight::Medium) > label_w {
-            ui.paragraph(
-                label,
-                rect.x + 10.0,
-                rect.y + 24.0,
-                label_w,
-                11.0,
-                Weight::Medium,
-                preview.text,
-                12.5,
-                2,
-            );
+        let footer_y = preview.bottom();
+        let footer_h = rect.bottom() - footer_y;
+        let mut label_w = rect.w - 18.0;
+        let badge = if entry.custom {
+            if preview_theme.is_light() {
+                format!("{custom_badge} · {light_badge}")
+            } else {
+                custom_badge.to_string()
+            }
+        } else if preview_theme.is_light() {
+            light_badge.to_string()
         } else {
+            dark_badge.to_string()
+        };
+        let badge_w = ui.measure(&badge, 9.0, Weight::Medium) + 12.0;
+        if rect.w >= badge_w + 70.0 {
+            let badge_rect = Rect::new(
+                rect.right() - 7.0 - badge_w,
+                footer_y + (footer_h - 16.0) * 0.5,
+                badge_w,
+                16.0,
+            );
+            ui.canvas
+                .fill_round_rect(badge_rect, 8.0, preview_theme.surface);
             ui.text_ellipsis(
-                Rect::new(rect.x + 10.0, rect.y + 32.0, label_w, 16.0),
-                0.0,
-                label,
-                11.0,
+                Rect::new(badge_rect.x, badge_rect.y, badge_rect.w, badge_rect.h),
+                6.0,
+                &badge,
+                9.0,
                 Weight::Medium,
-                preview.text,
+                preview_theme.text_dim,
+            );
+            label_w = badge_rect.x - rect.x - 14.0;
+        }
+        ui.text_ellipsis(
+            Rect::new(rect.x + 9.0, footer_y, label_w, footer_h),
+            0.0,
+            &entry.label,
+            11.5,
+            Weight::Medium,
+            preview_theme.text,
+        );
+        if active {
+            let check = Rect::new(rect.x + 6.0, rect.y + 6.0, 20.0, 20.0);
+            ui.canvas
+                .fill_circle(check.center_x(), check.center_y(), 10.0, theme.accent);
+            crate::icons::draw_icon(
+                &mut ui.canvas,
+                Icon::Check,
+                Rect::new(check.x + 4.0, check.y + 4.0, 12.0, 12.0),
+                theme.on_color(theme.accent),
             );
         }
-        if ui.click_region(&format!("settings.theme.{id}"), rect) {
-            chosen_theme = Some(id.to_string());
+        if ui.click_region(&format!("settings.theme.{}", entry.id), rect) {
+            chosen_theme = Some(entry.id.clone());
         }
     }
     if let Some(id) = chosen_theme {
         app.change_theme(&id);
     }
-    ry = grid_top + tg.height;
+    // Actions sur les thèmes : création depuis le thème actif, édition ou
+    // suppression d'un thème personnalisé actif.
+    let actions_y = grid_top + tg.height + 10.0;
+    let active_custom = app
+        .library
+        .settings
+        .custom_themes
+        .iter()
+        .find(|custom| custom.id == active_id)
+        .cloned();
+    let mut ax = x + CPX;
+    let new_label = tr("theme.new");
+    let new_w = button_w(ui, new_label, ButtonStyle::Secondary, Some(Icon::Plus));
+    if ui.button_icon(
+        "settings.theme.new",
+        Rect::new(ax, actions_y, new_w, SMALL_BTN_H),
+        Icon::Plus,
+        new_label,
+        ButtonStyle::Secondary,
+    ) {
+        app.open_theme_editor_new();
+    }
+    ax += new_w + 8.0;
+    if let Some(custom) = &active_custom {
+        let edit_label = tr("theme.edit");
+        let edit_w = button_w(ui, edit_label, ButtonStyle::Secondary, Some(Icon::Edit));
+        if ui.button_icon(
+            "settings.theme.edit",
+            Rect::new(ax, actions_y, edit_w, SMALL_BTN_H),
+            Icon::Edit,
+            edit_label,
+            ButtonStyle::Secondary,
+        ) {
+            app.open_theme_editor_edit(&custom.id);
+        }
+        ax += edit_w + 8.0;
+        let delete_label = tr("theme.delete");
+        let delete_w = button_w(ui, delete_label, ButtonStyle::Secondary, Some(Icon::Trash));
+        if ui.button_icon(
+            "settings.theme.delete",
+            Rect::new(ax, actions_y, delete_w, SMALL_BTN_H),
+            Icon::Trash,
+            delete_label,
+            ButtonStyle::Secondary,
+        ) {
+            app.request_delete_theme(&custom.id);
+        }
+    }
+    ry = actions_y + SMALL_BTN_H + 6.0;
     let mut rounded = app.library.settings.rounded_corners;
     let (_, rounded_changed) = row_toggle(
         ui,
@@ -1662,7 +1749,7 @@ fn tab_general(ui: &mut Ui, app: &mut App, area: Rect) {
     let show = |id: &str| card_visible(SettingsTab::General, &query, id);
     let mut heights: Vec<f32> = Vec::new();
     if show("look") {
-        heights.push(lang_theme_h(ui, w));
+        heights.push(lang_theme_h(ui, app, w));
     }
     if show("css") {
         heights.push(general_css_h(ui, w));

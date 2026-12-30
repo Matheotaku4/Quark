@@ -153,6 +153,11 @@ impl TextEngine {
         }
     }
 
+    /// Famille de police actuellement utilisée.
+    pub fn family(&self) -> FontFamily {
+        self.family
+    }
+
     /// Change la famille de police utilisée par toutes les mesures et tous les
     /// dessins suivants ; les caches de glyphes sont indexés par police.
     pub fn set_font_family(&mut self, family: FontFamily) {

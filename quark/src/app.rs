@@ -11,9 +11,10 @@ use crate::gamepad::{DeckStatus, PadAction};
 use crate::i18n::{self, tf, tr};
 use crate::keys;
 use crate::shots::Shot;
-use crate::theme::Theme;
+use crate::theme::{self, Theme};
 use crate::tray::{TrayAction, TrayService};
 use crate::ui::Key;
+use crate::views::theme_editor::ThemeEditorState;
 use quark::config::{
     self, AssetKind, DetailTab, Game, GameStatus, GroupBy, HomeSort, Library, LibrarySort,
     ProtonMode, UiLanguage,
@@ -640,6 +641,7 @@ pub enum ConfirmAction {
         game_id: String,
         path: PathBuf,
     },
+    DeleteTheme(String),
     Quit,
 }
 
@@ -823,6 +825,8 @@ pub enum Modal {
     LaunchProfiles(Box<LaunchProfilesState>),
     /// Crash Doctor après un arrêt anormal (ou ouvert depuis le journal).
     CrashDoctor,
+    /// Éditeur visuel d'un thème personnalisé (création ou modification).
+    ThemeEditor(Box<ThemeEditorState>),
 }
 
 /// État partagé du Crash Doctor : onglet des réglages et modale.
@@ -1079,6 +1083,10 @@ struct SaveJob {
     done: Option<std::sync::mpsc::Sender<Result<(), String>>>,
 }
 
+/// Clé et résultat du cache de thème : CSS, thème actif, thème personnalisé
+/// actif et thème résolu.
+type ThemeCacheEntry = (String, String, Option<quark::config::CustomTheme>, Theme);
+
 pub struct App {
     pub demo: bool,
     pub library: Library,
@@ -1104,7 +1112,7 @@ pub struct App {
     /// asynchrone). Les écritures sont sérialisées dans l'ordre d'envoi.
     save_tx: Option<std::sync::mpsc::Sender<SaveJob>>,
     // Caches de rendu : recalculés uniquement quand les données changent.
-    theme_cache: RefCell<Option<(String, String, Theme)>>,
+    theme_cache: RefCell<Option<ThemeCacheEntry>>,
     filtered_cache: RefCell<Option<(u64, Vec<usize>)>>,
     home_sorted_cache: RefCell<Option<(u64, Vec<usize>)>>,
     mygames_cache: RefCell<Option<(u64, Vec<usize>)>>,
@@ -1634,23 +1642,31 @@ impl App {
     pub fn theme(&self) -> Theme {
         let theme_id = &self.library.settings.theme;
         let css = &self.library.settings.custom_css;
+        let custom = self
+            .library
+            .settings
+            .custom_themes
+            .iter()
+            .find(|theme| theme.id == *theme_id)
+            .cloned();
         {
             let cache = self.theme_cache.borrow();
-            if let Some((cached_id, cached_css, theme)) = cache.as_ref()
+            if let Some((cached_id, cached_css, cached_custom, theme)) = cache.as_ref()
                 && cached_id == theme_id
                 && cached_css == css
+                && cached_custom == &custom
             {
                 return theme.clone();
             }
         }
-        let base = Theme::from_id(theme_id);
+        let base = theme::resolve_theme(theme_id, &self.library.settings.custom_themes);
         let theme = if css.trim().is_empty() {
             base
         } else {
             base.with_css(css)
         };
         self.theme_cache
-            .replace(Some((theme_id.clone(), css.clone(), theme.clone())));
+            .replace(Some((theme_id.clone(), css.clone(), custom, theme.clone())));
         theme
     }
 
@@ -4000,6 +4016,11 @@ impl App {
                     self.toast(format!("{} : {error}", tr("toast.error")), true);
                 }
             },
+            ConfirmAction::DeleteTheme(id) => {
+                if self.delete_custom_theme(&id) {
+                    self.toast(tr("theme.deleted"), false);
+                }
+            }
             ConfirmAction::StopGame(id) => self.stop_game(&id),
             ConfirmAction::RemoveProvider(key) => {
                 let record = self
@@ -6790,8 +6811,141 @@ impl App {
     }
 
     pub fn change_theme(&mut self, id: &str) {
+        let id = id.trim();
+        let known = theme::is_builtin_theme(id)
+            || self
+                .library
+                .settings
+                .custom_themes
+                .iter()
+                .any(|theme| theme.id == id);
+        if !known {
+            return;
+        }
         self.library.settings.theme = id.to_string();
         self.mark_dirty();
+    }
+
+    /// Ouvre l'éditeur visuel pour créer un thème à partir du thème actif.
+    pub fn open_theme_editor_new(&mut self) {
+        let active = self.theme();
+        let active_id = self.library.settings.theme.clone();
+        let base = self
+            .library
+            .settings
+            .custom_themes
+            .iter()
+            .find(|theme| theme.id == active_id)
+            .map(|theme| theme.base.clone())
+            .filter(|base| theme::is_builtin_theme(base))
+            .or_else(|| theme::is_builtin_theme(&active_id).then(|| active_id.clone()))
+            .unwrap_or_else(|| "amoled".to_string());
+        let default_row_h = active.row_h.unwrap_or(if self.library.settings.ui_compact {
+            44.0
+        } else {
+            54.0
+        });
+        let state = ThemeEditorState::new(&base, &active, None, default_row_h);
+        self.modal = Some(Modal::ThemeEditor(Box::new(state)));
+    }
+
+    /// Ouvre l'éditeur visuel sur un thème personnalisé existant.
+    pub fn open_theme_editor_edit(&mut self, id: &str) {
+        let Some(custom) = self
+            .library
+            .settings
+            .custom_themes
+            .iter()
+            .find(|theme| theme.id == id)
+            .cloned()
+        else {
+            return;
+        };
+        let active = Theme::from_custom(&custom);
+        let default_row_h = active.row_h.unwrap_or(if self.library.settings.ui_compact {
+            44.0
+        } else {
+            54.0
+        });
+        let state = ThemeEditorState::new(&custom.base, &active, Some(&custom), default_row_h);
+        self.modal = Some(Modal::ThemeEditor(Box::new(state)));
+    }
+
+    /// Enregistre un thème personnalisé et l'active. La liste est limitée à
+    /// `MAX_CUSTOM_THEMES` ; un thème existant est remplacé sans changer son
+    /// identifiant.
+    pub fn save_custom_theme(&mut self, custom: quark::config::CustomTheme) -> Result<(), String> {
+        let custom = custom.sanitized()?;
+        let existing = self
+            .library
+            .settings
+            .custom_themes
+            .iter()
+            .position(|theme| theme.id == custom.id);
+        if existing.is_none()
+            && self.library.settings.custom_themes.len() >= quark::config::MAX_CUSTOM_THEMES
+        {
+            return Err(tf(
+                "theme.editor.limitReached",
+                &[("n", &quark::config::MAX_CUSTOM_THEMES.to_string())],
+            ));
+        }
+        let id = custom.id.clone();
+        match existing {
+            Some(index) => self.library.settings.custom_themes[index] = custom,
+            None => self.library.settings.custom_themes.push(custom),
+        }
+        self.library.settings.theme = id;
+        self.mark_dirty();
+        self.save_background();
+        Ok(())
+    }
+
+    /// Supprime un thème personnalisé. S'il était actif, la base du thème
+    /// devient active à la place.
+    pub fn delete_custom_theme(&mut self, id: &str) -> bool {
+        let Some(index) = self
+            .library
+            .settings
+            .custom_themes
+            .iter()
+            .position(|theme| theme.id == id)
+        else {
+            return false;
+        };
+        let removed = self.library.settings.custom_themes.remove(index);
+        if self.library.settings.theme == removed.id {
+            self.library.settings.theme = if theme::is_builtin_theme(&removed.base) {
+                removed.base
+            } else {
+                "amoled".to_string()
+            };
+        }
+        self.mark_dirty();
+        self.save_background();
+        true
+    }
+
+    /// Demande confirmation avant de supprimer un thème personnalisé :
+    /// l'action est définitive.
+    pub fn request_delete_theme(&mut self, id: &str) {
+        let body = self
+            .library
+            .settings
+            .custom_themes
+            .iter()
+            .find(|theme| theme.id == id)
+            .map(|theme| tf("theme.deleteBody", &[("name", &theme.label)]));
+        let Some(body) = body else {
+            return;
+        };
+        self.request_confirm(ConfirmState {
+            title: tr("theme.deleteTitle").to_string(),
+            body,
+            confirm_label: tr("theme.delete").to_string(),
+            danger: true,
+            action: ConfirmAction::DeleteTheme(id.to_string()),
+        });
     }
 
     pub fn change_language(&mut self, language: UiLanguage) {
@@ -7522,6 +7676,137 @@ mod tests {
             }
         }
         events
+    }
+
+    #[test]
+    fn un_theme_personnalise_s_enregistre_s_active_et_se_supprime() {
+        let (mut app, _rx) = demo_app();
+        app.change_theme("nord");
+        app.open_theme_editor_new();
+        let Some(Modal::ThemeEditor(mut state)) = app.modal.take() else {
+            panic!("l'éditeur de thème doit s'ouvrir");
+        };
+        assert_eq!(state.base, "nord");
+        assert!(state.editing.is_none());
+        state.label = "Mon thème".to_string();
+        if let Some((_, raw)) = state.colors.iter_mut().find(|(key, _)| *key == "--accent") {
+            *raw = "#ff8800".to_string();
+        }
+        let custom = state.build(&app.library.settings.custom_themes).unwrap();
+        app.save_custom_theme(custom).unwrap();
+        assert_eq!(app.library.settings.theme, "custom:mon-theme");
+        assert_eq!(app.library.settings.custom_themes.len(), 1);
+        assert_eq!(theme::color_to_hex(app.theme().accent), "#ff8800");
+
+        // Modification : l'identifiant est conservé et le cache de thème suit.
+        app.open_theme_editor_edit("custom:mon-theme");
+        let Some(Modal::ThemeEditor(mut edit)) = app.modal.take() else {
+            panic!("l'éditeur doit s'ouvrir sur un thème personnalisé");
+        };
+        assert_eq!(edit.editing.as_deref(), Some("custom:mon-theme"));
+        edit.label = "Mon thème renommé".to_string();
+        let updated = edit.build(&app.library.settings.custom_themes).unwrap();
+        app.save_custom_theme(updated).unwrap();
+        assert_eq!(app.library.settings.custom_themes.len(), 1);
+        assert_eq!(
+            app.library.settings.custom_themes[0].label,
+            "Mon thème renommé"
+        );
+        assert_eq!(app.library.settings.theme, "custom:mon-theme");
+
+        // La suppression du thème actif rebascule sur sa base.
+        assert!(app.delete_custom_theme("custom:mon-theme"));
+        assert!(app.library.settings.custom_themes.is_empty());
+        assert_eq!(app.library.settings.theme, "nord");
+        assert_eq!(app.theme().id, "nord");
+        assert!(!app.delete_custom_theme("custom:absent"));
+    }
+
+    #[test]
+    fn la_suppression_d_un_theme_personnalise_demande_confirmation() {
+        let (mut app, _rx) = demo_app();
+        app.open_theme_editor_new();
+        let Some(Modal::ThemeEditor(mut state)) = app.modal.take() else {
+            panic!("l'éditeur de thème doit s'ouvrir");
+        };
+        state.label = "À garder".to_string();
+        let custom = state.build(&app.library.settings.custom_themes).unwrap();
+        app.save_custom_theme(custom).unwrap();
+        assert_eq!(app.library.settings.theme, "custom:a-garder");
+
+        // Annuler la confirmation laisse le thème en place.
+        app.request_delete_theme("custom:a-garder");
+        assert!(matches!(app.modal, Some(Modal::Confirm(_))));
+        app.modal = None;
+        assert_eq!(app.library.settings.custom_themes.len(), 1);
+
+        // Confirmer supprime le thème actif et rebascule sur sa base.
+        app.request_delete_theme("custom:a-garder");
+        let Some(Modal::Confirm(confirm)) = &app.modal else {
+            panic!("confirmation attendue");
+        };
+        assert!(confirm.danger);
+        app.confirm_action();
+        assert!(app.library.settings.custom_themes.is_empty());
+        assert_eq!(app.library.settings.theme, "amoled");
+    }
+
+    #[test]
+    fn un_identifiant_de_theme_inconnu_est_refuse_et_un_theme_personnalise_accepte() {
+        let (mut app, _rx) = demo_app();
+        app.change_theme("dracula");
+        app.change_theme("theme-inconnu");
+        assert_eq!(app.library.settings.theme, "dracula");
+        let custom = quark::config::CustomTheme {
+            id: "custom:perso".to_string(),
+            label: "Perso".to_string(),
+            base: "dracula".to_string(),
+            colors: [("--accent".to_string(), "#112233".to_string())].into(),
+            ..quark::config::CustomTheme::default()
+        };
+        app.library.settings.custom_themes.push(custom);
+        app.change_theme("custom:perso");
+        assert_eq!(app.library.settings.theme, "custom:perso");
+        assert_eq!(app.theme().id, "custom:perso");
+        // Un identifiant personnalisé absent retombe sur AMOLED.
+        app.library.settings.theme = "custom:absent".to_string();
+        assert_eq!(app.theme().id, "amoled");
+    }
+
+    #[test]
+    fn la_galerie_de_themes_et_l_editeur_se_dessinent_sans_panique() {
+        let (mut app, _rx) = demo_app();
+        app.open_settings_tab(SettingsTab::General);
+        app.library
+            .settings
+            .custom_themes
+            .push(quark::config::CustomTheme {
+                id: "custom:demo".to_string(),
+                label: "Démo".to_string(),
+                base: "nord".to_string(),
+                colors: [("--accent".to_string(), "#ff8800".to_string())].into(),
+                ..quark::config::CustomTheme::default()
+            });
+        app.library.settings.theme = "custom:demo".to_string();
+        let theme = app.theme();
+        let mut ui = crate::ui::Ui::new(theme, 1440, 900, None);
+        let _ = crate::views::draw(&mut ui, &mut app, 1440, 900);
+        let button = ui
+            .focusable("settings.theme.new")
+            .expect("bouton Créer un thème visible")
+            .rect;
+        ui.queue_click_at(button.center_x(), button.center_y());
+        let _ = crate::views::draw(&mut ui, &mut app, 1440, 900);
+        assert!(matches!(app.modal, Some(Modal::ThemeEditor(_))));
+        // Deuxième image : la modale se dessine avec ses champs et curseurs.
+        let _ = crate::views::draw(&mut ui, &mut app, 1440, 900);
+        let cancel = ui
+            .focusable("theme.editor.cancel")
+            .expect("bouton Annuler visible")
+            .rect;
+        ui.queue_click_at(cancel.center_x(), cancel.center_y());
+        let _ = crate::views::draw(&mut ui, &mut app, 1440, 900);
+        assert!(app.modal.is_none());
     }
 
     fn health_issue(id: &str, severity: &str) -> HealthIssue {
