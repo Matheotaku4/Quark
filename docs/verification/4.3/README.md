@@ -14,15 +14,39 @@ hors écran.
 Cette version est **préparée mais pas publiée** : aucun tag `v4.3.0`, aucune
 release GitHub, aucun bundle Flatpak et aucune mise à jour des sommes AUR n'ont
 été effectués. Les sommes AUR restent celles de la 4.2.0 jusqu'à la publication
-des assets ; la recette Flatpak est épinglée sur `33dd963` (dernier commit qui
-précède l'épinglage, avec la documentation et les captures de la 4.3.0).
+des assets ; la recette Flatpak est épinglée sur `4b00092` (commit des
+correctifs d'audit).
 
 ## Audit
 
-Un audit indépendant unique `freebuff-auditor` est exécuté après les commits de
-code, de documentation, de captures et d'épinglage Flatpak. Ses constats
-utiles, les correctifs éventuels et les points laissés de côté sont ajoutés à
-cette section dans le commit de mise à jour de la fiche.
+Un audit indépendant unique `freebuff-auditor` a été exécuté après les commits
+de code, de documentation, de captures et d'épinglage Flatpak. Scores : SPEC
+8/10, DESIGN 6/10, CORRECTNESS 6/10, QUALITY 6/10 ; le correctif de
+désinstallation et la migration ont été jugés solides. Points corrigés dans
+`4b00092` :
+
+- **Précision documentaire** : Crash Doctor n'est plus présenté comme une
+  nouveauté 4.3 (la page Réglages → Crash date de la 4.2 ; seuls la largeur des
+  boutons et la capture sont nouveaux) dans README, `quark/README.md`,
+  `CHANGELOG.md`, `docs/release-notes.md`, `wiki/Home.md` et les métadonnées
+  Flatpak ; la réparation au chargement est qualifiée partout (« lorsque la
+  fiche de boutique est encore installée ») ; la phrase sur les captures est
+  corrigée (`all captures were regenerated in the same run`).
+- **Recherche des réglages** : mot-clé `atualiser` remplacé par `actualiser`
+  dans `card_def` et assertion ajoutée au test
+  `l_onglet_disque_regroupe_stockage_et_entretien`.
+- **Clés mortes** : `settings.diskTitle` et `settings.maintenanceHint`
+  supprimées des six catalogues (1767 clés par langue).
+
+Points relevés et laissés tels quels, assumés : critères de nettoyage de
+l'édition locale factice séparés entre l'interface (dossier supprimé) et le
+cœur (même exécutable) car ils répondent à deux moments différents ; hauteurs
+et dessin des deux sections de la carte Stockage dans des fonctions jumelles
+(déjà répétées avant la fusion, rendu vérifié) ; fonctions de démonstration
+`seed_demo_storage` et `seed_demo_crash` laissées dans `quark/src/main.rs`
+plutôt que déplacées dans `fixtures.rs` ; largeurs de boutons de Crash Doctor
+encore calculées à deux endroits ; pas de test de fumée supplémentaire sur le
+layout de l'onglet Disque (recherche et rendu hors écran couverts).
 
 ## Changements couverts
 
@@ -75,16 +99,19 @@ cette section dans le commit de mise à jour de la fiche.
   appearance) mis à jour ; entrée 4.3.0 ajoutée aux métadonnées Flatpak en
   conservant l'historique 4.2.0 ; `docs/plan-4.3.md` et
   `docs/roadmap-suite-native.md` marquent les lots 1 et 4 livrés et le reste
-  à faire ; recette Flatpak épinglée sur `33dd963`.
+  à faire ; recette Flatpak épinglée sur `4b00092` (commit `85fa3c0`).
+- **Correctifs d'audit** (`4b00092`) : précision de la documentation sur Crash
+  Doctor et la réparation au chargement, correction du mot-clé `actualiser`
+  avec assertion de test, suppression des deux clés de langue mortes.
 
 ## Contrôles locaux exécutés
 
 | Commande | Résultat |
 | --- | --- |
-| `./tools/ci-rust-checks.sh` | vert : fmt, Clippy `-D warnings`, 788 tests cœur passés et 5 ignorés (793), + 2 `critical_flows` et 6 `gog_cloud_e2e`, 247 tests natifs passés et 1 ignoré (HLS réseau réel) |
+| `./tools/ci-rust-checks.sh` (avant et après les correctifs d'audit) | vert : fmt, Clippy `-D warnings`, 788 tests cœur passés et 5 ignorés (793), + 2 `critical_flows` et 6 `gog_cloud_e2e`, 247 tests natifs passés et 1 ignoré (HLS réseau réel) |
 | `./tools/check-version.sh` | `Version alignée : 4.3.0` |
-| `./tools/check-flatpak.sh` | vert après l'épinglage : manifeste, sources Cargo, metainfo, desktop et icône cohérents ; valideurs externes absents, signalés |
-| Clés des six langues | 1769 clés identiques, tri ASCII, JSON valide |
+| `./tools/check-flatpak.sh` | vert après chaque épinglage (`33dd963` puis `4b00092`) : manifeste, sources Cargo, metainfo, desktop et icône cohérents ; valideurs externes absents, signalés |
+| Clés des six langues | 1767 clés identiques, tri ASCII, JSON valide |
 | `tools/visual-captures.sh quark/target/debug/quark /tmp/ui-shots` | toutes les vues rendues, dont `settings-crash` |
 | `tools/readme-screenshots.sh quark/target/debug/quark` | 19 captures README écrites, dont `themes`, `theme-editor`, `storage` et `crash-doctor` |
 | Rendu hors écran inspecté | `settings-disk` (1440×1500) : carte Stockage, deux disques, alerte de seuil, entretien et cartes séparées ; `settings-crash` : historique, diagnostic, correctifs lisibles sans troncature ; `settings-themes`, `theme-editor`, `docs/images/settings-en.png` |
@@ -107,7 +134,7 @@ cette section dans le commit de mise à jour de la fiche.
   couleurs fixes peuvent rester à ajuster.
 - AUR `quark-bin` : `pkgver` est passé à 4.3.0 mais les sommes restent celles
   des assets 4.2.0, à mettre à jour après publication. Flatpak : recette
-  épinglée sur `33dd963` et cohérente localement, bundle non construit et
+  épinglée sur `4b00092` et cohérente localement, bundle non construit et
   soumission Flathub non effectuée.
 - Release non publiée : tag `v4.3.0`, corps de release, assets, signatures et
   contrôle `--version` des paquets restent à faire lors de la publication.
