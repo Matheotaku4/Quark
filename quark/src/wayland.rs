@@ -1912,6 +1912,11 @@ pub struct WaylandWindow {
     scale_den: u32,
     /// Fichiers déposés sur la fenêtre, en attente de lecture.
     dropped: Vec<PathBuf>,
+    /// Images réellement commitées (rapport de fumée `QUARK_SMOKE_MS`).
+    presented_frames: u64,
+    /// Vrai si une offre `wl_data_device` (presse-papiers ou dépôt) a été
+    /// reçue : preuve que la spécialisation `data_offer` a servi.
+    clipboard_seen: bool,
     pub close_requested: bool,
 }
 
@@ -2033,6 +2038,8 @@ impl WaylandWindow {
             scale_num,
             scale_den,
             dropped: Vec::new(),
+            presented_frames: 0,
+            clipboard_seen: false,
             close_requested: false,
         };
         window.queue.flush().map_err(|e| wayland_err("vidage", e))?;
@@ -2247,6 +2254,9 @@ impl WaylandWindow {
         if self.wl.close {
             self.close_requested = true;
         }
+        if self.wl.clipboard_offer.is_some() {
+            self.clipboard_seen = true;
+        }
         if self.surface.is_some() && (self.wl.width != self.width || self.wl.height != self.height)
         {
             self.width = self.wl.width;
@@ -2384,6 +2394,23 @@ impl WaylandWindow {
     /// entière comprise).
     pub fn physical_size(&self) -> (u32, u32) {
         self.physical_size_wh()
+    }
+
+    /// Résumé imprimé par le test de fumée `QUARK_SMOKE_MS` : backend, tailles,
+    /// échelle, images présentées et réception d'une offre de presse-papiers.
+    pub fn smoke_report(&self) -> String {
+        let (phys_w, phys_h) = self.physical_size_wh();
+        format!(
+            "backend=wayland logical={}x{} physical={}x{} scale={}/{} frames={} clipboard={}",
+            self.width,
+            self.height,
+            phys_w,
+            phys_h,
+            self.scale_num,
+            self.scale_den,
+            self.presented_frames,
+            if self.clipboard_seen { "offer" } else { "none" }
+        )
     }
 
     /// Recalcule l'échelle effective ; renvoie vrai si elle a changé (les
@@ -2640,6 +2667,7 @@ impl WaylandWindow {
             .map_err(|error| wayland_err("vidage", error))?;
         self.last_index = Some(index);
         self.needs_full_damage = false;
+        self.presented_frames = self.presented_frames.saturating_add(1);
         Ok(())
     }
 

@@ -433,6 +433,14 @@ impl Window {
         }
     }
 
+    /// Résumé du test de fumée `QUARK_SMOKE_MS` (backend, images, offres).
+    pub fn smoke_report(&self) -> String {
+        match self {
+            Window::X11(_) => "backend=x11".to_string(),
+            Window::Wayland(window) => window.smoke_report(),
+        }
+    }
+
     /// Descripteur du tube de lecture d'un dépôt de fichiers (Wayland),
     /// sinon `None`.
     pub fn drop_fd(&mut self) -> Option<i32> {

@@ -450,6 +450,13 @@ fn run_windowed(
     let (wake_fd, waker) = create_waker()?;
     let (tx, rx) = mpsc::channel();
     let jobs = Jobs::new(tx, waker.clone(), demo);
+    // `QUARK_SMOKE_MS` : test de fumée automatisé (CI Wayland). L'application
+    // démarre normalement, présente ses images puis sort par la boucle normale
+    // en imprimant un résumé vérifiable (backend, images, offre de presse-papiers).
+    let smoke_deadline = std::env::var("QUARK_SMOKE_MS")
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .map(|ms| Instant::now() + Duration::from_millis(ms));
 
     // Un seul Quark graphique : un second lancement réveille la première
     // instance, lui demande d'afficher sa fenêtre, puis s'arrête. La démo
@@ -720,6 +727,10 @@ fn run_windowed(
                 dirty = true;
             }
         }
+        if smoke_deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+            eprintln!("[quark] smoke: {}", window.smoke_report());
+            break 'main;
+        }
 
         // 4. Rendu et affichage.
         let now = Instant::now();
@@ -886,7 +897,13 @@ fn run_windowed(
         };
         let timeout_ms = poll_timeout_ms(
             now,
-            [next_deadline, motion_due, progress_due, memory_deadline],
+            [
+                next_deadline,
+                motion_due,
+                progress_due,
+                memory_deadline,
+                smoke_deadline,
+            ],
         );
         // Tubes de lecture asynchrones (Wayland) : presse-papiers et dépôt de
         // fichiers. Leur lecture doit réveiller la boucle pour injecter le
