@@ -79,6 +79,8 @@ pub enum InputEvent {
     /// Touche injectée par la navigation Deck : elle n'est jamais interceptée.
     RawKey(KeyPress),
     Text(String),
+    /// Pré-édition IME (texte en cours de composition, vide = effacée).
+    Preedit(String),
 }
 
 /// Demande de presse-papiers émise par un champ de texte (Ctrl+C/X/V).
@@ -348,6 +350,9 @@ pub struct Ui {
     pub focusables: Vec<Focusable>,
     /// Texte saisi non consommé par un champ, reporté à l'image suivante.
     carry_text: String,
+    /// Pré-édition IME courante et champ auquel elle appartient.
+    ime_preedit: String,
+    ime_preedit_focus: Option<String>,
     /// Vrai si le champ focalisé a été dessiné pendant l'image.
     focus_seen: bool,
     /// Focus au début de l'image : un focus demandé pendant l'image (clic sur
@@ -433,6 +438,8 @@ impl Ui {
             slider_pending: Vec::new(),
             focusables: Vec::new(),
             carry_text: String::new(),
+            ime_preedit: String::new(),
+            ime_preedit_focus: None,
             focus_seen: false,
             focus_at_begin: None,
             overlay_panel: None,
@@ -1021,6 +1028,14 @@ impl Ui {
                 }
                 InputEvent::RawKey(key) => frame.keys.push(key),
                 InputEvent::Text(text) => frame.text.push_str(&text),
+                InputEvent::Preedit(text) => {
+                    self.ime_preedit = text;
+                    self.ime_preedit_focus = if self.ime_preedit.is_empty() {
+                        None
+                    } else {
+                        self.focus.clone()
+                    };
+                }
             }
         }
         // Reporte le texte d'une saisie arrivée juste avant que le champ ne
@@ -2128,10 +2143,35 @@ impl Ui {
         }
 
         self.canvas.set_clip(text_clip);
-        if style.multiline {
-            self.draw_multiline(value, placeholder, inner, weight, size, focused);
+        let preedit = if focused
+            && self.interactive
+            && self.ime_preedit_focus.as_deref() == Some(id)
+            && !self.ime_preedit.is_empty()
+        {
+            Some(self.ime_preedit.clone())
         } else {
-            self.draw_single_line(value, placeholder, inner, weight, size, focused);
+            None
+        };
+        if style.multiline {
+            self.draw_multiline(
+                value,
+                placeholder,
+                inner,
+                weight,
+                size,
+                focused,
+                preedit.as_deref(),
+            );
+        } else {
+            self.draw_single_line(
+                value,
+                placeholder,
+                inner,
+                weight,
+                size,
+                focused,
+                preedit.as_deref(),
+            );
         }
         self.canvas.set_clip_round(clip_before, clip_radius_before);
         response
@@ -2517,6 +2557,7 @@ impl Ui {
         response.changed = true;
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn draw_single_line(
         &mut self,
         value: &str,
@@ -2525,6 +2566,7 @@ impl Ui {
         weight: Weight,
         size: f32,
         focused: bool,
+        preedit: Option<&str>,
     ) {
         let line_height = TextEngine::line_height(size);
         let y = inner.y + (inner.h - line_height) * 0.5;
@@ -2578,9 +2620,30 @@ impl Ui {
                 Rect::new(caret_x, inner.center_y() - size * 0.62, 1.6, size * 1.24),
                 self.theme.accent_hover,
             );
+            // Texte en cours de composition IME : affiché après le curseur,
+            // souligné, sans être inséré dans la valeur tant qu'il n'est pas
+            // validé par `commit_string`.
+            if let Some(preedit) = preedit {
+                let px = caret_x + 2.0;
+                self.text.draw_line(
+                    &mut self.canvas,
+                    preedit,
+                    px,
+                    y,
+                    size,
+                    weight,
+                    self.theme.accent_hover,
+                );
+                let width = self.text.measure(preedit, size, weight);
+                self.canvas.fill_rect(
+                    Rect::new(px, inner.center_y() + size * 0.62, width.max(2.0), 1.5),
+                    self.theme.accent_hover,
+                );
+            }
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn draw_multiline(
         &mut self,
         value: &str,
@@ -2589,6 +2652,7 @@ impl Ui {
         weight: Weight,
         size: f32,
         focused: bool,
+        preedit: Option<&str>,
     ) {
         let line_height = (size * 1.5).ceil();
         if value.is_empty() {
@@ -2660,6 +2724,24 @@ impl Ui {
                 Rect::new(caret_x, caret_y, 1.6, 19.0),
                 self.theme.accent_hover,
             );
+            if let Some(preedit) = preedit {
+                let px = caret_x + 2.0;
+                let py = inner.y + line_index as f32 * line_height - self.edit_scroll;
+                self.text.draw_line(
+                    &mut self.canvas,
+                    preedit,
+                    px,
+                    py,
+                    size,
+                    weight,
+                    self.theme.accent_hover,
+                );
+                let width = self.text.measure(preedit, size, weight);
+                self.canvas.fill_rect(
+                    Rect::new(px, py + line_height - 3.0, width.max(2.0), 1.5),
+                    self.theme.accent_hover,
+                );
+            }
         }
     }
 
@@ -3496,6 +3578,26 @@ mod tests {
             alt: false,
             shift,
         })
+    }
+
+    #[test]
+    fn la_preedition_ime_est_affichee_puis_effacee_sans_modifier_le_champ() {
+        let mut ui = test_ui();
+        let rect = Rect::new(50.0, 50.0, 300.0, 40.0);
+        let mut value = "ab".to_string();
+        ui.focus_end("f", 2);
+        ui.queue_event(InputEvent::Preedit("にほ".to_string()));
+        field_frame(&mut ui, rect, &mut value);
+        assert_eq!(ui.ime_preedit, "にほ");
+        assert_eq!(ui.ime_preedit_focus.as_deref(), Some("f"));
+        assert_eq!(value, "ab");
+        // Le texte validé arrive par Text, la pré-édition reste hors valeur.
+        ui.queue_event(InputEvent::Text("日本".to_string()));
+        ui.queue_event(InputEvent::Preedit(String::new()));
+        field_frame(&mut ui, rect, &mut value);
+        assert_eq!(value, "ab日本");
+        assert!(ui.ime_preedit.is_empty());
+        assert!(ui.ime_preedit_focus.is_none());
     }
 
     #[test]

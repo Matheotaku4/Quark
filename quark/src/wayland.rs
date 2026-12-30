@@ -545,6 +545,8 @@ struct WlState {
     ime_enabled: bool,
     ime_rect: Option<(i32, i32, i32, i32)>,
     ime_dirty: bool,
+    /// Vrai si une pré-édition IME non vide est affichée.
+    preedit_active: bool,
     /* glisser-déposer de fichiers */
     dnd_offer: Option<wl_data_offer::WlDataOffer>,
     dnd_mimes: Vec<String>,
@@ -612,6 +614,7 @@ impl WlState {
             ime_enabled: false,
             ime_rect: None,
             ime_dirty: false,
+            preedit_active: false,
             dnd_offer: None,
             dnd_mimes: Vec::new(),
             dnd_pipe: None,
@@ -988,9 +991,22 @@ impl Dispatch<zwp_text_input_v3::ZwpTextInputV3, ()> for WlState {
                     state.pending_events.push(InputEvent::Key(delete));
                 }
             }
-            // La pré-édition n'est pas dessinée dans les champs : le texte
-            // composé arrive par `commit_string`, et `done` clôt la séquence.
-            zwp_text_input_v3::Event::PreeditString { .. } => {}
+            zwp_text_input_v3::Event::PreeditString { text, .. } => {
+                // Texte en cours de composition : affiché souligné dans le
+                // champ actif ; le texte validé arrive par `commit_string`.
+                let text = text.unwrap_or_default();
+                if text.is_empty() {
+                    if state.preedit_active {
+                        state.preedit_active = false;
+                        state
+                            .pending_events
+                            .push(InputEvent::Preedit(String::new()));
+                    }
+                } else {
+                    state.preedit_active = true;
+                    state.pending_events.push(InputEvent::Preedit(text));
+                }
+            }
             zwp_text_input_v3::Event::Done { .. } => {}
             _ => {}
         }

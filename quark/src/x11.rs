@@ -24,8 +24,15 @@ const MAX_INITIAL_WIDTH: u16 = 1400;
 const MAX_INITIAL_HEIGHT: u16 = 900;
 /// Marge des bords/coins redimensionnables, comme les zones `.rz` de Tauri.
 const EDGE_MARGIN: f32 = 6.0;
-/// Taille maximale d'un texte collé depuis le presse-papiers (1 Mio).
-const MAX_CLIPBOARD_BYTES: usize = 1024 * 1024;
+/// Taille maximale d'un texte collé depuis le presse-papiers (4 Mio).
+const MAX_CLIPBOARD_BYTES: usize = 4 * 1024 * 1024;
+/// Au-delà, une conversion texte passe par INCR (ICCCM) : la propriété est
+/// découpée en morceaux pour ne pas dépasser la taille d'une propriété X11.
+const INCR_THRESHOLD_BYTES: usize = 64 * 1024;
+const INCR_CHUNK_BYTES: usize = 32 * 1024;
+/// Valeurs du champ `state` d'un événement PropertyNotify X11.
+const PROPERTY_NEW_VALUE: u8 = 0;
+const PROPERTY_DELETE: u8 = 1;
 /// Glyphes du font « cursor » : left_ptr, hand2, xterm, sb_h_double_arrow,
 /// sb_v_double_arrow, top_left_corner, top_right_corner.
 const CURSOR_GLYPHS: [u16; 7] = [68, 60, 152, 108, 116, 134, 136];
@@ -278,6 +285,20 @@ impl ShmImage {
     }
 }
 
+/// Transfert INCR sortant : morceaux d'une grande sélection que nous servons.
+struct IncrOutgoing {
+    requestor: Window,
+    property: Atom,
+    type_: Atom,
+    bytes: Vec<u8>,
+    offset: usize,
+}
+
+/// Transfert INCR entrant : propriété dans laquelle lire les morceaux.
+struct IncrIncoming {
+    property: Atom,
+}
+
 pub struct X11Window {
     pub conn: RustConnection,
     pub window: Window,
@@ -340,6 +361,11 @@ pub struct X11Window {
     clipboard_text: Option<String>,
     /// Vrai entre `convert_selection` et l'arrivée de `SelectionNotify`.
     paste_requested: bool,
+    /// Grand presse-papiers : transferts INCR sortant et entrant.
+    incr_atom: Atom,
+    incr_out: Option<IncrOutgoing>,
+    incr_in: Option<IncrIncoming>,
+    paste_buffer: Vec<u8>,
     /// Glisser-déposer Xdnd : atomes du protocole, source acceptée et file
     /// des fichiers déposés.
     xdnd_enter: Atom,
@@ -586,6 +612,7 @@ impl X11Window {
         let text_atom = intern(&conn, "TEXT");
         let text_plain_atom = intern(&conn, "text/plain;charset=utf-8");
         let clipboard_prop = intern(&conn, "_QUARK_CLIPBOARD");
+        let incr_atom = intern(&conn, "INCR");
 
         // Atomes du glisser-déposer Xdnd (version 5, `text/uri-list`).
         let xdnd_aware = intern(&conn, "XdndAware");
@@ -670,6 +697,10 @@ impl X11Window {
             clipboard_prop,
             clipboard_text: None,
             paste_requested: false,
+            incr_atom,
+            incr_out: None,
+            incr_in: None,
+            paste_buffer: Vec::new(),
             xdnd_enter,
             xdnd_position,
             xdnd_status,
@@ -960,13 +991,45 @@ impl X11Window {
             } else {
                 (self.utf8_atom, text.as_bytes().to_vec())
             };
-            let _ = self.conn.change_property8(
-                PropMode::REPLACE,
-                ev.requestor,
-                property,
-                type_,
-                &bytes,
-            );
+            if bytes.len() > INCR_THRESHOLD_BYTES {
+                if let Some(old) = self.incr_out.take() {
+                    let _ = self.conn.change_property8(
+                        PropMode::REPLACE,
+                        old.requestor,
+                        old.property,
+                        old.type_,
+                        &[],
+                    );
+                }
+                // Annonce INCR (propriété de 32 bits à zéro) puis premier
+                // morceau sur chaque suppression de propriété du demandeur.
+                let _ = self.conn.change_property32(
+                    PropMode::REPLACE,
+                    ev.requestor,
+                    property,
+                    self.incr_atom,
+                    &[0],
+                );
+                let _ = self.conn.change_window_attributes(
+                    ev.requestor,
+                    &ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE),
+                );
+                self.incr_out = Some(IncrOutgoing {
+                    requestor: ev.requestor,
+                    property,
+                    type_,
+                    bytes,
+                    offset: 0,
+                });
+            } else {
+                let _ = self.conn.change_property8(
+                    PropMode::REPLACE,
+                    ev.requestor,
+                    property,
+                    type_,
+                    &bytes,
+                );
+            }
         } else {
             // Cible non prise en charge : SelectionNotify avec property=None.
             property = 0;
@@ -984,6 +1047,74 @@ impl X11Window {
             .conn
             .send_event(false, ev.requestor, EventMask::NO_EVENT, notify);
         let _ = self.conn.flush();
+    }
+
+    /// Envoie le morceau INCR suivant, ou la propriété vide de fin, après que
+    /// le demandeur a supprimé le précédent.
+    fn advance_incr_out(&mut self) {
+        let Some(mut out) = self.incr_out.take() else {
+            return;
+        };
+        if out.offset >= out.bytes.len() {
+            let _ = self.conn.change_property8(
+                PropMode::REPLACE,
+                out.requestor,
+                out.property,
+                out.type_,
+                &[],
+            );
+            let _ = self.conn.flush();
+            return;
+        }
+        let end = (out.offset + INCR_CHUNK_BYTES).min(out.bytes.len());
+        let _ = self.conn.change_property8(
+            PropMode::REPLACE,
+            out.requestor,
+            out.property,
+            out.type_,
+            &out.bytes[out.offset..end],
+        );
+        let _ = self.conn.flush();
+        out.offset = end;
+        self.incr_out = Some(out);
+    }
+
+    /// Lit un morceau INCR entrant. La lecture supprime la propriété, ce qui
+    /// demande le morceau suivant ; une propriété vide termine le collage.
+    fn read_incr_chunk(&mut self, ui: &mut Ui, property: Atom) -> bool {
+        let long_length = u32::try_from((MAX_CLIPBOARD_BYTES / 4).max(1)).unwrap_or(262_144);
+        let reply = self
+            .conn
+            .get_property(true, self.window, property, AtomEnum::ANY, 0, long_length)
+            .ok()
+            .and_then(|cookie| cookie.reply().ok());
+        let mut finished = true;
+        if let Some(reply) = reply
+            && reply.format == 8
+            && reply.type_ != 0
+            && !reply.value.is_empty()
+        {
+            let remaining = MAX_CLIPBOARD_BYTES.saturating_sub(self.paste_buffer.len());
+            if remaining > 0 {
+                let take = reply.value.len().min(remaining);
+                self.paste_buffer.extend_from_slice(&reply.value[..take]);
+            }
+            finished = self.paste_buffer.len() >= MAX_CLIPBOARD_BYTES;
+        }
+        if !finished {
+            let _ = self.conn.flush();
+            return false;
+        }
+        self.incr_in = None;
+        let bytes = std::mem::take(&mut self.paste_buffer);
+        let _ = self.conn.delete_property(self.window, property);
+        let _ = self.conn.flush();
+        let text = String::from_utf8_lossy(&bytes).into_owned();
+        if text.is_empty() {
+            return false;
+        }
+        ui.queue_event(InputEvent::Text(text));
+        true
     }
 
     /// Détache et libère le segment SHM courant (redimensionnement, fermeture).
@@ -1785,6 +1916,22 @@ impl X11Window {
                 false
             }
             Event::PropertyNotify(ev) => {
+                if let Some(out) = &self.incr_out
+                    && ev.window == out.requestor
+                    && ev.atom == out.property
+                    && ev.state == PROPERTY_DELETE.into()
+                {
+                    self.advance_incr_out();
+                    return false;
+                }
+                if let Some(incoming) = &self.incr_in
+                    && ev.window == self.window
+                    && ev.atom == incoming.property
+                    && ev.state == PROPERTY_NEW_VALUE.into()
+                {
+                    let property = incoming.property;
+                    return self.read_incr_chunk(ui, property);
+                }
                 if ev.window == self.window && ev.atom == self.net_wm_state {
                     let maximized = self.query_maximized();
                     let fullscreen = self.query_fullscreen();
@@ -1800,6 +1947,7 @@ impl X11Window {
                 // Un autre client a pris la sélection : notre texte ne sert plus.
                 if ev.selection == self.clipboard_atom {
                     self.clipboard_text = None;
+                    self.incr_out = None;
                 }
                 false
             }
@@ -1844,11 +1992,30 @@ impl X11Window {
                 if ev.property == 0 {
                     return false;
                 }
-                let Some(bytes) =
-                    get_prop_bytes(&self.conn, self.window, ev.property, MAX_CLIPBOARD_BYTES)
+                let long_length = u32::try_from((MAX_CLIPBOARD_BYTES / 4).max(1)).unwrap_or(262_144);
+                let Some(reply) = self
+                    .conn
+                    .get_property(true, self.window, ev.property, AtomEnum::ANY, 0, long_length)
+                    .ok()
+                    .and_then(|cookie| cookie.reply().ok())
                 else {
                     return false;
                 };
+                if reply.type_ == self.incr_atom {
+                    // Grande sélection : le propriétaire enverra des morceaux
+                    // INCR, lus à chaque PropertyNotify sur la propriété.
+                    self.paste_buffer.clear();
+                    self.incr_in = Some(IncrIncoming {
+                        property: ev.property,
+                    });
+                    let _ = self.conn.flush();
+                    return false;
+                }
+                if reply.format != 8 || reply.type_ == 0 {
+                    return false;
+                }
+                let mut bytes = reply.value;
+                bytes.truncate(MAX_CLIPBOARD_BYTES);
                 let text = String::from_utf8_lossy(&bytes).into_owned();
                 if text.is_empty() {
                     return false;
