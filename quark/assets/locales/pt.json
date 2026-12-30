@@ -126,6 +126,7 @@
   "crash.confidence.medium": "Confiança média",
   "crash.confirmApplyBody": "Jogo: {name}\nCorreção: {fix}",
   "crash.confirmApplyTitle": "Aplicar esta correção?",
+  "crash.confirmPath": "Pasta afetada: {path}",
   "crash.confirmUndoBody": "As definições ou o prefixo voltam ao estado anterior à correção.",
   "crash.confirmUndoTitle": "Anular esta correção?",
   "crash.crashesTitle": "Falhas registadas",

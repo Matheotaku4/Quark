@@ -838,6 +838,8 @@ pub struct CrashDoctorState {
     pub busy: Option<String>,
     pub error: Option<String>,
     pub scroll: f32,
+    /// Vrai une fois la liste des jeux avec plantages chargée depuis le disque.
+    pub refreshed: bool,
 }
 
 /// Modale « Redimensionner le logo » (50 à 200 %, aperçu en direct).
@@ -2299,6 +2301,10 @@ impl App {
         if self.storage_busy.is_some() {
             return;
         }
+        if self.running.contains_key(game_id) || self.launching.contains(game_id) {
+            self.toast(tr("detail.playingNow"), true);
+            return;
+        }
         self.storage_busy = Some(format!("estimate:{game_id}"));
         self.jobs
             .storage_estimate(game_id.to_string(), path.display().to_string());
@@ -2338,6 +2344,10 @@ impl App {
     }
 
     pub fn request_clear_shaders(&mut self, game_id: &str) {
+        if self.running.contains_key(game_id) || self.launching.contains(game_id) {
+            self.toast(tr("detail.playingNow"), true);
+            return;
+        }
         self.request_confirm(ConfirmState {
             title: tr("maint.clearCache").to_string(),
             body: tr("maint.confirmCache").to_string(),
@@ -2360,6 +2370,11 @@ impl App {
     }
 
     pub fn crash_refresh_games(&mut self) {
+        self.crash_state.refreshed = true;
+        if self.demo {
+            self.crash_state.known_games.clear();
+            return;
+        }
         let mut known = Vec::new();
         for game in &self.library.games {
             let history = crash::load_history(&game.id);
@@ -2371,7 +2386,11 @@ impl App {
     }
 
     pub(crate) fn crash_apply_state_for(&mut self, game_id: &str, select: Option<&str>) {
-        let history = crash::load_history(game_id);
+        let history = if self.demo {
+            CrashHistory::default()
+        } else {
+            crash::load_history(game_id)
+        };
         let previous = self
             .crash_state
             .selected_crash
@@ -2416,7 +2435,7 @@ impl App {
     }
 
     pub fn crash_ensure(&mut self) {
-        if self.crash_state.known_games.is_empty() {
+        if !self.crash_state.refreshed {
             self.crash_refresh_games();
         }
         let valid = self
@@ -2432,8 +2451,10 @@ impl App {
                 self.crash_apply_state_for(&id, None);
             } else {
                 let scroll = self.crash_state.scroll;
+                let refreshed = self.crash_state.refreshed;
                 self.crash_state = CrashDoctorState {
                     scroll,
+                    refreshed,
                     ..CrashDoctorState::default()
                 };
             }
@@ -2502,6 +2523,17 @@ impl App {
             "crash.confirmApplyBody",
             &[("name", &game.name), ("fix", &label)],
         );
+        if matches!(
+            proposal.action,
+            FixAction::Winetricks { .. } | FixAction::RepairPrefix | FixAction::RecreatePrefix
+        ) {
+            let prefix = game.prefix_path(&self.library.settings);
+            body.push('\n');
+            body.push_str(&tf(
+                "crash.confirmPath",
+                &[("path", &prefix.display().to_string())],
+            ));
+        }
         if proposal.destructive {
             body.push_str("\n\n");
             body.push_str(tr("crash.destructiveWarning"));
@@ -2524,6 +2556,10 @@ impl App {
             return;
         };
         if self.crash_state.busy.is_some() {
+            return;
+        }
+        if self.running.contains_key(&game_id) || self.launching.contains(&game_id) {
+            self.toast(tr("crash.closeGame"), true);
             return;
         }
         self.request_confirm(ConfirmState {
@@ -3903,6 +3939,19 @@ impl App {
                 self.jobs.storage_archive(game_id, self.library.clone());
             }
             ConfirmAction::StorageRestore { archive_id } => {
+                let game_id = self.storage.as_ref().and_then(|report| {
+                    report
+                        .archives
+                        .iter()
+                        .find(|record| record.id == archive_id)
+                        .map(|record| record.game_id.clone())
+                });
+                if let Some(game_id) = game_id
+                    && (self.running.contains_key(&game_id) || self.launching.contains(&game_id))
+                {
+                    self.toast(tr("detail.playingNow"), true);
+                    return;
+                }
                 self.storage_busy = Some(format!("restore:{archive_id}"));
                 self.jobs.storage_restore(archive_id, self.library.clone());
             }
@@ -3911,6 +3960,10 @@ impl App {
                 path,
                 estimated_saved: _,
             } => {
+                if self.running.contains_key(&game_id) || self.launching.contains(&game_id) {
+                    self.toast(tr("detail.playingNow"), true);
+                    return;
+                }
                 self.storage_busy = Some(format!("btrfs:{game_id}"));
                 self.jobs
                     .storage_compress(game_id, path.display().to_string());
@@ -5075,11 +5128,11 @@ impl App {
                     .map(|run| run.name.clone())
                     .or_else(|| self.library.get(&game_id).map(|game| game.name.clone()))
                     .unwrap_or_default();
-                let crash_game = if self.demo {
-                    None
-                } else {
-                    self.library.get(&game_id).cloned()
-                };
+                let crash_game = self
+                    .library
+                    .get(&game_id)
+                    .filter(|game| should_capture_crash(self.demo, game))
+                    .cloned();
                 let crash_settings = self.library.settings.clone();
                 if let Some(game) = self.library.get_mut(&game_id) {
                     game.record_session_with_fps(
@@ -7198,6 +7251,13 @@ pub fn refresh_picker_entries(picker: &mut FilePicker) {
     });
     entries.truncate(800);
     picker.entries = entries;
+}
+
+/// Vrai si la fin d'une session doit être analysée par le Crash Doctor :
+/// jamais en démonstration, et jamais pour un jeu lancé par Steam (Steam gère
+/// le processus et son code de sortie n'est pas celui du jeu).
+fn should_capture_crash(demo: bool, game: &Game) -> bool {
+    !demo && !game.launches_via_steam()
 }
 
 /// Taille lisible (unités binaires, comme l'ancienne interface).
@@ -9421,5 +9481,32 @@ mod tests {
         assert!(app.delete_launch_profile(&profile_id));
         assert!(app.library.settings.launch_profiles.is_empty());
         assert!(!app.delete_launch_profile(&profile_id));
+    }
+
+    #[test]
+    fn crash_doctor_ignore_les_sessions_steam_et_le_mode_demo() {
+        let local = Game::new("Local", "/bin/true");
+        assert!(should_capture_crash(false, &local));
+        assert!(!should_capture_crash(true, &local));
+        let mut steam = Game::new("Steam", "/bin/true");
+        steam.installations = vec![quark::config::Installation {
+            id: "steam:10".into(),
+            provider: Some(quark::providers::Provider::Steam),
+            product_id: Some("10".into()),
+            label: "Steam".into(),
+            exe: "/bin/true".into(),
+            ..quark::config::Installation::default()
+        }];
+        steam.active_installation = Some("steam:10".into());
+        assert!(steam.launches_via_steam());
+        assert!(!should_capture_crash(false, &steam));
+
+        // En démonstration, l'onglet Crash ne lit pas le vrai dossier de données.
+        let (mut app, _rx) = demo_app();
+        app.crash_ensure();
+        assert!(app.crash_state.refreshed);
+        assert!(app.crash_state.known_games.is_empty());
+        assert!(app.crash_state.history.entries.is_empty());
+        assert!(app.crash_state.history.fixes.is_empty());
     }
 }

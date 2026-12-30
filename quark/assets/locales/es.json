@@ -126,6 +126,7 @@
   "crash.confidence.medium": "Confianza media",
   "crash.confirmApplyBody": "Juego: {name}\nCorrección: {fix}",
   "crash.confirmApplyTitle": "¿Aplicar esta corrección?",
+  "crash.confirmPath": "Carpeta afectada: {path}",
   "crash.confirmUndoBody": "Los ajustes o el prefijo vuelven a su estado anterior a la corrección.",
   "crash.confirmUndoTitle": "¿Deshacer esta corrección?",
   "crash.crashesTitle": "Cierres registrados",

@@ -126,6 +126,7 @@
   "crash.confidence.medium": "Средняя уверенность",
   "crash.confirmApplyBody": "Игра: {name}\nИсправление: {fix}",
   "crash.confirmApplyTitle": "Применить это исправление?",
+  "crash.confirmPath": "Затронутая папка: {path}",
   "crash.confirmUndoBody": "Настройки или префикс вернутся к состоянию до исправления.",
   "crash.confirmUndoTitle": "Отменить это исправление?",
   "crash.crashesTitle": "Записанные сбои",

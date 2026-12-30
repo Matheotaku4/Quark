@@ -929,7 +929,13 @@ impl Jobs {
 
     pub fn storage_scan(&self, library: Library) {
         self.spawn(move |jobs| {
-            let report = storage::scan(&library);
+            // En démonstration, seuls les chemins de la bibliothèque de démo
+            // sont mesurés : le vrai dossier de données de Quark n'est pas lu.
+            let report = if jobs.demo {
+                storage::scan_with(&library, &storage::system_mounts(), config::now_ts())
+            } else {
+                storage::scan(&library)
+            };
             jobs.send_extra(MaintenanceEvent::StorageReport(report));
         });
     }

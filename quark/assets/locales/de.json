@@ -126,6 +126,7 @@
   "crash.confidence.medium": "Mittlere Sicherheit",
   "crash.confirmApplyBody": "Spiel: {name}\nKorrektur: {fix}",
   "crash.confirmApplyTitle": "Diese Korrektur anwenden?",
+  "crash.confirmPath": "Betroffener Ordner: {path}",
   "crash.confirmUndoBody": "Einstellungen oder Präfix kehren zum Zustand vor der Korrektur zurück.",
   "crash.confirmUndoTitle": "Diese Korrektur rückgängig machen?",
   "crash.crashesTitle": "Aufgezeichnete Abstürze",

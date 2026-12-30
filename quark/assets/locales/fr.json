@@ -126,6 +126,7 @@
   "crash.confidence.medium": "Confiance moyenne",
   "crash.confirmApplyBody": "Jeu : {name}\nCorrectif : {fix}",
   "crash.confirmApplyTitle": "Appliquer ce correctif ?",
+  "crash.confirmPath": "Dossier concerné : {path}",
   "crash.confirmUndoBody": "Les réglages ou le préfixe reviennent à leur état d'avant le correctif.",
   "crash.confirmUndoTitle": "Annuler ce correctif ?",
   "crash.crashesTitle": "Plantages enregistrés",

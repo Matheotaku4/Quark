@@ -68,11 +68,11 @@ collections dynamiques et le coach backlog livrés en 4.1.0 sont retirés.
 
 ### Tests
 
-- Cœur : 776 tests unitaires (5 ignorés), 2 tests `critical_flows` et 6 tests
+- Cœur : 780 tests unitaires (5 ignorés), 2 tests `critical_flows` et 6 tests
   `gog_cloud_e2e` ; tests Crash Doctor (recettes, proposition, application et
   annulation des correctifs, historique) et stockage (analyse, déplacement,
   archivage et restauration, compression, alertes).
-- Natif : 232 tests passés, 1 ignoré (flux HLS réseau) ; `cargo fmt --check`,
+- Natif : 233 tests passés, 1 ignoré (flux HLS réseau) ; `cargo fmt --check`,
   Clippy `-D warnings`, `check-version.sh` et `check-flatpak.sh` verts.
 
 ## [4.1.0] - 2026-12-30

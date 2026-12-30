@@ -161,7 +161,7 @@ shrink on idle or RSS above 80 MB; fonts load lazily.
   `./tools/ci-rust-checks.sh` runs these checks for the core crate and `quark`;
   `./tools/check-version.sh`, `./tools/check-flatpak.sh` and
   `./tools/perf-budget.sh` cover packaging metadata and the performance budget.
-- **Tests**: 232 native tests cover rendering primitives, layout and text,
+- **Tests**: 233 native tests cover rendering primitives, layout and text,
   text-field editing (word deletion, selection, replacement, clipboard
   requests, Tab traversal, IME pre-edit), theme CSS colour and non-colour
   variables, launch profiles, transfers modal, widget toolkit, locale
@@ -170,7 +170,7 @@ shrink on idle or RSS above 80 MB; fonts load lazily.
   icon, evdev decoding, HLS quality selection, Wayland fractional scaling and
   physical sizes, clipboard MIME preference, X11/Wayland DnD URI lists and
   autostart migration. One network test of real HLS playback is `#[ignore]`.
-  The core crate keeps its own test suite (776 tests, including Crash Doctor
+  The core crate keeps its own test suite (780 tests, including Crash Doctor
   recipes, fixes and history, and storage scan, move, archive, compression and
   alerts).
 - **Dependencies**: low-level crates only (`wayland-client`, `wayland-protocols`,

@@ -126,6 +126,7 @@
   "crash.confidence.medium": "Medium confidence",
   "crash.confirmApplyBody": "Game: {name}\nFix: {fix}",
   "crash.confirmApplyTitle": "Apply this fix?",
+  "crash.confirmPath": "Folder affected: {path}",
   "crash.confirmUndoBody": "Settings or prefix return to their state before the fix.",
   "crash.confirmUndoTitle": "Undo this fix?",
   "crash.crashesTitle": "Recorded crashes",
