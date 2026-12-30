@@ -15,6 +15,7 @@ pub mod modals;
 pub mod mods;
 pub mod mygames;
 pub mod settings;
+pub mod storage;
 pub mod store;
 pub mod theme_editor;
 
