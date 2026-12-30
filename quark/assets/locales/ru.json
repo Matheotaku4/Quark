@@ -383,6 +383,8 @@
   "filter.finished": "Законченный",
   "filter.playing": "Играя",
   "group.by": "Сгруппировать по",
+  "gs.anticheatFound": "найдено: {path}",
+  "gs.anticheatMissing": "не найдено",
   "gs.change": "Изменить",
   "gs.compatCard": "Совместимость и окружение",
   "gs.compatInfo": "Информация о совместимости:",

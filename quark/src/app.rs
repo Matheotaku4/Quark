@@ -9794,4 +9794,48 @@ mod tests {
         assert!(app.crash_state.history.entries.is_empty());
         assert!(app.crash_state.history.fixes.is_empty());
     }
+
+    #[test]
+    fn les_recherches_de_la_bibliotheque_et_des_reglages_recoivent_la_saisie() {
+        let (mut app, _rx) = library_app();
+        app.navigate(View::Library);
+        let theme = app.theme();
+        let mut ui = crate::ui::Ui::new(theme, 1440, 900, None);
+        let _ = crate::views::draw(&mut ui, &mut app, 1440, 900);
+        let rect = ui.focusable("lib.search").expect("champ lib.search").rect;
+        ui.queue_click_at(rect.center_x(), rect.center_y());
+        let _ = crate::views::draw(&mut ui, &mut app, 1440, 900);
+        assert_eq!(ui.focus_id(), Some("lib.search"));
+        // Même séquence que X11/Wayland : touche caractère puis texte.
+        ui.queue_event(crate::ui::InputEvent::Key(crate::ui::KeyPress {
+            key: crate::ui::Key::Char('a'),
+            ctrl: false,
+            alt: false,
+            shift: false,
+        }));
+        ui.queue_text("alpha");
+        let _ = crate::views::draw(&mut ui, &mut app, 1440, 900);
+        assert_eq!(app.lib_query, "alpha");
+        app.apply_lib_query();
+        let filtered: Vec<String> = app
+            .filtered_games()
+            .into_iter()
+            .map(|game| game.id.clone())
+            .collect();
+        assert_eq!(filtered, vec!["alpha"]);
+
+        app.navigate(View::Settings);
+        let _ = crate::views::draw(&mut ui, &mut app, 1440, 900);
+        assert_eq!(ui.focus_id(), None);
+        let rect = ui
+            .focusable("settings.search")
+            .expect("champ settings.search")
+            .rect;
+        ui.queue_click_at(rect.center_x(), rect.center_y());
+        let _ = crate::views::draw(&mut ui, &mut app, 1440, 900);
+        assert_eq!(ui.focus_id(), Some("settings.search"));
+        ui.queue_text("theme");
+        let _ = crate::views::draw(&mut ui, &mut app, 1440, 900);
+        assert_eq!(app.settings_search, "theme");
+    }
 }

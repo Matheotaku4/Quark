@@ -147,6 +147,13 @@ fn has_mime(mimes: &[String], wanted: &str) -> bool {
     mimes.iter().any(|mime| mime.eq_ignore_ascii_case(wanted))
 }
 
+/// Le text-input n'est activé que lorsque la fenêtre a le focus clavier et
+/// qu'un champ de texte est focalisé ; sinon le clavier XKB doit produire le
+/// texte lui-même (protocole `zwp_text_input_v3`, section `enable`).
+fn ime_target_focus(keyboard_focus: bool, focus: Option<&str>) -> Option<&str> {
+    if keyboard_focus { focus } else { None }
+}
+
 /// Échelle effective de la surface, sous forme de fraction `num / den`.
 ///
 /// L'échelle fractionnaire (`wp_fractional_scale_v1`, en 1/120) prime quand
@@ -543,6 +550,9 @@ struct WlState {
     /* saisie IME (zwp_text_input_v3) */
     text_input: Option<zwp_text_input_v3::ZwpTextInputV3>,
     ime_enabled: bool,
+    /// Champ de texte qui a activé le text-input, pour le réinitialiser quand
+    /// le focus passe d'un champ à un autre.
+    ime_focus: Option<String>,
     ime_rect: Option<(i32, i32, i32, i32)>,
     ime_dirty: bool,
     /// Vrai si une pré-édition IME non vide est affichée.
@@ -612,6 +622,7 @@ impl WlState {
             viewporter_available: false,
             text_input: None,
             ime_enabled: false,
+            ime_focus: None,
             ime_rect: None,
             ime_dirty: false,
             preedit_active: false,
@@ -2192,50 +2203,61 @@ impl WaylandWindow {
         }
     }
 
-    /// Active ou désactive la saisie IME (`zwp_text_input_v3`) selon le focus
-    /// clavier, et tient à jour le rectangle du champ actif pour que le
-    /// compositeur place la fenêtre de composition au bon endroit.
+    /// Active le text-input (`zwp_text_input_v3`) uniquement quand un champ de
+    /// texte a le focus, comme le demande le protocole : hors champ, le clavier
+    /// XKB doit continuer à produire le texte et les raccourcis. Le rectangle
+    /// du champ est tenu à jour pour la fenêtre de composition.
     fn update_ime(&mut self, ui: &Ui) {
         let Some(input) = self.wl.text_input.clone() else {
             return;
         };
-        if self.wl.keyboard_focus {
-            let rect = ui.focus_id().and_then(|id| ui.focusable(id)).map(|item| {
-                let r = item.rect;
-                (
-                    r.x.round() as i32,
-                    r.y.round() as i32,
-                    r.w.round().max(1.0) as i32,
-                    r.h.round().max(1.0) as i32,
-                )
-            });
-            if !self.wl.ime_enabled {
-                input.enable();
-                input.set_content_type(
-                    zwp_text_input_v3::ContentHint::None,
-                    zwp_text_input_v3::ContentPurpose::Normal,
-                );
-                self.wl.ime_enabled = true;
-                self.wl.ime_rect = None;
-                self.wl.ime_dirty = true;
-            }
-            if rect != self.wl.ime_rect {
-                if let Some((x, y, w, h)) = rect {
-                    input.set_cursor_rectangle(x, y, w, h);
-                }
-                self.wl.ime_rect = rect;
-                self.wl.ime_dirty = true;
-            }
-            if self.wl.ime_dirty {
+        let target = ime_target_focus(self.wl.keyboard_focus, ui.focus_id())
+            .and_then(|id| ui.focusable(id).map(|item| (id.to_string(), item.rect)));
+        let Some((id, r)) = target else {
+            if self.wl.ime_enabled {
+                input.disable();
                 input.commit();
-                self.wl.ime_dirty = false;
+                self.wl.ime_enabled = false;
+                self.wl.ime_focus = None;
+                self.wl.ime_rect = None;
                 let _ = self.queue.flush();
             }
-        } else if self.wl.ime_enabled {
+            return;
+        };
+        let rect = (
+            r.x.round() as i32,
+            r.y.round() as i32,
+            r.w.round().max(1.0) as i32,
+            r.h.round().max(1.0) as i32,
+        );
+        // Un nouveau champ doit recevoir un nouvel `enable` (le protocole
+        // réinitialise l'état de composition à chaque activation).
+        if self.wl.ime_enabled && self.wl.ime_focus.as_deref() != Some(id.as_str()) {
             input.disable();
             input.commit();
             self.wl.ime_enabled = false;
             self.wl.ime_rect = None;
+        }
+        if !self.wl.ime_enabled {
+            input.enable();
+            input.set_content_type(
+                zwp_text_input_v3::ContentHint::None,
+                zwp_text_input_v3::ContentPurpose::Normal,
+            );
+            self.wl.ime_enabled = true;
+            self.wl.ime_focus = Some(id);
+            self.wl.ime_rect = None;
+            self.wl.ime_dirty = true;
+        }
+        if self.wl.ime_rect != Some(rect) {
+            let (x, y, w, h) = rect;
+            input.set_cursor_rectangle(x, y, w, h);
+            self.wl.ime_rect = Some(rect);
+            self.wl.ime_dirty = true;
+        }
+        if self.wl.ime_dirty {
+            input.commit();
+            self.wl.ime_dirty = false;
             let _ = self.queue.flush();
         }
     }
@@ -3189,6 +3211,16 @@ mod tests {
         );
         assert!(read_keymap_fd(&file, 0).is_none());
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn l_ime_n_est_actif_que_pour_un_champ_focalise() {
+        assert_eq!(ime_target_focus(true, None), None);
+        assert_eq!(ime_target_focus(false, Some("lib.search")), None);
+        assert_eq!(
+            ime_target_focus(true, Some("lib.search")),
+            Some("lib.search")
+        );
     }
 
     #[test]

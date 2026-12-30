@@ -826,7 +826,7 @@ impl AnticheatMode {
             AnticheatMode::None => &[],
             AnticheatMode::BattlEye => &["battleye"],
             AnticheatMode::EasyAntiCheat => &["easyanticheat", "eac_runt"],
-            AnticheatMode::Both => &["battleye", "easyanticheat"],
+            AnticheatMode::Both => &["battleye", "easyanticheat", "eac_runt"],
         }
     }
 }

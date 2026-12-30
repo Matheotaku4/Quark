@@ -2209,6 +2209,9 @@ fn card_defaults_main(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32
 
     let mut proton_options = vec![("auto".to_string(), tr("launch.automatic").to_string())];
     for runtime in &runtimes {
+        if runtime.kind != quark::proton::RuntimeKind::Proton {
+            continue;
+        }
         proton_options.push((runtime.key.clone(), runtime.label()));
     }
     let proton_current = app

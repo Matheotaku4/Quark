@@ -12,7 +12,7 @@ use crate::images::ArtVariant;
 use crate::text::Weight;
 use crate::ui::{ButtonStyle, FieldStyle, Ui};
 use crate::views::{push_clip_round, restore_clip};
-use quark::config::{self, AnticheatMode, DetailTab, Game, Installation, MangoHudOptions};
+use quark::config::{self, DetailTab, Game, Installation, MangoHudOptions};
 use quark::proton;
 use quark::providers::model::Provider;
 
@@ -200,33 +200,6 @@ fn btn_w(ui: &Ui, label: &str) -> f32 {
 
 fn btn_icon_w(ui: &Ui, label: &str) -> f32 {
     16.0 + 8.0 + label_w(ui, label) + 26.0
-}
-
-fn anticheat_key(mode: AnticheatMode) -> &'static str {
-    match mode {
-        AnticheatMode::None => "none",
-        AnticheatMode::BattlEye => "battle_eye",
-        AnticheatMode::EasyAntiCheat => "easy_anti_cheat",
-        AnticheatMode::Both => "both",
-    }
-}
-
-fn anticheat_from_key(value: &str) -> AnticheatMode {
-    match value {
-        "battle_eye" => AnticheatMode::BattlEye,
-        "easy_anti_cheat" => AnticheatMode::EasyAntiCheat,
-        "both" => AnticheatMode::Both,
-        _ => AnticheatMode::None,
-    }
-}
-
-fn anticheat_options() -> Vec<(String, String)> {
-    vec![
-        ("none".to_string(), "—".to_string()),
-        ("battle_eye".to_string(), "BattlEye".to_string()),
-        ("easy_anti_cheat".to_string(), "EasyAntiCheat".to_string()),
-        ("both".to_string(), "BattlEye + EAC".to_string()),
-    ]
 }
 
 /// Libellé + bouton « Par défaut » éventuel sur la ligne du titre.
@@ -1285,6 +1258,9 @@ fn compat_proton_haystack(form: &EditGameForm, ctx: &Ctx) -> String {
     );
     text.push_str(tr("launch.native"));
     for runtime in &ctx.runtimes {
+        if runtime.kind != proton::RuntimeKind::Proton {
+            continue;
+        }
         let version = runtime.version.as_deref().map(str::trim).unwrap_or("");
         if version.is_empty() {
             text.push_str(&format!(" {} ", runtime.name));
@@ -1304,11 +1280,32 @@ fn compat_prefix_haystack() -> String {
     )
 }
 
-fn compat_anticheat_haystack() -> String {
-    let mut text = format!("{} {}", COMPAT_SEARCH[2], tr("launch.anticheat"));
-    for (_, label) in anticheat_options() {
-        text.push(' ');
-        text.push_str(&label);
+const ANTICHEAT_FIELD_H: f32 = INPUT_OFF + 28.0 + 26.0 + 4.0;
+
+fn anticheat_found(
+    runtimes: &[proton::ProtonRuntime],
+    eac: bool,
+) -> Option<&proton::ProtonRuntime> {
+    if eac {
+        proton::anticheat_runtime(runtimes, "easyanticheat")
+            .or_else(|| proton::anticheat_runtime(runtimes, "eac_runt"))
+    } else {
+        proton::anticheat_runtime(runtimes, "battleye")
+    }
+}
+
+fn compat_anticheat_haystack(ctx: &Ctx) -> String {
+    let mut text = format!(
+        "{} {} {} {} BattlEye EasyAntiCheat",
+        COMPAT_SEARCH[2],
+        tr("launch.anticheat"),
+        tr("gs.anticheatFound"),
+        tr("gs.anticheatMissing")
+    );
+    for runtime in &ctx.runtimes {
+        if runtime.kind == proton::RuntimeKind::AntiCheat {
+            text.push_str(&format!(" {} {} ", runtime.name, runtime.dir().display()));
+        }
     }
     text
 }
@@ -1432,19 +1429,19 @@ fn env_total_rows(form: &EditGameForm) -> usize {
 
 fn compat_card_body_h(form: &EditGameForm, ctx: &Ctx, needle: &str) -> f32 {
     let searches = [
-        compat_proton_haystack(form, ctx),
-        compat_prefix_haystack(),
-        compat_anticheat_haystack(),
-        compat_umu_haystack(form),
+        (compat_proton_haystack(form, ctx), FIELD_H),
+        (compat_prefix_haystack(), FIELD_H),
+        (compat_anticheat_haystack(ctx), ANTICHEAT_FIELD_H),
+        (compat_umu_haystack(form), FIELD_H),
     ];
     let mut h = 0.0;
     let mut count = 0;
-    for search in &searches {
+    for (search, height) in &searches {
         if vis(needle, search) {
             if count > 0 {
                 h += 12.0;
             }
-            h += FIELD_H;
+            h += height;
             count += 1;
         }
     }
@@ -1558,6 +1555,9 @@ fn draw_compatibility(
                 ("native".to_string(), tr("launch.native").to_string()),
             ];
             for runtime in &ctx.runtimes {
+                if runtime.kind != proton::RuntimeKind::Proton {
+                    continue;
+                }
                 let version = runtime.version.as_deref().map(str::trim).unwrap_or("");
                 let label = if version.is_empty() {
                     runtime.name.clone()
@@ -1658,20 +1658,57 @@ fn draw_compatibility(
                 form.prefix.clear();
             }
         }
-        if vis(needle, &compat_anticheat_haystack()) {
-            let fy = field(&mut cy, &mut first, FIELD_H);
+        if vis(needle, &compat_anticheat_haystack(ctx)) {
+            let fy = field(&mut cy, &mut first, ANTICHEAT_FIELD_H);
             let reset = Some(("anticheat", form.has_default("anticheat")));
             if gs_label(ui, inner_x, fy, inner_w, tr("launch.anticheat"), reset) {
                 form.apply_default("anticheat");
             }
-            let current = anticheat_key(form.anticheat);
-            if let Some(picked) = ui.select(
-                "gs.anticheat",
-                Rect::new(inner_x, fy + INPUT_OFF, inner_w, INPUT_H),
-                current,
-                &anticheat_options(),
-            ) {
-                form.anticheat = anticheat_from_key(&picked);
+            // Deux cases indépendantes, comme dans Heroic : un jeu peut avoir
+            // besoin des deux runtimes, et chaque disponibilité est affichée.
+            let mut battleye = form.anticheat.battleye();
+            let mut eac = form.anticheat.eac();
+            let rows = [
+                ("gs.anticheat.battleye", "BattlEye", false, &mut battleye),
+                ("gs.anticheat.eac", "EasyAntiCheat", true, &mut eac),
+            ];
+            let mut anticheat_changed = false;
+            for (index, (id, label, is_eac, value)) in rows.into_iter().enumerate() {
+                let y = fy + INPUT_OFF + index as f32 * 28.0;
+                let label_w = ui.measure(label, 13.0, Weight::Medium);
+                let hit_w = 18.0 + 9.0 + label_w + 4.0;
+                if ui.checkbox(id, Rect::new(inner_x, y, hit_w, 26.0), value) {
+                    anticheat_changed = true;
+                }
+                ui.text_ellipsis(
+                    Rect::new(inner_x + 27.0, y + 3.0, label_w + 2.0, 20.0),
+                    0.0,
+                    label,
+                    13.0,
+                    Weight::Medium,
+                    theme.text,
+                );
+                let (status, color) = match anticheat_found(&ctx.runtimes, is_eac) {
+                    Some(runtime) => (
+                        tf(
+                            "gs.anticheatFound",
+                            &[("path", &runtime.dir().display().to_string())],
+                        ),
+                        theme.text_faint,
+                    ),
+                    None => (tr("gs.anticheatMissing").to_string(), theme.danger),
+                };
+                ui.text_ellipsis(
+                    Rect::new(inner_x + 156.0, y + 3.0, (inner_w - 156.0).max(80.0), 20.0),
+                    0.0,
+                    &status,
+                    11.5,
+                    Weight::Regular,
+                    color,
+                );
+            }
+            if anticheat_changed {
+                form.anticheat = form.anticheat.with_battleye(battleye).with_eac(eac);
             }
         }
         if vis(needle, &compat_umu_haystack(form)) {

@@ -383,6 +383,8 @@
   "filter.finished": "Finished",
   "filter.playing": "Playing",
   "group.by": "Group by",
+  "gs.anticheatFound": "detected: {path}",
+  "gs.anticheatMissing": "not detected",
   "gs.change": "Change",
   "gs.compatCard": "Compatibility & Environment",
   "gs.compatInfo": "Compatibility info:",
