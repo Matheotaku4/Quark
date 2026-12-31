@@ -1546,6 +1546,10 @@ pub fn draw_art(
                 canvas.draw_layer(rect, &pixmap, 1.0);
                 return;
             }
+            // La couche demandée est visible : elle doit survivre aux
+            // évictions qui suivent les décodages de la même trame, sinon
+            // elle est redemandée sans fin quand le budget est dépassé.
+            images.protect_layer(key.clone());
             let remote = source.starts_with("https://");
             // Redimensionnement : la couche d'une taille voisine est affichée
             // tout de suite, mise à l'échelle, et le décodage à la taille
@@ -1556,7 +1560,8 @@ pub fn draw_art(
                     .get(&found)
                     .map(|entry| entry.pixmap.clone());
                 if let Some(pixmap) = pixmap {
-                    images.protect_layer(found);
+                    images.protect_layer(found.clone());
+                    images.protect_layer(key.clone());
                     let already_queued = images.pending_layers.contains(&key)
                         || images.deferred.values().any(|pending| pending.key == key);
                     if !already_queued && !images.failed_sources.contains(source) {
@@ -1785,6 +1790,31 @@ mod tests {
         assert!(!images.local_cache.contains_key("/tmp/logo-1.png"));
         assert_eq!(images.decoded_bytes, size);
         images.end_frame();
+    }
+
+    #[test]
+    fn une_couche_demandee_reste_protegee_en_attendant_son_decodage() {
+        let mut images = Images::new(None);
+        let mut canvas = Canvas::new(64, 96).unwrap();
+        let text = TextEngine::new();
+        draw_art(
+            &mut images,
+            &mut canvas,
+            &text,
+            Rect::new(0.0, 0.0, 64.0, 96.0),
+            8.0,
+            Some("/tmp/quark-absent-pour-test.png"),
+            "Test",
+            ArtVariant::Cover,
+        );
+        let key = (
+            "src:/tmp/quark-absent-pour-test.png".to_string(),
+            ArtVariant::Cover,
+            64,
+            96,
+            radius_key(8.0),
+        );
+        assert!(images.frame_layers.contains(&key));
     }
 
     #[test]

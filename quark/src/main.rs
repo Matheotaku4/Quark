@@ -1395,8 +1395,8 @@ fn run_render(view: &str, output: &str, width: u32, height: u32) -> Result<(), S
             app.library.settings.view = quark::config::ViewMode::List;
         }
         "library-grid" => {
-            app.navigate(View::Library);
             app.library.settings.view = quark::config::ViewMode::Grid;
+            app.navigate(View::Library);
         }
         "downloads" => {
             use quark::download_queue::{QueueEntry, QueueState};
@@ -1894,40 +1894,14 @@ fn run_render(view: &str, output: &str, width: u32, height: u32) -> Result<(), S
             app.open_detail(&first_game);
             app.set_detail_tab(GameTab::Media);
             wait_events(&mut app, &rx, Duration::from_millis(150));
+            let game_name = app
+                .library
+                .get(&first_game)
+                .map(|game| game.name.clone())
+                .unwrap_or_default();
             if let Some(detail) = app.detail.as_mut() {
-                use crate::extra_metadata::{MediaData, MediaPhoto, MediaTrailer};
                 detail.media_loading = false;
-                detail.media = Some(Ok(MediaData {
-                    trailers: vec![
-                        MediaTrailer {
-                            title: "Bande-annonce officielle".to_string(),
-                            thumbnail: String::new(),
-                            video: String::new(),
-                            page: "https://store.steampowered.com/".to_string(),
-                        },
-                        MediaTrailer {
-                            title: "Présentation du gameplay".to_string(),
-                            thumbnail: String::new(),
-                            video: String::new(),
-                            page: "https://store.steampowered.com/".to_string(),
-                        },
-                    ],
-                    screenshots: (0..6)
-                        .map(|index| MediaPhoto {
-                            thumbnail: String::new(),
-                            full: format!("https://store.steampowered.com/screenshot/{index}"),
-                        })
-                        .collect(),
-                    source: "Steam".to_string(),
-                    attribution: Some("Steam".to_string()),
-                    attribution_url: None,
-                    rawg_id: None,
-                    igdb_id: None,
-                    steam_app_id: app
-                        .library
-                        .get(&first_game)
-                        .and_then(|game| game.steam_app_id),
-                }));
+                detail.media = crate::fixtures::demo_media(&game_name).map(Ok::<_, String>);
             }
         }
         "store-recomp" => {

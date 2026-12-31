@@ -301,6 +301,59 @@ fn demo_store_art(dir: Option<&Path>, app_id: u32) -> Option<String> {
     None
 }
 
+/// Captures Steam de la fiche de démo, dans l'ordre du script
+/// `tools/fetch-demo-art.sh` (identifiants des captures de la boutique).
+const DEMO_MEDIA_SHOTS: [&str; 6] = [
+    "ss_5384f9f8b96a0b9934b2bc35a4058376211636d2",
+    "ss_d5b6edd94e77ba6db31c44d8a3c09d807ab27751",
+    "ss_a81e4231cc8d55f58b51a4a938898af46503cae5",
+    "ss_62e10cf506d461e11e050457b08aa0e2a1c078d0",
+    "ss_bd76bd88bc5334ee56ae3d5f0d8dec4455e8e3b8",
+    "ss_33a645903d6dd9beec39f272a3daf57174a6cc26",
+];
+
+/// Médias de la fiche de démo : affiche de la bande-annonce et six captures.
+/// Les vignettes sont lues dans `QUARK_DEMO_ART` quand le dossier local existe
+/// (`tools/fetch-demo-art.sh`) ; les liens plein écran et la page pointent vers
+/// les vraies URL Steam, sans aucune requête réseau au rendu.
+pub fn demo_media(name: &str) -> Option<crate::extra_metadata::MediaData> {
+    use crate::extra_metadata::{MediaData, MediaPhoto, MediaTrailer};
+    let app = demo_steam_app(name)?;
+    let dir = demo_art_dir();
+    let local = |file: String| -> String {
+        dir.as_ref()
+            .map(|dir| dir.join(file))
+            .filter(|path| path.is_file())
+            .map(|path| path.display().to_string())
+            .unwrap_or_default()
+    };
+    let page = format!("https://store.steampowered.com/app/{app}/");
+    Some(MediaData {
+        trailers: vec![MediaTrailer {
+            title: "Release Trailer".to_string(),
+            thumbnail: local(format!("{app}-trailer.jpg")),
+            video: String::new(),
+            page: page.clone(),
+        }],
+        screenshots: DEMO_MEDIA_SHOTS
+            .iter()
+            .enumerate()
+            .map(|(index, hash)| MediaPhoto {
+                thumbnail: local(format!("{app}-shot-{}.jpg", index + 1)),
+                full: format!(
+                    "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/{app}/{hash}.1920x1080.jpg"
+                ),
+            })
+            .collect(),
+        source: "Steam".to_string(),
+        attribution: Some("Steam".to_string()),
+        attribution_url: Some(page),
+        rawg_id: None,
+        igdb_id: None,
+        steam_app_id: app.parse().ok(),
+    })
+}
+
 pub fn demo_library(with_games: bool, now: i64) -> Library {
     let mut library = Library::default();
     library.settings.onboarding_done = true;
@@ -993,6 +1046,14 @@ mod tests {
                 let app = item.app_id.to_string();
                 assert!(listed(&app), "{app} ({}) absent du script", item.name);
             }
+        }
+        // Médias de la fiche de démo : mêmes captures et bande-annonce.
+        assert!(
+            script.contains("256679401"),
+            "bande-annonce absente du script"
+        );
+        for hash in DEMO_MEDIA_SHOTS {
+            assert!(script.contains(hash), "capture {hash} absente du script");
         }
     }
 

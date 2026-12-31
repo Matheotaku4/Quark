@@ -3872,6 +3872,18 @@ fn media_play_badge(ui: &mut Ui, cx: f32, cy: f32, kind: Icon) {
     );
 }
 
+/// Source d'une vignette de médias : vide si absente, et aucune URL distante
+/// en mode démonstration (les visuels locaux `QUARK_DEMO_ART` restent permis).
+fn media_thumbnail_source(demo: bool, thumbnail: &str) -> Option<&str> {
+    let source = thumbnail.trim();
+    let remote = source.starts_with("http://") || source.starts_with("https://");
+    if source.is_empty() || (demo && remote) {
+        None
+    } else {
+        Some(source)
+    }
+}
+
 fn tab_media(ui: &mut Ui, app: &mut App, _game: &Game, area: Rect) {
     let theme = ui.theme.clone();
     let Some(detail) = app.detail.as_ref() else {
@@ -4007,11 +4019,7 @@ fn tab_media(ui: &mut Ui, app: &mut App, _game: &Game, area: Rect) {
                         }
                     }
                 } else {
-                    let source = if app.demo || trailer.thumbnail.trim().is_empty() {
-                        None
-                    } else {
-                        Some(trailer.thumbnail.as_str())
-                    };
+                    let source = media_thumbnail_source(app.demo, &trailer.thumbnail);
                     ui.art(
                         poster,
                         0.0,
@@ -4319,11 +4327,7 @@ fn tab_media(ui: &mut Ui, app: &mut App, _game: &Game, area: Rect) {
                         layout.shot_w,
                         layout.shot_h,
                     );
-                    let source = if app.demo || shot.thumbnail.trim().is_empty() {
-                        None
-                    } else {
-                        Some(shot.thumbnail.as_str())
-                    };
+                    let source = media_thumbnail_source(app.demo, &shot.thumbnail);
                     ui.art(
                         rect,
                         10.0,
@@ -4361,8 +4365,30 @@ fn tab_media(ui: &mut Ui, app: &mut App, _game: &Game, area: Rect) {
 #[cfg(test)]
 mod tests {
     use super::{
-        format_media_time, media_layout, media_target_h, media_target_w, trailer_playable,
+        format_media_time, media_layout, media_target_h, media_target_w, media_thumbnail_source,
+        trailer_playable,
     };
+
+    #[test]
+    fn les_vignettes_de_demo_gardent_les_fichiers_locaux_sans_reseau() {
+        assert_eq!(
+            media_thumbnail_source(true, " /tmp/quark-shot.jpg "),
+            Some("/tmp/quark-shot.jpg")
+        );
+        assert_eq!(
+            media_thumbnail_source(true, "https://example.com/a.jpg"),
+            None
+        );
+        assert_eq!(
+            media_thumbnail_source(true, " https://example.com/a.jpg "),
+            None
+        );
+        assert_eq!(
+            media_thumbnail_source(false, "https://example.com/a.jpg"),
+            Some("https://example.com/a.jpg")
+        );
+        assert_eq!(media_thumbnail_source(true, "   "), None);
+    }
 
     #[test]
     fn la_bande_annonce_lisible_reconnait_mp4_webm_et_hls() {

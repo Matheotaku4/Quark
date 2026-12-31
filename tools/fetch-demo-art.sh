@@ -8,6 +8,9 @@
 #   <appid>-logo.png    logo transparent  (logo.png)
 # et pour chaque jeu de la boutique de démo :
 #   <appid>-header.jpg  affiche 460x215   (header.jpg)
+# et pour la fiche de démo (Hollow Knight) :
+#   <appid>-trailer.jpg affiche 1920x1080 de la bande-annonce (movie_full.jpg)
+#   <appid>-shot-<n>.jpg  six captures 600x338 de la boutique Steam
 #
 # Le mode démo lit ce dossier via QUARK_DEMO_ART : aucune requête réseau n'est
 # faite par l'application. Les fichiers déjà présents ne sont pas retéléchargés.
@@ -86,6 +89,24 @@ done
 
 for app in "${store_apps[@]}"; do
   fetch "$base/$app/header.jpg" "$out/$app-header.jpg"
+done
+
+# Médias de la fiche de démonstration (Hollow Knight, premier jeu de la
+# bibliothèque) : affiche de la bande-annonce et six captures de la boutique.
+media_app=367520
+fetch "$base/256679401/movie_full.jpg" "$out/$media_app-trailer.jpg"
+media_shots=(
+  ss_5384f9f8b96a0b9934b2bc35a4058376211636d2
+  ss_d5b6edd94e77ba6db31c44d8a3c09d807ab27751
+  ss_a81e4231cc8d55f58b51a4a938898af46503cae5
+  ss_62e10cf506d461e11e050457b08aa0e2a1c078d0
+  ss_bd76bd88bc5334ee56ae3d5f0d8dec4455e8e3b8
+  ss_33a645903d6dd9beec39f272a3daf57174a6cc26
+)
+shot_index=1
+for hash in "${media_shots[@]}"; do
+  fetch "$base/$media_app/${hash}.600x338.jpg" "$out/$media_app-shot-$shot_index.jpg"
+  shot_index=$((shot_index + 1))
 done
 
 echo "Visuels Steam dans $out ($fetched téléchargés, $failed échecs)"

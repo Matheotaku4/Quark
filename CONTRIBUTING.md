@@ -90,7 +90,8 @@ the `visual` workflow uploads the same captures as artifacts.
 as 256-colour PNGs and writes the README gallery to `docs/screenshots/`. It downloads
 the demo Steam artwork with `tools/fetch-demo-art.sh` into `artifacts/steam/`
 (read by the app through `QUARK_DEMO_ART`) so the captures show real covers,
-banners and logos. For interactions, run the app in a virtual X server
+banners, logos, store posters, trailer poster and Steam screenshots. For
+interactions, run the app in a virtual X server
 (`xvfb-run -s "-screen 0 1400x920x24"`) and use `xdotool`.
 
 ## Commit and release conventions
