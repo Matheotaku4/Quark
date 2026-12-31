@@ -9,9 +9,9 @@ partagée à 4 cœurs. Ni `flatpak`, ni `desktop-file-validate`, ni
 `appstreamcli`, ni `flatpak-builder-lint`, ni `makepkg`, ni serveur X ou
 Wayland dans le conteneur.
 
-Statut : **préparation** (mis à jour après la publication du tag `v4.3.6` et
-de la release GitHub ; le commit de contenu est `ec14c06` suivi des correctifs
-de fin de préparation).
+Statut : **publiée**. Release GitHub `v4.3.6` publiée le 2026-12-31 à
+22:40:36 UTC (12 assets). Commits : contenu `d696efd`, épinglage Flatpak
+`916bdfb`, correctif de workflow et commit tagué `v4.3.6` = `eea2f49`.
 
 ## État point par point (prompt 4.3.6)
 
@@ -23,7 +23,7 @@ de fin de préparation).
 | 4. Restes perte de données | corrigé | Restauration qui met de côté un dossier partiel et reprend, extraction par dossier temporaire renommé, déplacement qui adopte la copie vérifiée (`storage.moveLeftover`) ; dossier générique partagé refusé avec contenu nommé ; trim après persistance et échec partiel annulable ; préfixe partagé/liens refusés avant mutation ; undo avec préfixe sûr, destination non symbolique et chemin affiché ; archives liées au nom du jeu, plafond 1 Tio + espace libre, empreinte SHA-256, ancêtres symboliques refusés ; `remplace-{fix_id}` nettoyé, historique corrompu protégé ; `safe_game_id` au chargement et canonicalisation ; modale Crash Doctor sur sortie anormale seulement. 15 tests ajoutés (voir `src/crash.rs`, `src/storage.rs`, `src/maintenance.rs`). |
 | 5. Gel presse-papiers Wayland, OOM images | corrigé | Écriture Wayland dans un fil court dédié (4 écritures en attente max), sans bloquer le fil UI ; lectures locales/cache bornées (64/12 Mio), budget de décodage 192 Mio, file 4+32. Tests : `un_client_qui_ne_lit_pas_ne_bloque_pas_le_presse_papiers`, `les_ecritures_en_attente_sont_bornees_et_un_client_qui_ferme_libere_le_fil`, `une_jaquette_locale_de_plusieurs_gio_est_refusee_sans_lecture`, `le_budget_de_decodage_borne_les_decodages_simultanes`. |
 | 6. Synchros GOG/itch conservatrices | corrigé | Complétude suivie (page vide, dernier lot, plafond) ; synchro tronquée = aucune suppression ; `merge_provider_sync` ne ressuscite plus les fiches supprimées ; secrets sous le même verrou, y compris `credentials::load` (migration Steam). Tests : `la_pagination_gog_distingue_une_lecture_complete_d_une_lecture_tronquee`, `la_pagination_itch_distingue_une_lecture_complete_d_une_lecture_tronquee`, `une_synchro_gog_tronquee_conserve_les_fiches_absentes`, `une_synchro_itch_incomplete_conserve_les_fiches_absentes`, `les_ecritures_de_secrets_ne_perdent_aucun_champ`. |
-| 7. Sommes AUR réelles au tag | corrigé avec limite documentée | `bump-version.sh` écrit la somme réelle de `LICENSE` et met à jour `fuzz/Cargo.lock` ; `check-version.sh` vérifie `LICENSE` sur le fichier, refuse `SKIP` pour `LICENSE` et refuse `SKIP` pour l'archive sur `main` dès que le tag existe ; `release.yml` vérifie `LICENSE` et l'archive quand elle est renseignée. Limite : la somme de l'archive n'existe qu'après construction ; le tag porte `SKIP` pour l'archive uniquement, puis `tools/update-aur-checksums.sh 4.3.6` est lancé depuis `main` après publication (procédure dans `packaging/aur/quark-bin/README.md` et `flatpak/README.md`). |
+| 7. Sommes AUR réelles au tag | corrigé avec limite documentée | `bump-version.sh` écrit la somme réelle de `LICENSE` et met à jour `fuzz/Cargo.lock` ; `check-version.sh` vérifie `LICENSE` sur le fichier, refuse `SKIP` pour `LICENSE` et refuse `SKIP` pour l'archive sur `main` dès que le tag existe ; `release.yml` vérifie `LICENSE` et l'archive quand elle est renseignée (étape « Recette AUR vérifiée sur l'archive construite » passée sur le tag). Limite : la somme de l'archive n'existe qu'après construction ; le tag porte `SKIP` pour l'archive uniquement, puis `tools/update-aur-checksums.sh 4.3.6` a écrit sur `main` la somme réelle `dea1edfc…f39` et `LICENSE` `a6efc91b…88b` (procédure dans `packaging/aur/quark-bin/README.md` et `flatpak/README.md`). AUR non publié. |
 | 8. Updater | corrigé | Sauvegarde conservée jusqu'au premier rendu réussi (`finish_startup` appelé dans `main.rs`), journal de remplacement avec restauration si coupure, signature minisign vérifiée en flux (64 Kio, plafond 512 Mio), redirections limitées aux hôtes GitHub. Tests : `la_mise_a_jour_3_7_4_vers_4_3_6_va_jusqu_au_demarrage_reussi`, `une_coupure_entre_les_renommages_restaure_l_ancien_binaire`, `une_coupure_apres_le_second_renommage_garde_la_sauvegarde`, `un_transfert_lent_depasse_l_ancien_delai_sans_echouer`. |
 | 9. Runner fournisseurs | corrigé | Dépassement de 4 Mio tronqué et signalé, code de sortie conservé. Test `un_depassement_du_plafond_tronque_le_journal_sans_faire_echouer_la_commande`. |
 | 10. Arrêt de session | corrigé | PID vérifié (`setsid`, heure de démarrage, identité SteamAppId/SteamGameId avant signal). Tests `un_pid_de_fichier_etranger_a_la_session_est_ignore`, `l_arret_steam_reverifie_l_identite_et_l_environnement_avant_le_signal`. |
@@ -102,5 +102,37 @@ de fin de préparation).
 
 ## Publication
 
-À compléter après le tag `v4.3.6` et la release GitHub : runs CI, assets,
-sommes, signatures, `--version`, sommes AUR post-publication.
+- **Tag `v4.3.6`** : créé sur `916bdfb` puis recréé sur `eea2f49` avant toute
+  publication, le premier déclenchement ayant échoué à l'analyse de
+  `release.yml` (expression Actions `${{sums[0]}}` remplacée par une variable
+  shell). Aucune release n'existait encore. `v4.3.5` n'a pas bougé.
+- **Release GitHub** : `v4.3.6`, non brouillon, non préversion, publiée le
+  2026-12-31 à 22:40:36 UTC ; corps identique à `docs/release-notes.md`.
+- **Workflow `release` (run 53048042982)** : `guard` vert (22:24:46–22:24:56),
+  `test` vert (22:30:00–22:33:45, `check-version.sh` et `check-flatpak.sh`
+  compris), `build` vert (22:33:50–22:40:41), étapes « Recette AUR vérifiée »
+  et « Signature minisign » vertes.
+- **Workflows sur le commit tagué `eea2f49`** : Rust 53048042940 vert,
+  flatpak 53048043010 vert, perf 53048042986 vert, Fuzz 53048043046 vert,
+  visual 53048035804 vert ; runs du push `main` 53048035728 (Rust),
+  53048035784 (flatpak), 53048035761 (perf) verts.
+- **Assets (12)** téléchargés et contrôlés : `sha256sum -c` OK pour les 4
+  archives ; signatures minisign 0.12 vérifiées avec `assets/minisign.pub`
+  pour les 4 (`Signature and comment signature verified`).
+
+| Archive | Taille (octets) | SHA-256 |
+| --- | ---: | --- |
+| `quark-4.3.6-linux-x86_64.tar.gz` | 11 103 241 | `dea1edfc8be36b3b621d27ff875f0e671555f945ad79f1d5ab5e34b231429f39` |
+| `quark-4.3.6-linux-x86_64.deb` | 8 309 106 | `4e3fa7f1c446b2a5ab26e4cb7051a48fbcc71067afa60cdac47cd147c1622cb8` |
+| `quark-4.3.6-linux-x86_64.AppImage` | 11 061 752 | `72cfd6251e2fe1d9f6ddad87c42d0c5b9379975c5bf20eceb81b722f26c63398` |
+| `quark-4.3.6-linux-x86_64.flatpak` | 7 609 064 | `2fd80c995718fd1a44c0ad1af214ded40d0fe6528f8a6dda2e63e333430013df` |
+
+- **Version contrôlée** : `Quark 4.3.6` pour l'archive extraite, le binaire du
+  `.deb` et l'AppImage ; `dpkg-deb` : `Package: quark`, `Version: 4.3.6`,
+  `Architecture: amd64`, `Installed-Size: 24832` Kio.
+- **Sommes AUR** : `packaging/aur/quark-bin/PKGBUILD` et `.SRCINFO` portent
+  archive `dea1edfc8be36b3b621d27ff875f0e671555f945ad79f1d5ab5e34b231429f39`
+  et `LICENSE` `a6efc91b3311f091838d344baac14cfb9ee46d46f17ac622f190f757e2e3a88b` ;
+  `./tools/check-version.sh` est vert sans note `SKIP`. AUR non publié.
+- **Commit post-publication** : sommes AUR et cette fiche, poussés sur `main`
+  après la release ; CI `main` à vérifier sur ce commit.

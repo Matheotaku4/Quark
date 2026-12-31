@@ -41,7 +41,7 @@ source=(
   "LICENSE::https://raw.githubusercontent.com/Matheotaku4/Quark/v${pkgver}/LICENSE"
 )
 sha256sums=(
-  'SKIP'
+  'dea1edfc8be36b3b621d27ff875f0e671555f945ad79f1d5ab5e34b231429f39'
   'a6efc91b3311f091838d344baac14cfb9ee46d46f17ac622f190f757e2e3a88b'
 )
 
