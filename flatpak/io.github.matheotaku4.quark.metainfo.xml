@@ -52,27 +52,27 @@
   </branding>
   <screenshots>
     <screenshot type="default">
-      <image type="source">https://raw.githubusercontent.com/Matheotaku4/Quark/v4.3.2/assets/screenshots/en/home.png</image>
+      <image type="source">https://raw.githubusercontent.com/Matheotaku4/Quark/e09b9c13faf320249787ee36380d240c0ca95a89/assets/screenshots/en/home.png</image>
       <caption>Home screen with recently played games</caption>
     </screenshot>
     <screenshot>
-      <image type="source">https://raw.githubusercontent.com/Matheotaku4/Quark/v4.3.2/assets/screenshots/en/bigpicture.png</image>
+      <image type="source">https://raw.githubusercontent.com/Matheotaku4/Quark/e09b9c13faf320249787ee36380d240c0ca95a89/assets/screenshots/en/bigpicture.png</image>
       <caption>Big Picture mode with gamepad navigation</caption>
     </screenshot>
     <screenshot>
-      <image type="source">https://raw.githubusercontent.com/Matheotaku4/Quark/v4.3.2/assets/screenshots/en/store.png</image>
+      <image type="source">https://raw.githubusercontent.com/Matheotaku4/Quark/e09b9c13faf320249787ee36380d240c0ca95a89/assets/screenshots/en/store.png</image>
       <caption>Steam store browser</caption>
     </screenshot>
     <screenshot>
-      <image type="source">https://raw.githubusercontent.com/Matheotaku4/Quark/v4.3.2/assets/screenshots/en/settings.png</image>
+      <image type="source">https://raw.githubusercontent.com/Matheotaku4/Quark/e09b9c13faf320249787ee36380d240c0ca95a89/assets/screenshots/en/settings.png</image>
       <caption>Settings with language, start page and display options</caption>
     </screenshot>
     <screenshot>
-      <image type="source">https://raw.githubusercontent.com/Matheotaku4/Quark/v4.3.2/assets/screenshots/en/settings-themes.png</image>
+      <image type="source">https://raw.githubusercontent.com/Matheotaku4/Quark/e09b9c13faf320249787ee36380d240c0ca95a89/assets/screenshots/en/settings-themes.png</image>
       <caption>Theme gallery with real previews and custom themes</caption>
     </screenshot>
     <screenshot>
-      <image type="source">https://raw.githubusercontent.com/Matheotaku4/Quark/v4.3.2/assets/screenshots/en/settings-crash.png</image>
+      <image type="source">https://raw.githubusercontent.com/Matheotaku4/Quark/e09b9c13faf320249787ee36380d240c0ca95a89/assets/screenshots/en/settings-crash.png</image>
       <caption>Crash Doctor with crash history and confirmed fixes</caption>
     </screenshot>
   </screenshots>
