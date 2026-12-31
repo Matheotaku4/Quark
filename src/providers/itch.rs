@@ -16,6 +16,7 @@ use super::model::{
 use super::runner::InstallProgress;
 use crate::net;
 use serde_json::Value;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -632,14 +633,77 @@ fn download(
 }
 
 const MAX_EXTRACTED_BYTES: u64 = 32 * 1024 * 1024 * 1024;
+/// Plafond absolu d'un fichier extrait : un en-tête peut annoncer une taille
+/// fausse, la copie réelle est donc comptée.
+const MAX_ENTRY_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 const MAX_ARCHIVE_ENTRIES: usize = 100_000;
 
+#[cfg(test)]
 fn add_extracted_size(total: &mut u64, size: u64) -> Result<(), String> {
     *total = total.saturating_add(size);
     if *total > MAX_EXTRACTED_BYTES {
         return Err("archive itch.io trop volumineuse une fois décompressée".to_string());
     }
     Ok(())
+}
+
+fn remaining_extracted(total: u64) -> u64 {
+    MAX_EXTRACTED_BYTES.saturating_sub(total)
+}
+
+/// Copie une entrée d'archive en flux, sans jamais garder le fichier entier en
+/// RAM. `declared` est la taille annoncée par l'en-tête ; les octets réellement
+/// lus sont comptés, comparés à l'annonce et bornés par le plafond par entrée
+/// et par le budget total restant de l'archive.
+fn copy_entry_bounded<R: Read, W: Write>(
+    reader: &mut R,
+    writer: &mut W,
+    declared: Option<u64>,
+    remaining_total: u64,
+) -> Result<u64, String> {
+    if let Some(size) = declared {
+        if size > MAX_ENTRY_BYTES {
+            return Err("fichier de l'archive itch.io trop volumineux".to_string());
+        }
+        if size > remaining_total {
+            return Err("archive itch.io trop volumineuse une fois décompressée".to_string());
+        }
+    }
+    let cap = match declared {
+        Some(size) => size.min(MAX_ENTRY_BYTES).min(remaining_total),
+        None => MAX_ENTRY_BYTES.min(remaining_total),
+    };
+    let mut limited = reader.take(cap.saturating_add(1));
+    let mut buffer = [0u8; 64 * 1024];
+    let mut copied = 0u64;
+    loop {
+        let read = limited
+            .read(&mut buffer)
+            .map_err(|_| "extraction de l'archive itch.io impossible".to_string())?;
+        if read == 0 {
+            break;
+        }
+        copied += read as u64;
+        if copied > cap {
+            if declared.is_some_and(|size| size <= MAX_ENTRY_BYTES && size <= remaining_total) {
+                return Err(
+                    "archive itch.io incohérente : fichier plus long qu'annoncé".to_string()
+                );
+            }
+            return Err("archive itch.io trop volumineuse une fois décompressée".to_string());
+        }
+        writer
+            .write_all(&buffer[..read])
+            .map_err(|_| "fichier de l'archive itch.io non créable".to_string())?;
+    }
+    if let Some(size) = declared
+        && copied != size
+    {
+        return Err(
+            "archive itch.io incohérente : taille réelle différente de l'annonce".to_string(),
+        );
+    }
+    Ok(copied)
 }
 
 fn extract_zip(archive: &Path, destination: &Path) -> Result<(), String> {
@@ -669,15 +733,19 @@ fn extract_zip(archive: &Path, destination: &Path) -> Result<(), String> {
         {
             return Err("lien symbolique refusé dans l'archive itch.io".to_string());
         }
-        add_extracted_size(&mut extracted, entry.size())?;
+        let declared = entry.size();
+        let remaining = remaining_extracted(extracted);
+        if declared > remaining || declared > MAX_ENTRY_BYTES {
+            return Err("archive itch.io trop volumineuse une fois décompressée".to_string());
+        }
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent)
                 .map_err(|_| "dossier de l'archive itch.io non créable".to_string())?;
         }
         let mut out = File::create(&target)
             .map_err(|_| "fichier de l'archive itch.io non créable".to_string())?;
-        std::io::copy(&mut entry, &mut out)
-            .map_err(|_| "extraction de l'archive itch.io impossible".to_string())?;
+        let copied = copy_entry_bounded(&mut entry, &mut out, Some(declared), remaining)?;
+        extracted += copied;
     }
     Ok(())
 }
@@ -725,20 +793,32 @@ fn extract_tar(archive: &Path, destination: &Path, gzip: bool) -> Result<(), Str
                 .map_err(|_| "dossier de l'archive itch.io non créable".to_string())?;
             continue;
         }
-        add_extracted_size(
-            &mut extracted,
-            entry
-                .header()
-                .size()
-                .map_err(|_| "taille de l'archive itch.io illisible".to_string())?,
-        )?;
+        let declared = entry
+            .header()
+            .size()
+            .map_err(|_| "taille de l'archive itch.io illisible".to_string())?;
+        let remaining = remaining_extracted(extracted);
+        if declared > remaining || declared > MAX_ENTRY_BYTES {
+            return Err("archive itch.io trop volumineuse une fois décompressée".to_string());
+        }
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent)
                 .map_err(|_| "dossier de l'archive itch.io non créable".to_string())?;
         }
-        entry
-            .unpack(&target)
-            .map_err(|_| "extraction de l'archive itch.io impossible".to_string())?;
+        let mut out = File::create(&target)
+            .map_err(|_| "fichier de l'archive itch.io non créable".to_string())?;
+        let copied = copy_entry_bounded(&mut entry, &mut out, Some(declared), remaining)?;
+        extracted += copied;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if let Ok(mode) = entry.header().mode() {
+                let _ = std::fs::set_permissions(
+                    &target,
+                    std::fs::Permissions::from_mode(mode & 0o777),
+                );
+            }
+        }
     }
     Ok(())
 }
@@ -750,6 +830,24 @@ fn extract(archive: &Path, destination: &Path, original_name: &str) -> Result<()
         Some(ArchiveFormat::Tar) => extract_tar(archive, destination, false),
         None => Err("format d'archive itch.io non pris en charge".to_string()),
     }
+}
+
+/// Longueur maximale d'un nom de dossier créé pour un jeu itch.io, en octets
+/// (les systèmes de fichiers limitent le nom d'un dossier à 255 octets ; le
+/// suffixe ` (n)` de `create_unique_folder` garde une marge).
+const MAX_FOLDER_BYTES: usize = 80;
+
+/// Tronque une chaîne pour que sa longueur en octets ne dépasse pas `max`,
+/// sans couper un caractère UTF-8.
+fn truncate_utf8_bytes(value: &str, max: usize) -> String {
+    let mut out = String::new();
+    for character in value.chars() {
+        if out.len() + character.len_utf8() > max {
+            break;
+        }
+        out.push(character);
+    }
+    out
 }
 
 fn safe_folder(name: &str, game_id: &str) -> String {
@@ -766,12 +864,17 @@ fn safe_folder(name: &str, game_id: &str) -> String {
         .collect();
     folder = folder.trim().trim_matches('.').to_string();
     if folder.is_empty() {
-        folder = format!("itch-{game_id}");
+        folder = format!("itch-{}", truncate_utf8_bytes(game_id, 32));
     }
-    // `String::truncate(80)` coupe des octets et panique au milieu d'un
-    // caractère UTF-8. On borne par caractères pour les titres accentués.
-    folder = folder.chars().take(80).collect();
-    folder
+    // Borne en octets, sur une frontière de caractère : un titre accentu ou
+    // emoji ne peut ni paniquer ni dépasser le plafond du système de fichiers.
+    let bounded = truncate_utf8_bytes(&folder, MAX_FOLDER_BYTES);
+    let bounded = bounded.trim().trim_matches('.').to_string();
+    if bounded.is_empty() {
+        format!("itch-{}", truncate_utf8_bytes(game_id, 32))
+    } else {
+        bounded
+    }
 }
 
 /// Crée le dossier d'installation sans écraser une installation existante :
@@ -915,11 +1018,30 @@ pub fn merge_itch(existing: &[ProviderGame], refreshed: &[ProviderGame]) -> Vec<
 /// déjà connues mais absentes de la réponse sont alors conservées telles
 /// quelles au lieu d'être supprimées. Une synchro complète fait foi et retire
 /// les fiches absentes.
+/// Clé de titre itch.io : `eq_ignore_ascii_case` sur le titre coupé des
+/// espaces, sans tenir compte de la casse ASCII.
+fn itch_title_key(title: &str) -> String {
+    title.trim().to_ascii_lowercase()
+}
+
 pub fn merge_itch_sync(
     existing: &[ProviderGame],
     refreshed: &[ProviderGame],
     complete: bool,
 ) -> Vec<ProviderGame> {
+    // Index construits une seule fois : la fusion reste linéaire même avec
+    // une grosse bibliothèque (au lieu d'un parcours complet par fiche).
+    let mut by_key: HashMap<&ProviderGameKey, &ProviderGame> = HashMap::new();
+    let mut by_title: HashMap<String, &ProviderGame> = HashMap::new();
+    for previous in existing
+        .iter()
+        .filter(|game| game.key.provider == Provider::Itch)
+    {
+        by_key.entry(&previous.key).or_insert(previous);
+        by_title
+            .entry(itch_title_key(&previous.title))
+            .or_insert(previous);
+    }
     let mut merged: Vec<ProviderGame> = existing
         .iter()
         .filter(|game| game.key.provider != Provider::Itch)
@@ -927,19 +1049,11 @@ pub fn merge_itch_sync(
         .collect();
     for incoming in refreshed {
         let mut game = incoming.clone();
-        if let Some(previous) = existing
-            .iter()
-            .find(|previous| previous.key == incoming.key)
-            .or_else(|| {
-                existing.iter().find(|previous| {
-                    previous.key.provider == Provider::Itch
-                        && previous
-                            .title
-                            .trim()
-                            .eq_ignore_ascii_case(incoming.title.trim())
-                })
-            })
-        {
+        let previous = by_key
+            .get(&incoming.key)
+            .copied()
+            .or_else(|| by_title.get(&itch_title_key(&incoming.title)).copied());
+        if let Some(previous) = previous {
             game.quark_game_id = previous.quark_game_id.clone();
             game.custom_save_paths = previous.custom_save_paths.clone();
             if game.cover_url.is_none() {
@@ -973,19 +1087,22 @@ pub fn merge_itch_sync(
     }
     if !complete {
         // Synchro tronquée : les fiches absentes de la réponse restent.
+        let refreshed_keys: HashSet<&ProviderGameKey> =
+            refreshed.iter().map(|incoming| &incoming.key).collect();
+        let refreshed_titles: HashSet<String> = refreshed
+            .iter()
+            .map(|incoming| itch_title_key(&incoming.title))
+            .collect();
+        let mut merged_keys: HashSet<ProviderGameKey> =
+            merged.iter().map(|game| game.key.clone()).collect();
         for previous in existing
             .iter()
             .filter(|game| game.key.provider == Provider::Itch)
         {
-            let represented = refreshed.iter().any(|incoming| {
-                incoming.key == previous.key
-                    || (!previous.title.trim().is_empty()
-                        && previous
-                            .title
-                            .trim()
-                            .eq_ignore_ascii_case(incoming.title.trim()))
-            });
-            if !represented && !merged.iter().any(|game| game.key == previous.key) {
+            let title_key = itch_title_key(&previous.title);
+            let represented = refreshed_keys.contains(&previous.key)
+                || (!title_key.is_empty() && refreshed_titles.contains(&title_key));
+            if !represented && merged_keys.insert(previous.key.clone()) {
                 merged.push(previous.clone());
             }
         }
@@ -1082,7 +1199,61 @@ mod tests {
     fn un_titre_utf8_long_ne_panique_pas_au_milieu_d_un_caractere() {
         let folder = safe_folder(&"é".repeat(200), "42");
         assert!(folder.chars().count() <= 80);
+        assert!(folder.len() <= MAX_FOLDER_BYTES, "{} octets", folder.len());
         assert!(folder.is_char_boundary(folder.len()));
+        // Un mélange de caractères de 1 à 4 octets reste borné en octets.
+        let mix = format!("{}{}{}", "a".repeat(30), "é".repeat(30), "😀".repeat(30));
+        let folder = safe_folder(&mix, "42");
+        assert!(!folder.is_empty());
+        assert!(folder.len() <= MAX_FOLDER_BYTES, "{} octets", folder.len());
+        assert!(folder.is_char_boundary(folder.len()));
+        // Un identifiant de jeu démesuré ne fait pas grossir le repli.
+        let fallback = safe_folder("", &"x".repeat(500));
+        assert!(
+            fallback.len() <= MAX_FOLDER_BYTES,
+            "{} octets",
+            fallback.len()
+        );
+        assert!(fallback.starts_with("itch-"));
+    }
+
+    #[test]
+    fn une_copie_d_entree_est_bornee_en_octets_et_verifie_l_annonce() {
+        #[derive(Clone, Copy)]
+        struct Sink;
+        impl Write for Sink {
+            fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
+                Ok(buffer.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        // Taille exacte : acceptée, tout est écrit en flux.
+        let mut reader = std::io::Cursor::new(vec![7u8; 128 * 1024]);
+        let copied = copy_entry_bounded(&mut reader, &mut Sink, Some(128 * 1024), 1_000_000)
+            .expect("taille exacte");
+        assert_eq!(copied, 128 * 1024);
+        // Flux plus long que l'annonce : arrêt et erreur.
+        let mut reader = std::io::Cursor::new(vec![1u8; 64]);
+        let error = copy_entry_bounded(&mut reader, &mut Sink, Some(4), 1_000_000).unwrap_err();
+        assert!(error.contains("plus long"), "{error}");
+        // Flux plus court que l'annonce : erreur d'intégrité.
+        let mut reader = std::io::Cursor::new(vec![1u8; 3]);
+        let error = copy_entry_bounded(&mut reader, &mut Sink, Some(10), 1_000_000).unwrap_err();
+        assert!(error.contains("taille réelle"), "{error}");
+        // Budget total restant trop petit : refus avant toute écriture.
+        let mut reader = std::io::Cursor::new(vec![1u8; 20]);
+        let error = copy_entry_bounded(&mut reader, &mut Sink, Some(20), 10).unwrap_err();
+        assert!(error.contains("trop volumineuse"), "{error}");
+        let mut reader = std::io::Cursor::new(vec![1u8; 20]);
+        let error = copy_entry_bounded(&mut reader, &mut Sink, None, 10).unwrap_err();
+        assert!(error.contains("trop volumineuse"), "{error}");
+        // Plafond absolu par entrée.
+        let mut reader = std::io::Cursor::new(vec![1u8; 4]);
+        let error = copy_entry_bounded(&mut reader, &mut Sink, Some(MAX_ENTRY_BYTES + 1), u64::MAX)
+            .unwrap_err();
+        assert!(error.contains("trop volumineux"), "{error}");
     }
 
     #[test]

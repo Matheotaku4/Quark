@@ -34,4 +34,35 @@ QUARK_DEMO_LANG=en "$binary" --render library "$out/library-en.png" >/dev/null
 QUARK_DEMO_LANG=de "$binary" --render home "$out/home-de.png" >/dev/null
 QUARK_DEMO_THEME=dracula "$binary" --render library "$out/library-dracula.png" >/dev/null
 
+# Assertions minimales de la CI visuelle : chaque capture attendue existe, est
+# un vrai PNG 1440x900 (taille par défaut de --render) et n'est pas vide.
+python3 - "$out" "${views[@]}" home-en library-en home-de library-dracula <<'PY'
+import struct
+import sys
+from pathlib import Path
+
+out = Path(sys.argv[1])
+names = sys.argv[2:]
+errors = []
+for name in names:
+    path = out / f"{name}.png"
+    if not path.is_file():
+        errors.append(f"{name}.png absent")
+        continue
+    data = path.read_bytes()
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        errors.append(f"{name}.png n'est pas un PNG")
+        continue
+    if len(data) < 8192:
+        errors.append(f"{name}.png trop petit ({len(data)} octets)")
+        continue
+    width, height = struct.unpack(">II", data[16:24])
+    if (width, height) != (1440, 900):
+        errors.append(f"{name}.png en {width}x{height} (attendu 1440x900)")
+if errors:
+    print("ERREUR capture : " + "; ".join(errors), file=sys.stderr)
+    raise SystemExit(1)
+print(f"Captures vérifiées : {len(names)} PNG 1440x900 dans {out}")
+PY
+
 echo "Captures écrites dans $out"

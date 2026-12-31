@@ -95,10 +95,17 @@ flatpak install --user ./quark-<version>-linux-x86_64.flatpak
 flatpak run io.github.matheotaku4.quark
 ```
 
-Flatpak downloads the GNOME runtime from Flathub when needed. The bundle is
-new: if a game does not start with it, use the AppImage or the `.deb`. Updates
-go through `flatpak update`; the in-app update is disabled. Settings live under
+Flatpak downloads the GNOME runtime from Flathub when needed. Updates go
+through `flatpak update`; the in-app update is disabled. Settings live under
 `~/.var/app/io.github.matheotaku4.quark/`.
+
+The Flatpak sandbox does not see tools installed on the host: `wine`,
+`winetricks`, `ludusavi`, `gamemode`, `mangohud`, `notify-send`, `kdialog` and
+`zenity` are not available in the bundle. Features that need them (Wine prefix
+tools, save backups, GameMode, MangoHud, desktop notifications, native file
+dialogs) are unavailable under Flatpak; use the AppImage, the `.deb` or the AUR
+package for them. The autostart setting is also unavailable in the sandbox:
+enable Quark in your desktop settings instead.
 
 The Flathub source recipe is in `flatpak/`; no Flathub submission has been
 made yet.

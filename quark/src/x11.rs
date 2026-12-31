@@ -24,8 +24,8 @@ const MAX_INITIAL_WIDTH: u16 = 1400;
 const MAX_INITIAL_HEIGHT: u16 = 900;
 /// Marge des bords/coins redimensionnables, comme les zones `.rz` de Tauri.
 const EDGE_MARGIN: f32 = 6.0;
-/// Taille maximale d'un texte collé depuis le presse-papiers (4 Mio).
-const MAX_CLIPBOARD_BYTES: usize = 4 * 1024 * 1024;
+/// Plafond du presse-papiers, partagé avec Wayland (`crate::window`).
+use crate::window::MAX_CLIPBOARD_BYTES;
 /// Au-delà, une conversion texte passe par INCR (ICCCM) : la propriété est
 /// découpée en morceaux pour ne pas dépasser la taille d'une propriété X11.
 const INCR_THRESHOLD_BYTES: usize = 64 * 1024;
@@ -406,6 +406,65 @@ fn read_property_chunks(
     })
 }
 
+/// Tronque un texte au plafond du presse-papiers sans couper un caractère
+/// UTF-8. Renvoie la tranche gardée et vrai si des octets ont été retirés.
+fn truncate_clipboard_text(text: &str, max: usize) -> (&str, bool) {
+    if text.len() <= max {
+        return (text, false);
+    }
+    let mut end = max;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    (&text[..end], true)
+}
+
+/// Rectangle englobant des pixels différents entre deux images BGRX/XRGB
+/// (4 octets par pixel). `None` si les images sont identiques.
+fn dirty_rect(
+    previous: &[u8],
+    current: &[u8],
+    width: usize,
+    height: usize,
+) -> Option<(i32, i32, i32, i32)> {
+    if previous.len() != current.len() || previous.len() != width * height * 4 {
+        return Some((0, 0, width as i32, height as i32));
+    }
+    let stride = width * 4;
+    let (mut min_x, mut min_y, mut max_x, mut max_y) = (width, height, 0usize, 0usize);
+    let mut changed = false;
+    for y in 0..height {
+        let row = y * stride;
+        let old = &previous[row..row + stride];
+        let new = &current[row..row + stride];
+        if old == new {
+            continue;
+        }
+        let first = old.iter().zip(new).position(|(a, b)| a != b).unwrap_or(0) / 4;
+        let last = old
+            .iter()
+            .zip(new)
+            .rev()
+            .position(|(a, b)| a != b)
+            .unwrap_or(0)
+            / 4;
+        min_x = min_x.min(first);
+        max_x = max_x.max(width - 1 - last);
+        min_y = min_y.min(y);
+        max_y = max_y.max(y);
+        changed = true;
+    }
+    if !changed {
+        return None;
+    }
+    Some((
+        min_x as i32,
+        min_y as i32,
+        (max_x - min_x + 1) as i32,
+        (max_y - min_y + 1) as i32,
+    ))
+}
+
 pub struct X11Window {
     pub conn: RustConnection,
     pub window: Window,
@@ -455,6 +514,11 @@ pub struct X11Window {
     shm_failed: bool,
     /// Tampon de repli quand MIT-SHM est indisponible (vide sinon).
     fallback_pixels: Vec<u8>,
+    /// Dernière image présentée : sert à n'envoyer que la zone modifiée au
+    /// lieu de toute l'image à chaque fois.
+    last_presented: Vec<u8>,
+    /// Dernier transfert de presse-papiers tronqué au plafond.
+    clipboard_truncated: bool,
     /// Extension SHAPE disponible (coins arrondis de la fenêtre).
     has_shape: bool,
     rounded_radius: u16,
@@ -794,6 +858,8 @@ impl X11Window {
             shm: None,
             shm_failed: false,
             fallback_pixels: Vec::new(),
+            last_presented: Vec::new(),
+            clipboard_truncated: false,
             has_shape,
             rounded_radius: 0,
             clipboard_atom,
@@ -916,7 +982,11 @@ impl X11Window {
     /// Copie `text` dans le presse-papiers X11 : nous devenons propriétaire de
     /// la sélection `CLIPBOARD` et servirons les demandes de conversion.
     pub fn set_clipboard(&mut self, text: &str) {
-        self.clipboard_text = Some(text.to_string());
+        let (kept, truncated) = truncate_clipboard_text(text, MAX_CLIPBOARD_BYTES);
+        if truncated {
+            self.clipboard_truncated = true;
+        }
+        self.clipboard_text = Some(kept.to_string());
         let _ =
             self.conn
                 .set_selection_owner(self.window, self.clipboard_atom, x11rb::CURRENT_TIME);
@@ -1291,6 +1361,9 @@ impl X11Window {
             // la propriété est quand même supprimée pour que le transfert se
             // termine proprement.
             let room = MAX_CLIPBOARD_BYTES.saturating_sub(self.paste_buffer.len());
+            if data.value.len() > room {
+                self.clipboard_truncated = true;
+            }
             let take = data.value.len().min(room);
             self.paste_buffer.extend_from_slice(&data.value[..take]);
             if let Some(incoming) = self.incr_in.as_mut() {
@@ -1319,6 +1392,7 @@ impl X11Window {
 
     /// Détache et libère le segment SHM courant (redimensionnement, fermeture).
     fn release_shm(&mut self) {
+        self.last_presented.clear();
         if let Some(shm) = self.shm.take() {
             let _ = shm::detach(&self.conn, shm.seg)
                 .ok()
@@ -1333,6 +1407,18 @@ impl X11Window {
     /// Résolution de l'écran X11 (racine), pour adapter la qualité d'image.
     pub fn display_size(&self) -> (u32, u32) {
         (u32::from(self.screen_w), u32::from(self.screen_h))
+    }
+
+    /// Vrai si le raccourci global de capture est disponible (X11, fenêtre
+    /// racine), contrairement à Wayland.
+    pub fn supports_global_shortcut(&self) -> bool {
+        true
+    }
+
+    /// Vrai si le dernier collage ou la dernière copie a été tronqué au
+    /// plafond du presse-papiers (4 Mio) ; l'interface le signale une fois.
+    pub fn take_clipboard_truncated(&mut self) -> bool {
+        std::mem::take(&mut self.clipboard_truncated)
     }
 
     /// Prépare le segment partagé à la taille de la fenêtre pour dessiner
@@ -1362,6 +1448,7 @@ impl X11Window {
         if self.shm.is_none() {
             if self.fallback_pixels.len() != expected {
                 self.fallback_pixels.resize(expected, 0);
+                self.last_presented.clear();
             }
         } else {
             self.fallback_pixels.clear();
@@ -1382,24 +1469,39 @@ impl X11Window {
     }
 
     /// Affiche le tampon dessiné via MIT-SHM (`ShmPutImage`) quand c'est
-    /// possible, avec repli `PutImage` (copie plein écran classique).
+    /// possible, avec repli `PutImage`. La zone envoyée au serveur est
+    /// limitée au rectangle modifié depuis la dernière image présentée : une
+    /// image identique n'est pas renvoyée du tout.
     pub fn present_frame(&mut self) -> Result<(), String> {
-        let expected = self.width as usize * self.height as usize * 4;
+        let width = self.width;
+        let height = self.height;
+        let expected = width as usize * height as usize * 4;
         if self.shm.is_some() {
-            let seg = self.shm.as_ref().map(|shm| shm.seg);
-            if let Some(seg) = seg {
+            let shm_info = self.shm.as_ref().map(|shm| (shm.seg, shm.ptr, shm.len));
+            if let Some((seg, ptr, len)) = shm_info {
+                let source =
+                    unsafe { std::slice::from_raw_parts(ptr.cast::<u8>(), expected.min(len)) };
+                let damage = if source.len() == expected {
+                    self.damage_rect(source, usize::from(width), usize::from(height))
+                } else {
+                    Some((0, 0, i32::from(width), i32::from(height)))
+                };
+                let Some((dx, dy, dw, dh)) = damage else {
+                    // Image identique à la précédente : rien à envoyer.
+                    return Ok(());
+                };
                 let sent = shm::put_image(
                     &self.conn,
                     self.window,
                     self.gc,
-                    self.width,
-                    self.height,
-                    0,
-                    0,
-                    self.width,
-                    self.height,
-                    0,
-                    0,
+                    width,
+                    height,
+                    dx as u16,
+                    dy as u16,
+                    dw as u16,
+                    dh as u16,
+                    dx as i16,
+                    dy as i16,
                     self.depth,
                     2, // ZPixmap
                     false,
@@ -1412,18 +1514,15 @@ impl X11Window {
                 .and_then(|cookie| cookie.check().ok())
                 .is_some();
                 if sent {
+                    self.last_presented.clear();
+                    self.last_presented.extend_from_slice(source);
                     self.conn.flush().map_err(|error| x_err("vidage", error))?;
                     return Ok(());
                 }
                 // Échec de ShmPutImage : on abandonne SHM et on garde l'image
                 // dessinée pour la copier via PutImage.
-                if let Some(shm) = self.shm.as_ref() {
-                    let slice = unsafe {
-                        std::slice::from_raw_parts(shm.ptr.cast::<u8>(), expected.min(shm.len))
-                    };
-                    self.fallback_pixels.clear();
-                    self.fallback_pixels.extend_from_slice(slice);
-                }
+                self.fallback_pixels.clear();
+                self.fallback_pixels.extend_from_slice(source);
                 self.release_shm();
                 self.shm_failed = true;
             }
@@ -1434,13 +1533,15 @@ impl X11Window {
                 self.fallback_pixels.len()
             ));
         }
+        // Repli sans MIT-SHM : PutImage n'accepte pas de sous-rectangle
+        // source, l'image complète est envoyée.
         self.conn
             .put_image(
                 ImageFormat::Z_PIXMAP,
                 self.window,
                 self.gc,
-                self.width,
-                self.height,
+                width,
+                height,
                 0,
                 0,
                 0,
@@ -1449,7 +1550,28 @@ impl X11Window {
             )
             .map_err(|error| x_err("affichage", error))?;
         self.conn.flush().map_err(|error| x_err("vidage", error))?;
+        self.last_presented.clear();
+        self.last_presented
+            .extend_from_slice(&self.fallback_pixels[..expected]);
         Ok(())
+    }
+
+    /// Rectangle modifié entre la dernière image présentée et `source`.
+    /// `None` si les deux images sont identiques ; image complète au premier
+    /// rendu ou après un redimensionnement.
+    fn damage_rect(
+        &self,
+        source: &[u8],
+        width: usize,
+        height: usize,
+    ) -> Option<(i32, i32, i32, i32)> {
+        let full = (0, 0, width as i32, height as i32);
+        if self.last_presented.len() != source.len()
+            || self.last_presented.len() != width * height * 4
+        {
+            return Some(full);
+        }
+        dirty_rect(&self.last_presented, source, width, height)
     }
 
     /// Curseur d'un bord de fenêtre sous le pointeur ou pendant un
@@ -1544,6 +1666,8 @@ impl X11Window {
         let _ = self.conn.flush();
         self.visible = false;
         self.drag_start = None;
+        // Au retour, l'écran doit être entièrement redessiné.
+        self.last_presented.clear();
     }
 
     /// Ramène la fenêtre au premier plan, qu'elle soit masquée, réduite ou
@@ -1553,6 +1677,7 @@ impl X11Window {
         let _ = self.conn.map_window(self.window);
         self.visible = true;
         self.minimized = false;
+        self.last_presented.clear();
         if self.has_wm {
             let active_window = intern(&self.conn, "_NET_ACTIVE_WINDOW");
             let event = ClientMessageEvent::new(32, self.window, active_window, [2u32, 0, 0, 0, 0]);
@@ -2219,6 +2344,9 @@ impl X11Window {
                 if data.format != 8 || data.type_ == 0 {
                     return false;
                 }
+                if data.abs_len > MAX_CLIPBOARD_BYTES {
+                    self.clipboard_truncated = true;
+                }
                 let len = utf8_prefix_len(&data.value, MAX_CLIPBOARD_BYTES);
                 let text = String::from_utf8_lossy(&data.value[..len]).into_owned();
                 if text.is_empty() {
@@ -2566,5 +2694,32 @@ mod tests {
         ] {
             assert!(cursor_index(cursor) < CURSOR_GLYPHS.len());
         }
+    }
+
+    #[test]
+    fn la_zone_abimee_x11_englobe_les_pixels_modifies() {
+        let (w, h) = (6usize, 4usize);
+        let base = vec![0u8; w * h * 4];
+        assert_eq!(dirty_rect(&base, &base, w, h), None);
+        let mut changed = base.clone();
+        let px = |x: usize, y: usize| (y * w + x) * 4;
+        changed[px(3, 1) + 2] = 9;
+        changed[px(4, 3) + 1] = 7;
+        assert_eq!(dirty_rect(&base, &changed, w, h), Some((3, 1, 2, 3)));
+        // Taille incohérente : image complète.
+        assert_eq!(
+            dirty_rect(&base, &base[..base.len() - 4], w, h),
+            Some((0, 0, w as i32, h as i32))
+        );
+    }
+
+    #[test]
+    fn le_texte_du_presse_papiers_est_tronque_sans_couper_un_caractere() {
+        assert_eq!(truncate_clipboard_text("abc", 10), ("abc", false));
+        assert_eq!(truncate_clipboard_text("abc", 3), ("abc", false));
+        // « é » fait deux octets : coupé au milieu, il est écarté en entier.
+        assert_eq!(truncate_clipboard_text("aé", 2), ("a", true));
+        assert_eq!(truncate_clipboard_text("aé", 3), ("aé", false));
+        assert_eq!(truncate_clipboard_text("aé", 0), ("", true));
     }
 }

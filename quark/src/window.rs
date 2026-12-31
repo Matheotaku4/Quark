@@ -11,6 +11,11 @@ use crate::x11::X11Window;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+/// Taille maximale d'un texte copié ou collé via le presse-papiers (4 Mio),
+/// commune aux backends Wayland et X11 : un seul plafond, une seule troncature
+/// signalée à l'utilisateur.
+pub const MAX_CLIPBOARD_BYTES: usize = 4 * 1024 * 1024;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BackendChoice {
     Auto,
@@ -405,6 +410,27 @@ impl Window {
         match self {
             Window::X11(window) => window.request_paste(),
             Window::Wayland(window) => window.request_paste(),
+        }
+    }
+
+    /// Vrai si le dernier collage ou la dernière copie a été tronqué au
+    /// plafond du presse-papiers (4 Mio), commun à Wayland et X11.
+    pub fn take_clipboard_truncated(&mut self) -> bool {
+        match self {
+            Window::X11(window) => window.take_clipboard_truncated(),
+            Window::Wayland(window) => window.take_clipboard_truncated(),
+        }
+    }
+
+    /// Vrai si le raccourci global de capture existe sur ce backend : X11
+    /// l'enregistre sur la fenêtre racine, Wayland ne l'offre pas sans
+    /// portail. À câbler dans `views/settings.rs` (ligne du raccourci) et
+    /// `app.rs` pour ne pas promettre une touche inopérante sous Wayland.
+    #[allow(dead_code)]
+    pub fn supports_global_shortcut(&self) -> bool {
+        match self {
+            Window::X11(window) => window.supports_global_shortcut(),
+            Window::Wayland(window) => window.supports_global_shortcut(),
         }
     }
 

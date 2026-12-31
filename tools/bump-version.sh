@@ -25,6 +25,9 @@ perl -0pi -e 's/(quark = \{ package = "quark-core", path = "\.\.", version = ")[
 perl -0pi -e 's/(\[\[package\]\]\nname = "quark-core"\nversion = ")[^"]+"/${1}'"$version"'"/g' Cargo.lock
 perl -0pi -e 's/(\[\[package\]\]\nname = "quark-core"\nversion = ")[^"]+"/${1}'"$version"'"/g' quark/Cargo.lock
 perl -0pi -e 's/(\[\[package\]\]\nname = "quark"\nversion = ")[^"]+"/${1}'"$version"'"/g' quark/Cargo.lock
+if [[ -f fuzz/Cargo.lock ]]; then
+  perl -0pi -e 's/(\[\[package\]\]\nname = "quark-core"\nversion = ")[^"]+"/${1}'"$version"'"/g' fuzz/Cargo.lock
+fi
 # Documentation, site et recettes de paquets.
 OLD="$old" NEW="$version" perl -0pi -e 's/\*\*Version \Q$ENV{OLD}\E\*\*/**Version $ENV{NEW}**/g; s/quark-\Q$ENV{OLD}\E-linux-x86_64/quark-$ENV{NEW}-linux-x86_64/g; s/Quark \Q$ENV{OLD}\E/Quark $ENV{NEW}/g' README.md quark/README.md 2>/dev/null || true
 if [[ -f site/index.html ]]; then

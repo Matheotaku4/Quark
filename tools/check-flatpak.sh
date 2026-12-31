@@ -7,6 +7,7 @@ cd "$(dirname "$0")/.."
 
 python3 - <<'PY'
 import json
+import os
 import re
 import struct
 import subprocess
@@ -157,20 +158,41 @@ def git(*args, check=False):
     return subprocess.run(["git", *args], capture_output=True, check=check)
 
 MANIFEST_PATH = "flatpak/io.github.matheotaku4.quark.yml"
-# Une seule liste : tous les fichiers de build que le commit épinglé et le
-# commit du tag (qui ne change que la ligne `commit:` du manifeste) doivent
-# partager à l'identique. Le manifeste est exclu des comparaisons.
-PINNED_PATHS = (
-    "Cargo.toml",
-    "Cargo.lock",
-    "LICENSE",
-    "assets/quark.png",
-    "flatpak/io.github.matheotaku4.quark.desktop",
-    "flatpak/io.github.matheotaku4.quark.metainfo.xml",
+# Équivalence complète : le commit épinglé doit porter exactement le même arbre
+# de build que la copie locale et que le tag. Seuls les fichiers qui ne servent
+# pas à la construction Flatpak (manifeste lui-même, documentation, site, wiki,
+# paquets, CI et fuzz) sont exclus de la comparaison.
+BUILD_EXCLUDES = (
     MANIFEST_PATH,
-    "quark/Cargo.lock",
-    "quark/Cargo.toml",
-    "quark/src/main.rs",
+    "CHANGELOG.md",
+    "README.md",
+    "quark/README.md",
+    "packaging/",
+    "docs/",
+    "site/",
+    "wiki/",
+    ".github/",
+    "fuzz/",
+)
+
+def is_build_path(path):
+    return not any(path == item or (item.endswith("/") and path.startswith(item)) for item in BUILD_EXCLUDES)
+
+def tracked_build_paths(ref):
+    listing = git("ls-tree", "-r", "--name-only", ref)
+    if listing.returncode != 0:
+        return None
+    return sorted(p for p in listing.stdout.decode("utf-8", "replace").splitlines() if p and is_build_path(p))
+
+# Contexte de release : le tag exact est construit, ou la release est
+# déclenchée à la main. Hors release (push de branche, pull request), le CI
+# Flatpak construit le code courant via ci-current.yml : un écart entre le
+# commit épinglé et l'arbre local est alors signalé en note, pas en erreur.
+release_context = (
+    "--release" in sys.argv
+    or os.environ.get("GITHUB_REF_TYPE") == "tag"
+    or os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
+    or git("describe", "--exact-match", "--tags", "HEAD").returncode == 0
 )
 
 if source_commit:
@@ -178,32 +200,51 @@ if source_commit:
     if not has_commit:
         notes.append(f"commit source {source_commit[:10]} absent du clone local (clone superficiel ?)")
     else:
-        for path in PINNED_PATHS:
-            if git("cat-file", "-e", f"{source_commit}:{path}").returncode != 0:
-                fail(f"commit source : {path} absent")
-        for path in PINNED_PATHS:
-            if path == MANIFEST_PATH:
+        pinned_paths = tracked_build_paths(source_commit)
+        if pinned_paths is None:
+            fail("commit source : arbre illisible")
+            pinned_paths = []
+        for required in ("Cargo.toml", "Cargo.lock", "LICENSE", "quark/Cargo.toml", "quark/Cargo.lock", "quark/src/main.rs"):
+            if required not in pinned_paths:
+                fail(f"commit source : {required} absent de l'arbre de build")
+        local_diffs = []
+        for path in pinned_paths:
+            if not Path(path).is_file():
+                local_diffs.append(f"{path} absent de la copie locale")
                 continue
             blob = git("show", f"{source_commit}:{path}")
             if blob.returncode != 0:
                 continue
             if blob.stdout != Path(path).read_bytes():
-                fail(f"commit source : {path} diffère de la copie locale")
+                local_diffs.append(f"{path} diffère de la copie locale")
+        local_paths = tracked_build_paths("HEAD") or []
+        for path in local_paths:
+            if path not in pinned_paths:
+                local_diffs.append(f"{path} présent localement mais absent du commit épinglé")
+        if local_diffs:
+            if release_context:
+                for diff in local_diffs:
+                    fail(f"commit source : {diff}")
+            else:
+                notes.append(
+                    f"commit source {source_commit[:10]} différent de l'arbre local ({len(local_diffs)} fichier(s) de build) : "
+                    "hors release, le CI Flatpak construit le code courant via ci-current.yml"
+                )
         # Une fois le tag publié, le commit épinglé doit appartenir à son
-        # historique et ses fichiers de build doivent être identiques au tag.
-        # Le manifeste lui-même est exclu : le commit du tag change la ligne
-        # `commit:` pour précisément désigner le commit épinglé.
+        # historique et tout l'arbre de build doit être identique au tag.
         tag_ref = f"v{version}"
         tag = git("rev-parse", "--verify", f"{tag_ref}^{{commit}}")
         if tag.returncode == 0:
             tag_commit = tag.stdout.decode().strip()
             if git("merge-base", "--is-ancestor", source_commit, tag_commit).returncode != 0:
                 fail(f"tag {tag_ref} : le commit épinglé {source_commit[:10]} n'est pas dans son historique")
-            for path in PINNED_PATHS:
-                if path == MANIFEST_PATH:
-                    continue
-                if git("diff", "--quiet", source_commit, tag_commit, "--", path).returncode == 1:
-                    fail(f"tag {tag_ref} : {path} diffère entre le commit épinglé et le tag")
+            changed = git("diff", "--name-only", source_commit, tag_commit)
+            if changed.returncode != 0:
+                fail(f"tag {tag_ref} : comparaison impossible avec le commit épinglé")
+            else:
+                for path in changed.stdout.decode("utf-8", "replace").splitlines():
+                    if path and is_build_path(path):
+                        fail(f"tag {tag_ref} : {path} diffère entre le commit épinglé et le tag")
         else:
             notes.append(f"tag {tag_ref} absent du clone local : épinglage non comparé au tag")
 
@@ -398,6 +439,23 @@ for expected in (
         fail(f"desktop : ligne manquante {expected}")
 if "[Desktop Entry]" not in desktop:
     fail("desktop : section Desktop Entry manquante")
+# Le lanceur natif et celui du Flatpak partagent les mêmes clés, sauf l'icône
+# (préfixée par l'app-id sous Flatpak).
+assets_desktop = Path("assets/quark.desktop")
+if not assets_desktop.is_file():
+    fail("desktop : assets/quark.desktop manquant")
+else:
+    def desktop_keys(path):
+        return {
+            line.split("=", 1)[0]: line.split("=", 1)[1]
+            for line in path.read_text().splitlines()
+            if "=" in line and not line.startswith("#")
+        }
+    native = desktop_keys(assets_desktop)
+    bundle = desktop_keys(desktop_path)
+    for key in ("Type", "Name", "GenericName", "Comment", "Keywords", "Exec", "Terminal", "Categories", "StartupWMClass", "StartupNotify"):
+        if native.get(key) != bundle.get(key):
+            fail(f"desktop : clé {key} différente entre assets/quark.desktop et la recette Flatpak")
 
 flathub_json = json.loads(flathub_json_path.read_text())
 if not isinstance(flathub_json, dict) or not flathub_json.get("only-arches"):
@@ -416,6 +474,9 @@ else:
         fail(f"icône : trop petite ({width}x{height})")
 if not Path("LICENSE").is_file():
     fail("LICENSE manquant")
+wayland_source = Path("quark/src/wayland.rs")
+if wayland_source.is_file() and "FLATPAK_ID" not in wayland_source.read_text():
+    fail("wayland.rs : app_id Wayland non aligné sur FLATPAK_ID sous Flatpak")
 workflow = Path(".github/workflows/release.yml").read_text()
 if f"flatpak/{ID}.bundle.yml" not in workflow:
     fail("release.yml : le bundle GitHub doit utiliser le manifeste .bundle.yml")
@@ -432,6 +493,7 @@ else:
     workflow = "\n".join(active_lines)
     for needle in (
         f"flatpak/{ID}.yml",
+        "ci-current.yml",
         "org.flatpak.Builder",
         "flatpak-builder-lint",
         "tools/check-flatpak.sh",

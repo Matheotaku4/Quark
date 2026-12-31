@@ -3,10 +3,10 @@
 //! gogdl n'expose pas de commande CLI de découverte/liste de bibliothèque :
 //! l'adaptateur ne déduit donc jamais une bibliothèque possédée de `info`.
 
-use super::model::{CapabilityState, InstallState, Provider, ProviderGame};
+use super::model::{CapabilityState, InstallState, Provider, ProviderGame, ProviderGameKey};
 use super::runner::{CommandOutput, InstallProgress, ProviderCommand};
 use super::tools::ManagedToolId;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
@@ -1680,6 +1680,26 @@ pub fn merge_gog_sync(
     refreshed: &[ProviderGame],
     complete: bool,
 ) -> Vec<ProviderGame> {
+    // Index construits une seule fois (clé et titre) : la fusion reste
+    // linéaire au lieu de reparcourir `existing` pour chaque fiche. Un titre
+    // en double préfère la fiche installée, puis la dernière rencontrée,
+    // comme l'ancien `max_by_key`.
+    let mut by_key: HashMap<&ProviderGameKey, &ProviderGame> = HashMap::new();
+    let mut by_title: HashMap<String, &ProviderGame> = HashMap::new();
+    for previous in existing
+        .iter()
+        .filter(|game| game.key.provider == Provider::Gog)
+    {
+        by_key.entry(&previous.key).or_insert(previous);
+        let title = gog_title_key(&previous.title);
+        let installed = previous.install_state == InstallState::Installed;
+        match by_title.get(&title) {
+            Some(current) if current.install_state == InstallState::Installed && !installed => {}
+            _ => {
+                by_title.insert(title, previous);
+            }
+        }
+    }
     let mut merged: Vec<ProviderGame> = existing
         .iter()
         .filter(|game| game.key.provider != Provider::Gog)
@@ -1690,20 +1710,10 @@ pub fn merge_gog_sync(
         // La déduplication GOG peut garder l'identifiant de la fiche normale
         // alors que l'installation suivie appartient à l'ancienne fiche
         // « Amazon Prime » : on récupère l'état par titre en priorité.
-        let previous = existing
-            .iter()
-            .find(|previous| previous.key == incoming.key)
-            .or_else(|| {
-                existing
-                    .iter()
-                    .filter(|previous| {
-                        previous.key.provider == Provider::Gog
-                            && gog_title_key(&previous.title) == gog_title_key(&incoming.title)
-                    })
-                    .max_by_key(|previous| {
-                        (previous.install_state == InstallState::Installed) as u8
-                    })
-            });
+        let previous = by_key
+            .get(&incoming.key)
+            .copied()
+            .or_else(|| by_title.get(&gog_title_key(&incoming.title)).copied());
         if let Some(previous) = previous {
             game.custom_save_paths = previous.custom_save_paths.clone();
             game.install_language = previous.install_language.clone();
@@ -1746,17 +1756,22 @@ pub fn merge_gog_sync(
     }
     if !complete {
         // Synchro tronquée : les fiches absentes de la réponse restent.
+        let refreshed_keys: HashSet<&ProviderGameKey> =
+            refreshed.iter().map(|incoming| &incoming.key).collect();
+        let refreshed_titles: HashSet<String> = refreshed
+            .iter()
+            .map(|incoming| gog_title_key(&incoming.title))
+            .collect();
+        let mut merged_keys: HashSet<ProviderGameKey> =
+            merged.iter().map(|game| game.key.clone()).collect();
         for previous in existing
             .iter()
             .filter(|game| game.key.provider == Provider::Gog)
         {
             let previous_title = gog_title_key(&previous.title);
-            let represented = refreshed.iter().any(|incoming| {
-                incoming.key == previous.key
-                    || (!previous_title.is_empty()
-                        && gog_title_key(&incoming.title) == previous_title)
-            });
-            if !represented && !merged.iter().any(|game| game.key == previous.key) {
+            let represented = refreshed_keys.contains(&previous.key)
+                || (!previous_title.is_empty() && refreshed_titles.contains(&previous_title));
+            if !represented && merged_keys.insert(previous.key.clone()) {
                 merged.push(previous.clone());
             }
         }

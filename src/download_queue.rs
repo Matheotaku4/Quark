@@ -21,6 +21,9 @@ pub const PRIORITY_MAX: i32 = 10;
 /// Délai avant de relancer la file après un redémarrage (outils de boutique
 /// encore occupés libérés par le système).
 pub const RESTART_PUMP_MS: u64 = 1200;
+/// Taille maximale du fichier de file : une file réaliste tient en quelques
+/// kilo-octets ; au-delà, le fichier est ignoré sans être chargé en mémoire.
+pub const MAX_QUEUE_BYTES: u64 = 8 * 1024 * 1024;
 
 /// Nom court et stable d'une boutique, utilisé dans les clés de file.
 pub fn provider_key(provider: Provider) -> &'static str {
@@ -368,15 +371,26 @@ impl DownloadQueue {
         true
     }
 
-    /// Au démarrage : une entrée restée active (fermeture brutale) repart en
-    /// attente. Renvoie `true` si une entrée a été corrigée.
+    /// Au démarrage : une entrée restée « running » (fermeture brutale pendant
+    /// le téléchargement) repart en attente. Une entrée « pausing » avait été
+    /// mise en pause par l'utilisateur : elle devient « paused » et ne repart
+    /// pas toute seule. Renvoie `true` si une entrée a été corrigée.
     pub fn resume_after_restart(&mut self) -> bool {
         let mut changed = false;
         for entry in &mut self.entries {
-            if entry.is_active() {
-                entry.state = QueueState::Queued;
-                entry.started_at = None;
-                changed = true;
+            match entry.state {
+                QueueState::Running => {
+                    entry.state = QueueState::Queued;
+                    entry.started_at = None;
+                    changed = true;
+                }
+                QueueState::Pausing => {
+                    entry.state = QueueState::Paused;
+                    entry.started_at = None;
+                    entry.error.clear();
+                    changed = true;
+                }
+                _ => {}
             }
         }
         changed
@@ -431,6 +445,12 @@ impl DownloadQueue {
     }
 
     pub fn load_from(path: &Path) -> Self {
+        let Ok(metadata) = fs::metadata(path) else {
+            return Self::new();
+        };
+        if !metadata.is_file() || metadata.len() > MAX_QUEUE_BYTES {
+            return Self::new();
+        }
         let Ok(text) = fs::read_to_string(path) else {
             return Self::new();
         };
@@ -467,19 +487,49 @@ impl DownloadQueue {
         let mut body = serde_json::to_string_pretty(&self.entries)
             .map_err(|error| format!("File de téléchargements non enregistrée : {error}"))?;
         body.push('\n');
+        if body.len() as u64 > MAX_QUEUE_BYTES {
+            return Err(format!(
+                "File de téléchargements trop volumineuse ({} octets, maximum {MAX_QUEUE_BYTES}) : enregistrement refusé",
+                body.len()
+            ));
+        }
+        // Fichier temporaire unique, écriture complète, `fsync`, puis renommage
+        // atomique : une coupure ne laisse jamais un fichier de file à moitié
+        // écrit, et deux enregistrements simultanés ne partagent pas le même
+        // temporaire.
         let mut tmp_name = path
             .file_name()
             .map(|name| name.to_os_string())
             .unwrap_or_else(|| "downloads-queue.json".into());
-        tmp_name.push(".tmp");
+        tmp_name.push(format!(".tmp-{}-{}", std::process::id(), config::new_id()));
         let tmp = path.with_file_name(tmp_name);
-        fs::write(&tmp, body)
-            .map_err(|error| format!("File de téléchargements non enregistrée : {error}"))?;
-        if let Err(error) = fs::rename(&tmp, path) {
+        let result = (|| -> Result<(), String> {
+            use std::io::Write as _;
+            let mut options = fs::OpenOptions::new();
+            options.write(true).create_new(true);
+            let mut file = options
+                .open(&tmp)
+                .map_err(|error| format!("File de téléchargements non enregistrée : {error}"))?;
+            file.write_all(body.as_bytes())
+                .map_err(|error| format!("File de téléchargements non enregistrée : {error}"))?;
+            file.sync_all()
+                .map_err(|error| format!("File de téléchargements non enregistrée : {error}"))?;
+            drop(file);
+            fs::rename(&tmp, path)
+                .map_err(|error| format!("File de téléchargements non enregistrée : {error}"))?;
+            if let Some(parent) = path
+                .parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
+                && let Ok(directory) = fs::File::open(parent)
+            {
+                let _ = directory.sync_all();
+            }
+            Ok(())
+        })();
+        if result.is_err() {
             let _ = fs::remove_file(&tmp);
-            return Err(format!("File de téléchargements non enregistrée : {error}"));
         }
-        Ok(())
+        result
     }
 }
 
@@ -739,18 +789,71 @@ mod tests {
         c.state = QueueState::Paused;
         let mut entries = queue.entries().to_vec();
         entries.push(c);
-        // État laissé par une fermeture brutale : une entrée « pausing ».
+        // État laissé par une fermeture brutale : une entrée « pausing »
+        // (pause demandée par l'utilisateur) et une entrée « running ».
         entries[0].state = QueueState::Pausing;
+        entries[1].state = QueueState::Running;
+        entries[1].started_at = Some(5);
         let mut loaded = DownloadQueue { entries };
         assert!(loaded.resume_after_restart());
-        assert_eq!(loaded.state(Provider::Gog, "a"), Some(QueueState::Queued));
+        // La pause demandée est respectée : l'entrée reste en pause et ne
+        // repart pas au redémarrage.
+        assert_eq!(loaded.state(Provider::Gog, "a"), Some(QueueState::Paused));
         assert!(
             loaded
                 .get(Provider::Gog, "a")
                 .is_some_and(|e| e.started_at.is_none())
         );
+        // Seul le téléchargement interrompu en pleine course repart.
+        assert_eq!(loaded.state(Provider::Gog, "b"), Some(QueueState::Queued));
+        assert!(
+            loaded
+                .get(Provider::Gog, "b")
+                .is_some_and(|e| e.started_at.is_none())
+        );
         assert_eq!(loaded.state(Provider::Gog, "c"), Some(QueueState::Paused));
         assert!(!loaded.resume_after_restart());
+        let next = loaded.start_next(10).expect("entrée interrompue");
+        assert_eq!(next.product_id, "b");
+        assert_eq!(loaded.state(Provider::Gog, "a"), Some(QueueState::Paused));
+    }
+
+    #[test]
+    fn enregistrement_atomique_et_fichier_trop_gros_ignore() {
+        let path = temp_path("atomique");
+        let mut queue = DownloadQueue::new();
+        queue.enqueue(entry(Provider::Gog, "a", "A"));
+        queue.save_to(&path).expect("enregistrement");
+        assert!(path.is_file());
+        let leftovers: Vec<String> = fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().to_string())
+            .filter(|name| name.contains(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
+        let content = fs::read_to_string(&path).unwrap();
+        assert!(content.trim_end().ends_with(']'));
+        // Un fichier creux au-delà du plafond est ignoré sans être lu.
+        let huge = path.with_file_name("huge.json");
+        let file = fs::File::create(&huge).unwrap();
+        file.set_len(MAX_QUEUE_BYTES + 1).unwrap();
+        drop(file);
+        assert!(DownloadQueue::load_from(&huge).is_empty());
+        // Un enregistrement qui dépasse le plafond est refusé, l'ancien
+        // fichier reste intact.
+        let before = fs::read(&path).unwrap();
+        let mut bloated = DownloadQueue::new();
+        for index in 0..40_000 {
+            bloated.enqueue(entry(
+                Provider::Gog,
+                &format!("jeu-{index}-{}", "x".repeat(250)),
+                "Titre",
+            ));
+        }
+        assert!(bloated.save_to(&path).is_err());
+        assert_eq!(fs::read(&path).unwrap(), before);
+        let _ = fs::remove_dir_all(path.parent().expect("dossier"));
     }
 
     #[test]

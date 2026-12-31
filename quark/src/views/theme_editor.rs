@@ -327,19 +327,43 @@ impl ThemeEditorState {
 /// Miniature d'interface dessinée avec les couleurs d'un thème : barre
 /// latérale, en-tête, lignes de bibliothèque et bouton d'accent. Sert aux
 /// cartes de la galerie et à l'aperçu de l'éditeur.
-pub(crate) fn draw_preview(ui: &mut Ui, rect: Rect, theme: &Theme, radius: f32, with_labels: bool) {
-    // L'aperçu de l'éditeur utilise la police du brouillon le temps du dessin.
-    let previous_font = ui.text.family();
-    let switched_font = with_labels && previous_font != theme.font_family;
-    if switched_font {
-        ui.text.set_font_family(theme.font_family);
-    }
-    ui.canvas.fill_round_rect(rect, radius, theme.bg);
-    let clip = super::push_clip_round(ui, rect, radius);
+/// Dessine l'aperçu d'un thème sur un canevas et un moteur de texte donnés.
+/// C'est le dessin commun à l'éditeur de thèmes et au cache d'images de la
+/// galerie (mêmes formes, mêmes couleurs, mêmes polices).
+fn draw_preview_on(
+    canvas: &mut crate::gfx::Canvas,
+    text: &crate::text::TextEngine,
+    rect: Rect,
+    theme: &Theme,
+    radius: f32,
+    with_labels: bool,
+) {
+    let ellipsis = |canvas: &mut crate::gfx::Canvas,
+                    rect: Rect,
+                    pad: f32,
+                    value: &str,
+                    size: f32,
+                    weight: Weight,
+                    color: Color| {
+        let line_height = crate::text::TextEngine::line_height(size);
+        let y = rect.y + (rect.h - line_height) * 0.5;
+        text.draw_ellipsis(
+            canvas,
+            value,
+            rect.x + pad,
+            y,
+            (rect.w - pad * 2.0).max(0.0),
+            size,
+            weight,
+            color,
+        );
+    };
+    canvas.fill_round_rect(rect, radius, theme.bg);
+    let previous = (canvas.clip(), canvas.clip_radius());
+    canvas.set_clip_round(rect.intersect(previous.0), radius);
     let sidebar_w = (rect.w * 0.30).clamp(38.0, 170.0);
-    ui.canvas
-        .fill_rect(Rect::new(rect.x, rect.y, sidebar_w, rect.h), theme.panel);
-    ui.canvas.line(
+    canvas.fill_rect(Rect::new(rect.x, rect.y, sidebar_w, rect.h), theme.panel);
+    canvas.line(
         rect.x + sidebar_w,
         rect.y,
         rect.x + sidebar_w,
@@ -374,11 +398,11 @@ pub(crate) fn draw_preview(ui: &mut Ui, rect: Rect, theme: &Theme, radius: f32, 
         let row = Rect::new(rect.x + pad * 0.5, y, sidebar_w - pad, row_h);
         let selected = index == 0;
         if selected {
-            ui.canvas
-                .fill_round_rect(row, (row_h * 0.24).clamp(2.0, 6.0), theme.row_selected);
+            canvas.fill_round_rect(row, (row_h * 0.24).clamp(2.0, 6.0), theme.row_selected);
         }
         if show_text {
-            ui.text_ellipsis(
+            ellipsis(
+                canvas,
                 Rect::new(row.x + 4.0, row.y, row.w - 8.0, row.h),
                 0.0,
                 label,
@@ -402,14 +426,14 @@ pub(crate) fn draw_preview(ui: &mut Ui, rect: Rect, theme: &Theme, radius: f32, 
                 ((row.w - 10.0) * if selected { 0.68 } else { 0.52 }).max(6.0),
                 (row_h * 0.34).max(3.5),
             );
-            ui.canvas.fill_round_rect(bar, 2.0, bar_color);
+            canvas.fill_round_rect(bar, 2.0, bar_color);
         }
     }
     // Zone principale : petit en-tête, deux lignes, bouton d'accent.
     let main_x = rect.x + sidebar_w + pad;
     let main_w = (rect.right() - main_x - pad).max(20.0);
     let header_h = (rect.h * 0.13).clamp(5.0, 11.0);
-    ui.canvas.fill_round_rect(
+    canvas.fill_round_rect(
         Rect::new(main_x, rect.y + pad * 0.7, main_w * 0.55, header_h),
         2.5,
         theme.header,
@@ -427,13 +451,14 @@ pub(crate) fn draw_preview(ui: &mut Ui, rect: Rect, theme: &Theme, radius: f32, 
         } else {
             theme.bg.mix(theme.surface, 0.55)
         };
-        ui.canvas.fill_round_rect(
+        canvas.fill_round_rect(
             Rect::new(main_x, y, width, bar_h),
             (bar_h * 0.3).clamp(2.0, 5.0),
             color,
         );
         if index == 0 && show_text {
-            ui.text_ellipsis(
+            ellipsis(
+                canvas,
                 Rect::new(main_x + 5.0, y, width - 10.0, bar_h),
                 0.0,
                 tr("theme.editor.preview"),
@@ -452,14 +477,14 @@ pub(crate) fn draw_preview(ui: &mut Ui, rect: Rect, theme: &Theme, radius: f32, 
         pill_h,
     );
     if pill.y > row_y {
-        ui.canvas
-            .fill_round_rect(pill, (pill_h * 0.32).clamp(2.0, 6.0), theme.accent);
+        canvas.fill_round_rect(pill, (pill_h * 0.32).clamp(2.0, 6.0), theme.accent);
         if show_text && pill_w >= 30.0 {
             let play = tr("detail.play");
             let size = (pill_h * 0.6).clamp(8.0, 9.5);
-            let text_w = ui.measure(play, size, Weight::Bold);
+            let text_w = text.measure(play, size, Weight::Bold);
             if text_w <= pill.w - 6.0 {
-                ui.text(
+                text.draw_line(
+                    canvas,
                     play,
                     pill.x + (pill.w - text_w) * 0.5,
                     pill.y + (pill.h - size * 1.2).max(0.0) * 0.5,
@@ -470,10 +495,97 @@ pub(crate) fn draw_preview(ui: &mut Ui, rect: Rect, theme: &Theme, radius: f32, 
             }
         }
     }
-    super::restore_clip(ui, clip);
+    canvas.set_clip_round(previous.0, previous.1);
+}
+
+pub(crate) fn draw_preview(ui: &mut Ui, rect: Rect, theme: &Theme, radius: f32, with_labels: bool) {
+    // L'aperçu de l'éditeur utilise la police du brouillon le temps du dessin.
+    let previous_font = ui.text.family();
+    let switched_font = with_labels && previous_font != theme.font_family;
+    if switched_font {
+        ui.text.set_font_family(theme.font_family);
+    }
+    draw_preview_on(&mut ui.canvas, &ui.text, rect, theme, radius, with_labels);
     if switched_font {
         ui.text.set_font_family(previous_font);
     }
+}
+
+fn preview_key(theme: &Theme, w: u32, h: u32, radius: f32) -> u64 {
+    use std::hash::{Hash as _, Hasher as _};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    for color in [
+        theme.bg,
+        theme.panel,
+        theme.surface,
+        theme.surface_hover,
+        theme.border,
+        theme.row_selected,
+        theme.text,
+        theme.text_dim,
+        theme.text_faint,
+        theme.accent,
+        theme.accent_hover,
+        theme.header,
+        theme.input,
+    ] {
+        color.r.hash(&mut hasher);
+        color.g.hash(&mut hasher);
+        color.b.hash(&mut hasher);
+        color.a.hash(&mut hasher);
+    }
+    radius.to_bits().hash(&mut hasher);
+    w.hash(&mut hasher);
+    h.hash(&mut hasher);
+    hasher.finish()
+}
+
+thread_local! {
+    /// Miniatures de thèmes déjà rendues, indexées par contenu et par taille.
+    static PREVIEW_CACHE: std::cell::RefCell<
+        std::collections::HashMap<u64, std::rc::Rc<tiny_skia::Pixmap>>,
+    > = std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/// Aperçu de thème mémorisé : rendu une seule fois dans une image de la taille
+/// de la miniature, puis recopié par le blit rapide 1:1 du canevas
+/// (`draw_layer`, sans rééchantillonnage). La galerie de la page Réglages ne
+/// redessine plus des centaines de formes arrondies à chaque image ; une
+/// miniature reste le même dessin (formes, couleurs, coins arrondis).
+pub(crate) fn draw_cached_preview(ui: &mut Ui, rect: Rect, theme: &Theme, radius: f32) {
+    if rect.w <= 0.0 || rect.h <= 0.0 {
+        return;
+    }
+    let w = rect.w.round().max(1.0) as u32;
+    let h = rect.h.round().max(1.0) as u32;
+    let key = preview_key(theme, w, h, radius);
+    let cached = PREVIEW_CACHE.with(|cache| cache.borrow().get(&key).cloned());
+    let pixmap = match cached {
+        Some(pixmap) => pixmap,
+        None => {
+            let Some(mut canvas) = crate::gfx::Canvas::new(w, h) else {
+                return;
+            };
+            draw_preview_on(
+                &mut canvas,
+                &ui.text,
+                Rect::new(0.0, 0.0, w as f32, h as f32),
+                theme,
+                radius,
+                false,
+            );
+            let pixmap = std::rc::Rc::new(canvas.into_pixmap());
+            PREVIEW_CACHE.with(|cache| {
+                let mut cache = cache.borrow_mut();
+                if cache.len() >= 96 {
+                    cache.clear();
+                }
+                cache.insert(key, std::rc::Rc::clone(&pixmap));
+            });
+            pixmap
+        }
+    };
+    ui.canvas.draw_layer(rect, &pixmap, 1.0);
 }
 
 /// Dessine la modale d'édition. La modale est retirée de `app.modal` le temps
@@ -1077,5 +1189,32 @@ mod tests {
         assert_eq!(built.license, "CC0");
         // Un JSON invalide est refusé avec un message.
         assert!(CustomTheme::from_json("{pas un theme}").is_err());
+    }
+
+    #[test]
+    fn l_apercu_en_cache_depend_du_contenu_et_de_la_taille() {
+        let mut first = Theme::from_id("nord");
+        let other = Theme::from_id("amoled");
+        let key = preview_key(&first, 180, 76, 11.0);
+        assert_eq!(key, preview_key(&first, 180, 76, 11.0));
+        assert_ne!(key, preview_key(&other, 180, 76, 11.0));
+        assert_ne!(key, preview_key(&first, 220, 76, 11.0));
+        first.bg = Color::rgb(1, 2, 3);
+        assert_ne!(key, preview_key(&first, 180, 76, 11.0));
+        // Un rendu hors écran de la miniature produit bien une image opaque
+        // au centre et transparente dans les coins arrondis.
+        let mut canvas = crate::gfx::Canvas::new(180, 76).expect("canevas");
+        draw_preview_on(
+            &mut canvas,
+            &crate::text::TextEngine::new(),
+            Rect::new(0.0, 0.0, 180.0, 76.0),
+            &other,
+            11.0,
+            false,
+        );
+        let pixmap = canvas.into_pixmap();
+        let data = pixmap.data();
+        assert_eq!(data[(38 * 180 + 90) * 4 + 3], 255, "centre opaque");
+        assert_eq!(data[3], 0, "coin transparent");
     }
 }

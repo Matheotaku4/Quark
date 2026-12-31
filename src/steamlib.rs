@@ -11,6 +11,16 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+/// Plafond de taille d'un fichier VDF lu (localconfig, libraryfolders,
+/// manifeste) : un fichier local corrompu ou hostile reste borné.
+const MAX_VDF_BYTES: usize = 8 * 1024 * 1024;
+/// Profondeur maximale d'imbrication des blocs VDF : au-delà, le bloc est
+/// ignoré sans récursion (aucun débordement de pile).
+const MAX_VDF_DEPTH: usize = 64;
+/// Nombre maximal de jetons retenus : un fichier d'accolades ne doit pas
+/// créer des millions de chaînes.
+const MAX_VDF_TOKENS: usize = 256 * 1024;
+
 /// Un jeu Steam réellement installé.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SteamGame {
@@ -53,6 +63,9 @@ pub fn libraries() -> Vec<PathBuf> {
 
 /// Chemins listés par `libraryfolders.vdf` (format actuel et ancien).
 pub fn vdf_paths(text: &str) -> Vec<String> {
+    if text.len() > MAX_VDF_BYTES {
+        return Vec::new();
+    }
     let mut paths = Vec::new();
     let mut key: Option<String> = None;
     for token in tokens(text) {
@@ -149,6 +162,9 @@ pub struct SteamManifest {
 
 /// Extrait l'AppID, le nom, le dossier et l'état d'un `appmanifest_*.acf`.
 pub fn manifest(text: &str) -> Option<SteamManifest> {
+    if text.len() > MAX_VDF_BYTES {
+        return None;
+    }
     let values = key_values(text);
     let app_id = values.get("appid")?.trim().parse::<u32>().ok()?;
     let name = values.get("name")?.trim().to_string();
@@ -354,7 +370,29 @@ enum VdfEntry {
     Block(Vec<(String, VdfEntry)>),
 }
 
+/// Saute un bloc `{ … }` sans récursion (imbrication au-delà du plafond).
+fn skip_block(tokens: &[String], index: &mut usize) {
+    let mut level = 1usize;
+    while *index < tokens.len() && level > 0 {
+        match tokens[*index].as_str() {
+            "{" => level += 1,
+            "}" => level -= 1,
+            _ => {}
+        }
+        *index += 1;
+    }
+}
+
 fn parse_entries(tokens: &[String], index: &mut usize, nested: bool) -> Vec<(String, VdfEntry)> {
+    parse_entries_at(tokens, index, nested, 0)
+}
+
+fn parse_entries_at(
+    tokens: &[String],
+    index: &mut usize,
+    nested: bool,
+    depth: usize,
+) -> Vec<(String, VdfEntry)> {
     let mut entries = Vec::new();
     while *index < tokens.len() {
         if tokens[*index] == "}" {
@@ -371,7 +409,16 @@ fn parse_entries(tokens: &[String], index: &mut usize, nested: bool) -> Vec<(Str
         };
         if token == "{" {
             *index += 1;
-            entries.push((key, VdfEntry::Block(parse_entries(tokens, index, true))));
+            if depth >= MAX_VDF_DEPTH {
+                // Bloc trop profond : son contenu est ignoré sans récursion,
+                // la lecture reprend après l'accolade fermante.
+                skip_block(tokens, index);
+                continue;
+            }
+            entries.push((
+                key,
+                VdfEntry::Block(parse_entries_at(tokens, index, true, depth + 1)),
+            ));
         } else if token == "}" {
             *index += 1;
             entries.push((key, VdfEntry::Value(String::new())));
@@ -419,6 +466,9 @@ fn parse_minutes(value: &str) -> Option<u64> {
 /// Seuls les blocs `Software → Valve → Steam → apps` sont lus. Une entrée
 /// sans `Playtime` ni `LastPlayed` exploitable est ignorée.
 pub fn parse_playtimes(text: &str) -> HashMap<u32, SteamPlaytime> {
+    if text.len() > MAX_VDF_BYTES {
+        return HashMap::new();
+    }
     let tokens = all_tokens(text);
     let mut index = 0;
     let root = parse_entries(&tokens, &mut index, false);
@@ -478,40 +528,66 @@ pub fn app_running(app_id: u32) -> bool {
 }
 
 /// Envoie `SIGTERM` aux processus du jeu. Retourne le nombre de processus
-/// trouvés. Steam reste le propriétaire du jeu : Quark ne touche ni au client
-/// Steam ni aux autres jeux.
+/// effectivement visés. Steam reste le propriétaire du jeu : Quark ne touche ni
+/// au client Steam ni aux autres jeux. Juste avant chaque signal, l'identité
+/// (PID + heure de démarrage) et l'environnement `SteamAppId`/`SteamGameId`
+/// sont relus : un PID réutilisé entre le balayage et le signal n'est jamais
+/// tué.
 pub fn stop_app(app_id: u32) -> Result<usize, String> {
-    let pids = app_pids(app_id);
-    if pids.is_empty() {
-        return Err("Le jeu Steam n'est pas en cours.".to_string());
+    if app_id == 0 {
+        return Err("AppID Steam invalide.".to_string());
     }
+    let mut killed = 0usize;
     #[cfg(unix)]
-    for pid in &pids {
-        unsafe {
-            libc::kill(*pid, libc::SIGTERM);
+    for (pid, start) in app_processes(app_id) {
+        if app_process_matches(pid, start, app_id) {
+            unsafe {
+                libc::kill(pid, libc::SIGTERM);
+            }
+            killed += 1;
         }
     }
-    Ok(pids.len())
+    #[cfg(not(unix))]
+    let _ = app_processes(app_id);
+    if killed == 0 {
+        return Err("Le jeu Steam n'est pas en cours.".to_string());
+    }
+    Ok(killed)
 }
 
 /// Dernier recours quand le jeu ignore `SIGTERM`.
 pub fn kill_app(app_id: u32) {
+    if app_id == 0 {
+        return;
+    }
     #[cfg(unix)]
-    for pid in app_pids(app_id) {
-        unsafe {
-            libc::kill(pid, libc::SIGKILL);
+    for (pid, start) in app_processes(app_id) {
+        if app_process_matches(pid, start, app_id) {
+            unsafe {
+                libc::kill(pid, libc::SIGKILL);
+            }
         }
     }
 }
 
 /// PID des processus qui portent l'identifiant du jeu dans leur environnement.
 fn app_pids(app_id: u32) -> Vec<i32> {
+    app_processes(app_id)
+        .into_iter()
+        .map(|(pid, _)| pid)
+        .collect()
+}
+
+/// Processus du jeu avec leur heure de démarrage, lue au moment du balayage :
+/// elle sert d'identité pour la revérification juste avant tout signal.
+fn app_processes(app_id: u32) -> Vec<(i32, u64)> {
     if app_id == 0 {
         return Vec::new();
     }
     let Ok(entries) = std::fs::read_dir("/proc") else {
         return Vec::new();
     };
+    let own = std::process::id() as i32;
     let mut pids = Vec::new();
     for entry in entries.flatten() {
         let Some(pid) = entry
@@ -521,27 +597,41 @@ fn app_pids(app_id: u32) -> Vec<i32> {
         else {
             continue;
         };
-        if pid == std::process::id() as i32 || !alive(pid) {
+        if pid <= 1 || pid == own {
+            continue;
+        }
+        let Some(info) = crate::process::proc_info(pid) else {
+            continue;
+        };
+        // Un zombie est déjà terminé ; son environnement reste sinon visible
+        // jusqu'à ce que son parent le récolte.
+        if info.state == 'Z' {
             continue;
         }
         let Ok(environ) = std::fs::read(entry.path().join("environ")) else {
             continue;
         };
         if environ_has_app_id(&environ, app_id) {
-            pids.push(pid);
+            pids.push((pid, info.start_time));
         }
     }
     pids
 }
 
-/// Un processus zombie est déjà terminé ; son environnement resterait sinon
-/// visible jusqu'à ce que son parent le récolte.
-fn alive(pid: i32) -> bool {
-    let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
+/// Vérification indépendante juste avant un signal : même PID, même heure de
+/// démarrage et environnement du jeu toujours présent. Un PID réutilisé ou un
+/// processus étranger ne correspond pas.
+fn app_process_matches(pid: i32, start: u64, app_id: u32) -> bool {
+    if app_id == 0 || pid <= 1 || pid == std::process::id() as i32 {
+        return false;
+    }
+    if !crate::process::identity_matches(pid, Some(start)) {
+        return false;
+    }
+    let Ok(environ) = std::fs::read(format!("/proc/{pid}/environ")) else {
         return false;
     };
-    stat.rsplit_once(')')
-        .is_none_or(|(_, rest)| !rest.trim_start().starts_with('Z'))
+    environ_has_app_id(&environ, app_id)
 }
 
 /// Vrai si l'environnement contient exactement `SteamAppId=<id>` ou
@@ -624,6 +714,9 @@ fn all_tokens(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut chars = text.chars();
     while let Some(character) = chars.next() {
+        if out.len() >= MAX_VDF_TOKENS {
+            break;
+        }
         match character {
             '{' => out.push("{".to_string()),
             '}' => out.push("}".to_string()),
@@ -957,5 +1050,75 @@ mod tests {
         assert!(!safe_install_dir("a\\b"));
         assert!(!safe_install_dir(".."));
         assert!(!safe_install_dir(""));
+    }
+
+    #[test]
+    fn un_vdf_trop_profond_est_borne_sans_debordement_de_pile() {
+        // 5000 blocs imbriqués : la récursion s'arrête au plafond et le bloc
+        // est sauté sans lecture du reste.
+        let mut deep = String::from("\"UserLocalConfigStore\" {\n");
+        for index in 0..5000 {
+            deep.push_str(&format!("\"k{index}\" {{\n"));
+        }
+        deep.push_str("\"x\" \"1\"\n");
+        for _ in 0..5000 {
+            deep.push_str("}\n");
+        }
+        deep.push_str("}\n");
+        let _ = parse_playtimes(&deep);
+        let _ = manifest(&deep);
+        let _ = vdf_paths(&deep);
+
+        // Bloc profond placé dans `apps` : la lecture reprend après le bloc et
+        // les champs suivants du jeu restent visibles.
+        let mut mixed = String::from(
+            "\"UserLocalConfigStore\" { \"Software\" { \"Valve\" { \"Steam\" { \"apps\" { \"620\" {\n\"Deep\" {\n",
+        );
+        for index in 0..300 {
+            mixed.push_str(&format!("\"d{index}\" {{\n"));
+        }
+        mixed.push_str(&format!("\"n\" \"0\"\n{}", "}\n".repeat(300)));
+        mixed.push_str("}\n\"Playtime\" \"5\"\n}}\n}}}}\n");
+        let times = parse_playtimes(&mixed);
+        assert_eq!(times.get(&620).map(|stats| stats.playtime_secs), Some(300));
+    }
+
+    #[test]
+    fn un_vdf_trop_gros_ou_trop_bavard_est_refuse() {
+        let big = "a".repeat(MAX_VDF_BYTES + 1);
+        assert!(parse_playtimes(&big).is_empty());
+        assert!(manifest(&big).is_none());
+        assert!(vdf_paths(&big).is_empty());
+        let braces = "{".repeat(MAX_VDF_TOKENS + 1000);
+        let tokens = all_tokens(&braces);
+        assert!(tokens.len() <= MAX_VDF_TOKENS, "{} jetons", tokens.len());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn l_arret_steam_reverifie_l_identite_et_l_environnement_avant_le_signal() {
+        use std::process::{Command, Stdio};
+        let app_id = 2_999_991;
+        let mut child = Command::new("sleep")
+            .arg("30")
+            .stdin(Stdio::null())
+            .env("SteamAppId", app_id.to_string())
+            .spawn()
+            .unwrap();
+        let pid = child.id() as i32;
+        let start = crate::process::start_time(pid).expect("heure de démarrage lisible");
+        assert!(app_pids(app_id).contains(&pid));
+        assert!(app_process_matches(pid, start, app_id));
+        // PID réutilisé (autre heure de démarrage) : refusé.
+        assert!(!app_process_matches(pid, start.wrapping_add(1), app_id));
+        // Le même PID avec un autre jeu dans l'environnement : refusé.
+        assert!(!app_process_matches(pid, start, app_id + 1));
+        // L'appel réel vise le processus vérifié.
+        assert_eq!(stop_app(app_id).unwrap(), 1);
+        let _ = child.wait();
+        assert!(!app_process_matches(pid, start, app_id));
+        // Un identifiant nul ne trouve jamais personne.
+        assert!(stop_app(0).is_err());
+        assert!(app_pids(0).is_empty());
     }
 }

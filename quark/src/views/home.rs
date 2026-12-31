@@ -10,7 +10,6 @@ use crate::icons::Icon;
 use crate::images::ArtVariant;
 use crate::text::Weight;
 use crate::ui::{ButtonStyle, Ui};
-use quark::config::GameStatus;
 use quark::providers::model::ProviderGame;
 
 const PAD: f32 = 44.0;
@@ -19,11 +18,10 @@ const TILE_GAP: f32 = 16.0;
 const HERO_H: f32 = 460.0;
 
 pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
-    let hero_ids: Vec<String> = app
-        .hero_games()
-        .into_iter()
-        .map(|game| game.id.clone())
-        .collect();
+    // Rails mémorisés par révision : aucun filtrage de la bibliothèque à
+    // chaque image (les fiches ne sont recopiées que lors d'un changement).
+    let home = app.home_rails_rc();
+    let hero_ids = &home.hero_ids;
     let hero_count = hero_ids.len();
     // Rail « À découvrir dans Mes jeux » : jeux de boutique non Steam,
     // mélangés une fois par session (bouton shuffle pour changer).
@@ -41,37 +39,10 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
     // part des jeux triés par `home_sort` ; « Continuer » est retrié par date
     // de dernière partie, Favoris et À jouer gardent l'ordre du tri. Seuls
     // les identifiants sont recopiés (pas les fiches complètes) à chaque image.
-    let sorted_home: Vec<String> = app
-        .sorted_home_games()
-        .into_iter()
-        .map(|game| game.id.clone())
-        .collect();
-    let mut recent: Vec<(Option<i64>, String)> = sorted_home
-        .iter()
-        .filter_map(|id| app.library.get(id))
-        .filter(|game| game.last_played.is_some())
-        .map(|game| (game.last_played, game.id.clone()))
-        .collect();
-    recent.sort_by_key(|(last_played, _)| std::cmp::Reverse(*last_played));
-    let recent: Vec<String> = recent.into_iter().map(|(_, id)| id).collect();
-    let favorites: Vec<String> = sorted_home
-        .iter()
-        .filter(|id| app.library.get(id).is_some_and(|game| game.favorite))
-        .cloned()
-        .collect();
-    let backlog: Vec<String> = sorted_home
-        .iter()
-        .filter(|id| {
-            app.library
-                .get(id)
-                .is_some_and(|game| game.status == GameStatus::Backlog)
-        })
-        .cloned()
-        .collect();
-    let rails: Vec<(&str, Vec<String>)> = [
-        (tr("x.continue"), recent),
-        (tr("x.favorites"), favorites),
-        (tr("x.backlog"), backlog),
+    let rails: Vec<(&str, &[String])> = [
+        (tr("x.continue"), home.recent.as_slice()),
+        (tr("x.favorites"), home.favorites.as_slice()),
+        (tr("x.backlog"), home.backlog.as_slice()),
     ]
     .into_iter()
     .filter(|(_, games)| !games.is_empty())

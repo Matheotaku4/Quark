@@ -144,6 +144,11 @@ pub fn draw(ui: &mut Ui, app: &mut App, _game: &Game, area: Rect) {
 
             for row in &info.rows {
                 let rect = Rect::new(x, y, width, 64.0);
+                // Virtualisation : seules les lignes visibles sont dessinées.
+                if rect.y + rect.h < area.y || rect.y > area.bottom() {
+                    y += 72.0;
+                    continue;
+                }
                 ui.canvas.fill_round_rect(rect, 12.0, theme.panel);
                 ui.canvas
                     .stroke_round_rect(rect.inset(0.5), 12.0, 1.0, theme.border);

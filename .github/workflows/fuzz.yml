@@ -3,11 +3,14 @@ name: Fuzz
 on:
   schedule:
     - cron: "17 3 * * *"
+  push:
+    tags: [ "v*" ]
   workflow_dispatch:
 
 jobs:
   fuzz:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -16,6 +19,10 @@ jobs:
           - archive_extract_member
           - update_verify_elf
           - unpack_safe_relative
+          - vdf_parse
+          - json_manifests
+          - achievements_local
+          - crash_analyze
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
     - uses: dtolnay/rust-toolchain@nightly
@@ -24,3 +31,10 @@ jobs:
     - name: Fuzzer ${{ matrix.target }}
       working-directory: fuzz
       run: cargo +nightly fuzz run ${{ matrix.target }} -- -max_total_time=60
+    - name: Artefacts de crash
+      if: failure()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: fuzz-artifacts-${{ matrix.target }}
+        path: fuzz/artifacts
+        if-no-files-found: warning

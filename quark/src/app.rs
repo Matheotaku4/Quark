@@ -311,20 +311,6 @@ impl Fnv {
         self.bytes(&value.to_le_bytes());
     }
 
-    fn i64(&mut self, value: i64) {
-        self.bytes(&value.to_le_bytes());
-    }
-
-    fn opt_i64(&mut self, value: Option<i64>) {
-        match value {
-            Some(value) => {
-                self.u8(1);
-                self.i64(value);
-            }
-            None => self.u8(0),
-        }
-    }
-
     fn str(&mut self, value: &str) {
         self.u64(value.len() as u64);
         self.bytes(value.as_bytes());
@@ -848,6 +834,14 @@ pub struct CrashDoctorState {
     pub refreshed: bool,
 }
 
+/// Rails de l'accueil précalculés (voir `App::home_rails_rc`).
+pub struct HomeRails {
+    pub hero_ids: Vec<String>,
+    pub recent: Vec<String>,
+    pub favorites: Vec<String>,
+    pub backlog: Vec<String>,
+}
+
 /// Nature du job qui modifie le préfixe d'un jeu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PrefixJobKind {
@@ -1147,6 +1141,12 @@ pub struct App {
     filtered_cache: RefCell<Option<(u64, Vec<usize>)>>,
     home_sorted_cache: RefCell<Option<(u64, Vec<usize>)>>,
     mygames_cache: RefCell<Option<(u64, Vec<usize>)>>,
+    /// Liste groupée de la bibliothèque, recalculée seulement quand la
+    /// révision de la bibliothèque, les filtres ou les groupes repliés changent.
+    library_entries_cache: RefCell<Option<(u64, std::rc::Rc<Vec<LibEntry>>)>>,
+    /// Rails de l'accueil (bannière, continuer, favoris, à jouer) mémorisés par
+    /// révision : la vue ne refiltre plus les fiches à chaque image.
+    home_rails_cache: RefCell<Option<(u64, std::rc::Rc<HomeRails>)>>,
 
     // Accueil
     pub hero_index: usize,
@@ -1311,6 +1311,11 @@ pub struct App {
     pub window_focused: bool,
     /// Le raccourci de capture ou le plein écran doivent être réappliqués.
     pub shortcut_dirty: bool,
+    /// Raccourci global disponible (X11 seulement ; Wayland ne le permet pas).
+    pub global_shortcut_supported: bool,
+    /// Échelle physique de la fenêtre (pixels physiques / pixels logiques),
+    /// pour choisir le palier HLS sur la largeur réelle.
+    pub window_scale: f32,
     /// Actions manette en attente de traitement pendant le rendu.
     pub deck_pad_pending: Vec<PadAction>,
     /// Le champ focalisé doit être relâché au prochain rendu.
@@ -1501,6 +1506,8 @@ impl App {
             filtered_cache: RefCell::new(None),
             home_sorted_cache: RefCell::new(None),
             mygames_cache: RefCell::new(None),
+            library_entries_cache: RefCell::new(None),
+            home_rails_cache: RefCell::new(None),
             hero_index: 0,
             hero_last: Instant::now(),
             scroll_home,
@@ -1602,6 +1609,8 @@ impl App {
             deck_prev_fullscreen: false,
             window_focused: true,
             shortcut_dirty: false,
+            global_shortcut_supported: false,
+            window_scale: 1.0,
             deck_pad_pending: Vec::new(),
             deck_blur: false,
             deck_exited: false,
@@ -5940,24 +5949,20 @@ impl App {
     // Accueil, bibliothèque, palette
     // -----------------------------------------------------------------------
 
-    /// Signature des données qui déterminent le tri de l'accueil.
+    /// Signature des données qui déterminent le tri de l'accueil. O(1) :
+    /// `library_rev` est incrémenté par `mark_dirty` à chaque changement de la
+    /// bibliothèque ; seuls le tri et la taille (filet de sécurité pour les
+    /// mutations directes des tests) sont ajoutés.
     fn home_sorted_signature(&self) -> u64 {
         let mut hash = Fnv::new();
+        hash.u64(self.library_rev);
+        hash.u64(self.library.games.len() as u64);
         hash.u8(match self.library.settings.home_sort {
             HomeSort::Recent => 0,
             HomeSort::Added => 1,
             HomeSort::Playtime => 2,
             HomeSort::Favorites => 3,
         });
-        hash.u64(self.library.games.len() as u64);
-        for game in &self.library.games {
-            hash.str(&game.id);
-            hash.str(&game.name);
-            hash.opt_i64(game.last_played);
-            hash.i64(game.added_at);
-            hash.u64(game.playtime_secs);
-            hash.bool(game.favorite);
-        }
         hash.finish()
     }
 
@@ -6023,6 +6028,59 @@ impl App {
             .collect()
     }
 
+    /// Rails de l'accueil, calculés une seule fois par révision de la
+    /// bibliothèque et par tri : bannière, « Continuer », « Favoris » et
+    /// « À jouer ». Les identifiants sont prêtés sans recopier les fiches.
+    pub fn home_rails_rc(&self) -> std::rc::Rc<HomeRails> {
+        let signature = self.home_sorted_signature();
+        if let Some((cached, rails)) = self.home_rails_cache.borrow().as_ref()
+            && *cached == signature
+        {
+            return std::rc::Rc::clone(rails);
+        }
+        let hero_ids: Vec<String> = self
+            .hero_games()
+            .into_iter()
+            .map(|game| game.id.clone())
+            .collect();
+        let sorted: Vec<String> = self
+            .sorted_home_games()
+            .into_iter()
+            .map(|game| game.id.clone())
+            .collect();
+        let mut recent: Vec<(Option<i64>, String)> = sorted
+            .iter()
+            .filter_map(|id| self.library.get(id))
+            .filter(|game| game.last_played.is_some())
+            .map(|game| (game.last_played, game.id.clone()))
+            .collect();
+        recent.sort_by_key(|(last_played, _)| std::cmp::Reverse(*last_played));
+        let recent: Vec<String> = recent.into_iter().map(|(_, id)| id).collect();
+        let favorites: Vec<String> = sorted
+            .iter()
+            .filter(|id| self.library.get(id).is_some_and(|game| game.favorite))
+            .cloned()
+            .collect();
+        let backlog: Vec<String> = sorted
+            .iter()
+            .filter(|id| {
+                self.library
+                    .get(id)
+                    .is_some_and(|game| game.status == GameStatus::Backlog)
+            })
+            .cloned()
+            .collect();
+        let rails = std::rc::Rc::new(HomeRails {
+            hero_ids,
+            recent,
+            favorites,
+            backlog,
+        });
+        self.home_rails_cache
+            .replace(Some((signature, std::rc::Rc::clone(&rails))));
+        rails
+    }
+
     /// Jeux du carrousel : les six premiers triés ayant une illustration
     /// (`heroUrl || coverUrl`). Sans aucune illustration, Tauri retombe sur le
     /// premier jeu trié (bannière avec monogramme), donc sans pagination.
@@ -6044,9 +6102,11 @@ impl App {
     }
 
     /// Signature des données qui déterminent le filtrage et le tri de la
-    /// bibliothèque.
+    /// bibliothèque. O(1) par révision : `library_rev` couvre les fiches, et
+    /// seuls la recherche, les filtres et le tri (petits champs) sont hachés.
     fn filtered_signature(&self) -> u64 {
         let mut hash = Fnv::new();
+        hash.u64(self.library_rev);
         hash.str(&self.lib_query_applied);
         hash.u8(match self.library.settings.library_sort {
             LibrarySort::Name => 0,
@@ -6066,30 +6126,6 @@ impl App {
         hash.str(&self.lib_filters.tag);
         hash.bool(self.lib_filters.fav);
         hash.u64(self.library.games.len() as u64);
-        for game in &self.library.games {
-            hash.str(&game.id);
-            hash.str(&game.name);
-            hash.str(&game.developer);
-            hash.u64(game.genres.len() as u64);
-            for genre in &game.genres {
-                hash.str(genre);
-            }
-            hash.u64(game.tags.len() as u64);
-            for tag in &game.tags {
-                hash.str(tag);
-            }
-            hash.str(status_key(game.status));
-            hash.bool(game.favorite);
-            hash.opt_i64(game.last_played);
-            hash.i64(game.added_at);
-            hash.u64(game.playtime_secs);
-            hash.u64(game.installations.len() as u64);
-            for installation in &game.installations {
-                hash.str(installation.slug());
-                hash.bool(installation.installed);
-            }
-            hash.str(&game.exe);
-        }
         hash.finish()
     }
 
@@ -6185,9 +6221,11 @@ impl App {
             .collect()
     }
 
-    /// Signature des données qui déterminent la liste « Mes jeux ».
+    /// Signature des données qui déterminent la liste « Mes jeux ». O(1) par
+    /// révision ; la taille des fiches de boutique sert de filet de sécurité.
     fn mygames_signature(&self, query: &str) -> u64 {
         let mut hash = Fnv::new();
+        hash.u64(self.library_rev);
         hash.str(query);
         hash.u8(self.mygames_providers);
         hash.u8(match self.mygames_filter {
@@ -6200,29 +6238,7 @@ impl App {
             MyGamesSort::Installed => 1,
             MyGamesSort::Synced => 2,
         });
-        let records = &self.library.provider_library.games;
-        hash.u64(records.len() as u64);
-        for record in records {
-            hash.u8(match record.key.provider {
-                Provider::Steam => 0,
-                Provider::Epic => 1,
-                Provider::Gog => 2,
-                Provider::Itch => 3,
-            });
-            hash.str(&record.key.product_id);
-            hash.str(&record.title);
-            hash.u8(match record.install_state {
-                InstallState::Unknown => 0,
-                InstallState::NotInstalled => 1,
-                InstallState::Queued => 2,
-                InstallState::Installing => 3,
-                InstallState::Installed => 4,
-                InstallState::Updating => 5,
-                InstallState::Repairing => 6,
-                InstallState::Failed => 7,
-            });
-            hash.opt_i64(record.last_synced);
-        }
+        hash.u64(self.library.provider_library.games.len() as u64);
         hash.finish()
     }
 
@@ -6320,9 +6336,49 @@ impl App {
         order
     }
 
+    /// Clé de cache de la liste groupée : filtres, tri, groupement, groupes
+    /// repliés et révision de la bibliothèque.
+    fn library_entries_signature(&self) -> u64 {
+        let mut hash = Fnv::new();
+        hash.u64(self.filtered_signature());
+        hash.u8(match self.library.settings.group_by {
+            GroupBy::None => 0,
+            GroupBy::Status => 1,
+            GroupBy::Store => 2,
+            GroupBy::Genre => 3,
+            GroupBy::Year => 4,
+        });
+        let mut collapsed: Vec<&str> = self.lib_collapsed.iter().map(String::as_str).collect();
+        collapsed.sort_unstable();
+        for key in collapsed {
+            hash.str(key);
+        }
+        hash.finish()
+    }
+
     /// Entrées de la liste groupée (en-têtes + lignes, groupes repliés
-    /// exclus), dans l'ordre d'affichage Tauri.
+    /// exclus), dans l'ordre d'affichage Tauri. Partagées sans copie : la vue
+    /// les parcourt à chaque image sans reconstruire les groupes.
+    pub fn library_entries_rc(&self) -> std::rc::Rc<Vec<LibEntry>> {
+        let signature = self.library_entries_signature();
+        if let Some((cached, entries)) = self.library_entries_cache.borrow().as_ref()
+            && *cached == signature
+        {
+            return std::rc::Rc::clone(entries);
+        }
+        let entries = std::rc::Rc::new(self.build_library_entries());
+        self.library_entries_cache
+            .replace(Some((signature, std::rc::Rc::clone(&entries))));
+        entries
+    }
+
+    /// Entrées de la liste groupée (copie possédée, pour les tests et les
+    /// appelants qui modifient le résultat).
     pub fn library_entries(&self) -> Vec<LibEntry> {
+        (*self.library_entries_rc()).clone()
+    }
+
+    fn build_library_entries(&self) -> Vec<LibEntry> {
         let games = self.filtered_games();
         let group_by = self.library.settings.group_by;
         if group_by == GroupBy::None {
@@ -9160,6 +9216,37 @@ mod tests {
         assert!(label.starts_with(tr("status.label")));
         assert!(label.ends_with(tr("x.groupBy")));
         assert!(label.contains(" · "));
+    }
+
+    #[test]
+    fn les_caches_de_rendu_suivent_la_revision_de_la_bibliotheque() {
+        let (mut app, _rx) = library_app();
+        app.set_group_by(GroupBy::Status);
+        // Deux lectures sans changement partagent le même résultat mémorisé.
+        let first = app.library_entries_rc();
+        let second = app.library_entries_rc();
+        assert!(std::rc::Rc::ptr_eq(&first, &second));
+        let rails = app.home_rails_rc();
+        let rails_again = app.home_rails_rc();
+        assert!(std::rc::Rc::ptr_eq(&rails, &rails_again));
+        assert!(rails.hero_ids.len() <= 6);
+        // Un changement de la bibliothèque suivi de `mark_dirty` invalide
+        // les signatures O(1) et les caches qui en dépendent.
+        app.toggle_favorite("alpha");
+        let after = app.library_entries_rc();
+        assert!(!std::rc::Rc::ptr_eq(&first, &after));
+        let rails_after = app.home_rails_rc();
+        assert!(!std::rc::Rc::ptr_eq(&rails, &rails_after));
+        assert!(rails_after.favorites.iter().any(|id| id == "alpha"));
+        // Un changement de groupement sans changement de bibliothèque aussi.
+        app.set_group_by(GroupBy::Genre);
+        let grouped = app.library_entries_rc();
+        assert!(!std::rc::Rc::ptr_eq(&after, &grouped));
+        // La recherche et les filtres restent dans la clé : modifier le
+        // filtre des favoris change la liste même sans toucher aux fiches.
+        app.lib_filters.fav = true;
+        let filtered = app.library_entries_rc();
+        assert!(filtered.len() <= grouped.len());
     }
 
     #[test]

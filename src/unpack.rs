@@ -281,7 +281,18 @@ fn untar_xz(
     limits: UnpackLimits,
     cancel: &dyn Fn() -> bool,
 ) -> Result<(), String> {
-    let temp = dest.join(".quark-unpack.tar");
+    // Le tar décompressé ne vit pas dans `dest` : une archive contenant une
+    // entrée nommée comme lui écraserait le fichier en cours de lecture. Nom
+    // unique voisin du dossier d'extraction, supprimé dans tous les cas.
+    let parent = dest
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let temp = parent.join(format!(
+        ".quark-unpack-xz-{}-{}.tar",
+        std::process::id(),
+        crate::config::new_id()
+    ));
     let result = (|| {
         let file = File::open(archive).map_err(|_| "archive illisible".to_string())?;
         let mut output = File::create(&temp).map_err(|_| "archive xz non extraite".to_string())?;
@@ -738,6 +749,42 @@ mod tests {
         let dest = dir.join("out");
         unpack(&archive, &dest).unwrap();
         assert_eq!(std::fs::read(dest.join("proton")).unwrap(), b"test");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn une_archive_xz_contenant_le_nom_du_fichier_temporaire_n_ecrase_rien() {
+        let dir = scratch("tarxz-collision");
+        let archive = dir.join("archive");
+        let mut tar_bytes = Vec::new();
+        {
+            let mut builder = tar::Builder::new(&mut tar_bytes);
+            for (name, body) in [
+                (".quark-unpack.tar", &b"entree-piegee"[..]),
+                ("keep.txt", &b"contenu"[..]),
+            ] {
+                let mut header = tar::Header::new_gnu();
+                header.set_size(body.len() as u64);
+                header.set_mode(0o644);
+                header.set_cksum();
+                builder.append_data(&mut header, name, body).unwrap();
+            }
+            builder.finish().unwrap();
+        }
+        let mut file = File::create(&archive).unwrap();
+        lzma_rs::xz_compress(&mut io::Cursor::new(tar_bytes), &mut file).unwrap();
+        let dest = dir.join("out");
+        unpack(&archive, &dest).unwrap();
+        assert_eq!(
+            std::fs::read(dest.join(".quark-unpack.tar")).unwrap(),
+            b"entree-piegee"
+        );
+        assert_eq!(std::fs::read(dest.join("keep.txt")).unwrap(), b"contenu");
+        assert!(
+            leftover_temps(&dir).is_empty(),
+            "{:?}",
+            leftover_temps(&dir)
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

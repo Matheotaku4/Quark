@@ -14,6 +14,7 @@ pkgbase = quark-bin
 	optdepends = wine: Windows prefix tools and fallback launch
 	optdepends = winetricks: Windows components in a prefix (Crash Doctor)
 	optdepends = ludusavi: save backups (AUR)
+	optdepends = libnotify: desktop notifications (notify-send)
 	optdepends = gstreamer: inline trailers (GStreamer runtime)
 	optdepends = gst-plugins-base: inline trailers (GStreamer core)
 	optdepends = gst-plugins-good: inline trailers (HLS demuxer)

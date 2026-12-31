@@ -1934,3 +1934,49 @@ fn une_migration_bloquee_ne_reecrit_pas_les_champs_herites_ni_les_secrets() {
     assert_eq!(reloaded.settings.schema_version, 3);
     let _ = std::fs::remove_dir_all(base);
 }
+
+#[test]
+fn une_configuration_plus_recente_est_conservee_sans_ecriture() {
+    let base = config_temp_dir("plus-recente");
+    let path = base.join("config.json");
+    let backups = base.join("backups");
+    let creds = base.join("credentials.json");
+    let original = br#"{
+        "settings": {
+            "schema_version": 99,
+            "theme": "amoled",
+            "onboarding_done": false,
+            "defaults_migrated": false,
+            "prefix_defaults_migrated": false,
+            "screenshots_tab_added": false,
+            "futur_reglage": 42
+        },
+        "games": [{
+            "id": "jeu-recent", "name": "Jeu recent", "exe": "/bin/true"
+        }],
+        "futur_bloc": {"garde": true}
+    }"#;
+    std::fs::write(&path, original).unwrap();
+    let mut lib = Library::load_from(&path, &backups, &creds);
+    let error = lib.load_error.clone().expect("erreur de version");
+    assert!(error.contains("plus récente"), "{error}");
+    assert!(error.contains("99"), "{error}");
+    // Les données restent lisibles, aucune migration n'est appliquée.
+    assert_eq!(lib.get("jeu-recent").unwrap().name, "Jeu recent");
+    assert_eq!(lib.settings.schema_version, 99);
+    assert!(!lib.settings.onboarding_done);
+    assert!(!lib.settings.defaults_migrated);
+    // Aucune sauvegarde n'est écrite, ni automatique ni demandée.
+    assert!(lib.save().is_err());
+    assert!(lib.save_to(&path, &creds).is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    assert!(!backups.exists());
+    assert!(!creds.exists());
+    // Même après avoir effacé l'erreur en mémoire, la garde de downgrade
+    // refuse d'écraser le fichier plus récent.
+    lib.load_error = None;
+    let refused = lib.save_to(&path, &creds).unwrap_err();
+    assert!(refused.contains("plus récente"), "{refused}");
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    let _ = std::fs::remove_dir_all(base);
+}

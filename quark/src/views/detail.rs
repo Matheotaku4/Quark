@@ -3918,6 +3918,7 @@ fn tab_media(ui: &mut Ui, app: &mut App, _game: &Game, area: Rect) {
     if has_trailer {
         let fullscreen = app.deck_fullscreen;
         app.media_player.set_view(layout.video_w, fullscreen);
+        app.media_player.set_scale(app.window_scale);
     }
     let poster_h = layout.video_w * 9.0 / 16.0;
     let trailer_h = if has_trailer { poster_h + bar_h } else { 0.0 };

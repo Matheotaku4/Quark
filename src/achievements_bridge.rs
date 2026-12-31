@@ -14,6 +14,7 @@
 //! Quark.
 
 use crate::providers::SessionUnlock;
+use ring::hmac;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
@@ -32,18 +33,44 @@ const MAX_REQUEST: usize = 16 * 1024;
 /// threads et des descripteurs.
 const MAX_CONNECTIONS: usize = 32;
 const READ_TIMEOUT: Duration = Duration::from_secs(2);
+/// Bornes d'un horodatage de succès : entre le 1er janvier 2000 et maintenant
+/// plus 5 minutes de décalage d'horloge. Hors de cette plage, l'heure locale
+/// du pont est utilisée : un jeu ne peut ni antidater ses succès ni les
+/// projeter dans un futur lointain.
+const MIN_UNLOCK_TS: i64 = 946_684_800;
+const MAX_UNLOCK_FUTURE_SECS: i64 = 300;
 
 pub struct Bridge {
     url: String,
     token: String,
 }
 
+/// Jeton propre à un jeu, dérivé en HMAC-SHA256 du secret de session : le
+/// jeton remis à un jeu ne peut pas débloquer les succès d'un autre jeu.
+pub fn derive_token(secret: &str, game_id: &str) -> String {
+    let key = hmac::Key::new(hmac::HMAC_SHA256, secret.as_bytes());
+    let tag = hmac::sign(&key, format!("quark-achievements-v1:{game_id}").as_bytes());
+    let mut token = String::with_capacity(64);
+    for byte in tag.as_ref() {
+        use std::fmt::Write as _;
+        let _ = write!(token, "{byte:02x}");
+    }
+    token
+}
+
 impl Bridge {
     pub fn url(&self) -> &str {
         &self.url
     }
+    /// Jeton de session, remis au jeu par `QUARK_ACHIEVEMENTS_TOKEN`.
+    /// Conservé pour la vérification de santé ; un rapport de succès exige
+    /// le jeton propre au jeu (`token_for`).
     pub fn token(&self) -> &str {
         &self.token
+    }
+    /// Jeton du jeu à transmettre par `QUARK_ACHIEVEMENTS_TOKEN` au lancement.
+    pub fn token_for(&self, game_id: &str) -> String {
+        derive_token(&self.token, game_id)
     }
 }
 
@@ -228,14 +255,14 @@ fn handle(stream: &mut TcpStream, token: &str, events: &Sender<Report>) -> std::
             r#"{"ok":false,"error":"chemin inconnu"}"#,
         );
     }
-    if !authorized(head, token) {
-        return respond(
-            stream,
-            "401 Unauthorized",
-            r#"{"ok":false,"error":"jeton de session invalide"}"#,
-        );
-    }
     if method == "GET" {
+        if !authorized(head, token) {
+            return respond(
+                stream,
+                "401 Unauthorized",
+                r#"{"ok":false,"error":"jeton de session invalide"}"#,
+            );
+        }
         return respond(
             stream,
             "200 OK",
@@ -256,6 +283,16 @@ fn handle(stream: &mut TcpStream, token: &str, events: &Sender<Report>) -> std::
             r#"{"ok":false,"error":"JSON attendu : {\"game\":\"…\",\"achievement\":\"CLÉ\"}"}"#,
         );
     };
+    // Jeton propre au jeu annoncé : le jeton d'un jeu ne peut pas débloquer
+    // les succès d'un autre jeu.
+    let expected = derive_token(token, &report.game);
+    if !authorized(head, &expected) {
+        return respond(
+            stream,
+            "401 Unauthorized",
+            r#"{"ok":false,"error":"jeton de session invalide pour ce jeu"}"#,
+        );
+    }
     let name = if report.unlock.name.trim().is_empty() {
         report.unlock.key.clone()
     } else {
@@ -312,6 +349,11 @@ fn parse_report(body: &str) -> Option<Report> {
         return None;
     }
     let now = crate::config::now_ts();
+    let at = if (MIN_UNLOCK_TS..=now.saturating_add(MAX_UNLOCK_FUTURE_SECS)).contains(&payload.at) {
+        payload.at
+    } else {
+        now
+    };
     Some(Report {
         game: game.to_string(),
         unlock: SessionUnlock {
@@ -322,7 +364,7 @@ fn parse_report(body: &str) -> Option<Report> {
             },
             name: name.to_string(),
             description: payload.description.trim().to_string(),
-            at: if payload.at > 0 { payload.at } else { now },
+            at,
             synced: false,
         },
     })
@@ -362,7 +404,7 @@ mod tests {
         let body = r#"{"game":"quark-1","achievement":"ACH_FIRST","name":"Premier pas","description":"Fini le niveau 1","at":1700000000}"#;
         let rejected = call(&bridge, body, "mauvais-jeton");
         assert!(rejected.starts_with("HTTP/1.1 401"), "{rejected}");
-        let response = call(&bridge, body, bridge.token());
+        let response = call(&bridge, body, &bridge.token_for("quark-1"));
         assert!(response.starts_with("HTTP/1.1 200"), "{response}");
         let report = rx.recv_timeout(Duration::from_secs(2)).unwrap();
         assert_eq!(report.game, "quark-1");
@@ -411,7 +453,7 @@ mod tests {
         }
         // Le pont reste utilisable après ces requêtes hostiles.
         let body = r#"{"game":"quark-1","achievement":"ACH_OK","name":"Toujours là"}"#;
-        let response = call(&bridge, body, bridge.token());
+        let response = call(&bridge, body, &bridge.token_for("quark-1"));
         assert!(response.starts_with("HTTP/1.1 200"), "{response}");
     }
 
@@ -431,7 +473,7 @@ mod tests {
         // requête suivante.
         let _slow = TcpStream::connect(&addr).unwrap();
         let body = r#"{"game":"quark-1","achievement":"ACH_FAST","name":"Rapide"}"#;
-        let response = call(&bridge, body, bridge.token());
+        let response = call(&bridge, body, &bridge.token_for("quark-1"));
         assert!(response.starts_with("HTTP/1.1 200"), "{response}");
         assert_eq!(
             rx.recv_timeout(Duration::from_secs(2)).unwrap().unlock.key,
@@ -446,7 +488,7 @@ mod tests {
         let locked = call(
             &bridge,
             r#"{"game":"quark-1","achievement":"A","unlocked":false}"#,
-            bridge.token(),
+            &bridge.token_for("quark-1"),
         );
         assert!(locked.starts_with("HTTP/1.1 400"), "{locked}");
         let empty = call(&bridge, r#"{"game":"","achievement":""}"#, bridge.token());
@@ -463,5 +505,80 @@ mod tests {
         assert_ne!(first.token(), second.token());
         assert_ne!(first.url(), second.url());
         assert!(first.url().starts_with("http://127.0.0.1:"));
+        assert_ne!(first.token_for("jeu-a"), second.token_for("jeu-a"));
+        assert_ne!(first.token_for("jeu-a"), first.token_for("jeu-b"));
+    }
+
+    #[test]
+    fn un_jeton_de_jeu_ne_debloque_que_son_jeu() {
+        let (tx, rx) = channel();
+        let bridge = start(tx, || {}).unwrap();
+        let body_a = r#"{"game":"jeu-a","achievement":"A","name":"A"}"#;
+        let body_b = r#"{"game":"jeu-b","achievement":"B","name":"B"}"#;
+        let token_a = bridge.token_for("jeu-a");
+        // Le jeton du jeu A est refusé pour le jeu B.
+        let refused = call(&bridge, body_b, &token_a);
+        assert!(refused.starts_with("HTTP/1.1 401"), "{refused}");
+        // Le jeton de session n'ouvre pas l'envoi d'un succès.
+        let refused = call(&bridge, body_a, bridge.token());
+        assert!(refused.starts_with("HTTP/1.1 401"), "{refused}");
+        assert!(rx.try_recv().is_err());
+        // Le jeton du jeu A est accepté pour le jeu A.
+        let accepted = call(&bridge, body_a, &token_a);
+        assert!(accepted.starts_with("HTTP/1.1 200"), "{accepted}");
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(2)).unwrap().game,
+            "jeu-a"
+        );
+        // La vérification de santé reste réservée au jeton de session.
+        let addr = bridge
+            .url()
+            .trim_start_matches("http://")
+            .split('/')
+            .next()
+            .unwrap();
+        let ok = raw_call(
+            &bridge,
+            &format!(
+                "GET /achievements HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer {}\r\n\r\n",
+                bridge.token()
+            ),
+        );
+        assert!(ok.starts_with("HTTP/1.1 200"), "{ok}");
+        let denied = raw_call(
+            &bridge,
+            &format!("GET /achievements HTTP/1.1\r\nHost: {addr}\r\n\r\n"),
+        );
+        assert!(denied.starts_with("HTTP/1.1 401"), "{denied}");
+    }
+
+    #[test]
+    fn un_horodatage_de_succes_hors_bornes_est_remplace_par_l_heure_locale() {
+        let (tx, rx) = channel();
+        let bridge = start(tx, || {}).unwrap();
+        let token = bridge.token_for("jeu-heure");
+        let now = crate::config::now_ts();
+        // Date et instant valides : conservés tels quels.
+        let valid = format!(
+            r#"{{"game":"jeu-heure","achievement":"V","name":"V","at":{}}}"#,
+            now + 10
+        );
+        assert!(call(&bridge, &valid, &token).starts_with("HTTP/1.1 200"));
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(2)).unwrap().unlock.at,
+            now + 10
+        );
+        // Trop loin dans le futur, dans le passé lointain, nul ou négatif :
+        // l'heure du pont est utilisée.
+        for raw in [i64::MAX, now + 100_000, 1, 0, -5] {
+            let body = format!(r#"{{"game":"jeu-heure","achievement":"H","name":"H","at":{raw}}}"#);
+            let response = call(&bridge, &body, &token);
+            assert!(response.starts_with("HTTP/1.1 200"), "{raw} : {response}");
+            let at = rx.recv_timeout(Duration::from_secs(2)).unwrap().unlock.at;
+            assert!(
+                at >= now && at <= now + MAX_UNLOCK_FUTURE_SECS,
+                "{raw} -> {at}"
+            );
+        }
     }
 }

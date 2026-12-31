@@ -576,7 +576,7 @@ fn draw_split(ui: &mut Ui, app: &mut App, area: Rect) {
     // Liste groupée / virtualisée.
     let list_area = Rect::new(side.x, list_y, side.w, (footer.y - list_y).max(60.0));
     app.lib_list_viewport = list_area.h;
-    let entries = app.library_entries();
+    let entries = app.library_entries_rc();
     let list_blocked = app.lib_filter_open || app.lib_picker.is_some();
     if list_blocked {
         ui.set_interactive(false);
@@ -610,7 +610,7 @@ fn draw_split(ui: &mut Ui, app: &mut App, area: Rect) {
             offsets.reserve(entries.len() + 1);
             offsets.push(0.0);
             let mut acc = 0.0_f32;
-            for entry in &entries {
+            for entry in entries.iter() {
                 acc += match entry {
                     LibEntry::Group { .. } => GROUP_H,
                     LibEntry::Row { .. } => row_h,

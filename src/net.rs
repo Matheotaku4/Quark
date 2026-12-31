@@ -5,9 +5,10 @@
 //! défaillant peut remplir la mémoire. Ces aides imposent la limite pendant la
 //! lecture, puis refusent tout dépassement.
 
+use std::collections::HashMap;
 use std::io::Read;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 /// Résolveur DNS qui refuse toute adresse locale, privée ou réservée. La
@@ -74,24 +75,55 @@ pub fn public_redirect_policy(limit: usize) -> reqwest::redirect::Policy {
     })
 }
 
+/// Cache des clients HTTP par processus : `clone()` ne coûte qu'un compteur
+/// de références et le pool de connexions TLS est partagé par tous les
+/// appels qui utilisent le même délai et le même agent utilisateur.
+type ClientCache = OnceLock<Mutex<HashMap<(Duration, String), reqwest::blocking::Client>>>;
+
+static PUBLIC_CLIENTS: ClientCache = OnceLock::new();
+static DOWNLOAD_CLIENTS: ClientCache = OnceLock::new();
+
+fn cached_client(
+    cache: &ClientCache,
+    key: (Duration, String),
+    build: impl FnOnce() -> Result<reqwest::blocking::Client, String>,
+) -> Result<reqwest::blocking::Client, String> {
+    let map = cache.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(client) = map
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .get(&key)
+    {
+        return Ok(client.clone());
+    }
+    let client = build()?;
+    map.lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .insert(key, client.clone());
+    Ok(client)
+}
+
 /// Client HTTP pour les ressources publiques : HTTPS public uniquement,
-/// redirections contrôlées et résolution DNS filtrée.
+/// redirections contrôlées et résolution DNS filtrée. Le client est partagé
+/// par processus pour un même couple (délai, agent utilisateur).
 pub fn public_client(
     timeout: Duration,
     user_agent: &str,
 ) -> Result<reqwest::blocking::Client, String> {
-    let build = |policy| {
-        reqwest::blocking::Client::builder()
-            .user_agent(user_agent)
-            .timeout(timeout)
-            .dns_resolver(Arc::new(PublicResolver))
-            .redirect(policy)
-            .build()
-            .map_err(|_| "initialisation du client HTTP public impossible".to_string())
-    };
-    build(public_redirect_policy(5)).or_else(|_| {
-        // Repli fermé : jamais de client sans contrôle des redirections.
-        build(reqwest::redirect::Policy::none())
+    cached_client(&PUBLIC_CLIENTS, (timeout, user_agent.to_string()), || {
+        let build = |policy| {
+            reqwest::blocking::Client::builder()
+                .user_agent(user_agent)
+                .timeout(timeout)
+                .dns_resolver(Arc::new(PublicResolver))
+                .redirect(policy)
+                .build()
+                .map_err(|_| "initialisation du client HTTP public impossible".to_string())
+        };
+        build(public_redirect_policy(5)).or_else(|_| {
+            // Repli fermé : jamais de client sans contrôle des redirections.
+            build(reqwest::redirect::Policy::none())
+        })
     })
 }
 
@@ -124,17 +156,25 @@ fn download_builder(user_agent: &str) -> reqwest::blocking::ClientBuilder {
 /// résolution DNS publique et mêmes redirections contrôlées que
 /// `public_client`.
 pub fn download_client(user_agent: &str) -> Result<reqwest::blocking::Client, String> {
-    let build = |policy| {
-        download_builder(user_agent)
-            .dns_resolver(Arc::new(PublicResolver))
-            .redirect(policy)
-            .build()
-            .map_err(|_| "initialisation du client de téléchargement impossible".to_string())
-    };
-    build(public_redirect_policy(5)).or_else(|_| {
-        // Repli fermé : jamais de client sans contrôle des redirections.
-        build(reqwest::redirect::Policy::none())
-    })
+    cached_client(
+        &DOWNLOAD_CLIENTS,
+        (DOWNLOAD_IDLE_TIMEOUT, user_agent.to_string()),
+        || {
+            let build = |policy| {
+                download_builder(user_agent)
+                    .dns_resolver(Arc::new(PublicResolver))
+                    .redirect(policy)
+                    .build()
+                    .map_err(|_| {
+                        "initialisation du client de téléchargement impossible".to_string()
+                    })
+            };
+            build(public_redirect_policy(5)).or_else(|_| {
+                // Repli fermé : jamais de client sans contrôle des redirections.
+                build(reqwest::redirect::Policy::none())
+            })
+        },
+    )
 }
 
 pub const MAX_JSON: u64 = 4 * 1024 * 1024;
@@ -518,6 +558,45 @@ mod tests {
             "le délai d'inactivité doit couper avant la fin du serveur"
         );
         let _ = server.join();
+    }
+
+    #[test]
+    fn les_clients_publics_et_de_telechargement_sont_partages() {
+        let agent = format!("Quark-test-partage-{}", crate::config::new_id());
+        let timeout = Duration::from_secs(17);
+        let first = public_client(timeout, &agent).unwrap();
+        let second = public_client(timeout, &agent).unwrap();
+        let map = PUBLIC_CLIENTS.get().unwrap().lock().unwrap();
+        assert_eq!(
+            map.keys().filter(|(_, name)| name == &agent).count(),
+            1,
+            "un seul client public en cache par couple (délai, agent)"
+        );
+        drop(map);
+        // Les deux clones restent utilisables.
+        let _ = (&first, &second);
+
+        let download_agent = format!("Quark-test-telechargement-{}", crate::config::new_id());
+        let first = download_client(&download_agent).unwrap();
+        let second = download_client(&download_agent).unwrap();
+        let map = DOWNLOAD_CLIENTS.get().unwrap().lock().unwrap();
+        assert_eq!(
+            map.keys()
+                .filter(|(_, name)| name == &download_agent)
+                .count(),
+            1,
+            "un seul client de téléchargement en cache par agent"
+        );
+        drop(map);
+        let _ = (&first, &second);
+        // Un délai différent garde un client distinct.
+        let _other = public_client(Duration::from_secs(18), &agent).unwrap();
+        let map = PUBLIC_CLIENTS.get().unwrap().lock().unwrap();
+        assert_eq!(
+            map.keys().filter(|(_, name)| name == &agent).count(),
+            2,
+            "un délai différent ne partage pas le même client"
+        );
     }
 
     #[test]

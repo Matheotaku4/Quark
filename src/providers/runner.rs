@@ -13,6 +13,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 const MAX_STREAM_BYTES: u64 = 4 * 1024 * 1024;
+/// Ligne ajoutée au journal lorsqu'un flux dépasse le plafond : le processus a
+/// réussi (son code de sortie fait foi), seul le journal est tronqué.
+const TRUNCATION_NOTICE: &str = "\n[sortie tronquée : plafond de 4 Mio atteint]\n";
 
 #[derive(Debug, Clone)]
 pub struct ProviderCommand {
@@ -40,7 +43,9 @@ pub fn failure_hint(output: &CommandOutput) -> String {
         .lines()
         .chain(output.stdout.lines())
         .map(str::trim)
-        .filter(|line| !line.is_empty() && !line.contains('@'))
+        .filter(|line| {
+            !line.is_empty() && !line.contains('@') && !line.starts_with("[sortie tronquée :")
+        })
         .collect();
     // gogdl imprime ses tailles et sa progression sur stdout, parfois APRÈS
     // l'erreur réelle à cause du buffering. La dernière ligne n'est donc pas
@@ -432,19 +437,25 @@ fn run_inner(
     let remaining = timeout
         .saturating_sub(started.elapsed())
         .max(Duration::from_millis(1));
-    let stdout = stdout_rx
+    let (stdout, stdout_truncated) = stdout_rx
         .recv_timeout(remaining)
         .map_err(|_| "lecture de stdout fournisseur dépassant le délai autorisé".to_string())?
-        .map_err(|_| "sortie stdout fournisseur trop volumineuse ou illisible".to_string())?;
+        .map_err(|_| "sortie stdout fournisseur illisible".to_string())?;
     let remaining = timeout
         .saturating_sub(started.elapsed())
         .max(Duration::from_millis(1));
-    let stderr = stderr_rx
+    let (stderr, stderr_truncated) = stderr_rx
         .recv_timeout(remaining)
         .map_err(|_| "lecture de stderr fournisseur dépassant le délai autorisé".to_string())?
-        .map_err(|_| "sortie stderr fournisseur trop volumineuse ou illisible".to_string())?;
-    let stdout = String::from_utf8_lossy(&stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&stderr).into_owned();
+        .map_err(|_| "sortie stderr fournisseur illisible".to_string())?;
+    let mut stdout = String::from_utf8_lossy(&stdout).into_owned();
+    let mut stderr = String::from_utf8_lossy(&stderr).into_owned();
+    if stdout_truncated {
+        stdout.push_str(TRUNCATION_NOTICE);
+    }
+    if stderr_truncated {
+        stderr.push_str(TRUNCATION_NOTICE);
+    }
     Ok(CommandOutput {
         stdout: if command.discard_output {
             String::new()
@@ -462,14 +473,15 @@ fn run_inner(
 
 /// Lit un flux en découpant sur `\n` et `\r` (les barres de progression des
 /// outils réécrivent la même ligne), en conservant la sortie brute pour les
-/// erreurs. Le dépassement du plafond est signalé comme avant ; l'avancement,
-/// lui, continue d'être lu jusqu'à la fin du processus.
+/// erreurs. Au-delà du plafond, le journal est tronqué (drapeau `true`) sans
+/// transformer un succès en échec ; l'avancement continue d'être lu jusqu'à la
+/// fin du processus.
 fn read_stream(
     reader: &mut impl Read,
     progress: Option<&Arc<Mutex<InstallProgress>>>,
-) -> std::io::Result<Vec<u8>> {
+) -> std::io::Result<(Vec<u8>, bool)> {
     let mut bytes = Vec::new();
-    let mut too_large = false;
+    let mut truncated = false;
     let mut line: Vec<u8> = Vec::new();
     let mut chunk = [0u8; 8192];
     loop {
@@ -478,10 +490,13 @@ fn read_stream(
             break;
         }
         if bytes.len() as u64 >= MAX_STREAM_BYTES {
-            too_large = true;
+            truncated = true;
         } else {
             let room = MAX_STREAM_BYTES as usize - bytes.len();
             bytes.extend_from_slice(&chunk[..read.min(room)]);
+            if read > room {
+                truncated = true;
+            }
         }
         for byte in &chunk[..read] {
             if *byte == b'\n' || *byte == b'\r' {
@@ -507,10 +522,7 @@ fn read_stream(
             apply_progress(&mut state, &text);
         }
     }
-    if too_large {
-        return Err(std::io::Error::other("sortie fournisseur trop volumineuse"));
-    }
-    Ok(bytes)
+    Ok((bytes, truncated))
 }
 
 #[cfg(test)]
@@ -613,6 +625,38 @@ mod tests {
         assert!(
             started.elapsed() < Duration::from_secs(2),
             "le descendant a retenu les tubes trop longtemps"
+        );
+    }
+
+    #[test]
+    fn un_depassement_du_plafond_tronque_le_journal_sans_faire_echouer_la_commande() {
+        let command = cmd(&[
+            "-c",
+            "yes x | head -c 5000000; yes y | head -c 5000000 >&2; exit 0",
+        ]);
+        let output = run(command, Duration::from_secs(10), None).unwrap();
+        assert_eq!(
+            output.exit_code,
+            Some(0),
+            "le code de sortie reste celui du succès"
+        );
+        assert!(
+            output.stdout.len() as u64 <= MAX_STREAM_BYTES + TRUNCATION_NOTICE.len() as u64,
+            "stdout contient {} octets",
+            output.stdout.len()
+        );
+        assert!(
+            output.stderr.len() as u64 <= MAX_STREAM_BYTES + TRUNCATION_NOTICE.len() as u64,
+            "stderr contient {} octets",
+            output.stderr.len()
+        );
+        assert!(
+            output.stdout.contains("sortie tronquée"),
+            "stdout sans avis"
+        );
+        assert!(
+            output.stderr.contains("sortie tronquée"),
+            "stderr sans avis"
         );
     }
 

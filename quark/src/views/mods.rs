@@ -195,6 +195,56 @@ pub fn draw(ui: &mut Ui, app: &mut App, _game: &Game, area: Rect) {
     }
 }
 
+/// Indices des mods qui correspondent à la recherche, mémorisés par contenu
+/// (recherche + champs des mods). Le calcul ne fait des minuscules qu'une fois
+/// par contenu ; les images suivantes ne paient qu'une empreinte.
+fn mods_filter_indices(items: &[ModItem], needle: &str) -> Vec<usize> {
+    use std::cell::RefCell;
+    use std::hash::{Hash as _, Hasher as _};
+    thread_local! {
+        static CACHE: RefCell<Option<(u64, Vec<usize>)>> = const { RefCell::new(None) };
+    }
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    needle.hash(&mut hasher);
+    items.len().hash(&mut hasher);
+    for item in items {
+        item.name.hash(&mut hasher);
+        item.author.hash(&mut hasher);
+        item.summary.hash(&mut hasher);
+        item.source_label.hash(&mut hasher);
+    }
+    let signature = hasher.finish();
+    let cached = CACHE.with(|cache| {
+        cache
+            .borrow()
+            .as_ref()
+            .filter(|(cached, _)| *cached == signature)
+            .map(|(_, indices)| indices.clone())
+    });
+    if let Some(indices) = cached {
+        return indices;
+    }
+    let indices: Vec<usize> = if needle.is_empty() {
+        (0..items.len()).collect()
+    } else {
+        items
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| {
+                item.name.to_lowercase().contains(needle)
+                    || item.author.to_lowercase().contains(needle)
+                    || item.summary.to_lowercase().contains(needle)
+                    || item.source_label.to_lowercase().contains(needle)
+            })
+            .map(|(index, _)| index)
+            .collect()
+    };
+    CACHE.with(|cache| {
+        *cache.borrow_mut() = Some((signature, indices.clone()));
+    });
+    indices
+}
+
 fn draw_report(ui: &mut Ui, app: &mut App, report: &Report, area: Rect, busy: Option<String>) {
     let theme = ui.theme.clone();
     let (query, page) = app
@@ -211,17 +261,13 @@ fn draw_report(ui: &mut Ui, app: &mut App, report: &Report, area: Rect, busy: Op
     let width = area.w - 10.0;
 
     let needle = query.trim().to_lowercase();
-    let filtered: Vec<&ModItem> = report
-        .items
-        .iter()
-        .filter(|item| {
-            needle.is_empty()
-                || item.name.to_lowercase().contains(&needle)
-                || item.author.to_lowercase().contains(&needle)
-                || item.summary.to_lowercase().contains(&needle)
-                || item.source_label.to_lowercase().contains(&needle)
-        })
-        .collect();
+    // Filtre mémorisé : les champs des mods ne sont mis en minuscules qu'une
+    // fois par contenu (le rapport est recopié à chaque image), pas à chaque
+    // image ni à chaque frappe identique.
+    let filtered: Vec<&ModItem> = {
+        let indices = mods_filter_indices(&report.items, &needle);
+        indices.iter().map(|&index| &report.items[index]).collect()
+    };
     let pages = filtered.len().div_ceil(PAGE_SIZE).max(1);
     let page = page.min(pages - 1);
     if let Some(detail) = app.detail.as_mut()
@@ -319,6 +365,10 @@ fn draw_report(ui: &mut Ui, app: &mut App, report: &Report, area: Rect, busy: Op
     } else {
         for (index, installed) in report.installed.iter().enumerate() {
             let rect = Rect::new(x, y, width, 60.0);
+            if rect.y + 60.0 < area.y || rect.y > area.bottom() {
+                y += 68.0;
+                continue;
+            }
             ui.canvas.fill_round_rect(rect, 11.0, theme.panel);
             ui.canvas
                 .stroke_round_rect(rect.inset(0.5), 11.0, 1.0, theme.border);
@@ -585,6 +635,10 @@ fn draw_report(ui: &mut Ui, app: &mut App, report: &Report, area: Rect, busy: Op
     } else {
         for (index, item) in page_items.iter().enumerate() {
             let rect = Rect::new(x, y, width, 82.0);
+            if rect.y + 82.0 < area.y || rect.y > area.bottom() {
+                y += 90.0;
+                continue;
+            }
             ui.canvas.fill_round_rect(rect, 12.0, theme.panel);
             ui.canvas
                 .stroke_round_rect(rect.inset(0.5), 12.0, 1.0, theme.border);
@@ -771,7 +825,8 @@ fn grouped(value: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::grouped;
+    use super::{grouped, mods_filter_indices};
+    use quark::mods::ModItem;
 
     #[test]
     fn les_milliers_sont_separes_par_une_espace() {
@@ -780,5 +835,32 @@ mod tests {
         assert_eq!(grouped(1_000), "1 000");
         assert_eq!(grouped(184_320), "184 320");
         assert_eq!(grouped(1_234_567), "1 234 567");
+    }
+
+    #[test]
+    fn le_filtre_des_mods_garde_l_ordre_et_ne_melange_pas_les_recherches() {
+        let items = vec![
+            ModItem {
+                name: "Météo Réaliste".into(),
+                author: "Alice".into(),
+                ..Default::default()
+            },
+            ModItem {
+                name: "Skyrim Patch".into(),
+                summary: "Corrige Météo".into(),
+                ..Default::default()
+            },
+            ModItem {
+                name: "Autre".into(),
+                source_label: "Nexus".into(),
+                ..Default::default()
+            },
+        ];
+        assert_eq!(mods_filter_indices(&items, "météo"), vec![0, 1]);
+        assert_eq!(mods_filter_indices(&items, "nexus"), vec![2]);
+        assert_eq!(mods_filter_indices(&items, ""), vec![0, 1, 2]);
+        // Le cache ne mélange pas deux recherches différentes.
+        assert_eq!(mods_filter_indices(&items, "skyrim"), vec![1]);
+        assert_eq!(mods_filter_indices(&items, "météo"), vec![0, 1]);
     }
 }

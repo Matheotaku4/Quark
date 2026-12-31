@@ -33,7 +33,7 @@ jobs:
       - name: Visuels Steam de démonstration
         run: ./tools/fetch-demo-art.sh artifacts/steam || echo "::warning::Visuels Steam indisponibles, captures procédurales."
 
-      - name: Captures des écrans
+      - name: Captures des écrans et assertions minimales
         run: ./tools/visual-captures.sh quark/target/release/quark artifacts/ui-shots
 
       - name: Captures

@@ -160,7 +160,7 @@ jobs:
           Architecture: $(dpkg --print-architecture)
           Installed-Size: $(du -sk "$deb/usr" | cut -f1)
           Depends: libc6 (>= 2.34), libgcc-s1
-          Recommends: libxkbcommon0, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-libav, wl-clipboard, xclip, wine, gamemode, mangohud, pulseaudio-utils
+          Recommends: libxkbcommon0, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-libav, wl-clipboard, xclip, wine, gamemode, mangohud, pulseaudio-utils, libnotify-bin
           Suggests: winetricks, umu-launcher, ludusavi, gamescope, kdialog, zenity, btrfs-progs
           Maintainer: Matheotaku4 <matheobeucler1@gmail.com>
           Homepage: https://github.com/Matheotaku4/Quark
@@ -201,6 +201,24 @@ jobs:
           cat /tmp/quark-appimage-version.txt
           grep -qx "Quark $version" /tmp/quark-appimage-version.txt
           sha256sum "quark-$version-linux-x86_64.AppImage" > "quark-$version-linux-x86_64.AppImage.sha256"
+
+      - name: Recette AUR vérifiée sur l'archive construite
+        run: |
+          set -euo pipefail
+          version="${{ steps.version.outputs.value }}"
+          tar_sha="$(sha256sum "quark-$version-linux-x86_64.tar.gz" | cut -d' ' -f1)"
+          lic_sha="$(sha256sum LICENSE | cut -d' ' -f1)"
+          mapfile -t sums < <(sed -n '/^sha256sums=(/,/^)/p' packaging/aur/quark-bin/PKGBUILD | sed -n "s/^[[:space:]]*'\([^']*\)'.*$/\1/p")
+          if [[ "${#sums[@]}" -ne 2 || "${sums[1]}" != "$lic_sha" ]]; then
+            echo "::error::Somme AUR de LICENSE absente ou différente du fichier publié."
+            exit 1
+          fi
+          if [[ "${sums[0]}" == "SKIP" ]]; then
+            echo "::warning title=Somme AUR de l'archive::SKIP dans le tag ; reporter la somme $tar_sha sur main avec tools/update-aur-checksums.sh $version."
+          elif [[ "${sums[0]}" != "$tar_sha" ]]; then
+            echo "::error::Somme AUR de l'archive (${{sums[0]}}) différente de l'archive construite ($tar_sha)."
+            exit 1
+          fi
 
       - name: Flatpak
         run: |

@@ -644,11 +644,17 @@ pub fn start_with_wrap(
     // Identité du chef de groupe : lue tout de suite, avant que le PID puisse
     // être réutilisé après la mort du processus.
     let wrapper_start = crate::process::start_time(pid);
-    let game_pid = wrap
+    // Le PID du jeu vient d'un fichier écrit par le wrapper : il n'est adopté
+    // que s'il désigne un processus né de cette session (session `setsid`
+    // dédiée, démarrage après le wrapper). Un fichier périmé ou modifié ne
+    // doit jamais faire viser un processus étranger à l'arrêt.
+    let (game_pid, game_start) = match wrap
         .as_ref()
         .and_then(|spec| wait_for_pid(&spec.pid_file, Duration::from_secs(2)))
-        .or(Some(pid));
-    let game_start = game_pid.and_then(crate::process::start_time);
+    {
+        Some(candidate) => verified_game_process(candidate, pid, wrapper_start),
+        None => (Some(pid), wrapper_start),
+    };
     let started_ts = config::now_ts();
     // Marqueur de session active : il survit à un arrêt brutal de Quark et
     // permet de créditer le temps de jeu au démarrage suivant.
@@ -712,6 +718,35 @@ fn wait_for_pid(path: &Path, timeout: Duration) -> Option<i32> {
         }
         std::thread::sleep(Duration::from_millis(50));
     }
+}
+
+/// Adopte le PID lu dans le fichier du wrapper seulement si son identité est
+/// vérifiée indépendamment : processus vivant, différent de Quark et du
+/// wrapper, chef de sa propre session (`setsid` du wrapper) et démarré après
+/// le wrapper. Sinon, seul le wrapper est visé.
+fn verified_game_process(
+    candidate: i32,
+    wrapper_pid: i32,
+    wrapper_start: Option<u64>,
+) -> (Option<i32>, Option<u64>) {
+    let fallback = (Some(wrapper_pid), wrapper_start);
+    if candidate <= 1 || candidate == wrapper_pid || candidate == std::process::id() as i32 {
+        return fallback;
+    }
+    let Some(wrapper_start) = wrapper_start else {
+        return fallback;
+    };
+    let Some(info) = crate::process::proc_info(candidate) else {
+        return fallback;
+    };
+    if info.state == 'Z'
+        || info.start_time < wrapper_start
+        || info.session != candidate
+        || info.pgrp != candidate
+    {
+        return fallback;
+    }
+    (Some(candidate), Some(info.start_time))
 }
 
 /// Groupe à viser pour arrêter la session. Le groupe du jeu n'est visé que si
@@ -1440,6 +1475,83 @@ mod tests {
         let _ = child.kill();
         let _ = child.wait();
         assert!(!active.process_alive());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn un_pid_de_fichier_etranger_a_la_session_est_ignore() {
+        use std::os::unix::process::CommandExt as _;
+        let mut old = Command::new("sleep")
+            .arg("30")
+            .stdin(Stdio::null())
+            .spawn()
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(40));
+        let mut wrapper = Command::new("sleep")
+            .arg("30")
+            .stdin(Stdio::null())
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let wrapper_pid = wrapper.id() as i32;
+        let wrapper_start = crate::process::start_time(wrapper_pid);
+        // PID d'un processus antérieur (fichier périmé ou modifié) : refusé,
+        // repli sur le wrapper seulement.
+        assert_eq!(
+            verified_game_process(old.id() as i32, wrapper_pid, wrapper_start),
+            (Some(wrapper_pid), wrapper_start)
+        );
+        // PID de Quark lui-même : refusé.
+        assert_eq!(
+            verified_game_process(std::process::id() as i32, wrapper_pid, wrapper_start),
+            (Some(wrapper_pid), wrapper_start)
+        );
+        // Processus né après le wrapper mais hors session dédiée : refusé.
+        let mut plain = Command::new("sleep")
+            .arg("30")
+            .stdin(Stdio::null())
+            .spawn()
+            .unwrap();
+        assert_eq!(
+            verified_game_process(plain.id() as i32, wrapper_pid, wrapper_start),
+            (Some(wrapper_pid), wrapper_start)
+        );
+        // Jeu réel du wrapper : `setsid` puis exec, PID écrit dans le fichier.
+        let mut command = Command::new("sleep");
+        command.arg("30").stdin(Stdio::null());
+        unsafe {
+            command.pre_exec(|| {
+                libc::setsid();
+                Ok(())
+            });
+        }
+        let mut game = command.spawn().unwrap();
+        let game_pid = game.id() as i32;
+        let game_start = crate::process::start_time(game_pid);
+        assert_eq!(
+            verified_game_process(game_pid, wrapper_pid, wrapper_start),
+            (Some(game_pid), game_start)
+        );
+        // Même chemin avec le fichier PID lu sur le disque.
+        let dir = std::env::temp_dir().join(format!(
+            "quark-pid-{}-{}",
+            std::process::id(),
+            config::new_id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("game.pid");
+        std::fs::write(&file, (old.id() as i32).to_string()).unwrap();
+        let read = wait_for_pid(&file, Duration::from_millis(100));
+        assert_eq!(read, Some(old.id() as i32));
+        assert_eq!(
+            verified_game_process(read.unwrap(), wrapper_pid, wrapper_start),
+            (Some(wrapper_pid), wrapper_start)
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        for process in [&mut old, &mut wrapper, &mut plain, &mut game] {
+            let _ = process.kill();
+            let _ = process.wait();
+        }
     }
 
     #[test]

@@ -1,9 +1,11 @@
 # Audit du code `unsafe`
 
-Inventaire au 29 décembre 2026 (Quark 4.0.0). Chaque bloc est justifié par une
+Inventaire au 31 décembre 2026 (Quark 4.3.6). Chaque bloc est justifié par une
 opération système bornée ; aucun ne déréférence un pointeur fourni par le
 réseau ou par un fichier. Périmètre : crate cœur `quark-core` (`src/`) et
-application native `quark` (`quark/src/`).
+application native `quark` (`quark/src/`). Les fichiers sont relus par
+`grep -rn unsafe src quark/src` ; les seuls faux positifs sont des noms de
+variables de test (`unsafe_art` dans `src/steam_store.rs`).
 
 ## Crate cœur
 
@@ -40,6 +42,13 @@ Un `libc::statvfs` zéro-initialisé est rempli par `statvfs`. Le chemin est un
 `CString` construit sans octet nul. Le code vérifie le retour avant de lire
 `f_bavail` et `f_frsize`.
 
+### `src/sysdeps.rs` — détection `dlopen`
+
+`dlopen_available` convertit le nom de bibliothèque en `CString` (échec propre
+si NUL), appelle `libc::dlopen(RTLD_LAZY | RTLD_LOCAL)`, puis referme aussitôt
+le handle non nul par `libc::dlclose`. `dlopen` ne garde pas le pointeur après
+l'appel ; la détection n'a aucun effet de bord.
+
 ### `src/winetricks.rs` — `kill_group`
 
 Winetricks est lancé avec `process_group(0)` et un délai de dix minutes. À
@@ -67,10 +76,12 @@ tampons partagés Wayland, tube interne, collage/glisser-déposer et IME),
 `quark/src/x11.rs` (mémoire partagée MIT-SHM), `quark/src/gfx.rs`
 (accélération AVX2), `quark/src/media.rs` (GStreamer chargé par `dlopen`),
 `quark/src/gamepad.rs` (ioctls evdev), `quark/src/backend.rs` (`poll` sur un
-périphérique evdev), `quark/src/bench.rs` (`getrusage`) et
-`quark/src/images.rs` (`malloc_trim`). `keys.rs`, `shots.rs`, `window.rs`,
-`native_dialog.rs`, `theme.rs`, `text.rs`, `ui.rs` et les vues n'en contiennent
-pas.
+périphérique evdev), `quark/src/bench.rs` (`getrusage`),
+`quark/src/images.rs` (`malloc_trim`), `quark/src/views/bigpicture.rs` et
+`quark/src/views/game_settings.rs` (`localtime_r` pour les horloges et
+horodatages). `keys.rs`, `shots.rs`, `window.rs`, `native_dialog.rs`,
+`theme.rs`, `text.rs`, `ui.rs`, `notify.rs`, `autostart.rs` et les autres vues
+n'en contiennent pas.
 
 ### `quark/src/main.rs` — réveil `eventfd`
 
@@ -208,6 +219,16 @@ jour à chaud du débit HLS parcourt les éléments du `GstBin` via
 `u64` dans la propriété `connection-speed` du `hlsdemux` avant de libérer
 l'itérateur et la valeur. Les erreurs de chargement laissent le lecteur dans
 l'état `Failed` sans paniquer.
+
+### `quark/src/views/bigpicture.rs` et `game_settings.rs` — `localtime_r`
+
+`clock_text` (Big Picture) et `timestamp_label` (fiche de jeu) appellent
+`libc::localtime_r` sur une structure `libc::tm` mise à zéro par
+`std::mem::zeroed()`. Ils passent l'adresse d'une variable locale (`now` ou
+`time`) et celle de la structure `tm` du même cadre de pile ; `localtime_r`
+remplit `tm` sans état statique partagé, et `timestamp_label` vérifie le
+pointeur de retour avant de lire les champs. Aucun pointeur ne vient d'un
+fichier ou du réseau.
 
 ### `quark/src/gamepad.rs` — ioctls evdev
 

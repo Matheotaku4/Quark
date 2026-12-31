@@ -11,6 +11,7 @@
 use crate::keys;
 use crate::ui::{Cursor, InputEvent, Key, KeyPress, MouseButton, Ui};
 use crate::views::TOPBAR_H;
+use std::collections::HashMap;
 use std::ffi::{CString, c_char, c_int, c_void};
 use std::fs::File;
 use std::io::{Read, Write};
@@ -54,8 +55,19 @@ const INITIAL_HEIGHT: u16 = 812;
 const WHEEL_NOTCH: f64 = 15.0;
 const EDGE_MARGIN: f32 = 6.0;
 const CURSOR_SIZE: i32 = 24;
-/// Taille maximale d'un texte collé depuis le presse-papiers (1 Mio).
-const MAX_CLIPBOARD_BYTES: usize = 1024 * 1024;
+/// Plafond du presse-papiers, partagé avec X11 (`crate::window`) : au-delà,
+/// le texte est tronqué et l'interface le signale.
+use crate::window::MAX_CLIPBOARD_BYTES;
+/// Plafonds des listes de types MIME reçues du compositeur : un client
+/// hostile ne peut pas faire croître ces listes sans limite.
+const MAX_MIME_TYPES: usize = 32;
+const MAX_MIME_BYTES: usize = 128;
+/// Délai maximal d'un transfert de collage ou de dépôt : une source qui
+/// laisse son tube ouvert sans écrire ne bloque pas la boucle.
+const TRANSFER_TIMEOUT: Duration = Duration::from_secs(5);
+/// Texte environnant transmis à l'IME : le protocole limite le message à
+/// 4000 octets ; seule la fin du champ est envoyée.
+const MAX_SURROUNDING_BYTES: usize = 4000;
 /// Types MIME proposés et demandés pour le presse-papiers, par ordre de
 /// préférence (UTF-8 d'abord, texte brut en repli).
 const CLIPBOARD_MIMES: [&str; 4] = [
@@ -82,6 +94,10 @@ enum PipeRead {
 struct PastePipe {
     file: File,
     data: Vec<u8>,
+    started: Instant,
+    /// Vrai si la source a écrit au-delà du plafond : le texte livré est
+    /// tronqué et l'interface le signale.
+    truncated: bool,
 }
 
 impl PastePipe {
@@ -107,6 +123,8 @@ impl PastePipe {
         Some(Self {
             file: read_file,
             data: Vec::new(),
+            started: Instant::now(),
+            truncated: false,
         })
     }
 
@@ -119,9 +137,18 @@ impl PastePipe {
                 Ok(read) => {
                     let room = MAX_CLIPBOARD_BYTES.saturating_sub(self.data.len());
                     if room == 0 {
+                        self.truncated = true;
                         break;
                     }
+                    if read > room {
+                        self.truncated = true;
+                    }
                     self.data.extend_from_slice(&chunk[..read.min(room)]);
+                    if read > room {
+                        // Plafond atteint : inutile d'attendre la suite, le
+                        // transfert est clos et signalé tronqué.
+                        break;
+                    }
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                     return PipeRead::Pending;
@@ -133,9 +160,40 @@ impl PastePipe {
         PipeRead::Done(std::mem::take(&mut self.data))
     }
 
+    fn expired(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.started) >= TRANSFER_TIMEOUT
+    }
+
+    fn deadline(&self) -> Instant {
+        self.started + TRANSFER_TIMEOUT
+    }
+
     fn fd(&self) -> i32 {
         self.file.as_raw_fd()
     }
+}
+
+/// Ajoute un type MIME à une liste bornée (nombre et taille), sans doublon.
+fn push_mime(list: &mut Vec<String>, mime: String) {
+    if list.len() >= MAX_MIME_TYPES || mime.is_empty() || mime.len() > MAX_MIME_BYTES {
+        return;
+    }
+    if !list.iter().any(|known| known == &mime) {
+        list.push(mime);
+    }
+}
+
+/// Tronque un texte au plafond du presse-papiers sans couper un caractère
+/// UTF-8. Renvoie la tranche gardée et vrai si des octets ont été retirés.
+fn truncate_clipboard_text(text: &str, max: usize) -> (&str, bool) {
+    if text.len() <= max {
+        return (text, false);
+    }
+    let mut end = max;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    (&text[..end], true)
 }
 
 /// Plafond d'écritures de presse-papiers en attente qu'un client n'a pas
@@ -312,6 +370,90 @@ enum PendingEvent {
         before: u32,
         after: u32,
     },
+}
+
+/// Événements IME appliqués atomiquement au `done` : validation, suppression
+/// environnante puis pré-édition. Les trois arrivent avant `done` mais ne
+/// prennent effet qu'ensemble, comme le demande `zwp_text_input_v3`.
+fn ime_done_events(
+    commit: Option<String>,
+    delete: Option<(u32, u32)>,
+    preedit: Option<Option<String>>,
+    preedit_active: &mut bool,
+) -> Vec<PendingEvent> {
+    let mut events = Vec::new();
+    if let Some(text) = commit {
+        events.push(PendingEvent::Input(InputEvent::Text(text)));
+    }
+    if let Some((before, after)) = delete {
+        events.push(PendingEvent::DeleteSurroundingText { before, after });
+    }
+    if let Some(preedit) = preedit {
+        match preedit {
+            Some(text) => {
+                *preedit_active = true;
+                events.push(PendingEvent::Input(InputEvent::Preedit(text)));
+            }
+            None => {
+                if *preedit_active {
+                    *preedit_active = false;
+                    events.push(PendingEvent::Input(InputEvent::Preedit(String::new())));
+                }
+            }
+        }
+    }
+    events
+}
+
+/// Texte environnant et position du curseur (octets) pour
+/// `set_surrounding_text`. Seule la fin du champ (au plus
+/// `MAX_SURROUNDING_BYTES`) est envoyée ; le curseur est placé en fin.
+fn surrounding_text_args(text: Option<&str>) -> Option<(String, i32, i32)> {
+    let text = text?;
+    let mut start = 0usize;
+    if text.len() > MAX_SURROUNDING_BYTES {
+        start = text.len() - MAX_SURROUNDING_BYTES;
+        while start < text.len() && !text.is_char_boundary(start) {
+            start += 1;
+        }
+    }
+    let kept = &text[start..];
+    let cursor = kept.len().min(i32::MAX as usize) as i32;
+    Some((kept.to_string(), cursor, cursor))
+}
+
+/// Informations connues d'une sortie Wayland.
+#[derive(Clone, Copy, Debug, Default)]
+struct OutputInfo {
+    scale: i32,
+    size: Option<(u32, u32)>,
+}
+
+/// Sortie active : la dernière sortie où la surface est entrée, sinon la
+/// plus grande échelle connue (multi-écrans), sinon l'échelle de repli.
+fn active_output_id(entered: &[u32], outputs: &HashMap<u32, OutputInfo>) -> Option<u32> {
+    entered
+        .iter()
+        .rev()
+        .copied()
+        .find(|id| outputs.contains_key(id))
+        .or_else(|| {
+            outputs
+                .iter()
+                .max_by_key(|(_, info)| info.scale)
+                .map(|(id, _)| *id)
+        })
+}
+
+fn active_output_scale(entered: &[u32], outputs: &HashMap<u32, OutputInfo>, fallback: i32) -> i32 {
+    active_output_id(entered, outputs)
+        .and_then(|id| outputs.get(&id))
+        .map(|info| info.scale.clamp(1, 4))
+        .unwrap_or(fallback.clamp(1, 4))
+}
+
+fn active_output_size(entered: &[u32], outputs: &HashMap<u32, OutputInfo>) -> Option<(u32, u32)> {
+    active_output_id(entered, outputs).and_then(|id| outputs.get(&id)?.size)
 }
 
 /// Traduit les événements en attente en entrées d'interface, dans l'ordre.
@@ -708,10 +850,11 @@ struct WlState {
     frame_done: bool,
     /// Horodatage (ms, horloge du compositeur) du dernier callback d'image.
     frame_done_time: u32,
-    /// Sortie principale (gardée en vie pour recevoir ses modes) et résolution
-    /// physique de son mode courant.
-    output: Option<wl_output::WlOutput>,
-    output_size: Option<(u32, u32)>,
+    /// Sorties Wayland liées (plusieurs écrans), informations par sortie et
+    /// sorties où la surface est entrée (la dernière est la sortie active).
+    outputs: Vec<wl_output::WlOutput>,
+    output_info: HashMap<u32, OutputInfo>,
+    entered_outputs: Vec<u32>,
     /* clavier */
     xkb: Option<Xkb>,
     mods_depressed: u32,
@@ -762,11 +905,11 @@ struct WlState {
     clipboard_mimes: Vec<String>,
     /// Nombre d'offres de sélection reçues du compositeur (rapport de fumée).
     clipboard_offers: u32,
+    /// Dernier transfert de presse-papiers tronqué au plafond.
+    clipboard_truncated: bool,
     /// Dernier serial d'entrée (clavier/souris), requis par set_selection.
     last_serial: u32,
     /* échelle d'affichage */
-    /// Échelle entière de la sortie (`wl_output.scale`), 1 par défaut.
-    output_scale: i32,
     /// Échelle fractionnaire préférée en 1/120 (`wp_fractional_scale_v1`).
     preferred_scale: Option<u32>,
     /// Vrai si `wp_viewporter` est offert : condition pour utiliser l'échelle
@@ -782,6 +925,12 @@ struct WlState {
     ime_dirty: bool,
     /// Vrai si une pré-édition IME non vide est affichée.
     preedit_active: bool,
+    /// Transaction IME en cours (appliquée seulement au `done`).
+    ime_commit: Option<String>,
+    ime_delete: Option<(u32, u32)>,
+    ime_preedit: Option<Option<String>>,
+    /// Dernier texte environnant envoyé au compositeur.
+    ime_surrounding: Option<String>,
     /* glisser-déposer de fichiers */
     dnd_offer: Option<wl_data_offer::WlDataOffer>,
     dnd_mimes: Vec<String>,
@@ -791,6 +940,27 @@ struct WlState {
 impl WlState {
     fn push_event(&mut self, event: InputEvent) {
         self.pending_events.push(PendingEvent::Input(event));
+    }
+
+    /// Applique la transaction IME reçue avant `done`.
+    fn flush_ime_done(&mut self) {
+        let events = ime_done_events(
+            self.ime_commit.take(),
+            self.ime_delete.take(),
+            self.ime_preedit.take(),
+            &mut self.preedit_active,
+        );
+        self.pending_events.extend(events);
+    }
+
+    /// Échelle entière de la sortie active (multi-écrans).
+    fn current_output_scale(&self) -> i32 {
+        active_output_scale(&self.entered_outputs, &self.output_info, 1)
+    }
+
+    /// Résolution du mode courant de la sortie active.
+    fn current_output_size(&self) -> Option<(u32, u32)> {
+        active_output_size(&self.entered_outputs, &self.output_info)
     }
 
     fn new() -> Self {
@@ -807,8 +977,9 @@ impl WlState {
             released: Vec::new(),
             frame_done: false,
             frame_done_time: 0,
-            output: None,
-            output_size: None,
+            outputs: Vec::new(),
+            output_info: HashMap::new(),
+            entered_outputs: Vec::new(),
             xkb: None,
             mods_depressed: 0,
             repeat_rate: 0,
@@ -847,8 +1018,8 @@ impl WlState {
             clipboard_offer: None,
             clipboard_mimes: Vec::new(),
             clipboard_offers: 0,
+            clipboard_truncated: false,
             last_serial: 0,
-            output_scale: 1,
             preferred_scale: None,
             viewporter_available: false,
             text_input: None,
@@ -857,6 +1028,10 @@ impl WlState {
             ime_rect: None,
             ime_dirty: false,
             preedit_active: false,
+            ime_commit: None,
+            ime_delete: None,
+            ime_preedit: None,
+            ime_surrounding: None,
             dnd_offer: None,
             dnd_mimes: Vec::new(),
             dnd_pipe: None,
@@ -1139,7 +1314,31 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for WlState {
 delegate_noop!(WlState: ignore wl_compositor::WlCompositor);
 delegate_noop!(WlState: ignore wl_shm::WlShm);
 delegate_noop!(WlState: ignore wl_shm_pool::WlShmPool);
-delegate_noop!(WlState: ignore wl_surface::WlSurface);
+impl Dispatch<wl_surface::WlSurface, ()> for WlState {
+    fn event(
+        state: &mut Self,
+        _surface: &wl_surface::WlSurface,
+        event: wl_surface::Event,
+        _data: &(),
+        _conn: &Connection,
+        _qh: &QueueHandle<Self>,
+    ) {
+        // Multi-écrans : la dernière sortie entrée porte l'échelle et le mode
+        // courants ; sa sortie retire l'écran quitté de la liste active.
+        match event {
+            wl_surface::Event::Enter { output } => {
+                let key = output.id().protocol_id();
+                state.entered_outputs.retain(|known| *known != key);
+                state.entered_outputs.push(key);
+            }
+            wl_surface::Event::Leave { output } => {
+                let key = output.id().protocol_id();
+                state.entered_outputs.retain(|known| *known != key);
+            }
+            _ => {}
+        }
+    }
+}
 
 impl Dispatch<wl_callback::WlCallback, ()> for WlState {
     fn event(
@@ -1189,12 +1388,18 @@ impl Dispatch<zwp_text_input_v3::ZwpTextInputV3, ()> for WlState {
         _conn: &Connection,
         _qh: &QueueHandle<Self>,
     ) {
+        // Protocole text-input v3 : `commit_string`, `delete_surrounding_text`
+        // et `preedit_string` sont double-bufferisés et ne prennent effet
+        // qu'ensemble au `done`. Les événements sont donc mis en attente ici et
+        // appliqués atomiquement dans `flush_ime_done`. `cursor_begin` et
+        // `cursor_end` ne sont toujours pas transmis : l'interface affiche la
+        // pré-édition après le curseur du champ (limite connue).
         match event {
             zwp_text_input_v3::Event::CommitString { text } => {
                 if let Some(text) = text
                     && !text.is_empty()
                 {
-                    state.push_event(InputEvent::Text(text));
+                    state.ime_commit = Some(text);
                 }
             }
             zwp_text_input_v3::Event::DeleteSurroundingText {
@@ -1203,32 +1408,17 @@ impl Dispatch<zwp_text_input_v3::ZwpTextInputV3, ()> for WlState {
             } => {
                 // Les longueurs du protocole sont en octets : la conversion en
                 // caractères se fait au `pump`, avec le texte du champ focalisé.
-                state
-                    .pending_events
-                    .push(PendingEvent::DeleteSurroundingText {
-                        before: before_length,
-                        after: after_length,
-                    });
+                // Plusieurs suppressions d'une même transaction s'additionnent.
+                let (before, after) = state.ime_delete.unwrap_or((0, 0));
+                state.ime_delete = Some((
+                    before.saturating_add(before_length),
+                    after.saturating_add(after_length),
+                ));
             }
             zwp_text_input_v3::Event::PreeditString { text, .. } => {
-                // Texte en cours de composition : affiché souligné dans le
-                // champ actif ; le texte validé arrive par `commit_string`.
-                // `cursor_begin`/`cursor_end` (curseur de composition dans la
-                // pré-édition) ne sont pas transmis : l'interface affiche la
-                // pré-édition après le curseur du champ, sans décaler le reste
-                // du texte (limite connue de `Ui::draw_single_line`).
-                let text = text.unwrap_or_default();
-                if text.is_empty() {
-                    if state.preedit_active {
-                        state.preedit_active = false;
-                        state.push_event(InputEvent::Preedit(String::new()));
-                    }
-                } else {
-                    state.preedit_active = true;
-                    state.push_event(InputEvent::Preedit(text));
-                }
+                state.ime_preedit = Some(text.filter(|value| !value.is_empty()));
             }
-            zwp_text_input_v3::Event::Done { .. } => {}
+            zwp_text_input_v3::Event::Done { .. } => state.flush_ime_done(),
             _ => {}
         }
     }
@@ -1313,12 +1503,13 @@ impl Dispatch<xdg_toplevel::XdgToplevel, ()> for WlState {
 impl Dispatch<wl_output::WlOutput, ()> for WlState {
     fn event(
         state: &mut Self,
-        _output: &wl_output::WlOutput,
+        output: &wl_output::WlOutput,
         event: wl_output::Event,
         _data: &(),
         _conn: &Connection,
         _qh: &QueueHandle<Self>,
     ) {
+        let key = output.id().protocol_id();
         match event {
             wl_output::Event::Mode {
                 flags: WEnum::Value(flags),
@@ -1326,10 +1517,11 @@ impl Dispatch<wl_output::WlOutput, ()> for WlState {
                 height,
                 ..
             } if flags.contains(wl_output::Mode::Current) && width > 0 && height > 0 => {
-                state.output_size = Some((width as u32, height as u32));
+                state.output_info.entry(key).or_default().size =
+                    Some((width as u32, height as u32));
             }
             wl_output::Event::Scale { factor } => {
-                state.output_scale = factor.clamp(1, 4);
+                state.output_info.entry(key).or_default().scale = factor.clamp(1, 4);
             }
             _ => {}
         }
@@ -1586,19 +1778,19 @@ impl Dispatch<wl_data_offer::WlDataOffer, ()> for WlState {
                 .as_ref()
                 .is_some_and(|pending| pending.id() == offer.id())
             {
-                state.pending_mimes.push(mime_type);
+                push_mime(&mut state.pending_mimes, mime_type);
             } else if state
                 .clipboard_offer
                 .as_ref()
                 .is_some_and(|current| current.id() == offer.id())
             {
-                state.clipboard_mimes.push(mime_type);
+                push_mime(&mut state.clipboard_mimes, mime_type);
             } else if state
                 .dnd_offer
                 .as_ref()
                 .is_some_and(|current| current.id() == offer.id())
             {
-                state.dnd_mimes.push(mime_type);
+                push_mime(&mut state.dnd_mimes, mime_type);
             }
         }
     }
@@ -1997,7 +2189,15 @@ fn create_toplevel(
     let xdg_surface = wm_base.get_xdg_surface(&surface, qh, ());
     let toplevel = xdg_surface.get_toplevel(qh, ());
     toplevel.set_title("Quark".to_string());
-    toplevel.set_app_id("quark".to_string());
+    // Sous Flatpak, l'identifiant Wayland doit être l'app-id du bac à sable
+    // (`io.github.matheotaku4.quark`) pour que le compositeur associe la
+    // fenêtre à l'entrée desktop.
+    let app_id = std::env::var("FLATPAK_ID")
+        .ok()
+        .map(|id| id.trim().to_string())
+        .filter(|id| !id.is_empty())
+        .unwrap_or_else(|| "quark".to_string());
+    toplevel.set_app_id(app_id);
     toplevel.set_min_size(i32::from(MIN_WIDTH), i32::from(MIN_HEIGHT));
     let decoration = decoration_manager.map(|manager| {
         let decoration = manager.get_toplevel_decoration(&toplevel, qh, ());
@@ -2198,9 +2398,18 @@ impl WaylandWindow {
         let viewporter: Option<wp_viewporter::WpViewporter> = globals.bind(&qh, 1..=1, ()).ok();
         let text_input_manager: Option<zwp_text_input_manager_v3::ZwpTextInputManagerV3> =
             globals.bind(&qh, 1..=2, ()).ok();
-        // Sortie principale : son mode courant donne la résolution physique de
-        // l'écran, utilisée pour adapter la qualité et les budgets d'images.
-        let output: Option<wl_output::WlOutput> = globals.bind(&qh, 1..=4, ()).ok();
+        // Toutes les sorties Wayland : leur mode et leur échelle servent à la
+        // résolution physique, aux budgets d'images et au palier HLS quand la
+        // fenêtre passe d'un écran à l'autre.
+        let mut outputs: Vec<wl_output::WlOutput> = Vec::new();
+        for global in globals.contents().clone_list() {
+            if global.interface == "wl_output" {
+                let version = global.version.min(4);
+                let output: wl_output::WlOutput =
+                    globals.registry().bind(global.name, version, &qh, ());
+                outputs.push(output);
+            }
+        }
         // Presse-papiers : wl_data_device est facultatif (un compositeur peut
         // ne pas l'exposer) ; sans lui, copier/coller est simplement inactif.
         let data_manager: Option<wl_data_device_manager::WlDataDeviceManager> =
@@ -2217,7 +2426,7 @@ impl WaylandWindow {
 
         let mut wl = WlState::new();
         wl.cursor_manager = cursor_manager;
-        wl.output = output;
+        wl.outputs = outputs;
         wl.data_manager = data_manager;
         wl.viewporter_available = viewport.is_some();
         if let (Some(manager), Some(seat)) = (text_input_manager.as_ref(), seat.as_ref()) {
@@ -2242,8 +2451,11 @@ impl WaylandWindow {
         }
         let width = wl.width.max(MIN_WIDTH);
         let height = wl.height.max(MIN_HEIGHT);
-        let (scale_num, scale_den) =
-            effective_scale(wl.preferred_scale, wl.output_scale, wl.viewporter_available);
+        let (scale_num, scale_den) = effective_scale(
+            wl.preferred_scale,
+            wl.current_output_scale(),
+            wl.viewporter_available,
+        );
 
         let window = Self {
             conn,
@@ -2326,11 +2538,16 @@ impl WaylandWindow {
         else {
             return;
         };
+        let (kept, truncated) = truncate_clipboard_text(text, MAX_CLIPBOARD_BYTES);
+        if truncated {
+            self.wl.clipboard_truncated = true;
+        }
+        let text = kept.to_string();
         let source = manager.create_data_source(&self.qh, ());
         for mime in CLIPBOARD_MIMES {
             source.offer(mime.to_string());
         }
-        self.wl.source_text = Some(text.to_string());
+        self.wl.source_text = Some(text);
         device.set_selection(Some(&source), self.wl.last_serial);
         if let Some(old) = self.wl.data_source.replace(source) {
             old.destroy();
@@ -2354,14 +2571,48 @@ impl WaylandWindow {
     }
 
     /// Descripteur du tube de lecture du presse-papiers, à surveiller par
-    /// `poll` avec la connexion Wayland.
+    /// `poll` avec la connexion Wayland. Un transfert expiré est abandonné.
     pub fn clipboard_fd(&mut self) -> Option<i32> {
+        if self
+            .paste
+            .as_ref()
+            .is_some_and(|pipe| pipe.expired(Instant::now()))
+        {
+            self.paste = None;
+            return None;
+        }
         self.paste.as_ref().map(PastePipe::fd)
     }
 
     /// Descripteur du tube de lecture d'un dépôt de fichiers, sinon `None`.
     pub fn drop_fd(&mut self) -> Option<i32> {
+        if self
+            .wl
+            .dnd_pipe
+            .as_ref()
+            .is_some_and(|drop| drop.pipe.expired(Instant::now()))
+        {
+            self.destroy_drop();
+            return None;
+        }
         self.wl.dnd_pipe.as_ref().map(|drop| drop.pipe.fd())
+    }
+
+    /// Vrai si le dernier collage ou la dernière copie a été tronqué au
+    /// plafond du presse-papiers (4 Mio) ; l'interface le signale une fois.
+    pub fn take_clipboard_truncated(&mut self) -> bool {
+        std::mem::take(&mut self.wl.clipboard_truncated)
+    }
+
+    /// Clôt proprement l'offre d'un dépôt abandonné (timeout ou erreur).
+    fn destroy_drop(&mut self) {
+        if let Some(drop) = self.wl.dnd_pipe.take() {
+            if drop.offer.version() >= 3 {
+                drop.offer.finish();
+            }
+            drop.offer.destroy();
+            let _ = self.queue.flush();
+        }
     }
 
     /// Chemins déposés sur la fenêtre depuis le dernier appel.
@@ -2372,8 +2623,13 @@ impl WaylandWindow {
     /// Lit ce qui est disponible dans le tube de collage. Renvoie le texte
     /// complet quand la source a fermé son extrémité (EOF), sinon `None`.
     fn read_paste(&mut self) -> Option<String> {
-        let result = self.paste.as_mut()?.read();
-        let data = match result {
+        let now = Instant::now();
+        let pipe = self.paste.as_mut()?;
+        if pipe.expired(now) {
+            self.paste = None;
+            return None;
+        }
+        let data = match pipe.read() {
             PipeRead::Pending => return None,
             PipeRead::Failed => {
                 self.paste = None;
@@ -2381,7 +2637,11 @@ impl WaylandWindow {
             }
             PipeRead::Done(data) => data,
         };
+        let truncated = pipe.truncated;
         self.paste = None;
+        if truncated {
+            self.wl.clipboard_truncated = true;
+        }
         if data.is_empty() {
             return None;
         }
@@ -2391,19 +2651,22 @@ impl WaylandWindow {
     /// Lit le tube d'un dépôt de fichiers ; une fois le flux clos, clôt
     /// l'offre et ajoute les chemins déposés à la file.
     fn read_drop(&mut self) {
+        if self
+            .wl
+            .dnd_pipe
+            .as_ref()
+            .is_some_and(|drop| drop.pipe.expired(Instant::now()))
+        {
+            self.destroy_drop();
+            return;
+        }
         let Some(result) = self.wl.dnd_pipe.as_mut().map(|drop| drop.pipe.read()) else {
             return;
         };
         let done = match result {
             PipeRead::Pending => return,
             PipeRead::Failed => {
-                if let Some(drop) = self.wl.dnd_pipe.take() {
-                    if drop.offer.version() >= 3 {
-                        drop.offer.finish();
-                    }
-                    drop.offer.destroy();
-                }
-                let _ = self.queue.flush();
+                self.destroy_drop();
                 return;
             }
             PipeRead::Done(done) => done,
@@ -2429,12 +2692,14 @@ impl WaylandWindow {
         let Some(input) = self.wl.text_input.clone() else {
             return;
         };
-        let target = ime_target_focus(self.wl.keyboard_focus, ui.focus_id())
-            .and_then(|id| ui.focusable(id).map(|item| (id.to_string(), item.rect)));
+        let target = ime_target_focus(self.wl.keyboard_focus, ui.focus_id()).and_then(|id| {
+            ui.focusable(id)
+                .map(|item| (id.to_string(), item.rect, item.text.clone()))
+        });
         let plan = ime_plan(
             self.wl.ime_enabled,
             self.wl.ime_focus.as_deref(),
-            target.as_ref().map(|(id, _)| id.as_str()),
+            target.as_ref().map(|(id, _, _)| id.as_str()),
         );
         if plan.disable {
             input.disable();
@@ -2442,10 +2707,11 @@ impl WaylandWindow {
             self.wl.ime_enabled = false;
             self.wl.ime_focus = None;
             self.wl.ime_rect = None;
+            self.wl.ime_surrounding = None;
             self.wl.ime_dirty = false;
             let _ = self.queue.flush();
         }
-        let Some((id, r)) = target else {
+        let Some((id, r, text)) = target else {
             return;
         };
         if plan.enable {
@@ -2457,6 +2723,18 @@ impl WaylandWindow {
             self.wl.ime_enabled = true;
             self.wl.ime_focus = Some(id);
             self.wl.ime_rect = None;
+            self.wl.ime_surrounding = None;
+            self.wl.ime_dirty = true;
+        }
+        // Texte environnant (fin du champ, 4000 octets au plus) : le
+        // compositeur en a besoin pour convertir `delete_surrounding_text` en
+        // caractères exacts. Le changement de cause accompagne la mise à jour.
+        if let Some((surrounding, cursor, anchor)) = surrounding_text_args(text.as_deref())
+            && self.wl.ime_surrounding.as_deref() != Some(surrounding.as_str())
+        {
+            input.set_surrounding_text(surrounding.clone(), cursor, anchor);
+            input.set_text_change_cause(zwp_text_input_v3::ChangeCause::Other);
+            self.wl.ime_surrounding = Some(surrounding);
             self.wl.ime_dirty = true;
         }
         let rect = (
@@ -2651,7 +2929,14 @@ impl WaylandWindow {
     }
 
     pub fn next_deadline(&self) -> Option<Instant> {
-        self.wl.repeat.as_ref().map(|repeat| repeat.next_at)
+        [
+            self.wl.repeat.as_ref().map(|repeat| repeat.next_at),
+            self.paste.as_ref().map(PastePipe::deadline),
+            self.wl.dnd_pipe.as_ref().map(|drop| drop.pipe.deadline()),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
 
     /// Taille physique du tampon pour la taille logique courante.
@@ -2691,7 +2976,7 @@ impl WaylandWindow {
     fn update_scale(&mut self) -> bool {
         let (num, den) = effective_scale(
             self.wl.preferred_scale,
-            self.wl.output_scale,
+            self.wl.current_output_scale(),
             self.wl.viewporter_available,
         );
         if (num, den) == (self.scale_num, self.scale_den) {
@@ -2755,8 +3040,16 @@ impl WaylandWindow {
     /// de la fenêtre si le compositeur n'a pas envoyé de mode.
     pub fn display_size(&self) -> (u32, u32) {
         self.wl
-            .output_size
+            .current_output_size()
             .unwrap_or((u32::from(self.width), u32::from(self.height)))
+    }
+
+    /// Vrai si le raccourci global de capture est disponible : il ne l'est
+    /// pas sous Wayland (aucun raccourci global sans portail), contrairement
+    /// à X11. Les réglages s'appuient dessus pour ne pas promettre une touche
+    /// inopérante hors du jeu.
+    pub fn supports_global_shortcut(&self) -> bool {
+        false
     }
 
     fn buffer_slice(&self, index: usize) -> Option<&[u8]> {
@@ -3208,7 +3501,7 @@ impl WaylandWindow {
         self.height = self.wl.height.max(MIN_HEIGHT);
         let (num, den) = effective_scale(
             self.wl.preferred_scale,
-            self.wl.output_scale,
+            self.wl.current_output_scale(),
             self.wl.viewporter_available,
         );
         self.scale_num = num;
@@ -3690,5 +3983,119 @@ mod tests {
         // L'offre créée par `data_offer` doit recevoir ses événements via
         // `Dispatch<wl_data_offer::WlDataOffer, ()>` sans panique.
         drop(data);
+    }
+
+    #[test]
+    fn les_listes_de_types_mime_sont_bornees() {
+        let mut list = Vec::new();
+        for index in 0..100 {
+            push_mime(&mut list, format!("text/plain;type={index}"));
+        }
+        assert_eq!(list.len(), MAX_MIME_TYPES);
+        // Doublon, type vide ou trop long : ignorés.
+        let mut small = vec!["text/plain".to_string()];
+        push_mime(&mut small, "text/plain".to_string());
+        push_mime(&mut small, String::new());
+        push_mime(&mut small, "x".repeat(MAX_MIME_BYTES + 1));
+        assert_eq!(small, vec!["text/plain".to_string()]);
+    }
+
+    #[test]
+    fn le_texte_copie_est_tronque_au_plafond_sans_couper_un_caractere() {
+        assert_eq!(truncate_clipboard_text("abc", 10), ("abc", false));
+        // « é » fait deux octets : coupé au milieu, il est écarté en entier.
+        assert_eq!(truncate_clipboard_text("aé", 2), ("a", true));
+        assert_eq!(truncate_clipboard_text("aé", 3), ("aé", false));
+        assert_eq!(truncate_clipboard_text("aé", 0), ("", true));
+        assert_eq!(MAX_CLIPBOARD_BYTES, 4 * 1024 * 1024);
+    }
+
+    #[test]
+    fn l_ime_applique_la_transaction_au_done() {
+        let mut active = false;
+        let mut events = ime_done_events(
+            Some("é".to_string()),
+            Some((1, 0)),
+            Some(Some("e".to_string())),
+            &mut active,
+        );
+        assert!(active);
+        // Les événements sont produits ensemble, dans l'ordre validation,
+        // suppression, pré-édition.
+        let mut focused = Some("x".to_string());
+        let out = drain_pending_events(&mut events, &mut focused);
+        assert!(matches!(&out[0], InputEvent::Text(text) if text == "é"));
+        assert!(matches!(&out[1], InputEvent::Key(key) if key.key == Key::Backspace));
+        assert!(matches!(&out[2], InputEvent::Preedit(text) if text == "e"));
+        assert_eq!(focused.as_deref(), Some("x"));
+        // Fin de composition : la pré-édition est effacée une seule fois.
+        let mut second = ime_done_events(None, None, Some(None), &mut active);
+        assert!(!active);
+        let out = drain_pending_events(&mut second, &mut None);
+        assert!(matches!(&out[0], InputEvent::Preedit(text) if text.is_empty()));
+        let mut third = ime_done_events(None, None, Some(None), &mut active);
+        assert!(drain_pending_events(&mut third, &mut None).is_empty());
+    }
+
+    #[test]
+    fn le_texte_environnant_de_l_ime_est_borne_et_place_en_fin() {
+        assert_eq!(surrounding_text_args(None), None);
+        assert_eq!(
+            surrounding_text_args(Some("bonjour")),
+            Some(("bonjour".to_string(), 7, 7))
+        );
+        let long = format!("{}é", "a".repeat(MAX_SURROUNDING_BYTES));
+        let (text, cursor, anchor) = surrounding_text_args(Some(&long)).unwrap();
+        assert!(text.len() <= MAX_SURROUNDING_BYTES);
+        assert!(text.ends_with('é'));
+        assert_eq!(cursor as usize, text.len());
+        assert_eq!(anchor, cursor);
+        assert!(std::str::from_utf8(text.as_bytes()).is_ok());
+    }
+
+    #[test]
+    fn l_ecran_actif_donne_l_echelle_et_la_taille() {
+        let mut outputs = HashMap::new();
+        outputs.insert(
+            1,
+            OutputInfo {
+                scale: 1,
+                size: Some((1920, 1080)),
+            },
+        );
+        outputs.insert(
+            2,
+            OutputInfo {
+                scale: 2,
+                size: Some((3840, 2160)),
+            },
+        );
+        // Sur la sortie 1 : échelle 1 ; en passant sur la sortie 2 : 2×.
+        assert_eq!(active_output_scale(&[1], &outputs, 1), 1);
+        assert_eq!(active_output_scale(&[1, 2], &outputs, 1), 2);
+        assert_eq!(active_output_size(&[1, 2], &outputs), Some((3840, 2160)));
+        // Sortie 2 quittée : on retombe sur celle qui reste.
+        assert_eq!(active_output_scale(&[1], &outputs, 1), 1);
+        assert_eq!(active_output_size(&[1], &outputs), Some((1920, 1080)));
+        // Aucune entrée : la plus grande échelle connue, sinon le repli.
+        assert_eq!(active_output_scale(&[], &outputs, 1), 2);
+        assert_eq!(active_output_scale(&[], &HashMap::new(), 1), 1);
+        assert_eq!(active_output_size(&[], &HashMap::new()), None);
+    }
+
+    #[test]
+    fn un_transfert_sans_activite_expire() {
+        let mut pipe = PastePipe {
+            file: File::open("/dev/null").unwrap(),
+            data: Vec::new(),
+            started: Instant::now(),
+            truncated: false,
+        };
+        pipe.started = Instant::now() - TRANSFER_TIMEOUT - Duration::from_millis(1);
+        assert!(pipe.expired(Instant::now()));
+        assert!(pipe.deadline() <= Instant::now());
+        pipe.started = Instant::now();
+        assert!(!pipe.expired(Instant::now()));
+        assert!(pipe.deadline() > Instant::now());
     }
 }

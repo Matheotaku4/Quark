@@ -54,8 +54,40 @@ jobs:
           flatpak run --command=flatpak-builder-lint org.flatpak.Builder \
             appstream "$GITHUB_WORKSPACE/flatpak/io.github.matheotaku4.quark.metainfo.xml"
 
+      # Sur une branche, la recette est construite depuis l'arbre courant : le
+      # manifeste temporaire remplace la source git épinglée par un dossier
+      # local (le code testé est donc exactement celui du commit poussé). Sur
+      # un tag, la recette publiée (commit épinglé) est construite telle quelle.
+      - name: Manifeste du code courant (branches)
+        if: github.ref_type != 'tag'
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+          source = Path("flatpak/io.github.matheotaku4.quark.yml").read_text()
+          current, count = re.subn(
+              r"      - type: git\n        url: https://github\.com/Matheotaku4/Quark\.git\n        commit: [0-9a-f]{40}\n",
+              "      - type: dir\n        path: ..\n",
+              source,
+          )
+          if count != 1 or "type: dir" not in current:
+              raise SystemExit("remplacement de la source git impossible")
+          Path("flatpak/ci-current.yml").write_text(current)
+          print("Manifeste du code courant écrit : flatpak/ci-current.yml")
+          PY
+
       - name: Build avec flatpak-builder
         run: |
+          set -euo pipefail
+          # Le dossier de build et le dépôt sont hors de l'arbre source : une
+          # source locale (`type: dir`) les copierait sinon dans le bac à sable.
+          manifest="$GITHUB_WORKSPACE/flatpak/io.github.matheotaku4.quark.yml"
+          if [[ "$GITHUB_REF_TYPE" != "tag" ]]; then
+            manifest="$GITHUB_WORKSPACE/flatpak/ci-current.yml"
+          fi
+          echo "Manifeste construit : $manifest"
+          rm -rf "$RUNNER_TEMP/flatpak-build" "$RUNNER_TEMP/flatpak-repo"
           dbus-run-session -- flatpak run org.flatpak.Builder \
             --force-clean \
             --user \
@@ -63,16 +95,16 @@ jobs:
             --install-deps-from=flathub \
             --mirror-screenshots-url=https://dl.flathub.org/media \
             --compose-url-policy=full \
-            --repo="$GITHUB_WORKSPACE/repo" \
-            "$GITHUB_WORKSPACE/builddir" \
-            "$GITHUB_WORKSPACE/flatpak/io.github.matheotaku4.quark.yml"
+            --repo="$RUNNER_TEMP/flatpak-repo" \
+            "$RUNNER_TEMP/flatpak-build" \
+            "$manifest"
 
       - name: Lint du dossier de build
         run: |
           flatpak run --command=flatpak-builder-lint org.flatpak.Builder \
-            builddir "$GITHUB_WORKSPACE/builddir"
+            builddir "$RUNNER_TEMP/flatpak-build"
 
       - name: Lint du dépôt OSTree
         run: |
           flatpak run --command=flatpak-builder-lint org.flatpak.Builder \
-            repo "$GITHUB_WORKSPACE/repo"
+            repo "$RUNNER_TEMP/flatpak-repo"

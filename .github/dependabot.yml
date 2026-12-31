@@ -1,12 +1,31 @@
 version: 2
 updates:
+  # Cœur métier (workspace racine).
   - package-ecosystem: cargo
     directory: "/"
     schedule:
       interval: weekly
     target-branch: main
     groups:
-      rust:
+      rust-core:
+        patterns: ["*"]
+  # Application native (workspace quark, lockfile propre).
+  - package-ecosystem: cargo
+    directory: "/quark"
+    schedule:
+      interval: weekly
+    target-branch: main
+    groups:
+      rust-app:
+        patterns: ["*"]
+  # Cibles de fuzz (workspace fuzz, lockfile propre).
+  - package-ecosystem: cargo
+    directory: "/fuzz"
+    schedule:
+      interval: weekly
+    target-branch: main
+    groups:
+      rust-fuzz:
         patterns: ["*"]
   - package-ecosystem: github-actions
     directory: "/"

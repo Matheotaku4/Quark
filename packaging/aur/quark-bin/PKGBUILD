@@ -21,6 +21,7 @@ optdepends=(
   'wine: Windows prefix tools and fallback launch'
   'winetricks: Windows components in a prefix (Crash Doctor)'
   'ludusavi: save backups (AUR)'
+  'libnotify: desktop notifications (notify-send)'
   'gstreamer: inline trailers (GStreamer runtime)'
   'gst-plugins-base: inline trailers (GStreamer core)'
   'gst-plugins-good: inline trailers (HLS demuxer)'

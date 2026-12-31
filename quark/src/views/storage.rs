@@ -299,6 +299,7 @@ fn draw_storage_maintenance_body(
     w: f32,
 ) -> (Option<String>, Option<String>) {
     let theme = ui.theme.clone();
+    let clip = ui.canvas.clip();
     let iw = inner_w(w);
     let mut remove_prefix: Option<String> = None;
     let mut clear_cache: Option<String> = None;
@@ -361,6 +362,10 @@ fn draw_storage_maintenance_body(
                 *ry += 24.0;
             } else {
                 for (index, entry) in report.prefixes.iter().enumerate() {
+                    if *ry + 36.0 < clip.y || *ry > clip.bottom() {
+                        *ry += 40.0;
+                        continue;
+                    }
                     let row = Rect::new(x + CPX, *ry, iw, 36.0);
                     subcard(ui, row, 9.0);
                     let label = tr("maint.deletePrefix");
@@ -427,6 +432,10 @@ fn draw_storage_maintenance_body(
                 *ry += 24.0;
             } else {
                 for entry in &report.missing {
+                    if *ry + 28.0 < clip.y || *ry > clip.bottom() {
+                        *ry += 32.0;
+                        continue;
+                    }
                     ui.text_ellipsis(
                         Rect::new(x + CPX, *ry, iw * 0.45, 28.0),
                         0.0,
@@ -468,6 +477,10 @@ fn draw_storage_maintenance_body(
                 *ry += 24.0;
             } else {
                 for (index, entry) in report.caches.iter().enumerate() {
+                    if *ry + 36.0 < clip.y || *ry > clip.bottom() {
+                        *ry += 40.0;
+                        continue;
+                    }
                     let row = Rect::new(x + CPX, *ry, iw, 36.0);
                     subcard(ui, row, 9.0);
                     ui.text_ellipsis(
@@ -1245,7 +1258,12 @@ fn card_storage_suggestions(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) 
     }
     let busy = app.storage_busy.is_some();
     if let Some(report) = &report {
+        let clip = ui.canvas.clip();
         for (index, suggestion) in report.suggestions.iter().enumerate() {
+            if ry + 46.0 < clip.y || ry > clip.bottom() {
+                ry += 46.0;
+                continue;
+            }
             let action = suggestion_action(suggestion);
             let text = suggestion_text(suggestion);
             let action_w = action
@@ -1328,7 +1346,12 @@ fn card_storage_archives(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> 
     let label = tr("storage.btn.restore");
     let bw = button_w(ui, label, ButtonStyle::Secondary, None);
     if let Some(report) = &report {
+        let clip = ui.canvas.clip();
         for (index, record) in report.archives.iter().enumerate() {
+            if ry + 56.0 < clip.y || ry > clip.bottom() {
+                ry += 56.0;
+                continue;
+            }
             ui.text_ellipsis(
                 Rect::new(x + CPX, ry, iw - bw - 100.0, 22.0),
                 0.0,
@@ -1456,20 +1479,33 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
         content_h += dup_h;
     }
     let top = ui.begin_scroll("settings.disk", area, content_h, &mut app.scroll_settings);
+    let band = |y: f32, h: f32| y + h > area.y && y < area.bottom();
     let mut card_y = top;
     if show_storage {
-        card_y += card_storage(ui, app, x, card_y, w) + CARD_GAP;
+        if band(card_y, storage_h) {
+            card_storage(ui, app, x, card_y, w);
+        }
+        card_y += storage_h + CARD_GAP;
     }
     if show_games {
-        card_y += card_storage_games(ui, app, x, card_y, w, area) + CARD_GAP;
+        if band(card_y, games_h) {
+            card_storage_games(ui, app, x, card_y, w, area);
+        }
+        card_y += games_h + CARD_GAP;
     }
     if show_suggestions {
-        card_y += card_storage_suggestions(ui, app, x, card_y, w) + CARD_GAP;
+        if band(card_y, suggestions_h) {
+            card_storage_suggestions(ui, app, x, card_y, w);
+        }
+        card_y += suggestions_h + CARD_GAP;
     }
     if show_archives {
-        card_y += card_storage_archives(ui, app, x, card_y, w) + CARD_GAP;
+        if band(card_y, archives_h) {
+            card_storage_archives(ui, app, x, card_y, w);
+        }
+        card_y += archives_h + CARD_GAP;
     }
-    if show_duplicates {
+    if show_duplicates && band(card_y, dup_h) {
         card_disk_duplicates(ui, app, x, card_y, w);
     }
     ui.end_scroll(area, content_h, app.scroll_settings);

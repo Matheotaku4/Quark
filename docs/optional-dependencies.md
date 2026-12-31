@@ -22,6 +22,7 @@ together.
 | kdialog / zenity | Native file and folder dialogs | `kdialog`, `zenity` | `kdialog`, `zenity` (Suggests) | `kdialog`, `zenity` | binaries `kdialog`, `zenity` |
 | btrfs-progs | Btrfs zstd compression of game folders | `btrfs-progs` | `btrfs-progs` (Suggests) | `btrfs-progs` | binary `btrfs` |
 | PulseAudio / PipeWire tools (`pactl`) | Game volume and audio output | `libpulse` | `pulseaudio-utils` (Recommends) | `pulseaudio-utils` | binary `pactl` |
+| Desktop notifications (`notify-send`) | Session, install and backup notifications | `libnotify` | `libnotify-bin` (Recommends) | `libnotify` | binary `notify-send` |
 
 Notes:
 
@@ -37,3 +38,9 @@ Notes:
   `Suggests` there so installing the `.deb` never fails on them.
 - The AUR package is `quark-bin`; see
   [`packaging/aur/quark-bin/README.md`](../packaging/aur/quark-bin/README.md).
+- Lockfiles: the repository has three Cargo workspaces and three lockfiles.
+  `quark/Cargo.lock` is the one used by the release binaries and the Flatpak
+  recipe (`flatpak/cargo-sources.json` follows it); the root `Cargo.lock`
+  covers the core crate alone for core tests, Clippy and fuzzing, and
+  `fuzz/Cargo.lock` covers the fuzz targets. Their dependency versions can
+  differ between workspaces; each build uses its own `--locked` file.

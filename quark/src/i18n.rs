@@ -314,6 +314,161 @@ mod tests {
         keys
     }
 
+    const CATALOGS: [(UiLanguage, &str); 6] = [
+        (UiLanguage::French, RAW_FR),
+        (UiLanguage::English, RAW_EN),
+        (UiLanguage::Spanish, RAW_ES),
+        (UiLanguage::German, RAW_DE),
+        (UiLanguage::Portuguese, RAW_PT),
+        (UiLanguage::Russian, RAW_RU),
+    ];
+
+    fn catalog(language: UiLanguage, raw: &str) -> HashMap<String, String> {
+        serde_json::from_str(raw)
+            .unwrap_or_else(|error| panic!("catalogue {language:?} illisible : {error}"))
+    }
+
+    /// Noms de variables `{nom}` d'un texte, dans l'ordre d'apparition.
+    fn placeholders(text: &str) -> BTreeSet<String> {
+        let mut names = BTreeSet::new();
+        let mut rest = text;
+        while let Some(start) = rest.find('{') {
+            let after = &rest[start + 1..];
+            let Some(end) = after.find('}') else {
+                break;
+            };
+            let name = &after[..end];
+            if !name.is_empty()
+                && name
+                    .chars()
+                    .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+            {
+                names.insert(name.to_string());
+            }
+            rest = &after[end + 1..];
+        }
+        names
+    }
+
+    /// Motifs `tr(&format!("…"))` et `tf(&format!("…"))` hors tests.
+    fn dynamic_patterns(text: &str) -> Vec<String> {
+        let mut patterns = Vec::new();
+        for name in ["tr_in(", "tf_in(", "tr(", "tf("] {
+            let mut search = 0;
+            while let Some(found) = text[search..].find(name) {
+                let start = search + found;
+                search = start + name.len();
+                if start > 0 {
+                    let previous = text.as_bytes()[start - 1];
+                    if previous.is_ascii_alphanumeric() || previous == b'_' {
+                        continue;
+                    }
+                }
+                if text[..start].ends_with("quark::i18n::") {
+                    continue;
+                }
+                let rest = text[search..].trim_start();
+                let Some(after_amp) = rest.strip_prefix("&format!(") else {
+                    continue;
+                };
+                let after = after_amp.trim_start();
+                let Some(body) = after.strip_prefix('"') else {
+                    continue;
+                };
+                let Some(end) = body.find('"') else {
+                    continue;
+                };
+                patterns.push(body[..end].to_string());
+            }
+        }
+        patterns
+    }
+
+    /// Compare un motif à jokers `{…}` à une clé réelle : chaque joker couvre
+    /// au moins un caractère.
+    fn wildcard_match(pattern: &str, key: &str) -> bool {
+        let chunks: Vec<&str> = pattern
+            .split(['{', '}'])
+            .enumerate()
+            .filter(|(index, _)| index % 2 == 0)
+            .map(|(_, chunk)| chunk)
+            .collect();
+        let Some((first, rest)) = chunks.split_first() else {
+            return false;
+        };
+        let Some((last, middle)) = rest.split_last() else {
+            return pattern == key && !pattern.contains('{');
+        };
+        let Some(mut position) = key.strip_prefix(first).map(|_| first.len()) else {
+            return false;
+        };
+        for chunk in middle {
+            let Some(found) = key[position..].find(chunk) else {
+                return false;
+            };
+            position += found + chunk.len() + 1;
+            if position > key.len() {
+                return false;
+            }
+        }
+        key.len() > position + last.len() && key.ends_with(last)
+    }
+
+    #[test]
+    fn les_placeholders_sont_identiques_dans_les_six_catalogues() {
+        let reference = catalog(UiLanguage::French, RAW_FR);
+        let mut checked = 0usize;
+        for (key, value) in &reference {
+            let expected = placeholders(value);
+            if expected.is_empty() {
+                continue;
+            }
+            checked += 1;
+            for (language, raw) in CATALOGS {
+                let table = catalog(language, raw);
+                let translated = table
+                    .get(key)
+                    .unwrap_or_else(|| panic!("clé {key} absente en {language:?}"));
+                assert_eq!(
+                    placeholders(translated),
+                    expected,
+                    "placeholders différents pour {key} en {language:?}"
+                );
+            }
+        }
+        assert!(checked > 100, "trop peu de clés à placeholders ({checked})");
+    }
+
+    #[test]
+    fn les_cles_dynamiques_du_code_existent_dans_les_six_catalogues() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        rust_sources(&root, &mut files);
+        let mut patterns = BTreeSet::new();
+        for file in &files {
+            let Ok(text) = std::fs::read_to_string(file) else {
+                continue;
+            };
+            for pattern in dynamic_patterns(without_tests(&text)) {
+                patterns.insert(pattern);
+            }
+        }
+        assert!(
+            patterns.len() >= 5,
+            "trop peu de motifs dynamiques trouvés ({})",
+            patterns.len()
+        );
+        for pattern in &patterns {
+            for (language, raw) in CATALOGS {
+                let table = catalog(language, raw);
+                assert!(
+                    table.keys().any(|key| wildcard_match(pattern, key)),
+                    "motif dynamique {pattern:?} sans aucune clé en {language:?}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn chaque_cle_litterale_du_code_existe_dans_les_six_catalogues() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");

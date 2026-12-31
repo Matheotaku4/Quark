@@ -25,3 +25,7 @@ __pycache__/
 
 # Artefacts locaux de vérification
 /out/
+
+# Sorties de fuzz (crashs, corpus généré)
+/fuzz/artifacts/
+/fuzz/coverage/

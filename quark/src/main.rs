@@ -480,6 +480,7 @@ fn run_windowed(
     app.deck_flag = deck;
     app.init_deck();
     app.shortcut_dirty = true;
+    app.global_shortcut_supported = window.supports_global_shortcut();
     let mut steam_auto_import = app.library.settings.steam_auto_import;
     app.jobs.set_steam_auto_import(steam_auto_import);
     if !demo {
@@ -613,6 +614,10 @@ fn run_windowed(
                 app.on_screenshot_shortcut();
                 dirty = true;
             }
+        }
+        if window.take_clipboard_truncated() {
+            app.toast(i18n::tr("toast.clipboardTruncated").to_string(), true);
+            dirty = true;
         }
         if handle_close_request(&mut app, &mut window, &mut hidden, &mut dirty)? {
             break 'main;
@@ -757,6 +762,9 @@ fn run_windowed(
             progress_pending = false;
             progress_due = None;
             let draw_started = Instant::now();
+            let logical_w = u32::from(window.width()).max(1);
+            let (phys_w, _) = window.physical_size();
+            app.window_scale = phys_w as f32 / logical_w as f32;
             let commands = views::draw(
                 &mut ui,
                 &mut app,
@@ -814,6 +822,13 @@ fn run_windowed(
                     let (phys_w, phys_h) = window.physical_size();
                     let convert_started = Instant::now();
                     let target = window.frame_buffer();
+                    // Limite assumée du scaling fractionnaire : le canevas est
+                    // dessiné en unités logiques puis agrandi dans le tampon
+                    // physique (1,25×, 1,5×…), ce qui peut rendre le texte et
+                    // les traits légèrement flous. Un rendu natif en pixels
+                    // physiques demanderait de convertir chaque vue ; le
+                    // damage envoyé au compositeur (par vue en Wayland, par
+                    // rectangle modifié en X11) reste lui exact.
                     if argb {
                         if phys_w == logical_w && phys_h == logical_h {
                             ui.canvas.write_argb_into(target);

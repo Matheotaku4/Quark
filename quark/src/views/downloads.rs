@@ -482,24 +482,30 @@ pub fn draw_transfers_list(
 
     let top_scrolled = ui.begin_scroll(scroll_id, scroll_rect, content_h + 16.0, scroll);
     let mut y = top_scrolled;
+    let visible = |y: f32, h: f32| y + h > scroll_rect.y && y < scroll_rect.bottom();
     for progress in &live {
-        draw_live_entry(
-            ui,
-            progress,
-            Rect::new(x, y, content_w, live_entry_height()),
-            &mut queue_action,
-        );
-        y += live_entry_height() + CARD_GAP;
+        let height = live_entry_height();
+        if visible(y, height) {
+            draw_live_entry(
+                ui,
+                progress,
+                Rect::new(x, y, content_w, height),
+                &mut queue_action,
+            );
+        }
+        y += height + CARD_GAP;
     }
     for entry in &entries {
         let height = transfer_entry_height(ui, entry, content_w);
-        draw_transfer_entry(
-            ui,
-            app,
-            entry,
-            Rect::new(x, y, content_w, height),
-            &mut queue_action,
-        );
+        if visible(y, height) {
+            draw_transfer_entry(
+                ui,
+                app,
+                entry,
+                Rect::new(x, y, content_w, height),
+                &mut queue_action,
+            );
+        }
         y += height + CARD_GAP;
     }
     ui.end_scroll(scroll_rect, content_h + 16.0, *scroll);

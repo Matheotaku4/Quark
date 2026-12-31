@@ -14,6 +14,13 @@ if [[ -z "$core" || "$core" != "$app" || "$core" != "$dep" || "$core" != "$lock_
   echo "Versions divergentes : cœur=$core app=$app dép=$dep lock=$lock_core lock-app-cœur=$lock_app_core lock-app=$lock_app" >&2
   exit 1
 fi
+if [[ -f fuzz/Cargo.lock ]]; then
+  lock_fuzz="$(grep -A2 '^name = "quark-core"$' fuzz/Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p' | head -1)"
+  if [[ -n "$lock_fuzz" && "$lock_fuzz" != "$core" ]]; then
+    echo "Version divergente dans fuzz/Cargo.lock : $lock_fuzz (attendu $core)" >&2
+    exit 1
+  fi
+fi
 for file in README.md quark/README.md site/index.html; do
   [[ -f "$file" ]] || continue
   stale="$(grep -oE 'quark-[0-9]+\.[0-9]+\.[0-9]+-linux' "$file" | sed 's/^quark-//; s/-linux$//' | grep -vx "$core" || true)"
@@ -43,6 +50,37 @@ if [[ -f docs/release-notes.md ]]; then
     echo "docs/release-notes.md : titre pour $notes (attendu $core)" >&2
     exit 1
   fi
+fi
+
+# --- Site, wiki et « quoi de neuf » ---------------------------------------
+if [[ -f site/index.html ]]; then
+  for needle in "\"softwareVersion\":\"$core\"" ">v$core<" "ver=\"$core\""; do
+    if ! grep -qF "$needle" site/index.html; then
+      echo "site/index.html : $needle absent" >&2
+      exit 1
+    fi
+  done
+  if [[ "$(grep -cE "bn:\"$core[ :]" site/index.html)" -lt 2 ]]; then
+    echo "site/index.html : résumé bn (fr/en) non mis à jour pour $core" >&2
+    exit 1
+  fi
+fi
+if [[ -f wiki/Home.md ]]; then
+  if ! grep -qF "## What's new in $core" wiki/Home.md; then
+    echo "wiki/Home.md : section « What's new in $core » absente" >&2
+    exit 1
+  fi
+fi
+if [[ -d quark/assets/locales ]]; then
+  locales_ok=1
+  for file in quark/assets/locales/{fr,en,es,de,pt,ru}.json; do
+    [[ -f "$file" ]] || continue
+    if ! grep -q "\"whatsnew.body\": \"Quark $core" "$file"; then
+      echo "$file : whatsnew.body ne cite pas Quark $core" >&2
+      locales_ok=0
+    fi
+  done
+  [[ "$locales_ok" -eq 1 ]] || exit 1
 fi
 
 # --- Paquet AUR : version, source= et sommes -------------------------------

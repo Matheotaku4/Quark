@@ -34,6 +34,13 @@
       The interface is available in English, French, Spanish, German,
       Portuguese and Russian.
     </p>
+    <p>
+      Inside the Flatpak sandbox, tools installed on the host are not visible:
+      features that need wine, winetricks, ludusavi, gamemode, mangohud,
+      notify-send, kdialog or zenity are unavailable in the bundle. Games,
+      prefixes and folders under the home directory are accessible; use the
+      AppImage or the .deb package for host tools.
+    </p>
   </description>
   <launchable type="desktop-id">io.github.matheotaku4.quark.desktop</launchable>
   <url type="homepage">https://github.com/Matheotaku4/Quark</url>

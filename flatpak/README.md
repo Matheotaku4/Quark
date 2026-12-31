@@ -43,46 +43,59 @@ commit de contenu épinglé dans le manifeste.
 
 Le script vérifie le manifeste, le runtime identique entre la recette source et
 le bundle, la cohérence de `cargo-sources.json` avec `quark/Cargo.lock`
-(crates.io, sha256, paquet git epicdl), le metainfo, le desktop, l'icône, les
-captures et le commit source épinglé. Si le tag `v<version>` existe dans le
-dépôt local, il vérifie aussi que le commit épinglé appartient à l'historique
-du tag et que ses fichiers de build (lockfiles, Cargo.toml, licence, icône,
-desktop, metainfo, `main.rs`, hors ligne `commit:` du manifeste) sont
-identiques à ceux du tag ; sinon il l'indique en note. Il lance aussi `desktop-file-validate` et
-`appstreamcli validate --no-net --strict` s'ils sont dans le `PATH`. Sans
-PyYAML, il fait les contrôles textuels du manifeste.
+(crates.io, sha256, paquet git epicdl), le metainfo, le desktop (clés
+identiques à `assets/quark.desktop`, hors icône), l'icône, les captures et le
+commit source épinglé. L'équivalence est complète : **tout** l'arbre de build
+tracé du commit épinglé (hors manifeste, documentation, site, wiki, paquets,
+CI et fuzz) doit être identique octet pour octet à la copie locale et au tag
+`v<version>` ; un fichier ajouté ou modifié hors de ces exclusions fait
+échouer le contrôle. Sans PyYAML, il fait les contrôles textuels du manifeste.
+Il lance aussi `desktop-file-validate`, `appstreamcli validate --no-net
+--strict` et `flatpak-builder-lint` s'ils sont dans le `PATH`.
 
 Le workflow GitHub Actions `flatpak` (`.github/workflows/flatpak.yml`) lance
 `./tools/check-flatpak.sh`, construit la recette sur un runner Ubuntu 24.04
 équipé de Flatpak, avec `flatpak-builder` fourni par `org.flatpak.Builder`, puis
 lance `flatpak-builder-lint` sur le manifeste, le metainfo, le dossier de build
-et le dépôt OSTree. Il tourne sur les pull requests, les pushes vers `main` et
+et le dépôt OSTree. Sur une branche ou une pull request, le workflow génère
+`flatpak/ci-current.yml` (non versionné) : la source git épinglée y devient une
+source `dir` locale, et c'est donc le code courant qui est compilé et testé.
+Sur un tag `v*`, la recette publiée est construite telle quelle avec son
+commit épinglé. Il tourne sur les pull requests, les pushes vers `main` et
 `release/**` et les tags de release `v*` (comme `rust.yml` et `perf.yml`, pour
 que chaque tag relance fumée Wayland, budget de performance et recette Flatpak).
 
+## Lockfiles
+
+Le dépôt a trois workspaces Cargo et trois lockfiles : `quark/Cargo.lock` est
+celui des binaires de release et de `cargo-sources.json` ; le `Cargo.lock`
+racine couvre le cœur seul (tests, Clippy, fuzz) et `fuzz/Cargo.lock` couvre
+les cibles de fuzz. Leurs versions de dépendances peuvent différer ; chaque
+construction utilise son propre fichier `--locked`. Voir
+[`docs/optional-dependencies.md`](../docs/optional-dependencies.md).
+
 ## App-id Wayland et icône dans le dock
 
-Sous Wayland, Quark envoie `quark` comme `xdg_toplevel.app_id`
+Hors Flatpak, Quark envoie `quark` comme `xdg_toplevel.app_id`
 (`quark/src/wayland.rs`). Le lanceur natif installe `quark.desktop` (nom du
 fichier = `quark`, `Icon=quark`, `StartupWMClass=quark`) et l'icône
 `hicolor/512x512/apps/quark.png` : l'association est cohérente pour l'archive,
 le `.deb`, l'AUR et l'AppImage. La recette Flatpak installe
 `io.github.matheotaku4.quark.desktop` (`Icon=io.github.matheotaku4.quark`,
-`StartupWMClass=quark`) et l'icône `io.github.matheotaku4.quark.png` : GNOME
-Shell associe normalement une application Flatpak par l'app-id Flatpak du
-processus (`io.github.matheotaku4.quark`), indépendamment de l'app-id Wayland.
-Aucun Flatpak n'étant installé dans l'environnement de vérification, ce point
-n'a pas pu être contrôlé à l'écran ; si le dock GNOME montre une icône
-générique sous Flatpak, envoyer `FLATPAK_ID` comme app_id Wayland quand la
-variable est définie est le correctif à appliquer.
+`StartupWMClass=quark`) et l'icône `io.github.matheotaku4.quark.png`. Sous
+Flatpak (`FLATPAK_ID` défini), l'app_id Wayland envoyé est `FLATPAK_ID`
+(`io.github.matheotaku4.quark`) pour que le dock et le lanceur associent la
+fenêtre à l'application Flatpak. Aucun Flatpak n'étant installé dans
+l'environnement de vérification local, ce point est couvert par le code et
+reste à confirmer à l'écran sur une session GNOME ou KDE avec le bundle.
 
 ## Mise à jour à chaque release
 
 1. `./tools/bump-version.sh X.Y.Z` met à jour Cargo, les lockfiles, l'AUR
-   (`.SRCINFO`, `source=` et sommes invalidées par `SKIP`), le README, le site
-   et ajoute une nouvelle entrée `<release>` datée du jour en tête du metainfo,
-   sans toucher à l'historique. Compléter les notes de version dans le
-   metainfo.
+   (`.SRCINFO`, `source=`, somme `LICENSE` réelle et somme de l'archive en
+   `SKIP`), le README, le site et ajoute une nouvelle entrée `<release>` datée
+   du jour en tête du metainfo, sans toucher à l'historique. Compléter les
+   notes de version dans le metainfo.
 2. Si `quark/Cargo.lock` a changé, régénérer les sources Cargo :
 
    ```bash

@@ -18,6 +18,8 @@ jobs:
     - uses: dtolnay/rust-toolchain@1.89.0
     - name: MSRV du cœur
       run: cargo check --locked
+    - name: MSRV de l'application native
+      run: cargo check --locked --manifest-path quark/Cargo.toml
 
   wayland:
     runs-on: ubuntu-24.04

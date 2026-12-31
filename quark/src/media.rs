@@ -27,10 +27,21 @@ const GST_MAP_READ: c_int = 1;
 const MESSAGE_EOS: u32 = 1 << 0;
 const MESSAGE_ERROR: u32 = 1 << 1;
 const MESSAGE_DURATION_CHANGED: u32 = 1 << 18;
+/// Message `GST_MESSAGE_BUFFERING` (pourcentage de mise en tampon).
+const MESSAGE_BUFFERING: u32 = 1 << 5;
 /// Une image est demandée à chaque trame d'interface pendant la lecture.
 const PUMP_INTERVAL: Duration = Duration::from_millis(15);
 /// Délai maximal avant la première image (réseau lent ou flux mort).
 const LOAD_TIMEOUT: Duration = Duration::from_secs(25);
+/// Gel en lecture : sans image ni progression de mise en tampon pendant ce
+/// délai, le lecteur repasse en chargement puis échoue explicitement.
+const STALL_TIMEOUT: Duration = Duration::from_secs(8);
+/// Délai laissé après un gel (ou une mise en tampon en lecture) pour revoir
+/// une image ou une progression avant d'abandonner le flux.
+const STALL_RECOVERY_TIMEOUT: Duration = Duration::from_secs(8);
+/// Bornes de l'intervalle mesuré entre deux images (cadence du flux).
+const FRAME_INTERVAL_MIN: Duration = Duration::from_millis(15);
+const FRAME_INTERVAL_MAX: Duration = Duration::from_millis(60);
 /// Débits annoncés pour le choix de la variante HLS (kbit/s) : chez Steam la
 /// variante 360p tourne autour de 1 Mbit/s, la 720p à 2,6 Mbit/s et la 1080p
 /// à 5,8 Mbit/s. 6 000 reste le plafond absolu (1080p) : une variante 1440p ou
@@ -65,6 +76,86 @@ pub fn hls_connection_kbps(width: f32, fullscreen: bool) -> u64 {
         HLS_KBPS_720
     } else {
         HLS_KBPS_1080
+    }
+}
+
+/// Largeur physique correspondant à la largeur logique de la zone vidéo.
+/// Une échelle inconnue ou invalide retombe sur 1.
+fn physical_view_width(logical: f32, scale: f32) -> f32 {
+    if !logical.is_finite() || logical <= 0.0 {
+        return logical;
+    }
+    let scale = if scale.is_finite() && scale > 0.0 {
+        scale.clamp(0.5, 4.0)
+    } else {
+        1.0
+    };
+    logical * scale
+}
+
+/// Palier HLS à appliquer d'après la largeur logique et l'échelle physique.
+fn scaled_hls_kbps(logical_width: f32, scale: f32, fullscreen: bool) -> u64 {
+    hls_connection_kbps(physical_view_width(logical_width, scale), fullscreen)
+}
+
+/// Stride (octets par ligne) d'une image RGBA `width × height` de `size`
+/// octets. GStreamer peut ajouter un remplissage en fin de ligne : on
+/// l'accepte quand `size = stride × height` et que le remplissage reste
+/// raisonnable. `None` signale une image incohérente (tronquée ou d'un autre
+/// format), qui n'est jamais copiée telle quelle.
+fn rgba_row_stride(width: u32, height: u32, size: usize) -> Option<usize> {
+    let row = width as usize * 4;
+    let height = height as usize;
+    if row == 0 || height == 0 {
+        return None;
+    }
+    if size == row * height {
+        return Some(row);
+    }
+    if size > row * height && size.is_multiple_of(height) {
+        let stride = size / height;
+        if stride >= row && stride - row <= 256 {
+            return Some(stride);
+        }
+    }
+    None
+}
+
+/// Copie une image RGBA (avec stride éventuel) dans le pixmap serré.
+fn copy_rgba_rows(
+    pixmap: &mut Pixmap,
+    data: &[u8],
+    width: u32,
+    height: u32,
+    stride: usize,
+) -> bool {
+    let row = width as usize * 4;
+    let height = height as usize;
+    if stride < row || data.len() < stride * height {
+        return false;
+    }
+    let target = pixmap.data_mut();
+    if target.len() < row * height {
+        return false;
+    }
+    if stride == row {
+        target[..row * height].copy_from_slice(&data[..row * height]);
+        return true;
+    }
+    for y in 0..height {
+        target[y * row..(y + 1) * row].copy_from_slice(&data[y * stride..y * stride + row]);
+    }
+    true
+}
+
+/// Gel d'un flux en lecture : aucune image ni progression pendant
+/// `STALL_TIMEOUT`. Renvoie l'état à appliquer (`Loading` pour montrer la roue
+/// et armer le délai de reprise), sinon `None`. Séparé de GStreamer pour être
+/// testable.
+fn playback_timeout(state: MediaState, since_activity: Duration) -> Option<MediaState> {
+    match state {
+        MediaState::Playing if since_activity >= STALL_TIMEOUT => Some(MediaState::Loading),
+        _ => None,
     }
 }
 
@@ -154,6 +245,7 @@ type GValueInit = unsafe extern "C" fn(*mut GValue, usize) -> *mut GValue;
 type GValueGetObject = unsafe extern "C" fn(*const GValue) -> *mut c_void;
 type GValueReset = unsafe extern "C" fn(*mut GValue);
 type GValueUnset = unsafe extern "C" fn(*mut GValue);
+type MessageParseBuffering = unsafe extern "C" fn(*mut c_void, *mut c_int);
 
 /// `GValue` de GLib (24 octets sur x86_64) : `gst_iterator_next` remplit une
 /// `GValue` typée, pas un pointeur nu (`gst_bin_iterate_recurse` produit des
@@ -175,6 +267,7 @@ struct GstApi {
     get_bus: ElementGetBus,
     pop_filtered: BusPopFiltered,
     message_unref: MiniObjectUnref,
+    message_parse_buffering: MessageParseBuffering,
     sample_unref: MiniObjectUnref,
     caps_from_string: CapsFromString,
     caps_unref: MiniObjectUnref,
@@ -275,6 +368,7 @@ impl GstApi {
             get_bus: lookup(&handles, b"gst_element_get_bus\0")?,
             pop_filtered: lookup(&handles, b"gst_bus_pop_filtered\0")?,
             message_unref: lookup(&handles, b"gst_message_unref\0")?,
+            message_parse_buffering: lookup(&handles, b"gst_message_parse_buffering\0")?,
             sample_unref: lookup(&handles, b"gst_sample_unref\0")?,
             caps_from_string: lookup(&handles, b"gst_caps_from_string\0")?,
             caps_unref: lookup(&handles, b"gst_mini_object_unref\0")?,
@@ -464,10 +558,21 @@ pub struct Player {
     pause_after_frame: bool,
     /// Position de la dernière image obtenue (pour rafraîchir le curseur).
     last_frame: Option<Instant>,
-    /// Largeur logique de la zone vidéo à l'écran (0 si inconnue) et état
-    /// plein écran : servent à choisir le débit HLS.
+    /// Largeur logique de la zone vidéo à l'écran (0 si inconnue), échelle
+    /// physique de l'écran et état plein écran : servent à choisir le débit
+    /// HLS sur la largeur physique.
     display_width: f32,
+    display_scale: f32,
     fullscreen: bool,
+    /// Intervalle mesuré entre deux images, pour redessiner à la cadence du
+    /// flux au lieu de solliciter la boucle à chaque trame d'interface.
+    frame_interval: Duration,
+    /// Pourcentage de mise en tampon annoncé par GStreamer (100 = fluide).
+    buffering_percent: u32,
+    /// Échéance de reprise après un gel ou une mise en tampon en lecture.
+    stall_deadline: Option<Instant>,
+    /// Images consécutives à la géométrie incohérente (stride refusé).
+    invalid_frames: u32,
     /// Débit HLS visé et débit déjà appliqué au pipeline courant (0 = aucun
     /// pipeline ou valeur à réappliquer).
     hls_target_kbps: u64,
@@ -503,7 +608,12 @@ impl Player {
             pause_after_frame: false,
             last_frame: None,
             display_width: 0.0,
+            display_scale: 1.0,
             fullscreen: false,
+            frame_interval: FRAME_INTERVAL_MIN,
+            buffering_percent: 0,
+            stall_deadline: None,
+            invalid_frames: 0,
             hls_target_kbps: 0,
             hls_applied_kbps: 0,
             hls_retry_after: None,
@@ -516,7 +626,33 @@ impl Player {
     pub fn set_view(&mut self, width: f32, fullscreen: bool) {
         self.display_width = width;
         self.fullscreen = fullscreen;
-        let target = hls_connection_kbps(width, fullscreen);
+        self.refresh_hls_target();
+    }
+
+    /// Signale l'échelle physique de l'écran : le palier HLS suit la largeur
+    /// physique (largeur logique × échelle), pas seulement la largeur logique.
+    /// Une fiche de 420 px sur un écran 2× affiche 840 px réels : la variante
+    /// 720p est choisie au lieu de la 360p.
+    ///
+    /// API à câbler depuis `views/detail.rs` (échelle physique de la fenêtre) :
+    /// tant que l'appelant n'existe pas, la valeur reste à 1 et le palier HLS
+    /// suit la largeur logique.
+    #[allow(dead_code)]
+    pub fn set_scale(&mut self, scale: f32) {
+        let scale = if scale.is_finite() && scale > 0.0 {
+            scale.clamp(0.5, 4.0)
+        } else {
+            1.0
+        };
+        if (scale - self.display_scale).abs() < 0.01 {
+            return;
+        }
+        self.display_scale = scale;
+        self.refresh_hls_target();
+    }
+
+    fn refresh_hls_target(&mut self) {
+        let target = scaled_hls_kbps(self.display_width, self.display_scale, self.fullscreen);
         self.hls_target_kbps = target;
         if self.playbin.is_null() || self.hls_applied_kbps == target {
             return;
@@ -747,13 +883,17 @@ impl Player {
         self.last_frame = None;
         self.hls_applied_kbps = 0;
         self.hls_retry_after = None;
-        // Taille connue par `set_view` sinon celle de l'image demandée.
-        let quality_width = if self.display_width > 0.0 {
-            self.display_width
+        self.frame_interval = FRAME_INTERVAL_MIN;
+        self.buffering_percent = 0;
+        self.stall_deadline = None;
+        self.invalid_frames = 0;
+        // Largeur physique connue par `set_view`/`set_scale`, sinon celle de
+        // l'image demandée (pixels physiques par défaut).
+        let hls_kbps = if self.display_width > 0.0 {
+            scaled_hls_kbps(self.display_width, self.display_scale, self.fullscreen)
         } else {
-            width as f32
+            hls_connection_kbps(width as f32, self.fullscreen)
         };
-        let hls_kbps = hls_connection_kbps(quality_width, self.fullscreen);
         self.hls_target_kbps = hls_kbps;
         // Une image noire (ou la dernière image connue pour un rejeu) est
         // affichée pendant le chargement.
@@ -910,6 +1050,8 @@ impl Player {
         self.pause_after_frame = false;
         self.hls_applied_kbps = 0;
         self.hls_retry_after = None;
+        self.stall_deadline = None;
+        self.buffering_percent = 0;
         if released {
             trim_memory();
         }
@@ -999,9 +1141,20 @@ impl Player {
 
     /// Échéance de la prochaine image pendant la lecture.
     pub fn next_deadline(&self) -> Option<Instant> {
+        let now = Instant::now();
+        let next = |delay: Duration| Some(now + delay);
         match self.state {
-            MediaState::Loading | MediaState::Playing => Some(Instant::now() + PUMP_INTERVAL),
-            MediaState::Paused if self.pause_after_frame => Some(Instant::now() + PUMP_INTERVAL),
+            MediaState::Loading => next(PUMP_INTERVAL),
+            MediaState::Playing => {
+                // Redessine à la cadence mesurée du flux (24, 30, 60 i/s),
+                // jamais plus vite que la trame d'interface.
+                let due = self
+                    .last_frame
+                    .map(|at| at + self.frame_interval)
+                    .unwrap_or(now + PUMP_INTERVAL);
+                Some(due.max(now + Duration::from_millis(2)))
+            }
+            MediaState::Paused if self.pause_after_frame => next(PUMP_INTERVAL),
             _ => None,
         }
     }
@@ -1041,6 +1194,28 @@ impl Player {
                 (api.message_unref)(duration_changed);
                 dirty |= self.query_duration(api);
             }
+            // Mise en tampon signalée par le pipeline : une progression
+            // repousse l'échéance de reprise ; un passage sous 100 % en
+            // lecture repasse par l'état de chargement (roue) au lieu de
+            // laisser une image figée.
+            loop {
+                let buffering = (api.pop_filtered)(self.bus, MESSAGE_BUFFERING);
+                if buffering.is_null() {
+                    break;
+                }
+                let mut percent = 100i32;
+                (api.message_parse_buffering)(buffering, &mut percent);
+                (api.message_unref)(buffering);
+                self.buffering_percent = percent.clamp(0, 100) as u32;
+                if self.buffering_percent < 100 {
+                    self.stall_deadline = Some(Instant::now() + STALL_RECOVERY_TIMEOUT);
+                    if self.state == MediaState::Playing {
+                        self.state = MediaState::Loading;
+                        self.started = Some(Instant::now());
+                    }
+                    dirty = true;
+                }
+            }
         }
         // Toutes les images en attente sont récupérées ; seule la dernière
         // est conservée dans le pixmap (l'écran ne montre pas les images
@@ -1053,13 +1228,35 @@ impl Player {
             }
             // Sécurité : `sample` vient de l'appsink et reste valide jusqu'à
             // son déréférencement dans `copy_sample`.
-            unsafe {
-                self.copy_sample(api, sample);
+            if unsafe { self.copy_sample(api, sample) } {
+                got_frame = true;
+            } else {
+                self.invalid_frames = self.invalid_frames.saturating_add(1);
+                // Une image de géométrie incohérente n'est jamais affichée :
+                // après trois essais, le flux est déclaré illisible au lieu
+                // de laisser une image noire jusqu'au délai de chargement.
+                if self.state == MediaState::Loading && self.invalid_frames >= 3 {
+                    self.fail();
+                    return true;
+                }
             }
-            got_frame = true;
         }
         if got_frame {
-            self.last_frame = Some(Instant::now());
+            let now = Instant::now();
+            if let Some(previous) = self.last_frame {
+                let delta = now.saturating_duration_since(previous);
+                if delta >= Duration::from_millis(5) && delta <= Duration::from_millis(500) {
+                    let sample = delta.clamp(FRAME_INTERVAL_MIN, FRAME_INTERVAL_MAX);
+                    self.frame_interval = (self.frame_interval * 3 + sample) / 4;
+                    self.frame_interval = self
+                        .frame_interval
+                        .clamp(FRAME_INTERVAL_MIN, FRAME_INTERVAL_MAX);
+                }
+            }
+            self.last_frame = Some(now);
+            self.buffering_percent = 100;
+            self.stall_deadline = None;
+            self.invalid_frames = 0;
             dirty = true;
             if self.state == MediaState::Loading {
                 self.state = if self.pause_after_frame {
@@ -1081,34 +1278,53 @@ impl Player {
         if self.state == MediaState::Playing && self.query_position(api) {
             dirty = true;
         }
-        if self.state == MediaState::Loading
-            && self.started.is_some_and(|at| at.elapsed() >= LOAD_TIMEOUT)
-        {
-            self.fail();
+        // Gel en lecture : plus d'image ni de progression de mise en tampon
+        // pendant STALL_TIMEOUT. On repasse en chargement (roue visible) puis
+        // on échoue explicitement si rien ne revient (pas de gel silencieux).
+        let since_activity = self
+            .last_frame
+            .map(|at| at.elapsed())
+            .unwrap_or_else(|| self.started.map(|at| at.elapsed()).unwrap_or_default());
+        if let Some(next_state) = playback_timeout(self.state, since_activity) {
+            self.state = next_state;
+            self.started = Some(Instant::now());
+            self.stall_deadline = Some(Instant::now() + STALL_RECOVERY_TIMEOUT);
             dirty = true;
+        }
+        if self.state == MediaState::Loading {
+            let load_expired = self.started.is_some_and(|at| at.elapsed() >= LOAD_TIMEOUT);
+            let stall_expired = self.stall_deadline.is_some_and(|at| Instant::now() >= at);
+            if load_expired || stall_expired {
+                self.fail();
+                dirty = true;
+            }
         }
         dirty
     }
 
-    unsafe fn copy_sample(&mut self, api: &GstApi, sample: *mut c_void) {
+    /// Copie l'image décodée dans le pixmap. Renvoie faux si sa géométrie est
+    /// incohérente (taille ou stride inattendu) : elle est alors ignorée.
+    unsafe fn copy_sample(&mut self, api: &GstApi, sample: *mut c_void) -> bool {
+        let mut copied = false;
         let buffer = unsafe { (api.sample_get_buffer)(sample) };
         if !buffer.is_null() {
             let mut info: GstMapInfo = unsafe { std::mem::zeroed() };
             if unsafe { (api.buffer_map)(buffer, &mut info, GST_MAP_READ) } != 0 {
-                let expected = (self.frame_w as usize) * (self.frame_h as usize) * 4;
-                if let Some(pixmap) = self.pixmap.as_mut()
-                    && info.size == expected
-                    && !info.data.is_null()
+                if !info.data.is_null()
+                    && let Some(stride) = rgba_row_stride(self.frame_w, self.frame_h, info.size)
+                    && let Some(pixmap) = self.pixmap.as_mut()
                 {
                     // RGBA opaque : identique au stockage prémultiplié attendu
-                    // par tiny-skia, la copie est donc directe.
-                    let source = unsafe { std::slice::from_raw_parts(info.data, expected) };
-                    pixmap.data_mut().copy_from_slice(source);
+                    // par tiny-skia. Un stride plus grand que la largeur
+                    // (remplissage GStreamer) est recopié ligne par ligne.
+                    let source = unsafe { std::slice::from_raw_parts(info.data, info.size) };
+                    copied = copy_rgba_rows(pixmap, source, self.frame_w, self.frame_h, stride);
                 }
                 unsafe { (api.buffer_unmap)(buffer, &mut info) };
             }
         }
         unsafe { (api.sample_unref)(sample) };
+        copied
     }
 
     fn query_duration(&mut self, api: &GstApi) -> bool {
@@ -1313,5 +1529,101 @@ mod tests {
         assert!(!player.pump());
         assert_eq!(player.progress(), 0.0);
         player.stop();
+    }
+
+    #[test]
+    fn le_stride_padde_est_gere_ou_refuse() {
+        // 4×2 pixels RGBA : 16 octets par ligne, aucun remplissage.
+        assert_eq!(rgba_row_stride(4, 2, 32), Some(16));
+        // Remplissage de 16 octets en fin de ligne (décodeur aligné) :
+        let (width, height) = (4u32, 2u32);
+        let stride = 32usize;
+        let mut source = vec![0u8; stride * height as usize];
+        for y in 0..height as usize {
+            for x in 0..(width as usize * 4) {
+                source[y * stride + x] = (y * 10 + x) as u8;
+            }
+            // Octets de remplissage : ne doivent jamais être affichés.
+            for x in (width as usize * 4)..stride {
+                source[y * stride + x] = 0xFF;
+            }
+        }
+        assert_eq!(rgba_row_stride(width, height, source.len()), Some(stride));
+        let mut pixmap = Pixmap::new(width, height).unwrap();
+        assert!(copy_rgba_rows(&mut pixmap, &source, width, height, stride));
+        let target = pixmap.data();
+        for y in 0..height as usize {
+            for x in 0..(width as usize * 4) {
+                assert_eq!(target[y * width as usize * 4 + x], (y * 10 + x) as u8);
+            }
+        }
+        // Un autre remplissage raisonnable reste accepté (stride 32).
+        assert_eq!(rgba_row_stride(4, 2, 64), Some(32));
+        // Taille tronquée, remplissage délirant (> 256 octets) ou largeur
+        // nulle : refusés, jamais copiés.
+        assert_eq!(rgba_row_stride(4, 2, 31), None);
+        assert_eq!(rgba_row_stride(4, 2, 16 * 2 + 7), None);
+        assert_eq!(rgba_row_stride(4, 2, 32 + 2 * 300), None);
+        assert_eq!(rgba_row_stride(0, 2, 0), None);
+        assert!(!copy_rgba_rows(
+            &mut pixmap,
+            &source[..10],
+            width,
+            height,
+            stride
+        ));
+    }
+
+    #[test]
+    fn la_cadence_du_flux_borne_les_echeances() {
+        let mut player = Player::new();
+        player.state = MediaState::Playing;
+        let now = Instant::now();
+        player.last_frame = Some(now);
+        player.frame_interval = Duration::from_millis(40);
+        let deadline = player.next_deadline().unwrap();
+        assert!(deadline >= now + Duration::from_millis(35));
+        assert!(deadline <= Instant::now() + Duration::from_millis(50));
+        // Une image ancienne ne provoque pas de rafale : l'échéance reste
+        // dans le futur proche.
+        player.last_frame = Some(now - Duration::from_secs(1));
+        let deadline = player.next_deadline().unwrap();
+        assert!(deadline <= Instant::now() + Duration::from_millis(5));
+        // Gel : la lecture sans image repasse en chargement.
+        assert_eq!(
+            playback_timeout(
+                MediaState::Playing,
+                STALL_TIMEOUT + Duration::from_millis(1)
+            ),
+            Some(MediaState::Loading)
+        );
+        assert_eq!(
+            playback_timeout(
+                MediaState::Playing,
+                STALL_TIMEOUT - Duration::from_millis(1)
+            ),
+            None
+        );
+        assert_eq!(playback_timeout(MediaState::Paused, STALL_TIMEOUT), None);
+    }
+
+    #[test]
+    fn la_qualite_hls_suit_la_largeur_physique() {
+        // 420 px logiques à l'échelle 1 : 360p ; à 2× (840 px physiques) : 720p.
+        assert_eq!(scaled_hls_kbps(420.0, 1.0, false), HLS_KBPS_360);
+        assert_eq!(scaled_hls_kbps(420.0, 2.0, false), HLS_KBPS_720);
+        assert_eq!(scaled_hls_kbps(400.0, 3.0, false), HLS_KBPS_1080);
+        assert_eq!(scaled_hls_kbps(420.0, 2.0, true), HLS_KBPS_1080);
+        // Échelle inconnue : 1× (pas de changement de palier).
+        assert_eq!(physical_view_width(420.0, f32::NAN), 420.0);
+        assert_eq!(physical_view_width(420.0, 0.0), 420.0);
+        assert_eq!(physical_view_width(0.0, 2.0), 0.0);
+        let mut player = Player::new();
+        player.set_view(420.0, false);
+        assert_eq!(player.hls_target_kbps, HLS_KBPS_360);
+        player.set_scale(2.0);
+        assert_eq!(player.hls_target_kbps, HLS_KBPS_720);
+        player.set_scale(1.0);
+        assert_eq!(player.hls_target_kbps, HLS_KBPS_360);
     }
 }

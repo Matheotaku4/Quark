@@ -126,6 +126,11 @@ fn flatpak_refusal() -> String {
     )
 }
 
+/// Marqueur présent dans toute entrée écrite par Quark : un fichier sans ce
+/// marqueur (et qui n'a pas la forme d'une ancienne entrée Quark) a été créé à
+/// la main par l'utilisateur et n'est ni écrasé ni supprimé.
+const MANAGED_MARKER: &str = "X-Quark-Managed=true";
+
 /// Contenu complet de l'entrée autostart pour l'exécutable donné.
 pub fn entry_contents(exec: &Path) -> String {
     format!(
@@ -136,18 +141,53 @@ pub fn entry_contents(exec: &Path) -> String {
          Exec={} --tray\n\
          Icon=quark\n\
          Terminal=false\n\
-         X-GNOME-Autostart-enabled=true\n",
+         X-GNOME-Autostart-enabled=true\n\
+         {MANAGED_MARKER}\n",
         quote_exec(exec)
     )
 }
 
+/// Vrai si le fichier a été écrit par Quark : marqueur présent, ou forme
+/// exacte d'une entrée des versions précédentes (avant le marqueur).
+fn is_managed_entry(text: &str) -> bool {
+    if text.lines().any(|line| line.trim() == MANAGED_MARKER) {
+        return true;
+    }
+    let mut has_exec = false;
+    for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
+        match line {
+            "[Desktop Entry]"
+            | "Type=Application"
+            | "Name=Quark"
+            | "Comment=Game launcher"
+            | "Icon=quark"
+            | "Terminal=false"
+            | "X-GNOME-Autostart-enabled=true" => {}
+            _ if !has_exec && line.starts_with("Exec=") && line.ends_with(" --tray") => {
+                has_exec = true;
+            }
+            _ => return false,
+        }
+    }
+    has_exec
+}
+
 /// Crée ou retire l'entrée dans le dossier `root` (le dossier `autostart`
-/// lui-même). Retirer une entrée absente est un succès.
+/// lui-même). Retirer une entrée absente est un succès. Un fichier créé à la
+/// main par l'utilisateur (sans marqueur Quark) est laissé intact.
 pub fn sync_in(root: &Path, enabled: bool, exec: &Path) -> Result<(), String> {
     let file = root.join(FILE_NAME);
     // L'ancienne entrée quark-native.desktop ferait doublon : on la retire
     // dans tous les cas, que l'entrée soit active ou non.
     remove_if_present(&root.join(LEGACY_FILE_NAME))?;
+    if let Ok(existing) = fs::read_to_string(&file)
+        && !is_managed_entry(&existing)
+    {
+        return Err(format!(
+            "Le fichier {} a été créé à la main : Quark ne le modifie pas. Retire-le ou change-le toi-même.",
+            file.display()
+        ));
+    }
     if enabled {
         fs::create_dir_all(root)
             .map_err(|error| format!("Dossier autostart {} : {error}", root.display()))?;
@@ -238,6 +278,7 @@ mod tests {
         assert!(text.contains("Exec=\"/opt/quark native/quark\" --tray\n"));
         assert!(text.contains("Terminal=false\n"));
         assert!(text.contains("X-GNOME-Autostart-enabled=true\n"));
+        assert!(text.contains("X-Quark-Managed=true\n"));
         assert!(text.ends_with('\n'));
 
         sync_in(&root, false, exec).expect("désactivation");
@@ -263,6 +304,41 @@ mod tests {
         sync_in(&root, false, exec).expect("désactivation");
         assert!(!legacy.exists());
         assert!(!root.join(FILE_NAME).exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn un_fichier_autostart_manuel_n_est_ni_ecrase_ni_supprime() {
+        let root = temp_root("manual");
+        let exec = Path::new("/usr/bin/quark");
+        fs::create_dir_all(&root).expect("dossier");
+        let file = root.join(FILE_NAME);
+        let manual = "[Desktop Entry]\nType=Application\nName=Quark\nExec=/opt/mon/quark --tray %U\nX-Custom=oui\n";
+        fs::write(&file, manual).expect("fichier manuel");
+        // Activation : refus explicite, contenu intact.
+        let error = sync_in(&root, true, exec).expect_err("fichier manuel protégé");
+        assert!(error.contains("créé à la main"), "{error}");
+        assert_eq!(fs::read_to_string(&file).unwrap(), manual);
+        // Désactivation : le fichier manuel reste lui aussi intact.
+        let error = sync_in(&root, false, exec).expect_err("fichier manuel protégé");
+        assert!(error.contains("créé à la main"), "{error}");
+        assert_eq!(fs::read_to_string(&file).unwrap(), manual);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn une_ancienne_entree_quark_sans_marqueur_reste_geree() {
+        let root = temp_root("old-managed");
+        let exec = Path::new("/usr/bin/quark");
+        fs::create_dir_all(&root).expect("dossier");
+        let file = root.join(FILE_NAME);
+        fs::write(
+            &file,
+            "[Desktop Entry]\nType=Application\nName=Quark\nComment=Game launcher\nExec=/usr/bin/quark --tray\nIcon=quark\nTerminal=false\nX-GNOME-Autostart-enabled=true\n",
+        )
+        .expect("ancienne entrée");
+        sync_in(&root, false, exec).expect("ancienne entrée retirée");
+        assert!(!file.exists());
         let _ = fs::remove_dir_all(&root);
     }
 

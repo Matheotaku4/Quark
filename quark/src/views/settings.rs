@@ -128,9 +128,49 @@ fn tab_keywords(tab: SettingsTab) -> &'static str {
 }
 
 /// Clé de recherche commune (NFD sans diacritiques, minuscules) : « demarrage »
-/// trouve « Démarrage », comme la fonction `norm()` de Tauri.
+/// trouve « Démarrage », comme la fonction `norm()` de Tauri. Le résultat est
+/// mémorisé : la normalisation Unicode n'est faite qu'une fois par texte, les
+/// images suivantes ne paient qu'une recherche dans le cache.
 pub(crate) fn search_key(text: &str) -> String {
-    crate::app::normalize_search(text)
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    thread_local! {
+        static CACHE: RefCell<HashMap<String, String>> = RefCell::new(HashMap::new());
+    }
+    let hit = CACHE.with(|cache| cache.borrow().get(text).cloned());
+    if let Some(key) = hit {
+        return key;
+    }
+    let key = crate::app::normalize_search(text);
+    CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if cache.len() >= 512 {
+            cache.clear();
+        }
+        cache.insert(text.to_string(), key.clone());
+    });
+    key
+}
+
+/// Fenêtre verticale visible d'une zone défilante : une carte qui n'entre pas
+/// dedans n'est pas dessinée, sans changer la mise en page.
+#[derive(Clone, Copy)]
+struct ViewBand {
+    top: f32,
+    bottom: f32,
+}
+
+impl ViewBand {
+    fn of(area: Rect) -> Self {
+        Self {
+            top: area.y,
+            bottom: area.bottom(),
+        }
+    }
+
+    fn shows(self, y: f32, h: f32) -> bool {
+        y + h > self.top && y < self.bottom
+    }
 }
 
 /// Correspondances de sections pour la palette de commandes, dans l'ordre des
@@ -975,6 +1015,7 @@ fn card_lang_theme(
     x: f32,
     y: f32,
     w: f32,
+    band: ViewBand,
 ) -> (f32, Option<UiLanguage>) {
     let theme = ui.theme.clone();
     let entries = theme_gallery_items(app);
@@ -1026,12 +1067,17 @@ fn card_lang_theme(
             tg.card_w,
             tg.card_h,
         );
+        // Culling de la galerie : les lignes hors de la zone visible ne sont
+        // pas dessinées (la miniature de thème est le poste le plus coûteux).
+        if !band.shows(rect.y, rect.h) {
+            continue;
+        }
         let preview_theme = &entry.theme;
         let active = active_id == entry.id;
         let hovered = ui.hovered(rect);
         ui.canvas.fill_round_rect(rect, 12.0, preview_theme.panel);
         let preview = Rect::new(rect.x + 1.0, rect.y + 1.0, rect.w - 2.0, 76.0);
-        crate::views::theme_editor::draw_preview(ui, preview, preview_theme, 11.0, false);
+        crate::views::theme_editor::draw_cached_preview(ui, preview, preview_theme, 11.0);
         let border = if active {
             theme.accent
         } else if hovered {
@@ -1776,13 +1822,29 @@ fn card_general_extra(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32
 }
 
 fn general_shot_h(ui: &Ui, w: f32) -> f32 {
-    header_h(ui, w, "") + row_h(ui, w, tr("settings.screenshotKeyHint"), ROW_CTL_H) + CPB
+    // Même hauteur avec ou sans raccourci global : le texte Wayland peut être
+    // plus long que l'aide X11.
+    let row = row_h(ui, w, tr("settings.screenshotKeyHint"), ROW_CTL_H).max(row_h(
+        ui,
+        w,
+        tr("settings.screenshotWaylandHint"),
+        ROW_CTL_H,
+    ));
+    header_h(ui, w, "") + row + CPB
 }
 
 fn card_general_shot(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 {
     let h = general_shot_h(ui, w);
     card_bg(ui, x, y, w, h);
     let ry = card_header(ui, x, y, w, tr("settings.screenshotsTitle"), "");
+    if !app.global_shortcut_supported {
+        // Wayland n'offre pas de raccourci global : la ligne n'est pas
+        // modifiable ici et renvoie vers le compositeur.
+        let hint = tr("settings.screenshotWaylandHint");
+        let rh = row_h(ui, w, hint, ROW_CTL_H);
+        row_label(ui, x, ry, w, tr("settings.screenshotKey"), hint, rh);
+        return h;
+    }
     let mut value = app.library.settings.screenshot_key.clone();
     let (_, changed) = row_field(
         ui,
@@ -1869,42 +1931,88 @@ fn card_system(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 {
     h
 }
 
+/// Hauteurs des cartes de l'onglet Général, mémorisées : elles ne dépendent
+/// que de la largeur, de la langue, de la recherche et de la révision de la
+/// bibliothèque (nombre de thèmes personnalisés). Les remesurer à chaque image
+/// coûtait des dizaines de calculs de paragraphes pour un résultat identique.
+struct GeneralHeightsCache {
+    key: u64,
+    heights: Vec<f32>,
+}
+
+thread_local! {
+    static GENERAL_HEIGHTS_CACHE: std::cell::RefCell<Option<GeneralHeightsCache>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 fn tab_general(ui: &mut Ui, app: &mut App, area: Rect) {
     let x = area.x;
     let w = area.w - 10.0;
     let query = search_key(app.settings_search.trim());
     let show = |id: &str| card_visible(SettingsTab::General, &query, id);
-    let mut heights: Vec<f32> = Vec::new();
-    if show("look") {
-        heights.push(lang_theme_h(ui, app, w));
-    }
-    if show("css") {
-        heights.push(general_css_h(ui, w));
-    }
-    if show("startup") {
-        heights.push(startup_h(ui, w));
-    }
-    if show("library") {
-        heights.push(library_h(ui, w));
-    }
-    if show("launch_profiles") {
-        heights.push(profiles_card_h(ui, w));
-    }
-    if show("deck") {
-        heights.push(general_extra_h(ui, w));
-    }
-    if show("debug") {
-        heights.push(debug_h(ui, w));
-    }
-    if show("game_page") {
-        heights.push(game_page_h(ui, w));
-    }
-    if show("home") {
-        heights.push(home_card_h(ui, w));
-    }
-    if show("system") {
-        heights.push(system_h(ui, w));
-    }
+    let heights_key = {
+        use std::hash::{Hash as _, Hasher as _};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        w.to_bits().hash(&mut hasher);
+        app.library_rev.hash(&mut hasher);
+        crate::i18n::code(app.library.settings.ui_language).hash(&mut hasher);
+        app.settings_search.hash(&mut hasher);
+        app.library.settings.custom_themes.len().hash(&mut hasher);
+        app.library.settings.theme.hash(&mut hasher);
+        hasher.finish()
+    };
+    let cached = GENERAL_HEIGHTS_CACHE.with(|cache| {
+        cache
+            .borrow()
+            .as_ref()
+            .filter(|cached| cached.key == heights_key)
+            .map(|cached| cached.heights.clone())
+    });
+    let heights: Vec<f32> = match cached {
+        Some(heights) => heights,
+        None => {
+            let mut heights: Vec<f32> = Vec::new();
+            if show("look") {
+                heights.push(lang_theme_h(ui, app, w));
+            }
+            if show("css") {
+                heights.push(general_css_h(ui, w));
+            }
+            if show("startup") {
+                heights.push(startup_h(ui, w));
+            }
+            if show("library") {
+                heights.push(library_h(ui, w));
+            }
+            if show("launch_profiles") {
+                heights.push(profiles_card_h(ui, w));
+            }
+            if show("deck") {
+                heights.push(general_extra_h(ui, w));
+            }
+            if show("debug") {
+                heights.push(debug_h(ui, w));
+            }
+            if show("game_page") {
+                heights.push(game_page_h(ui, w));
+            }
+            if show("home") {
+                heights.push(home_card_h(ui, w));
+            }
+            if show("system") {
+                heights.push(system_h(ui, w));
+            }
+            if !heights.is_empty() {
+                GENERAL_HEIGHTS_CACHE.with(|cache| {
+                    *cache.borrow_mut() = Some(GeneralHeightsCache {
+                        key: heights_key,
+                        heights: heights.clone(),
+                    });
+                });
+            }
+            heights
+        }
+    };
     if heights.is_empty() {
         no_card_hit(ui, area);
         return;
@@ -1916,39 +2024,84 @@ fn tab_general(ui: &mut Ui, app: &mut App, area: Rect) {
         content_h,
         &mut app.scroll_settings,
     );
+    let band = ViewBand::of(area);
     let mut y = top;
     let mut lang = None;
+    let mut next = 0usize;
+    let height = |i: &mut usize| {
+        let h = heights[*i];
+        *i += 1;
+        h
+    };
     if show("look") {
-        let (h, choice) = card_lang_theme(ui, app, x, y, w);
-        lang = choice;
+        let h = height(&mut next);
+        if band.shows(y, h) {
+            let (_, choice) = card_lang_theme(ui, app, x, y, w, band);
+            lang = choice;
+        }
         y += h + CARD_GAP;
     }
     if show("css") {
-        y += card_general_css(ui, app, x, y, w) + CARD_GAP;
+        let h = height(&mut next);
+        if band.shows(y, h) {
+            card_general_css(ui, app, x, y, w);
+        }
+        y += h + CARD_GAP;
     }
     if show("startup") {
-        y += card_startup(ui, app, x, y, w) + CARD_GAP;
+        let h = height(&mut next);
+        if band.shows(y, h) {
+            card_startup(ui, app, x, y, w);
+        }
+        y += h + CARD_GAP;
     }
     if show("library") {
-        y += card_library(ui, app, x, y, w) + CARD_GAP;
+        let h = height(&mut next);
+        if band.shows(y, h) {
+            card_library(ui, app, x, y, w);
+        }
+        y += h + CARD_GAP;
     }
     if show("launch_profiles") {
-        y += card_launch_profiles(ui, app, x, y, w) + CARD_GAP;
+        let h = height(&mut next);
+        if band.shows(y, h) {
+            card_launch_profiles(ui, app, x, y, w);
+        }
+        y += h + CARD_GAP;
     }
     if show("deck") {
-        y += card_general_extra(ui, app, x, y, w) + CARD_GAP;
+        let h = height(&mut next);
+        if band.shows(y, h) {
+            card_general_extra(ui, app, x, y, w);
+        }
+        y += h + CARD_GAP;
     }
     if show("debug") {
-        y += card_debug(ui, app, x, y, w) + CARD_GAP;
+        let h = height(&mut next);
+        if band.shows(y, h) {
+            card_debug(ui, app, x, y, w);
+        }
+        y += h + CARD_GAP;
     }
     if show("game_page") {
-        y += card_game_page(ui, app, x, y, w) + CARD_GAP;
+        let h = height(&mut next);
+        if band.shows(y, h) {
+            card_game_page(ui, app, x, y, w);
+        }
+        y += h + CARD_GAP;
     }
     if show("home") {
-        y += card_home(ui, app, x, y, w) + CARD_GAP;
+        let h = height(&mut next);
+        if band.shows(y, h) {
+            card_home(ui, app, x, y, w);
+        }
+        y += h + CARD_GAP;
     }
     if show("system") {
-        card_system(ui, app, x, y, w);
+        let h = height(&mut next);
+        if band.shows(y, h) {
+            card_system(ui, app, x, y, w);
+        }
     }
     ui.end_scroll(area, content_h, app.scroll_settings);
     if let Some(language) = lang {
@@ -2232,18 +2385,40 @@ fn tab_ingame(ui: &mut Ui, app: &mut App, area: Rect) {
     }
     let content_h = heights.iter().sum::<f32>() + CARD_GAP * (heights.len() as f32 - 1.0) + 24.0;
     let top = ui.begin_scroll("settings.ingame", area, content_h, &mut app.scroll_settings);
+    let band = ViewBand::of(area);
     let mut y = top;
+    let mut next = 0usize;
+    let height = |i: &mut usize| {
+        let h = heights[*i];
+        *i += 1;
+        h
+    };
     if show("fps") {
-        y += card_fps_overlay(ui, app, x, y, w) + CARD_GAP;
+        let h = height(&mut next);
+        if band.shows(y, h) {
+            card_fps_overlay(ui, app, x, y, w);
+        }
+        y += h + CARD_GAP;
     }
     if show("shots") {
-        y += card_general_shot(ui, app, x, y, w) + CARD_GAP;
+        let h = height(&mut next);
+        if band.shows(y, h) {
+            card_general_shot(ui, app, x, y, w);
+        }
+        y += h + CARD_GAP;
     }
     if show("notifications") {
-        y += card_notifications(ui, app, x, y, w) + CARD_GAP;
+        let h = height(&mut next);
+        if band.shows(y, h) {
+            card_notifications(ui, app, x, y, w);
+        }
+        y += h + CARD_GAP;
     }
     if show("cloud") {
-        card_cloud(ui, app, x, y, w);
+        let h = height(&mut next);
+        if band.shows(y, h) {
+            card_cloud(ui, app, x, y, w);
+        }
     }
     ui.end_scroll(area, content_h, app.scroll_settings);
 }
@@ -3145,24 +3320,54 @@ fn tab_defaults(ui: &mut Ui, app: &mut App, area: Rect) {
         content_h,
         &mut app.scroll_settings,
     );
+    let band = ViewBand::of(area);
     let mut y = top;
+    let mut next = 0usize;
+    let height = |i: &mut usize| {
+        let h = heights[*i];
+        *i += 1;
+        h
+    };
     if show("main") {
-        y += card_defaults_main(ui, app, x, y, w) + CARD_GAP;
+        let h = height(&mut next);
+        if band.shows(y, h) {
+            card_defaults_main(ui, app, x, y, w);
+        }
+        y += h + CARD_GAP;
     }
     if show("tabs") {
-        y += card_default_tabs(ui, app, x, y, w) + CARD_GAP;
+        let h = height(&mut next);
+        if band.shows(y, h) {
+            card_default_tabs(ui, app, x, y, w);
+        }
+        y += h + CARD_GAP;
     }
     if show("options") {
-        y += card_default_options(ui, app, x, y, w) + CARD_GAP;
+        let h = height(&mut next);
+        if band.shows(y, h) {
+            card_default_options(ui, app, x, y, w);
+        }
+        y += h + CARD_GAP;
     }
     if show("env") {
-        y += card_default_env(ui, app, x, y, w) + CARD_GAP;
+        let h = height(&mut next);
+        if band.shows(y, h) {
+            card_default_env(ui, app, x, y, w);
+        }
+        y += h + CARD_GAP;
     }
     if show("mangohud") {
-        y += card_mangohud_defaults(ui, app, x, y, w) + CARD_GAP;
+        let h = height(&mut next);
+        if band.shows(y, h) {
+            card_mangohud_defaults(ui, app, x, y, w);
+        }
+        y += h + CARD_GAP;
     }
     if show("runtimes") {
-        card_runtimes(ui, app, x, y, w);
+        let h = height(&mut next);
+        if band.shows(y, h) {
+            card_runtimes(ui, app, x, y, w);
+        }
     }
     ui.end_scroll(area, content_h, app.scroll_settings);
 }
@@ -3355,12 +3560,26 @@ fn tab_artwork(ui: &mut Ui, app: &mut App, area: Rect) {
         content_h,
         &mut app.scroll_settings,
     );
+    let band = ViewBand::of(area);
     let mut y = top;
+    let mut next = 0usize;
+    let height = |i: &mut usize| {
+        let h = heights[*i];
+        *i += 1;
+        h
+    };
     if show("sources") {
-        y += card_artwork_sources(ui, app, x, y, w) + CARD_GAP;
+        let h = height(&mut next);
+        if band.shows(y, h) {
+            card_artwork_sources(ui, app, x, y, w);
+        }
+        y += h + CARD_GAP;
     }
     if show("cache") {
-        card_artwork_cache(ui, app, x, y, w);
+        let h = height(&mut next);
+        if band.shows(y, h) {
+            card_artwork_cache(ui, app, x, y, w);
+        }
     }
     ui.end_scroll(area, content_h, app.scroll_settings);
 }
@@ -4100,18 +4319,40 @@ fn tab_saves(ui: &mut Ui, app: &mut App, area: Rect) {
     }
     let content_h = heights.iter().sum::<f32>() + CARD_GAP * (heights.len() as f32 - 1.0) + 24.0;
     let top = ui.begin_scroll("settings.saves", area, content_h, &mut app.scroll_settings);
+    let band = ViewBand::of(area);
     let mut y = top;
+    let mut next = 0usize;
+    let height = |i: &mut usize| {
+        let h = heights[*i];
+        *i += 1;
+        h
+    };
     if show("auto_backup") {
-        y += card_saves_auto_backup(ui, app, x, y, w) + CARD_GAP;
+        let h = height(&mut next);
+        if band.shows(y, h) {
+            card_saves_auto_backup(ui, app, x, y, w);
+        }
+        y += h + CARD_GAP;
     }
     if show("ludusavi") {
-        y += card_saves_ludusavi(ui, app, x, y, w) + CARD_GAP;
+        let h = height(&mut next);
+        if band.shows(y, h) {
+            card_saves_ludusavi(ui, app, x, y, w);
+        }
+        y += h + CARD_GAP;
     }
     if show("restore") {
-        y += card_saves_restore(ui, app, x, y, w) + CARD_GAP;
+        let h = height(&mut next);
+        if band.shows(y, h) {
+            card_saves_restore(ui, app, x, y, w);
+        }
+        y += h + CARD_GAP;
     }
     if show("profiles") {
-        card_saves_profiles(ui, app, x, y, w);
+        let h = height(&mut next);
+        if band.shows(y, h) {
+            card_saves_profiles(ui, app, x, y, w);
+        }
     }
     ui.end_scroll(area, content_h, app.scroll_settings);
 }
@@ -6242,6 +6483,28 @@ pub(crate) fn no_card_hit(ui: &mut Ui, area: Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn la_cle_de_recherche_est_normalisee_une_fois_et_stable() {
+        let first = search_key("Démarrage");
+        let second = search_key("Démarrage");
+        assert_eq!(first, "demarrage");
+        assert_eq!(first, second);
+        assert_ne!(search_key("Réglages"), first);
+        assert!(card_visible(SettingsTab::General, &first, "startup"));
+    }
+
+    #[test]
+    fn la_bande_visible_ecarte_les_cartes_hors_ecran() {
+        let band = ViewBand {
+            top: 100.0,
+            bottom: 500.0,
+        };
+        assert!(band.shows(120.0, 80.0));
+        assert!(band.shows(480.0, 80.0));
+        assert!(!band.shows(0.0, 90.0));
+        assert!(!band.shows(510.0, 80.0));
+    }
 
     #[test]
     fn l_onglet_disque_regroupe_stockage_et_entretien() {

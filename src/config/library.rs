@@ -493,6 +493,17 @@ impl Library {
         };
         match serde_json::from_slice::<Library>(&bytes) {
             Ok(mut lib) => {
+                // Configuration écrite par une version plus récente : ses
+                // champs inconnus seraient perdus à la première sauvegarde.
+                // Le fichier est donc chargé en lecture seule, sans migration
+                // ni écriture des identifiants, et reste intact sur le disque.
+                if lib.settings.schema_version > CURRENT_SCHEMA {
+                    lib.load_error = Some(format!(
+                        "Configuration écrite par une version plus récente de Quark (schéma {} ; cette version gère le schéma {}) : fichier conservé intact et sauvegarde désactivée pour ne pas perdre de données.",
+                        lib.settings.schema_version, CURRENT_SCHEMA
+                    ));
+                    return lib;
+                }
                 // Un identifiant venu d'un fichier ne doit jamais sortir de
                 // `prefix_root` : il est assaini dès le chargement.
                 for game in &mut lib.games {
@@ -671,6 +682,14 @@ impl Library {
     pub(super) fn save_to(&mut self, path: &Path, credentials_path: &Path) -> Result<(), String> {
         if let Some(error) = &self.load_error {
             return Err(error.clone());
+        }
+        // Garde de downgrade : même sans `load_error`, une configuration plus
+        // récente que ce binaire ne doit jamais être réécrite.
+        if self.settings.schema_version > CURRENT_SCHEMA {
+            return Err(format!(
+                "Configuration écrite par une version plus récente de Quark (schéma {} ; cette version gère le schéma {}) : sauvegarde refusée pour ne pas perdre de données.",
+                self.settings.schema_version, CURRENT_SCHEMA
+            ));
         }
         let dir = path
             .parent()

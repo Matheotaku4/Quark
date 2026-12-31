@@ -13,12 +13,12 @@ use crate::text::{TextEngine, Weight};
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::Read;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tiny_skia::Pixmap;
 
 pub type Waker = Arc<dyn Fn() + Send + Sync>;
@@ -119,6 +119,94 @@ const MAX_FAILED_SOURCES: usize = 1024;
 /// Plafond de tâches de décodage en attente : un redimensionnement continu
 /// (nouvelle taille à chaque image) ne peut pas accumuler une file sans fin.
 const MAX_PENDING_DECODES: usize = 32;
+/// Décodages simultanés toutes instances confondues, et taille maximale de la
+/// file d'attente globale : au-delà, une demande est refusée proprement (le
+/// repli procédural reste affiché) au lieu d'accumuler des fils bloqués.
+const DECODE_CONCURRENCY: usize = 4;
+const DECODE_QUEUE_LIMIT: usize = 32;
+
+struct DecodeQueueState {
+    running: usize,
+    waiting: usize,
+}
+
+/// File de décodage globale bornée : nombre de décodages simultanés limité et
+/// attente plafonnée.
+struct DecodeQueue {
+    max_running: usize,
+    max_waiting: usize,
+    state: Mutex<DecodeQueueState>,
+    ready: Condvar,
+}
+
+impl DecodeQueue {
+    fn new(max_running: usize, max_waiting: usize) -> Arc<Self> {
+        Arc::new(Self {
+            max_running: max_running.max(1),
+            max_waiting,
+            state: Mutex::new(DecodeQueueState {
+                running: 0,
+                waiting: 0,
+            }),
+            ready: Condvar::new(),
+        })
+    }
+
+    /// Réserve une place de décodage. `None` signifie que la file d'attente
+    /// est pleine : l'appelant abandonne ce décodage sans bloquer.
+    fn acquire(self: &Arc<Self>) -> Option<DecodeQueuePermit> {
+        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        if state.running < self.max_running {
+            state.running += 1;
+            return Some(DecodeQueuePermit {
+                queue: Arc::clone(self),
+            });
+        }
+        if state.waiting >= self.max_waiting {
+            return None;
+        }
+        state.waiting += 1;
+        while state.running >= self.max_running {
+            state = self
+                .ready
+                .wait(state)
+                .unwrap_or_else(|error| error.into_inner());
+        }
+        state.waiting -= 1;
+        state.running += 1;
+        Some(DecodeQueuePermit {
+            queue: Arc::clone(self),
+        })
+    }
+
+    #[cfg(test)]
+    fn stats(&self) -> (usize, usize) {
+        let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        (state.running, state.waiting)
+    }
+}
+
+/// Place rendue au `Drop`, y compris si le décodage panique.
+struct DecodeQueuePermit {
+    queue: Arc<DecodeQueue>,
+}
+
+impl Drop for DecodeQueuePermit {
+    fn drop(&mut self) {
+        let mut state = self
+            .queue
+            .state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        state.running = state.running.saturating_sub(1);
+        self.queue.ready.notify_one();
+    }
+}
+
+fn decode_queue() -> &'static Arc<DecodeQueue> {
+    static QUEUE: OnceLock<Arc<DecodeQueue>> = OnceLock::new();
+    QUEUE.get_or_init(|| DecodeQueue::new(DECODE_CONCURRENCY, DECODE_QUEUE_LIMIT))
+}
 /// Dimensions maximales d'une source décodée pour une couche ; au-delà, le
 /// repli procédural est gardé (protection contre les images démesurées).
 const MAX_LAYER_SOURCE_DIMENSION: u32 = 8192;
@@ -328,8 +416,199 @@ fn cache_root() -> PathBuf {
     quark::config::data_dir().join("native-images")
 }
 
-fn cached_file(key: &str) -> PathBuf {
-    cache_root().join(format!("{:016x}.img", fnv1a(key)))
+/// Cache disque des images distantes : taille maximale, durée de vie et
+/// éviction des entrées les plus anciennes (ou les moins récemment lues).
+const DISK_CACHE_MAX_BYTES: u64 = 512 * 1024 * 1024;
+const DISK_CACHE_TTL: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+/// Délai minimal entre deux balayages complets du dossier : le compteur
+/// d'octets suit les écritures et suppressions, le dossier n'est relu qu'une
+/// fois par période (ou dès que la borne est franchie).
+const DISK_CACHE_SWEEP_INTERVAL: Duration = Duration::from_secs(30 * 60);
+
+struct DiskCacheState {
+    bytes: u64,
+    known: bool,
+    last_sweep: Option<Instant>,
+}
+
+/// Cache disque borné en taille et en âge, écrit atomiquement. Une erreur de
+/// téléchargement ou de décodage n'écrit jamais d'entrée : un échec reste
+/// donc retentable au prochain affichage.
+struct DiskCache {
+    root: PathBuf,
+    max_bytes: u64,
+    ttl: Duration,
+    state: Mutex<DiskCacheState>,
+}
+
+impl DiskCache {
+    fn new(root: PathBuf, max_bytes: u64, ttl: Duration) -> Self {
+        Self {
+            root,
+            max_bytes,
+            ttl,
+            state: Mutex::new(DiskCacheState {
+                bytes: 0,
+                known: false,
+                last_sweep: None,
+            }),
+        }
+    }
+
+    fn path(&self, key: &str) -> PathBuf {
+        self.root.join(format!("{:016x}.img", fnv1a(key)))
+    }
+
+    fn state(&self) -> std::sync::MutexGuard<'_, DiskCacheState> {
+        self.state.lock().unwrap_or_else(|error| error.into_inner())
+    }
+
+    /// Relit le dossier : retire les entrées expirées puis les plus anciennes
+    /// jusqu'à revenir sous la borne de taille. Le compteur d'octets est
+    /// remis à jour au passage.
+    fn sweep_locked(&self, state: &mut DiskCacheState) {
+        let now = SystemTime::now();
+        let mut entries: Vec<(SystemTime, u64, PathBuf)> = Vec::new();
+        let mut total = 0u64;
+        if let Ok(dir) = std::fs::read_dir(&self.root) {
+            for entry in dir.flatten() {
+                let path = entry.path();
+                if path.extension().and_then(|ext| ext.to_str()) != Some("img") {
+                    continue;
+                }
+                let Ok(metadata) = entry.metadata() else {
+                    continue;
+                };
+                if !metadata.is_file() {
+                    continue;
+                }
+                let modified = metadata.modified().unwrap_or(UNIX_EPOCH);
+                if now.duration_since(modified).is_ok_and(|age| age > self.ttl) {
+                    let _ = std::fs::remove_file(&path);
+                    continue;
+                }
+                total = total.saturating_add(metadata.len());
+                entries.push((modified, metadata.len(), path));
+            }
+        }
+        entries.sort_by_key(|(modified, _, _)| *modified);
+        let mut index = 0;
+        while total > self.max_bytes && index < entries.len() {
+            let (_, len, path) = &entries[index];
+            if std::fs::remove_file(path).is_ok() {
+                total = total.saturating_sub(*len);
+            }
+            index += 1;
+        }
+        state.bytes = total;
+        state.known = true;
+        state.last_sweep = Some(Instant::now());
+    }
+
+    fn maybe_sweep(&self) {
+        let mut state = self.state();
+        let due = !state.known
+            || state.bytes > self.max_bytes
+            || state
+                .last_sweep
+                .is_none_or(|last| last.elapsed() >= DISK_CACHE_SWEEP_INTERVAL);
+        if due {
+            self.sweep_locked(&mut state);
+        }
+    }
+
+    /// Lit une entrée valide. Une entrée expirée, trop grosse ou illisible
+    /// est retirée pour être retéléchargée : aucun échec n'est mémorisé sur
+    /// le disque.
+    fn read(&self, key: &str) -> Result<Vec<u8>, String> {
+        self.maybe_sweep();
+        let path = self.path(key);
+        let metadata = match std::fs::metadata(&path) {
+            Ok(metadata) if metadata.is_file() => metadata,
+            _ => return Err("entrée de cache absente".to_string()),
+        };
+        let modified = metadata.modified().unwrap_or(UNIX_EPOCH);
+        if SystemTime::now()
+            .duration_since(modified)
+            .is_ok_and(|age| age > self.ttl)
+        {
+            self.remove_file(&path, metadata.len());
+            return Err("entrée de cache expirée".to_string());
+        }
+        match read_bounded(&path, MAX_REMOTE_BYTES as u64) {
+            Ok(bytes) => {
+                // Marque l'entrée comme récemment utilisée (éviction LRU).
+                if let Ok(file) = File::options().write(true).open(&path) {
+                    let _ = file.set_modified(SystemTime::now());
+                }
+                Ok(bytes)
+            }
+            Err(error) => {
+                self.remove_file(&path, metadata.len());
+                Err(error)
+            }
+        }
+    }
+
+    fn remove_file(&self, path: &Path, len: u64) {
+        if std::fs::remove_file(path).is_ok() {
+            let mut state = self.state();
+            if state.known {
+                state.bytes = state.bytes.saturating_sub(len);
+            }
+        }
+    }
+
+    /// Retire une entrée (rafraîchissement ou entrée corrompue).
+    fn remove(&self, key: &str) {
+        let path = self.path(key);
+        let len = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        self.remove_file(&path, len);
+    }
+
+    /// Écriture atomique : fichier temporaire dans le même dossier puis
+    /// renommage, pour qu'un lecteur ne voie jamais une entrée partielle.
+    fn store(&self, key: &str, bytes: &[u8]) -> Result<(), String> {
+        static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
+        let _ = std::fs::create_dir_all(&self.root);
+        let path = self.path(key);
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0);
+        let temp = self.root.join(format!(
+            ".{:016x}.{}-{nanos}-{}.tmp",
+            fnv1a(key),
+            std::process::id(),
+            NEXT_TEMP.fetch_add(1, Ordering::Relaxed)
+        ));
+        if std::fs::write(&temp, bytes).is_err() || std::fs::rename(&temp, &path).is_err() {
+            let _ = std::fs::remove_file(&temp);
+            return Err("écriture du cache impossible".to_string());
+        }
+        let mut state = self.state();
+        if state.known {
+            state.bytes = state.bytes.saturating_add(bytes.len() as u64);
+            if state.bytes > self.max_bytes {
+                self.sweep_locked(&mut state);
+            }
+        } else {
+            self.sweep_locked(&mut state);
+        }
+        Ok(())
+    }
+}
+
+fn disk_cache() -> &'static DiskCache {
+    static CACHE: OnceLock<DiskCache> = OnceLock::new();
+    CACHE.get_or_init(|| DiskCache::new(cache_root(), DISK_CACHE_MAX_BYTES, DISK_CACHE_TTL))
+}
+
+/// Retire une image distante du cache disque : le prochain affichage la
+/// retélécharge (rafraîchissement manuel ou entrée jugée obsolète).
+#[allow(dead_code)]
+pub fn invalidate_remote(source: &str) {
+    disk_cache().remove(source);
 }
 
 /// Prémultiplie une image RGBA **sur place** puis la confie à tiny-skia sans
@@ -586,8 +865,8 @@ fn shared_client() -> Option<&'static HttpClient> {
     CLIENT.get_or_init(build_client).as_ref()
 }
 
-/// Télécharge les octets d'une image distante et les écrit dans le cache
-/// disque (lecture silencieuse des erreurs d'écriture).
+/// Télécharge les octets d'une image distante, sans rien écrire sur le
+/// disque : l'appelant ne met en cache que ce qui a été décodé avec succès.
 fn download_bytes(client: Option<&HttpClient>, key: &str) -> Result<Vec<u8>, String> {
     let client = client.ok_or_else(|| "client HTTP indisponible".to_string())?;
     let response = client.get(key).send().map_err(|error| error.to_string())?;
@@ -609,12 +888,30 @@ fn download_bytes(client: Option<&HttpClient>, key: &str) -> Result<Vec<u8>, Str
     if bytes.len() > MAX_REMOTE_BYTES {
         return Err("image trop volumineuse".to_string());
     }
-    let path = cached_file(key);
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    let _ = std::fs::write(&path, &bytes);
     Ok(bytes)
+}
+
+fn remote_layer_with(
+    cache: &DiskCache,
+    client: Option<&HttpClient>,
+    source: &str,
+    width: u32,
+    height: u32,
+    radius: f32,
+) -> Result<Pixmap, String> {
+    if let Ok(bytes) = cache.read(source) {
+        match decode_layer_from_bytes(&bytes, width, height, radius) {
+            Ok(pixmap) => return Ok(pixmap),
+            Err(_) => {
+                // Cache disque corrompu ou illisible : retiré puis retéléchargé.
+                cache.remove(source);
+            }
+        }
+    }
+    let bytes = download_bytes(client, source)?;
+    let pixmap = decode_layer_from_bytes(&bytes, width, height, radius)?;
+    let _ = cache.store(source, &bytes);
+    Ok(pixmap)
 }
 
 fn remote_layer(
@@ -624,44 +921,28 @@ fn remote_layer(
     height: u32,
     radius: f32,
 ) -> Result<Pixmap, String> {
-    let path = cached_file(source);
-    if path.is_file() {
-        match read_bounded(&path, MAX_REMOTE_BYTES as u64) {
-            Ok(bytes) => match decode_layer_from_bytes(&bytes, width, height, radius) {
-                Ok(pixmap) => return Ok(pixmap),
-                Err(_) => {
-                    // Cache disque corrompu ou illisible : on retire puis on
-                    // retélécharge.
-                    let _ = std::fs::remove_file(&path);
-                }
-            },
-            Err(_) => {
-                // Entrée de cache trop grosse ou illisible : retirée.
-                let _ = std::fs::remove_file(&path);
-            }
+    remote_layer_with(disk_cache(), client, source, width, height, radius)
+}
+
+fn remote_decoded_with(
+    cache: &DiskCache,
+    client: Option<&HttpClient>,
+    source: &str,
+) -> Result<Arc<Pixmap>, String> {
+    if let Ok(bytes) = cache.read(source) {
+        match decode_image(&bytes) {
+            Ok(pixmap) => return Ok(pixmap),
+            Err(_) => cache.remove(source),
         }
     }
     let bytes = download_bytes(client, source)?;
-    decode_layer_from_bytes(&bytes, width, height, radius)
+    let pixmap = decode_image(&bytes)?;
+    let _ = cache.store(source, &bytes);
+    Ok(pixmap)
 }
 
 fn remote_decoded(client: Option<&HttpClient>, source: &str) -> Result<Arc<Pixmap>, String> {
-    let path = cached_file(source);
-    if path.is_file() {
-        match read_bounded(&path, MAX_REMOTE_BYTES as u64) {
-            Ok(bytes) => match decode_image(&bytes) {
-                Ok(pixmap) => return Ok(pixmap),
-                Err(_) => {
-                    let _ = std::fs::remove_file(&path);
-                }
-            },
-            Err(_) => {
-                let _ = std::fs::remove_file(&path);
-            }
-        }
-    }
-    let bytes = download_bytes(client, source)?;
-    decode_image(&bytes)
+    remote_decoded_with(disk_cache(), client, source)
 }
 
 fn local_bytes(source: &str) -> Result<Vec<u8>, String> {
@@ -670,6 +951,19 @@ fn local_bytes(source: &str) -> Result<Vec<u8>, String> {
 }
 
 fn run_task(task: DecodeTask, remote: bool, client: Option<&HttpClient>) -> DecodeResult {
+    let Some(_slot) = decode_queue().acquire() else {
+        return match task {
+            DecodeTask::Layer { key, .. } => DecodeResult::Layer {
+                key,
+                result: Err("file de décodage saturée".to_string()),
+            },
+            DecodeTask::Decoded { source, .. } => DecodeResult::Decoded {
+                source,
+                remote,
+                result: Err("file de décodage saturée".to_string()),
+            },
+        };
+    };
     match task {
         DecodeTask::Layer {
             key,
@@ -1359,6 +1653,30 @@ impl Images {
     /// Vrai si des décodages ou téléchargements sont encore en cours.
     pub fn is_busy(&self) -> bool {
         self.in_flight > 0
+    }
+
+    /// Oublie une source distante : cache disque, cache mémoire et échec
+    /// mémorisé. Le prochain affichage la retélécharge (rafraîchissement).
+    #[allow(dead_code)]
+    pub fn refresh(&mut self, source: &str) {
+        invalidate_remote(source);
+        self.failed_sources.remove(source);
+        if let Some(Entry::Ready { pixmap, .. }) = self.entries.remove(source) {
+            self.decoded_bytes = self.decoded_bytes.saturating_sub(pixmap_bytes(&pixmap));
+        }
+        let layer_source = format!("src:{source}");
+        self.pending_layers.retain(|key| key.0 != layer_source);
+        self.deferred.retain(|_, pending| pending.source != source);
+        let mut removed = 0usize;
+        self.rendered.retain(|key, entry| {
+            if key.0 == layer_source {
+                removed = removed.saturating_add(entry.bytes);
+                false
+            } else {
+                true
+            }
+        });
+        self.rendered_bytes = self.rendered_bytes.saturating_sub(removed);
     }
 
     #[cfg(test)]
@@ -2189,5 +2507,215 @@ mod tests {
         // L'estimation croît avec les pixels et la taille d'entrée.
         assert!(decode_weight(1000, 1000, 0) >= 8_000_000);
         assert!(decode_weight(1, 1, 10_000_000) >= 20_000_000);
+    }
+
+    fn temp_disk_cache(max_bytes: u64, ttl: Duration) -> (DiskCache, PathBuf) {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0);
+        let root =
+            std::env::temp_dir().join(format!("quark-cache-images-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        (DiskCache::new(root.clone(), max_bytes, ttl), root)
+    }
+
+    #[test]
+    fn le_cache_disque_evince_les_entrees_les_plus_anciennes() {
+        let (cache, root) = temp_disk_cache(120, Duration::from_secs(3600));
+        cache.store("a", &[1u8; 80]).unwrap();
+        let old = SystemTime::now() - Duration::from_secs(60);
+        File::options()
+            .write(true)
+            .open(cache.path("a"))
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        cache.store("b", &[2u8; 80]).unwrap();
+        assert!(
+            !cache.path("a").exists(),
+            "l'entrée la plus ancienne doit être évincée"
+        );
+        assert!(cache.path("b").exists());
+        assert!(cache.state().bytes <= 120);
+        assert_eq!(cache.read("b").unwrap(), vec![2u8; 80]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn le_cache_disque_expulse_les_entrees_expirees_apres_le_ttl() {
+        let (cache, root) = temp_disk_cache(1000, Duration::from_secs(60));
+        cache.store("expiree", b"abcdef").unwrap();
+        cache.store("fraiche", b"ghijkl").unwrap();
+        let old = SystemTime::now() - Duration::from_secs(3600);
+        File::options()
+            .write(true)
+            .open(cache.path("expiree"))
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        // Lecture : l'entrée expirée est retirée pour être retéléchargée.
+        assert!(cache.read("expiree").is_err());
+        assert!(!cache.path("expiree").exists());
+        assert!(cache.read("fraiche").is_ok());
+        // Balayage : une entrée expirée est retirée même sans lecture.
+        cache.store("expiree2", b"mnopqr").unwrap();
+        File::options()
+            .write(true)
+            .open(cache.path("expiree2"))
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        {
+            let mut state = cache.state();
+            cache.sweep_locked(&mut state);
+        }
+        assert!(!cache.path("expiree2").exists());
+        assert!(cache.path("fraiche").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn le_cache_disque_ecrit_de_facon_atomique() {
+        let (cache, root) = temp_disk_cache(1024 * 1024, Duration::from_secs(3600));
+        let cache = Arc::new(cache);
+        let size = 64 * 1024;
+        cache.store("k", &vec![1u8; size]).unwrap();
+        let writer = {
+            let cache = Arc::clone(&cache);
+            thread::spawn(move || {
+                for index in 0..20u8 {
+                    let fill = 2 + (index % 2);
+                    cache.store("k", &vec![fill; size]).unwrap();
+                }
+            })
+        };
+        while !writer.is_finished() {
+            if let Ok(bytes) = std::fs::read(cache.path("k")) {
+                assert_eq!(bytes.len(), size, "jamais de fichier partiel visible");
+                let first = bytes[0];
+                assert!(
+                    bytes.iter().all(|byte| *byte == first),
+                    "contenu toujours complet pendant le remplacement"
+                );
+            }
+        }
+        writer.join().unwrap();
+        let leftovers = std::fs::read_dir(&root)
+            .unwrap()
+            .flatten()
+            .filter(|entry| entry.path().extension().and_then(|ext| ext.to_str()) == Some("tmp"))
+            .count();
+        assert_eq!(leftovers, 0, "aucun fichier temporaire ne reste");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn spawn_http_server(responses: Vec<Vec<u8>>) -> (String, thread::JoinHandle<()>) {
+        use std::io::{Read as _, Write as _};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let handle = thread::spawn(move || {
+            for response in responses {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    break;
+                };
+                let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+                let mut request = [0u8; 4096];
+                let _ = stream.read(&mut request);
+                let _ = stream.write_all(&response);
+                let _ = stream.flush();
+                let _ = stream.shutdown(std::net::Shutdown::Write);
+            }
+        });
+        (address, handle)
+    }
+
+    fn http_response(status: &str, body: &[u8]) -> Vec<u8> {
+        let mut response = format!(
+            "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        )
+        .into_bytes();
+        response.extend_from_slice(body);
+        response
+    }
+
+    fn valid_png(width: u32, height: u32) -> Vec<u8> {
+        let source = image::RgbaImage::from_pixel(width, height, image::Rgba([10, 20, 30, 255]));
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgba8(source)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        png
+    }
+
+    #[test]
+    fn un_echec_de_telechargement_n_est_pas_mis_en_cache_et_une_entree_corrompue_est_remplacee() {
+        let (cache, root) = temp_disk_cache(1024 * 1024, Duration::from_secs(3600));
+        let client = HttpClient::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(5))
+            .build()
+            .unwrap();
+        let png = valid_png(128, 64);
+        let (url, handle) = spawn_http_server(vec![
+            http_response("500 Internal Server Error", b""),
+            http_response("200 OK", &png),
+            http_response("200 OK", &png),
+        ]);
+        // Échec HTTP : rien n'est écrit, un nouvel essai reste possible.
+        let error = remote_layer_with(&cache, Some(&client), &url, 32, 32, 0.0).unwrap_err();
+        assert!(error.contains("500"), "{error}");
+        assert!(!cache.path(&url).exists(), "un échec ne crée pas d'entrée");
+        assert!(cache.read(&url).is_err());
+        // Nouvel essai réussi : l'image décodée est mise en cache.
+        let pixmap = remote_layer_with(&cache, Some(&client), &url, 32, 32, 0.0).unwrap();
+        assert_eq!((pixmap.width(), pixmap.height()), (32, 32));
+        assert_eq!(cache.read(&url).unwrap(), png);
+        // Entrée corrompue : retirée puis remplacée par le téléchargement sain.
+        cache.store(&url, b"ceci n'est pas une image").unwrap();
+        let pixmap = remote_layer_with(&cache, Some(&client), &url, 32, 32, 0.0).unwrap();
+        assert_eq!((pixmap.width(), pixmap.height()), (32, 32));
+        handle.join().unwrap();
+        assert_eq!(cache.read(&url).unwrap(), png);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn la_file_de_decodage_globale_est_bornee() {
+        let queue = DecodeQueue::new(2, 2);
+        let first = queue.acquire().expect("première place");
+        let second = queue.acquire().expect("deuxième place");
+        assert_eq!(queue.stats(), (2, 0));
+        let mut waiters = Vec::new();
+        for _ in 0..2 {
+            let waiting = Arc::clone(&queue);
+            let (tx, rx) = channel();
+            let handle = thread::spawn(move || {
+                let permit = waiting.acquire();
+                let _ = tx.send(permit.is_some());
+                drop(permit);
+            });
+            waiters.push((handle, rx));
+        }
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while queue.stats().1 < 2 && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(queue.stats(), (2, 2));
+        // File pleine : la demande suivante est refusée proprement.
+        assert!(queue.acquire().is_none());
+        drop(first);
+        assert!(waiters[0].1.recv_timeout(Duration::from_secs(2)).unwrap());
+        drop(second);
+        assert!(waiters[1].1.recv_timeout(Duration::from_secs(2)).unwrap());
+        for (handle, _) in waiters {
+            handle.join().unwrap();
+        }
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while queue.stats() != (0, 0) && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(queue.stats(), (0, 0));
     }
 }
