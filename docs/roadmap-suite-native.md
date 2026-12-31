@@ -275,6 +275,66 @@ de Quark quand la fonction est éteinte.
 - Frame generation éteinte : aucun processus, aucune variable et aucun
   surcoût mesurable.
 
+
+## 7. Éditeur MangoHud visuel
+
+### Objectif
+
+Configurer le HUD MangoHud en voyant le résultat, au lieu de cocher des
+cases à l'aveugle : un aperçu fidèle du HUD sur un fond de jeu, des presets
+prêts à l'emploi, et le même réglage applicable par défaut ou jeu par jeu.
+
+### Déjà présent, à ne pas refaire
+
+- Activation MangoHud par jeu et options détaillées déjà modélisées :
+  position, taille de police, opacité du fond, touche d'affichage, limite
+  FPS, couleur des FPS et une vingtaine de métriques (FPS, frametime, GPU,
+  CPU, températures, charges, RAM, VRAM, batterie, réseau, ventilateur,
+  résolution, moteur, API, taux de rafraîchissement, nom du GPU, pilote
+  Vulkan, Wine), traduites en `MANGOHUD_CONFIG` au lancement.
+- Compteur FPS global discret, activé par défaut, distinct des options
+  MangoHud propres à un jeu.
+
+### Périmètre restant
+
+- Aperçu en direct : le HUD est dessiné tel qu'il apparaîtra en jeu, sur un
+  fond représentatif, avec des valeurs d'exemple animées ; chaque réglage
+  met l'aperçu à jour immédiatement.
+- Placement visuel : glisser le HUD aux six positions, marges horizontale et
+  verticale, disposition horizontale ou verticale, colonnes.
+- Apparence complète : couleurs du texte, du fond, des étiquettes et des
+  valeurs par métrique, arrondi des coins, bordure, police et graisse,
+  espacement, icônes, ordre des métriques par glisser-déposer.
+- Métriques manquantes : FPS moyen et 1 % low, temps CPU et GPU séparés,
+  consommation électrique, horloge, nom du jeu, version de Proton,
+  seuils de couleur selon la charge et la température.
+- Presets fournis (discret, complet, Deck, diagnostic) et presets
+  personnels nommés, applicables en un clic, exportables et importables.
+- Portée claire : valeur par défaut globale, surcharge par jeu, retour à
+  l'héritage, badge « modifié » comme les autres réglages de jeu.
+- Cohérence frame generation et plafond FPS : l'éditeur affiche le plafond
+  effectif et signale les conflits avec gamescope ou le limiteur du moteur
+  de frame generation.
+- Import d'une configuration MangoHud existante (`~/.config/MangoHud`) et
+  export vers ce format, sans écraser la configuration de l'utilisateur
+  sans aperçu et sauvegarde.
+
+### Hors périmètre
+
+- Pas de HUD maison : MangoHud reste le moteur d'affichage, Quark ne fait
+  que le configurer. L'overlay natif du chantier 1 est un sujet séparé.
+- Aucun réglage appliqué sans aperçu de ce qui changera.
+
+### Critères d'acceptation
+
+- Ouvrir l'éditeur, déplacer le HUD, changer couleurs et métriques, lancer
+  un jeu et retrouver exactement l'aperçu.
+- Appliquer un preset par défaut, surcharger un jeu, puis revenir à
+  l'héritage sans perdre le preset.
+- Importer une configuration MangoHud existante et la réexporter sans
+  perte des clés prises en charge ; les clés inconnues sont signalées,
+  pas silencieusement supprimées.
+
 ## Ordre de réalisation suggéré
 
 1. **Support complet RecompLauncher et Quiver** : le catalogue RecompLauncher
@@ -282,14 +342,16 @@ de Quark quand la fonction est éteinte.
    ferment l'écart.
 2. **Frame generation** : réglage par jeu borné, moteurs existants, bénéfice
    immédiat sur les jeux plafonnés.
-3. **Galerie de thèmes et éditeur visuel** : première étape livrée en 4.3.0 ;
+3. **Éditeur MangoHud visuel** : les options existent déjà dans le cœur ;
+   il manque l'aperçu, les presets et l'apparence complète.
+4. **Galerie de thèmes et éditeur visuel** : première étape livrée en 4.3.0 ;
    export/import, confort et thèmes clairs restent à faire.
-4. **Overlay natif** : gros morceau technique, à faire quand la native est
+5. **Overlay natif** : gros morceau technique, à faire quand la native est
    stabilisée comme version principale ; la frame generation s'y branche
    ensuite pour l'ajustement en partie.
-5. **Intégration Sunshine** : dépend de l'overlay et des profils d'affichage
+6. **Intégration Sunshine** : dépend de l'overlay et des profils d'affichage
    pour être vraiment confortable.
-6. **Plugins WASM** : chantier de plateforme, à cadrer tôt (API, permissions)
+7. **Plugins WASM** : chantier de plateforme, à cadrer tôt (API, permissions)
    mais à livrer quand les points d'extension sont stabilisés par les
    chantiers précédents.
 
