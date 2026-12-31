@@ -7,6 +7,8 @@ name: flatpak
 on:
   push:
     branches: [ "main", "release/**" ]
+    # Un tag de release relance la recette Flatpak et ses lints.
+    tags: [ "v*" ]
   pull_request:
     branches: [ "main", "release/**" ]
   workflow_dispatch:

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Vérifie que les manifestes, les lockfiles et les paquets sont alignés sur
-# la même version.
+# la même version, que le paquet AUR pointe sur les bons assets et que ses
+# sommes sont cohérentes avec le PKGBUILD.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 core="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
@@ -21,14 +22,84 @@ for file in README.md quark/README.md site/index.html; do
     exit 1
   fi
 done
-for file in packaging/aur/quark-bin/PKGBUILD packaging/aur/quark-bin/.SRCINFO; do
-  [[ -f "$file" ]] || continue
-  pkg="$(sed -n 's/^[[:space:]]*pkgver[[:space:]]*=[[:space:]]*\([^[:space:]]*\).*$/\1/p' "$file" | head -1)"
-  if [[ "$pkg" != "$core" ]]; then
-    echo "Version AUR périmée dans $file : $pkg (attendu $core)" >&2
+
+# --- Paquet AUR : version, source= et sommes -------------------------------
+if [[ -f packaging/aur/quark-bin/PKGBUILD || -f packaging/aur/quark-bin/.SRCINFO ]]; then
+  aur="packaging/aur/quark-bin"
+  for file in "$aur/PKGBUILD" "$aur/.SRCINFO"; do
+    [[ -f "$file" ]] || {
+      echo "Fichier AUR manquant : $file" >&2
+      exit 1
+    }
+  done
+  pkg_pkgver="$(sed -n 's/^pkgver=\([^[:space:]]*\).*$/\1/p' "$aur/PKGBUILD" | head -1)"
+  pkg_pkgrel="$(sed -n 's/^pkgrel=\([^[:space:]]*\).*$/\1/p' "$aur/PKGBUILD" | head -1)"
+  src_pkgver="$(sed -n 's/^[[:space:]]*pkgver[[:space:]]*=[[:space:]]*\([^[:space:]]*\).*$/\1/p' "$aur/.SRCINFO" | head -1)"
+  src_pkgrel="$(sed -n 's/^[[:space:]]*pkgrel[[:space:]]*=[[:space:]]*\([^[:space:]]*\).*$/\1/p' "$aur/.SRCINFO" | head -1)"
+  if [[ "$pkg_pkgver" != "$core" || "$src_pkgver" != "$core" ]]; then
+    echo "Version AUR périmée : PKGBUILD=$pkg_pkgver .SRCINFO=$src_pkgver (attendu $core)" >&2
     exit 1
   fi
-done
+  if [[ -z "$pkg_pkgrel" || "$pkg_pkgrel" != "$src_pkgrel" ]]; then
+    echo "pkgrel AUR divergent : PKGBUILD=$pkg_pkgrel .SRCINFO=$src_pkgrel" >&2
+    exit 1
+  fi
+
+  # URL `source=` du PKGBUILD, avec ${pkgver} résolu vers la version courante.
+  source_block="$(sed -n '/^source=(/,/^)/p' "$aur/PKGBUILD")"
+  resolved_sources="$(printf '%s\n' "$source_block" | CORE="$core" perl -pe 's/\$\{url\}/https:\/\/github.com\/Matheotaku4\/Quark/g; s/\$\{pkgver\}/$ENV{CORE}/g')"
+  archive_url="https://github.com/Matheotaku4/Quark/releases/download/v$core/quark-$core-linux-x86_64.tar.gz"
+  license_url="https://raw.githubusercontent.com/Matheotaku4/Quark/v$core/LICENSE"
+  if ! printf '%s\n' "$resolved_sources" | grep -qF "$archive_url"; then
+    echo "PKGBUILD : source= de l'archive absente ou périmée (attendu $archive_url)" >&2
+    exit 1
+  fi
+  if ! printf '%s\n' "$resolved_sources" | grep -qF "$license_url"; then
+    echo "PKGBUILD : source= de la licence absente ou périmée (attendu $license_url)" >&2
+    exit 1
+  fi
+  # `.SRCINFO` doit lister les mêmes URL, déjà résolues et à la bonne version.
+  srcinfo_sources="$(sed -n 's/^[[:space:]]*source = //p' "$aur/.SRCINFO")"
+  if ! printf '%s\n' "$srcinfo_sources" | grep -qxF "quark-$core-linux-x86_64.tar.gz::$archive_url"; then
+    echo ".SRCINFO : source= de l'archive absente ou périmée (attendu quark-$core-linux-x86_64.tar.gz::$archive_url)" >&2
+    exit 1
+  fi
+  if ! printf '%s\n' "$srcinfo_sources" | grep -qxF "LICENSE::$license_url"; then
+    echo ".SRCINFO : source= de la licence absente ou périmée (attendu LICENSE::$license_url)" >&2
+    exit 1
+  fi
+  if [[ "$(printf '%s\n' "$srcinfo_sources" | grep -c '\.tar\.gz' || true)" -ne 1 ]]; then
+    echo ".SRCINFO : une seule source d'archive attendue" >&2
+    exit 1
+  fi
+
+  # Sommes : mêmes valeurs dans PKGBUILD et .SRCINFO ; 64 hexadécimaux ou
+  # `SKIP` explicite (sommes à régénérer après publication des assets).
+  mapfile -t pkg_sums < <(sed -n '/^sha256sums=(/,/^)/p' "$aur/PKGBUILD" | sed -n "s/^[[:space:]]*'\([^']*\)'.*$/\1/p")
+  mapfile -t src_sums < <(sed -n 's/^[[:space:]]*sha256sums = //p' "$aur/.SRCINFO")
+  if [[ "${#pkg_sums[@]}" -ne 2 || "${#src_sums[@]}" -ne 2 ]]; then
+    echo "Sommes AUR : deux sommes attendues dans PKGBUILD et .SRCINFO (trouvé ${#pkg_sums[@]} et ${#src_sums[@]})" >&2
+    exit 1
+  fi
+  for i in 0 1; do
+    if [[ "${pkg_sums[$i]}" != "${src_sums[$i]}" ]]; then
+      echo "Sommes AUR divergentes entre PKGBUILD et .SRCINFO (entrée $((i + 1)) : ${pkg_sums[$i]} / ${src_sums[$i]})" >&2
+      exit 1
+    fi
+    if [[ "${pkg_sums[$i]}" != "SKIP" && ! "${pkg_sums[$i]}" =~ ^[0-9a-f]{64}$ ]]; then
+      echo "Somme AUR invalide (entrée $((i + 1)) : ${pkg_sums[$i]}) : 64 hexadécimaux ou SKIP attendus" >&2
+      exit 1
+    fi
+  done
+  if [[ "${pkg_sums[0]}" == "SKIP" || "${pkg_sums[1]}" == "SKIP" ]]; then
+    if [[ "${pkg_sums[0]}" != "${pkg_sums[1]}" ]]; then
+      echo "Sommes AUR incohérentes : SKIP mélangé à une somme publiée" >&2
+      exit 1
+    fi
+    echo "note: sommes AUR $core en attente (SKIP) : lancer tools/update-aur-checksums.sh $core après publication." >&2
+  fi
+fi
+
 if [[ -f flatpak/io.github.matheotaku4.quark.metainfo.xml ]]; then
   appstream="$(grep -oE '<release version="[^"]+"' flatpak/io.github.matheotaku4.quark.metainfo.xml | head -1 | sed 's/.*"\(.*\)"/\1/')"
   if [[ "$appstream" != "$core" ]]; then

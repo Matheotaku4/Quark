@@ -1,7 +1,7 @@
 # Maintainer: Matheotaku4 <matheobeucler1@gmail.com>
 
 pkgname=quark-bin
-pkgver=4.3.1
+pkgver=4.3.2
 pkgrel=1
 pkgdesc="Lightweight game launcher for Linux with Epic Games, GOG and itch.io support"
 arch=('x86_64')
@@ -18,14 +18,20 @@ optdepends=(
   'gamemode: GameMode (gamemoderun)'
   'mangohud: MangoHud overlay'
   'umu-launcher: umu-launcher runtime'
+  'wine: Windows prefix tools and fallback launch'
+  'winetricks: Windows components in a prefix (Crash Doctor)'
   'ludusavi: save backups (AUR)'
+  'gstreamer: inline trailers (GStreamer runtime)'
   'gst-plugins-base: inline trailers (GStreamer core)'
   'gst-plugins-good: inline trailers (HLS demuxer)'
   'gst-libav: inline trailers (H.264 decoder)'
+  'libxkbcommon: keyboard input on Wayland'
+  'libpulse: game volume and audio output (pactl)'
   'wl-clipboard: copy buttons on Wayland'
   'xclip: copy buttons on X11'
   'kdialog: native file and folder dialogs (KDE)'
   'zenity: native file dialogs fallback'
+  'btrfs-progs: Btrfs zstd compression of game folders'
 )
 provides=('quark')
 conflicts=('quark' 'quark-git')
@@ -34,8 +40,8 @@ source=(
   "LICENSE::https://raw.githubusercontent.com/Matheotaku4/Quark/v${pkgver}/LICENSE"
 )
 sha256sums=(
-  'dd7653c540a4ba28c9148727d1897cf4fc028d38f129b700f138caa129adfd65'
-  'a6efc91b3311f091838d344baac14cfb9ee46d46f17ac622f190f757e2e3a88b'
+  'SKIP'
+  'SKIP'
 )
 
 check() {

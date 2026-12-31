@@ -794,6 +794,112 @@ struct StorageBtnView {
     width: f32,
 }
 
+/// Mise en page en cache d'une ligne de jeu : boutons calculés une seule fois
+/// par révision du rapport (plus aucun `is_dir()` ni mesure de texte au dessin).
+struct StorageRowCache {
+    game_index: usize,
+    offset: f32,
+    buttons: Vec<StorageBtnView>,
+    positions: Vec<(f32, f32)>,
+}
+
+/// Cache de la liste des jeux de la vue stockage. Reconstruit uniquement
+/// quand le rapport, la largeur ou la langue changent ; les lignes visibles
+/// seules sont dessinées.
+pub struct StorageLayoutCache {
+    revision: u64,
+    width: f32,
+    lang: &'static str,
+    rows: Vec<StorageRowCache>,
+    offsets: Vec<f32>,
+    total_h: f32,
+}
+
+/// Plage de lignes visibles pour une liste virtualisée (recherche
+/// dichotomique + marge, même principe que la liste de la bibliothèque).
+fn visible_range(offsets: &[f32], scroll: f32, viewport: f32, pad: usize) -> (usize, usize) {
+    let count = offsets.len().saturating_sub(1);
+    if count == 0 {
+        return (0, 0);
+    }
+    let top = scroll.max(0.0);
+    let height = viewport.max(1.0);
+    let mut first = 0usize;
+    let mut low = 0usize;
+    let mut high = count - 1;
+    while low <= high {
+        let mid = (low + high) / 2;
+        if offsets[mid] <= top {
+            first = mid;
+            low = mid + 1;
+        } else if mid == 0 {
+            break;
+        } else {
+            high = mid - 1;
+        }
+    }
+    let start = first.saturating_sub(pad);
+    let edge = top + height;
+    let mut last = first;
+    while last < count && offsets[last] < edge {
+        last += 1;
+    }
+    let end = last.saturating_add(pad).min(count).max(start);
+    (start, end)
+}
+
+fn build_storage_layout(ui: &Ui, app: &App, w: f32) -> StorageLayoutCache {
+    let iw = inner_w(w);
+    let mut rows: Vec<StorageRowCache> = Vec::new();
+    let mut offsets: Vec<f32> = Vec::new();
+    offsets.push(0.0);
+    let mut acc = 0.0_f32;
+    if let Some(report) = &app.storage {
+        for (game_index, game) in report.games.iter().enumerate() {
+            if !(game.installed || game.total_bytes > 0 || game.archive.is_some()) {
+                continue;
+            }
+            let buttons = game_storage_buttons(ui, game);
+            let widths: Vec<f32> = buttons.iter().map(|button| button.width).collect();
+            let (positions, buttons_h) = flow_layout(&widths, iw, 8.0, 8.0, SMALL_BTN_H);
+            let mut height = 24.0 + 20.0 + 18.0;
+            if !buttons.is_empty() {
+                height += 8.0 + buttons_h;
+            }
+            height += 14.0;
+            rows.push(StorageRowCache {
+                game_index,
+                offset: acc,
+                buttons,
+                positions,
+            });
+            acc += height;
+            offsets.push(acc);
+        }
+    }
+    StorageLayoutCache {
+        revision: app.storage_revision,
+        width: w,
+        lang: crate::i18n::code(crate::i18n::language()),
+        rows,
+        offsets,
+        total_h: acc,
+    }
+}
+
+/// Reconstruit la mise en page seulement si le rapport, la largeur ou la
+/// langue ont changé.
+fn ensure_storage_layout(ui: &Ui, app: &mut App, w: f32) {
+    let lang = crate::i18n::code(crate::i18n::language());
+    let fresh = app.storage_layout.as_ref().is_some_and(|layout| {
+        layout.revision == app.storage_revision && layout.width == w && layout.lang == lang
+    });
+    if !fresh {
+        let layout = build_storage_layout(ui, app, w);
+        app.storage_layout = Some(layout);
+    }
+}
+
 fn storage_category_label(category: StorageCategory) -> String {
     tr(&format!("storage.category.{}", category.key())).to_string()
 }
@@ -885,43 +991,26 @@ fn game_storage_buttons(ui: &Ui, game: &GameStorage) -> Vec<StorageBtnView> {
     out
 }
 
-fn storage_games_list(app: &App) -> Vec<&GameStorage> {
-    let Some(report) = &app.storage else {
-        return Vec::new();
-    };
-    report
-        .games
-        .iter()
-        .filter(|game| game.installed || game.total_bytes > 0 || game.archive.is_some())
-        .collect()
-}
-
 fn storage_games_h(ui: &Ui, app: &App, w: f32) -> f32 {
     let mut h = header_h(ui, w, tr("storage.gamesHint"));
-    let games = storage_games_list(app);
-    if games.is_empty() {
+    let total = app
+        .storage_layout
+        .as_ref()
+        .map(|layout| layout.total_h)
+        .unwrap_or(0.0);
+    if total <= 0.0 {
         h += 26.0;
-    }
-    for game in games {
-        h += 24.0 + 20.0 + 18.0;
-        let widths: Vec<f32> = game_storage_buttons(ui, game)
-            .iter()
-            .map(|button| button.width)
-            .collect();
-        let (_, buttons_h) = flow_layout(&widths, inner_w(w), 8.0, 8.0, SMALL_BTN_H);
-        if buttons_h > 0.0 {
-            h += 8.0 + buttons_h;
-        }
-        h += 14.0;
+    } else {
+        h += total;
     }
     h + CPB
 }
 
-fn card_storage_games(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 {
+fn card_storage_games(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32, viewport: Rect) -> f32 {
     let theme = ui.theme.clone();
     let h = storage_games_h(ui, app, w);
     card_bg(ui, x, y, w, h);
-    let mut ry = card_header(
+    let rows_start = card_header(
         ui,
         x,
         y,
@@ -929,105 +1018,124 @@ fn card_storage_games(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32
         tr("storage.gamesTitle"),
         tr("storage.gamesHint"),
     );
-    let games: Vec<GameStorage> = storage_games_list(app).into_iter().cloned().collect();
     let iw = inner_w(w);
+    let busy = app.storage_busy.is_some();
+    let Some(layout) = app.storage_layout.take() else {
+        return h;
+    };
     let mut actions: Vec<StorageButton> = Vec::new();
-    if games.is_empty() {
+    let Some(report) = app.storage.as_ref() else {
+        app.storage_layout = Some(layout);
+        return h;
+    };
+    if layout.rows.is_empty() {
         ui.text(
             tr("storage.noGames"),
             x + CPX,
-            ry,
+            rows_start,
             12.5,
             Weight::Regular,
             theme.text_faint,
         );
-    }
-    let busy = app.storage_busy.is_some();
-    for game in &games {
-        ui.text_ellipsis(
-            Rect::new(x + CPX, ry, iw - 110.0, 22.0),
-            0.0,
-            &game.name,
-            13.5,
-            Weight::Bold,
-            theme.text,
-        );
-        ui.text_right(
-            Rect::new(x + w - CPX - 110.0, ry, 110.0, 22.0),
-            0.0,
-            &bytes_label(game.total_bytes),
-            13.0,
-            Weight::Medium,
-            theme.text,
-        );
-        ry += 24.0;
-        let breakdown = format!(
-            "{} {} · {} {} · {} {} · {} {}",
-            tr("storage.install"),
-            bytes_label(game.install_bytes),
-            tr("storage.prefix"),
-            bytes_label(game.prefix_bytes),
-            tr("storage.shaders"),
-            bytes_label(game.shader_bytes),
-            tr("storage.saves"),
-            bytes_label(game.saves_bytes),
-        );
-        ui.text_ellipsis(
-            Rect::new(x + CPX, ry, iw, 18.0),
-            0.0,
-            &breakdown,
-            12.0,
-            Weight::Regular,
-            theme.text_dim,
-        );
-        ry += 20.0;
-        let last = match game.last_played {
-            Some(ts) => format!("{} : {}", tr("storage.lastPlayed"), date_label(ts)),
-            None => tr("storage.neverPlayed").to_string(),
-        };
-        let path = game
-            .install_path
-            .as_ref()
-            .map(|path| path.display().to_string())
-            .unwrap_or_else(|| tr("storage.notInstalled").to_string());
-        let archived = if game.archive.is_some() {
-            format!(" · {}", tr("storage.archived"))
-        } else {
-            String::new()
-        };
-        let detail = format!("{path} · {last}{archived}");
-        ui.text_ellipsis(
-            Rect::new(x + CPX, ry, iw, 18.0),
-            0.0,
-            &detail,
-            11.5,
-            Weight::Regular,
-            theme.text_faint,
-        );
-        ry += 18.0;
-        let buttons = game_storage_buttons(ui, game);
-        if !buttons.is_empty() {
-            let widths: Vec<f32> = buttons.iter().map(|button| button.width).collect();
-            let (positions, buttons_h) = flow_layout(&widths, iw, 8.0, 8.0, SMALL_BTN_H);
-            ry += 8.0;
-            for (index, button) in buttons.iter().enumerate() {
-                let (bx, by) = positions[index];
-                let rect = Rect::new(x + CPX + bx, ry + by, button.width, SMALL_BTN_H);
-                let id = format!("storage.game.{}.{}", game.game_id, index);
-                let clicked = match button.icon {
-                    Some(icon) => {
-                        ui.button_icon_enabled(&id, rect, icon, &button.label, button.style, !busy)
+    } else {
+        // Seules les lignes dans la zone visible (plus une marge) sont dessinées.
+        let (start, end) =
+            if rows_start >= viewport.bottom() || rows_start + layout.total_h <= viewport.y {
+                (0, 0)
+            } else {
+                visible_range(
+                    &layout.offsets,
+                    (viewport.y - rows_start).max(0.0),
+                    viewport.h,
+                    2,
+                )
+            };
+        for row in &layout.rows[start..end] {
+            let game = &report.games[row.game_index];
+            let row_y = rows_start + row.offset;
+            ui.text_ellipsis(
+                Rect::new(x + CPX, row_y, iw - 110.0, 22.0),
+                0.0,
+                &game.name,
+                13.5,
+                Weight::Bold,
+                theme.text,
+            );
+            ui.text_right(
+                Rect::new(x + w - CPX - 110.0, row_y, 110.0, 22.0),
+                0.0,
+                &bytes_label(game.total_bytes),
+                13.0,
+                Weight::Medium,
+                theme.text,
+            );
+            let breakdown = format!(
+                "{} {} · {} {} · {} {} · {} {}",
+                tr("storage.install"),
+                bytes_label(game.install_bytes),
+                tr("storage.prefix"),
+                bytes_label(game.prefix_bytes),
+                tr("storage.shaders"),
+                bytes_label(game.shader_bytes),
+                tr("storage.saves"),
+                bytes_label(game.saves_bytes),
+            );
+            ui.text_ellipsis(
+                Rect::new(x + CPX, row_y + 24.0, iw, 18.0),
+                0.0,
+                &breakdown,
+                12.0,
+                Weight::Regular,
+                theme.text_dim,
+            );
+            let last = match game.last_played {
+                Some(ts) => format!("{} : {}", tr("storage.lastPlayed"), date_label(ts)),
+                None => tr("storage.neverPlayed").to_string(),
+            };
+            let path = game
+                .install_path
+                .as_ref()
+                .map(|path| path.display().to_string())
+                .unwrap_or_else(|| tr("storage.notInstalled").to_string());
+            let archived = if game.archive.is_some() {
+                format!(" · {}", tr("storage.archived"))
+            } else {
+                String::new()
+            };
+            let detail = format!("{path} · {last}{archived}");
+            ui.text_ellipsis(
+                Rect::new(x + CPX, row_y + 44.0, iw, 18.0),
+                0.0,
+                &detail,
+                11.5,
+                Weight::Regular,
+                theme.text_faint,
+            );
+            if !row.buttons.is_empty() {
+                let buttons_y = row_y + 62.0 + 8.0;
+                for (index, button) in row.buttons.iter().enumerate() {
+                    let (bx, by) = row.positions[index];
+                    let rect = Rect::new(x + CPX + bx, buttons_y + by, button.width, SMALL_BTN_H);
+                    let id = format!("storage.game.{}.{}", game.game_id, index);
+                    let clicked = match button.icon {
+                        Some(icon) => ui.button_icon_enabled(
+                            &id,
+                            rect,
+                            icon,
+                            &button.label,
+                            button.style,
+                            !busy,
+                        ),
+                        None => ui.button_enabled(&id, rect, &button.label, button.style, !busy),
+                    };
+                    if clicked {
+                        actions.push(button.action.clone());
                     }
-                    None => ui.button_enabled(&id, rect, &button.label, button.style, !busy),
-                };
-                if clicked {
-                    actions.push(button.action.clone());
                 }
             }
-            ry += buttons_h;
         }
-        ry += 14.0;
     }
+    app.storage_layout = Some(layout);
     for action in actions {
         apply_storage_action(app, action);
     }
@@ -1112,13 +1220,14 @@ fn card_storage_suggestions(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) 
         tr("storage.suggestionsHint"),
     );
     let iw = inner_w(w);
-    let suggestions: Vec<StorageSuggestion> = app
-        .storage
-        .as_ref()
-        .map(|report| report.suggestions.clone())
-        .unwrap_or_default();
     let mut actions = Vec::new();
-    if suggestions.is_empty() {
+    // Rapport sorti le temps du dessin : aucune copie des suggestions, et les
+    // actions retrouvent la bibliothèque de stockage intacte ensuite.
+    let report = app.storage.take();
+    if report
+        .as_ref()
+        .is_none_or(|report| report.suggestions.is_empty())
+    {
         ui.text(
             tr("storage.noSuggestions"),
             x + CPX,
@@ -1129,38 +1238,41 @@ fn card_storage_suggestions(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) 
         );
     }
     let busy = app.storage_busy.is_some();
-    for (index, suggestion) in suggestions.iter().enumerate() {
-        let action = suggestion_action(suggestion);
-        let text = suggestion_text(suggestion);
-        let action_w = action
-            .as_ref()
-            .map(|(_, label)| button_w(ui, label, ButtonStyle::Secondary, None))
-            .unwrap_or(0.0);
-        let text_w = (iw - if action_w > 0.0 { action_w + 12.0 } else { 0.0 }).max(120.0);
-        let lines = ui.text.wrap(&text, text_w, 12.5, Weight::Regular);
-        for (line_index, line) in lines.iter().take(2).enumerate() {
-            ui.text_ellipsis(
-                Rect::new(x + CPX, ry + 4.0 + line_index as f32 * 18.0, text_w, 18.0),
-                0.0,
-                line,
-                12.5,
-                Weight::Regular,
-                theme.text_dim,
-            );
+    if let Some(report) = &report {
+        for (index, suggestion) in report.suggestions.iter().enumerate() {
+            let action = suggestion_action(suggestion);
+            let text = suggestion_text(suggestion);
+            let action_w = action
+                .as_ref()
+                .map(|(_, label)| button_w(ui, label, ButtonStyle::Secondary, None))
+                .unwrap_or(0.0);
+            let text_w = (iw - if action_w > 0.0 { action_w + 12.0 } else { 0.0 }).max(120.0);
+            let lines = ui.text.wrap(&text, text_w, 12.5, Weight::Regular);
+            for (line_index, line) in lines.iter().take(2).enumerate() {
+                ui.text_ellipsis(
+                    Rect::new(x + CPX, ry + 4.0 + line_index as f32 * 18.0, text_w, 18.0),
+                    0.0,
+                    line,
+                    12.5,
+                    Weight::Regular,
+                    theme.text_dim,
+                );
+            }
+            if let Some((action, label)) = action
+                && ui.button_enabled(
+                    &format!("storage.suggest.{index}"),
+                    Rect::new(x + w - CPX - action_w, ry + 5.0, action_w, SMALL_BTN_H),
+                    &label,
+                    ButtonStyle::Secondary,
+                    !busy,
+                )
+            {
+                actions.push(action);
+            }
+            ry += 46.0;
         }
-        if let Some((action, label)) = action
-            && ui.button_enabled(
-                &format!("storage.suggest.{index}"),
-                Rect::new(x + w - CPX - action_w, ry + 5.0, action_w, SMALL_BTN_H),
-                &label,
-                ButtonStyle::Secondary,
-                !busy,
-            )
-        {
-            actions.push(action);
-        }
-        ry += 46.0;
     }
+    app.storage = report;
     for action in actions {
         apply_storage_action(app, action);
     }
@@ -1191,13 +1303,12 @@ fn card_storage_archives(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> 
         tr("storage.archivesHint"),
     );
     let iw = inner_w(w);
-    let archives: Vec<quark::storage::ArchiveRecord> = app
-        .storage
-        .as_ref()
-        .map(|report| report.archives.clone())
-        .unwrap_or_default();
     let mut restore: Option<String> = None;
-    if archives.is_empty() {
+    let report = app.storage.take();
+    if report
+        .as_ref()
+        .is_none_or(|report| report.archives.is_empty())
+    {
         ui.text(
             tr("storage.noArchives"),
             x + CPX,
@@ -1210,47 +1321,50 @@ fn card_storage_archives(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> 
     let busy = app.storage_busy.is_some();
     let label = tr("storage.btn.restore");
     let bw = button_w(ui, label, ButtonStyle::Secondary, None);
-    for (index, record) in archives.iter().enumerate() {
-        ui.text_ellipsis(
-            Rect::new(x + CPX, ry, iw - bw - 100.0, 22.0),
-            0.0,
-            &record.name,
-            13.0,
-            Weight::Medium,
-            theme.text,
-        );
-        ui.text_right(
-            Rect::new(x + w - CPX - bw - 100.0, ry, 100.0, 22.0),
-            0.0,
-            &bytes_label(record.bytes),
-            12.5,
-            Weight::Medium,
-            theme.text_dim,
-        );
-        let meta = format!(
-            "{} · {}",
-            date_label(record.created_at),
-            record.archive_path
-        );
-        ui.text_ellipsis(
-            Rect::new(x + CPX, ry + 22.0, iw - bw - 14.0, 20.0),
-            0.0,
-            &meta,
-            11.5,
-            Weight::Regular,
-            theme.text_faint,
-        );
-        if ui.button_enabled(
-            &format!("storage.archive.{index}"),
-            Rect::new(x + w - CPX - bw, ry + 6.0, bw, SMALL_BTN_H),
-            label,
-            ButtonStyle::Secondary,
-            !busy,
-        ) {
-            restore = Some(record.id.clone());
+    if let Some(report) = &report {
+        for (index, record) in report.archives.iter().enumerate() {
+            ui.text_ellipsis(
+                Rect::new(x + CPX, ry, iw - bw - 100.0, 22.0),
+                0.0,
+                &record.name,
+                13.0,
+                Weight::Medium,
+                theme.text,
+            );
+            ui.text_right(
+                Rect::new(x + w - CPX - bw - 100.0, ry, 100.0, 22.0),
+                0.0,
+                &bytes_label(record.bytes),
+                12.5,
+                Weight::Medium,
+                theme.text_dim,
+            );
+            let meta = format!(
+                "{} · {}",
+                date_label(record.created_at),
+                record.archive_path
+            );
+            ui.text_ellipsis(
+                Rect::new(x + CPX, ry + 22.0, iw - bw - 14.0, 20.0),
+                0.0,
+                &meta,
+                11.5,
+                Weight::Regular,
+                theme.text_faint,
+            );
+            if ui.button_enabled(
+                &format!("storage.archive.{index}"),
+                Rect::new(x + w - CPX - bw, ry + 6.0, bw, SMALL_BTN_H),
+                label,
+                ButtonStyle::Secondary,
+                !busy,
+            ) {
+                restore = Some(record.id.clone());
+            }
+            ry += 56.0;
         }
-        ry += 56.0;
     }
+    app.storage = report;
     if let Some(id) = restore {
         app.request_storage_restore(&id);
     }
@@ -1302,6 +1416,7 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
     app.ensure_disk();
     let x = area.x;
     let w = area.w - 10.0;
+    ensure_storage_layout(ui, app, w);
     let query = search_key(app.settings_search.trim());
     let show = |id: &str| card_visible(SettingsTab::Disk, &query, id);
     let show_storage = show("storage");
@@ -1340,7 +1455,7 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
         card_y += card_storage(ui, app, x, card_y, w) + CARD_GAP;
     }
     if show_games {
-        card_y += card_storage_games(ui, app, x, card_y, w) + CARD_GAP;
+        card_y += card_storage_games(ui, app, x, card_y, w, area) + CARD_GAP;
     }
     if show_suggestions {
         card_y += card_storage_suggestions(ui, app, x, card_y, w) + CARD_GAP;
@@ -1352,4 +1467,83 @@ pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
         card_disk_duplicates(ui, app, x, card_y, w);
     }
     ui.end_scroll(area, content_h, app.scroll_settings);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use quark::storage::StorageReport;
+    use std::sync::Arc;
+
+    #[test]
+    fn la_plage_visible_couvre_les_lignes_du_defilement() {
+        let offsets = vec![0.0, 100.0, 200.0, 300.0, 400.0];
+        assert_eq!(visible_range(&offsets, 0.0, 120.0, 0), (0, 2));
+        assert_eq!(visible_range(&offsets, 250.0, 100.0, 0), (2, 4));
+        assert_eq!(visible_range(&offsets, 900.0, 100.0, 1), (2, 4));
+    }
+
+    fn storage_game(index: usize, installed: bool, bytes: u64) -> GameStorage {
+        GameStorage {
+            game_id: format!("jeu-{index}"),
+            name: format!("Jeu {index}"),
+            installed,
+            install_path: (installed || bytes > 0)
+                .then(|| std::path::PathBuf::from(format!("/tmp/jeu-{index}"))),
+            install_bytes: bytes,
+            prefix_path: None,
+            prefix_bytes: 0,
+            shader_path: None,
+            shader_bytes: 0,
+            saves_paths: Vec::new(),
+            saves_bytes: 0,
+            last_played: None,
+            total_bytes: bytes,
+            archive: None,
+            move_allowed: installed,
+            btrfs_ready: false,
+        }
+    }
+
+    #[test]
+    fn la_mise_en_page_est_en_cache_et_ne_se_reconstruit_qu_a_une_nouvelle_revision() {
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let jobs = crate::backend::Jobs::new(tx, Arc::new(|| {}), true);
+        let mut app = App::new(true, false, jobs);
+        app.storage = Some(StorageReport {
+            disks: Vec::new(),
+            games: vec![
+                storage_game(0, true, 4_000),
+                storage_game(1, false, 0),
+                storage_game(2, true, 2_000),
+            ],
+            suggestions: Vec::new(),
+            threshold_bytes: 0,
+            archives: Vec::new(),
+        });
+        app.storage_revision = 3;
+        app.storage_layout = None;
+        let theme = app.theme();
+        let ui = Ui::new(theme, 1280, 720, None);
+        ensure_storage_layout(&ui, &mut app, 900.0);
+        let first = app.storage_layout.as_ref().expect("mise en page");
+        // Le jeu sans dossier ni archive est filtré : deux lignes.
+        assert_eq!(first.rows.len(), 2);
+        assert_eq!(first.offsets.len(), 3);
+        assert!(first.total_h > 0.0);
+        let pointer = first.rows.as_ptr();
+        // Même révision et même largeur : le cache est réutilisé tel quel.
+        ensure_storage_layout(&ui, &mut app, 900.0);
+        assert_eq!(app.storage_layout.as_ref().unwrap().rows.as_ptr(), pointer);
+        // Nouvelle révision : la mise en page est reconstruite.
+        app.storage_revision = 4;
+        ensure_storage_layout(&ui, &mut app, 900.0);
+        let rebuilt = app.storage_layout.as_ref().unwrap();
+        assert_eq!(rebuilt.revision, 4);
+        assert_eq!(rebuilt.rows.len(), 2);
+        // Largeur différente : reconstruite aussi.
+        let pointer = rebuilt.rows.as_ptr();
+        ensure_storage_layout(&ui, &mut app, 700.0);
+        assert_ne!(app.storage_layout.as_ref().unwrap().rows.as_ptr(), pointer);
+    }
 }

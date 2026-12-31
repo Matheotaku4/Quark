@@ -137,6 +137,9 @@ pub enum ProviderEvent {
     Uninstalled {
         key: ProviderGameKey,
         linked_game_id: Option<String>,
+        /// Dossiers de l'installation de boutique avant la désinstallation
+        /// (`~` développé, chemins canonicalisés).
+        removed_paths: Vec<PathBuf>,
         result: Result<ProviderGame, String>,
     },
     Covers {
@@ -419,6 +422,7 @@ pub fn unlink_provider_games(
     library: &mut Library,
     key: &ProviderGameKey,
     linked_game: Option<&str>,
+    removed_paths: &[PathBuf],
 ) -> bool {
     let ids: Vec<String> = library
         .games
@@ -437,17 +441,67 @@ pub fn unlink_provider_games(
         let Some(game) = library.get_mut(&id) else {
             continue;
         };
-        if unlink_provider_installation(game, key) {
+        if unlink_provider_installation(game, key, removed_paths) {
             changed = true;
         }
     }
     changed
 }
 
-fn unlink_provider_installation(game: &mut config::Game, key: &ProviderGameKey) -> bool {
+/// Dossier d'une édition (chemin publié ou dossier de l'exécutable), avec `~`
+/// développé.
+fn installation_footprint(installation: &config::Installation) -> Option<PathBuf> {
+    installation
+        .path
+        .as_deref()
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            let exe = installation.exe.trim();
+            (!exe.is_empty())
+                .then(|| {
+                    Path::new(&config::expand_tilde(exe))
+                        .parent()
+                        .map(Path::to_path_buf)
+                })
+                .flatten()
+        })
+}
+
+/// Vrai si une édition locale a ses propres réglages : préfixe distinct du
+/// préfixe du jeu, ou sauvegardes propres. Ces éditions volontaires ne sont
+/// jamais retirées par la migration des éditions locales automatiques.
+fn local_edition_is_voluntary(
+    installation: &config::Installation,
+    inherited_prefix: Option<&str>,
+) -> bool {
+    let own_prefix = installation
+        .prefix
+        .as_deref()
+        .map(str::trim)
+        .filter(|prefix| !prefix.is_empty())
+        .is_some_and(|prefix| Some(prefix) != inherited_prefix);
+    let own_saves = installation
+        .save_path
+        .as_deref()
+        .is_some_and(|path| !path.trim().is_empty())
+        || installation.save_sync_ts.is_some();
+    own_prefix || own_saves
+}
+
+fn unlink_provider_installation(
+    game: &mut config::Game,
+    key: &ProviderGameKey,
+    extra_removed: &[PathBuf],
+) -> bool {
     let mut changed = false;
-    // Dossiers occupés par l'édition de boutique désinstallée.
-    let mut removed_paths: Vec<PathBuf> = Vec::new();
+    // Dossiers occupés par l'édition de boutique désinstallée, normalisés
+    // (`~` développé, liens résolus) pour comparer proprement.
+    let mut removed_paths: Vec<PathBuf> = extra_removed
+        .iter()
+        .map(|path| operations::comparable_path(path))
+        .collect();
     for installation in &mut game.installations {
         if installation.provider == Some(key.provider)
             && installation.product_id.as_deref() == Some(key.product_id.as_str())
@@ -455,13 +509,11 @@ fn unlink_provider_installation(game: &mut config::Game, key: &ProviderGameKey) 
                 || installation.path.is_some()
                 || !installation.exe.is_empty())
         {
-            if let Some(path) = &installation.path {
-                removed_paths.push(PathBuf::from(path));
-            }
-            if !installation.exe.trim().is_empty()
-                && let Some(parent) = Path::new(&installation.exe).parent()
-            {
-                removed_paths.push(parent.to_path_buf());
+            if let Some(path) = installation_footprint(installation) {
+                let path = operations::comparable_path(&path);
+                if !removed_paths.contains(&path) {
+                    removed_paths.push(path);
+                }
             }
             installation.installed = false;
             installation.path = None;
@@ -469,30 +521,44 @@ fn unlink_provider_installation(game: &mut config::Game, key: &ProviderGameKey) 
             changed = true;
         }
     }
-    if !changed {
-        return false;
-    }
     // Les versions précédentes créaient une édition locale automatique
     // `local:<jeu>` à l'adoption d'un jeu de boutique. Quand elle pointe sur
     // le dossier supprimé, elle doit disparaître : sinon le jeu réapparaît
     // comme jeu local installé et lançable après la désinstallation.
+    // La réparation tourne aussi quand l'édition de boutique était déjà
+    // marquée désinstallée (record d'une ancienne version à réparer).
     let auto_local_id = format!("local:{}", game.id);
+    let inherited_prefix = game
+        .prefix
+        .as_deref()
+        .map(str::trim)
+        .filter(|prefix| !prefix.is_empty())
+        .map(str::to_string);
+    let mut auto_local_removed = false;
     game.installations.retain(|installation| {
         if installation.provider.is_some() || installation.id != auto_local_id {
             return true;
         }
-        let footprint = installation.path.as_deref().map(PathBuf::from).or_else(|| {
-            (!installation.exe.trim().is_empty())
-                .then(|| Path::new(&installation.exe).parent().map(Path::to_path_buf))
-                .flatten()
-        });
-        let auto_created = footprint.is_some_and(|path| {
+        if local_edition_is_voluntary(installation, inherited_prefix.as_deref()) {
+            return true;
+        }
+        let removable = installation_footprint(installation).is_some_and(|footprint| {
+            let footprint = operations::comparable_path(&footprint);
             removed_paths
                 .iter()
-                .any(|removed| path == *removed || path.starts_with(removed))
+                .any(|removed| footprint == *removed || footprint.starts_with(removed))
         });
-        !auto_created
+        if removable {
+            auto_local_removed = true;
+        }
+        !removable
     });
+    if auto_local_removed {
+        changed = true;
+    }
+    if !changed {
+        return false;
+    }
     let active_still_installed = game.active_installation.as_deref().is_some_and(|id| {
         game.installations
             .iter()
@@ -850,6 +916,7 @@ impl Jobs {
             self.send_extra(ProviderEvent::Uninstalled {
                 key,
                 linked_game_id: None,
+                removed_paths: Vec::new(),
                 result: Err(demo_disabled()),
             });
             return;
@@ -858,6 +925,7 @@ impl Jobs {
             self.send_extra(ProviderEvent::Uninstalled {
                 key,
                 linked_game_id: None,
+                removed_paths: Vec::new(),
                 result: Err(
                     "L'intégration Steam a été retirée. Ajoute le jeu manuellement ou via son exécutable."
                         .to_string(),
@@ -866,16 +934,25 @@ impl Jobs {
             return;
         }
         self.spawn(move |jobs| {
-            let linked_game_id = library
+            let previous = library
                 .provider_library
                 .games
                 .iter()
                 .find(|game| game.key == key)
+                .cloned();
+            let linked_game_id = previous
+                .as_ref()
                 .and_then(|game| game.quark_game_id.clone());
+            let removed_paths: Vec<PathBuf> = previous
+                .as_ref()
+                .and_then(|game| game.install_path.as_deref())
+                .map(|path| vec![operations::comparable_path(path)])
+                .unwrap_or_default();
             let result = uninstall_provider_record(&library, &key);
             jobs.send_extra(ProviderEvent::Uninstalled {
                 key,
                 linked_game_id,
+                removed_paths,
                 result,
             });
         });
@@ -1324,6 +1401,7 @@ fn uninstall_provider_record(
         .cloned()
         .ok_or_else(|| "Jeu de boutique introuvable.".to_string())?;
     let settings = library.settings.clone();
+    let expand = |path: &Path| PathBuf::from(config::expand_tilde(&path.to_string_lossy()));
     let mut other_games = Vec::new();
     for game in &library.games {
         let exe = game.exe_path();
@@ -1334,7 +1412,7 @@ fn uninstall_provider_record(
             game.installations
                 .iter()
                 .filter_map(|installation| installation.path.as_deref())
-                .map(PathBuf::from)
+                .map(|raw| PathBuf::from(config::expand_tilde(raw)))
                 .filter(|path| path.is_absolute()),
         );
     }
@@ -1345,9 +1423,10 @@ fn uninstall_provider_record(
         if let Some(path) = game
             .install_path
             .as_deref()
+            .map(expand)
             .filter(|path| path.is_absolute())
         {
-            other_games.push(path.to_path_buf());
+            other_games.push(path);
         }
     }
     // Le dossier enregistré peut avoir bougé ou disparu : on le retrouve par
@@ -1355,26 +1434,39 @@ fn uninstall_provider_record(
     // plus la désinstallation, il ne reste que l'enregistrement à nettoyer.
     let root = record
         .install_root
-        .clone()
+        .as_deref()
+        .map(expand)
         .or_else(|| {
             record
                 .install_path
                 .as_deref()
+                .map(expand)
                 .and_then(|path| path.parent().map(Path::to_path_buf))
         })
         .ok_or_else(|| "Racine d'installation inconnue.".to_string())?;
-    let recorded = record.install_path.clone().filter(|path| path.is_dir());
+    let root_key = operations::comparable_path(&root);
+    let recorded = record
+        .install_path
+        .as_deref()
+        .map(expand)
+        .filter(|path| path.is_dir());
     let path = recorded.or_else(|| {
         (record.key.provider == Provider::Gog)
             .then(|| gog::find_install_folder(&root, "", &record.key.product_id))
             .flatten()
     });
     if let Some(path) = path {
-        let shared = path == root
+        let path_key = operations::comparable_path(&path);
+        let shared = path_key == root_key
             && library.provider_library.games.iter().any(|game| {
                 game.key != *key
                     && game.install_state == InstallState::Installed
-                    && game.install_root.as_deref() == Some(root.as_path())
+                    && game
+                        .install_root
+                        .as_deref()
+                        .map(expand)
+                        .map(|root| operations::comparable_path(&root))
+                        == Some(root_key.clone())
             });
         if shared {
             return Err(
@@ -1382,7 +1474,7 @@ fn uninstall_provider_record(
                     .to_string(),
             );
         }
-        if path == root {
+        if path_key == root_key {
             let protected = operations::protected_game_directories(&settings);
             operations::remove_game_directory_with(&path, None, &protected, &other_games)?;
         } else {
@@ -1473,7 +1565,7 @@ mod tests {
             games: vec![game],
             ..Library::default()
         };
-        assert!(unlink_provider_games(&mut library, &key, Some(&id)));
+        assert!(unlink_provider_games(&mut library, &key, Some(&id), &[]));
         let game = library.get(&id).expect("la fiche reste présente");
         assert_eq!(game.notes, "mes notes");
         assert!(game.favorite);
@@ -1508,7 +1600,7 @@ mod tests {
             ..Installation::default()
         });
         game.active_installation = Some("gog:g1".into());
-        assert!(unlink_provider_installation(&mut game, &key));
+        assert!(unlink_provider_installation(&mut game, &key, &[]));
         assert_eq!(game.active_installation.as_deref(), Some("local:jeu"));
         assert_eq!(game.exe, "/local/game.exe");
     }
@@ -1615,7 +1707,7 @@ mod tests {
             games: vec![game],
             ..Library::default()
         };
-        assert!(unlink_provider_games(&mut library, &key, Some(&id)));
+        assert!(unlink_provider_games(&mut library, &key, Some(&id), &[]));
         let game = library.get(&id).expect("la fiche reste présente");
         assert!(
             game.installations
@@ -1629,5 +1721,176 @@ mod tests {
         );
         assert!(!game.active_installation().is_some_and(|i| i.installed));
         assert!(game.exe.is_empty());
+    }
+
+    #[test]
+    fn desinstaller_compare_les_chemins_canoniques_et_developpes() {
+        let base = std::env::temp_dir().join(format!(
+            "quark-unlink-paths-{}-{}",
+            std::process::id(),
+            config::new_id()
+        ));
+        let real = base.join("jeux/EpicGame");
+        std::fs::create_dir_all(&real).unwrap();
+        let link = base.join("lien");
+        std::os::unix::fs::symlink(base.join("jeux"), &link).unwrap();
+        let key = key(Provider::Epic, "app_1");
+        let mut game = Game::new("Jeu Epic", "");
+        let auto_id = format!("local:{}", game.id);
+        game.installations.push(Installation {
+            id: auto_id.clone(),
+            provider: None,
+            label: "Installation locale".into(),
+            path: Some(link.join("EpicGame").display().to_string()),
+            exe: link.join("EpicGame/game.exe").display().to_string(),
+            installed: true,
+            ..Installation::default()
+        });
+        game.installations.push(Installation {
+            id: "epic:app_1".into(),
+            provider: Some(Provider::Epic),
+            product_id: Some("app_1".into()),
+            label: "Epic Games".into(),
+            path: Some(link.join("EpicGame").display().to_string()),
+            exe: link.join("EpicGame/game.exe").display().to_string(),
+            installed: true,
+            ..Installation::default()
+        });
+        game.active_installation = Some("epic:app_1".into());
+        let id = game.id.clone();
+        let mut library = Library {
+            games: vec![game],
+            ..Library::default()
+        };
+        // Dossier supprimé donné sous sa forme réelle : le lien symbolique de
+        // l'édition locale est résolu avant comparaison.
+        let removed = vec![operations::comparable_path(&real)];
+        assert!(unlink_provider_games(
+            &mut library,
+            &key,
+            Some(&id),
+            &removed
+        ));
+        let game = library.get(&id).expect("fiche conservée");
+        assert!(!game.installations.iter().any(|i| i.id == auto_id));
+        assert_eq!(game.installations.len(), 1);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn la_migration_repare_un_record_deja_desinstalle() {
+        let base = std::env::temp_dir().join(format!(
+            "quark-unlink-migrate-{}-{}",
+            std::process::id(),
+            config::new_id()
+        ));
+        let dir = base.join("jeux/EpicGame");
+        std::fs::create_dir_all(&dir).unwrap();
+        let key = key(Provider::Epic, "app_1");
+        let mut game = Game::new("Jeu Epic", "");
+        // Le préfixe du jeu est hérité par l'édition locale automatique : ce
+        // n'est pas un préfixe propre, l'édition doit partir.
+        game.prefix = Some("/prefixes/jeu".into());
+        let auto_id = format!("local:{}", game.id);
+        game.installations.push(Installation {
+            id: auto_id.clone(),
+            provider: None,
+            label: "Installation locale".into(),
+            path: Some(dir.display().to_string()),
+            exe: dir.join("game.exe").display().to_string(),
+            prefix: Some("/prefixes/jeu".into()),
+            installed: true,
+            ..Installation::default()
+        });
+        // Record de boutique déjà désinstallé par une ancienne version.
+        game.installations.push(Installation {
+            id: "epic:app_1".into(),
+            provider: Some(Provider::Epic),
+            product_id: Some("app_1".into()),
+            label: "Epic Games".into(),
+            path: None,
+            exe: String::new(),
+            installed: false,
+            ..Installation::default()
+        });
+        game.active_installation = Some(auto_id.clone());
+        let id = game.id.clone();
+        let mut library = Library {
+            games: vec![game],
+            ..Library::default()
+        };
+        let removed = vec![operations::comparable_path(&dir)];
+        assert!(unlink_provider_games(
+            &mut library,
+            &key,
+            Some(&id),
+            &removed
+        ));
+        let game = library.get(&id).expect("fiche conservée");
+        assert!(!game.installations.iter().any(|i| i.id == auto_id));
+        assert!(game.exe.is_empty());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn la_migration_garde_une_edition_locale_volontaire() {
+        let base = std::env::temp_dir().join(format!(
+            "quark-unlink-voluntary-{}-{}",
+            std::process::id(),
+            config::new_id()
+        ));
+        let dir = base.join("jeux/EpicGame");
+        std::fs::create_dir_all(&dir).unwrap();
+        for (prefix, save_path) in [
+            (Some("/prefixes/mien".to_string()), None),
+            (None, Some("/sauvegardes/miennes".to_string())),
+        ] {
+            let key = key(Provider::Epic, "app_1");
+            let mut game = Game::new("Jeu Epic", "");
+            let auto_id = format!("local:{}", game.id);
+            game.installations.push(Installation {
+                id: auto_id.clone(),
+                provider: None,
+                label: "Installation locale".into(),
+                path: Some(dir.display().to_string()),
+                exe: dir.join("game.exe").display().to_string(),
+                prefix,
+                save_path,
+                installed: true,
+                ..Installation::default()
+            });
+            game.installations.push(Installation {
+                id: "epic:app_1".into(),
+                provider: Some(Provider::Epic),
+                product_id: Some("app_1".into()),
+                label: "Epic Games".into(),
+                path: Some(dir.display().to_string()),
+                exe: dir.join("game.exe").display().to_string(),
+                installed: true,
+                ..Installation::default()
+            });
+            game.active_installation = Some("epic:app_1".into());
+            let id = game.id.clone();
+            let mut library = Library {
+                games: vec![game],
+                ..Library::default()
+            };
+            let removed = vec![operations::comparable_path(&dir)];
+            assert!(unlink_provider_games(
+                &mut library,
+                &key,
+                Some(&id),
+                &removed
+            ));
+            let game = library.get(&id).expect("fiche conservée");
+            let local = game
+                .installations
+                .iter()
+                .find(|i| i.id == auto_id)
+                .expect("édition locale volontaire conservée");
+            assert!(local.installed);
+            assert_eq!(game.active_installation.as_deref(), Some(auto_id.as_str()));
+        }
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

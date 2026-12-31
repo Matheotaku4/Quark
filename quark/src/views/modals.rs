@@ -344,7 +344,7 @@ fn ctx_shadow(ui: &mut Ui, rect: Rect, radius: f32) {
 }
 
 struct CtxLayout {
-    theme: crate::theme::Theme,
+    theme: std::sync::Arc<crate::theme::Theme>,
     menu: CtxMenu,
     game: quark::config::Game,
     multi: bool,

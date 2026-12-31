@@ -30,6 +30,14 @@ const MAX_CLIPBOARD_BYTES: usize = 4 * 1024 * 1024;
 /// découpée en morceaux pour ne pas dépasser la taille d'une propriété X11.
 const INCR_THRESHOLD_BYTES: usize = 64 * 1024;
 const INCR_CHUNK_BYTES: usize = 32 * 1024;
+/// Délai maximal sans progrès d'un transfert INCR (émission ou réception) ou
+/// d'une réponse à une demande de collage.
+const INCR_TIMEOUT: Duration = Duration::from_secs(5);
+/// Taille d'une lecture de propriété X11 (multiple de 4 octets, sous la
+/// limite de requête d'un serveur sans BIG-REQUESTS).
+const INCR_READ_BYTES: usize = 64 * 1024;
+/// Nombre maximal de transferts INCR sortants simultanés.
+const MAX_INCR_OUTGOING: usize = 8;
 /// Valeurs du champ `state` d'un événement PropertyNotify X11.
 const PROPERTY_NEW_VALUE: u8 = 0;
 const PROPERTY_DELETE: u8 = 1;
@@ -39,6 +47,31 @@ const CURSOR_GLYPHS: [u16; 7] = [68, 60, 152, 108, 116, 134, 136];
 
 fn x_err(context: &str, error: impl std::fmt::Display) -> String {
     format!("X11 ({context}) : {error}")
+}
+
+/// Plage `[début, fin)` du prochain morceau INCR sortant.
+fn incr_chunk_range(total: usize, offset: usize, chunk: usize) -> (usize, usize) {
+    let start = offset.min(total);
+    let end = start.saturating_add(chunk).min(total);
+    (start, end)
+}
+
+/// Longueur d'un préfixe UTF-8 valide qui tient dans `max` octets, sans
+/// couper un caractère multi-octets.
+fn utf8_prefix_len(bytes: &[u8], max: usize) -> usize {
+    if bytes.len() <= max {
+        return bytes.len();
+    }
+    let mut end = max;
+    while end > 0 && (bytes[end] & 0xC0) == 0x80 {
+        end -= 1;
+    }
+    end
+}
+
+/// Unités de 32 bits demandées par lecture GetProperty.
+fn incr_read_units() -> u32 {
+    u32::try_from((INCR_READ_BYTES / 4).max(1)).unwrap_or(16_384)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -292,11 +325,85 @@ struct IncrOutgoing {
     type_: Atom,
     bytes: Vec<u8>,
     offset: usize,
+    last_activity: Instant,
 }
 
 /// Transfert INCR entrant : propriété dans laquelle lire les morceaux.
 struct IncrIncoming {
     property: Atom,
+    last_activity: Instant,
+}
+
+/// Contenu d'une propriété X11 lu par tranches bornées.
+struct PropertyData {
+    type_: Atom,
+    format: u8,
+    /// Taille totale de la propriété, en octets (format 8), avant plafond.
+    abs_len: usize,
+    /// Octets utiles, plafonnés à la demande.
+    value: Vec<u8>,
+}
+
+/// Lit une propriété par tranches de [`INCR_READ_BYTES`] sans la supprimer.
+/// Une propriété plus grande qu'une réponse X11 (au-delà de 4 Mio) reste
+/// lisible : la lecture s'arrête au plafond `cap` sans tronquer en silence.
+fn read_property_chunks(
+    conn: &RustConnection,
+    window: Window,
+    property: Atom,
+    cap: usize,
+) -> Option<PropertyData> {
+    let units = incr_read_units();
+    let mut offset = 0u32;
+    let mut value = Vec::new();
+    let mut type_ = 0u32;
+    let mut format = 0u8;
+    let mut abs_len = 0usize;
+    loop {
+        let reply = conn
+            .get_property(false, window, property, AtomEnum::ANY, offset, units)
+            .ok()?
+            .reply()
+            .ok()?;
+        if offset == 0 {
+            type_ = reply.type_;
+            format = reply.format;
+            if type_ == 0 || format != 8 {
+                return Some(PropertyData {
+                    type_,
+                    format,
+                    abs_len: 0,
+                    value: Vec::new(),
+                });
+            }
+            abs_len = reply.value.len().saturating_add(reply.bytes_after as usize);
+        }
+        let room = cap.saturating_sub(value.len());
+        let take = reply.value.len().min(room);
+        value.extend_from_slice(&reply.value[..take]);
+        let consumed = reply.value.len();
+        if reply.bytes_after == 0 {
+            break;
+        }
+        // Sécurité : une réponse vide, non alignée ou au plafond arrête la
+        // lecture ; la propriété sera supprimée par l'appelant.
+        if consumed == 0 || consumed % 4 != 0 || value.len() >= cap {
+            break;
+        }
+        let Some(step) = u32::try_from(consumed / 4).ok() else {
+            break;
+        };
+        let Some(next) = offset.checked_add(step) else {
+            break;
+        };
+        offset = next;
+    }
+    Some(PropertyData {
+        type_,
+        format,
+        abs_len,
+        value,
+    })
 }
 
 pub struct X11Window {
@@ -359,11 +466,11 @@ pub struct X11Window {
     text_plain_atom: Atom,
     clipboard_prop: Atom,
     clipboard_text: Option<String>,
-    /// Vrai entre `convert_selection` et l'arrivée de `SelectionNotify`.
-    paste_requested: bool,
-    /// Grand presse-papiers : transferts INCR sortant et entrant.
+    /// Instant de `convert_selection` en attente de `SelectionNotify`.
+    paste_requested: Option<Instant>,
+    /// Grand presse-papiers : transferts INCR sortants et entrant.
     incr_atom: Atom,
-    incr_out: Option<IncrOutgoing>,
+    incr_out: Vec<IncrOutgoing>,
     incr_in: Option<IncrIncoming>,
     paste_buffer: Vec<u8>,
     /// Glisser-déposer Xdnd : atomes du protocole, source acceptée et file
@@ -696,9 +803,9 @@ impl X11Window {
             text_plain_atom,
             clipboard_prop,
             clipboard_text: None,
-            paste_requested: false,
+            paste_requested: None,
             incr_atom,
-            incr_out: None,
+            incr_out: Vec::new(),
             incr_in: None,
             paste_buffer: Vec::new(),
             xdnd_enter,
@@ -800,6 +907,9 @@ impl X11Window {
     }
 
     pub fn poll_event(&mut self) -> Option<Event> {
+        // La boucle principale appelle `pump` au moins toutes les 250 ms :
+        // les délais INCR sont donc vérifiés même sans événement X11.
+        self.expire_transfers(Instant::now());
         self.conn.poll_for_event().unwrap_or_default()
     }
 
@@ -816,10 +926,12 @@ impl X11Window {
     /// Demande le presse-papiers X11. Le serveur répond par `SelectionNotify`
     /// (lu dans `process_event`) ; le texte est alors réinjecté comme saisie.
     pub fn request_paste(&mut self) {
-        if self.paste_requested {
+        // Un seul collage à la fois : une seconde demande pendant l'attente
+        // ou pendant un transfert INCR ne remplace pas l'état en cours.
+        if self.paste_requested.is_some() || self.incr_in.is_some() {
             return;
         }
-        self.paste_requested = true;
+        self.paste_requested = Some(Instant::now());
         let _ = self.conn.convert_selection(
             self.window,
             self.clipboard_atom,
@@ -992,14 +1104,20 @@ impl X11Window {
                 (self.utf8_atom, text.as_bytes().to_vec())
             };
             if bytes.len() > INCR_THRESHOLD_BYTES {
-                if let Some(old) = self.incr_out.take() {
-                    let _ = self.conn.change_property8(
-                        PropMode::REPLACE,
-                        old.requestor,
-                        old.property,
-                        old.type_,
-                        &[],
-                    );
+                // Une nouvelle demande sur la même fenêtre et la même
+                // propriété remplace proprement l'ancien transfert ; les
+                // autres transferts continuent en parallèle.
+                if let Some(index) = self
+                    .incr_out
+                    .iter()
+                    .position(|out| out.requestor == ev.requestor && out.property == property)
+                {
+                    self.finish_incr_out(index);
+                }
+                // Plafond de transferts simultanés : le plus ancien est clos
+                // proprement (propriété vide) pour libérer sa place.
+                while self.incr_out.len() >= MAX_INCR_OUTGOING {
+                    self.finish_incr_out(0);
                 }
                 // Annonce INCR (propriété de 32 bits à zéro) puis premier
                 // morceau sur chaque suppression de propriété du demandeur.
@@ -1010,16 +1128,14 @@ impl X11Window {
                     self.incr_atom,
                     &[0],
                 );
-                let _ = self.conn.change_window_attributes(
-                    ev.requestor,
-                    &ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE),
-                );
-                self.incr_out = Some(IncrOutgoing {
+                self.watch_requestor_events(ev.requestor);
+                self.incr_out.push(IncrOutgoing {
                     requestor: ev.requestor,
                     property,
                     type_,
                     bytes,
                     offset: 0,
+                    last_activity: Instant::now(),
                 });
             } else {
                 let _ = self.conn.change_property8(
@@ -1049,70 +1165,151 @@ impl X11Window {
         let _ = self.conn.flush();
     }
 
-    /// Envoie le morceau INCR suivant, ou la propriété vide de fin, après que
-    /// le demandeur a supprimé le précédent.
-    fn advance_incr_out(&mut self) {
-        let Some(mut out) = self.incr_out.take() else {
-            return;
-        };
-        if out.offset >= out.bytes.len() {
-            let _ = self.conn.change_property8(
-                PropMode::REPLACE,
-                out.requestor,
-                out.property,
-                out.type_,
-                &[],
-            );
-            let _ = self.conn.flush();
+    /// Sélectionne PROPERTY_CHANGE sur la fenêtre d'un demandeur, jamais sur
+    /// la nôtre (notre masque porte tout le clavier et la souris).
+    fn watch_requestor_events(&mut self, requestor: Window) {
+        if requestor == self.window {
             return;
         }
-        let end = (out.offset + INCR_CHUNK_BYTES).min(out.bytes.len());
+        let _ = self.conn.change_window_attributes(
+            requestor,
+            &ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE),
+        );
+        let _ = self.conn.flush();
+    }
+
+    /// Retire le masque PROPERTY_CHANGE d'un demandeur quand plus aucun
+    /// transfert ne lui est destiné.
+    fn clear_requestor_events(&mut self, requestor: Window) {
+        if requestor == self.window || self.incr_out.iter().any(|out| out.requestor == requestor) {
+            return;
+        }
+        let _ = self.conn.change_window_attributes(
+            requestor,
+            &ChangeWindowAttributesAux::new().event_mask(EventMask::NO_EVENT),
+        );
+        let _ = self.conn.flush();
+    }
+
+    /// Termine un transfert INCR sortant : envoie la propriété vide (fin de
+    /// transfert pour le demandeur) puis retire le masque devenu inutile.
+    fn finish_incr_out(&mut self, index: usize) {
+        if index >= self.incr_out.len() {
+            return;
+        }
+        let out = self.incr_out.remove(index);
         let _ = self.conn.change_property8(
             PropMode::REPLACE,
             out.requestor,
             out.property,
             out.type_,
-            &out.bytes[out.offset..end],
+            &[],
+        );
+        let _ = self.conn.flush();
+        self.clear_requestor_events(out.requestor);
+    }
+
+    /// Envoie le morceau INCR suivant, ou la propriété vide de fin, après que
+    /// le demandeur a supprimé le précédent.
+    fn advance_incr_out(&mut self, requestor: Window, property: Atom) {
+        let Some(index) = self
+            .incr_out
+            .iter()
+            .position(|out| out.requestor == requestor && out.property == property)
+        else {
+            return;
+        };
+        let (start, end) = {
+            let out = &self.incr_out[index];
+            incr_chunk_range(out.bytes.len(), out.offset, INCR_CHUNK_BYTES)
+        };
+        if start >= end {
+            self.finish_incr_out(index);
+            return;
+        }
+        let out = &mut self.incr_out[index];
+        let _ = self.conn.change_property8(
+            PropMode::REPLACE,
+            out.requestor,
+            out.property,
+            out.type_,
+            &out.bytes[start..end],
         );
         let _ = self.conn.flush();
         out.offset = end;
-        self.incr_out = Some(out);
+        out.last_activity = Instant::now();
     }
 
-    /// Lit un morceau INCR entrant. La lecture supprime la propriété, ce qui
-    /// demande le morceau suivant ; une propriété vide termine le collage.
-    fn read_incr_chunk(&mut self, ui: &mut Ui, property: Atom) -> bool {
-        let long_length = u32::try_from((MAX_CLIPBOARD_BYTES / 4).max(1)).unwrap_or(262_144);
-        let reply = self
-            .conn
-            .get_property(true, self.window, property, AtomEnum::ANY, 0, long_length)
-            .ok()
-            .and_then(|cookie| cookie.reply().ok());
-        let mut finished = true;
-        if let Some(reply) = reply
-            && reply.format == 8
-            && reply.type_ != 0
-            && !reply.value.is_empty()
-        {
-            // Au-delà du plafond, les morceaux restants sont lus et jetés
-            // jusqu'à la propriété vide de fin : le propriétaire termine
-            // proprement son transfert au lieu de laisser un morceau orphelin.
-            let remaining = MAX_CLIPBOARD_BYTES.saturating_sub(self.paste_buffer.len());
-            if remaining > 0 {
-                let take = reply.value.len().min(remaining);
-                self.paste_buffer.extend_from_slice(&reply.value[..take]);
-            }
-            finished = false;
-        }
-        if !finished {
+    /// Interrompt un transfert INCR entrant (timeout ou lecture impossible) :
+    /// la propriété est libérée et le tampon partiel jeté.
+    fn abort_incr_in(&mut self) {
+        if let Some(incoming) = self.incr_in.take() {
+            let _ = self.conn.delete_property(self.window, incoming.property);
             let _ = self.conn.flush();
+        }
+        self.paste_buffer.clear();
+    }
+
+    /// Applique les délais INCR : un demandeur qui ne retire plus la propriété
+    /// ou un propriétaire qui n'envoie plus de morceau ne bloque pas Quark.
+    fn expire_transfers(&mut self, now: Instant) {
+        if self
+            .paste_requested
+            .is_some_and(|since| now.saturating_duration_since(since) >= INCR_TIMEOUT)
+        {
+            self.paste_requested = None;
+        }
+        if self.incr_in.as_ref().is_some_and(|incoming| {
+            now.saturating_duration_since(incoming.last_activity) >= INCR_TIMEOUT
+        }) {
+            self.abort_incr_in();
+        }
+        let mut index = self.incr_out.len();
+        while index > 0 {
+            index -= 1;
+            if now.saturating_duration_since(self.incr_out[index].last_activity) >= INCR_TIMEOUT {
+                self.finish_incr_out(index);
+            }
+        }
+    }
+
+    /// Lit le morceau INCR entrant courant. La propriété est lue sans être
+    /// supprimée tant que la lecture n'est pas finie (un morceau plus grand
+    /// qu'une réponse X11, au-delà de 4 Mio, reste lu en entier), puis
+    /// supprimée pour demander le morceau suivant ; une propriété vide
+    /// termine le collage.
+    fn read_incr_chunk(&mut self, ui: &mut Ui, property: Atom) -> bool {
+        let remaining = MAX_CLIPBOARD_BYTES.saturating_sub(self.paste_buffer.len());
+        let Some(data) = read_property_chunks(&self.conn, self.window, property, remaining) else {
+            self.abort_incr_in();
+            return false;
+        };
+        let invalid = data.type_ == 0 || data.format != 8 || data.type_ == self.incr_atom;
+        let final_chunk = invalid || data.abs_len == 0;
+        if !final_chunk {
+            // Au-delà du plafond, les octets excédentaires sont ignorés mais
+            // la propriété est quand même supprimée pour que le transfert se
+            // termine proprement.
+            let room = MAX_CLIPBOARD_BYTES.saturating_sub(self.paste_buffer.len());
+            let take = data.value.len().min(room);
+            self.paste_buffer.extend_from_slice(&data.value[..take]);
+            if let Some(incoming) = self.incr_in.as_mut() {
+                incoming.last_activity = Instant::now();
+            }
+        }
+        let _ = self.conn.delete_property(self.window, property);
+        let _ = self.conn.flush();
+        if invalid {
+            self.abort_incr_in();
+            return false;
+        }
+        if !final_chunk {
             return false;
         }
         self.incr_in = None;
         let bytes = std::mem::take(&mut self.paste_buffer);
-        let _ = self.conn.delete_property(self.window, property);
-        let _ = self.conn.flush();
-        let text = String::from_utf8_lossy(&bytes).into_owned();
+        let len = utf8_prefix_len(&bytes, MAX_CLIPBOARD_BYTES);
+        let text = String::from_utf8_lossy(&bytes[..len]).into_owned();
         if text.is_empty() {
             return false;
         }
@@ -1678,6 +1875,7 @@ impl X11Window {
     /// Traduit un événement X11 en entrées pour l'interface. Renvoie `true`
     /// quand il faut redessiner.
     pub fn process_event(&mut self, event: Event, ui: &mut Ui) -> bool {
+        self.expire_transfers(Instant::now());
         match event {
             Event::Expose(ev) => ev.count == 0,
             Event::ConfigureNotify(ev) => {
@@ -1919,12 +2117,13 @@ impl X11Window {
                 false
             }
             Event::PropertyNotify(ev) => {
-                if let Some(out) = &self.incr_out
-                    && ev.window == out.requestor
-                    && ev.atom == out.property
-                    && ev.state == PROPERTY_DELETE.into()
+                if ev.state == PROPERTY_DELETE.into()
+                    && self
+                        .incr_out
+                        .iter()
+                        .any(|out| out.requestor == ev.window && out.property == ev.atom)
                 {
-                    self.advance_incr_out();
+                    self.advance_incr_out(ev.window, ev.atom);
                     return false;
                 }
                 if let Some(incoming) = &self.incr_in
@@ -1950,7 +2149,9 @@ impl X11Window {
                 // Un autre client a pris la sélection : notre texte ne sert plus.
                 if ev.selection == self.clipboard_atom {
                     self.clipboard_text = None;
-                    self.incr_out = None;
+                    while !self.incr_out.is_empty() {
+                        self.finish_incr_out(0);
+                    }
                 }
                 false
             }
@@ -1991,43 +2192,40 @@ impl X11Window {
                 if ev.requestor != self.window || ev.selection != self.clipboard_atom {
                     return false;
                 }
-                self.paste_requested = false;
+                // Réponse à notre demande de collage uniquement : une réponse
+                // tardive ou arrivée pendant un transfert INCR ne doit pas
+                // écraser l'état en cours.
+                if self.paste_requested.take().is_none() || self.incr_in.is_some() {
+                    return false;
+                }
                 if ev.property == 0 {
                     return false;
                 }
-                let long_length =
-                    u32::try_from((MAX_CLIPBOARD_BYTES / 4).max(1)).unwrap_or(262_144);
-                let Some(reply) = self
-                    .conn
-                    .get_property(
-                        true,
-                        self.window,
-                        ev.property,
-                        AtomEnum::ANY,
-                        0,
-                        long_length,
-                    )
-                    .ok()
-                    .and_then(|cookie| cookie.reply().ok())
+                let Some(data) =
+                    read_property_chunks(&self.conn, self.window, ev.property, MAX_CLIPBOARD_BYTES)
                 else {
                     return false;
                 };
-                if reply.type_ == self.incr_atom {
+                if data.type_ == self.incr_atom {
                     // Grande sélection : le propriétaire enverra des morceaux
-                    // INCR, lus à chaque PropertyNotify sur la propriété.
+                    // INCR, lus à chaque PropertyNotify sur la propriété. La
+                    // suppression du marqueur demande le premier morceau.
                     self.paste_buffer.clear();
                     self.incr_in = Some(IncrIncoming {
                         property: ev.property,
+                        last_activity: Instant::now(),
                     });
+                    let _ = self.conn.delete_property(self.window, ev.property);
                     let _ = self.conn.flush();
                     return false;
                 }
-                if reply.format != 8 || reply.type_ == 0 {
+                let _ = self.conn.delete_property(self.window, ev.property);
+                let _ = self.conn.flush();
+                if data.format != 8 || data.type_ == 0 {
                     return false;
                 }
-                let mut bytes = reply.value;
-                bytes.truncate(MAX_CLIPBOARD_BYTES);
-                let text = String::from_utf8_lossy(&bytes).into_owned();
+                let len = utf8_prefix_len(&data.value, MAX_CLIPBOARD_BYTES);
+                let text = String::from_utf8_lossy(&data.value[..len]).into_owned();
                 if text.is_empty() {
                     return false;
                 }
@@ -2281,6 +2479,60 @@ mod tests {
         assert_eq!(Edge::Bottom.ewmh_direction(), 5);
         assert_eq!(Edge::BottomLeft.ewmh_direction(), 6);
         assert_eq!(Edge::Left.ewmh_direction(), 7);
+    }
+
+    #[test]
+    fn les_morceaux_incr_couvrent_une_grande_selection() {
+        // Plus de 4 Mio et taille non multiple de la taille de morceau.
+        let total = 5 * 1024 * 1024 + 3;
+        let mut offset = 0usize;
+        let mut chunks = 0usize;
+        while offset < total {
+            let (start, end) = incr_chunk_range(total, offset, INCR_CHUNK_BYTES);
+            assert_eq!(start, offset);
+            assert!(end > start);
+            assert!(end - start <= INCR_CHUNK_BYTES);
+            offset = end;
+            chunks += 1;
+        }
+        assert_eq!(offset, total);
+        assert_eq!(chunks, total.div_ceil(INCR_CHUNK_BYTES));
+        // Un décalage déjà au bout ne produit aucun octet.
+        assert_eq!(
+            incr_chunk_range(total, total, INCR_CHUNK_BYTES),
+            (total, total)
+        );
+        assert_eq!(
+            incr_chunk_range(10 * 1024 * 1024, 4 * 1024 * 1024, INCR_CHUNK_BYTES),
+            (4 * 1024 * 1024, 4 * 1024 * 1024 + INCR_CHUNK_BYTES)
+        );
+    }
+
+    #[test]
+    fn la_troncature_utf8_ne_coupe_pas_un_caractere() {
+        let text = "aé€😀z";
+        let bytes = text.as_bytes();
+        for max in 0..=bytes.len() {
+            let len = utf8_prefix_len(bytes, max);
+            assert!(len <= max);
+            let prefix = std::str::from_utf8(&bytes[..len]).unwrap();
+            assert!(text.starts_with(prefix));
+        }
+        assert_eq!(utf8_prefix_len(bytes, bytes.len()), bytes.len());
+        assert_eq!(utf8_prefix_len(b"a\xC3\xA9b", 2), 1);
+        assert_eq!(utf8_prefix_len(b"a\xC3\xA9b", 3), 3);
+    }
+
+    #[test]
+    fn la_lecture_incr_reste_sous_la_limite_x11() {
+        assert!(incr_read_units() >= 1);
+        assert!(incr_read_units() * 4 <= 64 * 1024);
+        assert_eq!(incr_read_units() * 4, INCR_READ_BYTES as u32);
+        // Un premier morceau occupe moins que la limite sans BIG-REQUESTS.
+        let (start, end) = incr_chunk_range(MAX_CLIPBOARD_BYTES, 0, INCR_CHUNK_BYTES);
+        assert_eq!((start, end), (0, INCR_CHUNK_BYTES));
+        let now = Instant::now();
+        assert!(now + INCR_TIMEOUT > now);
     }
 
     #[test]

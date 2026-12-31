@@ -812,6 +812,49 @@ fn pixel_bounds(rect: Rect, clip: Rect, width: u32, height: u32) -> Option<(i32,
     Some((x0, y0, x1, y1))
 }
 
+/// Table de correspondance horizontale de la mise à l'échelle bilinéaire
+/// (`write_scaled_into`), cachée par couple (largeur source, largeur cible).
+/// La table ne dépend que de ces deux tailles : la reconstruire à chaque image
+/// allouait un `Vec` et refaisait le calcul flottant pour chaque pixel.
+const SCALED_COLUMN_CACHE: usize = 4;
+
+type ScaledColumns = std::rc::Rc<Vec<(usize, usize, u32)>>;
+
+thread_local! {
+    static SCALED_COLUMNS: std::cell::RefCell<Vec<((usize, usize), ScaledColumns)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn scaled_columns(sw: usize, dw: usize) -> ScaledColumns {
+    SCALED_COLUMNS.with(|cache| {
+        let hit = {
+            let cache = cache.borrow();
+            cache
+                .iter()
+                .find(|(key, _)| *key == (sw, dw))
+                .map(|(_, columns)| columns.clone())
+        };
+        if let Some(columns) = hit {
+            return columns;
+        }
+        let mut columns: Vec<(usize, usize, u32)> = Vec::with_capacity(dw);
+        for x in 0..dw {
+            let src = ((x as f32 + 0.5) * sw as f32 / dw as f32 - 0.5).clamp(0.0, (sw - 1) as f32);
+            let left = src.floor() as usize;
+            let right = (left + 1).min(sw - 1);
+            let weight = (((src - left as f32) * 256.0).round() as u32).min(256);
+            columns.push((left, right, weight));
+        }
+        let columns: ScaledColumns = std::rc::Rc::new(columns);
+        let mut cache = cache.borrow_mut();
+        if cache.len() >= SCALED_COLUMN_CACHE {
+            cache.remove(0);
+        }
+        cache.push(((sw, dw), columns.clone()));
+        columns
+    })
+}
+
 pub struct Canvas {
     pixmap: Pixmap,
     full: Rect,
@@ -2215,15 +2258,8 @@ impl Canvas {
             return;
         }
         // Correspondance horizontale : pixel source gauche/droit et poids du
-        // droit sur 256 (arrondi au plus proche). Une seule fois par image.
-        let mut columns: Vec<(usize, usize, u32)> = Vec::with_capacity(dw);
-        for x in 0..dw {
-            let src = ((x as f32 + 0.5) * sw as f32 / dw as f32 - 0.5).clamp(0.0, (sw - 1) as f32);
-            let left = src.floor() as usize;
-            let right = (left + 1).min(sw - 1);
-            let weight = (((src - left as f32) * 256.0).round() as u32).min(256);
-            columns.push((left, right, weight));
-        }
+        // droit sur 256 (arrondi au plus proche), mise en cache par taille.
+        let columns = scaled_columns(sw, dw);
         for y in 0..dh {
             let src_y =
                 ((y as f32 + 0.5) * sh as f32 / dh as f32 - 0.5).clamp(0.0, (sh - 1) as f32);
@@ -2651,5 +2687,32 @@ mod tests {
         canvas.write_argb_scaled_into(&mut small, 6, 3);
         assert_eq!(small, [0, 0, 0, 0]);
         canvas.write_argb_scaled_into(&mut out, 0, 3);
+    }
+
+    #[test]
+    fn la_table_de_colonnes_est_cachee_par_taille_et_bornee() {
+        // Même couple de tailles : même table réutilisée (même allocation).
+        let first = scaled_columns(17, 23);
+        let second = scaled_columns(17, 23);
+        assert!(std::rc::Rc::ptr_eq(&first, &second));
+        // Une autre taille donne une autre table, sans mélanger les valeurs.
+        let other = scaled_columns(17, 11);
+        assert!(!std::rc::Rc::ptr_eq(&first, &other));
+        assert_eq!(other.len(), 11);
+        for (key, columns) in [((17, 23), &first), ((17, 11), &other)] {
+            assert_eq!(columns.len(), key.1);
+            for &(left, right, weight) in columns.iter() {
+                assert!(left < key.0 && right < key.0 && left <= right);
+                assert!(weight <= 256);
+            }
+        }
+        // Le cache reste borné : au-delà de quatre tailles, la plus ancienne
+        // sort.
+        for dw in 1..=6usize {
+            let _ = scaled_columns(9, dw);
+        }
+        SCALED_COLUMNS.with(|cache| {
+            assert!(cache.borrow().len() <= SCALED_COLUMN_CACHE);
+        });
     }
 }

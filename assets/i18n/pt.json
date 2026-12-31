@@ -47,5 +47,8 @@
   "{} / {} au total": "{} / {} no total",
   "{} jeux avec des images": "{} jogos com imagens",
   "À jouer": "Para jogar",
-  "à l'instant": "agora mesmo"
+  "à l'instant": "agora mesmo",
+  "date inconnue": "data desconhecida",
+  "Aucune sauvegarde trouvée": "Nenhum backup encontrado",
+  "Sauvegarde prête": "Backup pronto"
 }

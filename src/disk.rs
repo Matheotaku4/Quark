@@ -398,16 +398,39 @@ pub fn move_dir_verified(source: &Path, target: &Path) -> Result<TreeStats, Stri
         Ok(()) => Ok(stats),
         Err(error) if error.raw_os_error() == Some(libc::EXDEV) => {
             let copied = copy_dir_verified(source, target)?;
-            if let Err(error) = std::fs::remove_dir_all(source) {
-                let _ = std::fs::remove_dir_all(target);
+            if let Err(error) = remove_tree_all(source) {
+                // Ne jamais supprimer la copie vérifiée après une suppression
+                // partielle de la source : elle est conservée et signalée.
                 return Err(format!(
-                    "source non supprimée après copie, déplacement annulé : {error}"
+                    "La source n'a pas pu être supprimée entièrement après copie ({error}) ; la copie vérifiée est conservée ici : {}",
+                    target.display()
                 ));
             }
             Ok(copied)
         }
         Err(error) => Err(format!("déplacement impossible : {error}")),
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    static FAIL_REMOVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Simule un échec de suppression d'arborescence dans le test courant.
+#[cfg(test)]
+pub fn set_remove_failure(fail: bool) {
+    FAIL_REMOVE.with(|flag| flag.set(fail));
+}
+
+/// Supprime une arborescence. En test, un drapeau local au fil permet de
+/// simuler une suppression partielle sans toucher aux autres tests.
+pub(crate) fn remove_tree_all(path: &Path) -> std::io::Result<()> {
+    #[cfg(test)]
+    if FAIL_REMOVE.with(|flag| flag.get()) {
+        return Err(std::io::Error::other("échec de suppression simulé"));
+    }
+    std::fs::remove_dir_all(path)
 }
 
 /// Capacité totale et espace disponible d'un système de fichiers.

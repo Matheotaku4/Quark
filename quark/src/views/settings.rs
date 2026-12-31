@@ -12,7 +12,7 @@ use crate::gfx::{Color, Rect};
 use crate::i18n::{code, from_code, languages, tf, tr};
 use crate::icons::Icon;
 use crate::text::Weight;
-use crate::theme::{Theme, gallery_entries};
+use crate::theme::{Theme, ThemeEntry, gallery_entries};
 use crate::ui::{ButtonStyle, FieldStyle, Ui};
 use quark::config::{
     self, BackupFrequency, BackupScope, DeckMode, DetailTab, HomeSort, StartPage, UiLanguage,
@@ -855,13 +855,14 @@ struct ThemeGallery {
 }
 
 /// Galerie de thèmes : cartes d'au moins 168 px de large, chacune avec une
-/// miniature d'interface, le nom et, pour un thème personnalisé, un badge.
+/// miniature d'interface, le nom, l'auteur et la licence éventuels et, pour un
+/// thème personnalisé, un badge.
 fn theme_gallery(w: f32, count: usize) -> ThemeGallery {
     let inner = inner_w(w);
     let gap = 10.0;
     let cols = (((inner + gap) / (168.0 + gap)).floor() as usize).max(1);
     let card_w = ((inner - gap * (cols as f32 - 1.0)) / cols as f32).max(120.0);
-    let card_h = 108.0;
+    let card_h = 122.0;
     let rows = count.div_ceil(cols).max(1);
     let height = rows as f32 * card_h + (rows as f32 - 1.0) * gap;
     ThemeGallery {
@@ -873,8 +874,91 @@ fn theme_gallery(w: f32, count: usize) -> ThemeGallery {
     }
 }
 
+struct ThemeGalleryCacheEntry {
+    fingerprint: u64,
+    items: std::rc::Rc<Vec<(ThemeEntry, Option<String>)>>,
+}
+
+thread_local! {
+    static THEME_GALLERY_CACHE: std::cell::RefCell<Option<ThemeGalleryCacheEntry>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Empreinte de la galerie : révision de la bibliothèque et contenu des thèmes
+/// personnalisés (au cas où ils changent hors `mark_dirty`, en démo ou en test).
+fn theme_gallery_fingerprint(app: &App) -> u64 {
+    use std::hash::{Hash as _, Hasher as _};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    app.library_rev.hash(&mut hasher);
+    for custom in &app.library.settings.custom_themes {
+        custom.version.hash(&mut hasher);
+        custom.id.hash(&mut hasher);
+        custom.label.hash(&mut hasher);
+        custom.author.hash(&mut hasher);
+        custom.license.hash(&mut hasher);
+        custom.base.hash(&mut hasher);
+        custom.font.hash(&mut hasher);
+        custom.radius_scale.to_bits().hash(&mut hasher);
+        custom.row_h.map(f32::to_bits).hash(&mut hasher);
+        for (key, value) in &custom.colors {
+            key.hash(&mut hasher);
+            value.hash(&mut hasher);
+        }
+    }
+    hasher.finish()
+}
+
+/// Galerie de thèmes (entrées et auteur/licence) construite une seule fois par
+/// révision : l'interface la redessine à chaque image sans reconstruire les
+/// thèmes ni allouer de chaînes.
+fn theme_gallery_items(app: &App) -> std::rc::Rc<Vec<(ThemeEntry, Option<String>)>> {
+    let fingerprint = theme_gallery_fingerprint(app);
+    THEME_GALLERY_CACHE.with(|cache| {
+        let hit = {
+            let borrow = cache.borrow();
+            borrow
+                .as_ref()
+                .filter(|cached| cached.fingerprint == fingerprint)
+                .map(|cached| cached.items.clone())
+        };
+        if let Some(items) = hit {
+            return items;
+        }
+        let customs = &app.library.settings.custom_themes;
+        let items: Vec<(ThemeEntry, Option<String>)> = gallery_entries(customs)
+            .into_iter()
+            .map(|entry| {
+                let meta = if entry.custom {
+                    customs
+                        .iter()
+                        .find(|custom| custom.id == entry.id)
+                        .and_then(
+                            |custom| match (custom.author.trim(), custom.license.trim()) {
+                                (author, license) if !author.is_empty() && !license.is_empty() => {
+                                    Some(format!("{author} · {license}"))
+                                }
+                                (author, _) if !author.is_empty() => Some(author.to_string()),
+                                (_, license) if !license.is_empty() => Some(license.to_string()),
+                                _ => None,
+                            },
+                        )
+                } else {
+                    None
+                };
+                (entry, meta)
+            })
+            .collect();
+        let items = std::rc::Rc::new(items);
+        *cache.borrow_mut() = Some(ThemeGalleryCacheEntry {
+            fingerprint,
+            items: items.clone(),
+        });
+        items
+    })
+}
+
 fn lang_theme_h(ui: &Ui, app: &App, w: f32) -> f32 {
-    let count = gallery_entries(&app.library.settings.custom_themes).len();
+    let count = theme_gallery_items(app).len();
     let tg = theme_gallery(w, count);
     let rh_theme = 2.0 * ROW_PAD + ROW_LABEL_H + 12.0 + tg.height + 10.0 + SMALL_BTN_H + 6.0;
     header_h(ui, w, "")
@@ -892,7 +976,7 @@ fn card_lang_theme(
     w: f32,
 ) -> (f32, Option<UiLanguage>) {
     let theme = ui.theme.clone();
-    let entries = gallery_entries(&app.library.settings.custom_themes);
+    let entries = theme_gallery_items(app);
     let tg = theme_gallery(w, entries.len());
     let h = lang_theme_h(ui, app, w);
     card_bg(ui, x, y, w, h);
@@ -932,7 +1016,7 @@ fn card_lang_theme(
     let custom_badge = tr("theme.customBadge");
     let dark_badge = tr("theme.dark");
     let light_badge = tr("theme.light");
-    for (index, entry) in entries.iter().enumerate() {
+    for (index, (entry, meta)) in entries.iter().enumerate() {
         let row = index / tg.cols;
         let col = index % tg.cols;
         let rect = Rect::new(
@@ -962,7 +1046,6 @@ fn card_lang_theme(
         );
         let footer_y = preview.bottom();
         let footer_h = rect.bottom() - footer_y;
-        let mut label_w = rect.w - 18.0;
         let badge = if entry.custom {
             if preview_theme.is_light() {
                 format!("{custom_badge} · {light_badge}")
@@ -975,13 +1058,13 @@ fn card_lang_theme(
             dark_badge.to_string()
         };
         let badge_w = ui.measure(&badge, 9.0, Weight::Medium) + 12.0;
+        let (label_y, label_h, badge_y) = match meta {
+            Some(_) => (footer_y + 2.0, 18.0, footer_y + 3.0),
+            None => (footer_y, footer_h, footer_y + (footer_h - 16.0) * 0.5),
+        };
+        let mut label_w = rect.w - 18.0;
         if rect.w >= badge_w + 70.0 {
-            let badge_rect = Rect::new(
-                rect.right() - 7.0 - badge_w,
-                footer_y + (footer_h - 16.0) * 0.5,
-                badge_w,
-                16.0,
-            );
+            let badge_rect = Rect::new(rect.right() - 7.0 - badge_w, badge_y, badge_w, 16.0);
             ui.canvas
                 .fill_round_rect(badge_rect, 8.0, preview_theme.surface);
             ui.text_ellipsis(
@@ -995,13 +1078,23 @@ fn card_lang_theme(
             label_w = badge_rect.x - rect.x - 14.0;
         }
         ui.text_ellipsis(
-            Rect::new(rect.x + 9.0, footer_y, label_w, footer_h),
+            Rect::new(rect.x + 9.0, label_y, label_w, label_h),
             0.0,
             &entry.label,
             11.5,
             Weight::Medium,
             preview_theme.text,
         );
+        if let Some(meta) = meta {
+            ui.text_ellipsis(
+                Rect::new(rect.x + 9.0, footer_y + 20.0, rect.w - 18.0, 14.0),
+                0.0,
+                meta,
+                9.5,
+                Weight::Regular,
+                preview_theme.text_dim,
+            );
+        }
         if active {
             let check = Rect::new(rect.x + 6.0, rect.y + 6.0, 20.0, 20.0);
             ui.canvas
@@ -1067,6 +1160,56 @@ fn card_lang_theme(
         ) {
             app.request_delete_theme(&custom.id);
         }
+        ax += delete_w + 8.0;
+        // Export du thème actif : JSON réimportable ou CSS à coller dans le
+        // champ de CSS personnalisé.
+        let export_json_label = tr("theme.exportJson");
+        let export_json_w = button_w(ui, export_json_label, ButtonStyle::Secondary, None);
+        if ui.button(
+            "settings.theme.exportJson",
+            Rect::new(ax, actions_y, export_json_w, SMALL_BTN_H),
+            export_json_label,
+            ButtonStyle::Secondary,
+        ) {
+            if copy_text(&custom.to_json_pretty()) {
+                app.toast(tr("theme.exportedJson"), false);
+            } else {
+                app.toast(tr("theme.exportFailed"), true);
+            }
+        }
+        ax += export_json_w + 8.0;
+        let export_css_label = tr("theme.exportCss");
+        let export_css_w = button_w(ui, export_css_label, ButtonStyle::Secondary, None);
+        if ui.button(
+            "settings.theme.exportCss",
+            Rect::new(ax, actions_y, export_css_w, SMALL_BTN_H),
+            export_css_label,
+            ButtonStyle::Secondary,
+        ) {
+            if copy_text(&custom.to_css()) {
+                app.toast(tr("theme.exportedCss"), false);
+            } else {
+                app.toast(tr("theme.exportFailed"), true);
+            }
+        }
+        ax += export_css_w + 8.0;
+    }
+    let import_label = tr("theme.importJson");
+    let import_w = button_w(ui, import_label, ButtonStyle::Secondary, None);
+    if ui.button(
+        "settings.theme.importJson",
+        Rect::new(ax, actions_y, import_w, SMALL_BTN_H),
+        import_label,
+        ButtonStyle::Secondary,
+    ) {
+        let default_row_h = if app.library.settings.ui_compact {
+            44.0
+        } else {
+            54.0
+        };
+        app.modal = Some(crate::app::Modal::ThemeEditor(Box::new(
+            crate::views::theme_editor::ThemeEditorState::importing(default_row_h),
+        )));
     }
     ry = actions_y + SMALL_BTN_H + 6.0;
     let mut rounded = app.library.settings.rounded_corners;
@@ -1697,7 +1840,8 @@ fn card_system(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 {
         }
     }
     ry += rh;
-    let mut value = app.library.settings.start_at_login;
+    let autostart_available = !crate::autostart::is_flatpak();
+    let mut value = autostart_available && app.library.settings.start_at_login;
     let (_, changed) = row_toggle(
         ui,
         x,
@@ -1709,7 +1853,10 @@ fn card_system(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 {
         &mut value,
         true,
     );
-    if changed {
+    if changed && !autostart_available {
+        app.toast(tr("settings.startLoginFlatpak"), true);
+        let _ = app.sync_tray();
+    } else if changed {
         app.library.settings.start_at_login = value;
         app.mark_dirty();
         app.sync_autostart();

@@ -47,5 +47,8 @@
   "{} / {} au total": "{} / {} всего",
   "{} jeux avec des images": "{} игр с изображениями",
   "À jouer": "Играть",
-  "à l'instant": "прямо сейчас"
+  "à l'instant": "прямо сейчас",
+  "date inconnue": "неизвестная дата",
+  "Aucune sauvegarde trouvée": "Резервная копия не найдена",
+  "Sauvegarde prête": "Резервная копия готова"
 }

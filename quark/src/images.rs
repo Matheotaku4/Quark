@@ -112,6 +112,14 @@ const MAX_PENDING_DECODES: usize = 32;
 /// Dimensions maximales d'une source décodée pour une couche ; au-delà, le
 /// repli procédural est gardé (protection contre les images démesurées).
 const MAX_LAYER_SOURCE_DIMENSION: u32 = 8192;
+/// Plafond de pixels décodés (largeur × hauteur) pour une image complète ou
+/// une source de couche. Vérifié sur l'en-tête avant tout décodage : une image
+/// 10000×10000 est refusée sans allouer ses 400 Mio de pixels RGBA.
+const MAX_DECODED_PIXELS: u64 = 24_000_000;
+/// Plafond de couches protégées par trame (une interface normale en dessine
+/// bien moins) : borne la mémoire du suivi sans perdre l'anti-clignotement
+/// des logos visibles, l'éviction LRU s'occupant du reste.
+const MAX_PROTECTED_LAYERS: usize = 1024;
 
 /// Compteurs de décodage (diagnostic `QUARK_FRAME_STATS=1` et tests de cache).
 static DECODE_COUNT: AtomicU64 = AtomicU64::new(0);
@@ -233,9 +241,34 @@ fn premultiply_in_place(mut rgba: image::RgbaImage) -> Option<Pixmap> {
     Pixmap::from_vec(rgba.into_raw(), tiny_skia::IntSize::from_wh(width, height)?)
 }
 
+/// Lit les dimensions dans l'en-tête sans décoder l'image, puis refuse une
+/// source démesurée en dimensions ou en nombre de pixels.
+fn checked_dimensions(bytes: &[u8]) -> Result<(u32, u32), String> {
+    let reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|error| error.to_string())?;
+    let (width, height) = reader
+        .into_dimensions()
+        .map_err(|error| error.to_string())?;
+    if width == 0 || height == 0 {
+        return Err("dimensions d'image invalides".to_string());
+    }
+    let pixels = u64::from(width).saturating_mul(u64::from(height));
+    if width > MAX_LAYER_SOURCE_DIMENSION
+        || height > MAX_LAYER_SOURCE_DIMENSION
+        || pixels > MAX_DECODED_PIXELS
+    {
+        return Err("image trop grande".to_string());
+    }
+    Ok((width, height))
+}
+
 fn decode_image(bytes: &[u8]) -> Result<Arc<Pixmap>, String> {
     let started = Instant::now();
     DECODE_COUNT.fetch_add(1, Ordering::Relaxed);
+    // Pré-contrôle sur l'en-tête : aucune allocation de décodage pour une
+    // image démesurée.
+    checked_dimensions(bytes)?;
     let decoded = image::load_from_memory(bytes).map_err(|error| error.to_string())?;
     // `into_rgba8` réutilise le tampon quand l'image est déjà RGBA8.
     let mut rgba = decoded.into_rgba8();
@@ -397,17 +430,10 @@ fn decode_layer_from_bytes(
     if width == 0 || height == 0 {
         return Err("dimensions d'image invalides".to_string());
     }
-    // Lit d'abord les dimensions : une image démesurée est refusée avant
-    // d'allouer son décodage complet (deux workers peuvent tourner ensemble).
-    let reader = image::ImageReader::new(std::io::Cursor::new(bytes))
-        .with_guessed_format()
-        .map_err(|error| error.to_string())?;
-    let (iw, ih) = reader
-        .into_dimensions()
-        .map_err(|error| error.to_string())?;
-    if iw == 0 || ih == 0 || iw > MAX_LAYER_SOURCE_DIMENSION || ih > MAX_LAYER_SOURCE_DIMENSION {
-        return Err("image trop grande".to_string());
-    }
+    // Lit d'abord les dimensions : une image démesurée (dimensions ou pixels)
+    // est refusée avant d'allouer son décodage complet (deux workers peuvent
+    // tourner ensemble).
+    checked_dimensions(bytes)?;
     let decoded = image::load_from_memory(bytes).map_err(|error| error.to_string())?;
     // Les images opaques (JPEG, BMP, la plupart des jaquettes et héros)
     // restent en RVB jusqu'au recadrage final : pas de copie RGBA pleine
@@ -705,6 +731,15 @@ impl Images {
         self.protected_layers.contains(key) || self.frame_layers.contains(key)
     }
 
+    /// Protège une couche dessinée pendant la trame, dans la limite du
+    /// plafond : au-delà, la couche n'est pas suivie mais reste couverte par
+    /// la protection LRU selon son horodatage d'usage.
+    fn protect_layer(&mut self, key: LayerKey) {
+        if self.frame_layers.len() < MAX_PROTECTED_LAYERS || self.frame_layers.contains(&key) {
+            self.frame_layers.insert(key);
+        }
+    }
+
     /// Couche rasterisée en cache pour une illustration à la taille `rect`.
     fn rendered_layer(
         &mut self,
@@ -712,7 +747,7 @@ impl Images {
         render: impl FnOnce(&mut Canvas, Rect),
     ) -> Arc<Pixmap> {
         let tick = self.next_tick();
-        self.frame_layers.insert(key.clone());
+        self.protect_layer(key.clone());
         if let Some(entry) = self.rendered.get_mut(&key) {
             entry.used = tick;
             return entry.pixmap.clone();
@@ -1507,7 +1542,7 @@ pub fn draw_art(
                 entry.pixmap.clone()
             });
             if let Some(pixmap) = cached {
-                images.frame_layers.insert(key);
+                images.protect_layer(key);
                 canvas.draw_layer(rect, &pixmap, 1.0);
                 return;
             }
@@ -1521,7 +1556,7 @@ pub fn draw_art(
                     .get(&found)
                     .map(|entry| entry.pixmap.clone());
                 if let Some(pixmap) = pixmap {
-                    images.frame_layers.insert(found);
+                    images.protect_layer(found);
                     let already_queued = images.pending_layers.contains(&key)
                         || images.deferred.values().any(|pending| pending.key == key);
                     if !already_queued && !images.failed_sources.contains(source) {
@@ -1824,6 +1859,88 @@ mod tests {
         assert_eq!(&data[0..4], &[220, 30, 20, 255]);
         assert_eq!(&data[4..8], &[20, 60, 220, 255]);
         assert_eq!(&data[12..16], &[20, 60, 220, 255]);
+    }
+
+    /// PNG 1×1 valide dont l'en-tête annonce d'autres dimensions (CRC IHDR
+    /// recalculé) : les dimensions se lisent sans décoder de gros pixels.
+    fn png_with_dimensions(width: u32, height: u32) -> Vec<u8> {
+        let source = image::RgbaImage::from_pixel(1, 1, image::Rgba([1, 2, 3, 255]));
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgba8(source)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        png[16..20].copy_from_slice(&width.to_be_bytes());
+        png[20..24].copy_from_slice(&height.to_be_bytes());
+        let mut crc = 0xFFFF_FFFFu32;
+        for byte in &png[12..29] {
+            crc ^= u32::from(*byte);
+            for _ in 0..8 {
+                crc = if crc & 1 != 0 {
+                    (crc >> 1) ^ 0xEDB8_8320
+                } else {
+                    crc >> 1
+                };
+            }
+        }
+        png[29..33].copy_from_slice(&(!crc).to_be_bytes());
+        png
+    }
+
+    #[test]
+    fn les_images_trop_grandes_sont_refusees_avant_decodage() {
+        // Dimensions démesurées : refus sur l'en-tête, sans décodage.
+        let huge = png_with_dimensions(10_000, 10_000);
+        let error = decode_image(&huge).unwrap_err();
+        assert!(error.contains("trop grande"), "{error}");
+        let error = decode_layer_from_bytes(&huge, 64, 64, 0.0).unwrap_err();
+        assert!(error.contains("trop grande"), "{error}");
+        // Dimensions sous le plafond unitaire mais trop de pixels.
+        let wide = png_with_dimensions(6_000, 5_000);
+        let error = decode_image(&wide).unwrap_err();
+        assert!(error.contains("trop grande"), "{error}");
+        // Une image normale passe toujours.
+        let source = image::RgbaImage::from_pixel(8, 8, image::Rgba([1, 2, 3, 255]));
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgba8(source)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        assert!(decode_image(&png).is_ok());
+    }
+
+    #[test]
+    fn les_couches_protegees_sont_bornees() {
+        let mut images = Images::new(None);
+        for index in 0..(MAX_PROTECTED_LAYERS + 50) {
+            images.protect_layer((
+                format!("src:/tmp/img-{index}.png"),
+                ArtVariant::Cover,
+                10,
+                10,
+                0,
+            ));
+        }
+        assert_eq!(images.frame_layers.len(), MAX_PROTECTED_LAYERS);
+        // Une clé déjà protégée reste protégée même quand le plafond est atteint.
+        let existing = images.frame_layers.iter().next().cloned().unwrap();
+        images.protect_layer(existing.clone());
+        assert!(images.frame_layers.contains(&existing));
+        assert_eq!(images.frame_layers.len(), MAX_PROTECTED_LAYERS);
+        // La trame suivante repart d'un ensemble borné lui aussi.
+        images.begin_frame();
+        images.end_frame();
+        assert!(images.protected_layers.len() <= MAX_PROTECTED_LAYERS);
+        for index in 0..(MAX_PROTECTED_LAYERS + 10) {
+            images.protect_layer((
+                format!("src:/tmp/next-{index}.png"),
+                ArtVariant::Hero,
+                20,
+                20,
+                0,
+            ));
+        }
+        images.end_frame();
+        assert!(images.protected_layers.len() <= MAX_PROTECTED_LAYERS);
+        assert!(images.frame_layers.len() <= MAX_PROTECTED_LAYERS);
     }
 
     #[test]

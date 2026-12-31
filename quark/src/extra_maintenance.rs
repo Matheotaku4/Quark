@@ -175,22 +175,55 @@ pub enum MaintenanceEvent {
         library: Option<Library>,
     },
     /// Mesure du stockage terminée (vue par disque, jeux, suggestions).
-    StorageReport(storage::StorageReport),
+    /// `generation` écarte les rapports d'une demande plus ancienne.
+    StorageReport {
+        generation: u64,
+        report: storage::StorageReport,
+    },
+    /// Liste des jeux qui ont un historique de plantage (chargée hors fil UI).
+    CrashKnownGames {
+        generation: u64,
+        games: Vec<(String, String)>,
+    },
+    /// Historique et diagnostic d'un jeu prêts (chargés hors fil UI).
+    CrashHistoryLoaded {
+        generation: u64,
+        game_id: String,
+        selected: Option<String>,
+        history: crash::CrashHistory,
+        diagnosis: Option<crash::Diagnosis>,
+        proposals: Vec<FixProposal>,
+    },
+    /// Analyse du journal courant terminée ; `result` porte l'identifiant du
+    /// crash créé ou retrouvé.
+    CrashAnalyzed {
+        generation: u64,
+        game_id: String,
+        result: Result<String, String>,
+    },
+    /// Capture de fin de session terminée (crash éventuel enregistré).
+    CrashSessionRecorded {
+        game_id: String,
+        record: Option<crash::CrashRecord>,
+    },
+    /// Les tâches de stockage et Crash Doctor ne renvoient que le résultat de
+    /// l'action : l'interface reporte les changements sur la bibliothèque
+    /// courante, sans écraser une modification faite pendant la tâche.
     StorageMoveDone {
         game_id: String,
-        result: Result<(Library, storage::MoveReport), String>,
+        result: Result<storage::MoveReport, String>,
     },
     StorageUninstallDone {
         game_id: String,
-        result: Result<(Library, storage::UninstallReport), String>,
+        result: Result<storage::UninstallReport, String>,
     },
     StorageArchiveDone {
         game_id: String,
-        result: Result<(Library, storage::ArchiveRecord), String>,
+        result: Result<storage::ArchiveRecord, String>,
     },
     StorageRestoreDone {
         archive_id: String,
-        result: Result<(Library, storage::ArchiveRecord), String>,
+        result: Result<storage::RestoreReport, String>,
     },
     /// Estimation du gain Btrfs avant confirmation.
     StorageEstimateDone {
@@ -202,13 +235,15 @@ pub enum MaintenanceEvent {
         game_id: String,
         result: Result<storage::CompressReport, String>,
     },
+    /// Fiche du jeu après le correctif (seuls `env` et `proton` changent) et
+    /// l'entrée d'historique créée ou annulée.
     CrashFixDone {
         game_id: String,
-        result: Result<(Library, crash::FixRecord), String>,
+        result: Result<(Game, crash::FixRecord), String>,
     },
     CrashUndoDone {
         game_id: String,
-        result: Result<(Library, crash::FixRecord), String>,
+        result: Result<(Game, crash::FixRecord), String>,
     },
 }
 
@@ -927,26 +962,22 @@ impl Jobs {
     // Gestion du stockage
     // -----------------------------------------------------------------------
 
-    pub fn storage_scan(&self, library: Library) {
+    pub fn storage_scan(&self, input: storage::ScanInput, generation: u64) {
         self.spawn(move |jobs| {
             // En démonstration, seuls les chemins de la bibliothèque de démo
             // sont mesurés : le vrai dossier de données de Quark n'est pas lu.
-            let report = if jobs.demo {
-                storage::scan_with(&library, &storage::system_mounts(), config::now_ts())
-            } else {
-                storage::scan(&library)
-            };
-            jobs.send_extra(MaintenanceEvent::StorageReport(report));
+            let report = storage::scan_input(&input, !jobs.demo);
+            jobs.send_extra(MaintenanceEvent::StorageReport { generation, report });
         });
     }
 
     pub fn storage_move(&self, game_id: String, library: Library, destination: PathBuf) {
         self.spawn(move |jobs| {
-            let mut next = library;
+            let mut snapshot = library;
             let result = if jobs.demo {
                 Err("Le déplacement est désactivé en mode démonstration.".to_string())
             } else {
-                storage::move_game(&mut next, &game_id, &destination).map(|report| (next, report))
+                storage::move_game(&mut snapshot, &game_id, &destination)
             };
             jobs.send_extra(MaintenanceEvent::StorageMoveDone { game_id, result });
         });
@@ -954,11 +985,11 @@ impl Jobs {
 
     pub fn storage_uninstall(&self, game_id: String, library: Library) {
         self.spawn(move |jobs| {
-            let mut next = library;
+            let mut snapshot = library;
             let result = if jobs.demo {
                 Err("La désinstallation est désactivée en mode démonstration.".to_string())
             } else {
-                storage::uninstall_keeping_saves(&mut next, &game_id).map(|report| (next, report))
+                storage::uninstall_keeping_saves(&mut snapshot, &game_id)
             };
             jobs.send_extra(MaintenanceEvent::StorageUninstallDone { game_id, result });
         });
@@ -966,12 +997,11 @@ impl Jobs {
 
     pub fn storage_archive(&self, game_id: String, library: Library) {
         self.spawn(move |jobs| {
-            let mut next = library;
+            let mut snapshot = library;
             let result = if jobs.demo {
                 Err("L'archivage est désactivé en mode démonstration.".to_string())
             } else {
-                storage::archive_game(&mut next, &game_id, config::now_ts())
-                    .map(|record| (next, record))
+                storage::archive_game(&mut snapshot, &game_id, config::now_ts())
             };
             jobs.send_extra(MaintenanceEvent::StorageArchiveDone { game_id, result });
         });
@@ -979,11 +1009,11 @@ impl Jobs {
 
     pub fn storage_restore(&self, archive_id: String, library: Library) {
         self.spawn(move |jobs| {
-            let mut next = library;
+            let mut snapshot = library;
             let result = if jobs.demo {
                 Err("La restauration est désactivée en mode démonstration.".to_string())
             } else {
-                storage::restore_archive(&mut next, &archive_id).map(|record| (next, record))
+                storage::restore_archive_report(&mut snapshot, &archive_id)
             };
             jobs.send_extra(MaintenanceEvent::StorageRestoreDone { archive_id, result });
         });
@@ -1027,12 +1057,24 @@ impl Jobs {
         library: Library,
     ) {
         self.spawn(move |jobs| {
-            let mut next = library;
+            let mut snapshot = library;
             let result = if jobs.demo {
                 Err("Les correctifs sont désactivés en mode démonstration.".to_string())
             } else {
-                crash::apply_fix(&mut next, &game_id, &crash_id, &proposal, config::now_ts())
-                    .map(|record| (next, record))
+                match crash::apply_fix(
+                    &mut snapshot,
+                    &game_id,
+                    &crash_id,
+                    &proposal,
+                    config::now_ts(),
+                ) {
+                    Ok(record) => snapshot
+                        .get(&game_id)
+                        .cloned()
+                        .map(|game| (game, record))
+                        .ok_or_else(|| "Jeu introuvable.".to_string()),
+                    Err(error) => Err(error),
+                }
             };
             jobs.send_extra(MaintenanceEvent::CrashFixDone { game_id, result });
         });
@@ -1040,14 +1082,144 @@ impl Jobs {
 
     pub fn crash_undo_fix(&self, game_id: String, fix_id: String, library: Library) {
         self.spawn(move |jobs| {
-            let mut next = library;
+            let mut snapshot = library;
             let result = if jobs.demo {
                 Err("Les correctifs sont désactivés en mode démonstration.".to_string())
             } else {
-                crash::undo_fix(&mut next, &game_id, &fix_id, config::now_ts())
-                    .map(|record| (next, record))
+                match crash::undo_fix(&mut snapshot, &game_id, &fix_id, config::now_ts()) {
+                    Ok(record) => snapshot
+                        .get(&game_id)
+                        .cloned()
+                        .map(|game| (game, record))
+                        .ok_or_else(|| "Jeu introuvable.".to_string()),
+                    Err(error) => Err(error),
+                }
             };
             jobs.send_extra(MaintenanceEvent::CrashUndoDone { game_id, result });
+        });
+    }
+
+    // -----------------------------------------------------------------------
+    // Crash Doctor : chargements et analyse hors du fil d'interface
+    // -----------------------------------------------------------------------
+
+    /// Lit l'historique de chaque jeu pour ne garder que ceux qui ont déjà
+    /// planté. Aucune lecture de fichier n'a lieu sur le fil UI.
+    pub fn crash_refresh_games(&self, generation: u64, games: Vec<(String, String)>) {
+        self.spawn(move |jobs| {
+            let mut known = Vec::new();
+            if !jobs.demo {
+                for (id, name) in games {
+                    let history = crash::load_history(&id);
+                    if !history.entries.is_empty() {
+                        known.push((id, name));
+                    }
+                }
+            }
+            jobs.send_extra(MaintenanceEvent::CrashKnownGames {
+                generation,
+                games: known,
+            });
+        });
+    }
+
+    /// Charge l'historique d'un jeu et calcule diagnostic et correctifs.
+    #[allow(clippy::too_many_arguments)]
+    pub fn crash_load_history(
+        &self,
+        generation: u64,
+        game_id: String,
+        select: Option<String>,
+        previous: Option<String>,
+        game: Option<Game>,
+        settings: Settings,
+        lib_runtimes: Vec<proton::ProtonRuntime>,
+    ) {
+        self.spawn(move |jobs| {
+            let history = if jobs.demo {
+                crash::CrashHistory::default()
+            } else {
+                crash::load_history(&game_id)
+            };
+            let selected = select
+                .filter(|id| history.crash(id).is_some())
+                .or_else(|| previous.filter(|id| history.crash(id).is_some()))
+                .or_else(|| history.latest().map(|crash| crash.id.clone()));
+            let diagnosis = selected
+                .as_deref()
+                .and_then(|id| history.crash(id))
+                .map(|crash| crash.diagnosis());
+            let proposals = match (&diagnosis, game.as_ref()) {
+                (Some(diagnosis), Some(game)) => {
+                    let runtimes = if lib_runtimes.is_empty() {
+                        proton::detect_runtimes()
+                    } else {
+                        lib_runtimes
+                    };
+                    crash::propose_fixes(game, &settings, diagnosis, &runtimes)
+                }
+                _ => Vec::new(),
+            };
+            jobs.send_extra(MaintenanceEvent::CrashHistoryLoaded {
+                generation,
+                game_id,
+                selected,
+                history,
+                diagnosis,
+                proposals,
+            });
+        });
+    }
+
+    pub fn crash_analyze_log(
+        &self,
+        generation: u64,
+        game_id: String,
+        game: Game,
+        settings: Settings,
+    ) {
+        self.spawn(move |jobs| {
+            let result = if jobs.demo {
+                Err("L'analyse de journal est désactivée en mode démonstration.".to_string())
+            } else {
+                crash::analyze_last_log(&game, &settings, config::now_ts()).map(|record| record.id)
+            };
+            jobs.send_extra(MaintenanceEvent::CrashAnalyzed {
+                generation,
+                game_id,
+                result,
+            });
+        });
+    }
+
+    /// Enregistre la fin de session (journal lu et analysé hors fil UI).
+    #[allow(clippy::too_many_arguments)]
+    pub fn crash_record_session(
+        &self,
+        game_id: String,
+        game: Game,
+        settings: Settings,
+        exit_code: Option<i32>,
+        signal: Option<i32>,
+        secs: u64,
+        stopped_by_user: bool,
+        now: i64,
+    ) {
+        self.spawn(move |jobs| {
+            let record = if jobs.demo {
+                None
+            } else {
+                crash::record_session_crash(
+                    &game,
+                    &settings,
+                    exit_code,
+                    signal,
+                    secs,
+                    stopped_by_user,
+                    now,
+                )
+            };
+            jobs.send_extra(MaintenanceEvent::CrashSessionRecorded { game_id, record });
         });
     }
 }

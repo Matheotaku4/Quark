@@ -291,7 +291,7 @@ struct ScrollAnim {
 
 pub struct Ui {
     pub canvas: Canvas,
-    pub theme: Theme,
+    pub theme: Arc<Theme>,
     pub text: TextEngine,
     pub images: Images,
     wake: Option<Waker>,
@@ -375,7 +375,8 @@ pub struct Ui {
 }
 
 impl Ui {
-    pub fn new(theme: Theme, width: u32, height: u32, wake: Option<Waker>) -> Self {
+    pub fn new(theme: impl Into<Arc<Theme>>, width: u32, height: u32, wake: Option<Waker>) -> Self {
+        let theme = theme.into();
         Self {
             canvas: Canvas::new(width, height).expect("canvas"),
             theme,
@@ -935,9 +936,9 @@ impl Ui {
         std::mem::take(&mut self.frame.keys)
     }
 
-    pub fn begin_frame(&mut self, width: u32, height: u32, theme: Theme) {
+    pub fn begin_frame(&mut self, width: u32, height: u32, theme: impl Into<Arc<Theme>>) {
         self.focus_at_begin = self.focus.clone();
-        self.theme = theme;
+        self.theme = theme.into();
         self.frame_number = self.frame_number.wrapping_add(1);
         self.prev_overlay_panel = self.overlay_panel.take();
         self.focus_seen = false;

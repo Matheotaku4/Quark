@@ -47,5 +47,8 @@
   "{} / {} au total": "{} / {} insgesamt",
   "{} jeux avec des images": "{} Spiele mit Bildern",
   "À jouer": "Zum Spielen",
-  "à l'instant": "soeben"
+  "à l'instant": "soeben",
+  "date inconnue": "unbekanntes Datum",
+  "Aucune sauvegarde trouvée": "Keine Sicherung gefunden",
+  "Sauvegarde prête": "Sicherung bereit"
 }

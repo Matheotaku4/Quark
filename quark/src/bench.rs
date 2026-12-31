@@ -5,15 +5,23 @@
 //! `QUARK_DEMO_ART` est défini), et affiche les temps de dessin, de conversion
 //! BGRX et la mémoire résidente. Aucun affichage n'est ouvert.
 
-use crate::app::{App, CustomizeTab, GameSettingsTab, View};
+use crate::app::{App, CustomizeTab, GameSettingsTab, SettingsTab, View};
 use crate::backend::{BackendEvent, Jobs};
 use crate::fixtures;
 use crate::gfx::{Canvas, Color, Rect};
 use crate::ui::Ui;
 use crate::views;
 use quark::config::GameStatus;
+use quark::crash::{
+    Confidence, CrashHistory, CrashRecord, Diagnosis, FixAction, FixOutcome, FixProposal,
+    FixRecord, UndoAction,
+};
 use quark::providers::model::{
     GameCapabilities, InstallState, Provider, ProviderGame, ProviderGameKey,
+};
+use quark::storage::{
+    ArchiveRecord, DiskSummary, GameStorage, StorageCategory, StorageItem, StorageReport,
+    StorageSuggestion,
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -108,6 +116,245 @@ struct Scenario {
     steps: usize,
 }
 
+const GIB: u64 = 1024 * 1024 * 1024;
+const MIB: u64 = 1024 * 1024;
+
+/// Rapport de stockage synthétique avec 650 jeux : sert au scénario `storage`
+/// pour mesurer la liste virtualisée sans parcourir le disque.
+fn storage_report_many(count: usize) -> StorageReport {
+    let now = quark::config::now_ts();
+    let mut games: Vec<GameStorage> = Vec::with_capacity(count);
+    let mut total_games = 0u64;
+    let mut total_prefixes = 0u64;
+    let mut total_shaders = 0u64;
+    let mut total_saves = 0u64;
+    for index in 0..count {
+        let installed = index % 7 != 0;
+        let size = (index as u64 % 40 + 1) * 220 * MIB;
+        let install_bytes = if installed { size } else { 0 };
+        let prefix = (index as u64 % 9) * 90 * MIB;
+        let shaders = (index as u64 % 5) * 12 * MIB;
+        let saves = (index as u64 % 3) * 4 * MIB;
+        total_games += install_bytes;
+        total_prefixes += prefix;
+        total_shaders += shaders;
+        total_saves += saves;
+        let archive =
+            (index >= count.saturating_sub(6) && index < count.saturating_sub(3)).then(|| {
+                ArchiveRecord {
+                    id: format!("archive-{index:04}"),
+                    game_id: format!("bench-{index:04}"),
+                    name: format!("Jeu de démonstration {index:04}"),
+                    archive_path: format!(
+                        "/home/demo/.local/share/quark/archives/jeu-{index:04}.tar.gz"
+                    ),
+                    original_dir: format!("/home/demo/Games/jeu-{index:04}"),
+                    created_at: now - index as i64 * 86_400,
+                    files: 1842 + index,
+                    bytes: (2 + index as u64 % 5) * GIB,
+                }
+            });
+        games.push(GameStorage {
+            game_id: format!("bench-{index:04}"),
+            name: format!("Jeu de démonstration {index:04}"),
+            installed,
+            install_path: installed
+                .then(|| PathBuf::from(format!("/home/demo/Games/jeu-{index:04}"))),
+            install_bytes,
+            prefix_path: (prefix > 0).then(|| {
+                PathBuf::from(format!(
+                    "/home/demo/.local/share/quark/prefixes/bench-{index:04}"
+                ))
+            }),
+            prefix_bytes: prefix,
+            shader_path: (shaders > 0)
+                .then(|| PathBuf::from(format!("/home/demo/.cache/shaders/bench-{index:04}"))),
+            shader_bytes: shaders,
+            saves_paths: Vec::new(),
+            saves_bytes: saves,
+            last_played: Some(now - (index as i64 % 90) * 86_400),
+            total_bytes: install_bytes + prefix + shaders + saves,
+            archive,
+            move_allowed: installed && index % 11 != 0,
+            btrfs_ready: index % 13 == 0,
+        });
+    }
+    games.sort_by(|a, b| {
+        b.total_bytes
+            .cmp(&a.total_bytes)
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    let suggestions: Vec<StorageSuggestion> = (0..24)
+        .map(|index| StorageSuggestion::LargeUnplayed {
+            game_id: format!("bench-{index:04}"),
+            name: format!("Jeu de démonstration {index:04}"),
+            bytes: (30 + index as u64) * GIB,
+            days: 190 + index as u64,
+        })
+        .collect();
+    let archives: Vec<ArchiveRecord> = games
+        .iter()
+        .filter_map(|game| game.archive.clone())
+        .collect();
+    let items = vec![
+        StorageItem {
+            category: StorageCategory::Games,
+            path: PathBuf::from("/home/demo/Games"),
+            bytes: total_games,
+        },
+        StorageItem {
+            category: StorageCategory::Prefixes,
+            path: PathBuf::from("/home/demo/.local/share/quark/prefixes"),
+            bytes: total_prefixes,
+        },
+        StorageItem {
+            category: StorageCategory::Shaders,
+            path: PathBuf::from("/home/demo/.cache/shaders"),
+            bytes: total_shaders,
+        },
+        StorageItem {
+            category: StorageCategory::Saves,
+            path: PathBuf::from("/home/demo/Sauvegardes"),
+            bytes: total_saves,
+        },
+    ];
+    let managed = total_games + total_prefixes + total_shaders + total_saves;
+    let by_category = vec![
+        (StorageCategory::Games, total_games),
+        (StorageCategory::Prefixes, total_prefixes),
+        (StorageCategory::Shaders, total_shaders),
+        (StorageCategory::Saves, total_saves),
+        (StorageCategory::Tools, 620 * MIB),
+        (StorageCategory::Screenshots, 85 * MIB),
+        (StorageCategory::Data, 240 * MIB),
+    ];
+    StorageReport {
+        disks: vec![DiskSummary {
+            mount: PathBuf::from("/home/demo"),
+            device: "/dev/nvme0n1p2".to_string(),
+            fs_type: "btrfs".to_string(),
+            total: 1000 * GIB,
+            free: 420 * GIB,
+            items,
+            by_category,
+            managed,
+            alert: false,
+        }],
+        games,
+        suggestions,
+        threshold_bytes: 40 * GIB,
+        archives,
+    }
+}
+
+/// État Crash Doctor fourni (diagnostic, historique, correctifs) pour le
+/// scénario `crash`, sans lecture de fichier.
+fn prepare_crash_demo(app: &mut App) {
+    let now = quark::config::now_ts();
+    let Some(game) = app.library.games.first().cloned() else {
+        return;
+    };
+    let mut history = CrashHistory {
+        version: 1,
+        game_id: game.id.clone(),
+        entries: Vec::new(),
+        fixes: Vec::new(),
+    };
+    for index in 0..8usize {
+        history.entries.push(CrashRecord {
+            id: format!("bench-crash-{index}"),
+            game_id: game.id.clone(),
+            at: now - index as i64 * 3_600,
+            exit_code: Some(if index % 2 == 0 { -1073741515 } else { 1 }),
+            signal: None,
+            secs: 2 + index as u64 * 3,
+            stopped_by_user: false,
+            recipe_id: if index % 3 == 0 {
+                "missing_vcrun".to_string()
+            } else {
+                "missing_dll".to_string()
+            },
+            category: if index % 3 == 0 {
+                "runtime".to_string()
+            } else {
+                "dll".to_string()
+            },
+            confidence: "high".to_string(),
+            excerpt: "err:module:import_dll Library VCRUNTIME140.dll (which is needed by L\"C:\\\\Game\\\\game.exe\") not found".to_string(),
+            line_number: 188 - index,
+            dll: Some("vcruntime140.dll".to_string()),
+            log_path: format!("/home/demo/.local/share/quark/logs/{}.log", game.id),
+        });
+    }
+    for index in 0..5usize {
+        history.fixes.push(FixRecord {
+            id: format!("bench-fix-{index}"),
+            crash_id: "bench-crash-0".to_string(),
+            recipe_id: "missing_vcrun".to_string(),
+            applied_at: now - (index as i64 + 1) * 7_200,
+            undone_at: None,
+            outcome: match index % 3 {
+                0 => FixOutcome::Pending,
+                1 => FixOutcome::Helped,
+                _ => FixOutcome::NotHelped,
+            },
+            action: FixAction::Winetricks {
+                verbs: vec!["vcrun2022".to_string()],
+            },
+            undo: UndoAction::None,
+        });
+    }
+    let diagnosis = Diagnosis {
+        recipe_id: "missing_vcrun".to_string(),
+        category: "runtime".to_string(),
+        confidence: Confidence::High,
+        excerpt: "err:module:import_dll Library VCRUNTIME140.dll (which is needed by L\"C:\\\\Game\\\\game.exe\") not found".to_string(),
+        line_number: 188,
+        dll: Some("vcruntime140.dll".to_string()),
+        advice: vec!["vcrun".to_string()],
+        recipe_version: 1,
+    };
+    let proposals = vec![
+        FixProposal {
+            id: "winetricks:vcrun2022".to_string(),
+            action: FixAction::Winetricks {
+                verbs: vec!["vcrun2022".to_string()],
+            },
+            destructive: false,
+        },
+        FixProposal {
+            id: "change-proton".to_string(),
+            action: FixAction::ChangeProton {
+                runtime: Some("GE-Proton10-12".to_string()),
+            },
+            destructive: false,
+        },
+        FixProposal {
+            id: "recreate-prefix".to_string(),
+            action: FixAction::RecreatePrefix,
+            destructive: true,
+        },
+    ];
+    let known_games: Vec<(String, String)> = app
+        .library
+        .games
+        .iter()
+        .take(4)
+        .map(|game| (game.id.clone(), game.name.clone()))
+        .collect();
+    app.crash_state.game_id = Some(game.id.clone());
+    app.crash_state.selected_crash = Some("bench-crash-0".to_string());
+    app.crash_state.known_games = known_games;
+    app.crash_state.history = history;
+    app.crash_state.diagnosis = Some(diagnosis);
+    app.crash_state.proposals = proposals;
+    app.crash_state.busy = None;
+    app.crash_state.error = None;
+    app.crash_state.scroll = 0.0;
+    app.crash_state.refreshed = true;
+    app.crash_loading = false;
+}
+
 fn setup(scenario: &str) -> Result<Scenario, String> {
     let (tx, rx) = mpsc::channel();
     let jobs = Jobs::new(tx, Arc::new(|| {}), true);
@@ -127,6 +374,8 @@ fn setup(scenario: &str) -> Result<Scenario, String> {
         "detail" => Some(|app, y| app.scroll_detail = y),
         "mygames" => Some(|app, y| app.scroll_mygames = y),
         "customize" | "edit-graphics" => Some(|app, y| app.scroll_edit_modal = y),
+        "storage" | "themes" => Some(|app, y| app.scroll_settings = y),
+        "crash" => Some(|app, y| app.crash_state.scroll = y),
         _ => None,
     };
     let scroll = if scenario.starts_with("scroll-") {
@@ -168,9 +417,36 @@ fn setup(scenario: &str) -> Result<Scenario, String> {
         "edit-graphics" => {
             app.open_edit_modal_at(&first_game, GameSettingsTab::Graphics);
         }
+        "storage" => {
+            app.navigate(View::Settings);
+            app.settings_tab = SettingsTab::Disk;
+            app.storage = Some(storage_report_many(650));
+            app.storage_revision = 1;
+            app.storage_layout = None;
+            app.storage_loading = false;
+            app.duplicates = Some(Vec::new());
+            app.maintenance = Some(Ok(crate::extra_maintenance::MaintenanceReportVm {
+                prefixes: Vec::new(),
+                missing: Vec::new(),
+                caches: Vec::new(),
+                total: 0,
+                human: "0 o".to_string(),
+            }));
+            app.maintenance_loading = false;
+        }
+        "crash" => {
+            app.navigate(View::Settings);
+            app.settings_tab = SettingsTab::Crash;
+            prepare_crash_demo(&mut app);
+        }
+        "themes" => {
+            app.navigate(View::Settings);
+            app.settings_tab = SettingsTab::General;
+            app.scroll_settings = 0.0;
+        }
         other => {
             return Err(format!(
-                "scénario inconnu : {other} (home, store, recomp, library, detail, mygames, customize, edit-graphics, realistic, ou scroll-<nom>)"
+                "scénario inconnu : {other} (home, store, recomp, library, detail, mygames, customize, edit-graphics, storage, crash, themes, realistic, ou scroll-<nom>)"
             ));
         }
     }
@@ -178,6 +454,7 @@ fn setup(scenario: &str) -> Result<Scenario, String> {
         "recomp" => 28,
         "store" => 16,
         "home" => 12,
+        "storage" => 40,
         _ => 12,
     };
     Ok(Scenario {

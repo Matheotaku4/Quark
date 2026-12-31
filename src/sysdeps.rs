@@ -41,7 +41,11 @@ pub struct SystemDepsReport {
 struct Spec {
     id: &'static str,
     name: &'static str,
+    /// Exécutables cherchés dans le `PATH`.
     binaries: &'static [&'static str],
+    /// Bibliothèques chargées par `dlopen` à l'exécution, testées par leur vrai
+    /// nom SONAME (pas seulement par la présence d'un outil en ligne de commande).
+    libraries: &'static [&'static str],
     essential: bool,
     purpose: &'static str,
     arch: &'static str,
@@ -49,11 +53,14 @@ struct Spec {
     fedora: &'static str,
 }
 
+// Liste de référence : docs/optional-dependencies.md. Les noms de paquets des
+// paquets AUR, .deb (Recommends/Suggests) et de cette table restent alignés.
 const SPECS: &[Spec] = &[
     Spec {
         id: "wine",
-        name: "Wine / umu-run",
-        binaries: &["wine", "wine64", "umu-run"],
+        name: "Wine",
+        binaries: &["wine", "wine64"],
+        libraries: &[],
         essential: true,
         purpose: "Lancement des jeux Windows, avec Proton ou umu-launcher.",
         arch: "wine",
@@ -61,9 +68,21 @@ const SPECS: &[Spec] = &[
         fedora: "wine",
     },
     Spec {
+        id: "umu",
+        name: "umu-launcher",
+        binaries: &["umu-run"],
+        libraries: &[],
+        essential: false,
+        purpose: "Lancement des jeux Windows et préfixes Wine hors Steam (umu-run).",
+        arch: "umu-launcher",
+        debian: "umu-launcher",
+        fedora: "umu-launcher",
+    },
+    Spec {
         id: "winetricks",
         name: "Winetricks",
         binaries: &["winetricks"],
+        libraries: &[],
         essential: false,
         purpose: "Installation de composants Windows (polices, DLL, codecs) dans un préfixe.",
         arch: "winetricks",
@@ -74,6 +93,7 @@ const SPECS: &[Spec] = &[
         id: "pactl",
         name: "PulseAudio / PipeWire (pactl)",
         binaries: &["pactl"],
+        libraries: &[],
         essential: true,
         purpose: "Réglage du volume et de la sortie audio des jeux.",
         arch: "libpulse",
@@ -84,16 +104,84 @@ const SPECS: &[Spec] = &[
         id: "gstreamer",
         name: "GStreamer",
         binaries: &["gst-launch-1.0", "gst-inspect-1.0"],
+        libraries: &["libgstreamer-1.0.so.0", "libgstapp-1.0.so.0"],
         essential: false,
         purpose: "Lecture des bandes-annonces et des médias.",
-        arch: "gstreamer gst-plugins-base gst-plugins-good",
-        debian: "gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good",
-        fedora: "gstreamer1 gstreamer1-plugins-base gstreamer1-plugins-good",
+        arch: "gstreamer gst-plugins-base gst-plugins-good gst-libav",
+        debian: "gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-libav",
+        fedora: "gstreamer1 gstreamer1-plugins-base gstreamer1-plugins-good gstreamer1-plugins-libav",
+    },
+    Spec {
+        id: "xkbcommon",
+        name: "libxkbcommon",
+        binaries: &[],
+        libraries: &["libxkbcommon.so.0"],
+        essential: false,
+        purpose: "Clavier et raccourcis sous Wayland (XKB).",
+        arch: "libxkbcommon",
+        debian: "libxkbcommon0",
+        fedora: "libxkbcommon",
+    },
+    Spec {
+        id: "wl-clipboard",
+        name: "wl-clipboard",
+        binaries: &["wl-copy"],
+        libraries: &[],
+        essential: false,
+        purpose: "Boutons Copier dans le presse-papiers sous Wayland (wl-copy).",
+        arch: "wl-clipboard",
+        debian: "wl-clipboard",
+        fedora: "wl-clipboard",
+    },
+    Spec {
+        id: "xclip",
+        name: "xclip",
+        binaries: &["xclip"],
+        libraries: &[],
+        essential: false,
+        purpose: "Boutons Copier dans le presse-papiers sous X11.",
+        arch: "xclip",
+        debian: "xclip",
+        fedora: "xclip",
+    },
+    Spec {
+        id: "dialogs",
+        name: "kdialog / zenity",
+        binaries: &["kdialog", "zenity"],
+        libraries: &[],
+        essential: false,
+        purpose: "Boîtes de dialogue natives pour choisir fichiers et dossiers.",
+        arch: "kdialog zenity",
+        debian: "kdialog zenity",
+        fedora: "kdialog zenity",
+    },
+    Spec {
+        id: "ludusavi",
+        name: "Ludusavi",
+        binaries: &["ludusavi"],
+        libraries: &[],
+        essential: false,
+        purpose: "Sauvegarde et restauration des sauvegardes de jeux.",
+        arch: "ludusavi",
+        debian: "ludusavi",
+        fedora: "ludusavi",
+    },
+    Spec {
+        id: "btrfs",
+        name: "btrfs-progs",
+        binaries: &["btrfs"],
+        libraries: &[],
+        essential: false,
+        purpose: "Compression zstd des dossiers de jeux sur Btrfs.",
+        arch: "btrfs-progs",
+        debian: "btrfs-progs",
+        fedora: "btrfs-progs",
     },
     Spec {
         id: "gamescope",
         name: "gamescope",
         binaries: &["gamescope"],
+        libraries: &[],
         essential: false,
         purpose: "Fenêtre de jeu isolée, mise à l'échelle FSR et HDR.",
         arch: "gamescope",
@@ -104,6 +192,7 @@ const SPECS: &[Spec] = &[
         id: "gamemode",
         name: "GameMode",
         binaries: &["gamemoderun"],
+        libraries: &[],
         essential: false,
         purpose: "Priorité processeur et profil de performance pendant une partie.",
         arch: "gamemode",
@@ -114,6 +203,7 @@ const SPECS: &[Spec] = &[
         id: "mangohud",
         name: "MangoHud",
         binaries: &["mangohud"],
+        libraries: &[],
         essential: false,
         purpose: "Affichage des performances en jeu (FPS, températures).",
         arch: "mangohud",
@@ -235,21 +325,68 @@ fn install_hints(spec: &Spec) -> Vec<InstallHint> {
     ]
 }
 
+/// Vrai si la bibliothèque partagée `name` peut être chargée par `dlopen`,
+/// avec les mêmes drapeaux que l'application (`RTLD_LAZY | RTLD_LOCAL`). Le
+/// handle est refermé aussitôt : la détection n'a aucun effet de bord.
+#[cfg(unix)]
+fn dlopen_available(name: &str) -> bool {
+    let Ok(name) = std::ffi::CString::new(name) else {
+        return false;
+    };
+    // SAFETY: `name` est une chaîne C valide terminée par NUL ; `dlopen` ne
+    // garde pas le pointeur après l'appel et le handle est refermé par
+    // `dlclose` quand il est non nul.
+    unsafe {
+        let handle = libc::dlopen(name.as_ptr(), libc::RTLD_LAZY | libc::RTLD_LOCAL);
+        if handle.is_null() {
+            false
+        } else {
+            libc::dlclose(handle);
+            true
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn dlopen_available(_name: &str) -> bool {
+    false
+}
+
 /// Détection pure : `lookup` reçoit chaque nom de binaire et renvoie son
-/// chemin s'il est présent. Facilite les tests sans toucher au système.
+/// chemin s'il est présent ; `library` reçoit chaque nom de bibliothèque
+/// `dlopen` et dit si elle se charge. Facilite les tests sans toucher au
+/// système.
 pub fn detect_with(
     lookup: &dyn Fn(&str) -> Option<PathBuf>,
+    family: &str,
+    label: &str,
+) -> SystemDepsReport {
+    detect_with_libraries(lookup, &|_| false, family, label)
+}
+
+/// Variante de [`detect_with`] qui teste aussi les bibliothèques chargées par
+/// `dlopen` (GStreamer, libxkbcommon).
+pub fn detect_with_libraries(
+    lookup: &dyn Fn(&str) -> Option<PathBuf>,
+    library: &dyn Fn(&str) -> bool,
     family: &str,
     label: &str,
 ) -> SystemDepsReport {
     let dependencies: Vec<SystemDependency> = SPECS
         .iter()
         .map(|spec| {
-            let found = spec
+            let found_binary = spec
                 .binaries
                 .iter()
                 .find_map(|binary| lookup(binary))
                 .map(|path| path.display().to_string());
+            let found_library = spec
+                .libraries
+                .iter()
+                .copied()
+                .find(|name| library(name))
+                .map(str::to_string);
+            let found = found_binary.or(found_library);
             SystemDependency {
                 id: spec.id.to_string(),
                 name: spec.name.to_string(),
@@ -281,7 +418,12 @@ pub fn detect_with(
 pub fn detect() -> SystemDepsReport {
     let path_env = std::env::var("PATH").unwrap_or_default();
     let (family, label) = detect_distro();
-    detect_with(&|binary| find_in_path(binary, &path_env), &family, &label)
+    detect_with_libraries(
+        &|binary| find_in_path(binary, &path_env),
+        &dlopen_available,
+        &family,
+        &label,
+    )
 }
 
 #[cfg(test)]
@@ -356,10 +498,110 @@ mod tests {
         assert!(report.missing >= 1);
         assert!(report.missing_essential >= 1);
 
-        let complete = detect_with(&|_| Some(PathBuf::from("/usr/bin/x")), "arch", "Arch");
+        let complete = detect_with_libraries(
+            &|_| Some(PathBuf::from("/usr/bin/x")),
+            &|_| true,
+            "arch",
+            "Arch",
+        );
         assert_eq!(complete.missing, 0);
         assert_eq!(complete.missing_essential, 0);
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn les_bibliotheques_dlopen_et_gst_libav_sont_detectees() {
+        // Sans binaire GStreamer ni gst-inspect, mais avec la bibliothèque que
+        // l'application charge réellement par dlopen : le rapport la voit.
+        let report = detect_with_libraries(
+            &|_| None,
+            &|name| matches!(name, "libgstreamer-1.0.so.0" | "libxkbcommon.so.0"),
+            "debian",
+            "Debian / Ubuntu et dérivés",
+        );
+        let gstreamer = report
+            .dependencies
+            .iter()
+            .find(|dep| dep.id == "gstreamer")
+            .unwrap();
+        assert!(gstreamer.found);
+        assert_eq!(gstreamer.path.as_deref(), Some("libgstreamer-1.0.so.0"));
+        let debian = gstreamer
+            .install
+            .iter()
+            .find(|hint| hint.family == "debian")
+            .unwrap();
+        assert!(
+            debian.command.contains("gstreamer1.0-libav"),
+            "{}",
+            debian.command
+        );
+        let arch = gstreamer
+            .install
+            .iter()
+            .find(|hint| hint.family == "arch")
+            .unwrap();
+        assert!(arch.command.contains("gst-libav"), "{}", arch.command);
+        let xkb = report
+            .dependencies
+            .iter()
+            .find(|dep| dep.id == "xkbcommon")
+            .unwrap();
+        assert!(xkb.found);
+        assert_eq!(xkb.path.as_deref(), Some("libxkbcommon.so.0"));
+        // Seule la vraie sonde dlopen décide de la présence des bibliothèques.
+        assert!(dlopen_available("libc.so.6"));
+        assert!(!dlopen_available("libquark-bibliotheque-absente.so.0"));
+    }
+
+    #[test]
+    fn chaque_piece_de_la_liste_optionnelle_est_detectee() {
+        // Chaque ligne de docs/optional-dependencies.md a sa sonde : un
+        // binaire de la ligne suffit, avec les noms de paquets de la table.
+        let report = detect_with(&|_| Some(PathBuf::from("/usr/bin/x")), "debian", "Debian");
+        for id in [
+            "wine",
+            "umu",
+            "winetricks",
+            "pactl",
+            "gstreamer",
+            "xkbcommon",
+            "wl-clipboard",
+            "xclip",
+            "gamemode",
+            "mangohud",
+            "gamescope",
+            "ludusavi",
+            "dialogs",
+            "btrfs",
+        ] {
+            assert!(
+                report.dependencies.iter().any(|dep| dep.id == id),
+                "dépendance {id} absente du rapport"
+            );
+        }
+        let dialogs = report
+            .dependencies
+            .iter()
+            .find(|dep| dep.id == "dialogs")
+            .unwrap();
+        assert!(
+            dialogs
+                .install
+                .iter()
+                .any(|hint| hint.command.contains("kdialog zenity"))
+        );
+        let pactl = report
+            .dependencies
+            .iter()
+            .find(|dep| dep.id == "pactl")
+            .unwrap();
+        assert!(
+            pactl
+                .install
+                .iter()
+                .any(|hint| hint.family == "arch" && hint.command.contains("libpulse"))
+        );
     }
 
     #[test]

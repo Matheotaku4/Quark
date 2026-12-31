@@ -6,6 +6,8 @@ name: perf
 on:
   push:
     branches: ["main", "release/**"]
+    # Un tag de release relance le budget de performance.
+    tags: ["v*"]
   pull_request:
     branches: ["main", "release/**"]
   workflow_dispatch:

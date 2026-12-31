@@ -3,6 +3,101 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [4.3.2] - 2026-12-31
+
+Version de robustesse et de performance : les risques de perte de données
+relevés par l'audit 4.3.1 sont corrigés, Crash Doctor, les boutiques et la
+distribution sont alignés.
+
+### Corrections
+
+- **Jobs stockage et Crash Doctor** : les tâches de fond ne remplacent plus la
+  bibliothèque par un instantané ; seuls les chemins du jeu concerné (ou ses
+  champs `env`/`proton`) sont reportés sur la fiche courante, donc une
+  modification concurrente survit. Un jeu occupé par une tâche de stockage ou
+  Crash Doctor ne peut plus être lancé, les deux familles s'excluent sur un
+  même jeu et `running` est revérifié à la confirmation d'un correctif.
+- **Archivage et déplacement** : un échec de suppression de la source après
+  copie ou archivage vérifié ne supprime plus la copie ; elle reste indexée et
+  le message donne son chemin. Un échec d'écriture d'index après restauration
+  garde l'archive, marque le jeu installé, l'annonce et se termine proprement
+  au nouvel essai.
+- **Garde-fous de dossier** : un dossier descendant des données Quark, d'un
+  préfixe, de la racine des sauvegardes ou d'une bibliothèque Steam est refusé,
+  comme un dossier qui contient manifestement autre chose que le jeu (dossiers
+  personnels, préfixe Wine, bibliothèque Steam).
+- **Index d'archives** : un index corrompu n'est jamais écrasé par-dessus.
+  La restauration valide l'archive (dans son dossier, liée au jeu), le dossier
+  d'origine (non protégé), et l'extraction est bornée en fichiers et en octets ;
+  liens, fichiers spéciaux et chemins hors périmètre sont refusés.
+- **Crash Doctor** : historique borné en taille, chemins d'annulation validés
+  (préfixe exact du jeu, sauvegarde dans `prefix-backups` avec le nom attendu,
+  liens symboliques non suivis), historique enregistré avant toute mutation,
+  sauvegardes des correctifs tronqués supprimées, réparation de préfixe et
+  Winetricks soumis aux mêmes garde-fous que la recréation de préfixe.
+- **Recettes Crash Doctor** : les motifs « high » exigent un contexte d'erreur,
+  la ligne retenue est la dernière occurrence, une sortie rapide propre ne
+  solde plus les correctifs, seuls les correctifs appliqués avant la session
+  sont marqués aidés ou non aidés, la lecture du journal est bornée en octets
+  réels.
+- **Anti-triche** : ordre de priorité Steam, bibliothèques secondaires puis
+  Heroic/Lutris indépendant du tri alphabétique, dossiers vides ou sans
+  contenu reconnu ignorés, `XDG_*_HOME` relatifs ignorés, fichier `version`
+  borné.
+- **Epic Games** : une synchronisation partielle conserve les fiches absentes,
+  le filtre Unreal/Fab ne retire plus de vrais jeux (mot « Fab », catégories,
+  sous-chaînes).
+- **Désinstallation Epic/GOG** : comparaison de chemins canonique avec
+  développement de `~`, migration réparatrice des fiches déjà désinstallées,
+  une édition locale volontaire (préfixe ou sauvegardes propres) est conservée.
+- **X11 INCR** : délai des deux côtés, pas de réentrance, morceaux de plus de
+  4 Mio, transferts sortants multiples sans troncature, masque
+  `PROPERTY_CHANGE` retiré, troncature UTF-8 propre.
+- **Thèmes** : `custom_themes` intégrés au profil portable, import JSON par
+  collage et export JSON/CSS dans la galerie, `author`/`license` éditables et
+  affichés, l'éditeur ne fige plus les valeurs non modifiées, lecture bornée
+  avant le plafond de 64.
+- **IME Wayland** : `delete_surrounding_text` compte des caractères et non des
+  octets, et les suppressions suivent un `commit_string` dans l'ordre.
+- **i18n** : 365 clés mortes retirées des six catalogues, trois phrases de
+  sauvegarde cloud traduites, clés triées à nouveau, test de parité complète
+  des clés et de l'ordre de tri.
+- **Autostart** : chemin de l'AppImage (`APPIMAGE`) sous AppImage, activation
+  refusée avec explication sous Flatpak (case inactive et message dédié),
+  `Icon=quark` cohérent.
+
+### Performances
+
+- **Vue stockage** : lignes virtualisées, mise en page en cache par révision,
+  plus de clone du rapport au dessin ni de `is_dir()` par jeu ; scénario bench
+  `storage` à 650 jeux.
+- **Scan stockage** : tailles mémoïsées par dossier, instantané compact au lieu
+  de la bibliothèque complète, rescans concurrents et rapports périmés écartés.
+- **Crash Doctor** : historiques et analyse de journal chargés en tâche de fond.
+- **Images** : dimensions contrôlées avant décodage (24 Mpx, 8192 px), couches
+  protégées bornées.
+- **Allocations** : thème actif en `Arc` sans clone profond par image, galerie
+  de thèmes construite une fois par révision, `tr()` sans `Box::leak`, table de
+  colonnes du scaling fractionnaire en cache ; scénarios bench `crash` et
+  `themes`.
+
+### Distribution et documentation
+
+- AUR : `bump-version.sh` met à jour sommes et `.SRCINFO` (ou `SKIP` explicite
+  avant publication), `check-version.sh` vérifie `source=` et la cohérence des
+  sommes, le metainfo ajoute une entrée sans écraser l'historique.
+- Dépendances optionnelles unifiées (`docs/optional-dependencies.md`) : `.deb`
+  avec `Recommends`/`Suggests`, AUR avec `libxkbcommon`, `winetricks` et
+  `btrfs-progs`, sysdeps avec `gst-libav` et détection `dlopen`.
+- CI release : dispatch manuel seulement depuis `main`, contrôle tag ↔ version
+  Cargo avant publication, workflows fumée, perf et Flatpak relancés sur tag.
+- Test de fumée Wayland : sélection posée avant le lancement en plus du cas
+  après fenêtre, marges de temps élargies.
+- Flatpak : runtime GNOME 51 aligné entre recette source et bundle, captures du
+  magasin mises à jour, `flatpak/README.md` corrigé.
+- Documentation : compteurs de tests et mesures à jour, liste CSS complète
+  (`--success`/`--warning`), import/export des thèmes conforme à l'interface.
+
 ## [4.3.1] - 2026-12-30
 
 Version de correction : les barres de recherche reçoivent à nouveau la saisie
@@ -46,8 +141,10 @@ l'onglet Disque et correction des désinstallations de boutiques.
   canoniques dont `--success` et `--warning`, arrondi 0–200 %, hauteur de ligne
   36–72 px, police Archivo ou DejaVu Sans, auteur et licence facultatifs),
   validation tolérante, identifiants `custom:<slug>` uniques (accents repliés),
-  import/export JSON (`to_json_pretty`, `from_json`) et CSS (`to_css`),
-  désérialisation tolérante de `settings.custom_themes`, 64 thèmes au plus.
+  import/export JSON (`to_json_pretty`, `from_json`) et export CSS (`to_css`),
+  exposés dans la galerie (`Importer JSON`, `Exporter JSON`, `Exporter CSS`,
+  copie dans le presse-papiers), désérialisation tolérante de
+  `settings.custom_themes`, 64 thèmes au plus.
 - **Galerie** : cartes avec miniature réelle de l'interface, coche du thème
   actif, badges `Sombre`, `Clair` et `Personnalisé` ; `Créer un thème`,
   `Modifier` et `Supprimer` (confirmation) ; thèmes d'extension conservés.

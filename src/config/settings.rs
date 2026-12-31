@@ -16,29 +16,102 @@ use super::types::{
 
 /// Lit la liste des thèmes personnalisés sans jamais rendre toute la
 /// configuration illisible : une entrée invalide, en double ou au-delà de la
-/// limite est ignorée.
+/// limite est ignorée. La lecture s'arrête au plafond sans garder les
+/// entrées suivantes en mémoire.
 fn deserialize_custom_themes<'de, D>(deserializer: D) -> Result<Vec<CustomTheme>, D::Error>
 where
     D: Deserializer<'de>,
 {
-    let values = Vec::<serde_json::Value>::deserialize(deserializer).unwrap_or_default();
-    let mut themes: Vec<CustomTheme> = Vec::new();
-    for value in values {
+    use serde::de::{IgnoredAny, MapAccess, SeqAccess, Visitor};
+    use std::fmt;
+
+    fn keep(themes: &mut Vec<CustomTheme>, value: serde_json::Value) {
         if themes.len() >= MAX_CUSTOM_THEMES {
-            break;
+            return;
         }
         let Ok(theme) = serde_json::from_value::<CustomTheme>(value) else {
-            continue;
+            return;
         };
         let Ok(theme) = theme.sanitized() else {
-            continue;
+            return;
         };
         if themes.iter().any(|existing| existing.id == theme.id) {
-            continue;
+            return;
         }
         themes.push(theme);
     }
-    Ok(themes)
+
+    struct ThemesVisitor;
+
+    impl<'de> Visitor<'de> for ThemesVisitor {
+        type Value = Vec<CustomTheme>;
+
+        fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+            formatter.write_str("une liste de thèmes personnalisés")
+        }
+
+        fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
+        where
+            A: SeqAccess<'de>,
+        {
+            let mut themes: Vec<CustomTheme> = Vec::new();
+            loop {
+                if themes.len() >= MAX_CUSTOM_THEMES {
+                    // Au-delà du plafond, les entrées restantes sont lues sans
+                    // être conservées ni allouées.
+                    while seq.next_element::<IgnoredAny>()?.is_some() {}
+                    break;
+                }
+                let Some(value) = seq.next_element::<serde_json::Value>()? else {
+                    break;
+                };
+                keep(&mut themes, value);
+            }
+            Ok(themes)
+        }
+
+        fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> {
+            Ok(Vec::new())
+        }
+
+        fn visit_i64<E>(self, _: i64) -> Result<Self::Value, E> {
+            Ok(Vec::new())
+        }
+
+        fn visit_u64<E>(self, _: u64) -> Result<Self::Value, E> {
+            Ok(Vec::new())
+        }
+
+        fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> {
+            Ok(Vec::new())
+        }
+
+        fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> {
+            Ok(Vec::new())
+        }
+
+        fn visit_bytes<E>(self, _: &[u8]) -> Result<Self::Value, E> {
+            Ok(Vec::new())
+        }
+
+        fn visit_unit<E>(self) -> Result<Self::Value, E> {
+            Ok(Vec::new())
+        }
+
+        fn visit_none<E>(self) -> Result<Self::Value, E> {
+            Ok(Vec::new())
+        }
+
+        fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+        where
+            A: MapAccess<'de>,
+        {
+            while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+            Ok(Vec::new())
+        }
+    }
+
+    deserializer.deserialize_any(ThemesVisitor)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

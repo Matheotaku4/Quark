@@ -239,10 +239,10 @@ fn is_unreal_asset_name(name: &str) -> bool {
     if compact.is_empty() {
         return false;
     }
-    // Paquets de contenu, exemples et modèles livrés pour Unreal Engine
-    // (MetaHuman, City Sample, Lyra, Content Examples…). Ces entrées ne sont
-    // pas des jeux jouables et n'ont pas leur place dans la bibliothèque.
-    const MARKERS: &[&str] = &[
+    let tokens = name_tokens(name);
+    // Contenus et outils du moteur, sans ambiguïté sur un vrai jeu
+    // (MetaHuman, City Sample, Lyra, Content Examples, Quixel…).
+    const STRONG_MARKERS: &[&str] = &[
         "metahuman",
         "citysample",
         "lyrastartergame",
@@ -258,58 +258,139 @@ fn is_unreal_asset_name(name: &str) -> bool {
         "electricdreams",
         "quixelbridge",
         "megascans",
+        "megascan",
+        "quixel",
         "twinmotion",
         "realitycapture",
         "realityscan",
-        "fabplugin",
-        "fabasset",
-        "fabcontent",
         "firstpersontemplate",
         "thirdpersontemplate",
+        "uasset",
     ];
-    if MARKERS.iter().any(|marker| compact.contains(marker)) {
+    if STRONG_MARKERS.iter().any(|marker| compact.contains(marker)) {
         return true;
     }
-    // Le mot entier « Fab » (plateforme d'assets d'Epic) : « Fab », « Fab
-    // Plugin », « SomeFabContent ». Un titre comme « Fable » n'est pas touché.
-    if name_tokens(name).iter().any(|token| token == "fab") {
-        return true;
-    }
-    // Lyra est publié par versions : Lyra_5.0, Lyra_5.1, Lyra_5.2…
+    // Lyra est publié par versions : Lyra, Lyra_5.0, Lyra_4.27…
     if compact == "lyra" || compact.starts_with("lyra5") || compact.starts_with("lyra4") {
         return true;
     }
-    // Pack de contenu / maquette d'architecture / kit d'assets Fab : ces
-    // titres ne sont pas des jeux jouables.
+    // Versions d'Unreal Engine : UE4, UE5, UE_5.4, UE5 Editor…
     if compact.starts_with("ue") && compact.as_bytes().get(2).is_some_and(u8::is_ascii_digit) {
         return true;
     }
-    matches!(
-        compact.as_str(),
-        "fab" | "bridge" | "ue4" | "ue5" | "unrealengine" | "unrealeditor"
-    ) || [
+    // « Fab » seul ou accompagné d'un terme d'asset, de plugin ou de
+    // marketplace. Le simple mot « Fab » dans un titre de jeu (« Fab Four »,
+    // « Fab Game ») ne suffit plus à l'exclure.
+    const FAB_CONTEXT: &[&str] = &[
+        "asset",
+        "assets",
+        "content",
+        "pack",
+        "packs",
+        "plugin",
+        "plugins",
+        "marketplace",
+        "store",
+        "bridge",
+        "integration",
+    ];
+    if tokens.iter().any(|token| token == "fab")
+        && (tokens.len() == 1
+            || tokens
+                .iter()
+                .any(|token| FAB_CONTEXT.contains(&token.as_str())))
+    {
+        return true;
+    }
+    if ["fabplugin", "fabasset", "fabcontent", "fabpack"]
+        .iter()
+        .any(|prefix| compact.starts_with(prefix))
+    {
+        return true;
+    }
+    // Packs et kits d'assets : il faut à la fois un mot de pack/kit et un
+    // sujet du domaine. Un titre comme « The Interior », « Brutalist »,
+    // « Bridge » ou « Office Furniture » n'est plus filtré sur une
+    // sous-chaîne isolée.
+    const ASSET_CONTEXT: &[&str] = &[
+        "pack",
+        "packs",
+        "kit",
+        "kits",
+        "asset",
+        "assets",
+        "plugin",
+        "plugins",
+        "content",
+        "collection",
+        "bundle",
+        "template",
+        "templates",
+        "sample",
+        "samples",
+        "marketplace",
+        "vol",
+    ];
+    const ASSET_SUBJECTS: &[&str] = &[
         "architecture",
         "archviz",
         "brutalist",
         "interior",
-        "furniturepack",
-        "officefurniture",
+        "furniture",
+        "material",
+        "materials",
+        "texture",
+        "textures",
+        "prop",
+        "props",
+        "environment",
+        "environments",
+        "modular",
+        "building",
+        "buildings",
         "kitbash",
-        "materialpack",
-        "texturepack",
-        "assetpack",
-        "contentpack",
-        "environmentpack",
-        "modularkit",
-        "modularbuilding",
-        "propspack",
-        "uasset",
-        "quixel",
-        "megascan",
-        "fabpack",
-    ]
-    .iter()
-    .any(|marker| compact.contains(marker))
+        "office",
+    ];
+    let has_context = tokens
+        .iter()
+        .any(|token| ASSET_CONTEXT.contains(&token.as_str()))
+        || compact.ends_with("pack")
+        || compact.ends_with("kit")
+        || compact.ends_with("asset")
+        || compact.ends_with("assets");
+    let has_subject = tokens
+        .iter()
+        .any(|token| ASSET_SUBJECTS.contains(&token.as_str()))
+        || [
+            "architecture",
+            "archviz",
+            "furniture",
+            "materialpack",
+            "texturepack",
+            "propspack",
+            "modularkit",
+            "modularbuilding",
+            "kitbash",
+            "brutalist",
+        ]
+        .iter()
+        .any(|marker| compact.contains(marker));
+    if has_context && has_subject {
+        return true;
+    }
+    // Maquette d'architecture vendue sous un titre composé (« Brutalist
+    // Architecture Office ») : deux mots du domaine réunis. Un seul mot ne
+    // suffit pas.
+    if tokens
+        .iter()
+        .any(|token| token == "architecture" || token == "archviz")
+        && tokens
+            .iter()
+            .any(|token| matches!(token.as_str(), "brutalist" | "office" | "archviz"))
+    {
+        return true;
+    }
+    false
 }
 
 /// Vrai si une fiche Epic désigne un paquet de contenu pour Unreal Engine
@@ -358,9 +439,42 @@ fn is_game_category(path: &str) -> bool {
         .any(|segment| segment.trim().eq_ignore_ascii_case("games"))
 }
 
+/// Vrai si un chemin de catégorie désigne clairement un contenu hors-jeu
+/// (plugin, asset, outil, moteur, tutoriel…). Les catégories inconnues ou
+/// ambiguës (`applications`, `public`, `action`…) ne suffisent pas à écarter
+/// une fiche : un vrai jeu peut ne pas lister `games`.
+fn is_non_game_category(path: &str) -> bool {
+    path.split(['/', '\\']).any(|segment| {
+        matches!(
+            segment.trim().to_ascii_lowercase().as_str(),
+            "plugins"
+                | "plugin"
+                | "assets"
+                | "asset"
+                | "software"
+                | "tools"
+                | "tool"
+                | "tutorials"
+                | "tutorial"
+                | "templates"
+                | "template"
+                | "samples"
+                | "sample"
+                | "engines"
+                | "engine"
+                | "addons"
+                | "addon"
+                | "mods"
+                | "mod"
+                | "marketplace"
+                | "fab"
+        )
+    })
+}
+
 /// Filtre les entrées du catalogue Epic : namespace `ue` (Fab/Unreal
-/// Marketplace), catégories sans `games` (plugins, assets, logiciels) et noms
-/// connus de paquets Unreal.
+/// Marketplace), catégories clairement hors-jeu (plugins, assets, outils…)
+/// et noms connus de paquets Unreal.
 fn is_unreal_catalog_game(game: &epicdl::Game) -> bool {
     if is_unreal_asset_package(&game.app_name, &game.app_title) {
         return true;
@@ -369,7 +483,12 @@ fn is_unreal_catalog_game(game: &epicdl::Game) -> bool {
         return true;
     }
     let paths = catalog_categories(&game.metadata);
-    !paths.is_empty() && !paths.iter().any(|path| is_game_category(path))
+    if paths.is_empty() || paths.iter().any(|path| is_game_category(path)) {
+        return false;
+    }
+    // Sans `games`, on n'exclut que si au moins une catégorie est clairement
+    // hors-jeu. Une liste partielle ou une catégorie inconnue ne suffit plus.
+    paths.iter().any(|path| is_non_game_category(path))
 }
 
 fn convert_catalog_game(
@@ -415,19 +534,31 @@ fn convert_catalog_game(
     record
 }
 
-pub fn sync_owned(fetched_at: i64) -> Result<Vec<ProviderGame>, String> {
+/// Résultat de la lecture de la bibliothèque Epic : jeux possédés (filtrés)
+/// et complétude. `complete` est faux quand la liste des installations n'a
+/// pas pu être relue : la réponse est alors partielle.
+#[derive(Debug, Clone)]
+pub struct EpicOwnedSync {
+    pub games: Vec<ProviderGame>,
+    pub complete: bool,
+}
+
+pub fn sync_owned_report(fetched_at: i64) -> Result<EpicOwnedSync, String> {
     let engine = engine()?;
-    let (games, installed) = engine.block_on(async {
+    let (games, installed, complete) = engine.block_on(async {
         let games = engine
             .provider()
             .api()
             .library(true)
             .await
             .map_err(friendly)?;
-        let installed = engine.provider().list_installed().unwrap_or_default();
-        Ok::<_, String>((games, installed))
+        let (installed, complete) = match engine.provider().list_installed() {
+            Ok(list) => (list, true),
+            Err(_) => (Vec::new(), false),
+        };
+        Ok::<_, String>((games, installed, complete))
     })?;
-    Ok(games
+    let games = games
         .iter()
         .filter(|game| !is_unreal_catalog_game(game))
         .map(|game| {
@@ -436,7 +567,12 @@ pub fn sync_owned(fetched_at: i64) -> Result<Vec<ProviderGame>, String> {
                 .find(|record| record.app_name == game.app_name);
             convert_catalog_game(game, installed, fetched_at)
         })
-        .collect())
+        .collect();
+    Ok(EpicOwnedSync { games, complete })
+}
+
+pub fn sync_owned(fetched_at: i64) -> Result<Vec<ProviderGame>, String> {
+    sync_owned_report(fetched_at).map(|sync| sync.games)
 }
 
 pub fn sync_installed(fetched_at: i64) -> Result<Vec<ProviderGame>, String> {
@@ -1092,8 +1228,22 @@ pub fn merge_epic_with_verified_installs(
     refreshed_owned: &[ProviderGame],
     verified_installed: &[ProviderGame],
 ) -> Vec<ProviderGame> {
+    merge_epic_sync(existing, refreshed_owned, verified_installed, true)
+}
+
+/// Fusionne une synchronisation Epic. `complete` vrai signifie que la liste
+/// possédée et la liste des installations ont été lues entièrement : les
+/// fiches absentes de la réponse sont alors retirées (hors paquets Unreal).
+/// Si la synchro est partielle, les fiches Epic déjà connues restent, avec
+/// leur ancien `last_synced` : elles n'ont simplement pas été rafraîchies.
+pub fn merge_epic_sync(
+    existing: &[ProviderGame],
+    refreshed_owned: &[ProviderGame],
+    verified_installed: &[ProviderGame],
+    complete: bool,
+) -> Vec<ProviderGame> {
     // Purge aussi les fiches Epic Unreal déjà enregistrées dans la config.
-    let existing: Vec<ProviderGame> = existing
+    let existing_clean: Vec<ProviderGame> = existing
         .iter()
         .filter(|game| {
             game.key.provider != Provider::Epic
@@ -1101,7 +1251,7 @@ pub fn merge_epic_with_verified_installs(
         })
         .cloned()
         .collect();
-    let existing = existing.as_slice();
+    let existing = existing_clean.as_slice();
     let refreshed = refreshed_owned
         .iter()
         .filter(|game| !is_unreal_asset_package(&game.key.product_id, &game.title))
@@ -1157,12 +1307,23 @@ pub fn merge_epic_with_verified_installs(
                 }
             }
             game
-        });
+        })
+        .collect::<Vec<ProviderGame>>();
     let mut merged: Vec<ProviderGame> = existing
         .iter()
         .filter(|game| game.key.provider != Provider::Epic)
         .cloned()
         .collect();
+    if !complete {
+        // Synchro partielle : les fiches absentes de la réponse sont gardées
+        // telles quelles (ancien `last_synced`), sans être supprimées.
+        for previous in existing.iter().filter(|game| {
+            game.key.provider == Provider::Epic
+                && !refreshed.iter().any(|incoming| incoming.key == game.key)
+        }) {
+            merged.push(previous.clone());
+        }
+    }
     for game in refreshed {
         if let Some(previous) = merged.iter_mut().find(|previous| previous.key == game.key) {
             *previous = game;
@@ -1276,6 +1437,16 @@ mod tests {
             // « Unreal » seul est un vrai jeu d'Epic, pas un paquet du moteur.
             ("Unreal", "Unreal"),
             ("UnrealTournament", "Unreal Tournament"),
+            // Vrais jeux que l'ancien filtre par sous-chaîne ou mot « Fab »
+            // excluait à tort.
+            ("FabFour", "Fab Four"),
+            ("FabGame", "Fab Game"),
+            ("Bridge", "Bridge"),
+            ("TheInterior", "The Interior"),
+            ("Brutalist", "Brutalist"),
+            ("OfficeFurniture", "Office Furniture"),
+            ("Architect", "The Architect"),
+            ("Fabric", "Fabric"),
         ] {
             assert!(
                 !is_unreal_asset_package(app, title),
@@ -1341,6 +1512,19 @@ mod tests {
             ..Default::default()
         };
         assert!(!is_unreal_catalog_game(&nested));
+        // Catégorie ambiguë ou absente de `games` : un vrai jeu reste admis.
+        for categories in [
+            json!({"categories": [{"path": "applications"}]}),
+            json!({"categories": [{"path": "action"}, {"path": "adventure"}]}),
+            json!({}),
+        ] {
+            let mut candidate = game.clone();
+            candidate.metadata = json!({"namespace": "real-ns"});
+            if let Some(value) = categories.get("categories") {
+                candidate.metadata["categories"] = value.clone();
+            }
+            assert!(!is_unreal_catalog_game(&candidate));
+        }
         // Un éditeur dont le nom commence par « fab » n'est pas Fab.
         let fabraz = epicdl::Game {
             app_name: "FabrazGame".to_string(),
@@ -1448,5 +1632,73 @@ mod tests {
         assert_eq!(merged[0].install_state, InstallState::Installed);
         assert_eq!(merged[0].quark_game_id.as_deref(), Some("q1"));
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn une_synchro_epic_partielle_garde_les_fiches_absentes() {
+        let kept = ProviderGame {
+            key: ProviderGameKey {
+                provider: Provider::Epic,
+                product_id: "Kept".into(),
+            },
+            title: "Gardé".into(),
+            owned: true,
+            last_synced: Some(10),
+            ..ProviderGame::default()
+        };
+        let absent = ProviderGame {
+            key: ProviderGameKey {
+                provider: Provider::Epic,
+                product_id: "Absent".into(),
+            },
+            title: "Jeu absent de la réponse".into(),
+            owned: true,
+            last_synced: Some(5),
+            ..ProviderGame::default()
+        };
+        let stale_fab = ProviderGame {
+            key: ProviderGameKey {
+                provider: Provider::Epic,
+                product_id: "UltraDynamicSky".into(),
+            },
+            title: "Fab Sky Pack".into(),
+            ..ProviderGame::default()
+        };
+        let refreshed = ProviderGame {
+            last_synced: Some(20),
+            ..kept.clone()
+        };
+        // Synchro partielle : la fiche absente reste, marquée par son ancien
+        // `last_synced`, et les paquets Unreal restent purgés.
+        let partial = merge_epic_sync(
+            &[kept.clone(), absent.clone(), stale_fab.clone()],
+            std::slice::from_ref(&refreshed),
+            &[],
+            false,
+        );
+        assert_eq!(partial.len(), 2);
+        let stale = partial
+            .iter()
+            .find(|game| game.key == absent.key)
+            .expect("fiche absente gardée");
+        assert_eq!(stale.last_synced, Some(5));
+        assert_eq!(
+            partial
+                .iter()
+                .find(|game| game.key == kept.key)
+                .unwrap()
+                .last_synced,
+            Some(20)
+        );
+        assert!(!partial.iter().any(|game| game.key == stale_fab.key));
+        // Synchro complète et réussie : l'absence fait foi, la fiche part.
+        let full = merge_epic_sync(
+            &[kept, absent, stale_fab],
+            std::slice::from_ref(&refreshed),
+            &[],
+            true,
+        );
+        assert_eq!(full.len(), 1);
+        assert_eq!(full[0].key.product_id, "Kept");
     }
 }

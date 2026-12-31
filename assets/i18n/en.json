@@ -47,5 +47,8 @@
   "{} / {} au total": "{} / {} total",
   "{} jeux avec des images": "{} games with images",
   "À jouer": "To play",
-  "à l'instant": "just now"
+  "à l'instant": "just now",
+  "date inconnue": "unknown date",
+  "Aucune sauvegarde trouvée": "No backup found",
+  "Sauvegarde prête": "Backup ready"
 }

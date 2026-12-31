@@ -57,6 +57,7 @@ pub const PORTABLE_SETTINGS: &[&str] = &[
     "view",
     "home_sort",
     "theme",
+    "custom_themes",
     "ui_language",
     "deck_mode",
     "detail_tab",
@@ -1170,6 +1171,68 @@ mod tests {
         assert!(json.get("exportedAt").is_some());
         assert!(json.get("missingPaths").is_some());
         assert!(json.get("appVersion").is_some());
+    }
+
+    #[test]
+    fn les_themes_personnalises_voyagent_dans_le_profil() {
+        use crate::config::{CUSTOM_THEME_VERSION, CustomTheme};
+
+        let custom = CustomTheme {
+            version: CUSTOM_THEME_VERSION,
+            id: "custom:perso".to_string(),
+            label: "Perso".to_string(),
+            author: "Moi".to_string(),
+            license: "MIT".to_string(),
+            base: "nord".to_string(),
+            colors: [("--accent".to_string(), "#3366ff".to_string())].into(),
+            ..CustomTheme::default()
+        };
+        let mut source = Library::default();
+        source.settings.theme = "custom:perso".to_string();
+        source.settings.custom_themes.push(custom.clone());
+        let profile = Profile::from_library(&source);
+        assert!(profile.settings.contains_key("custom_themes"));
+
+        // Remplacement vers une cible vierge : le thème voyage tel quel.
+        let mut target = Library::default();
+        profile
+            .apply(
+                &mut target,
+                ImportMode::Replace,
+                ImportCategories::default(),
+            )
+            .unwrap();
+        assert_eq!(target.settings.theme, "custom:perso");
+        assert_eq!(target.settings.custom_themes, vec![custom.clone()]);
+
+        // Fusion vers une cible sans thème personnalisé : le thème est repris.
+        let mut empty_target = Library::default();
+        profile
+            .apply(
+                &mut empty_target,
+                ImportMode::Merge,
+                ImportCategories::default(),
+            )
+            .unwrap();
+        assert_eq!(empty_target.settings.custom_themes, vec![custom.clone()]);
+
+        // Fusion vers une cible qui a déjà ses thèmes : ils restent intacts.
+        let local = CustomTheme {
+            id: "custom:local".to_string(),
+            label: "Local".to_string(),
+            colors: [("--bg".to_string(), "#000000".to_string())].into(),
+            ..CustomTheme::default()
+        };
+        let mut local_target = Library::default();
+        local_target.settings.custom_themes.push(local.clone());
+        profile
+            .apply(
+                &mut local_target,
+                ImportMode::Merge,
+                ImportCategories::default(),
+            )
+            .unwrap();
+        assert_eq!(local_target.settings.custom_themes, vec![local]);
     }
 
     #[test]

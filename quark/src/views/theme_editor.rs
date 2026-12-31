@@ -63,6 +63,18 @@ pub struct ThemeEditorState {
     pub font: String,
     /// Dernière erreur de validation, affichée sous les réglages.
     pub error: Option<String>,
+    /// Panneau d'import JSON ouvert et texte collé par l'utilisateur.
+    pub importing: bool,
+    pub import_text: String,
+    /// Thème d'origine (édition ou import) et valeurs initiales : les champs
+    /// non modifiés ne sont pas figés dans le thème enregistré.
+    original: Option<CustomTheme>,
+    initial_colors: Vec<(&'static str, String)>,
+    initial_radius: f32,
+    initial_row_h: f32,
+    source_row_h: Option<f32>,
+    initial_font: String,
+    default_row_h: f32,
 }
 
 impl ThemeEditorState {
@@ -80,13 +92,18 @@ impl ThemeEditorState {
         } else {
             "amoled".to_string()
         };
-        let colors = COLOR_FIELDS
+        let colors: Vec<(&'static str, String)> = COLOR_FIELDS
             .iter()
             .map(|(key, _)| (*key, theme::color_to_hex(theme::color_for_key(theme, key))))
             .collect();
         let label = match editing {
             Some(custom) => custom.label.clone(),
             None => format!("{} ({})", theme.label, tr("theme.copySuffix")),
+        };
+        let row_h = theme.row_h.unwrap_or(default_row_h).clamp(36.0, 72.0);
+        let font = match theme.font_family {
+            FontFamily::DejaVu => "dejavu".to_string(),
+            FontFamily::Archivo => "archivo".to_string(),
         };
         Self {
             editing: editing.map(|custom| custom.id.clone()),
@@ -98,15 +115,73 @@ impl ThemeEditorState {
             license: editing
                 .map(|custom| custom.license.clone())
                 .unwrap_or_default(),
+            initial_colors: colors.clone(),
             colors,
             radius_scale: theme.radius_scale,
-            row_h: theme.row_h.unwrap_or(default_row_h).clamp(36.0, 72.0),
-            font: match theme.font_family {
-                FontFamily::DejaVu => "dejavu".to_string(),
-                FontFamily::Archivo => "archivo".to_string(),
-            },
+            initial_radius: theme.radius_scale,
+            row_h,
+            initial_row_h: row_h,
+            source_row_h: theme.row_h,
+            initial_font: font.clone(),
+            font,
             error: None,
+            importing: false,
+            import_text: String::new(),
+            original: editing.cloned(),
+            default_row_h,
         }
+    }
+
+    /// Ouvre directement le panneau d'import JSON, sans thème d'origine.
+    pub fn importing(default_row_h: f32) -> Self {
+        let active = Theme::from_id("amoled");
+        let mut state = Self::new("amoled", &active, None, default_row_h);
+        state.label.clear();
+        state.importing = true;
+        state
+    }
+
+    /// Charge un thème importé dans l'éditeur. Il sera enregistré comme un
+    /// nouveau thème (identifiant libre) après relecture par l'utilisateur.
+    fn load_imported(&mut self, custom: CustomTheme) {
+        let resolved = Theme::from_custom(&custom);
+        let base = if theme::is_builtin_theme(&custom.base) {
+            custom.base.clone()
+        } else {
+            "amoled".to_string()
+        };
+        let colors: Vec<(&'static str, String)> = COLOR_FIELDS
+            .iter()
+            .map(|(key, _)| {
+                (
+                    *key,
+                    theme::color_to_hex(theme::color_for_key(&resolved, key)),
+                )
+            })
+            .collect();
+        let row_h = custom.row_h.unwrap_or(self.default_row_h).clamp(36.0, 72.0);
+        let font = match resolved.font_family {
+            FontFamily::DejaVu => "dejavu",
+            FontFamily::Archivo => "archivo",
+        };
+        self.editing = None;
+        self.base = base;
+        self.label = custom.label.clone();
+        self.author = custom.author.clone();
+        self.license = custom.license.clone();
+        self.initial_colors = colors.clone();
+        self.colors = colors;
+        self.radius_scale = custom.radius_scale.clamp(0.0, 2.0);
+        self.initial_radius = self.radius_scale;
+        self.row_h = row_h;
+        self.initial_row_h = row_h;
+        self.source_row_h = custom.row_h;
+        self.initial_font = font.to_string();
+        self.font = font.to_string();
+        self.original = Some(custom);
+        self.importing = false;
+        self.import_text.clear();
+        self.error = None;
     }
 
     /// Thème d'aperçu : reprend les champs valides et ignore les autres.
@@ -141,6 +216,10 @@ impl ThemeEditorState {
 
     /// Construit le thème final. Échoue avec un message traduit si le nom est
     /// vide ou si une couleur n'est pas au format `#rrggbb`.
+    ///
+    /// Pour un thème existant ou importé, seules les couleurs d'origine et
+    /// celles réellement modifiées sont enregistrées : la hauteur de ligne et
+    /// la police non touchées gardent aussi leur valeur d'origine.
     pub fn build(&self, existing: &[CustomTheme]) -> Result<CustomTheme, String> {
         let label: String = self
             .label
@@ -151,7 +230,7 @@ impl ThemeEditorState {
         if label.is_empty() {
             return Err(tr("theme.editor.nameRequired").to_string());
         }
-        let mut colors = BTreeMap::new();
+        let mut current: BTreeMap<String, String> = BTreeMap::new();
         for (key, label_key) in COLOR_FIELDS {
             let Some((_, raw)) = self.colors.iter().find(|(name, _)| name == key) else {
                 continue;
@@ -162,24 +241,84 @@ impl ThemeEditorState {
                     &[("name", tr(label_key)), ("value", raw.trim())],
                 ));
             };
-            colors.insert((*key).to_string(), hex);
+            current.insert((*key).to_string(), hex);
+        }
+        let mut colors = BTreeMap::new();
+        match &self.original {
+            Some(original) => {
+                for key in original.colors.keys() {
+                    if let Some(hex) = current.get(key) {
+                        colors.insert(key.clone(), hex.clone());
+                    }
+                }
+                for (key, hex) in &current {
+                    if colors.contains_key(key) {
+                        continue;
+                    }
+                    let initial = self
+                        .initial_colors
+                        .iter()
+                        .find(|(name, _)| *name == key.as_str())
+                        .map(|(_, value)| value.as_str());
+                    if initial != Some(hex.as_str()) {
+                        colors.insert(key.clone(), hex.clone());
+                    }
+                }
+            }
+            None => {
+                for (key, hex) in &current {
+                    colors.insert(key.clone(), hex.clone());
+                }
+            }
+        }
+        if colors.is_empty() {
+            // Filet de sécurité : un thème valide définit au moins une couleur.
+            for (key, hex) in &current {
+                colors.insert(key.clone(), hex.clone());
+            }
         }
         let taken: Vec<String> = existing.iter().map(|theme| theme.id.clone()).collect();
         let id = match &self.editing {
             Some(id) => id.clone(),
             None => unique_custom_theme_id(&label, &taken),
         };
+        let base = self
+            .original
+            .as_ref()
+            .map(|original| original.base.clone())
+            .unwrap_or_else(|| self.base.clone());
+        let row_h = if (self.row_h - self.initial_row_h).abs() < 0.05 {
+            self.source_row_h
+        } else {
+            Some(self.row_h)
+        };
+        let font = if self.font == self.initial_font {
+            self.original
+                .as_ref()
+                .map(|original| original.font.clone())
+                .unwrap_or_else(|| self.font.clone())
+        } else {
+            self.font.clone()
+        };
+        let radius_scale = if (self.radius_scale - self.initial_radius).abs() < 0.001 {
+            self.original
+                .as_ref()
+                .map(|original| original.radius_scale)
+                .unwrap_or(self.radius_scale)
+        } else {
+            self.radius_scale
+        };
         CustomTheme {
             version: CUSTOM_THEME_VERSION,
             id,
             label,
-            base: self.base.clone(),
+            base,
             author: self.author.clone(),
             license: self.license.clone(),
             colors,
-            radius_scale: self.radius_scale,
-            row_h: Some(self.row_h),
-            font: self.font.clone(),
+            radius_scale,
+            row_h,
+            font,
         }
         .sanitized()
     }
@@ -345,15 +484,97 @@ pub fn draw(ui: &mut Ui, app: &mut App, full: Rect) {
         return;
     };
     let theme = ui.theme.clone();
-    let rect = panel_rect(ui, full, 980.0, 660.0);
+    let rect = panel_rect(ui, full, 980.0, 720.0);
+    let inner_x = rect.x + 24.0;
+    let inner_w = (rect.w - 48.0).max(240.0);
+
+    // Panneau d'import : la modale ne montre que le champ JSON et ses boutons.
+    if state.importing {
+        let closed = modal_header(ui, rect, tr("theme.importTitle"));
+        ui.paragraph(
+            tr("theme.importHint"),
+            inner_x,
+            rect.y + 56.0,
+            inner_w,
+            12.5,
+            Weight::Regular,
+            theme.text_dim,
+            18.0,
+            3,
+        );
+        let field_rect = Rect::new(
+            inner_x,
+            rect.y + 92.0,
+            inner_w,
+            (rect.h - 92.0 - 122.0).max(120.0),
+        );
+        let mut import_text = state.import_text.clone();
+        let resp = ui.field_styled(
+            "theme.import.text",
+            field_rect,
+            &mut import_text,
+            tr("theme.importPlaceholder"),
+            FieldStyle {
+                icon: None,
+                mono: true,
+                multiline: true,
+            },
+        );
+        if resp.changed {
+            state.import_text = import_text;
+            state.error = None;
+        }
+        if let Some(error) = &state.error {
+            ui.text_ellipsis(
+                Rect::new(inner_x, rect.bottom() - 84.0, inner_w, 20.0),
+                0.0,
+                error,
+                12.0,
+                Weight::Medium,
+                theme.danger,
+            );
+        }
+        let footer_y = rect.bottom() - 54.0;
+        let cancel_w = (ui.measure(tr("x.cancel"), 13.0, Weight::Medium) + 40.0).max(96.0);
+        let import_w =
+            (ui.measure(tr("theme.importAction"), 13.0, Weight::Medium) + 54.0).max(120.0);
+        let import_rect = Rect::new(rect.right() - 24.0 - import_w, footer_y, import_w, 36.0);
+        let cancel_rect = Rect::new(import_rect.x - 8.0 - cancel_w, footer_y, cancel_w, 36.0);
+        let import_clicked = ui.button(
+            "theme.import.confirm",
+            import_rect,
+            tr("theme.importAction"),
+            ButtonStyle::Primary,
+        );
+        let cancel = ui.button(
+            "theme.import.cancel",
+            cancel_rect,
+            tr("x.cancel"),
+            ButtonStyle::Secondary,
+        );
+        if closed || cancel {
+            state.importing = false;
+            state.import_text.clear();
+            state.error = None;
+        } else if import_clicked {
+            match CustomTheme::from_json(&state.import_text) {
+                Ok(custom) => {
+                    state.load_imported(custom);
+                    app.toast(tr("theme.imported"), false);
+                }
+                Err(error) => state.error = Some(error),
+            }
+        }
+        app.modal = Some(Modal::ThemeEditor(state));
+        return;
+    }
+
     let title = if state.editing.is_some() {
         tr("theme.editor.titleEdit")
     } else {
         tr("theme.editor.titleNew")
     };
     let closed = modal_header(ui, rect, title);
-    let inner_x = rect.x + 24.0;
-    let inner_w = (rect.w - 48.0).max(240.0);
 
     // Aperçu en direct, mis à jour à chaque frappe valide.
     let draft = state.draft_theme();
@@ -408,8 +629,61 @@ pub fn draw(ui: &mut Ui, app: &mut App, full: Rect) {
         },
     );
 
+    // Auteur et licence, facultatifs et affichés dans la galerie.
+    let meta_y = name_y + 36.0;
+    let meta_w = 250.0_f32.min(inner_w * 0.3);
+    ui.text(
+        tr("theme.editor.author"),
+        inner_x,
+        meta_y + 9.0,
+        12.5,
+        Weight::Medium,
+        theme.text_dim,
+    );
+    let mut author = state.author.clone();
+    let author_resp = ui.field_styled(
+        "theme.editor.author",
+        Rect::new(inner_x + 72.0, meta_y, meta_w, 32.0),
+        &mut author,
+        tr("theme.editor.optional"),
+        FieldStyle {
+            icon: None,
+            mono: false,
+            multiline: false,
+        },
+    );
+    if author_resp.changed {
+        state.author = author.chars().take(80).collect();
+        state.error = None;
+    }
+    let license_label_x = inner_x + 72.0 + meta_w + 18.0;
+    ui.text(
+        tr("theme.editor.license"),
+        license_label_x,
+        meta_y + 9.0,
+        12.5,
+        Weight::Medium,
+        theme.text_dim,
+    );
+    let mut license = state.license.clone();
+    let license_resp = ui.field_styled(
+        "theme.editor.license",
+        Rect::new(license_label_x + 72.0, meta_y, meta_w, 32.0),
+        &mut license,
+        tr("theme.editor.optional"),
+        FieldStyle {
+            icon: None,
+            mono: false,
+            multiline: false,
+        },
+    );
+    if license_resp.changed {
+        state.license = license.chars().take(80).collect();
+        state.error = None;
+    }
+
     // Grille des couleurs : trois colonnes.
-    let colors_y = name_y + 32.0 + 10.0;
+    let colors_y = meta_y + 32.0 + 10.0;
     ui.text(
         tr("theme.editor.colors"),
         inner_x,
@@ -595,8 +869,23 @@ pub fn draw(ui: &mut Ui, app: &mut App, full: Rect) {
         tr("x.cancel"),
         ButtonStyle::Secondary,
     );
+    let import_label = tr("theme.importJson");
+    let import_w = (ui.measure(import_label, 13.0, Weight::Medium) + 40.0).max(110.0);
+    let import = ui.button(
+        "theme.editor.import",
+        Rect::new(inner_x, footer_y, import_w, 36.0),
+        import_label,
+        ButtonStyle::Secondary,
+    );
     if closed || cancel {
         app.modal = None;
+        return;
+    }
+    if import {
+        state.importing = true;
+        state.import_text.clear();
+        state.error = None;
+        app.modal = Some(Modal::ThemeEditor(state));
         return;
     }
     if save {
@@ -634,14 +923,21 @@ mod tests {
         }
         // L'aperçu reflète immédiatement la frappe.
         assert_eq!(state.draft_theme().accent, Color::rgb(0xff, 0x88, 0x00));
+        // La hauteur de ligne non touchée ne fige pas la valeur par défaut
+        // dépendante du mode compact.
+        let untouched = state.build(&[]).unwrap();
+        assert_eq!(untouched.row_h, None);
+        // Un curseur déplacé est bien enregistré.
+        state.row_h = 50.0;
         let built = state.build(&[]).unwrap();
         assert_eq!(built.id, "custom:mon-theme");
         assert_eq!(built.label, "Mon thème");
         assert_eq!(built.base, "nord");
         assert_eq!(built.colors["--accent"], "#ff8800");
         assert_eq!(built.radius_scale, 0.5);
-        assert_eq!(built.row_h, Some(44.0));
+        assert_eq!(built.row_h, Some(50.0));
         assert_eq!(built.font, "dejavu");
+        state.row_h = 44.0;
         let theme = Theme::from_custom(&built);
         assert_eq!(theme.accent, Color::rgb(0xff, 0x88, 0x00));
         assert_eq!(theme.font_family, FontFamily::DejaVu);
@@ -685,12 +981,97 @@ mod tests {
         assert_eq!(state.label, "Perso");
         assert_eq!(state.row_h, 50.0);
         state.label = "Perso 2".to_string();
-        let built = state.build(&[custom]).unwrap();
+        let built = state.build(std::slice::from_ref(&custom)).unwrap();
         assert_eq!(built.id, "custom:perso");
         assert_eq!(built.label, "Perso 2");
         assert_eq!(built.colors["--accent"], "#112233");
         // Les métadonnées d'échange survivent à une modification.
         assert_eq!(built.author, "Auteur");
         assert_eq!(built.license, "MIT");
+        assert_eq!(built.row_h, Some(50.0));
+        assert_eq!(built.base, "dracula");
+    }
+
+    #[test]
+    fn l_editeur_ne_fige_pas_les_valeurs_non_modifiees_d_un_theme_personnalise() {
+        // Thème économe : une seule couleur, pas de hauteur de ligne propre.
+        let custom = CustomTheme {
+            id: "custom:sobre".to_string(),
+            label: "Sobre".to_string(),
+            base: "nord".to_string(),
+            colors: [("--accent".to_string(), "#112233".to_string())].into(),
+            ..CustomTheme::default()
+        };
+        let theme = Theme::from_custom(&custom);
+        let mut state = ThemeEditorState::new(&custom.base, &theme, Some(&custom), 44.0);
+        state.label = "Sobre 2".to_string();
+        // Aucune couleur ni hauteur modifiée : le thème garde sa forme.
+        let unchanged = state.build(std::slice::from_ref(&custom)).unwrap();
+        assert_eq!(unchanged.colors.len(), 1);
+        assert_eq!(unchanged.colors["--accent"], "#112233");
+        assert_eq!(unchanged.row_h, None);
+
+        // Une couleur de la base modifiée est ajoutée, les autres restent
+        // implicites.
+        let base_bg = theme::color_to_hex(theme.bg);
+        let new_bg = if base_bg == "#000000" {
+            "#010101"
+        } else {
+            "#000000"
+        };
+        if let Some((_, raw)) = state.colors.iter_mut().find(|(key, _)| *key == "--bg") {
+            *raw = new_bg.to_string();
+        }
+        state.row_h = 60.0;
+        state.author = "Nouvel auteur".to_string();
+        let changed = state.build(std::slice::from_ref(&custom)).unwrap();
+        assert_eq!(changed.colors.len(), 2);
+        assert_eq!(changed.colors["--accent"], "#112233");
+        assert_eq!(changed.colors["--bg"], new_bg);
+        assert_eq!(changed.row_h, Some(60.0));
+        assert_eq!(changed.author, "Nouvel auteur");
+        assert_eq!(changed.base, "nord");
+    }
+
+    #[test]
+    fn l_import_json_charge_un_theme_sans_le_figer() {
+        let imported = CustomTheme {
+            id: "custom:partage".to_string(),
+            label: "Partagé".to_string(),
+            author: "Ami".to_string(),
+            license: "CC0".to_string(),
+            base: "gruvbox_dark".to_string(),
+            colors: [("--accent".to_string(), "#F80".to_string())].into(),
+            row_h: None,
+            ..CustomTheme::default()
+        };
+        let json = imported.clone().sanitized().unwrap().to_json_pretty();
+        let parsed = CustomTheme::from_json(&json).unwrap();
+        let mut state = ThemeEditorState::importing(44.0);
+        assert!(state.importing);
+        state.import_text = json;
+        state.load_imported(parsed);
+        assert!(!state.importing);
+        assert!(state.import_text.is_empty());
+        assert!(state.editing.is_none());
+        assert_eq!(state.label, "Partagé");
+        assert_eq!(state.author, "Ami");
+        assert_eq!(state.license, "CC0");
+        assert_eq!(state.base, "gruvbox_dark");
+        // Le thème importé est enregistré comme un nouveau thème avec un
+        // identifiant libre, en gardant ses couleurs et métadonnées d'origine.
+        let existing = vec![CustomTheme {
+            id: "custom:partage".to_string(),
+            ..CustomTheme::default()
+        }];
+        let built = state.build(&existing).unwrap();
+        assert_eq!(built.id, "custom:partage-2");
+        assert_eq!(built.colors.len(), 1);
+        assert_eq!(built.colors["--accent"], "#ff8800");
+        assert_eq!(built.row_h, None);
+        assert_eq!(built.author, "Ami");
+        assert_eq!(built.license, "CC0");
+        // Un JSON invalide est refusé avec un message.
+        assert!(CustomTheme::from_json("{pas un theme}").is_err());
     }
 }

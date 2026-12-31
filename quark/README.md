@@ -20,14 +20,15 @@ only depends on low-level crates (`wayland-client`, `wayland-protocols`,
 at the repository root and provides parsers, launch planning, stores and
 helpers.
 
-**Version 4.3.1** · **Linux x86_64** · **MIT licence** · **Wayland & X11**
+**Version 4.3.2** · **Linux x86_64** · **MIT licence** · **Wayland & X11**
 
-Version 4.3.1 fixes text input in the search bars and recognises anti-cheat
-runtimes like Heroic: BattlEye and EasyAntiCheat are found in every Steam
-library and in the Heroic and Lutris runtime folders, and game settings show
-two independent checkboxes with the detected path. Version 4.3.0 added the
-theme gallery and visual editor, the merged Storage card and the Epic Games /
-GOG uninstall fix. Version 4.2.0 added Crash Doctor and storage management.
+Version 4.3.2 fixes the data-loss risks of the 4.3.1 audit (concurrent edits
+kept by background jobs, verified copies preserved, archive and crash history
+paths validated) and speeds up the storage, Crash Doctor and theme views.
+Version 4.3.1 fixed search bar input and anti-cheat runtime detection. Version
+4.3.0 added the theme gallery and visual editor, the merged Storage card and
+the Epic Games / GOG uninstall fix. Version 4.2.0 added Crash Doctor and
+storage management.
 
 Version 4.0.0 is the main and only version: it replaces the former Tauri
 application. See the root [README](../README.md) for the screenshots gallery,
@@ -57,8 +58,8 @@ cargo build --release --locked
 | `quark --tray` | Start in the notification area (used by the autostart entry); the window stays hidden while a tray host is available, otherwise it opens normally. |
 | `quark --wayland`, `--x11` | Force the Wayland or X11 window backend. By default Quark uses Wayland when `WAYLAND_DISPLAY` is set, then falls back to X11 when `DISPLAY` is set. |
 | `quark --render <view> <png> [--width W] [--height H]` | Render a view offscreen to a PNG without a display server (default 1440×900). |
-| `quark --bench <scenario>` | Measure frame draw and pixel conversion times plus RSS on the demo library, without a display server. Scenarios: `home`, `store`, `recomp` (420 entries), `library`, `detail`, `mygames`, `customize`, `edit-graphics`, `scroll-home`, `scroll-store`, `scroll-recomp`, `realistic` (420 games with unique covers and icons, full tour with per-stage RSS), `microfill`. |
-| `quark --version`, `--help` | Print `Quark 4.3.1` or the usage. |
+| `quark --bench <scenario>` | Measure frame draw and pixel conversion times plus RSS on the demo library, without a display server. Scenarios: `home`, `store`, `recomp` (420 entries), `library`, `detail`, `mygames`, `customize`, `edit-graphics`, `scroll-home`, `scroll-store`, `scroll-recomp`, `storage` (650 games), `scroll-storage`, `crash`, `scroll-crash`, `themes`, `realistic` (420 games with unique covers and icons, full tour with per-stage RSS), `microfill`. |
+| `quark --version`, `--help` | Print `Quark 4.3.2` or the usage. |
 
 Environment: `QUARK_DEMO_LANG` (`fr`, `en`, `es`, `de`, `pt`, `ru`),
 `QUARK_DEMO_THEME` (theme name, for example `dracula`), `QUARK_DEMO_ART` (folder
@@ -84,7 +85,7 @@ with Steam artwork for the demo), `QUARK_BACKEND` (`wayland` or `x11`),
 | **Launch** | Native or Proton modes with global default and per-game override, Wine prefixes, GameMode, MangoHud per-game options, gamescope, Wine sync backend, umu-launcher and GAMEID, arguments, wrapper, pre-launch script, environment variables and DLL overrides, installations switching, executable and prefix pickers. |
 | **Interface** | Custom-drawn window with client-side decorations, draggable top bar, resize (minimum 1024x680), minimize/maximize/close, Wayland backend with automatic X11 fallback and fractional/integer scaling, single instance (`~/.config/quark/quark.sock`), `Ctrl+K` command palette, keyboard shortcuts (arrows, Enter, Escape, Ctrl+1..6, Ctrl+F, Ctrl+N, F5, configurable screenshot key), full text editing with native Ctrl+C/X/V clipboard on Wayland and X11 (large X11 transfers use ICCCM INCR up to 4 MiB), inline underlined IME pre-edit on Wayland, `Ctrl+A`, word-wise deletion and selection, Tab/Shift+Tab focus traversal with a visible focus ring in views, modals and settings, native file dialogs (KDE `kdialog`, `zenity`, built-in picker), drag & drop of files (image → artwork of the open game; executable → Add form prefilled), mouse navigation, gamepad navigation (joystick `/dev/input/js*` and evdev `/dev/input/event*`), Deck mode, Big Picture view with on-screen keyboard, toasts, demo mode. |
 | **Themes and CSS** | Gallery of 13 built-in themes with real previews, custom themes (up to 64, stored in `settings.custom_themes`) and extension themes, plus a visual editor: live preview, 17 colours, corner radius, library row height, Archivo or DejaVu Sans font and WCAG contrast check. Custom CSS variables remain supported in `:root`/`html`/`body`: hex colours (`--bg`, `--panel`, `--surface`, `--surface-hover`, `--border`/`--line`, `--row-selected`, `--text`, `--text-dim`, `--text-faint`, `--accent`, `--accent-hover`, `--accent-pressed`, `--danger`, `--header`, `--input`), `--success`, `--warning`, corner radii (`--radius-sm`, `--radius-md`, `--radius-lg`, `--radius`, scaled from 8/12/16 px, 0.25× to 2×), library row height (`--row-h`, 36–72 px) and UI font (`--font-ui: Archivo` or `DejaVu Sans`). Other CSS is stored and ignored: there is no web engine. |
-| **Rendering** | Software renderer with AVX2/SWAR fast paths, cached display-size artwork layers and spinner sprites, signed-distance lines and rings, glyph coverage tables; lazy font loading, image cache caps (900 px source, 6 MiB decoded, 10 MiB rendered layers) with shrink on idle or high RSS. |
+| **Rendering** | Software renderer with AVX2/SWAR fast paths, cached display-size artwork layers and spinner sprites, signed-distance lines and rings, glyph coverage tables; lazy font loading, image cache caps (900 px source, 4 MiB decoded, 6 MiB rendered layers on 1080p, ×1.25 on 1440p and ×1.6 on 4K) with shrink on idle or high RSS. |
 | **Privacy** | Credentials stay local, no telemetry. |
 
 The configuration file format and data locations are unchanged:
@@ -142,8 +143,14 @@ build, shared VM:
   43.5–44.0 MB (peak 62.3–64.7 MB).
 - `--bench realistic` (420 games, unique covers and icons, full tour): about
   48 MB RSS after 24 frames, peak around 62–65 MB, draw median around 2.5 ms.
+- Release 4.3.2 on the shared VM (best of three runs): `realistic` 2.8–3.0 ms
+  mean draw, p95 2.9–3.9 ms, 55–60 MB peak RSS; `customize` 6.4–8.5 ms;
+  `storage` (650 games) 1.9–2.2 ms and 26 MB; `crash` 1.9–2.3 ms and 35 MB;
+  `themes` 3.0–3.2 ms and 35 MB. The CI budget checks mean and p95 draw, pixel
+  conversion and peak RSS for 11 scenarios, best of three runs, with thresholds
+  calibrated on the shared VM.
 - Idle views with the audit profile: My games about 39 MB RSS, Library about
-  38 MB, Home about 46 MB; the old Tauri app measured 405–450 MB.
+  40 MB, Home about 46 MB; the old Tauri app measured 405–450 MB.
 - Trailer pipeline (GStreamer alone, real Steam HLS trailer): 1080p decoded
   for a 768×432 player cost 89–90 MB RSS and 73–117 % CPU; 720p 89–90 MB and
   73–87 %; 360p 66–67 MB and 35–39 %. The HLS demuxer now receives 360p below
@@ -152,8 +159,10 @@ build, shared VM:
   HLS playback was verified against a Steam trailer with a live switch from
   2.6 Mbit/s to 1 Mbit/s.
 
-The image cache is capped at 6 MiB decoded and 10 MiB rendered layers, with
-shrink on idle or RSS above 80 MB; fonts load lazily.
+The image cache is capped at 4 MiB decoded and 6 MiB rendered layers on a
+1080p screen (×1.25 on 1440p, ×1.6 on 4K), with source images at most 900 px
+(1080p), 990 px (1440p) or 1125 px (4K); it shrinks on idle or RSS above
+80 MB, and fonts load lazily.
 
 ## Quality
 
@@ -163,7 +172,7 @@ shrink on idle or RSS above 80 MB; fonts load lazily.
   `./tools/ci-rust-checks.sh` runs these checks for the core crate and `quark`;
   `./tools/check-version.sh`, `./tools/check-flatpak.sh` and
   `./tools/perf-budget.sh` cover packaging metadata and the performance budget.
-- **Tests**: 233 native tests cover rendering primitives, layout and text,
+- **Tests**: 274 native tests cover rendering primitives, layout and text,
   text-field editing (word deletion, selection, replacement, clipboard
   requests, Tab traversal, IME pre-edit), theme CSS colour and non-colour
   variables, launch profiles, transfers modal, widget toolkit, locale
@@ -172,7 +181,7 @@ shrink on idle or RSS above 80 MB; fonts load lazily.
   icon, evdev decoding, HLS quality selection, Wayland fractional scaling and
   physical sizes, clipboard MIME preference, X11/Wayland DnD URI lists and
   autostart migration. One network test of real HLS playback is `#[ignore]`.
-  The core crate keeps its own test suite (780 tests, including Crash Doctor
+  The core crate keeps its own test suite (823 tests, including Crash Doctor
   recipes, fixes and history, and storage scan, move, archive, compression and
   alerts).
 - **Dependencies**: low-level crates only (`wayland-client`, `wayland-protocols`,

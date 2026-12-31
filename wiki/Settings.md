@@ -29,7 +29,7 @@ automatically; there is no **Apply** button.
   hex colours (`--bg`, `--panel`, `--surface`, `--surface-hover`,
   `--border`/`--line`, `--row-selected`, `--text`, `--text-dim`,
   `--text-faint`, `--accent`, `--accent-hover`, `--accent-pressed`, `--danger`,
-  `--header`, `--input`), corner radii (`--radius-sm`, `--radius-md`,
+  `--header`, `--input`, `--success`, `--warning`), corner radii (`--radius-sm`, `--radius-md`,
   `--radius-lg`, `--radius` in px, relative to 8/12/16 px), library row height
   (`--row-h`, 36–72 px) and UI font (`--font-ui: Archivo` or `DejaVu Sans`).
   Other CSS is stored but ignored: Quark has no web engine.

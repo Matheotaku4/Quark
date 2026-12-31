@@ -15,7 +15,20 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  guard:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - name: Dispatch manuel depuis main uniquement
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" && "$GITHUB_REF" != "refs/heads/main" ]]; then
+            echo "::error::Le lancement manuel de la release n'est autorisé que depuis main (réf reçue : $GITHUB_REF)."
+            exit 1
+          fi
+          echo "Source de la release : $GITHUB_EVENT_NAME sur $GITHUB_REF"
+
   test:
+    needs: guard
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     steps:
@@ -36,6 +49,15 @@ jobs:
 
       - name: Versions alignées
         run: ./tools/check-version.sh
+
+      - name: Tag aligné sur la version Cargo
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          if [[ "$GITHUB_REF_TYPE" == "tag" && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::Le tag $GITHUB_REF_NAME ne correspond pas à la version Cargo ($version) : publishing interrompu."
+            exit 1
+          fi
+          echo "Version Cargo $version alignée avec $GITHUB_REF_NAME"
 
       - name: Recette Flatpak
         run: ./tools/check-flatpak.sh
@@ -122,6 +144,8 @@ jobs:
           Architecture: $(dpkg --print-architecture)
           Installed-Size: $(du -sk "$deb/usr" | cut -f1)
           Depends: libc6 (>= 2.34), libgcc-s1
+          Recommends: libxkbcommon0, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-libav, wl-clipboard, xclip, wine, gamemode, mangohud, pulseaudio-utils
+          Suggests: winetricks, umu-launcher, ludusavi, gamescope, kdialog, zenity, btrfs-progs
           Maintainer: Matheotaku4 <matheobeucler1@gmail.com>
           Homepage: https://github.com/Matheotaku4/Quark
           Description: Lightweight game launcher for Linux
@@ -167,7 +191,7 @@ jobs:
           set -euo pipefail
           version="${{ steps.version.outputs.value }}"
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-          flatpak install --user --noninteractive -y flathub org.gnome.Platform//50 org.gnome.Sdk//50
+          flatpak install --user --noninteractive -y flathub org.gnome.Platform//51 org.gnome.Sdk//51
           cp quark/target/release/quark flatpak/quark
           cp assets/quark.png flatpak/io.github.matheotaku4.quark.png
           flatpak-builder --user --disable-rofiles-fuse --force-clean \

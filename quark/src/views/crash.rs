@@ -158,6 +158,9 @@ fn panel_height(ui: &Ui, app: &App, w: f32, modal: bool) -> f32 {
         return h + 40.0;
     }
     h += 44.0; // en-tête du jeu + bouton Analyser
+    if app.crash_loading || app.crash_analyzing {
+        h += 24.0;
+    }
     h += crashes_height(state);
     h += diagnosis_height(ui, state, w);
     if state.busy.is_some() {
@@ -287,11 +290,23 @@ fn render(
         Rect::new(inner_x + inner_w - bw, ry, bw, 32.0),
         analyze_label,
         ButtonStyle::Secondary,
-        state.busy.is_none(),
+        state.busy.is_none() && !app.crash_loading && !app.crash_analyzing,
     ) {
         actions.push(Action::Analyze);
     }
     ry += 44.0;
+    if app.crash_loading || app.crash_analyzing {
+        ui.spinner(Rect::new(inner_x, ry + 2.0, 16.0, 16.0), theme.accent);
+        ui.text(
+            tr("settings.calculating"),
+            inner_x + 24.0,
+            ry,
+            12.0,
+            Weight::Medium,
+            theme.text_dim,
+        );
+        ry += 24.0;
+    }
 
     // Historique des crashs du jeu : chaque ligne sélectionne le diagnostic.
     ui.text(
@@ -482,7 +497,7 @@ fn render(
         } else {
             for (index, proposal) in state.proposals.iter().enumerate() {
                 let label = fix_action_label(&proposal.action);
-                let busy = state.busy.is_some();
+                let busy = state.busy.is_some() || app.crash_loading || app.crash_analyzing;
                 ui.text_ellipsis(
                     Rect::new(inner_x, ry, inner_w - 150.0, 22.0),
                     0.0,
@@ -578,7 +593,7 @@ fn render(
                     Rect::new(inner_x + inner_w - bw, ry + 2.0, bw, 30.0),
                     undo_label,
                     ButtonStyle::Secondary,
-                    state.busy.is_none(),
+                    state.busy.is_none() && !app.crash_loading && !app.crash_analyzing,
                 ) {
                     actions.push(Action::Undo(fix.id.clone()));
                 }

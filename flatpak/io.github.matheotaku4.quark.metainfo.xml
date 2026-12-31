@@ -52,27 +52,44 @@
   </branding>
   <screenshots>
     <screenshot type="default">
-      <image type="source">https://raw.githubusercontent.com/Matheotaku4/Quark/89a08327a015db4c52f90a838419eba01486b958/assets/screenshots/en/home.png</image>
+      <image type="source">https://raw.githubusercontent.com/Matheotaku4/Quark/v4.3.2/assets/screenshots/en/home.png</image>
       <caption>Home screen with recently played games</caption>
     </screenshot>
     <screenshot>
-      <image type="source">https://raw.githubusercontent.com/Matheotaku4/Quark/89a08327a015db4c52f90a838419eba01486b958/assets/screenshots/en/bigpicture.png</image>
+      <image type="source">https://raw.githubusercontent.com/Matheotaku4/Quark/v4.3.2/assets/screenshots/en/bigpicture.png</image>
       <caption>Big Picture mode with gamepad navigation</caption>
     </screenshot>
     <screenshot>
-      <image type="source">https://raw.githubusercontent.com/Matheotaku4/Quark/89a08327a015db4c52f90a838419eba01486b958/assets/screenshots/en/store.png</image>
+      <image type="source">https://raw.githubusercontent.com/Matheotaku4/Quark/v4.3.2/assets/screenshots/en/store.png</image>
       <caption>Steam store browser</caption>
     </screenshot>
     <screenshot>
-      <image type="source">https://raw.githubusercontent.com/Matheotaku4/Quark/89a08327a015db4c52f90a838419eba01486b958/assets/screenshots/en/settings-appearance.png</image>
-      <caption>Themes and appearance settings</caption>
+      <image type="source">https://raw.githubusercontent.com/Matheotaku4/Quark/v4.3.2/assets/screenshots/en/settings.png</image>
+      <caption>Settings with language, start page and display options</caption>
     </screenshot>
     <screenshot>
-      <image type="source">https://raw.githubusercontent.com/Matheotaku4/Quark/89a08327a015db4c52f90a838419eba01486b958/assets/screenshots/en/settings-defaults.png</image>
-      <caption>Default launch and configuration options</caption>
+      <image type="source">https://raw.githubusercontent.com/Matheotaku4/Quark/v4.3.2/assets/screenshots/en/settings-themes.png</image>
+      <caption>Theme gallery with real previews and custom themes</caption>
+    </screenshot>
+    <screenshot>
+      <image type="source">https://raw.githubusercontent.com/Matheotaku4/Quark/v4.3.2/assets/screenshots/en/settings-crash.png</image>
+      <caption>Crash Doctor with crash history and confirmed fixes</caption>
     </screenshot>
   </screenshots>
   <releases>
+    <release version="4.3.2" date="2026-12-31">
+      <url type="details">https://github.com/Matheotaku4/Quark/releases/tag/v4.3.2</url>
+      <description>
+        <p>Quark 4.3.2 fixes the data-loss risks of the 4.3.1 audit and makes the storage, Crash Doctor and theme views faster.</p>
+        <ul>
+          <li>Storage and Crash Doctor: background jobs apply their result to the current game instead of replacing the library; verified copies stay after a partial removal; archive and crash history paths are validated.</li>
+          <li>Crash Doctor: high-confidence recipes need an error context, the last matching line wins, and histories and log analysis load in background jobs.</li>
+          <li>Stores and input: partial Epic syncs keep entries, Epic and GOG uninstalls use canonical paths, X11 INCR clipboard transfers and Wayland IME deletion are fixed.</li>
+          <li>Themes and i18n: custom themes travel in the portable profile, JSON import and JSON/CSS export are in the gallery, 365 dead keys removed from the six catalogs.</li>
+          <li>Performance: virtualised storage list, memoised storage scan, bounded image decoding, shared active theme and a tighter performance budget covering 11 scenarios.</li>
+        </ul>
+      </description>
+    </release>
     <release version="4.3.1" date="2026-12-30">
       <url type="details">https://github.com/Matheotaku4/Quark/releases/tag/v4.3.1</url>
       <description>

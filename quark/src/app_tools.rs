@@ -982,16 +982,89 @@ impl App {
                     }
                 }
             }
-            MaintenanceEvent::StorageReport(report) => {
+            MaintenanceEvent::StorageReport { generation, report } => {
+                // Rapport périmé (une demande plus récente est en cours) : ignoré.
+                if generation != self.storage_scan_gen {
+                    return;
+                }
                 self.storage_loading = false;
                 self.storage_error = None;
                 self.storage = Some(report);
+                self.storage_revision = self.storage_revision.wrapping_add(1);
+                if self.storage_rescan_queued {
+                    self.storage_rescan_queued = false;
+                    self.start_storage_scan();
+                }
             }
-            MaintenanceEvent::StorageMoveDone { game_id: _, result } => {
+            MaintenanceEvent::CrashKnownGames { generation, games } => {
+                if generation != self.crash_known_gen {
+                    return;
+                }
+                self.crash_known_loading = false;
+                self.crash_state.known_games = games;
+                // Le panneau Crash ouvert profite tout de suite de la liste.
+                self.crash_ensure();
+            }
+            MaintenanceEvent::CrashHistoryLoaded {
+                generation,
+                game_id,
+                selected,
+                history,
+                diagnosis,
+                proposals,
+            } => {
+                if generation != self.crash_load_seq {
+                    return;
+                }
+                self.apply_crash_loaded(&game_id, selected, history, diagnosis, proposals);
+            }
+            MaintenanceEvent::CrashAnalyzed {
+                generation,
+                game_id,
+                result,
+            } => {
+                if generation != self.crash_analyze_seq {
+                    return;
+                }
+                self.crash_analyzing = false;
+                let current = self.crash_state.game_id.as_deref() == Some(game_id.as_str());
+                match result {
+                    Ok(record_id) => {
+                        self.crash_refresh_games();
+                        if current {
+                            self.crash_state.selected_crash = None;
+                            self.crash_state.error = None;
+                            self.crash_apply_state_for(&game_id, Some(&record_id));
+                            self.toast(tr("crash.analyzed"), false);
+                        }
+                    }
+                    Err(error) => {
+                        if current {
+                            self.crash_state.error = Some(error);
+                        }
+                    }
+                }
+            }
+            MaintenanceEvent::CrashSessionRecorded { game_id, record } => {
+                let watching = self.crash_state.game_id.as_deref() == Some(game_id.as_str());
+                if let Some(record) = record {
+                    self.crash_refresh_games();
+                    self.crash_state.selected_crash = None;
+                    self.crash_apply_state_for(&game_id, Some(&record.id));
+                    if record.opens_automatically() && self.modal.is_none() {
+                        self.modal = Some(Modal::CrashDoctor);
+                    }
+                } else if watching {
+                    let selected = self.crash_state.selected_crash.clone();
+                    self.crash_refresh_games();
+                    self.crash_apply_state_for(&game_id, selected.as_deref());
+                }
+            }
+            MaintenanceEvent::StorageMoveDone { game_id, result } => {
                 self.storage_busy = None;
                 match result {
-                    Ok((library, report)) => {
-                        self.library = library;
+                    Ok(report) => {
+                        quark::storage::apply_move(&mut self.library, &game_id, &report);
                         self.mark_dirty();
                         self.save_background();
                         self.toast(tf("storage.done.move", &[("name", &report.name)]), false);
@@ -1002,11 +1075,15 @@ impl App {
                 }
                 self.rescan_disk();
             }
-            MaintenanceEvent::StorageUninstallDone { game_id: _, result } => {
+            MaintenanceEvent::StorageUninstallDone { game_id, result } => {
                 self.storage_busy = None;
                 match result {
-                    Ok((library, report)) => {
-                        self.library = library;
+                    Ok(report) => {
+                        quark::storage::mark_uninstalled_under(
+                            &mut self.library,
+                            &game_id,
+                            &report.path,
+                        );
                         self.mark_dirty();
                         self.save_background();
                         let size = quark::disk::format_bytes(report.bytes);
@@ -1024,11 +1101,15 @@ impl App {
                 }
                 self.rescan_disk();
             }
-            MaintenanceEvent::StorageArchiveDone { game_id: _, result } => {
+            MaintenanceEvent::StorageArchiveDone { game_id, result } => {
                 self.storage_busy = None;
                 match result {
-                    Ok((library, record)) => {
-                        self.library = library;
+                    Ok(record) => {
+                        quark::storage::mark_uninstalled_under(
+                            &mut self.library,
+                            &game_id,
+                            std::path::Path::new(&record.original_dir),
+                        );
                         self.mark_dirty();
                         self.save_background();
                         let size = quark::disk::format_bytes(record.bytes);
@@ -1052,11 +1133,19 @@ impl App {
             } => {
                 self.storage_busy = None;
                 match result {
-                    Ok((library, record)) => {
-                        self.library = library;
+                    Ok(outcome) => {
+                        let record = &outcome.record;
+                        quark::storage::mark_installed_under(
+                            &mut self.library,
+                            &record.game_id,
+                            std::path::Path::new(&record.original_dir),
+                        );
                         self.mark_dirty();
                         self.save_background();
                         self.toast(tf("storage.done.restore", &[("name", &record.name)]), false);
+                        if let Some(warning) = outcome.warning {
+                            self.toast(warning, true);
+                        }
                     }
                     Err(error) => {
                         self.toast(format!("{} : {error}", tr("toast.error")), true);
@@ -1100,8 +1189,13 @@ impl App {
             MaintenanceEvent::CrashFixDone { game_id, result } => {
                 self.crash_state.busy = None;
                 match result {
-                    Ok((library, record)) => {
-                        self.library = library;
+                    Ok((updated, record)) => {
+                        quark::crash::merge_fix_result(
+                            &mut self.library,
+                            &game_id,
+                            &updated,
+                            &record,
+                        );
                         self.mark_dirty();
                         self.save_background();
                         if self.crash_state.game_id.as_deref() == Some(game_id.as_str()) {
@@ -1121,8 +1215,13 @@ impl App {
             MaintenanceEvent::CrashUndoDone { game_id, result } => {
                 self.crash_state.busy = None;
                 match result {
-                    Ok((library, record)) => {
-                        self.library = library;
+                    Ok((updated, record)) => {
+                        quark::crash::merge_fix_result(
+                            &mut self.library,
+                            &game_id,
+                            &updated,
+                            &record,
+                        );
                         self.mark_dirty();
                         self.save_background();
                         if self.crash_state.game_id.as_deref() == Some(game_id.as_str()) {

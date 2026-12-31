@@ -116,25 +116,40 @@ fn is_anticheat_name(name: &str) -> bool {
     anticheat_family(name).is_some()
 }
 
+/// Rang de priorité d'un runtime anti-triche, indépendant du nom et donc du
+/// tri alphabétique : les dossiers Steam (`steamapps`, `compatibilitytools.d`)
+/// passent avant ceux de Heroic et Lutris. À rang égal, l'ordre de détection
+/// départage (racines Steam puis bibliothèques secondaires).
+fn anticheat_source_rank(runtime: &ProtonRuntime) -> u8 {
+    let dir = runtime.dir();
+    let path = dir.to_string_lossy().to_lowercase();
+    if path.contains("steamapps") || path.contains("compatibilitytools") {
+        0
+    } else {
+        1
+    }
+}
+
 /// Runtime anti-triche correspondant à un motif (`battleye`, `easyanticheat`,
-/// `eac_runt`…), quels que soient les alias du nom du dossier.
+/// `eac_runt`…), quels que soient les alias du nom du dossier. Le runtime de
+/// plus haute priorité (Steam avant Heroic/Lutris) l'emporte, quel que soit
+/// l'ordre de la liste fournie.
 pub fn anticheat_runtime<'a>(
     runtimes: &'a [ProtonRuntime],
     keyword: &str,
 ) -> Option<&'a ProtonRuntime> {
     let family = anticheat_family(keyword);
-    runtimes.iter().find(|runtime| {
-        if runtime.kind != RuntimeKind::AntiCheat {
-            return false;
-        }
-        match family {
+    runtimes
+        .iter()
+        .filter(|runtime| runtime.kind == RuntimeKind::AntiCheat)
+        .filter(|runtime| match family {
             Some(wanted) => anticheat_family(&runtime.name) == Some(wanted),
             None => runtime
                 .name
                 .to_lowercase()
                 .contains(&keyword.to_lowercase()),
-        }
-    })
+        })
+        .min_by_key(|runtime| anticheat_source_rank(runtime))
 }
 
 /// Résumé lisible des runtimes anti-triche détectés (chemins compris), pour
@@ -153,45 +168,121 @@ pub fn anticheat_summary(runtimes: &[ProtonRuntime]) -> String {
 }
 
 /// Dossiers où Heroic et Lutris rangent leurs runtimes anti-triche téléchargés.
-fn extra_anticheat_roots() -> Vec<PathBuf> {
-    let home = crate::config::home_dir();
-    let mut roots = Vec::new();
-    if let Ok(config) = std::env::var("XDG_CONFIG_HOME")
-        && !config.trim().is_empty()
-    {
-        roots.push(PathBuf::from(config).join("heroic/tools/runtimes"));
+/// Seuls les chemins XDG absolus sont retenus : un `XDG_CONFIG_HOME` ou
+/// `XDG_DATA_HOME` relatif désignerait un dossier dépendant du répertoire
+/// courant et est ignoré, comme le veut la spécification XDG.
+fn extra_anticheat_roots_from(
+    home: &Path,
+    xdg_config: Option<&str>,
+    xdg_data: Option<&str>,
+) -> Vec<PathBuf> {
+    let mut roots: Vec<PathBuf> = Vec::new();
+    let mut push = |path: PathBuf| {
+        if !roots.contains(&path) {
+            roots.push(path);
+        }
+    };
+    if let Some(raw) = xdg_config.map(str::trim).filter(|value| !value.is_empty()) {
+        let base = PathBuf::from(raw);
+        if base.is_absolute() {
+            push(base.join("heroic/tools/runtimes"));
+        }
     }
-    if let Ok(data) = std::env::var("XDG_DATA_HOME")
-        && !data.trim().is_empty()
-    {
-        roots.push(PathBuf::from(data).join("lutris/runtime"));
+    if let Some(raw) = xdg_data.map(str::trim).filter(|value| !value.is_empty()) {
+        let base = PathBuf::from(raw);
+        if base.is_absolute() {
+            push(base.join("lutris/runtime"));
+        }
     }
-    roots.extend([
+    for path in [
         home.join(".config/heroic/tools/runtimes"),
         home.join(".var/app/com.heroicgameslauncher.hgl/config/heroic/tools/runtimes"),
         home.join("snap/heroic-games-launcher/current/.config/heroic/tools/runtimes"),
         home.join(".local/share/lutris/runtime"),
         home.join(".var/app/net.lutris.Lutris/data/lutris/runtime"),
-    ]);
+    ] {
+        push(path);
+    }
     roots
+}
+
+fn extra_anticheat_roots() -> Vec<PathBuf> {
+    let config = std::env::var("XDG_CONFIG_HOME").ok();
+    let data = std::env::var("XDG_DATA_HOME").ok();
+    extra_anticheat_roots_from(
+        &crate::config::home_dir(),
+        config.as_deref(),
+        data.as_deref(),
+    )
+}
+
+/// Sous-dossiers d'un dossier, triés par nom (casse ignorée) pour que la
+/// détection ne dépende pas de l'ordre de `read_dir`.
+fn sorted_subdirs(base: &Path) -> Vec<(String, PathBuf)> {
+    let Ok(entries) = std::fs::read_dir(base) else {
+        return Vec::new();
+    };
+    let mut out: Vec<(String, PathBuf)> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let dir = entry.path();
+            if !dir.is_dir() {
+                return None;
+            }
+            Some((entry.file_name().to_string_lossy().to_string(), dir))
+        })
+        .collect();
+    out.sort_by(|a, b| {
+        a.0.to_lowercase()
+            .cmp(&b.0.to_lowercase())
+            .then_with(|| a.0.cmp(&b.0))
+    });
+    out
+}
+
+/// Vrai si le dossier contient de quoi reconnaître un runtime : script
+/// `proton`, fichier `version`, ou contenu anti-triche connu (BattlEye,
+/// EasyAntiCheat, lanceur). Un dossier vide ou sans rapport est ignoré.
+fn has_runtime_content(dir: &Path) -> bool {
+    if dir.join("proton").is_file() {
+        return true;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_lowercase();
+        let norm: String = name.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+        if norm.is_empty() {
+            continue;
+        }
+        let path = entry.path();
+        if path.is_file() {
+            if norm == "version" || norm == "compatibilitytoolvdf" {
+                return true;
+            }
+            if norm.contains("beservice") || norm.contains("eaclauncher") {
+                return true;
+            }
+        }
+        if norm.contains("battleye")
+            || norm.contains("battleeye")
+            || norm.contains("easyanticheat")
+            || norm == "eac"
+            || norm.contains("eacruntime")
+        {
+            return true;
+        }
+    }
+    false
 }
 
 /// Runtimes anti-triche rangés directement dans `base` (dossiers Heroic,
 /// Lutris ou `steamapps/common` d'une bibliothèque Steam).
 fn detect_anticheat_dir(base: &Path, root: &Path) -> Vec<ProtonRuntime> {
     let mut out: Vec<ProtonRuntime> = Vec::new();
-    let Ok(entries) = std::fs::read_dir(base) else {
-        return out;
-    };
-    for entry in entries.flatten() {
-        let dir = entry.path();
-        if !dir.is_dir() {
-            continue;
-        }
-        let Some(name) = dir.file_name().map(|n| n.to_string_lossy().to_string()) else {
-            continue;
-        };
-        if !is_anticheat_name(&name) {
+    for (name, dir) in sorted_subdirs(base) {
+        if !is_anticheat_name(&name) || !has_runtime_content(&dir) {
             continue;
         }
         out.push(runtime_from_dir(&dir, name, root, RuntimeKind::AntiCheat));
@@ -248,13 +339,28 @@ fn append_anticheat_runtimes(
     }
 }
 
+/// Taille maximale lue dans le fichier `version` d'un runtime : un fichier
+/// anormal ne doit pas être chargé en entier.
+const MAX_VERSION_FILE_BYTES: u64 = 128;
+
+fn read_version_file(dir: &Path) -> Option<String> {
+    use std::io::Read as _;
+    let file = std::fs::File::open(dir.join("version")).ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    let mut limited = file.take(MAX_VERSION_FILE_BYTES);
+    limited.read_to_end(&mut bytes).ok()?;
+    let text = String::from_utf8_lossy(&bytes);
+    let trimmed = text.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
+}
+
 fn runtime_from_dir(dir: &Path, name: String, root: &Path, kind: RuntimeKind) -> ProtonRuntime {
     let script = dir.join("proton");
     let has_proton_script = script.is_file();
-    let version = std::fs::read_to_string(dir.join("version"))
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
+    let version = read_version_file(dir);
     ProtonRuntime {
         key: name.clone(),
         name,
@@ -281,27 +387,19 @@ pub fn detect_in(root: &Path) -> Vec<ProtonRuntime> {
         root.join("compatibilitytools.d"),
         root.join("steamapps/common"),
     ] {
-        let Ok(entries) = std::fs::read_dir(&base) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let dir = entry.path();
-            if !dir.is_dir() {
-                continue;
-            }
-            let Some(name) = dir.file_name().map(|n| n.to_string_lossy().to_string()) else {
-                continue;
-            };
+        for (name, dir) in sorted_subdirs(&base) {
             let lower = name.to_lowercase();
             let anticheat = is_anticheat_name(&lower);
             // Un Proton expose un script `proton` ; un runtime anti-triche est
             // reconnu à son nom, même sans script (c'est le cas des dossiers
-            // « BattlEye_Runtime » / « EasyAntiCheat_Runtime » de Steam).
+            // « BattlEye_Runtime » / « EasyAntiCheat_Runtime » de Steam), mais
+            // son dossier doit contenir un fichier reconnaissable.
             let has_proton_script = dir.join("proton").is_file();
-            if !has_proton_script && !anticheat {
-                continue;
-            }
-            if !lower.contains("proton") && !anticheat {
+            if anticheat {
+                if !has_runtime_content(&dir) {
+                    continue;
+                }
+            } else if !has_proton_script || !lower.contains("proton") {
                 continue;
             }
             let kind = if anticheat {
@@ -313,6 +411,24 @@ pub fn detect_in(root: &Path) -> Vec<ProtonRuntime> {
         }
     }
     out
+}
+
+/// Classe les runtimes : les Proton par nom, puis les anti-triche dans leur
+/// ordre de détection (Steam, bibliothèques secondaires, Heroic/Lutris). Le tri
+/// alphabétique ne s'applique jamais aux anti-triche.
+fn sort_runtimes(runtimes: &mut Vec<ProtonRuntime>) {
+    let mut protons: Vec<ProtonRuntime> = Vec::new();
+    let mut anticheat: Vec<ProtonRuntime> = Vec::new();
+    for runtime in runtimes.drain(..) {
+        if runtime.kind == RuntimeKind::Proton {
+            protons.push(runtime);
+        } else {
+            anticheat.push(runtime);
+        }
+    }
+    protons.sort_by_key(|r| r.name.to_lowercase());
+    runtimes.extend(protons);
+    runtimes.extend(anticheat);
 }
 
 /// Liste les runtimes de toutes les installations Steam détectées.
@@ -339,7 +455,7 @@ pub fn detect_runtimes() -> Vec<ProtonRuntime> {
     let extra = extra_anticheat_roots();
     append_anticheat_runtimes(&mut out, &roots, &libraries, &extra);
 
-    out.sort_by_key(|r| (r.kind == RuntimeKind::AntiCheat, r.name.to_lowercase()));
+    sort_runtimes(&mut out);
     out
 }
 
@@ -1906,6 +2022,23 @@ mod tests {
         std::fs::write(dir.join("version"), "9.0\n").unwrap();
     }
 
+    /// Dossier anti-triche minimal mais reconnu : un sous-dossier de la
+    /// famille et son lanceur, sans script `proton`.
+    fn faux_anticheat(dir: &Path) {
+        let lower = dir
+            .file_name()
+            .map(|name| name.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
+        std::fs::create_dir_all(dir).unwrap();
+        let marker = if lower.contains("battle") {
+            dir.join("BattlEye")
+        } else {
+            dir.join("EasyAntiCheat")
+        };
+        std::fs::create_dir_all(&marker).unwrap();
+        std::fs::write(marker.join("Launcher.exe"), b"MZ").unwrap();
+    }
+
     #[test]
     fn detecte_les_runtimes_anti_triche() {
         let root = std::env::temp_dir().join(format!("quark-runtimes-{}", std::process::id()));
@@ -2092,10 +2225,10 @@ mod tests {
         let steam = base.join("steam");
         let secondary = base.join("second-library");
         let heroic = base.join("heroic-runtimes");
-        std::fs::create_dir_all(steam.join("steamapps/common/BattlEye_Runtime")).unwrap();
-        std::fs::create_dir_all(secondary.join("steamapps/common/EasyAntiCheat_Runtime")).unwrap();
-        std::fs::create_dir_all(heroic.join("eac_runtime")).unwrap();
-        std::fs::create_dir_all(heroic.join("battleye_runtime")).unwrap();
+        faux_anticheat(&steam.join("steamapps/common/BattlEye_Runtime"));
+        faux_anticheat(&secondary.join("steamapps/common/EasyAntiCheat_Runtime"));
+        faux_anticheat(&heroic.join("eac_runtime"));
+        faux_anticheat(&heroic.join("battleye_runtime"));
         std::fs::create_dir_all(steam.join("steamapps/common/UnJeu")).unwrap();
 
         let mut anti = Vec::new();
@@ -2185,8 +2318,8 @@ mod tests {
         // Les alias de noms (battle_eye, eacruntime) sont résolus par la même
         // table que les noms Steam/Heroic.
         let aliases = base.join("alias-runtimes");
-        std::fs::create_dir_all(aliases.join("battle_eye")).unwrap();
-        std::fs::create_dir_all(aliases.join("eacruntime")).unwrap();
+        faux_anticheat(&aliases.join("battle_eye"));
+        faux_anticheat(&aliases.join("eacruntime"));
         let mut alias_runtimes = Vec::new();
         append_anticheat_runtimes(
             &mut alias_runtimes,
@@ -2222,7 +2355,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("quark-anti-nu-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         for name in ["BattlEye_Runtime", "EasyAntiCheat_Runtime"] {
-            std::fs::create_dir_all(root.join("steamapps/common").join(name)).unwrap();
+            faux_anticheat(&root.join("steamapps/common").join(name));
         }
 
         let runtimes = detect_in(&root);
@@ -2385,6 +2518,172 @@ mod tests {
             Some("experimental")
         );
         assert!(resolu.warnings.is_empty(), "{:?}", resolu.warnings);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn l_ordre_des_runtimes_anti_triche_suit_steam_puis_bibliotheques_puis_heroic_lutris() {
+        let base = std::env::temp_dir().join(format!("quark-anti-ordre-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let steam = base.join("steam");
+        let secondary = base.join("second-library");
+        let heroic = base.join("heroic-runtimes");
+        let lutris = base.join("lutris-runtime");
+        // Noms choisis pour que le tri alphabétique contredise la priorité :
+        // « eac_runtime » passerait avant « Proton EasyAntiCheat Runtime ».
+        faux_anticheat(&steam.join("steamapps/common/Proton EasyAntiCheat Runtime"));
+        faux_anticheat(&secondary.join("steamapps/common/eac_runtime"));
+        faux_anticheat(&heroic.join("eac_runtime"));
+        faux_anticheat(&lutris.join("BattlEye_Runtime"));
+
+        let mut anti = Vec::new();
+        append_anticheat_runtimes(
+            &mut anti,
+            std::slice::from_ref(&steam),
+            &[steam.join("steamapps"), secondary.join("steamapps")],
+            &[heroic.clone(), lutris.clone()],
+        );
+        let dirs: Vec<String> = anti
+            .iter()
+            .map(|runtime| runtime.dir().display().to_string())
+            .collect();
+        let expected = vec![
+            steam.join("steamapps/common/Proton EasyAntiCheat Runtime"),
+            secondary.join("steamapps/common/eac_runtime"),
+            heroic.join("eac_runtime"),
+            lutris.join("BattlEye_Runtime"),
+        ]
+        .into_iter()
+        .map(|path| path.display().to_string())
+        .collect::<Vec<_>>();
+        assert_eq!(dirs, expected);
+
+        // Le classement final garde cet ordre pour les anti-triche, même si
+        // les Proton sont triés par nom entre eux.
+        let mut all = vec![
+            runtime_gere(&base, "z", "Proton Zeta", None),
+            runtime_gere(&base, "a", "Proton Alpha", None),
+        ];
+        all.extend(anti);
+        sort_runtimes(&mut all);
+        let names: Vec<&str> = all.iter().map(|runtime| runtime.name.as_str()).collect();
+        assert_eq!(names[0], "Proton Alpha");
+        assert_eq!(names[1], "Proton Zeta");
+        let anticheat_dirs: Vec<String> = all
+            .iter()
+            .filter(|runtime| runtime.kind == RuntimeKind::AntiCheat)
+            .map(|runtime| runtime.dir().display().to_string())
+            .collect();
+        assert_eq!(anticheat_dirs, expected);
+
+        // L'alphabet place le dossier Heroic avant le runtime Steam : la
+        // résolution doit quand même choisir Steam.
+        faux_anticheat(&heroic.join("z_eac_runtime"));
+        let mut alpha = vec![
+            ProtonRuntime {
+                key: "z_eac_runtime".to_string(),
+                name: "aaa_eac_runtime".to_string(),
+                version: None,
+                path: heroic.join("z_eac_runtime"),
+                steam_root: heroic.clone(),
+                kind: RuntimeKind::AntiCheat,
+                has_proton_script: false,
+            },
+            ProtonRuntime {
+                key: "Proton EasyAntiCheat Runtime".to_string(),
+                name: "Proton EasyAntiCheat Runtime".to_string(),
+                version: None,
+                path: steam.join("steamapps/common/Proton EasyAntiCheat Runtime"),
+                steam_root: steam.clone(),
+                kind: RuntimeKind::AntiCheat,
+                has_proton_script: false,
+            },
+        ];
+        alpha.sort_by_key(|runtime| runtime.name.to_lowercase());
+        let chosen = anticheat_runtime(&alpha, "easyanticheat").expect("runtime EAC");
+        assert_eq!(
+            chosen.dir(),
+            steam.join("steamapps/common/Proton EasyAntiCheat Runtime")
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn un_dossier_anti_triche_vide_ou_sans_contenu_reconnu_est_ignore() {
+        let base = std::env::temp_dir().join(format!("quark-anti-vide-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let steam = base.join("steam");
+        let heroic = base.join("heroic-runtimes");
+        // Dossiers vides ou ne contenant qu'un fichier sans rapport.
+        std::fs::create_dir_all(steam.join("steamapps/common/EasyAntiCheat_Runtime")).unwrap();
+        std::fs::create_dir_all(steam.join("steamapps/common/BattlEye_Runtime")).unwrap();
+        std::fs::write(
+            steam.join("steamapps/common/BattlEye_Runtime/notes.txt"),
+            "x",
+        )
+        .unwrap();
+        std::fs::create_dir_all(heroic.join("eac_runtime")).unwrap();
+        assert!(detect_in(&steam).is_empty(), "{:?}", detect_in(&steam));
+        let mut anti = Vec::new();
+        append_anticheat_runtimes(&mut anti, &[], &[], std::slice::from_ref(&heroic));
+        assert!(anti.is_empty(), "{anti:?}");
+
+        // Avec un contenu anti-triche reconnaissable, le dossier est retenu.
+        std::fs::create_dir_all(steam.join("steamapps/common/EasyAntiCheat_Runtime/EasyAntiCheat"))
+            .unwrap();
+        std::fs::write(
+            steam.join("steamapps/common/EasyAntiCheat_Runtime/EasyAntiCheat/EACLauncher.exe"),
+            b"MZ",
+        )
+        .unwrap();
+        std::fs::write(heroic.join("eac_runtime/version"), "1.0\n").unwrap();
+        let runtimes = detect_in(&steam);
+        assert_eq!(runtimes.len(), 1, "{runtimes:?}");
+        assert_eq!(runtimes[0].name, "EasyAntiCheat_Runtime");
+        let mut anti = Vec::new();
+        append_anticheat_runtimes(&mut anti, &[], &[], std::slice::from_ref(&heroic));
+        assert_eq!(anti.len(), 1, "{anti:?}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn les_chemins_xdg_relatifs_sont_ignores() {
+        let home = Path::new("/home/jeu");
+        let roots = extra_anticheat_roots_from(home, Some("config-relatif"), Some("donnees/rel"));
+        assert!(roots.iter().all(|root| root.is_absolute()), "{roots:?}");
+        assert!(!roots.iter().any(|root| root.starts_with("config-relatif")));
+        assert_eq!(roots[0], home.join(".config/heroic/tools/runtimes"));
+        assert_eq!(roots.len(), 5, "{roots:?}");
+
+        let abs = extra_anticheat_roots_from(home, Some(" /mnt/conf \n"), Some("/mnt/donnees"));
+        assert_eq!(abs[0], PathBuf::from("/mnt/conf/heroic/tools/runtimes"));
+        assert_eq!(abs[1], PathBuf::from("/mnt/donnees/lutris/runtime"));
+        // Les valeurs vides ou blanches sont ignorées.
+        let empty = extra_anticheat_roots_from(home, Some("  "), Some(""));
+        assert_eq!(empty, roots);
+    }
+
+    #[test]
+    fn le_fichier_de_version_d_un_runtime_est_borne() {
+        let root = std::env::temp_dir().join(format!("quark-version-borne-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dir = root.join("steamapps/common/Proton 9.0");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("proton"), "#!/bin/sh\n").unwrap();
+        let mut big = String::from("9.0\n");
+        big.push_str(&"x".repeat(8192));
+        std::fs::write(dir.join("version"), big).unwrap();
+        let runtimes = detect_in(&root);
+        let version = runtimes[0].version.clone().expect("version lue");
+        assert!(
+            version.len() <= MAX_VERSION_FILE_BYTES as usize,
+            "{}",
+            version.len()
+        );
+        assert!(version.starts_with("9.0"), "{version}");
+        // Un fichier vide ne produit pas de version.
+        std::fs::write(dir.join("version"), "  \n").unwrap();
+        assert!(detect_in(&root)[0].version.is_none());
         let _ = std::fs::remove_dir_all(&root);
     }
 

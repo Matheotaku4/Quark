@@ -5,12 +5,20 @@
 //! `quark-native.desktop`, laissée par les versions précédentes, est supprimée
 //! automatiquement. Aucun service externe n'est requis : le bureau lit
 //! simplement cette entrée au démarrage.
+//!
+//! Cas particuliers : dans une AppImage, `Exec` pointe sur le fichier
+//! `APPIMAGE` (le binaire exécuté vit dans un montage temporaire qui disparaît
+//! à la fermeture) ; dans un Flatpak, l'entrée de l'hôte n'est pas accessible
+//! depuis le bac à sable : le réglage est refusé avec une explication.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 /// Nom du fichier d'entrée XDG.
 const FILE_NAME: &str = "quark.desktop";
+
+/// Identifiant Flatpak de l'application (absent de l'hôte dans le bac à sable).
+const FLATPAK_ID: &str = "io.github.matheotaku4.quark";
 
 /// Ancien nom de l'entrée, écrit par les versions « quark-native ».
 const LEGACY_FILE_NAME: &str = "quark-native.desktop";
@@ -90,6 +98,34 @@ pub fn quote_exec(path: &Path) -> String {
     quoted
 }
 
+/// Vrai si Quark tourne dans un bac à sable Flatpak : `FLATPAK_ID` est
+/// renseigné ou le fichier `/.flatpak-info` existe.
+fn in_flatpak(flatpak_id: Option<&str>, flatpak_info: bool) -> bool {
+    flatpak_info || flatpak_id.is_some_and(|id| !id.trim().is_empty())
+}
+
+/// Vrai si Quark tourne sous Flatpak (voir [`in_flatpak`]).
+pub fn is_flatpak() -> bool {
+    let id = std::env::var("FLATPAK_ID").ok();
+    in_flatpak(id.as_deref(), Path::new("/.flatpak-info").is_file())
+}
+
+/// Chemin lancé au démarrage : sous AppImage, le fichier `APPIMAGE` lui-même ;
+/// sinon l'exécutable courant.
+fn startup_executable(current_exe: &Path, appimage: Option<&Path>) -> PathBuf {
+    match appimage {
+        Some(path) if !path.as_os_str().is_empty() => path.to_path_buf(),
+        _ => current_exe.to_path_buf(),
+    }
+}
+
+/// Explication renvoyée quand le réglage est activé sous Flatpak.
+fn flatpak_refusal() -> String {
+    format!(
+        "Démarrage automatique indisponible sous Flatpak : active Quark ({FLATPAK_ID}) au démarrage dans les paramètres du bureau."
+    )
+}
+
 /// Contenu complet de l'entrée autostart pour l'exécutable donné.
 pub fn entry_contents(exec: &Path) -> String {
     format!(
@@ -132,12 +168,28 @@ fn remove_if_present(file: &Path) -> Result<(), String> {
 }
 
 /// Applique le réglage de démarrage automatique à l'emplacement XDG standard.
+///
+/// Sous AppImage, `Exec` pointe sur le chemin `APPIMAGE` et non sur le binaire
+/// monté temporaire. Sous Flatpak, l'entrée autostart de l'hôte n'est pas
+/// modifiable depuis le bac à sable : activer le réglage renvoie une erreur
+/// explicite, le désactiver ne touche à rien (l'entrée de l'hôte reste gérée
+/// par le bureau ou l'application Flatpak elle-même).
 pub fn sync(enabled: bool, exec: &Path) -> Result<(), String> {
+    if is_flatpak() {
+        if enabled {
+            return Err(flatpak_refusal());
+        }
+        return Ok(());
+    }
+    let appimage = std::env::var_os("APPIMAGE")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from);
+    let exec = startup_executable(exec, appimage.as_deref());
     let path = desktop_path().ok_or_else(|| {
         "Dossier de configuration introuvable (XDG_CONFIG_HOME et HOME vides).".to_string()
     })?;
     let root = path.parent().unwrap_or(Path::new(""));
-    sync_in(root, enabled, exec)
+    sync_in(root, enabled, &exec)
 }
 
 #[cfg(test)]
@@ -216,4 +268,31 @@ mod tests {
 
     #[test]
     fn le_chemin_standard_ne_panique_pas() {}
+
+    #[test]
+    fn l_appimage_est_lancee_par_son_propre_chemin() {
+        let monte = Path::new("/tmp/.mount_Quark123/usr/bin/quark");
+        let appimage = Path::new("/home/alice/Applications/Quark-4.3.2-x86_64.AppImage");
+        assert_eq!(startup_executable(monte, Some(appimage)), appimage);
+        assert_eq!(startup_executable(monte, None), monte);
+        // Une variable APPIMAGE vide est ignorée.
+        assert_eq!(startup_executable(monte, Some(Path::new(""))), monte);
+        let entry = entry_contents(appimage);
+        assert!(
+            entry.contains("Exec=/home/alice/Applications/Quark-4.3.2-x86_64.AppImage --tray\n")
+        );
+        // Icône cohérente avec le lanceur installé (hicolor/apps/quark.png).
+        assert!(entry.contains("Icon=quark\n"));
+    }
+
+    #[test]
+    fn le_flatpak_est_reconnu_et_explique_le_refus() {
+        assert!(in_flatpak(Some("io.github.matheotaku4.quark"), false));
+        assert!(in_flatpak(None, true));
+        assert!(!in_flatpak(Some(""), false));
+        assert!(!in_flatpak(None, false));
+        let message = flatpak_refusal();
+        assert!(message.contains("Démarrage automatique indisponible sous Flatpak"));
+        assert!(message.contains("paramètres du bureau"));
+    }
 }

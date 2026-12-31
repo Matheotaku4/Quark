@@ -13,7 +13,11 @@
 - No Python: the Epic client (`epicdl`) is built into Quark and gogdl is a
   native binary.
 - Optional, depending on the features you use: `gamescope`, `gamemoderun`
-  (GameMode), `mangohud`, `umu-launcher` and `ludusavi`.
+  (GameMode), `mangohud`, `umu-launcher`, `wine`, `winetricks`, `ludusavi`,
+  `libxkbcommon`, `wl-clipboard`, `xclip`, `kdialog`, `zenity` and
+  `btrfs-progs` for Btrfs zstd compression. The single reference list with the
+  package names for Arch/AUR, Debian/Ubuntu and Fedora is
+  [`docs/optional-dependencies.md`](https://github.com/Matheotaku4/Quark/blob/main/docs/optional-dependencies.md).
 - For inline trailers: GStreamer with the HLS demuxer and the H.264 decoder
   (`gstreamer1.0-plugins-good` and `gstreamer1.0-libav` on Debian/Ubuntu).
   Without them, the Media tab offers the Steam page instead. The volume slider

@@ -17,12 +17,13 @@ the software renderer are written in the crate itself; the core library in
 `src/` provides configuration, stores, launch planning and the other business
 logic.
 
-**Version 4.3.1** · **Linux x86_64** · **MIT licence** · **Wayland & X11**
+**Version 4.3.2** · **Linux x86_64** · **MIT licence** · **Wayland & X11**
 
-Version 4.3.1 fixes text input in the search bars and recognises anti-cheat
-runtimes like Heroic: BattlEye and EasyAntiCheat are found in every Steam
-library and in the Heroic and Lutris runtime folders, and game settings show
-two independent checkboxes with the detected path.
+Version 4.3.2 fixes the data-loss risks of the 4.3.1 audit: background storage
+and Crash Doctor jobs no longer overwrite concurrent library edits, verified
+copies stay when a removal partially fails, and archive and crash history paths
+are validated. The storage list, Crash Doctor and theme gallery do less work
+per frame, and the performance budget is tighter.
 
 Version 4.3.0 added a visual theme system: a gallery with real previews,
 custom themes stored in `config.json` and a visual editor with live preview,
@@ -108,12 +109,14 @@ flatpak install --user ./quark-<version>-linux-x86_64.flatpak
 
 The native binary links only glibc, libgcc and libm. Wayland/X11, XKB,
 GStreamer, clipboard tools and native file dialogs are loaded or started at
-runtime when available. Optional runtime pieces:
+runtime when available. The single reference list for optional runtime pieces
+(package names for Arch/AUR, Debian/Ubuntu and Fedora, and runtime detection)
+is [`docs/optional-dependencies.md`](docs/optional-dependencies.md). In short:
 
 - **Trailers**: GStreamer 1.0 with `app`, `playback`, the HLS demuxer and an
   H.264 decoder (`gstreamer1.0-plugins-base`, `-good` and `-libav` on
-  Debian/Ubuntu). Without GStreamer the Media tab shows a clear notice and a
-  button to the Steam/RAWG page.
+  Debian/Ubuntu), loaded with `dlopen`. Without GStreamer the Media tab shows
+  a clear notice and a button to the Steam/RAWG page.
 - **Gamepads**: `/dev/input/js*` or evdev `/dev/input/event*`. To read evdev
   devices, the user must be able to open them (usually the `input` group, or a
   udev rule giving read access to the gamepad).
@@ -122,8 +125,9 @@ runtime when available. Optional runtime pieces:
 - **File dialogs**: `kdialog` (KDE), otherwise `zenity`, otherwise the built-in
   picker. **Copy buttons** use the internal clipboard first; `wl-clipboard` and
   `xclip` remain optional helpers.
-- **Stores and tools**: `umu-launcher`, `ludusavi`, `gamescope`, `gamemode`,
-  `mangohud` and the stores' own tools, as before.
+- **Stores and tools**: `umu-launcher`, `wine`, `winetricks`, `ludusavi`,
+  `gamescope`, `gamemode`, `mangohud`, `btrfs-progs` and the stores' own tools,
+  as before.
 
 ### Build from source
 
@@ -138,13 +142,13 @@ cargo build --release --locked
 
 ### Upgrade from 3.7.4 (Tauri)
 
-Install Quark 4.3.1 over the old version with the `.deb`, the AppImage or the
+Install Quark 4.3.2 over the old version with the `.deb`, the AppImage or the
 archive. The configuration file (`~/.config/quark/config.json`) and data folder
 (`~/.local/share/quark/`) keep their format and locations: library, accounts,
 prefixes, saves, screenshots and settings are kept. The old autostart entry
 `quark-native.desktop` is removed and replaced by `quark.desktop`; the installed
 desktop entry is named `quark.desktop` with `Exec=quark` and
-`StartupWMClass=quark`. The built-in updater accepts the `Quark 4.3.1` version
+`StartupWMClass=quark`. The built-in updater accepts the `Quark 4.3.2` version
 string and the `quark/quark` member of the release archive.
 
 ## Commands
@@ -158,8 +162,8 @@ string and the `quark/quark` member of the release archive.
 | `quark --tray` | Start in the notification area (used by the autostart entry); the window stays hidden while a tray host is available, otherwise it opens normally. |
 | `quark --wayland`, `--x11` | Force the Wayland or X11 backend (also `QUARK_BACKEND=wayland|x11`). |
 | `quark --render <view> <png> [--width W] [--height H]` | Render a view offscreen to a PNG without a display server (default 1440×900). |
-| `quark --bench <scenario>` | Measure frame draw and pixel conversion times plus RSS on the demo library, without a display server. Scenarios: `home`, `store`, `recomp`, `library`, `detail`, `mygames`, `customize`, `edit-graphics`, `scroll-home`, `scroll-store`, `scroll-recomp`, `realistic` (420 games with unique covers and icons) and `microfill`. |
-| `quark --version`, `--help` | Print `Quark 4.3.1` or the usage. |
+| `quark --bench <scenario>` | Measure frame draw and pixel conversion times plus RSS on the demo library, without a display server. Scenarios: `home`, `store`, `recomp`, `library`, `detail`, `mygames`, `customize`, `edit-graphics`, `scroll-home`, `scroll-store`, `scroll-recomp`, `storage` (650 games), `scroll-storage`, `crash`, `scroll-crash`, `themes`, `realistic` (420 games with unique covers and icons) and `microfill`. |
+| `quark --version`, `--help` | Print `Quark 4.3.2` or the usage. |
 
 `QUARK_DEMO_LANG` (`fr`, `en`, `es`, `de`, `pt`, `ru`), `QUARK_DEMO_THEME`
 (theme name), `QUARK_DEMO_ART` and `QUARK_PROFILE=1` (renderer counters after
@@ -184,7 +188,7 @@ native guide.
 | **Mods** | Installed mods kept by Quark (enable, disable, uninstall, modified files preserved), update check and one-click update, per-game source overrides, local catalog from Thunderstore, GameBanana and Nexus Mods (optional API key). |
 | **Launch** | Native or Proton modes with global default and per-game override, Wine prefixes, GameMode, MangoHud per-game options, gamescope, Wine sync backend, umu-launcher and GAMEID, arguments, wrapper, pre-launch script, environment variables and DLL overrides, installations switching, executable and prefix pickers. |
 | **Interface** | Custom-drawn window with client-side decorations, draggable top bar, resize (minimum 1024x680), minimize/maximize/close, Wayland backend with automatic X11 fallback and Wayland fractional/integer scaling, single instance, `Ctrl+K` command palette, keyboard shortcuts (arrows, Enter, Escape, Ctrl+1..6, Ctrl+F, Ctrl+N, F5, configurable screenshot key), full text editing including native Ctrl+C/X/V clipboard on Wayland and X11 (large X11 transfers use ICCCM INCR up to 4 MiB), inline underlined IME pre-edit on Wayland, `Ctrl+A`, word-wise deletion and selection, Tab/Shift+Tab focus traversal with a visible focus ring in views, modals and settings, native file dialogs, drag & drop of files (image → artwork of the open game; executable → Add form prefilled), mouse navigation, gamepad navigation (joystick `/dev/input/js*` and evdev `/dev/input/event*`), Deck mode, Big Picture view with on-screen keyboard, toasts, demo mode. |
-| **Themes and CSS** | Gallery of 13 built-in themes with real previews, custom themes (up to 64, stored in `settings.custom_themes`) and extension themes, plus a visual editor: live preview, 17 colours, corner radius (0–200 %), library row height (36–72 px), Archivo or DejaVu Sans UI font and WCAG contrast check. Custom CSS variables remain supported in `:root`/`html`/`body`: hex colours (`--bg`, `--panel`, `--surface`, `--surface-hover`, `--border`/`--line`, `--row-selected`, `--text`, `--text-dim`, `--text-faint`, `--accent`, `--accent-hover`, `--accent-pressed`, `--danger`, `--header`, `--input`), corner radii (`--radius-sm`, `--radius-md`, `--radius-lg`, `--radius`, scaled from 8/12/16 px), library row height (`--row-h`, 36–72 px) and UI font (`--font-ui: Archivo` or `DejaVu Sans`). Other CSS is stored but ignored: there is no web engine. |
+| **Themes and CSS** | Gallery of 13 built-in themes with real previews, custom themes (up to 64, stored in `settings.custom_themes`) and extension themes, plus a visual editor: live preview, 17 colours, corner radius (0–200 %), library row height (36–72 px), Archivo or DejaVu Sans UI font and WCAG contrast check. Custom CSS variables remain supported in `:root`/`html`/`body`: hex colours (`--bg`, `--panel`, `--surface`, `--surface-hover`, `--border`/`--line`, `--row-selected`, `--text`, `--text-dim`, `--text-faint`, `--accent`, `--accent-hover`, `--accent-pressed`, `--danger`, `--header`, `--input`, `--success`, `--warning`), corner radii (`--radius-sm`, `--radius-md`, `--radius-lg`, `--radius`, scaled from 8/12/16 px), library row height (`--row-h`, 36–72 px) and UI font (`--font-ui: Archivo` or `DejaVu Sans`). Other CSS is stored but ignored: there is no web engine. |
 | **Privacy** | Credentials stay local, no telemetry. |
 
 The configuration format and data locations are unchanged:
@@ -234,7 +238,7 @@ release build, offscreen `--bench` (draw time includes software rendering;
 pixel conversion is reported separately):
 
 - Idle views with the audit profile (650 My games + 10 library games):
-  My games about 39 MB RSS and CPU near 0 %; Library about 38 MB; Home about
+  My games about 39 MB RSS and CPU near 0 %; Library about 40 MB; Home about
   46 MB. The old Tauri app measured 405–450 MB.
 - `--bench mygames` (650-game list): median draw time went from 2.15–2.31 ms
   to 1.48–1.80 ms after the drawing optimisation; the portrait grid dropped by
@@ -250,8 +254,16 @@ pixel conversion is reported separately):
   live demuxer when the view changes. The in-app HLS playback was verified
   against a real Steam trailer, including a live switch from 2.6 Mbit/s to
   1 Mbit/s.
-- Image cache caps stay at 6 MiB decoded / 10 MiB rendered layers with shrink
-  on idle or high RSS; fonts load lazily.
+- Image cache caps are 4 MiB decoded / 6 MiB rendered layers on a 1080p screen
+  (×1.25 on 1440p, ×1.6 on 4K), with source images capped at 900 px (1080p),
+  990 px (1440p) or 1125 px (4K); shrink on idle or high RSS, fonts load
+  lazily.
+- Release 4.3.2 `--bench` on the shared VM (best of three runs): `realistic`
+  2.8–3.0 ms mean draw (p95 2.9–3.9 ms), 55–60 MB peak RSS; `mygames`
+  2.3–2.9 ms; `customize` 6.4–8.5 ms; `storage` (650 games) 1.9–2.2 ms and
+  26 MB RSS; `crash` 1.9–2.3 ms and 35 MB; `themes` 3.0–3.2 ms and 35 MB.
+  For comparison, 4.3.1 on the same VM measured `realistic` 3.8–4.3 ms and
+  `customize` 6.5–9.2 ms.
 
 ## Quality
 
@@ -262,7 +274,7 @@ pixel conversion is reported separately):
   (native offscreen captures), `flatpak.yml` (Flathub recipe built with
   flatpak-builder and linted), `perf.yml` (native performance budget) and
   `release.yml` (tar.gz, .deb, AppImage, Flatpak bundle, minisign signatures).
-- **Tests**: 233 native tests (1 ignored) and the core test suite (780 tests,
+- **Tests**: 274 native tests (1 ignored) and the core test suite (823 tests,
   5 ignored, plus the critical flow and GOG cloud suites) pass; see
   [`quark/README.md`](quark/README.md) for the covered areas.
 - **Unsafe code**: event loop, runtime XKB FFI, shared-memory buffers, evdev

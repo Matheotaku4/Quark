@@ -47,5 +47,8 @@
   "{} / {} au total": "{} / {} en total",
   "{} jeux avec des images": "{} juegos con imágenes",
   "À jouer": "Para jugar",
-  "à l'instant": "En este momento"
+  "à l'instant": "En este momento",
+  "date inconnue": "fecha desconocida",
+  "Aucune sauvegarde trouvée": "No se encontró ninguna copia de seguridad",
+  "Sauvegarde prête": "Copia de seguridad lista"
 }

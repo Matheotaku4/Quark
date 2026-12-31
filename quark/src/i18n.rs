@@ -111,12 +111,17 @@ fn lookup(language: UiLanguage, key: &str) -> Option<&'static str> {
     None
 }
 
+/// Repli statique d'une clé absente des catalogues : aucune allocation ni
+/// fuite mémoire, même si une clé dynamique inconnue est demandée à chaque
+/// image.
+const MISSING_KEY: &str = "?";
+
 pub fn tr_in(language: UiLanguage, key: &str) -> &'static str {
-    lookup(language, key).unwrap_or_else(|| Box::leak(key.to_string().into_boxed_str()))
+    lookup(language, key).unwrap_or(MISSING_KEY)
 }
 
 /// Traduit une clé dans la langue active. Retombe sur l'anglais puis le
-/// français, puis sur la clé elle-même.
+/// français, puis sur un repli neutre (`?`) sans allouer.
 pub fn tr(key: &str) -> &'static str {
     tr_in(language(), key)
 }
@@ -139,25 +144,199 @@ pub fn tf(key: &str, args: &[(&str, &str)]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeSet;
+    use std::path::{Path, PathBuf};
 
     #[test]
-    fn les_six_catalogues_sont_complets() {
-        for (language, _) in languages() {
-            let table = table(language);
-            for key in [
-                "nav.home",
-                "settings.title",
-                "detail.play",
-                "add.title",
-                "tab.overview",
-            ] {
+    fn les_six_catalogues_ont_les_memes_cles_et_des_textes_non_vides() {
+        let catalogs = [
+            (UiLanguage::French, RAW_FR),
+            (UiLanguage::English, RAW_EN),
+            (UiLanguage::Spanish, RAW_ES),
+            (UiLanguage::German, RAW_DE),
+            (UiLanguage::Portuguese, RAW_PT),
+            (UiLanguage::Russian, RAW_RU),
+        ];
+        let mut reference: Option<BTreeSet<String>> = None;
+        for (language, raw) in catalogs {
+            let table: HashMap<String, String> = serde_json::from_str(raw)
+                .unwrap_or_else(|error| panic!("catalogue {language:?} illisible : {error}"));
+            assert!(
+                table.len() > 850,
+                "catalogue {language:?} trop court ({})",
+                table.len()
+            );
+            for (key, value) in &table {
                 assert!(
-                    table.get(key).is_some_and(|value| !value.is_empty()),
-                    "clé {key} absente en {language:?}"
+                    !value.trim().is_empty(),
+                    "texte vide pour {key} en {language:?}"
                 );
             }
-            assert!(table.len() > 850);
+            // Les catalogues suivent la règle du dépôt : clés triées en
+            // ordre ASCII et indentation de deux espaces.
+            let file_keys: Vec<String> = raw
+                .lines()
+                .filter_map(|line| {
+                    let rest = line.strip_prefix("  \"")?;
+                    let end = rest.find("\": ")?;
+                    Some(rest[..end].to_string())
+                })
+                .collect();
+            assert_eq!(
+                file_keys.len(),
+                table.len(),
+                "catalogue {language:?} : clés de premier niveau mal indentées"
+            );
+            assert!(
+                file_keys.windows(2).all(|pair| pair[0] <= pair[1]),
+                "catalogue {language:?} : clés non triées"
+            );
+            let keys: BTreeSet<String> = table.keys().cloned().collect();
+            match &reference {
+                Some(expected) => assert_eq!(
+                    &keys, expected,
+                    "les clés de {language:?} diffèrent de celles du français"
+                ),
+                None => reference = Some(keys),
+            }
         }
+    }
+
+    fn rust_sources(dir: &Path, out: &mut Vec<PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                rust_sources(&path, out);
+            } else if path.extension().and_then(|extension| extension.to_str()) == Some("rs") {
+                out.push(path);
+            }
+        }
+    }
+
+    /// Retire les modules de test : leurs clés servent à vérifier les replis.
+    fn without_tests(text: &str) -> &str {
+        match text.find("\n#[cfg(test)]") {
+            Some(position) => &text[..position],
+            None => text,
+        }
+    }
+
+    /// Extrait les clés littérales passées à `tr`, `tf`, `tr_in` et `tf_in`.
+    /// Les clés construites par `format!` sont ignorées.
+    fn literal_keys(text: &str) -> Vec<String> {
+        let mut keys = Vec::new();
+        let bytes = text.as_bytes();
+        for name in ["tr_in(", "tf_in(", "tr(", "tf("] {
+            let mut search = 0;
+            while let Some(found) = text[search..].find(name) {
+                let start = search + found;
+                search = start + name.len();
+                // `quark::i18n::tr` vise le catalogue du cœur (phrases sources),
+                // pas les clés de l'interface native.
+                if text[..start].ends_with("quark::i18n::") {
+                    continue;
+                }
+                if start > 0 {
+                    let previous = bytes[start - 1];
+                    if previous.is_ascii_alphanumeric() || previous == b'_' {
+                        continue;
+                    }
+                }
+                let mut cursor = start + name.len();
+                if name.starts_with("tr_in") || name.starts_with("tf_in") {
+                    // Saute le premier argument (langue) jusqu'à la virgule de tête.
+                    let mut depth = 0usize;
+                    let mut in_string = false;
+                    let mut escaped = false;
+                    let mut found_comma = false;
+                    while cursor < bytes.len() {
+                        let byte = bytes[cursor];
+                        if in_string {
+                            if escaped {
+                                escaped = false;
+                            } else if byte == b'\\' {
+                                escaped = true;
+                            } else if byte == b'"' {
+                                in_string = false;
+                            }
+                        } else if byte == b'"' {
+                            in_string = true;
+                        } else if matches!(byte, b'(' | b'[' | b'{') {
+                            depth += 1;
+                        } else if matches!(byte, b')' | b']' | b'}') {
+                            if depth == 0 {
+                                break;
+                            }
+                            depth -= 1;
+                        } else if byte == b',' && depth == 0 {
+                            cursor += 1;
+                            found_comma = true;
+                            break;
+                        }
+                        cursor += 1;
+                    }
+                    if !found_comma {
+                        continue;
+                    }
+                }
+                while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() {
+                    cursor += 1;
+                }
+                if bytes.get(cursor) != Some(&b'"') {
+                    continue;
+                }
+                cursor += 1;
+                let mut raw = String::new();
+                while cursor < bytes.len() {
+                    let byte = bytes[cursor];
+                    if byte == b'\\' && cursor + 1 < bytes.len() {
+                        raw.push('\\');
+                        raw.push(bytes[cursor + 1] as char);
+                        cursor += 2;
+                        continue;
+                    }
+                    if byte == b'"' {
+                        break;
+                    }
+                    raw.push(byte as char);
+                    cursor += 1;
+                }
+                keys.push(
+                    raw.replace("\\\"", "\"")
+                        .replace("\\\\", "\\")
+                        .replace("\\n", "\n"),
+                );
+            }
+        }
+        keys
+    }
+
+    #[test]
+    fn chaque_cle_litterale_du_code_existe_dans_les_six_catalogues() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        rust_sources(&root, &mut files);
+        assert!(!files.is_empty(), "aucun fichier source trouvé");
+        let mut checked = 0usize;
+        for file in &files {
+            let Ok(text) = std::fs::read_to_string(file) else {
+                continue;
+            };
+            for key in literal_keys(without_tests(&text)) {
+                for (language, _) in languages() {
+                    assert!(
+                        table(language).contains_key(&key),
+                        "clé {key:?} utilisée dans {} mais absente en {language:?}",
+                        file.display()
+                    );
+                }
+                checked += 1;
+            }
+        }
+        assert!(checked > 500, "trop peu de clés vérifiées ({checked})");
     }
 
     #[test]
@@ -175,10 +354,12 @@ mod tests {
     }
 
     #[test]
-    fn une_cle_inconnue_retombe_sur_elle_meme() {
-        assert_eq!(
-            tr_in(UiLanguage::French, "cle.inexistante"),
-            "cle.inexistante"
-        );
+    fn une_cle_inconnue_retombe_sur_un_repli_statique_sans_fuite() {
+        let first = tr_in(UiLanguage::French, "cle.inexistante");
+        let second = tr_in(UiLanguage::English, "autre.cle.absente");
+        assert_eq!(first, "?");
+        assert_eq!(second, "?");
+        // Même adresse à chaque appel : aucune chaîne allouée ni fuitée.
+        assert!(std::ptr::eq(first, second));
     }
 }

@@ -646,17 +646,26 @@ mod tests {
     #[test]
     fn chaque_cle_traduite_est_utilisee() {
         let _guard = language_lock();
-        let mut files = Vec::new();
-        rust_files(std::path::Path::new("src"), &mut files);
-        assert!(!files.is_empty(), "aucun fichier Rust trouvé");
+        let mut core_files = Vec::new();
+        rust_files(std::path::Path::new("src"), &mut core_files);
+        assert!(!core_files.is_empty(), "aucun fichier Rust trouvé");
+        // L'application native appelle aussi le catalogue du cœur
+        // (`quark::i18n::tr`) : ses littéraux comptent comme utilisés.
+        let mut native_files = Vec::new();
+        rust_files(std::path::Path::new("quark/src"), &mut native_files);
 
         let mut found = std::collections::BTreeSet::new();
         let mut direct = std::collections::BTreeSet::new();
-        for file in files {
-            let Ok(text) = std::fs::read_to_string(&file) else {
+        for file in core_files.iter().chain(native_files.iter()) {
+            let Ok(text) = std::fs::read_to_string(file) else {
                 continue;
             };
             found.extend(tr_literals(&text, false));
+        }
+        for file in &core_files {
+            let Ok(text) = std::fs::read_to_string(file) else {
+                continue;
+            };
             direct.extend(tr_literals(&without_tests(&text), true));
         }
         assert!(!direct.is_empty(), "aucun tr(\"littéral\") trouvé");

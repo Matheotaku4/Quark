@@ -1,5 +1,10 @@
 #!/usr/bin/env bash
 # Change la version dans les manifestes, les lockfiles et la documentation.
+# Ajoute aussi l'entrée de release du metainfo Flatpak (sans toucher à
+# l'historique) et met à jour le paquet AUR : `.SRCINFO` et URL `source=`
+# suivent la nouvelle version ; les sommes SHA-256 sont invalidées par `SKIP`
+# tant que les assets de la release ne sont pas publiés. Lancer ensuite
+# `tools/update-aur-checksums.sh <version>` après publication.
 set -euo pipefail
 version="${1:?usage: tools/bump-version.sh <version>}"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?$ ]] || {
@@ -26,19 +31,43 @@ if [[ -f site/index.html ]]; then
   OLD="$old" NEW="$version" perl -0pi -e 's/\Q$ENV{OLD}\E/$ENV{NEW}/g' site/index.html
 fi
 if [[ -f packaging/aur/quark-bin/PKGBUILD ]]; then
-  perl -0pi -e 's/^pkgver=.*$/pkgver='"$version"'/m; s/^pkgrel=.*$/pkgrel=1/m' packaging/aur/quark-bin/PKGBUILD
-  perl -0pi -e 's/^(\s*)pkgver = .*$/${1}pkgver = '"$version"'/m; s/^(\s*)pkgrel = .*$/${1}pkgrel = 1/m' packaging/aur/quark-bin/.SRCINFO
+  aur="packaging/aur/quark-bin"
+  perl -0pi -e 's/^pkgver=.*$/pkgver='"$version"'/m; s/^pkgrel=.*$/pkgrel=1/m' "$aur/PKGBUILD"
+  # `.SRCINFO` : version, `source=` et sommes suivent la nouvelle version.
+  perl -0pi -e 's/^(\s*)pkgver = .*$/${1}pkgver = '"$version"'/m; s/^(\s*)pkgrel = .*$/${1}pkgrel = 1/m' "$aur/.SRCINFO"
+  perl -pi -e 's/quark-[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?-linux-x86_64\.tar\.gz/quark-'"$version"'-linux-x86_64.tar.gz/g; s/\/v[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?\//\/v'"$version"'\//g' "$aur/.SRCINFO"
+  # Sommes invalidées explicitement : `SKIP` est accepté par makepkg et repéré
+  # par `tools/check-version.sh` comme « à régénérer après publication ».
+  NEW="$version" perl -0pi -e 's/sha256sums=\(\n(?:  \x27[^\x27]*\x27\n)+\)/sha256sums=(\n  \x27SKIP\x27\n  \x27SKIP\x27\n)/' "$aur/PKGBUILD"
+  perl -0pi -e 's/^(\s*sha256sums = ).*$/${1}SKIP/mg' "$aur/.SRCINFO"
+  echo "AUR : sommes invalidées (SKIP) ; lancer tools/update-aur-checksums.sh $version après publication."
 fi
 if [[ -f flatpak/io.github.matheotaku4.quark.metainfo.xml ]]; then
-  python3 - "$version" <<'PY'
-import re, sys
-version = sys.argv[1]
+  # Nouvelle entrée <release> en tête, datée du jour, sans écraser l'historique.
+  today="$(date -u +%F)"
+  python3 - "$version" "$today" <<'PY'
+import re
+import sys
+
+version, today = sys.argv[1], sys.argv[2]
 path = "flatpak/io.github.matheotaku4.quark.metainfo.xml"
-text = open(path).read()
-text = re.sub(r'<release version="[^"]+" date="[^"]+">\s*<url type="details">[^<]+</url>',
-              f'<release version="{version}" date="2026-12-29">\n      <url type="details">https://github.com/Matheotaku4/Quark/releases/tag/v{version}</url>',
-              text, count=1)
-open(path, "w").write(text)
+text = open(path, encoding="utf-8").read()
+if re.search(rf'<release version="{re.escape(version)}"', text):
+    print(f"metainfo : entrée {version} déjà présente, historique inchangé")
+else:
+    entry = (
+        f'    <release version="{version}" date="{today}">\n'
+        f'      <url type="details">https://github.com/Matheotaku4/Quark/releases/tag/v{version}</url>\n'
+        '      <description>\n'
+        f'        <p>Quark {version} release notes.</p>\n'
+        '      </description>\n'
+        '    </release>\n'
+    )
+    updated, count = re.subn(r"(<releases>\n)", lambda match: match.group(1) + entry, text, count=1)
+    if count != 1:
+        raise SystemExit("metainfo : balise <releases> introuvable")
+    open(path, "w", encoding="utf-8").write(updated)
+    print(f"metainfo : entrée {version} ajoutée ({today})")
 PY
 fi
 echo "Quark $version"

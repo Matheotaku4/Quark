@@ -2,8 +2,13 @@
 # Test de fumée Wayland sous un compositeur sans écran (weston sur Xvfb).
 #
 # Vérifie que Quark crée sa fenêtre native Wayland, présente des images et
-# reçoit une offre de presse-papiers (`wl-copy`) sans paniquer. C'est le
-# scénario exact du plantage `wl_data_device` corrigé en 4.0.1.
+# reçoit les offres de presse-papiers (`wl-copy`) sans paniquer. Deux
+# scénarios sont couverts :
+# - une sélection est posée AVANT le lancement de Quark : le compositeur doit
+#   la livrer au démarrage, scénario exact du plantage `wl_data_device`
+#   corrigé en 4.0.1 ;
+# - une seconde sélection est posée après l'affichage de la fenêtre : Quark
+#   doit recevoir la nouvelle offre en cours d'exécution.
 #
 # Le backend headless de weston n'expose pas de siège (`wl_seat`), requis par
 # wl-clipboard ; le backend X11 sous Xvfb en fournit un sans écran physique.
@@ -59,7 +64,8 @@ fi
 display=":$display_number"
 Xvfb "$display" -screen 0 1280x720x24 -nolisten tcp >"$tmp/xvfb.log" 2>&1 &
 xvfb_pid=$!
-for _ in $(seq 1 100); do
+# Marge de 30 s : les runners de CI partagés peuvent être lents au démarrage.
+for _ in $(seq 1 300); do
   [[ -S "/tmp/.X11-unix/X$display_number" ]] && break
   if ! kill -0 "$xvfb_pid" 2>/dev/null; then
     echo "Xvfb s'est arrêté avant de créer son affichage :" >&2
@@ -69,7 +75,7 @@ for _ in $(seq 1 100); do
   sleep 0.1
 done
 if [[ ! -S "/tmp/.X11-unix/X$display_number" ]]; then
-  echo "Affichage Xvfb absent après 10 s :" >&2
+  echo "Affichage Xvfb absent après 30 s :" >&2
   cat "$tmp/xvfb.log" >&2 || true
   exit 1
 fi
@@ -79,7 +85,7 @@ DISPLAY="$display" weston --backend=x11-backend.so --socket="$socket" \
   --width=1280 --height=720 --use-pixman --idle-time=0 >"$tmp/weston.log" 2>&1 &
 weston_pid=$!
 
-for _ in $(seq 1 100); do
+for _ in $(seq 1 300); do
   [[ -S "$XDG_RUNTIME_DIR/$socket" ]] && break
   if ! kill -0 "$weston_pid" 2>/dev/null; then
     echo "weston s'est arrêté avant de créer le socket :" >&2
@@ -89,26 +95,44 @@ for _ in $(seq 1 100); do
   sleep 0.1
 done
 if [[ ! -S "$XDG_RUNTIME_DIR/$socket" ]]; then
-  echo "Socket Wayland absent après 10 s :" >&2
+  echo "Socket Wayland absent après 30 s :" >&2
   cat "$tmp/weston.log" >&2 || true
   exit 1
 fi
 
 export WAYLAND_DISPLAY="$socket"
 export QUARK_BACKEND=wayland
-export QUARK_SMOKE_MS="${QUARK_SMOKE_MS:-3000}"
+export QUARK_SMOKE_MS="${QUARK_SMOKE_MS:-6000}"
 unset DISPLAY
+
+# Première sélection, posée avant le lancement : Quark doit recevoir l'offre
+# dès sa connexion au compositeur, ce qui paniquait en 4.0.0.
+clipboard_initial="presse-papiers initial Wayland"
+if ! printf '%s' "$clipboard_initial" | wl-copy; then
+  echo "ÉCHEC : impossible de poser la sélection initiale avec wl-copy" >&2
+  exit 1
+fi
+sleep 0.5
 
 # L'application démarre en mode démo (aucune écriture de configuration).
 "$binary" --demo >"$tmp/quark.log" 2>&1 &
 quark_pid=$!
 
-# Une fois la fenêtre affichée, un client pose une sélection : le compositeur
-# envoie `data_offer` puis `selection`, le chemin qui paniquait en 4.0.0.
-sleep 1
+# Marge pour les runners lents : laisse la fenêtre se créer et présenter ses
+# premières images, puis change la sélection pendant que Quark tourne.
+window_delay="${QUARK_SMOKE_WINDOW_DELAY:-2}"
+sleep "$window_delay"
+if ! kill -0 "$quark_pid" 2>/dev/null; then
+  echo "ÉCHEC : quark s'est arrêté avant la seconde sélection" >&2
+  cat "$tmp/quark.log" >&2 || true
+  exit 1
+fi
 clipboard_text="presse-papiers de test Wayland"
-printf '%s' "$clipboard_text" | wl-copy
-sleep 0.3
+if ! printf '%s' "$clipboard_text" | wl-copy; then
+  echo "ÉCHEC : impossible de poser la seconde sélection avec wl-copy" >&2
+  exit 1
+fi
+sleep 0.5
 
 status=0
 wait "$quark_pid" || status=$?
@@ -145,6 +169,12 @@ if [[ -z "$frames" || "$frames" -lt 1 ]]; then
 fi
 if ! printf '%s\n' "$report" | grep -q 'clipboard=offer'; then
   echo "ÉCHEC : aucune offre de presse-papiers reçue du compositeur" >&2
+  exit 1
+fi
+# Une offre au démarrage (sélection initiale) et une après la fenêtre.
+offers="$(printf '%s\n' "$report" | sed -n 's/.*offers=\([0-9]*\).*/\1/p')"
+if [[ -z "$offers" || "$offers" -lt 2 ]]; then
+  echo "ÉCHEC : offres de presse-papiers insuffisantes (avant puis après lancement attendues, reçu ${offers:-?})" >&2
   exit 1
 fi
 echo "Test de fumée Wayland réussi : $report"

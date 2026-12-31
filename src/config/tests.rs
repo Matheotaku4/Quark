@@ -48,6 +48,38 @@ fn les_themes_personnalises_survivent_a_la_lecture_de_la_configuration() {
 }
 
 #[test]
+fn les_themes_personnalises_sont_plafonnes_pendant_la_lecture() {
+    // La liste dépasse le plafond : seuls les premiers thèmes valides sont
+    // conservés, sans que la configuration devienne illisible.
+    let themes: Vec<serde_json::Value> = (0..MAX_CUSTOM_THEMES + 25)
+        .map(|index| {
+            serde_json::json!({
+                "id": format!("custom:theme-{index}"),
+                "label": format!("Thème {index}"),
+                "colors": {"--bg": "#101010", "--accent": "#3366ff"}
+            })
+        })
+        .collect();
+    let json = serde_json::json!({ "custom_themes": themes });
+    let settings: Settings = serde_json::from_value(json).unwrap();
+    assert_eq!(settings.custom_themes.len(), MAX_CUSTOM_THEMES);
+    assert_eq!(settings.custom_themes[0].id, "custom:theme-0");
+    assert_eq!(
+        settings.custom_themes[MAX_CUSTOM_THEMES - 1].id,
+        format!("custom:theme-{}", MAX_CUSTOM_THEMES - 1)
+    );
+    // Une liste de taille normale reste lue en entier.
+    let small = serde_json::json!({
+        "custom_themes": [
+            {"id": "custom:un", "colors": {"--bg": "#000000"}},
+            {"id": "custom:deux", "colors": {"--bg": "#ffffff"}}
+        ]
+    });
+    let settings: Settings = serde_json::from_value(small).unwrap();
+    assert_eq!(settings.custom_themes.len(), 2);
+}
+
+#[test]
 fn un_prefixe_historique_est_reutilise_pour_une_seconde_installation() {
     // Le dossier `<jeu>` existe déjà : on ne crée pas `<jeu>-epic`, sinon
     // les sauvegardes de l'ancienne installation deviennent invisibles.

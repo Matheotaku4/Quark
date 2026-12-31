@@ -1085,7 +1085,12 @@ struct SaveJob {
 
 /// Clé et résultat du cache de thème : CSS, thème actif, thème personnalisé
 /// actif et thème résolu.
-type ThemeCacheEntry = (String, String, Option<quark::config::CustomTheme>, Theme);
+type ThemeCacheEntry = (
+    String,
+    String,
+    Option<quark::config::CustomTheme>,
+    Arc<Theme>,
+);
 
 pub struct App {
     pub demo: bool,
@@ -1232,6 +1237,26 @@ pub struct App {
     pub storage_loading: bool,
     /// Action de stockage en cours (`move:…`, `estimate:…`, etc.).
     pub storage_busy: Option<String>,
+    /// Génération du scan de stockage demandé : les rapports d'une demande
+    /// plus ancienne sont ignorés.
+    pub storage_scan_gen: u64,
+    /// Un rescan a été demandé pendant qu'un scan tournait : il est rejoué
+    /// une fois à la fin du scan courant.
+    pub storage_rescan_queued: bool,
+    /// Incrémentée à chaque rapport de stockage accepté : la mise en page
+    /// (hauteurs, boutons) est recalculée une fois par révision.
+    pub storage_revision: u64,
+    /// Mise en page en cache de la liste des jeux de la vue stockage.
+    pub storage_layout: Option<crate::views::storage::StorageLayoutCache>,
+    /// Crash Doctor : générations des chargements hors fil UI.
+    pub crash_known_gen: u64,
+    pub crash_known_loading: bool,
+    pub crash_load_seq: u64,
+    pub crash_analyze_seq: u64,
+    /// Vrai pendant le chargement de l'historique d'un jeu.
+    pub crash_loading: bool,
+    /// Vrai pendant l'analyse d'un journal de session.
+    pub crash_analyzing: bool,
     pub crash_state: CrashDoctorState,
 
     // Sessions
@@ -1518,6 +1543,16 @@ impl App {
             storage_error: None,
             storage_loading: false,
             storage_busy: None,
+            storage_scan_gen: 0,
+            storage_rescan_queued: false,
+            storage_revision: 0,
+            storage_layout: None,
+            crash_known_gen: 0,
+            crash_known_loading: false,
+            crash_load_seq: 0,
+            crash_analyze_seq: 0,
+            crash_loading: false,
+            crash_analyzing: false,
             crash_state: CrashDoctorState::default(),
             running: HashMap::new(),
             launching: HashSet::new(),
@@ -1639,7 +1674,9 @@ impl App {
         app
     }
 
-    pub fn theme(&self) -> Theme {
+    /// Thème actif, résolu une seule fois par combinaison (id, CSS, thème
+    /// personnalisé). Le `Arc` évite tout clone profond à chaque image.
+    pub fn theme(&self) -> Arc<Theme> {
         let theme_id = &self.library.settings.theme;
         let css = &self.library.settings.custom_css;
         let custom = self
@@ -1647,16 +1684,15 @@ impl App {
             .settings
             .custom_themes
             .iter()
-            .find(|theme| theme.id == *theme_id)
-            .cloned();
+            .find(|theme| theme.id == *theme_id);
         {
             let cache = self.theme_cache.borrow();
             if let Some((cached_id, cached_css, cached_custom, theme)) = cache.as_ref()
                 && cached_id == theme_id
                 && cached_css == css
-                && cached_custom == &custom
+                && cached_custom.as_ref() == custom
             {
-                return theme.clone();
+                return Arc::clone(theme);
             }
         }
         let base = theme::resolve_theme(theme_id, &self.library.settings.custom_themes);
@@ -1665,8 +1701,13 @@ impl App {
         } else {
             base.with_css(css)
         };
-        self.theme_cache
-            .replace(Some((theme_id.clone(), css.clone(), custom, theme.clone())));
+        let theme = Arc::new(theme);
+        self.theme_cache.replace(Some((
+            theme_id.clone(),
+            css.clone(),
+            custom.cloned(),
+            Arc::clone(&theme),
+        )));
         theme
     }
 
@@ -2171,18 +2212,27 @@ impl App {
 
     pub(crate) fn ensure_disk(&mut self) {
         if self.storage.is_none() && !self.storage_loading {
-            let library = self.library.clone();
-            self.storage_loading = true;
-            self.storage_error = None;
-            self.jobs.storage_scan(library);
+            self.start_storage_scan();
         }
     }
 
+    /// Demande un nouveau scan. Si un scan tourne déjà, un seul nouveau scan
+    /// est programmé pour la fin de celui-ci (pas de scans concurrents).
     pub fn rescan_disk(&mut self) {
-        let library = self.library.clone();
+        if self.storage_loading {
+            self.storage_rescan_queued = true;
+            return;
+        }
+        self.start_storage_scan();
+    }
+
+    pub(crate) fn start_storage_scan(&mut self) {
+        self.storage_scan_gen = self.storage_scan_gen.wrapping_add(1);
         self.storage_loading = true;
         self.storage_error = None;
-        self.jobs.storage_scan(library);
+        // Instantané compact : la bibliothèque complète n'est pas clonée.
+        let input = quark::storage::ScanInput::from_library(&self.library);
+        self.jobs.storage_scan(input, self.storage_scan_gen);
     }
 
     // -----------------------------------------------------------------------
@@ -2195,6 +2245,38 @@ impl App {
             .games
             .iter()
             .find(|game| game.game_id == game_id)
+    }
+
+    /// Vrai si une tâche de stockage travaille sur ce jeu (`move:…`,
+    /// `uninstall:…`, `archive:…`, `restore:…`, `btrfs:…`).
+    pub fn storage_job_for(&self, game_id: &str) -> bool {
+        let Some(busy) = self.storage_busy.as_deref() else {
+            return false;
+        };
+        match busy.split_once(':') {
+            Some(("restore", archive_id)) => self
+                .storage
+                .as_ref()
+                .and_then(|report| {
+                    report
+                        .archives
+                        .iter()
+                        .find(|record| record.id == archive_id)
+                })
+                .is_some_and(|record| record.game_id == game_id),
+            Some((_, id)) => id == game_id,
+            None => false,
+        }
+    }
+
+    /// Vrai si un correctif Crash Doctor s'applique à ce jeu.
+    pub fn crash_job_for(&self, game_id: &str) -> bool {
+        self.crash_state.busy.is_some() && self.crash_state.game_id.as_deref() == Some(game_id)
+    }
+
+    /// Vrai si une tâche (stockage ou Crash Doctor) modifie ce jeu.
+    pub fn game_job_busy(&self, game_id: &str) -> bool {
+        self.storage_job_for(game_id) || self.crash_job_for(game_id)
     }
 
     pub fn request_storage_move(&mut self, game_id: &str, destination: &Path) {
@@ -2321,6 +2403,10 @@ impl App {
             self.toast(tr("detail.playingNow"), true);
             return;
         }
+        if self.crash_job_for(game_id) {
+            self.toast(tr("common.gameBusy").to_string(), true);
+            return;
+        }
         self.storage_busy = Some(format!("estimate:{game_id}"));
         self.jobs
             .storage_estimate(game_id.to_string(), path.display().to_string());
@@ -2377,36 +2463,62 @@ impl App {
     // Crash Doctor
     // -----------------------------------------------------------------------
 
-    fn current_runtimes(&self) -> Vec<proton::ProtonRuntime> {
-        if self.lib_runtimes.is_empty() {
-            proton::detect_runtimes()
-        } else {
-            self.lib_runtimes.clone()
-        }
-    }
-
+    /// Relit la liste des jeux qui ont un historique de plantage, hors fil UI.
     pub fn crash_refresh_games(&mut self) {
         self.crash_state.refreshed = true;
         if self.demo {
             self.crash_state.known_games.clear();
+            self.crash_known_loading = false;
             return;
         }
-        let mut known = Vec::new();
-        for game in &self.library.games {
-            let history = crash::load_history(&game.id);
-            if !history.entries.is_empty() {
-                known.push((game.id.clone(), game.name.clone()));
-            }
-        }
-        self.crash_state.known_games = known;
+        self.crash_known_gen = self.crash_known_gen.wrapping_add(1);
+        self.crash_known_loading = true;
+        let games: Vec<(String, String)> = self
+            .library
+            .games
+            .iter()
+            .map(|game| (game.id.clone(), game.name.clone()))
+            .collect();
+        self.jobs.crash_refresh_games(self.crash_known_gen, games);
     }
 
+    /// Demande l'historique et le diagnostic d'un jeu. En démonstration, tout
+    /// est appliqué sans I/O ; sinon le chargement est fait dans une tâche de
+    /// fond et l'événement `CrashHistoryLoaded` remplit l'état.
     pub(crate) fn crash_apply_state_for(&mut self, game_id: &str, select: Option<&str>) {
-        let history = if self.demo {
-            CrashHistory::default()
-        } else {
-            crash::load_history(game_id)
-        };
+        if self.demo {
+            let history = CrashHistory::default();
+            self.apply_crash_history(game_id, select, history);
+            self.crash_loading = false;
+            return;
+        }
+        let same_game = self.crash_state.game_id.as_deref() == Some(game_id);
+        self.crash_state.game_id = Some(game_id.to_string());
+        if !same_game {
+            self.crash_state.selected_crash = select.map(str::to_string);
+            self.crash_state.history = CrashHistory::default();
+            self.crash_state.diagnosis = None;
+            self.crash_state.proposals = Vec::new();
+        }
+        self.crash_load_seq = self.crash_load_seq.wrapping_add(1);
+        self.crash_loading = true;
+        let previous = self.crash_state.selected_crash.clone();
+        let game = self.library.get(game_id).cloned();
+        let settings = self.library.settings.clone();
+        let lib_runtimes = self.lib_runtimes.clone();
+        self.jobs.crash_load_history(
+            self.crash_load_seq,
+            game_id.to_string(),
+            select.map(str::to_string),
+            previous,
+            game,
+            settings,
+            lib_runtimes,
+        );
+    }
+
+    /// Applique un historique vide en démonstration (sans I/O).
+    fn apply_crash_history(&mut self, game_id: &str, select: Option<&str>, history: CrashHistory) {
         let previous = self
             .crash_state
             .selected_crash
@@ -2423,7 +2535,11 @@ impl App {
             .map(|crash| crash.diagnosis());
         let proposals = match (&diagnosis, self.library.get(game_id)) {
             (Some(diagnosis), Some(game)) => {
-                let runtimes = self.current_runtimes();
+                let runtimes = if self.lib_runtimes.is_empty() {
+                    proton::detect_runtimes()
+                } else {
+                    self.lib_runtimes.clone()
+                };
                 crash::propose_fixes(game, &self.library.settings, diagnosis, &runtimes)
             }
             _ => Vec::new(),
@@ -2435,13 +2551,30 @@ impl App {
         self.crash_state.proposals = proposals;
     }
 
+    /// Applique le résultat d'un chargement d'historique fait hors fil UI.
+    pub(crate) fn apply_crash_loaded(
+        &mut self,
+        game_id: &str,
+        selected: Option<String>,
+        history: CrashHistory,
+        diagnosis: Option<crash::Diagnosis>,
+        proposals: Vec<FixProposal>,
+    ) {
+        self.crash_loading = false;
+        self.crash_state.game_id = Some(game_id.to_string());
+        self.crash_state.selected_crash = selected;
+        self.crash_state.history = history;
+        self.crash_state.diagnosis = diagnosis;
+        self.crash_state.proposals = proposals;
+    }
+
     /// Charge le Crash Doctor pour un jeu, sans ouvrir de modale.
     pub fn crash_open_for(&mut self, game_id: &str, select: Option<&str>) {
         self.crash_refresh_games();
         self.crash_state.selected_crash = None;
-        self.crash_apply_state_for(game_id, select);
         self.crash_state.error = None;
         self.crash_state.busy = None;
+        self.crash_apply_state_for(game_id, select);
     }
 
     /// Ouvre la modale Crash Doctor pour un jeu (crash automatique ou journal).
@@ -2460,6 +2593,11 @@ impl App {
             .as_deref()
             .is_some_and(|id| self.library.get(id).is_some());
         if !valid {
+            // En mode réel, attendre la liste des jeux avec historique avant
+            // de choisir un jeu par défaut.
+            if self.crash_known_loading {
+                return;
+            }
             if let Some((id, _)) = self.crash_state.known_games.first().cloned() {
                 self.crash_apply_state_for(&id, None);
             } else if let Some(first) = self.library.games.first() {
@@ -2473,14 +2611,15 @@ impl App {
                     refreshed,
                     ..CrashDoctorState::default()
                 };
+                self.crash_loading = false;
             }
         }
     }
 
     pub fn crash_select_game(&mut self, game_id: &str) {
         self.crash_state.selected_crash = None;
-        self.crash_apply_state_for(game_id, None);
         self.crash_state.error = None;
+        self.crash_apply_state_for(game_id, None);
     }
 
     pub fn crash_select_crash(&mut self, crash_id: &str) {
@@ -2490,7 +2629,7 @@ impl App {
         self.crash_apply_state_for(&game_id, Some(crash_id));
     }
 
-    /// Analyse le journal de session du jeu sélectionné (hors ligne).
+    /// Analyse le journal de session du jeu sélectionné, hors fil UI.
     pub fn crash_analyze_log(&mut self) {
         let Some(game_id) = self.crash_state.game_id.clone() else {
             return;
@@ -2502,19 +2641,15 @@ impl App {
             self.crash_state.error = Some(tr("crash.noLog").to_string());
             return;
         }
-        let settings = self.library.settings.clone();
-        match crash::analyze_last_log(&game, &settings, config::now_ts()) {
-            Ok(record) => {
-                self.crash_refresh_games();
-                self.crash_state.selected_crash = None;
-                self.crash_apply_state_for(&game_id, Some(&record.id));
-                self.crash_state.error = None;
-                self.toast(tr("crash.analyzed"), false);
-            }
-            Err(error) => {
-                self.crash_state.error = Some(error);
-            }
+        if self.crash_loading || self.crash_analyzing || self.crash_state.busy.is_some() {
+            return;
         }
+        self.crash_analyze_seq = self.crash_analyze_seq.wrapping_add(1);
+        self.crash_analyzing = true;
+        self.crash_state.error = None;
+        let settings = self.library.settings.clone();
+        self.jobs
+            .crash_analyze_log(self.crash_analyze_seq, game_id, game, settings);
     }
 
     pub fn crash_request_apply(&mut self, proposal: &FixProposal) {
@@ -2524,7 +2659,7 @@ impl App {
         let Some(crash_id) = self.crash_state.selected_crash.clone() else {
             return;
         };
-        if self.crash_state.busy.is_some() {
+        if self.crash_state.busy.is_some() || self.crash_loading || self.crash_analyzing {
             return;
         }
         if self.running.contains_key(&game_id) || self.launching.contains(&game_id) {
@@ -2571,7 +2706,7 @@ impl App {
         let Some(game_id) = self.crash_state.game_id.clone() else {
             return;
         };
-        if self.crash_state.busy.is_some() {
+        if self.crash_state.busy.is_some() || self.crash_loading || self.crash_analyzing {
             return;
         }
         if self.running.contains_key(&game_id) || self.launching.contains(&game_id) {
@@ -2996,8 +3131,18 @@ impl App {
     }
 
     /// Applique le réglage « lancer à l'ouverture de session » au fichier XDG.
+    /// Sous Flatpak, l'entrée de l'hôte n'est pas accessible : le réglage est
+    /// remis à faux (l'interface affiche pourquoi) au lieu d'échouer à chaque
+    /// lancement.
     pub fn sync_autostart(&mut self) {
         if self.demo {
+            return;
+        }
+        if crate::autostart::is_flatpak() {
+            if self.library.settings.start_at_login {
+                self.library.settings.start_at_login = false;
+                self.mark_dirty();
+            }
             return;
         }
         let enabled = self.library.settings.start_at_login;
@@ -3194,6 +3339,10 @@ impl App {
             return;
         }
         if self.launching.contains(game_id) {
+            return;
+        }
+        if self.game_job_busy(game_id) {
+            self.toast(tr("common.gameBusy").to_string(), true);
             return;
         }
         let Some(game) = self.library.get(game_id).cloned() else {
@@ -3934,6 +4083,10 @@ impl App {
                     self.toast(tr("detail.playingNow"), true);
                     return;
                 }
+                if self.crash_job_for(&game_id) {
+                    self.toast(tr("common.gameBusy").to_string(), true);
+                    return;
+                }
                 self.storage_busy = Some(format!("move:{game_id}"));
                 self.jobs
                     .storage_move(game_id, self.library.clone(), destination);
@@ -3943,12 +4096,20 @@ impl App {
                     self.toast(tr("detail.playingNow"), true);
                     return;
                 }
+                if self.crash_job_for(&game_id) {
+                    self.toast(tr("common.gameBusy").to_string(), true);
+                    return;
+                }
                 self.storage_busy = Some(format!("uninstall:{game_id}"));
                 self.jobs.storage_uninstall(game_id, self.library.clone());
             }
             ConfirmAction::StorageArchive { game_id } => {
                 if self.running.contains_key(&game_id) || self.launching.contains(&game_id) {
                     self.toast(tr("detail.playingNow"), true);
+                    return;
+                }
+                if self.crash_job_for(&game_id) {
+                    self.toast(tr("common.gameBusy").to_string(), true);
                     return;
                 }
                 self.storage_busy = Some(format!("archive:{game_id}"));
@@ -3962,11 +4123,15 @@ impl App {
                         .find(|record| record.id == archive_id)
                         .map(|record| record.game_id.clone())
                 });
-                if let Some(game_id) = game_id
-                    && (self.running.contains_key(&game_id) || self.launching.contains(&game_id))
-                {
-                    self.toast(tr("detail.playingNow"), true);
-                    return;
+                if let Some(game_id) = game_id {
+                    if self.running.contains_key(&game_id) || self.launching.contains(&game_id) {
+                        self.toast(tr("detail.playingNow"), true);
+                        return;
+                    }
+                    if self.crash_job_for(&game_id) {
+                        self.toast(tr("common.gameBusy").to_string(), true);
+                        return;
+                    }
                 }
                 self.storage_busy = Some(format!("restore:{archive_id}"));
                 self.jobs.storage_restore(archive_id, self.library.clone());
@@ -3989,6 +4154,14 @@ impl App {
                 crash_id,
                 proposal,
             } => {
+                if self.running.contains_key(&game_id) || self.launching.contains(&game_id) {
+                    self.toast(tr("crash.closeGame"), true);
+                    return;
+                }
+                if self.storage_job_for(&game_id) || self.crash_state.busy.is_some() {
+                    self.toast(tr("common.gameBusy").to_string(), true);
+                    return;
+                }
                 self.crash_state.busy = Some(proposal.id.clone());
                 self.crash_state.error = None;
                 self.modal = Some(Modal::CrashDoctor);
@@ -3996,6 +4169,14 @@ impl App {
                     .crash_apply_fix(game_id, crash_id, proposal, self.library.clone());
             }
             ConfirmAction::CrashUndo { game_id, fix_id } => {
+                if self.running.contains_key(&game_id) || self.launching.contains(&game_id) {
+                    self.toast(tr("crash.closeGame"), true);
+                    return;
+                }
+                if self.storage_job_for(&game_id) || self.crash_state.busy.is_some() {
+                    self.toast(tr("common.gameBusy").to_string(), true);
+                    return;
+                }
                 self.crash_state.busy = Some(fix_id.clone());
                 self.crash_state.error = None;
                 self.modal = Some(Modal::CrashDoctor);
@@ -5167,31 +5348,21 @@ impl App {
                 }
                 self.mark_dirty();
                 self.save_background();
-                // Crash Doctor : capture automatique du journal et du code de
-                // sortie. Un arrêt demandé n'est jamais compté comme crash.
-                let crash_record = crash_game.and_then(|game| {
-                    crash::record_session_crash(
-                        &game,
-                        &crash_settings,
+                // Crash Doctor : la capture (lecture du journal, analyse) tourne
+                // hors fil UI ; l'événement CrashSessionRecorded ouvre le
+                // diagnostic si besoin. Un arrêt demandé n'est jamais compté
+                // comme crash.
+                if let Some(game) = crash_game {
+                    self.jobs.crash_record_session(
+                        game_id.clone(),
+                        game,
+                        crash_settings,
                         code,
                         signal,
                         secs,
                         stopped_by_user,
                         config::now_ts(),
-                    )
-                });
-                let watching = self.crash_state.game_id.as_deref() == Some(game_id.as_str());
-                if let Some(record) = crash_record {
-                    self.crash_refresh_games();
-                    self.crash_state.selected_crash = None;
-                    self.crash_apply_state_for(&game_id, Some(&record.id));
-                    if record.opens_automatically() && self.modal.is_none() {
-                        self.modal = Some(Modal::CrashDoctor);
-                    }
-                } else if watching {
-                    let selected = self.crash_state.selected_crash.clone();
-                    self.crash_refresh_games();
-                    self.crash_apply_state_for(&game_id, selected.as_deref());
+                    );
                 }
                 if let Some(detail) = self.detail.as_mut()
                     && detail.game_id == game_id
@@ -9837,5 +10008,150 @@ mod tests {
         ui.queue_text("theme");
         let _ = crate::views::draw(&mut ui, &mut app, 1440, 900);
         assert_eq!(app.settings_search, "theme");
+    }
+
+    #[test]
+    fn un_rapport_de_stockage_perime_est_ignore_et_un_rescan_est_rejoue() {
+        let (mut app, _rx) = demo_app();
+        let report = || StorageReport {
+            disks: Vec::new(),
+            games: Vec::new(),
+            suggestions: Vec::new(),
+            threshold_bytes: 0,
+            archives: Vec::new(),
+        };
+        app.storage_scan_gen = 5;
+        app.storage_loading = true;
+        app.on_maintenance_event(MaintenanceEvent::StorageReport {
+            generation: 4,
+            report: report(),
+        });
+        assert!(app.storage.is_none(), "rapport périmé ignoré");
+        assert!(app.storage_loading);
+        app.on_maintenance_event(MaintenanceEvent::StorageReport {
+            generation: 5,
+            report: report(),
+        });
+        assert!(app.storage.is_some());
+        assert_eq!(app.storage_revision, 1);
+        assert!(!app.storage_loading);
+        // Un rescan demandé pendant un scan est rejoué une seule fois à la fin.
+        app.storage_loading = true;
+        app.storage_scan_gen = 6;
+        app.rescan_disk();
+        app.rescan_disk();
+        assert!(app.storage_rescan_queued);
+        app.on_maintenance_event(MaintenanceEvent::StorageReport {
+            generation: 6,
+            report: report(),
+        });
+        assert!(!app.storage_rescan_queued);
+        assert_eq!(app.storage_revision, 2);
+        assert!(app.storage_loading, "le scan différé a démarré");
+        assert_eq!(app.storage_scan_gen, 7);
+    }
+
+    fn crash_record_demo(game_id: &str, id: &str) -> quark::crash::CrashRecord {
+        quark::crash::CrashRecord {
+            id: id.to_string(),
+            game_id: game_id.to_string(),
+            at: 10,
+            exit_code: Some(1),
+            signal: None,
+            secs: 2,
+            stopped_by_user: false,
+            recipe_id: "missing_dll".to_string(),
+            category: "dll".to_string(),
+            confidence: "low".to_string(),
+            excerpt: "err: test".to_string(),
+            line_number: 1,
+            dll: None,
+            log_path: String::new(),
+        }
+    }
+
+    #[test]
+    fn le_crash_doctor_applique_un_historique_charge_hors_fil_ui() {
+        let (mut app, _rx) = demo_app();
+        let game_id = app.library.games[0].id.clone();
+        let history = CrashHistory {
+            version: 1,
+            game_id: game_id.clone(),
+            entries: vec![crash_record_demo(&game_id, "c1")],
+            fixes: Vec::new(),
+        };
+        let diagnosis = Diagnosis {
+            recipe_id: "missing_dll".to_string(),
+            category: "dll".to_string(),
+            confidence: quark::crash::Confidence::Low,
+            excerpt: "err: test".to_string(),
+            line_number: 1,
+            dll: None,
+            advice: vec!["dllManual".to_string()],
+            recipe_version: 1,
+        };
+        app.crash_load_seq = 3;
+        app.crash_loading = true;
+        // Réponse périmée : ignorée.
+        app.on_maintenance_event(MaintenanceEvent::CrashHistoryLoaded {
+            generation: 2,
+            game_id: game_id.clone(),
+            selected: Some("c1".to_string()),
+            history: history.clone(),
+            diagnosis: Some(diagnosis.clone()),
+            proposals: Vec::new(),
+        });
+        assert!(app.crash_loading);
+        assert!(app.crash_state.history.entries.is_empty());
+        // Réponse courante : état rempli.
+        app.on_maintenance_event(MaintenanceEvent::CrashHistoryLoaded {
+            generation: 3,
+            game_id: game_id.clone(),
+            selected: Some("c1".to_string()),
+            history,
+            diagnosis: Some(diagnosis),
+            proposals: Vec::new(),
+        });
+        assert!(!app.crash_loading);
+        assert_eq!(app.crash_state.game_id.as_deref(), Some(game_id.as_str()));
+        assert_eq!(app.crash_state.selected_crash.as_deref(), Some("c1"));
+        assert_eq!(app.crash_state.history.entries.len(), 1);
+        assert!(app.crash_state.diagnosis.is_some());
+    }
+
+    #[test]
+    fn les_generations_crash_ignorent_les_reponses_perimees() {
+        let (mut app, _rx) = demo_app();
+        app.crash_state.refreshed = true;
+        app.crash_known_gen = 2;
+        app.crash_known_loading = true;
+        app.on_maintenance_event(MaintenanceEvent::CrashKnownGames {
+            generation: 1,
+            games: vec![("vieux".to_string(), "Vieux".to_string())],
+        });
+        assert!(app.crash_state.known_games.is_empty());
+        assert!(app.crash_known_loading);
+        let game_id = app.library.games[0].id.clone();
+        app.on_maintenance_event(MaintenanceEvent::CrashKnownGames {
+            generation: 2,
+            games: vec![(game_id.clone(), "Jeu".to_string())],
+        });
+        assert!(!app.crash_known_loading);
+        assert_eq!(app.crash_state.known_games.len(), 1);
+        assert_eq!(app.crash_state.game_id.as_deref(), Some(game_id.as_str()));
+    }
+
+    #[test]
+    fn un_crash_de_fin_de_session_ouvre_la_modale_par_evenement() {
+        let (mut app, _rx) = demo_app();
+        let game_id = app.library.games[0].id.clone();
+        let mut record = crash_record_demo(&game_id, "crash-session");
+        record.confidence = "high".to_string();
+        app.on_maintenance_event(MaintenanceEvent::CrashSessionRecorded {
+            game_id: game_id.clone(),
+            record: Some(record),
+        });
+        assert_eq!(app.crash_state.game_id.as_deref(), Some(game_id.as_str()));
+        assert!(matches!(app.modal, Some(Modal::CrashDoctor)));
     }
 }

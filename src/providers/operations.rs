@@ -145,6 +145,44 @@ pub fn split_member(group: &mut ManualGameGroup, member: &ProviderGameKey) {
     group.members.retain(|candidate| candidate != member);
 }
 
+/// Chemin comparable pour les contrôles de sécurité : `~` développé puis
+/// canonicalisé quand le dossier existe (liens symboliques résolus). Pour un
+/// dossier absent, le plus long ancêtre existant est canonicalisé puis la fin
+/// du chemin est recollée.
+pub fn comparable_path(path: &Path) -> PathBuf {
+    let expanded = PathBuf::from(crate::config::expand_tilde(&path.to_string_lossy()));
+    if let Ok(canonical) = expanded.canonicalize() {
+        return canonical;
+    }
+    let mut tail: Vec<std::ffi::OsString> = Vec::new();
+    let mut probe = expanded.as_path();
+    loop {
+        if let Ok(canonical) = probe.canonicalize() {
+            let mut out = canonical;
+            for part in tail.iter().rev() {
+                out.push(part);
+            }
+            return out;
+        }
+        let Some(name) = probe.file_name() else {
+            break;
+        };
+        tail.push(name.to_os_string());
+        let Some(parent) = probe.parent() else {
+            break;
+        };
+        probe = parent;
+    }
+    expanded
+}
+
+/// Vrai si `path` est `root` ou se trouve dedans, après normalisation.
+pub fn path_within(path: &Path, root: &Path) -> bool {
+    let path = comparable_path(path);
+    let root = comparable_path(root);
+    path == root || path.starts_with(&root)
+}
+
 /// Supprime le dossier d'une installation de boutique après confirmation.
 ///
 /// La vérification est volontairement stricte : un dossier racine, le dossier
@@ -533,6 +571,29 @@ mod tests {
 
         remove_game_directory(&games.join("Disparu"), Some(&games)).unwrap();
         assert!(!games.join("Disparu").exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn comparable_path_developpe_tilde_et_resout_les_liens() {
+        let home = crate::config::home_dir();
+        assert_eq!(
+            comparable_path(Path::new("~/QuarkTest")),
+            comparable_path(&home.join("QuarkTest"))
+        );
+        let base = std::env::temp_dir().join(format!(
+            "quark-paths-{}-{}",
+            std::process::id(),
+            crate::config::new_id()
+        ));
+        let real = base.join("real");
+        std::fs::create_dir_all(&real).unwrap();
+        let link = base.join("lien");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        assert_eq!(comparable_path(&link), comparable_path(&real));
+        assert!(path_within(&link.join("jeu"), &real));
+        assert!(!path_within(&real, &link.join("jeu")));
         let _ = std::fs::remove_dir_all(&base);
     }
 

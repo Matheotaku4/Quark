@@ -68,6 +68,7 @@ def load_cargo_lock(path):
     return {"package": packages}
 
 manifest_text = manifest_path.read_text()
+bundle_text = bundle_path.read_text()
 version = re.search(r'^version = "([^"]+)"', Path("Cargo.toml").read_text(), re.M).group(1)
 quark_lock = load_cargo_lock(lock_path)
 
@@ -96,6 +97,17 @@ for pattern, label in [
 ]:
     if not re.search(pattern, manifest_text, re.M):
         fail(f"manifeste : {label} introuvable ou incorrect ({pattern})")
+# Le bundle GitHub et la recette source doivent utiliser le même runtime.
+for key, label in (("runtime", "runtime"), ("runtime-version", "runtime-version"), ("sdk", "sdk")):
+    source_match = re.search(rf'^{key}: "?([^"\n]+)"?$', manifest_text, re.M)
+    bundle_match = re.search(rf'^{key}: "?([^"\n]+)"?$', bundle_text, re.M)
+    if not source_match or not bundle_match:
+        fail(f"bundle : {label} introuvable")
+    elif source_match.group(1).strip() != bundle_match.group(1).strip():
+        fail(
+            f"bundle : {label} différent de la recette source "
+            f"({bundle_match.group(1).strip()} au lieu de {source_match.group(1).strip()})"
+        )
 if "appstream-compose: false" in manifest_text:
     fail("manifeste : appstream-compose désactivé")
 if re.search(r"^\s*type: dir$", manifest_text, re.M) or re.search(r"^\s*path: quark$", manifest_text, re.M):
@@ -144,37 +156,56 @@ source_commit = commit_match.group(1) if commit_match else None
 def git(*args, check=False):
     return subprocess.run(["git", *args], capture_output=True, check=check)
 
+MANIFEST_PATH = "flatpak/io.github.matheotaku4.quark.yml"
+# Une seule liste : tous les fichiers de build que le commit épinglé et le
+# commit du tag (qui ne change que la ligne `commit:` du manifeste) doivent
+# partager à l'identique. Le manifeste est exclu des comparaisons.
+PINNED_PATHS = (
+    "Cargo.toml",
+    "Cargo.lock",
+    "LICENSE",
+    "assets/quark.png",
+    "flatpak/io.github.matheotaku4.quark.desktop",
+    "flatpak/io.github.matheotaku4.quark.metainfo.xml",
+    MANIFEST_PATH,
+    "quark/Cargo.lock",
+    "quark/Cargo.toml",
+    "quark/src/main.rs",
+)
+
 if source_commit:
     has_commit = git("cat-file", "-e", f"{source_commit}^{{commit}}").returncode == 0
     if not has_commit:
         notes.append(f"commit source {source_commit[:10]} absent du clone local (clone superficiel ?)")
     else:
-        for path in (
-            "Cargo.toml",
-            "Cargo.lock",
-            "LICENSE",
-            "assets/quark.png",
-            "flatpak/io.github.matheotaku4.quark.desktop",
-            "flatpak/io.github.matheotaku4.quark.metainfo.xml",
-            "flatpak/io.github.matheotaku4.quark.yml",
-            "quark/Cargo.lock",
-            "quark/Cargo.toml",
-            "quark/src/main.rs",
-        ):
+        for path in PINNED_PATHS:
             if git("cat-file", "-e", f"{source_commit}:{path}").returncode != 0:
                 fail(f"commit source : {path} absent")
-        for path in (
-            "LICENSE",
-            "assets/quark.png",
-            "flatpak/io.github.matheotaku4.quark.desktop",
-            "flatpak/io.github.matheotaku4.quark.metainfo.xml",
-            "quark/Cargo.lock",
-        ):
+        for path in PINNED_PATHS:
+            if path == MANIFEST_PATH:
+                continue
             blob = git("show", f"{source_commit}:{path}")
             if blob.returncode != 0:
                 continue
             if blob.stdout != Path(path).read_bytes():
                 fail(f"commit source : {path} diffère de la copie locale")
+        # Une fois le tag publié, le commit épinglé doit appartenir à son
+        # historique et ses fichiers de build doivent être identiques au tag.
+        # Le manifeste lui-même est exclu : le commit du tag change la ligne
+        # `commit:` pour précisément désigner le commit épinglé.
+        tag_ref = f"v{version}"
+        tag = git("rev-parse", "--verify", f"{tag_ref}^{{commit}}")
+        if tag.returncode == 0:
+            tag_commit = tag.stdout.decode().strip()
+            if git("merge-base", "--is-ancestor", source_commit, tag_commit).returncode != 0:
+                fail(f"tag {tag_ref} : le commit épinglé {source_commit[:10]} n'est pas dans son historique")
+            for path in PINNED_PATHS:
+                if path == MANIFEST_PATH:
+                    continue
+                if git("diff", "--quiet", source_commit, tag_commit, "--", path).returncode == 1:
+                    fail(f"tag {tag_ref} : {path} diffère entre le commit épinglé et le tag")
+        else:
+            notes.append(f"tag {tag_ref} absent du clone local : épinglage non comparé au tag")
 
 # --- Sources Cargo hors ligne ---------------------------------------------
 sources = json.loads(sources_path.read_text())

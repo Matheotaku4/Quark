@@ -24,6 +24,26 @@ repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
 | **First launch** | **Home** |
 | ![Welcome guide](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/onboarding-en.png) | ![Quark home](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/home-en.png) |
 
+## What's new in 4.3.2
+
+- **Safer storage and Crash Doctor.** Background jobs apply their result to the
+  current game instead of replacing the library; verified copies stay after a
+  partial removal; archive and crash history paths are validated.
+- **Crash Doctor recipes.** High-confidence matches need an error context, the
+  last matching line wins, and only fixes applied before the session are
+  marked helped or not helped.
+- **Stores and input.** Partial Epic syncs keep entries, Epic and GOG uninstalls
+  compare canonical paths, X11 INCR clipboard transfers and Wayland IME deletion
+  are fixed.
+- **Themes and i18n.** Custom themes travel in the portable profile, JSON import
+  and JSON/CSS export are in the gallery, author and license are editable, and
+  365 dead keys are removed from the six catalogs.
+- **Faster views.** Virtualised storage list, memoised storage scan, Crash
+  Doctor histories in background jobs, bounded image decoding and a shared
+  active theme; the performance budget covers 11 scenarios.
+- **Distribution.** AUR bump and checksum helpers, release CI guards, optional
+  dependencies aligned in `docs/optional-dependencies.md`.
+
 ## What's new in 4.3.1
 
 - **Search bars fixed.** On Wayland, the text-input protocol is enabled only

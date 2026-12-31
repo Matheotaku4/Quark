@@ -4,10 +4,11 @@
 # avec son icône avant `flatpak-builder`. La recette Flathub, qui compile depuis
 # la source, est dans io.github.matheotaku4.quark.yml.
 app-id: io.github.matheotaku4.quark
-# La branche 50 de GNOME reste maintenue ; le runtime n'est pas utilisé par
-# Quark au-delà de la glibc et de la bibliothèque standard.
+# Même runtime GNOME que la recette source (io.github.matheotaku4.quark.yml) :
+# le bundle GitHub et le build Flathub partent du même SDK et de la même
+# bibliothèque standard.
 runtime: org.gnome.Platform
-runtime-version: "50"
+runtime-version: "51"
 sdk: org.gnome.Sdk
 command: quark
 # flatpak-builder 1.2.2 (Ubuntu 22.04) appelle l'ancien `appstream-compose`,

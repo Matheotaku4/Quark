@@ -170,6 +170,137 @@ fn ime_plan(enabled: bool, active_focus: Option<&str>, target_focus: Option<&str
     }
 }
 
+/// Longueur maximale, en caractères, supprimée de chaque côté du curseur par
+/// un `delete_surrounding_text`.
+const MAX_SURROUNDING_DELETE_CHARS: usize = 256;
+
+/// Nombre de caractères UTF-8 couverts par `bytes` octets pris au début
+/// (`from_end == false`) ou à la fin (`from_end == true`) de `text`. Un
+/// caractère dont les octets dépassent la limite est compté entier : une
+/// suppression ne coupe jamais un caractère.
+fn chars_in_bytes(text: &str, bytes: u32, from_end: bool) -> usize {
+    let limit = bytes as usize;
+    if limit == 0 {
+        return 0;
+    }
+    let mut covered = 0usize;
+    let mut chars = 0usize;
+    if from_end {
+        for ch in text.chars().rev() {
+            if covered >= limit {
+                break;
+            }
+            covered += ch.len_utf8();
+            chars += 1;
+        }
+    } else {
+        for ch in text.chars() {
+            if covered >= limit {
+                break;
+            }
+            covered += ch.len_utf8();
+            chars += 1;
+        }
+    }
+    chars
+}
+
+/// Convertit les longueurs en octets d'un `delete_surrounding_text` en nombre
+/// de caractères à supprimer avant et après le curseur.
+///
+/// Le protocole exprime ces longueurs en octets UTF-8 ; les champs de
+/// l'interface suppriment des caractères. Quand le texte du champ focalisé est
+/// connu, on compte les caractères qu'il couvre : la partie avant est prise à
+/// la fin du texte (curseur en fin de champ) et la partie après au début.
+/// Sans texte connu, on retombe sur la borne basse d'un caractère UTF-8 (4
+/// octets au plus) : on ne supprime jamais plus de caractères que demandé.
+fn delete_surrounding_chars(text: Option<&str>, before: u32, after: u32) -> (usize, usize) {
+    let (before, after) = match text {
+        Some(text) => (
+            chars_in_bytes(text, before, true),
+            chars_in_bytes(text, after, false),
+        ),
+        None => ((before as usize).div_ceil(4), (after as usize).div_ceil(4)),
+    };
+    (
+        before.min(MAX_SURROUNDING_DELETE_CHARS),
+        after.min(MAX_SURROUNDING_DELETE_CHARS),
+    )
+}
+
+/// Événement en attente de traduction en entrée d'interface.
+enum PendingEvent {
+    Input(InputEvent),
+    /// Longueurs du protocole encore exprimées en octets : la conversion en
+    /// caractères demande le texte du champ focalisé, connu au moment du
+    /// `pump`.
+    DeleteSurroundingText {
+        before: u32,
+        after: u32,
+    },
+}
+
+/// Traduit les événements en attente en entrées d'interface, dans l'ordre.
+/// `focused_text` suit le contenu connu du champ focalisé pour convertir les
+/// suppressions `delete_surrounding_text` en caractères et tenir compte d'un
+/// `commit_string` qui les précède immédiatement.
+fn drain_pending_events(
+    pending: &mut Vec<PendingEvent>,
+    focused_text: &mut Option<String>,
+) -> Vec<InputEvent> {
+    let backspace = KeyPress {
+        key: Key::Backspace,
+        ctrl: false,
+        alt: false,
+        shift: false,
+    };
+    let delete = KeyPress {
+        key: Key::Delete,
+        ctrl: false,
+        alt: false,
+        shift: false,
+    };
+    let mut events = Vec::with_capacity(pending.len());
+    for item in pending.drain(..) {
+        match item {
+            PendingEvent::Input(event) => {
+                if let Some(text) = focused_text.as_mut() {
+                    match &event {
+                        InputEvent::Text(added) => text.push_str(added),
+                        InputEvent::Key(key) if matches!(key.key, Key::Backspace) => {
+                            text.pop();
+                        }
+                        _ => {}
+                    }
+                }
+                events.push(event);
+            }
+            PendingEvent::DeleteSurroundingText { before, after } => {
+                let (before, after) =
+                    delete_surrounding_chars(focused_text.as_deref(), before, after);
+                for _ in 0..before {
+                    events.push(InputEvent::Key(backspace));
+                }
+                for _ in 0..after {
+                    events.push(InputEvent::Key(delete));
+                }
+                if let Some(text) = focused_text.as_mut() {
+                    for _ in 0..before {
+                        text.pop();
+                    }
+                    let cut = text
+                        .char_indices()
+                        .nth(after)
+                        .map(|(index, _)| index)
+                        .unwrap_or(text.len());
+                    text.drain(..cut);
+                }
+            }
+        }
+    }
+    events
+}
+
 /// Échelle effective de la surface, sous forme de fraction `num / den`.
 ///
 /// L'échelle fractionnaire (`wp_fractional_scale_v1`, en 1/120) prime quand
@@ -496,7 +627,7 @@ struct WlState {
     fullscreen: bool,
     close: bool,
     focus_lost: bool,
-    pending_events: Vec<InputEvent>,
+    pending_events: Vec<PendingEvent>,
     released: Vec<u64>,
     /// Le callback `wl_surface.frame` de la dernière image commitée est arrivé :
     /// le compositeur est prêt pour l'image suivante.
@@ -553,6 +684,8 @@ struct WlState {
     /// Offre de la sélection courante et ses types MIME.
     clipboard_offer: Option<wl_data_offer::WlDataOffer>,
     clipboard_mimes: Vec<String>,
+    /// Nombre d'offres de sélection reçues du compositeur (rapport de fumée).
+    clipboard_offers: u32,
     /// Dernier serial d'entrée (clavier/souris), requis par set_selection.
     last_serial: u32,
     /* échelle d'affichage */
@@ -580,6 +713,10 @@ struct WlState {
 }
 
 impl WlState {
+    fn push_event(&mut self, event: InputEvent) {
+        self.pending_events.push(PendingEvent::Input(event));
+    }
+
     fn new() -> Self {
         Self {
             configured: false,
@@ -632,6 +769,7 @@ impl WlState {
             pending_mimes: Vec::new(),
             clipboard_offer: None,
             clipboard_mimes: Vec::new(),
+            clipboard_offers: 0,
             last_serial: 0,
             output_scale: 1,
             preferred_scale: None,
@@ -700,7 +838,7 @@ impl WlState {
 
         if let Some(special) = keys::special_key(sym) {
             xkb.pending_dead = None;
-            self.pending_events.push(InputEvent::Key(KeyPress {
+            self.push_event(InputEvent::Key(KeyPress {
                 key: special,
                 ctrl,
                 alt,
@@ -750,16 +888,16 @@ impl WlState {
             if let Some(ch) = ch
                 && !ch.is_control()
             {
-                self.pending_events.push(InputEvent::Key(KeyPress {
+                self.push_event(InputEvent::Key(KeyPress {
                     key: Key::Char(ch),
                     ctrl: false,
                     alt: false,
                     shift,
                 }));
                 if composed || text.is_empty() || text.chars().count() != 1 {
-                    self.pending_events.push(InputEvent::Text(ch.to_string()));
+                    self.push_event(InputEvent::Text(ch.to_string()));
                 } else {
-                    self.pending_events.push(InputEvent::Text(text));
+                    self.push_event(InputEvent::Text(text));
                 }
                 produced = true;
             }
@@ -772,7 +910,7 @@ impl WlState {
             if let Some(ch) = ch
                 && !ch.is_control()
             {
-                self.pending_events.push(InputEvent::Key(KeyPress {
+                self.push_event(InputEvent::Key(KeyPress {
                     key: Key::Char(ch),
                     ctrl,
                     alt,
@@ -802,16 +940,13 @@ impl WlState {
         if notches == 0.0 && notches_x == 0.0 {
             return;
         }
-        self.pending_events
-            .push(InputEvent::MouseMove(self.ptr_x as f32, self.ptr_y as f32));
+        self.push_event(InputEvent::MouseMove(self.ptr_x as f32, self.ptr_y as f32));
         if notches != 0.0 {
-            self.pending_events
-                .push(InputEvent::Wheel((-notches) as f32));
+            self.push_event(InputEvent::Wheel((-notches) as f32));
         }
         if notches_x != 0.0 {
             // Positif = contenu vers la droite (la vue retire le décalage).
-            self.pending_events
-                .push(InputEvent::WheelX((-notches_x) as f32));
+            self.push_event(InputEvent::WheelX((-notches_x) as f32));
         }
     }
 
@@ -828,8 +963,7 @@ impl WlState {
             .xkb
             .as_ref()
             .is_some_and(|xkb| xkb.shift(self.mods_depressed));
-        self.pending_events
-            .push(InputEvent::Modifiers { ctrl, shift });
+        self.push_event(InputEvent::Modifiers { ctrl, shift });
         match button {
             0x110 => {
                 // Bord de fenêtre : redimensionnement interactif. Le bord
@@ -848,9 +982,8 @@ impl WlState {
                 // de fenêtre reçoivent le clic.
                 let drag_zone = crate::views::topbar_drag_at(x, y, width);
                 if !drag_zone && y < TOPBAR_H {
-                    self.pending_events.push(InputEvent::MouseMove(x, y));
-                    self.pending_events
-                        .push(InputEvent::MouseDown(MouseButton::Left));
+                    self.push_event(InputEvent::MouseMove(x, y));
+                    self.push_event(InputEvent::MouseDown(MouseButton::Left));
                     self.left_forwarded = true;
                     return;
                 }
@@ -870,15 +1003,13 @@ impl WlState {
                     }
                     return;
                 }
-                self.pending_events.push(InputEvent::MouseMove(x, y));
-                self.pending_events
-                    .push(InputEvent::MouseDown(MouseButton::Left));
+                self.push_event(InputEvent::MouseMove(x, y));
+                self.push_event(InputEvent::MouseDown(MouseButton::Left));
                 self.left_forwarded = true;
             }
             0x111 => {
-                self.pending_events.push(InputEvent::MouseMove(x, y));
-                self.pending_events
-                    .push(InputEvent::MouseDown(MouseButton::Right));
+                self.push_event(InputEvent::MouseMove(x, y));
+                self.push_event(InputEvent::MouseDown(MouseButton::Right));
             }
             _ => {}
         }
@@ -888,8 +1019,7 @@ impl WlState {
         if button == 0x110 {
             if self.left_forwarded {
                 self.left_forwarded = false;
-                self.pending_events
-                    .push(InputEvent::MouseUp(MouseButton::Left));
+                self.push_event(InputEvent::MouseUp(MouseButton::Left));
             }
             if self.resize_edge.take().is_some() {
                 self.applied_cursor = None;
@@ -990,48 +1120,38 @@ impl Dispatch<zwp_text_input_v3::ZwpTextInputV3, ()> for WlState {
                 if let Some(text) = text
                     && !text.is_empty()
                 {
-                    state.pending_events.push(InputEvent::Text(text));
+                    state.push_event(InputEvent::Text(text));
                 }
             }
             zwp_text_input_v3::Event::DeleteSurroundingText {
                 before_length,
                 after_length,
             } => {
-                // Le protocole exprime ces longueurs en octets ; on retire au
-                // plus 256 caractères de chaque côté pour rester borné.
-                let backspace = KeyPress {
-                    key: Key::Backspace,
-                    ctrl: false,
-                    alt: false,
-                    shift: false,
-                };
-                let delete = KeyPress {
-                    key: Key::Delete,
-                    ctrl: false,
-                    alt: false,
-                    shift: false,
-                };
-                for _ in 0..before_length.min(256) {
-                    state.pending_events.push(InputEvent::Key(backspace));
-                }
-                for _ in 0..after_length.min(256) {
-                    state.pending_events.push(InputEvent::Key(delete));
-                }
+                // Les longueurs du protocole sont en octets : la conversion en
+                // caractères se fait au `pump`, avec le texte du champ focalisé.
+                state
+                    .pending_events
+                    .push(PendingEvent::DeleteSurroundingText {
+                        before: before_length,
+                        after: after_length,
+                    });
             }
             zwp_text_input_v3::Event::PreeditString { text, .. } => {
                 // Texte en cours de composition : affiché souligné dans le
                 // champ actif ; le texte validé arrive par `commit_string`.
+                // `cursor_begin`/`cursor_end` (curseur de composition dans la
+                // pré-édition) ne sont pas transmis : l'interface affiche la
+                // pré-édition après le curseur du champ, sans décaler le reste
+                // du texte (limite connue de `Ui::draw_single_line`).
                 let text = text.unwrap_or_default();
                 if text.is_empty() {
                     if state.preedit_active {
                         state.preedit_active = false;
-                        state
-                            .pending_events
-                            .push(InputEvent::Preedit(String::new()));
+                        state.push_event(InputEvent::Preedit(String::new()));
                     }
                 } else {
                     state.preedit_active = true;
-                    state.pending_events.push(InputEvent::Preedit(text));
+                    state.push_event(InputEvent::Preedit(text));
                 }
             }
             zwp_text_input_v3::Event::Done { .. } => {}
@@ -1347,6 +1467,7 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WlState {
                 if let Some(offer) = next {
                     state.clipboard_offer = Some(offer);
                     state.clipboard_mimes = std::mem::take(&mut state.pending_mimes);
+                    state.clipboard_offers = state.clipboard_offers.saturating_add(1);
                 } else {
                     state.pending_mimes.clear();
                 }
@@ -1453,9 +1574,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WlState {
                     device.set_shape(serial, cursor_shape(Cursor::Default));
                     state.applied_cursor = Some(Cursor::Default);
                 }
-                state
-                    .pending_events
-                    .push(InputEvent::MouseMove(surface_x as f32, surface_y as f32));
+                state.push_event(InputEvent::MouseMove(surface_x as f32, surface_y as f32));
             }
             wl_pointer::Event::Leave { .. } => {
                 state.ptr_entered = false;
@@ -1466,9 +1585,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WlState {
                 // surface au compositeur : le relâchement n'arrivera pas
                 // forcément, on ne garde donc pas la forme de resize.
                 state.resize_edge = None;
-                state
-                    .pending_events
-                    .push(InputEvent::MouseMove(-10000.0, -10000.0));
+                state.push_event(InputEvent::MouseMove(-10000.0, -10000.0));
             }
             wl_pointer::Event::Motion {
                 surface_x,
@@ -1477,9 +1594,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WlState {
             } => {
                 state.ptr_x = surface_x;
                 state.ptr_y = surface_y;
-                state
-                    .pending_events
-                    .push(InputEvent::MouseMove(surface_x as f32, surface_y as f32));
+                state.push_event(InputEvent::MouseMove(surface_x as f32, surface_y as f32));
             }
             wl_pointer::Event::Button {
                 serial,
@@ -2422,7 +2537,13 @@ impl WaylandWindow {
             dirty = true;
         }
         self.update_ime(ui);
-        for event in self.wl.pending_events.drain(..) {
+        // Texte du champ focalisé : sert à convertir les longueurs en octets de
+        // `delete_surrounding_text` en caractères avant de les transmettre.
+        let mut focused_text: Option<String> = ui
+            .focus_id()
+            .and_then(|id| ui.focusable(id))
+            .and_then(|item| item.text.clone());
+        for event in drain_pending_events(&mut self.wl.pending_events, &mut focused_text) {
             ui.queue_event(event);
             dirty = true;
         }
@@ -2457,7 +2578,7 @@ impl WaylandWindow {
     pub fn smoke_report(&self) -> String {
         let (phys_w, phys_h) = self.physical_size_wh();
         format!(
-            "backend=wayland logical={}x{} physical={}x{} scale={}/{} frames={} clipboard={}",
+            "backend=wayland logical={}x{} physical={}x{} scale={}/{} frames={} clipboard={} offers={}",
             self.width,
             self.height,
             phys_w,
@@ -2465,7 +2586,8 @@ impl WaylandWindow {
             self.scale_num,
             self.scale_den,
             self.presented_frames,
-            if self.clipboard_seen { "offer" } else { "none" }
+            if self.clipboard_seen { "offer" } else { "none" },
+            self.wl.clipboard_offers
         )
     }
 
@@ -3330,6 +3452,42 @@ mod tests {
             pick_clipboard_mime(&["UTF8_STRING".to_string()]),
             Some("UTF8_STRING")
         );
+    }
+
+    #[test]
+    fn la_suppression_surrounding_compte_des_caracteres_et_non_des_octets() {
+        // « 本 » (3 octets) + « 日 » (3 octets) couvrent 5 octets : 2 caractères.
+        assert_eq!(delete_surrounding_chars(Some("ab日本"), 5, 0), (2, 0));
+        assert_eq!(delete_surrounding_chars(Some("aé"), 2, 0), (1, 0));
+        assert_eq!(delete_surrounding_chars(Some("aé"), 3, 0), (2, 0));
+        assert_eq!(delete_surrounding_chars(Some("日本abc"), 0, 3), (0, 1));
+        assert_eq!(delete_surrounding_chars(Some("日本abc"), 0, 4), (0, 2));
+        // Un caractère multi-octets n'est jamais coupé en deux.
+        assert_eq!(delete_surrounding_chars(Some("é"), 1, 0), (1, 0));
+        // Sans texte connu : borne basse (4 octets au plus par caractère).
+        assert_eq!(delete_surrounding_chars(None, 8, 0), (2, 0));
+        assert_eq!(delete_surrounding_chars(Some(""), 6, 6), (0, 0));
+        let long = "é".repeat(300);
+        assert_eq!(delete_surrounding_chars(Some(&long), 600, 0), (256, 0));
+    }
+
+    #[test]
+    fn les_suppressions_surrounding_suivent_le_commit_dans_l_ordre() {
+        let mut pending = vec![
+            PendingEvent::Input(InputEvent::Text("日".to_string())),
+            PendingEvent::DeleteSurroundingText {
+                before: 3,
+                after: 0,
+            },
+        ];
+        let mut text = Some("ab".to_string());
+        let events = drain_pending_events(&mut pending, &mut text);
+        assert_eq!(events.len(), 2);
+        assert!(matches!(&events[0], InputEvent::Text(added) if added == "日"));
+        assert!(matches!(&events[1], InputEvent::Key(key) if key.key == Key::Backspace));
+        // Le texte suivi a tenu compte du commit puis de la suppression.
+        assert_eq!(text.as_deref(), Some("ab"));
+        assert!(pending.is_empty());
     }
 
     #[test]

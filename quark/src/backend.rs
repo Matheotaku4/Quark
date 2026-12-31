@@ -1800,7 +1800,8 @@ pub fn sync_provider(
                         .to_string(),
                 );
             }
-            let owned = epic_bridge::sync_owned(now)?;
+            let owned_sync = epic_bridge::sync_owned_report(now)?;
+            let owned = owned_sync.games;
             if owned.is_empty() && has_provider_cache(existing, Provider::Epic) {
                 // Une bibliothèque vide après filtrage ne doit pas ressusciter
                 // les paquets Unreal/Fab déjà en cache.
@@ -1817,22 +1818,31 @@ pub fn sync_provider(
                 .filter_map(epic_bridge::LegacyInstall::from_game)
                 .collect();
             epic_bridge::seed_installed(&legacy);
-            let installed = match epic_bridge::sync_installed(now) {
-                Ok(installed) => installed,
-                Err(_) => existing
-                    .iter()
-                    .filter(|game| {
-                        game.install_path.is_some()
-                            || !matches!(
-                                game.install_state,
-                                InstallState::Unknown | InstallState::NotInstalled
-                            )
-                    })
-                    .cloned()
-                    .collect(),
+            let (installed, installed_ok) = match epic_bridge::sync_installed(now) {
+                Ok(installed) => (installed, true),
+                Err(_) => (
+                    existing
+                        .iter()
+                        .filter(|game| {
+                            game.install_path.is_some()
+                                || !matches!(
+                                    game.install_state,
+                                    InstallState::Unknown | InstallState::NotInstalled
+                                )
+                        })
+                        .cloned()
+                        .collect(),
+                    false,
+                ),
             };
-            Ok(epic_bridge::merge_epic_with_verified_installs(
-                existing, &owned, &installed,
+            // Seule une synchro complète et réussie fait foi pour retirer les
+            // fiches Epic absentes de la réponse. Si la liste des
+            // installations n'a pas pu être relue, la synchro est partielle
+            // et les fiches connues restent (marquées par leur ancien
+            // `last_synced`).
+            let complete = owned_sync.complete && installed_ok;
+            Ok(epic_bridge::merge_epic_sync(
+                existing, &owned, &installed, complete,
             ))
         }
         Provider::Gog => {

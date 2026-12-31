@@ -10,7 +10,7 @@ use crate::disk::{self, SpaceInfo, TreeStats};
 use crate::maintenance;
 use crate::providers::Provider;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 
@@ -25,6 +25,10 @@ const SAMPLE_FILE_LIMIT: usize = 4000;
 const SAMPLE_FILES: usize = 12;
 const SAMPLE_FILE_BYTES: u64 = 1024 * 1024;
 const SAMPLE_TOTAL_BYTES: u64 = 8 * 1024 * 1024;
+/// Plafond d'entrées lues dans une archive de jeu avant refus.
+const MAX_ARCHIVE_ENTRIES: usize = 1_000_000;
+/// Taille maximale lue pour l'index des archives.
+const MAX_ARCHIVE_INDEX_BYTES: u64 = 8 * 1024 * 1024;
 
 // ---------------------------------------------------------------------------
 // Catégories, disques et points de montage
@@ -247,6 +251,28 @@ pub fn archives_dir() -> PathBuf {
 /// Racines qu'aucune action destructive ne doit viser : dossiers personnels,
 /// racine d'installation, bibliothèques Steam, dossiers système et dossiers
 /// de Quark (même liste que la suppression d'un jeu par les boutiques).
+/// Racines gérées par Quark ou Steam : un dossier rangé dedans ne doit
+/// jamais être supprimé, déplacé ou archivé comme dossier de jeu.
+fn managed_roots(settings: &Settings) -> Vec<PathBuf> {
+    let mut roots = vec![
+        config::data_dir(),
+        config::config_dir(),
+        config::prefix_root(),
+    ];
+    if let Some(root) = settings
+        .save_root
+        .as_deref()
+        .map(str::trim)
+        .filter(|root| !root.is_empty())
+    {
+        roots.push(PathBuf::from(config::expand_tilde(root)));
+    }
+    for steam in crate::proton::steam_root_candidates() {
+        roots.push(steam.join("steamapps"));
+    }
+    roots
+}
+
 fn is_protected(path: &Path, settings: &Settings) -> bool {
     let path = safe_canonical(path);
     if path.parent().is_none()
@@ -270,10 +296,81 @@ fn is_protected(path: &Path, settings: &Settings) -> bool {
     {
         roots.push(PathBuf::from(config::expand_tilde(root)));
     }
-    roots.into_iter().any(|root| {
+    if roots.into_iter().any(|root| {
         let root = safe_canonical(&root);
         root == path || root.starts_with(&path)
+    }) {
+        return true;
+    }
+    // Un dossier rangé dans les données de Quark, un préfixe, la racine des
+    // sauvegardes ou une bibliothèque Steam est protégé aussi.
+    managed_roots(settings).into_iter().any(|root| {
+        let root = safe_canonical(&root);
+        root == path || path.starts_with(&root)
     })
+}
+
+/// Dossier qui contient manifestement autre chose que le jeu (dossiers
+/// personnels, préfixe Wine, bibliothèque Steam).
+fn looks_like_shared_folder(path: &Path) -> Option<&'static str> {
+    let markers = [
+        "Desktop",
+        "Documents",
+        "Downloads",
+        "Music",
+        "Pictures",
+        "Videos",
+        ".config",
+        ".local",
+        "steamapps",
+    ];
+    let present = markers
+        .iter()
+        .filter(|marker| path.join(marker).exists())
+        .count();
+    if present >= 2 {
+        return Some(
+            "Ce dossier contient des dossiers personnels ou partagés : il n'est pas supprimé, déplacé ou archivé comme dossier de jeu.",
+        );
+    }
+    if path.join("drive_c").is_dir()
+        || path.join("dosdevices").is_dir()
+        || path.join("system.reg").is_file()
+        || path.join("user.reg").is_file()
+        || path.join("pfx").join("drive_c").is_dir()
+    {
+        return Some(
+            "Ce dossier ressemble à un préfixe Wine ou en contient un : il n'est pas supprimé, déplacé ou archivé comme dossier de jeu.",
+        );
+    }
+    if path.join("steamapps").is_dir() || path.join("libraryfolder.vdf").is_file() {
+        return Some(
+            "Ce dossier est une bibliothèque Steam : il n'est pas supprimé, déplacé ou archivé comme dossier de jeu.",
+        );
+    }
+    None
+}
+
+/// Contrôles communs avant de supprimer, déplacer ou archiver un dossier de
+/// jeu : racines protégées, dossier partagé et présence d'un autre jeu.
+fn ensure_game_folder_safe(
+    library: &Library,
+    game_id: &str,
+    source: &Path,
+    verb: &str,
+) -> Result<(), String> {
+    if is_protected(source, &library.settings) {
+        return Err(format!(
+            "Ce dossier est protégé par Quark et ne peut pas être {verb}."
+        ));
+    }
+    if let Some(reason) = looks_like_shared_folder(source) {
+        return Err(reason.to_string());
+    }
+    if other_game_inside(library, game_id, source) {
+        return Err("Ce dossier contient l'installation d'un autre jeu.".to_string());
+    }
+    Ok(())
 }
 
 /// Dossier d'installation du jeu (édition active, sinon dossier de
@@ -289,7 +386,185 @@ pub fn install_dir(game: &Game) -> Option<PathBuf> {
     (dir.is_dir() && !dir.is_symlink()).then_some(dir)
 }
 
-fn game_save_dirs(game: &Game, settings: &Settings) -> Vec<PathBuf> {
+fn push_item(items: &mut Vec<StorageItem>, category: StorageCategory, path: PathBuf, bytes: u64) {
+    if bytes == 0 {
+        return;
+    }
+    let key = safe_canonical(&path);
+    // Un dossier déjà compté (ou qui contient un dossier compté) ne l'est
+    // jamais deux fois : les totaux restent proches de l'occupation réelle.
+    let nested = items.iter().any(|item| {
+        let existing = safe_canonical(&item.path);
+        existing == key || existing.starts_with(&key) || key.starts_with(&existing)
+    });
+    if nested {
+        return;
+    }
+    items.push(StorageItem {
+        category,
+        path,
+        bytes,
+    });
+}
+
+/// Version allégée d'un jeu pour un scan hors fil d'interface : seules les
+/// données utiles au rapport sont copiées (pas toute la bibliothèque).
+#[derive(Debug, Clone)]
+struct ScanGame {
+    id: String,
+    name: String,
+    exe: String,
+    steam_app_id: Option<u32>,
+    prefix_path: PathBuf,
+    /// Préfixes référencés (jeu et éditions) pour repérer les orphelins.
+    referenced_prefixes: Vec<PathBuf>,
+    last_played: Option<i64>,
+    added_at: i64,
+    active_installation: Option<config::Installation>,
+    launches_via_steam: bool,
+    installations: Vec<config::Installation>,
+}
+
+#[derive(Debug, Clone)]
+struct ScanProviderGame {
+    provider: Provider,
+    title: String,
+    install_path: Option<PathBuf>,
+    quark_game_id: Option<String>,
+}
+
+/// Instantané compact d'une bibliothèque pour un scan en arrière-plan.
+#[derive(Debug, Clone)]
+pub struct ScanInput {
+    settings: Settings,
+    games: Vec<ScanGame>,
+    provider_games: Vec<ScanProviderGame>,
+}
+
+impl ScanInput {
+    /// Copie uniquement les chemins et réglages nécessaires au rapport.
+    pub fn from_library(library: &Library) -> Self {
+        let defaults = Settings::default();
+        let mut games = Vec::with_capacity(library.games.len());
+        for game in &library.games {
+            let mut referenced_prefixes = vec![game.prefix_path(&defaults)];
+            for installation in &game.installations {
+                if let Some(prefix) = installation
+                    .prefix
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|prefix| !prefix.is_empty())
+                {
+                    referenced_prefixes.push(PathBuf::from(config::expand_tilde(prefix)));
+                }
+            }
+            games.push(ScanGame {
+                id: game.id.clone(),
+                name: game.name.clone(),
+                exe: game.exe.clone(),
+                steam_app_id: game.steam_app_id,
+                prefix_path: game.prefix_path(&library.settings),
+                referenced_prefixes,
+                last_played: game.last_played,
+                added_at: game.added_at,
+                active_installation: game.active_installation().cloned(),
+                launches_via_steam: game.launches_via_steam(),
+                installations: game.installations.clone(),
+            });
+        }
+        let provider_games = library
+            .provider_library
+            .games
+            .iter()
+            .map(|record| ScanProviderGame {
+                provider: record.key.provider,
+                title: record.title.clone(),
+                install_path: record.install_path.clone(),
+                quark_game_id: record.quark_game_id.clone(),
+            })
+            .collect();
+        Self {
+            settings: library.settings.clone(),
+            games,
+            provider_games,
+        }
+    }
+}
+
+/// Mémoire des tailles déjà mesurées pendant un scan : chaque dossier n'est
+/// parcouru qu'une seule fois, même s'il est référencé par plusieurs jeux.
+struct SizeCache {
+    seen: HashMap<PathBuf, u64>,
+}
+
+impl SizeCache {
+    fn new() -> Self {
+        Self {
+            seen: HashMap::new(),
+        }
+    }
+
+    fn size(&mut self, path: &Path) -> u64 {
+        let key = safe_canonical(path);
+        if let Some(bytes) = self.seen.get(&key) {
+            return *bytes;
+        }
+        let bytes = disk::dir_size(path);
+        self.seen.insert(key, bytes);
+        bytes
+    }
+}
+
+fn scan_exe_path(raw: &str) -> PathBuf {
+    PathBuf::from(config::expand_tilde(raw))
+}
+
+fn scan_exe_missing(game: &ScanGame) -> bool {
+    if game.launches_via_steam {
+        return false;
+    }
+    let exe = game.exe.trim();
+    if exe.is_empty() {
+        return true;
+    }
+    if !exe.contains('/') {
+        return false;
+    }
+    !scan_exe_path(exe).is_file()
+}
+
+fn scan_install_dir(game: &ScanGame) -> Option<PathBuf> {
+    let dir = game
+        .active_installation
+        .as_ref()
+        .and_then(|installation| installation.path.as_deref())
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .map(|path| PathBuf::from(config::expand_tilde(path)))
+        .or_else(|| scan_exe_path(&game.exe).parent().map(Path::to_path_buf))?;
+    (dir.is_dir() && !dir.is_symlink()).then_some(dir)
+}
+
+fn scan_steam_managed(game: &ScanGame) -> bool {
+    game.launches_via_steam
+        || game
+            .active_installation
+            .as_ref()
+            .and_then(|installation| installation.provider)
+            == Some(Provider::Steam)
+}
+
+fn scan_shader_cache_path(game: &ScanGame) -> PathBuf {
+    if let (Some(app_id), Some(root)) = (game.steam_app_id, crate::proton::steam_root()) {
+        return root
+            .join("steamapps")
+            .join("shadercache")
+            .join(app_id.to_string());
+    }
+    config::prefix_root().join(&game.id).join("shadercache")
+}
+
+fn scan_game_save_dirs(game: &ScanGame, settings: &Settings) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = Vec::new();
     let mut push = |path: PathBuf| {
         if path.is_dir() {
@@ -320,38 +595,64 @@ fn game_save_dirs(game: &Game, settings: &Settings) -> Vec<PathBuf> {
     out
 }
 
-fn push_item(items: &mut Vec<StorageItem>, category: StorageCategory, path: PathBuf, bytes: u64) {
-    if bytes == 0 {
-        return;
+/// Préfixes orphelins mesurés sans bibliothèque complète (même logique que
+/// `maintenance::orphan_prefixes`).
+fn scan_orphan_prefixes(input: &ScanInput, sizes: &mut SizeCache) -> Vec<maintenance::PrefixInfo> {
+    let root = config::prefix_root();
+    let Ok(entries) = std::fs::read_dir(&root) else {
+        return Vec::new();
+    };
+    let referenced: Vec<PathBuf> = input
+        .games
+        .iter()
+        .flat_map(|game| game.referenced_prefixes.iter())
+        .map(|path| safe_canonical(path))
+        .collect();
+    let now = config::now_ts();
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(metadata) = entry.metadata() else {
+            continue;
+        };
+        if metadata.file_type().is_symlink() || !metadata.is_dir() {
+            continue;
+        }
+        if referenced.contains(&safe_canonical(&path)) {
+            continue;
+        }
+        let modified = metadata
+            .modified()
+            .ok()
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|duration| duration.as_secs() as i64)
+            .unwrap_or(now);
+        let age_days = u64::try_from(now.saturating_sub(modified) / 86_400).unwrap_or(0);
+        out.push(maintenance::PrefixInfo {
+            bytes: sizes.size(&path),
+            path,
+            modified,
+            age_days,
+        });
     }
-    let key = safe_canonical(&path);
-    // Un dossier déjà compté (ou qui contient un dossier compté) ne l'est
-    // jamais deux fois : les totaux restent proches de l'occupation réelle.
-    let nested = items.iter().any(|item| {
-        let existing = safe_canonical(&item.path);
-        existing == key || existing.starts_with(&key) || key.starts_with(&existing)
-    });
-    if nested {
-        return;
-    }
-    items.push(StorageItem {
-        category,
-        path,
-        bytes,
-    });
+    out
 }
 
-fn collect_items(lib: &Library, include_global_data: bool) -> Vec<StorageItem> {
-    let settings = &lib.settings;
+fn collect_items(
+    input: &ScanInput,
+    include_global_data: bool,
+    sizes: &mut SizeCache,
+) -> Vec<StorageItem> {
+    let settings = &input.settings;
     let mut items: Vec<StorageItem> = Vec::new();
 
     // Jeux installés : le dossier actif puis chaque édition installée
     // (doublon entre boutiques compris), une seule fois par dossier.
-    for game in &lib.games {
-        if let Some(dir) = install_dir(game)
+    for game in &input.games {
+        if let Some(dir) = scan_install_dir(game)
             && !is_protected(&dir, settings)
         {
-            let bytes = disk::dir_size(&dir);
+            let bytes = sizes.size(&dir);
             push_item(&mut items, StorageCategory::Games, dir, bytes);
         }
         for installation in &game.installations {
@@ -373,22 +674,22 @@ fn collect_items(lib: &Library, include_global_data: bool) -> Vec<StorageItem> {
                 && !is_symlink(&dir)
                 && !is_protected(&dir, settings)
             {
-                let bytes = disk::dir_size(&dir);
+                let bytes = sizes.size(&dir);
                 push_item(&mut items, StorageCategory::Games, dir, bytes);
             }
         }
     }
 
     // Préfixes référencés, puis préfixes orphelins.
-    for game in &lib.games {
-        let prefix = game.prefix_path(settings);
+    for game in &input.games {
+        let prefix = game.prefix_path.clone();
         if prefix.is_dir() && !is_protected(&prefix, settings) {
-            let bytes = disk::dir_size(&prefix);
+            let bytes = sizes.size(&prefix);
             push_item(&mut items, StorageCategory::Prefixes, prefix, bytes);
         }
     }
     if include_global_data {
-        for orphan in maintenance::orphan_prefixes(lib) {
+        for orphan in scan_orphan_prefixes(input, sizes) {
             push_item(
                 &mut items,
                 StorageCategory::Prefixes,
@@ -399,10 +700,10 @@ fn collect_items(lib: &Library, include_global_data: bool) -> Vec<StorageItem> {
     }
 
     // Caches de shaders par jeu.
-    for game in &lib.games {
-        let cache = maintenance::shader_cache_path(game, settings);
+    for game in &input.games {
+        let cache = scan_shader_cache_path(game);
         if cache.is_dir() {
-            let bytes = disk::dir_size(&cache);
+            let bytes = sizes.size(&cache);
             push_item(&mut items, StorageCategory::Shaders, cache, bytes);
         }
     }
@@ -416,11 +717,11 @@ fn collect_items(lib: &Library, include_global_data: bool) -> Vec<StorageItem> {
     {
         let root = PathBuf::from(config::expand_tilde(raw));
         if root.is_dir() {
-            let bytes = disk::dir_size(&root);
+            let bytes = sizes.size(&root);
             push_item(&mut items, StorageCategory::Saves, root, bytes);
         }
     }
-    for game in &lib.games {
+    for game in &input.games {
         for installation in &game.installations {
             if let Some(raw) = installation
                 .save_path
@@ -430,7 +731,7 @@ fn collect_items(lib: &Library, include_global_data: bool) -> Vec<StorageItem> {
             {
                 let dir = PathBuf::from(config::expand_tilde(raw));
                 if dir.is_dir() {
-                    let bytes = disk::dir_size(&dir);
+                    let bytes = sizes.size(&dir);
                     push_item(&mut items, StorageCategory::Saves, dir, bytes);
                 }
             }
@@ -457,7 +758,7 @@ fn collect_items(lib: &Library, include_global_data: bool) -> Vec<StorageItem> {
     };
     for (category, path) in global_items {
         if path.is_dir() {
-            let bytes = disk::dir_size(&path);
+            let bytes = sizes.size(&path);
             push_item(&mut items, category, path, bytes);
         }
     }
@@ -473,25 +774,26 @@ fn provider_label(provider: Provider) -> &'static str {
     }
 }
 
-fn duplicate_suggestions(lib: &Library) -> Vec<StorageSuggestion> {
+fn scan_install_bytes(sizes: &mut SizeCache, path: Option<&str>, exe: &str) -> u64 {
+    let dir = path
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .map(|path| PathBuf::from(config::expand_tilde(path)))
+        .or_else(|| {
+            let exe = PathBuf::from(config::expand_tilde(exe));
+            exe.parent().map(Path::to_path_buf)
+        });
+    dir.filter(|dir| dir.is_dir())
+        .map(|dir| sizes.size(&dir))
+        .unwrap_or(0)
+}
+
+fn duplicate_suggestions(input: &ScanInput, sizes: &mut SizeCache) -> Vec<StorageSuggestion> {
     let mut out: Vec<StorageSuggestion> = Vec::new();
     let mut titles: Vec<String> = Vec::new();
-    let install_bytes = |path: Option<&str>, exe: &str| -> u64 {
-        let dir = path
-            .map(str::trim)
-            .filter(|path| !path.is_empty())
-            .map(|path| PathBuf::from(config::expand_tilde(path)))
-            .or_else(|| {
-                let exe = PathBuf::from(config::expand_tilde(exe));
-                exe.parent().map(Path::to_path_buf)
-            });
-        dir.filter(|dir| dir.is_dir())
-            .map(|dir| disk::dir_size(&dir))
-            .unwrap_or(0)
-    };
     // Une fiche Quark avec plusieurs éditions installées de boutiques
     // différentes : la même jeu occupe deux dossiers.
-    for game in &lib.games {
+    for game in &input.games {
         let mut providers: Vec<String> = Vec::new();
         let mut bytes = 0u64;
         for installation in &game.installations {
@@ -502,7 +804,7 @@ fn duplicate_suggestions(lib: &Library) -> Vec<StorageSuggestion> {
             if !providers.contains(&label) {
                 providers.push(label);
             }
-            bytes += install_bytes(installation.path.as_deref(), &installation.exe);
+            bytes += scan_install_bytes(sizes, installation.path.as_deref(), &installation.exe);
         }
         if providers.len() >= 2 {
             let key = config::normalized_search(game.name.trim());
@@ -518,8 +820,8 @@ fn duplicate_suggestions(lib: &Library) -> Vec<StorageSuggestion> {
         }
     }
     // Doublons entre boutiques : même titre installé chez deux fournisseurs.
-    let mut groups: BTreeMap<String, Vec<&crate::providers::model::ProviderGame>> = BTreeMap::new();
-    for record in &lib.provider_library.games {
+    let mut groups: BTreeMap<String, Vec<&ScanProviderGame>> = BTreeMap::new();
+    for record in &input.provider_games {
         let installed = record
             .install_path
             .as_deref()
@@ -536,7 +838,7 @@ fn duplicate_suggestions(lib: &Library) -> Vec<StorageSuggestion> {
     for (key, records) in groups {
         let mut providers: Vec<String> = Vec::new();
         for record in &records {
-            let label = provider_label(record.key.provider).to_string();
+            let label = provider_label(record.provider).to_string();
             if !providers.contains(&label) {
                 providers.push(label);
             }
@@ -553,7 +855,7 @@ fn duplicate_suggestions(lib: &Library) -> Vec<StorageSuggestion> {
             .iter()
             .filter_map(|record| record.install_path.as_deref())
             .filter(|path| path.is_dir())
-            .map(disk::dir_size)
+            .map(|path| sizes.size(path))
             .sum();
         out.push(StorageSuggestion::DuplicateStores {
             title: records[0].title.clone(),
@@ -565,10 +867,20 @@ fn duplicate_suggestions(lib: &Library) -> Vec<StorageSuggestion> {
     out
 }
 
-fn build_suggestions(lib: &Library, games: &[GameStorage], now: i64) -> Vec<StorageSuggestion> {
-    let mut out = duplicate_suggestions(lib);
+fn build_suggestions(
+    input: &ScanInput,
+    games: &[GameStorage],
+    now: i64,
+    sizes: &mut SizeCache,
+) -> Vec<StorageSuggestion> {
+    let mut out = duplicate_suggestions(input, sizes);
+    let by_id: HashMap<&str, &ScanGame> = input
+        .games
+        .iter()
+        .map(|game| (game.id.as_str(), game))
+        .collect();
     for storage in games {
-        let Some(game) = lib.get(&storage.game_id) else {
+        let Some(game) = by_id.get(storage.game_id.as_str()).copied() else {
             continue;
         };
         if !storage.installed || storage.install_bytes < SUGGEST_LARGE_BYTES {
@@ -585,7 +897,7 @@ fn build_suggestions(lib: &Library, games: &[GameStorage], now: i64) -> Vec<Stor
             });
         }
     }
-    for orphan in maintenance::orphan_prefixes(lib) {
+    for orphan in scan_orphan_prefixes(input, sizes) {
         out.push(StorageSuggestion::OrphanPrefix {
             path: orphan.path,
             bytes: orphan.bytes,
@@ -597,31 +909,42 @@ fn build_suggestions(lib: &Library, games: &[GameStorage], now: i64) -> Vec<Stor
 }
 
 fn game_storage(
-    game: &Game,
+    game: &ScanGame,
     settings: &Settings,
     archives: &[ArchiveRecord],
     mounts: &[MountInfo],
     btrfs_tool: bool,
+    sizes: &mut SizeCache,
 ) -> GameStorage {
-    let install_path = install_dir(game);
-    let install_bytes = install_path.as_deref().map(disk::dir_size).unwrap_or(0);
-    let prefix_root = game.prefix_path(settings);
+    let install_path = scan_install_dir(game);
+    let install_bytes = install_path
+        .as_deref()
+        .map(|path| sizes.size(path))
+        .unwrap_or(0);
+    let prefix_root = game.prefix_path.clone();
     let prefix_path = prefix_root.is_dir().then_some(prefix_root);
-    let prefix_bytes = prefix_path.as_deref().map(disk::dir_size).unwrap_or(0);
-    let shader_root = maintenance::shader_cache_path(game, settings);
+    let prefix_bytes = prefix_path
+        .as_deref()
+        .map(|path| sizes.size(path))
+        .unwrap_or(0);
+    let shader_root = scan_shader_cache_path(game);
     let shader_path = shader_root.is_dir().then_some(shader_root);
-    let shader_bytes = shader_path.as_deref().map(disk::dir_size).unwrap_or(0);
-    let saves_paths = game_save_dirs(game, settings);
-    let saves_bytes: u64 = saves_paths.iter().map(|path| disk::dir_size(path)).sum();
-    let installed = !game.exe_missing()
+    let shader_bytes = shader_path
+        .as_deref()
+        .map(|path| sizes.size(path))
+        .unwrap_or(0);
+    let saves_paths = scan_game_save_dirs(game, settings);
+    let saves_bytes: u64 = saves_paths.iter().map(|path| sizes.size(path)).sum();
+    let installed = !scan_exe_missing(game)
         && game
-            .active_installation()
+            .active_installation
+            .as_ref()
             .is_none_or(|installation| installation.installed);
     let archive = archives
         .iter()
         .find(|record| record.game_id == game.id)
         .cloned();
-    let move_allowed = installed && install_path.is_some() && !steam_managed(game);
+    let move_allowed = installed && install_path.is_some() && !scan_steam_managed(game);
     let btrfs_ready = btrfs_tool
         && install_path.as_deref().is_some_and(|path| {
             mount_for(path, mounts).is_some_and(|mount| mount.fs_type == "btrfs")
@@ -649,16 +972,17 @@ fn game_storage(
 
 /// Construit le rapport à partir d'une table de montages et d'une horloge
 /// données (testable sans dépendre du système).
-fn build_report(
-    lib: &Library,
+fn build_report_input(
+    input: &ScanInput,
     mounts: &[MountInfo],
     now: i64,
     archives: Vec<ArchiveRecord>,
     include_global_data: bool,
 ) -> StorageReport {
-    let settings = &lib.settings;
+    let settings = &input.settings;
     let threshold = threshold_bytes(settings);
-    let items = collect_items(lib, include_global_data);
+    let mut sizes = SizeCache::new();
+    let items = collect_items(input, include_global_data, &mut sizes);
 
     struct Builder {
         mount: PathBuf,
@@ -718,17 +1042,17 @@ fn build_report(
     disks.sort_by_key(|disk| std::cmp::Reverse(disk.managed));
 
     let btrfs_tool = find_tool("btrfs").is_some();
-    let mut games: Vec<GameStorage> = lib
+    let mut games: Vec<GameStorage> = input
         .games
         .iter()
-        .map(|game| game_storage(game, settings, &archives, mounts, btrfs_tool))
+        .map(|game| game_storage(game, settings, &archives, mounts, btrfs_tool, &mut sizes))
         .collect();
     games.sort_by(|a, b| {
         b.total_bytes
             .cmp(&a.total_bytes)
             .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
     });
-    let suggestions = build_suggestions(lib, &games, now);
+    let suggestions = build_suggestions(input, &games, now, &mut sizes);
     StorageReport {
         disks,
         games,
@@ -746,20 +1070,44 @@ pub fn scan_with_archives(
     now: i64,
     archives: Vec<ArchiveRecord>,
 ) -> StorageReport {
-    build_report(lib, mounts, now, archives, true)
+    build_report_input(&ScanInput::from_library(lib), mounts, now, archives, true)
 }
 
 /// Variante pour les tests : seuls les chemins de la bibliothèque et des
 /// réglages sont mesurés, sans les dossiers globaux de données de Quark ni
 /// les préfixes orphelins du système.
 pub fn scan_with(lib: &Library, mounts: &[MountInfo], now: i64) -> StorageReport {
-    build_report(lib, mounts, now, Vec::new(), false)
+    build_report_input(
+        &ScanInput::from_library(lib),
+        mounts,
+        now,
+        Vec::new(),
+        false,
+    )
 }
 
 /// Mesure complète du stockage, archives et dossiers globaux inclus.
 pub fn scan(lib: &Library) -> StorageReport {
     let archives = list_archives_in(&archives_dir());
-    build_report(lib, &system_mounts(), config::now_ts(), archives, true)
+    build_report_input(
+        &ScanInput::from_library(lib),
+        &system_mounts(),
+        config::now_ts(),
+        archives,
+        true,
+    )
+}
+
+/// Scan d'un instantané compact, exécuté dans une tâche de fond : aucune
+/// bibliothèque complète n'est clonée ni parcourue sur le fil d'interface.
+/// `include_global_data` ajoute archives, dossiers de Quark et orphelins.
+pub fn scan_input(input: &ScanInput, include_global_data: bool) -> StorageReport {
+    if include_global_data {
+        let archives = list_archives_in(&archives_dir());
+        build_report_input(input, &system_mounts(), config::now_ts(), archives, true)
+    } else {
+        build_report_input(input, &system_mounts(), config::now_ts(), Vec::new(), false)
+    }
 }
 
 /// Mesure en arrière-plan : l'interface ne se fige pas pendant le parcours
@@ -848,7 +1196,6 @@ pub fn move_game(
     game_id: &str,
     destination_parent: &Path,
 ) -> Result<MoveReport, String> {
-    let settings = library.settings.clone();
     let game = library
         .get(game_id)
         .cloned()
@@ -866,12 +1213,7 @@ pub fn move_game(
     if is_symlink(&source) {
         return Err("Le dossier du jeu est un lien symbolique : il n'est pas déplacé.".to_string());
     }
-    if is_protected(&source, &settings) {
-        return Err("Ce dossier est protégé par Quark et ne peut pas être déplacé.".to_string());
-    }
-    if other_game_inside(library, game_id, &source) {
-        return Err("Ce dossier contient l'installation d'un autre jeu.".to_string());
-    }
+    ensure_game_folder_safe(library, game_id, &source, "déplacé")?;
     let name = source
         .file_name()
         .ok_or_else(|| "Dossier source sans nom.".to_string())?
@@ -892,49 +1234,92 @@ pub fn move_game(
         return Err("Le jeu est déjà dans ce dossier.".to_string());
     }
     let stats = disk::move_dir_verified(&source, &destination)?;
-    let game = library
-        .get_mut(game_id)
+    let game_name = library
+        .get(game_id)
+        .map(|game| game.name.clone())
         .ok_or_else(|| "Jeu introuvable.".to_string())?;
-    if let Some(next) = remap_path(&game.exe, &source, &destination) {
-        game.exe = next;
-    }
-    if let Some(next) = game
-        .dll_source
-        .as_deref()
-        .and_then(|raw| remap_path(raw, &source, &destination))
-    {
-        game.dll_source = Some(next);
-    }
-    for installation in &mut game.installations {
-        if let Some(next) = installation
-            .path
-            .as_deref()
-            .and_then(|raw| remap_path(raw, &source, &destination))
-        {
-            installation.path = Some(next);
-        }
-        if let Some(next) = remap_path(&installation.exe, &source, &destination) {
-            installation.exe = next;
-        }
-    }
-    let game_name = game.name.clone();
-    for record in &mut library.provider_library.games {
-        if let Some(next) = record
-            .install_path
-            .as_deref()
-            .and_then(|raw| remap_path(&raw.display().to_string(), &source, &destination))
-        {
-            record.install_path = Some(PathBuf::from(next));
-        }
-    }
-    Ok(MoveReport {
+    let report = MoveReport {
         game_id: game_id.to_string(),
         name: game_name,
         from: source,
         to: destination,
         files: stats.files,
         bytes: stats.bytes,
-    })
+    };
+    apply_move(library, game_id, &report);
+    Ok(report)
+}
+
+/// Reporte sur la bibliothèque courante les chemins d'un déplacement déjà
+/// fait sur le disque. N'écrase rien d'autre : une modification concurrente
+/// de la fiche (notes, favori…) survit.
+pub fn apply_move(library: &mut Library, game_id: &str, report: &MoveReport) {
+    let source = &report.from;
+    let destination = &report.to;
+    if let Some(game) = library.get_mut(game_id) {
+        if let Some(next) = remap_path(&game.exe, source, destination) {
+            game.exe = next;
+        }
+        if let Some(next) = game
+            .dll_source
+            .as_deref()
+            .and_then(|raw| remap_path(raw, source, destination))
+        {
+            game.dll_source = Some(next);
+        }
+        for installation in &mut game.installations {
+            if let Some(next) = installation
+                .path
+                .as_deref()
+                .and_then(|raw| remap_path(raw, source, destination))
+            {
+                installation.path = Some(next);
+            }
+            if let Some(next) = remap_path(&installation.exe, source, destination) {
+                installation.exe = next;
+            }
+        }
+    }
+    for record in &mut library.provider_library.games {
+        if let Some(next) = record
+            .install_path
+            .as_deref()
+            .and_then(|raw| remap_path(&raw.display().to_string(), source, destination))
+        {
+            record.install_path = Some(PathBuf::from(next));
+        }
+    }
+}
+
+/// Marque non installées les éditions dont le dossier est dans `source`.
+pub fn mark_uninstalled_under(library: &mut Library, game_id: &str, source: &Path) {
+    if let Some(game) = library.get_mut(game_id) {
+        for installation in &mut game.installations {
+            let path_inside = installation
+                .path
+                .as_deref()
+                .is_some_and(|raw| PathBuf::from(config::expand_tilde(raw)).starts_with(source));
+            if path_inside || game_exe_inside(&installation.exe, source) {
+                installation.installed = false;
+            }
+        }
+    }
+}
+
+/// Marque installées les éditions dont le dossier vient d'être restauré dans
+/// `original`.
+pub fn mark_installed_under(library: &mut Library, game_id: &str, original: &Path) {
+    if let Some(game) = library.get_mut(game_id) {
+        for installation in &mut game.installations {
+            let path_inside = installation
+                .path
+                .as_deref()
+                .is_some_and(|raw| PathBuf::from(config::expand_tilde(raw)).starts_with(original));
+            if path_inside || game_exe_inside(&installation.exe, original) {
+                installation.installed = true;
+            }
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -958,7 +1343,6 @@ pub fn uninstall_keeping_saves(
     library: &mut Library,
     game_id: &str,
 ) -> Result<UninstallReport, String> {
-    let settings = library.settings.clone();
     let game = library
         .get(game_id)
         .cloned()
@@ -973,31 +1357,18 @@ pub fn uninstall_keeping_saves(
             "Le dossier du jeu est un lien symbolique : il n'est pas supprimé.".to_string(),
         );
     }
-    if is_protected(&source, &settings) {
-        return Err("Ce dossier est protégé par Quark et ne peut pas être supprimé.".to_string());
-    }
-    if other_game_inside(library, game_id, &source) {
-        return Err("Ce dossier contient l'installation d'un autre jeu.".to_string());
-    }
+    ensure_game_folder_safe(library, game_id, &source, "supprimé")?;
     let stats: TreeStats = disk::tree_stats(&source);
     let bytes = disk::dir_size(&source);
     std::fs::remove_dir_all(&source).map_err(|error| format!("Dossier non supprimé : {error}"))?;
-    let game = library
-        .get_mut(game_id)
+    let name = library
+        .get(game_id)
+        .map(|game| game.name.clone())
         .ok_or_else(|| "Jeu introuvable.".to_string())?;
-    for installation in &mut game.installations {
-        let path_inside = installation
-            .path
-            .as_deref()
-            .is_some_and(|raw| PathBuf::from(config::expand_tilde(raw)).starts_with(&source));
-        let exe_inside = game_exe_inside(&installation.exe, &source);
-        if path_inside || exe_inside {
-            installation.installed = false;
-        }
-    }
+    mark_uninstalled_under(library, game_id, &source);
     Ok(UninstallReport {
         game_id: game_id.to_string(),
-        name: game.name.clone(),
+        name,
         path: source,
         files: stats.files,
         bytes,
@@ -1037,25 +1408,63 @@ fn archive_index_path(dir: &Path) -> PathBuf {
     dir.join("index.json")
 }
 
-/// Archives enregistrées dans un dossier (index `index.json`).
-pub fn list_archives_in(dir: &Path) -> Vec<ArchiveRecord> {
-    let Ok(bytes) = std::fs::read(archive_index_path(dir)) else {
-        return Vec::new();
+/// Lit l'index des archives sans jamais le réécrire. Un index présent mais
+/// illisible est une erreur : le remplacer par une liste vide orphelinerait
+/// les archives existantes.
+fn read_archive_index(dir: &Path) -> Result<Vec<ArchiveRecord>, String> {
+    let path = archive_index_path(dir);
+    let meta = match std::fs::symlink_metadata(&path) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(format!("index d'archives illisible : {error}")),
     };
-    let Ok(index) = serde_json::from_slice::<ArchiveIndex>(&bytes) else {
-        return Vec::new();
-    };
-    if index.version != 1 {
-        return Vec::new();
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err(format!(
+            "Index d'archives invalide (fichier ordinaire attendu) : {}",
+            path.display()
+        ));
     }
-    index
+    if meta.len() > MAX_ARCHIVE_INDEX_BYTES {
+        return Err(format!(
+            "Index d'archives trop volumineux : {}",
+            path.display()
+        ));
+    }
+    let bytes =
+        std::fs::read(&path).map_err(|error| format!("index d'archives illisible : {error}"))?;
+    let index = serde_json::from_slice::<ArchiveIndex>(&bytes)
+        .map_err(|error| format!("Index d'archives corrompu ({}) : {error}", path.display()))?;
+    if index.version != 1 {
+        return Err(format!(
+            "Index d'archives de version inconnue ({}) : {}",
+            index.version,
+            path.display()
+        ));
+    }
+    Ok(index
         .archives
         .into_iter()
         .filter(|record| !record.id.is_empty() && !record.archive_path.is_empty())
-        .collect()
+        .collect())
+}
+
+/// Archives enregistrées dans un dossier (index `index.json`). Un index
+/// corrompu est ignoré ici pour l'affichage ; les actions destructives
+/// refusent d'écrire par-dessus.
+pub fn list_archives_in(dir: &Path) -> Vec<ArchiveRecord> {
+    read_archive_index(dir).unwrap_or_default()
+}
+
+#[cfg(test)]
+thread_local! {
+    static FAIL_INDEX_SAVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 fn save_archives_in(dir: &Path, archives: &[ArchiveRecord]) -> Result<(), String> {
+    #[cfg(test)]
+    if FAIL_INDEX_SAVE.with(|flag| flag.get()) {
+        return Err("échec d'écriture simulé".to_string());
+    }
     std::fs::create_dir_all(dir)
         .map_err(|error| format!("dossier d'archives non créé : {error}"))?;
     let index = ArchiveIndex {
@@ -1129,14 +1538,174 @@ fn verify_tar_gz(archive_path: &Path) -> Result<TreeStats, String> {
     let entries = archive
         .entries()
         .map_err(|error| format!("archive corrompue : {error}"))?;
+    let mut seen = 0usize;
     for entry in entries {
         let entry = entry.map_err(|error| format!("archive corrompue : {error}"))?;
-        if entry.header().entry_type().is_file() {
+        seen += 1;
+        if seen > MAX_ARCHIVE_ENTRIES {
+            return Err("Archive anormale : trop d'entrées.".to_string());
+        }
+        let kind = entry.header().entry_type();
+        if kind.is_file() {
             stats.files += 1;
-            stats.bytes += entry.size();
+            stats.bytes = stats
+                .bytes
+                .checked_add(entry.size())
+                .ok_or_else(|| "Archive anormale : taille incohérente.".to_string())?;
+        } else if !kind.is_dir() {
+            return Err(
+                "Archive refusée : elle contient un lien ou un fichier spécial.".to_string(),
+            );
         }
     }
     Ok(stats)
+}
+
+/// Extrait l'archive dans `original` en bornant le nombre d'entrées et les
+/// octets aux valeurs vérifiées dans l'index. Aucun lien, chemin absolu ou
+/// remontée `..` n'est accepté.
+fn unpack_archive_bounded(
+    archive_path: &Path,
+    original: &Path,
+    record: &ArchiveRecord,
+) -> Result<(), String> {
+    use std::path::Component;
+    let file = std::fs::File::open(archive_path)
+        .map_err(|error| format!("archive illisible : {error}"))?;
+    let decoder = flate2::read::GzDecoder::new(file);
+    let mut archive = tar::Archive::new(decoder);
+    std::fs::create_dir_all(original)
+        .map_err(|error| format!("dossier d'installation non créé : {error}"))?;
+    let entries = archive
+        .entries()
+        .map_err(|error| format!("archive corrompue : {error}"))?;
+    let mut seen = 0usize;
+    let mut files = 0u64;
+    let mut bytes = 0u64;
+    for entry in entries {
+        let mut entry = entry.map_err(|error| format!("archive corrompue : {error}"))?;
+        seen += 1;
+        if seen > MAX_ARCHIVE_ENTRIES {
+            return Err("Archive anormale : trop d'entrées.".to_string());
+        }
+        let kind = entry.header().entry_type();
+        let relative = entry
+            .path()
+            .map_err(|error| format!("chemin d'archive invalide : {error}"))?
+            .into_owned();
+        if relative.is_absolute()
+            || relative
+                .components()
+                .any(|part| !matches!(part, Component::Normal(_) | Component::CurDir))
+        {
+            return Err("Archive refusée : chemin hors du dossier de destination.".to_string());
+        }
+        if kind.is_dir() {
+            entry
+                .unpack_in(original)
+                .map_err(|error| format!("archive non extraite : {error}"))?;
+            continue;
+        }
+        if !kind.is_file() {
+            return Err(
+                "Archive refusée : elle contient un lien ou un fichier spécial.".to_string(),
+            );
+        }
+        files += 1;
+        if files > record.files as u64 {
+            return Err("Archive incohérente : plus de fichiers qu'annoncé.".to_string());
+        }
+        bytes = bytes
+            .checked_add(entry.size())
+            .ok_or_else(|| "Archive incohérente : taille trop grande.".to_string())?;
+        if bytes > record.bytes {
+            return Err("Archive incohérente : plus d'octets qu'annoncé.".to_string());
+        }
+        entry
+            .unpack_in(original)
+            .map_err(|error| format!("archive non extraite : {error}"))?;
+    }
+    Ok(())
+}
+
+/// Vérifie qu'un dossier d'installation restauré reste dans un périmètre sûr.
+fn validate_restore_target(
+    original: &Path,
+    archives_dir: &Path,
+    settings: &Settings,
+) -> Result<(), String> {
+    let raw = original.to_string_lossy();
+    if raw.trim().is_empty() || !original.is_absolute() {
+        return Err("Chemin d'installation d'origine invalide.".to_string());
+    }
+    if original.components().count() < 3 || original == config::home_dir() {
+        return Err("Le dossier d'origine est protégé : restauration refusée.".to_string());
+    }
+    if let Ok(meta) = std::fs::symlink_metadata(original)
+        && meta.file_type().is_symlink()
+    {
+        return Err(
+            "Le dossier d'origine est un lien symbolique : restauration refusée.".to_string(),
+        );
+    }
+    if is_protected(original, settings) {
+        return Err(
+            "Le dossier d'origine est protégé par Quark : restauration refusée.".to_string(),
+        );
+    }
+    if let Some(reason) = looks_like_shared_folder(original) {
+        return Err(reason.to_string());
+    }
+    let archive_root = safe_canonical(archives_dir);
+    let target = safe_canonical(original);
+    if target.starts_with(&archive_root) || archive_root.starts_with(&target) {
+        return Err("Le dossier d'origine ne peut pas être le dossier d'archives.".to_string());
+    }
+    Ok(())
+}
+
+/// Vérifie qu'une entrée d'index désigne bien une archive de ce dossier,
+/// liée à un jeu de la bibliothèque.
+fn validate_archive_record(
+    library: &Library,
+    archives_dir: &Path,
+    record: &ArchiveRecord,
+) -> Result<(), String> {
+    if library.get(&record.game_id).is_none() {
+        return Err(format!(
+            "Archive {} : jeu absent de la bibliothèque.",
+            record.id
+        ));
+    }
+    let archive_path = Path::new(&record.archive_path);
+    if record.archive_path.trim().is_empty() || !archive_path.is_absolute() {
+        return Err("Chemin d'archive invalide.".to_string());
+    }
+    let parent = archive_path
+        .parent()
+        .ok_or_else(|| "Chemin d'archive invalide.".to_string())?;
+    if safe_canonical(parent) != safe_canonical(archives_dir) {
+        return Err("Archive hors du dossier d'archives prévu.".to_string());
+    }
+    let meta = std::fs::symlink_metadata(archive_path)
+        .map_err(|_| format!("Fichier d'archive introuvable : {}", archive_path.display()))?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err("L'archive n'est pas un fichier ordinaire.".to_string());
+    }
+    let name = archive_path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default();
+    let prefix = format!("{}-", safe_archive_component(&record.name));
+    if !name.starts_with(&prefix) || !name.ends_with(".tar.gz") {
+        return Err("Le fichier d'archive n'est pas lié à ce jeu.".to_string());
+    }
+    validate_restore_target(
+        Path::new(&record.original_dir),
+        archives_dir,
+        &library.settings,
+    )?;
+    Ok(())
 }
 
 /// Archive un jeu dans `destination_dir` (`.tar.gz` vérifiée), puis supprime
@@ -1147,7 +1716,6 @@ pub fn archive_game_in(
     destination_dir: &Path,
     now: i64,
 ) -> Result<ArchiveRecord, String> {
-    let settings = library.settings.clone();
     let game = library
         .get(game_id)
         .cloned()
@@ -1160,12 +1728,7 @@ pub fn archive_game_in(
     if is_symlink(&source) {
         return Err("Le dossier du jeu est un lien symbolique : il n'est pas archivé.".to_string());
     }
-    if is_protected(&source, &settings) {
-        return Err("Ce dossier est protégé par Quark et ne peut pas être archivé.".to_string());
-    }
-    if other_game_inside(library, game_id, &source) {
-        return Err("Ce dossier contient l'installation d'un autre jeu.".to_string());
-    }
+    ensure_game_folder_safe(library, game_id, &source, "archivé")?;
     let raw = destination_dir.display().to_string();
     if raw.trim().is_empty() {
         return Err("Choisis un dossier d'archive.".to_string());
@@ -1180,7 +1743,7 @@ pub fn archive_game_in(
     if destination_dir == source || destination_dir.starts_with(&source_key) {
         return Err("Le dossier d'archives ne peut pas être dans le dossier du jeu.".to_string());
     }
-    let mut archives = list_archives_in(&destination_dir);
+    let mut archives = read_archive_index(&destination_dir)?;
     if archives.iter().any(|record| record.game_id == game_id) {
         return Err("Ce jeu a déjà une archive : restaure-la ou supprime-la d'abord.".to_string());
     }
@@ -1224,25 +1787,15 @@ pub fn archive_game_in(
         let _ = std::fs::remove_file(&archive_path);
         return Err(error);
     }
-    if let Err(error) = std::fs::remove_dir_all(&source) {
-        let _ = std::fs::remove_file(&archive_path);
-        archives.retain(|entry| entry.id != record.id);
-        let _ = save_archives_in(&destination_dir, &archives);
+    if let Err(error) = disk::remove_tree_all(&source) {
+        // La copie vérifiée ne doit jamais être supprimée après une suppression
+        // partielle : elle reste dans l'index et l'utilisateur sait où elle est.
         return Err(format!(
-            "Dossier du jeu non supprimé après archivage, archivage annulé : {error}"
+            "Le dossier du jeu n'a pas pu être supprimé entièrement ({error}) ; l'archive vérifiée est conservée ici : {}",
+            archive_path.display()
         ));
     }
-    if let Some(game) = library.get_mut(game_id) {
-        for installation in &mut game.installations {
-            let path_inside = installation
-                .path
-                .as_deref()
-                .is_some_and(|raw| PathBuf::from(config::expand_tilde(raw)).starts_with(&source));
-            if path_inside || game_exe_inside(&installation.exe, &source) {
-                installation.installed = false;
-            }
-        }
-    }
+    mark_uninstalled_under(library, game_id, &source);
     Ok(record)
 }
 
@@ -1255,11 +1808,29 @@ pub fn archive_game(
     archive_game_in(library, game_id, &archives_dir(), now)
 }
 
+/// Résultat d'une restauration : l'archive traitée et un éventuel
+/// avertissement (index non mis à jour, archive conservée).
+#[derive(Debug, Clone)]
+pub struct RestoreReport {
+    pub record: ArchiveRecord,
+    pub warning: Option<String>,
+}
+
 /// Restaure une archive dans son dossier d'origine après vérification de
 /// l'extraction, puis supprime l'archive.
 pub fn restore_archive(library: &mut Library, archive_id: &str) -> Result<ArchiveRecord, String> {
     let dir = archives_dir();
     restore_archive_in(library, &dir, archive_id)
+}
+
+/// Restaure une archive et signale un état partiel rattrapable (index non
+/// réécrit) au lieu de perdre la trace de la copie vérifiée.
+pub fn restore_archive_report(
+    library: &mut Library,
+    archive_id: &str,
+) -> Result<RestoreReport, String> {
+    let dir = archives_dir();
+    restore_archive_report_in(library, &dir, archive_id)
 }
 
 /// Variante de [`restore_archive`] avec un dossier d'archives choisi.
@@ -1268,66 +1839,74 @@ pub fn restore_archive_in(
     archives_dir: &Path,
     archive_id: &str,
 ) -> Result<ArchiveRecord, String> {
-    let mut archives = list_archives_in(archives_dir);
+    restore_archive_report_in(library, archives_dir, archive_id).map(|report| report.record)
+}
+
+/// Variante de [`restore_archive_report`] avec un dossier d'archives choisi.
+pub fn restore_archive_report_in(
+    library: &mut Library,
+    archives_dir: &Path,
+    archive_id: &str,
+) -> Result<RestoreReport, String> {
+    let mut archives = read_archive_index(archives_dir)?;
     let index = archives
         .iter()
         .position(|record| record.id == archive_id)
         .ok_or_else(|| "Archive introuvable.".to_string())?;
     let record = archives[index].clone();
+    validate_archive_record(library, archives_dir, &record)?;
     let archive_path = PathBuf::from(&record.archive_path);
-    if !archive_path.is_file() {
-        return Err(format!(
-            "Fichier d'archive introuvable : {}",
-            archive_path.display()
-        ));
-    }
     let original = PathBuf::from(&record.original_dir);
-    if original.exists() {
-        return Err(format!(
-            "Le dossier d'installation existe déjà : {}",
-            original.display()
-        ));
-    }
-    if let Some(parent) = original.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|error| format!("dossier parent non créé : {error}"))?;
-    }
-    let result = (|| -> Result<(), String> {
-        let file = std::fs::File::open(&archive_path)
-            .map_err(|error| format!("archive illisible : {error}"))?;
-        let decoder = flate2::read::GzDecoder::new(file);
-        let mut archive = tar::Archive::new(decoder);
-        archive
-            .unpack(&original)
-            .map_err(|error| format!("archive non extraite : {error}"))?;
+    validate_restore_target(&original, archives_dir, &library.settings)?;
+    let already_extracted = if original.exists() || std::fs::symlink_metadata(&original).is_ok() {
+        // Extraction déjà faite (par exemple index non enregistré au tour
+        // précédent) : on termine proprement si le contenu correspond.
         let stats = disk::tree_stats(&original);
-        if stats.files != record.files || stats.bytes != record.bytes {
+        if is_symlink(&original) || stats.files != record.files || stats.bytes != record.bytes {
             return Err(format!(
-                "Extraction incomplète ({} fichiers sur {}, {} octets sur {})",
-                stats.files, record.files, stats.bytes, record.bytes
+                "Le dossier d'installation existe déjà : {}",
+                original.display()
             ));
         }
-        Ok(())
-    })();
-    if let Err(error) = result {
-        let _ = std::fs::remove_dir_all(&original);
-        return Err(error);
-    }
-    if let Some(game) = library.get_mut(&record.game_id) {
-        for installation in &mut game.installations {
-            let path_inside = installation
-                .path
-                .as_deref()
-                .is_some_and(|raw| PathBuf::from(config::expand_tilde(raw)).starts_with(&original));
-            if path_inside || game_exe_inside(&installation.exe, &original) {
-                installation.installed = true;
+        true
+    } else {
+        false
+    };
+    if !already_extracted {
+        if let Some(parent) = original.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|error| format!("dossier parent non créé : {error}"))?;
+        }
+        let result = (|| -> Result<(), String> {
+            unpack_archive_bounded(&archive_path, &original, &record)?;
+            let stats = disk::tree_stats(&original);
+            if stats.files != record.files || stats.bytes != record.bytes {
+                return Err(format!(
+                    "Extraction incomplète ({} fichiers sur {}, {} octets sur {})",
+                    stats.files, record.files, stats.bytes, record.bytes
+                ));
             }
+            Ok(())
+        })();
+        if let Err(error) = result {
+            let _ = std::fs::remove_dir_all(&original);
+            return Err(error);
         }
     }
+    mark_installed_under(library, &record.game_id, &original);
     archives.remove(index);
-    save_archives_in(archives_dir, &archives)?;
-    let _ = std::fs::remove_file(&archive_path);
-    Ok(record)
+    let warning = match save_archives_in(archives_dir, &archives) {
+        Ok(()) => {
+            let _ = std::fs::remove_file(&archive_path);
+            None
+        }
+        Err(error) => Some(format!(
+            "Jeu restauré dans {}, mais l'index des archives n'a pas pu être mis à jour ({error}) ; l'archive vérifiée est conservée ici : {} La restauration pourra être relancée.",
+            original.display(),
+            archive_path.display()
+        )),
+    };
+    Ok(RestoreReport { record, warning })
 }
 
 // ---------------------------------------------------------------------------
@@ -1990,6 +2569,215 @@ mod tests {
         let error = uninstall_keeping_saves(&mut library, "alpha").unwrap_err();
         assert!(error.contains("autre jeu"), "{error}");
         assert!(source.join("alpha.exe").is_file());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn une_modification_concurrente_survit_a_un_deplacement_en_arriere_plan() {
+        let root = temp_root("race-move");
+        let (mut library, _game) = sample_library(&root);
+        // L'instantané du job est une copie : le déplacement s'exécute dessus.
+        let mut snapshot = library.clone();
+        let destination = root.join("autre-disque");
+        let report = move_game(&mut snapshot, "alpha", &destination).unwrap();
+        // Modification concurrente sur la bibliothèque courante pendant le job.
+        let current = library.get_mut("alpha").unwrap();
+        current.notes = "modifié pendant le déplacement".to_string();
+        current.favorite = true;
+        let mut added = Game::new("Ajouté", "/bin/true");
+        added.id = "ajoute".to_string();
+        library.games.push(added);
+        // Seuls les chemins du jeu concerné sont reportés.
+        apply_move(&mut library, "alpha", &report);
+        let game = library.get("alpha").unwrap();
+        assert_eq!(game.notes, "modifié pendant le déplacement");
+        assert!(game.favorite);
+        assert_eq!(game.exe_path(), destination.join("Alpha").join("alpha.exe"));
+        assert_eq!(
+            game.installations[0].path.as_deref(),
+            Some(destination.join("Alpha").display().to_string().as_str())
+        );
+        assert!(library.get("ajoute").is_some());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn un_dossier_partage_ou_gere_par_quark_est_refuse() {
+        let root = temp_root("shared");
+        let (mut library, _game) = sample_library(&root);
+        let game_dir = root.join("games").join("Alpha");
+        // Dossier personnel partagé : ni suppression, ni déplacement.
+        std::fs::create_dir_all(game_dir.join("Desktop")).unwrap();
+        std::fs::create_dir_all(game_dir.join("Documents")).unwrap();
+        let error = uninstall_keeping_saves(&mut library, "alpha").unwrap_err();
+        assert!(error.contains("dossiers personnels"), "{error}");
+        let error = move_game(&mut library, "alpha", &root.join("ailleurs")).unwrap_err();
+        assert!(error.contains("dossiers personnels"), "{error}");
+        assert!(game_dir.join("alpha.exe").is_file());
+        std::fs::remove_dir_all(game_dir.join("Desktop")).unwrap();
+        std::fs::remove_dir_all(game_dir.join("Documents")).unwrap();
+        // Le dossier contient un préfixe Wine : refusé aussi.
+        std::fs::create_dir_all(game_dir.join("pfx").join("drive_c")).unwrap();
+        let error = uninstall_keeping_saves(&mut library, "alpha").unwrap_err();
+        assert!(error.contains("préfixe Wine"), "{error}");
+        assert!(game_dir.join("alpha.exe").is_file());
+        std::fs::remove_dir_all(game_dir.join("pfx")).unwrap();
+        // Un dossier rangé dans la racine des sauvegardes est protégé.
+        let managed = root.join("saves").join("Alpha");
+        std::fs::create_dir_all(&managed).unwrap();
+        std::fs::write(managed.join("alpha.exe"), b"exe").unwrap();
+        let game = library.get_mut("alpha").unwrap();
+        game.exe = managed.join("alpha.exe").display().to_string();
+        game.installations[0].path = Some(managed.display().to_string());
+        game.installations[0].exe = game.exe.clone();
+        let error = uninstall_keeping_saves(&mut library, "alpha").unwrap_err();
+        assert!(error.contains("protégé"), "{error}");
+        assert!(managed.join("alpha.exe").is_file());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn un_echec_de_suppression_apres_archivage_garde_l_archive() {
+        let root = temp_root("partial-archive");
+        let (mut library, _game) = sample_library(&root);
+        let dest = root.join("archives");
+        disk::set_remove_failure(true);
+        let error = archive_game_in(&mut library, "alpha", &dest, 1_000).unwrap_err();
+        disk::set_remove_failure(false);
+        let records = list_archives_in(&dest);
+        assert_eq!(records.len(), 1, "l'archive vérifiée reste indexée");
+        assert!(Path::new(&records[0].archive_path).is_file());
+        assert!(error.contains(&records[0].archive_path), "{error}");
+        assert!(!error.contains("annulé"), "{error}");
+        assert!(root.join("games").join("Alpha").join("alpha.exe").is_file());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn un_echec_d_index_apres_restauration_garde_l_archive_et_est_rattrapable() {
+        let root = temp_root("restore-index");
+        let (mut library, _game) = sample_library(&root);
+        let dest = root.join("archives");
+        let record = archive_game_in(&mut library, "alpha", &dest, 1_000).unwrap();
+        FAIL_INDEX_SAVE.with(|flag| flag.set(true));
+        let report = restore_archive_report_in(&mut library, &dest, &record.id).unwrap();
+        FAIL_INDEX_SAVE.with(|flag| flag.set(false));
+        let warning = report.warning.expect("avertissement d'index");
+        assert!(warning.contains(&record.archive_path), "{warning}");
+        assert!(library.get("alpha").unwrap().installations[0].installed);
+        // L'archive et son entrée restent disponibles.
+        assert!(Path::new(&record.archive_path).is_file());
+        assert_eq!(list_archives_in(&dest).len(), 1);
+        // Relancer la restauration termine proprement sans réextraire.
+        let retry = restore_archive_report_in(&mut library, &dest, &record.id).unwrap();
+        assert!(retry.warning.is_none());
+        assert!(list_archives_in(&dest).is_empty());
+        assert!(!Path::new(&record.archive_path).exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn un_index_d_archives_corrompu_n_est_jamais_ecrase() {
+        let root = temp_root("corrupt-index");
+        let (mut library, _game) = sample_library(&root);
+        let dest = root.join("archives");
+        std::fs::create_dir_all(&dest).unwrap();
+        std::fs::write(dest.join("index.json"), b"{ pas du json").unwrap();
+        let error = archive_game_in(&mut library, "alpha", &dest, 1_000).unwrap_err();
+        assert!(
+            error.contains("corrompu") || error.contains("Index"),
+            "{error}"
+        );
+        assert_eq!(
+            std::fs::read(dest.join("index.json")).unwrap(),
+            b"{ pas du json"
+        );
+        assert!(root.join("games").join("Alpha").join("alpha.exe").is_file());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn une_archive_hors_perimetre_ou_trop_grosse_est_refusee() {
+        let root = temp_root("archive-guard");
+        let (mut library, _game) = sample_library(&root);
+        let dest = root.join("archives");
+        let record = archive_game_in(&mut library, "alpha", &dest, 1_000).unwrap();
+        let index_path = archive_index_path(&dest);
+        let original_index = std::fs::read(&index_path).unwrap();
+        let rewrite = |archive: &ArchiveRecord| {
+            let mut index = ArchiveIndex {
+                version: 1,
+                archives: vec![archive.clone()],
+            };
+            index.archives[0].files = archive.files;
+            std::fs::write(&index_path, serde_json::to_vec(&index).unwrap()).unwrap();
+        };
+        // Extraction bornée : l'index annonce 0 fichier, l'archive en contient 1.
+        let mut tampered = record.clone();
+        tampered.files = 0;
+        rewrite(&tampered);
+        let error = restore_archive_in(&mut library, &dest, &record.id).unwrap_err();
+        assert!(error.contains("plus de fichiers"), "{error}");
+        assert!(!root.join("games").join("Alpha").exists());
+        assert!(Path::new(&record.archive_path).is_file());
+        // Dossier d'origine protégé : refusé, rien n'est écrit.
+        let mut tampered = record.clone();
+        tampered.original_dir = root.join("saves").join("Alpha").display().to_string();
+        rewrite(&tampered);
+        let error = restore_archive_in(&mut library, &dest, &record.id).unwrap_err();
+        assert!(error.contains("protégé"), "{error}");
+        assert!(!root.join("saves").join("Alpha").join("alpha.exe").exists());
+        // Archive rangée hors du dossier d'archives : refusée.
+        let elsewhere = root.join("ailleurs");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        let moved = elsewhere.join(Path::new(&record.archive_path).file_name().unwrap());
+        std::fs::copy(&record.archive_path, &moved).unwrap();
+        let mut tampered = record.clone();
+        tampered.archive_path = moved.display().to_string();
+        rewrite(&tampered);
+        let error = restore_archive_in(&mut library, &dest, &record.id).unwrap_err();
+        assert!(error.contains("hors du dossier d'archives"), "{error}");
+        // Index remis dans son état d'origine pour laisser une archive saine.
+        std::fs::write(&index_path, original_index).unwrap();
+        assert_eq!(list_archives_in(&dest).len(), 1);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn le_scan_memoise_les_tailles_et_utilise_un_instantane_compact() {
+        let root = temp_root("scan-memo");
+        let (mut library, game) = sample_library(&root);
+        // Un second jeu partage le dossier et le préfixe du premier.
+        let mut twin = game.clone();
+        twin.id = "twin".to_string();
+        twin.name = "Twin".to_string();
+        library.games.push(twin);
+        let mounts = vec![mount_at(&root, "ext4")];
+        let input = ScanInput::from_library(&library);
+        assert_eq!(input.games.len(), 2);
+        let from_input = build_report_input(&input, &mounts, 1_000_000, Vec::new(), false);
+        let direct = scan_with(&library, &mounts, 1_000_000);
+        // L'instantané compact donne exactement les mêmes mesures.
+        assert_eq!(from_input.games.len(), direct.games.len());
+        for (a, b) in from_input.games.iter().zip(direct.games.iter()) {
+            assert_eq!(a.game_id, b.game_id);
+            assert_eq!(a.total_bytes, b.total_bytes);
+            assert_eq!(a.install_bytes, b.install_bytes);
+            assert_eq!(a.prefix_bytes, b.prefix_bytes);
+        }
+        assert_eq!(from_input.disks.len(), direct.disks.len());
+        assert_eq!(from_input.disks[0].managed, direct.disks[0].managed);
+        // La mémoire des tailles ne parcourt chaque dossier qu'une fois.
+        let cache_dir = root.join("cache-test");
+        std::fs::create_dir_all(&cache_dir).unwrap();
+        std::fs::write(cache_dir.join("a.bin"), vec![0u8; 10]).unwrap();
+        let mut sizes = SizeCache::new();
+        assert_eq!(sizes.size(&cache_dir), 10);
+        std::fs::write(cache_dir.join("b.bin"), vec![0u8; 5]).unwrap();
+        assert_eq!(sizes.size(&cache_dir), 10, "taille déjà mesurée réutilisée");
+        // Même dossier par un chemin équivalent : même entrée de cache.
+        let alias_parent = cache_dir.join(".");
+        assert_eq!(sizes.size(&alias_parent), 10);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

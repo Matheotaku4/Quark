@@ -923,6 +923,7 @@ impl App {
             ProviderEvent::Uninstalled {
                 key,
                 linked_game_id,
+                removed_paths,
                 result,
             } => match result {
                 Ok(record) => {
@@ -931,6 +932,7 @@ impl App {
                         &mut self.library,
                         &key,
                         linked_game_id.as_deref(),
+                        &removed_paths,
                     );
                     self.provider_updates
                         .remove(&extra_providers::install_job_key(&key));
