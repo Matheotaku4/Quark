@@ -16,71 +16,7 @@ Principes qui s'appliquent à tous les chantiers :
   anciennes versions.
 - Chaque chantier arrive avec ses tests et ses chaînes dans les six langues.
 
-## 1. Collections intelligentes et coach backlog
-
-Retiré en 4.2.0 : les collections à règles et le coach backlog livrés en 4.1.0
-ont été supprimés (interface, cœur et traductions). Le champ `collections`
-d'une configuration ou d'un profil 4.1 reste toléré à la lecture et ignoré.
-
-## 2. Crash Doctor
-
-### Objectif
-
-Quand un jeu Proton/Wine plante, ne pas laisser l'utilisateur devant un
-log illisible : expliquer ce qui s'est probablement passé et proposer un
-correctif concret, réversible, en un clic quand c'est sûr.
-
-### Périmètre
-
-- Capture automatique du log de session et du code de sortie quand un jeu se
-  termine anormalement ou trop vite.
-- Analyse locale par motifs connus : DLL manquante, runtime absent
-  (vcrun, dotnet, physx), erreur Vulkan/DXVK/VKD3D, anti-triche,
-  Media Foundation, chemin ou permission, préfixe corrompu.
-- Diagnostic en langage clair, avec le niveau de confiance et l'extrait de
-  log qui justifie la conclusion.
-- Correctifs proposés, toujours confirmés par l'utilisateur : installer un
-  composant winetricks, ajouter un override DLL, changer de version Proton,
-  ajuster une variable d'environnement, réparer ou recréer le préfixe
-  (avec sauvegarde préalable).
-- Historique des crashs par jeu, pour voir si un correctif a réellement
-  aidé.
-- Base de recettes locale versionnée dans le dépôt ; contribution
-  communautaire possible plus tard, uniquement en opt-in, avec anonymisation
-  et aperçu exact de ce qui serait partagé.
-
-### Hors périmètre
-
-- Aucun envoi automatique de logs.
-- Aucune modification silencieuse du préfixe ou des réglages du jeu.
-
-### Critères d'acceptation
-
-- Un crash simulé par DLL manquante produit un diagnostic correct et le bon
-  correctif.
-- Chaque correctif peut être annulé ou laisse une trace permettant de
-  revenir en arrière.
-- Le diagnostic fonctionne hors ligne.
-
-### État dans la 4.2.0
-
-Livré : capture automatique du journal de session et du code de sortie quand une
-session non arrêtée par l'utilisateur se termine anormalement (code non nul,
-signal) ou trop vite (moins de 60 s) ; analyse locale hors ligne par 13 recettes
-et un cas inconnu (`src/crash_recipes.json` versionné) couvrant DLL manquante,
-vcrun, dotnet, physx, Media Foundation, Vulkan, DXVK, VKD3D, anti-triche,
-préfixe corrompu, disque plein, permissions et chemin ; diagnostic en langage
-clair avec niveau de confiance, extrait du journal et numéro de ligne ;
-correctifs toujours confirmés (verbes Winetricks, override de DLL, changement de
-runtime Proton, variable d'environnement, réparation du registre du préfixe,
-recréation du préfixe avec sauvegarde), annulables et suivis par jeu (aidé,
-n'a pas suffi, annulé) ; modale Crash Doctor, onglet Réglages → Crash et bouton
-depuis l'onglet Journal.
-
-Reste hors 4.2.0 : contribution communautaire de recettes (opt-in,
-anonymisation et aperçu).
-
-## 3. Overlay natif en jeu (sans replay)
+## 1. Overlay natif en jeu (sans replay)
 
 ### Objectif
 
@@ -114,67 +50,7 @@ capture vidéo : les captures d'écran existantes restent le périmètre média.
 - Aucun surcoût FPS mesurable overlay fermé, surcoût borné overlay ouvert.
 - Fonctionne en mode Deck à la manette, sans clavier ni souris.
 
-## 4. Gestion du stockage
-
-### Objectif
-
-Savoir ce qui prend de la place, récupérer de l'espace sans casser les
-jeux, et déplacer une bibliothèque sans tout réinstaller.
-
-### Périmètre
-
-- Vue d'ensemble par disque : jeux, préfixes Wine, shader caches,
-  sauvegardes, outils gérés, captures, avec treemap ou barres proportionnelles.
-- Détail par jeu : taille d'installation, préfixe, shaders, sauvegardes,
-  dernière session, pour décider quoi garder.
-- Actions sûres et confirmées : vider un shader cache, supprimer un préfixe
-  orphelin, archiver un jeu peu joué, désinstaller en gardant les
-  sauvegardes.
-- Déplacement d'un jeu entre disques ou dossiers, avec mise à jour des
-  chemins et vérification d'intégrité après copie.
-- Compression Btrfs (zstd) proposée quand le système de fichiers le permet,
-  avec gain estimé avant/après.
-- Suggestions : jeux non lancés depuis longtemps et volumineux, doublons
-  entre stores, préfixes sans jeu correspondant.
-- Alertes douces quand un disque passe sous un seuil libre configurable,
-  notamment avant un gros téléchargement.
-
-### Hors périmètre
-
-- Aucune suppression automatique sans confirmation explicite.
-- Pas de nettoyage hors des dossiers gérés par Quark, sauf chemins connus et
-  affichés avant action.
-
-### Critères d'acceptation
-
-- Les tailles affichées correspondent à l'occupation réelle à quelques
-  pourcents près.
-- Un déplacement de jeu suivi d'un lancement fonctionne sans réinstallation.
-- Chaque action destructive montre exactement ce qui va être supprimé.
-
-### État dans la 4.2.0
-
-Livré : vue par disque lue dans `/proc/mounts` avec barre empilée et barres par
-catégorie (jeux, préfixes, shaders, sauvegardes, outils, captures, données
-Quark) ; détail par jeu (installation, préfixe, shaders, sauvegardes, dernière
-session) ; actions sûres confirmées (vider les shaders, supprimer un préfixe
-orphelin, archiver en `.tar.gz` vérifiée avec index et restaurer, désinstaller
-en gardant préfixe et sauvegardes, déplacer avec copie vérifiée octet par octet
-puis mise à jour des chemins ; les jeux Steam ne sont pas déplacés) ;
-compression Btrfs zstd avec gain estimé avant et espace libéré mesuré après ;
-suggestions (gros jeux non lancés depuis 180 jours, doublons entre boutiques,
-préfixes orphelins, archives) ; alerte douce par disque avec seuil libre
-configurable (10 Go par défaut, 0 = désactivé) et avertissement avant un
-téléchargement vers un disque sous le seuil.
-
-Reste hors 4.2.0 : aucune suppression automatique, aucun nettoyage hors des
-dossiers gérés par Quark ou des chemins connus affichés avant action.
-
-En 4.3.0 : l'onglet Disque vit dans `quark/src/views/storage.rs` et regroupe
-la vue par disque et l'entretien dans une seule carte Stockage ; aucune action
-n'a été retirée.
-
-## 5. Intégration Sunshine
+## 2. Intégration Sunshine
 
 ### Objectif
 
@@ -210,7 +86,7 @@ l'écosystème Quark.
 - Aucune modification durable de la configuration Sunshine sans aperçu et
   sauvegarde de l'existant.
 
-## 6. Plugins WASM
+## 3. Plugins WASM
 
 ### Objectif
 
@@ -247,7 +123,7 @@ la bibliothèque, intégrations, dans un bac à sable strict.
 - Un plugin hostile de test ne peut ni lire hors de son dossier, ni bloquer
   l'interface, ni contacter un domaine non déclaré.
 
-## 7. Galerie de thèmes et éditeur visuel
+## 4. Galerie de thèmes et éditeur visuel
 
 ### Objectif
 
@@ -293,18 +169,198 @@ personnalisés dans `config.json`, mots-clés de recherche, tests et captures
 export CSS et conversion du CSS existant, retour au thème précédent,
 sélecteur de couleur visuel, et passe complète sur les thèmes clairs.
 
+## 5. Support complet RecompLauncher et Quiver
+
+### Objectif
+
+Faire des ports natifs et recompilations une bibliothèque de premier rang
+dans Quark, au même niveau que les jeux des boutiques : découvrir, installer,
+mettre à jour, lancer et entretenir un port sans quitter Quark, en couvrant
+les catalogues RecompLauncher **et** Quiver.
+
+### Déjà présent, à ne pas refaire
+
+- Catalogue public RecompLauncher téléchargé et mis en cache localement,
+  avec fiche compacte pour éviter de recharger le gros JSON à chaque visite.
+- Onglet Recomp dans la boutique : recherche, filtre Linux, actualisation.
+- Installation des versions Linux depuis les releases GitHub du projet, avec
+  vérification SHA-256 quand l'empreinte est publiée.
+- Ajout automatique du port installé à la bibliothèque, avec métadonnées du
+  catalogue et valeurs par défaut de lancement.
+
+### Périmètre restant
+
+- Catalogue Quiver intégré au même niveau que RecompLauncher, avec cache,
+  recherche et filtres par plateforme d'origine, statut du projet et
+  disponibilité Linux.
+- Vue unifiée des deux catalogues : dédoublonnage quand un même port existe
+  des deux côtés, source affichée, choix de la source à l'installation.
+- Cycle de vie complet : détection des mises à jour, mise à jour en un clic
+  avec sauvegarde de l'ancienne version et retour arrière, réparation,
+  désinstallation propre en gardant sauvegardes et réglages.
+- Import des installations existantes de RecompLauncher et Quiver :
+  retrouver les ports déjà installés, leurs réglages et leur temps de jeu,
+  sans déplacer les fichiers.
+- Fichiers d'origine : quand un port exige une copie du jeu original,
+  guider la sélection du fichier, vérifier son empreinte contre les sommes
+  publiées, et expliquer clairement ce qui manque. Quark ne télécharge
+  jamais de ROM ni de fichier protégé.
+- « Prêt dans votre bibliothèque » : signaler les ports correspondant à des
+  jeux déjà possédés ou présents dans la bibliothèque.
+- Fiche complète : illustrations, description, auteur, licence, besoins,
+  notes de version, lien du projet, état d'installation et version.
+- Lancement natif propre : pas de Proton forcé sur un binaire Linux,
+  réglages par jeu habituels, sauvegardes Ludusavi quand le port s'y prête,
+  temps de jeu compté comme les autres jeux.
+- Fonctionnement hors ligne à partir du cache, avec date de fraîcheur du
+  catalogue affichée.
+
+### Hors périmètre
+
+- Aucun téléchargement de ROM, de BIOS ou de fichier de jeu protégé.
+- Pas d'émulation : ce chantier couvre les ports et recompilations natifs,
+  pas les émulateurs.
+
+### Critères d'acceptation
+
+- Chercher un port présent seulement dans Quiver, l'installer, le lancer
+  depuis la bibliothèque, puis le mettre à jour quand une version paraît.
+- Un port présent dans les deux catalogues n'apparaît qu'une fois, avec le
+  choix de la source.
+- Importer une installation RecompLauncher existante sans la déplacer et
+  retrouver son temps de jeu.
+- Un fichier d'origine incorrect est refusé avec l'empreinte attendue et
+  celle du fichier fourni.
+
+## 6. Frame generation
+
+### Objectif
+
+Proposer la génération d'images intermédiaires par jeu, en un réglage, pour
+les jeux limités par le GPU ou plafonnés en FPS, sans dégrader la sobriété
+de Quark quand la fonction est éteinte.
+
+### Périmètre
+
+- Moteurs Linux pris en charge : MAKO FG (gratuit, téléchargé et vérifié par
+  Quark à la première sélection), LSFG-VK avec la copie Lossless Scaling de
+  l'utilisateur, AFMF sur cartes AMD compatibles, NVIDIA Smooth Motion sur
+  GeForce RTX compatibles. Chaque moteur n'est proposé que si le matériel et
+  le pilote le permettent, avec la raison affichée sinon.
+- Réglage par jeu et valeur par défaut globale : moteur, multiplicateur
+  (2×, 3×, 4× quand le moteur le permet), FPS de base cible et plafond.
+- Aperçu avant lancement : FPS natif attendu, FPS généré, latence estimée,
+  avertissement quand le FPS de base est trop bas pour un résultat propre.
+- Intégration à l'overlay natif : ajustement en partie quand le moteur le
+  permet, sans redémarrer le jeu.
+- Cohérence avec MangoHud et gamescope : plafond FPS, VSync et limiteur ne
+  se contredisent pas ; un seul endroit décide du plafond effectif.
+- Téléchargements de moteurs vérifiés par empreinte, versions épinglées,
+  retour arrière possible, aucun binaire opaque non documenté.
+- Diagnostic Crash Doctor : un crash lié à la frame generation est reconnu
+  et le correctif proposé est de la désactiver pour ce jeu.
+
+### Hors périmètre
+
+- Pas de génération d'images maison : Quark intègre les moteurs existants.
+- Aucune activation par défaut : opt-in par jeu ou par valeur par défaut
+  explicitement choisie.
+
+### Critères d'acceptation
+
+- Activer MAKO 2× sur un jeu compatible, lancer, vérifier le FPS généré
+  dans MangoHud, désactiver et retrouver le comportement d'origine.
+- Sur un matériel incompatible, le réglage explique pourquoi au lieu
+  d'échouer au lancement.
+- Frame generation éteinte : aucun processus, aucune variable et aucun
+  surcoût mesurable.
+
+
+## 7. Éditeur MangoHud visuel
+
+### Objectif
+
+Configurer le HUD MangoHud en voyant le résultat, au lieu de cocher des
+cases à l'aveugle : un aperçu fidèle du HUD sur un fond de jeu, des presets
+prêts à l'emploi, et le même réglage applicable par défaut ou jeu par jeu.
+
+### Déjà présent, à ne pas refaire
+
+- Activation MangoHud par jeu et options détaillées déjà modélisées :
+  position, taille de police, opacité du fond, touche d'affichage, limite
+  FPS, couleur des FPS et une vingtaine de métriques (FPS, frametime, GPU,
+  CPU, températures, charges, RAM, VRAM, batterie, réseau, ventilateur,
+  résolution, moteur, API, taux de rafraîchissement, nom du GPU, pilote
+  Vulkan, Wine), traduites en `MANGOHUD_CONFIG` au lancement.
+- Compteur FPS global discret, activé par défaut, distinct des options
+  MangoHud propres à un jeu.
+
+### Périmètre restant
+
+- Aperçu en direct : le HUD est dessiné tel qu'il apparaîtra en jeu, sur un
+  fond représentatif, avec des valeurs d'exemple animées ; chaque réglage
+  met l'aperçu à jour immédiatement.
+- Placement visuel : glisser le HUD aux six positions, marges horizontale et
+  verticale, disposition horizontale ou verticale, colonnes.
+- Apparence complète : couleurs du texte, du fond, des étiquettes et des
+  valeurs par métrique, arrondi des coins, bordure, police et graisse,
+  espacement, icônes, ordre des métriques par glisser-déposer.
+- Métriques manquantes : FPS moyen et 1 % low, temps CPU et GPU séparés,
+  consommation électrique, horloge, nom du jeu, version de Proton,
+  seuils de couleur selon la charge et la température.
+- Presets fournis (discret, complet, Deck, diagnostic) et presets
+  personnels nommés, applicables en un clic, exportables et importables.
+- Portée claire : valeur par défaut globale, surcharge par jeu, retour à
+  l'héritage, badge « modifié » comme les autres réglages de jeu.
+- Cohérence frame generation et plafond FPS : l'éditeur affiche le plafond
+  effectif et signale les conflits avec gamescope ou le limiteur du moteur
+  de frame generation.
+- Import d'une configuration MangoHud existante (`~/.config/MangoHud`) et
+  export vers ce format, sans écraser la configuration de l'utilisateur
+  sans aperçu et sauvegarde.
+
+### Hors périmètre
+
+- Pas de HUD maison : MangoHud reste le moteur d'affichage, Quark ne fait
+  que le configurer. L'overlay natif du chantier 1 est un sujet séparé.
+- Aucun réglage appliqué sans aperçu de ce qui changera.
+
+### Critères d'acceptation
+
+- Ouvrir l'éditeur, déplacer le HUD, changer couleurs et métriques, lancer
+  un jeu et retrouver exactement l'aperçu.
+- Appliquer un preset par défaut, surcharger un jeu, puis revenir à
+  l'héritage sans perdre le preset.
+- Importer une configuration MangoHud existante et la réexporter sans
+  perte des clés prises en charge ; les clés inconnues sont signalées,
+  pas silencieusement supprimées.
+
 ## Ordre de réalisation suggéré
 
-1. **Gestion du stockage** : livré en 4.2.0.
-2. **Crash Doctor** : livré en 4.2.0.
-3. **Collections intelligentes et coach backlog** : retiré en 4.2.0.
-4. **Galerie de thèmes et éditeur visuel** : première étape livrée en 4.3.0
-   (format v1, galerie, éditeur visuel) ; export/import, confort et thèmes
-   clairs restent à faire.
+1. **Support complet RecompLauncher et Quiver** : le catalogue RecompLauncher
+   et l'installation existent déjà ; Quiver, le cycle de vie et l'import
+   ferment l'écart.
+2. **Frame generation** : réglage par jeu borné, moteurs existants, bénéfice
+   immédiat sur les jeux plafonnés.
+3. **Éditeur MangoHud visuel** : les options existent déjà dans le cœur ;
+   il manque l'aperçu, les presets et l'apparence complète.
+4. **Galerie de thèmes et éditeur visuel** : première étape livrée en 4.3.0 ;
+   export/import, confort et thèmes clairs restent à faire.
 5. **Overlay natif** : gros morceau technique, à faire quand la native est
-   stabilisée comme version principale.
+   stabilisée comme version principale ; la frame generation s'y branche
+   ensuite pour l'ajustement en partie.
 6. **Intégration Sunshine** : dépend de l'overlay et des profils d'affichage
    pour être vraiment confortable.
 7. **Plugins WASM** : chantier de plateforme, à cadrer tôt (API, permissions)
    mais à livrer quand les points d'extension sont stabilisés par les
    chantiers précédents.
+
+## Déjà livré, retiré de cette roadmap
+
+- Collections intelligentes et coach backlog : livrés en 4.1.0, retirés en
+  4.2.0.
+- Crash Doctor : livré en 4.2.0.
+- Gestion du stockage : livrée en 4.2.0, regroupée dans l'onglet Disque en
+  4.3.0.
+- Galerie de thèmes et éditeur visuel : première étape livrée en 4.3.0, le
+  reste est suivi dans le chantier 4 ci-dessus.
