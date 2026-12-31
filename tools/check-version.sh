@@ -96,7 +96,8 @@ if [[ -f packaging/aur/quark-bin/PKGBUILD || -f packaging/aur/quark-bin/.SRCINFO
   fi
 
   # Sommes : mêmes valeurs dans PKGBUILD et .SRCINFO ; 64 hexadécimaux ou
-  # `SKIP` explicite (sommes à régénérer après publication des assets).
+  # `SKIP` explicite pour l'archive uniquement (inconnue avant la construction
+  # de la release).
   mapfile -t pkg_sums < <(sed -n '/^sha256sums=(/,/^)/p' "$aur/PKGBUILD" | sed -n "s/^[[:space:]]*'\([^']*\)'.*$/\1/p")
   mapfile -t src_sums < <(sed -n 's/^[[:space:]]*sha256sums = //p' "$aur/.SRCINFO")
   if [[ "${#pkg_sums[@]}" -ne 2 || "${#src_sums[@]}" -ne 2 ]]; then
@@ -113,12 +114,31 @@ if [[ -f packaging/aur/quark-bin/PKGBUILD || -f packaging/aur/quark-bin/.SRCINFO
       exit 1
     fi
   done
-  if [[ "${pkg_sums[0]}" == "SKIP" || "${pkg_sums[1]}" == "SKIP" ]]; then
-    if [[ "${pkg_sums[0]}" != "${pkg_sums[1]}" ]]; then
-      echo "Sommes AUR incohérentes : SKIP mélangé à une somme publiée" >&2
+  # La somme de LICENSE est toujours vérifiable localement : jamais SKIP.
+  if [[ "${pkg_sums[1]}" == "SKIP" ]]; then
+    echo "Somme AUR de LICENSE manquante (SKIP) : écrire le sha256 de LICENSE." >&2
+    exit 1
+  fi
+  license_sha="$(sha256sum LICENSE | cut -d' ' -f1)"
+  if [[ "${pkg_sums[1]}" != "$license_sha" ]]; then
+    echo "Somme AUR de LICENSE périmée : ${pkg_sums[1]} (sha256 de LICENSE : $license_sha)" >&2
+    exit 1
+  fi
+  # Celle de l'archive n'est connue qu'après la construction de la release.
+  # Sur le commit exact du tag, `SKIP` reste toléré (limite documentée : la
+  # somme n'existe pas encore) ; dès que `main` avance après le tag, le
+  # contrôle l'impose : lancer tools/update-aur-checksums.sh <version>.
+  if [[ "${pkg_sums[0]}" == "SKIP" ]]; then
+    tag_ref="v$core"
+    head_tag="$(git describe --exact-match --tags HEAD 2>/dev/null || true)"
+    if [[ "$head_tag" == "$tag_ref" ]]; then
+      echo "note: somme AUR de l'archive $core en attente (SKIP) sur le tag : lancer tools/update-aur-checksums.sh $core puis committer sur main après publication." >&2
+    elif git rev-parse --verify -q "refs/tags/$tag_ref" >/dev/null; then
+      echo "Somme AUR de l'archive $core encore SKIP alors que le tag $tag_ref existe : lancer tools/update-aur-checksums.sh $core et committer depuis main." >&2
       exit 1
+    else
+      echo "note: sommes AUR $core en attente (SKIP) avant publication : lancer tools/update-aur-checksums.sh $core après publication." >&2
     fi
-    echo "note: sommes AUR $core en attente (SKIP) : lancer tools/update-aur-checksums.sh $core après publication." >&2
   fi
 fi
 

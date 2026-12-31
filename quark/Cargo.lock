@@ -1999,7 +1999,7 @@ checksum = "ea015e6c901a4b227b5ac92585b059d1720fe90df351638af4557da4823a5aca"
 
 [[package]]
 name = "quark"
-version = "4.3.5"
+version = "4.3.6"
 dependencies = [
  "fontdue",
  "image",
@@ -2020,7 +2020,7 @@ dependencies = [
 
 [[package]]
 name = "quark-core"
-version = "4.3.5"
+version = "4.3.6"
 dependencies = [
  "ammonia",
  "dirs",

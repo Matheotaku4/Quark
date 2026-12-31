@@ -3,6 +3,20 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [4.3.6] - 2026-12-31
+
+Version de correction : les constats de l'audit 4.3.5 sont traités (timeouts
+de téléchargement, verrous de jobs, restes de perte de données, Wayland et
+images, synchros, AUR, updater, CI, performances par image).
+
+### Corrections
+
+- **Numéro unique** : le correctif post-tag de la 4.3.5 (itch.io, fuzz,
+documentation) part dans le tag 4.3.6 ; le dispatch manuel de `release.yml` refuse une version dont le tag ou la release existe déjà.
+- **Sommes AUR** : `bump-version.sh` écrit la somme réelle de `LICENSE` ;
+`check-version.sh` refuse `SKIP` pour `LICENSE` et refuse `SKIP` sur `main`
+dès que le tag existe.
+
 ## [4.3.5] - 2026-12-31
 
 Version de fond : revue complète du projet, corrections de robustesse, de

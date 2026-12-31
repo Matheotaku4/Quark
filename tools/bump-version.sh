@@ -38,12 +38,14 @@ if [[ -f packaging/aur/quark-bin/PKGBUILD ]]; then
   # `.SRCINFO` : version, `source=` et sommes suivent la nouvelle version.
   perl -0pi -e 's/^(\s*)pkgver = .*$/${1}pkgver = '"$version"'/m; s/^(\s*)pkgrel = .*$/${1}pkgrel = 1/m' "$aur/.SRCINFO"
   perl -pi -e 's/quark-[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?-linux-x86_64\.tar\.gz/quark-'"$version"'-linux-x86_64.tar.gz/g; s/\/v[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?\//\/v'"$version"'\//g' "$aur/.SRCINFO"
-  # Sommes invalidées explicitement : `SKIP` est accepté par makepkg et repéré
-  # par `tools/check-version.sh` comme « à régénérer après publication ».
-  NEW="$version" perl -0pi -e 's/sha256sums=\(\n(?:  \x27[^\x27]*\x27\n)+\)/sha256sums=(\n  \x27SKIP\x27\n  \x27SKIP\x27\n)/' "$aur/PKGBUILD"
-  perl -0pi -e 's/^(\s*sha256sums = ).*$/${1}SKIP/mg' "$aur/.SRCINFO"
+  # La somme de LICENSE est toujours connaissable : elle est écrite tout de
+  # suite. Celle de l'archive reste `SKIP` jusqu'à la publication ; le
+  # contrôle refuse ce `SKIP` sur `main` dès que le tag existe.
+  lic_sha="$(sha256sum LICENSE | cut -d' ' -f1)"
+  LIC_SHA="$lic_sha" perl -0pi -e 's/sha256sums=\(\n(?:  \x27[^\x27]*\x27\n)+\)/sha256sums=(\n  \x27SKIP\x27\n  \x27$ENV{LIC_SHA}\x27\n)/' "$aur/PKGBUILD"
+  LIC_SHA="$lic_sha" perl -0pi -e 's/^(\s*sha256sums = ).*$/$1 . ($i++ ? $ENV{LIC_SHA} : "SKIP")/mge' "$aur/.SRCINFO"
   OLD="$old" NEW="$version" perl -0pi -e 's/Initial upload: \Q$ENV{OLD}\E-1/Initial upload: $ENV{NEW}-1/g' "$aur/README.md" 2>/dev/null || true
-  echo "AUR : sommes invalidées (SKIP) ; lancer tools/update-aur-checksums.sh $version après publication."
+  echo "AUR : somme LICENSE renseignée, somme de l'archive SKIP ; lancer tools/update-aur-checksums.sh $version après publication."
 fi
 if [[ -f flatpak/io.github.matheotaku4.quark.metainfo.xml ]]; then
   # Nouvelle entrée <release> en tête, datée du jour, sans écraser l'historique.

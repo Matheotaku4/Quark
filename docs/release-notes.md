@@ -1,4 +1,12 @@
-# Quark 4.3.5 — Project-wide bug fixes, safety checks and per-frame savings
+# Quark 4.3.6 — Audit 4.3.5 fixes, safer downloads and faster frames
+
+## What's new in 4.3.6
+
+Quark 4.3.6 fixes the findings of the 4.3.5 audit. It covers download
+timeouts, per-game job locks, data-loss leftovers, Wayland clipboard and
+image bounds, store syncs, updater safety, CI checks and per-frame work.
+
+## 4.3.5 notes (kept for history)
 
 ## What's new in 4.3.5
 

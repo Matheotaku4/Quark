@@ -19,11 +19,27 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 5
     steps:
-      - name: Dispatch manuel depuis main uniquement
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Dispatch manuel depuis main uniquement, sans version déjà publiée
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" && "$GITHUB_REF" != "refs/heads/main" ]]; then
-            echo "::error::Le lancement manuel de la release n'est autorisé que depuis main (réf reçue : $GITHUB_REF)."
-            exit 1
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
+              echo "::error::Le lancement manuel de la release n'est autorisé que depuis main (réf reçue : $GITHUB_REF)."
+              exit 1
+            fi
+            version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+            if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$version" >/dev/null 2>&1; then
+              echo "::error::Le tag v$version existe déjà : le lancement manuel refuse de republier cette version."
+              exit 1
+            fi
+            if gh api "repos/$GITHUB_REPOSITORY/releases/tags/v$version" >/dev/null 2>&1; then
+              echo "::error::La release v$version existe déjà : le lancement manuel refuse de republier cette version."
+              exit 1
+            fi
+            echo "Dispatch manuel autorisé pour la version $version (aucun tag ni release existant)."
           fi
           echo "Source de la release : $GITHUB_EVENT_NAME sur $GITHUB_REF"
 
