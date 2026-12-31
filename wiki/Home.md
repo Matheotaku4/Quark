@@ -24,6 +24,16 @@ repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
 | **First launch** | **Home** |
 | ![Welcome guide](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/onboarding-en.png) | ![Quark home](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/home-en.png) |
 
+## What's new in 4.3.4
+
+- **Steam anti-cheat runtimes detected.** Proton BattlEye Runtime and Proton
+  EasyAntiCheat Runtime are recognized from their real folder layout (`v2/`,
+  `v1/`, `BEClient*.so`); Game settings shows the detected path and sets
+  `PROTON_BATTLEYE_RUNTIME` / `PROTON_EAC_RUNTIME`.
+- **Wayland typing fixed on KDE.** Text fields accept normal XKB typing again
+  while the text-input protocol is active, including on KDE Plasma without
+  fcitx5 or IBus. IME commits and pre-edit are still supported.
+
 ## What's new in 4.3.2
 
 - **Safer storage and Crash Doctor.** Background jobs apply their result to the

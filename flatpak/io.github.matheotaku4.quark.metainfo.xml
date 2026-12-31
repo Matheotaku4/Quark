@@ -77,6 +77,16 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="4.3.4" date="2026-12-31">
+      <url type="details">https://github.com/Matheotaku4/Quark/releases/tag/v4.3.4</url>
+      <description>
+        <p>Quark 4.3.4 fixes Steam anti-cheat runtime detection and typing in text fields on Wayland, including KDE Plasma without an input method.</p>
+        <ul>
+          <li>Anti-cheat: Steam-installed Proton BattlEye and EasyAntiCheat runtimes are found from their real v1/v2 folder layout, including secondary Steam libraries; empty folders are still ignored.</li>
+          <li>Wayland keyboard: plain XKB typing works again while the text-input protocol is enabled, so KDE fields accept characters without fcitx5 or IBus; IME commits and pre-edit remain supported.</li>
+        </ul>
+      </description>
+    </release>
     <release version="4.3.2" date="2026-12-31">
       <url type="details">https://github.com/Matheotaku4/Quark/releases/tag/v4.3.2</url>
       <description>

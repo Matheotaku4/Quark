@@ -88,15 +88,18 @@ pub fn steam_root() -> Option<PathBuf> {
         .find(|p| p.join("steamapps").is_dir() || p.join("compatibilitytools.d").is_dir())
 }
 
-/// Famille canonique d'un runtime anti-triche d'après son nom (casse, `_`,
-/// `-` et espaces ignorés) : `battleye` ou `easyanticheat`. C'est la seule
-/// table de correspondance : détection, résolution et interface s'en servent.
-fn anticheat_family(name: &str) -> Option<&'static str> {
-    let norm: String = name
-        .chars()
+/// Normalise un nom pour les correspondances anti-triche : lettres et chiffres
+/// ASCII en minuscules, séparateurs et espaces retirés.
+fn normalize_name(name: &str) -> String {
+    name.chars()
         .filter(|c| c.is_ascii_alphanumeric())
         .map(|c| c.to_ascii_lowercase())
-        .collect();
+        .collect()
+}
+
+/// Famille canonique d'après un nom déjà normalisé : `battleye` ou
+/// `easyanticheat`.
+fn anticheat_family_normalized(norm: &str) -> Option<&'static str> {
     if norm.contains("battleye") || norm.contains("battleeye") {
         Some("battleye")
     } else if norm.contains("easyanticheat")
@@ -107,6 +110,13 @@ fn anticheat_family(name: &str) -> Option<&'static str> {
     } else {
         None
     }
+}
+
+/// Famille canonique d'un runtime anti-triche d'après son nom (casse, `_`,
+/// `-` et espaces ignorés) : `battleye` ou `easyanticheat`. C'est la seule
+/// table de correspondance : détection, résolution et interface s'en servent.
+fn anticheat_family(name: &str) -> Option<&'static str> {
+    anticheat_family_normalized(&normalize_name(name))
 }
 
 /// Vrai pour un dossier de runtime anti-triche installé par Steam, Heroic ou
@@ -240,41 +250,75 @@ fn sorted_subdirs(base: &Path) -> Vec<(String, PathBuf)> {
     out
 }
 
-/// Vrai si le dossier contient de quoi reconnaître un runtime : script
-/// `proton`, fichier `version`, ou contenu anti-triche connu (BattlEye,
-/// EasyAntiCheat, lanceur). Un dossier vide ou sans rapport est ignoré.
-fn has_runtime_content(dir: &Path) -> bool {
-    if dir.join("proton").is_file() {
-        return true;
-    }
+/// Profondeur maximale explorée dans un dossier anti-triche pour trouver un
+/// marqueur : les runtimes Steam rangent leurs bibliothèques sous
+/// `v2/lib64/` (EasyAntiCheat) et `v1/lib64/wine/` (BattlEye).
+const ANTICHEAT_SCAN_DEPTH: usize = 4;
+/// Nombre maximal d'entrées visitées dans un dossier anti-triche.
+const ANTICHEAT_SCAN_ENTRIES: usize = 20_000;
+
+/// Vrai pour un nom déjà normalisé qui désigne un marqueur anti-triche connu
+/// (`BattlEye`, `EasyAntiCheat`, `BEClient`, `BEService`, `EACLauncher`…).
+fn is_anticheat_marker(norm: &str) -> bool {
+    !norm.is_empty()
+        && (anticheat_family_normalized(norm).is_some()
+            || norm.contains("beservice")
+            || norm.contains("beclient")
+            || norm.contains("eaclauncher")
+            || norm == "eac")
+}
+
+/// Cherche un marqueur dans `dir` et ses sous-dossiers, jusqu'à
+/// `ANTICHEAT_SCAN_DEPTH` niveaux. À la racine, un fichier `version` ou
+/// `compatibilitytool.vdf` suffit. Les liens symboliques de dossier ne sont
+/// pas suivis et le parcours est borné en entrées.
+fn contains_runtime_marker(dir: &Path, depth: usize, budget: &mut usize) -> bool {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return false;
     };
+    let mut subdirs: Vec<PathBuf> = Vec::new();
     for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().to_lowercase();
-        let norm: String = name.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
-        if norm.is_empty() {
-            continue;
+        if *budget == 0 {
+            return false;
         }
-        let path = entry.path();
-        if path.is_file() {
-            if norm == "version" || norm == "compatibilitytoolvdf" {
-                return true;
-            }
-            if norm.contains("beservice") || norm.contains("eaclauncher") {
-                return true;
-            }
+        *budget -= 1;
+        let name = entry.file_name();
+        let norm = normalize_name(&name.to_string_lossy());
+        if is_anticheat_marker(&norm) {
+            return true;
         }
-        if norm.contains("battleye")
-            || norm.contains("battleeye")
-            || norm.contains("easyanticheat")
-            || norm == "eac"
-            || norm.contains("eacruntime")
+        if depth == 0
+            && (norm == "version" || norm == "compatibilitytoolvdf")
+            && entry.path().is_file()
         {
+            return true;
+        }
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if file_type.is_dir() && depth + 1 < ANTICHEAT_SCAN_DEPTH {
+            subdirs.push(entry.path());
+        }
+    }
+    for subdir in subdirs {
+        if contains_runtime_marker(&subdir, depth + 1, budget) {
             return true;
         }
     }
     false
+}
+
+/// Vrai si le dossier contient de quoi reconnaître un runtime : script
+/// `proton` à la racine, fichier `version` ou `compatibilitytool.vdf` à la
+/// racine, ou contenu anti-triche connu (BattlEye, EasyAntiCheat, lanceur),
+/// y compris dans les sous-dossiers `v1/`/`v2/` des runtimes Steam. Un
+/// dossier vide ou sans rapport est ignoré.
+fn has_runtime_content(dir: &Path) -> bool {
+    if dir.join("proton").is_file() {
+        return true;
+    }
+    let mut budget = ANTICHEAT_SCAN_ENTRIES;
+    contains_runtime_marker(dir, 0, &mut budget)
 }
 
 /// Runtimes anti-triche rangés directement dans `base` (dossiers Heroic,
@@ -2366,6 +2410,51 @@ mod tests {
     }
 
     #[test]
+    fn reconnait_les_runtimes_anti_triche_installes_par_steam() {
+        // Arborescence réelle des outils Steam : le dossier EAC n'a que `v2/`
+        // à sa racine (fichiers dans `v2/lib64/`), celui de BattlEye a
+        // `BEClient*.so` et `v1/` (bibliothèques dans `v1/lib64/wine/`).
+        // Aucun fichier `version` ni `compatibilitytool.vdf` à la racine.
+        let base = std::env::temp_dir().join(format!("quark-anti-steam-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let steam = base.join("steam");
+        let secondary = base.join("second-library");
+        let eac = steam.join("steamapps/common/Proton EasyAntiCheat Runtime");
+        std::fs::create_dir_all(eac.join("v2/lib64")).unwrap();
+        std::fs::write(eac.join("v2/lib64/easyanticheat_x64.dll"), b"MZ").unwrap();
+        std::fs::write(eac.join("v2/lib64/easyanticheat_x64.so"), b"\x7fELF").unwrap();
+        let battleye = secondary.join("steamapps/common/Proton BattlEye Runtime");
+        std::fs::create_dir_all(battleye.join("v1/lib64/wine")).unwrap();
+        std::fs::write(battleye.join("BEClient.so"), b"\x7fELF").unwrap();
+        std::fs::write(battleye.join("BEClient_x64.so"), b"\x7fELF").unwrap();
+        std::fs::write(battleye.join("v1/lib64/wine/beclient_x64.dll"), b"MZ").unwrap();
+
+        let mut anti = Vec::new();
+        append_anticheat_runtimes(
+            &mut anti,
+            std::slice::from_ref(&steam),
+            &[steam.join("steamapps"), secondary.join("steamapps")],
+            &[],
+        );
+        let names: Vec<&str> = anti.iter().map(|runtime| runtime.name.as_str()).collect();
+        assert_eq!(anti.len(), 2, "{names:?}");
+        assert!(
+            names.contains(&"Proton EasyAntiCheat Runtime")
+                && names.contains(&"Proton BattlEye Runtime"),
+            "{names:?}"
+        );
+        assert!(
+            anti.iter()
+                .all(|runtime| runtime.kind == RuntimeKind::AntiCheat && !runtime.has_proton_script)
+        );
+        let eac_found = anticheat_runtime(&anti, "easyanticheat").expect("runtime EAC");
+        assert_eq!(eac_found.dir(), eac);
+        let be_found = anticheat_runtime(&anti, "battleye").expect("runtime BattlEye");
+        assert_eq!(be_found.dir(), battleye);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
     fn les_deux_runtimes_anti_triche_sont_independants() {
         let mut mode = AnticheatMode::None;
         mode = mode.with_battleye(true);
@@ -2614,9 +2703,16 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
         let steam = base.join("steam");
         let heroic = base.join("heroic-runtimes");
-        // Dossiers vides ou ne contenant qu'un fichier sans rapport.
-        std::fs::create_dir_all(steam.join("steamapps/common/EasyAntiCheat_Runtime")).unwrap();
-        std::fs::create_dir_all(steam.join("steamapps/common/BattlEye_Runtime")).unwrap();
+        // Dossiers vides ou ne contenant que des fichiers sans rapport, même
+        // avec des sous-dossiers de version vides ou neutres.
+        std::fs::create_dir_all(steam.join("steamapps/common/EasyAntiCheat_Runtime/v2/lib64"))
+            .unwrap();
+        std::fs::write(
+            steam.join("steamapps/common/EasyAntiCheat_Runtime/v2/lib64/notes.txt"),
+            "x",
+        )
+        .unwrap();
+        std::fs::create_dir_all(steam.join("steamapps/common/BattlEye_Runtime/v1/lib64")).unwrap();
         std::fs::write(
             steam.join("steamapps/common/BattlEye_Runtime/notes.txt"),
             "x",

@@ -49,7 +49,7 @@ jobs:
     - name: Dépendances de compilation et du contrôle Flatpak
       run: |
         sudo apt-get update
-        sudo apt-get install -y --no-install-recommends build-essential python3-yaml
+        sudo apt-get install -y --no-install-recommends build-essential python3-yaml libxkbcommon0
     - name: Versions alignées
       run: ./tools/check-version.sh
     - name: Recette Flatpak

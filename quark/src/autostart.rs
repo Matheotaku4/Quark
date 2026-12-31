@@ -272,14 +272,14 @@ mod tests {
     #[test]
     fn l_appimage_est_lancee_par_son_propre_chemin() {
         let monte = Path::new("/tmp/.mount_Quark123/usr/bin/quark");
-        let appimage = Path::new("/home/alice/Applications/Quark-4.3.2-x86_64.AppImage");
+        let appimage = Path::new("/home/alice/Applications/Quark-4.3.4-x86_64.AppImage");
         assert_eq!(startup_executable(monte, Some(appimage)), appimage);
         assert_eq!(startup_executable(monte, None), monte);
         // Une variable APPIMAGE vide est ignorée.
         assert_eq!(startup_executable(monte, Some(Path::new(""))), monte);
         let entry = entry_contents(appimage);
         assert!(
-            entry.contains("Exec=/home/alice/Applications/Quark-4.3.2-x86_64.AppImage --tray\n")
+            entry.contains("Exec=/home/alice/Applications/Quark-4.3.4-x86_64.AppImage --tray\n")
         );
         // Icône cohérente avec le lanceur installé (hicolor/apps/quark.png).
         assert!(entry.contains("Icon=quark\n"));

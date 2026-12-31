@@ -20,15 +20,18 @@ only depends on low-level crates (`wayland-client`, `wayland-protocols`,
 at the repository root and provides parsers, launch planning, stores and
 helpers.
 
-**Version 4.3.2** · **Linux x86_64** · **MIT licence** · **Wayland & X11**
+**Version 4.3.4** · **Linux x86_64** · **MIT licence** · **Wayland & X11**
 
-Version 4.3.2 fixes the data-loss risks of the 4.3.1 audit (concurrent edits
-kept by background jobs, verified copies preserved, archive and crash history
-paths validated) and speeds up the storage, Crash Doctor and theme views.
-Version 4.3.1 fixed search bar input and anti-cheat runtime detection. Version
-4.3.0 added the theme gallery and visual editor, the merged Storage card and
-the Epic Games / GOG uninstall fix. Version 4.2.0 added Crash Doctor and
-storage management.
+Version 4.3.4 fixes Steam anti-cheat runtime detection (real `v1/`/`v2/`
+layout for Proton BattlEye Runtime and Proton EasyAntiCheat Runtime) and
+Wayland typing on KDE (normal XKB keys reach text fields even with the
+text-input protocol enabled). Version 4.3.2 fixed the data-loss risks of the
+4.3.1 audit (concurrent edits kept by background jobs, verified copies
+preserved, archive and crash history paths validated) and sped up the storage,
+Crash Doctor and theme views. Version 4.3.1 fixed search bar input and
+anti-cheat runtime detection. Version 4.3.0 added the theme gallery and visual
+editor, the merged Storage card and the Epic Games / GOG uninstall fix. Version
+4.2.0 added Crash Doctor and storage management.
 
 Version 4.0.0 is the main and only version: it replaces the former Tauri
 application. See the root [README](../README.md) for the screenshots gallery,
@@ -59,7 +62,7 @@ cargo build --release --locked
 | `quark --wayland`, `--x11` | Force the Wayland or X11 window backend. By default Quark uses Wayland when `WAYLAND_DISPLAY` is set, then falls back to X11 when `DISPLAY` is set. |
 | `quark --render <view> <png> [--width W] [--height H]` | Render a view offscreen to a PNG without a display server (default 1440×900). |
 | `quark --bench <scenario>` | Measure frame draw and pixel conversion times plus RSS on the demo library, without a display server. Scenarios: `home`, `store`, `recomp` (420 entries), `library`, `detail`, `mygames`, `customize`, `edit-graphics`, `scroll-home`, `scroll-store`, `scroll-recomp`, `storage` (650 games), `scroll-storage`, `crash`, `scroll-crash`, `themes`, `realistic` (420 games with unique covers and icons, full tour with per-stage RSS), `microfill`. |
-| `quark --version`, `--help` | Print `Quark 4.3.2` or the usage. |
+| `quark --version`, `--help` | Print `Quark 4.3.4` or the usage. |
 
 Environment: `QUARK_DEMO_LANG` (`fr`, `en`, `es`, `de`, `pt`, `ru`),
 `QUARK_DEMO_THEME` (theme name, for example `dracula`), `QUARK_DEMO_ART` (folder
@@ -143,12 +146,12 @@ build, shared VM:
   43.5–44.0 MB (peak 62.3–64.7 MB).
 - `--bench realistic` (420 games, unique covers and icons, full tour): about
   48 MB RSS after 24 frames, peak around 62–65 MB, draw median around 2.5 ms.
-- Release 4.3.2 on the shared VM (best of three runs): `realistic` 2.8–3.0 ms
-  mean draw, p95 2.9–3.9 ms, 55–60 MB peak RSS; `customize` 6.4–8.5 ms;
-  `storage` (650 games) 1.9–2.2 ms and 26 MB; `crash` 1.9–2.3 ms and 35 MB;
-  `themes` 3.0–3.2 ms and 35 MB. The CI budget checks mean and p95 draw, pixel
-  conversion and peak RSS for 11 scenarios, best of three runs, with thresholds
-  calibrated on the shared VM.
+- Release 4.3.4 on the shared VM (best of three runs per scenario; no
+  rendering change since 4.3.2): `realistic` 2.9 ms mean draw, p95 3.6 ms,
+  60 MB peak RSS; `customize` 6.4 ms; `storage` (650 games) 2.0 ms and 26 MB;
+  `crash` 2.1 ms and 35 MB; `themes` 3.2 ms and 35 MB. The CI budget checks mean
+  and p95 draw, pixel conversion and peak RSS for 11 scenarios, best of three
+  runs, with thresholds calibrated on the shared VM.
 - Idle views with the audit profile: My games about 39 MB RSS, Library about
   40 MB, Home about 46 MB; the old Tauri app measured 405–450 MB.
 - Trailer pipeline (GStreamer alone, real Steam HLS trailer): 1080p decoded

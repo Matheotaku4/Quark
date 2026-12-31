@@ -3,6 +3,37 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [4.3.4] - 2026-12-31
+
+Version de correction : les runtimes anti-triche installés par Steam sont
+détectés et la saisie Wayland fonctionne à nouveau sur KDE sans moteur de
+saisie.
+
+### Corrections
+
+- **Runtimes anti-triche Steam** (`src/proton.rs`) : les dossiers
+  `Proton BattlEye Runtime` et `Proton EasyAntiCheat Runtime` sont reconnus à
+  partir de leur contenu réel. EasyAntiCheat range ses bibliothèques sous
+  `v2/lib64/` et BattlEye expose `BEClient.so`/`BEClient_x64.so` à la racine
+  et `v1/lib64/wine/beclient*.dll` ; aucun fichier `version` ni
+  `compatibilitytool.vdf` n'est présent à la racine. La recherche de marqueurs
+  descend jusqu'à quatre niveaux, reste bornée en entrées et ne suit pas les
+  liens symboliques de dossier ; un dossier vide ou sans marqueur reste
+  ignoré. Tests : `reconnait_les_runtimes_anti_triche_installes_par_steam`,
+  `un_dossier_anti_triche_vide_ou_sans_contenu_reconnu_est_ignore`.
+- **Saisie Wayland/KDE** (`quark/src/wayland.rs`) : le clavier XKB produit à
+  nouveau le texte dans les champs même quand `zwp_text_input_v3` est activé.
+  Le compositeur ne livre par `wl_keyboard` que les touches qu'un moteur de
+  saisie n'a pas consommées (KDE sans fcitx5/IBus, par exemple) ; Quark jetait
+  ces caractères et n'écrivait plus rien. Les `commit_string` et la
+  pré-édition de l'IME restent traités. Test :
+  `le_clavier_xkb_ecrit_dans_un_champ_meme_quand_le_text_input_est_actif`.
+- **Distribution** : `tools/bump-version.sh 4.3.4` met à jour les manifestes,
+  les README, le site et le paquet AUR `quark-bin` (sommes `SKIP` avant
+  publication des assets) ; la recette Flatpak est épinglée sur le commit de
+  contenu 4.3.4 et la fiche `docs/verification/4.3.4/README.md` accompagne la
+  version.
+
 ## [4.3.2] - 2026-12-31
 
 Version de robustesse et de performance : les risques de perte de données

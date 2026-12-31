@@ -22,6 +22,7 @@ fail=0
 
 # check_bench <scénario> <avg_draw_ms_max> <p95_draw_ms_max> <avg_convert_ms_max> <peak_rss_mb_max>
 # Seuils calés sur les meilleurs passages release 4.3.2 du VM partagé
+# (inchangés en 4.3.4 : aucun changement de rendu)
 # (realistic 2,6–3,0 ms / p95 2,9–3,9 ms ; customize 6,4–8,5 ms ; storage
 # 1,9–2,2 ms ; scroll-storage 2,4–2,7 ms ; crash 1,9–2,3 ms ; themes
 # 3,0–3,2 ms) avec une marge de 1,4 à 2,4 fois : un pic de charge isolé est

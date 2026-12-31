@@ -849,15 +849,12 @@ impl WlState {
             }
             return;
         }
-        // Quand la saisie IME (`zwp_text_input_v3`) est active, le texte
-        // imprimable arrive par `commit_string` : les caractères XKB ne sont
-        // pas réinjectés une seconde fois. Les raccourcis Ctrl/Alt et les
-        // touches spéciales (traitées ci-dessus) restent locaux.
-        if !ctrl && !alt && self.ime_enabled {
-            xkb.pending_dead = None;
-            self.repeat = None;
-            return;
-        }
+        // Le text-input (`zwp_text_input_v3`) ne remplace pas le clavier : le
+        // compositeur n'envoie `commit_string` que pour les touches qu'un
+        // moteur de saisie consomme et livre les autres par `wl_keyboard`.
+        // XKB doit donc toujours produire le texte ici, même quand le
+        // text-input est activé ; sinon, sur KDE sans moteur de saisie actif,
+        // aucun caractère n'arrive dans les champs.
         if keys::is_dead(sym) {
             xkb.pending_dead = Some(sym);
             self.repeat = None;
@@ -3361,6 +3358,41 @@ mod tests {
             ime_target_focus(true, Some("lib.search")),
             Some("lib.search")
         );
+    }
+
+    #[test]
+    fn le_clavier_xkb_ecrit_dans_un_champ_meme_quand_le_text_input_est_actif() {
+        // Sans libxkbcommon (test hors session Wayland), le keymap ne peut
+        // pas être chargé : le test est ignoré.
+        if xkb_api().is_none() {
+            return;
+        }
+        let keymap = r#"xkb_keymap {
+ xkb_keycodes "test" { minimum = 8; maximum = 255; <A> = 38; };
+ xkb_types "complete" {
+  type "ALPHABETIC" { modifiers = Shift; map[None] = Level1; map[Shift] = Level2; level_name[Level1] = "Base"; level_name[Level2] = "Caps"; };
+ };
+ xkb_compatibility "complete" { };
+ xkb_symbols "test" { key <A> { type[Group1] = "ALPHABETIC", [ a, A ] }; };
+};"#;
+        let xkb = Xkb::new(keymap.as_bytes()).expect("keymap XKB de test");
+        let mut state = WlState::new();
+        state.xkb = Some(xkb);
+        state.ime_enabled = true;
+        // Touche A (evdev 30) : sans moteur de saisie, le compositeur KDE
+        // n'envoie aucun `commit_string` et livre la touche par `wl_keyboard`.
+        state.press_key(30, false, Instant::now());
+        assert!(
+            state.pending_events.iter().any(|event| matches!(
+                event,
+                PendingEvent::Input(InputEvent::Text(text)) if text == "a"
+            )),
+            "aucun texte XKB émis quand le text-input est actif"
+        );
+        assert!(state.pending_events.iter().any(|event| matches!(
+            event,
+            PendingEvent::Input(InputEvent::Key(key)) if key.key == Key::Char('a')
+        )));
     }
 
     #[test]

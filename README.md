@@ -17,9 +17,14 @@ the software renderer are written in the crate itself; the core library in
 `src/` provides configuration, stores, launch planning and the other business
 logic.
 
-**Version 4.3.2** · **Linux x86_64** · **MIT licence** · **Wayland & X11**
+**Version 4.3.4** · **Linux x86_64** · **MIT licence** · **Wayland & X11**
 
-Version 4.3.2 fixes the data-loss risks of the 4.3.1 audit: background storage
+Version 4.3.4 fixes Steam anti-cheat runtime detection (Proton BattlEye Runtime
+and Proton EasyAntiCheat Runtime in their real `v1/`/`v2/` layout) and Wayland
+typing on KDE: text fields accept normal keyboard characters again while the
+text-input protocol is active, with or without an input method.
+
+Version 4.3.2 fixed the data-loss risks of the 4.3.1 audit: background storage
 and Crash Doctor jobs no longer overwrite concurrent library edits, verified
 copies stay when a removal partially fails, and archive and crash history paths
 are validated. The storage list, Crash Doctor and theme gallery do less work
@@ -142,13 +147,13 @@ cargo build --release --locked
 
 ### Upgrade from 3.7.4 (Tauri)
 
-Install Quark 4.3.2 over the old version with the `.deb`, the AppImage or the
+Install Quark 4.3.4 over the old version with the `.deb`, the AppImage or the
 archive. The configuration file (`~/.config/quark/config.json`) and data folder
 (`~/.local/share/quark/`) keep their format and locations: library, accounts,
 prefixes, saves, screenshots and settings are kept. The old autostart entry
 `quark-native.desktop` is removed and replaced by `quark.desktop`; the installed
 desktop entry is named `quark.desktop` with `Exec=quark` and
-`StartupWMClass=quark`. The built-in updater accepts the `Quark 4.3.2` version
+`StartupWMClass=quark`. The built-in updater accepts the `Quark 4.3.4` version
 string and the `quark/quark` member of the release archive.
 
 ## Commands
@@ -163,7 +168,7 @@ string and the `quark/quark` member of the release archive.
 | `quark --wayland`, `--x11` | Force the Wayland or X11 backend (also `QUARK_BACKEND=wayland|x11`). |
 | `quark --render <view> <png> [--width W] [--height H]` | Render a view offscreen to a PNG without a display server (default 1440×900). |
 | `quark --bench <scenario>` | Measure frame draw and pixel conversion times plus RSS on the demo library, without a display server. Scenarios: `home`, `store`, `recomp`, `library`, `detail`, `mygames`, `customize`, `edit-graphics`, `scroll-home`, `scroll-store`, `scroll-recomp`, `storage` (650 games), `scroll-storage`, `crash`, `scroll-crash`, `themes`, `realistic` (420 games with unique covers and icons) and `microfill`. |
-| `quark --version`, `--help` | Print `Quark 4.3.2` or the usage. |
+| `quark --version`, `--help` | Print `Quark 4.3.4` or the usage. |
 
 `QUARK_DEMO_LANG` (`fr`, `en`, `es`, `de`, `pt`, `ru`), `QUARK_DEMO_THEME`
 (theme name), `QUARK_DEMO_ART` and `QUARK_PROFILE=1` (renderer counters after
@@ -258,10 +263,10 @@ pixel conversion is reported separately):
   (×1.25 on 1440p, ×1.6 on 4K), with source images capped at 900 px (1080p),
   990 px (1440p) or 1125 px (4K); shrink on idle or high RSS, fonts load
   lazily.
-- Release 4.3.2 `--bench` on the shared VM (best of three runs): `realistic`
-  2.8–3.0 ms mean draw (p95 2.9–3.9 ms), 55–60 MB peak RSS; `mygames`
-  2.3–2.9 ms; `customize` 6.4–8.5 ms; `storage` (650 games) 1.9–2.2 ms and
-  26 MB RSS; `crash` 1.9–2.3 ms and 35 MB; `themes` 3.0–3.2 ms and 35 MB.
+- Release 4.3.4 `--bench` on the shared VM (best of three runs per scenario;
+  no rendering change since 4.3.2): `realistic` 2.9 ms mean draw (p95 3.6 ms),
+  60 MB peak RSS; `mygames` 2.6 ms; `customize` 6.4 ms; `storage` (650 games)
+  2.0 ms and 26 MB RSS; `crash` 2.1 ms and 35 MB; `themes` 3.2 ms and 35 MB.
   For comparison, 4.3.1 on the same VM measured `realistic` 3.8–4.3 ms and
   `customize` 6.5–9.2 ms.
 

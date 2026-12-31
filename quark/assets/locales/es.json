@@ -1319,7 +1319,7 @@
   "web.search": "Buscar",
   "web.title": "Buscar un juego",
   "web.use": "Usar este nombre",
-  "whatsnew.body": "Quark 4.3.2 hace más seguros el almacenamiento y el Crash Doctor (no se pierden cambios concurrentes, se conservan las copias verificadas), corrige las tiendas, la entrada y los temas, y acelera las vistas principales.",
+  "whatsnew.body": "Quark 4.3.4 detecta los runtimes BattlEye y EasyAntiCheat instalados por Steam y corrige la escritura en los campos de texto en Wayland, también en KDE sin método de entrada.",
   "whatsnew.title": "Novedades",
   "window.close": "Cerrar",
   "wrapped.bestDay": "Tu mejor día",
