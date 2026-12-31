@@ -382,9 +382,18 @@ pub fn apply_game_delta(current: &mut Game, delta: &GameDelta) -> bool {
 /// fiche a changé.
 pub fn merge_ids(current: &mut Game, update: &GameIdUpdate) -> bool {
     let before = current.clone();
-    current.sgdb_id = update.sgdb_id;
-    current.rawg_id = update.rawg_id;
-    current.igdb_id = update.igdb_id;
+    // Le rattrapage part d'un instantané pris au démarrage : ne remplir que
+    // les identifiants encore absents, pour ne jamais écraser une valeur
+    // choisie entre-temps par l'utilisateur ou une autre tâche.
+    if current.sgdb_id.is_none() {
+        current.sgdb_id = update.sgdb_id;
+    }
+    if current.rawg_id.is_none() {
+        current.rawg_id = update.rawg_id;
+    }
+    if current.igdb_id.is_none() {
+        current.igdb_id = update.igdb_id;
+    }
     if current.steam_app_id.is_none() {
         current.steam_app_id = update.steam_app_id;
     }
@@ -1644,9 +1653,10 @@ mod tests {
     }
 
     #[test]
-    fn merge_ids_remplit_sans_ecraser_le_steam_existant() {
+    fn merge_ids_remplit_sans_ecraser_les_identifiants_existants() {
         let mut game = config::Game::new("Test", "");
         game.steam_app_id = Some(1);
+        game.rawg_id = Some(9);
         let update = GameIdUpdate {
             game_id: game.id.clone(),
             sgdb_id: Some(2),
@@ -1656,7 +1666,7 @@ mod tests {
         };
         assert!(merge_ids(&mut game, &update));
         assert_eq!(game.sgdb_id, Some(2));
-        assert_eq!(game.rawg_id, Some(3));
+        assert_eq!(game.rawg_id, Some(9));
         assert_eq!(game.igdb_id, Some(4));
         assert_eq!(game.steam_app_id, Some(1));
         assert!(!merge_ids(&mut game, &update));

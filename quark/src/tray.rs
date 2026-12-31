@@ -215,9 +215,12 @@ impl TrayService {
     /// Met à jour la langue, la visibilité et les jeux récents. Le menu
     /// D-Bus n'est reconstruit que si quelque chose a changé.
     pub fn update(&self, language: UiLanguage, visible: bool, recent: Vec<(String, String)>) {
-        let Ok(mut state) = self.state.lock() else {
-            return;
-        };
+        // Comme `locked()` : un verrou empoisonné par un panic antérieur ne
+        // doit pas bloquer pour toujours les mises à jour du menu.
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let next = TrayState {
             language,
             visible,

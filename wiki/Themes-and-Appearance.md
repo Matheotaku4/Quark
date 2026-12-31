@@ -81,15 +81,17 @@ identifier; **Supprimer** asks for confirmation. Up to 64 custom themes are
 stored in `settings.custom_themes` of `config.json`. Existing built-in and
 extension themes stay available, and deleting the active custom theme falls
 back to a built-in theme. Custom themes are declarative only: no CSS, script
-or downloaded code runs. Export/import and an online theme catalogue are not
-available yet. A light custom theme is supported; a few hard-coded colours may
-still need adjustment on some screens.
+or downloaded code runs. The gallery offers **Export JSON** and **Export CSS**
+(copied to the clipboard) and **Import JSON** (paste a version 1 theme, then
+import). There is no online theme catalogue. A light custom theme is
+supported; a few hard-coded colours may still need adjustment on some
+screens.
 
 ## Themes supplied by extensions
 
 A search extension can also contain a `themes` array. Each entry has an `id`, a
-`name`, an optional `author` and a `vars` object with the same fourteen colours
-as the built-in palettes. Colours must use `#RGB` or `#RRGGBB`; any other value
+`name`, an optional `author` and a `vars` object with fourteen colours (the
+built-in palettes use seventeen). Colours must use `#RGB` or `#RRGGBB`; any other value
 rejects the whole manifest.
 
 Extension themes appear in the same **General → Theme** grid with an

@@ -126,8 +126,7 @@ pub(super) fn nexus_items(client: &Client, game: &Game, key: &str) -> Result<Vec
                 response.status().as_u16()
             ));
         }
-        let text = response
-            .text()
+        let text = crate::net::text(response, crate::net::MAX_JSON, "réponse Nexus Mods")
             .map_err(|error| format!("Nexus Mods illisible : {error}"))?;
         parse_nexus_games(&text, &game.name)
             .ok_or_else(|| "Jeu introuvable sur Nexus Mods.".to_string())?
@@ -154,8 +153,7 @@ pub(super) fn nexus_items(client: &Client, game: &Game, key: &str) -> Result<Vec
             ));
             continue;
         }
-        let text = response
-            .text()
+        let text = crate::net::text(response, crate::net::MAX_JSON, "réponse Nexus Mods")
             .map_err(|error| format!("Nexus Mods illisible : {error}"))?;
         match parse_nexus_mods(&text, &domain) {
             Ok(mut chunk) => items.append(&mut chunk),

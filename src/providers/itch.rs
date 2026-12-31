@@ -138,6 +138,10 @@ fn http_url(value: Option<&Value>) -> Option<String> {
 pub fn parse_owned_keys(body: &str) -> Result<Vec<DownloadKey>, String> {
     let root: Value =
         serde_json::from_str(body).map_err(|_| "bibliothèque itch.io illisible".to_string())?;
+    parse_owned_keys_value(&root)
+}
+
+fn parse_owned_keys_value(root: &Value) -> Result<Vec<DownloadKey>, String> {
     let keys = root
         .get("owned_keys")
         .and_then(Value::as_array)
@@ -205,14 +209,22 @@ fn owned_keys(api_key: &str, game_id: Option<u64>) -> Result<Vec<DownloadKey>, S
         }
         let response = api_get(api_key, "/profile/owned-keys", &query)?;
         let root = read_json(response, "bibliothèque itch.io")?;
-        let body = root.to_string();
-        let keys = parse_owned_keys(&body)?;
-        if keys.is_empty() {
+        // La taille de la page se lit sur la réponse brute : `parse_owned_keys`
+        // retire les doublons d'un même jeu (achat puis bundle), ce qui rendrait
+        // une page pleine plus courte qu'elle ne l'est et couperait la suite.
+        let raw_count = root
+            .get("owned_keys")
+            .and_then(Value::as_array)
+            .map(Vec::len)
+            .unwrap_or(0);
+        if raw_count == 0 {
             break;
         }
-        let short_page = keys.len() < PAGE_SIZE as usize;
+        let keys = parse_owned_keys_value(&root)?;
+        let short_page = raw_count < PAGE_SIZE as usize;
+        let empty = keys.is_empty();
         all.extend(keys);
-        if game_id.is_some() || short_page {
+        if empty || game_id.is_some() || short_page {
             break;
         }
     }

@@ -90,8 +90,8 @@ The game page shows:
 
 - the banner, logo or title and the ProtonDB/Linux badges;
 - the **Play/Stop** button, playtime and last session;
-- Overview, Media, Screenshots, Achievements, News, History, Notes, Launch and
-  Log tabs;
+- Overview, Media, Mods, Screenshots, Achievements, News, History, Notes,
+  Launch and Log tabs;
 - action icons on the banner: favorite, ProtonDB, customize, open the install
   folder and remove.
 

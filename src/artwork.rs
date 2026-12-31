@@ -362,7 +362,7 @@ fn steam_search(client: &Client, query: &str, s: &Settings) -> Result<Vec<Search
     if !resp.status().is_success() {
         return Err(format!("HTTP {}", resp.status().as_u16()));
     }
-    let body: SteamSearch = resp.json().map_err(|e| e.to_string())?;
+    let body: SteamSearch = crate::net::json(resp, crate::net::MAX_JSON, "recherche Steam")?;
 
     Ok(body
         .items
@@ -432,7 +432,8 @@ fn sgdb_search(client: &Client, query: &str, s: &Settings) -> Result<Vec<SearchH
             code => format!("HTTP {code}"),
         });
     }
-    let body: SgdbEnvelope<Vec<SgdbGame>> = resp.json().map_err(|e| e.to_string())?;
+    let body: SgdbEnvelope<Vec<SgdbGame>> =
+        crate::net::json(resp, crate::net::MAX_JSON, "recherche SteamGridDB")?;
     if !body.success {
         return Err("réponse invalide".to_string());
     }
@@ -862,7 +863,8 @@ fn steam_details(client: &Client, appid: u32, s: &Settings) -> Option<SteamDetai
     if !resp.status().is_success() {
         return None;
     }
-    let mut body: std::collections::HashMap<String, Envelope> = resp.json().ok()?;
+    let mut body: std::collections::HashMap<String, Envelope> =
+        crate::net::json(resp, crate::net::MAX_JSON, "fiche Steam").ok()?;
     let envelope = body.remove(&appid.to_string())?;
     if envelope.success {
         envelope.data
@@ -939,7 +941,7 @@ pub fn sgdb_id_for_steam(client: &Client, app_id: u32, s: &Settings) -> Option<u
     if !resp.status().is_success() {
         return None;
     }
-    parse_sgdb_game_id(&resp.text().ok()?)
+    parse_sgdb_game_id(&crate::net::text(resp, crate::net::MAX_JSON, "réponse SteamGridDB").ok()?)
 }
 
 /// Identifiant SteamGridDB d'un jeu qui n'a pas de fiche Steam, à partir de
@@ -1189,13 +1191,14 @@ fn sgdb_assets(
             last_error = Some(format!("HTTP {}", resp.status().as_u16()));
             continue;
         }
-        let body: SgdbEnvelope<Vec<SgdbAsset>> = match resp.json() {
-            Ok(b) => b,
-            Err(e) => {
-                last_error = Some(e.to_string());
-                continue;
-            }
-        };
+        let body: SgdbEnvelope<Vec<SgdbAsset>> =
+            match crate::net::json(resp, crate::net::MAX_JSON, "illustrations SteamGridDB") {
+                Ok(b) => b,
+                Err(e) => {
+                    last_error = Some(e);
+                    continue;
+                }
+            };
         let data = body.data.unwrap_or_default();
         if !data.is_empty() {
             return Ok(data);

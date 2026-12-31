@@ -1625,11 +1625,6 @@ impl X11Window {
         let _ = self.conn.flush();
     }
 
-    /// Vrai si une touche de raccourci globale est actuellement capturée.
-    pub fn shortcut_grab_active(&self) -> bool {
-        self.shortcut_grab.is_some()
-    }
-
     pub fn take_global_shortcut(&mut self) -> bool {
         std::mem::take(&mut self.shortcut_pressed)
     }

@@ -31,8 +31,8 @@ defaut, `bigpicture.png`, `store.png`, `settings.png`, `settings-themes.png`,
 `quark --width 1000 --height 680 --render <vue> <fichier.png>` (mêmes vues que
 `tools/visual-captures.sh`) : galerie de thèmes, Crash Doctor et réglages
 actuels, en 1000x680 conformément aux règles Flathub. Leurs URL dans le
-metainfo pointent sur le tag `v<version>` : elles ne se vérifient qu'une fois
-le tag créé.
+metainfo pointent sur le commit de contenu épinglé (pas sur le tag) : elles
+restent valides sans attendre la création du tag.
 
 ## Vérifications locales
 

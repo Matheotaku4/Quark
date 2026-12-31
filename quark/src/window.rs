@@ -382,13 +382,6 @@ impl Window {
         }
     }
 
-    pub fn shortcut_grab_active(&self) -> bool {
-        match self {
-            Window::X11(window) => window.shortcut_grab_active(),
-            Window::Wayland(window) => window.shortcut_grab_active(),
-        }
-    }
-
     /// Lit la touche de capture globale reçue quand la fenêtre est masquée
     /// (sans traiter le reste des entrées).
     pub fn shortcut_pressed(&mut self) -> bool {
@@ -459,21 +452,35 @@ impl Window {
         }
     }
 
-    /// Purge les événements de la fenêtre masquée et renvoie vrai si une
-    /// capture globale a été demandée.
-    pub fn pump_hidden_shortcut(&mut self) -> bool {
+    /// Purge les événements de la fenêtre masquée : sert le presse-papiers
+    /// (demandes de collage d'autres clients, transferts INCR X11) et renvoie
+    /// vrai si une capture globale a été demandée.
+    pub fn pump_hidden(&mut self, ui: &mut Ui) -> bool {
         match self {
             Window::X11(window) => {
                 while let Some(event) = window.poll_event() {
-                    if let x11rb::protocol::Event::KeyPress(ev) = &event
-                        && ev.event == window.root_window()
-                    {
-                        window.mark_shortcut_pressed();
+                    match event {
+                        x11rb::protocol::Event::KeyPress(ev)
+                            if ev.event == window.root_window() =>
+                        {
+                            window.mark_shortcut_pressed();
+                        }
+                        event @ (x11rb::protocol::Event::SelectionRequest(_)
+                        | x11rb::protocol::Event::SelectionClear(_)
+                        | x11rb::protocol::Event::SelectionNotify(_)
+                        | x11rb::protocol::Event::PropertyNotify(_)
+                        | x11rb::protocol::Event::ClientMessage(_)) => {
+                            window.process_event(event, ui);
+                        }
+                        _ => {}
                     }
                 }
                 window.take_global_shortcut()
             }
-            Window::Wayland(_) => false,
+            Window::Wayland(window) => {
+                window.pump_hidden();
+                false
+            }
         }
     }
 }

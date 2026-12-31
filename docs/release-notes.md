@@ -1,48 +1,80 @@
-# Quark 4.3.4 — Steam anti-cheat runtimes and KDE Wayland typing fixed
+# Quark 4.3.5 — Project-wide bug fixes, safety checks and per-frame savings
 
-## What's new in 4.3.4
+## What's new in 4.3.5
 
-Quark 4.3.4 fixes two problems reported by users on Steam and KDE Plasma
-Wayland: the official Steam anti-cheat runtimes are now detected, and text
-fields accept typing again on Wayland compositors that have no active input
-method.
+Quark 4.3.5 is a full review release. It fixes bugs in the core library, the
+native window and renderer, the backend and the interface, tightens network
+and file safety checks, and does less work on every frame. The configuration
+format, data locations and dependencies are unchanged.
 
-## Anti-cheat runtimes
+## Core library
 
-- **Steam runtimes detected**: `Proton BattlEye Runtime` and
-  `Proton EasyAntiCheat Runtime` installed by Steam now appear with their path
-  in Game settings → Compatibility. With the matching checkbox on, Quark sets
-  `PROTON_BATTLEYE_RUNTIME` and `PROTON_EAC_RUNTIME` as before.
-- **Real Steam folder layout**: EasyAntiCheat keeps its libraries in
-  `v2/lib64/`; BattlEye has `BEClient.so` and `BEClient_x64.so` at the top and
-  its Wine libraries in `v1/lib64/wine/`. Quark no longer requires a top-level
-  `version` or `compatibilitytool.vdf` file to recognise these folders.
-- **Safe scan**: marker lookup checks up to four folder levels, visits a bounded
-  number of entries and does not follow folder symlinks. Empty folders or
-  folders with unrelated files are still ignored. Steam, secondary Steam
-  libraries, Heroic and Lutris keep their priority order, and duplicates are
-  still removed.
+- **Network safety**: derived or reserved IPv6 targets (IPv4-mapped and
+  IPv4-compatible addresses, NAT64, `100::/64`, 6to4, Teredo and site-local)
+  are refused as public targets. HTTP reads for artwork, HowLongToBeat, IGDB,
+  RAWG, ProtonDB, Proton releases, Epic and mods are capped in size.
+- **Validation**: environment variable names with whitespace, `=` or NUL are
+  rejected.
+- **Steam and achievements**: a stale `appmanifest_*.acf` (installed bit
+  unset, game outside the manifest or folder missing) is no longer counted as
+  installed. Achievement definition files are limited to 4 MiB.
+- **itch.io and recommendations**: owned-key pagination counts the raw page
+  size before de-duplication and stops on an empty page. Similar games are
+  de-duplicated case-insensitively and session end cannot overflow.
+- **Tools**: temporary files use a unique identifier.
 
-## Wayland typing (KDE and others)
+## Native window, rendering and media
 
-- **Text fields accept XKB typing again**: while a text field has focus in a
-  Wayland session, Quark enables `zwp_text_input_v3` so input methods can show
-  candidates and commit text. It no longer drops the characters produced by
-  the normal XKB keyboard while that protocol is enabled. The compositor sends
-  `commit_string` only for keys consumed by an input method (fcitx5, IBus) and
-  delivers the other keys through `wl_keyboard`; on KDE Plasma without an input
-  method, typing in fields did nothing before this release.
-- **IME support kept**: `commit_string`, `delete_surrounding_text`, pre-edit
-  display, dead keys and key repeat in fields keep working. The X11 keyboard
-  path is unchanged.
+- **Wayland**: pending selection and drop offers are always destroyed and
+  their MIME lists are no longer mixed. A hidden window still pumps X11
+  selection requests and the global screenshot shortcut.
+- **Rendering**: the AVX2 gradient starts at its own origin, clipped glyphs
+  respect the rounded clip, scroll areas keep their clip radius and the ghost
+  icon button has proper hover, pressed and disabled states.
+- **Text and images**: line ranges account for kerning, remote image
+  downloads are streamed with a size cap and GStreamer libraries are closed
+  through a single `Drop`. The shutter sound no longer blocks the interface
+  and the tray recovers from a poisoned lock.
+
+## Interface and backend
+
+- **File picker**: the list scrolls with the mouse wheel, shows a scrollbar
+  and keeps the selected entry visible, without cloning entries every frame.
+- **Language consistency**: byte sizes and prices follow the active language;
+  storage thresholds and ages use translated units and day labels.
+- **Settings and detail page**: Proton runtimes are detected once (the redo
+  button still refreshes them); custom CSS no longer clones the field; the
+  game log is no longer cloned and shows its truncation notice; the aside
+  scroll state and all detail scroll identifiers are tracked; the demo
+  screenshot viewer makes no network request.
+- **Mods and My games**: mod search and page changes reset scrolling, the
+  current page is clamped and saved, the transfer row has its own height and
+  the failed download state is translated.
+- **Big Picture**: the hero and recent tiles are picked with a single sort per
+  frame.
+- **Backend**: shared HTTP client, Steam store search using the interface
+  language and country, provider install progress cleaned on completion,
+  removing a store game clears its four tables and saves, clearing a save
+  folder resets its sync timestamp, merged metadata keeps existing identifiers
+  and clearing the cache keeps the verification state.
+
+## Documentation and distribution
+
+- Test counts, single-instance socket path, theme import/export, roadmap,
+  README captures, Flatpak pinning, Mods tab, Game defaults, architecture
+  modules, optional dependencies and the `fuzz.yml` workflow are aligned.
+- `tools/bump-version.sh` no longer rewrites the site's `bn` summary and also
+  updates `Quark <version>` mentions and the AUR initial-upload example.
+  `tools/check-version.sh` checks the first CHANGELOG section, the version
+  badge line, the `Quark <version>` mention and the release notes title.
 
 ## Remaining limits
 
-- The Flatpak recipe is pinned on the 4.3.4 content commit; no Flathub
+- The Flatpak recipe is pinned on the 4.3.5 content commit; no Flathub
   submission is made by this repository. The AUR `quark-bin` recipe gets the
   new version and published checksums, but the package is not uploaded to the
   AUR here.
-- The release container has no display server, so the KDE Wayland session and
-  X11 input were not tested live there. Unit tests reproduce the real Steam
-  runtime folder layout and typing through XKB with `zwp_text_input_v3`
-  enabled. See `docs/verification/4.3.4/README.md` for exactly what was run.
+- The release container has no display server, so the X11/Wayland session and
+  the file picker were not exercised live there. Unit tests, offscreen renders
+  and the CI workflows cover the changes. See `docs/verification/4.3.5/README.md`
+  for exactly what was run.

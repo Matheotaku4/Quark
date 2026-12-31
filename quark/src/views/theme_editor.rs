@@ -576,9 +576,13 @@ pub fn draw(ui: &mut Ui, app: &mut App, full: Rect) {
     };
     let closed = modal_header(ui, rect, title);
 
-    // Aperçu en direct, mis à jour à chaque frappe valide.
+    // Aperçu en direct, mis à jour à chaque frappe valide. Sur une fenêtre
+    // basse (1024×680), l'aperçu et les cellules sont compacts pour que les
+    // curseurs, le message de contraste et les boutons ne se chevauchent pas.
     let draft = state.draft_theme();
-    let preview = Rect::new(inner_x, rect.y + 52.0, inner_w, 92.0);
+    let compact = rect.h < 674.0;
+    let preview_h = if compact { 72.0 } else { 92.0 };
+    let preview = Rect::new(inner_x, rect.y + 52.0, inner_w, preview_h);
     let preview_radius = (12.0 * draft.radius_scale).clamp(2.0, 30.0);
     draw_preview(ui, preview, &draft, preview_radius, true);
     ui.canvas
@@ -695,7 +699,7 @@ pub fn draw(ui: &mut Ui, app: &mut App, full: Rect) {
     let grid_y = colors_y + 18.0;
     let gap_x = 14.0;
     let col_w = ((inner_w - gap_x * 2.0) / 3.0).max(120.0);
-    let cell_h = 46.0;
+    let cell_h = if compact { 40.0 } else { 46.0 };
     for (index, (key, label_key)) in COLOR_FIELDS.iter().enumerate() {
         let row = index / 3;
         let col = index % 3;

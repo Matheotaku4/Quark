@@ -732,14 +732,23 @@ impl TextEngine {
                     let mut width = 0.0f32;
                     let mut end = start;
                     let mut break_at: Option<usize> = None;
+                    let mut previous: Option<(usize, char)> = None;
                     for (offset, ch) in text[start..paragraph_end].char_indices() {
                         let next = start + offset + ch.len_utf8();
                         let face = self.face_for(weight, ch);
-                        let add = self.advance_in(&mut cache, face, ch, px);
+                        let mut add = self.advance_in(&mut cache, face, ch, px);
+                        // Même crénage que `measure` et `draw_line`, sinon le
+                        // curseur et les retours dérivent sur les paires crénées.
+                        if let Some((prev_face, prev_ch)) = previous
+                            && prev_face == face
+                        {
+                            add += self.kern_in(&mut cache, face, prev_ch, ch, px);
+                        }
                         if width + add > max_width && next > start {
                             break;
                         }
                         width += add;
+                        previous = Some((face, ch));
                         end = next;
                         if ch == ' ' || ch == '\t' {
                             break_at = Some(next);

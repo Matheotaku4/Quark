@@ -1027,14 +1027,10 @@ impl App {
             return;
         };
         self.lib_runtimes = proton::detect_runtimes();
+        self.runtimes_loaded = true;
         self.scroll_edit_modal = 0.0;
         self.scroll_edit_content = 0.0;
-        let form = EditGameForm::from_game(
-            &self.library.settings,
-            &game,
-            tab,
-            &self.lib_runtimes.clone(),
-        );
+        let form = EditGameForm::from_game(&self.library.settings, &game, tab, &self.lib_runtimes);
         self.modal = Some(Modal::Edit(Box::new(form)));
         self.edit_enter_tab(tab);
     }
@@ -1540,7 +1536,12 @@ impl App {
         let saved = self
             .library
             .installation_for_provider_mut(game_id, &key)
-            .and_then(|installation| installation.save_path.take())
+            .and_then(|installation| {
+                // Nouveau dossier ensuite : l'horodatage de la dernière
+                // synchro ne doit pas rester la base de comparaison cloud.
+                installation.save_sync_ts = None;
+                installation.save_path.take()
+            })
             .map(PathBuf::from);
         if let Some(saved) = &saved
             && let Some(record) = self

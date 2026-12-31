@@ -165,9 +165,10 @@ de thèmes partageables, créables sans écrire de code.
 Première étape livrée : format de thème v1 (`src/config/theme.rs`), galerie à
 aperçu réel, éditeur visuel avec contraste WCAG, jusqu'à 64 thèmes
 personnalisés dans `config.json`, mots-clés de recherche, tests et captures
-(`settings-themes`, `theme-editor`). Restent à faire : export/import JSON,
-export CSS et conversion du CSS existant, retour au thème précédent,
-sélecteur de couleur visuel, et passe complète sur les thèmes clairs.
+(`settings-themes`, `theme-editor`). Export/import JSON et export CSS livrés
+ensuite dans la galerie (4.3.2). Restent à faire : conversion du CSS existant,
+retour au thème précédent, sélecteur de couleur visuel, et passe complète sur
+les thèmes clairs.
 
 ## 5. Support complet RecompLauncher et Quiver
 
@@ -344,8 +345,8 @@ prêts à l'emploi, et le même réglage applicable par défaut ou jeu par jeu.
    immédiat sur les jeux plafonnés.
 3. **Éditeur MangoHud visuel** : les options existent déjà dans le cœur ;
    il manque l'aperçu, les presets et l'apparence complète.
-4. **Galerie de thèmes et éditeur visuel** : première étape livrée en 4.3.0 ;
-   export/import, confort et thèmes clairs restent à faire.
+4. **Galerie de thèmes et éditeur visuel** : livrée en 4.3.0, export/import en
+   4.3.2 ; confort et thèmes clairs restent à faire.
 5. **Overlay natif** : gros morceau technique, à faire quand la native est
    stabilisée comme version principale ; la frame generation s'y branche
    ensuite pour l'ajustement en partie.

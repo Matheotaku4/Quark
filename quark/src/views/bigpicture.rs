@@ -47,16 +47,13 @@ fn pad_glyphs(family: PadFamily) -> [&'static str; 7] {
 pub fn draw(ui: &mut Ui, app: &mut App, area: Rect) {
     let theme = ui.theme.clone();
     let h = area.h;
-    let hero_game = app.bp_hero().cloned();
+    let (hero_ref, recent_refs) = app.bp_pick();
+    let hero_game = hero_ref.cloned();
     let nav_cols =
         (((area.w - PAD * 2.0 + NAV_GAP) / (150.0 + NAV_GAP)).floor() as usize).clamp(1, 6);
     let nav_rows = nav_items(app.library.games.len()).len().div_ceil(nav_cols);
     let nav_h = nav_rows as f32 * NAV_H + (nav_rows.saturating_sub(1)) as f32 * NAV_GAP;
-    let tiles: Vec<quark::config::Game> = app
-        .bp_recent(hero_game.as_ref().map(|game| game.id.as_str()))
-        .into_iter()
-        .cloned()
-        .collect();
+    let tiles: Vec<quark::config::Game> = recent_refs.into_iter().cloned().collect();
     let hero_h = if hero_game.is_some() {
         (h * 0.34).clamp(260.0, 320.0)
     } else {

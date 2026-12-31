@@ -1204,7 +1204,9 @@ fn draw_card(
             state.wait,
         );
         let flow_h = flow.len() as f32 * 32.0 + (flow.len().saturating_sub(1)) as f32 * 6.0;
-        let overlay_h = 10.0 + 21.0 + 3.0 + 17.0 + 10.0 + flow_h + 10.0;
+        // La ligne de transfert ajoute 26 px au-dessus des actions.
+        let transfer_h = if state.transfer.is_some() { 26.0 } else { 0.0 };
+        let overlay_h = 10.0 + 21.0 + 3.0 + 17.0 + 10.0 + flow_h + transfer_h + 10.0;
         let overlay_h = overlay_h.min(rect.h);
         let grad_top = inner.bottom() - overlay_h - 44.0;
         ui.canvas.fill_round_rect_linear(

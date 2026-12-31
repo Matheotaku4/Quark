@@ -39,7 +39,7 @@ fn default_meta(state: QueueState) -> String {
         QueueState::Queued => tr("pv.queued").to_string(),
         QueueState::Paused => tr("pv.paused").to_string(),
         QueueState::Done => tr("pv.installDone").to_string(),
-        QueueState::Failed => tr("pv.preparing").to_string(),
+        QueueState::Failed => tr("pv.state.failed").to_string(),
     }
 }
 

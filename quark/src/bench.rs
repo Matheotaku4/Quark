@@ -446,7 +446,7 @@ fn setup(scenario: &str) -> Result<Scenario, String> {
         }
         other => {
             return Err(format!(
-                "scénario inconnu : {other} (home, store, recomp, library, detail, mygames, customize, edit-graphics, storage, crash, themes, realistic, ou scroll-<nom>)"
+                "scénario inconnu : {other} (home, store, recomp, library, detail, mygames, customize, edit-graphics, storage, crash, themes, realistic, microfill, ou scroll-<nom>)"
             ));
         }
     }

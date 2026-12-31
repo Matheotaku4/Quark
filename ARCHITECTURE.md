@@ -28,6 +28,11 @@ dependencies for the live tray test).
 | `keys.rs` | Shared keysym translation for both backends: special keys, dead keys, Cyrillic table, keypad, AZERTY digits, control characters; parsing and matching of the configurable shortcut (`Ctrl+…`, `Alt+…`, `Shift+…`, F1–F12, Impr. écran, named keys). |
 | `gamepad.rs` | Joystick API (`/dev/input/js*`) polling: pad families, button/axis/hat mapping, repeat, Steam Deck/gamescope detection from the environment, status (`DeckStatus`). |
 | `shots.rs` | Screenshot folder per game (`screenshots/<game>/`), listing, capture through compositor tools on Wayland and direct root image on X11, shutter sound, migration of legacy name-based folders to the stable game id. |
+| `autostart.rs` | XDG autostart entry (`~/.config/autostart/quark.desktop`, runs `--tray`) and migration from the old desktop file name. |
+| `native_dialog.rs` | Native file and folder dialogs through KDE `kdialog`, with `zenity` fallback. |
+| `notify.rs` | Desktop notifications through `notify-send`. |
+| `media.rs` | In-app trailer player: GStreamer loaded at runtime (`dlopen`), playbin with RGBA appsink, non-blocking frame pump and HLS quality selection. |
+| `bench.rs`, `prof.rs` | Offscreen `--bench` scenarios, RSS and cache measurement; `QUARK_PROFILE=1` renderer counters. |
 | `gfx.rs` | CPU canvas (`tiny-skia` pixmap): rectangles, rounded rectangles, circles, borders, gradients, clipping, text and image blitting, BGRX conversion for both backends. |
 | `text.rs` | Font database and shaping fallback, measuring, wrapping, ellipsis, alignment. |
 | `icons.rs` | Vector icon paths rasterized to the canvas. |
@@ -37,6 +42,7 @@ dependencies for the live tray test).
 | `ui.rs` | Immediate-mode toolkit: ids, hit regions, clicks/double-clicks, focus and keyboard editing, text fields (single and multi-line), buttons, toggles, sliders, selects, scroll areas, modals, tooltips, animation clock; Deck focusables, spatial navigation (`spatial_next`), key capture and focus ring. |
 | `app.rs` | Application state (`App`), navigation, library mutations, modals (edit form with MangoHud options, inline metadata search and DLL overrides), palette, picker, jobs, toasts, settings, persistence, backend event handling, startup recovery (sessions, Steam playtime, interrupted provider installs, legacy screenshot folders, update leftovers), provider login forms, mods and screenshot actions. |
 | `app_deck.rs` | Deck mode (auto/on/off, console mode, exit latch), pad actions, Deck menu, on-screen keyboard, Big Picture hero/recent selection, navigation actions and screenshot shortcut target. |
+| `app_settings.rs` | Edit-game form, settings actions and save-folder reset. |
 | `app_extra.rs` | Dispatch of extended backend events, startup dialogs (onboarding, what's new) and debug log actions. |
 | `app_providers.rs` | Provider install/update/repair/uninstall, persistent transfer queue (`quark::download_queue`, pause/resume per entry, retry, priority, restored at startup), covers, overlay, cloud saves and save-folder panel actions. |
 | `app_metadata.rs` | Media, HowLongToBeat, ProtonDB, store playtime, extended metadata, recommendations, identifier resolution, metadata search and online artwork candidates. |
@@ -48,7 +54,7 @@ dependencies for the live tray test).
 | `extra_catalog.rs` | Catalog jobs: folder scan, site search, Recomp catalog/install, installer runner, extension import, site test. |
 | `backend.rs` | Background worker threads and `mpsc` channel: store queries, launches and process tracking, Proton builds, art downloads, provider login/logout, managed tool install, achievements, mods, screenshots, sync; wakes the UI through an `eventfd`. |
 | `fixtures.rs` | Offline demo library, store snapshot, demo achievements, demo mods and demo Recomp catalog for `--demo` and `--render`. |
-| `views/` | One module per screen: `home`, `library`, `mygames`, `store`, `downloads`, `detail`, `settings`, `bigpicture` (console home, Deck menu, hints, on-screen keyboard), `modals` (add, edit, provider menu/login, palette, file picker, wrapped, confirm), `extra_modals` (provider install, cloud conflict, artwork candidates, scan, site search, profile import, export path, metadata search, installer, text log, onboarding, save path, backup picker); detail tabs `achievements`, `captures`, `mods` and the media tab in `detail.rs`; shared helpers in `mod.rs`. |
+| `views/` | One module per screen: `home`, `library`, `mygames`, `store`, `downloads`, `detail`, `settings`, `bigpicture` (console home, Deck menu, hints, on-screen keyboard), `modals` (add, edit, provider menu/login, palette, file picker, wrapped, confirm), `extra_modals` (provider install, cloud conflict, artwork candidates, scan, site search, profile import, export path, metadata search, installer, text log, onboarding, save path, backup picker), `crash` (Crash Doctor settings page), `customize` (banner/artwork customization), `game_settings`, `storage` (Settings → Disk), `theme_editor` (visual theme editor); detail tabs `achievements`, `captures`, `mods` and the media tab in `detail.rs`; shared helpers in `mod.rs`. |
 
 ## Rendering and input
 

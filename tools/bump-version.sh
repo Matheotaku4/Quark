@@ -26,9 +26,11 @@ perl -0pi -e 's/(\[\[package\]\]\nname = "quark-core"\nversion = ")[^"]+"/${1}'"
 perl -0pi -e 's/(\[\[package\]\]\nname = "quark-core"\nversion = ")[^"]+"/${1}'"$version"'"/g' quark/Cargo.lock
 perl -0pi -e 's/(\[\[package\]\]\nname = "quark"\nversion = ")[^"]+"/${1}'"$version"'"/g' quark/Cargo.lock
 # Documentation, site et recettes de paquets.
-OLD="$old" NEW="$version" perl -0pi -e 's/\*\*Version \Q$ENV{OLD}\E\*\*/**Version $ENV{NEW}**/g; s/quark-\Q$ENV{OLD}\E-linux-x86_64/quark-$ENV{NEW}-linux-x86_64/g' README.md quark/README.md 2>/dev/null || true
+OLD="$old" NEW="$version" perl -0pi -e 's/\*\*Version \Q$ENV{OLD}\E\*\*/**Version $ENV{NEW}**/g; s/quark-\Q$ENV{OLD}\E-linux-x86_64/quark-$ENV{NEW}-linux-x86_64/g; s/Quark \Q$ENV{OLD}\E/Quark $ENV{NEW}/g' README.md quark/README.md 2>/dev/null || true
 if [[ -f site/index.html ]]; then
-  OLD="$old" NEW="$version" perl -0pi -e 's/\Q$ENV{OLD}\E/$ENV{NEW}/g' site/index.html
+  # La version du JSON-LD, le badge de téléchargement et la constante JS ;
+  # le résumé `bn` est rédigé à la main et n'est pas réécrit.
+  OLD="$old" NEW="$version" perl -0pi -e 's/"softwareVersion":"\Q$ENV{OLD}\E"/"softwareVersion":"$ENV{NEW}"/g; s/>v\Q$ENV{OLD}\E</>v$ENV{NEW}</g; s/ver="\Q$ENV{OLD}\E"/ver="$ENV{NEW}"/g' site/index.html
 fi
 if [[ -f packaging/aur/quark-bin/PKGBUILD ]]; then
   aur="packaging/aur/quark-bin"
@@ -40,6 +42,7 @@ if [[ -f packaging/aur/quark-bin/PKGBUILD ]]; then
   # par `tools/check-version.sh` comme « à régénérer après publication ».
   NEW="$version" perl -0pi -e 's/sha256sums=\(\n(?:  \x27[^\x27]*\x27\n)+\)/sha256sums=(\n  \x27SKIP\x27\n  \x27SKIP\x27\n)/' "$aur/PKGBUILD"
   perl -0pi -e 's/^(\s*sha256sums = ).*$/${1}SKIP/mg' "$aur/.SRCINFO"
+  OLD="$old" NEW="$version" perl -0pi -e 's/Initial upload: \Q$ENV{OLD}\E-1/Initial upload: $ENV{NEW}-1/g' "$aur/README.md" 2>/dev/null || true
   echo "AUR : sommes invalidées (SKIP) ; lancer tools/update-aur-checksums.sh $version après publication."
 fi
 if [[ -f flatpak/io.github.matheotaku4.quark.metainfo.xml ]]; then

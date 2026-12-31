@@ -17,9 +17,18 @@ the software renderer are written in the crate itself; the core library in
 `src/` provides configuration, stores, launch planning and the other business
 logic.
 
-**Version 4.3.4** · **Linux x86_64** · **MIT licence** · **Wayland & X11**
+**Version 4.3.5** · **Linux x86_64** · **MIT licence** · **Wayland & X11**
 
-Version 4.3.4 fixes Steam anti-cheat runtime detection (Proton BattlEye Runtime
+Version 4.3.5 is a project-wide review release: it fixes bugs in the core,
+the native interface and the backend and does less work per frame. Network
+reads are bounded and derived IPv6 targets are refused, stale Steam manifests
+are no longer counted as installed, Wayland selection offers are destroyed
+cleanly, the file picker scrolls, byte sizes and prices follow the language,
+Proton runtimes are detected once, the game log shows its truncation notice,
+mod search and page changes reset scrolling, and Big Picture sorts once per
+frame.
+
+Version 4.3.4 fixed Steam anti-cheat runtime detection (Proton BattlEye Runtime
 and Proton EasyAntiCheat Runtime in their real `v1/`/`v2/` layout) and Wayland
 typing on KDE: text fields accept normal keyboard characters again while the
 text-input protocol is active, with or without an input method.
@@ -147,13 +156,13 @@ cargo build --release --locked
 
 ### Upgrade from 3.7.4 (Tauri)
 
-Install Quark 4.3.4 over the old version with the `.deb`, the AppImage or the
+Install Quark 4.3.5 over the old version with the `.deb`, the AppImage or the
 archive. The configuration file (`~/.config/quark/config.json`) and data folder
 (`~/.local/share/quark/`) keep their format and locations: library, accounts,
 prefixes, saves, screenshots and settings are kept. The old autostart entry
 `quark-native.desktop` is removed and replaced by `quark.desktop`; the installed
 desktop entry is named `quark.desktop` with `Exec=quark` and
-`StartupWMClass=quark`. The built-in updater accepts the `Quark 4.3.4` version
+`StartupWMClass=quark`. The built-in updater accepts the `Quark 4.3.5` version
 string and the `quark/quark` member of the release archive.
 
 ## Commands
@@ -168,7 +177,7 @@ string and the `quark/quark` member of the release archive.
 | `quark --wayland`, `--x11` | Force the Wayland or X11 backend (also `QUARK_BACKEND=wayland|x11`). |
 | `quark --render <view> <png> [--width W] [--height H]` | Render a view offscreen to a PNG without a display server (default 1440×900). |
 | `quark --bench <scenario>` | Measure frame draw and pixel conversion times plus RSS on the demo library, without a display server. Scenarios: `home`, `store`, `recomp`, `library`, `detail`, `mygames`, `customize`, `edit-graphics`, `scroll-home`, `scroll-store`, `scroll-recomp`, `storage` (650 games), `scroll-storage`, `crash`, `scroll-crash`, `themes`, `realistic` (420 games with unique covers and icons) and `microfill`. |
-| `quark --version`, `--help` | Print `Quark 4.3.4` or the usage. |
+| `quark --version`, `--help` | Print `Quark 4.3.5` or the usage. |
 
 `QUARK_DEMO_LANG` (`fr`, `en`, `es`, `de`, `pt`, `ru`), `QUARK_DEMO_THEME`
 (theme name), `QUARK_DEMO_ART` and `QUARK_PROFILE=1` (renderer counters after
@@ -277,9 +286,10 @@ pixel conversion is reported separately):
   Xvfb with `wl-clipboard`, GOG cloud end-to-end test, `cargo deny`, version
   and Flatpak checks; Rust toolchain pinned to 1.101.0), `visual.yml`
   (native offscreen captures), `flatpak.yml` (Flathub recipe built with
-  flatpak-builder and linted), `perf.yml` (native performance budget) and
-  `release.yml` (tar.gz, .deb, AppImage, Flatpak bundle, minisign signatures).
-- **Tests**: 274 native tests (1 ignored) and the core test suite (823 tests,
+  flatpak-builder and linted), `perf.yml` (native performance budget),
+  `fuzz.yml` (scheduled parsers fuzzing) and `release.yml` (tar.gz, .deb,
+  AppImage, Flatpak bundle, minisign signatures).
+- **Tests**: 277 native tests (1 ignored) and the core test suite (823 tests,
   5 ignored, plus the critical flow and GOG cloud suites) pass; see
   [`quark/README.md`](quark/README.md) for the covered areas.
 - **Unsafe code**: event loop, runtime XKB FFI, shared-memory buffers, evdev

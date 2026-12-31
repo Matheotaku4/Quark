@@ -144,11 +144,10 @@ fn access_token(client: &Client, client_id: &str, client_secret: &str) -> Result
         .map_err(|_| "connexion à Twitch impossible".to_string())?;
     if !response.status().is_success() {
         let status = response.status().as_u16();
-        let body = response.text().unwrap_or_default();
+        let body = crate::net::text(response, 4096, "erreur Twitch").unwrap_or_default();
         return Err(error_with_body(status_error(status), &body));
     }
-    let body: TokenBody = response
-        .json()
+    let body: TokenBody = crate::net::json(response, crate::net::MAX_JSON, "réponse Twitch")
         .map_err(|_| "réponse Twitch illisible".to_string())?;
     if body.access_token.trim().is_empty() {
         return Err("Twitch n'a pas renvoyé de jeton".to_string());
@@ -180,7 +179,7 @@ fn post(client: &Client, settings: &Settings, path: &str, body: String) -> Resul
         }
         if !status.is_success() {
             let code = status.as_u16();
-            let body = response.text().unwrap_or_default();
+            let body = crate::net::text(response, 4096, "erreur IGDB").unwrap_or_default();
             return Err(error_with_body(status_error(code), &body));
         }
         return crate::net::text(response, crate::net::MAX_JSON, "IGDB");

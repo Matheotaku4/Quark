@@ -34,19 +34,30 @@ fn shared(a: &HashSet<String>, b: &HashSet<String>, original: &[String]) -> Vec<
         })
         .cloned()
         .collect();
+    // Tri insensible à la casse puis dédoublonnage sur la même clé : « RPG »
+    // et « rpg » ne doivent pas rester tous les deux.
     out.sort_by_key(|value| value.to_lowercase());
-    out.dedup();
+    let mut seen = HashSet::new();
+    out.retain(|value| seen.insert(value.trim().to_lowercase()));
     out
+}
+
+/// Fin d'une session, bornée : une durée énorme dans la configuration ne doit
+/// ni déborder ni rendre le calcul négatif.
+fn session_end(start: i64, secs: u64) -> i64 {
+    let seconds = i64::try_from(secs).unwrap_or(i64::MAX).max(0);
+    start.saturating_add(seconds)
 }
 
 fn sessions_close(a: &Game, b: &Game) -> bool {
     for first in &a.sessions {
         let start = first.start;
-        let end = first.start + first.secs as i64;
+        let end = session_end(first.start, first.secs);
         for second in &b.sessions {
             let other_start = second.start;
-            let other_end = second.start + second.secs as i64;
-            if start <= other_end + SESSION_WINDOW_SECS && other_start <= end + SESSION_WINDOW_SECS
+            let other_end = session_end(second.start, second.secs);
+            if start <= other_end.saturating_add(SESSION_WINDOW_SECS)
+                && other_start <= end.saturating_add(SESSION_WINDOW_SECS)
             {
                 return true;
             }
@@ -189,6 +200,47 @@ mod tests {
         };
         assert!(recommend(&lib, "a", 4).is_empty());
         assert!(recommend(&lib, "absent", 4).is_empty());
+    }
+
+    #[test]
+    fn une_duree_enorme_ne_fait_pas_deborder_la_fenetre() {
+        let mut lib = Library::default();
+        let mut a = game("a", "Alpha", &["Action"], &[]);
+        a.sessions.push(PlaySession {
+            start: i64::MAX - 10,
+            secs: u64::MAX,
+            fps_avg: None,
+        });
+        let mut b = game("b", "Beta", &["Action"], &[]);
+        b.sessions.push(PlaySession {
+            start: 0,
+            secs: 60,
+            fps_avg: None,
+        });
+        let mut c = game("c", "Gamma", &["Action"], &[]);
+        c.sessions.push(PlaySession {
+            start: 1_700_000_000,
+            secs: 60,
+            fps_avg: None,
+        });
+        lib.games = vec![a, b, c];
+        let out = recommend(&lib, "a", 4);
+        assert_eq!(out.len(), 2);
+        assert!(!out.iter().any(|item| item.id == "b" && item.session_bonus));
+        assert!(!out.iter().any(|item| item.id == "c" && item.session_bonus));
+    }
+
+    #[test]
+    fn les_tags_partages_ne_sont_pas_doublonnes_par_la_casse() {
+        let mut lib = Library::default();
+        let mut a = game("a", "Alpha", &["Action"], &["RPG", "rpg"]);
+        a.playtime_secs = 10;
+        let mut b = game("b", "Beta", &["Action"], &["rpg"]);
+        b.playtime_secs = 10;
+        lib.games = vec![a, b];
+        let out = recommend(&lib, "a", 4);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].shared_tags.len(), 1);
     }
 
     #[test]

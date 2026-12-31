@@ -384,7 +384,7 @@ folder.
 
 - [Stores and saves](Stores-and-Saves) for prefixes and accounts.
 - [Troubleshooting](Troubleshooting) for errors that do not come from the game.
-- [Settings](Settings) for the defaults of new games.
+- [Settings](Settings) for **Game defaults** and the other settings.
 
 ---
 

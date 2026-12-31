@@ -134,7 +134,7 @@ pub(crate) fn resolve_sources(client: &Client, game: &Game, nexus_key: &str) -> 
             .query(&[("_sName", game.name.as_str())])
             .send()
         && response.status().is_success()
-        && let Ok(text) = response.text()
+        && let Ok(text) = crate::net::text(response, crate::net::MAX_JSON, "jeu GameBanana")
         && let Some(id) = parse_gamebanana_match(&text, &game.name)
     {
         sources.gamebanana = id;
@@ -146,7 +146,7 @@ pub(crate) fn resolve_sources(client: &Client, game: &Game, nexus_key: &str) -> 
             .header("apikey", nexus_key)
             .send()
         && response.status().is_success()
-        && let Ok(text) = response.text()
+        && let Ok(text) = crate::net::text(response, crate::net::MAX_JSON, "jeux Nexus Mods")
         && let Some(domain) = parse_nexus_games(&text, &game.name)
     {
         sources.nexus = domain;
@@ -170,8 +170,6 @@ pub(super) fn get_bytes(client: &Client, url: &str) -> Result<Vec<u8>, String> {
     if !response.status().is_success() {
         return Err(format!("{url} a répondu {}", response.status().as_u16()));
     }
-    response
-        .bytes()
-        .map(|bytes| bytes.to_vec())
+    crate::net::bytes(response, 16 * 1024 * 1024, url)
         .map_err(|error| format!("{url} illisible : {error}"))
 }

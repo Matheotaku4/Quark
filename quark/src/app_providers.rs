@@ -535,10 +535,6 @@ impl App {
         if busy {
             return;
         }
-        if record.key.provider == Provider::Steam {
-            self.open_provider_install(key, false);
-            return;
-        }
         self.open_provider_install(key, false);
     }
 
@@ -822,6 +818,11 @@ impl App {
                 if self.provider_active == job_key {
                     self.provider_active.clear();
                 }
+                // La progression et le débit ne servent qu'aux transferts en
+                // cours : les garder vidait le chemin rapide de « Mes jeux »
+                // pour toute la session et faisait grossir les tables.
+                self.provider_progress.remove(&job_key);
+                self.provider_rates.remove(&job_key);
                 let steam_app_id = self
                     .provider_queue
                     .get(key.provider, &key.product_id)
@@ -994,6 +995,8 @@ impl App {
             }
             ProviderEvent::OverlayInstalled { result } => {
                 self.overlay_busy = false;
+                self.provider_progress.remove("epic:eos-overlay");
+                self.provider_rates.remove("epic:eos-overlay");
                 match result {
                     Ok(status) => {
                         self.overlay_status = Some(status);

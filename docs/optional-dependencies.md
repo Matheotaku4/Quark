@@ -21,7 +21,7 @@ together.
 | Ludusavi | Save backups | `ludusavi` (AUR) | `ludusavi` (Suggests) | `ludusavi` (upstream) | binary `ludusavi` in `PATH` |
 | kdialog / zenity | Native file and folder dialogs | `kdialog`, `zenity` | `kdialog`, `zenity` (Suggests) | `kdialog`, `zenity` | binaries `kdialog`, `zenity` |
 | btrfs-progs | Btrfs zstd compression of game folders | `btrfs-progs` | `btrfs-progs` (Suggests) | `btrfs-progs` | binary `btrfs` |
-| PulseAudio / PipeWire tools (`pactl`) | Game volume and audio output | `libpulse` | `pulseaudio-utils` | `pulseaudio-utils` | binary `pactl` |
+| PulseAudio / PipeWire tools (`pactl`) | Game volume and audio output | `libpulse` | `pulseaudio-utils` (Recommends) | `pulseaudio-utils` | binary `pactl` |
 
 Notes:
 

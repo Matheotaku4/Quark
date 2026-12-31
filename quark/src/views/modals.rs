@@ -108,10 +108,8 @@ pub fn draw_palette(ui: &mut Ui, app: &mut App, full: Rect) {
     }
     let max_start = items.len().saturating_sub(max_rows);
     palette.scroll = palette.scroll.min(max_start);
-    let mut moved_by_keys = false;
     if ui.key_pressed(Key::Down) && !items.is_empty() {
         palette.selected = (palette.selected + 1) % items.len();
-        moved_by_keys = true;
     }
     if ui.key_pressed(Key::Up) && !items.is_empty() {
         palette.selected = if palette.selected == 0 {
@@ -119,13 +117,9 @@ pub fn draw_palette(ui: &mut Ui, app: &mut App, full: Rect) {
         } else {
             palette.selected - 1
         };
-        moved_by_keys = true;
     }
     // La sélection clavier reste toujours visible.
-    if !items.is_empty()
-        && (moved_by_keys || palette.selected < palette.scroll)
-        && palette.selected < palette.scroll
-    {
+    if !items.is_empty() && palette.selected < palette.scroll {
         palette.scroll = palette.selected;
     }
     if !items.is_empty() && palette.selected >= palette.scroll + max_rows {
@@ -179,21 +173,19 @@ pub fn draw_palette(ui: &mut Ui, app: &mut App, full: Rect) {
                     theme.text_dim
                 },
             );
-            let label = item.label.clone();
             ui.text_ellipsis(
                 Rect::new(rect.x + 41.0, rect.y, rect.w - 150.0, row_h),
                 0.0,
-                &label,
+                &item.label,
                 13.5,
                 if active { Weight::Bold } else { Weight::Medium },
                 theme.text,
             );
-            let hint = item.hint.clone();
-            if !hint.is_empty() {
+            if !item.hint.is_empty() {
                 ui.text_right(
                     Rect::new(rect.right() - 126.0, rect.y, 114.0, row_h),
                     0.0,
-                    &hint,
+                    &item.hint,
                     10.5,
                     Weight::Regular,
                     theme.text_faint,
@@ -2628,7 +2620,6 @@ fn draw_add(ui: &mut Ui, app: &mut App, full: Rect) {
         &mut form.name,
         tr("add.namePlaceholder"),
     );
-    let mut query_changed = name_response.changed;
     ui.text(
         tr("add.steamHint"),
         x,
@@ -2855,10 +2846,6 @@ fn draw_add(ui: &mut Ui, app: &mut App, full: Rect) {
         app.modal = None;
     } else {
         app.modal = Some(Modal::Add(form));
-        if query_changed || name_response.submitted {
-            query_changed = false;
-            let _ = query_changed;
-        }
         if name_response.changed {
             app.add_steam_query_changed();
         }
@@ -3043,22 +3030,39 @@ fn draw_picker(ui: &mut Ui, app: &mut App, full: Rect) {
     ui.canvas.fill_round_rect(list, 12.0, theme.bg);
     ui.canvas
         .stroke_round_rect(list.inset(0.5), 12.0, 1.0, theme.border);
-    let entries = picker.entries.clone();
     let row_h = 34.0_f32;
     let visible = ((list.h - 12.0) / row_h).floor().max(1.0) as usize;
+    let max_start = picker.entries.len().saturating_sub(visible);
+    let mut list_scroll = picker.scroll.min(max_start);
     let mut navigate: Option<PathBuf> = None;
     let mut select: Option<PathBuf> = None;
-    let mut list_scroll = 0usize;
+    // Molette sur la liste : un gros dossier reste entièrement accessible.
+    let (mouse_x, mouse_y) = ui.pointer_pos();
+    if list.contains(mouse_x, mouse_y) {
+        let wheel = ui.take_wheel();
+        if wheel != 0.0 && max_start > 0 {
+            let step = (-wheel * 2.0).round() as i32;
+            list_scroll = (list_scroll as i32 + step).clamp(0, max_start as i32) as usize;
+        }
+    }
     // Garde l'élément sélectionné visible.
     if let Some(selected) = &picker.selected
-        && let Some(index) = entries.iter().position(|entry| &entry.path == selected)
-        && index >= visible
+        && let Some(index) = picker
+            .entries
+            .iter()
+            .position(|entry| &entry.path == selected)
     {
-        list_scroll = index + 1 - visible;
+        if index < list_scroll {
+            list_scroll = index;
+        } else if index >= list_scroll + visible {
+            list_scroll = index + 1 - visible;
+        }
     }
+    list_scroll = list_scroll.min(max_start);
+    picker.scroll = list_scroll;
     let list_clip = (ui.canvas.clip(), ui.canvas.clip_radius());
     ui.canvas.set_clip(list);
-    if entries.is_empty() {
+    if picker.entries.is_empty() {
         let label = picker
             .error
             .clone()
@@ -3072,7 +3076,13 @@ fn draw_picker(ui: &mut Ui, app: &mut App, full: Rect) {
             theme.text_faint,
         );
     }
-    for (index, entry) in entries.iter().enumerate().skip(list_scroll).take(visible) {
+    for (index, entry) in picker
+        .entries
+        .iter()
+        .enumerate()
+        .skip(list_scroll)
+        .take(visible)
+    {
         let row = Rect::new(
             list.x + 6.0,
             list.y + 6.0 + (index - list_scroll) as f32 * row_h,
@@ -3108,12 +3118,11 @@ fn draw_picker(ui: &mut Ui, app: &mut App, full: Rect) {
             },
             icon_color,
         );
-        let name = entry.name.clone();
         let size_w = if entry.is_dir { 0.0 } else { 92.0 };
         ui.text_ellipsis(
             Rect::new(row.x + 38.0, row.y, row.w - 48.0 - size_w, row.h),
             0.0,
-            &name,
+            &entry.name,
             12.5,
             if entry.is_dir {
                 Weight::Bold
@@ -3142,6 +3151,19 @@ fn draw_picker(ui: &mut Ui, app: &mut App, full: Rect) {
         }
     }
     ui.canvas.set_clip_round(list_clip.0, list_clip.1);
+    if max_start > 0 && !picker.entries.is_empty() {
+        let track = Rect::new(list.right() - 8.0, list.y + 6.0, 3.0, list.h - 12.0);
+        ui.canvas.fill_round_rect(track, 1.5, theme.border);
+        let thumb_h = (track.h * visible as f32 / picker.entries.len() as f32).max(18.0);
+        let ratio = list_scroll as f32 / max_start as f32;
+        let thumb = Rect::new(
+            track.x,
+            track.y + (track.h - thumb_h) * ratio,
+            track.w,
+            thumb_h,
+        );
+        ui.canvas.fill_round_rect(thumb, 1.5, theme.text_faint);
+    }
 
     // « Choisir ce dossier » quand on choisit un dossier : sélection implicite
     // du dossier courant. Le bouton principal reste actif pour les dossiers.

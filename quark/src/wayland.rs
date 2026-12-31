@@ -1443,19 +1443,30 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WlState {
                     state.dnd_mimes.clear();
                     if let Some(pipe) = mime.and_then(|mime| PastePipe::request(&offer, mime)) {
                         state.dnd_pipe = Some(DropPipe { pipe, offer });
-                    } else if offer.version() >= 3 {
-                        offer.finish();
+                    } else {
+                        if offer.version() >= 3 {
+                            offer.finish();
+                        }
+                        offer.destroy();
                     }
                 }
             }
             wl_data_device::Event::Selection { id } => {
                 let mut next = id;
-                if let Some(pending) = state.pending_offer.take()
-                    && next
+                let mut from_pending = false;
+                if let Some(pending) = state.pending_offer.take() {
+                    if next
                         .as_ref()
                         .is_some_and(|offer| offer.id() == pending.id())
-                {
-                    next = Some(pending);
+                    {
+                        next = Some(pending);
+                        from_pending = true;
+                    } else {
+                        // Offre en attente remplacée par une autre : la détruire
+                        // et oublier ses types MIME (ils appartenaient à elle).
+                        pending.destroy();
+                        state.pending_mimes.clear();
+                    }
                 }
                 if let Some(old) = state.clipboard_offer.take() {
                     old.destroy();
@@ -1463,7 +1474,9 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WlState {
                 state.clipboard_mimes.clear();
                 if let Some(offer) = next {
                     state.clipboard_offer = Some(offer);
-                    state.clipboard_mimes = std::mem::take(&mut state.pending_mimes);
+                    if from_pending {
+                        state.clipboard_mimes = std::mem::take(&mut state.pending_mimes);
+                    }
                     state.clipboard_offers = state.clipboard_offers.saturating_add(1);
                 } else {
                     state.pending_mimes.clear();
@@ -2307,10 +2320,10 @@ impl WaylandWindow {
         let done = match result {
             PipeRead::Pending => return,
             PipeRead::Failed => {
-                if let Some(drop) = self.wl.dnd_pipe.take()
-                    && drop.offer.version() >= 3
-                {
-                    drop.offer.finish();
+                if let Some(drop) = self.wl.dnd_pipe.take() {
+                    if drop.offer.version() >= 3 {
+                        drop.offer.finish();
+                    }
                     drop.offer.destroy();
                 }
                 let _ = self.queue.flush();
@@ -2323,8 +2336,8 @@ impl WaylandWindow {
         };
         if drop.offer.version() >= 3 {
             drop.offer.finish();
-            drop.offer.destroy();
         }
+        drop.offer.destroy();
         let _ = self.queue.flush();
         if !done.is_empty() {
             self.dropped.extend(crate::window::parse_uri_list(&done));
@@ -2392,6 +2405,14 @@ impl WaylandWindow {
     /// sans effet visible (libération de tampon, rappel d'image) ne demandent
     /// pas de nouvelle image : seuls les changements d'état et les entrées
     /// ci-dessous déclenchent un rendu.
+    /// Fenêtre masquée : répartit les événements Wayland en attente pour que
+    /// les demandes de collage d'un autre client (`wl_data_source.send`)
+    /// reçoivent leur réponse. Ne touche ni au text-input ni au rendu.
+    pub fn pump_hidden(&mut self) {
+        self.drain_wayland();
+        let _ = self.queue.flush();
+    }
+
     fn drain_wayland(&mut self) {
         if let Some(guard) = self.read_guard.take() {
             match guard.read() {
@@ -3163,12 +3184,6 @@ impl WaylandWindow {
             }
             let _ = self.queue.flush();
         }
-    }
-
-    /// Aucune capture globale de touche en Wayland natif : le raccourci de
-    /// capture reste traité dans l'application quand elle a le focus.
-    pub fn shortcut_grab_active(&self) -> bool {
-        false
     }
 
     pub fn take_global_shortcut(&mut self) -> bool {

@@ -566,6 +566,8 @@ pub struct FilePicker {
     pub selected: Option<PathBuf>,
     pub error: Option<String>,
     pub show_hidden: bool,
+    /// Première entrée affichée : la molette déplace la liste d'un gros dossier.
+    pub scroll: usize,
 }
 
 pub struct ConfirmState {
@@ -1265,6 +1267,8 @@ pub struct App {
 
     // Réglages temporaires
     pub lib_runtimes: Vec<proton::ProtonRuntime>,
+    /// Détection disque des runtimes Proton déjà faite (ou lancée).
+    pub runtimes_loaded: bool,
 
     // Mode Deck, manette, plein écran, raccourci de capture
     pub deck_active: bool,
@@ -1557,6 +1561,7 @@ impl App {
             running: HashMap::new(),
             launching: HashSet::new(),
             lib_runtimes: Vec::new(),
+            runtimes_loaded: false,
             deck_active: false,
             deck_console: false,
             deck_flag: false,
@@ -2023,6 +2028,7 @@ impl App {
             "detail.aside",
             "detail.ach",
             "detail.shots",
+            "detail.mods",
         ] {
             self.cancel_scroll_id(id);
         }
@@ -2173,6 +2179,7 @@ impl App {
             SettingsTab::Crash => self.crash_ensure(),
             SettingsTab::About => self.ensure_about(),
             SettingsTab::Stores => self.ensure_proton(),
+            SettingsTab::Defaults => self.ensure_runtimes(),
             SettingsTab::Extensions => {
                 if !self.demo {
                     self.extension_cache =
@@ -2207,6 +2214,16 @@ impl App {
         if !self.proton_loaded {
             self.proton_loaded = true;
             self.jobs.proton_status();
+        }
+    }
+
+    /// Détecte les runtimes Proton une seule fois : le scan des dossiers Steam,
+    /// Heroic et Lutris est coûteux et ne doit pas tourner à chaque image.
+    /// Le bouton « Détecter à nouveau » relance la détection.
+    pub fn ensure_runtimes(&mut self) {
+        if !self.runtimes_loaded {
+            self.runtimes_loaded = true;
+            self.lib_runtimes = proton::detect_runtimes();
         }
     }
 
@@ -2533,13 +2550,10 @@ impl App {
             .as_deref()
             .and_then(|id| history.crash(id))
             .map(|crash| crash.diagnosis());
+        self.ensure_runtimes();
         let proposals = match (&diagnosis, self.library.get(game_id)) {
             (Some(diagnosis), Some(game)) => {
-                let runtimes = if self.lib_runtimes.is_empty() {
-                    proton::detect_runtimes()
-                } else {
-                    self.lib_runtimes.clone()
-                };
+                let runtimes = self.lib_runtimes.clone();
                 crash::propose_fixes(game, &self.library.settings, diagnosis, &runtimes)
             }
             _ => Vec::new(),
@@ -4287,7 +4301,15 @@ impl App {
             .provider_library
             .games
             .retain(|game| game.key != record.key);
+        let job_key = extra_providers::install_job_key(&record.key);
+        self.provider_updates.remove(&job_key);
+        self.provider_covers_asked.remove(&job_key);
+        self.provider_progress.remove(&job_key);
+        self.provider_rates.remove(&job_key);
         self.mark_dirty();
+        // Écriture immédiate : une fermeture rapide ne doit pas ressusciter la
+        // fiche supprimée.
+        self.save_background();
         self.toast(tr("toast.removed"), false);
     }
 
@@ -4343,6 +4365,7 @@ impl App {
             selected: None,
             error: None,
             show_hidden: false,
+            scroll: 0,
         };
         refresh_picker_entries(&mut picker);
         self.modal = Some(Modal::PickFile(picker));
@@ -4983,7 +5006,9 @@ impl App {
         }
         self.store_query_sent = query.clone();
         self.store_searching = true;
-        self.jobs.store_search(query);
+        let language = self.library.settings.language.clone();
+        let country = self.library.settings.country.clone();
+        self.jobs.store_search(query, language, country);
     }
 
     // -----------------------------------------------------------------------
@@ -5647,6 +5672,7 @@ impl App {
                         false,
                     );
                     self.lib_runtimes = proton::detect_runtimes();
+                    self.runtimes_loaded = true;
                     self.proton_loaded = false;
                     self.jobs.proton_status();
                 }
@@ -7533,6 +7559,7 @@ pub fn remember_ignored_steam_apps(library: &mut Library, removed: &[Game]) -> b
 pub fn refresh_picker_entries(picker: &mut FilePicker) {
     picker.entries.clear();
     picker.selected = None;
+    picker.scroll = 0;
     picker.error = None;
     let Ok(read) = std::fs::read_dir(&picker.dir) else {
         picker.error = Some(tr("picker.unreadable").to_string());
@@ -7606,22 +7633,9 @@ pub fn fix_action_label(action: &FixAction) -> String {
 }
 
 pub fn format_bytes(bytes: u64) -> String {
-    const UNITS: [&str; 5] = ["o", "Ko", "Mo", "Go", "To"];
-    let mut value = bytes as f64;
-    let mut unit = 0;
-    while value >= 1024.0 && unit < UNITS.len() - 1 {
-        value /= 1024.0;
-        unit += 1;
-    }
-    if unit == 0 {
-        format!("{bytes} o")
-    } else if value >= 100.0 {
-        format!("{value:.0} {}", UNITS[unit])
-    } else if value >= 10.0 {
-        format!("{value:.1} {}", UNITS[unit])
-    } else {
-        format!("{value:.2} {}", UNITS[unit])
-    }
+    // Même format que le reste de l'interface : unités et séparateur décimal
+    // de la langue active (Stockage, Téléchargements, Mes jeux, fiche).
+    quark::disk::format_bytes(bytes)
 }
 
 /// Débit lisible depuis un nombre d'octets par seconde (« 12,3 Mo/s »).

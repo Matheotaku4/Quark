@@ -75,8 +75,7 @@ pub fn login_with_code(code: &str) -> Result<Session, String> {
         .map_err(|_| "connexion à Epic impossible (réseau)".to_string())?;
 
     let status = response.status();
-    let bytes = response
-        .bytes()
+    let bytes = crate::net::bytes(response, crate::net::MAX_JSON, "réponse Epic")
         .map_err(|_| "réponse Epic illisible".to_string())?;
     if !status.is_success() {
         return Err(oauth_error(&bytes));

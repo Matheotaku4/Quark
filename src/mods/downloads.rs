@@ -130,8 +130,7 @@ pub fn download_gamebanana(game: &Game, item: &ModItem) -> Result<PathBuf, Strin
             response.status().as_u16()
         ));
     }
-    let text = response
-        .text()
+    let text = crate::net::text(response, crate::net::MAX_JSON, "fichiers GameBanana")
         .map_err(|error| format!("fichiers GameBanana illisibles : {error}"))?;
     let file = parse_gamebanana_files(&text)?
         .into_iter()
@@ -193,8 +192,7 @@ pub(crate) fn nexus_download(
     if !files.status().is_success() {
         return Err(format!("Nexus Mods a répondu {}", files.status().as_u16()));
     }
-    let files: NexusFiles = files
-        .json()
+    let files: NexusFiles = crate::net::json(files, crate::net::MAX_JSON, "fichiers Nexus")
         .map_err(|error| format!("fichiers Nexus illisibles : {error}"))?;
     let file = files
         .files
@@ -224,8 +222,7 @@ pub(crate) fn nexus_download(
     if !links.status().is_success() {
         return Err(format!("Nexus Mods a répondu {}", links.status().as_u16()));
     }
-    let links: Vec<NexusDownloadLink> = links
-        .json()
+    let links: Vec<NexusDownloadLink> = crate::net::json(links, crate::net::MAX_JSON, "lien Nexus")
         .map_err(|error| format!("lien Nexus illisible : {error}"))?;
     let link = links
         .into_iter()

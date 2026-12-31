@@ -23,6 +23,28 @@ for file in README.md quark/README.md site/index.html; do
   fi
 done
 
+if [[ -f CHANGELOG.md ]]; then
+  first="$(sed -n 's/^## \[\([^]]*\)\].*/\1/p' CHANGELOG.md | head -1)"
+  if [[ "$first" != "$core" ]]; then
+    echo "CHANGELOG.md : première section $first (attendu $core)" >&2
+    exit 1
+  fi
+fi
+for file in README.md quark/README.md; do
+  [[ -f "$file" ]] || continue
+  if ! grep -qF "**Version $core**" "$file" || ! grep -qF "Quark $core" "$file"; then
+    echo "$file : mention **Version $core** ou Quark $core absente" >&2
+    exit 1
+  fi
+done
+if [[ -f docs/release-notes.md ]]; then
+  notes="$(sed -n 's/^# Quark \([^ ]*\).*/\1/p' docs/release-notes.md | head -1)"
+  if [[ "$notes" != "$core" ]]; then
+    echo "docs/release-notes.md : titre pour $notes (attendu $core)" >&2
+    exit 1
+  fi
+fi
+
 # --- Paquet AUR : version, source= et sommes -------------------------------
 if [[ -f packaging/aur/quark-bin/PKGBUILD || -f packaging/aur/quark-bin/.SRCINFO ]]; then
   aur="packaging/aur/quark-bin"

@@ -20,9 +20,16 @@ only depends on low-level crates (`wayland-client`, `wayland-protocols`,
 at the repository root and provides parsers, launch planning, stores and
 helpers.
 
-**Version 4.3.4** · **Linux x86_64** · **MIT licence** · **Wayland & X11**
+**Version 4.3.5** · **Linux x86_64** · **MIT licence** · **Wayland & X11**
 
-Version 4.3.4 fixes Steam anti-cheat runtime detection (real `v1/`/`v2/`
+Version 4.3.5 is a project-wide review release: bounded HTTP reads and stricter
+IPv6 targets, stale Steam manifests ignored, cleaned Wayland selection offers,
+scrolling file picker, localized byte sizes and prices, one-time Proton
+runtime detection, a visible log truncation notice, mod scroll reset and a
+single Big Picture sort per frame. Configuration, data folders and
+dependencies are unchanged.
+
+Version 4.3.4 fixed Steam anti-cheat runtime detection (real `v1/`/`v2/`
 layout for Proton BattlEye Runtime and Proton EasyAntiCheat Runtime) and
 Wayland typing on KDE (normal XKB keys reach text fields even with the
 text-input protocol enabled). Version 4.3.2 fixed the data-loss risks of the
@@ -62,7 +69,7 @@ cargo build --release --locked
 | `quark --wayland`, `--x11` | Force the Wayland or X11 window backend. By default Quark uses Wayland when `WAYLAND_DISPLAY` is set, then falls back to X11 when `DISPLAY` is set. |
 | `quark --render <view> <png> [--width W] [--height H]` | Render a view offscreen to a PNG without a display server (default 1440×900). |
 | `quark --bench <scenario>` | Measure frame draw and pixel conversion times plus RSS on the demo library, without a display server. Scenarios: `home`, `store`, `recomp` (420 entries), `library`, `detail`, `mygames`, `customize`, `edit-graphics`, `scroll-home`, `scroll-store`, `scroll-recomp`, `storage` (650 games), `scroll-storage`, `crash`, `scroll-crash`, `themes`, `realistic` (420 games with unique covers and icons, full tour with per-stage RSS), `microfill`. |
-| `quark --version`, `--help` | Print `Quark 4.3.4` or the usage. |
+| `quark --version`, `--help` | Print `Quark 4.3.5` or the usage. |
 
 Environment: `QUARK_DEMO_LANG` (`fr`, `en`, `es`, `de`, `pt`, `ru`),
 `QUARK_DEMO_THEME` (theme name, for example `dracula`), `QUARK_DEMO_ART` (folder
@@ -175,7 +182,7 @@ The image cache is capped at 4 MiB decoded and 6 MiB rendered layers on a
   `./tools/ci-rust-checks.sh` runs these checks for the core crate and `quark`;
   `./tools/check-version.sh`, `./tools/check-flatpak.sh` and
   `./tools/perf-budget.sh` cover packaging metadata and the performance budget.
-- **Tests**: 274 native tests cover rendering primitives, layout and text,
+- **Tests**: 277 native tests cover rendering primitives, layout and text,
   text-field editing (word deletion, selection, replacement, clipboard
   requests, Tab traversal, IME pre-edit), theme CSS colour and non-colour
   variables, launch profiles, transfers modal, widget toolkit, locale
@@ -234,6 +241,7 @@ The image cache is capped at 4 MiB decoded and 6 MiB rendered layers on a
 | `src/ui.rs` | Immediate-mode widget toolkit, text-field editing and selection, clipboard requests, Tab focus ring. |
 | `src/app.rs` | State, actions, persistence, backend events, dropped files. |
 | `src/app_deck.rs` | Deck mode, Big Picture actions, on-screen keyboard, Deck menu, gamepad focus navigation and screenshot shortcut target. |
+| `src/app_settings.rs` | Edit-game form, settings actions and save-folder reset. |
 | `src/app_extra.rs`, `app_providers.rs`, `app_metadata.rs`, `app_tools.rs` | Extended actions split by domain. |
 | `src/extra_cloud.rs`, `extra_providers.rs`, `extra_metadata.rs`, `extra_maintenance.rs`, `extra_catalog.rs` | Background jobs and events. |
 | `src/backend.rs` | Worker threads and jobs. |

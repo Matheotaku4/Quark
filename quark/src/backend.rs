@@ -239,12 +239,19 @@ pub struct Jobs {
 }
 
 pub fn http_client() -> reqwest::blocking::Client {
-    reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(20))
-        .connect_timeout(Duration::from_secs(8))
-        .user_agent(concat!("Quark/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .unwrap_or_else(|_| reqwest::blocking::Client::new())
+    // Un client par processus (TLS et pool de connexions partagés) : `clone()`
+    // ne coûte qu'un compteur de références.
+    static CLIENT: std::sync::OnceLock<reqwest::blocking::Client> = std::sync::OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::blocking::Client::builder()
+                .timeout(Duration::from_secs(20))
+                .connect_timeout(Duration::from_secs(8))
+                .user_agent(concat!("Quark/", env!("CARGO_PKG_VERSION")))
+                .build()
+                .unwrap_or_else(|_| reqwest::blocking::Client::new())
+        })
+        .clone()
 }
 
 impl Jobs {
@@ -368,7 +375,7 @@ impl Jobs {
         }
     }
 
-    pub fn store_search(&self, query: String) {
+    pub fn store_search(&self, query: String, language: String, country: String) {
         let demo = self.demo;
         self.spawn(move |jobs| {
             let trimmed = query.trim().to_string();
@@ -394,7 +401,15 @@ impl Jobs {
                 return;
             }
             let client = http_client();
-            let result = steam_store::search(&client, &trimmed, "french", "fr");
+            let language = language.trim();
+            let language = if language.is_empty() {
+                "french"
+            } else {
+                language
+            };
+            let country = country.trim();
+            let country = if country.is_empty() { "fr" } else { country };
+            let result = steam_store::search(&client, &trimmed, language, country);
             jobs.send(BackendEvent::StoreSearch {
                 query: trimmed,
                 result,

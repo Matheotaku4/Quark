@@ -189,8 +189,7 @@ pub(super) fn gamebanana_items(client: &Client, game: &Game) -> Result<Vec<ModIt
                 response.status().as_u16()
             ));
         }
-        let text = response
-            .text()
+        let text = crate::net::text(response, crate::net::MAX_JSON, "réponse GameBanana")
             .map_err(|error| format!("GameBanana illisible : {error}"))?;
         parse_gamebanana_match(&text, &game.name)
             .ok_or_else(|| "Jeu introuvable sur GameBanana.".to_string())?
@@ -208,8 +207,7 @@ pub(super) fn gamebanana_items(client: &Client, game: &Game) -> Result<Vec<ModIt
             response.status().as_u16()
         ));
     }
-    let text = response
-        .text()
+    let text = crate::net::text(response, crate::net::MAX_JSON, "réponse GameBanana")
         .map_err(|error| format!("GameBanana illisible : {error}"))?;
     let mut items = parse_gamebanana_mods(&text)?;
     items.truncate(MAX_ITEMS_PER_SOURCE);

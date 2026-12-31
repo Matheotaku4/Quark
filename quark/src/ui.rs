@@ -1503,12 +1503,21 @@ impl Ui {
                 (bg, fg, bg)
             }
             ButtonStyle::Ghost => {
-                let bg = if hovered && enabled {
+                let bg = if !enabled {
+                    Color::TRANSPARENT
+                } else if held {
+                    theme.surface_hover
+                } else if hovered {
                     theme.surface
                 } else {
                     Color::TRANSPARENT
                 };
-                (bg, theme.text, Color::TRANSPARENT)
+                let fg = if enabled {
+                    theme.text
+                } else {
+                    theme.text_faint
+                };
+                (bg, fg, Color::TRANSPARENT)
             }
             ButtonStyle::Light => {
                 let bg = if !enabled {
@@ -1545,8 +1554,16 @@ impl Ui {
             Weight::Medium
         };
         let icon_size = 17.0;
-        let text_width = self.text.measure(label, 14.0, weight);
         let gap = 8.0;
+        // Le libellé est tronqué avec une ellipse comme dans `button()` :
+        // sans cela, un texte long déborde du bouton étroit.
+        let label = self.text.ellipsize(
+            label,
+            (rect.w - 20.0 - icon_size - gap + 4.0).max(0.0),
+            14.0,
+            weight,
+        );
+        let text_width = self.text.measure(&label, 14.0, weight);
         let total = icon_size + gap + text_width;
         let start = rect.x + ((rect.w - total) * 0.5).max(10.0);
         draw_icon(
@@ -1562,7 +1579,7 @@ impl Ui {
         );
         self.text.draw_left_mid(
             &mut self.canvas,
-            label,
+            &label,
             Rect::new(start + icon_size + gap - 4.0, rect.y, rect.w, rect.h),
             0.0,
             14.0,
@@ -3177,15 +3194,17 @@ impl Ui {
             clip: previous_clip,
             clip_radius: previous_radius,
         });
-        // Une zone défilante imbriquée ne peut pas déborder de son parent.
-        self.canvas.set_clip(previous_clip.intersect(rect));
+        // Une zone défilante imbriquée ne peut pas déborder de son parent ;
+        // le rayon d'arrondi du clip parent est conservé.
+        self.canvas
+            .set_clip_round(previous_clip.intersect(rect), previous_radius);
         rect.y - *scroll
     }
 
     pub fn end_scroll(&mut self, rect: Rect, content_height: f32, scroll: f32) {
         if let Some(previous) = self.scroll_stack.pop() {
-            self.canvas.set_clip(previous.clip);
-            let _ = previous.clip_radius;
+            self.canvas
+                .set_clip_round(previous.clip, previous.clip_radius);
         } else {
             self.canvas.reset_clip();
         }

@@ -165,7 +165,7 @@ struct GValue {
 }
 
 struct GstApi {
-    _handles: Vec<*mut c_void>,
+    _handles: DlHandles,
     init: GstInit,
     factory_make: ElementFactoryMake,
     set_state: ElementSetState,
@@ -205,6 +205,31 @@ struct GstApi {
     g_value_unset: GValueUnset,
 }
 
+/// Bibliothèques ouvertes par `dlopen`. Le `Drop` les referme : si une
+/// résolution de symbole échoue en cours de route, le `?` de `GstApi::load`
+/// libère le garde au lieu de laisser les bibliothèques ouvertes.
+struct DlHandles {
+    list: Vec<*mut c_void>,
+}
+
+impl Drop for DlHandles {
+    fn drop(&mut self) {
+        for handle in &self.list {
+            unsafe {
+                libc::dlclose(*handle);
+            }
+        }
+    }
+}
+
+impl std::ops::Deref for DlHandles {
+    type Target = [*mut c_void];
+
+    fn deref(&self) -> &[*mut c_void] {
+        &self.list
+    }
+}
+
 unsafe fn load_symbol<T: Copy>(handle: *mut c_void, name: &[u8]) -> Option<T> {
     let symbol = unsafe { libc::dlsym(handle, name.as_ptr().cast()) };
     if symbol.is_null() {
@@ -224,7 +249,7 @@ impl GstApi {
         // Préfère OpenH264 et FAAD avant le premier chargement des greffons,
         // même si `prepare_environment` n'a pas été appelé (tests, outils).
         prepare_environment();
-        let mut handles: Vec<*mut c_void> = Vec::new();
+        let mut handles = DlHandles { list: Vec::new() };
         for name in [
             c"libglib-2.0.so.0",
             c"libgobject-2.0.so.0",
@@ -233,16 +258,11 @@ impl GstApi {
         ] {
             let handle = unsafe { libc::dlopen(name.as_ptr(), libc::RTLD_NOW | libc::RTLD_GLOBAL) };
             if handle.is_null() {
-                // GStreamer incomplet : ne pas garder ouvertes les bibliothèques
-                // déjà chargées (le repli « lecteur indisponible » reste sobre).
-                for opened in handles {
-                    unsafe {
-                        libc::dlclose(opened);
-                    }
-                }
+                // GStreamer incomplet : le garde referme les bibliothèques
+                // déjà chargées en sortant (le repli reste sobre).
                 return None;
             }
-            handles.push(handle);
+            handles.list.push(handle);
         }
         let init: GstInit = lookup(&handles, b"gst_init\0")?;
         let api = GstApi {

@@ -491,10 +491,14 @@ fn download_bytes(client: Option<&HttpClient>, key: &str) -> Result<Vec<u8>, Str
     {
         return Err("image trop volumineuse".to_string());
     }
-    let bytes = response
-        .bytes()
-        .map_err(|error| error.to_string())?
-        .to_vec();
+    // Lecture bornée pendant le flux : sans `Content-Length`, `bytes()` lit
+    // tout le corps en mémoire avant de pouvoir vérifier la taille.
+    use std::io::Read as _;
+    let mut bytes = Vec::new();
+    response
+        .take(MAX_REMOTE_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| error.to_string())?;
     if bytes.len() > MAX_REMOTE_BYTES {
         return Err("image trop volumineuse".to_string());
     }

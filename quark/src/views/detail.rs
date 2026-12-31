@@ -37,7 +37,7 @@ const HLTB_YELLOW: Color = Color::rgb(255, 201, 77);
 const HLTB_GREEN: Color = Color::rgb(76, 208, 125);
 
 /// Zones défilantes de la fiche (ids passés à `ui.begin_scroll`).
-const DETAIL_SCROLL_IDS: [&str; 8] = [
+const DETAIL_SCROLL_IDS: [&str; 11] = [
     "detail.overview",
     "detail.activity",
     "detail.launch",
@@ -46,6 +46,9 @@ const DETAIL_SCROLL_IDS: [&str; 8] = [
     "detail.saves",
     "detail.media",
     "detail.aside",
+    "detail.ach",
+    "detail.shots",
+    "detail.mods",
 ];
 
 thread_local! {
@@ -796,7 +799,6 @@ fn draw_aside(
         content_h += HEADING_H + installations_height(game) + RULE_H;
     }
 
-    let scroll = app.scroll_detail_aside;
     let top = ui.begin_scroll(
         "detail.aside",
         rect,
@@ -1081,7 +1083,7 @@ fn draw_aside(
         );
     }
 
-    ui.end_scroll(rect, content_h, scroll);
+    ui.end_scroll(rect, content_h, app.scroll_detail_aside);
     if let Some(id) = clicked_install {
         app.activate_installation(&game.id, &id);
     }
@@ -2804,11 +2806,16 @@ fn tab_log(ui: &mut Ui, app: &mut App, snap: &DetailSnap, area: Rect) {
     let theme = ui.theme.clone();
     let x = area.x;
     let width = area.w - 10.0;
-    let lines: Vec<String> = match &snap.log {
-        Some(Ok((lines, _truncated))) => lines.clone(),
-        _ => Vec::new(),
+    let (line_count, truncated) = match &snap.log {
+        Some(Ok((lines, truncated))) => (lines.len(), *truncated),
+        _ => (0, false),
     };
-    let content_h = 48.0 + (lines.len().max(1)) as f32 * 18.0 + 36.0;
+    let truncated_h = if truncated && line_count > 0 {
+        26.0
+    } else {
+        0.0
+    };
+    let content_h = 48.0 + (line_count.max(1)) as f32 * 18.0 + 36.0 + truncated_h;
     let top = ui.begin_scroll("detail.log", area, content_h, &mut app.scroll_detail);
     let mut y = top;
     if ui.button_icon(
@@ -2837,7 +2844,7 @@ fn tab_log(ui: &mut Ui, app: &mut App, snap: &DetailSnap, area: Rect) {
         theme.text_faint,
     );
     y += 46.0;
-    let panel_h = (lines.len().max(1)) as f32 * 18.0 + 24.0;
+    let panel_h = (line_count.max(1)) as f32 * 18.0 + 24.0;
     let panel = Rect::new(x, y, width, panel_h);
     ui.canvas.fill_round_rect(panel, 12.0, theme.panel);
     ui.canvas
@@ -2893,7 +2900,14 @@ fn tab_log(ui: &mut Ui, app: &mut App, snap: &DetailSnap, area: Rect) {
                 ly += 18.0;
             }
             if *truncated && !lines.is_empty() {
-                let _ = tr("detail.logTruncated");
+                ui.text_left(
+                    Rect::new(panel.x + 16.0, panel.bottom() + 8.0, panel.w - 32.0, 18.0),
+                    0.0,
+                    tr("detail.logTruncated"),
+                    11.5,
+                    Weight::Regular,
+                    theme.warning,
+                );
             }
         }
     }
@@ -4336,7 +4350,9 @@ fn tab_media(ui: &mut Ui, app: &mut App, _game: &Game, area: Rect) {
                         crate::images::ArtVariant::Tile,
                     );
                     let id = format!("media.shot.{index}");
-                    if ui.click_region(&id, rect) {
+                    // En démo, aucune image réelle : la visionneuse ne s'ouvre
+                    // pas, ce qui évite aussi une requête réseau.
+                    if !app.demo && ui.click_region(&id, rect) {
                         app.open_shot_lightbox(shot.full.clone());
                     }
                 }

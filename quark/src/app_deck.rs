@@ -415,7 +415,10 @@ impl App {
             return;
         }
         if self.modal.is_some() {
-            self.dismiss_modal();
+            // Même fermeture qu'Échap : les tâches en cours et le guide de
+            // démarrage restent ouverts, et l'éditeur modifié demande
+            // confirmation au lieu de perdre ses changements.
+            self.handle_modal_escape();
             self.deck_focus = None;
             ui.blur();
             return;
@@ -672,6 +675,37 @@ impl App {
     // Accueil console
     // -----------------------------------------------------------------------
 
+    /// Héros et jetons récents de Big Picture en un seul tri de la
+    /// bibliothèque (au lieu de deux par image).
+    pub fn bp_pick(&self) -> (Option<&Game>, Vec<&Game>) {
+        if let Some(game) = self
+            .library
+            .games
+            .iter()
+            .find(|game| self.running.contains_key(&game.id))
+        {
+            let mut recent: Vec<&Game> = self
+                .library
+                .games
+                .iter()
+                .filter(|other| other.id != game.id)
+                .collect();
+            recent.sort_by(|a, b| {
+                (b.last_played.unwrap_or(0), b.added_at)
+                    .cmp(&(a.last_played.unwrap_or(0), a.added_at))
+            });
+            recent.truncate(8);
+            return (Some(game), recent);
+        }
+        let mut games: Vec<&Game> = self.library.games.iter().collect();
+        games.sort_by(|a, b| {
+            (b.last_played.unwrap_or(0), b.added_at).cmp(&(a.last_played.unwrap_or(0), a.added_at))
+        });
+        let hero = games.first().copied();
+        let recent = games.into_iter().skip(1).take(8).collect();
+        (hero, recent)
+    }
+
     /// Jeu du héros Big Picture : partie en cours, sinon le plus récent
     /// (dernière partie, puis date d'ajout), sinon le premier jeu.
     pub fn bp_hero(&self) -> Option<&Game> {
@@ -693,6 +727,7 @@ impl App {
     }
 
     /// Jeux récents hors héros (8 au plus), comme `renderBigPicture`.
+    #[cfg(test)]
     pub fn bp_recent(&self, hero_id: Option<&str>) -> Vec<&Game> {
         let mut games: Vec<&Game> = self.library.games.iter().collect();
         games.sort_by(|a, b| {

@@ -46,7 +46,7 @@ fn status_error(code: u16) -> String {
 fn response_text(response: reqwest::blocking::Response) -> Result<String, String> {
     if !response.status().is_success() {
         let status = response.status().as_u16();
-        let body = response.text().unwrap_or_default();
+        let body = crate::net::text(response, 4096, "erreur RAWG").unwrap_or_default();
         let excerpt: String = body.trim().chars().take(300).collect();
         let message = status_error(status);
         return Err(if excerpt.is_empty() {

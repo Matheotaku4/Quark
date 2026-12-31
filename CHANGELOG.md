@@ -3,6 +3,78 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## [4.3.5] - 2026-12-31
+
+Version de fond : revue complète du projet, corrections de robustesse, de
+sécurité et de cohérence, et optimisations par image, sans changement de
+format de configuration ni de dépendance.
+
+### Corrections
+
+- **Réseau et validation** (`src/net.rs`, `src/config/types.rs`) : les IPv6
+  dérivées ou réservées (IPv4 mappées ou compatibles, NAT64, `100::/64`,
+  6to4, Teredo, site-local) sont refusées comme cibles publiques ; toutes les
+  lectures HTTP (illustrations, HowLongToBeat, IGDB, RAWG, ProtonDB, Proton,
+  Epic, mods) sont plafonnées en taille ; la validation d'un nom de variable
+  d'environnement refuse les blancs, `=` et NUL.
+- **Steam et succès** (`src/steamlib.rs`, `src/achievements_file.rs`) : un
+  manifeste `appmanifest_*.acf` périmé (bit « installé » absent, jeu hors
+  programme ou dossier absent) n'est plus compté comme installé ; les
+  définitions de succès sont plafonnées à 4 Mio.
+- **itch.io, recommandations et outils** (`src/providers/itch.rs`,
+  `src/reco.rs`, `src/providers/tools.rs`) : la pagination des clés détenues
+  compte la taille brute de la page avant dédoublonnage et s'arrête sur une
+  page vide ; les jeux proches sont dédoublonnés sans tenir compte de la
+  casse et la fin de session résiste au débordement ; les fichiers temporaires
+  utilisent un identifiant unique.
+- **Wayland et fenêtre masquée** (`quark/src/wayland.rs`, `window.rs`,
+  `main.rs`) : les offres de sélection et de dépôt en attente sont détruites
+  proprement, sans mélange des types MIME ; la fenêtre masquée pompe aussi
+  les requêtes de sélection X11 et le raccourci global.
+- **Rendu, texte et médias** (`gfx.rs`, `ui.rs`, `text.rs`, `images.rs`,
+  `media.rs`, `shots.rs`, `tray.rs`) : le dégradé AVX2 commence à son origine
+  (`x0`), le canal alpha des glyphes respecte le clip arrondi, les zones
+  défilantes conservent leur rayon, le bouton d'icône « fantôme » a ses états
+  hover, actif et désactivé, `line_ranges` tient compte du crénage, le
+  téléchargement d'images est lu en flux borné, la fermeture des
+  bibliothèques GStreamer passe par un `Drop` unique, le son de capture reste
+  non bloquant et la tirette tolère un verrou empoisonné.
+- **Interface** (`app.rs`, `app_settings.rs`, `views/*`) : la détection des
+  runtimes Proton n'a lieu qu'une fois (bouton « Détecter à nouveau »),
+  `format_bytes` et les prix suivent la langue, les unités et les jours du
+  Stockage sont traduits, le sélecteur de fichiers défile (molette, barre,
+  sélection visible) sans cloner la liste, la palette et la modale Ajouter ne
+  clonent plus leurs entrées, la fiche ne clone plus le journal et affiche
+  l'avertissement de troncature, la fiche et les mods remettent le défilement
+  à zéro au changement de page ou de recherche, la page des mods est bornée
+  et enregistrée, la visionneuse de captures en démo n'ouvre plus de requête
+  réseau, Big Picture trie une seule fois par image, la ligne de transfert de
+  Mes jeux a sa hauteur et l'état « Échec » des téléchargements est traduit.
+- **Divers** : l'échec d'installation d'un fournisseur nettoie sa progression,
+  la suppression d'un jeu de boutique nettoie les quatre tables et enregistre,
+  l'effacement d'un dossier de sauvegarde réinitialise l'horodatage de
+  synchronisation, le cache vidé ne masque plus la vérification des fichiers,
+  les métadonnées fusionnées n'écrasent plus les identifiants existants, le
+  client HTTP est partagé, la recherche Steam utilise la langue et le pays de
+  l'interface et les messages du banc d'essai citent `microfill`.
+
+### Documentation et distribution
+
+- Documentation alignée : compteurs de tests (277 natifs, 1 ignoré ; 823
+  cœurs, 5 ignorés), socket `~/.config/quark/quark.sock`, import/export des
+  thèmes, feuille de route, captures du README, recette Flatpak épinglée sur
+  le commit de contenu, onglet Mods, « Game defaults », modules de
+  l'architecture, dépendances optionnelles (`pulseaudio-utils` en
+  `Recommends`) et workflow `fuzz.yml`.
+- `tools/bump-version.sh` ne réécrit plus le résumé `bn` du site, met à jour
+  les mentions `Quark <version>` des README et l'exemple d'envoi initial AUR ;
+  `tools/check-version.sh` vérifie aussi la première section du CHANGELOG, la
+  ligne `**Version <version>**`, la mention `Quark <version>` et le titre des
+  notes de version.
+- Version 4.3.5 : manifestes, lockfiles, README, site, métadonnées Flatpak,
+  paquet AUR `quark-bin` (sommes `SKIP` avant publication) et fiche
+  `docs/verification/4.3.5/README.md`.
+
 ## [4.3.4] - 2026-12-31
 
 Version de correction : les runtimes anti-triche installés par Steam sont

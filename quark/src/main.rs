@@ -75,7 +75,7 @@ fn print_help() {
          VUES POUR --render :\n\
          \x20   home, store, mygames, mygames-grid, library, library-grid, library-list, downloads,\n\
          \x20   settings, settings-themes, theme-editor, settings-defaults,\n\
-         \x20   settings-ingame, settings-saves, settings-stores, settings-stats,\n\
+         \x20   settings-ingame, settings-artwork, settings-extensions, settings-saves, settings-stores, settings-stats,\n\
          \x20   settings-disk, settings-crash, settings-about, detail, detail-overview, detail-grid,\n\
          \x20   detail-beside, detail-activity, detail-notes, detail-launch, detail-log,\n\
          \x20   detail-news, detail-saves, detail-ach, detail-shots, detail-mods, detail-media,\n\
@@ -604,8 +604,9 @@ fn run_windowed(
             }
         } else {
             app.window_focused = false;
-            // Fenêtre masquée : seule la capture globale reste surveillée.
-            if window.shortcut_grab_active() && window.pump_hidden_shortcut() {
+            // Fenêtre masquée : la capture globale et le presse-papiers
+            // (réponses aux demandes de collage d'autres clients) restent servis.
+            if window.pump_hidden(&mut ui) {
                 app.on_screenshot_shortcut();
                 dirty = true;
             }
@@ -882,14 +883,10 @@ fn run_windowed(
         }
 
         // 5. Attente : entrées de fenêtre, réveil des tâches de fond, ou échéance.
-        // Fenêtre masquée dans la zone de notification : on ne surveille plus
-        // son descripteur, sinon des événements en attente feraient tourner
-        // la boucle sans fin (pump est sauté).
-        let window_fd = if hidden && !window.shortcut_grab_active() {
-            -1
-        } else {
-            window.poll_fd()
-        };
+        // Le descripteur de la fenêtre reste surveillé même masquée : les
+        // demandes de collage d'autres clients et la capture globale X11 sont
+        // servies par `pump_hidden`, qui vide la file à chaque réveil.
+        let window_fd = window.poll_fd();
         let now = Instant::now();
         let memory_deadline = if ui.images.cache_bytes() > 0 {
             Some(last_memory_check.map_or(now, |at| at + MEMORY_CHECK_INTERVAL))

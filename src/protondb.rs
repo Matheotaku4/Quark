@@ -134,8 +134,7 @@ pub fn fetch(client: &reqwest::blocking::Client, app_id: u32) -> Result<Report, 
     if !status.is_success() {
         return Err(format!("ProtonDB a répondu {}", status.as_u16()));
     }
-    let raw: Raw = response
-        .json()
+    let raw: Raw = crate::net::json(response, crate::net::MAX_JSON, "réponse ProtonDB")
         .map_err(|err| format!("réponse ProtonDB illisible ({err})"))?;
     if raw.tier.trim().is_empty() && raw.total == 0 {
         return Err("aucun rapport ProtonDB pour ce jeu".to_string());

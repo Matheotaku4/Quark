@@ -120,7 +120,7 @@ pub fn format_price(price: &quark::steam_store::StorePrice) -> String {
         "GBP" => "£".to_string(),
         other => other.to_string(),
     };
-    let amount = format!("{:.2}", price.final_price as f64 / 100.0).replace('.', ",");
+    let amount = quark::i18n::format_decimal(price.final_price as f64 / 100.0, 2);
     if price.currency == "USD" || price.currency == "GBP" {
         format!("{symbol}{amount}")
     } else {
@@ -135,7 +135,7 @@ pub fn format_initial_price(price: &quark::steam_store::StorePrice) -> String {
         "GBP" => "£".to_string(),
         other => other.to_string(),
     };
-    let amount = format!("{:.2}", price.initial as f64 / 100.0).replace('.', ",");
+    let amount = quark::i18n::format_decimal(price.initial as f64 / 100.0, 2);
     if price.currency == "USD" || price.currency == "GBP" {
         format!("{symbol}{amount}")
     } else {

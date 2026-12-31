@@ -191,18 +191,36 @@ fn is_documentation_v6(address: std::net::Ipv6Addr) -> bool {
 fn is_public_ip(address: IpAddr) -> bool {
     match address {
         IpAddr::V4(address) => is_public_v4(address),
-        IpAddr::V6(address) => {
-            if let Some(mapped) = address.to_ipv4_mapped() {
-                return is_public_v4(mapped);
-            }
-            !(address.is_loopback()
-                || address.is_unspecified()
-                || address.is_unique_local()
-                || address.is_unicast_link_local()
-                || address.is_multicast()
-                || is_documentation_v6(address))
-        }
+        IpAddr::V6(address) => is_public_v6(address),
     }
+}
+
+/// Les adresses IPv6 qui encapsulent ou traduisent de l'IPv4 (mappées,
+/// compatibles, NAT64, 6to4, Teredo) et les plages réservées sont refusées :
+/// sans cela, une adresse comme `64:ff9b::7f00:1` contournerait la garde
+/// anti-SSRF et atteindrait `127.0.0.1`.
+fn is_public_v6(address: std::net::Ipv6Addr) -> bool {
+    if let Some(v4) = address.to_ipv4_mapped().or_else(|| address.to_ipv4()) {
+        return is_public_v4(v4);
+    }
+    let segments = address.segments();
+    let nat64 = segments[0] == 0x0064 && segments[1] == 0xff9b;
+    let discard_only =
+        segments[0] == 0x0100 && segments[1] == 0 && segments[2] == 0 && segments[3] == 0;
+    let six_to_four = segments[0] == 0x2002;
+    let teredo = segments[0] == 0x2001 && segments[1] == 0;
+    let site_local = segments[0] & 0xffc0 == 0xfec0;
+    !(address.is_loopback()
+        || address.is_unspecified()
+        || address.is_unique_local()
+        || address.is_unicast_link_local()
+        || address.is_multicast()
+        || is_documentation_v6(address)
+        || nat64
+        || discard_only
+        || six_to_four
+        || teredo
+        || site_local)
 }
 
 fn is_public_host(host: &str) -> bool {
@@ -298,6 +316,23 @@ mod tests {
         for host in ["example.org", "cdn.example.org", "sub.domain.co.uk"] {
             assert!(is_public_host(host), "{host} devrait être accepté");
         }
+    }
+
+    #[test]
+    fn les_adresses_ipv6_derivees_ou_reservees_sont_refusees() {
+        for host in [
+            "::127.0.0.1",
+            "64:ff9b::7f00:1",
+            "64:ff9b:1::1",
+            "2002:7f00:1::1",
+            "2001::1",
+            "fec0::1",
+            "100::1",
+            "::ffff:0:0",
+        ] {
+            assert!(!is_public_host(host), "{host} devrait être refusé");
+        }
+        assert!(is_public_host("2606:4700:4700::1111"));
     }
 
     #[test]

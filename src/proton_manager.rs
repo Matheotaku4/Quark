@@ -751,8 +751,7 @@ fn fetch_github_with_timeout(repo: &str, timeout: Duration) -> Result<GithubRele
             response.status()
         ));
     }
-    response
-        .json()
+    crate::net::json(response, crate::net::MAX_JSON, "release Proton")
         .map_err(|_| "release Proton illisible".to_string())
 }
 

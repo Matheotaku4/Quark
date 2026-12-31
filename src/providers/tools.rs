@@ -272,10 +272,14 @@ pub fn install_verified(
         bytes
     };
     verify_elf_x86_64(&executable)?;
+    // Nonce unique : un fichier temporaire laissé par un arrêt brutal ne
+    // bloque pas l'installation suivante (`create_new` refuse un fichier
+    // existant).
     let temp = destination_dir.join(format!(
-        ".{}.{}-{}.tmp",
+        ".{}.{}-{}-{}.tmp",
         tool.installed_name(),
         std::process::id(),
+        crate::config::new_id(),
         asset.sha256.get(..12).unwrap_or("digest")
     ));
     let target = destination_dir.join(tool.installed_name());

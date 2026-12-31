@@ -115,19 +115,10 @@ fn installed_in(libraries: &[PathBuf]) -> Result<Vec<SteamGame>, String> {
             let Some(manifest) = manifest(&text) else {
                 continue;
             };
-            if manifest.state_flags.is_some_and(|flags| flags & 4 == 0) {
-                continue;
-            }
-            if !is_game_manifest(&manifest.name, manifest.app_id) {
-                continue;
-            }
-            if !safe_install_dir(&manifest.installdir) {
+            if !manifest_installed(library, &manifest) {
                 continue;
             }
             let dir = library.join("common").join(&manifest.installdir);
-            if !dir.is_dir() {
-                continue;
-            }
             if games.iter().any(|game| game.app_id == manifest.app_id) {
                 continue;
             }
@@ -215,18 +206,39 @@ pub fn safe_install_dir(value: &str) -> bool {
         && !Path::new(value).is_absolute()
 }
 
+/// Vrai si le manifeste décrit un jeu réellement installé dans `library` :
+/// état « fully installed » (bit 4), jeu et non outil, dossier
+/// `common/<installdir>` encore présent.
+fn manifest_installed(library: &Path, manifest: &SteamManifest) -> bool {
+    !manifest.state_flags.is_some_and(|flags| flags & 4 == 0)
+        && is_game_manifest(&manifest.name, manifest.app_id)
+        && safe_install_dir(&manifest.installdir)
+        && library.join("common").join(&manifest.installdir).is_dir()
+}
+
 /// Chemin du manifeste Steam d'un jeu installé, s'il existe encore.
 ///
 /// Sert au contrôle avant lancement : un jeu retiré par Steam ne doit pas
-/// laisser Quark ouvrir un `steam://launch` qui échoue silencieusement.
+/// laisser Quark ouvrir un `steam://launch` qui échoue silencieusement. Un
+/// manifeste périmé (état sans le bit 4) ou dont le dossier a disparu est
+/// ignoré, comme à l'import.
 pub fn manifest_path(app_id: u32) -> Option<PathBuf> {
     if app_id == 0 {
         return None;
     }
-    libraries()
-        .into_iter()
-        .map(|library| library.join(format!("appmanifest_{app_id}.acf")))
-        .find(|path| path.is_file())
+    for library in libraries() {
+        let path = library.join(format!("appmanifest_{app_id}.acf"));
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let Some(manifest) = manifest(&text) else {
+            continue;
+        };
+        if manifest.app_id == app_id && manifest_installed(&library, &manifest) {
+            return Some(path);
+        }
+    }
+    None
 }
 
 /// Dossier `steamapps/compatdata/<appid>` d'un jeu installé. C'est là que
@@ -755,6 +767,45 @@ mod tests {
         assert_eq!(games[0].app_id, 620);
         assert_eq!(games[0].name, "Portal 2");
         assert!(games[0].dir.ends_with("common/Portal 2"));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn un_manifeste_perime_ou_sans_dossier_n_est_pas_installe() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "quark-steam-manifest-{}-{nonce}",
+            std::process::id()
+        ));
+        let library = root.join("steamapps");
+        std::fs::create_dir_all(library.join("common/Portal 2")).unwrap();
+        let current = SteamManifest {
+            app_id: 620,
+            name: "Portal 2".to_string(),
+            installdir: "Portal 2".to_string(),
+            state_flags: Some(4),
+        };
+        assert!(manifest_installed(&library, &current));
+        let paused = SteamManifest {
+            state_flags: Some(2),
+            ..current.clone()
+        };
+        assert!(!manifest_installed(&library, &paused));
+        let moved = SteamManifest {
+            app_id: 621,
+            installdir: "Absent".to_string(),
+            ..current.clone()
+        };
+        assert!(!manifest_installed(&library, &moved));
+        let tool = SteamManifest {
+            app_id: 2_805_730,
+            name: "Proton 9.0".to_string(),
+            ..current
+        };
+        assert!(!manifest_installed(&library, &tool));
         let _ = std::fs::remove_dir_all(root);
     }
 

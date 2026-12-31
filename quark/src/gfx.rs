@@ -594,8 +594,12 @@ unsafe fn blend_gradient_span_avx2(
     let mask_even = _mm256_set1_epi32(0x00FF_00FF);
     let r128 = _mm256_set1_epi16(128);
     while x + 8 <= x_end {
-        let si = base + (x - x_start);
-        if (si + 8) * 4 > packed.len() * 4 || si + 8 > packed.len() {
+        // `base` est l'abscisse du premier pixel du dégradé (`x0`) : `packed`
+        // commence à ce pixel, pas à `x_start` (coins arrondis ou clip).
+        let Some(si) = x.checked_sub(base) else {
+            break;
+        };
+        if si + 8 > packed.len() {
             break;
         }
         let s = _mm256_loadu_si256(packed.as_ptr().add(si).cast::<__m256i>());
@@ -2026,6 +2030,7 @@ impl Canvas {
             return;
         }
         let clip = self.clip;
+        let clip_radius = self.clip_radius_scaled;
         let x0 = x.max(clip.x.floor() as i32).max(0);
         let y0 = y.max(clip.y.floor() as i32).max(0);
         let x1 = (x + width as i32)
@@ -2073,6 +2078,7 @@ impl Canvas {
             table
         });
         let table = &*table;
+        let rounded_clip = clip_radius > 0.01;
         for py in y0..y1 {
             let gy = (py - y) as usize;
             let row = py as usize * pixmap_width;
@@ -2082,6 +2088,17 @@ impl Canvas {
                     continue;
                 }
                 let px = x0 as usize + offset;
+                let mut cov = cov as u32;
+                if rounded_clip {
+                    let cover = clip_cov(px as f32, py as f32, clip, clip_radius);
+                    if cover <= 0.0 {
+                        continue;
+                    }
+                    cov = ((cov as f32 * cover).round() as u32).clamp(0, 255);
+                    if cov == 0 {
+                        continue;
+                    }
+                }
                 let src = table[cov as usize];
                 let index = (row + px) * 4;
                 if src[3] == 255 {
@@ -2621,6 +2638,40 @@ mod tests {
                 reference[offset..offset + 4].copy_from_slice(&out.to_le_bytes());
             }
             assert_eq!(&gradient[..done * 4], &reference[..done * 4]);
+        }
+    }
+
+    #[test]
+    fn le_degrade_avx2_commence_a_son_origine() {
+        #[cfg(target_arch = "x86_64")]
+        if simd_avx2() {
+            let len = 64usize;
+            let packed: Vec<u32> = (0..len as u32)
+                .map(|index| {
+                    let r = (index * 7 + 1) & 0xff;
+                    let g = (index * 13 + 5) & 0xff;
+                    let b = (index * 29 + 9) & 0xff;
+                    r | (g << 8) | (b << 16) | (255u32 << 24)
+                })
+                .collect();
+            let mut dst = vec![0u8; len * 4];
+            for (index, pixel) in dst.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                *pixel = [index as u8, 255 - index as u8, 10, 255];
+            }
+            let x0 = 9usize;
+            let end = 40usize;
+            let mut reference = dst.clone();
+            for x in x0..end {
+                let bytes = packed[x - x0].to_le_bytes();
+                reference[x * 4..x * 4 + 4].copy_from_slice(&bytes);
+            }
+            let mut actual = dst.clone();
+            // SAFETY : AVX2 vérifié, bornes dans `data` et `packed`.
+            let done = unsafe { blend_gradient_span_avx2(&mut actual, 0, x0, end, &packed, x0) };
+            assert_eq!(done, 33);
+            assert_eq!(&actual[..x0 * 4], &dst[..x0 * 4]);
+            assert_eq!(&actual[x0 * 4..done * 4], &reference[x0 * 4..done * 4]);
+            assert_eq!(&actual[done * 4..], &dst[done * 4..]);
         }
     }
 

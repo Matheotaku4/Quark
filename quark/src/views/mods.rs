@@ -134,8 +134,13 @@ pub fn draw(ui: &mut Ui, app: &mut App, _game: &Game, area: Rect) {
         )
         .changed
     };
-    if search_changed && let Some(detail) = app.detail.as_mut() {
-        detail.mods_page = 0;
+    if search_changed {
+        if let Some(detail) = app.detail.as_mut() {
+            detail.mods_page = 0;
+        }
+        // Nouvelle recherche : retour en haut de la liste.
+        app.scroll_detail = 0.0;
+        app.cancel_scroll_id("detail.mods");
     }
     y += 46.0;
 
@@ -219,6 +224,11 @@ fn draw_report(ui: &mut Ui, app: &mut App, report: &Report, area: Rect, busy: Op
         .collect();
     let pages = filtered.len().div_ceil(PAGE_SIZE).max(1);
     let page = page.min(pages - 1);
+    if let Some(detail) = app.detail.as_mut()
+        && detail.mods_page != page
+    {
+        detail.mods_page = page;
+    }
     let page_items: Vec<&ModItem> = filtered
         .iter()
         .skip(page * PAGE_SIZE)
@@ -729,6 +739,9 @@ fn draw_report(ui: &mut Ui, app: &mut App, report: &Report, area: Rect, busy: Op
             if let Some(detail) = app.detail.as_mut() {
                 detail.mods_page = page;
             }
+            // Nouvelle page : le défilement repart du haut.
+            app.scroll_detail = 0.0;
+            app.cancel_scroll_id("detail.mods");
         }
         None => {}
     }

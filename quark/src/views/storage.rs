@@ -240,7 +240,7 @@ fn draw_storage_overview_body(ui: &mut Ui, app: &App, x: f32, ry: &mut f32, w: f
     ) {
         threshold_delta = Some(1);
     }
-    let value = format!("{gb} Go");
+    let value = tf("storage.thresholdValue", &[("gb", &gb.to_string())]);
     ui.text_right(value_rect, 0.0, &value, 13.0, Weight::Medium, theme.text);
     *ry += 46.0;
     let hint = if storage_has_btrfs(app) {
@@ -380,7 +380,8 @@ fn draw_storage_maintenance_body(
                         Weight::Mono,
                         theme.text_dim,
                     );
-                    let meta = format!("{} · {} j", entry.human, entry.age_days);
+                    let age = tf("storage.ageDays", &[("n", &entry.age_days.to_string())]);
+                    let meta = format!("{} · {}", entry.human, age);
                     ui.text_right(
                         Rect::new(meta_x, row.y, meta_w, row.h),
                         0.0,
@@ -669,6 +670,7 @@ fn card_disk_duplicates(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f
         rescan = true;
     }
     let mut merge: Option<(usize, String)> = None;
+    let mut selected_choice: Option<(usize, String)> = None;
     match &app.duplicates {
         None => {
             ui.text(
@@ -691,7 +693,8 @@ fn card_disk_duplicates(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f
             );
         }
         Some(groups) => {
-            let groups = groups.clone();
+            // Emprunte les groupes sans les cloner ; le choix cliqué est
+            // appliqué après la boucle pour ne pas emprunter `app` deux fois.
             for (index, group) in groups.iter().enumerate() {
                 let chosen = app
                     .duplicate_choice
@@ -725,7 +728,7 @@ fn card_disk_duplicates(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f
                     let row = Rect::new(x + CPX, ry, inner_w(w), 26.0);
                     let selected = chosen == game.id;
                     if ui.click_region(&format!("settings.dup.keep.{index}.{}", game.id), row) {
-                        app.duplicate_choice.insert(index, game.id.clone());
+                        selected_choice = Some((index, game.id.clone()));
                     }
                     ui.canvas.fill_circle(
                         row.x + 10.0,
@@ -765,6 +768,9 @@ fn card_disk_duplicates(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f
                 ry += 10.0;
             }
         }
+    }
+    if let Some((index, id)) = selected_choice {
+        app.duplicate_choice.insert(index, id);
     }
     if rescan {
         app.scan_duplicates();

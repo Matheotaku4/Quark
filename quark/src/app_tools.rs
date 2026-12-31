@@ -690,9 +690,6 @@ impl App {
         let Some(Modal::Add(form)) = self.modal.take() else {
             return;
         };
-        let Some(Modal::Add(form)) = Some(Modal::Add(form)) else {
-            return;
-        };
         let title = form.name.trim().to_string();
         let title = if title.is_empty() {
             Path::new(path)
@@ -815,11 +812,7 @@ impl App {
             }
             MaintenanceEvent::OrphansQuick(_result) => {}
             MaintenanceEvent::CacheCleared { game_id, result } => {
-                if let Some(detail) = self.detail.as_mut()
-                    && detail.game_id == game_id
-                {
-                    detail.verifying = false;
-                }
+                let _ = game_id;
                 match result {
                     Ok(bytes) => self.toast(
                         tf(

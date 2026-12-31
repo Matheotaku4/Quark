@@ -209,9 +209,10 @@ fn card_def(tab: SettingsTab, id: &str) -> (&'static str, &'static str) {
             "settings.screenshotsTitle",
             "capture screenshot raccourci touche",
         ),
-        (SettingsTab::InGame, "notifications") => {
-            ("Notifications", "notifications notifier notification")
-        }
+        (SettingsTab::InGame, "notifications") => (
+            "settings.notificationsCard",
+            "notifications notifier notification",
+        ),
         (SettingsTab::InGame, "cloud") => (
             "settings.cloudCard",
             "sauvegarde cloud session synchronisation",
@@ -1617,7 +1618,6 @@ fn card_general_css(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 {
     card_bg(ui, x, y, w, h);
     let mut ry = card_header(ui, x, y, w, tr("settings.cssTitle"), tr("settings.cssHint"));
     let mut value = app.library.settings.custom_css.clone();
-    let before = value.clone();
     let response = ui.field_styled(
         "settings.customCss",
         Rect::new(x + CPX, ry, inner_w(w), 130.0),
@@ -1636,7 +1636,7 @@ fn card_general_css(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 {
         }
         value.truncate(end);
     }
-    if response.changed && value != before {
+    if response.changed && value != app.library.settings.custom_css {
         app.library.settings.custom_css = value.clone();
         app.mark_dirty();
     }
@@ -2110,7 +2110,7 @@ fn ingame_notify_h(ui: &Ui, w: f32) -> f32 {
 fn card_notifications(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 {
     let h = ingame_notify_h(ui, w);
     card_bg(ui, x, y, w, h);
-    let mut ry = card_header(ui, x, y, w, "Notifications", "");
+    let mut ry = card_header(ui, x, y, w, tr("settings.notificationsCard"), "");
     let mut session = app.library.settings.notify_session_done;
     let (rh, changed) = row_toggle(
         ui,
@@ -2264,9 +2264,7 @@ fn defaults_main_h(ui: &Ui, w: f32) -> f32 {
 }
 
 fn card_defaults_main(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 {
-    if app.lib_runtimes.is_empty() {
-        app.lib_runtimes = quark::proton::detect_runtimes();
-    }
+    app.ensure_runtimes();
     let runtimes = app.lib_runtimes.clone();
     let h = defaults_main_h(ui, w);
     card_bg(ui, x, y, w, h);
@@ -3060,9 +3058,7 @@ fn defaults_runtimes_h(ui: &Ui, w: f32, names: &[String]) -> f32 {
 }
 
 fn card_runtimes(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 {
-    if app.lib_runtimes.is_empty() {
-        app.lib_runtimes = quark::proton::detect_runtimes();
-    }
+    app.ensure_runtimes();
     let names: Vec<String> = app
         .lib_runtimes
         .iter()
@@ -3102,14 +3098,13 @@ fn card_runtimes(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 {
         ButtonStyle::Secondary,
     ) {
         app.lib_runtimes = quark::proton::detect_runtimes();
+        app.runtimes_loaded = true;
     }
     h
 }
 
 fn tab_defaults(ui: &mut Ui, app: &mut App, area: Rect) {
-    if app.lib_runtimes.is_empty() {
-        app.lib_runtimes = quark::proton::detect_runtimes();
-    }
+    app.ensure_runtimes();
     let runtimes_names: Vec<String> = app
         .lib_runtimes
         .iter()
@@ -4223,13 +4218,18 @@ fn creds_card_h(ui: &Ui, w: f32) -> f32 {
     header_h(ui, w, tr("pv.testCredsHint")) + 28.0 + 10.0 + SMALL_BTN_H + CPB
 }
 
-fn card_stores_creds(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 {
+fn card_stores_creds(
+    ui: &mut Ui,
+    app: &mut App,
+    x: f32,
+    y: f32,
+    w: f32,
+    creds: &quark::providers::credentials::Credentials,
+) -> f32 {
     let theme = ui.theme.clone();
     let h = creds_card_h(ui, w);
     card_bg(ui, x, y, w, h);
     let mut ry = card_header(ui, x, y, w, tr("pv.testCreds"), tr("pv.testCredsHint"));
-    let creds =
-        quark::providers::credentials::load(&config::credentials_path()).unwrap_or_default();
     let key = creds.itch_api_key.clone().unwrap_or_default();
     let has_key = !key.trim().is_empty();
     let status = if app.provider_creds_testing {
@@ -4513,7 +4513,7 @@ fn tab_stores(ui: &mut Ui, app: &mut App, area: Rect) {
 
     // Vérification des identifiants itch.io.
     if show("creds") {
-        y += card_stores_creds(ui, app, x, y, w) + CARD_GAP;
+        y += card_stores_creds(ui, app, x, y, w, &creds) + CARD_GAP;
     }
 
     // Outils gérés.

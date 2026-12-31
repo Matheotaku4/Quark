@@ -77,6 +77,18 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="4.3.5" date="2026-12-31">
+      <url type="details">https://github.com/Matheotaku4/Quark/releases/tag/v4.3.5</url>
+      <description>
+        <p>Quark 4.3.5 is a project-wide review release: many bug fixes in the core, the native interface and the backend, with less work per frame.</p>
+        <ul>
+          <li>Network and data: IPv6 targets derived from IPv4 or reserved ranges are refused, HTTP reads are bounded, stale Steam manifests are no longer counted as installed and achievement definitions are capped at 4 MiB.</li>
+          <li>Wayland, rendering and media: selection offers are destroyed cleanly, AVX2 gradients start at their origin, clipped glyphs and scroll radii are fixed, image downloads are streamed with a cap and GStreamer libraries are closed safely.</li>
+          <li>Interface: the file picker scrolls with the wheel, byte sizes and prices follow the language, Proton runtimes are detected once, the game log shows a truncation notice, mod search and pages reset scrolling, Big Picture sorts once per frame and the failed download state is translated.</li>
+          <li>Documentation: test counts, theme import and export, architecture, optional dependencies and version checks are updated.</li>
+        </ul>
+      </description>
+    </release>
     <release version="4.3.4" date="2026-12-31">
       <url type="details">https://github.com/Matheotaku4/Quark/releases/tag/v4.3.4</url>
       <description>

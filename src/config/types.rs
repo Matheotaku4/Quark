@@ -117,7 +117,7 @@ impl EnvVar {
     pub fn parse(line: &str) -> Option<Self> {
         let (name, value) = line.split_once('=')?;
         let name = name.trim();
-        if name.is_empty() || name.contains(char::is_whitespace) {
+        if !valid_env_name(name) {
             return None;
         }
         Some(Self {
@@ -128,9 +128,17 @@ impl EnvVar {
 
     /// Nom utilisable par `Command::env` (sinon la variable est ignorée).
     pub fn is_valid(&self) -> bool {
-        let name = self.name.trim();
-        !name.is_empty() && !name.contains(char::is_whitespace)
+        valid_env_name(self.name.trim())
     }
+}
+
+/// Un nom de variable ne doit contenir ni blanc, ni `=`, ni octet NUL :
+/// `Command::spawn` refuse ensuite le lancement entier avec « nul byte found».
+fn valid_env_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.contains(char::is_whitespace)
+        && !name.contains('=')
+        && !name.contains('\0')
 }
 
 /// Variable Wine qui porte les overrides de DLL d'un jeu.

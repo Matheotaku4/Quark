@@ -23,6 +23,9 @@ use std::path::{Path, PathBuf};
 const ICON_MAX_BYTES: u64 = 8 * 1024 * 1024;
 /// Un fichier d'état ne contient que des booléens et des compteurs.
 const STATE_MAX_BYTES: u64 = 2 * 1024 * 1024;
+/// Un fichier de définition (`achievements.ini`/`.json`) reste petit ; le
+/// plafond protège d'un fichier arbitraire placé dans le dossier du jeu.
+const DEFINITION_MAX_BYTES: u64 = 4 * 1024 * 1024;
 /// Fichiers de définition acceptés, du format documenté aux paquets Goldberg.
 const CANDIDATES: &[&str] = &[
     "achievements/achievements.ini",
@@ -93,6 +96,11 @@ pub fn load(game: &Game) -> Result<Option<AchievementInfo>, String> {
     let Some(path) = find_file(game) else {
         return Ok(None);
     };
+    let metadata = std::fs::metadata(&path)
+        .map_err(|error| format!("Fichier de succès illisible : {error}"))?;
+    if metadata.len() > DEFINITION_MAX_BYTES {
+        return Err("Fichier de succès trop volumineux".to_string());
+    }
     let text = std::fs::read_to_string(&path)
         .map_err(|error| format!("Fichier de succès illisible : {error}"))?;
     let folder = path

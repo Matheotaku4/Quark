@@ -216,24 +216,29 @@ pub fn take(game_id: &str) -> Result<Shot, String> {
 /// Bruit d'obturateur, comme Steam. Silencieux si le système n'a pas de
 /// lecteur ou de sonnerie installée : la capture reste le résultat attendu.
 pub fn play_shutter() {
-    let attempts: [(&str, &[&str]); 2] = [
-        ("canberra-gtk-play", &["-i", "camera-shutter"]),
-        (
-            "paplay",
-            &["/usr/share/sounds/freedesktop/stereo/camera-shutter.oga"],
-        ),
-    ];
-    for (program, args) in attempts {
-        if std::process::Command::new(program)
-            .args(args)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|status| status.success())
-        {
-            return;
+    // Le lecteur de son peut mettre plusieurs centaines de millisecondes à
+    // démarrer : il tourne dans son propre fil pour ne pas figer l'interface
+    // au moment de la capture.
+    std::thread::spawn(|| {
+        let attempts: [(&str, &[&str]); 2] = [
+            ("canberra-gtk-play", &["-i", "camera-shutter"]),
+            (
+                "paplay",
+                &["/usr/share/sounds/freedesktop/stereo/camera-shutter.oga"],
+            ),
+        ];
+        for (program, args) in attempts {
+            if std::process::Command::new(program)
+                .args(args)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|status| status.success())
+            {
+                return;
+            }
         }
-    }
+    });
 }
 
 pub fn capture(path: &Path) -> Result<(), String> {

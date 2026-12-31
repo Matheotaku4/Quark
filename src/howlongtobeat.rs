@@ -132,8 +132,7 @@ fn fetch_token(client: &reqwest::blocking::Client, path: &str) -> Result<Token, 
             response.status().as_u16()
         ));
     }
-    let raw: Value = response
-        .json()
+    let raw: Value = crate::net::json(response, crate::net::MAX_JSON, "jeton HowLongToBeat")
         .map_err(|err| format!("jeton HowLongToBeat illisible ({err})"))?;
     let value = raw
         .get("token")
@@ -205,8 +204,7 @@ fn search(
             response.status().as_u16()
         ));
     }
-    let raw: RawSearch = response
-        .json()
+    let raw: RawSearch = crate::net::json(response, crate::net::MAX_JSON, "réponse HowLongToBeat")
         .map_err(|err| format!("réponse HowLongToBeat illisible ({err})"))?;
     Ok(best_match(title, &raw.data))
 }

@@ -24,6 +24,24 @@ repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
 | **First launch** | **Home** |
 | ![Welcome guide](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/onboarding-en.png) | ![Quark home](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/home-en.png) |
 
+## What's new in 4.3.5
+
+- **Project-wide fixes.** Derived IPv6 targets are refused, HTTP reads are
+  bounded, stale Steam manifests no longer count as installed, achievement
+  definitions are capped at 4 MiB and environment names are validated.
+- **Wayland, rendering and media.** Pending selection offers are destroyed
+  cleanly, AVX2 gradients start at their origin, clipped glyphs and scroll
+  radii are fixed, image downloads are streamed with a cap, GStreamer
+  libraries are closed safely and the shutter sound no longer blocks.
+- **Interface.** The file picker scrolls with the wheel and a scrollbar,
+  storage units and prices follow the language, Proton runtimes are detected
+  once, the game log shows a truncation notice, mod search and pages reset
+  scrolling, Big Picture sorts once per frame and the failed download state is
+  translated.
+- **Documentation and distribution.** Test counts, theme import/export,
+  architecture, optional dependencies, README captures and version checks are
+  aligned.
+
 ## What's new in 4.3.4
 
 - **Steam anti-cheat runtimes detected.** Proton BattlEye Runtime and Proton
