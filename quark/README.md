@@ -191,7 +191,7 @@ The image cache is capped at 4 MiB decoded and 6 MiB rendered layers on a
   icon, evdev decoding, HLS quality selection, Wayland fractional scaling and
   physical sizes, clipboard MIME preference, X11/Wayland DnD URI lists and
   autostart migration. One network test of real HLS playback is `#[ignore]`.
-  The core crate keeps its own test suite (823 tests, including Crash Doctor
+  The core crate keeps its own test suite (824 tests, including Crash Doctor
   recipes, fixes and history, and storage scan, move, archive, compression and
   alerts).
 - **Dependencies**: low-level crates only (`wayland-client`, `wayland-protocols`,

@@ -217,10 +217,12 @@ fn owned_keys(api_key: &str, game_id: Option<u64>) -> Result<Vec<DownloadKey>, S
             .and_then(Value::as_array)
             .map(Vec::len)
             .unwrap_or(0);
+        // Une réponse sans liste `owned_keys` reste une erreur, pas une
+        // bibliothèque vide : on analyse la page avant de tester sa taille.
+        let keys = parse_owned_keys_value(&root)?;
         if raw_count == 0 {
             break;
         }
-        let keys = parse_owned_keys_value(&root)?;
         let short_page = raw_count < PAGE_SIZE as usize;
         let empty = keys.is_empty();
         all.extend(keys);
@@ -900,6 +902,18 @@ mod tests {
         assert_eq!(
             keys[0].cover_url.as_deref(),
             Some("https://img.itch.zone/premier.png")
+        );
+    }
+
+    #[test]
+    fn une_reponse_sans_liste_de_cles_est_illisible() {
+        assert_eq!(
+            parse_owned_keys("{}").unwrap_err(),
+            "bibliothèque itch.io illisible"
+        );
+        assert_eq!(
+            parse_owned_keys(r#"{"owned_keys": {}}"#).unwrap_err(),
+            "bibliothèque itch.io illisible"
         );
     }
 

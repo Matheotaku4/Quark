@@ -995,8 +995,10 @@ impl App {
             }
             ProviderEvent::OverlayInstalled { result } => {
                 self.overlay_busy = false;
-                self.provider_progress.remove("epic:eos-overlay");
-                self.provider_rates.remove("epic:eos-overlay");
+                self.provider_progress
+                    .remove(crate::extra_providers::OVERLAY_JOB_KEY);
+                self.provider_rates
+                    .remove(crate::extra_providers::OVERLAY_JOB_KEY);
                 match result {
                     Ok(status) => {
                         self.overlay_status = Some(status);

@@ -41,4 +41,5 @@ doc = false
 bench = false
 
 [dependencies.quark]
+package = "quark-core"
 path = ".."

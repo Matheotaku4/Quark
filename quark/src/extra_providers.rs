@@ -26,6 +26,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
 
+/// Clé de tâche de l'overlay Epic (progression et débit).
+pub(crate) const OVERLAY_JOB_KEY: &str = "epic:eos-overlay";
+
 // ---------------------------------------------------------------------------
 // Types publics échangés avec l'interface
 // ---------------------------------------------------------------------------
@@ -1090,7 +1093,7 @@ impl Jobs {
             return;
         }
         self.spawn(move |jobs| {
-            const JOB_KEY: &str = "epic:eos-overlay";
+            const JOB_KEY: &str = OVERLAY_JOB_KEY;
             const TITLE: &str = "Overlay Epic (EOS)";
             let key = ProviderGameKey {
                 provider: Provider::Epic,

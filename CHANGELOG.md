@@ -24,8 +24,9 @@ format de configuration ni de dépendance.
 - **itch.io, recommandations et outils** (`src/providers/itch.rs`,
   `src/reco.rs`, `src/providers/tools.rs`) : la pagination des clés détenues
   compte la taille brute de la page avant dédoublonnage et s'arrête sur une
-  page vide ; les jeux proches sont dédoublonnés sans tenir compte de la
-  casse et la fin de session résiste au débordement ; les fichiers temporaires
+  page vide, et une réponse sans liste `owned_keys` reste une erreur (test
+  ajouté) ; les jeux proches sont dédoublonnés sans tenir compte de la casse
+  et la fin de session résiste au débordement ; les fichiers temporaires
   utilisent un identifiant unique.
 - **Wayland et fenêtre masquée** (`quark/src/wayland.rs`, `window.rs`,
   `main.rs`) : les offres de sélection et de dépôt en attente sont détruites
@@ -47,20 +48,20 @@ format de configuration ni de dépendance.
   clonent plus leurs entrées, la fiche ne clone plus le journal et affiche
   l'avertissement de troncature, la fiche et les mods remettent le défilement
   à zéro au changement de page ou de recherche, la page des mods est bornée
-  et enregistrée, la visionneuse de captures en démo n'ouvre plus de requête
-  réseau, Big Picture trie une seule fois par image, la ligne de transfert de
+  et enregistrée, la visionneuse de captures ne s'ouvre pas en démo, Big
+  Picture trie une seule fois par image, la ligne de transfert de
   Mes jeux a sa hauteur et l'état « Échec » des téléchargements est traduit.
 - **Divers** : l'échec d'installation d'un fournisseur nettoie sa progression,
   la suppression d'un jeu de boutique nettoie les quatre tables et enregistre,
   l'effacement d'un dossier de sauvegarde réinitialise l'horodatage de
   synchronisation, le cache vidé ne masque plus la vérification des fichiers,
   les métadonnées fusionnées n'écrasent plus les identifiants existants, le
-  client HTTP est partagé, la recherche Steam utilise la langue et le pays de
-  l'interface et les messages du banc d'essai citent `microfill`.
+  client HTTP est partagé, la recherche Steam utilise la langue des métadonnées
+  et le pays de la boutique et les messages du banc d'essai citent `microfill`.
 
 ### Documentation et distribution
 
-- Documentation alignée : compteurs de tests (277 natifs, 1 ignoré ; 823
+- Documentation alignée : compteurs de tests (277 natifs, 1 ignoré ; 824
   cœurs, 5 ignorés), socket `~/.config/quark/quark.sock`, import/export des
   thèmes, feuille de route, captures du README, recette Flatpak épinglée sur
   le commit de contenu, onglet Mods, « Game defaults », modules de

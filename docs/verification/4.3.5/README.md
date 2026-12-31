@@ -70,14 +70,14 @@ publication ; la version à jour est celle de `main`.
   sélecteur de fichiers avec défilement (molette, barre, sélection visible)
   sans clone ; palette et modale Ajouter sans clones inutiles ; journal sans
   clone avec avis de troncature ; `DETAIL_SCROLL_IDS` complet ; visionneuse de
-  captures sans requête réseau en démo ; défilement des mods remis à zéro à la
+  captures non ouverte en démo ; défilement des mods remis à zéro à la
   recherche et au changement de page, page bornée et enregistrée ; `format_bytes`
   et prix alignés sur la langue ; mode compact de l'éditeur de thèmes à
   1024×680 ; hauteur de la ligne de transfert ; état « Échec » traduit ;
   `bp_pick` trie une seule fois par image.
 - **Backend** (`backend.rs`, `app_providers.rs`, `app_tools.rs`,
   `extra_metadata.rs`, `app.rs`, `bench.rs`) : client HTTP partagé
-  (`OnceLock`), recherche Steam avec langue et pays de l'interface, nettoyage
+  (`OnceLock`), recherche Steam avec langue des métadonnées et pays de la boutique, nettoyage
   de la progression et de la couche Epic, suppression d'un jeu de boutique sur
   les quatre tables avec sauvegarde, réinitialisation de `save_sync_ts`,
   vérification conservée après vidage du cache, fusion des identifiants sans
@@ -103,7 +103,7 @@ publication ; la version à jour est celle de `main`.
 | `cargo fmt --all --check` et `cargo fmt --manifest-path quark/Cargo.toml --all --check` | verts |
 | `cargo clippy --locked --all-targets -- -D warnings` (cœur) | vert |
 | `cargo clippy --manifest-path quark/Cargo.toml --locked --all-targets -- -D warnings` | vert |
-| `cargo test --locked` (cœur) | 823 passés, 5 ignorés, plus 2 `critical_flows` et 6 `gog_cloud_e2e` |
+| `cargo test --locked` (cœur) | 824 passés, 5 ignorés, plus 2 `critical_flows` et 6 `gog_cloud_e2e` |
 | `cargo test --manifest-path quark/Cargo.toml --locked` (natif) | 277 passés, 1 ignoré (HLS réseau réel) |
 | `./tools/check-version.sh` | `Version alignée : 4.3.5` (sommes AUR `SKIP` avant publication) |
 | Clés des six langues | 1 423 clés identiques, non vides, triées en ordre ASCII, JSON valide |
@@ -111,9 +111,32 @@ publication ; la version à jour est celle de `main`.
 
 ## Audit
 
-L'audit indépendant unique `freebuff-auditor` est déroulé après la publication ;
-ses points utiles et les corrections correspondantes sont reportés dans la
-version de cette fiche sur `main`.
+Un audit indépendant unique `freebuff-auditor` a été exécuté après la
+publication. Scores : SPEC 7/10, DESIGN 5/10, CORRECTNESS 5/10, QUALITY 6/10.
+Points corrigés ensuite sur `main` (le tag `v4.3.5` reste inchangé) :
+
+- **Workflow Fuzz** (`fuzz/Cargo.toml`) : la dépendance `quark` n'avait pas
+  `package = "quark-core"` ; les quatre cibles ne compilaient plus depuis le
+  renommage du coffre. Elle déclare maintenant `package = "quark-core"` ;
+  `cargo check --manifest-path fuzz/Cargo.toml --bins` est vert.
+- **itch.io** (`src/providers/itch.rs`) : une réponse sans tableau `owned_keys`
+  sortait de la boucle avant l'analyse et renvoyait une bibliothèque vide. La
+  page est maintenant analysée avant le test de taille ; test
+  `une_reponse_sans_liste_de_cles_est_illisible` ajouté (824 tests du cœur).
+- **Formulations** : « langue et pays de l'interface » remplacé par « langue
+  des métadonnées et pays de la boutique » (CHANGELOG, notes de version,
+  fiche) ; « visionneuse en démo sans requête réseau » remplacé par
+  « visionneuse non ouverte en démo » ; `flatpak/README.md` distingue le
+  commit des captures (`e09b9c1`) du commit de contenu épinglé du manifeste.
+- **Nettoyage** : liaison morte `let _ = game_id;` retirée dans
+  `app_tools.rs` ; la clé `epic:eos-overlay` est définie une seule fois
+  (`extra_providers::OVERLAY_JOB_KEY`).
+
+Points non retenus ou limites acceptées : le découpage des gros fichiers
+(`app.rs`, `views/settings.rs`, `detail.rs`, `modals.rs`) et le cache du tri
+Big Picture sont des refactorings trop larges pour une version de correction ;
+`bp_recent` reste réservé aux tests ; les sessions X11/Wayland réelles ne sont
+pas disponibles dans le conteneur.
 
 ## Publication
 
@@ -126,8 +149,8 @@ version de cette fiche sur `main`.
   job `test` de 15:37:40Z à 15:43:29Z, job `build` de 15:43:35Z à 15:51:15Z.
   Release publiée le 2026-12-31T15:51:05Z :
   https://github.com/Matheotaku4/Quark/releases/tag/v4.3.5 (non brouillon,
-  pas une pré-release, 12 assets, corps identique à `docs/release-notes.md` à
-  deux sauts de ligne finaux près).
+  pas une pré-release, 12 assets ; corps aligné sur `docs/release-notes.md`
+  après la reformulation issue de l'audit).
 - Workflows relancés sur le tag, tous verts : Rust `52992054841`, flatpak
   `52992054789`, perf `52992054737`.
 - `sha256sum -c` sur les fichiers téléchargés : 4/4 OK (archive, `.deb`,

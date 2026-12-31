@@ -811,8 +811,7 @@ impl App {
                 self.maintenance = Some(result);
             }
             MaintenanceEvent::OrphansQuick(_result) => {}
-            MaintenanceEvent::CacheCleared { game_id, result } => {
-                let _ = game_id;
+            MaintenanceEvent::CacheCleared { result, .. } => {
                 match result {
                     Ok(bytes) => self.toast(
                         tf(

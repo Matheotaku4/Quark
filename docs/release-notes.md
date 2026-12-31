@@ -45,15 +45,15 @@ format, data locations and dependencies are unchanged.
 - **Settings and detail page**: Proton runtimes are detected once (the redo
   button still refreshes them); custom CSS no longer clones the field; the
   game log is no longer cloned and shows its truncation notice; the aside
-  scroll state and all detail scroll identifiers are tracked; the demo
-  screenshot viewer makes no network request.
+  scroll state and all detail scroll identifiers are tracked; the screenshot
+  viewer does not open in demo mode.
 - **Mods and My games**: mod search and page changes reset scrolling, the
   current page is clamped and saved, the transfer row has its own height and
   the failed download state is translated.
 - **Big Picture**: the hero and recent tiles are picked with a single sort per
   frame.
 - **Backend**: shared HTTP client, Steam store search using the interface
-  language and country, provider install progress cleaned on completion,
+  metadata language and store country, provider install progress cleaned on completion,
   removing a store game clears its four tables and saves, clearing a save
   folder resets its sync timestamp, merged metadata keeps existing identifiers
   and clearing the cache keeps the verification state.

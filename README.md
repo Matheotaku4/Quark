@@ -289,7 +289,7 @@ pixel conversion is reported separately):
   flatpak-builder and linted), `perf.yml` (native performance budget),
   `fuzz.yml` (scheduled parsers fuzzing) and `release.yml` (tar.gz, .deb,
   AppImage, Flatpak bundle, minisign signatures).
-- **Tests**: 277 native tests (1 ignored) and the core test suite (823 tests,
+- **Tests**: 277 native tests (1 ignored) and the core test suite (824 tests,
   5 ignored, plus the critical flow and GOG cloud suites) pass; see
   [`quark/README.md`](quark/README.md) for the covered areas.
 - **Unsafe code**: event loop, runtime XKB FFI, shared-memory buffers, evdev
