@@ -735,9 +735,19 @@ impl GogAdapter {
     /// Bibliothèque possédée, lue via l'API publique de GOG avec les jetons
     /// écrits par gogdl (qui ne sait pas lister une bibliothèque).
     pub fn sync_library(&self, fetched_at: i64) -> Result<Vec<super::model::ProviderGame>, String> {
+        self.sync_library_report(fetched_at).map(|sync| sync.games)
+    }
+
+    /// Comme [`Self::sync_library`], avec l'information de complétude : une
+    /// lecture coupée par un plafond de pages ne doit pas faire supprimer de
+    /// fiches.
+    pub fn sync_library_report(&self, fetched_at: i64) -> Result<GogSync, String> {
         let tokens = super::gog_library::usable_tokens(&self.auth_config, crate::config::now_ts())?;
-        let owned = super::gog_library::library(&tokens.access_token)?;
-        Ok(super::gog_library::to_games(&owned, fetched_at))
+        let sync = super::gog_library::library_report(&tokens.access_token)?;
+        Ok(GogSync {
+            games: super::gog_library::to_games(&sync.games, fetched_at),
+            complete: sync.complete,
+        })
     }
 
     pub fn login_args(code: &str) -> Vec<String> {
@@ -1645,7 +1655,31 @@ fn gog_title_key(title: &str) -> String {
         .collect()
 }
 
+/// Résultat d'une synchronisation de bibliothèque GOG, avec sa complétude.
+#[derive(Debug, Clone)]
+pub struct GogSync {
+    pub games: Vec<ProviderGame>,
+    /// Vrai seulement si toutes les pages de la bibliothèque ont été lues ;
+    /// faux si un plafond de pages a coupé la lecture.
+    pub complete: bool,
+}
+
+/// Fusionne la bibliothèque GOG rafraîchie sans perdre l'état local. La liste
+/// rafraîchie fait foi (les fiches absentes sont retirées).
 pub fn merge_gog(existing: &[ProviderGame], refreshed: &[ProviderGame]) -> Vec<ProviderGame> {
+    merge_gog_sync(existing, refreshed, true)
+}
+
+/// Fusionne une synchronisation GOG. `complete` faux signifie que la lecture
+/// de la bibliothèque a été coupée (plafond de pages) : les fiches déjà
+/// connues mais absentes de la réponse sont alors conservées telles quelles
+/// au lieu d'être supprimées. Une synchro complète fait foi et retire les
+/// fiches absentes.
+pub fn merge_gog_sync(
+    existing: &[ProviderGame],
+    refreshed: &[ProviderGame],
+    complete: bool,
+) -> Vec<ProviderGame> {
     let mut merged: Vec<ProviderGame> = existing
         .iter()
         .filter(|game| game.key.provider != Provider::Gog)
@@ -1710,6 +1744,23 @@ pub fn merge_gog(existing: &[ProviderGame], refreshed: &[ProviderGame]) -> Vec<P
         }
         merged.push(game);
     }
+    if !complete {
+        // Synchro tronquée : les fiches absentes de la réponse restent.
+        for previous in existing
+            .iter()
+            .filter(|game| game.key.provider == Provider::Gog)
+        {
+            let previous_title = gog_title_key(&previous.title);
+            let represented = refreshed.iter().any(|incoming| {
+                incoming.key == previous.key
+                    || (!previous_title.is_empty()
+                        && gog_title_key(&incoming.title) == previous_title)
+            });
+            if !represented && !merged.iter().any(|game| game.key == previous.key) {
+                merged.push(previous.clone());
+            }
+        }
+    }
     merged
 }
 
@@ -1733,6 +1784,51 @@ mod tests {
         let merged = merge_gog(&[existing], &[refreshed]);
         assert_eq!(merged.len(), 1);
         assert_eq!(merged[0].install_state, InstallState::Installing);
+    }
+
+    #[test]
+    fn une_synchro_gog_tronquee_conserve_les_fiches_absentes() {
+        let kept = ProviderGame {
+            key: crate::providers::ProviderGameKey {
+                provider: Provider::Gog,
+                product_id: "123".into(),
+            },
+            title: "Jeu GOG".into(),
+            install_state: InstallState::Installed,
+            last_synced: Some(10),
+            ..Default::default()
+        };
+        let absent = ProviderGame {
+            key: crate::providers::ProviderGameKey {
+                provider: Provider::Gog,
+                product_id: "456".into(),
+            },
+            title: "Autre jeu GOG".into(),
+            last_synced: Some(10),
+            ..Default::default()
+        };
+        let refreshed = vec![ProviderGame {
+            last_synced: Some(20),
+            install_state: InstallState::NotInstalled,
+            ..kept.clone()
+        }];
+        let complete = merge_gog_sync(&[kept.clone(), absent.clone()], &refreshed, true);
+        assert!(
+            !complete.iter().any(|game| game.key == absent.key),
+            "une synchro complète retire la fiche absente"
+        );
+        let partial = merge_gog_sync(&[kept.clone(), absent.clone()], &refreshed, false);
+        let missing = partial
+            .iter()
+            .find(|game| game.key == absent.key)
+            .expect("une synchro tronquée garde la fiche absente");
+        assert_eq!(missing.last_synced, Some(10));
+        assert_eq!(missing.title, "Autre jeu GOG");
+        let merged_kept = partial
+            .iter()
+            .find(|game| game.key == kept.key)
+            .expect("fiche rafraîchie");
+        assert_eq!(merged_kept.last_synced, Some(20));
     }
 
     #[test]

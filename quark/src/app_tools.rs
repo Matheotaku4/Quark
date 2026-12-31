@@ -3,8 +3,8 @@
 
 use crate::app::{
     App, ConfirmAction, ConfirmState, ExportKind, ExportPathState, InstallerState, Modal,
-    PickPurpose, PickTarget, ProfileImportState, ProtonModalState, ScanState, SiteSearchState,
-    WINETRICKS_VERBS,
+    PickPurpose, PickTarget, PrefixJobKind, ProfileImportState, ProtonModalState, ScanState,
+    SiteSearchState, WINETRICKS_VERBS,
 };
 use crate::extra_catalog::{self, CatalogEvent, RecompPhase, SiteHit};
 use crate::extra_maintenance::{self, MaintenanceEvent};
@@ -36,8 +36,10 @@ impl App {
         self.winetricks_status = None;
         self.winetricks_status_loading = true;
         self.jobs.winetricks_status();
+        let winetricks_busy = self.winetricks_job_for(&game_id);
         self.modal = Some(Modal::Proton(Box::new(ProtonModalState {
             game_id,
+            winetricks_busy,
             ..Default::default()
         })));
     }
@@ -77,13 +79,49 @@ impl App {
             self.toast(tr("wt.noGame"), true);
             return;
         };
+        if self.running.contains_key(&game_id) || self.launching.contains(&game_id) {
+            self.toast(tr("crash.closeGame"), true);
+            return;
+        }
+        // Même garde que Crash Doctor : un job sur le préfixe de ce jeu bloque
+        // Winetricks, et réciproquement.
+        if self.game_job_busy(&game_id) {
+            self.toast(tr("common.gameBusy").to_string(), true);
+            return;
+        }
+        if self.demo {
+            self.toast(tr("toast.demoDisabled"), true);
+            return;
+        }
+        if let Err(error) = extra_maintenance::validate_manual_winetricks_prefix(
+            &game,
+            &self.library,
+            &self.library.settings,
+        ) {
+            self.toast(format!("{} : {error}", tr("toast.error")), true);
+            return;
+        }
+        let Some(token) = self.start_prefix_job(
+            &game_id,
+            PrefixJobKind::Winetricks,
+            "winetricks".to_string(),
+        ) else {
+            self.toast(tr("common.gameBusy").to_string(), true);
+            return;
+        };
         if let Some(Modal::Proton(state)) = self.modal.as_mut() {
             state.winetricks_busy = true;
             state.winetricks_out = None;
             state.log_scroll = 0.0;
         }
-        self.jobs
-            .winetricks_run(game_id, game, self.library.settings.clone(), verbs);
+        self.jobs.winetricks_run(
+            game_id,
+            game,
+            self.library.settings.clone(),
+            verbs,
+            self.library.clone(),
+            token,
+        );
     }
 
     pub fn ensure_maintenance(&mut self) {
@@ -95,6 +133,12 @@ impl App {
     }
 
     pub fn remove_orphan_prefix(&mut self, path: &str) {
+        // Suppression globale d'un préfixe : aucun job de préfixe ne doit
+        // tourner pendant ce temps, même sur un autre jeu.
+        if self.prefix_jobs_running() {
+            self.toast(tr("common.gameBusy").to_string(), true);
+            return;
+        }
         if self.demo {
             self.toast(tr("toast.demoDisabled"), false);
             return;
@@ -108,6 +152,15 @@ impl App {
         let Some(game) = self.library.get(game_id).cloned() else {
             return;
         };
+        if self.running.contains_key(game_id) || self.launching.contains(game_id) {
+            self.toast(tr("detail.playingNow"), true);
+            return;
+        }
+        // Le cache de shaders vit dans le préfixe : un job en cours l'utilise.
+        if self.game_job_busy(game_id) {
+            self.toast(tr("common.gameBusy").to_string(), true);
+            return;
+        }
         if self.demo {
             self.toast(tr("toast.demoDisabled"), false);
             return;
@@ -140,6 +193,10 @@ impl App {
         let Some(keep) = group.games.iter().find(|game| game.id == keep_id) else {
             return;
         };
+        if self.game_job_busy(keep_id) || self.game_job_busy(&remove.id) {
+            self.toast(tr("common.gameBusy").to_string(), true);
+            return;
+        }
         self.request_confirm(ConfirmState {
             title: tr("maint.merge").to_string(),
             body: tf(
@@ -156,6 +213,10 @@ impl App {
     }
 
     pub fn merge_duplicates(&mut self, keep: &str, remove: &str) {
+        if self.game_job_busy(keep) || self.game_job_busy(remove) {
+            self.toast(tr("common.gameBusy").to_string(), true);
+            return;
+        }
         match extra_maintenance::merge_into_library(&mut self.library, keep, remove) {
             Ok(()) => {
                 if self
@@ -897,20 +958,23 @@ impl App {
                 self.winetricks_status_loading = false;
                 self.winetricks_status = Some(status);
             }
-            MaintenanceEvent::WinetricksRun { game_id: _, result } => {
-                let mut modal_result = None;
+            MaintenanceEvent::WinetricksRun {
+                game_id,
+                job,
+                result,
+            } => {
+                if !self.finish_prefix_job(&game_id, job) {
+                    return;
+                }
                 if let Some(Modal::Proton(state)) = self.modal.as_mut()
-                    && state.winetricks_busy
+                    && state.game_id == game_id
                 {
                     state.winetricks_busy = false;
                     state.winetricks_out = Some(result.clone());
-                    modal_result = Some(result);
                 }
-                if let Some(result) = modal_result {
-                    match result {
-                        Ok(_) => self.toast(tr("wt.done"), false),
-                        Err(error) => self.toast(format!("{} : {error}", tr("toast.error")), true),
-                    }
+                match result {
+                    Ok(_) => self.toast(tr("wt.done"), false),
+                    Err(error) => self.toast(format!("{} : {error}", tr("toast.error")), true),
                 }
             }
             MaintenanceEvent::DoctorSaved { path, result } => match result {
@@ -1060,6 +1124,18 @@ impl App {
                         self.mark_dirty();
                         self.save_background();
                         self.toast(tf("storage.done.move", &[("name", &report.name)]), false);
+                        if let Some(leftover) = &report.leftover {
+                            self.toast(
+                                tf(
+                                    "storage.moveLeftover",
+                                    &[
+                                        ("name", &report.name),
+                                        ("path", &leftover.display().to_string()),
+                                    ],
+                                ),
+                                true,
+                            );
+                        }
                     }
                     Err(error) => {
                         self.toast(format!("{} : {error}", tr("toast.error")), true);
@@ -1178,8 +1254,15 @@ impl App {
                 }
                 self.rescan_disk();
             }
-            MaintenanceEvent::CrashFixDone { game_id, result } => {
-                self.crash_state.busy = None;
+            MaintenanceEvent::CrashFixDone {
+                game_id,
+                job,
+                result,
+            } => {
+                // Seul l'événement du job en cours libère le verrou de ce jeu.
+                if !self.finish_prefix_job(&game_id, job) {
+                    return;
+                }
                 match result {
                     Ok((updated, record)) => {
                         quark::crash::merge_fix_result(
@@ -1199,13 +1282,21 @@ impl App {
                         self.toast(tf("crash.fixedNow", &[("fix", &label)]), false);
                     }
                     Err(error) => {
-                        self.crash_state.error = Some(error.clone());
+                        if self.crash_state.game_id.as_deref() == Some(game_id.as_str()) {
+                            self.crash_state.error = Some(error.clone());
+                        }
                         self.toast(format!("{} : {error}", tr("toast.error")), true);
                     }
                 }
             }
-            MaintenanceEvent::CrashUndoDone { game_id, result } => {
-                self.crash_state.busy = None;
+            MaintenanceEvent::CrashUndoDone {
+                game_id,
+                job,
+                result,
+            } => {
+                if !self.finish_prefix_job(&game_id, job) {
+                    return;
+                }
                 match result {
                     Ok((updated, record)) => {
                         quark::crash::merge_fix_result(
@@ -1225,7 +1316,9 @@ impl App {
                         self.toast(tf("crash.undoneNow", &[("fix", &label)]), false);
                     }
                     Err(error) => {
-                        self.crash_state.error = Some(error.clone());
+                        if self.crash_state.game_id.as_deref() == Some(game_id.as_str()) {
+                            self.crash_state.error = Some(error.clone());
+                        }
                         self.toast(format!("{} : {error}", tr("toast.error")), true);
                     }
                 }

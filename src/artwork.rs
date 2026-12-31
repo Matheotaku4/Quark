@@ -25,6 +25,12 @@ pub fn http() -> Result<Client, String> {
     crate::net::public_client(Duration::from_secs(25), &user_agent())
 }
 
+/// Client des téléchargements d'images : sans délai total, distinct des
+/// appels API bornés à 25 s.
+pub fn download_http() -> Result<Client, String> {
+    crate::net::download_client(&user_agent())
+}
+
 /// Dimensions d'une image PNG ou JPEG, lues dans l'en-tête (aucun décodage).
 /// Sert à refuser un artwork qui n'a pas la forme attendue.
 pub fn image_size(bytes: &[u8]) -> Option<(u32, u32)> {
@@ -1213,7 +1219,7 @@ fn sgdb_assets(
 
 /// Télécharge le meilleur artwork disponible pour chaque type.
 /// Renvoie les artworks obtenus + les avertissements (types non trouvés).
-pub fn apply_plan(client: &Client, dir: &Path, plan: &AssetPlan) -> (Artwork, Vec<String>) {
+pub fn apply_plan(_client: &Client, dir: &Path, plan: &AssetPlan) -> (Artwork, Vec<String>) {
     let mut artwork = Artwork::default();
     let mut warnings = plan.warnings.clone();
 
@@ -1230,7 +1236,7 @@ pub fn apply_plan(client: &Client, dir: &Path, plan: &AssetPlan) -> (Artwork, Ve
         let mut last_error = String::new();
         let mut done = false;
         for url in candidates {
-            let (bytes, ext) = match download_image(client, url) {
+            let (bytes, ext) = match download_image(url) {
                 Ok(value) => value,
                 Err(err) => {
                     last_error = err;
@@ -1276,16 +1282,17 @@ pub fn fetch(
 
 /// Télécharge une URL candidate et l'enregistre comme artwork du jeu.
 pub fn download_asset(
-    client: &Client,
+    _client: &Client,
     game_id: &str,
     kind: AssetKind,
     url: &str,
 ) -> Result<std::path::PathBuf, String> {
-    let (bytes, ext) = download_image(client, url)?;
+    let (bytes, ext) = download_image(url)?;
     save_image(&artwork_root().join(game_id), kind, &bytes, ext)
 }
 
-fn download_image(client: &Client, url: &str) -> Result<(Vec<u8>, &'static str), String> {
+fn download_image(url: &str) -> Result<(Vec<u8>, &'static str), String> {
+    let client = download_http()?;
     let resp = client.get(url).send().map_err(|e| e.to_string())?;
     if !resp.status().is_success() {
         return Err(format!("HTTP {}", resp.status().as_u16()));

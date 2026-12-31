@@ -11,11 +11,12 @@
 use crate::gfx::{Canvas, Color, Rect};
 use crate::text::{TextEngine, Weight};
 use std::collections::{HashMap, HashSet};
+use std::fs::File;
+use std::io::Read;
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 use tiny_skia::Pixmap;
@@ -79,6 +80,15 @@ fn max_image_dimension() -> u32 {
 }
 
 const MAX_REMOTE_BYTES: usize = 12 * 1024 * 1024;
+/// Taille maximale d'une image locale lue depuis le disque (64 Mio) : une
+/// jaquette ou un logo n'atteint jamais cette taille, et un fichier de
+/// plusieurs Gio est refusé sur `metadata` sans être lu.
+const MAX_LOCAL_BYTES: u64 = 64 * 1024 * 1024;
+/// Budget mémoire global de décodage : octets estimés des images en cours de
+/// décodage (RGBA décodé, copie de travail et tampon d'entrée). Au-delà, les
+/// fils de décodage attendent la fin d'un autre décodage : quatre grosses
+/// jaquettes ne s'allouent pas en même temps.
+const DECODE_BUDGET_BYTES: usize = 192 * 1024 * 1024;
 /// Budget mémoire des images décodées en entier (logos, aperçus).
 const BASE_DECODED_BYTES: usize = 4 * 1024 * 1024;
 fn max_decoded_bytes() -> usize {
@@ -124,6 +134,102 @@ const MAX_PROTECTED_LAYERS: usize = 1024;
 /// Compteurs de décodage (diagnostic `QUARK_FRAME_STATS=1` et tests de cache).
 static DECODE_COUNT: AtomicU64 = AtomicU64::new(0);
 static DECODE_NANOS: AtomicU64 = AtomicU64::new(0);
+
+/// Budget mémoire partagé par tous les décodages d'images.
+struct DecodeBudget {
+    used: Mutex<usize>,
+    ready: Condvar,
+    limit: usize,
+}
+
+impl DecodeBudget {
+    fn new(limit: usize) -> Arc<Self> {
+        Arc::new(Self {
+            used: Mutex::new(0),
+            ready: Condvar::new(),
+            limit,
+        })
+    }
+
+    /// Réserve `bytes` octets, en attendant qu'une place se libère. Une image
+    /// dont l'estimation dépasse tout le budget est autorisée seule : elle
+    /// attend que les autres décodages finissent, puis passe sans partager.
+    fn acquire(self: &Arc<Self>, bytes: usize) -> DecodePermit {
+        let mut used = self.used.lock().unwrap_or_else(|error| error.into_inner());
+        while *used > 0 && used.saturating_add(bytes) > self.limit {
+            used = self
+                .ready
+                .wait(used)
+                .unwrap_or_else(|error| error.into_inner());
+        }
+        *used = used.saturating_add(bytes);
+        DecodePermit {
+            budget: Arc::clone(self),
+            bytes,
+        }
+    }
+
+    #[cfg(test)]
+    fn used(&self) -> usize {
+        *self.used.lock().unwrap_or_else(|error| error.into_inner())
+    }
+}
+
+/// Réservation rendue au `Drop`, y compris quand le décodage échoue.
+struct DecodePermit {
+    budget: Arc<DecodeBudget>,
+    bytes: usize,
+}
+
+impl Drop for DecodePermit {
+    fn drop(&mut self) {
+        let mut used = self
+            .budget
+            .used
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        *used = used.saturating_sub(self.bytes);
+        self.budget.ready.notify_all();
+    }
+}
+
+fn decode_budget() -> &'static Arc<DecodeBudget> {
+    static BUDGET: OnceLock<Arc<DecodeBudget>> = OnceLock::new();
+    BUDGET.get_or_init(|| DecodeBudget::new(DECODE_BUDGET_BYTES))
+}
+
+/// Estimation mémoire d'un décodage : image RGBA (4 octets par pixel), copie
+/// de travail (4 octets par pixel) et tampon d'entrée compté deux fois.
+fn decode_weight(width: u32, height: u32, input_len: usize) -> usize {
+    let pixels = (width as usize).saturating_mul(height as usize);
+    pixels
+        .saturating_mul(8)
+        .max(input_len.saturating_mul(2))
+        .max(1)
+}
+
+/// Lit un fichier image en refusant plus de `max` octets. La taille est
+/// contrôlée sur `metadata` avant toute lecture (un fichier de plusieurs Gio
+/// est refusé sans être lu), puis la lecture reste bornée par `take` au cas
+/// où le fichier grandirait entre-temps.
+fn read_bounded(path: &std::path::Path, max: u64) -> Result<Vec<u8>, String> {
+    let file = File::open(path).map_err(|error| error.to_string())?;
+    let metadata = file.metadata().map_err(|error| error.to_string())?;
+    if !metadata.is_file() {
+        return Err("fichier image invalide".to_string());
+    }
+    if metadata.len() > max {
+        return Err("image trop volumineuse".to_string());
+    }
+    let mut bytes = Vec::with_capacity(metadata.len() as usize);
+    file.take(max + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| error.to_string())?;
+    if bytes.len() as u64 > max {
+        return Err("image trop volumineuse".to_string());
+    }
+    Ok(bytes)
+}
 
 /// Rend au système les pages libérées par le cache (glibc uniquement).
 fn release_memory() {
@@ -268,7 +374,8 @@ fn decode_image(bytes: &[u8]) -> Result<Arc<Pixmap>, String> {
     DECODE_COUNT.fetch_add(1, Ordering::Relaxed);
     // Pré-contrôle sur l'en-tête : aucune allocation de décodage pour une
     // image démesurée.
-    checked_dimensions(bytes)?;
+    let (width, height) = checked_dimensions(bytes)?;
+    let _permit = decode_budget().acquire(decode_weight(width, height, bytes.len()));
     let decoded = image::load_from_memory(bytes).map_err(|error| error.to_string())?;
     // `into_rgba8` réutilise le tampon quand l'image est déjà RGBA8.
     let mut rgba = decoded.into_rgba8();
@@ -431,9 +538,10 @@ fn decode_layer_from_bytes(
         return Err("dimensions d'image invalides".to_string());
     }
     // Lit d'abord les dimensions : une image démesurée (dimensions ou pixels)
-    // est refusée avant d'allouer son décodage complet (deux workers peuvent
-    // tourner ensemble).
-    checked_dimensions(bytes)?;
+    // est refusée avant d'allouer son décodage complet. Le budget global
+    // réserve ensuite la mémoire estimée avant de décoder.
+    let (source_w, source_h) = checked_dimensions(bytes)?;
+    let _permit = decode_budget().acquire(decode_weight(source_w, source_h, bytes.len()));
     let decoded = image::load_from_memory(bytes).map_err(|error| error.to_string())?;
     // Les images opaques (JPEG, BMP, la plupart des jaquettes et héros)
     // restent en RVB jusqu'au recadrage final : pas de copie RGBA pleine
@@ -493,7 +601,6 @@ fn download_bytes(client: Option<&HttpClient>, key: &str) -> Result<Vec<u8>, Str
     }
     // Lecture bornée pendant le flux : sans `Content-Length`, `bytes()` lit
     // tout le corps en mémoire avant de pouvoir vérifier la taille.
-    use std::io::Read as _;
     let mut bytes = Vec::new();
     response
         .take(MAX_REMOTE_BYTES as u64 + 1)
@@ -518,14 +625,18 @@ fn remote_layer(
     radius: f32,
 ) -> Result<Pixmap, String> {
     let path = cached_file(source);
-    if path.is_file()
-        && let Ok(bytes) = std::fs::read(&path)
-    {
-        match decode_layer_from_bytes(&bytes, width, height, radius) {
-            Ok(pixmap) => return Ok(pixmap),
+    if path.is_file() {
+        match read_bounded(&path, MAX_REMOTE_BYTES as u64) {
+            Ok(bytes) => match decode_layer_from_bytes(&bytes, width, height, radius) {
+                Ok(pixmap) => return Ok(pixmap),
+                Err(_) => {
+                    // Cache disque corrompu ou illisible : on retire puis on
+                    // retélécharge.
+                    let _ = std::fs::remove_file(&path);
+                }
+            },
             Err(_) => {
-                // Cache disque corrompu ou illisible : on retire puis on
-                // retélécharge.
+                // Entrée de cache trop grosse ou illisible : retirée.
                 let _ = std::fs::remove_file(&path);
             }
         }
@@ -536,11 +647,14 @@ fn remote_layer(
 
 fn remote_decoded(client: Option<&HttpClient>, source: &str) -> Result<Arc<Pixmap>, String> {
     let path = cached_file(source);
-    if path.is_file()
-        && let Ok(bytes) = std::fs::read(&path)
-    {
-        match decode_image(&bytes) {
-            Ok(pixmap) => return Ok(pixmap),
+    if path.is_file() {
+        match read_bounded(&path, MAX_REMOTE_BYTES as u64) {
+            Ok(bytes) => match decode_image(&bytes) {
+                Ok(pixmap) => return Ok(pixmap),
+                Err(_) => {
+                    let _ = std::fs::remove_file(&path);
+                }
+            },
             Err(_) => {
                 let _ = std::fs::remove_file(&path);
             }
@@ -552,7 +666,7 @@ fn remote_decoded(client: Option<&HttpClient>, source: &str) -> Result<Arc<Pixma
 
 fn local_bytes(source: &str) -> Result<Vec<u8>, String> {
     let expanded = quark::config::expand_tilde(source);
-    std::fs::read(expanded).map_err(|error| error.to_string())
+    read_bounded(std::path::Path::new(&expanded), MAX_LOCAL_BYTES)
 }
 
 fn run_task(task: DecodeTask, remote: bool, client: Option<&HttpClient>) -> DecodeResult {
@@ -2005,5 +2119,75 @@ mod tests {
         // du centre).
         let center = (16 * 32 + 16) * 4;
         assert_eq!(full.data()[center + 3], 255);
+    }
+
+    #[test]
+    fn une_jaquette_locale_de_plusieurs_gio_est_refusee_sans_lecture() {
+        let path =
+            std::env::temp_dir().join(format!("quark-grosse-jaquette-{}.png", std::process::id()));
+        // Fichier creux de 3 Gio : `set_len` ne réserve pas les blocs.
+        let file = File::create(&path).unwrap();
+        file.set_len(3 * 1024 * 1024 * 1024).unwrap();
+        drop(file);
+        let started = Instant::now();
+        let error = local_bytes(path.to_str().unwrap()).unwrap_err();
+        assert!(error.contains("trop volumineuse"), "{error}");
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "le refus doit être immédiat (metadata seulement)"
+        );
+        // Le cache disque applique la même borne.
+        let error = read_bounded(&path, MAX_REMOTE_BYTES as u64).unwrap_err();
+        assert!(error.contains("trop volumineuse"), "{error}");
+        // Un petit fichier passe normalement.
+        let small =
+            std::env::temp_dir().join(format!("quark-petite-jaquette-{}.bin", std::process::id()));
+        std::fs::write(&small, b"abc").unwrap();
+        assert_eq!(read_bounded(&small, 10).unwrap(), b"abc");
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(&small);
+    }
+
+    #[test]
+    fn le_budget_de_decodage_borne_les_decodages_simultanes() {
+        let budget = DecodeBudget::new(100);
+        let first = budget.acquire(80);
+        assert_eq!(budget.used(), 80);
+        // Une deuxième réservation qui dépasserait le budget attend.
+        let waiting = budget.clone();
+        let (tx, rx) = channel();
+        let handle = thread::spawn(move || {
+            let _permit = waiting.acquire(80);
+            let _ = tx.send(());
+        });
+        assert!(
+            rx.recv_timeout(Duration::from_millis(80)).is_err(),
+            "la deuxième réservation doit attendre le budget"
+        );
+        // Rendre la première place débloque la seconde.
+        drop(first);
+        rx.recv_timeout(Duration::from_secs(2))
+            .expect("la réservation en attente doit aboutir");
+        handle.join().unwrap();
+        assert_eq!(budget.used(), 0);
+        // Un décodage plus gros que le budget entier passe seul : il attend
+        // que le budget soit vide, puis les autres attendent à leur tour.
+        let big = budget.acquire(150);
+        assert_eq!(budget.used(), 150);
+        let waiting = budget.clone();
+        let (tx, rx) = channel();
+        let handle = thread::spawn(move || {
+            let _permit = waiting.acquire(10);
+            let _ = tx.send(());
+        });
+        assert!(rx.recv_timeout(Duration::from_millis(80)).is_err());
+        drop(big);
+        rx.recv_timeout(Duration::from_secs(2))
+            .expect("la petite réservation doit aboutir après la grosse");
+        handle.join().unwrap();
+        assert_eq!(budget.used(), 0);
+        // L'estimation croît avec les pixels et la taille d'entrée.
+        assert!(decode_weight(1000, 1000, 0) >= 8_000_000);
+        assert!(decode_weight(1, 1, 10_000_000) >= 20_000_000);
     }
 }

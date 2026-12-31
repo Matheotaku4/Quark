@@ -848,6 +848,30 @@ pub struct CrashDoctorState {
     pub refreshed: bool,
 }
 
+/// Nature du job qui modifie le préfixe d'un jeu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PrefixJobKind {
+    /// Correctif Crash Doctor en cours d'application.
+    CrashFix,
+    /// Annulation d'un correctif Crash Doctor.
+    CrashUndo,
+    /// Winetricks lancé manuellement depuis le gestionnaire Proton.
+    Winetricks,
+}
+
+/// Job en cours sur le préfixe d'un jeu. Le verrou vit dans `App::prefix_jobs`,
+/// indexé par identifiant de jeu : il ne dépend ni de la fiche ouverte, ni de
+/// l'onglet affiché, et n'est libéré que par l'événement de fin portant son
+/// jeton.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PrefixJob {
+    /// Jeton unique de l'exécution, recopié dans l'événement de fin.
+    pub token: u64,
+    pub kind: PrefixJobKind,
+    /// Libellé affiché dans la modale Crash Doctor (correctif ou annulation).
+    pub label: String,
+}
+
 /// Modale « Redimensionner le logo » (50 à 200 %, aperçu en direct).
 pub struct LogoResizeState {
     pub game_id: String,
@@ -1260,6 +1284,9 @@ pub struct App {
     /// Vrai pendant l'analyse d'un journal de session.
     pub crash_analyzing: bool,
     pub crash_state: CrashDoctorState,
+    /// Jobs qui modifient le préfixe d'un jeu, indexés par identifiant de jeu.
+    prefix_jobs: HashMap<String, PrefixJob>,
+    next_prefix_job: u64,
 
     // Sessions
     pub running: HashMap<String, RunningInfo>,
@@ -1558,6 +1585,8 @@ impl App {
             crash_loading: false,
             crash_analyzing: false,
             crash_state: CrashDoctorState::default(),
+            prefix_jobs: HashMap::new(),
+            next_prefix_job: 0,
             running: HashMap::new(),
             launching: HashSet::new(),
             lib_runtimes: Vec::new(),
@@ -2286,14 +2315,75 @@ impl App {
         }
     }
 
-    /// Vrai si un correctif Crash Doctor s'applique à ce jeu.
+    /// Vrai si un correctif Crash Doctor (application ou annulation) travaille
+    /// sur le préfixe de ce jeu, que le jeu soit affiché ou non.
     pub fn crash_job_for(&self, game_id: &str) -> bool {
-        self.crash_state.busy.is_some() && self.crash_state.game_id.as_deref() == Some(game_id)
+        self.prefix_jobs.get(game_id).is_some_and(|job| {
+            matches!(job.kind, PrefixJobKind::CrashFix | PrefixJobKind::CrashUndo)
+        })
     }
 
-    /// Vrai si une tâche (stockage ou Crash Doctor) modifie ce jeu.
+    /// Vrai si un Winetricks manuel travaille sur le préfixe de ce jeu.
+    pub fn winetricks_job_for(&self, game_id: &str) -> bool {
+        self.prefix_jobs
+            .get(game_id)
+            .is_some_and(|job| job.kind == PrefixJobKind::Winetricks)
+    }
+
+    /// Vrai si un job de préfixe (Crash Doctor ou Winetricks) travaille sur ce jeu.
+    pub fn prefix_job_for(&self, game_id: &str) -> bool {
+        self.crash_job_for(game_id) || self.winetricks_job_for(game_id)
+    }
+
+    /// Vrai si au moins un job de préfixe tourne, tous jeux confondus.
+    pub fn prefix_jobs_running(&self) -> bool {
+        !self.prefix_jobs.is_empty()
+    }
+
+    /// Vrai si une tâche (stockage, Crash Doctor ou Winetricks) modifie ce jeu.
     pub fn game_job_busy(&self, game_id: &str) -> bool {
-        self.storage_job_for(game_id) || self.crash_job_for(game_id)
+        self.storage_job_for(game_id) || self.prefix_job_for(game_id)
+    }
+
+    /// Libellé du correctif en cours pour ce jeu (affichage de la modale).
+    fn crash_job_label(&self, game_id: &str) -> Option<String> {
+        self.prefix_jobs
+            .get(game_id)
+            .filter(|job| matches!(job.kind, PrefixJobKind::CrashFix | PrefixJobKind::CrashUndo))
+            .map(|job| job.label.clone())
+    }
+
+    /// Réserve le verrou de préfixe d'un jeu. Refusé si un job y travaille déjà.
+    pub(crate) fn start_prefix_job(
+        &mut self,
+        game_id: &str,
+        kind: PrefixJobKind,
+        label: String,
+    ) -> Option<u64> {
+        if self.prefix_jobs.contains_key(game_id) {
+            return None;
+        }
+        self.next_prefix_job = self.next_prefix_job.wrapping_add(1);
+        let token = self.next_prefix_job;
+        self.prefix_jobs
+            .insert(game_id.to_string(), PrefixJob { token, kind, label });
+        Some(token)
+    }
+
+    /// Libère le verrou d'un jeu seulement si `token` est celui du job en
+    /// cours : un événement de fin périmé ne touche à rien.
+    pub(crate) fn finish_prefix_job(&mut self, game_id: &str, token: u64) -> bool {
+        let Some(job) = self.prefix_jobs.get(game_id) else {
+            return false;
+        };
+        if job.token != token {
+            return false;
+        }
+        self.prefix_jobs.remove(game_id);
+        if self.crash_state.game_id.as_deref() == Some(game_id) {
+            self.crash_state.busy = self.crash_job_label(game_id);
+        }
+        true
     }
 
     pub fn request_storage_move(&mut self, game_id: &str, destination: &Path) {
@@ -2420,7 +2510,7 @@ impl App {
             self.toast(tr("detail.playingNow"), true);
             return;
         }
-        if self.crash_job_for(game_id) {
+        if self.prefix_job_for(game_id) {
             self.toast(tr("common.gameBusy").to_string(), true);
             return;
         }
@@ -2467,6 +2557,10 @@ impl App {
             self.toast(tr("detail.playingNow"), true);
             return;
         }
+        if self.game_job_busy(game_id) {
+            self.toast(tr("common.gameBusy").to_string(), true);
+            return;
+        }
         self.request_confirm(ConfirmState {
             title: tr("maint.clearCache").to_string(),
             body: tr("maint.confirmCache").to_string(),
@@ -2503,6 +2597,9 @@ impl App {
     /// est appliqué sans I/O ; sinon le chargement est fait dans une tâche de
     /// fond et l'événement `CrashHistoryLoaded` remplit l'état.
     pub(crate) fn crash_apply_state_for(&mut self, game_id: &str, select: Option<&str>) {
+        // Le verrou vit dans le registre par jeu : afficher un autre jeu ne
+        // l'efface jamais, et revenir sur ce jeu réaffiche son état occupé.
+        self.crash_state.busy = self.crash_job_label(game_id);
         if self.demo {
             let history = CrashHistory::default();
             self.apply_crash_history(game_id, select, history);
@@ -2575,6 +2672,7 @@ impl App {
         proposals: Vec<FixProposal>,
     ) {
         self.crash_loading = false;
+        self.crash_state.busy = self.crash_job_label(game_id);
         self.crash_state.game_id = Some(game_id.to_string());
         self.crash_state.selected_crash = selected;
         self.crash_state.history = history;
@@ -2587,7 +2685,8 @@ impl App {
         self.crash_refresh_games();
         self.crash_state.selected_crash = None;
         self.crash_state.error = None;
-        self.crash_state.busy = None;
+        // Ne jamais remettre `busy` à zéro ici : le verrou du jeu est dans
+        // `prefix_jobs` et `crash_apply_state_for` le relit pour ce jeu.
         self.crash_apply_state_for(game_id, select);
     }
 
@@ -2655,7 +2754,7 @@ impl App {
             self.crash_state.error = Some(tr("crash.noLog").to_string());
             return;
         }
-        if self.crash_loading || self.crash_analyzing || self.crash_state.busy.is_some() {
+        if self.crash_loading || self.crash_analyzing || self.prefix_jobs.contains_key(&game_id) {
             return;
         }
         self.crash_analyze_seq = self.crash_analyze_seq.wrapping_add(1);
@@ -2673,7 +2772,11 @@ impl App {
         let Some(crash_id) = self.crash_state.selected_crash.clone() else {
             return;
         };
-        if self.crash_state.busy.is_some() || self.crash_loading || self.crash_analyzing {
+        if self.crash_loading || self.crash_analyzing {
+            return;
+        }
+        if self.prefix_jobs.contains_key(&game_id) {
+            self.toast(tr("common.gameBusy").to_string(), true);
             return;
         }
         if self.running.contains_key(&game_id) || self.launching.contains(&game_id) {
@@ -2720,16 +2823,32 @@ impl App {
         let Some(game_id) = self.crash_state.game_id.clone() else {
             return;
         };
-        if self.crash_state.busy.is_some() || self.crash_loading || self.crash_analyzing {
+        if self.crash_loading || self.crash_analyzing {
+            return;
+        }
+        if self.prefix_jobs.contains_key(&game_id) {
+            self.toast(tr("common.gameBusy").to_string(), true);
             return;
         }
         if self.running.contains_key(&game_id) || self.launching.contains(&game_id) {
             self.toast(tr("crash.closeGame"), true);
             return;
         }
+        let mut body = tr("crash.confirmUndoBody").to_string();
+        if let Some(fix) = self
+            .crash_state
+            .history
+            .fixes
+            .iter()
+            .find(|fix| fix.id == fix_id)
+            && let Some(path) = quark::crash::undo_path(&fix.undo)
+        {
+            body.push('\n');
+            body.push_str(&tf("crash.confirmPath", &[("path", path)]));
+        }
         self.request_confirm(ConfirmState {
             title: tr("crash.confirmUndoTitle").to_string(),
-            body: tr("crash.confirmUndoBody").to_string(),
+            body,
             confirm_label: tr("crash.undo").to_string(),
             danger: false,
             action: ConfirmAction::CrashUndo {
@@ -3872,6 +3991,10 @@ impl App {
                     self.toast(tr("detail.playingNow"), true);
                     return;
                 }
+                if self.game_job_busy(&id) {
+                    self.toast(tr("common.gameBusy").to_string(), true);
+                    return;
+                }
                 let before = self.library.games.len();
                 let removed: Vec<Game> = self
                     .library
@@ -3902,6 +4025,12 @@ impl App {
                 }
             }
             ConfirmAction::RemoveGames(ids) => {
+                // Un job sur le préfixe d'une des fiches bloque toute la
+                // suppression : la fiche ne doit pas disparaître sous le job.
+                if ids.iter().any(|id| self.game_job_busy(id)) {
+                    self.toast(tr("common.gameBusy").to_string(), true);
+                    return;
+                }
                 let removable: Vec<String> = ids
                     .into_iter()
                     .filter(|id| !self.running.contains_key(id) && !self.launching.contains(id))
@@ -3950,6 +4079,10 @@ impl App {
             ConfirmAction::RemoveGameFolder(id) => {
                 if self.running.contains_key(&id) || self.launching.contains(&id) {
                     self.toast(tr("detail.playingNow"), true);
+                    return;
+                }
+                if self.game_job_busy(&id) {
+                    self.toast(tr("common.gameBusy").to_string(), true);
                     return;
                 }
                 if self.demo {
@@ -4023,12 +4156,20 @@ impl App {
                 self.toast(tr("toast.removed"), false);
             }
             ConfirmAction::RemoveMissingGames(ids) => {
+                // Un jeu dont le préfixe est en cours de mutation reste dans la
+                // bibliothèque, même s'il est signalé manquant.
+                let busy: HashSet<String> = ids
+                    .iter()
+                    .filter(|id| self.game_job_busy(id))
+                    .cloned()
+                    .collect();
                 let targets: HashSet<String> = ids.into_iter().collect();
                 let mut removed: Vec<Game> = Vec::new();
                 self.library.games.retain(|game| {
                     let keep = !targets.contains(&game.id)
                         || self.running.contains_key(&game.id)
-                        || self.launching.contains(&game.id);
+                        || self.launching.contains(&game.id)
+                        || busy.contains(&game.id);
                     if !keep {
                         removed.push(game.clone());
                     }
@@ -4078,6 +4219,10 @@ impl App {
                     self.toast(tr("maint.mergeRunning"), true);
                     return;
                 }
+                if self.game_job_busy(&keep) || self.game_job_busy(&remove) {
+                    self.toast(tr("common.gameBusy").to_string(), true);
+                    return;
+                }
                 self.merge_duplicates(&keep, &remove);
             }
             ConfirmAction::RestoreCloudSnapshot {
@@ -4097,7 +4242,7 @@ impl App {
                     self.toast(tr("detail.playingNow"), true);
                     return;
                 }
-                if self.crash_job_for(&game_id) {
+                if self.prefix_job_for(&game_id) {
                     self.toast(tr("common.gameBusy").to_string(), true);
                     return;
                 }
@@ -4110,7 +4255,7 @@ impl App {
                     self.toast(tr("detail.playingNow"), true);
                     return;
                 }
-                if self.crash_job_for(&game_id) {
+                if self.prefix_job_for(&game_id) {
                     self.toast(tr("common.gameBusy").to_string(), true);
                     return;
                 }
@@ -4122,7 +4267,7 @@ impl App {
                     self.toast(tr("detail.playingNow"), true);
                     return;
                 }
-                if self.crash_job_for(&game_id) {
+                if self.prefix_job_for(&game_id) {
                     self.toast(tr("common.gameBusy").to_string(), true);
                     return;
                 }
@@ -4142,7 +4287,7 @@ impl App {
                         self.toast(tr("detail.playingNow"), true);
                         return;
                     }
-                    if self.crash_job_for(&game_id) {
+                    if self.prefix_job_for(&game_id) {
                         self.toast(tr("common.gameBusy").to_string(), true);
                         return;
                     }
@@ -4159,6 +4304,10 @@ impl App {
                     self.toast(tr("detail.playingNow"), true);
                     return;
                 }
+                if self.prefix_job_for(&game_id) {
+                    self.toast(tr("common.gameBusy").to_string(), true);
+                    return;
+                }
                 self.storage_busy = Some(format!("btrfs:{game_id}"));
                 self.jobs
                     .storage_compress(game_id, path.display().to_string());
@@ -4172,30 +4321,42 @@ impl App {
                     self.toast(tr("crash.closeGame"), true);
                     return;
                 }
-                if self.storage_job_for(&game_id) || self.crash_state.busy.is_some() {
+                if self.storage_job_for(&game_id) || self.prefix_jobs.contains_key(&game_id) {
                     self.toast(tr("common.gameBusy").to_string(), true);
                     return;
                 }
-                self.crash_state.busy = Some(proposal.id.clone());
+                let label = proposal.id.clone();
+                let Some(token) = self.start_prefix_job(&game_id, PrefixJobKind::CrashFix, label)
+                else {
+                    self.toast(tr("common.gameBusy").to_string(), true);
+                    return;
+                };
+                self.crash_state.busy = self.crash_job_label(&game_id);
                 self.crash_state.error = None;
                 self.modal = Some(Modal::CrashDoctor);
                 self.jobs
-                    .crash_apply_fix(game_id, crash_id, proposal, self.library.clone());
+                    .crash_apply_fix(game_id, crash_id, proposal, self.library.clone(), token);
             }
             ConfirmAction::CrashUndo { game_id, fix_id } => {
                 if self.running.contains_key(&game_id) || self.launching.contains(&game_id) {
                     self.toast(tr("crash.closeGame"), true);
                     return;
                 }
-                if self.storage_job_for(&game_id) || self.crash_state.busy.is_some() {
+                if self.storage_job_for(&game_id) || self.prefix_jobs.contains_key(&game_id) {
                     self.toast(tr("common.gameBusy").to_string(), true);
                     return;
                 }
-                self.crash_state.busy = Some(fix_id.clone());
+                let Some(token) =
+                    self.start_prefix_job(&game_id, PrefixJobKind::CrashUndo, fix_id.clone())
+                else {
+                    self.toast(tr("common.gameBusy").to_string(), true);
+                    return;
+                };
+                self.crash_state.busy = self.crash_job_label(&game_id);
                 self.crash_state.error = None;
                 self.modal = Some(Modal::CrashDoctor);
                 self.jobs
-                    .crash_undo_fix(game_id, fix_id, self.library.clone());
+                    .crash_undo_fix(game_id, fix_id, self.library.clone(), token);
             }
             ConfirmAction::DeleteShot { game_id, path } => match std::fs::remove_file(&path) {
                 Ok(()) => {
@@ -10167,5 +10328,199 @@ mod tests {
         });
         assert_eq!(app.crash_state.game_id.as_deref(), Some(game_id.as_str()));
         assert!(matches!(app.modal, Some(Modal::CrashDoctor)));
+    }
+
+    fn confirm_state(action: ConfirmAction) -> ConfirmState {
+        ConfirmState {
+            title: String::new(),
+            body: String::new(),
+            confirm_label: String::new(),
+            danger: false,
+            action,
+        }
+    }
+
+    fn derniere_erreur(app: &App) -> Option<&str> {
+        app.toasts
+            .last()
+            .filter(|toast| toast.error)
+            .map(|toast| toast.message.as_str())
+    }
+
+    #[test]
+    fn un_job_de_prefixe_bloque_les_actions_sur_le_meme_jeu_sans_dependre_de_la_selection() {
+        let (mut app, _rx) = library_app();
+        let token = app
+            .start_prefix_job("alpha", PrefixJobKind::CrashFix, "fix-1".to_string())
+            .expect("verrou libre");
+        assert!(app.crash_job_for("alpha"));
+        assert!(!app.crash_job_for("beta"));
+        assert!(app.prefix_job_for("alpha"));
+        assert!(app.game_job_busy("alpha"));
+        assert!(!app.game_job_busy("beta"));
+        // Un second job sur le même préfixe est refusé ; un autre jeu reste libre.
+        assert!(
+            app.start_prefix_job("alpha", PrefixJobKind::Winetricks, "wt".into())
+                .is_none()
+        );
+        let token_beta = app
+            .start_prefix_job("beta", PrefixJobKind::CrashUndo, "fix-2".into())
+            .expect("autre jeu libre");
+
+        // Changer de sélection n'efface jamais le verrou d'un jeu.
+        app.crash_open_for("alpha", None);
+        assert_eq!(app.crash_state.busy.as_deref(), Some("fix-1"));
+        app.crash_open_for("beta", None);
+        assert_eq!(app.crash_state.busy.as_deref(), Some("fix-2"));
+        assert!(
+            app.crash_job_for("alpha"),
+            "le verrou d'alpha survit à la sélection"
+        );
+        app.crash_open_for("alpha", None);
+        assert_eq!(app.crash_state.busy.as_deref(), Some("fix-1"));
+
+        // Re-corriger ou annuler sur alpha : refusé, aucune confirmation.
+        app.modal = None;
+        app.crash_state.selected_crash = Some("c1".to_string());
+        let proposal = FixProposal {
+            id: "p1".to_string(),
+            action: FixAction::DllOverride {
+                dll: "d3d9".to_string(),
+            },
+            destructive: false,
+        };
+        app.crash_request_apply(&proposal);
+        assert!(
+            app.modal.is_none(),
+            "aucune confirmation pour un jeu occupé"
+        );
+        assert_eq!(derniere_erreur(&app), Some(tr("common.gameBusy")));
+        app.crash_request_undo("fix-1");
+        assert!(app.modal.is_none());
+
+        // Lancer le jeu : bloqué par le verrou, sans lancement.
+        app.demo = false;
+        app.play_game("alpha");
+        assert!(!app.launching.contains("alpha"));
+        assert_eq!(derniere_erreur(&app), Some(tr("common.gameBusy")));
+        app.demo = true;
+
+        // Archiver : bloqué, aucun job de stockage n'est posé.
+        app.request_confirm(confirm_state(ConfirmAction::StorageArchive {
+            game_id: "alpha".into(),
+        }));
+        app.confirm_action();
+        assert!(app.storage_busy.is_none());
+        assert_eq!(derniere_erreur(&app), Some(tr("common.gameBusy")));
+
+        // Suppression, fusion de fiche et vidage de cache : bloqués.
+        let before = app.library.games.len();
+        app.request_confirm(confirm_state(ConfirmAction::RemoveGame("alpha".into())));
+        app.confirm_action();
+        assert_eq!(app.library.games.len(), before);
+        assert_eq!(derniere_erreur(&app), Some(tr("common.gameBusy")));
+        app.request_confirm(confirm_state(ConfirmAction::RemoveGames(vec![
+            "alpha".into(),
+            "gamma".into(),
+        ])));
+        app.confirm_action();
+        assert_eq!(app.library.games.len(), before);
+        app.merge_duplicates("alpha", "beta");
+        assert_eq!(app.library.games.len(), before);
+        assert!(app.library.get("alpha").is_some());
+        assert!(app.library.get("beta").is_some());
+        assert_eq!(derniere_erreur(&app), Some(tr("common.gameBusy")));
+        app.clear_game_cache("alpha");
+        assert_eq!(derniere_erreur(&app), Some(tr("common.gameBusy")));
+
+        // Suppression globale d'un préfixe orphelin : bloquée tant qu'un job tourne.
+        app.remove_orphan_prefix("/tmp/prefixe-orphelin-test");
+        assert_eq!(derniere_erreur(&app), Some(tr("common.gameBusy")));
+
+        // Winetricks manuel : bloqué par le même verrou.
+        app.modal = Some(Modal::Proton(Box::new(ProtonModalState {
+            game_id: "alpha".to_string(),
+            verbs: [true; WINETRICKS_VERBS.len()],
+            ..Default::default()
+        })));
+        app.run_winetricks_modal();
+        match app.modal.as_ref() {
+            Some(Modal::Proton(state)) => assert!(!state.winetricks_busy),
+            _ => panic!("modale Proton attendue"),
+        }
+        assert_eq!(derniere_erreur(&app), Some(tr("common.gameBusy")));
+
+        // Les événements de fin ne libèrent que le jeu concerné.
+        assert!(app.finish_prefix_job("alpha", token));
+        assert!(!app.crash_job_for("alpha"));
+        assert!(app.crash_job_for("beta"));
+        assert!(app.finish_prefix_job("beta", token_beta));
+        app.crash_open_for("beta", None);
+        assert_eq!(app.crash_state.busy, None);
+    }
+
+    #[test]
+    fn un_evenement_de_fin_perime_ne_libere_pas_le_verrou() {
+        let (mut app, _rx) = library_app();
+        let token = app
+            .start_prefix_job("alpha", PrefixJobKind::CrashFix, "fix-1".to_string())
+            .unwrap();
+        app.crash_open_for("alpha", None);
+        // Mauvais jeton : ignoré, le verrou et l'état restent intacts.
+        app.on_maintenance_event(MaintenanceEvent::CrashFixDone {
+            game_id: "alpha".to_string(),
+            job: token + 100,
+            result: Err("événement périmé".to_string()),
+        });
+        assert!(app.crash_job_for("alpha"));
+        assert_eq!(app.crash_state.busy.as_deref(), Some("fix-1"));
+        assert!(app.crash_state.error.is_none());
+        // Bon jeton : le verrou tombe et l'erreur est signalée.
+        app.on_maintenance_event(MaintenanceEvent::CrashFixDone {
+            game_id: "alpha".to_string(),
+            job: token,
+            result: Err("échec simulé".to_string()),
+        });
+        assert!(!app.crash_job_for("alpha"));
+        assert_eq!(app.crash_state.busy, None);
+        assert_eq!(app.crash_state.error.as_deref(), Some("échec simulé"));
+    }
+
+    #[test]
+    fn winetricks_manuel_libere_son_jeton_et_remplit_la_modale() {
+        let (mut app, _rx) = library_app();
+        let token = app
+            .start_prefix_job("alpha", PrefixJobKind::Winetricks, "winetricks".to_string())
+            .unwrap();
+        app.modal = Some(Modal::Proton(Box::new(ProtonModalState {
+            game_id: "alpha".to_string(),
+            winetricks_busy: true,
+            ..Default::default()
+        })));
+        app.on_maintenance_event(MaintenanceEvent::WinetricksRun {
+            game_id: "alpha".to_string(),
+            job: token + 50,
+            result: Ok("sortie".to_string()),
+        });
+        assert!(app.winetricks_job_for("alpha"));
+        match app.modal.as_ref() {
+            Some(Modal::Proton(state)) => {
+                assert!(state.winetricks_busy && state.winetricks_out.is_none());
+            }
+            _ => panic!("modale Proton attendue"),
+        }
+        app.on_maintenance_event(MaintenanceEvent::WinetricksRun {
+            game_id: "alpha".to_string(),
+            job: token,
+            result: Ok("sortie".to_string()),
+        });
+        assert!(!app.winetricks_job_for("alpha"));
+        match app.modal.as_ref() {
+            Some(Modal::Proton(state)) => {
+                assert!(!state.winetricks_busy);
+                assert_eq!(state.winetricks_out, Some(Ok("sortie".to_string())));
+            }
+            _ => panic!("modale Proton attendue"),
+        }
     }
 }

@@ -1174,6 +1174,7 @@
   "storage.install": "Instalação",
   "storage.lastPlayed": "Última sessão",
   "storage.lowDownload": "Pouco espaço livre no disco de destino: restam {free} (limite {threshold}).",
+  "storage.moveLeftover": "{name} movido; a pasta antiga é mantida: {path}. Apague-a depois de verificar.",
   "storage.neverPlayed": "Nunca iniciado",
   "storage.noArchives": "Nenhum arquivo de jogo.",
   "storage.noDisks": "Ainda sem dados de jogos medidos.",

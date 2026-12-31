@@ -1174,6 +1174,7 @@
   "storage.install": "Установка",
   "storage.lastPlayed": "Последний запуск",
   "storage.lowDownload": "Мало свободного места на диске назначения: осталось {free} (порог {threshold}).",
+  "storage.moveLeftover": "{name} перемещена; старая папка сохранена: {path}. Удалите её после проверки.",
   "storage.neverPlayed": "Не запускалась",
   "storage.noArchives": "Нет архивов игр.",
   "storage.noDisks": "Данные игр ещё не измерены.",

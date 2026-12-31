@@ -254,6 +254,12 @@ pub fn http_client() -> reqwest::blocking::Client {
         .clone()
 }
 
+/// Client des téléchargements longs (outils gérés, mise à jour) : aucun délai
+/// total, connexion et inactivité de lecture bornées.
+pub fn download_http_client() -> Result<reqwest::blocking::Client, String> {
+    quark::net::download_client(concat!("Quark/", env!("CARGO_PKG_VERSION")))
+}
+
 impl Jobs {
     pub fn new(tx: Sender<BackendEvent>, waker: Waker, demo: bool) -> Self {
         Self {
@@ -1000,11 +1006,14 @@ impl Jobs {
     pub fn install_tool(&self, tool: provider_tools::ManagedToolId) {
         self.spawn(move |jobs| {
             let result = (|| -> Result<(), String> {
-                let client = http_client();
-                let release = provider_tools::latest_release(&client, tool)?;
+                // Les métadonnées de release restent sur le client API borné ;
+                // le binaire de l'outil passe par le client de téléchargement.
+                let api = http_client();
+                let release = provider_tools::latest_release(&api, tool)?;
                 let asset = release.asset(tool)?;
+                let downloader = download_http_client()?;
                 provider_tools::install_verified(
-                    &client,
+                    &downloader,
                     tool,
                     asset,
                     &config::data_dir().join("tools"),
@@ -1306,7 +1315,10 @@ fn install_update_sync() -> Result<(), String> {
     })?;
     let target = update::update_target()?;
     let directory = config::data_dir().join("updates");
-    let staged = update::stage(&client, &release, asset, &directory, &target)?;
+    // L'archive de mise à jour peut peser plusieurs dizaines de Mio : client
+    // sans délai total, l'API de release garde son délai borné de 25 s.
+    let downloader = download_http_client()?;
+    let staged = update::stage(&downloader, &release, asset, &directory, &target)?;
     let installed = update::apply(&staged)?;
     if let Err(error) = update::relaunch(&target) {
         let _ = update::rollback(&installed);
@@ -1862,22 +1874,24 @@ pub fn sync_provider(
         }
         Provider::Gog => {
             let adapter = gog::GogAdapter::new(gog::auth_config_path());
-            let owned = adapter.sync_library(now)?;
-            if owned.is_empty() && has_provider_cache(existing, Provider::Gog) {
+            // Synchro conservatrice : une pagination coupée par un plafond
+            // n'efface aucune fiche absente de la réponse.
+            let sync = adapter.sync_library_report(now)?;
+            if sync.games.is_empty() && has_provider_cache(existing, Provider::Gog) {
                 return Ok(existing.to_vec());
             }
-            Ok(gog::merge_gog(existing, &owned))
+            Ok(gog::merge_gog_sync(existing, &sync.games, sync.complete))
         }
         Provider::Itch => {
             let key = credentials
                 .itch_api_key
                 .as_deref()
                 .ok_or_else(|| "Ajoute une clé API itch.io dans Boutiques & outils.".to_string())?;
-            let owned = itch::library(key, now)?;
-            if owned.is_empty() {
+            let sync = itch::library_report(key, now)?;
+            if sync.games.is_empty() {
                 return Ok(existing.to_vec());
             }
-            Ok(itch::merge_itch(existing, &owned))
+            Ok(itch::merge_itch_sync(existing, &sync.games, sync.complete))
         }
     }
 }
@@ -1917,11 +1931,11 @@ pub fn merge_provider_sync(
             next.push(game);
         }
     }
-    // Pour Epic, la liste fraîchement synchronisée fait foi : une fiche
-    // absente (paquet Unreal/Fab filtré par le catalogue, jeu retiré du
-    // compte) ne doit pas revenir depuis l'ancien cache. Les autres boutiques
-    // gardent leurs fiches connues quand la réponse en omet.
-    if provider != Provider::Epic {
+    // La liste fraîchement synchronisée fait foi : Epic retire les fiches
+    // absentes, et GOG/itch ne les gardent déjà (dans `synced`) que si la
+    // lecture a été tronquée. Les ré-ajouter ici annulerait une suppression
+    // complète. Steam garde ses fiches connues.
+    if provider == Provider::Steam {
         for game in own_current {
             if seen.insert(game.key.clone()) {
                 next.push(game);

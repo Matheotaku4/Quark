@@ -43,9 +43,19 @@ pub struct Credentials {
     pub nexus_api_key: Option<String>,
 }
 
-/// Lit les identifiants. Un fichier absent signifie que les boutiques sont
-/// déconnectées ; un fichier invalide est signalé et laissé intact.
-pub fn load(path: &Path) -> Result<Credentials, String> {
+fn lock() -> Result<std::sync::MutexGuard<'static, ()>, String> {
+    UPDATE_LOCK
+        .lock()
+        .map_err(|_| "verrou des identifiants empoisonné".to_string())
+}
+
+/// Anciens champs Steam à retirer à la première lecture.
+fn has_legacy_steam_fields(text: &str) -> bool {
+    text.contains("\"steam_api_key\"") || text.contains("\"steam_id64\"")
+}
+
+/// Lecture brute, sans verrou : l'appelant décide de la sérialisation.
+fn read_credentials(path: &Path) -> Result<(Credentials, String), String> {
     #[cfg(unix)]
     if path.exists() {
         use std::os::unix::fs::PermissionsExt;
@@ -55,17 +65,31 @@ pub fn load(path: &Path) -> Result<Credentials, String> {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(Credentials::default());
+            return Ok((Credentials::default(), String::new()));
         }
         Err(_) => return Err("impossible de lire le fichier local des identifiants".to_string()),
     };
     let credentials: Credentials = serde_json::from_str(&text)
         .map_err(|_| "le fichier local des identifiants est invalide".to_string())?;
+    Ok((credentials, text))
+}
+
+/// Lit les identifiants. Un fichier absent signifie que les boutiques sont
+/// déconnectées ; un fichier invalide est signalé et laissé intact.
+pub fn load(path: &Path) -> Result<Credentials, String> {
+    let (credentials, text) = read_credentials(path)?;
     // Les anciennes versions stockaient une clé Web API Steam et un SteamID64.
     // Ils ne servent plus à rien : la première lecture réécrit le fichier sans
-    // eux au lieu de les laisser traîner sur le disque.
-    if text.contains("\"steam_api_key\"") || text.contains("\"steam_id64\"") {
-        let _ = save_atomic(path, &credentials);
+    // eux au lieu de les laisser traîner sur le disque. La relecture et la
+    // réécriture se font sous le verrou partagé avec `update` : un champ écrit
+    // par un autre fil entre-temps n'est pas perdu.
+    if has_legacy_steam_fields(&text) {
+        let _guard = lock()?;
+        let (fresh, fresh_text) = read_credentials(path)?;
+        if has_legacy_steam_fields(&fresh_text) {
+            save_atomic(path, &fresh)?;
+        }
+        return Ok(fresh);
     }
     Ok(credentials)
 }
@@ -77,10 +101,8 @@ pub fn update<F>(path: &Path, mutate: F) -> Result<Credentials, String>
 where
     F: FnOnce(&mut Credentials),
 {
-    let _guard = UPDATE_LOCK
-        .lock()
-        .map_err(|_| "verrou des identifiants empoisonné".to_string())?;
-    let mut credentials = load(path)?;
+    let _guard = lock()?;
+    let mut credentials = read_credentials(path)?.0;
     mutate(&mut credentials);
     save_atomic(path, &credentials)?;
     Ok(credentials)

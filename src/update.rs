@@ -7,9 +7,10 @@
 //! à côté jusqu'au prochain démarrage réussi.
 
 use reqwest::blocking::Client;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 /// Dépôt dont on suit les releases.
@@ -47,6 +48,27 @@ pub struct Asset {
 
 const MAX_DECOMPRESSED: u64 = 256 * 1024 * 1024;
 const MAX_APPIMAGE: u64 = 256 * 1024 * 1024;
+const MAX_ARCHIVE: u64 = 512 * 1024 * 1024;
+const MAX_SIGNATURE: u64 = 64 * 1024;
+/// Délais du client de téléchargement : aucun délai total (une archive de
+/// 25 Mo sur une connexion lente dépasse légitimement les 25 s des appels
+/// API) ; seuls la connexion et l'inactivité de lecture sont bornées.
+const DOWNLOAD_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+const DOWNLOAD_READ_TIMEOUT: Duration = Duration::from_secs(90);
+const REDIRECT_LIMIT: usize = 5;
+
+/// État persistant d'un remplacement de binaire, écrit à côté de la cible
+/// avant le premier renommage.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct UpdateJournal {
+    /// `replacing` pendant les renommages, `applied` une fois la cible en place.
+    phase: String,
+    target: String,
+    backup: String,
+    /// Binaire préparé, vidé une fois la mise à jour appliquée.
+    #[serde(default)]
+    binary: String,
+}
 
 /// Chemin de l'AppImage qui exécute ce processus, si `APPIMAGE` pointe vers un
 /// fichier réel. Une variable vide ou obsolète est ignorée.
@@ -154,18 +176,48 @@ pub fn allowed_download_host(url: &str) -> bool {
             && url.port_or_known_default() == Some(443)
             && matches!(
                 url.host_str(),
-                Some("github.com" | "objects.githubusercontent.com")
+                Some(
+                    "github.com"
+                        | "objects.githubusercontent.com"
+                        | "release-assets.githubusercontent.com"
+                )
             )
     })
 }
 
+/// Vérifie la signature minisign en lisant l'archive en flux : l'archive
+/// n'est jamais chargée entière en RAM.
 pub fn verify_signature(archive: &Path, signature: &Path, public_key: &str) -> Result<(), String> {
     let key = minisign_verify::PublicKey::decode(public_key)
         .map_err(|_| "clé publique minisign invalide".to_string())?;
     let sig = minisign_verify::Signature::from_file(signature)
         .map_err(|_| "signature minisign illisible".to_string())?;
-    let data = std::fs::read(archive).map_err(|err| err.to_string())?;
-    key.verify(&data, &sig, false)
+    let metadata = std::fs::metadata(archive).map_err(|err| err.to_string())?;
+    if !metadata.is_file() {
+        return Err("archive de mise à jour illisible".to_string());
+    }
+    if metadata.len() > MAX_ARCHIVE {
+        return Err("archive de mise à jour trop volumineuse".to_string());
+    }
+    let mut verifier = key
+        .verify_stream(&sig)
+        .map_err(|_| "signature minisign invalide".to_string())?;
+    let mut file = std::fs::File::open(archive).map_err(|err| err.to_string())?;
+    let mut buffer = [0u8; 64 * 1024];
+    let mut total: u64 = 0;
+    loop {
+        let read = file.read(&mut buffer).map_err(|err| err.to_string())?;
+        if read == 0 {
+            break;
+        }
+        total += read as u64;
+        if total > MAX_ARCHIVE {
+            return Err("archive de mise à jour trop volumineuse".to_string());
+        }
+        verifier.update(&buffer[..read]);
+    }
+    verifier
+        .finalize()
         .map_err(|_| "signature minisign invalide".to_string())
 }
 
@@ -320,17 +372,91 @@ fn update_temp_name(name: &str) -> bool {
             || name.contains(".minisig.part-"))
 }
 
-/// Télécharge une archive de release dans `dir`, vérifie sa taille et sa somme
-/// SHA-256 publiée, puis renvoie son chemin. Toute archive partielle ou
-/// invalide est supprimée.
+/// Client de téléchargement : en mode bloquant, `timeout` borne chaque
+/// opération (envoi, puis chaque lecture) et non la durée totale : un long
+/// transfert qui progresse n'est jamais coupé, un serveur muet l'est au bout
+/// de 90 s. Résolveur public et redirections limitées aux hôtes GitHub.
+fn base_download_builder() -> reqwest::blocking::ClientBuilder {
+    reqwest::blocking::Client::builder()
+        .connect_timeout(DOWNLOAD_CONNECT_TIMEOUT)
+        .timeout(DOWNLOAD_READ_TIMEOUT)
+}
+
+fn download_redirect_policy() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= REDIRECT_LIMIT {
+            return attempt.error("trop de redirections");
+        }
+        if !allowed_download_host(attempt.url().as_str()) {
+            return attempt.error("redirection hors GitHub refusée");
+        }
+        attempt.follow()
+    })
+}
+
+fn asset_client() -> Result<Client, String> {
+    base_download_builder()
+        .user_agent(crate::artwork::user_agent())
+        .dns_resolver(Arc::new(crate::net::PublicResolver))
+        .redirect(download_redirect_policy())
+        .build()
+        .map_err(|_| "initialisation du client de téléchargement impossible".to_string())
+}
+
+/// Télécharge `url` dans un fichier privé exclusif, en flux et avec plafond.
+/// `require_github` impose que la réponse finale (après redirections) reste
+/// sur un hôte GitHub autorisé.
+fn fetch_to_file(
+    client: &Client,
+    url: &str,
+    path: &Path,
+    max: u64,
+    expected_size: u64,
+    label: &str,
+    require_github: bool,
+) -> Result<u64, String> {
+    let response = client
+        .get(url)
+        .send()
+        .map_err(|err| format!("réseau : {err}"))?;
+    if !response.status().is_success() {
+        return Err(format!(
+            "{label} refusée par GitHub ({})",
+            response.status().as_u16()
+        ));
+    }
+    if require_github && !allowed_download_host(response.url().as_str()) {
+        return Err(format!("téléchargement de {label} hors GitHub refusé"));
+    }
+    if response.content_length().is_some_and(|length| length > max) {
+        return Err(format!("{label} trop volumineuse"));
+    }
+    let mut file = create_private(path).map_err(|err| err.to_string())?;
+    let copied =
+        std::io::copy(&mut response.take(max + 1), &mut file).map_err(|err| err.to_string())?;
+    if copied > max {
+        return Err(format!("{label} trop volumineuse"));
+    }
+    if expected_size != 0 && copied != expected_size {
+        return Err(format!(
+            "{label} incomplète : {copied} octets reçus, {expected_size} annoncés"
+        ));
+    }
+    file.sync_all().map_err(|err| err.to_string())?;
+    drop(file);
+    Ok(copied)
+}
+
+/// Télécharge une archive de release dans `dir`, vérifie sa taille, sa somme
+/// SHA-256 publiée et sa signature, puis renvoie son chemin. Toute archive
+/// partielle ou invalide est supprimée. Le transfert utilise un client dédié
+/// sans délai total ; `client` sert aux petites requêtes (somme publiée).
 pub fn download(
     client: &Client,
     release: &Release,
     asset: &Asset,
     dir: &Path,
 ) -> Result<PathBuf, String> {
-    const MAX_ARCHIVE: u64 = 512 * 1024 * 1024;
-    const MAX_SIGNATURE: u64 = 64 * 1024;
     std::fs::create_dir_all(dir).map_err(|err| err.to_string())?;
     if asset.size > MAX_ARCHIVE {
         return Err("archive de mise à jour trop volumineuse".to_string());
@@ -350,6 +476,7 @@ pub fn download(
         return Err("téléchargement de mise à jour hors GitHub refusé".to_string());
     }
     let expected = fetch_checksum(client, checksum)?;
+    let transfer = asset_client()?;
     // Nom de fichier de l'archive seule, jamais le chemin fourni par le serveur.
     let name = asset
         .name
@@ -367,61 +494,28 @@ pub fn download(
     let sig_name = format!("{name}.minisig");
     let signature_temp = dir.join(format!(".{sig_name}.part-{nonce}"));
     let result = (|| -> Result<(), String> {
-        let response = client
-            .get(&asset.browser_download_url)
-            .send()
-            .map_err(|err| format!("réseau : {err}"))?;
-        if !response.status().is_success() {
-            return Err(format!("GitHub a répondu {}", response.status().as_u16()));
-        }
-        if response
-            .content_length()
-            .is_some_and(|length| length > MAX_ARCHIVE)
-        {
-            return Err("archive de mise à jour trop volumineuse".to_string());
-        }
-        let mut file = create_private(&archive_temp).map_err(|err| err.to_string())?;
-        let copied = std::io::copy(&mut response.take(MAX_ARCHIVE + 1), &mut file)
-            .map_err(|err| err.to_string())?;
-        if copied > MAX_ARCHIVE {
-            return Err("archive de mise à jour trop volumineuse".to_string());
-        }
-        if asset.size != 0 && copied != asset.size {
-            return Err(format!(
-                "archive incomplète : {copied} octets reçus, {} annoncés",
-                asset.size
-            ));
-        }
-        file.sync_all().map_err(|err| err.to_string())?;
-        drop(file);
+        fetch_to_file(
+            &transfer,
+            &asset.browser_download_url,
+            &archive_temp,
+            MAX_ARCHIVE,
+            asset.size,
+            "archive de mise à jour",
+            true,
+        )?;
         let actual = file_sha256(&archive_temp)?;
         if actual != expected {
             return Err("somme SHA-256 de l'archive invalide".to_string());
         }
-        let response = client
-            .get(&signature.browser_download_url)
-            .send()
-            .map_err(|err| format!("réseau : {err}"))?;
-        if !response.status().is_success() {
-            return Err(format!(
-                "signature refusée par GitHub ({})",
-                response.status().as_u16()
-            ));
-        }
-        if response
-            .content_length()
-            .is_some_and(|length| length > MAX_SIGNATURE)
-        {
-            return Err("signature minisign trop volumineuse".to_string());
-        }
-        let mut sig_file = create_private(&signature_temp).map_err(|err| err.to_string())?;
-        let sig_bytes = std::io::copy(&mut response.take(MAX_SIGNATURE + 1), &mut sig_file)
-            .map_err(|err| err.to_string())?;
-        if sig_bytes > MAX_SIGNATURE {
-            return Err("signature minisign trop volumineuse".to_string());
-        }
-        sig_file.sync_all().map_err(|err| err.to_string())?;
-        drop(sig_file);
+        fetch_to_file(
+            &transfer,
+            &signature.browser_download_url,
+            &signature_temp,
+            MAX_SIGNATURE,
+            signature.size,
+            "signature minisign",
+            true,
+        )?;
         verify_signature(
             &archive_temp,
             &signature_temp,
@@ -497,23 +591,31 @@ fn stage_downloaded(
     target: &Path,
     archive: &Path,
 ) -> Result<StagedUpdate, String> {
+    stage_downloaded_with(release, asset, target, archive, true)
+}
+
+fn stage_downloaded_with(
+    release: &Release,
+    asset: &Asset,
+    target: &Path,
+    archive: &Path,
+    check_version: bool,
+) -> Result<StagedUpdate, String> {
     let signature = signature_path_for(archive);
     let mut binary_created: Option<PathBuf> = None;
     let result = (|| -> Result<StagedUpdate, String> {
-        let bytes = if asset.name.ends_with(".AppImage") {
-            let size = std::fs::metadata(archive)
-                .map_err(|err| format!("AppImage de mise à jour illisible : {err}"))?
-                .len();
-            if size > MAX_APPIMAGE {
-                return Err("AppImage de mise à jour trop volumineuse".to_string());
-            }
-            std::fs::read(archive)
-                .map_err(|err| format!("AppImage de mise à jour illisible : {err}"))?
+        // Archive tar : le membre `quark/quark` est extrait puis contrôlé.
+        // AppImage : copie en flux, jamais chargée entière en RAM.
+        let appimage = asset.name.ends_with(".AppImage");
+        let tar_member = if appimage {
+            None
         } else {
             let tar_bytes = decompress_archive(archive)?;
-            crate::archive::extract_member(&tar_bytes, "quark/quark")?
+            Some(crate::archive::extract_member(&tar_bytes, "quark/quark")?)
         };
-        verify_elf_x86_64(&bytes)?;
+        if let Some(bytes) = &tar_member {
+            verify_elf_x86_64(bytes)?;
+        }
 
         let parent = target
             .parent()
@@ -528,13 +630,18 @@ fn stage_downloaded(
             crate::config::new_id()
         ));
         binary_created = Some(binary.clone());
-        write_executable(&binary, &bytes)?;
+        match &tar_member {
+            Some(bytes) => write_executable(&binary, bytes)?,
+            None => copy_appimage_executable(archive, &binary)?,
+        }
 
         let expected = release.tag_name.trim().trim_start_matches(['v', 'V']);
         if expected.is_empty() {
             return Err("la release n'a pas de numéro de version".to_string());
         }
-        verify_binary_version(&binary, expected)?;
+        if check_version {
+            verify_binary_version(&binary, expected)?;
+        }
 
         Ok(StagedUpdate {
             target: target.to_path_buf(),
@@ -577,6 +684,53 @@ pub(crate) fn verify_elf_x86_64(bytes: &[u8]) -> Result<(), String> {
     {
         return Err("le binaire de la release n'est pas un ELF x86_64".to_string());
     }
+    Ok(())
+}
+
+/// Copie une AppImage en flux vers le binaire préparé (mode 0755) et contrôle
+/// son en-tête ELF sans lire le fichier entier en mémoire.
+#[cfg(unix)]
+fn copy_appimage_executable(source: &Path, target: &Path) -> Result<(), String> {
+    use std::io::Write as _;
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let size = std::fs::metadata(source)
+        .map_err(|err| format!("AppImage de mise à jour illisible : {err}"))?
+        .len();
+    if size > MAX_APPIMAGE {
+        return Err("AppImage de mise à jour trop volumineuse".to_string());
+    }
+    let mut input = std::fs::File::open(source)
+        .map_err(|err| format!("AppImage de mise à jour illisible : {err}"))?;
+    let mut header = [0u8; 64];
+    let mut read = 0usize;
+    while read < header.len() {
+        let count = input
+            .read(&mut header[read..])
+            .map_err(|err| format!("AppImage de mise à jour illisible : {err}"))?;
+        if count == 0 {
+            break;
+        }
+        read += count;
+    }
+    verify_elf_x86_64(&header[..read])?;
+    let mut output = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o755)
+        .open(target)
+        .map_err(|err| format!("écriture du nouveau binaire impossible : {err}"))?;
+    output
+        .write_all(&header[..read])
+        .map_err(|err| format!("écriture du nouveau binaire impossible : {err}"))?;
+    let mut limited = (&mut input).take(MAX_APPIMAGE + 1);
+    let rest = std::io::copy(&mut limited, &mut output)
+        .map_err(|err| format!("écriture du nouveau binaire impossible : {err}"))?;
+    if read as u64 + rest > MAX_APPIMAGE {
+        return Err("AppImage de mise à jour trop volumineuse".to_string());
+    }
+    output
+        .sync_all()
+        .map_err(|err| format!("synchronisation du nouveau binaire impossible : {err}"))?;
     Ok(())
 }
 
@@ -684,8 +838,60 @@ fn verify_binary_version_with_timeout(
     }
 }
 
+fn journal_path(target: &Path) -> Option<PathBuf> {
+    let parent = target.parent()?;
+    let name = target.file_name()?;
+    // Le nom ne commence pas par `.{binaire}.update-` : le nettoyage des
+    // binaires préparés orphelins ne doit jamais effacer le journal.
+    Some(parent.join(format!(".quark-update-state-{}", name.to_string_lossy())))
+}
+
+/// Écrit l'état de mise à jour atomiquement : fichier temporaire privé
+/// synchronisé, puis renommage sur le journal.
+fn write_journal(target: &Path, journal: &UpdateJournal) -> Result<(), String> {
+    let path =
+        journal_path(target).ok_or_else(|| "chemin du binaire sans dossier parent".to_string())?;
+    let file_name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let temp = path.with_file_name(format!(
+        "{file_name}.tmp-{}-{}",
+        std::process::id(),
+        crate::config::new_id()
+    ));
+    let data = serde_json::to_vec(journal).map_err(|err| err.to_string())?;
+    {
+        use std::io::Write as _;
+        let mut file = create_private(&temp)
+            .map_err(|err| format!("état de mise à jour non écrit : {err}"))?;
+        file.write_all(&data)
+            .map_err(|err| format!("état de mise à jour non écrit : {err}"))?;
+        file.sync_all()
+            .map_err(|err| format!("état de mise à jour non synchronisé : {err}"))?;
+    }
+    std::fs::rename(&temp, &path).map_err(|err| {
+        let _ = std::fs::remove_file(&temp);
+        format!("état de mise à jour non publié : {err}")
+    })
+}
+
+fn read_journal(target: &Path) -> Option<UpdateJournal> {
+    let path = journal_path(target)?;
+    let data = std::fs::read(&path).ok()?;
+    serde_json::from_slice(&data).ok()
+}
+
+fn remove_journal(target: &Path) {
+    if let Some(path) = journal_path(target) {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
 /// Remplace le binaire par la version préparée. L'ancien binaire est renommé
 /// dans le même dossier, ce qui rend l'opération atomique et réversible.
+/// Un journal écrit avant le premier renommage permet de restaurer l'ancien
+/// binaire si le processus s'arrête entre les deux renommages.
 pub fn apply(staged: &StagedUpdate) -> Result<InstalledUpdate, String> {
     apply_with(staged, &|from, to| std::fs::rename(from, to))
 }
@@ -715,16 +921,43 @@ fn apply_with(
         std::process::id(),
         crate::config::new_id()
     ));
-    rename(&staged.target, &backup)
-        .map_err(|err| format!("sauvegarde de l'ancien binaire impossible : {err}"))?;
+    let journal = UpdateJournal {
+        phase: "replacing".to_string(),
+        target: staged.target.to_string_lossy().into_owned(),
+        backup: backup.to_string_lossy().into_owned(),
+        binary: staged.binary.to_string_lossy().into_owned(),
+    };
+    // Journal publié avant toute mutation : un arrêt brutal reste récupérable.
+    write_journal(&staged.target, &journal)?;
+    if let Err(err) = rename(&staged.target, &backup) {
+        remove_journal(&staged.target);
+        return Err(format!("sauvegarde de l'ancien binaire impossible : {err}"));
+    }
     if let Err(err) = rename(&staged.binary, &staged.target) {
         return match rename(&backup, &staged.target) {
-            Ok(()) => Err(format!("remplacement du binaire impossible : {err}")),
+            Ok(()) => {
+                remove_journal(&staged.target);
+                Err(format!("remplacement du binaire impossible : {err}"))
+            }
+            // Le journal reste en place : le prochain démarrage restaure la
+            // sauvegarde.
             Err(restore) => Err(format!(
                 "remplacement du binaire impossible ({err}) et restauration de l'ancien binaire impossible ({restore}) : sauvegarde conservée dans {}",
                 backup.display()
             )),
         };
+    }
+    // La sauvegarde reste jusqu'au prochain démarrage réussi
+    // (`finish_startup`), jamais jugée sur son âge.
+    let applied = UpdateJournal {
+        phase: "applied".to_string(),
+        binary: String::new(),
+        ..journal
+    };
+    if write_journal(&staged.target, &applied).is_err() {
+        // La cible est déjà en place : effacer l'état « replacing » évite une
+        // fausse restauration ; la sauvegarde sera nettoyée comme orpheline.
+        remove_journal(&staged.target);
     }
     let _ = std::fs::remove_file(&staged.archive);
     let _ = std::fs::remove_file(signature_path_for(&staged.archive));
@@ -746,12 +979,14 @@ pub fn relaunch(target: &Path) -> Result<(), String> {
 pub fn rollback(installed: &InstalledUpdate) -> Result<(), String> {
     // `rename` remplace la cible atomiquement : un échec laisse toujours un
     // binaire complet à sa place.
-    std::fs::rename(&installed.backup, &installed.target).map_err(|err| {
-        format!(
-            "restauration de l'ancien binaire impossible : {err} (sauvegarde conservée dans {})",
-            installed.backup.display()
-        )
-    })
+    std::fs::rename(&installed.backup, &installed.target)
+        .map_err(|err| {
+            format!(
+                "restauration de l'ancien binaire impossible : {err} (sauvegarde conservée dans {})",
+                installed.backup.display()
+            )
+        })
+        .inspect(|_| remove_journal(&installed.target))
 }
 
 /// Supprime les archives et signatures d'anciennes mises à jour. Seuls les
@@ -778,22 +1013,66 @@ pub fn cleanup_archives(dir: &Path) {
     }
 }
 
-/// Nettoie les sauvegardes et fichiers de préparation laissés par une mise à
-/// jour interrompue. Ne touche à rien si le binaire courant a disparu : la
-/// sauvegarde est alors le seul moyen de restaurer Quark.
-pub fn cleanup_stale() {
-    let Ok(target) = update_target() else {
-        return;
-    };
-    if !target.is_file() {
-        return;
-    }
+/// Récupère un remplacement interrompu et supprime les fichiers de préparation
+/// orphelins pour `target`. Une sauvegarde marquée « appliquée » n'est jamais
+/// supprimée ici : elle reste jusqu'au démarrage réussi (`finish_startup_at`).
+fn cleanup_stale_at(target: &Path) {
     let (Some(parent), Some(name)) = (target.parent(), target.file_name()) else {
         return;
     };
     let name = name.to_string_lossy();
     let old_prefix = format!(".{name}.old-");
     let update_prefix = format!(".{name}.update-");
+    let mut referenced_backup: Option<PathBuf> = None;
+    if let Some(journal) = read_journal(target) {
+        let backup = PathBuf::from(&journal.backup);
+        let binary = PathBuf::from(&journal.binary);
+        match journal.phase.as_str() {
+            "replacing" => {
+                if !target.is_file() {
+                    // Coupure entre les deux renommages : remettre l'ancien
+                    // binaire, seul moyen de relancer Quark.
+                    if backup.is_file() && std::fs::rename(&backup, target).is_ok() {
+                        if !binary.as_os_str().is_empty() {
+                            let _ = std::fs::remove_file(&binary);
+                        }
+                        remove_journal(target);
+                    }
+                    return;
+                }
+                if backup.is_file() && !binary.as_os_str().is_empty() && binary.is_file() {
+                    // Le premier renommage avait eu lieu, mais la cible a été
+                    // recréée : remettre la sauvegarde.
+                    let _ = std::fs::rename(&backup, target);
+                    let _ = std::fs::remove_file(&binary);
+                    remove_journal(target);
+                } else if backup.is_file() {
+                    // Deuxième renommage fait avant la mise à jour du journal :
+                    // la sauvegarde reste jusqu'au démarrage réussi.
+                    let applied = UpdateJournal {
+                        phase: "applied".to_string(),
+                        binary: String::new(),
+                        ..journal
+                    };
+                    if write_journal(target, &applied).is_ok() {
+                        referenced_backup = Some(backup);
+                    }
+                } else {
+                    if !binary.as_os_str().is_empty() {
+                        let _ = std::fs::remove_file(&binary);
+                    }
+                    remove_journal(target);
+                }
+            }
+            "applied" => {
+                referenced_backup = Some(backup);
+            }
+            _ => {}
+        }
+    }
+    if !target.is_file() {
+        return;
+    }
     let Ok(entries) = std::fs::read_dir(parent) else {
         return;
     };
@@ -803,18 +1082,62 @@ pub fn cleanup_stale() {
         if !file_name.starts_with(&old_prefix) && !file_name.starts_with(&update_prefix) {
             continue;
         }
-        // Une sauvegarde toute fraîche peut être celle de la mise à jour qui
-        // vient de démarrer ce processus : on la garde au moins une minute.
-        let old_enough = entry
-            .metadata()
-            .and_then(|meta| meta.modified())
-            .ok()
-            .and_then(|modified| modified.elapsed().ok())
-            .is_some_and(|age| age >= std::time::Duration::from_secs(60));
-        if old_enough {
-            let _ = std::fs::remove_file(entry.path());
+        let path = entry.path();
+        if journal_path(target).as_ref() == Some(&path) {
+            continue;
+        }
+        if file_name.starts_with(&update_prefix) {
+            // Binaire préparé jamais appliqué : inutile.
+            let _ = std::fs::remove_file(&path);
+        } else if referenced_backup
+            .as_ref()
+            .is_none_or(|backup| *backup != path)
+        {
+            // Sauvegarde orpheline (aucun journal ne la référence) : Quark
+            // tourne, elle n'a plus de rôle.
+            let _ = std::fs::remove_file(&path);
         }
     }
+}
+
+/// Nettoie les restes d'une mise à jour interrompue au démarrage. Ne touche à
+/// aucune sauvegarde « appliquée » : elle reste jusqu'au démarrage réussi.
+pub fn cleanup_stale() {
+    let Ok(target) = update_target() else {
+        return;
+    };
+    cleanup_stale_at(&target);
+}
+
+/// Fin de la mise à jour pour `target` : supprime la sauvegarde et l'état
+/// « appliqué ». Renvoie faux si rien n'était en attente ou si la suppression
+/// a échoué (le prochain démarrage réessaiera).
+fn finish_startup_at(target: &Path) -> bool {
+    let Some(journal) = read_journal(target) else {
+        return false;
+    };
+    if journal.phase != "applied" {
+        return false;
+    }
+    let backup = PathBuf::from(&journal.backup);
+    if backup.is_file() && std::fs::remove_file(&backup).is_err() {
+        return false;
+    }
+    if !journal.binary.is_empty() {
+        let _ = std::fs::remove_file(PathBuf::from(&journal.binary));
+    }
+    remove_journal(target);
+    true
+}
+
+/// À appeler une fois le démarrage réussi (fenêtre et état prêts) : la
+/// sauvegarde de l'ancien binaire est supprimée et l'état « mise à jour en
+/// attente » effacé. Tant que cet appel n'a pas réussi, la sauvegarde reste.
+pub fn finish_startup() -> bool {
+    let Ok(target) = update_target() else {
+        return false;
+    };
+    finish_startup_at(&target)
 }
 
 /// Une mise à jour automatique n'a de sens que pour un binaire installé hors
@@ -852,6 +1175,9 @@ fn fetch_checksum(client: &Client, asset: &Asset) -> Result<String, String> {
             "somme SHA-256 refusée par GitHub ({})",
             response.status().as_u16()
         ));
+    }
+    if !allowed_download_host(response.url().as_str()) {
+        return Err("somme SHA-256 hors GitHub refusée".to_string());
     }
     let text = crate::net::text(response, 4096, "somme SHA-256")?;
     let digest = text
@@ -1162,6 +1488,9 @@ mod tests {
         ));
         assert!(allowed_download_host(
             "https://objects.githubusercontent.com/abc"
+        ));
+        assert!(allowed_download_host(
+            "https://release-assets.githubusercontent.com/abc"
         ));
         for rejected in [
             "http://github.com/Matheotaku4/Quark/releases/download/v2.2.0/quark.tar.gz",
@@ -1505,6 +1834,222 @@ mod tests {
         let blocker = dir.join("fichier");
         std::fs::write(&blocker, b"x").unwrap();
         assert!(can_replace(&blocker.join("quark")).is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn un_transfert_lent_depasse_l_ancien_delai_sans_echouer() {
+        use std::io::Write as _;
+        let body: Vec<u8> = (0..96_000u32).map(|i| (i % 251) as u8).collect();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let served = body.clone();
+        let server = std::thread::spawn(move || {
+            for _ in 0..2 {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    break;
+                };
+                let served = served.clone();
+                std::thread::spawn(move || {
+                    let mut request = [0u8; 2048];
+                    let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+                    let _ = stream.read(&mut request);
+                    let header = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        served.len()
+                    );
+                    if stream.write_all(header.as_bytes()).is_err() {
+                        return;
+                    }
+                    for chunk in served.chunks(24_000) {
+                        if stream.write_all(chunk).is_err() {
+                            return;
+                        }
+                        let _ = stream.flush();
+                        std::thread::sleep(Duration::from_millis(300));
+                    }
+                });
+            }
+        });
+        let url = format!("http://{address}/quark-4.3.6-linux-x86_64.tar.gz");
+        // Ancien comportement : un délai de 250 ms par opération coupait un
+        // transfert qui marque une pause de 300 ms (4 morceaux, ≈ 1,2 s).
+        let old = reqwest::blocking::Client::builder()
+            .timeout(Duration::from_millis(250))
+            .no_proxy()
+            .build()
+            .unwrap();
+        let old_response = old.get(&url).send().unwrap();
+        let mut sink = Vec::new();
+        assert!(
+            std::io::copy(&mut old_response.take(10_000_000), &mut sink).is_err(),
+            "un délai total coupe le transfert lent"
+        );
+        // Nouveau client : aucun délai total, seule l'inactivité est bornée.
+        let client = base_download_builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap();
+        let dir = std::env::temp_dir().join(format!(
+            "quark-update-slow-{}-{}",
+            std::process::id(),
+            crate::config::new_id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("archive.bin");
+        let copied = fetch_to_file(
+            &client,
+            &url,
+            &path,
+            1_000_000,
+            body.len() as u64,
+            "archive de test",
+            false,
+        )
+        .unwrap();
+        assert_eq!(copied, body.len() as u64);
+        assert_eq!(std::fs::read(&path).unwrap(), body);
+        let _ = server.join();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn la_mise_a_jour_3_7_4_vers_4_3_6_va_jusqu_au_demarrage_reussi() {
+        let Ok(elf) = std::fs::read("/bin/true") else {
+            return;
+        };
+        if verify_elf_x86_64(&elf).is_err() {
+            return;
+        }
+        let base = std::env::temp_dir().join(format!(
+            "quark-update-e2e-{}-{}",
+            std::process::id(),
+            crate::config::new_id()
+        ));
+        let updates = base.join("updates");
+        let install = base.join("install");
+        std::fs::create_dir_all(&updates).unwrap();
+        std::fs::create_dir_all(&install).unwrap();
+        let target = install.join("quark");
+        std::fs::write(&target, b"Quark 3.7.4").unwrap();
+        let mut tar_bytes = Vec::new();
+        {
+            let mut builder = tar::Builder::new(&mut tar_bytes);
+            let mut header = tar::Header::new_gnu();
+            header.set_size(elf.len() as u64);
+            header.set_mode(0o755);
+            header.set_cksum();
+            builder
+                .append_data(&mut header, "quark/quark", &elf[..])
+                .unwrap();
+            builder.finish().unwrap();
+        }
+        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        use std::io::Write as _;
+        encoder.write_all(&tar_bytes).unwrap();
+        let archive = updates.join("quark-4.3.6-linux-x86_64.tar.gz");
+        std::fs::write(&archive, encoder.finish().unwrap()).unwrap();
+        std::fs::write(signature_path_for(&archive), b"signature").unwrap();
+        let release = Release {
+            tag_name: "v4.3.6".to_string(),
+            name: String::new(),
+            html_url: String::new(),
+            body: String::new(),
+            body_html: String::new(),
+            published_at: String::new(),
+            assets: Vec::new(),
+        };
+        let asset = Asset {
+            name: "quark-4.3.6-linux-x86_64.tar.gz".to_string(),
+            browser_download_url: String::new(),
+            size: 0,
+        };
+        // La version est contrôlée par un test dédié ; ici, le binaire de
+        // test est un ELF valide qui ne répond pas `Quark 4.3.6`.
+        let staged = stage_downloaded_with(&release, &asset, &target, &archive, false).unwrap();
+        let installed = apply(&staged).unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), elf);
+        assert_eq!(std::fs::read(&installed.backup).unwrap(), b"Quark 3.7.4");
+        assert!(!archive.exists());
+        assert_eq!(
+            read_journal(&target).map(|journal| journal.phase),
+            Some("applied".to_string())
+        );
+        // Démarrage suivant : la sauvegarde n'est pas jugée sur son âge et
+        // reste tant que le démarrage n'est pas déclaré réussi.
+        cleanup_stale_at(&target);
+        assert!(
+            installed.backup.is_file(),
+            "la sauvegarde survit au démarrage avant la fin réussie"
+        );
+        assert!(finish_startup_at(&target));
+        assert!(!installed.backup.exists());
+        assert!(read_journal(&target).is_none());
+        assert!(!finish_startup_at(&target));
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn une_coupure_entre_les_renommages_restaure_l_ancien_binaire() {
+        let dir = std::env::temp_dir().join(format!(
+            "quark-update-crash-{}-{}",
+            std::process::id(),
+            crate::config::new_id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("quark");
+        let backup = dir.join(".quark.old-1-test");
+        let binary = dir.join(".quark.update-1-test");
+        std::fs::write(&backup, b"ancien").unwrap();
+        std::fs::write(&binary, b"nouveau").unwrap();
+        let journal = UpdateJournal {
+            phase: "replacing".to_string(),
+            target: target.to_string_lossy().into_owned(),
+            backup: backup.to_string_lossy().into_owned(),
+            binary: binary.to_string_lossy().into_owned(),
+        };
+        write_journal(&target, &journal).unwrap();
+        assert!(!target.exists());
+        cleanup_stale_at(&target);
+        assert_eq!(std::fs::read(&target).unwrap(), b"ancien");
+        assert!(!backup.exists());
+        assert!(!binary.exists());
+        assert!(read_journal(&target).is_none());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn une_coupure_apres_le_second_renommage_garde_la_sauvegarde() {
+        let dir = std::env::temp_dir().join(format!(
+            "quark-update-crash2-{}-{}",
+            std::process::id(),
+            crate::config::new_id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("quark");
+        let backup = dir.join(".quark.old-1-test");
+        let binary = dir.join(".quark.update-1-test");
+        std::fs::write(&target, b"nouveau").unwrap();
+        std::fs::write(&backup, b"ancien").unwrap();
+        let journal = UpdateJournal {
+            phase: "replacing".to_string(),
+            target: target.to_string_lossy().into_owned(),
+            backup: backup.to_string_lossy().into_owned(),
+            binary: binary.to_string_lossy().into_owned(),
+        };
+        write_journal(&target, &journal).unwrap();
+        cleanup_stale_at(&target);
+        assert_eq!(std::fs::read(&target).unwrap(), b"nouveau");
+        assert_eq!(
+            read_journal(&target).map(|journal| journal.phase),
+            Some("applied".to_string())
+        );
+        assert!(backup.is_file());
+        assert!(finish_startup_at(&target));
+        assert!(!backup.exists());
+        assert!(read_journal(&target).is_none());
         let _ = std::fs::remove_dir_all(dir);
     }
 }

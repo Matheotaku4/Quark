@@ -1174,6 +1174,7 @@
   "storage.install": "Installation",
   "storage.lastPlayed": "Last played",
   "storage.lowDownload": "Low free space on the destination disk: {free} left (threshold {threshold}).",
+  "storage.moveLeftover": "{name} moved; the old folder is kept: {path}. Delete it after checking.",
   "storage.neverPlayed": "Never launched",
   "storage.noArchives": "No game archive.",
   "storage.noDisks": "No game data measured yet.",

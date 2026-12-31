@@ -686,12 +686,43 @@ fn owned_ids(token: &str) -> Result<Vec<String>, String> {
     parse_owned_ids(&body)
 }
 
+/// Décision de pagination de `getFilteredProducts`. `complete` est faux
+/// quand le plafond de pages est atteint alors que la page lue était pleine
+/// et que l'API annonçait encore des pages (ou n'annonçait pas de total) : la
+/// liste peut alors être tronquée.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PageStep {
+    stop: bool,
+    complete: bool,
+}
+
+fn filtered_page_step(page: u32, entries: usize, total_pages: Option<u64>) -> PageStep {
+    let announced_end = total_pages.is_some_and(|total| u64::from(page) >= total);
+    if entries == 0 || announced_end {
+        return PageStep {
+            stop: true,
+            complete: true,
+        };
+    }
+    if page >= MAX_PAGES {
+        return PageStep {
+            stop: true,
+            complete: false,
+        };
+    }
+    PageStep {
+        stop: false,
+        complete: false,
+    }
+}
+
 /// Liste paginée du compte : utilisée seulement si la liste d'identifiants est
 /// indisponible, car elle demande un en-tête d'autorisation par page.
-fn filtered_products(token: &str) -> Result<Vec<OwnedGame>, String> {
+/// Renvoie la liste et sa complétude (voir [`filtered_page_step`]).
+fn filtered_products(token: &str) -> Result<(Vec<OwnedGame>, bool), String> {
     let mut games = Vec::new();
     let mut page = 1;
-    loop {
+    let complete = loop {
         let response = authorized_get(
             &format!("{EMBED_URL}/account/getFilteredProducts?mediaType=1&page={page}"),
             token,
@@ -742,20 +773,31 @@ fn filtered_products(token: &str) -> Result<Vec<OwnedGame>, String> {
                 game_type,
             });
         }
-        let total_pages = root.get("totalPages").and_then(Value::as_u64).unwrap_or(1);
-        if u64::from(page) >= total_pages || page >= MAX_PAGES || entries.is_empty() {
-            break;
+        let total_pages = root.get("totalPages").and_then(Value::as_u64);
+        let step = filtered_page_step(page, entries.len(), total_pages);
+        if step.stop {
+            break step.complete;
         }
         page += 1;
-    }
+    };
     games.sort_by_key(|left| left.title.to_lowercase());
     games.dedup_by(|left, right| left.id == right.id);
     dedupe_gog_titles(&mut games);
-    Ok(games)
+    Ok((games, complete))
+}
+
+/// Résultat d'une synchronisation de bibliothèque GOG, avec sa complétude.
+#[derive(Debug, Clone)]
+pub struct LibrarySync {
+    pub games: Vec<OwnedGame>,
+    /// Vrai quand la liste des identifiants a été lue entièrement, ou quand
+    /// la liste paginée de repli a atteint sa dernière page. Faux quand un
+    /// plafond de pages a coupé la lecture.
+    pub complete: bool,
 }
 
 /// Titres des jeux possédés, par lots d'identifiants.
-pub fn library(token: &str) -> Result<Vec<OwnedGame>, String> {
+pub fn library_report(token: &str) -> Result<LibrarySync, String> {
     let ids = match owned_ids(token) {
         Ok(ids) if !ids.is_empty() => ids,
         Ok(_) => {
@@ -766,11 +808,14 @@ pub fn library(token: &str) -> Result<Vec<OwnedGame>, String> {
         Err(error) => {
             // Repli : la liste paginée reste disponible même quand l'endpoint
             // d'identifiants change de forme.
-            let games = filtered_products(token)?;
+            let (games, complete) = filtered_products(token)?;
             if games.is_empty() {
                 return Err(error);
             }
-            return Ok(resolve_pack_entries(games));
+            return Ok(LibrarySync {
+                games: resolve_pack_entries(games),
+                complete,
+            });
         }
     };
     let mut games = Vec::with_capacity(ids.len());
@@ -796,7 +841,15 @@ pub fn library(token: &str) -> Result<Vec<OwnedGame>, String> {
     if games.is_empty() {
         return Err("aucune fiche GOG exploitable pour ce compte".to_string());
     }
-    Ok(games)
+    Ok(LibrarySync {
+        games,
+        complete: true,
+    })
+}
+
+/// Titres des jeux possédés, sans l'information de complétude.
+pub fn library(token: &str) -> Result<Vec<OwnedGame>, String> {
+    library_report(token).map(|sync| sync.games)
 }
 
 // ---------------------------------------------------------------------------
@@ -1622,6 +1675,52 @@ mod tests {
         let root: Value = serde_json::from_str(&merged).unwrap();
         assert_eq!(root.get("access_token").and_then(Value::as_str), Some("a2"));
         assert!(root.get(CLIENT_ID).is_none());
+    }
+
+    #[test]
+    fn la_pagination_gog_distingue_une_lecture_complete_d_une_lecture_tronquee() {
+        // Dernière page annoncée par l'API : lecture complète.
+        assert_eq!(
+            filtered_page_step(3, 12, Some(3)),
+            PageStep {
+                stop: true,
+                complete: true
+            }
+        );
+        // Page vide : fin de la liste, lecture complète.
+        assert_eq!(
+            filtered_page_step(2, 0, None),
+            PageStep {
+                stop: true,
+                complete: true
+            }
+        );
+        // Page pleine avant le plafond : on continue.
+        assert_eq!(
+            filtered_page_step(1, 50, Some(4)),
+            PageStep {
+                stop: false,
+                complete: false
+            }
+        );
+        // Plafond atteint avec une page pleine et des pages annoncées :
+        // la liste peut être tronquée.
+        assert_eq!(
+            filtered_page_step(MAX_PAGES, 50, Some(MAX_PAGES as u64 + 3)),
+            PageStep {
+                stop: true,
+                complete: false
+            }
+        );
+        // Sans total annoncé, une page pleine au plafond n'est pas une preuve
+        // de fin : la lecture reste incomplète.
+        assert_eq!(
+            filtered_page_step(MAX_PAGES, 50, None),
+            PageStep {
+                stop: true,
+                complete: false
+            }
+        );
     }
 
     #[test]

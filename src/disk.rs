@@ -263,6 +263,111 @@ fn file_digest(path: &Path) -> Result<[u8; 32], String> {
     Ok(out)
 }
 
+#[cfg(unix)]
+fn os_name_bytes(name: &std::ffi::OsStr) -> Vec<u8> {
+    use std::os::unix::ffi::OsStrExt as _;
+    name.as_bytes().to_vec()
+}
+
+#[cfg(not(unix))]
+fn os_name_bytes(name: &std::ffi::OsStr) -> Vec<u8> {
+    name.to_string_lossy().into_owned().into_bytes()
+}
+
+fn relative_name_bytes(path: &Path) -> Vec<u8> {
+    let mut out = Vec::new();
+    for (index, part) in path.components().enumerate() {
+        if index > 0 {
+            out.push(b'/');
+        }
+        match part {
+            std::path::Component::Normal(name) => out.extend_from_slice(&os_name_bytes(name)),
+            other => out.extend_from_slice(other.as_os_str().to_string_lossy().as_bytes()),
+        }
+    }
+    out
+}
+
+/// Empreinte SHA-256 du contenu d'un dossier : fichiers ordinaires triés par
+/// chemin relatif, taille et octets compris. Deux dossiers de mêmes nombre de
+/// fichiers et d'octets mais de contenu différent ont des empreintes
+/// différentes. Les liens symboliques sont ignorés, comme dans [`tree_stats`].
+pub fn tree_fingerprint(path: &Path) -> Result<[u8; 32], String> {
+    use std::io::Read as _;
+    fn walk(
+        root: &Path,
+        dir: &Path,
+        depth: usize,
+        context: &mut ring::digest::Context,
+    ) -> Result<(), String> {
+        if depth > 64 {
+            return Err("Dossier trop profond pour être vérifié.".to_string());
+        }
+        let entries = std::fs::read_dir(dir)
+            .map_err(|error| format!("lecture de {} impossible : {error}", dir.display()))?;
+        let mut items = Vec::new();
+        for entry in entries {
+            let entry = entry.map_err(|error| error.to_string())?;
+            let kind = entry.file_type().map_err(|error| error.to_string())?;
+            if kind.is_symlink() {
+                continue;
+            }
+            if !kind.is_dir() && !kind.is_file() {
+                continue;
+            }
+            items.push((entry.file_name(), entry.path(), kind.is_dir()));
+        }
+        items.sort_by_key(|left| os_name_bytes(&left.0));
+        for (_name, child, is_dir) in items {
+            let relative = child.strip_prefix(root).unwrap_or(&child);
+            let encoded = relative_name_bytes(relative);
+            if is_dir {
+                context.update(b"D");
+                context.update(&(encoded.len() as u64).to_be_bytes());
+                context.update(&encoded);
+                walk(root, &child, depth + 1, context)?;
+            } else {
+                let mut file = std::fs::File::open(&child).map_err(|error| {
+                    format!("lecture de {} impossible : {error}", child.display())
+                })?;
+                let len = file.metadata().map_err(|error| error.to_string())?.len();
+                context.update(b"F");
+                context.update(&(encoded.len() as u64).to_be_bytes());
+                context.update(&encoded);
+                context.update(&len.to_be_bytes());
+                let mut buffer = [0u8; 64 * 1024];
+                loop {
+                    let read = file.read(&mut buffer).map_err(|error| error.to_string())?;
+                    if read == 0 {
+                        break;
+                    }
+                    context.update(&buffer[..read]);
+                }
+            }
+        }
+        Ok(())
+    }
+    let mut context = ring::digest::Context::new(&ring::digest::SHA256);
+    context.update(b"quark-tree-v1");
+    if path.is_dir() {
+        walk(path, path, 0, &mut context)?;
+    }
+    let digest = context.finish();
+    let mut out = [0u8; 32];
+    out.copy_from_slice(digest.as_ref());
+    Ok(out)
+}
+
+/// Empreinte en hexadécimal minuscule (64 caractères).
+pub fn fingerprint_hex(digest: &[u8; 32]) -> String {
+    let mut out = String::with_capacity(64);
+    for byte in digest {
+        use std::fmt::Write as _;
+        let _ = write!(&mut out, "{byte:02x}");
+    }
+    out
+}
+
 fn copy_tree(source: &Path, target: &Path, stats: &mut TreeStats) -> Result<(), String> {
     std::fs::create_dir(target)
         .map_err(|error| format!("création de {} impossible : {error}", target.display()))?;
@@ -394,7 +499,16 @@ pub fn move_dir_verified(source: &Path, target: &Path) -> Result<TreeStats, Stri
             .map_err(|error| format!("dossier parent non créé : {error}"))?;
     }
     let stats = tree_stats(source);
-    match std::fs::rename(source, target) {
+    #[cfg(test)]
+    let force_copy = FORCE_COPY_MOVE.with(|flag| flag.get());
+    #[cfg(not(test))]
+    let force_copy = false;
+    let rename_result = if force_copy {
+        Err(std::io::Error::from_raw_os_error(libc::EXDEV))
+    } else {
+        std::fs::rename(source, target)
+    };
+    match rename_result {
         Ok(()) => Ok(stats),
         Err(error) if error.raw_os_error() == Some(libc::EXDEV) => {
             let copied = copy_dir_verified(source, target)?;
@@ -415,12 +529,21 @@ pub fn move_dir_verified(source: &Path, target: &Path) -> Result<TreeStats, Stri
 #[cfg(test)]
 thread_local! {
     static FAIL_REMOVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static FORCE_COPY_MOVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Simule un échec de suppression d'arborescence dans le test courant.
 #[cfg(test)]
 pub fn set_remove_failure(fail: bool) {
     FAIL_REMOVE.with(|flag| flag.set(fail));
+}
+
+/// Force le chemin « copie vérifiée puis suppression » de [`move_dir_verified`]
+/// dans le test courant, comme si la source et la cible étaient sur deux
+/// systèmes de fichiers différents.
+#[cfg(test)]
+pub fn set_force_copy_move(force: bool) {
+    FORCE_COPY_MOVE.with(|flag| flag.set(force));
 }
 
 /// Supprime une arborescence. En test, un drapeau local au fil permet de

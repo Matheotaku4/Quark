@@ -31,20 +31,9 @@ fn client() -> Result<reqwest::blocking::Client, String> {
     crate::artwork::http()
 }
 
-fn api_get(
-    api_key: &str,
-    path: &str,
-    query: &[(&str, String)],
+fn check_response(
+    response: reqwest::blocking::Response,
 ) -> Result<reqwest::blocking::Response, String> {
-    let key = valid_key(api_key)?;
-    let response = client()?
-        .get(format!("{API}{path}"))
-        .bearer_auth(key)
-        .header(reqwest::header::ACCEPT, "application/json")
-        .query(query)
-        .timeout(Duration::from_secs(30))
-        .send()
-        .map_err(|_| "itch.io injoignable".to_string())?;
     let status = response.status();
     if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
         let detail = net::text(response, net::MAX_JSON, "réponse itch.io").unwrap_or_default();
@@ -59,6 +48,43 @@ fn api_get(
         return Err(format!("itch.io a répondu {detail}"));
     }
     Ok(response)
+}
+
+fn api_get(
+    api_key: &str,
+    path: &str,
+    query: &[(&str, String)],
+) -> Result<reqwest::blocking::Response, String> {
+    let key = valid_key(api_key)?;
+    let response = client()?
+        .get(format!("{API}{path}"))
+        .bearer_auth(key)
+        .header(reqwest::header::ACCEPT, "application/json")
+        .query(query)
+        .timeout(Duration::from_secs(30))
+        .send()
+        .map_err(|_| "itch.io injoignable".to_string())?;
+    check_response(response)
+}
+
+/// Requête de téléchargement d'un fichier. Le client dédié n'a aucun délai
+/// total (un jeu itch.io peut annoncer 20 Gio) : seuls la connexion et
+/// l'inactivité de lecture sont bornées, avec les mêmes contrôles de
+/// redirection que les autres téléchargements.
+fn api_download(
+    api_key: &str,
+    path: &str,
+    query: &[(&str, String)],
+) -> Result<reqwest::blocking::Response, String> {
+    let key = valid_key(api_key)?;
+    let response = crate::artwork::download_http()?
+        .get(format!("{API}{path}"))
+        .bearer_auth(key)
+        .header(reqwest::header::ACCEPT, "application/json")
+        .query(query)
+        .send()
+        .map_err(|_| "itch.io injoignable".to_string())?;
+    check_response(response)
 }
 
 fn valid_key(api_key: &str) -> Result<&str, String> {
@@ -197,8 +223,53 @@ fn parse_owned_keys_value(root: &Value) -> Result<Vec<DownloadKey>, String> {
     Ok(parsed)
 }
 
-fn owned_keys(api_key: &str, game_id: Option<u64>) -> Result<Vec<DownloadKey>, String> {
+/// Décision de pagination d'une page de `/profile/owned-keys`. `complete` est
+/// faux quand le plafond de pages est atteint alors que la dernière page lue
+/// était pleine : l'API peut encore renvoyer des clés et la liste peut être
+/// tronquée.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PageStep {
+    stop: bool,
+    complete: bool,
+}
+
+fn page_step(page: u32, raw_count: usize, parsed_empty: bool, single_game: bool) -> PageStep {
+    if raw_count == 0 {
+        return PageStep {
+            stop: true,
+            complete: true,
+        };
+    }
+    let short_page = raw_count < PAGE_SIZE as usize;
+    if single_game || short_page {
+        return PageStep {
+            stop: true,
+            complete: true,
+        };
+    }
+    if parsed_empty {
+        // Page pleine dont aucune clé n'est exploitable : on s'arrête, sans
+        // preuve que la suite soit vide.
+        return PageStep {
+            stop: true,
+            complete: false,
+        };
+    }
+    if page >= MAX_PAGES {
+        return PageStep {
+            stop: true,
+            complete: false,
+        };
+    }
+    PageStep {
+        stop: false,
+        complete: false,
+    }
+}
+
+fn owned_keys(api_key: &str, game_id: Option<u64>) -> Result<(Vec<DownloadKey>, bool), String> {
     let mut all = Vec::new();
+    let mut complete = false;
     for page in 1..=MAX_PAGES {
         let mut query = vec![
             ("page", page.to_string()),
@@ -220,24 +291,31 @@ fn owned_keys(api_key: &str, game_id: Option<u64>) -> Result<Vec<DownloadKey>, S
         // Une réponse sans liste `owned_keys` reste une erreur, pas une
         // bibliothèque vide : on analyse la page avant de tester sa taille.
         let keys = parse_owned_keys_value(&root)?;
-        if raw_count == 0 {
-            break;
-        }
-        let short_page = raw_count < PAGE_SIZE as usize;
-        let empty = keys.is_empty();
+        let step = page_step(page, raw_count, keys.is_empty(), game_id.is_some());
         all.extend(keys);
-        if empty || game_id.is_some() || short_page {
+        if step.stop {
+            complete = step.complete;
             break;
         }
     }
     let mut seen = std::collections::HashSet::new();
     all.retain(|key| seen.insert(key.game_id));
-    Ok(all)
+    Ok((all, complete))
 }
 
-pub fn library(api_key: &str, fetched_at: i64) -> Result<Vec<ProviderGame>, String> {
-    let keys = owned_keys(api_key, None)?;
-    Ok(keys
+/// Résultat d'une synchronisation de bibliothèque itch.io, avec sa complétude.
+#[derive(Debug, Clone)]
+pub struct LibrarySync {
+    pub games: Vec<ProviderGame>,
+    /// Vrai seulement si toutes les pages de clés ont été lues (page vide ou
+    /// incomplète). Faux si le plafond de pages a coupé la lecture : la liste
+    /// peut être tronquée.
+    pub complete: bool,
+}
+
+pub fn library_report(api_key: &str, fetched_at: i64) -> Result<LibrarySync, String> {
+    let (keys, complete) = owned_keys(api_key, None)?;
+    let games = keys
         .into_iter()
         .map(|key| ProviderGame {
             key: ProviderGameKey {
@@ -259,7 +337,12 @@ pub fn library(api_key: &str, fetched_at: i64) -> Result<Vec<ProviderGame>, Stri
             last_synced: Some(fetched_at),
             ..Default::default()
         })
-        .collect())
+        .collect();
+    Ok(LibrarySync { games, complete })
+}
+
+pub fn library(api_key: &str, fetched_at: i64) -> Result<Vec<ProviderGame>, String> {
+    library_report(api_key, fetched_at).map(|sync| sync.games)
 }
 
 fn find_key(api_key: &str, game_id: &str) -> Result<DownloadKey, String> {
@@ -268,6 +351,7 @@ fn find_key(api_key: &str, game_id: &str) -> Result<DownloadKey, String> {
         .parse::<u64>()
         .map_err(|_| "identifiant itch.io invalide".to_string())?;
     owned_keys(api_key, Some(id))?
+        .0
         .into_iter()
         .find(|key| key.game_id == id)
         .ok_or_else(|| "ce jeu n'est plus dans la bibliothèque itch.io".to_string())
@@ -496,7 +580,7 @@ fn download(
     progress: &Arc<Mutex<InstallProgress>>,
     cancel: &AtomicBool,
 ) -> Result<PathBuf, String> {
-    let mut response = api_get(
+    let mut response = api_download(
         api_key,
         &format!("/uploads/{}/download", upload.id),
         &[("download_key_id", key.id.to_string())],
@@ -823,6 +907,19 @@ pub fn install(
 
 /// Fusionne la bibliothèque rafraîchie sans perdre les installations locales.
 pub fn merge_itch(existing: &[ProviderGame], refreshed: &[ProviderGame]) -> Vec<ProviderGame> {
+    merge_itch_sync(existing, refreshed, true)
+}
+
+/// Fusionne une synchronisation itch.io. `complete` faux signifie que la
+/// lecture de la bibliothèque a été coupée (plafond de pages) : les fiches
+/// déjà connues mais absentes de la réponse sont alors conservées telles
+/// quelles au lieu d'être supprimées. Une synchro complète fait foi et retire
+/// les fiches absentes.
+pub fn merge_itch_sync(
+    existing: &[ProviderGame],
+    refreshed: &[ProviderGame],
+    complete: bool,
+) -> Vec<ProviderGame> {
     let mut merged: Vec<ProviderGame> = existing
         .iter()
         .filter(|game| game.key.provider != Provider::Itch)
@@ -873,6 +970,25 @@ pub fn merge_itch(existing: &[ProviderGame], refreshed: &[ProviderGame]) -> Vec<
             }
         }
         merged.push(game);
+    }
+    if !complete {
+        // Synchro tronquée : les fiches absentes de la réponse restent.
+        for previous in existing
+            .iter()
+            .filter(|game| game.key.provider == Provider::Itch)
+        {
+            let represented = refreshed.iter().any(|incoming| {
+                incoming.key == previous.key
+                    || (!previous.title.trim().is_empty()
+                        && previous
+                            .title
+                            .trim()
+                            .eq_ignore_ascii_case(incoming.title.trim()))
+            });
+            if !represented && !merged.iter().any(|game| game.key == previous.key) {
+                merged.push(previous.clone());
+            }
+        }
     }
     merged
 }
@@ -1000,6 +1116,102 @@ mod tests {
         let refreshed = vec![provider_game("42", InstallState::NotInstalled, None)];
         let merged = merge_itch(&existing, &refreshed);
         assert_eq!(merged[0].install_state, InstallState::Installing);
+    }
+
+    #[test]
+    fn la_pagination_itch_distingue_une_lecture_complete_d_une_lecture_tronquee() {
+        let full = PAGE_SIZE as usize;
+        // Page vide : lecture terminée.
+        assert_eq!(
+            page_step(1, 0, true, false),
+            PageStep {
+                stop: true,
+                complete: true
+            }
+        );
+        // Page incomplète : dernière page.
+        assert_eq!(
+            page_step(3, 12, false, false),
+            PageStep {
+                stop: true,
+                complete: true
+            }
+        );
+        // Page pleine avant le plafond : on continue.
+        assert_eq!(
+            page_step(1, full, false, false),
+            PageStep {
+                stop: false,
+                complete: false
+            }
+        );
+        // Plafond atteint avec une page pleine : la suite est inconnue.
+        assert_eq!(
+            page_step(MAX_PAGES, full, false, false),
+            PageStep {
+                stop: true,
+                complete: false
+            }
+        );
+        // Filtre d'un seul jeu : une seule page suffit.
+        assert_eq!(
+            page_step(1, full, false, true),
+            PageStep {
+                stop: true,
+                complete: true
+            }
+        );
+        // Page pleine dont aucune clé n'est exploitable : pas de preuve de fin.
+        assert_eq!(
+            page_step(2, full, true, false),
+            PageStep {
+                stop: true,
+                complete: false
+            }
+        );
+    }
+
+    #[test]
+    fn une_synchro_itch_incomplete_conserve_les_fiches_absentes() {
+        let root = std::env::temp_dir().join(format!(
+            "quark-itch-sync-{}-{}",
+            std::process::id(),
+            crate::config::now_ts()
+        ));
+        let install = root.join("jeu");
+        std::fs::create_dir_all(&install).unwrap();
+        let kept = provider_game(
+            "1",
+            InstallState::Installed,
+            Some(install.to_str().unwrap()),
+        );
+        let absent = ProviderGame {
+            key: ProviderGameKey {
+                provider: Provider::Itch,
+                product_id: "2".to_string(),
+            },
+            title: "Autre jeu itch".to_string(),
+            owned: true,
+            ..Default::default()
+        };
+        let refreshed = vec![provider_game("1", InstallState::NotInstalled, None)];
+        let complete = merge_itch_sync(&[kept.clone(), absent.clone()], &refreshed, true);
+        assert!(
+            !complete.iter().any(|game| game.key == absent.key),
+            "une synchro complète retire la fiche absente"
+        );
+        let partial = merge_itch_sync(&[kept.clone(), absent.clone()], &refreshed, false);
+        assert!(
+            partial.iter().any(|game| game.key == absent.key),
+            "une synchro tronquée garde la fiche absente"
+        );
+        let merged_kept = partial
+            .iter()
+            .find(|game| game.key == kept.key)
+            .expect("fiche rafraîchie");
+        assert_eq!(merged_kept.install_state, InstallState::Installed);
+        assert_eq!(merged_kept.install_path.as_deref(), Some(install.as_path()));
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

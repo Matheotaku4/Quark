@@ -1174,6 +1174,7 @@
   "storage.install": "Installation",
   "storage.lastPlayed": "Zuletzt gespielt",
   "storage.lowDownload": "Wenig freier Platz auf dem Ziel-Datenträger: {free} übrig (Schwelle {threshold}).",
+  "storage.moveLeftover": "{name} verschoben; der alte Ordner bleibt erhalten: {path}. Lösche ihn nach der Prüfung.",
   "storage.neverPlayed": "Nie gestartet",
   "storage.noArchives": "Kein Spielarchiv.",
   "storage.noDisks": "Noch keine Spieldaten gemessen.",

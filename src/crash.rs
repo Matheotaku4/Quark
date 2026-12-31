@@ -786,11 +786,11 @@ impl CrashRecord {
         self.exit_code.is_some_and(|code| code != 0) || self.signal.is_some()
     }
 
-    /// Ouvre automatiquement le diagnostic pour un arrêt anormal ou une cause
-    /// identifiée ; une sortie rapide sans motif reste seulement dans
-    /// l'historique.
+    /// Ouvre automatiquement le diagnostic seulement pour un arrêt anormal
+    /// (code non nul ou signal) ; une sortie propre, même avec une cause
+    /// identifiée dans le journal, reste dans l'historique sans modale.
     pub fn opens_automatically(&self) -> bool {
-        self.abnormal() || self.recipe_id != "unknown"
+        self.abnormal()
     }
 
     /// Reconstitue le diagnostic complet à partir de l'entrée d'historique et
@@ -985,6 +985,11 @@ pub fn save_history_in(
     std::fs::create_dir_all(&store.history_root)
         .map_err(|error| format!("dossier d'historique non créé : {error}"))?;
     let path = history_path_in(store, game_id);
+    ensure_history_rewritable(&path)?;
+    #[cfg(test)]
+    if FAIL_HISTORY_SAVE.with(|flag| flag.get()) {
+        return Err("échec d'écriture simulé".to_string());
+    }
     let temp = store.history_root.join(format!(
         ".{}.{}.tmp",
         path.file_stem()
@@ -1072,29 +1077,48 @@ fn cleanup_backup(store: &CrashStore, backup: &Path) {
     }
 }
 
-/// Tronque l'historique et supprime les sauvegardes des correctifs retirés.
-fn trim_history(store: &CrashStore, history: &mut CrashHistory) {
+/// Retire les entrées de crash les plus anciennes (aucun fichier concerné).
+fn trim_entries(history: &mut CrashHistory) {
     if history.entries.len() > MAX_HISTORY_ENTRIES {
         let excess = history.entries.len() - MAX_HISTORY_ENTRIES;
         history.entries.drain(..excess);
     }
+}
+
+/// Retire les correctifs les plus anciens de la liste et renvoie leur fiche :
+/// aucune sauvegarde n'est touchée avant que l'historique tronqué soit écrit.
+fn trim_fixes(history: &mut CrashHistory) -> Vec<FixRecord> {
     if history.fixes.len() > MAX_FIXES {
         let excess = history.fixes.len() - MAX_FIXES;
-        let removed: Vec<FixRecord> = history.fixes.drain(..excess).collect();
-        for fix in removed {
-            let Some(backup) = undo_backup_path(&fix.undo) else {
-                continue;
-            };
-            let still_used = history
-                .fixes
-                .iter()
-                .filter_map(|remaining| undo_backup_path(&remaining.undo))
-                .any(|other| other == backup);
-            if !still_used {
-                cleanup_backup(store, &backup);
-            }
+        history.fixes.drain(..excess).collect()
+    } else {
+        Vec::new()
+    }
+}
+
+/// Supprime les sauvegardes des correctifs retirés de l'historique, seulement
+/// après que l'historique tronqué a été enregistré.
+fn cleanup_removed_fixes(store: &CrashStore, history: &CrashHistory, removed: &[FixRecord]) {
+    for fix in removed {
+        let Some(backup) = undo_backup_path(&fix.undo) else {
+            continue;
+        };
+        let still_used = history
+            .fixes
+            .iter()
+            .filter_map(|remaining| undo_backup_path(&remaining.undo))
+            .any(|other| other == backup);
+        if !still_used {
+            cleanup_backup(store, &backup);
         }
     }
+}
+
+/// Tronque l'historique et supprime les sauvegardes des correctifs retirés.
+fn trim_history(store: &CrashStore, history: &mut CrashHistory) {
+    trim_entries(history);
+    let removed = trim_fixes(history);
+    cleanup_removed_fixes(store, history, &removed);
 }
 
 /// Historique d'un jeu dans le stockage par défaut.
@@ -1209,8 +1233,13 @@ pub fn record_session_crash_in(store: &CrashStore, info: &SessionEnd<'_>) -> Opt
             }
         }
     }
-    trim_history(store, &mut history);
-    let _ = save_history_in(store, &info.game.id, &history);
+    trim_entries(&mut history);
+    let removed = trim_fixes(&mut history);
+    // Les sauvegardes des correctifs retirés ne sont supprimées qu'après
+    // l'écriture réussie de l'historique tronqué.
+    if save_history_in(store, &info.game.id, &history).is_ok() {
+        cleanup_removed_fixes(store, &history, &removed);
+    }
     Some(record)
 }
 
@@ -1242,6 +1271,46 @@ pub fn record_session_crash(
             now,
         },
     )
+}
+
+/// Un historique existant mais illisible, trop gros ou remplacé par un lien
+/// n'est jamais écrasé : l'écriture refuse et le fichier reste en place.
+fn ensure_history_rewritable(path: &Path) -> Result<(), String> {
+    use std::io::Read as _;
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(format!("Historique illisible : {error}")),
+    };
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err(format!(
+            "Historique refusé : {} n'est pas un fichier ordinaire.",
+            path.display()
+        ));
+    }
+    if meta.len() > MAX_HISTORY_BYTES {
+        return Err(format!(
+            "Historique corrompu : {} dépasse la taille maximale ; il n'est pas réécrit.",
+            path.display()
+        ));
+    }
+    let file =
+        std::fs::File::open(path).map_err(|error| format!("Historique illisible : {error}"))?;
+    let mut bytes = Vec::new();
+    let mut reader = file.take(MAX_HISTORY_BYTES + 1);
+    if reader.read_to_end(&mut bytes).is_err() || bytes.len() as u64 > MAX_HISTORY_BYTES {
+        return Err(format!(
+            "Historique corrompu : {} n'est pas réécrit (fichier conservé).",
+            path.display()
+        ));
+    }
+    match serde_json::from_slice::<CrashHistory>(&bytes) {
+        Ok(history) if history.version == 1 => Ok(()),
+        _ => Err(format!(
+            "Historique corrompu : {} n'est pas réécrit (fichier conservé).",
+            path.display()
+        )),
+    }
 }
 
 /// Analyse à la demande le journal courant d'un jeu et l'inscrit dans
@@ -1363,22 +1432,100 @@ fn validated_backup_dir(
     Ok(canonical)
 }
 
+/// Refuse qu'un élément sensible du préfixe (`pfx`, `drive_c`, registres) soit
+/// un lien symbolique : il pourrait pointer hors du préfixe.
+fn reject_prefix_symlinks(prefix: &Path) -> Result<(), String> {
+    let mut candidates = vec![prefix.to_path_buf()];
+    for relative in [
+        "pfx",
+        "drive_c",
+        "system.reg",
+        "user.reg",
+        "userdef.reg",
+        "pfx/drive_c",
+        "pfx/system.reg",
+        "pfx/user.reg",
+        "pfx/userdef.reg",
+    ] {
+        candidates.push(prefix.join(relative));
+    }
+    for path in candidates {
+        if std::fs::symlink_metadata(&path)
+            .map(|metadata| metadata.file_type().is_symlink())
+            .unwrap_or(false)
+        {
+            return Err(format!(
+                "Lien symbolique refusé dans le préfixe : {}",
+                path.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Autre jeu de la bibliothèque qui utilise le même préfixe (ou un préfixe
+/// parent/enfant de celui-ci) : le modifier toucherait aussi ce jeu.
+fn shared_prefix_owner(
+    library: &Library,
+    game: &Game,
+    settings: &Settings,
+    prefix: &Path,
+) -> Option<String> {
+    let canonical = normalized_path(prefix);
+    for other in &library.games {
+        if other.id == game.id {
+            continue;
+        }
+        let mut paths = vec![
+            other.prefix_path(settings),
+            other.wine_prefix_path(settings),
+        ];
+        for installation in &other.installations {
+            if let Some(path) = installation
+                .prefix
+                .as_deref()
+                .map(str::trim)
+                .filter(|path| !path.is_empty())
+            {
+                let root = PathBuf::from(config::expand_tilde(path));
+                paths.push(root.join("pfx"));
+                paths.push(root);
+            }
+        }
+        for path in paths {
+            let key = normalized_path(&path);
+            if key == canonical || key.starts_with(&canonical) || canonical.starts_with(&key) {
+                return Some(other.name.clone());
+            }
+        }
+    }
+    None
+}
+
 /// Préfixe isolé d'un jeu, jamais la racine des préfixes ni un dossier
-/// utilisateur.
-fn safe_prefix_dir(game: &Game, settings: &Settings) -> Result<PathBuf, String> {
+/// utilisateur, jamais partagé avec un autre jeu. `require_exists` exige que
+/// le dossier existe encore (réparation, recréation, Winetricks) ; l'undo
+/// l'accepte absent car la recréation l'a déplacé en sauvegarde.
+fn safe_prefix_dir(
+    library: &Library,
+    game: &Game,
+    settings: &Settings,
+    require_exists: bool,
+) -> Result<PathBuf, String> {
     let dir = game.prefix_path(settings);
-    if !dir.is_dir() {
+    if std::fs::symlink_metadata(&dir).is_ok() && !dir.is_dir() {
+        return Err("Ce préfixe n'est pas un dossier ordinaire.".to_string());
+    }
+    if require_exists && !dir.is_dir() {
         return Err("Préfixe absent : rien à recréer.".to_string());
     }
-    if std::fs::symlink_metadata(&dir)
-        .map(|metadata| metadata.file_type().is_symlink())
-        .unwrap_or(false)
-    {
-        return Err("Ce préfixe est un lien symbolique : il n'est pas recréé.".to_string());
-    }
-    let canonical = dir
-        .canonicalize()
-        .map_err(|error| format!("Préfixe illisible : {error}"))?;
+    reject_prefix_symlinks(&dir)?;
+    let canonical = if dir.exists() {
+        dir.canonicalize()
+            .map_err(|error| format!("Préfixe illisible : {error}"))?
+    } else {
+        normalized_path(&dir)
+    };
     let roots = [
         config::prefix_root(),
         config::data_dir(),
@@ -1413,15 +1560,22 @@ fn safe_prefix_dir(game: &Game, settings: &Settings) -> Result<PathBuf, String> 
             );
         }
     }
+    if let Some(other) = shared_prefix_owner(library, game, settings, &dir) {
+        return Err(format!(
+            "Ce préfixe est partagé avec le jeu « {other} » : le modifier ou le recréer depuis ce jeu est refusé."
+        ));
+    }
     // Seuls les dossiers qui ressemblent à un préfixe Wine ou Proton (dossier
     // `pfx`, `drive_c` ou registres) peuvent être déplacés en sauvegarde.
-    let pfx = dir.join("pfx");
-    let looks_like_prefix = dir.join("drive_c").is_dir()
-        || pfx.is_dir()
-        || dir.join("user.reg").is_file()
-        || pfx.join("user.reg").is_file();
-    if !looks_like_prefix {
-        return Err("Ce dossier ne ressemble pas à un préfixe Wine isolé.".to_string());
+    if require_exists || dir.exists() {
+        let pfx = dir.join("pfx");
+        let looks_like_prefix = dir.join("drive_c").is_dir()
+            || pfx.is_dir()
+            || dir.join("user.reg").is_file()
+            || pfx.join("user.reg").is_file();
+        if !looks_like_prefix {
+            return Err("Ce dossier ne ressemble pas à un préfixe Wine isolé.".to_string());
+        }
     }
     Ok(dir)
 }
@@ -1459,7 +1613,7 @@ pub fn apply_fix_in(
     // sans encore modifier le jeu ni le préfixe.
     match &proposal.action {
         FixAction::Winetricks { verbs } => {
-            let root = safe_prefix_dir(&game, &settings)?;
+            let root = safe_prefix_dir(library, &game, &settings, true)?;
             let prefix = game.wine_prefix_path(&settings);
             let root_key = normalized_path(&root);
             if path_is_symlink(&prefix)
@@ -1523,7 +1677,7 @@ pub fn apply_fix_in(
             undo = UndoAction::RestoreEnv { previous };
         }
         FixAction::RepairPrefix => {
-            let root = safe_prefix_dir(&game, &settings)?;
+            let root = safe_prefix_dir(library, &game, &settings, true)?;
             let prefix = game.wine_prefix_path(&settings);
             let root_key = normalized_path(&root);
             if path_is_symlink(&prefix)
@@ -1561,7 +1715,7 @@ pub fn apply_fix_in(
             repair_targets = Some((prefix, registry, locks, backup));
         }
         FixAction::RecreatePrefix => {
-            let original = safe_prefix_dir(&game, &settings)?;
+            let original = safe_prefix_dir(library, &game, &settings, true)?;
             std::fs::create_dir_all(&store.backup_root)
                 .map_err(|error| format!("sauvegarde du préfixe non créée : {error}"))?;
             if path_is_symlink(&store.backup_root) {
@@ -1595,62 +1749,94 @@ pub fn apply_fix_in(
         undo,
     };
     history.fixes.push(record.clone());
-    trim_history(store, &mut history);
+    // Enregistrer d'abord l'entrée : la troncature et la suppression des
+    // anciennes sauvegardes n'ont lieu qu'après une écriture réussie.
     if let Err(error) = save_history_in(store, game_id, &history) {
+        history.fixes.retain(|entry| entry.id != fix_id);
         if let Some(backup) = &backup_created {
-            let _ = std::fs::remove_dir_all(backup);
+            cleanup_backup(store, backup);
         }
         return Err(format!(
             "Historique non enregistré, correctif annulé : {error}"
         ));
     }
+    let mut trimmed = history.clone();
+    trim_entries(&mut trimmed);
+    let removed = trim_fixes(&mut trimmed);
+    if (!removed.is_empty() || trimmed.entries.len() != history.entries.len())
+        && save_history_in(store, game_id, &trimmed).is_ok()
+    {
+        cleanup_removed_fixes(store, &trimmed, &removed);
+        history = trimmed;
+    }
 
-    // Phase 3 : appliquer. Un échec retire l'entrée d'historique et nettoie.
-    let rollback = |history: &mut CrashHistory, backup: &Option<PathBuf>| {
-        history.fixes.retain(|entry| entry.id != fix_id);
-        let _ = save_history_in(store, game_id, history);
+    // Phase 3 : appliquer. Un échec sans mutation retire l'entrée et la
+    // sauvegarde ; un échec après mutation partielle conserve les deux pour
+    // que l'annulation reste possible.
+    let rollback = |history: &mut CrashHistory, backup: &Option<PathBuf>| -> Result<(), String> {
+        let mut next = history.clone();
+        next.fixes.retain(|entry| entry.id != fix_id);
+        save_history_in(store, game_id, &next)?;
+        *history = next;
         if let Some(backup) = backup {
-            let _ = std::fs::remove_dir_all(backup);
+            cleanup_backup(store, backup);
         }
+        Ok(())
+    };
+    let keep_partial = |history: &mut CrashHistory, error: String| -> String {
+        if let Some(entry) = history.fixes.iter_mut().find(|entry| entry.id == fix_id) {
+            entry.outcome = FixOutcome::NotHelped;
+        }
+        let _ = save_history_in(store, game_id, history);
+        format!(
+            "{error} Le correctif reste dans l'historique avec sa sauvegarde : annule-le pour revenir à l'état précédent."
+        )
     };
     if let Some(verbs) = winetricks_verbs {
         if let Err(error) = crate::winetricks::run_verbs(&game, &settings, &verbs) {
-            rollback(&mut history, &backup_created);
-            return Err(error);
+            // Winetricks a pu modifier le préfixe avant d'échouer : l'entrée et
+            // sa sauvegarde restent disponibles pour l'annulation.
+            return Err(keep_partial(&mut history, error));
         }
     } else if let Some((prefix, registry, locks, backup)) = repair_targets {
         let mut changed = false;
         for path in registry.iter().chain(locks.iter()) {
             if path.is_file() {
                 if let Err(error) = std::fs::remove_file(path) {
-                    // Remet les registres sauvegardés en place avant d'abandonner.
+                    // Remet les registres sauvegardés en place, sans supprimer
+                    // la sauvegarde ni l'entrée : l'annulation reste possible.
+                    let mut restore = String::new();
                     for name in REGISTRY_FILES {
                         let saved = backup.join(name);
-                        if saved.is_file() {
-                            let _ = std::fs::copy(&saved, prefix.join(name));
+                        if saved.is_file()
+                            && let Err(copy_error) = std::fs::copy(&saved, prefix.join(name))
+                        {
+                            restore = format!(" (registre non restauré : {copy_error})");
                         }
                     }
-                    rollback(&mut history, &backup_created);
-                    return Err(format!("{} non retiré : {error}", path.display()));
+                    let message = format!("{} non retiré : {error}{restore}", path.display());
+                    return Err(keep_partial(&mut history, message));
                 }
                 changed = true;
             }
         }
         if !changed {
-            rollback(&mut history, &backup_created);
-            return Err(
-                "Le préfixe ne contient aucun fichier de registre ni verrou à réparer.".to_string(),
-            );
+            let message =
+                "Le préfixe ne contient aucun fichier de registre ni verrou à réparer.".to_string();
+            return Err(match rollback(&mut history, &backup_created) {
+                Ok(()) => message,
+                Err(error) => format!("{message} {error}"),
+            });
         }
     } else if let Some((original, backup)) = recreate {
         if let Err(error) = crate::disk::move_dir_verified(&original, &backup) {
             // Si une copie vérifiée subsiste (suppression partielle de la
             // source), elle n'est jamais effacée : l'entrée reste annulable.
             if std::fs::symlink_metadata(&backup).is_err() {
-                history.fixes.retain(|entry| entry.id != fix_id);
-                let _ = save_history_in(store, game_id, &history);
+                let _ = rollback(&mut history, &backup_created);
+                return Err(error);
             }
-            return Err(error);
+            return Err(keep_partial(&mut history, error));
         }
     } else {
         let current = library
@@ -1747,6 +1933,16 @@ pub fn apply_fix(
     )
 }
 
+/// Chemin concerné par l'annulation d'un correctif, à afficher dans la
+/// confirmation avant d'agir (préfixe pour les correctifs de préfixe).
+pub fn undo_path(undo: &UndoAction) -> Option<&str> {
+    match undo {
+        UndoAction::RestoreRegistry { prefix, .. } => Some(prefix.as_str()),
+        UndoAction::RestorePrefix { original, .. } => Some(original.as_str()),
+        _ => None,
+    }
+}
+
 /// Annule un correctif : restaure les réglages ou le préfixe sauvegardé.
 pub fn undo_fix_in(
     store: &CrashStore,
@@ -1756,6 +1952,10 @@ pub fn undo_fix_in(
     now: i64,
 ) -> Result<FixRecord, String> {
     let settings = library.settings.clone();
+    let game = library
+        .get(game_id)
+        .cloned()
+        .ok_or_else(|| "Jeu introuvable.".to_string())?;
     let mut history = load_history_in(store, game_id);
     let index = history
         .fixes
@@ -1766,19 +1966,20 @@ pub fn undo_fix_in(
         return Err("Ce correctif est déjà annulé.".to_string());
     }
     let undo = history.fixes[index].undo.clone();
-    let game = library
-        .get_mut(game_id)
-        .ok_or_else(|| "Jeu introuvable.".to_string())?;
-    match undo {
-        UndoAction::RestoreEnv { previous } => game.env = previous,
-        UndoAction::RestoreProton { previous } => game.proton = previous,
+    let mut replaced: Option<PathBuf> = None;
+    match &undo {
         UndoAction::RestoreRegistry { prefix, backup_dir } => {
             let prefix = PathBuf::from(prefix);
-            // Le préfixe restauré doit être exactement celui du jeu, tel que
-            // les réglages actuels le définissent, et un dossier ordinaire.
+            // Le préfixe restauré doit être un préfixe isolé du jeu (jamais
+            // partagé avec un autre jeu, jamais un lien) et celui attendu.
+            let root = safe_prefix_dir(library, &game, &settings, false)?;
             let expected = normalized_path(&game.wine_prefix_path(&settings));
+            let normalized_prefix = normalized_path(&prefix);
+            let allowed = normalized_prefix == expected
+                && (normalized_prefix == normalized_path(&root)
+                    || normalized_prefix == normalized_path(&root.join("pfx")));
             if prefix.components().count() < 3
-                || normalized_path(&prefix) != expected
+                || !allowed
                 || path_is_symlink(&prefix)
                 || (prefix.exists() && !prefix.is_dir())
             {
@@ -1787,7 +1988,8 @@ pub fn undo_fix_in(
                         .to_string(),
                 );
             }
-            let backup = validated_backup_dir(store, game_id, fix_id, Path::new(&backup_dir))?;
+            reject_prefix_symlinks(&prefix)?;
+            let backup = validated_backup_dir(store, game_id, fix_id, Path::new(backup_dir))?;
             std::fs::create_dir_all(&prefix)
                 .map_err(|error| format!("préfixe non recréé : {error}"))?;
             let entries = std::fs::read_dir(&backup)
@@ -1807,14 +2009,25 @@ pub fn undo_fix_in(
                 if !kind.is_file() {
                     continue;
                 }
-                std::fs::copy(entry.path(), prefix.join(&name))
+                let target = prefix.join(&name);
+                // Une destination symbolique est refusée : regular_file_or_missing
+                // rejette les liens, copy remplace un fichier ordinaire.
+                regular_file_or_missing(&target)?;
+                let temp = prefix.join(format!(".{name_str}.{}.tmp", config::new_id()));
+                std::fs::copy(entry.path(), &temp)
+                    .map_err(|error| format!("restauration du registre impossible : {error}"))?;
+                std::fs::rename(&temp, &target)
                     .map_err(|error| format!("restauration du registre impossible : {error}"))?;
             }
         }
         UndoAction::RestorePrefix { original, backup } => {
             let original = PathBuf::from(original);
+            // `safe_prefix_dir` exige un préfixe isolé, non partagé et sans
+            // lien symbolique ; le dossier peut avoir été déplacé en sauvegarde.
+            let root = safe_prefix_dir(library, &game, &settings, false)?;
             let expected = normalized_path(&game.prefix_path(&settings));
             if original.components().count() < 3
+                || normalized_path(&original) != normalized_path(&root)
                 || normalized_path(&original) != expected
                 || path_is_symlink(&original)
                 || (original.exists() && !original.is_dir())
@@ -1824,7 +2037,8 @@ pub fn undo_fix_in(
                         .to_string(),
                 );
             }
-            let backup = validated_backup_dir(store, game_id, fix_id, Path::new(&backup))?;
+            reject_prefix_symlinks(&original)?;
+            let backup = validated_backup_dir(store, game_id, fix_id, Path::new(backup))?;
             if original.exists() {
                 let parent = backup.parent().unwrap_or(Path::new("."));
                 let moved = parent.join(format!("remplace-{fix_id}"));
@@ -1832,21 +2046,48 @@ pub fn undo_fix_in(
                     return Err("Emplacement de remplacement déjà occupé.".to_string());
                 }
                 crate::disk::move_dir_verified(&original, &moved)?;
+                replaced = Some(moved);
             }
             let parent = original
                 .parent()
                 .ok_or_else(|| "Chemin de préfixe invalide.".to_string())?;
             std::fs::create_dir_all(parent)
                 .map_err(|error| format!("dossier du préfixe non créé : {error}"))?;
-            crate::disk::move_dir_verified(&backup, &original)?;
+            if let Err(error) = crate::disk::move_dir_verified(&backup, &original) {
+                // Remet le préfixe remplacé à sa place si la restauration échoue.
+                if let Some(moved) = &replaced
+                    && !original.exists()
+                {
+                    let _ = std::fs::rename(moved, &original);
+                }
+                return Err(error);
+            }
         }
-        UndoAction::None => {}
+        UndoAction::RestoreEnv { .. } | UndoAction::RestoreProton { .. } | UndoAction::None => {}
+    }
+    match undo {
+        UndoAction::RestoreEnv { previous } => {
+            if let Some(target) = library.get_mut(game_id) {
+                target.env = previous;
+            }
+        }
+        UndoAction::RestoreProton { previous } => {
+            if let Some(target) = library.get_mut(game_id) {
+                target.proton = previous;
+            }
+        }
+        _ => {}
     }
     let record = &mut history.fixes[index];
     record.outcome = FixOutcome::Undone;
     record.undone_at = Some(now);
     let record = record.clone();
     save_history_in(store, game_id, &history)?;
+    // Le dossier remplacé (préfixe généré par Quark) n'est retiré qu'après
+    // l'enregistrement de l'annulation.
+    if let Some(moved) = replaced {
+        cleanup_backup(store, &moved);
+    }
     Ok(record)
 }
 
@@ -1858,6 +2099,11 @@ pub fn undo_fix(
     now: i64,
 ) -> Result<FixRecord, String> {
     undo_fix_in(&CrashStore::default_store(), library, game_id, fix_id, now)
+}
+
+#[cfg(test)]
+thread_local! {
+    static FAIL_HISTORY_SAVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 #[cfg(test)]
@@ -2876,7 +3122,7 @@ err:module:LdrInitializeThunk Main exe initialization for L\"C:\\\\game\\\\game.
         library.games.push(linked.clone());
         let error =
             apply_fix_in(&store, &mut library, &linked.id, "c", &winetricks, 3).unwrap_err();
-        assert!(error.contains("Préfixe"), "{error}");
+        assert!(error.contains("Lien symbolique"), "{error}");
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&store_root);
     }
@@ -3052,5 +3298,347 @@ err:module:LdrInitializeThunk Main exe initialization for L\"C:\\\\game\\\\game.
         );
         assert_eq!(merged.proton, ProtonMode::Runtime("runtime-courant".into()));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn la_modale_crash_ne_s_ouvre_que_pour_une_sortie_anormale() {
+        let mut record = CrashRecord {
+            id: "c".into(),
+            game_id: "g".into(),
+            at: 1,
+            exit_code: Some(0),
+            signal: None,
+            secs: 5,
+            stopped_by_user: false,
+            recipe_id: "missing_dll".into(),
+            category: "dll".into(),
+            confidence: "high".into(),
+            excerpt: String::new(),
+            line_number: 0,
+            dll: Some("d3dx9_43.dll".into()),
+            log_path: String::new(),
+        };
+        assert!(
+            !record.opens_automatically(),
+            "une sortie propre avec cause connue n'ouvre pas la modale"
+        );
+        record.exit_code = Some(1);
+        assert!(record.opens_automatically());
+        record.exit_code = None;
+        record.signal = Some(11);
+        assert!(record.opens_automatically());
+    }
+
+    #[test]
+    fn un_historique_corrompu_n_est_jamais_ecrase() {
+        let (store, root) = temp_store("corrupt");
+        let game = sample_game();
+        std::fs::create_dir_all(&store.history_root).unwrap();
+        let path = history_path_in(&store, &game.id);
+        std::fs::write(&path, b"{ pas du json").unwrap();
+        let error = save_history_in(&store, &game.id, &CrashHistory::default()).unwrap_err();
+        assert!(
+            error.contains("corrompu") || error.contains("pas réécrit"),
+            "{error}"
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), b"{ pas du json");
+        // Une fin de session ne l'écrase pas non plus.
+        let settings = settings();
+        let log = root.join("session.log");
+        let end = SessionEnd {
+            game: &game,
+            settings: &settings,
+            exit_code: Some(1),
+            signal: None,
+            secs: 120,
+            stopped_by_user: false,
+            log_text: "err:module:import_dll Library d3dx9_43.dll not found\n",
+            log_path: &log,
+            now: 1_000,
+        };
+        assert!(record_session_crash_in(&store, &end).is_some());
+        assert_eq!(std::fs::read(&path).unwrap(), b"{ pas du json");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn la_troncature_de_l_historique_a_lieu_apres_persistance() {
+        let root =
+            std::env::temp_dir().join(format!("quark-crash-trim-order-{}", config::new_id()));
+        let game = fake_game(&root.join("game"), &root.join("prefix"));
+        let mut library = Library::default();
+        library.games.push(game.clone());
+        let (store, store_root) = temp_store("trim-order");
+        let mut history = CrashHistory::default();
+        for index in 0..MAX_FIXES {
+            let fix_id = format!("fix-{index:03}");
+            let backup = store
+                .backup_root
+                .join(format!("{}-{fix_id}", safe_file_stem(&game.id)));
+            std::fs::create_dir_all(&backup).unwrap();
+            std::fs::write(backup.join("user.reg"), b"x").unwrap();
+            history.fixes.push(FixRecord {
+                id: fix_id,
+                crash_id: "c".into(),
+                recipe_id: "corrupt_prefix".into(),
+                applied_at: index as i64 + 1,
+                undone_at: None,
+                outcome: FixOutcome::Pending,
+                action: FixAction::RepairPrefix,
+                undo: UndoAction::RestoreRegistry {
+                    prefix: "/tmp/pfx".into(),
+                    backup_dir: backup.display().to_string(),
+                },
+            });
+        }
+        save_history_in(&store, &game.id, &history).unwrap();
+        let proposal = FixProposal {
+            id: "env".into(),
+            action: FixAction::SetEnv {
+                name: "PROTON_LOG".into(),
+                value: "1".into(),
+            },
+            destructive: false,
+        };
+        // Écriture impossible : rien n'est tronqué, aucune sauvegarde n'est supprimée.
+        FAIL_HISTORY_SAVE.with(|flag| flag.set(true));
+        assert!(apply_fix_in(&store, &mut library, &game.id, "c", &proposal, 500).is_err());
+        FAIL_HISTORY_SAVE.with(|flag| flag.set(false));
+        assert_eq!(load_history_in(&store, &game.id).fixes.len(), MAX_FIXES);
+        for index in 0..MAX_FIXES {
+            let backup = store
+                .backup_root
+                .join(format!("{}-fix-{index:03}", safe_file_stem(&game.id)));
+            assert!(backup.is_dir(), "sauvegarde perdue : {}", backup.display());
+        }
+        // Écriture réussie : l'ancien correctif est tronqué et sa sauvegarde
+        // n'est supprimée qu'après l'enregistrement.
+        apply_fix_in(&store, &mut library, &game.id, "c", &proposal, 501).unwrap();
+        let saved = load_history_in(&store, &game.id);
+        assert_eq!(saved.fixes.len(), MAX_FIXES);
+        assert!(saved.fixes.iter().any(|fix| fix.action == proposal.action));
+        assert!(!saved.fixes.iter().any(|fix| fix.id == "fix-000"));
+        assert!(
+            !store
+                .backup_root
+                .join(format!("{}-fix-000", safe_file_stem(&game.id)))
+                .exists()
+        );
+        assert!(
+            store
+                .backup_root
+                .join(format!("{}-fix-001", safe_file_stem(&game.id)))
+                .is_dir()
+        );
+        let _ = std::fs::remove_dir_all(&store_root);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn un_echec_de_winetricks_garde_l_entree_et_la_sauvegarde_annulable() {
+        let root =
+            std::env::temp_dir().join(format!("quark-crash-wt-partial-{}", config::new_id()));
+        let prefix = root.join("prefix");
+        let game = fake_game(&root.join("game"), &prefix);
+        let wine = prefix.join("pfx");
+        std::fs::create_dir_all(wine.join("drive_c")).unwrap();
+        std::fs::write(wine.join("user.reg"), b"AVANT").unwrap();
+        let mut library = Library::default();
+        library.games.push(game.clone());
+        let (store, store_root) = temp_store("wt-partial");
+        let proposal = FixProposal {
+            id: "wt".into(),
+            action: FixAction::Winetricks {
+                verbs: vec!["vcrun2022".into()],
+            },
+            destructive: false,
+        };
+        let error = apply_fix_in(&store, &mut library, &game.id, "c", &proposal, 1).unwrap_err();
+        assert!(error.contains("reste dans l'historique"), "{error}");
+        let history = load_history_in(&store, &game.id);
+        assert_eq!(history.fixes.len(), 1);
+        assert_eq!(history.fixes[0].outcome, FixOutcome::NotHelped);
+        let backup = store.backup_root.join(format!(
+            "{}-{}",
+            safe_file_stem(&game.id),
+            history.fixes[0].id
+        ));
+        assert!(backup.join("user.reg").is_file(), "sauvegarde conservée");
+        assert_eq!(std::fs::read(wine.join("user.reg")).unwrap(), b"AVANT");
+        let fixed = history.fixes[0].clone();
+        assert_eq!(
+            undo_path(&fixed.undo),
+            Some(wine.display().to_string().as_str())
+        );
+        undo_fix_in(&store, &mut library, &game.id, &fixed.id, 2).unwrap();
+        assert_eq!(std::fs::read(wine.join("user.reg")).unwrap(), b"AVANT");
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&store_root);
+    }
+
+    #[test]
+    fn un_echec_partiel_de_recreation_garde_l_entree_et_la_sauvegarde() {
+        let root =
+            std::env::temp_dir().join(format!("quark-crash-recreate-partial-{}", config::new_id()));
+        let prefix = root.join("prefix");
+        let game = fake_game(&root.join("game"), &prefix);
+        std::fs::create_dir_all(prefix.join("pfx").join("drive_c")).unwrap();
+        std::fs::write(prefix.join("pfx").join("user.reg"), b"ANCIEN").unwrap();
+        let mut library = Library::default();
+        library.games.push(game.clone());
+        let (store, store_root) = temp_store("recreate-partial");
+        let recreate = FixProposal {
+            id: "recreate".into(),
+            action: FixAction::RecreatePrefix,
+            destructive: true,
+        };
+        crate::disk::set_force_copy_move(true);
+        crate::disk::set_remove_failure(true);
+        let error = apply_fix_in(&store, &mut library, &game.id, "c", &recreate, 1).unwrap_err();
+        crate::disk::set_force_copy_move(false);
+        crate::disk::set_remove_failure(false);
+        assert!(error.contains("reste dans l'historique"), "{error}");
+        let history = load_history_in(&store, &game.id);
+        assert_eq!(history.fixes.len(), 1);
+        assert_eq!(history.fixes[0].outcome, FixOutcome::NotHelped);
+        let backup = store.backup_root.join(format!(
+            "{}-{}",
+            safe_file_stem(&game.id),
+            history.fixes[0].id
+        ));
+        assert!(backup.join("pfx").join("user.reg").is_file());
+        assert!(prefix.is_dir(), "la source partielle reste en place");
+        undo_fix_in(&store, &mut library, &game.id, &history.fixes[0].id, 2).unwrap();
+        assert_eq!(
+            std::fs::read(prefix.join("pfx").join("user.reg")).unwrap(),
+            b"ANCIEN"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&store_root);
+    }
+
+    #[test]
+    fn un_prefixe_partage_entre_jeux_est_refuse_avant_mutation() {
+        let root = std::env::temp_dir().join(format!("quark-crash-shared-{}", config::new_id()));
+        let prefix = root.join("prefix");
+        let game = fake_game(&root.join("game"), &prefix);
+        let wine = prefix.join("pfx");
+        std::fs::create_dir_all(wine.join("drive_c")).unwrap();
+        std::fs::write(wine.join("user.reg"), b"REGISTRE").unwrap();
+        let mut other = fake_game(&root.join("autre"), &prefix);
+        other.id = "jeu-partage".into();
+        other.name = "Jeu partagé".into();
+        let mut library = Library::default();
+        library.games.push(game.clone());
+        library.games.push(other);
+        let (store, store_root) = temp_store("shared");
+        let actions = [
+            FixProposal {
+                id: "repair".into(),
+                action: FixAction::RepairPrefix,
+                destructive: false,
+            },
+            FixProposal {
+                id: "recreate".into(),
+                action: FixAction::RecreatePrefix,
+                destructive: true,
+            },
+            FixProposal {
+                id: "wt".into(),
+                action: FixAction::Winetricks {
+                    verbs: vec!["vcrun2022".into()],
+                },
+                destructive: false,
+            },
+        ];
+        for proposal in &actions {
+            let error = apply_fix_in(&store, &mut library, &game.id, "c", proposal, 1).unwrap_err();
+            assert!(
+                error.contains("partagé") && error.contains("Jeu partagé"),
+                "{error}"
+            );
+            assert_eq!(std::fs::read(wine.join("user.reg")).unwrap(), b"REGISTRE");
+            assert!(wine.join("drive_c").is_dir());
+        }
+        assert!(load_history_in(&store, &game.id).fixes.is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&store_root);
+    }
+
+    #[test]
+    fn des_liens_dans_drive_c_ou_les_registres_sont_refuses() {
+        let root = std::env::temp_dir().join(format!("quark-crash-link-{}", config::new_id()));
+        let prefix = root.join("prefix");
+        let game = fake_game(&root.join("game"), &prefix);
+        let mut library = Library::default();
+        library.games.push(game.clone());
+        let (store, store_root) = temp_store("link");
+        let outside = root.join("ailleurs");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::create_dir_all(prefix.join("pfx")).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, prefix.join("pfx").join("drive_c")).unwrap();
+        let recreate = FixProposal {
+            id: "recreate".into(),
+            action: FixAction::RecreatePrefix,
+            destructive: true,
+        };
+        let error = apply_fix_in(&store, &mut library, &game.id, "c", &recreate, 1).unwrap_err();
+        assert!(error.contains("Lien symbolique"), "{error}");
+        let wt = FixProposal {
+            id: "wt".into(),
+            action: FixAction::Winetricks {
+                verbs: vec!["vcrun2022".into()],
+            },
+            destructive: false,
+        };
+        let error = apply_fix_in(&store, &mut library, &game.id, "c", &wt, 2).unwrap_err();
+        assert!(error.contains("Lien symbolique"), "{error}");
+        assert!(prefix.exists(), "le préfixe n'est pas déplacé");
+        assert!(outside.is_dir());
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&store_root);
+    }
+
+    #[test]
+    fn l_annulation_refuse_un_lien_et_nettoie_le_prefixe_remplace() {
+        let root = std::env::temp_dir().join(format!("quark-crash-undo-link-{}", config::new_id()));
+        let prefix = root.join("prefix");
+        let game = fake_game(&root.join("game"), &prefix);
+        let wine = prefix.join("pfx");
+        std::fs::create_dir_all(wine.join("drive_c")).unwrap();
+        std::fs::write(wine.join("user.reg"), b"ANCIEN").unwrap();
+        let mut library = Library::default();
+        library.games.push(game.clone());
+        let (store, store_root) = temp_store("undo-link");
+        let recreate = FixProposal {
+            id: "recreate".into(),
+            action: FixAction::RecreatePrefix,
+            destructive: true,
+        };
+        let fixed = apply_fix_in(&store, &mut library, &game.id, "c", &recreate, 1).unwrap();
+        // Un lien symbolique occupe la place du préfixe : annulation refusée.
+        let elsewhere = root.join("ailleurs");
+        std::fs::create_dir_all(elsewhere.join("pfx").join("drive_c")).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&elsewhere, &prefix).unwrap();
+        let error = undo_fix_in(&store, &mut library, &game.id, &fixed.id, 2).unwrap_err();
+        assert!(error.contains("Lien symbolique"), "{error}");
+        assert!(elsewhere.join("pfx").join("drive_c").is_dir());
+        // Nouveau préfixe ordinaire : l'ancien est restauré et le remplacement
+        // est nettoyé après l'enregistrement de l'annulation.
+        std::fs::remove_file(&prefix).unwrap();
+        std::fs::create_dir_all(prefix.join("pfx").join("drive_c")).unwrap();
+        std::fs::write(prefix.join("pfx").join("user.reg"), b"NOUVEAU").unwrap();
+        undo_fix_in(&store, &mut library, &game.id, &fixed.id, 3).unwrap();
+        assert_eq!(std::fs::read(wine.join("user.reg")).unwrap(), b"ANCIEN");
+        let remplace = store.backup_root.join(format!("remplace-{}", fixed.id));
+        assert!(!remplace.exists(), "dossier remplacé nettoyé");
+        assert_eq!(
+            load_history_in(&store, &game.id).fixes[0].outcome,
+            FixOutcome::Undone
+        );
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&store_root);
     }
 }

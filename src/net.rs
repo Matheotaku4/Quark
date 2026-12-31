@@ -95,6 +95,48 @@ pub fn public_client(
     })
 }
 
+/// Délais du client de téléchargement : la connexion et l'inactivité de
+/// lecture sont bornées, mais le transfert n'a aucun délai total. Un gros
+/// fichier sur une connexion lente (archive de mod, outil géré, mise à jour,
+/// artwork) doit pouvoir dépasser les quelques dizaines de secondes des
+/// appels API sans être coupé.
+pub const DOWNLOAD_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+pub const DOWNLOAD_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Constructeur du client de téléchargement, sans résolveur ni redirections :
+/// les tests l'utilisent contre un serveur local.
+///
+/// Dans le client bloquant, le délai `timeout` s'applique à l'attente des
+/// en-têtes puis, quand le corps est lu en flux (`Read`, comme dans
+/// `crate::net::bytes` ou par `std::io::copy` sur `take`), à chaque lecture :
+/// c'est un délai d'inactivité, sans délai total sur le transfert. Ne pas lire
+/// une réponse de ce client avec `Response::bytes()`, qui réimposerait un
+/// délai total.
+fn download_builder(user_agent: &str) -> reqwest::blocking::ClientBuilder {
+    reqwest::blocking::Client::builder()
+        .user_agent(user_agent)
+        .connect_timeout(DOWNLOAD_CONNECT_TIMEOUT)
+        .timeout(DOWNLOAD_IDLE_TIMEOUT)
+}
+
+/// Client HTTP dédié aux téléchargements de fichiers : délai de connexion et
+/// d'inactivité bornés, aucun délai total sur le corps lu en flux, même
+/// résolution DNS publique et mêmes redirections contrôlées que
+/// `public_client`.
+pub fn download_client(user_agent: &str) -> Result<reqwest::blocking::Client, String> {
+    let build = |policy| {
+        download_builder(user_agent)
+            .dns_resolver(Arc::new(PublicResolver))
+            .redirect(policy)
+            .build()
+            .map_err(|_| "initialisation du client de téléchargement impossible".to_string())
+    };
+    build(public_redirect_policy(5)).or_else(|_| {
+        // Repli fermé : jamais de client sans contrôle des redirections.
+        build(reqwest::redirect::Policy::none())
+    })
+}
+
 pub const MAX_JSON: u64 = 4 * 1024 * 1024;
 pub const MAX_HTML: u64 = 8 * 1024 * 1024;
 pub const MAX_IMAGE: u64 = 16 * 1024 * 1024;
@@ -385,6 +427,97 @@ mod tests {
         );
         assert!(validate_public_https("https://192.168.0.1/x", false).is_err());
         assert!(validate_public_https("http://example.org/x", false).is_err());
+    }
+
+    #[test]
+    fn un_transfert_lent_depasse_l_ancien_delai_et_aboutit() {
+        use std::io::Write as _;
+        // Serveur qui envoie 8 morceaux espacés de 50 ms : environ 400 ms de
+        // transfert, bien au-delà du délai total de 120 ms simulé de l'ancien
+        // client API, mais sans inactivité prolongée.
+        fn trickle(chunks: usize, pause: Duration) -> (String, std::thread::JoinHandle<()>) {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let address = format!("http://{}", listener.local_addr().unwrap());
+            let handle = std::thread::spawn(move || {
+                if let Ok((mut stream, _)) = listener.accept() {
+                    let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+                    let mut request = [0u8; 2048];
+                    let _ = stream.read(&mut request);
+                    let length = 4 * chunks;
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 200 OK\r\nContent-Length: {length}\r\n\r\n"
+                    );
+                    let _ = stream.flush();
+                    for _ in 0..chunks {
+                        if stream.write_all(b"abcd").is_err() {
+                            break;
+                        }
+                        let _ = stream.flush();
+                        std::thread::sleep(pause);
+                    }
+                }
+            });
+            (address, handle)
+        }
+
+        // Ancien comportement : une lecture en un bloc (`Response::bytes`) avec
+        // un délai total de 120 ms coupe le même transfert.
+        let (api_url, api_server) = trickle(8, Duration::from_millis(50));
+        let response = local_client(120).get(&api_url).send().unwrap();
+        assert!(
+            response.bytes().is_err(),
+            "l'ancien client à délai total doit échouer"
+        );
+        let _ = api_server.join();
+
+        // Nouveau client : le délai de 120 ms borne l'attente des en-têtes et
+        // l'inactivité entre deux morceaux, pas la durée totale (400 ms).
+        let (url, server) = trickle(8, Duration::from_millis(50));
+        let client = download_builder("Quark-test")
+            .no_proxy()
+            .timeout(Duration::from_millis(120))
+            .build()
+            .unwrap();
+        let response = client.get(&url).send().unwrap();
+        let body = bytes(response, 1024, "corps de test").unwrap();
+        assert_eq!(body.len(), 32, "le transfert lent doit aboutir en entier");
+        let _ = server.join();
+        assert!(download_client("Quark-test").is_ok());
+    }
+
+    #[test]
+    fn une_lecture_sans_activite_est_abandonnee() {
+        use std::io::Write as _;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+                let mut request = [0u8; 2048];
+                let _ = stream.read(&mut request);
+                let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 8\r\n\r\nabcd");
+                let _ = stream.flush();
+                // Le serveur se tait ensuite sans fermer la connexion.
+                std::thread::sleep(Duration::from_millis(600));
+            }
+        });
+        let client = download_builder("Quark-test")
+            .no_proxy()
+            .timeout(Duration::from_millis(150))
+            .build()
+            .unwrap();
+        let started = std::time::Instant::now();
+        let response = client.get(&url).send().unwrap();
+        assert!(
+            bytes(response, 1024, "corps de test").is_err(),
+            "une inactivité de lecture doit être signalée"
+        );
+        assert!(
+            started.elapsed() < Duration::from_millis(550),
+            "le délai d'inactivité doit couper avant la fin du serveur"
+        );
+        let _ = server.join();
     }
 
     #[test]

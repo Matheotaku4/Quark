@@ -529,6 +529,9 @@ fn run_windowed(
     const PROGRESS_INTERVAL: Duration = Duration::from_millis(66);
     let mut last_motion_frame: Option<Instant> = None;
     let mut last_frame_at: Option<Instant> = None;
+    // La sauvegarde de l'ancien binaire d'une mise à jour n'est effacée
+    // qu'après le premier rendu réussi du nouveau binaire.
+    let mut startup_update_pending = true;
     let mut motion_pending = false;
     let mut motion_due: Option<Instant> = None;
     let mut progress_pending = false;
@@ -827,6 +830,10 @@ fn run_windowed(
                     window.present_frame()?;
                     present_time = present_started.elapsed();
                     window.apply_cursor(ui.cursor());
+                    if startup_update_pending {
+                        startup_update_pending = false;
+                        quark::update::finish_startup();
+                    }
                 } else {
                     // Tous les tampons sont retenus par le compositeur : le
                     // prochain `wl_buffer.release` relancera un rendu.

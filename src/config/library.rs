@@ -493,6 +493,11 @@ impl Library {
         };
         match serde_json::from_slice::<Library>(&bytes) {
             Ok(mut lib) => {
+                // Un identifiant venu d'un fichier ne doit jamais sortir de
+                // `prefix_root` : il est assaini dès le chargement.
+                for game in &mut lib.games {
+                    game.id = crate::maintenance::safe_game_id(&game.id);
+                }
                 let text = String::from_utf8_lossy(&bytes);
                 let legacy_fields = [
                     "saved_views",
@@ -566,46 +571,37 @@ impl Library {
     }
 
     /// Déplace les secrets hérités vers `credentials.json` sans jamais vider
-    /// les champs en mémoire avant une écriture réussie.
+    /// les champs en mémoire avant une écriture réussie. La mise à jour passe
+    /// par le verrou partagé des identifiants : un jeton ou une clé écrit en
+    /// parallèle par une autre opération n'est jamais écrasé.
     pub(super) fn migrate_secrets_at(&mut self, path: &std::path::Path) {
-        let mut credentials = match crate::providers::credentials::load(path) {
-            Ok(credentials) => credentials,
-            Err(_) => {
-                eprintln!(
-                    "[quark] identifiants illisibles dans {} : secrets conservés en mémoire",
-                    path.display()
-                );
-                return;
-            }
-        };
-        let mut changed = false;
-        for (setting, stored) in [
-            (
-                &mut self.settings.sgdb_api_key,
-                &mut credentials.sgdb_api_key,
-            ),
-            (
-                &mut self.settings.rawg_api_key,
-                &mut credentials.rawg_api_key,
-            ),
-            (
-                &mut self.settings.igdb_client_secret,
-                &mut credentials.igdb_client_secret,
-            ),
-            (
-                &mut self.settings.nexus_api_key,
-                &mut credentials.nexus_api_key,
-            ),
-        ] {
-            let value = setting.trim().to_string();
-            if !value.is_empty() {
-                *stored = Some(value);
-                changed = true;
-            }
-        }
-        if changed {
-            match crate::providers::credentials::save_atomic(path, &credentials) {
-                Ok(()) => {
+        let pending = [
+            &self.settings.sgdb_api_key,
+            &self.settings.rawg_api_key,
+            &self.settings.igdb_client_secret,
+            &self.settings.nexus_api_key,
+        ]
+        .iter()
+        .any(|value| !value.trim().is_empty());
+        if pending {
+            let result = crate::providers::credentials::update(path, |credentials| {
+                for (setting, stored) in [
+                    (&self.settings.sgdb_api_key, &mut credentials.sgdb_api_key),
+                    (&self.settings.rawg_api_key, &mut credentials.rawg_api_key),
+                    (
+                        &self.settings.igdb_client_secret,
+                        &mut credentials.igdb_client_secret,
+                    ),
+                    (&self.settings.nexus_api_key, &mut credentials.nexus_api_key),
+                ] {
+                    let value = setting.trim();
+                    if !value.is_empty() {
+                        *stored = Some(value.to_string());
+                    }
+                }
+            });
+            match result {
+                Ok(_) => {
                     self.settings.sgdb_api_key.clear();
                     self.settings.rawg_api_key.clear();
                     self.settings.igdb_client_secret.clear();
@@ -619,6 +615,16 @@ impl Library {
                 }
             }
         }
+        let credentials = match crate::providers::credentials::load(path) {
+            Ok(credentials) => credentials,
+            Err(_) => {
+                eprintln!(
+                    "[quark] identifiants illisibles dans {} : secrets conservés en mémoire",
+                    path.display()
+                );
+                return;
+            }
+        };
         for (setting, stored) in [
             (&mut self.settings.sgdb_api_key, &credentials.sgdb_api_key),
             (&mut self.settings.rawg_api_key, &credentials.rawg_api_key),
@@ -637,13 +643,22 @@ impl Library {
     }
 
     pub(super) fn sync_secrets_at(&self, path: &std::path::Path) -> Result<(), String> {
-        let mut credentials = crate::providers::credentials::load(path)
-            .map_err(|error| format!("identifiants locaux illisibles : {error}"))?;
-        if sync_credentials(&mut credentials, &self.settings) {
-            crate::providers::credentials::save_atomic(path, &credentials)
-                .map_err(|error| format!("identifiants locaux non enregistrables : {error}"))?;
+        // Relecture rapide hors verrou pour éviter une écriture inutile ; la
+        // lecture-modification-écriture qui fait foi se fait sous le verrou
+        // partagé des identifiants (`credentials::update`).
+        let needs_write = {
+            let mut preview = crate::providers::credentials::load(path)
+                .map_err(|error| format!("identifiants locaux illisibles : {error}"))?;
+            sync_credentials(&mut preview, &self.settings)
+        };
+        if !needs_write {
+            return Ok(());
         }
-        Ok(())
+        crate::providers::credentials::update(path, |credentials| {
+            sync_credentials(credentials, &self.settings);
+        })
+        .map(|_| ())
+        .map_err(|error| format!("identifiants locaux non enregistrables : {error}"))
     }
 
     /// Écrit la configuration de façon durable : fichier temporaire, `fsync`,
@@ -1476,6 +1491,72 @@ mod duplicate_tests {
             Some(crate::providers::Provider::Gog)
         );
         assert_eq!(game.active_installation.as_deref(), Some("gog:g1"));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn les_ecritures_de_secrets_ne_perdent_aucun_champ() {
+        let root = std::env::temp_dir().join(format!(
+            "quark-test-secrets-{}-{}",
+            std::process::id(),
+            crate::config::new_id()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("credentials.json");
+        // Une clé itch.io écrite avant la migration reste en place.
+        crate::providers::credentials::update(&path, |credentials| {
+            credentials.itch_api_key = Some("itch-cle".to_string());
+        })
+        .unwrap();
+        let mut library = Library::default();
+        library.settings.sgdb_api_key = "sgdb-cle".to_string();
+        library.settings.rawg_api_key = "rawg-cle".to_string();
+        library.migrate_secrets_at(&path);
+        let stored = crate::providers::credentials::load(&path).unwrap();
+        assert_eq!(stored.itch_api_key.as_deref(), Some("itch-cle"));
+        assert_eq!(stored.sgdb_api_key.as_deref(), Some("sgdb-cle"));
+        assert_eq!(stored.rawg_api_key.as_deref(), Some("rawg-cle"));
+
+        // Plusieurs écritures concurrentes (jeton de boutique, réglages) ne
+        // doivent perdre aucun champ.
+        let workers = 8;
+        let mut handles = Vec::new();
+        for index in 0..workers {
+            let path = path.clone();
+            handles.push(std::thread::spawn(move || {
+                crate::providers::credentials::update(&path, |credentials| {
+                    credentials.epic = Some(crate::providers::credentials::ProviderTokens {
+                        access_token: format!("jeton-{index}"),
+                        ..Default::default()
+                    });
+                })
+                .unwrap();
+                let library = Library {
+                    settings: Settings {
+                        nexus_api_key: format!("nexus-{index}"),
+                        ..Settings::default()
+                    },
+                    ..Library::default()
+                };
+                library.sync_secrets_at(&path).unwrap();
+            }));
+        }
+        for handle in handles {
+            handle.join().unwrap();
+        }
+        let stored = crate::providers::credentials::load(&path).unwrap();
+        assert_eq!(stored.itch_api_key.as_deref(), Some("itch-cle"));
+        assert!(stored.epic.is_some(), "le jeton concurrent est conservé");
+        assert!(
+            stored.nexus_api_key.is_some(),
+            "la dernière clé synchronisée est enregistrée"
+        );
+        // Vider la clé dans les réglages la retire sous le même verrou.
+        let cleared = Library::default();
+        cleared.sync_secrets_at(&path).unwrap();
+        let stored = crate::providers::credentials::load(&path).unwrap();
+        assert_eq!(stored.nexus_api_key, None);
+        assert_eq!(stored.itch_api_key.as_deref(), Some("itch-cle"));
         let _ = std::fs::remove_dir_all(root);
     }
 

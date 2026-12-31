@@ -242,7 +242,9 @@ pub(crate) fn nexus_download(
 
 pub(super) fn download_to(url: &str, path: &Path) -> Result<(), String> {
     crate::net::validate_public_https(url, false)?;
-    let client = crate::net::public_client(Duration::from_secs(25), &crate::artwork::user_agent())?;
+    // Téléchargement dédié : les archives de mods peuvent dépasser le délai
+    // total des appels API (25 s auparavant) ; seule l'inactivité est bornée.
+    let client = crate::net::download_client(&crate::artwork::user_agent())?;
     let response = client
         .get(url)
         .send()

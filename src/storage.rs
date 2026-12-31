@@ -27,8 +27,26 @@ const SAMPLE_FILE_BYTES: u64 = 1024 * 1024;
 const SAMPLE_TOTAL_BYTES: u64 = 8 * 1024 * 1024;
 /// Plafond d'entrées lues dans une archive de jeu avant refus.
 const MAX_ARCHIVE_ENTRIES: usize = 1_000_000;
+/// Plafond absolu d'octets d'une archive de jeu, indépendant de l'index.
+const MAX_ARCHIVE_BYTES: u64 = 1024 * 1024 * 1024 * 1024;
 /// Taille maximale lue pour l'index des archives.
 const MAX_ARCHIVE_INDEX_BYTES: u64 = 8 * 1024 * 1024;
+/// Noms des dossiers génériques où plusieurs jeux ou fichiers cohabitent
+/// souvent : un jeu dont le dossier d'installation est l'un d'eux est refusé.
+const GENERIC_SHARED_FOLDER_NAMES: [&str; 12] = [
+    "games",
+    "game",
+    "jeux",
+    "jeux-video",
+    "jeux vidéo",
+    "game library",
+    "library",
+    "bibliothèque de jeux",
+    "bibliotheque de jeux",
+    "downloads",
+    "téléchargements",
+    "telechargements",
+];
 
 // ---------------------------------------------------------------------------
 // Catégories, disques et points de montage
@@ -351,6 +369,72 @@ fn looks_like_shared_folder(path: &Path) -> Option<&'static str> {
     None
 }
 
+/// Dossier générique (`~/Games`, `~/Jeux`, `~/Téléchargements`…) dont le
+/// contenu dépasse ce jeu : les éléments étrangers sont nommés dans le refus.
+fn looks_like_generic_shared_folder(path: &Path, game: Option<&Game>) -> Option<String> {
+    let name = path.file_name()?.to_str()?.trim().to_lowercase();
+    if !GENERIC_SHARED_FOLDER_NAMES.contains(&name.as_str()) {
+        return None;
+    }
+    let root = safe_canonical(path);
+    let mut owned: Vec<String> = Vec::new();
+    if let Some(game) = game {
+        let mut paths = vec![game.exe_path()];
+        for installation in &game.installations {
+            if !installation.exe.trim().is_empty() {
+                paths.push(PathBuf::from(config::expand_tilde(&installation.exe)));
+            }
+            if let Some(path) = installation
+                .path
+                .as_deref()
+                .map(str::trim)
+                .filter(|path| !path.is_empty())
+            {
+                paths.push(PathBuf::from(config::expand_tilde(path)));
+            }
+        }
+        for candidate in paths {
+            let key = safe_canonical(&candidate);
+            let relative = candidate
+                .strip_prefix(path)
+                .or_else(|_| key.strip_prefix(&root))
+                .ok();
+            if let Some(first) = relative
+                .and_then(|rel| rel.components().next())
+                .filter(|first| matches!(first, std::path::Component::Normal(_)))
+            {
+                let entry = first.as_os_str().to_string_lossy().into_owned();
+                if !owned.iter().any(|known| known.eq_ignore_ascii_case(&entry)) {
+                    owned.push(entry);
+                }
+            }
+        }
+    }
+    let entries = std::fs::read_dir(path).ok()?;
+    let mut foreign: Vec<String> = entries
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|entry| !owned.iter().any(|owned| owned.eq_ignore_ascii_case(entry)))
+        .collect();
+    if foreign.is_empty() {
+        return None;
+    }
+    foreign.sort();
+    let total = foreign.len();
+    foreign.truncate(4);
+    let more = if total > foreign.len() {
+        format!(", … {total} éléments")
+    } else {
+        String::new()
+    };
+    Some(format!(
+        "Ce dossier est un dossier partagé ({}) : il contient d'autres éléments que ce jeu ({}{}). Il n'est pas supprimé, déplacé ou archivé comme dossier de jeu.",
+        path.display(),
+        foreign.join(", "),
+        more
+    ))
+}
+
 /// Contrôles communs avant de supprimer, déplacer ou archiver un dossier de
 /// jeu : racines protégées, dossier partagé et présence d'un autre jeu.
 fn ensure_game_folder_safe(
@@ -366,6 +450,9 @@ fn ensure_game_folder_safe(
     }
     if let Some(reason) = looks_like_shared_folder(source) {
         return Err(reason.to_string());
+    }
+    if let Some(reason) = looks_like_generic_shared_folder(source, library.get(game_id)) {
+        return Err(reason);
     }
     if other_game_inside(library, game_id, source) {
         return Err("Ce dossier contient l'installation d'un autre jeu.".to_string());
@@ -1186,6 +1273,9 @@ pub struct MoveReport {
     pub to: PathBuf,
     pub files: usize,
     pub bytes: u64,
+    /// Ancien dossier partiellement supprimé, conservé après adoption de la
+    /// copie vérifiée (sinon `None`).
+    pub leftover: Option<PathBuf>,
 }
 
 /// Déplace le dossier installé d'un jeu vers un autre parent, vérifie la copie
@@ -1233,11 +1323,26 @@ pub fn move_game(
     if destination == source {
         return Err("Le jeu est déjà dans ce dossier.".to_string());
     }
-    let stats = disk::move_dir_verified(&source, &destination)?;
+    let stats = match disk::move_dir_verified(&source, &destination) {
+        Ok(stats) => stats,
+        // Copie vérifiée conservée après une suppression partielle de la
+        // source : le jeu adopte la copie pour ne pas rester bloqué.
+        Err(error)
+            if error.contains("copie vérifiée est conservée ici") && destination.is_dir() =>
+        {
+            disk::tree_stats(&destination)
+        }
+        Err(error) => return Err(error),
+    };
     let game_name = library
         .get(game_id)
         .map(|game| game.name.clone())
         .ok_or_else(|| "Jeu introuvable.".to_string())?;
+    let leftover = if std::fs::symlink_metadata(&source).is_ok() {
+        Some(source.clone())
+    } else {
+        None
+    };
     let report = MoveReport {
         game_id: game_id.to_string(),
         name: game_name,
@@ -1245,6 +1350,7 @@ pub fn move_game(
         to: destination,
         files: stats.files,
         bytes: stats.bytes,
+        leftover,
     };
     apply_move(library, game_id, &report);
     Ok(report)
@@ -1448,6 +1554,68 @@ fn read_archive_index(dir: &Path) -> Result<Vec<ArchiveRecord>, String> {
         .collect())
 }
 
+/// Empreintes de contenu des archives, rangées à côté de l'index (fichier
+/// séparé pour ne pas changer le format de `index.json`).
+fn fingerprints_path(dir: &Path) -> PathBuf {
+    dir.join("fingerprints.json")
+}
+
+fn read_fingerprints(dir: &Path) -> HashMap<String, String> {
+    let path = fingerprints_path(dir);
+    let Ok(meta) = std::fs::symlink_metadata(&path) else {
+        return HashMap::new();
+    };
+    if meta.file_type().is_symlink() || !meta.is_file() || meta.len() > MAX_ARCHIVE_INDEX_BYTES {
+        return HashMap::new();
+    }
+    let Ok(bytes) = std::fs::read(&path) else {
+        return HashMap::new();
+    };
+    serde_json::from_slice::<HashMap<String, String>>(&bytes).unwrap_or_default()
+}
+
+fn save_fingerprints(dir: &Path, map: &HashMap<String, String>) -> Result<(), String> {
+    let path = fingerprints_path(dir);
+    if let Ok(meta) = std::fs::symlink_metadata(&path)
+        && (meta.file_type().is_symlink() || !meta.is_file())
+    {
+        return Err("fichier d'empreintes invalide".to_string());
+    }
+    let bytes = serde_json::to_vec_pretty(map).map_err(|error| error.to_string())?;
+    let temp = dir.join(format!(".fingerprints.{}.tmp", config::new_id()));
+    let result = (|| -> Result<(), String> {
+        let mut file = std::fs::File::create(&temp)
+            .map_err(|error| format!("empreintes non écrites : {error}"))?;
+        file.write_all(&bytes)
+            .and_then(|()| file.sync_all())
+            .map_err(|error| format!("empreintes non écrites : {error}"))?;
+        drop(file);
+        std::fs::rename(&temp, &path).map_err(|error| format!("empreintes non publiées : {error}"))
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    result
+}
+
+fn set_fingerprint(dir: &Path, id: &str, fingerprint: &str) {
+    if let Ok(meta) = std::fs::symlink_metadata(fingerprints_path(dir))
+        && (meta.file_type().is_symlink() || !meta.is_file())
+    {
+        return;
+    }
+    let mut map = read_fingerprints(dir);
+    map.insert(id.to_string(), fingerprint.to_string());
+    let _ = save_fingerprints(dir, &map);
+}
+
+fn remove_fingerprint(dir: &Path, id: &str) {
+    let mut map = read_fingerprints(dir);
+    if map.remove(id).is_some() {
+        let _ = save_fingerprints(dir, &map);
+    }
+}
+
 /// Archives enregistrées dans un dossier (index `index.json`). Un index
 /// corrompu est ignoré ici pour l'affichage ; les actions destructives
 /// refusent d'écrire par-dessus.
@@ -1552,6 +1720,9 @@ fn verify_tar_gz(archive_path: &Path) -> Result<TreeStats, String> {
                 .bytes
                 .checked_add(entry.size())
                 .ok_or_else(|| "Archive anormale : taille incohérente.".to_string())?;
+            if stats.bytes > MAX_ARCHIVE_BYTES {
+                return Err("Archive trop volumineuse : plafond absolu dépassé.".to_string());
+            }
         } else if !kind.is_dir() {
             return Err(
                 "Archive refusée : elle contient un lien ou un fichier spécial.".to_string(),
@@ -1618,7 +1789,7 @@ fn unpack_archive_bounded(
         bytes = bytes
             .checked_add(entry.size())
             .ok_or_else(|| "Archive incohérente : taille trop grande.".to_string())?;
-        if bytes > record.bytes {
+        if bytes > record.bytes || bytes > MAX_ARCHIVE_BYTES {
             return Err("Archive incohérente : plus d'octets qu'annoncé.".to_string());
         }
         entry
@@ -1628,11 +1799,28 @@ fn unpack_archive_bounded(
     Ok(())
 }
 
+/// Premier dossier parent qui est un lien symbolique, s'il existe.
+fn symlink_ancestor(path: &Path) -> Option<PathBuf> {
+    let mut ancestors: Vec<PathBuf> = path
+        .ancestors()
+        .skip(1)
+        .filter(|ancestor| !ancestor.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .collect();
+    ancestors.reverse();
+    ancestors.into_iter().find(|ancestor| {
+        std::fs::symlink_metadata(ancestor)
+            .map(|meta| meta.file_type().is_symlink())
+            .unwrap_or(false)
+    })
+}
+
 /// Vérifie qu'un dossier d'installation restauré reste dans un périmètre sûr.
 fn validate_restore_target(
     original: &Path,
     archives_dir: &Path,
     settings: &Settings,
+    game: Option<&Game>,
 ) -> Result<(), String> {
     let raw = original.to_string_lossy();
     if raw.trim().is_empty() || !original.is_absolute() {
@@ -1640,6 +1828,12 @@ fn validate_restore_target(
     }
     if original.components().count() < 3 || original == config::home_dir() {
         return Err("Le dossier d'origine est protégé : restauration refusée.".to_string());
+    }
+    if let Some(link) = symlink_ancestor(original) {
+        return Err(format!(
+            "Un dossier parent du chemin d'origine est un lien symbolique ({}) : restauration refusée.",
+            link.display()
+        ));
     }
     if let Ok(meta) = std::fs::symlink_metadata(original)
         && meta.file_type().is_symlink()
@@ -1656,6 +1850,9 @@ fn validate_restore_target(
     if let Some(reason) = looks_like_shared_folder(original) {
         return Err(reason.to_string());
     }
+    if let Some(reason) = looks_like_generic_shared_folder(original, game) {
+        return Err(reason);
+    }
     let archive_root = safe_canonical(archives_dir);
     let target = safe_canonical(original);
     if target.starts_with(&archive_root) || archive_root.starts_with(&target) {
@@ -1671,11 +1868,20 @@ fn validate_archive_record(
     archives_dir: &Path,
     record: &ArchiveRecord,
 ) -> Result<(), String> {
-    if library.get(&record.game_id).is_none() {
+    let game = library
+        .get(&record.game_id)
+        .ok_or_else(|| format!("Archive {} : jeu absent de la bibliothèque.", record.id))?;
+    if record.name != game.name {
         return Err(format!(
-            "Archive {} : jeu absent de la bibliothèque.",
-            record.id
+            "Archive {} : le nom enregistré ({}) ne correspond pas à la fiche du jeu ({}).",
+            record.id, record.name, game.name
         ));
+    }
+    if record.bytes > MAX_ARCHIVE_BYTES {
+        return Err(
+            "Archive trop volumineuse pour être restaurée en sécurité : plafond absolu dépassé."
+                .to_string(),
+        );
     }
     let archive_path = Path::new(&record.archive_path);
     if record.archive_path.trim().is_empty() || !archive_path.is_absolute() {
@@ -1696,7 +1902,7 @@ fn validate_archive_record(
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or_default();
-    let prefix = format!("{}-", safe_archive_component(&record.name));
+    let prefix = format!("{}-", safe_archive_component(&game.name));
     if !name.starts_with(&prefix) || !name.ends_with(".tar.gz") {
         return Err("Le fichier d'archive n'est pas lié à ce jeu.".to_string());
     }
@@ -1704,6 +1910,7 @@ fn validate_archive_record(
         Path::new(&record.original_dir),
         archives_dir,
         &library.settings,
+        Some(game),
     )?;
     Ok(())
 }
@@ -1756,8 +1963,18 @@ pub fn archive_game_in(
     if archive_path.exists() {
         archive_path = destination_dir.join(format!("{stem}-{}.tar.gz", config::new_id()));
     }
-    create_tar_gz(&source, &archive_path)?;
     let expected = disk::tree_stats(&source);
+    if expected.bytes > MAX_ARCHIVE_BYTES {
+        return Err(format!(
+            "Dossier trop volumineux pour une archive Quark ({} octets, plafond {}).",
+            expected.bytes, MAX_ARCHIVE_BYTES
+        ));
+    }
+    disk::check_install_space(&destination_dir, Some(expected.bytes))?;
+    let fingerprint = disk::tree_fingerprint(&source)
+        .ok()
+        .map(|digest| disk::fingerprint_hex(&digest));
+    create_tar_gz(&source, &archive_path)?;
     let verified = match verify_tar_gz(&archive_path) {
         Ok(stats) => stats,
         Err(error) => {
@@ -1787,11 +2004,15 @@ pub fn archive_game_in(
         let _ = std::fs::remove_file(&archive_path);
         return Err(error);
     }
+    if let Some(fingerprint) = fingerprint {
+        set_fingerprint(&destination_dir, &record.id, &fingerprint);
+    }
     if let Err(error) = disk::remove_tree_all(&source) {
         // La copie vérifiée ne doit jamais être supprimée après une suppression
         // partielle : elle reste dans l'index et l'utilisateur sait où elle est.
+        // La restauration sait reprendre même si un dossier incomplet subsiste.
         return Err(format!(
-            "Le dossier du jeu n'a pas pu être supprimé entièrement ({error}) ; l'archive vérifiée est conservée ici : {}",
+            "Le dossier du jeu n'a pas pu être supprimé entièrement ({error}) ; l'archive vérifiée est conservée ici : {}. Restaure-la depuis Stockage → Archives : le dossier restant sera mis de côté et le jeu remis en état.",
             archive_path.display()
         ));
     }
@@ -1857,54 +2078,113 @@ pub fn restore_archive_report_in(
     validate_archive_record(library, archives_dir, &record)?;
     let archive_path = PathBuf::from(&record.archive_path);
     let original = PathBuf::from(&record.original_dir);
-    validate_restore_target(&original, archives_dir, &library.settings)?;
-    let already_extracted = if original.exists() || std::fs::symlink_metadata(&original).is_ok() {
-        // Extraction déjà faite (par exemple index non enregistré au tour
-        // précédent) : on termine proprement si le contenu correspond.
-        let stats = disk::tree_stats(&original);
-        if is_symlink(&original) || stats.files != record.files || stats.bytes != record.bytes {
-            return Err(format!(
-                "Le dossier d'installation existe déjà : {}",
-                original.display()
-            ));
+    validate_restore_target(
+        &original,
+        archives_dir,
+        &library.settings,
+        library.get(&record.game_id),
+    )?;
+    let expected_fingerprint = read_fingerprints(archives_dir).remove(&record.id);
+    let matches_fingerprint = |dir: &Path| -> bool {
+        match expected_fingerprint.as_deref() {
+            Some(expected) => disk::tree_fingerprint(dir)
+                .map(|digest| disk::fingerprint_hex(&digest) == expected)
+                .unwrap_or(false),
+            None => true,
         }
-        true
+    };
+    let mut warnings: Vec<String> = Vec::new();
+    let name = original
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| "jeu".to_string());
+    let parent = original
+        .parent()
+        .ok_or_else(|| "Chemin d'installation d'origine invalide.".to_string())?
+        .to_path_buf();
+    // Un dossier déjà présent qui ne correspond pas exactement à l'archive
+    // (reste d'une suppression partielle, ancienne copie) n'est jamais perdu :
+    // il est mis de côté et signalé, et la restauration reprend.
+    let mut aside: Option<PathBuf> = None;
+    let already_extracted = if original.exists() || std::fs::symlink_metadata(&original).is_ok() {
+        if is_symlink(&original) {
+            return Err(
+                "Le dossier d'origine est un lien symbolique : restauration refusée.".to_string(),
+            );
+        }
+        let stats = disk::tree_stats(&original);
+        stats.files == record.files && stats.bytes == record.bytes && matches_fingerprint(&original)
     } else {
         false
     };
+    if !already_extracted && (original.exists() || std::fs::symlink_metadata(&original).is_ok()) {
+        let kept = parent.join(format!(".{name}.quark-partiel-{}", config::new_id()));
+        std::fs::rename(&original, &kept).map_err(|error| {
+            format!(
+                "Le dossier d'installation existant ({}) ne correspond pas à l'archive et n'a pas pu être mis de côté : {error}",
+                original.display()
+            )
+        })?;
+        warnings.push(format!(
+            "Le dossier présent avant la restauration ne correspondait pas à l'archive ; il est conservé ici : {}.",
+            kept.display()
+        ));
+        aside = Some(kept);
+    }
     if !already_extracted {
-        if let Some(parent) = original.parent() {
-            std::fs::create_dir_all(parent)
-                .map_err(|error| format!("dossier parent non créé : {error}"))?;
+        std::fs::create_dir_all(&parent)
+            .map_err(|error| format!("dossier parent non créé : {error}"))?;
+        disk::check_install_space(&parent, Some(record.bytes))?;
+        let temp = parent.join(format!(".{name}.quark-extraction-{}", config::new_id()));
+        if std::fs::symlink_metadata(&temp).is_ok() {
+            return Err("Emplacement d'extraction déjà occupé.".to_string());
         }
         let result = (|| -> Result<(), String> {
-            unpack_archive_bounded(&archive_path, &original, &record)?;
-            let stats = disk::tree_stats(&original);
+            unpack_archive_bounded(&archive_path, &temp, &record)?;
+            let stats = disk::tree_stats(&temp);
             if stats.files != record.files || stats.bytes != record.bytes {
                 return Err(format!(
                     "Extraction incomplète ({} fichiers sur {}, {} octets sur {})",
                     stats.files, record.files, stats.bytes, record.bytes
                 ));
             }
-            Ok(())
+            if !matches_fingerprint(&temp) {
+                return Err(
+                    "Extraction altérée : l'empreinte du contenu ne correspond pas à l'archive vérifiée."
+                        .to_string(),
+                );
+            }
+            std::fs::rename(&temp, &original)
+                .map_err(|error| format!("Dossier restauré non mis en place : {error}"))
         })();
         if let Err(error) = result {
-            let _ = std::fs::remove_dir_all(&original);
+            let _ = std::fs::remove_dir_all(&temp);
+            if let Some(kept) = &aside
+                && !original.exists()
+            {
+                let _ = std::fs::rename(kept, &original);
+            }
             return Err(error);
         }
     }
     mark_installed_under(library, &record.game_id, &original);
     archives.remove(index);
-    let warning = match save_archives_in(archives_dir, &archives) {
+    match save_archives_in(archives_dir, &archives) {
         Ok(()) => {
             let _ = std::fs::remove_file(&archive_path);
-            None
+            remove_fingerprint(archives_dir, &record.id);
         }
-        Err(error) => Some(format!(
+        Err(error) => warnings.push(format!(
             "Jeu restauré dans {}, mais l'index des archives n'a pas pu être mis à jour ({error}) ; l'archive vérifiée est conservée ici : {} La restauration pourra être relancée.",
             original.display(),
             archive_path.display()
         )),
+    };
+    let warning = if warnings.is_empty() {
+        None
+    } else {
+        Some(warnings.join(" "))
     };
     Ok(RestoreReport { record, warning })
 }
@@ -2649,6 +2929,7 @@ mod tests {
         assert!(Path::new(&records[0].archive_path).is_file());
         assert!(error.contains(&records[0].archive_path), "{error}");
         assert!(!error.contains("annulé"), "{error}");
+        assert!(error.contains("Restaure-la"), "{error}");
         assert!(root.join("games").join("Alpha").join("alpha.exe").is_file());
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -2778,6 +3059,145 @@ mod tests {
         // Même dossier par un chemin équivalent : même entrée de cache.
         let alias_parent = cache_dir.join(".");
         assert_eq!(sizes.size(&alias_parent), 10);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn un_dossier_generique_partage_est_refuse_en_nommant_le_contenu_etranger() {
+        let root = temp_root("generic-shared");
+        let (mut library, _game) = sample_library(&root);
+        // Le jeu est installé directement dans un dossier générique `Games`
+        // avec d'autres éléments : refusé en les nommant.
+        let games = root.join("Games");
+        std::fs::create_dir_all(games.join("AutreJeu")).unwrap();
+        std::fs::write(games.join("alpha.exe"), vec![3u8; 100]).unwrap();
+        std::fs::write(games.join("notes.txt"), b"perso").unwrap();
+        let entry = library.get_mut("alpha").unwrap();
+        entry.exe = games.join("alpha.exe").display().to_string();
+        entry.installations[0].path = Some(games.display().to_string());
+        entry.installations[0].exe = entry.exe.clone();
+        let error = uninstall_keeping_saves(&mut library, "alpha").unwrap_err();
+        assert!(error.contains("dossier partagé"), "{error}");
+        assert!(error.contains("notes.txt"), "{error}");
+        assert!(error.contains("AutreJeu"), "{error}");
+        assert!(games.join("notes.txt").is_file());
+        let error = move_game(&mut library, "alpha", &root.join("ailleurs")).unwrap_err();
+        assert!(error.contains("dossier partagé"), "{error}");
+        assert!(games.join("AutreJeu").is_dir());
+        // Sans élément étranger (seul l'exécutable du jeu), le dossier n'est
+        // pas signalé comme partagé : le nettoyage reste possible.
+        std::fs::remove_dir_all(games.join("AutreJeu")).unwrap();
+        std::fs::remove_file(games.join("notes.txt")).unwrap();
+        let report = uninstall_keeping_saves(&mut library, "alpha").unwrap();
+        assert_eq!(report.path, games);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn un_deplacement_partiel_adopte_la_copie_verifiee() {
+        let root = temp_root("partial-move");
+        let (mut library, _game) = sample_library(&root);
+        let destination = root.join("ailleurs");
+        disk::set_force_copy_move(true);
+        disk::set_remove_failure(true);
+        let report = move_game(&mut library, "alpha", &destination).unwrap();
+        disk::set_force_copy_move(false);
+        disk::set_remove_failure(false);
+        let moved = destination.join("Alpha");
+        assert_eq!(report.to, moved);
+        assert_eq!(
+            report.leftover.as_deref(),
+            Some(root.join("games").join("Alpha").as_path())
+        );
+        assert_eq!(report.files, 1);
+        assert!(moved.join("alpha.exe").is_file());
+        // La fiche pointe sur la copie vérifiée, pas sur la source partielle.
+        let game = library.get("alpha").unwrap();
+        assert_eq!(game.exe_path(), moved.join("alpha.exe"));
+        assert_eq!(
+            game.installations[0].path.as_deref(),
+            Some(moved.display().to_string().as_str())
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn une_restauration_reprend_apres_un_echec_partiel_et_garde_l_ancien_dossier() {
+        let root = temp_root("restore-partial");
+        let (mut library, _game) = sample_library(&root);
+        let dest = root.join("archives");
+        let original = root.join("games").join("Alpha");
+        let record = archive_game_in(&mut library, "alpha", &dest, 1_000).unwrap();
+        assert!(!original.exists());
+        // Reste d'une suppression interrompue : mêmes nombre et taille de
+        // fichiers que l'archive, mais contenu différent (empreinte).
+        std::fs::create_dir_all(&original).unwrap();
+        std::fs::write(original.join("alpha.exe"), vec![9u8; 10_000]).unwrap();
+        let report = restore_archive_report_in(&mut library, &dest, &record.id).unwrap();
+        let warning = report.warning.expect("avertissement de dossier conservé");
+        assert!(warning.contains("conservé ici"), "{warning}");
+        let after = warning.split("conservé ici : ").nth(1).unwrap();
+        let aside = after.strip_suffix('.').unwrap_or(after);
+        assert!(Path::new(aside).is_dir(), "{aside}");
+        assert_eq!(
+            std::fs::read(original.join("alpha.exe")).unwrap(),
+            vec![3u8; 10_000]
+        );
+        assert!(list_archives_in(&dest).is_empty());
+        assert!(library.get("alpha").unwrap().installations[0].installed);
+        assert!(!Path::new(&record.archive_path).exists());
+        let _ = std::fs::remove_dir_all(aside);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn une_archive_est_liee_au_nom_du_jeu_et_a_des_ancetres_surs() {
+        let root = temp_root("archive-bind");
+        let (mut library, _game) = sample_library(&root);
+        let dest = root.join("archives");
+        let record = archive_game_in(&mut library, "alpha", &dest, 1_000).unwrap();
+        let index_path = archive_index_path(&dest);
+        let original_index = std::fs::read(&index_path).unwrap();
+        let rewrite = |archive: &ArchiveRecord| {
+            let index = ArchiveIndex {
+                version: 1,
+                archives: vec![archive.clone()],
+            };
+            std::fs::write(&index_path, serde_json::to_vec(&index).unwrap()).unwrap();
+        };
+        // Nom enregistré différent de la fiche : refusé.
+        let mut tampered = record.clone();
+        tampered.name = "Autre".into();
+        rewrite(&tampered);
+        let error = restore_archive_in(&mut library, &dest, &record.id).unwrap_err();
+        assert!(error.contains("ne correspond pas"), "{error}");
+        // Fiche renommée après archivage : le lien par nom est refusé.
+        rewrite(&record);
+        let saved_name = library.get("alpha").unwrap().name.clone();
+        library.get_mut("alpha").unwrap().name = "Alpha Renommé".into();
+        let error = restore_archive_in(&mut library, &dest, &record.id).unwrap_err();
+        assert!(error.contains("ne correspond pas"), "{error}");
+        library.get_mut("alpha").unwrap().name = saved_name;
+        // Plafond absolu d'octets contourné dans l'index : refusé.
+        let mut tampered = record.clone();
+        tampered.bytes = MAX_ARCHIVE_BYTES + 1;
+        rewrite(&tampered);
+        let error = restore_archive_in(&mut library, &dest, &record.id).unwrap_err();
+        assert!(
+            error.contains("trop volumineuse") || error.contains("plafond"),
+            "{error}"
+        );
+        // Ancêtre lien symbolique de la cible : refusé.
+        let link = root.join("lien-games");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(root.join("games"), &link).unwrap();
+        let mut tampered = record.clone();
+        tampered.original_dir = link.join("Alpha").display().to_string();
+        rewrite(&tampered);
+        let error = restore_archive_in(&mut library, &dest, &record.id).unwrap_err();
+        assert!(error.contains("lien symbolique"), "{error}");
+        assert!(!root.join("games").join("Alpha").exists());
+        std::fs::write(&index_path, &original_index).unwrap();
         let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -44,11 +44,69 @@ fn canonical(path: &Path) -> PathBuf {
     path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
 }
 
+/// Chemin absolu normalisé, même si le dossier n'existe pas encore : l'ancêtre
+/// existant le plus profond est canonicalisé puis complété. Sert à comparer
+/// des chemins avant tout `starts_with`.
+fn resolved(path: &Path) -> PathBuf {
+    let mut tail: Vec<std::ffi::OsString> = Vec::new();
+    let mut probe = path.to_path_buf();
+    while !probe.exists() {
+        let Some(name) = probe.file_name().map(|name| name.to_os_string()) else {
+            break;
+        };
+        tail.push(name);
+        match probe.parent() {
+            Some(parent) if parent != probe => probe = parent.to_path_buf(),
+            _ => break,
+        }
+    }
+    let mut base = probe.canonicalize().unwrap_or(probe);
+    for part in tail.into_iter().rev() {
+        base.push(part);
+    }
+    base
+}
+
+/// Identifiant de jeu réduit à un seul composant de chemin sûr : jamais de
+/// séparateur, de NUL, de point initial ou final, ni de `..` comme composant.
+/// Un identifiant de fiche chargé depuis un fichier ne doit pas pouvoir faire
+/// sortir un dossier dérivé de `prefix_root`.
+pub fn safe_game_id(id: &str) -> String {
+    let mut out = String::new();
+    for ch in id.chars() {
+        if out.len() >= 80 {
+            break;
+        }
+        if ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.') {
+            out.push(ch);
+        } else {
+            out.push('-');
+        }
+    }
+    let trimmed = out.trim_matches('.');
+    if trimmed.is_empty() {
+        "jeu".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+/// Préfixe d'un jeu avec un repli d'identifiant assaini : le dossier dérivé de
+/// l'identifiant ne peut jamais sortir de `prefix_root`.
+fn game_prefix_path(game: &Game, settings: &Settings) -> PathBuf {
+    let raw = game.prefix_path(settings);
+    if raw == config::prefix_root().join(&game.id) {
+        config::prefix_root().join(safe_game_id(&game.id))
+    } else {
+        raw
+    }
+}
+
 fn referenced_prefixes(lib: &Library) -> Vec<PathBuf> {
     let settings = Settings::default();
     let mut referenced = Vec::new();
     for game in &lib.games {
-        referenced.push(game.prefix_path(&settings));
+        referenced.push(game_prefix_path(game, &settings));
         for installation in &game.installations {
             if let Some(prefix) = installation
                 .prefix
@@ -70,7 +128,9 @@ pub fn shader_cache_path(game: &Game, _settings: &Settings) -> PathBuf {
             .join("shadercache")
             .join(app_id.to_string());
     }
-    config::prefix_root().join(&game.id).join("shadercache")
+    config::prefix_root()
+        .join(safe_game_id(&game.id))
+        .join("shadercache")
 }
 
 pub fn orphan_prefixes_in(root: &Path, lib: &Library) -> Vec<PrefixInfo> {
@@ -292,10 +352,23 @@ pub fn verify_game(game: &Game, settings: &Settings) -> Vec<Check> {
 
 pub fn clear_cache(game: &Game, settings: &Settings) -> Result<u64, String> {
     let path = shader_cache_path(game, settings);
+    // Comparaison sur des chemins canonicalisés : un lien parent ne peut pas
+    // faire passer un dossier extérieur pour un cache géré par Quark.
+    let target = resolved(&path);
     let steam_cache = crate::proton::steam_root()
-        .map(|root| path.starts_with(root.join("steamapps").join("shadercache")))
+        .map(|root| {
+            let base = resolved(&root.join("steamapps").join("shadercache"));
+            target.starts_with(&base) && target != base
+        })
         .unwrap_or(false);
-    if !steam_cache && !path.starts_with(config::prefix_root()) {
+    let prefix_root = resolved(&config::prefix_root());
+    let managed = target.starts_with(&prefix_root)
+        && target != prefix_root
+        && target
+            .strip_prefix(&prefix_root)
+            .map(|relative| relative.components().count() >= 2)
+            .unwrap_or(false);
+    if !steam_cache && !managed {
         return Err("Cache hors des dossiers gérés par Quark.".to_string());
     }
     if std::fs::symlink_metadata(&path)
@@ -361,6 +434,36 @@ mod tests {
         let path = shader_cache_path(&game, &Settings::default());
         assert!(path.starts_with(crate::config::prefix_root()));
         assert!(path.ends_with("shadercache"));
+    }
+
+    #[test]
+    fn un_identifiant_de_jeu_ne_sort_pas_de_la_racine_des_prefixes() {
+        for id in ["../evasion", "../../etc/passwd", "a/b", "..", "", "x\0y"] {
+            let safe = safe_game_id(id);
+            assert!(!safe.contains('/'), "{id} -> {safe}");
+            assert!(!safe.contains('\\'), "{id} -> {safe}");
+            assert!(!safe.contains('\0'), "{id} -> {safe}");
+            assert!(
+                safe != "." && safe != ".." && !safe.is_empty(),
+                "{id} -> {safe}"
+            );
+            let mut game = Game::new("Jeu", "/tmp/jeu.exe");
+            game.id = id.to_string();
+            let cache = shader_cache_path(&game, &Settings::default());
+            assert!(
+                cache.starts_with(crate::config::prefix_root()),
+                "{id} -> {}",
+                cache.display()
+            );
+            assert!(
+                !cache
+                    .components()
+                    .any(|part| matches!(part, std::path::Component::ParentDir)),
+                "{id} -> {}",
+                cache.display()
+            );
+        }
+        assert_eq!(safe_game_id("mon-jeu_1.2"), "mon-jeu_1.2");
     }
 
     #[test]

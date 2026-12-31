@@ -19,6 +19,8 @@ use std::os::unix::fs::FileExt;
 use std::path::PathBuf;
 use std::ptr;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
 use std::time::{Duration, Instant};
 use wayland_client::backend::{ReadEventsGuard, WaylandError};
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
@@ -133,6 +135,78 @@ impl PastePipe {
 
     fn fd(&self) -> i32 {
         self.file.as_raw_fd()
+    }
+}
+
+/// Plafond d'écritures de presse-papiers en attente qu'un client n'a pas
+/// encore lues. Au-delà, le tube est simplement fermé : un client qui demande
+/// sans lire ne peut pas multiplier les fils.
+const MAX_CLIPBOARD_WRITES: usize = 4;
+
+/// Écriture sortante du presse-papiers, hors du fil d'interface.
+///
+/// Un client qui colle peut ne pas lire son tube tout de suite, ou jamais :
+/// écrire directement dans le fil d'interface bloquerait la boucle dès que le
+/// tampon du tube est plein. Chaque envoi part donc dans un fil dédié courte
+/// durée ; le protocole Wayland reste, lui, sur le fil principal.
+#[derive(Clone, Default)]
+struct ClipboardWriter {
+    active: std::sync::Arc<AtomicUsize>,
+}
+
+impl ClipboardWriter {
+    /// Confie `text` au tube `fd` sans bloquer l'appelant. Renvoie faux si le
+    /// plafond d'écritures en attente est atteint ou si le fil n'a pas pu
+    /// être créé (le tube est alors fermé).
+    fn send(&self, fd: OwnedFd, text: &str) -> bool {
+        if self.active.fetch_add(1, Ordering::AcqRel) >= MAX_CLIPBOARD_WRITES {
+            self.active.fetch_sub(1, Ordering::AcqRel);
+            return false;
+        }
+        let active = self.active.clone();
+        let payload = text.as_bytes().to_vec();
+        let spawned = thread::Builder::new()
+            .name("quark-clipboard".to_string())
+            .spawn(move || {
+                let _pending = PendingWrite(active);
+                write_clipboard_pipe(fd, &payload);
+            });
+        if spawned.is_err() {
+            self.active.fetch_sub(1, Ordering::AcqRel);
+            return false;
+        }
+        true
+    }
+
+    #[cfg(test)]
+    fn pending(&self) -> usize {
+        self.active.load(Ordering::Acquire)
+    }
+}
+
+/// Décrémente le compteur d'écritures en attente au `Drop`, même si le fil
+/// panique.
+struct PendingWrite(std::sync::Arc<AtomicUsize>);
+
+impl Drop for PendingWrite {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// Écrit `payload` dans le tube en morceaux puis ferme le tube (drop du
+/// `File`) : un client qui lit tard reçoit tout le texte, un client qui ferme
+/// son extrémité provoque `EPIPE` et le fil s'arrête sans gêner l'interface.
+fn write_clipboard_pipe(fd: OwnedFd, payload: &[u8]) {
+    let mut file = File::from(fd);
+    let mut offset = 0usize;
+    while offset < payload.len() {
+        match file.write(&payload[offset..]) {
+            Ok(0) => break,
+            Ok(written) => offset += written,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        }
     }
 }
 
@@ -678,6 +752,8 @@ struct WlState {
     data_source: Option<wl_data_source::WlDataSource>,
     /// Texte servi aux clients qui collent depuis notre sélection.
     source_text: Option<String>,
+    /// Écritures sortantes du presse-papiers, sans bloquer la boucle.
+    clipboard_writer: ClipboardWriter,
     /// Offre en cours de construction (data_offer puis offer… avant selection).
     pending_offer: Option<wl_data_offer::WlDataOffer>,
     pending_mimes: Vec<String>,
@@ -765,6 +841,7 @@ impl WlState {
             data_device: None,
             data_source: None,
             source_text: None,
+            clipboard_writer: ClipboardWriter::default(),
             pending_offer: None,
             pending_mimes: Vec::new(),
             clipboard_offer: None,
@@ -1538,11 +1615,11 @@ impl Dispatch<wl_data_source::WlDataSource, ()> for WlState {
     ) {
         match event {
             wl_data_source::Event::Send { mime_type: _, fd } => {
-                // Un client colle depuis notre sélection : écrire le texte
-                // puis fermer le tube (la fin du flux signale la fin du collage).
+                // Un client colle depuis notre sélection : l'écriture part dans
+                // un fil dédié pour ne jamais bloquer la boucle d'interface si
+                // le client ne lit pas son tube.
                 if let Some(text) = state.source_text.as_deref() {
-                    let mut file = File::from(fd);
-                    let _ = file.write_all(text.as_bytes());
+                    let _ = state.clipboard_writer.send(fd, text);
                 }
             }
             wl_data_source::Event::Cancelled => {
@@ -3535,6 +3612,69 @@ mod tests {
         // Le texte suivi a tenu compte du commit puis de la suppression.
         assert_eq!(text.as_deref(), Some("ab"));
         assert!(pending.is_empty());
+    }
+
+    fn tube() -> (OwnedFd, OwnedFd) {
+        let mut fds = [0i32; 2];
+        assert_eq!(unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) }, 0);
+        unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) }
+    }
+
+    fn attendre_la_fin(writer: &ClipboardWriter) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while writer.pending() > 0 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(writer.pending(), 0, "les écritures doivent se terminer");
+    }
+
+    #[test]
+    fn un_client_qui_ne_lit_pas_ne_bloque_pas_le_presse_papiers() {
+        let (read_fd, write_fd) = tube();
+        let writer = ClipboardWriter::default();
+        // Bien plus que le tampon d'un tube (64 Kio) : sans fil dédié,
+        // l'écriture bloquerait l'appelant.
+        let texte = "presse-papiers quark ".repeat(120_000);
+        let started = Instant::now();
+        assert!(writer.send(write_fd, &texte));
+        assert!(
+            started.elapsed() < Duration::from_millis(250),
+            "l'envoi doit revenir sans attendre le client"
+        );
+        // Le client ne lit rien tout de suite : l'écriture reste en attente.
+        std::thread::sleep(Duration::from_millis(60));
+        assert_eq!(writer.pending(), 1);
+        // Il lit plus tard : il reçoit tout le texte, puis le tube se ferme.
+        let mut reader = File::from(read_fd);
+        let mut recu = Vec::new();
+        reader.read_to_end(&mut recu).unwrap();
+        assert_eq!(recu, texte.as_bytes());
+        attendre_la_fin(&writer);
+    }
+
+    #[test]
+    fn les_ecritures_en_attente_sont_bornees_et_un_client_qui_ferme_libere_le_fil() {
+        let writer = ClipboardWriter::default();
+        let texte = "x".repeat(512 * 1024);
+        let mut readers = Vec::new();
+        for _ in 0..MAX_CLIPBOARD_WRITES {
+            let (read_fd, write_fd) = tube();
+            assert!(writer.send(write_fd, &texte));
+            readers.push(read_fd);
+        }
+        // Une demande de plus n'ouvre pas un nouveau fil : le tube est fermé.
+        let (read_fd, write_fd) = tube();
+        assert!(!writer.send(write_fd, &texte));
+        drop(read_fd);
+        assert_eq!(writer.pending(), MAX_CLIPBOARD_WRITES);
+        // Un client qui ferme son extrémité libère son écriture (EPIPE).
+        drop(readers);
+        attendre_la_fin(&writer);
+        // Un client qui ferme avant même de lire ne bloque pas non plus.
+        let (read_fd, write_fd) = tube();
+        drop(read_fd);
+        assert!(writer.send(write_fd, &texte));
+        attendre_la_fin(&writer);
     }
 
     #[test]

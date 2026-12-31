@@ -146,6 +146,8 @@ pub enum MaintenanceEvent {
     WinetricksStatus(winetricks::Status),
     WinetricksRun {
         game_id: String,
+        /// Jeton du job de préfixe lancé par l'interface.
+        job: u64,
         result: Result<String, String>,
     },
     DoctorSaved {
@@ -239,10 +241,14 @@ pub enum MaintenanceEvent {
     /// l'entrée d'historique créée ou annulée.
     CrashFixDone {
         game_id: String,
+        /// Jeton du job de préfixe : un événement périmé ne libère rien.
+        job: u64,
         result: Result<(Game, crash::FixRecord), String>,
     },
     CrashUndoDone {
         game_id: String,
+        /// Jeton du job de préfixe : un événement périmé ne libère rien.
+        job: u64,
         result: Result<(Game, crash::FixRecord), String>,
     },
 }
@@ -744,6 +750,235 @@ fn doctor_save_sync(path_str: &str, report: &str) -> Result<(), String> {
 }
 
 // ---------------------------------------------------------------------------
+// Winetricks manuel : garde de préfixe et sauvegarde du registre
+// ---------------------------------------------------------------------------
+
+const MANUAL_WINETRICKS_REGISTRY: [&str; 3] = ["system.reg", "user.reg", "userdef.reg"];
+
+/// Chemin canonique si possible, sinon chemin absolu du plus proche ancêtre
+/// existant complété par la fin du chemin.
+fn normalized_local(path: &Path) -> PathBuf {
+    if let Ok(canonical) = path.canonicalize() {
+        return canonical;
+    }
+    let mut tail: Vec<std::ffi::OsString> = Vec::new();
+    let mut probe = path.to_path_buf();
+    while !probe.exists() {
+        let Some(name) = probe.file_name().map(|name| name.to_os_string()) else {
+            break;
+        };
+        tail.push(name);
+        match probe.parent() {
+            Some(parent) if parent != probe => probe = parent.to_path_buf(),
+            _ => break,
+        }
+    }
+    let mut base = probe.canonicalize().unwrap_or(probe);
+    for part in tail.into_iter().rev() {
+        base.push(part);
+    }
+    base
+}
+
+fn is_symlink_path(path: &Path) -> bool {
+    std::fs::symlink_metadata(path)
+        .map(|meta| meta.file_type().is_symlink())
+        .unwrap_or(false)
+}
+
+fn manual_backup_stem(game_id: &str) -> String {
+    let clean: String = game_id
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_') {
+                ch
+            } else {
+                '_'
+            }
+        })
+        .take(40)
+        .collect();
+    let clean = if clean.trim_matches('_').is_empty() {
+        "game".to_string()
+    } else {
+        clean
+    };
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for byte in game_id.as_bytes() {
+        hash ^= *byte as u64;
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("{clean}-{hash:016x}")
+}
+
+/// Valide le préfixe d'un Winetricks manuel : dossier isolé, non symbolique,
+/// non partagé avec un autre jeu, `drive_c` et registre ordinaires.
+pub fn validate_manual_winetricks_prefix(
+    game: &Game,
+    library: &Library,
+    settings: &Settings,
+) -> Result<PathBuf, String> {
+    let dir = game.prefix_path(settings);
+    if is_symlink_path(&dir) {
+        return Err("Ce préfixe est un lien symbolique : Winetricks refusé.".to_string());
+    }
+    if !dir.is_dir() {
+        return Err(format!("Préfixe absent : {}", dir.display()));
+    }
+    let canonical = dir
+        .canonicalize()
+        .map_err(|error| format!("Préfixe illisible : {error}"))?;
+    let roots = [
+        config::prefix_root(),
+        config::data_dir(),
+        config::config_dir(),
+        config::home_dir(),
+    ];
+    if dir.parent().is_none() || roots.iter().any(|root| normalized_local(root) == canonical) {
+        return Err("Ce dossier n'est pas un préfixe de jeu isolé.".to_string());
+    }
+    let mut game_paths = vec![game.exe_path()];
+    for installation in &game.installations {
+        if !installation.exe.trim().is_empty() {
+            game_paths.push(PathBuf::from(config::expand_tilde(&installation.exe)));
+        }
+        if let Some(path) = installation
+            .path
+            .as_deref()
+            .map(str::trim)
+            .filter(|path| !path.is_empty())
+        {
+            game_paths.push(PathBuf::from(config::expand_tilde(path)));
+        }
+    }
+    for path in &game_paths {
+        let key = normalized_local(path);
+        if key.starts_with(&canonical) || canonical.starts_with(&key) {
+            return Err(
+                "Ce dossier contient le jeu ou vit dans son dossier : Winetricks refusé."
+                    .to_string(),
+            );
+        }
+    }
+    let pfx = dir.join("pfx");
+    let looks_like_prefix = dir.join("drive_c").is_dir()
+        || pfx.is_dir()
+        || dir.join("user.reg").is_file()
+        || pfx.join("user.reg").is_file();
+    if !looks_like_prefix {
+        return Err("Ce dossier ne ressemble pas à un préfixe Wine isolé.".to_string());
+    }
+    // Un préfixe partagé entre deux fiches : muter l'un corromprait l'autre.
+    let key = normalized_local(&dir);
+    for other in &library.games {
+        if other.id == game.id {
+            continue;
+        }
+        let other_dir = other.prefix_path(settings);
+        if normalized_local(&other_dir) == key {
+            return Err(format!(
+                "Ce préfixe est partagé avec le jeu « {} » : crée un préfixe distinct avant Winetricks.",
+                other.name
+            ));
+        }
+    }
+    let wine_prefix = game.wine_prefix_path(settings);
+    if is_symlink_path(&wine_prefix)
+        || !wine_prefix.is_dir()
+        || !normalized_local(&wine_prefix).starts_with(normalized_local(&dir))
+        || !wine_prefix.join("drive_c").is_dir()
+    {
+        return Err(format!(
+            "Préfixe introuvable ou non initialisé : {}",
+            wine_prefix.display()
+        ));
+    }
+    for name in MANUAL_WINETRICKS_REGISTRY
+        .iter()
+        .chain(["drive_c"].iter())
+        .copied()
+    {
+        let path = wine_prefix.join(name);
+        if is_symlink_path(&path) {
+            return Err(format!(
+                "Lien symbolique refusé dans le préfixe : {}",
+                path.display()
+            ));
+        }
+    }
+    Ok(wine_prefix)
+}
+
+/// Copie les fichiers de registre du préfixe avant un Winetricks manuel.
+fn backup_manual_registry(game_id: &str, prefix: &Path, fix_id: &str) -> Result<PathBuf, String> {
+    let root = crash::CrashStore::default_store().backup_root;
+    if is_symlink_path(&root) {
+        return Err("Le dossier des sauvegardes de préfixe est un lien symbolique.".to_string());
+    }
+    std::fs::create_dir_all(&root)
+        .map_err(|error| format!("Sauvegarde du registre non créée : {error}"))?;
+    let dir = root.join(format!("{}-{fix_id}", manual_backup_stem(game_id)));
+    if std::fs::symlink_metadata(&dir).is_ok() {
+        return Err("Une sauvegarde existe déjà à cet emplacement.".to_string());
+    }
+    std::fs::create_dir_all(&dir)
+        .map_err(|error| format!("Sauvegarde du registre non créée : {error}"))?;
+    for name in MANUAL_WINETRICKS_REGISTRY {
+        let source = prefix.join(name);
+        let Ok(meta) = std::fs::symlink_metadata(&source) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            continue;
+        }
+        std::fs::copy(&source, dir.join(name)).map_err(|error| {
+            let _ = std::fs::remove_dir_all(&dir);
+            format!("Sauvegarde de {name} impossible : {error}")
+        })?;
+    }
+    Ok(dir)
+}
+
+/// Remet le registre sauvegardé en place après un échec de Winetricks.
+fn restore_manual_registry(prefix: &Path, backup: &Path) {
+    for name in MANUAL_WINETRICKS_REGISTRY {
+        let source = backup.join(name);
+        let Ok(meta) = std::fs::symlink_metadata(&source) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            continue;
+        }
+        let target = prefix.join(name);
+        if is_symlink_path(&target) {
+            continue;
+        }
+        let _ = std::fs::copy(&source, &target);
+    }
+}
+
+fn run_manual_winetricks(
+    game_id: &str,
+    game: &Game,
+    settings: &Settings,
+    verbs: &[String],
+    library: &Library,
+) -> Result<String, String> {
+    let prefix = validate_manual_winetricks_prefix(game, library, settings)?;
+    let backup = backup_manual_registry(game_id, &prefix, &config::new_id())?;
+    match winetricks::run_verbs(game, settings, verbs) {
+        Ok(output) => Ok(output),
+        Err(error) => {
+            restore_manual_registry(&prefix, &backup);
+            Err(format!(
+                "{error} (registre restauré depuis {})",
+                backup.display()
+            ))
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Tâches
 // ---------------------------------------------------------------------------
 
@@ -855,14 +1090,20 @@ impl Jobs {
         game: Game,
         settings: Settings,
         verbs: Vec<String>,
+        library: Library,
+        job: u64,
     ) {
         self.spawn(move |jobs| {
             let result = if jobs.demo {
                 Err("Winetricks est désactivé en mode démonstration.".to_string())
             } else {
-                winetricks::run_verbs(&game, &settings, &verbs)
+                run_manual_winetricks(&game_id, &game, &settings, &verbs, &library)
             };
-            jobs.send_extra(MaintenanceEvent::WinetricksRun { game_id, result });
+            jobs.send_extra(MaintenanceEvent::WinetricksRun {
+                game_id,
+                job,
+                result,
+            });
         });
     }
 
@@ -1055,6 +1296,7 @@ impl Jobs {
         crash_id: String,
         proposal: FixProposal,
         library: Library,
+        job: u64,
     ) {
         self.spawn(move |jobs| {
             let mut snapshot = library;
@@ -1076,11 +1318,15 @@ impl Jobs {
                     Err(error) => Err(error),
                 }
             };
-            jobs.send_extra(MaintenanceEvent::CrashFixDone { game_id, result });
+            jobs.send_extra(MaintenanceEvent::CrashFixDone {
+                game_id,
+                job,
+                result,
+            });
         });
     }
 
-    pub fn crash_undo_fix(&self, game_id: String, fix_id: String, library: Library) {
+    pub fn crash_undo_fix(&self, game_id: String, fix_id: String, library: Library, job: u64) {
         self.spawn(move |jobs| {
             let mut snapshot = library;
             let result = if jobs.demo {
@@ -1095,7 +1341,11 @@ impl Jobs {
                     Err(error) => Err(error),
                 }
             };
-            jobs.send_extra(MaintenanceEvent::CrashUndoDone { game_id, result });
+            jobs.send_extra(MaintenanceEvent::CrashUndoDone {
+                game_id,
+                job,
+                result,
+            });
         });
     }
 
@@ -1312,5 +1562,118 @@ mod tests {
         assert!(!backup_due(&settings, 1_000 + 60));
         let later = 1_000 + settings.auto_backup_frequency.seconds();
         assert!(backup_due(&settings, later));
+    }
+
+    fn jeu_avec_prefix(root: &Path, id: &str, prefix: &Path) -> Game {
+        let mut game = Game::new("Jeu", root.join(format!("{id}.exe")).display().to_string());
+        game.id = id.to_string();
+        game.prefix = Some(prefix.display().to_string());
+        game
+    }
+
+    #[test]
+    fn le_prefixe_winetricks_manuel_exige_un_dossier_isole_et_non_partage() {
+        let root = temp_root("wt-prefix");
+        let prefix = root.join("jeu");
+        std::fs::create_dir_all(prefix.join("pfx/drive_c")).unwrap();
+        std::fs::write(prefix.join("pfx/user.reg"), b"REGEDIT4\n").unwrap();
+        std::fs::write(prefix.join("pfx/system.reg"), b"REGEDIT4\n").unwrap();
+        let game = jeu_avec_prefix(&root, "jeu", &prefix);
+        let mut library = Library::default();
+        library.games.push(game.clone());
+        let settings = Settings::default();
+        assert_eq!(
+            validate_manual_winetricks_prefix(&game, &library, &settings).unwrap(),
+            prefix.join("pfx"),
+            "un préfixe Proton ordinaire est accepté"
+        );
+
+        // Préfixe partagé avec une autre fiche : refusé.
+        let other = jeu_avec_prefix(&root, "autre", &prefix);
+        library.games.push(other);
+        let error = validate_manual_winetricks_prefix(&game, &library, &settings).unwrap_err();
+        assert!(error.contains("partagé"), "{error}");
+        library.games.pop();
+
+        // Dossier quelconque (pas un préfixe) et racine utilisateur : refusés.
+        let plain = root.join("simple");
+        std::fs::create_dir_all(&plain).unwrap();
+        let bad = jeu_avec_prefix(&root, "jeu", &plain);
+        let mut one = Library::default();
+        one.games.push(bad.clone());
+        let error = validate_manual_winetricks_prefix(&bad, &one, &settings).unwrap_err();
+        assert!(error.contains("ne ressemble pas"), "{error}");
+        let home = jeu_avec_prefix(&root, "jeu", &config::home_dir());
+        let mut one = Library::default();
+        one.games.push(home.clone());
+        assert!(validate_manual_winetricks_prefix(&home, &one, &settings).is_err());
+
+        // La validation manuelle refuse aussi avant de chercher Winetricks.
+        let error = run_manual_winetricks("jeu", &bad, &settings, &["corefonts".to_string()], &one)
+            .unwrap_err();
+        assert!(error.contains("préfixe"), "{error}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn un_lien_symbolique_dans_le_prefixe_refuse_le_winetricks_manuel() {
+        use std::os::unix::fs::symlink;
+
+        let root = temp_root("wt-symlink");
+        let settings = Settings::default();
+
+        // Préfixe lui-même symbolique.
+        let real = root.join("reel");
+        std::fs::create_dir_all(real.join("pfx/drive_c")).unwrap();
+        let linked = root.join("lien");
+        symlink(&real, &linked).unwrap();
+        let game = jeu_avec_prefix(&root, "jeu", &linked);
+        let mut library = Library::default();
+        library.games.push(game.clone());
+        let error = validate_manual_winetricks_prefix(&game, &library, &settings).unwrap_err();
+        assert!(error.contains("symbolique"), "{error}");
+
+        // Registre symbolique.
+        let reg = root.join("reg");
+        std::fs::create_dir_all(reg.join("pfx/drive_c")).unwrap();
+        let outside = root.join("user.reg");
+        std::fs::write(&outside, b"x").unwrap();
+        symlink(&outside, reg.join("pfx/user.reg")).unwrap();
+        let game = jeu_avec_prefix(&root, "jeu", &reg);
+        let mut library = Library::default();
+        library.games.push(game.clone());
+        let error = validate_manual_winetricks_prefix(&game, &library, &settings).unwrap_err();
+        assert!(error.contains("symbolique"), "{error}");
+
+        // drive_c symbolique.
+        let dc = root.join("dc");
+        std::fs::create_dir_all(dc.join("pfx")).unwrap();
+        symlink(&root, dc.join("pfx/drive_c")).unwrap();
+        let game = jeu_avec_prefix(&root, "jeu", &dc);
+        let mut library = Library::default();
+        library.games.push(game.clone());
+        assert!(validate_manual_winetricks_prefix(&game, &library, &settings).is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn la_sauvegarde_du_registre_winetricks_est_restauree_apres_echec() {
+        let root = temp_root("wt-backup");
+        let prefix = root.join("pfx");
+        std::fs::create_dir_all(&prefix).unwrap();
+        std::fs::write(prefix.join("user.reg"), b"avant").unwrap();
+        std::fs::write(prefix.join("system.reg"), b"systeme").unwrap();
+        let backup = backup_manual_registry("jeu-test", &prefix, &config::new_id()).unwrap();
+        std::fs::write(prefix.join("user.reg"), b"apres").unwrap();
+        std::fs::write(prefix.join("system.reg"), b"corrompu").unwrap();
+        restore_manual_registry(&prefix, &backup);
+        assert_eq!(std::fs::read(prefix.join("user.reg")).unwrap(), b"avant");
+        assert_eq!(
+            std::fs::read(prefix.join("system.reg")).unwrap(),
+            b"systeme"
+        );
+        let _ = std::fs::remove_dir_all(&backup);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
