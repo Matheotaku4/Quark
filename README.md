@@ -19,14 +19,13 @@ logic.
 
 **Version 4.3.6** · **Linux x86_64** · **MIT licence** · **Wayland & X11**
 
-Version 4.3.5 is a project-wide review release: it fixes bugs in the core,
-the native interface and the backend and does less work per frame. Network
-reads are bounded and derived IPv6 targets are refused, stale Steam manifests
-are no longer counted as installed, Wayland selection offers are destroyed
-cleanly, the file picker scrolls, byte sizes and prices follow the language,
-Proton runtimes are detected once, the game log shows its truncation notice,
-mod search and page changes reset scrolling, and Big Picture sorts once per
-frame.
+Version 4.3.6 fixes the findings of the 4.3.5 audit: a dedicated download
+client without a total timeout, per-game Crash Doctor job locks, data-loss
+leftovers (partial archive or move, shared folders and prefixes), a
+non-blocking Wayland clipboard, bounded image reads, decoding and disk cache,
+conservative GOG and itch syncs, a safer updater kept until the next
+successful start, stricter AUR checks and faster frames in settings, themes,
+home, library and My games.
 
 Version 4.3.4 fixed Steam anti-cheat runtime detection (Proton BattlEye Runtime
 and Proton EasyAntiCheat Runtime in their real `v1/`/`v2/` layout) and Wayland
@@ -247,37 +246,51 @@ the compositor:
 
 ## Performance and memory
 
-Measured on the same shared VM with the demo library and Steam artwork loaded,
-release build, offscreen `--bench` (draw time includes software rendering;
-pixel conversion is reported separately):
+Offscreen `--bench` at 1440×900, release build, demo library with Steam artwork
+(`artifacts/steam`); draw time includes software rendering and pixel
+conversion is reported separately.
 
-- Idle views with the audit profile (650 My games + 10 library games):
-  My games about 39 MB RSS and CPU near 0 %; Library about 40 MB; Home about
-  46 MB. The old Tauri app measured 405–450 MB.
-- `--bench mygames` (650-game list): median draw time went from 2.15–2.31 ms
-  to 1.48–1.80 ms after the drawing optimisation; the portrait grid dropped by
-  20–25 %. RSS stayed at 43.5–44.0 MB (peak 62.3–64.7 MB).
-- `--bench realistic` (420 games, unique covers and icons, full tour): RSS
-  around 48 MB after 24 frames, peak around 62–65 MB, draw median around
-  2.5 ms. Shared-VM timings vary by run.
-- Trailer pipeline (GStreamer alone, real Steam HLS trailer): 1080p decoded
-  for a 768×432 detail player cost about 89–90 MB RSS and 73–117 % of one core;
-  720p about 89–90 MB and 73–87 %; 360p about 66–67 MB and 35–39 %. Quark now
-  asks the HLS demuxer for 360p below 500 px of player width, 720p below
-  1000 px, and 1080p only for large players or full screen, and updates the
-  live demuxer when the view changes. The in-app HLS playback was verified
-  against a real Steam trailer, including a live switch from 2.6 Mbit/s to
-  1 Mbit/s.
-- Image cache caps are 4 MiB decoded / 6 MiB rendered layers on a 1080p screen
-  (×1.25 on 1440p, ×1.6 on 4K), with source images capped at 900 px (1080p),
+**Release 4.3.6, measured 2026-12-31 on the shared 4-core VM (worst of three
+attempts per scenario; the CI budget now judges every attempt):**
+
+| Scenario | Mean draw (worst attempt) | p95 draw | Peak RSS |
+| --- | --- | --- | --- |
+| `realistic` (420 games, full tour) | 3.66 ms | 6.03 ms | 75 MB (62–66 MB quiet) |
+| `mygames` (650-game list) | 2.98 ms | 5.08 ms | 32 MB |
+| `home` | 2.95 ms | 6.15 ms | 47 MB |
+| `library` | 2.62 ms | 6.13 ms | 53 MB |
+| `detail` | 4.52 ms | 9.96 ms | 49 MB |
+| `customize` | 6.16 ms | 10.08 ms | 48 MB |
+| `storage` | 2.55 ms | 7.48 ms | 26 MB |
+| `scroll-storage` | 3.91 ms | 7.52 ms | 26 MB |
+| `crash` | 3.24 ms | 7.40 ms | 34 MB |
+| `scroll-crash` | 4.04 ms | 7.98 ms | 34 MB |
+| `themes` | 4.40 ms | 9.46 ms | 26 MB |
+
+- An isolated A/B run of the 4.3.6 per-frame work (same VM) measured `themes`
+  3.00 → 1.91 ms mean draw (p95 5.11 → 2.20 ms) and `realistic` 3.26 → 2.02 ms,
+  with RSS unchanged. `realistic` without demo artwork peaks at 54–57 MB.
+- **Release 4.3.5 cage session** (1280×720, profile with 650 My games and 10
+  library games): My games about 41 MB RSS, Library about 39 MB, Home about
+  45 MB, CPU near 0 % when idle. The 4.3.6 container has no display server, so
+  that cage session was not repeated; CI runs the Weston/Wayland smoke test.
+- **Release 4.3.5 trailer pipeline** (GStreamer alone, real Steam HLS trailer):
+  1080p decoded for a 768×432 player cost about 89–90 MB RSS and 73–117 % of
+  one core; 720p 89–90 MB and 73–87 %; 360p 66–67 MB and 35–39 %. Quark asks
+  for 360p below 500 px of player width, 720p below 1000 px and 1080p for
+  large players or full screen, and the 4.3.6 player now uses the physical
+  width. In-app HLS playback was verified against a real Steam trailer,
+  including a live switch from 2.6 to 1 Mbit/s.
+- Image cache caps: 4 MiB decoded / 6 MiB rendered layers on a 1080p screen
+  (×1.25 on 1440p, ×1.6 on 4K), source images capped at 900 px (1080p),
   990 px (1440p) or 1125 px (4K); shrink on idle or high RSS, fonts load
-  lazily.
-- Release 4.3.4 `--bench` on the shared VM (best of three runs per scenario;
-  no rendering change since 4.3.2): `realistic` 2.9 ms mean draw (p95 3.6 ms),
-  60 MB peak RSS; `mygames` 2.6 ms; `customize` 6.4 ms; `storage` (650 games)
-  2.0 ms and 26 MB RSS; `crash` 2.1 ms and 35 MB; `themes` 3.2 ms and 35 MB.
-  For comparison, 4.3.1 on the same VM measured `realistic` 3.8–4.3 ms and
-  `customize` 6.5–9.2 ms.
+  lazily. 4.3.6 adds a 192 MiB decode budget, a bounded decode queue (4
+  running, 32 waiting), a 64 MiB local image read cap and a 512 MiB / 30-day
+  disk cache.
+- **Release 4.3.4** (best of three runs then; historical, no rendering change
+  since 4.3.2): `realistic` 2.9 ms mean draw (p95 3.6 ms), 60 MB peak RSS;
+  `mygames` 2.6 ms; `customize` 6.4 ms; `storage` (650 games) 2.0 ms and
+  26 MB RSS; `crash` 2.1 ms and 35 MB; `themes` 3.2 ms and 35 MB.
 
 ## Quality
 
@@ -289,8 +302,8 @@ pixel conversion is reported separately):
   flatpak-builder and linted), `perf.yml` (native performance budget),
   `fuzz.yml` (scheduled parsers fuzzing) and `release.yml` (tar.gz, .deb,
   AppImage, Flatpak bundle, minisign signatures).
-- **Tests**: 277 native tests (1 ignored) and the core test suite (824 tests,
-  5 ignored, plus the critical flow and GOG cloud suites) pass; see
+- **Tests**: 313 native tests (1 ignored) and the core test suite (860 tests,
+  5 ignored, plus 2 critical flow and 6 GOG cloud end-to-end tests) pass; see
   [`quark/README.md`](quark/README.md) for the covered areas.
 - **Unsafe code**: event loop, runtime XKB FFI, shared-memory buffers, evdev
   ioctls, GStreamer `dlopen` and clipboard/DnD FFI, documented in

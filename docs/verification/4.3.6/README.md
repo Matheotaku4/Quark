@@ -1,0 +1,106 @@
+# Vérification de Quark 4.3.6
+
+Date : 2026-12-31. Périmètre : corriger les constats de l'audit 4.3.5
+(priorités 1 à 3 du prompt 4.3.6), puis publier la version 4.3.6. Aucune
+nouvelle fonctionnalité de la feuille de route ; Flathub non soumis.
+
+Environnement : conteneur Linux x86_64 (Ubuntu 24.04), Rust 1.101.0, VM
+partagée à 4 cœurs. Ni `flatpak`, ni `desktop-file-validate`, ni
+`appstreamcli`, ni `flatpak-builder-lint`, ni `makepkg`, ni serveur X ou
+Wayland dans le conteneur.
+
+Statut : **préparation** (mis à jour après la publication du tag `v4.3.6` et
+de la release GitHub ; le commit de contenu est `ec14c06` suivi des correctifs
+de fin de préparation).
+
+## État point par point (prompt 4.3.6)
+
+| Point | État | Preuve / limite |
+| --- | --- | --- |
+| 1. Un numéro = un comportement | corrigé | Bump 4.3.6 au premier commit (`a262c88`) ; correctif post-tag 4.3.5 (itch.io, fuzz, docs) livré ici ; `release.yml` refuse en dispatch manuel un tag ou une release existante ; CHANGELOG 4.3.5 ne revendique plus le correctif post-tag ; notes et fiche 4.3.6 figées sur le tag. |
+| 2. Timeouts de téléchargement | corrigé | `net::download_client` sans timeout total (connexion 15 s, inactivité 60 s, DNS public, redirections contrôlées) utilisé par mods, artworks, itch.io, outils gérés et updater. Tests : `un_transfert_lent_depasse_l_ancien_delai_et_aboutit`, `une_lecture_sans_activite_est_abandonnee`, `un_transfert_lent_depasse_l_ancien_delai_sans_echouer`. |
+| 3. Verrou Crash Doctor par jeu | corrigé | Registre `prefix_jobs` par identifiant de jeu (jeton, nature, libellé), indépendant de l'affichage ; `CrashFixDone`/`CrashUndoDone`/`WinetricksRun` portent le jeton ; gardes lancer/archiver/déplacer/désinstaller/restaurer/Btrfs, fiche, groupes, fusion, cache, préfixe orphelin ; Winetricks manuel avec préfixe isolé, sans lien ni partage, sauvegarde des registres. Tests : `un_job_de_prefixe_bloque_les_actions_sur_le_meme_jeu_sans_dependre_de_la_selection`, `un_evenement_de_fin_perime_ne_libere_pas_le_verrou`, `winetricks_manuel_libere_son_jeton_et_remplit_la_modale`, `le_prefixe_winetricks_manuel_exige_un_dossier_isole_et_non_partage`, `un_lien_symbolique_dans_le_prefixe_refuse_le_winetricks_manuel`, `la_sauvegarde_du_registre_winetricks_est_restauree_apres_echec`. |
+| 4. Restes perte de données | corrigé | Restauration qui met de côté un dossier partiel et reprend, extraction par dossier temporaire renommé, déplacement qui adopte la copie vérifiée (`storage.moveLeftover`) ; dossier générique partagé refusé avec contenu nommé ; trim après persistance et échec partiel annulable ; préfixe partagé/liens refusés avant mutation ; undo avec préfixe sûr, destination non symbolique et chemin affiché ; archives liées au nom du jeu, plafond 1 Tio + espace libre, empreinte SHA-256, ancêtres symboliques refusés ; `remplace-{fix_id}` nettoyé, historique corrompu protégé ; `safe_game_id` au chargement et canonicalisation ; modale Crash Doctor sur sortie anormale seulement. 15 tests ajoutés (voir `src/crash.rs`, `src/storage.rs`, `src/maintenance.rs`). |
+| 5. Gel presse-papiers Wayland, OOM images | corrigé | Écriture Wayland dans un fil court dédié (4 écritures en attente max), sans bloquer le fil UI ; lectures locales/cache bornées (64/12 Mio), budget de décodage 192 Mio, file 4+32. Tests : `un_client_qui_ne_lit_pas_ne_bloque_pas_le_presse_papiers`, `les_ecritures_en_attente_sont_bornees_et_un_client_qui_ferme_libere_le_fil`, `une_jaquette_locale_de_plusieurs_gio_est_refusee_sans_lecture`, `le_budget_de_decodage_borne_les_decodages_simultanes`. |
+| 6. Synchros GOG/itch conservatrices | corrigé | Complétude suivie (page vide, dernier lot, plafond) ; synchro tronquée = aucune suppression ; `merge_provider_sync` ne ressuscite plus les fiches supprimées ; secrets sous le même verrou, y compris `credentials::load` (migration Steam). Tests : `la_pagination_gog_distingue_une_lecture_complete_d_une_lecture_tronquee`, `la_pagination_itch_distingue_une_lecture_complete_d_une_lecture_tronquee`, `une_synchro_gog_tronquee_conserve_les_fiches_absentes`, `une_synchro_itch_incomplete_conserve_les_fiches_absentes`, `les_ecritures_de_secrets_ne_perdent_aucun_champ`. |
+| 7. Sommes AUR réelles au tag | corrigé avec limite documentée | `bump-version.sh` écrit la somme réelle de `LICENSE` et met à jour `fuzz/Cargo.lock` ; `check-version.sh` vérifie `LICENSE` sur le fichier, refuse `SKIP` pour `LICENSE` et refuse `SKIP` pour l'archive sur `main` dès que le tag existe ; `release.yml` vérifie `LICENSE` et l'archive quand elle est renseignée. Limite : la somme de l'archive n'existe qu'après construction ; le tag porte `SKIP` pour l'archive uniquement, puis `tools/update-aur-checksums.sh 4.3.6` est lancé depuis `main` après publication (procédure dans `packaging/aur/quark-bin/README.md` et `flatpak/README.md`). |
+| 8. Updater | corrigé | Sauvegarde conservée jusqu'au premier rendu réussi (`finish_startup` appelé dans `main.rs`), journal de remplacement avec restauration si coupure, signature minisign vérifiée en flux (64 Kio, plafond 512 Mio), redirections limitées aux hôtes GitHub. Tests : `la_mise_a_jour_3_7_4_vers_4_3_6_va_jusqu_au_demarrage_reussi`, `une_coupure_entre_les_renommages_restaure_l_ancien_binaire`, `une_coupure_apres_le_second_renommage_garde_la_sauvegarde`, `un_transfert_lent_depasse_l_ancien_delai_sans_echouer`. |
+| 9. Runner fournisseurs | corrigé | Dépassement de 4 Mio tronqué et signalé, code de sortie conservé. Test `un_depassement_du_plafond_tronque_le_journal_sans_faire_echouer_la_commande`. |
+| 10. Arrêt de session | corrigé | PID vérifié (`setsid`, heure de démarrage, identité SteamAppId/SteamGameId avant signal). Tests `un_pid_de_fichier_etranger_a_la_session_est_ignore`, `l_arret_steam_reverifie_l_identite_et_l_environnement_avant_le_signal`. |
+| 11. VDF borné, fuzz élargi | corrigé | VDF : 8 Mio, profondeur 64, 262 144 jetons (tests `un_vdf_trop_profond_est_borne_sans_debordement_de_pile`, `un_vdf_trop_gros_ou_trop_bavard_est_refuse`) ; 8 cibles de fuzz, corpus versionné, artefacts téléversés, déclenchement sur les tags ; `cargo check --manifest-path fuzz/Cargo.toml --bins` vert. |
+| 12. CI/packaging | corrigé | Flatpak : build du code courant sur branches (`ci-current.yml`), équivalence complète de l'arbre épinglé ; lockfiles documentés ; dependabot (`/`, `quark/`, `fuzz/`, actions) ; MSRV de l'app native vérifiée (1.89.0 compile) ; budget perf juge chaque essai ; `check-version.sh` couvre site, wiki, `whatsnew.body`, `fuzz/Cargo.lock` ; app-id Wayland = `FLATPAK_ID` sous Flatpak (contrôlé) ; limites Flatpak dans le metainfo et le wiki. |
+| 13. Perf par image | corrigé | Signatures et `library_entries()` en O(1) par révision, rails d'accueil mémoïsés, culling réglages/thèmes/succès/mods/téléchargements/stockage, filtre mods mémoïsé, recherche normalisée une fois, aperçus de thèmes en cache. Tests : `les_caches_de_rendu_suivent_la_revision_de_la_bibliotheque`, `la_cle_de_recherche_est_normalisee_une_fois_et_stable`, `la_bande_visible_ecarte_les_cartes_hors_ecran`, `le_filtre_des_mods_garde_l_ordre_et_ne_melange_pas_les_recherches`, `l_apercu_en_cache_depend_du_contenu_et_de_la_taille`. Mesures ci-dessous. |
+| 14. Cache d'images disque borné | corrigé | 512 Mio, TTL 30 jours, éviction LRU, écriture atomique, échecs non mis en cache, entrées corrompues remplacées, `invalidate_remote`/`refresh`, file de décodage 4+32. 5 tests ajoutés (`le_cache_disque_evince_les_entrees_les_plus_anciennes`, `le_cache_disque_expulse_les_entrees_expirees_apres_le_ttl`, `le_cache_disque_ecrit_de_facon_atomique`, `un_echec_de_telechargement_n_est_pas_mis_en_cache_et_une_entree_corrompue_est_remplacee`, `la_file_de_decodage_globale_est_bornee`). |
+| 15. Vidéo/Wayland/IME | corrigé, replis documentés | Stride paddé, buffering/gel, cadence du flux, HLS sur largeur physique (`set_scale` câblé), IME atomique au `Done` avec surrounding text borné, MIME bornés, timeouts collage/dépôt, multi-output, capture globale Wayland désactivée avec message compositeur. Tests : `le_stride_padde_est_gere_ou_refuse`, `la_cadence_du_flux_borne_les_echeances`, `la_qualite_hls_suit_la_largeur_physique`, `l_ime_applique_la_transaction_au_done`, `le_texte_environnant_de_l_ime_est_borne_et_place_en_fin`, `les_listes_de_types_mime_sont_bornees`, `un_transfert_sans_activite_expire`, `l_ecran_actif_donne_l_echelle_et_la_taille`. |
+| 16. Fractional scaling | repli documenté | HLS sur largeur physique (fait) ; damage X11 limité au sous-rectangle modifié (`la_zone_abimee_x11_englobe_les_pixels_modifies`) ; Wayland garde le rectangle englobant par diff de tampons ; le canvas reste logique puis agrandi (flou possible à 1,25×/1,5×), documenté dans `main.rs` et les notes de version. |
+| 17. i18n en CI | corrigé | Tests `les_placeholders_sont_identiques_dans_les_six_catalogues` et `les_cles_dynamiques_du_code_existent_dans_les_six_catalogues`, exécutés par `cargo test` en CI. |
+| 18. Docs et mineurs | corrigé, sauf limite | Mesures README datées et étiquetées 4.3.6 ; `docs/unsafe-audit.md` rafraîchi ; wiki Flatpak et limites ; `.desktop` harmonisés ; `notify-send` documenté et ajouté (PKGBUILD, `.deb`, docs) ; autostart marqué `X-Quark-Managed=true` (2 tests) ; CI visuelle avec assertions. Limite : import/export de thèmes par fichier non ajouté (import par texte collé conservé). |
+| 19. Cœur | corrigé | Extraction itch en flux bornée ; `safe_folder` 80 octets ; temporaire d'unpack xz unique ; jeton HMAC par jeu et horodatage borné ; file de téléchargements atomique et pause respectée ; garde de downgrade `schema_version` ; fusions `HashMap` ; clients HTTP partagés. 12 tests ajoutés. |
+| 20. Natif | corrigé, limites documentées | Presse-papiers plafonné à 4 Mio, troncature UTF-8 signalée (`toast.clipboardTruncated`) ; caches texte bornés en octets (`les_caches_de_texte_sont_bornes_en_octets`) ; verrous empoisonnés récupérés dans `backend.rs`. Limites acceptées : X11 vsync/Present non ajouté (damage X11 réduit au sous-rectangle) ; Tab scroll-into-view et reduced-motion non ajoutés ; import/export de thèmes par fichier non ajouté. |
+
+## Contrôles locaux exécutés
+
+| Commande | Résultat |
+| --- | --- |
+| `cargo fmt --all --check` et `cargo fmt --manifest-path quark/Cargo.toml --check` | verts |
+| `cargo clippy --locked --all-targets -- -D warnings` (cœur) | vert |
+| `cargo clippy --manifest-path quark/Cargo.toml --locked --all-targets -- -D warnings` | vert |
+| `cargo test --locked` (cœur) | 860 passés, 0 échec, 5 ignorés ; plus 2 `critical_flows` et 6 `gog_cloud_e2e` |
+| `cargo test --manifest-path quark/Cargo.toml --locked` (natif) | 313 passés, 0 échec, 1 ignoré (HLS réseau réel) |
+| `cargo check --manifest-path fuzz/Cargo.toml --bins` | vert (8 cibles) |
+| `./tools/check-version.sh` | `Version alignée : 4.3.6` (somme `LICENSE` réelle, archive `SKIP` avant tag) |
+| `./tools/check-flatpak.sh` | vert (note d'épinglage avant réépinglage) |
+| Workflows YAML | `yaml.safe_load` vert sur les 7 fichiers |
+| `./tools/perf-budget.sh quark/target/release/quark` | vert, 11 scénarios, chaque essai jugé |
+| Clés des six langues | 1 426 clés identiques, non vides, triées, JSON valide ; placeholders et clés dynamiques vérifiés |
+
+## Mesures avant/après (garde-fous)
+
+- **Binaire release** : `quark/target/release/quark` 25 353 736 octets (25,4 Mo)
+  contre 25,2 Mo pour la 4.3.5 publiée ; `--version` = `Quark 4.3.6`.
+- **Tests** : cœur 824 → 860 passés (5 ignorés), plus 2 + 6 comme avant ; natif
+  277 → 313 passés (1 ignoré). 72 tests ajoutés au total, nommés dans le
+  tableau ci-dessus.
+- **Clippy/fmt** : verts des deux côtés avant et après.
+- **Bench `themes`** : mesure A/B isolée de l'optimisation 3,00 → 1,91 ms de
+  dessin moyen (p95 5,11 → 2,20 ms). Arbre complet, pire des trois essais sur
+  la VM partagée : 4,40 ms de moyenne, p95 9,46 ms, pic RSS 25,5 Mo (seuils
+  9,0 / 16,0 / 40) — sous les 5,2–8,0 ms de l'état antérieur.
+- **Bench `realistic`** : pire des trois essais 3,66 ms de dessin moyen
+  (p95 6,03 ms), pic RSS 75,3 Mo sous charge (62–66 Mo au calme, 54–57 Mo
+  sans visuels de démo) contre ~61 Mo annoncés en 4.3.5 ; seuil du budget
+  80 Mo. A/B isolé : 3,26 → 2,02 ms de moyenne, RSS stable.
+- **Budget complet** (`artifacts/perf-436b.log`) : les 11 scénarios passent,
+  pire essai : `mygames` 2,98 ms / 32 Mo ; `home` 2,95 ms / 47 Mo ; `library`
+  2,62 ms / 53 Mo ; `detail` 4,52 ms / 49 Mo ; `customize` 6,16 ms / 48 Mo ;
+  `storage` 2,55 ms / 26 Mo ; `scroll-storage` 3,91 ms ; `crash` 3,24 ms /
+  34 Mo ; `scroll-crash` 4,04 ms.
+- **RSS cage 1280×720 (650 My games + 10 jeux)** : non remesuré ici (pas de
+  serveur graphique dans le conteneur) ; les valeurs 4.3.5 restent la
+  référence (My Games ~41 Mo, Library ~39 Mo, accueil ~45 Mo, CPU ~0 % au
+  repos) et les pics `--bench` restent sous les budgets.
+- **Fumée Wayland avec sélection posée avant démarrage** : non exécutable
+  dans le conteneur ; couverte par le job `wayland` de `rust.yml` (Weston +
+  `wl-clipboard` + `tools/wayland-smoke.sh`) sur le commit tagué.
+
+## Limites et risques restants
+
+- La somme SHA-256 de l'archive AUR n'existe pas avant la construction de la
+  release : le tag porte la somme `LICENSE` réelle et `SKIP` pour l'archive ;
+  la procédure post-publication depuis `main` est documentée et
+  `check-version.sh` refuse `SKIP` dès que `main` avance après le tag.
+- Scaling fractionnaire : canvas logique agrandi (flou possible), damage
+  Wayland par rectangle englobant, damage X11 par sous-rectangle.
+- Capture globale Wayland : désactivée dans les réglages, à configurer dans
+  le compositeur.
+- Import/export de thèmes par fichier, X11 vsync/Present, Tab
+  scroll-into-view et reduced-motion non ajoutés dans cette version.
+- Aucun serveur graphique ni outil Flatpak/AUR dans le conteneur ; les
+  workflows CI `rust`, `flatpak`, `perf`, `visual` et `release` couvrent ces
+  contrôles.
+- AUR et Flathub ne sont pas publiés par ce dépôt ; rien n'est soumis.
+
+## Publication
+
+À compléter après le tag `v4.3.6` et la release GitHub : runs CI, assets,
+sommes, signatures, `--version`, sommes AUR post-publication.

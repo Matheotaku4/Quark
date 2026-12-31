@@ -22,12 +22,12 @@ helpers.
 
 **Version 4.3.6** · **Linux x86_64** · **MIT licence** · **Wayland & X11**
 
-Version 4.3.5 is a project-wide review release: bounded HTTP reads and stricter
-IPv6 targets, stale Steam manifests ignored, cleaned Wayland selection offers,
-scrolling file picker, localized byte sizes and prices, one-time Proton
-runtime detection, a visible log truncation notice, mod scroll reset and a
-single Big Picture sort per frame. Configuration, data folders and
-dependencies are unchanged.
+Version 4.3.6 fixes the findings of the 4.3.5 audit: downloads without a total
+timeout, per-game Crash Doctor locks, data-loss leftovers, a non-blocking
+Wayland clipboard, bounded image reads, decoding and disk cache, conservative
+GOG and itch syncs, a safer updater and faster frames (cached library
+signatures, culled offscreen cards, cached theme previews). Configuration,
+data folders and dependencies are unchanged.
 
 Version 4.3.4 fixed Steam anti-cheat runtime detection (real `v1/`/`v2/`
 layout for Proton BattlEye Runtime and Proton EasyAntiCheat Runtime) and
@@ -145,29 +145,27 @@ archive to contain `quark/quark`; both match the release workflow.
 ## Performance and memory
 
 `quark --bench <scenario>` measures draw time, pixel conversion and RSS without
-a display server at 1440×900. Demo library with Steam artwork loaded, release
-build, shared VM:
+a display server at 1440×900, release build, demo library with Steam artwork.
 
-- My games drawing (650-game list): median draw 2.15–2.31 ms before the
-  optimisation, 1.48–1.80 ms after; portrait grid 20–25 % faster; RSS stable at
-  43.5–44.0 MB (peak 62.3–64.7 MB).
-- `--bench realistic` (420 games, unique covers and icons, full tour): about
-  48 MB RSS after 24 frames, peak around 62–65 MB, draw median around 2.5 ms.
-- Release 4.3.4 on the shared VM (best of three runs per scenario; no
-  rendering change since 4.3.2): `realistic` 2.9 ms mean draw, p95 3.6 ms,
-  60 MB peak RSS; `customize` 6.4 ms; `storage` (650 games) 2.0 ms and 26 MB;
-  `crash` 2.1 ms and 35 MB; `themes` 3.2 ms and 35 MB. The CI budget checks mean
-  and p95 draw, pixel conversion and peak RSS for 11 scenarios, best of three
-  runs, with thresholds calibrated on the shared VM.
-- Idle views with the audit profile: My games about 39 MB RSS, Library about
-  40 MB, Home about 46 MB; the old Tauri app measured 405–450 MB.
-- Trailer pipeline (GStreamer alone, real Steam HLS trailer): 1080p decoded
-  for a 768×432 player cost 89–90 MB RSS and 73–117 % CPU; 720p 89–90 MB and
-  73–87 %; 360p 66–67 MB and 35–39 %. The HLS demuxer now receives 360p below
-  500 px player width, 720p below 1000 px, 1080p otherwise or in full screen,
-  and `connection-speed` is updated live when the view changes. Real in-app
-  HLS playback was verified against a Steam trailer with a live switch from
-  2.6 Mbit/s to 1 Mbit/s.
+- **Release 4.3.6 (2026-12-31, shared VM, worst of three attempts; the CI
+  budget in `tools/perf-budget.sh` judges every attempt):** `themes` 4.40 ms
+  mean draw (p95 9.46 ms, 26 MB peak RSS); `realistic` 3.66 ms (p95 6.03 ms,
+  75 MB peak under load, 62–66 MB quiet); `mygames` 2.98 ms (32 MB); `home`
+  2.95 ms (47 MB); `library` 2.62 ms (53 MB); `detail` 4.52 ms (49 MB);
+  `customize` 6.16 ms (48 MB); `storage` 2.55 ms (26 MB); `scroll-storage`
+  3.91 ms; `crash` 3.24 ms (34 MB); `scroll-crash` 4.04 ms (34 MB). An
+  isolated A/B of the per-frame work measured `themes` 3.00 → 1.91 ms mean
+  draw and `realistic` 3.26 → 2.02 ms.
+- **Release 4.3.5 cage session** (1280×720, 650 My games + 10 library games):
+  My games about 41 MB RSS, Library about 39 MB, Home about 45 MB, CPU near
+  0 % idle; not repeated in 4.3.6 (no display server in the release container).
+- **Release 4.3.5 trailer pipeline** (GStreamer alone, real Steam HLS
+  trailer): 1080p decoded for a 768×432 player cost 89–90 MB RSS and
+  73–117 % CPU; 720p 89–90 MB and 73–87 %; 360p 66–67 MB and 35–39 %. The
+  player now picks 360p below 500 px, 720p below 1000 px and 1080p above, on
+  the physical width, and updates the live demuxer.
+- **Release 4.3.4** (best of three runs then): `realistic` 2.9 ms mean draw,
+  60 MB peak RSS; `customize` 6.4 ms; `themes` 3.2 ms and 35 MB.
 
 The image cache is capped at 4 MiB decoded and 6 MiB rendered layers on a
 1080p screen (×1.25 on 1440p, ×1.6 on 4K), with source images at most 900 px
@@ -182,7 +180,7 @@ The image cache is capped at 4 MiB decoded and 6 MiB rendered layers on a
   `./tools/ci-rust-checks.sh` runs these checks for the core crate and `quark`;
   `./tools/check-version.sh`, `./tools/check-flatpak.sh` and
   `./tools/perf-budget.sh` cover packaging metadata and the performance budget.
-- **Tests**: 277 native tests cover rendering primitives, layout and text,
+- **Tests**: 313 native tests cover rendering primitives, layout and text,
   text-field editing (word deletion, selection, replacement, clipboard
   requests, Tab traversal, IME pre-edit), theme CSS colour and non-colour
   variables, launch profiles, transfers modal, widget toolkit, locale
@@ -191,7 +189,7 @@ The image cache is capped at 4 MiB decoded and 6 MiB rendered layers on a
   icon, evdev decoding, HLS quality selection, Wayland fractional scaling and
   physical sizes, clipboard MIME preference, X11/Wayland DnD URI lists and
   autostart migration. One network test of real HLS playback is `#[ignore]`.
-  The core crate keeps its own test suite (824 tests, including Crash Doctor
+  The core crate keeps its own test suite (860 tests, including Crash Doctor
   recipes, fixes and history, and storage scan, move, archive, compression and
   alerts).
 - **Dependencies**: low-level crates only (`wayland-client`, `wayland-protocols`,

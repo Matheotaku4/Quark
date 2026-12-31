@@ -452,7 +452,7 @@ impl Jobs {
             let worker = thread::spawn(move || {
                 let result = proton_manager::install(&worker_channel, worker_progress.clone());
                 {
-                    let mut state = worker_progress.lock().unwrap();
+                    let mut state = lock_recover(&worker_progress);
                     state.done = true;
                     if let Err(error) = &result {
                         state.error = Some(error.clone());
@@ -462,7 +462,7 @@ impl Jobs {
             });
             loop {
                 {
-                    let state = progress.lock().unwrap().clone();
+                    let state = lock_recover(&progress).clone();
                     jobs.send(BackendEvent::ProtonProgress(state));
                 }
                 if worker.is_finished() {
@@ -474,7 +474,7 @@ impl Jobs {
                 .join()
                 .unwrap_or_else(|_| Err("installation interrompue".to_string()));
             {
-                let mut state = progress.lock().unwrap();
+                let mut state = lock_recover(&progress);
                 state.done = true;
                 if let Some(percent) = state.percent.as_mut() {
                     *percent = 100.0;
@@ -484,7 +484,7 @@ impl Jobs {
                 }
             }
             jobs.send(BackendEvent::ProtonProgress(
-                progress.lock().unwrap().clone(),
+                lock_recover(&progress).clone(),
             ));
             jobs.send(BackendEvent::ProtonDone { channel, result });
         });
@@ -1438,6 +1438,14 @@ fn provider_disconnect_sync(provider: Provider) -> Result<(), String> {
     Ok(())
 }
 
+/// Récupère un verrou empoisonné au lieu de paniquer : une session ou une
+/// progression reste utilisable après la panne d'un autre fil.
+fn lock_recover<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 fn monitor_session(jobs: Jobs, game_id: String, handle: SessionHandle) {
     let mut last_secs = 0u64;
     let mut last_stopping = false;
@@ -1445,7 +1453,7 @@ fn monitor_session(jobs: Jobs, game_id: String, handle: SessionHandle) {
     loop {
         thread::sleep(Duration::from_millis(250));
         let (ended, secs, stopping) = {
-            let mut session = handle.lock().unwrap();
+            let mut session = lock_recover(&handle);
             if session.should_escalate() {
                 session::force_kill(&session);
                 session.escalated();
@@ -1473,7 +1481,7 @@ fn monitor_session(jobs: Jobs, game_id: String, handle: SessionHandle) {
         }
         if heartbeat.elapsed() >= Duration::from_secs(5) {
             heartbeat = Instant::now();
-            let session = handle.lock().unwrap();
+            let session = lock_recover(&handle);
             let active = session::ActiveSession {
                 version: 1,
                 game_id: game_id.clone(),
@@ -1489,7 +1497,7 @@ fn monitor_session(jobs: Jobs, game_id: String, handle: SessionHandle) {
         }
     }
     let (code, signal, secs, needs_backup, stopped_by_user) = {
-        let session = handle.lock().unwrap();
+        let session = lock_recover(&handle);
         let failed = session
             .wrapper_status
             .as_ref()
@@ -1530,7 +1538,7 @@ fn monitor_session(jobs: Jobs, game_id: String, handle: SessionHandle) {
 }
 
 pub fn stop_session(handle: &SessionHandle) {
-    let mut session = handle.lock().unwrap();
+    let mut session = lock_recover(handle);
     if session.stopping.is_none() {
         session::stop(&mut session);
     }

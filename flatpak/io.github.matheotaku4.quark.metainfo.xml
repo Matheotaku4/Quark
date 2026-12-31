@@ -87,7 +87,14 @@
     <release version="4.3.6" date="2026-12-31">
       <url type="details">https://github.com/Matheotaku4/Quark/releases/tag/v4.3.6</url>
       <description>
-        <p>Quark 4.3.6 release notes.</p>
+        <p>Quark 4.3.6 fixes the findings of the 4.3.5 audit: safer downloads, per-game Crash Doctor locks, data-loss leftovers, a non-blocking Wayland clipboard, bounded images and cache, conservative GOG and itch syncs, a safer updater and faster frames.</p>
+        <ul>
+          <li>Downloads: dedicated client without a total timeout for mods, artwork, itch.io, managed tools and the updater; shared HTTP clients.</li>
+          <li>Jobs and data: per-game prefix lock, guarded manual Winetricks, restore and adoption after a partial move or archive, shared prefix and symlink refusal.</li>
+          <li>Wayland and media: clipboard writes off the UI thread, bounded image reads and decoding, bounded disk cache, streaming signature check for updates, honest capture setting.</li>
+          <li>Stores and core: conservative GOG and itch syncs, secrets under one lock, PID identity checks, bounded VDF, expanded fuzzing.</li>
+          <li>Performance and docs: O(1) library signatures, culled offscreen cards, cached theme previews, dated README measurements, updated checks and tests.</li>
+        </ul>
       </description>
     </release>
     <release version="4.3.5" date="2026-12-31">

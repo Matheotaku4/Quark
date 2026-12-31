@@ -97,6 +97,9 @@ struct Cache {
     measure_entries: usize,
     ellipse_entries: usize,
     wrap_entries: usize,
+    measure_bytes: usize,
+    ellipse_bytes: usize,
+    wrap_bytes: usize,
 }
 
 impl Cache {
@@ -111,15 +114,21 @@ impl Cache {
             measure_entries: 0,
             ellipse_entries: 0,
             wrap_entries: 0,
+            measure_bytes: 0,
+            ellipse_bytes: 0,
+            wrap_bytes: 0,
         }
     }
 }
 
-/// Bornes des caches de résultats de mise en page : au-delà, le cache
-/// concerné est vidé pour borner la mémoire.
+/// Bornes des caches de résultats de mise en page : au-delà (nombre d'entrées
+/// ou octets estimés), le cache concerné est vidé pour borner la mémoire.
 const MEASURE_CACHE_LIMIT: usize = 20_000;
 const ELLIPSIS_CACHE_LIMIT: usize = 10_000;
 const WRAP_CACHE_LIMIT: usize = 4_000;
+/// Plafond d'octets estimés par cache de mise en page (clés, résultats et
+/// surcoût des tables).
+const LAYOUT_CACHE_BYTES: usize = 4 * 1024 * 1024;
 
 const FONT_BYTES: [&[u8]; 6] = [
     ARCHIVO_REGULAR,
@@ -176,6 +185,9 @@ impl TextEngine {
         cache.measure_entries = 0;
         cache.ellipse_entries = 0;
         cache.wrap_entries = 0;
+        cache.measure_bytes = 0;
+        cache.ellipse_bytes = 0;
+        cache.wrap_bytes = 0;
     }
 
     fn primary_face(&self, weight: Weight) -> usize {
@@ -278,9 +290,11 @@ impl TextEngine {
         }
         let width = self.measure_uncached(text, px, weight);
         let mut cache = self.cache.borrow_mut();
-        if cache.measure_entries >= MEASURE_CACHE_LIMIT {
+        if cache.measure_entries >= MEASURE_CACHE_LIMIT || cache.measure_bytes >= LAYOUT_CACHE_BYTES
+        {
             cache.measures.clear();
             cache.measure_entries = 0;
+            cache.measure_bytes = 0;
         }
         cache
             .measures
@@ -288,6 +302,7 @@ impl TextEngine {
             .or_default()
             .insert(text.to_string(), width);
         cache.measure_entries += 1;
+        cache.measure_bytes += text.len() + 64;
         width
     }
 
@@ -333,9 +348,12 @@ impl TextEngine {
         }
         let fitted = self.ellipsize_uncached(text, max_width, px, weight);
         let mut cache = self.cache.borrow_mut();
-        if cache.ellipse_entries >= ELLIPSIS_CACHE_LIMIT {
+        if cache.ellipse_entries >= ELLIPSIS_CACHE_LIMIT
+            || cache.ellipse_bytes >= LAYOUT_CACHE_BYTES
+        {
             cache.ellipses.clear();
             cache.ellipse_entries = 0;
+            cache.ellipse_bytes = 0;
         }
         cache
             .ellipses
@@ -345,6 +363,7 @@ impl TextEngine {
             .or_default()
             .insert(width_key, fitted.clone());
         cache.ellipse_entries += 1;
+        cache.ellipse_bytes += text.len() + fitted.len() + 96;
         fitted
     }
 
@@ -404,10 +423,12 @@ impl TextEngine {
         }
         let lines = self.wrap_uncached(text, max_width, px, weight);
         let mut cache = self.cache.borrow_mut();
-        if cache.wrap_entries >= WRAP_CACHE_LIMIT {
+        if cache.wrap_entries >= WRAP_CACHE_LIMIT || cache.wrap_bytes >= LAYOUT_CACHE_BYTES {
             cache.wraps.clear();
             cache.wrap_entries = 0;
+            cache.wrap_bytes = 0;
         }
+        let wrapped_bytes: usize = lines.iter().map(String::len).sum();
         cache
             .wraps
             .entry((px_k, weight))
@@ -416,6 +437,7 @@ impl TextEngine {
             .or_default()
             .insert(width_key, lines.clone());
         cache.wrap_entries += 1;
+        cache.wrap_bytes += text.len() + wrapped_bytes + lines.len() * 32 + 96;
         lines
     }
 
@@ -916,5 +938,34 @@ mod tests {
         );
         assert!(!lignes_archivo.is_empty());
         assert!(!ellipse_archivo.is_empty());
+    }
+
+    #[test]
+    fn les_caches_de_texte_sont_bornes_en_octets() {
+        let engine = TextEngine::new();
+        // Cache au plafond d'octets (mais loin du plafond d'entrées) : la
+        // prochaine insertion doit vider le cache avant d'ajouter l'entrée.
+        {
+            let mut cache = engine.cache.borrow_mut();
+            cache.measure_entries = 1;
+            cache.measure_bytes = LAYOUT_CACHE_BYTES;
+            cache.ellipse_entries = 1;
+            cache.ellipse_bytes = LAYOUT_CACHE_BYTES;
+            cache.wrap_entries = 1;
+            cache.wrap_bytes = LAYOUT_CACHE_BYTES;
+        }
+        let texte = "Texte de test";
+        let _ = engine.measure(texte, 14.0, Weight::Regular);
+        let _ = engine.ellipsize(texte, 80.0, 14.0, Weight::Regular);
+        let _ = engine.wrap(texte, 80.0, 14.0, Weight::Regular);
+        let cache = engine.cache.borrow();
+        // Les mesures internes (ellipse, retour à la ligne) ajoutent aussi des
+        // entrées, mais chaque cache est reparti de zéro après le plafond.
+        assert!(cache.measure_entries <= 20);
+        assert!(cache.measure_bytes < LAYOUT_CACHE_BYTES);
+        assert!(cache.ellipse_entries <= 20);
+        assert!(cache.ellipse_bytes < LAYOUT_CACHE_BYTES);
+        assert!(cache.wrap_entries <= 20);
+        assert!(cache.wrap_bytes < LAYOUT_CACHE_BYTES);
     }
 }

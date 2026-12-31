@@ -21,10 +21,12 @@ quark --version
 The checksums in `PKGBUILD` and `.SRCINFO` come from the published GitHub
 release assets (`quark-<version>-linux-x86_64.tar.gz` and `LICENSE`).
 `./tools/bump-version.sh <version>` updates `pkgver`, `pkgrel`, the `.SRCINFO`
-`source=` lines and invalidates both checksums with `SKIP`; after the GitHub
-release is published, run `./tools/update-aur-checksums.sh <version>` to fill
-the real sums before pushing to the AUR. `./tools/check-version.sh` verifies
-that `pkgver`, `source=` and the sums agree between `PKGBUILD` and `.SRCINFO`.
+`source=` lines, writes the real SHA-256 of `LICENSE` (always known) and keeps
+`SKIP` only for the archive checksum, which cannot exist before the release is
+built. `./tools/check-version.sh` always verifies the `LICENSE` checksum
+against the file, refuses `SKIP` for `LICENSE`, and refuses an archive `SKIP`
+on any commit after the tag: the tag itself may carry `SKIP` for the archive,
+all later commits on `main` must carry the real value.
 
 ## Publish (maintainer)
 
@@ -45,11 +47,19 @@ After publication, add the install instructions to `README.md` and
 ## Each release
 
 1. `./tools/bump-version.sh <version>` updates `pkgver`, `pkgrel`, the
-   `.SRCINFO` `source=` lines and resets the sums to `SKIP`;
-   `tools/check-version.sh` verifies the version, the `source=` URLs and the
-   coherence of `PKGBUILD` and `.SRCINFO` (it notes pending `SKIP` sums).
-2. After the GitHub release is published, run
-   `./tools/update-aur-checksums.sh <version>`: it refreshes the archive and
-   licence SHA-256 sums from the published files in `PKGBUILD` and `.SRCINFO`.
-3. Re-run `./tools/check-version.sh` (the pending note must be gone), then
-   push `PKGBUILD` and `.SRCINFO` to the AUR repository.
+   `.SRCINFO` `source=` lines, writes the real `LICENSE` checksum and leaves
+   the archive checksum at `SKIP`. Commit that with the release content. The
+   content commit and the Flatpak pin commit go on `main`; the tag `v<version>`
+   points to the pin commit and is never moved.
+2. Push the tag and wait for the `release` workflow. It verifies the `LICENSE`
+   checksum against the published file and the archive checksum when present;
+   with `SKIP` on the tag it prints the real archive checksum in the job log.
+3. Post-release, on `main` only: run `./tools/update-aur-checksums.sh <version>`;
+   it refreshes the archive and licence SHA-256 sums from the published files
+   in `PKGBUILD` and `.SRCINFO`. Commit the sums (and the verification sheet)
+   on `main` and push. `tools/check-version.sh` fails until this is done (an
+   archive `SKIP` is refused once the tag exists and `HEAD` is no longer the
+   tag), so the procedure is enforced by the check, not only by this README.
+4. Re-run `./tools/check-version.sh` (it must be green without `SKIP`), then
+   push `PKGBUILD` and `.SRCINFO` to the AUR repository. Nothing is submitted
+   automatically.

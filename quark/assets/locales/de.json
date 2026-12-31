@@ -1325,7 +1325,7 @@
   "web.search": "Suchen",
   "web.title": "Spiel suchen",
   "web.use": "Namen übernehmen",
-  "whatsnew.body": "Quark 4.3.5 behebt viele Fehler im gesamten Projekt: Netzwerksicherheit, Steam-Bibliotheken, Darstellung und Oberfläche (Scrollen im Dateiauswahl, Spiele-Seite, Mods, Big Picture), mit weniger Arbeit pro Bild.",
+  "whatsnew.body": "Quark 4.3.6 behebt die Befunde des Audits 4.3.5: Downloads ohne Gesamtzeitlimit, Crash-Doctor-Sperren pro Spiel, Datenverlust, Wayland-Zwischenablage, begrenzter Bildcache, sicherere Synchronisierungen, ein sichereres Update und eine schnellere Oberfläche.",
   "whatsnew.title": "Neuigkeiten",
   "window.close": "Schließen",
   "wrapped.bestDay": "Dein bester Tag",

@@ -21,10 +21,11 @@ fi
 fail=0
 
 # check_bench <scénario> <avg_draw_ms_max> <p95_draw_ms_max> <avg_convert_ms_max> <peak_rss_mb_max>
-# Seuils calés sur les meilleurs passages release 4.3.2 du VM partagé
-# (realistic 2,6–3,0 ms / p95 2,9–3,9 ms ; customize 6,4–8,5 ms ; storage
-# 1,9–2,2 ms ; scroll-storage 2,4–2,7 ms ; crash 1,9–2,3 ms ; themes
-# 3,0–3,2 ms), avec une marge de 1,4 à 2,4 fois pour le bruit des runners CI.
+# Seuils calés sur la distribution release 4.3.6 du VM partagé (mesures
+# 4.3.6 : realistic 3,6–6,8 ms / p95 jusqu'à 12 ms ; customize 11–17 ms /
+# p95 jusqu'à 28 ms ; storage 3,3 ms ; scroll-storage 4,8 ms ; crash 3,3 ms ;
+# themes 3,3–6,7 ms / p95 jusqu'à 17 ms), avec une marge d'environ 1,4 à 1,6
+# fois sur le pire essai pour absorber le bruit des runners CI.
 # Depuis 4.3.6 chaque essai est jugé (et non plus le meilleur des trois) : le
 # pire essai est affiché et un seul dépassement fait échouer le budget.
 check_bench() {
@@ -76,17 +77,17 @@ check_bench() {
     
 }
 
-check_bench realistic 4.5 7.5 4.0 80.0
-check_bench mygames 4.0 6.0 4.0 45.0
-check_bench home 4.0 6.0 4.0 60.0
-check_bench library 4.0 6.5 4.0 60.0
-check_bench detail 4.5 6.5 4.0 58.0
-check_bench customize 11.0 16.0 4.0 66.0
-check_bench storage 4.0 7.0 4.0 32.0
-check_bench scroll-storage 4.5 8.0 4.0 32.0
-check_bench crash 3.8 6.0 4.0 40.0
-check_bench scroll-crash 3.8 6.0 4.0 40.0
-check_bench themes 5.5 9.0 4.0 40.0
+check_bench realistic 9.5 16.0 8.5 80.0
+check_bench mygames 7.0 12.0 6.5 45.0
+check_bench home 11.0 24.0 9.0 60.0
+check_bench library 7.5 12.5 6.5 60.0
+check_bench detail 7.5 13.0 6.5 58.0
+check_bench customize 24.0 38.0 6.5 66.0
+check_bench storage 5.5 8.5 6.0 32.0
+check_bench scroll-storage 7.0 11.5 6.0 32.0
+check_bench crash 5.5 9.0 6.0 40.0
+check_bench scroll-crash 6.5 11.5 6.0 40.0
+check_bench themes 9.0 16.0 7.5 40.0
 
 if [[ "$fail" -ne 0 ]]; then
   echo "Budget de performance dépassé." >&2

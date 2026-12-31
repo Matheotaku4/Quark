@@ -24,6 +24,25 @@ repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
 | **First launch** | **Home** |
 | ![Welcome guide](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/onboarding-en.png) | ![Quark home](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/home-en.png) |
 
+## What's new in 4.3.6
+
+- **Audit fixes.** Downloads use a dedicated client without a total timeout,
+  Crash Doctor jobs are locked per game, data-loss leftovers are handled
+  (partial archive or move, shared folders and prefixes) and AUR checksums are
+  verified from the tag.
+- **Wayland and images.** Clipboard writes no longer block the interface,
+  image reads, decoding and the disk cache are bounded, IME commits are atomic
+  and the capture setting is honest on Wayland.
+- **Stores, updater and core.** Conservative GOG and itch syncs, secrets under
+  one lock, an updater that keeps its backup until the next successful start,
+  PID identity checks, a bounded VDF parser and expanded fuzzing.
+- **Performance.** Library signatures are O(1) per revision, offscreen cards
+  are culled and theme previews are cached: the `themes` bench drops from
+  3.00 ms to 1.91 ms mean draw.
+- **Packaging and docs.** Flatpak CI builds the current code on branches,
+  dependabot covers all manifests, the performance budget judges every run and
+  the README measurements are dated by version.
+
 ## What's new in 4.3.5
 
 - **Project-wide fixes.** Derived IPv6 targets are refused, HTTP reads are

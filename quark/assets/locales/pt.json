@@ -1325,7 +1325,7 @@
   "web.search": "Pesquisar",
   "web.title": "Procurar um jogo",
   "web.use": "Usar este nome",
-  "whatsnew.body": "Quark 4.3.5 corrige muitos erros em todo o projeto: segurança de rede, bibliotecas Steam, renderização e interface (rolagem do seletor de arquivos, ficha do jogo, mods, Big Picture), com menos trabalho por quadro.",
+  "whatsnew.body": "O Quark 4.3.6 corrige os achados da auditoria 4.3.5: downloads sem tempo total, bloqueios do Crash Doctor por jogo, perda de dados, área de transferência do Wayland, cache de imagens limitado, sincronizações mais seguras, atualizador mais seguro e interface mais rápida.",
   "whatsnew.title": "Novidades",
   "window.close": "Fechar",
   "wrapped.bestDay": "O teu melhor dia",

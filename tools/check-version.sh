@@ -75,7 +75,7 @@ if [[ -d quark/assets/locales ]]; then
   locales_ok=1
   for file in quark/assets/locales/{fr,en,es,de,pt,ru}.json; do
     [[ -f "$file" ]] || continue
-    if ! grep -q "\"whatsnew.body\": \"Quark $core" "$file"; then
+    if ! grep -q "\"whatsnew.body\": \".*Quark $core" "$file"; then
       echo "$file : whatsnew.body ne cite pas Quark $core" >&2
       locales_ok=0
     fi

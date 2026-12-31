@@ -7,15 +7,129 @@ Le projet suit [SemVer](https://semver.org/lang/fr/).
 
 Version de correction : les constats de l'audit 4.3.5 sont traités (timeouts
 de téléchargement, verrous de jobs, restes de perte de données, Wayland et
-images, synchros, AUR, updater, CI, performances par image).
+images, synchros, AUR, updater, CI, performances par image). Aucune nouvelle
+fonctionnalité de la feuille de route ; format de configuration et dépendances
+inchangés.
 
 ### Corrections
 
-- **Numéro unique** : le correctif post-tag de la 4.3.5 (itch.io, fuzz,
-documentation) part dans le tag 4.3.6 ; le dispatch manuel de `release.yml` refuse une version dont le tag ou la release existe déjà.
-- **Sommes AUR** : `bump-version.sh` écrit la somme réelle de `LICENSE` ;
-`check-version.sh` refuse `SKIP` pour `LICENSE` et refuse `SKIP` sur `main`
-dès que le tag existe.
+- **Numéro unique et distribution** : le correctif post-tag de la 4.3.5
+  (itch.io sans liste `owned_keys`, `fuzz/Cargo.toml`, documentation) part
+  dans ce tag. Le dispatch manuel de `release.yml` refuse de publier une
+  version dont le tag ou la release existe déjà ; la somme AUR de `LICENSE`
+  est vérifiée sur le fichier publié et celle de l'archive est contrôlée
+  quand elle est renseignée. `bump-version.sh` écrit la somme réelle de
+  `LICENSE` et met à jour `fuzz/Cargo.lock` ; `check-version.sh` vérifie
+  `LICENSE`, refuse `SKIP` sur `main` dès que le tag existe, et couvre le
+  site, le wiki, `whatsnew.body` et `fuzz/Cargo.lock`. La procédure AUR
+  post-publication est documentée et imposée par le contrôle.
+- **Téléchargements** (`src/net.rs`, `src/mods/downloads.rs`,
+  `src/artwork.rs`, `src/providers/itch.rs`, `quark/src/backend.rs`) : client
+  de téléchargement dédié sans timeout total (connexion 15 s, inactivité de
+  lecture 60 s, DNS public et redirections contrôlées) pour les mods, les
+  illustrations, itch.io, les outils gérés et l'updater ; les appels API
+  gardent leurs délais. Les clients HTTP publics et de téléchargement sont
+  partagés par processus. Tests : transfert lent dépassant l'ancien délai et
+  lecture sans activité abandonnée.
+- **Verrou de préfixe par jeu** (`quark/src/app.rs`, `app_tools.rs`,
+  `extra_maintenance.rs`) : registre de jobs indexé par identifiant de jeu,
+  indépendant de la sélection et jamais réinitialisé à l'ouverture ; jetons
+  de job vérifiés dans `CrashFixDone`/`CrashUndoDone` et `WinetricksRun`. Un
+  job bloque lancement, archivage, déplacement, désinstallation, restauration,
+  Btrfs, suppression ou fusion de fiche, vidage du cache et suppression de
+  préfixe orphelin sur le jeu concerné. Le Winetricks manuel garde le même
+  verrou, exige un préfixe isolé sans lien ni partage et sauvegarde les
+  registres avant mutation (restaurés en cas d'échec). La modale Crash Doctor
+  ne s'ouvre que sur une sortie anormale.
+- **Restes de perte de données** (`src/crash.rs`, `src/storage.rs`,
+  `src/disk.rs`, `src/maintenance.rs`) : après un archivage ou un déplacement
+  partiellement supprimé, la restauration met de côté le dossier partiel et
+  reprend, l'extraction passe par un dossier temporaire renommé, et le
+  déplacement adopte la copie vérifiée (avertissement `storage.moveLeftover`).
+  Un dossier générique partagé (`~/Games`…) est refusé en nommant son contenu
+  étranger. Le trim Crash Doctor suit la persistance et un échec partiel garde
+  l'entrée et sa sauvegarde annulable. Un préfixe partagé entre jeux ou des
+  liens symboliques (`pfx`, `drive_c`, registres) sont refusés avant
+  réparation, recréation ou Winetricks ; l'annulation exige un préfixe sûr,
+  refuse une destination symbolique et affiche le chemin dans la confirmation.
+  Les archives sont liées au nom du jeu, plafonnées à 1 Tio avec contrôle
+  d'espace libre, empreinte SHA-256 pour `already_extracted` et ancêtres
+  symboliques refusés. `remplace-{fix_id}` est nettoyé et un historique
+  corrompu n'est jamais réécrit. Les identifiants de jeu sont assainis au
+  chargement et canonicalisés avant tout `starts_with`.
+- **Wayland, presse-papiers et images** (`quark/src/wayland.rs`,
+  `images.rs`, `window.rs`, `x11.rs`, `media.rs`, `main.rs`) : l'écriture du
+  presse-papiers Wayland se fait dans un fil court dédié (4 écritures en
+  attente au plus) sans geler l'interface ; le plafond de 4 Mio est aligné
+  avec X11 et la troncature UTF-8 est signalée. Lectures locales et cache
+  disque bornés (64 Mio / 12 Mio), budget mémoire de décodage de 192 Mio et
+  file de décodage bornée (4 simultanés, 32 en attente) ; cache disque borné
+  à 512 Mio, TTL 30 jours, éviction, écriture atomique, échecs non mis en
+  cache, entrées corrompues remplacées, rafraîchissement possible. Vidéo :
+  stride paddé, buffering et gel détectés, cadence du flux, palier HLS sur la
+  largeur physique ; IME appliqué atomiquement au `Done` avec texte
+  environnant borné ; listes MIME bornées, délais de collage et de dépôt,
+  multi-output ; damage X11 limité au sous-rectangle modifié. Sous Wayland, le
+  raccourci de capture est désactivé avec un message vers le compositeur ;
+  sous Flatpak, l'app-id Wayland suit `FLATPAK_ID`.
+- **Synchros GOG et itch** (`src/providers/{gog,gog_library,itch}.rs`,
+  `src/config/library.rs`, `quark/src/backend.rs`) : les fiches absentes ne
+  sont supprimées que si la lecture de la bibliothèque est prouvée complète
+  (page vide ou dernier lot atteint) ; une pagination coupée par un plafond
+  reste conservatrice. Toutes les écritures de secrets passent sous le même
+  verrou, y compris la migration des anciens champs Steam.
+- **Updater** (`src/update.rs`, `quark/src/main.rs`) : la sauvegarde de
+  l'ancien binaire reste jusqu'au premier rendu réussi du nouveau
+  (`finish_startup`), un journal de remplacement restaure l'ancien binaire si
+  le processus est coupé entre les renommages, la signature minisign est
+  vérifiée en flux (blocs de 64 Kio, plafond 512 Mio) et les redirections
+  sont limitées aux hôtes GitHub. Tests : chemin 3.7.4 → 4.3.6 complet,
+  coupure entre renommages, transfert lent.
+- **Cœur** : le dépassement du plafond de sortie du runner (4 Mio) tronque le
+  journal sans transformer un succès en échec ; l'arrêt de session et Steam
+  vérifie l'identité du PID (heure de démarrage, session, environnement du
+  jeu) avant tout signal ; le parseur VDF est borné (8 Mio, profondeur 64,
+  262 144 jetons) ; extraction itch en flux bornée ; `safe_folder` plafonné à
+  80 octets ; temporaire d'unpack xz unique ; jeton de pont des succès par
+  jeu (HMAC) et horodatage borné ; file de téléchargements atomique et pause
+  respectée au redémarrage ; garde de downgrade `schema_version` ; fusions de
+  synchro en `HashMap`.
+- **Fuzz** : huit cibles (VDF, manifestes JSON, succès locaux, analyse de
+  crash ajoutées), corpus de graines versionné, artefacts conservés par le
+  workflow, déclenchement aussi sur les tags.
+- **Performances par image** (`app.rs`, `views/*`) : signatures de
+  bibliothèque et `library_entries()` en O(1) par révision, rails d'accueil
+  mémoïsés, culling des cartes de réglages, de la galerie de thèmes, des
+  succès, mods, téléchargements et cartes Stockage, filtre des mods sans
+  `to_lowercase` par image, recherche de réglages normalisée une seule fois,
+  aperçus de thèmes mis en cache. Mesure A/B isolée : bench `themes` 3,00 ms
+  → 1,91 ms de moyenne, p95 5,11 ms → 2,20 ms ; `realistic` 3,26 ms → 2,02 ms,
+  RSS stable. Sur l'arbre complet, pire des trois essais (VM partagée) :
+  `themes` 4,40 ms, `realistic` 3,66 ms.
+- **Natériel et mineurs** : autostart marqué `X-Quark-Managed=true` pour ne
+  plus écraser un fichier créé à la main ; caches de texte bornés en octets ;
+  verrous empoisonnés récupérés dans le backend ; tests i18n de parité des
+  placeholders et des clés dynamiques ; `notify-send` documenté dans les
+  trois formats ; `.desktop` harmonisés ; limites du bac à sable Flatpak
+  dites dans le metainfo et le wiki ; inventaire `unsafe` rafraîchi.
+
+### Documentation et distribution
+
+- CI : construction Flatpak du code courant sur les branches (recette
+  épinglée sur les tags), contrôle d'équivalence complet de l'arbre épinglé,
+  dependabot (`/`, `quark/`, `fuzz/`, actions), MSRV de l'app native
+  vérifiée, budget de performance jugeant chaque essai, assertions minimales
+  sur les captures visuelles.
+- Documentation alignée : compteurs de tests (860 cœurs, 5 ignorés, plus 2
+  `critical_flows` et 6 `gog_cloud_e2e` ; 313 natifs, 1 ignoré), mesures README
+  datées et étiquetées par version, section « What's new in 4.3.6 » du wiki,
+  résumés du site, `docs/unsafe-audit.md`, `docs/optional-dependencies.md`,
+  `flatpak/README.md` et procédure AUR.
+- Version 4.3.6 : manifestes, lockfiles (dont `fuzz/Cargo.lock`), README,
+  site, métadonnées Flatpak (entrée datée), paquet AUR `quark-bin` (somme
+  `LICENSE` réelle, archive `SKIP` sur le tag puis mise à jour depuis `main`),
+  `whatsnew.body` dans les six langues et fiche
+  `docs/verification/4.3.6/README.md`.
 
 ## [4.3.5] - 2026-12-31
 
@@ -38,8 +152,8 @@ format de configuration ni de dépendance.
 - **itch.io, recommandations et outils** (`src/providers/itch.rs`,
   `src/reco.rs`, `src/providers/tools.rs`) : la pagination des clés détenues
   compte la taille brute de la page avant dédoublonnage et s'arrête sur une
-  page vide, et une réponse sans liste `owned_keys` reste une erreur (test
-  ajouté) ; les jeux proches sont dédoublonnés sans tenir compte de la casse
+  page vide (une réponse sans liste `owned_keys` reste une erreur, corrigé
+  dans la 4.3.6) ; les jeux proches sont dédoublonnés sans tenir compte de la casse
   et la fin de session résiste au débordement ; les fichiers temporaires
   utilisent un identifiant unique.
 - **Wayland et fenêtre masquée** (`quark/src/wayland.rs`, `window.rs`,

@@ -1325,7 +1325,7 @@
   "web.search": "Search",
   "web.title": "Find a game",
   "web.use": "Use this name",
-  "whatsnew.body": "Quark 4.3.5 fixes many bugs across the project: network safety, Steam libraries, rendering and interface (file picker scrolling, game page, mods, Big Picture), with less work per frame.",
+  "whatsnew.body": "Quark 4.3.6 fixes the 4.3.5 audit findings: downloads without a total timeout, per-game Crash Doctor locks, data-loss leftovers, Wayland clipboard, bounded image cache, safer syncs, a safer updater and a faster interface.",
   "whatsnew.title": "What's new",
   "window.close": "Close",
   "wrapped.bestDay": "Your best day",
