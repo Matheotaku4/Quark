@@ -10,9 +10,13 @@ partagée à 4 cœurs. Ni `flatpak`, ni `desktop-file-validate`, ni
 `appstreamcli`, ni `flatpak-builder-lint`, ni `makepkg`, ni serveur X ou
 Wayland, ni `weston`, ni `xvfb`, ni `xdotool`.
 
-Statut au moment de ce commit : contrôles locaux, budget de performance et
-audit terminés ; la publication (tag `v4.3.2`, release GitHub, épinglage
-Flatpak, sommes AUR) est décrite en fin de fiche.
+Statut : cette version est **publiée** : le tag `v4.3.2` pointe sur `cc830ad`
+(commit d'épinglage), le commit de contenu est `cc58adb` et la release GitHub
+`v4.3.2` contient 12 fichiers (4 archives et 8 fichiers de somme/signature).
+La recette Flatpak est épinglée sur `cc58adb` (commit de contenu, captures
+référencées sur `e09b9c1`) ; les sommes AUR ont été mises à jour après la
+publication. La fiche versionnée dans le tag décrit l'état avant la
+publication ; la version à jour est celle de `main`.
 
 ## Changements couverts
 
@@ -184,8 +188,9 @@ Flatpak, sommes AUR) est décrite en fin de fiche.
 | `cargo clippy --manifest-path quark/Cargo.toml --all-targets --locked -- -D warnings` | vert |
 | `cargo test --locked` (cœur) | 818 passés, 5 ignorés (823), plus 2 `critical_flows` et 6 `gog_cloud_e2e` |
 | `cargo test --manifest-path quark/Cargo.toml --locked` (natif) | 273 passés, 1 ignoré (274 ; HLS réseau réel) |
-| `./tools/check-version.sh` | `Version alignée : 4.3.2` (sommes AUR `SKIP` avant publication) |
-| `./tools/perf-budget.sh quark/target/release/quark` | 3 passages consécutifs verts (`Budget de performance respecté.`) |
+| `./tools/check-version.sh` | `Version alignée : 4.3.2` (sommes AUR `SKIP` avant publication, puis sommes réelles après) |
+| `./tools/check-flatpak.sh` | vert après épinglage sur `cc58adb` et avec le tag `v4.3.2` local : manifeste, sources Cargo, metainfo, desktop, icône et captures cohérents ; valideurs externes absents, signalés |
+| `./tools/perf-budget.sh quark/target/release/quark` | 3 passages consécutifs verts (`Budget de performance respecté.`), binaire release reconstruit |
 | `cargo build --release --locked --manifest-path quark/Cargo.toml` | terminé en 3 min 53 s ; binaire `quark/target/release/quark` de 25 218 440 octets |
 | `./quark/target/release/quark --version` | `Quark 4.3.2` |
 | Clés des six langues | 1 420 clés identiques, non vides, triées en ordre ASCII, JSON valide |
@@ -257,8 +262,43 @@ documentée : My games ~39 Mo, Library ~40 Mo, Home ~46 Mo.
 
 ## Publication
 
-À compléter après la publication du tag `v4.3.2` : CI `main` et tag,
-release GitHub (12 assets), sommes AUR, réépinglage Flatpak.
+- CI `main` verte sur `cc830ad` : runs `52936258619` (Rust), `52936258418`
+  (flatpak), `52936258404` (perf), `52936258377` (visual). Le premier envoi
+  sur `4e27565` avait échoué au lint du metainfo Flatpak (`screenshot-image-not-found`
+  sur `v4.3.2` absent) ; les captures référencent maintenant le commit de
+  contenu `e09b9c1` et le lint passe sur `main` comme sur le tag.
+- Tag `v4.3.2` créé sur `cc830ad` (`Épingle la recette Flatpak 4.3.2 sur le
+  commit de contenu`) puis poussé (tag léger, non déplacé ensuite). Workflow
+  `release` (run `52937588659`) vert : job `guard` de 09:13:13Z à 09:13:16Z,
+  job `test` de 09:13:24Z à 09:19:22Z, job `build` de 09:19:30Z à 09:29:11Z.
+  Release publiée le 2026-12-31T09:29:03Z :
+  https://github.com/Matheotaku4/Quark/releases/tag/v4.3.2 (non brouillon,
+  pas une pré-release, 12 assets, corps identique à `docs/release-notes.md` à
+  un saut de ligne final près).
+- Workflows relancés sur le tag, tous verts : Rust `52937588733`, perf
+  `52937588720`, flatpak `52937588644`.
+- `sha256sum -c` sur les fichiers téléchargés : 4/4 OK (archive, `.deb`,
+  AppImage, Flatpak). Signatures minisign vérifiées avec `assets/minisign.pub`
+  (minisign 0.12) : 4/4 valides, commentaires de confiance compris.
+- `quark --version` : `Quark 4.3.2` pour l'archive extraite, le `.deb` extrait
+  (`Package: quark`, `Version: 4.3.2`) et l'AppImage
+  (`APPIMAGE_EXTRACT_AND_RUN=1`). Pour le Flatpak, l'étape `Flatpak` du
+  workflow `release` a exécuté `flatpak run io.github.matheotaku4.quark
+  --version` avec succès avant de signer et publier le bundle ; `flatpak` est
+  absent de ce conteneur.
+- Sommes AUR `quark-bin` mises à jour depuis les assets publiés : archive
+  `3ce0704898c53dd8b4aada12824f50107ce94ca1e95d030bc9ff9671afc8ff28`,
+  `LICENSE`
+  `a6efc91b3311f091838d344baac14cfb9ee46d46f17ac622f190f757e2e3a88b`
+  (inchangée) ; `packaging/aur/quark-bin/README.md` déjà à jour pour
+  4.3.2-1 ; `tools/check-version.sh` reste vert sans note `SKIP`.
+- Recette Flatpak épinglée sur `cc58adb` dans le tag ; `tools/check-flatpak.sh`
+  vert et workflow `flatpak` vert sur `cc830ad` (construction complète et
+  lints Flathub, sur `main` et sur le tag).
+- Les commits postérieurs au tag (sommes AUR, cette fiche) sont sur `main`
+  uniquement : le tag `v4.3.2` n'a pas été déplacé ; les binaires publiés sont
+  construits depuis le tag `cc830ad`, dont le contenu applicatif est celui de
+  `cc58adb`. Le tag reste immuable.
 
 ## Limites et risques restants
 
