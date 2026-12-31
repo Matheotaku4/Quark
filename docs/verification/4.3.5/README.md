@@ -9,8 +9,13 @@ partagée à 4 cœurs. Ni `flatpak`, ni `desktop-file-validate`, ni
 `appstreamcli`, ni `flatpak-builder-lint`, ni `makepkg`, ni serveur X ou
 Wayland dans le conteneur.
 
-Statut : cette fiche décrit l'état avant la publication ; la version à jour
-est celle de `main` après le tag et la mise à jour des sommes AUR.
+Statut : cette version est **publiée** : le tag `v4.3.5` pointe sur `652eb1f`
+(commit d'épinglage), le commit de contenu est `8e6a81b` et la release GitHub
+`v4.3.5` contient 12 fichiers (4 archives et 8 fichiers de somme/signature).
+La recette Flatpak est épinglée sur `8e6a81b` (commit de contenu, captures
+référencées sur `e09b9c1`) ; les sommes AUR ont été mises à jour après la
+publication. La fiche versionnée dans le tag décrit l'état avant la
+publication ; la version à jour est celle de `main`.
 
 ## Changements couverts
 
@@ -112,8 +117,41 @@ version de cette fiche sur `main`.
 
 ## Publication
 
-À compléter après le tag, le workflow `release` et la mise à jour des sommes
-AUR.
+- CI `main` verte sur `652eb1f` : runs `52991994532` (Rust), `52991994647`
+  (flatpak), `52991994637` (perf), `52991994612` (pages), `52991994518`
+  (wiki) et `52991994511` (visual) ; `fuzz.yml` est planifié à part.
+- Tag `v4.3.5` créé sur `652eb1f` (`Épingle la recette Flatpak 4.3.5 sur le
+  commit de contenu`) puis poussé (tag léger, non déplacé ensuite). Workflow
+  `release` (run `52992054732`) vert : job `guard` de 15:37:29Z à 15:37:32Z,
+  job `test` de 15:37:40Z à 15:43:29Z, job `build` de 15:43:35Z à 15:51:15Z.
+  Release publiée le 2026-12-31T15:51:05Z :
+  https://github.com/Matheotaku4/Quark/releases/tag/v4.3.5 (non brouillon,
+  pas une pré-release, 12 assets, corps identique à `docs/release-notes.md` à
+  deux sauts de ligne finaux près).
+- Workflows relancés sur le tag, tous verts : Rust `52992054841`, flatpak
+  `52992054789`, perf `52992054737`.
+- `sha256sum -c` sur les fichiers téléchargés : 4/4 OK (archive, `.deb`,
+  AppImage, Flatpak). Signatures minisign vérifiées avec `assets/minisign.pub`
+  (minisign 0.12) : 4/4 valides, commentaires de confiance compris.
+- `quark --version` : `Quark 4.3.5` pour l'archive extraite, le `.deb` extrait
+  (`Package: quark`, `Version: 4.3.5`, `Architecture: amd64`, `Installed-Size:
+  24676`) et l'AppImage (`APPIMAGE_EXTRACT_AND_RUN=1`). Pour le Flatpak,
+  l'étape `Flatpak` du workflow `release` a exécuté `flatpak run
+  io.github.matheotaku4.quark --version` avec succès avant de signer et
+  publier le bundle ; `flatpak` est absent de ce conteneur.
+- Sommes AUR `quark-bin` mises à jour depuis les assets publiés : archive
+  `7aed1d88913eccd72f27b3872f08a460a43747e6b16c585b04313b5d1b4b36c8`,
+  `LICENSE`
+  `a6efc91b3311f091838d344baac14cfb9ee46d46f17ac622f190f757e2e3a88b`
+  (inchangée) ; `packaging/aur/quark-bin/README.md` à jour pour 4.3.5-1 ;
+  `tools/check-version.sh` vert sans note `SKIP`.
+- Recette Flatpak épinglée sur `8e6a81b` dans le tag ; `tools/check-flatpak.sh`
+  vert avec le tag local et workflow `flatpak` vert sur `652eb1f` (construction
+  complète et lints Flathub, sur `main` et sur le tag).
+- Les commits postérieurs au tag (sommes AUR, cette fiche) sont sur `main`
+  uniquement : le tag `v4.3.5` n'a pas été déplacé ; les binaires publiés sont
+  construits depuis le tag `652eb1f`, dont le contenu applicatif est celui de
+  `8e6a81b`. Le tag reste immuable.
 
 ## Limites et risques restants
 
