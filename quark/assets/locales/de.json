@@ -930,6 +930,8 @@
   "settings.backupWeekly": "Wöchentlich",
   "settings.besidePlay": "Neben Spielen",
   "settings.cache": "Cache",
+  "settings.cacheClear": "Cache leeren",
+  "settings.cacheCleared": "Artwork-Cache geleert: Artworks werden erneut geladen.",
   "settings.calculating": "Wird berechnet…",
   "settings.captionLook": "Sprache und Design",
   "settings.captionStartup": "Start",

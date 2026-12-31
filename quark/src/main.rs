@@ -826,9 +826,10 @@ fn run_windowed(
                     // dessiné en unités logiques puis agrandi dans le tampon
                     // physique (1,25×, 1,5×…), ce qui peut rendre le texte et
                     // les traits légèrement flous. Un rendu natif en pixels
-                    // physiques demanderait de convertir chaque vue ; le
-                    // damage envoyé au compositeur (par vue en Wayland, par
-                    // rectangle modifié en X11) reste lui exact.
+                    // physiques demanderait de convertir chaque vue. Le damage
+                    // envoyé au compositeur couvre les pixels modifiés :
+                    // rectangle englobant par diff de tampons en Wayland,
+                    // sous-rectangle modifié en X11.
                     if argb {
                         if phys_w == logical_w && phys_h == logical_h {
                             ui.canvas.write_argb_into(target);

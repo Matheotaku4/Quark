@@ -3,6 +3,24 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
+## Non publié
+
+Correctifs d'après le tag `v4.3.6` (sur `main`, sans nouvelle version) :
+
+- **Crash Doctor** : l'analyse manuelle du journal tronque l'historique et
+  supprime les sauvegardes des anciens correctifs seulement après une
+  écriture réussie (helper `trim_and_save_history`), pour ne plus risquer de
+  perdre une sauvegarde si l'enregistrement échoue.
+- **Jaquettes** : bouton « Vider le cache » dans Réglages → Illustrations
+  (`ArtworkCache::refresh_all`), qui vide les caches disque et mémoire et
+  oublie les échecs mémorisés ; le compteur d'octets du cache disque ne
+  compte plus deux fois une entrée remplacée.
+- **Mineurs** : commentaire de damage corrigé dans `main.rs` ; attributs
+  `allow(dead_code)` obsolètes retirés de `media.rs` et `window.rs`.
+- **Tests** : 861 cœurs (5 ignorés, plus 2 `critical_flows` et 6
+  `gog_cloud_e2e`) et 314 natifs (1 ignoré) ; 1 428 clés dans les six
+  langues.
+
 ## [4.3.6] - 2026-12-31
 
 Version de correction : les constats de l'audit 4.3.5 sont traités (timeouts

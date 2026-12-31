@@ -3516,7 +3516,7 @@ fn small_link_button(ui: &mut Ui, id: &str, x: f32, y: f32, label: &str) -> bool
 }
 
 fn artwork_cache_h(ui: &Ui, w: f32) -> f32 {
-    header_h(ui, w, "") + SMALL_BTN_H + CPB
+    header_h(ui, w, "") + SMALL_BTN_H * 2.0 + 8.0 + CPB
 }
 
 fn card_artwork_cache(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32 {
@@ -3533,6 +3533,18 @@ fn card_artwork_cache(ui: &mut Ui, app: &mut App, x: f32, y: f32, w: f32) -> f32
         ButtonStyle::Secondary,
     ) {
         app.open_folder(&config::data_dir());
+    }
+    let clear_label = tr("settings.cacheClear");
+    let cw = button_w(ui, clear_label, ButtonStyle::Secondary, Some(Icon::Refresh));
+    if ui.button_icon(
+        "settings.cache.clear",
+        Rect::new(x + CPX, ry + SMALL_BTN_H + 8.0, cw, SMALL_BTN_H),
+        Icon::Refresh,
+        clear_label,
+        ButtonStyle::Secondary,
+    ) {
+        ui.images.refresh_all();
+        app.toast(tr("settings.cacheCleared"), false);
     }
     h
 }

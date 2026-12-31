@@ -930,6 +930,8 @@
   "settings.backupWeekly": "Semanal",
   "settings.besidePlay": "Junto de Jogar",
   "settings.cache": "Cache",
+  "settings.cacheClear": "Limpar a cache",
+  "settings.cacheCleared": "Cache de capas limpa: as capas serão baixadas novamente.",
   "settings.calculating": "A calcular…",
   "settings.captionLook": "Idioma e tema",
   "settings.captionStartup": "Início",

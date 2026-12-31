@@ -424,9 +424,8 @@ impl Window {
 
     /// Vrai si le raccourci global de capture existe sur ce backend : X11
     /// l'enregistre sur la fenêtre racine, Wayland ne l'offre pas sans
-    /// portail. À câbler dans `views/settings.rs` (ligne du raccourci) et
-    /// `app.rs` pour ne pas promettre une touche inopérante sous Wayland.
-    #[allow(dead_code)]
+    /// portail. Lu au démarrage (`main.rs`) pour afficher le réglage de
+    /// capture avec un message adapté sous Wayland.
     pub fn supports_global_shortcut(&self) -> bool {
         match self {
             Window::X11(window) => window.supports_global_shortcut(),

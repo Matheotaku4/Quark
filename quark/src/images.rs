@@ -566,12 +566,29 @@ impl DiskCache {
         self.remove_file(&path, len);
     }
 
+    /// Vide toutes les entrées du cache disque et remet le compteur à zéro.
+    fn clear_all(&self) {
+        let mut state = self.state();
+        if let Ok(dir) = std::fs::read_dir(&self.root) {
+            for entry in dir.flatten() {
+                let path = entry.path();
+                if path.extension().and_then(|ext| ext.to_str()) == Some("img") {
+                    let _ = std::fs::remove_file(&path);
+                }
+            }
+        }
+        state.bytes = 0;
+        state.known = true;
+        state.last_sweep = Some(Instant::now());
+    }
+
     /// Écriture atomique : fichier temporaire dans le même dossier puis
     /// renommage, pour qu'un lecteur ne voie jamais une entrée partielle.
     fn store(&self, key: &str, bytes: &[u8]) -> Result<(), String> {
         static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
         let _ = std::fs::create_dir_all(&self.root);
         let path = self.path(key);
+        let previous = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|duration| duration.as_nanos())
@@ -588,7 +605,10 @@ impl DiskCache {
         }
         let mut state = self.state();
         if state.known {
-            state.bytes = state.bytes.saturating_add(bytes.len() as u64);
+            state.bytes = state
+                .bytes
+                .saturating_sub(previous)
+                .saturating_add(bytes.len() as u64);
             if state.bytes > self.max_bytes {
                 self.sweep_locked(&mut state);
             }
@@ -604,11 +624,10 @@ fn disk_cache() -> &'static DiskCache {
     CACHE.get_or_init(|| DiskCache::new(cache_root(), DISK_CACHE_MAX_BYTES, DISK_CACHE_TTL))
 }
 
-/// Retire une image distante du cache disque : le prochain affichage la
-/// retélécharge (rafraîchissement manuel ou entrée jugée obsolète).
-#[allow(dead_code)]
-pub fn invalidate_remote(source: &str) {
-    disk_cache().remove(source);
+/// Vide le cache disque des images distantes : le prochain affichage les
+/// retélécharge (rafraîchissement manuel demandé par l'utilisateur).
+pub fn clear_remote_cache() {
+    disk_cache().clear_all();
 }
 
 /// Prémultiplie une image RGBA **sur place** puis la confie à tiny-skia sans
@@ -1655,28 +1674,16 @@ impl Images {
         self.in_flight > 0
     }
 
-    /// Oublie une source distante : cache disque, cache mémoire et échec
-    /// mémorisé. Le prochain affichage la retélécharge (rafraîchissement).
-    #[allow(dead_code)]
-    pub fn refresh(&mut self, source: &str) {
-        invalidate_remote(source);
-        self.failed_sources.remove(source);
-        if let Some(Entry::Ready { pixmap, .. }) = self.entries.remove(source) {
-            self.decoded_bytes = self.decoded_bytes.saturating_sub(pixmap_bytes(&pixmap));
-        }
-        let layer_source = format!("src:{source}");
-        self.pending_layers.retain(|key| key.0 != layer_source);
-        self.deferred.retain(|_, pending| pending.source != source);
-        let mut removed = 0usize;
-        self.rendered.retain(|key, entry| {
-            if key.0 == layer_source {
-                removed = removed.saturating_add(entry.bytes);
-                false
-            } else {
-                true
-            }
-        });
-        self.rendered_bytes = self.rendered_bytes.saturating_sub(removed);
+    /// Vide les jaquettes distantes du cache disque et du cache mémoire, et
+    /// oublie les échecs mémorisés : le prochain affichage les retélécharge
+    /// toutes (bouton « Vider le cache » des réglages Illustrations).
+    pub fn refresh_all(&mut self) {
+        clear_remote_cache();
+        self.failed_sources.clear();
+        self.entries.clear();
+        self.decoded_bytes = 0;
+        self.rendered.clear();
+        self.rendered_bytes = 0;
     }
 
     #[cfg(test)]
@@ -2647,6 +2654,22 @@ mod tests {
             .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
             .unwrap();
         png
+    }
+
+    #[test]
+    fn le_compteur_du_cache_disque_ne_compte_pas_deux_fois_une_entree_remplacee() {
+        let (cache, root) = temp_disk_cache(100, Duration::from_secs(3600));
+        cache.store("a", &[1u8; 60]).unwrap();
+        cache.store("a", &[2u8; 60]).unwrap();
+        assert_eq!(cache.state().bytes, 60);
+        assert_eq!(cache.read("a").unwrap(), vec![2u8; 60]);
+        cache.store("b", &[3u8; 30]).unwrap();
+        assert_eq!(cache.state().bytes, 90);
+        assert!(cache.path("a").exists() && cache.path("b").exists());
+        cache.clear_all();
+        assert_eq!(cache.state().bytes, 0);
+        assert!(!cache.path("a").exists() && !cache.path("b").exists());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

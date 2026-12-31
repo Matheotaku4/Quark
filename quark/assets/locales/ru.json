@@ -930,6 +930,8 @@
   "settings.backupWeekly": "Еженедельно",
   "settings.besidePlay": "Рядом с «Играть»",
   "settings.cache": "Кэш",
+  "settings.cacheClear": "Очистить кэш",
+  "settings.cacheCleared": "Кэш обложек очищен: обложки будут загружены заново.",
   "settings.calculating": "Подсчёт…",
   "settings.captionLook": "Язык и тема",
   "settings.captionStartup": "Запуск",

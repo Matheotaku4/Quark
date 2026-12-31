@@ -1114,7 +1114,25 @@ fn cleanup_removed_fixes(store: &CrashStore, history: &CrashHistory, removed: &[
     }
 }
 
+/// Tronque une copie de l'historique, l'enregistre, puis supprime seulement
+/// après une écriture réussie les sauvegardes des correctifs retirés. En cas
+/// d'échec, l'historique en mémoire et les sauvegardes restent intacts.
+fn trim_and_save_history(
+    store: &CrashStore,
+    game_id: &str,
+    history: &mut CrashHistory,
+) -> Result<(), String> {
+    let mut trimmed = history.clone();
+    trim_entries(&mut trimmed);
+    let removed = trim_fixes(&mut trimmed);
+    save_history_in(store, game_id, &trimmed)?;
+    cleanup_removed_fixes(store, &trimmed, &removed);
+    *history = trimmed;
+    Ok(())
+}
+
 /// Tronque l'historique et supprime les sauvegardes des correctifs retirés.
+#[cfg(test)]
 fn trim_history(store: &CrashStore, history: &mut CrashHistory) {
     trim_entries(history);
     let removed = trim_fixes(history);
@@ -1349,8 +1367,7 @@ pub fn analyze_last_log_in(
         log_path: log_path.display().to_string(),
     };
     history.entries.push(record.clone());
-    trim_history(store, &mut history);
-    save_history_in(store, &game.id, &history)?;
+    trim_and_save_history(store, &game.id, &mut history)?;
     Ok(record)
 }
 
@@ -3432,6 +3449,82 @@ err:module:LdrInitializeThunk Main exe initialization for L\"C:\\\\game\\\\game.
         );
         let _ = std::fs::remove_dir_all(&store_root);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn une_analyse_manuelle_ne_supprime_aucune_sauvegarde_si_l_ecriture_echoue() {
+        let (store, store_root) = temp_store("manual-trim");
+        let mut game = sample_game();
+        game.id = format!("manuel-{}", config::new_id());
+        let mut history = CrashHistory::default();
+        let seeded = MAX_FIXES + 2;
+        for index in 0..seeded {
+            let fix_id = format!("fix-{index:03}");
+            let backup = store
+                .backup_root
+                .join(format!("{}-{fix_id}", safe_file_stem(&game.id)));
+            std::fs::create_dir_all(&backup).unwrap();
+            std::fs::write(backup.join("user.reg"), b"x").unwrap();
+            history.fixes.push(FixRecord {
+                id: fix_id,
+                crash_id: "c".into(),
+                recipe_id: "corrupt_prefix".into(),
+                applied_at: index as i64 + 1,
+                undone_at: None,
+                outcome: FixOutcome::Pending,
+                action: FixAction::RepairPrefix,
+                undo: UndoAction::RestoreRegistry {
+                    prefix: "/tmp/pfx".into(),
+                    backup_dir: backup.display().to_string(),
+                },
+            });
+        }
+        save_history_in(&store, &game.id, &history).unwrap();
+        let log_path = config::session_log(&game.id);
+        std::fs::create_dir_all(log_path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &log_path,
+            "err:module:import_dll Library d3dx9_42.dll not found\n",
+        )
+        .unwrap();
+        // Écriture impossible : l'historique enregistré et toutes les
+        // sauvegardes restent intacts.
+        FAIL_HISTORY_SAVE.with(|flag| flag.set(true));
+        assert!(analyze_last_log_in(&store, &game, &settings(), 10).is_err());
+        FAIL_HISTORY_SAVE.with(|flag| flag.set(false));
+        let kept = load_history_in(&store, &game.id);
+        assert_eq!(kept.fixes.len(), seeded);
+        assert!(kept.fixes.iter().any(|fix| fix.id == "fix-000"));
+        for index in 0..seeded {
+            let backup = store
+                .backup_root
+                .join(format!("{}-fix-{index:03}", safe_file_stem(&game.id)));
+            assert!(backup.is_dir(), "sauvegarde perdue : {}", backup.display());
+        }
+        // Écriture réussie : la troncature est enregistrée puis les
+        // sauvegardes des anciens correctifs sont supprimées.
+        analyze_last_log_in(&store, &game, &settings(), 11).unwrap();
+        let saved = load_history_in(&store, &game.id);
+        assert_eq!(saved.fixes.len(), MAX_FIXES);
+        assert!(!saved.fixes.iter().any(|fix| fix.id == "fix-000"));
+        assert!(!saved.fixes.iter().any(|fix| fix.id == "fix-001"));
+        for index in 0..2 {
+            assert!(
+                !store
+                    .backup_root
+                    .join(format!("{}-fix-{index:03}", safe_file_stem(&game.id)))
+                    .exists()
+            );
+        }
+        assert!(
+            store
+                .backup_root
+                .join(format!("{}-fix-002", safe_file_stem(&game.id)))
+                .is_dir()
+        );
+        let _ = std::fs::remove_file(&log_path);
+        let _ = std::fs::remove_dir_all(config::log_dir(&game.id));
+        let _ = std::fs::remove_dir_all(&store_root);
     }
 
     #[test]

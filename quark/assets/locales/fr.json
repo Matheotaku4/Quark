@@ -930,6 +930,8 @@
   "settings.backupWeekly": "Hebdomadaire",
   "settings.besidePlay": "À côté de Jouer",
   "settings.cache": "Cache",
+  "settings.cacheClear": "Vider le cache",
+  "settings.cacheCleared": "Cache des jaquettes vidé : les jaquettes seront retéléchargées.",
   "settings.calculating": "Calcul en cours…",
   "settings.captionLook": "Langue et thème",
   "settings.captionStartup": "Démarrage",

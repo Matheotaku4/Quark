@@ -930,6 +930,8 @@
   "settings.backupWeekly": "Semanal",
   "settings.besidePlay": "Junto a Jugar",
   "settings.cache": "Caché",
+  "settings.cacheClear": "Vaciar la caché",
+  "settings.cacheCleared": "Caché de portadas vaciada: las portadas se descargarán de nuevo.",
   "settings.calculating": "Calculando…",
   "settings.captionLook": "Idioma y tema",
   "settings.captionStartup": "Inicio",

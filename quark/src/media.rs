@@ -634,10 +634,9 @@ impl Player {
     /// Une fiche de 420 px sur un écran 2× affiche 840 px réels : la variante
     /// 720p est choisie au lieu de la 360p.
     ///
-    /// API à câbler depuis `views/detail.rs` (échelle physique de la fenêtre) :
-    /// tant que l'appelant n'existe pas, la valeur reste à 1 et le palier HLS
-    /// suit la largeur logique.
-    #[allow(dead_code)]
+    /// Appelée par `views/detail.rs` avec l'échelle physique de la fenêtre :
+    /// le palier HLS suit la largeur physique (à 1,25× ou 1,5×, la 720p est
+    /// choisie au lieu de la 360p).
     pub fn set_scale(&mut self, scale: f32) {
         let scale = if scale.is_finite() && scale > 0.0 {
             scale.clamp(0.5, 4.0)
