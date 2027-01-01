@@ -86,9 +86,10 @@ const MAX_REMOTE_BYTES: usize = 12 * 1024 * 1024;
 const MAX_LOCAL_BYTES: u64 = 64 * 1024 * 1024;
 /// Budget mémoire global de décodage : octets estimés des images en cours de
 /// décodage (RGBA décodé, copie de travail et tampon d'entrée). Au-delà, les
-/// fils de décodage attendent la fin d'un autre décodage : quatre grosses
-/// jaquettes ne s'allouent pas en même temps.
-const DECODE_BUDGET_BYTES: usize = 192 * 1024 * 1024;
+/// fils de décodage attendent la fin d'un autre décodage : une grande bannière
+/// (1920×620, ~9,1 Mio estimés) se décode seule pendant que les jaquettes et
+/// logos attendent leur tour, ce qui évite le pic de RSS de la fiche de jeu.
+const DECODE_BUDGET_BYTES: usize = 10 * 1024 * 1024;
 /// Budget mémoire des images décodées en entier (logos, aperçus).
 const BASE_DECODED_BYTES: usize = 4 * 1024 * 1024;
 fn max_decoded_bytes() -> usize {
@@ -1958,8 +1959,20 @@ pub fn draw_art(
     variant: ArtVariant,
 ) {
     images.poll();
+    // Hors de la zone visible (rangées de marge du culling, contenu sous une
+    // autre vue…), aucune image n'est demandée, décodée ni gardée en cache :
+    // cela évite de protéger des couches invisibles qui gonflent le pic RSS.
+    let clip = canvas.clip();
+    if rect.right() <= clip.x
+        || rect.x >= clip.right()
+        || rect.bottom() <= clip.y
+        || rect.y >= clip.bottom()
+    {
+        return;
+    }
     let w = rect.w.round().max(1.0) as u32;
     let h = rect.h.round().max(1.0) as u32;
+    let mut pending_source = false;
     if w > 4096 || h > 4096 {
         // Taille déraisonnable : dessin direct sans cache.
         if let Some(pixmap) = source.and_then(|source| images.image_for(source)) {
@@ -1989,6 +2002,11 @@ pub fn draw_art(
                 canvas.draw_layer(rect, &pixmap, 1.0);
                 return;
             }
+            // Source pas encore décodée (ou échec pas encore connu) : le repli
+            // affiché est temporaire et ne doit pas devenir une couche en
+            // cache de plus.
+            let failed = images.failed_sources.contains(source);
+            pending_source = !failed;
             // La couche demandée est visible : elle doit survivre aux
             // évictions qui suivent les décodages de la même trame, sinon
             // elle est redemandée sans fin quand le budget est dépassé.
@@ -2023,7 +2041,7 @@ pub fn draw_art(
             }
             let already_queued = images.pending_layers.contains(&key)
                 || images.deferred.values().any(|pending| pending.key == key);
-            if !already_queued && !images.failed_sources.contains(source) {
+            if !already_queued && !failed {
                 let other_in_progress = images.has_pending_group(&key)
                     || images.deferred.values().any(|pending| {
                         pending.key.0 == key.0 && pending.key.1 == key.1 && pending.key.4 == key.4
@@ -2046,7 +2064,15 @@ pub fn draw_art(
             }
         }
     }
-    // Repli procédural (immédiat, ou pendant que la source se décode).
+    // Repli procédural immédiat. Pendant qu'une source se décode, il est
+    // dessiné directement sans être mis en cache : aucune couche de repli
+    // temporaire ne s'accumule à côté des couches réelles (pic RSS plus bas).
+    // Pour une illustration sans source (repli permanent), la couche est
+    // gardée en cache et recopiée telle quelle.
+    if pending_source {
+        draw_fallback(canvas, text, rect, radius, title, variant);
+        return;
+    }
     let key: LayerKey = (format!("fb:{title}"), variant, w, h, radius_key(radius));
     let layer = images.rendered_layer(key, |layer_canvas, local| {
         draw_fallback(layer_canvas, text, local, radius, title, variant);
@@ -2258,6 +2284,32 @@ mod tests {
             radius_key(8.0),
         );
         assert!(images.frame_layers.contains(&key));
+        // Le repli temporaire n'est pas mis en cache pendant l'attente.
+        assert!(
+            !images
+                .rendered
+                .keys()
+                .any(|layer| layer.0.starts_with("fb:"))
+        );
+    }
+
+    #[test]
+    fn une_illustration_hors_ecran_n_est_ni_demandee_ni_mise_en_cache() {
+        let mut images = Images::new(None);
+        let mut canvas = Canvas::new(64, 64).unwrap();
+        let text = TextEngine::new();
+        draw_art(
+            &mut images,
+            &mut canvas,
+            &text,
+            Rect::new(200.0, 0.0, 64.0, 96.0),
+            8.0,
+            None,
+            "Hors écran",
+            ArtVariant::Cover,
+        );
+        assert!(images.rendered.is_empty());
+        assert!(images.frame_layers.is_empty());
     }
 
     #[test]

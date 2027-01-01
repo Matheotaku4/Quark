@@ -2208,24 +2208,35 @@ fn create_toplevel(
     (surface, xdg_surface, toplevel, decoration)
 }
 
-/// Rectangle englobant des pixels différents entre deux images BGRX
-/// (`None` si les images sont identiques). Le damage envoyé au compositeur
-/// est réduit à ce rectangle ; les pixels hors rectangle sont inchangés.
-fn dirty_rect(
+/// Taille d'une tuile pour découper le damage en régions modifiées.
+const DAMAGE_TILE: usize = 64;
+
+/// Nombre maximal de rectangles de damage envoyés par image : au-delà, le
+/// rectangle englobant est utilisé pour borner les appels au compositeur.
+const MAX_DAMAGE_RECTS: usize = 16;
+
+/// Régions modifiées entre deux images BGRX, découpées en tuiles fusionnées en
+/// rectangles disjoints (liste vide si les images sont identiques ; image
+/// complète si les dimensions diffèrent). Le compositeur ne reçoit que ces
+/// régions, déjà restreintes aux pixels qui changent : une petite modification
+/// isolée n'abîme plus tout un rectangle englobant le tampon.
+fn dirty_rects(
     previous: &[u8],
     current: &[u8],
     width: usize,
     height: usize,
-) -> Option<(i32, i32, i32, i32)> {
-    if previous.len() != current.len() || previous.len() != width * height * 4 {
-        return Some((0, 0, width as i32, height as i32));
+) -> Vec<(i32, i32, i32, i32)> {
+    let full = vec![(0, 0, width as i32, height as i32)];
+    if width == 0 || height == 0 {
+        return Vec::new();
     }
+    if previous.len() != current.len() || previous.len() != width * height * 4 {
+        return full;
+    }
+    let tiles_x = width.div_ceil(DAMAGE_TILE);
+    let tiles_y = height.div_ceil(DAMAGE_TILE);
+    let mut changed = vec![false; tiles_x * tiles_y];
     let stride = width * 4;
-    let mut min_x = width;
-    let mut min_y = height;
-    let mut max_x = 0usize;
-    let mut max_y = 0usize;
-    let remainder_pixel = width % 2 == 1;
     for y in 0..height {
         let row = y * stride;
         let old_row = &previous[row..row + stride];
@@ -2233,62 +2244,65 @@ fn dirty_rect(
         if old_row == new_row {
             continue;
         }
-        // Comparaison par mots de 64 bits (deux pixels BGRX) : on trouve le
-        // premier et le dernier mot modifiés sans parcourir toute la ligne
-        // quand la modification est localisée.
-        let old_words = old_row.as_chunks::<8>().0;
-        let new_words = new_row.as_chunks::<8>().0;
-        let word_count = old_words.len();
-        let mut lo = 0usize;
-        while lo < word_count && old_words[lo] == new_words[lo] {
-            lo += 1;
+        let tile_row = (y / DAMAGE_TILE) * tiles_x;
+        for tx in 0..tiles_x {
+            let start = (tx * DAMAGE_TILE).min(width) * 4;
+            let end = ((tx + 1) * DAMAGE_TILE).min(width) * 4;
+            if old_row[start..end] != new_row[start..end] {
+                changed[tile_row + tx] = true;
+            }
         }
-        let remainder_differs = remainder_pixel && {
-            let offset = word_count * 8;
-            old_row[offset..offset + 4] != new_row[offset..offset + 4]
-        };
-        let first = if lo < word_count {
-            let old_word = &old_words[lo];
-            let new_word = &new_words[lo];
-            if old_word[..4] != new_word[..4] {
-                lo * 2
-            } else {
-                lo * 2 + 1
-            }
-        } else {
-            // Seul le pixel final (largeur impaire) diffère.
-            width - 1
-        };
-        let last = if remainder_differs {
-            width - 1
-        } else {
-            let mut hi = word_count;
-            while hi > 0 && old_words[hi - 1] == new_words[hi - 1] {
-                hi -= 1;
-            }
-            let index = hi - 1;
-            let old_word = &old_words[index];
-            let new_word = &new_words[index];
-            if old_word[4..8] != new_word[4..8] {
-                index * 2 + 1
-            } else {
-                index * 2
-            }
-        };
-        min_x = min_x.min(first);
-        max_x = max_x.max(last);
-        min_y = min_y.min(y);
-        max_y = max_y.max(y);
     }
-    if min_y >= height {
-        return None;
+    if !changed.iter().any(|tile| *tile) {
+        return Vec::new();
     }
-    Some((
-        min_x as i32,
-        min_y as i32,
-        (max_x - min_x + 1) as i32,
-        (max_y - min_y + 1) as i32,
-    ))
+    // Fusion gloutonne des tuiles modifiées en rectangles disjoints.
+    let mut rects: Vec<(usize, usize, usize, usize)> = Vec::new();
+    let mut covered = vec![false; tiles_x * tiles_y];
+    for ty in 0..tiles_y {
+        for tx in 0..tiles_x {
+            let index = ty * tiles_x + tx;
+            if !changed[index] || covered[index] {
+                continue;
+            }
+            let mut w = 1;
+            while tx + w < tiles_x {
+                let next = ty * tiles_x + tx + w;
+                if !changed[next] || covered[next] {
+                    break;
+                }
+                w += 1;
+            }
+            let mut h = 1;
+            while ty + h < tiles_y {
+                let row = (ty + h) * tiles_x;
+                let full_row = (tx..tx + w).all(|x| changed[row + x] && !covered[row + x]);
+                if !full_row {
+                    break;
+                }
+                h += 1;
+            }
+            for yy in ty..ty + h {
+                for xx in tx..tx + w {
+                    covered[yy * tiles_x + xx] = true;
+                }
+            }
+            rects.push((tx, ty, w, h));
+        }
+    }
+    if rects.len() > MAX_DAMAGE_RECTS {
+        return full;
+    }
+    rects
+        .into_iter()
+        .map(|(tx, ty, tw, th)| {
+            let x0 = tx * DAMAGE_TILE;
+            let y0 = ty * DAMAGE_TILE;
+            let x1 = ((tx + tw) * DAMAGE_TILE).min(width);
+            let y1 = ((ty + th) * DAMAGE_TILE).min(height);
+            (x0 as i32, y0 as i32, (x1 - x0) as i32, (y1 - y0) as i32)
+        })
+        .collect()
 }
 
 pub struct WaylandWindow {
@@ -3161,8 +3175,10 @@ impl WaylandWindow {
         self.commit_buffer(index)
     }
 
-    /// Commit du tampon `index` avec damage partiel calculé en comparant son
-    /// contenu à celui du dernier tampon commité (sans copie de l'image).
+    /// Commit du tampon `index` avec damage partiel calculé par tuiles en
+    /// comparant son contenu à celui du dernier tampon commité (sans copie de
+    /// l'image, et avec plusieurs rectangles disjoints si les changements sont
+    /// éloignés).
     fn commit_buffer(&mut self, index: usize) -> Result<(), String> {
         let logical_w = i32::from(self.width);
         let logical_h = i32::from(self.height);
@@ -3188,7 +3204,7 @@ impl WaylandWindow {
             || self.last_index.is_none()
             || self.last_index == Some(index)
         {
-            Some((0, 0, width, height))
+            vec![(0, 0, width, height)]
         } else {
             let last = self.last_index.and_then(|i| self.buffer_slice(i));
             let current = self.buffer_slice(index);
@@ -3196,15 +3212,15 @@ impl WaylandWindow {
                 (Some(previous), Some(current))
                     if previous.len() == expected && current.len() == expected =>
                 {
-                    dirty_rect(previous, current, width as usize, height as usize)
+                    dirty_rects(previous, current, width as usize, height as usize)
                 }
-                _ => Some((0, 0, width, height)),
+                _ => vec![(0, 0, width, height)],
             }
         };
-        let Some((damage_x, damage_y, damage_w, damage_h)) = damage else {
+        if damage.is_empty() {
             // Image identique à la précédente : aucun commit, aucun callback.
             return Ok(());
-        };
+        }
         self.frame_pending = false;
         self.buffers[index].busy = true;
         xdg_surface.set_window_geometry(0, 0, logical_w, logical_h);
@@ -3217,9 +3233,11 @@ impl WaylandWindow {
         } else if self.scale_den == 1 && self.scale_num > 1 {
             surface.set_buffer_scale(self.scale_num as i32);
         }
-        // Seule la région modifiée est déclarée au compositeur ; le tampon
-        // choisi contient néanmoins l'image complète.
-        surface.damage_buffer(damage_x, damage_y, damage_w, damage_h);
+        // Seules les régions modifiées sont déclarées au compositeur ; le
+        // tampon choisi contient néanmoins l'image complète.
+        for (damage_x, damage_y, damage_w, damage_h) in &damage {
+            surface.damage_buffer(*damage_x, *damage_y, *damage_w, *damage_h);
+        }
         // Callback de balayage créé avant le commit, comme le recommande le
         // protocole ; `wl_callback` n'a pas de requête de destruction : le
         // compositeur le libère en envoyant `done`, sinon le proxy tombe au
@@ -3661,37 +3679,67 @@ mod tests {
     }
 
     #[test]
-    fn la_region_abimee_englobe_les_pixels_modifies() {
-        let (width, height) = (4usize, 3usize);
-        let base = vec![7u8; width * height * 4];
-        assert_eq!(dirty_rect(&base, &base, width, height), None);
+    fn le_damage_wayland_est_decoupe_en_plusieurs_regions() {
+        let (w, h) = (256usize, 192usize);
+        let base = vec![0u8; w * h * 4];
+        assert!(dirty_rects(&base, &base, w, h).is_empty());
         let mut changed = base.clone();
-        let pixel = |x: usize, y: usize| (y * width + x) * 4;
-        changed[pixel(1, 1)] = 9;
-        changed[pixel(2, 2)] = 9;
-        assert_eq!(
-            dirty_rect(&base, &changed, width, height),
-            Some((1, 1, 2, 2))
-        );
-        // Largeur impaire : le dernier pixel hors des mots de 64 bits.
-        let (odd_w, odd_h) = (5usize, 2usize);
-        let odd_base = vec![3u8; odd_w * odd_h * 4];
+        let pixel = |x: usize, y: usize| (y * w + x) * 4;
+        for y in 10..20 {
+            for x in 10..20 {
+                changed[pixel(x, y)] = 255;
+            }
+        }
+        for y in 150..160 {
+            for x in 200..210 {
+                changed[pixel(x, y)] = 255;
+            }
+        }
+        let rects = dirty_rects(&base, &changed, w, h);
+        // Deux changements éloignés : deux rectangles disjoints, pas un seul
+        // rectangle englobant tout le tampon.
+        assert_eq!(rects.len(), 2, "{rects:?}");
+        let mut covered = vec![false; w * h];
+        let mut total = 0usize;
+        for (rx, ry, rw, rh) in &rects {
+            assert!(*rx >= 0 && *ry >= 0 && *rw > 0 && *rh > 0);
+            assert!(rx + rw <= w as i32 && ry + rh <= h as i32);
+            for y in *ry as usize..(*ry + *rh) as usize {
+                for x in *rx as usize..(*rx + *rw) as usize {
+                    assert!(!covered[y * w + x], "rectangles qui se chevauchent");
+                    covered[y * w + x] = true;
+                    total += 1;
+                }
+            }
+        }
+        // Chaque pixel modifié est couvert, et l'aire totale reste petite
+        // devant un rectangle englobant (256 × 192).
+        for y in [10usize, 15, 19] {
+            for x in [10usize, 15, 19] {
+                assert!(covered[y * w + x], "pixel ({x}, {y}) non couvert");
+            }
+        }
+        for y in [150usize, 155, 159] {
+            for x in [200usize, 205, 209] {
+                assert!(covered[y * w + x], "pixel ({x}, {y}) non couvert");
+            }
+        }
+        assert!(total <= 4 * 64 * 64, "aire de damage trop grande : {total}");
+        assert!(!covered[96 * w + 128], "le centre inchangé est abîmé");
+        // Petite image (largeur impaire) : un seul rectangle, borné à
+        // l'image (la tuile de 64 px couvre toute la hauteur ici).
+        let (ow, oh) = (5usize, 2usize);
+        let odd_base = vec![3u8; ow * oh * 4];
         let mut odd_changed = odd_base.clone();
-        odd_changed[(odd_w - 1) * 4 + 3] = 4;
+        odd_changed[(ow - 1) * 4 + 3] = 4;
         assert_eq!(
-            dirty_rect(&odd_base, &odd_changed, odd_w, odd_h),
-            Some((odd_w as i32 - 1, 0, 1, 1))
-        );
-        odd_changed[3] = 4;
-        odd_changed[(odd_w - 1) * 4 + 3] = 3;
-        assert_eq!(
-            dirty_rect(&odd_base, &odd_changed, odd_w, odd_h),
-            Some((0, 0, 1, 1))
+            dirty_rects(&odd_base, &odd_changed, ow, oh),
+            vec![(0, 0, 5, 2)]
         );
         // Tailles incohérentes : toute l'image est abîmée.
         assert_eq!(
-            dirty_rect(&base, &base[..base.len() - 4], width, height),
-            Some((0, 0, width as i32, height as i32))
+            dirty_rects(&base, &base[..base.len() - 4], w, h),
+            vec![(0, 0, w as i32, h as i32)]
         );
     }
 
