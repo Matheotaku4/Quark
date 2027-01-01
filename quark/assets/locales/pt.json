@@ -1336,7 +1336,7 @@
   "web.search": "Pesquisar",
   "web.title": "Procurar um jogo",
   "web.use": "Usar este nome",
-  "whatsnew.body": "O Quark 4.3.6 corrige os achados da auditoria 4.3.5: downloads sem tempo total, bloqueios do Crash Doctor por jogo, perda de dados, área de transferência do Wayland, cache de imagens limitado, sincronizações mais seguras, atualizador mais seguro e interface mais rápida.",
+  "whatsnew.body": "O Quark 4.3.7 melhora a acessibilidade (reduzir animações, Tab e manete), adiciona importação e exportação de temas por arquivo, divide o dano do Wayland em blocos e reduz o pico de memória das imagens.",
   "whatsnew.title": "Novidades",
   "window.close": "Fechar",
   "wrapped.bestDay": "O teu melhor dia",

@@ -54,9 +54,9 @@ dependencies = [
 
 [[package]]
 name = "ammonia"
-version = "4.2.7"
+version = "4.2.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "46e8e86c5554732f3adf61fa85d9e5acd628c3399fce7211147b32a724532156"
+checksum = "31d30c5f6bff153d139047bcfc412b8e37a2d1430153f5bcf4d09994889bc143"
 dependencies = [
  "cssparser",
  "html5ever",
@@ -1593,7 +1593,7 @@ checksum = "d55d956fa96f5ec02be2e13af0e20391a5aa83d6a074e3ad368959d0fab299ea"
 
 [[package]]
 name = "quark-core"
-version = "4.3.6"
+version = "4.3.7"
 dependencies = [
  "ammonia",
  "dirs",

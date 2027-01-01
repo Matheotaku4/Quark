@@ -1336,7 +1336,7 @@
   "web.search": "Search",
   "web.title": "Find a game",
   "web.use": "Use this name",
-  "whatsnew.body": "Quark 4.3.6 fixes the 4.3.5 audit findings: downloads without a total timeout, per-game Crash Doctor locks, data-loss leftovers, Wayland clipboard, bounded image cache, safer syncs, a safer updater and a faster interface.",
+  "whatsnew.body": "Quark 4.3.7 improves accessibility (reduced motion, Tab and gamepad), adds theme import and export from files, splits Wayland damage into tiles and lowers image memory peaks.",
   "whatsnew.title": "What's new",
   "window.close": "Close",
   "wrapped.bestDay": "Your best day",

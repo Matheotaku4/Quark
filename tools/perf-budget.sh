@@ -21,11 +21,11 @@ fi
 fail=0
 
 # check_bench <scénario> <avg_draw_ms_max> <p95_draw_ms_max> <avg_convert_ms_max> <peak_rss_mb_max>
-# Seuils calés sur la distribution release après les correctifs d'après
-# 4.3.6 sur VM partagée (mesures : realistic 1,4–3,0 ms / p95 jusqu'à 5,2 ms /
-# pic RSS 54–60 Mo ; customize 9,9 ms / p95 jusqu'à 26 ms ; storage 2,5 ms /
-# p95 5,6 ms ; scroll-storage 3,7 ms ; crash 2,4–4,0 ms ; themes 2,5–3,1 ms /
-# p95 5,4 ms). Les marges sur le pire essai sont serrées pour détecter une
+# Seuils calés sur la distribution release de la 4.3.7 sur VM partagée
+# (pire essai du budget : realistic 2,55 ms / p95 3,49 ms / pic RSS 59,6 Mo ;
+# essais au calme 58,9–59,7 Mo avec visuels, 53,2–54,3 Mo sans ; customize
+# 6,46 ms / p95 9,02 ms ; storage 1,69 ms / p95 2,13 ms ; scroll-storage
+# 2,25 ms ; crash 2,06 ms ; themes 2,61 ms / p95 4,21 ms). Les marges sur le pire essai sont serrées pour détecter une
 # régression : environ 1,04 à 1,2 fois sur les pics RSS et la conversion,
 # 1,5 à 3,3 fois sur le dessin. Les seuils sont resserrés par rapport à ceux
 # de la 4.3.6 (×1,4–1,6).

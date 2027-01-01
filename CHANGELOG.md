@@ -3,18 +3,41 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/).
 Le projet suit [SemVer](https://semver.org/lang/fr/).
 
-## Non publié
+## [4.3.7] - 2027-01-01
 
-Correctifs d'après le tag `v4.3.6` (sur `main`, sans nouvelle version) :
+Version de correction : les points restants du prompt 4.3.6 sont traités
+(accessibilité clavier et manette, thèmes par fichier, damage Wayland,
+images et mémoire, client HTTP, budget de performance). Aucune nouvelle
+fonctionnalité de la feuille de route ; le format de configuration reste
+compatible (`settings.reduce_motion` a une valeur par défaut). Deux mises à
+jour de sécurité : `ammonia` 4.2.9 et `zbus` 5.19.3.
+
+### Sécurité
+
+- **ammonia 4.2.9** : mise à jour de `ammonia` (RUSTSEC-2026-0756 /
+  CVE-2026-163707 : panique possible sur des blocs CSS profondément imbriqués
+  dans un attribut `style` quand `filter_style_properties` est activé ; le
+  `Builder::default()` utilisé par Quark n'active pas cette option et n'était
+  donc pas affecté).
+- **zbus 5.19.3** : mise à jour de `zbus` et `zbus_macros` (RUSTSEC-2026-0752 :
+  un service D-Bus peut s'interbloquer en enregistrant un objet pendant qu'une
+  interface est lue ; `ksni` 0.3.9 utilise zbus 5 pour l'icône de zone de
+  notification).
+- Lockfiles, `flatpak/cargo-sources.json` et la recette Flatpak suivent les
+  deux mises à jour ; `cargo deny check` est vert pour le cœur et l'app native.
+
+### Corrections et accessibilité
 
 - **Crash Doctor** : l'analyse manuelle du journal tronque l'historique et
   supprime les sauvegardes des anciens correctifs seulement après une
   écriture réussie (helper `trim_and_save_history`), pour ne plus risquer de
   perdre une sauvegarde si l'enregistrement échoue.
 - **Jaquettes** : bouton « Vider le cache » dans Réglages → Illustrations
-  (`ArtworkCache::refresh_all`), qui vide les caches disque et mémoire et
-  oublie les échecs mémorisés ; le compteur d'octets du cache disque ne
-  compte plus deux fois une entrée remplacée.
+  (`ArtworkCache::refresh_all`), qui vide les caches disque et mémoire,
+  oublie les échecs mémorisés, abandonne les décodages différés, ignore les
+  résultats déjà en vol et supprime les fichiers temporaires du cache disque ;
+  le compteur d'octets ne compte plus deux fois une entrée remplacée et ne
+  garde que les octets réellement restants si une suppression échoue.
 - **Mineurs** : commentaire de damage corrigé dans `main.rs` (tuiles
   Wayland) ; attributs `allow(dead_code)` obsolètes retirés de `media.rs` et
   `window.rs`.
@@ -28,8 +51,10 @@ Correctifs d'après le tag `v4.3.6` (sur `main`, sans nouvelle version) :
 - **Thèmes par fichier** : import d'un fichier `.json`/`.quarktheme`
   (16 Kio max) par sélecteur ou texte collé ; export par dossier + nom via
   une modale, écriture atomique et exclusive (temporaire `create_new`,
-  `sync_all`, puis renommage), 9 clés i18n dans les six langues
-  (`theme_editor.rs`, `app_tools.rs`, `extra_modals.rs`, `settings.rs`).
+  `sync_all`, puis renommage), 7 clés i18n pour les thèmes dans les six
+  langues (11 clés ajoutées depuis la 4.3.6 avec le cache et la réduction des
+  animations ; `theme_editor.rs`, `app_tools.rs`, `extra_modals.rs`,
+  `settings.rs`).
 - **Wayland** : le damage compare les tampons par tuiles de 64 px, fusionne
   les tuiles modifiées en rectangles disjoints (16 max) et envoie un
   `damage_buffer` par rectangle ; repli plein écran au-delà (`wayland.rs`).
@@ -38,15 +63,24 @@ Correctifs d'après le tag `v4.3.6` (sur `main`, sans nouvelle version) :
   l'attente d'une source, le repli procédural est dessiné sans couche en
   cache ; budget mémoire de décodage abaissé de 192 Mio à 10 Mio (une
   bannière 1920×620 se décode seule, les jaquettes restent parallèles). Pic
-  RSS `realistic` ramené de 70–81 Mo à 53,7–54,6 Mo sur 12 essais avec
-  visuels de démo (48,9–56,7 Mo sans). Seuils de `tools/perf-budget.sh`
-  resserrés (dessin, conversion et pics RSS ; seuil `realistic` 62 Mo au lieu
-  de 80).
+  RSS `realistic` mesuré à 58,9–59,7 Mo sur 12 essais avec visuels de démo
+  (53,2–54,3 Mo sur 6 essais sans), contre 70–81 Mo avant les correctifs et
+  59,6 Mo au pire essai du budget. Seuils de `tools/perf-budget.sh` resserrés
+  (dessin, conversion et pics RSS ; seuil `realistic` 62 Mo au lieu de 80).
 - **Réseau** : client HTTP de téléchargement partagé par politique
   (`net::download_client_with`), utilisé aussi par l'updater (`update.rs`).
 - **Tests** : 861 cœurs (5 ignorés, plus 2 `critical_flows` et 6
-  `gog_cloud_e2e`) et 320 natifs (1 ignoré) ; 1 437 clés dans les six
+  `gog_cloud_e2e`) et 321 natifs (1 ignoré) ; 1 437 clés dans les six
   langues.
+
+### Documentation et distribution
+
+- Version 4.3.7 : manifestes, lockfiles (dont `fuzz/Cargo.lock`), README,
+  site, métadonnées Flatpak (entrée datée), paquet AUR `quark-bin` (somme
+  `LICENSE` réelle, archive `SKIP` sur le tag puis mise à jour depuis `main`),
+  `whatsnew.body` dans les six langues, notes `docs/release-notes.md`, section
+  « What's new in 4.3.7 » du wiki et fiche `docs/verification/4.3.7/README.md`.
+  La recette Flatpak est épinglée sur le commit de contenu de la 4.3.7.
 
 ## [4.3.6] - 2026-12-31
 

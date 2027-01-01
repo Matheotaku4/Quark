@@ -84,6 +84,19 @@
     </screenshot>
   </screenshots>
   <releases>
+    <release version="4.3.7" date="2027-01-01">
+      <url type="details">https://github.com/Matheotaku4/Quark/releases/tag/v4.3.7</url>
+      <description>
+        <p>Quark 4.3.7 improves keyboard and gamepad accessibility, adds theme import and export from files, and lowers image memory use.</p>
+        <ul>
+          <li>Accessibility: reduced motion setting, Tab brings the focused control into view and the gamepad skips hidden controls.</li>
+          <li>Themes: import a .json or .quarktheme file (16 KiB maximum) and export a theme to a file with an atomic, exclusive write.</li>
+          <li>Wayland: damage tracks 64 px tiles and sends up to 16 merged rectangles, with a full-screen fallback.</li>
+          <li>Images: artwork outside the visible clip is not requested or decoded, and the decode budget drops from 192 MiB to 10 MiB.</li>
+          <li>Fixes: Crash Doctor trims after saving, artwork cache clear button, shared download HTTP client and disk cache byte counter.</li>
+        </ul>
+      </description>
+    </release>
     <release version="4.3.6" date="2026-12-31">
       <url type="details">https://github.com/Matheotaku4/Quark/releases/tag/v4.3.6</url>
       <description>

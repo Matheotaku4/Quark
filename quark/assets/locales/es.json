@@ -1336,7 +1336,7 @@
   "web.search": "Buscar",
   "web.title": "Buscar un juego",
   "web.use": "Usar este nombre",
-  "whatsnew.body": "Quark 4.3.6 corrige los hallazgos de la auditoría 4.3.5: descargas sin tiempo total, bloqueos de Crash Doctor por juego, pérdida de datos, portapapeles de Wayland, caché de imágenes acotada, sincronizaciones más seguras, actualizador más seguro e interfaz más rápida.",
+  "whatsnew.body": "Quark 4.3.7 mejora la accesibilidad (reducir animaciones, Tab y mando), añade la importación y exportación de temas por archivo, divide el daño de Wayland en teselas y reduce el pico de memoria de las imágenes.",
   "whatsnew.title": "Novedades",
   "window.close": "Cerrar",
   "wrapped.bestDay": "Tu mejor día",

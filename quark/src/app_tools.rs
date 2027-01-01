@@ -524,10 +524,7 @@ impl App {
             .find(|custom| custom.id == state.theme_id)
             .cloned()
         else {
-            self.modal = Some(Modal::ThemeExport(ThemeExportState {
-                error: Some(tr("toast.error").to_string()),
-                ..state
-            }));
+            self.toast(tr("toast.error"), true);
             return;
         };
         let value = config::expand_tilde(state.value.trim());
@@ -544,7 +541,7 @@ impl App {
             && let Err(error) = std::fs::create_dir_all(parent)
         {
             self.modal = Some(Modal::ThemeExport(ThemeExportState {
-                error: Some(format!("{} : {error}", tr("toast.error"))),
+                error: Some(error.to_string()),
                 ..state
             }));
             return;

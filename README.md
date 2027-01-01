@@ -17,9 +17,24 @@ the software renderer are written in the crate itself; the core library in
 `src/` provides configuration, stores, launch planning and the other business
 logic.
 
-**Version 4.3.6** · **Linux x86_64** · **MIT licence** · **Wayland & X11**
+**Version 4.3.7** · **Linux x86_64** · **MIT licence** · **Wayland & X11**
 
-Version 4.3.6 fixes the findings of the 4.3.5 audit: a dedicated download
+Version 4.3.7 improves keyboard and gamepad accessibility (a reduced-motion
+setting, Tab scrolls the focused control into view, gamepad navigation skips
+hidden controls), adds theme import and export from `.json`/`.quarktheme`
+files with atomic exclusive writes, splits Wayland damage into 64 px tiles
+(up to 16 merged rectangles) and lowers image memory use: artwork outside the
+visible clip is not requested or decoded, the decode budget drops from
+192 MiB to 10 MiB and the `realistic` peak RSS stays under 60 MB (59.6 MB in
+the worst budget run). It also shares
+the download HTTP client with the updater, saves Crash Doctor history before
+trimming backups, adds a button to clear the artwork cache and tightens the
+performance budget. There is no new roadmap feature; `settings.reduce_motion`
+is the only added field and defaults to false. The only dependency updates
+are security fixes: `ammonia` 4.2.9 (RUSTSEC-2026-0756) and `zbus` 5.19.3
+(RUSTSEC-2026-0752).
+
+Version 4.3.6 fixed the findings of the 4.3.5 audit: a dedicated download
 client without a total timeout, per-game Crash Doctor job locks, data-loss
 leftovers (partial archive or move, shared folders and prefixes), a
 non-blocking Wayland clipboard, bounded image reads, decoding and disk cache,
@@ -155,13 +170,13 @@ cargo build --release --locked
 
 ### Upgrade from 3.7.4 (Tauri)
 
-Install Quark 4.3.6 over the old version with the `.deb`, the AppImage or the
+Install Quark 4.3.7 over the old version with the `.deb`, the AppImage or the
 archive. The configuration file (`~/.config/quark/config.json`) and data folder
 (`~/.local/share/quark/`) keep their format and locations: library, accounts,
 prefixes, saves, screenshots and settings are kept. The old autostart entry
 `quark-native.desktop` is removed and replaced by `quark.desktop`; the installed
 desktop entry is named `quark.desktop` with `Exec=quark` and
-`StartupWMClass=quark`. The built-in updater accepts the `Quark 4.3.6` version
+`StartupWMClass=quark`. The built-in updater accepts the `Quark 4.3.7` version
 string and the `quark/quark` member of the release archive.
 
 ## Commands
@@ -176,7 +191,7 @@ string and the `quark/quark` member of the release archive.
 | `quark --wayland`, `--x11` | Force the Wayland or X11 backend (also `QUARK_BACKEND=wayland|x11`). |
 | `quark --render <view> <png> [--width W] [--height H]` | Render a view offscreen to a PNG without a display server (default 1440×900). |
 | `quark --bench <scenario>` | Measure frame draw and pixel conversion times plus RSS on the demo library, without a display server. Scenarios: `home`, `store`, `recomp`, `library`, `detail`, `mygames`, `customize`, `edit-graphics`, `scroll-home`, `scroll-store`, `scroll-recomp`, `storage` (650 games), `scroll-storage`, `crash`, `scroll-crash`, `themes`, `realistic` (420 games with unique covers and icons) and `microfill`. |
-| `quark --version`, `--help` | Print `Quark 4.3.6` or the usage. |
+| `quark --version`, `--help` | Print `Quark 4.3.7` or the usage. |
 
 `QUARK_DEMO_LANG` (`fr`, `en`, `es`, `de`, `pt`, `ru`), `QUARK_DEMO_THEME`
 (theme name), `QUARK_DEMO_ART` and `QUARK_PROFILE=1` (renderer counters after
@@ -250,29 +265,32 @@ Offscreen `--bench` at 1440×900, release build, demo library with Steam artwork
 (`artifacts/steam`); draw time includes software rendering and pixel
 conversion is reported separately.
 
-**Release 4.3.6, measured 2026-12-31 on the shared 4-core VM (worst of three
-attempts per scenario; the CI budget now judges every attempt):**
+**Release 4.3.7, measured 2027-01-01 on the shared 4-core VM (worst of three
+attempts per scenario; the CI budget judges every attempt):**
 
 | Scenario | Mean draw (worst attempt) | p95 draw | Peak RSS |
 | --- | --- | --- | --- |
-| `realistic` (420 games, full tour) | 3.66 ms | 6.03 ms | 75 MB (62–66 MB quiet) |
-| `mygames` (650-game list) | 2.98 ms | 5.08 ms | 32 MB |
-| `home` | 2.95 ms | 6.15 ms | 47 MB |
-| `library` | 2.62 ms | 6.13 ms | 53 MB |
-| `detail` | 4.52 ms | 9.96 ms | 49 MB |
-| `customize` | 6.16 ms | 10.08 ms | 48 MB |
-| `storage` | 2.55 ms | 7.48 ms | 26 MB |
-| `scroll-storage` | 3.91 ms | 7.52 ms | 26 MB |
-| `crash` | 3.24 ms | 7.40 ms | 34 MB |
-| `scroll-crash` | 4.04 ms | 7.98 ms | 34 MB |
-| `themes` | 4.40 ms | 9.46 ms | 26 MB |
+| `realistic` (420 games, full tour) | 2.55 ms | 3.49 ms | 59.6 MB (58.9–59.7 MB quiet) |
+| `mygames` (650-game list) | 2.65 ms | 4.27 ms | 33.9 MB |
+| `home` | 2.09 ms | 2.82 ms | 39.8 MB |
+| `library` | 3.05 ms | 4.34 ms | 45.9 MB |
+| `detail` | 3.06 ms | 4.67 ms | 43.4 MB |
+| `customize` | 6.46 ms | 9.02 ms | 39.8 MB |
+| `storage` | 1.69 ms | 2.13 ms | 30.4 MB |
+| `scroll-storage` | 2.25 ms | 3.47 ms | 30.8 MB |
+| `crash` | 2.06 ms | 3.18 ms | 39.2 MB |
+| `scroll-crash` | 2.13 ms | 3.03 ms | 39.1 MB |
+| `themes` | 2.61 ms | 4.21 ms | 30.3 MB |
 
-- An isolated A/B run of the 4.3.6 per-frame work (same VM) measured `themes`
-  3.00 → 1.91 ms mean draw (p95 5.11 → 2.20 ms) and `realistic` 3.26 → 2.02 ms,
-  with RSS unchanged. `realistic` without demo artwork peaks at 54–57 MB.
+- The previous 4.3.6 release on the same VM measured `themes` 4.40 ms / 9.46 ms
+  p95 / 26 MB and `realistic` 3.66 ms / 6.03 ms p95 / 75 MB (62–66 MB quiet);
+  an isolated A/B run of its per-frame work measured `themes` 3.00 → 1.91 ms
+  mean draw. Version 4.3.7 skips offscreen artwork and lowers the decode budget
+  to 10 MiB: `realistic` peaks at 58.9–59.7 MB over 12 quiet runs with demo
+  artwork and 53.2–54.3 MB over 6 runs without it.
 - **Release 4.3.5 cage session** (1280×720, profile with 650 My games and 10
   library games): My games about 41 MB RSS, Library about 39 MB, Home about
-  45 MB, CPU near 0 % when idle. The 4.3.6 container has no display server, so
+  45 MB, CPU near 0 % when idle. The 4.3.7 container has no display server, so
   that cage session was not repeated; CI runs the Weston/Wayland smoke test.
 - **Release 4.3.5 trailer pipeline** (GStreamer alone, real Steam HLS trailer):
   1080p decoded for a 768×432 player cost about 89–90 MB RSS and 73–117 % of
@@ -286,7 +304,7 @@ attempts per scenario; the CI budget now judges every attempt):**
   990 px (1440p) or 1125 px (4K); shrink on idle or high RSS, fonts load
   lazily. 4.3.6 adds a bounded decode queue (4 running, 32 waiting), a
   64 MiB local image read cap and a 512 MiB / 30-day disk cache; the decode
-  budget is 10 MiB on `main` (192 MiB in 4.3.6), so one large banner decodes
+  budget is 10 MiB in 4.3.7 (192 MiB in 4.3.6), so one large banner decodes
   alone and `realistic` peak RSS stays under 61 MB.
 - **Release 4.3.4** (best of three runs then; historical, no rendering change
   since 4.3.2): `realistic` 2.9 ms mean draw (p95 3.6 ms), 60 MB peak RSS;
@@ -303,7 +321,7 @@ attempts per scenario; the CI budget now judges every attempt):**
   flatpak-builder and linted), `perf.yml` (native performance budget),
   `fuzz.yml` (scheduled parsers fuzzing) and `release.yml` (tar.gz, .deb,
   AppImage, Flatpak bundle, minisign signatures).
-- **Tests**: 320 native tests (1 ignored) and the core test suite (861 tests,
+- **Tests**: 321 native tests (1 ignored) and the core test suite (861 tests,
   5 ignored, plus 2 critical flow and 6 GOG cloud end-to-end tests) pass; see
   [`quark/README.md`](quark/README.md) for the covered areas.
 - **Unsafe code**: event loop, runtime XKB FFI, shared-memory buffers, evdev

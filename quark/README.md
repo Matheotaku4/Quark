@@ -20,14 +20,22 @@ only depends on low-level crates (`wayland-client`, `wayland-protocols`,
 at the repository root and provides parsers, launch planning, stores and
 helpers.
 
-**Version 4.3.6** · **Linux x86_64** · **MIT licence** · **Wayland & X11**
+**Version 4.3.7** · **Linux x86_64** · **MIT licence** · **Wayland & X11**
 
-Version 4.3.6 fixes the findings of the 4.3.5 audit: downloads without a total
+Version 4.3.7 improves accessibility (a reduced-motion setting, Tab scrolls
+the focused control into view, gamepad navigation ignores hidden controls),
+adds theme import and export from files, splits Wayland damage into 64 px
+tiles, skips offscreen artwork, lowers the image decode budget to 10 MiB and
+shares the download HTTP client with the updater. Configuration stays
+compatible (`settings.reduce_motion` defaults to false) and data folders stay
+unchanged; the only dependency updates are security fixes (`ammonia` 4.2.9
+for RUSTSEC-2026-0756 and `zbus` 5.19.3 for RUSTSEC-2026-0752).
+
+Version 4.3.6 fixed the findings of the 4.3.5 audit: downloads without a total
 timeout, per-game Crash Doctor locks, data-loss leftovers, a non-blocking
 Wayland clipboard, bounded image reads, decoding and disk cache, conservative
 GOG and itch syncs, a safer updater and faster frames (cached library
-signatures, culled offscreen cards, cached theme previews). Configuration,
-data folders and dependencies are unchanged.
+signatures, culled offscreen cards, cached theme previews).
 
 Version 4.3.4 fixed Steam anti-cheat runtime detection (real `v1/`/`v2/`
 layout for Proton BattlEye Runtime and Proton EasyAntiCheat Runtime) and
@@ -69,7 +77,7 @@ cargo build --release --locked
 | `quark --wayland`, `--x11` | Force the Wayland or X11 window backend. By default Quark uses Wayland when `WAYLAND_DISPLAY` is set, then falls back to X11 when `DISPLAY` is set. |
 | `quark --render <view> <png> [--width W] [--height H]` | Render a view offscreen to a PNG without a display server (default 1440×900). |
 | `quark --bench <scenario>` | Measure frame draw and pixel conversion times plus RSS on the demo library, without a display server. Scenarios: `home`, `store`, `recomp` (420 entries), `library`, `detail`, `mygames`, `customize`, `edit-graphics`, `scroll-home`, `scroll-store`, `scroll-recomp`, `storage` (650 games), `scroll-storage`, `crash`, `scroll-crash`, `themes`, `realistic` (420 games with unique covers and icons, full tour with per-stage RSS), `microfill`. |
-| `quark --version`, `--help` | Print `Quark 4.3.6` or the usage. |
+| `quark --version`, `--help` | Print `Quark 4.3.7` or the usage. |
 
 Environment: `QUARK_DEMO_LANG` (`fr`, `en`, `es`, `de`, `pt`, `ru`),
 `QUARK_DEMO_THEME` (theme name, for example `dracula`), `QUARK_DEMO_ART` (folder
@@ -147,18 +155,18 @@ archive to contain `quark/quark`; both match the release workflow.
 `quark --bench <scenario>` measures draw time, pixel conversion and RSS without
 a display server at 1440×900, release build, demo library with Steam artwork.
 
-- **Release 4.3.6 (2026-12-31, shared VM, worst of three attempts; the CI
-  budget in `tools/perf-budget.sh` judges every attempt):** `themes` 4.40 ms
-  mean draw (p95 9.46 ms, 26 MB peak RSS); `realistic` 3.66 ms (p95 6.03 ms,
-  75 MB peak under load, 62–66 MB quiet); `mygames` 2.98 ms (32 MB); `home`
-  2.95 ms (47 MB); `library` 2.62 ms (53 MB); `detail` 4.52 ms (49 MB);
-  `customize` 6.16 ms (48 MB); `storage` 2.55 ms (26 MB); `scroll-storage`
-  3.91 ms; `crash` 3.24 ms (34 MB); `scroll-crash` 4.04 ms (34 MB). An
-  isolated A/B of the per-frame work measured `themes` 3.00 → 1.91 ms mean
-  draw and `realistic` 3.26 → 2.02 ms.
+- **Release 4.3.7 (2027-01-01, shared VM, worst of three attempts; the CI
+  budget in `tools/perf-budget.sh` judges every attempt):** `themes` 2.61 ms
+  mean draw (p95 4.21 ms, 30 MB peak RSS); `realistic` 2.55 ms (p95 3.49 ms,
+  59.6 MB peak; 58.9–59.7 MB over 12 quiet runs with demo artwork, 53.2–54.3
+  MB without); `mygames` 2.65 ms (34 MB); `home` 2.09 ms (40 MB); `library`
+  3.05 ms (46 MB); `detail` 3.06 ms (43 MB); `customize` 6.46 ms (40 MB);
+  `storage` 1.69 ms (30 MB); `scroll-storage` 2.25 ms; `crash` 2.06 ms
+  (39 MB); `scroll-crash` 2.13 ms (39 MB). The 4.3.6 release measured `themes`
+  4.40 ms (p95 9.46 ms, 26 MB) and `realistic` 3.66 ms (p95 6.03 ms, 75 MB).
 - **Release 4.3.5 cage session** (1280×720, 650 My games + 10 library games):
   My games about 41 MB RSS, Library about 39 MB, Home about 45 MB, CPU near
-  0 % idle; not repeated in 4.3.6 (no display server in the release container).
+  0 % idle; not repeated in 4.3.7 (no display server in the release container).
 - **Release 4.3.5 trailer pipeline** (GStreamer alone, real Steam HLS
   trailer): 1080p decoded for a 768×432 player cost 89–90 MB RSS and
   73–117 % CPU; 720p 89–90 MB and 73–87 %; 360p 66–67 MB and 35–39 %. The
@@ -170,7 +178,8 @@ a display server at 1440×900, release build, demo library with Steam artwork.
 The image cache is capped at 4 MiB decoded and 6 MiB rendered layers on a
 1080p screen (×1.25 on 1440p, ×1.6 on 4K), with source images at most 900 px
 (1080p), 990 px (1440p) or 1125 px (4K); it shrinks on idle or RSS above
-80 MB, and fonts load lazily.
+80 MB, and fonts load lazily. Version 4.3.7 lowers the decode budget to
+10 MiB and skips artwork outside the visible clip.
 
 ## Quality
 
@@ -180,7 +189,7 @@ The image cache is capped at 4 MiB decoded and 6 MiB rendered layers on a
   `./tools/ci-rust-checks.sh` runs these checks for the core crate and `quark`;
   `./tools/check-version.sh`, `./tools/check-flatpak.sh` and
   `./tools/perf-budget.sh` cover packaging metadata and the performance budget.
-- **Tests**: 314 native tests cover rendering primitives, layout and text,
+- **Tests**: 321 native tests cover rendering primitives, layout and text,
   text-field editing (word deletion, selection, replacement, clipboard
   requests, Tab traversal, IME pre-edit), theme CSS colour and non-colour
   variables, launch profiles, transfers modal, widget toolkit, locale

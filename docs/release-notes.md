@@ -1,172 +1,130 @@
-# Quark 4.3.6 — Audit 4.3.5 fixes, safer downloads and faster frames
+# Quark 4.3.7 — Accessibility, theme files and lighter images
 
-## What's new in 4.3.6
+## What's new in 4.3.7
 
-Quark 4.3.6 fixes the findings of the 4.3.5 audit. It covers download
-timeouts, per-game job locks, data-loss leftovers, the Wayland clipboard and
-image bounds, store syncs, the updater, CI checks and per-frame work. There is
-no new roadmap feature, no configuration format change and no dependency
-change.
+Quark 4.3.7 is a correction release for the remaining points of the 4.3.6
+review. It improves keyboard and gamepad accessibility, adds theme import and
+export from files, tiles Wayland damage, lowers image memory use, shares the
+download HTTP client with the updater and tightens the performance budget.
+There is no new roadmap feature. The only dependency updates are security
+fixes: `ammonia` 4.2.9 and `zbus` 5.19.3. The configuration format stays
+compatible: `settings.reduce_motion` is the only added field and defaults to
+false.
 
-## Versioning and distribution
+## Accessibility and input
 
-- **One number, one behaviour**: the post-tag 4.3.5 fix (itch.io responses
-  without an `owned_keys` list, `fuzz/Cargo.toml`, documentation) ships in
-  this tag. A manual dispatch of `release.yml` now refuses to publish a
-  version whose tag or release already exists.
-- **AUR checksums**: `bump-version.sh` writes the real `LICENSE` checksum and
-  updates `fuzz/Cargo.lock`; `check-version.sh` verifies `LICENSE`, refuses
-  `SKIP` on `main` once the tag exists and also covers the site, the wiki,
-  `whatsnew.body` and `fuzz/Cargo.lock`. The release workflow checks the
-  `LICENSE` checksum against the published file and the archive checksum when
-  it is filled. The post-release AUR procedure is documented and enforced by
-  the check.
+- **Reduce motion**: a new setting in Settings → Interface (default off, old
+  configurations keep working) skips animated scrolling; the view jumps
+  straight to the target when it is enabled.
+- **Tab brings the focus into view**: when Tab moves the focus to a control
+  outside the visible area of a scrolling panel, the panel scrolls to show it
+  (without animation when reduced motion is on).
+- **Gamepad navigation**: the Deck scope skips controls outside the visible
+  area of a scrolling panel (`Focusable::is_visible`). At the edge, the panel
+  still scrolls as before, so no navigation path is lost.
 
-## Downloads and network
+## Theme files
 
-- **Dedicated download client**: no total timeout; 15 s connection timeout,
-  60 s read inactivity timeout, public DNS resolver and controlled redirects.
-  Used for mods, artwork, itch.io files, managed tools and the updater. API
-  calls keep their bounded delays.
-- **Shared HTTP clients**: public and download clients are cached once per
-  process.
+- **Import**: load a `.json` or `.quarktheme` file (16 KiB maximum) through
+  the file picker or by pasting its text. An oversized file shows a translated
+  error (`theme.importTooLarge`).
+- **Export**: the gallery opens a dialog for folder and file name. The file is
+  written atomically and exclusively: a temporary file created with
+  `create_new` (never following a symlink), `sync_all`, then a rename; the
+  suffix is retried when the name is taken.
+- **Translations**: 7 new theme keys in the six languages (11 keys added
+  since 4.3.6 with the cache and reduced-motion labels; 1 437 keys in total),
+  sorted and checked by the locale tests.
 
-## Crash Doctor and jobs
+## Wayland and performance
 
-- **Per-game prefix lock**: jobs are tracked by game id, independent of the
-  displayed game and never reset when the page or selection changes. Stale
-  `CrashFixDone`, `CrashUndoDone` and `WinetricksRun` events are ignored by
-  job token. A running job blocks launch, archive, move, uninstall, restore,
-  Btrfs operations, game removal or merge, cache clear and orphan prefix
-  removal for that game.
-- **Manual Winetricks**: same lock, isolated prefix required (no symlink, no
-  shared prefix), registry files backed up before the change and restored on
-  failure.
-- **Crash Doctor dialog** only opens on an abnormal exit.
+- **Tiled damage**: the Wayland damage path compares the previous and current
+  buffers in 64 px tiles, merges changed tiles into disjoint rectangles
+  (16 maximum) and sends one `damage_buffer` per rectangle. Beyond that it
+  falls back to the full buffer.
+- **Offscreen artwork**: artwork outside the current clip is not requested,
+  decoded or pinned in the layer cache. While a source is pending, the
+  procedural fallback is drawn without a cached layer.
+- **Lower image decode budget**: the global decode budget drops from 192 MiB to
+  10 MiB, so one 1920×620 banner (about 9.1 MiB estimated) decodes alone while
+  covers still decode in parallel. The `realistic` peak RSS is 58.9–59.7 MB
+  over 12 quiet runs with demo artwork (53.2–54.3 MB over 6 runs without),
+  and 59.6 MB in the worst budget run under load, under the 61 MB guard; the
+  4.3.6 release measured 75 MB in the budget (62–66 MB quiet), and `main`
+  before these fixes peaked at 70–81 MB.
+- **Tighter performance budget**: `tools/perf-budget.sh` thresholds are
+  lowered for draw time, pixel conversion and peak RSS (`realistic` 62 MB
+  instead of 80 MB; `themes` 5.5 / 9.5 ms and 36 MB). Every attempt of the
+  three is still judged.
+- **Measured** (release build, shared VM, 2027-01-01, worst of three attempts
+  per scenario, every attempt judged): `realistic` 2.55 ms mean draw (p95
+  3.49 ms, 59.6 MB peak RSS), `mygames` 2.65 ms (33.9 MB), `home` 2.09 ms
+  (39.8 MB), `library` 3.05 ms (45.9 MB), `detail` 3.06 ms (43.4 MB),
+  `customize` 6.46 ms (39.8 MB), `storage` 1.69 ms (30.4 MB),
+  `scroll-storage` 2.25 ms (30.8 MB), `crash` 2.06 ms (39.2 MB), `scroll-crash`
+  2.13 ms (39.1 MB), `themes` 2.61 ms (p95 4.21 ms, 30.3 MB).
 
-## Data-loss leftovers
+## Security
 
-- **Partial archive or move**: the restore path sets aside a partial folder
-  and resumes; extraction goes through a temporary folder renamed atomically;
-  a move adopts the verified copy and warns with the kept folder path
-  (`storage.moveLeftover`).
-- **Generic shared folder** (`~/Games` and similar) is refused and names the
-  foreign content.
-- **Crash Doctor trim** runs after persistence; a partial failure keeps the
-  history entry and its undoable backup.
-- **Shared prefix and links**: a prefix shared between games, or symlinks in
-  `pfx`, `drive_c` or registry files, are refused before repair, recreate or
-  Winetricks. Undo requires a safe prefix, refuses a symlink destination and
-  shows the path in the confirmation.
-- **Archives**: tied to the game name, absolute 1 TiB cap and free-space
-  check, SHA-256 content fingerprint for `already_extracted`, and symlink
-  ancestors refused.
-- **Cleanup**: `remplace-{fix_id}` is removed after the undo entry is saved
-  and a corrupted history file is never overwritten.
-- **Game ids** are sanitised at load and canonicalised before any
-  `starts_with` check.
+- **ammonia 4.2.9**: updates `ammonia` from 4.2.7 to 4.2.9 for
+  RUSTSEC-2026-0756 (CVE-2026-163707): a panic on deeply nested CSS blocks in
+  a `style` attribute when `filter_style_properties` is enabled. Quark uses
+  `Builder::default()`, which does not enable that option, so the default
+  configuration was not affected; the dependency audit requires the fixed
+  version.
+- **zbus 5.19.3**: updates `zbus` and `zbus_macros` from 5.19.2 to 5.19.3 for
+  RUSTSEC-2026-0752: a D-Bus service can deadlock when it registers an object
+  while an interface is read. `ksni` 0.3.9 uses zbus 5 for the notification
+  area icon.
+- Lockfiles, Flatpak Cargo sources, the pinned recipe and the documentation
+  follow both updates; `cargo deny check` passes for the core and the native
+  app.
 
-## Wayland, clipboard and images
+## Network and core fixes
 
-- **Wayland clipboard**: outgoing writes run in a short-lived dedicated
-  thread (at most 4 pending writes), so the interface no longer freezes when
-  a client does not read. The 4 MiB cap is shared with X11 and UTF-8
-  truncation is reported.
-- **Bounded image reads and decoding**: local images are capped at 64 MiB and
-  disk-cache images at 12 MiB; a global 192 MiB decode budget and a bounded
-  decode queue (4 running, 32 waiting) keep memory in check.
-- **Bounded disk cache**: 512 MiB cap, 30-day TTL, eviction, atomic writes,
-  failures are not cached, corrupted entries are replaced and a refresh API is
-  available.
-- **Video and Wayland**: padded strides are handled, buffering and stalls are
-  detected, frames follow the stream cadence, HLS quality uses the physical
-  width; IME commits atomically on `Done` with bounded surrounding text; MIME
-  lists are bounded; paste and drop have timeouts; all outputs are tracked for
-  scale and size; X11 damage is limited to the changed sub-rectangle.
-- **Honest Wayland capture setting**: on Wayland the global capture shortcut
-  row is disabled and points to the compositor. Under Flatpak the Wayland app
-  id follows `FLATPAK_ID`.
+- **Shared download HTTP client**: `net::download_client_with` caches one
+  client per redirect policy. The updater now uses the same client instead of
+  duplicating redirect constants and logic.
+- **Crash Doctor trim**: manual log analysis trims history and removes old
+  fix backups only after a successful save (`trim_and_save_history`), so a
+  failed write no longer loses an undoable backup.
+- **Artwork cache**: Settings → Artwork has a **Clear cache** button
+  (`ArtworkCache::refresh_all`) that clears the disk and memory caches,
+  forgets remembered failures, drops deferred decodes and ignores results
+  already in flight from before the click; temporary disk-cache files are
+  removed and the counter keeps only bytes that could not be removed. The
+  disk cache byte counter no longer counts a replaced entry twice.
+- **Minor**: the damage comment in `main.rs` matches the tiled Wayland path;
+  obsolete `allow(dead_code)` attributes are removed from `media.rs` and
+  `window.rs`.
 
-## Store syncs and secrets
+## Tests, documentation and distribution
 
-- **GOG and itch**: entries missing from a response are deleted only when the
-  library read is proven complete (empty page or last batch reached). A
-  pagination cut by a page cap is conservative. Tests cover complete and
-  truncated pagination.
-- **Secrets**: every write goes through the same lock, including migration of
-  legacy Steam fields.
-
-## Updater
-
-- **Backup kept until next successful start**: the old binary is removed only
-  after the first successful frame of the new binary (`finish_startup`).
-- **Atomic replacement**: a state journal restores the old binary if the
-  process stops between renames.
-- **Streaming verification**: the minisign signature is verified in 64 KiB
-  blocks with a 512 MiB cap, and redirects are limited to GitHub hosts. Tests
-  cover the full 3.7.4 → 4.3.6 path, a crash between renames and a slow
-  transfer.
-
-## Core and fuzzing
-
-- **Provider runner**: exceeding the 4 MiB output cap truncates the log and
-  keeps the exit code; a successful command no longer becomes a failure.
-- **Process stop**: session and Steam stop verify the PID identity (start
-  time, session, game environment) before any signal.
-- **VDF parser**: bounded to 8 MiB, depth 64 and 262 144 tokens.
-- **Core safety**: bounded streaming itch extraction; `safe_folder` capped at
-  80 bytes; unique temporary name for xz unpack; per-game HMAC token and
-  bounded timestamp for the achievements bridge; atomic download queue that
-  respects pause on restart; `schema_version` downgrade guard; sync merges in
-  `HashMap`.
-- **Fuzz**: eight targets (new: VDF, JSON manifests, local achievements,
-  crash analysis), versioned seed corpus, artifacts kept by the workflow, and
-  fuzzing on tags.
-
-## Performance
-
-- **Per-frame work**: library signatures and `library_entries()` are O(1) per
-  revision; home rails are memoized; offscreen cards in settings, the theme
-  gallery, achievements, mods, downloads and storage cards are culled; the
-  mods filter no longer lowercases text every frame; settings search is
-  normalized once; theme previews are cached.
-- **Measured** (release build, shared VM, 2026-12-31, worst of three attempts,
-every attempt judged by the CI budget): `themes` 4.40 ms mean draw (p95
-  9.46 ms, 26 MB peak RSS), `realistic` 3.66 ms (p95 6.03 ms). An isolated A/B
-  run of the per-frame work measured `themes` 3.00 → 1.91 ms mean draw
-  (p95 5.11 → 2.20 ms) and `realistic` 3.26 → 2.02 ms with stable RSS.
-
-## Minor and accessibility
-
-- **Autostart**: the generated entry carries `X-Quark-Managed=true`; a
-  hand-made `quark.desktop` is neither overwritten nor removed.
-- **i18n tests**: placeholder parity and dynamic keys are checked by the test
-  suite, in CI.
-- **Docs and packaging**: `notify-send` is listed in the three package
-  formats, `.desktop` entries are aligned, Flatpak sandbox limits are stated
-  in the metainfo and wiki, and the `unsafe` inventory is refreshed.
-
-## CI
-
-- Flatpak CI builds the current code on branches; tags build the pinned
-  recipe; `check-flatpak.sh` compares the whole pinned tree.
-- Dependabot covers `/`, `quark/`, `fuzz/` and GitHub Actions; MSRV is checked
-  on the native app; the performance budget judges every run; visual captures
-  have minimal assertions.
+- **Tests**: 861 core tests (5 ignored, plus 2 `critical_flows` and 6
+  `gog_cloud_e2e`) and 321 native tests (1 ignored, the real network HLS
+  test); 1 437 keys in the six locale catalogs. `cargo fmt --check` and
+  Clippy `-D warnings` are green for both crates; the performance budget
+  passes all 11 scenarios.
+- **Version 4.3.7**: manifests, lockfiles (including `fuzz/Cargo.lock`),
+  README files, site, dated Flatpak metainfo entry, AUR `quark-bin` recipe
+  (real `LICENSE` checksum, archive `SKIP` on the tag), `whatsnew.body` in the
+  six languages, wiki section and `docs/verification/4.3.7/README.md`.
+- **Flatpak**: the source recipe is pinned to the 4.3.7 content commit; the
+  release build checks that the tag and the pinned build tree match.
 
 ## Remaining limits
 
 - The AUR archive checksum cannot be known before the release is built. The
-  tag carries the real `LICENSE` checksum; the archive checksum is
-  `SKIP` on the tag only and must be filled from `main` after publication
-  with `tools/update-aur-checksums.sh 4.3.6`; `check-version.sh` refuses
-  `SKIP` on any later commit. AUR and Flathub are not published by this
-  repository and nothing is submitted.
-- Fractional scaling still draws the logical canvas and scales it (possible
-  blur at 1.25×/1.5×), and damage tracking remains a bounding-rectangle diff
-  of buffers rather than per-view damage.
+  tag carries the real `LICENSE` checksum and `SKIP` for the archive only;
+  `tools/update-aur-checksums.sh 4.3.7` fills it from `main` after
+  publication and `check-version.sh` refuses `SKIP` on later commits. AUR and
+  Flathub are not published by this repository; nothing is submitted.
+- The release container has no display server, no Flatpak or AUR tooling and
+  no X11 server with Present. The UI changes were not clicked through live:
+  unit tests and offscreen renders cover them, and CI runs the Weston/Wayland
+  smoke test and the Flatpak build. X11 vsync/Present is still not
+  implemented; fractional Wayland scaling still draws the logical canvas and
+  upscales it; Wayland damage stays a buffer diff (tiled, not per-view).
 - Global screenshots on Wayland depend on the compositor setting.
-- The release container has no display server: the X11/Wayland session and
-  file picker were not exercised live there. Unit tests, offscreen renders
-  and CI workflows cover the changes. See `docs/verification/4.3.6/README.md`
-  for exactly what was run.
+- See `docs/verification/4.3.7/README.md` for the exact checks and their
+  results.

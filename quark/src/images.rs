@@ -567,20 +567,36 @@ impl DiskCache {
         self.remove_file(&path, len);
     }
 
-    /// Vide toutes les entrées du cache disque et remet le compteur à zéro.
+    /// Vide toutes les entrées du cache disque (y compris les temporaires
+    /// `.tmp`) et ne compte que les octets réellement restants si une
+    /// suppression échoue.
     fn clear_all(&self) {
         let mut state = self.state();
-        if let Ok(dir) = std::fs::read_dir(&self.root) {
-            for entry in dir.flatten() {
-                let path = entry.path();
-                if path.extension().and_then(|ext| ext.to_str()) == Some("img") {
-                    let _ = std::fs::remove_file(&path);
+        let mut remaining = 0u64;
+        let mut complete = true;
+        match std::fs::read_dir(&self.root) {
+            Ok(dir) => {
+                for entry in dir.flatten() {
+                    let is_file = entry.file_type().is_ok_and(|kind| kind.is_file());
+                    if !is_file {
+                        continue;
+                    }
+                    let path = entry.path();
+                    if std::fs::remove_file(&path).is_err() {
+                        complete = false;
+                        remaining = remaining
+                            .saturating_add(entry.metadata().map(|meta| meta.len()).unwrap_or(0));
+                    }
                 }
             }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => complete = false,
         }
-        state.bytes = 0;
-        state.known = true;
-        state.last_sweep = Some(Instant::now());
+        if complete || remaining > 0 {
+            state.bytes = remaining;
+            state.known = true;
+            state.last_sweep = Some(Instant::now());
+        }
     }
 
     /// Écriture atomique : fichier temporaire dans le même dossier puis
@@ -1085,6 +1101,9 @@ pub struct Images {
     /// Résultats de décodages devenus obsolètes (remplacés par une autre
     /// taille pendant un redimensionnement) : à jeter à leur arrivée.
     discard_layers: HashSet<LayerKey>,
+    /// Sources distantes décodées dont le résultat en vol doit être ignoré
+    /// après un vidage manuel du cache.
+    discarded_decoded: HashSet<String>,
     pending_local: HashSet<String>,
     in_flight: usize,
     failed_sources: HashSet<String>,
@@ -1125,6 +1144,7 @@ impl Images {
             result_rx,
             pending_layers: HashSet::new(),
             discard_layers: HashSet::new(),
+            discarded_decoded: HashSet::new(),
             pending_local: HashSet::new(),
             in_flight: 0,
             failed_sources: HashSet::new(),
@@ -1296,6 +1316,11 @@ impl Images {
                 } => {
                     let tick = self.next_tick();
                     if remote {
+                        if self.discarded_decoded.remove(&source) {
+                            // Résultat demandé avant un vidage du cache : il ne
+                            // doit pas repeupler le cache mémoire.
+                            continue;
+                        }
                         if let Some(Entry::Ready { pixmap, .. }) = self.entries.remove(&source) {
                             self.decoded_bytes =
                                 self.decoded_bytes.saturating_sub(pixmap_bytes(&pixmap));
@@ -1680,11 +1705,32 @@ impl Images {
     /// toutes (bouton « Vider le cache » des réglages Illustrations).
     pub fn refresh_all(&mut self) {
         clear_remote_cache();
-        self.failed_sources.clear();
+        self.clear_memory_cache();
+    }
+
+    /// Vide les caches mémoire d'images et de couches. Les décodages déjà
+    /// lancés sont marqués pour que leur résultat soit ignoré à l'arrivée :
+    /// aucun résultat antérieur au vidage ne repeuple le cache.
+    fn clear_memory_cache(&mut self) {
+        let pending: Vec<LayerKey> = self.pending_layers.iter().cloned().collect();
+        self.discard_layers.extend(pending);
+        self.deferred.clear();
+        self.deferred_due = None;
+        let stale_decoded: Vec<String> = self
+            .entries
+            .iter()
+            .filter(|(_, entry)| matches!(entry, Entry::Loading))
+            .map(|(source, _)| source.clone())
+            .collect();
+        self.discarded_decoded.extend(stale_decoded);
         self.entries.clear();
+        self.failed_sources.clear();
+        self.local_cache.clear();
         self.decoded_bytes = 0;
         self.rendered.clear();
         self.rendered_bytes = 0;
+        self.frame_layers.clear();
+        self.protected_layers.clear();
     }
 
     #[cfg(test)]
@@ -2718,10 +2764,85 @@ mod tests {
         cache.store("b", &[3u8; 30]).unwrap();
         assert_eq!(cache.state().bytes, 90);
         assert!(cache.path("a").exists() && cache.path("b").exists());
+        // Un temporaire laissé par une écriture interrompue part aussi.
+        let leftover = root.join(".0123456789abcdef.1-1-0.tmp");
+        std::fs::write(&leftover, b"temp").unwrap();
         cache.clear_all();
         assert_eq!(cache.state().bytes, 0);
         assert!(!cache.path("a").exists() && !cache.path("b").exists());
+        assert!(!leftover.exists());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn le_vidage_du_cache_memoire_ignore_les_resultats_en_attente() {
+        let mut images = Images::new(None);
+        let key = (
+            "src:https://b".to_string(),
+            ArtVariant::Cover,
+            8,
+            8,
+            radius_key(0.0),
+        );
+        images.rendered.insert(
+            (
+                "src:https://a".to_string(),
+                ArtVariant::Cover,
+                4,
+                4,
+                radius_key(0.0),
+            ),
+            RenderedEntry {
+                pixmap: Arc::new(Pixmap::new(4, 4).unwrap()),
+                bytes: 64,
+                used: 1,
+            },
+        );
+        images.rendered_bytes = 64;
+        images.pending_layers.insert(key.clone());
+        images
+            .entries
+            .insert("https://in-flight".to_string(), Entry::Loading);
+        images
+            .entries
+            .insert("https://failed".to_string(), Entry::Failed);
+        images.failed_sources.insert("https://failed".to_string());
+        images.local_cache.insert(
+            "/tmp/local.png".to_string(),
+            LocalEntry {
+                pixmap: Some(Arc::new(Pixmap::new(2, 2).unwrap())),
+                bytes: 16,
+                used: 1,
+            },
+        );
+        images.decoded_bytes = 16;
+        images.deferred.insert(
+            ("https://x".to_string(), ArtVariant::Cover, radius_key(0.0)),
+            DeferredLayer {
+                key: key.clone(),
+                source: "https://x".to_string(),
+                width: 4,
+                height: 4,
+                radius: 0.0,
+                remote: true,
+            },
+        );
+        images.deferred_due = Some(Instant::now());
+        images.frame_layers.insert(key.clone());
+        images.clear_memory_cache();
+        assert!(images.rendered.is_empty());
+        assert_eq!(images.rendered_bytes, 0);
+        assert!(images.entries.is_empty());
+        assert!(images.failed_sources.is_empty());
+        assert!(images.local_cache.is_empty());
+        assert_eq!(images.decoded_bytes, 0);
+        assert!(images.deferred.is_empty());
+        assert!(images.deferred_due.is_none());
+        assert!(images.frame_layers.is_empty());
+        assert!(images.pending_layers.contains(&key));
+        assert!(images.discard_layers.contains(&key));
+        assert!(images.discarded_decoded.contains("https://in-flight"));
+        assert!(!images.discarded_decoded.contains("https://failed"));
     }
 
     #[test]

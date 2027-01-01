@@ -24,6 +24,31 @@ repository under [`wiki/`](https://github.com/Matheotaku4/Quark/tree/main/wiki).
 | **First launch** | **Home** |
 | ![Welcome guide](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/onboarding-en.png) | ![Quark home](https://raw.githubusercontent.com/Matheotaku4/Quark/main/docs/images/home-en.png) |
 
+## What's new in 4.3.7
+
+- **Accessibility and input.** A **Reduce motion** setting skips animated
+  scrolling, Tab scrolls a focused control into view, and gamepad navigation
+  ignores controls outside the visible area of a scrolling panel.
+- **Theme files.** Import a `.json` or `.quarktheme` file (16 KiB maximum)
+  from the picker or by pasting its text; export a theme by folder and file
+  name with an atomic, exclusive write.
+- **Wayland.** Damage compares buffers in 64 px tiles and sends up to 16
+  merged disjoint rectangles, with a full-screen fallback beyond that.
+- **Images and memory.** Artwork outside the visible clip is neither
+  requested nor decoded, the waiting fallback is not cached as a layer, and
+  the decode budget drops from 192 MiB to 10 MiB; the `realistic` peak RSS is
+  59.6 MB in the worst budget run (58.9–59.7 MB over 12 quiet runs) and stays
+  under the 61 MB guard.
+- **Security updates.** `ammonia` moves to 4.2.9 for RUSTSEC-2026-0756
+  (deeply nested CSS in a `style` attribute when style filtering is enabled;
+  Quark uses the default builder) and `zbus` moves to 5.19.3 for
+  RUSTSEC-2026-0752 (D-Bus service deadlock). Lockfiles and Flatpak sources
+  follow.
+- **Fixes and checks.** Crash Doctor saves history before trimming backups,
+  Settings → Artwork has a **Clear cache** button, the disk cache byte counter
+  is fixed, the shared download HTTP client serves the updater, and the
+  performance budget thresholds are tighter.
+
 ## What's new in 4.3.6
 
 - **Audit fixes.** Downloads use a dedicated client without a total timeout,

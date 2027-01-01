@@ -1,6 +1,6 @@
 # Audit du code `unsafe`
 
-Inventaire au 31 décembre 2026 (Quark 4.3.6). Chaque bloc est justifié par une
+Inventaire au 1er janvier 2027 (Quark 4.3.7). Chaque bloc est justifié par une
 opération système bornée ; aucun ne déréférence un pointeur fourni par le
 réseau ou par un fichier. Périmètre : crate cœur `quark-core` (`src/`) et
 application native `quark` (`quark/src/`). Les fichiers sont relus par
