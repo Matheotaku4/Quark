@@ -15,8 +15,8 @@ path = "src/main.rs"
 
 [dependencies]
 quark = { package = "quark-core", path = "..", version = "4.3.7" }
-x11rb = { version = "0.13", default-features = false, features = ["shm", "shape"] }
-tiny-skia = "0.11"
+x11rb = { version = "0.14", default-features = false, features = ["shm", "shape"] }
+tiny-skia = "0.12"
 fontdue = "0.9"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "ico"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "json", "query", "rustls"] }
@@ -32,7 +32,7 @@ ksni = { version = "0.3", default-features = false, features = ["blocking", "asy
 
 [dev-dependencies]
 # Bureau D-Bus simulé pour tester l'icône de notification de bout en bout.
-zbus = "5"
+zbus = "6"
 zvariant = "5"
 
 [profile.release]
